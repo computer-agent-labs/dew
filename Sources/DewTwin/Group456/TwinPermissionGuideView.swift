@@ -103,8 +103,8 @@ final class TwinPermissionGuideView: NSView {
   let guide: PermissionGuide
   /// What moves as it docks (the panel's content view stays the panel's size).
   private let strip = TwinGuideFlipped()
-  private let fill = CAShapeLayer()
-  private let edge = CAShapeLayer()
+  private let fill = TwinStillShapeLayer()
+  private let edge = TwinStillShapeLayer()
   private let back = TwinGuideBackButton()
   private var backTip: TwinToolTip?
   private var items: [TwinGuidePiece] = []
@@ -666,7 +666,7 @@ final class TwinGuideActions: NSView, TwinGuidePiece {
 @MainActor
 final class TwinGuideActionButton: NSView {
   private let label = TwinLabel(labelWithString: "")
-  private let glyph = CALayer()
+  private let glyph = TwinStillLayer()
   private let role: ActionButtonRole?
   private let symbol: String?
   private let palette: Palette?
@@ -815,8 +815,8 @@ final class TwinGuideActionButton: NSView {
 @MainActor
 final class TwinGuideBackButton: NSView {
   var action: (() -> Void)?
-  private let circle = CAShapeLayer()
-  private let glyph = CALayer()
+  private let circle = TwinStillShapeLayer()
+  private let glyph = TwinStillLayer()
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -876,9 +876,9 @@ final class TwinNudgingArrow: NSView {
   private let accent: NSColor
   private let reduceMotion: Bool
   private let pointsDown: Bool
-  private let body = CALayer()
-  private let circle = CAShapeLayer()
-  private let glyph = CALayer()
+  private let body = TwinStillLayer()
+  private let circle = TwinStillShapeLayer()
+  private let glyph = TwinStillLayer()
 
   init(accent: NSColor, reduceMotion: Bool, pointsDown: Bool = false) {
     self.accent = accent
@@ -962,9 +962,9 @@ final class TwinSuccessBadge: NSView {
   private let accent: NSColor
   private let reduceMotion: Bool
   private let size: CGFloat
-  private let check = CALayer()
-  private let circle = CAShapeLayer()
-  private let glyph = CALayer()
+  private let check = TwinStillLayer()
+  private let circle = TwinStillShapeLayer()
+  private let glyph = TwinStillLayer()
   private var dots: [CAShapeLayer] = []
   private var popped = false
 
@@ -980,7 +980,7 @@ final class TwinSuccessBadge: NSView {
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     if !reduceMotion {
       for i in 0..<10 {
-        let dot = CAShapeLayer()
+        let dot = TwinStillShapeLayer()
         let d: CGFloat = i.isMultiple(of: 2) ? 4 : 3
         dot.bounds = CGRect(x: 0, y: 0, width: d, height: d)
         dot.path = CGPath(ellipseIn: dot.bounds, transform: nil)
@@ -1071,7 +1071,7 @@ final class TwinStepDots: NSView {
     label.textColor = .secondaryLabelColor
     addSubview(label)
     for _ in 1...max(count, 1) {
-      let capsule = CALayer()
+      let capsule = TwinStillLayer()
       capsule.cornerRadius = 2.5
       capsule.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
       layer?.addSublayer(capsule)
@@ -1132,11 +1132,11 @@ final class TwinDewRow: NSView, TwinGuidePiece {
   private let accent: NSColor
   let state: Mode
   private let reduceMotion = TwinPermissionGuideContent.reduceMotion
-  private let card = CALayer()
-  private let edge = CAShapeLayer()
-  private let icon = CALayer()
+  private let card = TwinStillLayer()
+  private let edge = TwinStillShapeLayer()
+  private let icon = TwinStillLayer()
   private let name = TwinLabel(labelWithString: "")
-  private let handle = CALayer()
+  private let handle = TwinStillLayer()
   private var badge: TwinSuccessBadge?
   private var drag: TwinAppDragView?
   private var tip: TwinToolTip?
@@ -1383,7 +1383,7 @@ final class TwinActionKeyCaps: NSView {
         let piece = Self.piece(key, color: color, appearance: appearance, scale: scale)
         switch piece.content {
         case .image(let image):
-          let l = CALayer()
+          let l = TwinStillLayer()
           l.contents = image.image
           l.contentsScale = image.scale
           l.frame = CGRect(x: x, y: (Self.height - image.size.height) / 2, width: image.size.width, height: image.size.height)

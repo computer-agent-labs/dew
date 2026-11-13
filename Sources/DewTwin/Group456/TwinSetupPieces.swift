@@ -291,7 +291,7 @@ final class TwinSetupSymbol: TwinSetupDecor {
   var weight: NSFont.Weight { didSet { changed() } }
   var color: NSColor { didSet { needsLayout = true } }
   var frameWidth: CGFloat?
-  private let glyph = TwinSetupLayers.quiet(CALayer())
+  private let glyph = TwinSetupLayers.quiet(TwinStillLayer())
 
   init(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, color: NSColor, frameWidth: CGFloat? = nil) {
     self.name = name
@@ -527,7 +527,7 @@ final class TwinSetupStepHeader: TwinSetupBox {
     dotsView.setAccessibilityLabel("Step \(step) of \(count)")
     // Dots added fade in, dots gone fade out (ForEach's default transition).
     while dots.count < dotsCount {
-      let dot = TwinSetupLayers.quiet(CALayer())
+      let dot = TwinSetupLayers.quiet(TwinStillLayer())
       dot.cornerRadius = 3
       dotsView.layer?.addSublayer(dot)
       dots.append(dot)
@@ -601,8 +601,8 @@ private final class TwinSetupDotsView: TwinSetupDecor {
 /// The header's chevron: 13 pt semibold, grey, on a 26 pt disc of primary at 6 %, pressed as `SignInPressStyle`.
 @MainActor
 private final class TwinSetupBackButton: TwinSetupButton {
-  private let disc = TwinSetupLayers.quiet(CAShapeLayer())
-  private let glyph = TwinSetupLayers.quiet(CALayer())
+  private let disc = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let glyph = TwinSetupLayers.quiet(TwinStillLayer())
 
   init(action: @escaping () -> Void) {
     super.init(press: .signIn, action: action)
@@ -691,11 +691,11 @@ final class TwinSetupPrimaryButton: TwinSetupButton {
   private(set) var icon: String?
   private(set) var progress: Double?
   let id: String
-  private let fill = TwinSetupLayers.quiet(CALayer())
-  private let progressClip = TwinSetupLayers.quiet(CALayer())
-  private let progressBar = TwinSetupLayers.quiet(CALayer())
+  private let fill = TwinSetupLayers.quiet(TwinStillLayer())
+  private let progressClip = TwinSetupLayers.quiet(TwinStillLayer())
+  private let progressBar = TwinSetupLayers.quiet(TwinStillLayer())
   private let label = TwinSetupText.line("", font: .systemFont(ofSize: 14, weight: .semibold))
-  private let glyph = TwinSetupLayers.quiet(CALayer())
+  private let glyph = TwinSetupLayers.quiet(TwinStillLayer())
   private var monitor: Any?
 
   init(title: String, icon: String? = nil, progress: Double? = nil, id: String = "setup.primary", action: @escaping () -> Void) {
@@ -1004,9 +1004,9 @@ final class TwinSetupCentered: TwinSetupBox {
 /// bottom and right edges (black 14 %, r1.5, 0.5 right and 1 down). Layers of their own, added to a host layer.
 @MainActor
 final class TwinSetupEmbossed {
-  let shape = TwinSetupLayers.quiet(CAShapeLayer())
-  let rim = TwinSetupLayers.quiet(CAGradientLayer())
-  private let rimMask = TwinSetupLayers.quiet(CAShapeLayer())
+  let shape = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  let rim = TwinSetupLayers.quiet(TwinStillGradientLayer())
+  private let rimMask = TwinSetupLayers.quiet(TwinStillShapeLayer())
 
   init() {
     shape.shadowColor = NSColor.black.cgColor
@@ -1055,10 +1055,10 @@ final class TwinSetupSelectableCard: TwinSetupDecor {
   var selected: Bool { didSet { if selected != oldValue { needsLayout = true } } }
   var cornerRadius: CGFloat { didSet { needsLayout = true } }
   private let embossed = TwinSetupEmbossed()
-  private let tint = TwinSetupLayers.quiet(CAShapeLayer())
-  private let ring = TwinSetupLayers.quiet(CAShapeLayer())
-  private let plain = TwinSetupLayers.quiet(CAShapeLayer())
-  private let hairline = TwinSetupLayers.quiet(CAShapeLayer())
+  private let tint = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let ring = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let plain = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let hairline = TwinSetupLayers.quiet(TwinStillShapeLayer())
 
   init(selected: Bool, cornerRadius: CGFloat = 12) {
     self.selected = selected
@@ -1166,9 +1166,9 @@ final class TwinSetupChoiceRow: TwinSetupBox {
 final class TwinSetupRadio: TwinSetupDecor {
   var on: Bool { didSet { if on != oldValue { needsLayout = true } } }
   let size: CGFloat
-  private let ring = TwinSetupLayers.quiet(CAShapeLayer())
-  private let disc = TwinSetupLayers.quiet(CAShapeLayer())
-  private let check = TwinSetupLayers.quiet(CALayer())
+  private let ring = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let disc = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let check = TwinSetupLayers.quiet(TwinStillLayer())
 
   init(on: Bool, size: CGFloat = 18) {
     self.on = on
@@ -1211,8 +1211,8 @@ final class TwinSetupRadio: TwinSetupDecor {
 final class TwinSetupCheckbox: TwinSetupDecor {
   var on: Bool { didSet { if on != oldValue { needsLayout = true } } }
   let size: CGFloat
-  private let box = TwinSetupLayers.quiet(CAShapeLayer())
-  private let check = TwinSetupLayers.quiet(CALayer())
+  private let box = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let check = TwinSetupLayers.quiet(TwinStillLayer())
 
   init(on: Bool, size: CGFloat = 14) {
     self.on = on
@@ -1256,8 +1256,8 @@ final class TwinSetupCheckbox: TwinSetupDecor {
 @MainActor
 final class TwinSetupSwitch: TwinSetupDecor {
   private(set) var on: Bool
-  private let track = TwinSetupLayers.quiet(CALayer())
-  private let knob = TwinSetupLayers.quiet(CAShapeLayer())
+  private let track = TwinSetupLayers.quiet(TwinStillLayer())
+  private let knob = TwinSetupLayers.quiet(TwinStillShapeLayer())
   private var trackColor: CGColor?
 
   init(on: Bool) {
@@ -1321,8 +1321,8 @@ final class TwinSetupSwitch: TwinSetupDecor {
 final class TwinSetupRowBadge: TwinSetupDecor {
   let symbol: String
   let done: Bool
-  private let disc = TwinSetupLayers.quiet(CAShapeLayer())
-  private let glyph = TwinSetupLayers.quiet(CALayer())
+  private let disc = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let glyph = TwinSetupLayers.quiet(TwinStillLayer())
 
   init(symbol: String, done: Bool = false) {
     self.symbol = symbol
@@ -1369,10 +1369,10 @@ struct TwinSetupCalloutAction: Identifiable {
 final class TwinSetupPromptCallout: TwinSetupBox {
   let icon: String
   let done: Bool
-  private let backdrop = TwinSetupLayers.quiet(CAShapeLayer())
-  private let edge = TwinSetupLayers.quiet(CAShapeLayer())
-  private let disc = TwinSetupLayers.quiet(CAShapeLayer())
-  private let glyph = TwinSetupLayers.quiet(CALayer())
+  private let backdrop = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let edge = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let disc = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let glyph = TwinSetupLayers.quiet(TwinStillLayer())
   private let titleLabel: NSTextField
   private let detailLabel: NSTextField
   private let actionButtons: [TwinSetupTextButton]
@@ -1484,11 +1484,11 @@ final class TwinSetupAppIcon: TwinSetupDecor {
   var image: NSImage? { didSet { if image !== oldValue { needsLayout = true } } }
   let size: CGFloat
   let fallback: String
-  private let body = TwinSetupLayers.quiet(CALayer())
-  private let plate = TwinSetupLayers.quiet(CAShapeLayer())
-  private let picture = TwinSetupLayers.quiet(CALayer())
-  private let well = TwinSetupLayers.quiet(CAShapeLayer())
-  private let glyph = TwinSetupLayers.quiet(CALayer())
+  private let body = TwinSetupLayers.quiet(TwinStillLayer())
+  private let plate = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let picture = TwinSetupLayers.quiet(TwinStillLayer())
+  private let well = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let glyph = TwinSetupLayers.quiet(TwinStillLayer())
 
   init(image: NSImage?, size: CGFloat = 28, fallback: String = "globe") {
     self.image = image
@@ -1603,8 +1603,8 @@ final class TwinSetupIconCluster: TwinSetupDecor {
 /// hairline in light, 5 % with a white 8 % one in dark.
 @MainActor
 final class TwinSetupListWell: TwinSetupDecor {
-  private let shape = TwinSetupLayers.quiet(CAShapeLayer())
-  private let hairline = TwinSetupLayers.quiet(CAShapeLayer())
+  private let shape = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let hairline = TwinSetupLayers.quiet(TwinStillShapeLayer())
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -1639,9 +1639,9 @@ final class TwinSetupFaviconView: TwinSetupDecor {
   var icon: SetupPreviewSpec.Icon { didSet { if icon != oldValue { observe() } } }
   var size: CGFloat { didSet { needsLayout = true; invalidateIntrinsicContentSize() } }
   let forcesLight: Bool
-  private let clip = TwinSetupLayers.quiet(CALayer())
-  private let plate = TwinSetupLayers.quiet(CALayer())
-  private let picture = TwinSetupLayers.quiet(CALayer())
+  private let clip = TwinSetupLayers.quiet(TwinStillLayer())
+  private let plate = TwinSetupLayers.quiet(TwinStillLayer())
+  private let picture = TwinSetupLayers.quiet(TwinStillLayer())
   private var observation: TwinObservation?
 
   /// Favicons that vanish on dark glass (a dark mark on no plate).

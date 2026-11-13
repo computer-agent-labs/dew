@@ -769,7 +769,7 @@ fileprivate final class TwinSetupImportItem: TwinSetupButton {
   private let landsLabel: NSTextField?
   private let trailingLabel: NSTextField?
   private let control: NSView?
-  private let divider = TwinSetupLayers.quiet(CALayer())
+  private let divider = TwinSetupLayers.quiet(TwinStillLayer())
   private let last: Bool
 
   fileprivate init(state: TwinImportWhatColumn.RowState, last: Bool, action: @escaping () -> Void) {
@@ -976,7 +976,7 @@ private final class TwinSetupAppTile: TwinSetupButton {
   let choice: OnboardingSystem.AppChoice
   var on = false { didSet { if on != oldValue { apply() } } }
   private let card = TwinSetupSelectableCard(selected: false, cornerRadius: 12)
-  private let plate = TwinSetupLayers.quiet(CALayer())
+  private let plate = TwinSetupLayers.quiet(TwinStillLayer())
   private let favicon: TwinSetupFaviconView
   private let nameLabel: NSTextField
   private let radio = TwinSetupRadio(on: true, size: 14)
@@ -1335,7 +1335,7 @@ fileprivate final class TwinSetupBasicsValue: TwinSetupDecor {
     self.state = state
     favicon = state.icon.map { TwinSetupFaviconView($0, size: $0 == .asset("perplexity") ? 14 : 16) }
     symbolView = state.symbol.map { TwinSetupSymbol($0, pointSize: 13, weight: .semibold, color: state.color, frameWidth: 16) }
-    logoLayer = state.logo ? TwinSetupLayers.quiet(CALayer()) : nil
+    logoLayer = state.logo ? TwinSetupLayers.quiet(TwinStillLayer()) : nil
     label = TwinSetupText.line(state.text, font: .systemFont(ofSize: 16, weight: .semibold))
     super.init(frame: .zero)
     if let favicon { addSubview(favicon) }
@@ -1601,7 +1601,7 @@ private final class TwinSetupDefaultBrowserContent: TwinSetupBox, TwinSetupFlexi
       current = nil
       arrow = nil
     }
-    check = already ? TwinSetupLayers.quiet(CALayer()) : nil
+    check = already ? TwinSetupLayers.quiet(TwinStillLayer()) : nil
     if declined && !already {
       callout = TwinSetupPromptCallout(icon: "exclamationmark", title: "Dew isn’t your default yet",
                                        detail: "Try again, or pick it later in System Settings › Desktop & Dock")
@@ -1790,7 +1790,7 @@ private final class TwinSetupWelcomeTitle: TwinSetupDecor {
     label.cell?.truncatesLastVisibleLine = true
     addSubview(label)
     for color in [TwinSetupColors.grape, NSColor(srgbRed: 1, green: 0.3, blue: 0.439, alpha: 1), NSColor(srgbRed: 1, green: 0.588, blue: 0.22, alpha: 1)] {
-      let stroke = TwinSetupLayers.quiet(CAShapeLayer())
+      let stroke = TwinSetupLayers.quiet(TwinStillShapeLayer())
       stroke.fillColor = color.cgColor
       layer?.addSublayer(stroke)
       strokes.append(stroke)

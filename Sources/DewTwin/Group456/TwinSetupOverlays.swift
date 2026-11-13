@@ -26,7 +26,7 @@ final class TwinSetupLookThumbnail: TwinSetupDecor {
   /// The picture's width (the setup's tiles: 130 pt); the height and the app's scale follow.
   let width: CGFloat
   private var windows: [TwinSetupThumbWindow] = []
-  private let splitMask = TwinSetupLayers.quiet(CALayer())
+  private let splitMask = TwinSetupLayers.quiet(TwinStillLayer())
   private var observation: TwinObservation?
 
   init(app: AppState, look: ColorSchemeSetting, spec: SetupPreviewSpec, magicTint: NSColor, width: CGFloat = 130) {
@@ -86,14 +86,14 @@ private final class TwinSetupThumbWindow: TwinSetupDecor {
 
   private let app: AppState
   private let width: CGFloat
-  private let glowShadow = TwinSetupLayers.quiet(CALayer())
+  private let glowShadow = TwinSetupLayers.quiet(TwinStillLayer())
   private let clip = TwinSetupDecor()
-  private let base = TwinSetupLayers.quiet(CALayer())
-  private let gradient = TwinSetupLayers.quiet(CAGradientLayer())
-  private let tintLayer = TwinSetupLayers.quiet(CALayer())
+  private let base = TwinSetupLayers.quiet(TwinStillLayer())
+  private let gradient = TwinSetupLayers.quiet(TwinStillGradientLayer())
+  private let tintLayer = TwinSetupLayers.quiet(TwinStillLayer())
   /// The Custom theme's grain over its gradient (`CustomThemeSwatch`: `ThemeGrain().opacity(theme.grainOpacity)`, the tile at
   /// 2×, tiled).
-  private let grainLayer = TwinSetupLayers.quiet(CALayer())
+  private let grainLayer = TwinSetupLayers.quiet(TwinStillLayer())
   /// The tile repeated over `size` at the screen's `scale`, one tile pixel to one screen pixel at 2× (today's
   /// `Image(decorative: tile, scale: 2)` tiled), nearest-neighbour so the specks stay crisp.
   private static func tiledGrain(size: CGSize, scale: CGFloat) -> CGImage? {
@@ -107,7 +107,7 @@ private final class TwinSetupThumbWindow: TwinSetupDecor {
     return context.makeImage()
   }
 
-  private let edge = TwinSetupLayers.quiet(CAShapeLayer())
+  private let edge = TwinSetupLayers.quiet(TwinStillShapeLayer())
   private var preview: TwinPreviewWindow?
 
   init(app: AppState, width: CGFloat) {
@@ -214,15 +214,15 @@ final class TwinSetupMemberCard: TwinSetupDecor {
   private(set) var name: String
   private(set) var memberSince: Date?
   private(set) var number: String?
-  private let shadowGrape = TwinSetupLayers.quiet(CALayer())
+  private let shadowGrape = TwinSetupLayers.quiet(TwinStillLayer())
   /// The glass's grape shadow, over the glows' one.
-  private let shadowGrapeGlass = TwinSetupLayers.quiet(CALayer())
-  private let shadowDark = TwinSetupLayers.quiet(CALayer())
+  private let shadowGrapeGlass = TwinSetupLayers.quiet(TwinStillLayer())
+  private let shadowDark = TwinSetupLayers.quiet(TwinStillLayer())
   private let glows = TwinSetupDecor()
-  private let glowBase = TwinSetupLayers.quiet(CALayer())
-  private let glowCoral = TwinSetupLayers.quiet(CAShapeLayer())
-  private let glowRose = TwinSetupLayers.quiet(CAShapeLayer())
-  private let glowViolet = TwinSetupLayers.quiet(CAShapeLayer())
+  private let glowBase = TwinSetupLayers.quiet(TwinStillLayer())
+  private let glowCoral = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let glowRose = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let glowViolet = TwinSetupLayers.quiet(TwinStillShapeLayer())
   private let glass: NSView
   private let veil = NSView()
   private let logo = TwinSetupMiniLogo(tile: 22, nameSize: 18, spacing: 7)
@@ -232,9 +232,9 @@ final class TwinSetupMemberCard: TwinSetupDecor {
   private let numberCaption = TwinSetupText.line("", font: .systemFont(ofSize: 10, weight: .bold))
   private let numberValue = TwinSetupText.line("", font: .monospacedDigitSystemFont(ofSize: 15, weight: .semibold))
   private let rims = TwinSetupDecor()
-  private let rim = TwinSetupLayers.quiet(CAGradientLayer())
-  private let rimMask = TwinSetupLayers.quiet(CAShapeLayer())
-  private let hairline = TwinSetupLayers.quiet(CAShapeLayer())
+  private let rim = TwinSetupLayers.quiet(TwinStillGradientLayer())
+  private let rimMask = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let hairline = TwinSetupLayers.quiet(TwinStillShapeLayer())
   private let nameTag = TwinSetupDecor()
 
   init(app: AppState, name: String, memberSince: Date? = nil, number: String? = nil) {
@@ -429,8 +429,8 @@ final class TwinSetupMiniLogo: TwinSetupDecor {
   let tile: CGFloat
   let nameSize: CGFloat
   let spacing: CGFloat
-  private let picture = TwinSetupLayers.quiet(CALayer())
-  private let edge = TwinSetupLayers.quiet(CAShapeLayer())
+  private let picture = TwinSetupLayers.quiet(TwinStillLayer())
+  private let edge = TwinSetupLayers.quiet(TwinStillShapeLayer())
   private let label: NSTextField
   private var observation: TwinObservation?
 

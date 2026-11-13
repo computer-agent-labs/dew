@@ -232,7 +232,7 @@ enum TwinSignInReveal {
       return
     }
     let mask = (layer.mask as? CAGradientLayer) ?? {
-      let gradient = CAGradientLayer()
+      let gradient = TwinStillGradientLayer()
       gradient.type = .radial
       gradient.colors = [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
       layer.mask = gradient
@@ -349,9 +349,9 @@ final class TwinSignInWelcomeButton: NSView {
   private static let ink = NSColor(srgbRed: 0.24, green: 0.15, blue: 0.08, alpha: 1)
   private let app: AppState
   private let face = TwinPreviewFlipped()
-  private let fill = CAShapeLayer()
-  private let label = CALayer()
-  private let arrow = CALayer()
+  private let fill = TwinStillShapeLayer()
+  private let label = TwinStillLayer()
+  private let arrow = TwinStillLayer()
   private let probe = TwinPreviewFlipped()
   private var scope: TwinSignInIntroScope?
   private var reveal = TwinSignInCardReveal.shown
@@ -522,17 +522,17 @@ final class TwinSignInIntroGlass: NSView {
   /// Dark's frost (`shape.fill(.clear).liquidGlass(in: shape)`), from macOS 26.
   private var frost: NSView?
   private let over = TwinPreviewFlipped()
-  private let tint = CAShapeLayer()
-  private let darkRim = CAShapeLayer()
-  private let lightRim = CAGradientLayer()
-  private let lightRimMask = CAShapeLayer()
+  private let tint = TwinStillShapeLayer()
+  private let darkRim = TwinStillShapeLayer()
+  private let lightRim = TwinStillGradientLayer()
+  private let lightRimMask = TwinStillShapeLayer()
   /// Before macOS 26, `SignInGlass`'s primary-at-8 % edge.
-  private let edge = CAShapeLayer()
-  private let clip = CALayer()
-  private let clipMask = CAShapeLayer()
-  private let band = CAGradientLayer()
-  private let glow = CAGradientLayer()
-  private let radialMask = CAGradientLayer()
+  private let edge = TwinStillShapeLayer()
+  private let clip = TwinStillLayer()
+  private let clipMask = TwinStillShapeLayer()
+  private let band = TwinStillGradientLayer()
+  private let glow = TwinStillGradientLayer()
+  private let radialMask = TwinStillGradientLayer()
   private var scope: TwinSignInIntroScope?
   private var reveal = TwinSignInCardReveal.shown
 

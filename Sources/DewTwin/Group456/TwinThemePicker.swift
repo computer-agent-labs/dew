@@ -384,8 +384,8 @@ final class TwinThemePickerView: NSView {
     private let set: (CustomTheme) -> Void
     /// The preset row's page to show (+ shows the gradients; − back to one colour, the single colours).
     var presetPage: ((Int) -> Void)?
-    private let ground = CAShapeLayer()
-    private let specks = CALayer()
+    private let ground = TwinStillShapeLayer()
+    private let specks = TwinStillLayer()
     /// The dots' own view, under − and + (the dots' layers in it, the main one on top).
     private let dotsView = TwinThemePickerPanel.Probe()
     private var dots: [CALayer] = []
@@ -489,7 +489,7 @@ final class TwinThemePickerView: NSView {
       let theme = self.theme()
       let appearance = effectiveAppearance
       while dots.count < theme.dots.count {
-        let dot = CALayer()
+        let dot = TwinStillLayer()
         dot.cornerCurve = .circular
         dot.borderColor = NSColor.white.cgColor
         dot.shadowColor = NSColor.black.cgColor
@@ -711,9 +711,9 @@ final class TwinThemePickerView: NSView {
     let preset: CustomTheme.Preset
     var action: (() -> Void)?
     var selected = false { didSet { if selected != oldValue { needsLayout = true } } }
-    private let disc = CAGradientLayer()
-    private let edge = CAShapeLayer()
-    private let ring = CAShapeLayer()
+    private let disc = TwinStillGradientLayer()
+    private let edge = TwinStillShapeLayer()
+    private let ring = TwinStillShapeLayer()
     private var tip: TwinToolTip?
 
     init(app: AppState, preset: CustomTheme.Preset) {
@@ -787,11 +787,11 @@ final class TwinThemePickerView: NSView {
     private let theme: () -> CustomTheme
     private let set: (CustomTheme) -> Void
     var accent: NSColor = .labelColor
-    private let track = CAShapeLayer()
-    private let line = CAShapeLayer()
-    private let lit = CAShapeLayer()
-    private let litMask = CALayer()
-    private let pill = CALayer()
+    private let track = TwinStillShapeLayer()
+    private let line = TwinStillShapeLayer()
+    private let lit = TwinStillShapeLayer()
+    private let litMask = TwinStillLayer()
+    private let pill = TwinStillLayer()
     private var lastTick = -1
     private var tip: TwinToolTip?
 
@@ -921,12 +921,12 @@ final class TwinThemePickerView: NSView {
     var accent: NSColor = .labelColor
     private var specks: [CALayer] = []
     private let face = TwinThemePickerPanel.Flipped()
-    private let faceFill = CALayer()
-    private let grain = CALayer()
-    private let innerShadow = CAShapeLayer()
-    private let edge = CAShapeLayer()
-    private let pointer = CALayer()
-    private let pointerEdge = CAShapeLayer()
+    private let faceFill = TwinStillLayer()
+    private let grain = TwinStillLayer()
+    private let innerShadow = TwinStillShapeLayer()
+    private let edge = TwinStillShapeLayer()
+    private let pointer = TwinStillLayer()
+    private let pointerEdge = TwinStillShapeLayer()
     /// Where the dial is while it turns, between stops (0…1); nil when it isn't dragged.
     private var turn: Double?
     /// The pointer's angle at the drag's previous point, in degrees clockwise from the top.
@@ -943,7 +943,7 @@ final class TwinThemePickerView: NSView {
       super.init(frame: .zero)
       wantsLayer = true
       for _ in 0...Self.stops {
-        let speck = CALayer()
+        let speck = TwinStillLayer()
         speck.cornerCurve = .circular
         speck.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull()]
         layer?.addSublayer(speck)
@@ -1116,8 +1116,8 @@ final class TwinThemePickerView: NSView {
     private let symbol: String
     private let pointSize: CGFloat
     private let weight: NSFont.Weight
-    private let glyph = CALayer()
-    private let chipLayer = CALayer()
+    private let glyph = TwinStillLayer()
+    private let chipLayer = TwinStillLayer()
 
     init(symbol: String, pointSize: CGFloat, weight: NSFont.Weight) {
       self.symbol = symbol

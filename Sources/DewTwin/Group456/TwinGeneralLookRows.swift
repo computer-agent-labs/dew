@@ -420,8 +420,8 @@ final class TwinSettingsChoiceTile: NSView {
 /// accent's 1.5 pt ring. Changes show at once (no animation today).
 @MainActor
 final class TwinSettingsChoiceTileBackground {
-  private let fill = TwinSetupLayers.quiet(CAShapeLayer())
-  private let edge = TwinSetupLayers.quiet(CAShapeLayer())
+  private let fill = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let edge = TwinSetupLayers.quiet(TwinStillShapeLayer())
 
   init() {
     fill.shadowColor = NSColor.black.cgColor
@@ -467,8 +467,8 @@ final class TwinSettingsChoiceTileBackground {
 @MainActor
 final class TwinSettingsChoiceCheck: NSView {
   private let app: AppState
-  private let disc = TwinSetupLayers.quiet(CAShapeLayer())
-  private let glyph = TwinSetupLayers.quiet(CALayer())
+  private let disc = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let glyph = TwinSetupLayers.quiet(TwinStillLayer())
 
   init(app: AppState) {
     self.app = app
@@ -514,12 +514,12 @@ final class TwinSettingsChoiceCheck: NSView {
 final class TwinLookSwatch: NSView {
   private let app: AppState
   private let look: ColorSchemeSetting
-  private let clip = TwinSetupLayers.quiet(CALayer())
-  private let left = TwinSetupLayers.quiet(CALayer())
-  private let right = TwinSetupLayers.quiet(CALayer())
-  private let gradient = TwinSetupLayers.quiet(CAGradientLayer())
-  private let grain = TwinSetupLayers.quiet(CALayer())
-  private let edge = TwinSetupLayers.quiet(CAShapeLayer())
+  private let clip = TwinSetupLayers.quiet(TwinStillLayer())
+  private let left = TwinSetupLayers.quiet(TwinStillLayer())
+  private let right = TwinSetupLayers.quiet(TwinStillLayer())
+  private let gradient = TwinSetupLayers.quiet(TwinStillGradientLayer())
+  private let grain = TwinSetupLayers.quiet(TwinStillLayer())
+  private let edge = TwinSetupLayers.quiet(TwinStillShapeLayer())
   private var grainSize: CGSize = .zero
 
   static let light = NSColor(srgbRed: 0.95, green: 0.95, blue: 0.94, alpha: 1)
@@ -621,12 +621,12 @@ final class TwinLookSwatch: NSView {
 final class TwinAppIconPicture: NSView {
   private let light: NSImage?
   private let dark: NSImage?
-  private let clip = TwinSetupLayers.quiet(CALayer())
-  private let lightHalf = TwinSetupLayers.quiet(CALayer())
-  private let darkHalf = TwinSetupLayers.quiet(CALayer())
-  private let lightIcon = TwinSetupLayers.quiet(CALayer())
-  private let darkIcon = TwinSetupLayers.quiet(CALayer())
-  private let edge = TwinSetupLayers.quiet(CAShapeLayer())
+  private let clip = TwinSetupLayers.quiet(TwinStillLayer())
+  private let lightHalf = TwinSetupLayers.quiet(TwinStillLayer())
+  private let darkHalf = TwinSetupLayers.quiet(TwinStillLayer())
+  private let lightIcon = TwinSetupLayers.quiet(TwinStillLayer())
+  private let darkIcon = TwinSetupLayers.quiet(TwinStillLayer())
+  private let edge = TwinSetupLayers.quiet(TwinStillShapeLayer())
 
   init(light: NSImage?, dark: NSImage?) {
     self.light = light

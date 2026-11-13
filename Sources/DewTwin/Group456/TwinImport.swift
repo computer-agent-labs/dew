@@ -26,8 +26,8 @@ final class TwinSyncBrowserModalView: NSView {
   let importer: ImportSystem
   let flow: ImportFlow
   private var glass: TwinPanelGlass?
-  private let solid = TwinSetupLayers.quiet(CALayer())
-  private let outline = TwinSetupLayers.quiet(CAShapeLayer())
+  private let solid = TwinSetupLayers.quiet(TwinStillLayer())
+  private let outline = TwinSetupLayers.quiet(TwinStillShapeLayer())
   private let content: TwinMigrateBrowserView
   private var closed = false
 
@@ -373,8 +373,8 @@ final class TwinPrefGridTile: NSView {
   private let selected: Bool
   private let cache: CommandImageCache?
   private let action: () -> Void
-  private let tint = CALayer()
-  private let icon = CALayer()
+  private let tint = TwinStillLayer()
+  private let icon = TwinStillLayer()
   private let title = NSTextField(wrappingLabelWithString: "")
   private let text = NSTextField(wrappingLabelWithString: "")
   private let hasText: Bool
@@ -887,8 +887,8 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
 final class TwinImportStartButton: TwinStandardButton {
   private let app: AppState
   private let cache: CommandImageCache?
-  private let tile = CALayer()
-  private let icon = CALayer()
+  private let tile = TwinStillLayer()
+  private let icon = TwinStillLayer()
   private let title = TwinLabel(labelWithString: "")
   private let subtitle = TwinLabel(labelWithString: "")
   private var iconSpec: IconSpec?
@@ -1023,7 +1023,7 @@ final class TwinImportOptionsButton: NSView {
   var action: (() -> Void)?
   private(set) var isEnabled = true
   var open = false { didSet { if open != oldValue { refresh() } } }
-  private let glyph = CALayer()
+  private let glyph = TwinStillLayer()
   private var hovering = false
   private var tracking: NSTrackingArea?
 
@@ -1339,7 +1339,7 @@ final class TwinImportOptionsView: NSView {
   private let app: AppState
   private let importer: ImportSystem
   private let flow: ImportFlow
-  private let fill = CALayer()
+  private let fill = TwinStillLayer()
   private var rows: [NSView] = []
   private var builtKey = ""
   private var observation: TwinObservation?
@@ -1739,9 +1739,9 @@ final class TwinImportExtensionRow: NSView {
   private let app: AppState
   private let item: ImportedExtension
   private let cache: CommandImageCache?
-  private let icon = CALayer()
+  private let icon = TwinStillLayer()
   private let name = TwinLabel(labelWithString: "")
-  private let installedGlyph = CALayer()
+  private let installedGlyph = TwinStillLayer()
   private let installedLabel = TwinLabel(labelWithString: "Installed")
   private let add: TwinSimpleButton?
   private let installed: Bool
@@ -1825,7 +1825,7 @@ final class TwinImportDialogPage: NSView {
   static let width: CGFloat = 220
   private let app: AppState
   private let iconSpec: IconSpec
-  private let icon = CALayer()
+  private let icon = TwinStillLayer()
   private let title = NSTextField(wrappingLabelWithString: "")
   private let text = NSTextField(wrappingLabelWithString: "")
 
@@ -1972,8 +1972,8 @@ final class TwinImportFolderGuideView: NSView {
   private let label: NSTextField
   private let dots: TwinStepDots?
   private var arrow: TwinNudgingArrow?
-  private let fill = TwinSetupLayers.quiet(CAShapeLayer())
-  private let edge = TwinSetupLayers.quiet(CAShapeLayer())
+  private let fill = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let edge = TwinSetupLayers.quiet(TwinStillShapeLayer())
   var width: CGFloat? { didSet { if width != oldValue { needsLayout = true } } }
   var pointsDown = false { didSet { if pointsDown != oldValue || arrow == nil { makeArrow() } } }
 

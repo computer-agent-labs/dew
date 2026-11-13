@@ -54,8 +54,8 @@ class TwinSetupAppPreview: NSView {
   private let glass: TwinPanelGlass
   /// Magic's tint over the glass, and before macOS 26 the solid glass's 8 % edge.
   private let overGlass = TwinPreviewFlipped()
-  private let tint = CAShapeLayer()
-  private let edge = CAShapeLayer()
+  private let tint = TwinStillShapeLayer()
+  private let edge = TwinStillShapeLayer()
   private let windowView: TwinPreviewWindow
   private var applied: IntroRevealState?
 
@@ -575,13 +575,13 @@ final class TwinPreviewWindow: NSView {
         // `.aspectRatio(contentMode: .fill)` in the area, from its top.
         let k = max(area.width / image.size.width, area.height / image.size.height)
         let w = image.size.width * k, h = image.size.height * k
-        let picture = d.layers.layer("page.image.picture", in: clip, frame: CGRect(x: (area.width - w) / 2, y: 0, width: w, height: h)) { CALayer() }
+        let picture = d.layers.layer("page.image.picture", in: clip, frame: CGRect(x: (area.width - w) / 2, y: 0, width: w, height: h)) { TwinStillLayer() }
         d.layers.contents(picture, TwinPreviewInk.asset(asset, image: image, points: CGSize(width: w, height: h), appearance: d.appearance, scale: d.ink))
         picture.contentsGravity = .resize
         picture.minificationFilter = .trilinear
       }
     case .newPage:
-      let backdrop = d.layers.layer("page.new", in: card, frame: area) { CAGradientLayer() }
+      let backdrop = d.layers.layer("page.new", in: card, frame: area) { TwinStillGradientLayer() }
       TwinPreviewNewPage.paint(backdrop, look: NewPageBackdrop.pick(on: Date()).look(dark: t.dark), size: area.size)
     }
   }
@@ -846,7 +846,7 @@ enum TwinPreviewFavicon {
       }
     }
     let picture = d.layers.layer("\(key).image", in: box, frame: CGRect(x: (size - inner) / 2, y: (size - inner) / 2, width: inner, height: inner),
-                                 opacity: opacity) { CALayer() }
+                                 opacity: opacity) { TwinStillLayer() }
     d.layers.contents(picture, contents)
     picture.contentsGravity = .resize
     picture.minificationFilter = .trilinear
@@ -892,8 +892,8 @@ enum TwinPreviewCarvedCard {
     let path = TwinShapes.continuous(local, radius: cornerRadius)
     let body = d.shape(key, in: parent, frame: frame, path: path, fill: fill)
     let inner: CALayer = d.layers.layer("\(key).inner", in: body, frame: local) { () -> CALayer in
-      let layer = CALayer()
-      layer.mask = CAShapeLayer()
+      let layer = TwinStillLayer()
+      layer.mask = TwinStillShapeLayer()
       return layer
     }
     if let mask = inner.mask as? CAShapeLayer {
@@ -917,8 +917,8 @@ enum TwinPreviewStroke {
   static func gradient(_ key: String, in parent: CALayer, frame: CGRect, cornerRadius: CGFloat, lineWidth: CGFloat, colors: [NSColor],
                        d: TwinPreviewDraw) -> CAGradientLayer {
     let layer: CAGradientLayer = d.layers.layer(key, in: parent, frame: frame) { () -> CAGradientLayer in
-      let gradient = CAGradientLayer()
-      let mask = CAShapeLayer()
+      let gradient = TwinStillGradientLayer()
+      let mask = TwinStillShapeLayer()
       mask.fillColor = nil
       mask.strokeColor = NSColor.black.cgColor
       gradient.mask = mask
@@ -1009,7 +1009,7 @@ final class TwinPreviewFlipped: NSView {
 /// holds it, its top left at the view's.
 @MainActor
 final class TwinPreviewCanvas: NSView {
-  let content = CALayer()
+  let content = TwinStillLayer()
   var scale: CGFloat = 1 { didSet { if scale != oldValue { needsLayout = true } } }
 
   override init(frame: NSRect) {
@@ -1050,7 +1050,7 @@ final class TwinPreviewGlassPane: NSView {
   }
 
   private let shadowView = TwinPreviewFlipped()
-  private let shadowLayer = CALayer()
+  private let shadowLayer = TwinStillLayer()
   private var glass: NSView?
   private let fill = TwinPreviewFlipped()
   let canvas = TwinPreviewCanvas()
@@ -1270,13 +1270,13 @@ struct TwinPreviewDraw {
 
   @discardableResult
   func group(_ key: String, in parent: CALayer, frame: CGRect, opacity: CGFloat = 1) -> CALayer {
-    layers.layer(key, in: parent, frame: frame, opacity: opacity) { CALayer() }
+    layers.layer(key, in: parent, frame: frame, opacity: opacity) { TwinStillLayer() }
   }
 
   @discardableResult
   func shape(_ key: String, in parent: CALayer, frame: CGRect, path: CGPath, fill: NSColor?, stroke: NSColor? = nil, lineWidth: CGFloat = 0,
              opacity: CGFloat = 1) -> CAShapeLayer {
-    let shape: CAShapeLayer = layers.layer(key, in: parent, frame: frame, opacity: opacity) { CAShapeLayer() }
+    let shape: CAShapeLayer = layers.layer(key, in: parent, frame: frame, opacity: opacity) { TwinStillShapeLayer() }
     layers.path(shape, path)
     layers.color(shape, "fillColor", fill.map { cg($0) })
     layers.color(shape, "strokeColor", stroke.map { cg($0) })
@@ -1288,7 +1288,7 @@ struct TwinPreviewDraw {
   @discardableResult
   func ink(_ key: String, _ drawn: TwinPreviewInk.Drawn?, in parent: CALayer, origin: CGPoint, opacity: CGFloat = 1) -> CALayer? {
     guard let drawn else { return nil }
-    let layer = layers.layer(key, in: parent, frame: CGRect(origin: origin, size: drawn.size), opacity: opacity) { CALayer() }
+    let layer = layers.layer(key, in: parent, frame: CGRect(origin: origin, size: drawn.size), opacity: opacity) { TwinStillLayer() }
     layers.contents(layer, drawn.image)
     layer.contentsScale = drawn.scale
     // Unscaled while a change moves its frame (the old text and the new crossfade in place, as SwiftUI's).
@@ -1327,7 +1327,7 @@ enum TwinPreviewInk {
 
     /// A layer showing it, its top left at `origin`.
     func layer(origin: CGPoint) -> CALayer {
-      let layer = CALayer()
+      let layer = TwinStillLayer()
       layer.frame = CGRect(origin: origin, size: size)
       layer.contents = image
       layer.contentsScale = scale

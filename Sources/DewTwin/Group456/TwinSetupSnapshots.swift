@@ -317,7 +317,7 @@ final class TwinSetupStandInDesktop: NSView {
   private static let wallpaper: NSImage? = ["Mac Purple.heic", "Mac Purple.png"].lazy
     .compactMap { NSImage(contentsOfFile: "/System/Library/Desktop Pictures/\($0)") }.first
 
-  private let picture = CALayer()
+  private let picture = TwinStillLayer()
   private let fallback: TwinStandInDesktop?
 
   override init(frame frameRect: NSRect) {

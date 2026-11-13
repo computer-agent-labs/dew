@@ -74,14 +74,14 @@ enum TwinPermissionGuideSnapshots {
 @MainActor
 final class TwinStandInSettingsView: NSView {
   let pane: TwinPermissionGuideSnapshots.StandInPane
-  private let sidebarCard = TwinSetupLayers.quiet(CAShapeLayer())
-  private let searchBox = TwinSetupLayers.quiet(CAShapeLayer())
-  private let searchGlyph = TwinSetupLayers.quiet(CALayer())
+  private let sidebarCard = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let searchBox = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  private let searchGlyph = TwinSetupLayers.quiet(TwinStillLayer())
   private let searchLabel = TwinLabel(labelWithString: "Search")
   private var sidebarRows: [(label: NSTextField, fill: CAShapeLayer)] = []
   private let title = TwinLabel(labelWithString: "")
   private let caption = TwinLabel(labelWithString: "")
-  private let listCard = TwinSetupLayers.quiet(CAShapeLayer())
+  private let listCard = TwinSetupLayers.quiet(TwinStillShapeLayer())
   private var rows: [(icon: CALayer, label: NSTextField, track: CAShapeLayer, knob: CAShapeLayer, dew: Bool)] = []
   private let plusMinus = TwinLabel(labelWithString: "+   −")
   private let note = TwinLabel(labelWithString: "stand-in for System Settings")
@@ -122,7 +122,7 @@ final class TwinStandInSettingsView: NSView {
       let label = TwinLabel(labelWithString: name)
       label.font = .systemFont(ofSize: 12.5)
       label.textColor = name == "Privacy & Security" ? .white : .labelColor
-      let fill = TwinSetupLayers.quiet(CAShapeLayer())
+      let fill = TwinSetupLayers.quiet(TwinStillShapeLayer())
       layer?.addSublayer(fill)
       addSubview(label)
       sidebarRows.append((label, fill))
@@ -137,11 +137,11 @@ final class TwinStandInSettingsView: NSView {
     addSubview(caption)
     layer?.addSublayer(listCard)
     for row in appRows {
-      let icon = TwinSetupLayers.quiet(CALayer())
+      let icon = TwinSetupLayers.quiet(TwinStillLayer())
       let label = TwinLabel(labelWithString: row.0)
       label.font = .systemFont(ofSize: 12.5)
-      let track = TwinSetupLayers.quiet(CAShapeLayer())
-      let knob = TwinSetupLayers.quiet(CAShapeLayer())
+      let track = TwinSetupLayers.quiet(TwinStillShapeLayer())
+      let knob = TwinSetupLayers.quiet(TwinStillShapeLayer())
       for l in [icon, track, knob] as [CALayer] { layer?.addSublayer(l) }
       addSubview(label)
       rows.append((icon, label, track, knob, row.1 == "dew"))

@@ -209,7 +209,7 @@ final class TwinDefaultBrowserAlert: NSView {
   }
 
   private static func capsule(_ rect: CGRect, fill: CGColor) -> CALayer {
-    let shape = CAShapeLayer()
+    let shape = TwinStillShapeLayer()
     shape.frame = rect
     shape.path = TwinShapes.continuous(CGRect(origin: .zero, size: rect.size), radius: rect.height / 2)
     shape.fillColor = fill
@@ -219,7 +219,7 @@ final class TwinDefaultBrowserAlert: NSView {
   /// The pointer: `cursorarrow` black-weight white (26 pt) under regular black (22 pt), a soft shadow (black 30 %, r2,
   /// 1 down).
   private static func pointer(at center: CGPoint, appearance: NSAppearance, scale: CGFloat) -> CALayer {
-    let group = CALayer()
+    let group = TwinStillLayer()
     let room: CGFloat = 20
     group.frame = CGRect(x: center.x - room, y: center.y - room, width: 2 * room, height: 2 * room)
     group.shadowColor = NSColor.black.cgColor
@@ -239,20 +239,20 @@ final class TwinDefaultBrowserAlert: NSView {
   /// (r22.5 % of that; 92 % in dark), so a white plate still holds on a white row, with a soft edge (black 14 %,
   /// r size/40 + 0.6, size/60 + 0.3 down).
   static func appIcon(_ image: NSImage?, size: CGFloat, origin: CGPoint, dark: Bool, appearance: NSAppearance, scale: CGFloat) -> CALayer {
-    let group = CALayer()
+    let group = TwinStillLayer()
     group.frame = CGRect(origin: origin, size: CGSize(width: size, height: size))
     group.shadowColor = NSColor.black.cgColor
     group.shadowOpacity = 0.14
     group.shadowRadius = size / 40 + 0.6
     group.shadowOffset = CGSize(width: 0, height: (size / 60 + 0.3) * TwinPreviewShadow.down)
     let plateSize = size * 0.8
-    let plate = CAShapeLayer()
+    let plate = TwinStillShapeLayer()
     plate.frame = CGRect(x: (size - plateSize) / 2, y: (size - plateSize) / 2, width: plateSize, height: plateSize)
     plate.path = TwinShapes.continuous(CGRect(x: 0, y: 0, width: plateSize, height: plateSize), radius: plateSize * 0.225)
     plate.fillColor = NSColor.white.withAlphaComponent(dark ? 0.92 : 1).cgColor
     group.addSublayer(plate)
     if let image {
-      let picture = CALayer()
+      let picture = TwinStillLayer()
       picture.frame = CGRect(x: 0, y: 0, width: size, height: size)
       picture.contents = TwinPreviewInk.picture(image, points: CGSize(width: size, height: size), appearance: appearance, scale: scale)
       picture.contentsGravity = .resize
