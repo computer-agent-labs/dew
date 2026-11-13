@@ -81,7 +81,7 @@ final class TwinAgentEdgeGlow: NSView {
     band.fillColor = nil
     band.lineWidth = 18
     band.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]
-    if let blur = CIFilter(name: "CIGaussianBlur") {
+    if TwinMeasure.coreImage, let blur = CIFilter(name: "CIGaussianBlur") {
       blur.setValue(14.5, forKey: kCIInputRadiusKey)
       band.filters = [blur]
     }

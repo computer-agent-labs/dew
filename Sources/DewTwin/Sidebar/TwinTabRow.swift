@@ -521,7 +521,7 @@ final class TwinTabRow: NSView {
     strike.update(struck && !dragged && !isRenaming, over: title, color: .secondaryLabelColor, baseOpacity: dim, appearance: appearance)
     // `.brightness(!isHighlighted && hovered ? ±0.2 : 0)` on the title, easing 0.1 s: a hovered row's title lightens in
     // dark, darkens in light.
-    if let titleLayer = title.layer {
+    if Self.rowFilters, let titleLayer = title.layer {
       if titleLayer.filters == nil, let filter = CIFilter(name: "CIColorControls") {
         filter.name = "colors"
         filter.setValue(0, forKey: kCIInputBrightnessKey)
@@ -535,6 +535,8 @@ final class TwinTabRow: NSView {
   }
 
   private var isRenaming: Bool { app.sidebar.renamingTabID == tab.id }
+
+  static var rowFilters: Bool { TwinMeasure.coreImage }
 
   /// `tabColor(opaqueAccent: true)`: the sub-page indicator's colour.
   private var opaqueTint: NSColor {
@@ -557,7 +559,7 @@ final class TwinTabRow: NSView {
     let first = faviconActive == nil
     faviconActive = active
     let motion = first ? nil : AnimationPolicy.app(.easeInOut(duration: 0.5))
-    if let filter = faviconSaturation {
+    if Self.rowFilters, let filter = faviconSaturation {
       filter.setValue(active ? 1.1 : 0.2, forKey: kCIInputSaturationKey)
       layer.filters = [filter]
     }

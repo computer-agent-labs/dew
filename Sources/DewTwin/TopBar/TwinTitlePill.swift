@@ -541,7 +541,7 @@ final class TwinTitlePill: NSView {
   private var faviconSaturationWork: DispatchWorkItem?
 
   private func layoutFaviconSaturation(struck: Bool) {
-    guard struck != faviconStruck, let layer = favicon.layer else { return }
+    guard TwinMeasure.coreImage, struck != faviconStruck, let layer = favicon.layer else { return }
     let first = faviconStruck == nil
     faviconStruck = struck
     favicon.layerUsesCoreImageFilters = true
