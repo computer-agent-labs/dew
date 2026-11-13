@@ -1432,10 +1432,24 @@ final class TwinImportOptionsView: NSView {
     (row as? TwinPrefToggleRow)?.height(width: width) ?? (row as? TwinImportProfileRow)?.height ?? 0
   }
 
+  /// A row's height in SwiftUI's sizing pass (`TwinPrefToggleRow.sizingHeight`): what the popover's size comes from.
+  private func sizingHeight(_ row: NSView, width: CGFloat) -> CGFloat {
+    (row as? TwinPrefToggleRow)?.sizingHeight(width: width) ?? (row as? TwinImportProfileRow)?.height ?? 0
+  }
+
+  /// The rows, 14 pt apart, each `height` tall.
+  private func stacked(_ height: (NSView) -> CGFloat) -> CGFloat {
+    rows.enumerated().reduce(CGFloat(0)) { $0 + ($1.offset > 0 ? 14 : 0) + height($1.element) }
+  }
+
   override var fittingSize: NSSize {
     let inner: CGFloat = 320 - 32
-    let h = rows.enumerated().reduce(CGFloat(0)) { $0 + ($1.offset > 0 ? 14 : 0) + rowHeight($1.element, width: inner) }
-    return NSSize(width: 320, height: ceil(h + 32))
+    return NSSize(width: 320, height: ceil(stacked { self.sizingHeight($0, width: inner) } + 32))
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true // the rows' place rounds to the screen's pixel
   }
 
   override func layout() {
@@ -1448,7 +1462,11 @@ final class TwinImportOptionsView: NSView {
     if #available(macOS 26, *) { opacity = app.palette.frameGlassFillOpacity(dark: dark) } else { opacity = 1 }
     fill.backgroundColor = app.palette.background.opacity(opacity).cgColor(in: appearance)
     let inner = bounds.width - 32
-    var y: CGFloat = 16
+    // The rows centred in the popover (taller than they are: see `fittingSize`), on the pixel grid. Shorter than them, they
+    // keep to the top 16 pt and run off the bottom, as before (SwiftUI would spill both ends; the popover is never that short).
+    let scale = window?.backingScaleFactor ?? 2
+    let content = stacked { self.rowHeight($0, width: inner) }
+    var y = max(16, ((bounds.height - content) / 2 * scale).rounded() / scale)
     for (k, row) in rows.enumerated() {
       if k > 0 { y += 14 }
       let h = rowHeight(row, width: inner)
@@ -1574,14 +1592,42 @@ final class TwinPrefToggleRow: NSView {
 
   override var isFlipped: Bool { true }
 
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true // the count's place rounds to the screen's pixel
+  }
+
   private var lineHeight: CGFloat { ceil(title.intrinsicContentSize.height) }
 
-  private func textWidth(_ width: CGFloat) -> CGFloat { max(0, width - 12 - toggle.fittingSize.width) }
+  /// The small switch as SwiftUI lays it out. On macOS 27 that's 44 × 20 (a small NSSwitch's fitting size in a window;
+  /// it draws centred in its 54 × 24 intrinsic frame, which SwiftUI's sizing pass takes), measured in the snapshot pairs;
+  /// a switch off screen reports 54 × 24, so it's not read live. Before 27, the switch's own size, as it was.
+  var switchLayoutSize: CGSize {
+    if #available(macOS 27, *) { return CGSize(width: 44, height: 20) }
+    return toggle.intrinsicContentSize
+  }
 
+  private func textWidth(_ width: CGFloat, switchWidth: CGFloat? = nil) -> CGFloat {
+    max(0, width - 12 - (switchWidth ?? switchLayoutSize.width))
+  }
+
+  /// Its height as laid out: the title line, the subtitle under it (3 pt), the switch on the title line's centre (it may
+  /// reach past the text above or below).
   func height(width: CGFloat) -> CGFloat {
-    let sub = hasSubtitle ? 3 + TwinPermissionGuideContent.height(subtitle, width: textWidth(width)) : 0
-    // The switch on the title line's centre may reach past the text above or below.
-    let switchHalf = toggle.fittingSize.height / 2
+    height(width: width, switchSize: switchLayoutSize)
+  }
+
+  /// Its height in SwiftUI's sizing pass, which takes the switch at AppKit's intrinsic size (54 × 24): taller, and the
+  /// subtitle measured in the narrower width. Today's popover is that tall, its rows laid out at `height(width:)` and
+  /// centred in it (pairs on macOS 27: 28.5 pt over the first row, not 16).
+  func sizingHeight(width: CGFloat) -> CGFloat {
+    height(width: width, switchSize: toggle.intrinsicContentSize)
+  }
+
+  private func height(width: CGFloat, switchSize: CGSize) -> CGFloat {
+    let tw = textWidth(width, switchWidth: switchSize.width)
+    let sub = hasSubtitle ? 3 + TwinPermissionGuideContent.height(subtitle, width: tw) : 0
+    let switchHalf = switchSize.height / 2
     let top = max(0, switchHalf - lineHeight / 2)
     return top + max(lineHeight + sub, lineHeight / 2 + switchHalf)
   }
@@ -1589,15 +1635,19 @@ final class TwinPrefToggleRow: NSView {
   override func layout() {
     super.layout()
     let lh = lineHeight
-    let ts = toggle.fittingSize
-    let top = max(0, ts.height / 2 - lh / 2)
+    let ts = toggle.intrinsicContentSize
+    let top = max(0, switchLayoutSize.height / 2 - lh / 2)
     let tw = textWidth(bounds.width)
     let s = title.intrinsicContentSize
     title.frame = CGRect(x: -2, y: top, width: min(s.width, tw + 4), height: s.height)
     if hasNote {
-      // `HStack(alignment: .firstTextBaseline)`'s spacing.
+      // `HStack(alignment: .firstTextBaseline)`'s spacing, 8 pt after the title's frame: its text's width rounded up to
+      // the pixel, as SwiftUI's `Text` is (the label's own width rounds up to the point, which put the count 0.5 pt right).
+      let scale = window?.backingScaleFactor ?? 2
+      let titleWidth = min(ceil(title.attributedStringValue.size().width * scale) / scale, tw)
       let ns = note.intrinsicContentSize
-      note.frame = CGRect(x: title.frame.maxX - 4 + 8, y: top, width: min(ns.width, max(0, tw - (title.frame.maxX - 4 + 8) + 2)), height: ns.height)
+      let noteX = titleWidth + 8 - 2
+      note.frame = CGRect(x: noteX, y: top, width: min(ns.width, max(0, tw - noteX + 2)), height: ns.height)
     }
     if hasSubtitle {
       let sh = TwinPermissionGuideContent.height(subtitle, width: tw)
