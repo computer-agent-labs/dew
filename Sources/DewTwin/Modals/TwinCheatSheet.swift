@@ -7,8 +7,9 @@ import DewCore
 /// caps (20 pt) in a 92 pt column (110 with split screen). The same commands, filter and order as today's
 /// (`CommandEnvironment.paletteCommands`, `CommandCategory.sections`).
 ///
-/// Not built yet: the switches' tint, the soft top edge of the scroll, the popped-out key shadow's faint layers, Esc leaving the search
-/// field, the " + key" after the split screen shift (`TwinStub`).
+/// The switches take their tint (`TwinAccent`); Esc in the search field leaves it (`.onExitCommand`), as today's.
+///
+/// Not built yet: the soft top edge of the scroll (`TwinStub`).
 @MainActor
 final class TwinCheatSheet: NSView {
   private let env: CommandEnvironment
@@ -50,6 +51,7 @@ final class TwinCheatSheet: NSView {
     search.font = .systemFont(ofSize: 13)
     search.target = self
     search.action = #selector(searchChanged)
+    search.delegate = self
     NotificationCenter.default.addObserver(self, selector: #selector(searchChanged), name: NSControl.textDidChangeNotification, object: search)
     searchBox.addSubview(searchIcon)
     searchBox.addSubview(search)
@@ -62,6 +64,9 @@ final class TwinCheatSheet: NSView {
       _ = self?.env.settings.settings.expertMode
       _ = self?.palette.background
     }, changed: { [weak self] _ in self?.needsLayout = true })
+    // `.softTopScrollEdge()` (`scrollEdgeEffectStyle(.soft, for: .top)` from macOS 26): AppKit sets a scroll edge
+    // effect only through a title bar's or split view's accessory (`preferredScrollEdgeEffectStyle`, macOS 26.1), not on
+    // a plain NSScrollView, and SwiftUI's own is private; drawing one needs today's measured (the `cheatsheetscrolled` scene).
     TwinStub.notBuilt("cheat sheet soft scroll edge")
   }
 
@@ -214,5 +219,14 @@ final class TwinCheatSheet: NSView {
       }
       frame = CGRect(x: 0, y: 0, width: width, height: y + 20)
     }
+  }
+}
+
+// `.onExitCommand { NSApp.keyWindow?.makeFirstResponder(NSApp.keyWindow) }`: Esc in the search field leaves it.
+extension TwinCheatSheet: NSTextFieldDelegate {
+  func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+    guard selector == #selector(NSResponder.cancelOperation(_:)), let window else { return false }
+    window.makeFirstResponder(window)
+    return true
   }
 }
