@@ -3,7 +3,8 @@ import DewCore
 import QuartzCore
 
 // What a setup step puts over the app preview's page or window (Onboarding/SetupPreviewOverlays.swift, in AppKit): Lazy
-// Search over the page (The basics) and macOS's default-browser prompt (Default browser). Each is a view in the preview
+// Search over the page (The basics), macOS's default-browser prompt (Default browser) and, while the real one is up, the
+// note to answer it (`TwinMacOSAskingOverlay`). Each is a view in the preview
 // window's stack (`TwinPreviewWindow`), at its scaled place, its glass a view of its own (`TwinPreviewGlassPane`) with what
 // it shows drawn over the glass's fill in the window's points. The look tiles and the member card are the setup's
 // (`TwinSetupLookThumbnail`, `TwinSetupMemberCard`).
@@ -260,5 +261,132 @@ final class TwinDefaultBrowserAlert: NSView {
       group.addSublayer(picture)
     }
     return group
+  }
+}
+
+/// While macOS's real default-browser prompt is up, over the preview (SetupPreviewOverlays.swift's `MacOSAskingOverlay`,
+/// `SetupPreviewSpec.Overlay.macOSAsking`): the window dimmed (black 35 % dark / 18 % light, in its 16 pt corners; the
+/// window under it blurs, `TwinPreviewWindow`) and in its middle a capsule 54 pt high, 24 pt in (ink dark / paper light,
+/// a 1 pt line of primary at 10 % inside its edge, a shadow of black 40 % / 18 %, r16, 6 down): a 22 pt spinner (72 % of
+/// a circle, a 3 pt round line in mandarin, one turn a second, still with Reduce Motion), 12 pt, "Answer macOS’s prompt"
+/// (22 pt semibold, white 92 % / black 85 %). Its frame is the preview window's; sizes are the window's, scaled.
+@MainActor
+final class TwinMacOSAskingOverlay: NSView {
+  static let text = "Answer macOS’s prompt"
+  private let dim = TwinStillLayer()
+  private let capsuleShadow = TwinStillLayer()
+  private let capsule = TwinStillShapeLayer()
+  private let border = TwinStillShapeLayer()
+  private let canvas = TwinPreviewCanvas()
+  private let spinner = TwinStillShapeLayer()
+  private var label: CALayer?
+  private var drawnKey = ""
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.masksToBounds = true
+    layer?.cornerCurve = .continuous
+    for part in [dim, capsuleShadow, capsule, border] { layer?.addSublayer(part) }
+    addSubview(canvas)
+    spinner.fillColor = nil
+    spinner.lineCap = .round
+    spinner.strokeStart = 0
+    spinner.strokeEnd = 0.72
+    canvas.content.addSublayer(spinner)
+    // Reduce Motion turned on or off while it shows (`@Environment(\.accessibilityReduceMotion)` follows it at once).
+    NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayOptionsChanged),
+                                                      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+  }
+
+  @objc private func displayOptionsChanged() { spin() }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    spin()
+  }
+
+  /// Drawn for the window at `scale` (`ink` pixels per window point).
+  func update(scale: CGFloat, ink: CGFloat) {
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let window = SetupPreviewSpec.windowSize
+    let font = NSFont.systemFont(ofSize: 22, weight: .semibold)
+    let ink22 = dark ? NSColor.white.withAlphaComponent(0.92) : NSColor.black.withAlphaComponent(0.85)
+    let key = "\(ink)|\(dark)"
+    let drawn = TwinPreviewInk.text(Self.text, font: font, color: ink22, appearance: appearance, scale: ink)
+    let textSize = drawn?.size ?? .zero
+    // In window points: the capsule round the spinner and the words, in the window's middle.
+    let width = 24 + 22 + 12 + textSize.width + 24
+    let pill = CGRect(x: (window.width - width) / 2, y: (window.height - 54) / 2, width: width, height: 54)
+    let s = scale
+    let viewPill = CGRect(x: pill.minX * s, y: pill.minY * s, width: pill.width * s, height: pill.height * s)
+
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer?.cornerRadius = 16 * s
+    dim.frame = bounds
+    dim.backgroundColor = NSColor.black.withAlphaComponent(dark ? 0.35 : 0.18).cgColor
+    let path = CGPath(roundedRect: viewPill, cornerWidth: viewPill.height / 2, cornerHeight: viewPill.height / 2, transform: nil)
+    capsuleShadow.frame = bounds
+    capsuleShadow.shadowPath = path
+    capsuleShadow.shadowColor = NSColor.black.cgColor
+    capsuleShadow.shadowOpacity = dark ? 0.4 : 0.18
+    capsuleShadow.shadowRadius = 16 * s
+    capsuleShadow.shadowOffset = CGSize(width: 0, height: 6 * s * TwinPreviewShadow.down)
+    capsule.frame = bounds
+    capsule.path = path
+    capsule.fillColor = (dark ? TwinSetupColors.ink : TwinSetupColors.paper).cgColor
+    // `strokeBorder`: the line inside the edge.
+    let inner = viewPill.insetBy(dx: 0.5 * s, dy: 0.5 * s)
+    border.frame = bounds
+    border.path = CGPath(roundedRect: inner, cornerWidth: inner.height / 2, cornerHeight: inner.height / 2, transform: nil)
+    border.fillColor = nil
+    border.lineWidth = s
+    border.strokeColor = NSColor.labelColor.withAlphaComponent(0.1).cgColor(in: appearance)
+    canvas.frame = bounds
+    canvas.scale = s
+    let box = CGRect(x: pill.minX + 24, y: pill.midY - 11, width: 22, height: 22)
+    spinner.bounds = CGRect(x: 0, y: 0, width: 22, height: 22)
+    spinner.position = CGPoint(x: box.midX, y: box.midY)
+    // SwiftUI's Circle, trimmed: from 3 o'clock, clockwise on screen.
+    let circle = CGMutablePath()
+    circle.addArc(center: CGPoint(x: 11, y: 11), radius: 11, startAngle: 0, endAngle: 2 * .pi, clockwise: false)
+    spinner.path = circle
+    spinner.lineWidth = 3
+    spinner.strokeColor = TwinSetupColors.accent.cgColor(in: appearance)
+    if key != drawnKey {
+      drawnKey = key
+      label?.removeFromSuperlayer()
+      label = drawn?.layer(origin: .zero)
+      if let label { canvas.content.addSublayer(label) }
+    }
+    label?.frame.origin = CGPoint(x: box.maxX + 12, y: pill.midY - textSize.height / 2)
+    CATransaction.commit()
+    spin()
+  }
+
+  /// One turn a second, on the clock (SwiftUI's `TimelineView` turns by the time of day), still with Reduce Motion.
+  private func spin() {
+    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || window == nil {
+      spinner.removeAnimation(forKey: "spin")
+      return
+    }
+    guard spinner.animation(forKey: "spin") == nil else { return }
+    let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+    turn.fromValue = 0
+    turn.toValue = 2 * CGFloat.pi
+    turn.duration = 1
+    turn.repeatCount = .infinity
+    turn.timingFunction = CAMediaTimingFunction(name: .linear)
+    turn.timeOffset = Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1)
+    turn.isRemovedOnCompletion = false
+    spinner.add(turn, forKey: "spin")
   }
 }

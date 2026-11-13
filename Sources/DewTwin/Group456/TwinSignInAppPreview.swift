@@ -8,8 +8,8 @@ import QuartzCore
 //
 // How it's drawn: the window is a tree of Core Animation layers in the window's own points, scaled as a whole (SwiftUI's
 // `scaleEffect`), so the intro's 60/120 Hz reveal only sets layer opacity, transforms and filters. Apple's glass can't sit
-// inside a scaled layer tree, so each glass shape (the new page's search bar, Lazy Search, the toast, macOS's prompt) is a
-// view of its own in the stack at its scaled place, with what it shows drawn above its fill. A spec change is diffed by
+// inside a scaled layer tree, so each glass shape (Lazy Search, the toast, macOS's prompt; the new page's search bar, drawn,
+// goes the same way) is a view of its own in the stack at its scaled place, with what it shows drawn above its fill. A spec change is diffed by
 // identity (SwiftUI's: each part by its place), so what changes moves, recolours, fades in or out on the change's animation
 // (`TwinMotion.current`), as today's does.
 
@@ -214,8 +214,9 @@ enum TwinPreviewShadow {
 /// row (the app's own stoplights, the sidebar toggle, clean-up, Lazy Search), the workspaces (38 pt tiles 44 apart, the
 /// current one lit, then "+"), the applets (two rows of three, `AppletGrid`; an empty place a carved well, or a "+"
 /// waiting for a pick), the workspace's title and pages (folders among them, on their carved cards), the page card (its
-/// top bar and the site's picture, or Dew's new page with its search bar on glass), then what a step marks on it: Lazy
-/// Search over the page, a glass toast ("Imported from Arc"), the rings and their badges, macOS's default-browser prompt.
+/// top bar and the site's picture, or Dew's new page with its search bar), then what a step marks on it: Lazy
+/// Search over the page, a glass toast ("Imported from Arc"), the rings and their badges, macOS's default-browser prompt;
+/// while the real prompt is up, the window blurred under the note to answer it.
 ///
 /// Drawn from its top left at `scale` (SwiftUI's `scaleEffect(scale, anchor: .topLeading)`); its frame is the owner's
 /// (the setup's look tiles clip it). Light or dark as its appearance (`effectiveAppearance`: set `appearance` to draw it
@@ -258,7 +259,8 @@ final class TwinPreviewWindow: NSView {
   /// The page card in the window.
   static let pageFrame = CGRect(x: 316, y: 9, width: 556, height: 843)
 
-  // The stack, bottom to top.
+  // The stack, bottom to top, in `stage` (what blurs while macOS asks); the asking note over it.
+  private let stage = TwinPreviewFlipped()
   private let base = TwinPreviewCanvas()
   private var bar: TwinPreviewGlassPane?
   private let veil = TwinPreviewCanvas()
@@ -266,6 +268,8 @@ final class TwinPreviewWindow: NSView {
   private var toast: TwinPreviewGlassPane?
   private let marks = TwinPreviewCanvas()
   private var alert: TwinDefaultBrowserAlert?
+  private var asking: TwinMacOSAskingOverlay?
+  private var blurGeneration = 0
 
   private let layers = TwinPreviewLayers()
   private var targets: [(part: IntroPart, layer: CALayer)] = []
@@ -279,7 +283,10 @@ final class TwinPreviewWindow: NSView {
     self.spec = spec
     super.init(frame: .zero)
     wantsLayer = true
-    for canvas in [base, veil, marks] { addSubview(canvas) }
+    stage.wantsLayer = true
+    stage.layerUsesCoreImageFilters = true
+    addSubview(stage)
+    for canvas in [base, veil, marks] { stage.addSubview(canvas) }
   }
 
   @available(*, unavailable)
@@ -332,6 +339,8 @@ final class TwinPreviewWindow: NSView {
 
   override func layout() {
     super.layout()
+    stage.frame = bounds
+    asking?.frame = bounds
     for canvas in [base, veil, marks] {
       canvas.frame = bounds
       canvas.scale = scale
@@ -630,7 +639,7 @@ final class TwinPreviewWindow: NSView {
     CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale)
   }
 
-  /// The new page's search bar, Lazy Search, the toast and macOS's prompt: each a view at its scaled place, made, moved,
+  /// The new page's search bar, Lazy Search, the toast, macOS's prompt and the note while it asks: each a view at its scaled place, made, moved,
   /// or faded out and dropped as the spec says.
   private func placePanes(_ animation: Animation?) {
     let appearance = effectiveAppearance
@@ -638,13 +647,17 @@ final class TwinPreviewWindow: NSView {
     let t = TwinPreviewTheme(dark: dark)
     let motion = AnimationPolicy.app(animation)
 
-    // Dew's new page: the search bar on glass, in the middle of the page under its top bar.
+    // Dew's new page: the search bar in the middle of the page under its top bar. Drawn, not Liquid Glass: the glass
+    // followed a switch between light and dark on its own clock, 0.23–0.35 s after the rest of the preview
+    // (2026-11-12); at rest the glass under the old fill read as the fill's colour, opaque, with a soft shadow (black 30 %
+    // dark / 10 % light, r10, 3 down). This is that.
     if case .newPage = spec.page {
-      let pane = bar ?? insert(TwinPreviewGlassPane(), above: base, animation: motion)
+      let pane = bar ?? insert(TwinPreviewGlassPane(glass: false), above: base, animation: motion)
       bar = pane
       let rect = CGRect(x: Self.pageFrame.minX + (Self.pageFrame.width - 440) / 2, y: Self.pageFrame.minY + 40 + (Self.pageFrame.height - 40 - 60) / 2,
                         width: 440, height: 60)
-      pane.style(cornerRadius: 18, fill: (dark ? TwinPreviewTheme.ink : TwinPreviewTheme.paper).withAlphaComponent(dark ? 0.8 : 0.72), shadow: nil)
+      pane.style(cornerRadius: 18, fill: dark ? TwinPreviewTheme.ink : TwinPreviewTheme.paper,
+                 shadow: TwinPreviewGlassPane.Shadow(opacity: dark ? 0.3 : 0.1, radius: 10, y: 3))
       pane.place(rect, scale: scale, animation: motion)
       pane.draw(ink: inkScale, appearance: appearance) { content, ink in
         guard let glyph = TwinPreviewInk.symbol("magnifyingglass", pointSize: 20, color: t.muted, appearance: appearance, scale: ink) else { return }
@@ -704,11 +717,66 @@ final class TwinPreviewWindow: NSView {
       remove(view, animation: motion)
       alert = nil
     }
+
+    // While macOS's own prompt is up: the window blurs (6 pt, as behind a sheet) under "Answer macOS's prompt", dimmed.
+    // Only then: a blur, even at 0, draws the whole picture offscreen.
+    let asks = spec.overlay == .macOSAsking
+    let radius = 6 * scale
+    if asks {
+      let view = asking ?? insert(TwinMacOSAskingOverlay(), animation: motion)
+      asking = view
+      view.frame = bounds
+      view.update(scale: scale, ink: inkScale)
+    } else if let view = asking {
+      remove(view, animation: motion)
+      asking = nil
+    }
+    applyBlur(asks ? radius : nil, animation: motion)
+  }
+
+  /// The stage's blur: on at `radius` (view points), or off. SwiftUI swaps the sharp window for the blurred one under the
+  /// change's animation (`PreviewBlur`'s two branches crossfading); here the radius moves from 0 on the same curve, then
+  /// the filter goes once it's back to 0.
+  private func applyBlur(_ radius: CGFloat?, animation: Animation?) {
+    guard let layer = stage.layer else { return }
+    // A blur back on before the last fade-out ended keeps the filter (that fade's timer finds a later call).
+    blurGeneration &+= 1
+    let generation = blurGeneration
+    let path = "filters.askingBlur.inputRadius"
+    let current = layer.filters == nil ? nil : layer.value(forKeyPath: path) as? CGFloat
+    if let radius {
+      if current == nil {
+        guard let blur = TwinPreviewInk.blur(animation == nil ? radius : 0) else { return }
+        blur.name = "askingBlur"
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.filters = [blur]
+        CATransaction.commit()
+        if animation == nil { return }
+      } else if current == radius {
+        return
+      }
+      TwinLayerMotion.replace(layer, path, to: radius, animation: animation)
+    } else if current != nil {
+      guard let animation else {
+        layer.filters = nil
+        return
+      }
+      TwinLayerMotion.replace(layer, path, to: CGFloat(0), animation: animation)
+      DispatchQueue.main.asyncAfter(deadline: .now() + animation.duration) { [weak self, weak layer] in
+        guard let self, let layer, self.blurGeneration == generation else { return }
+        layer.filters = nil
+      }
+    }
   }
 
   /// `view` into the stack (SwiftUI's insertion: faded in on the change's animation).
   private func insert<V: NSView>(_ view: V, above: NSView? = nil, below: NSView? = nil, animation: Animation?) -> V {
-    if let above { addSubview(view, positioned: .above, relativeTo: above) } else if let below { addSubview(view, positioned: .below, relativeTo: below) } else { addSubview(view) }
+    if let above { stage.addSubview(view, positioned: .above, relativeTo: above) } else if let below {
+      stage.addSubview(view, positioned: .below, relativeTo: below)
+    } else {
+      addSubview(view)
+    }
     if let animation, let layer = view.layer {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -968,7 +1036,7 @@ enum TwinPreviewWorkspaceIcon {
 
 /// Dew's new page in the preview (SignInAppPreview.swift's `PreviewNewPage`): today's gradient (the new page's own,
 /// `NewPageBackdrop.pick(on:)` in the preview's appearance, drawn as `NewPageBackdropView`: 33 samples so it mixes in sRGB
-/// like CSS), with the search bar on glass over it (`TwinPreviewWindow`'s pane). It never touches the palette (the real
+/// like CSS), with the search bar over it (`TwinPreviewWindow`'s pane, drawn). It never touches the palette (the real
 /// new page, `TwinNewPage`, gives it its wallpaper's colours).
 @MainActor
 enum TwinPreviewNewPage {
@@ -1059,18 +1127,19 @@ final class TwinPreviewGlassPane: NSView {
   private var paneShadow: Shadow?
   private var scale: CGFloat = 1
 
-  override init(frame: NSRect) {
-    super.init(frame: frame)
+  /// `glass: false`: the fill alone, drawn (the new page's search bar).
+  init(glass: Bool = true) {
+    super.init(frame: .zero)
     wantsLayer = true
     shadowView.wantsLayer = true
     shadowView.layer?.addSublayer(shadowLayer)
     addSubview(shadowView)
     fill.wantsLayer = true
-    if #available(macOS 26, *) {
+    if glass, #available(macOS 26, *) {
       let view = NSGlassEffectView()
       view.contentView = fill
       addSubview(view)
-      glass = view
+      self.glass = view
     } else {
       addSubview(fill)
     }
