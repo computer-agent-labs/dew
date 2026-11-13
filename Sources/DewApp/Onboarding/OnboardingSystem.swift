@@ -331,8 +331,6 @@ final class OnboardingSystem {
     importFollower = Task { @MainActor [weak self] in
       while !Task.isCancelled {
         guard let self, let flow = self.importFlow, self.model.page == .importData else { return }
-        // The extensions it found: their Web Store pages open behind the setup (once each).
-        if flow.stage == .extensions { self.importer?.requestAllInstalls(flow) }
         let stage = Self.stage(of: flow)
         if self.model.importStage != stage { self.model.importStage = stage }
         if stage == .done { self.updatePath() }
@@ -367,7 +365,6 @@ final class OnboardingSystem {
     if flow.stage == .importing { importer.cancelImport(flow); return }
     if importSummary != nil {
       importer.finishWithoutDeclined(flow)
-      if flow.stage == .extensions { importer.requestAllInstalls(flow) }
       model.importStage = .done
       updatePath()
     } else if flow.problem?.canContinueWithout == true {
@@ -385,7 +382,6 @@ final class OnboardingSystem {
   func leaveImport() {
     if let importer, let flow = importFlow {
       if flow.problem != nil { importer.finishWithoutDeclined(flow) }
-      if flow.stage == .extensions { importer.requestAllInstalls(flow) }
     }
     importFollower?.cancel()
     updatePath()

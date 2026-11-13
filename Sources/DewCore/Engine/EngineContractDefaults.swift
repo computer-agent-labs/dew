@@ -64,8 +64,16 @@ public extension BrowserEngine {
   var canReadPageContent: Bool { false }
 }
 
+public extension ExtensionPromptRequest {
+  var iconFile: URL? { nil }
+  var message: String? { nil }
+}
+
 public extension ExtensionsController {
   var isInstalledListCurrent: Bool { true }
+  func installFromWebStore(_ id: String, manifest: String, name: String) async -> (installed: Bool, result: String) {
+    (false, "unsupported")
+  }
   var onExtensionPrompt: (@MainActor (any ExtensionPromptRequest) -> Void)? {
     get { nil }
     set {}

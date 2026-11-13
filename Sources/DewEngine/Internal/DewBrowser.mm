@@ -5746,7 +5746,7 @@ static NSString* DewAXString(id node, NSString* attribute);
       [s2->_engine installWebStoreExtensionInSharedProfile:identifier
                                                   manifest:manifest
                                                       name:name
-                                                completion:^(BOOL installed) {
+                                                completion:^(BOOL installed, NSString*) {
                                                   DewBrowser* s3 = weakSelf;
                                                   if (!s3 || s3->_closed) {
                                                     return;

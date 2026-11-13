@@ -83,6 +83,7 @@ public final class RightPanelState {
       if !changingExtensionSidePanel, case .modal(.extensionSidePanel(let id)) = oldValue, sideViewType != oldValue {
         extensionSidePanelLeft(id)
       }
+      if sideViewType != oldValue { leftSideView = (oldValue, Date()) }
       if persists { ShellDefaults.set(persistedSideViewType.rawValue, defaults, DefaultsKey.sideViewType) }
       fitToWindow()
     }
@@ -196,6 +197,14 @@ public final class RightPanelState {
   /// trails an open by `openStepDelay`, so a toggle pressed in between read the panel as closed and opened it again.
   public var isShowingOrOpening: Bool { showing || pendingOpen != nil }
 
+  /// When the panel last closed (or an open was called off): its content still draws while the card shrinks, so what
+  /// it showed is held a moment longer (`DewAgentChatController.quotesReading`).
+  @ObservationIgnored public private(set) var closedAt: Date?
+
+  /// The side view the panel last switched away from, and when: the old one fades out under the new one, so what it
+  /// showed is held a moment longer too.
+  @ObservationIgnored public private(set) var leftSideView: (type: SideViewType, at: Date)?
+
   /// Toggles the requested state, including an open whose delayed width step has not run yet.
   /// Two inputs delivered in one run-loop pass cancel rather than scheduling another open.
   public func toggleShowing() {
@@ -259,6 +268,7 @@ public final class RightPanelState {
     guard showing != newValue else {
       if wasOpening && !newValue {
         contentWidth = storedWidth
+        closedAt = Date()
       }
       return
     }
@@ -273,6 +283,7 @@ public final class RightPanelState {
     } else {
       applyWidth(0, updatesContent: false)
       contentCollapsePending = true
+      closedAt = Date()
     }
   }
 

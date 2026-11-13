@@ -77,10 +77,14 @@ extension DewAccountSuites {
     let locator = importer.locator, keys = importer.keyProvider
     importer.locator = BrowserImportLocator(homeDirectory: home)
     importer.keyProvider = keychain
+    // Its extension installs for pretend (no store, nothing installed).
+    importer.webStore = E2EScriptedWebStore()
     let directory = existing ?? FileManager.default.temporaryDirectory.appendingPathComponent("dew-setup-e2e-\(UUID().uuidString)")
     ctx.onCleanup {
       importer.locator = locator
       importer.keyProvider = keys
+      importer.webStore = nil
+      for ext in importer.inlineFlow?.extensions ?? [] { commands.extensions?.model.cancelExpectedInstall(ext.id) }
       importer.inlineFlow = nil
       try? FileManager.default.removeItem(at: home)
       try? FileManager.default.removeItem(at: directory)
@@ -169,12 +173,12 @@ extension DewAccountSuites {
       let continueFrame = try await ctx.visibleControl("setup.primary", in: w, "Continue with Arc")
       await E2EInput.click(at: NSPoint(x: continueFrame.midX, y: continueFrame.midY), in: w)
 
-      // What comes over: Arc's rows, extensions unticked, the main action in the same place.
+      // What comes over: Arc's rows, all ticked (extensions too), the main action in the same place.
       _ = try await ctx.visibleControl("setup.page.import.what", in: w, "what comes over")
       let flow = try ctx.unwrap(setup.importFlow, "the import's flow")
       _ = try await ctx.visibleControl("setup.importItem.spaces", in: w, "Spaces → Workspaces")
       ctx.expectEqual(setup.importRows.first { $0.id == "spaces" }?.count, "3", "Arc's three spaces counted")
-      ctx.expect(!flow.selectedTypes.contains(.extensions) && flow.selectedTypes.contains(.session), "the sidebar ticked, extensions not")
+      ctx.expect(flow.selectedTypes.contains(.extensions) && flow.selectedTypes.contains(.session), "the sidebar ticked, extensions too")
       ctx.expectEqual(flow.upcomingPrompts.first, .keychain, "the password heads-up comes first")
       _ = try await ctx.visibleControl("setup.importHeadsUp", in: w, "the heads-up before macOS asks")
       let bring = try await ctx.visibleControl("setup.primary", in: w, "Bring it over")
@@ -196,6 +200,13 @@ extension DewAccountSuites {
       ctx.expect(setup.previewSpec.checkBadges && !setup.previewSpec.highlights.isEmpty && setup.previewSpec.page == .newPage,
                  "the preview shows the user's library, its rings and badges green")
       ctx.expect(!setup.model.canGoBack, "no way back from a finished import")
+      // Its extension installs behind the page, which counts it in.
+      let installer = try ctx.unwrap(flow.installer, "its extensions installing")
+      try await ctx.waitUntil("its extension added", timeout: 10) { installer.isFinished }
+      ctx.expectEqual(setup.importRows.first { $0.id == "extensions" }?.count, "1", "the Extensions row counts it")
+      await ctx.sleep(0.4) // the page shows the count
+      ctx.expect(!(app.commandSystem?.env.context.tabs ?? []).contains { $0.url?.host == "chromewebstore.google.com" },
+                 "no store page behind the setup")
       // The page before fades out with its chevron.
       try await ctx.waitUntil("the chevron goes once it's done", timeout: 3) { E2EViewFrames.frame("setup.back", in: w) == nil }
       ctx.capture(w, "setup-import-done")

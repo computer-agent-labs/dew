@@ -488,6 +488,10 @@ public final class LazySearchModel {
       // reads as.
       askDew(help: true)
 
+    case .report(let code):
+      finish()
+      env.modals.present(.reports(code: code))
+
     case .copyAnswer(let text):
       finish()
       ctx.copyToPasteboard(text)

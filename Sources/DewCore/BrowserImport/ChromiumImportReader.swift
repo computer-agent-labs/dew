@@ -103,7 +103,9 @@ public enum ChromiumImportReader {
     let settings = extensionSettings(profile: profile)
     var result: [ImportedExtension] = []
     for id in ids where !builtInExtensionIDs.contains(id) {
+      var enabled = true
       if let entry = settings[id] {
+        enabled = isEnabled(entry)
         if entry["was_installed_by_default"] as? Bool == true || entry["was_installed_by_oem"] as? Bool == true { continue }
         if let location = entry["location"] as? Int, location != 1 { continue } // 1 = INTERNAL (Web Store)
         if let state = entry["state"] as? Int, state == 2 { continue } // uninstalled, pending cleanup
@@ -119,9 +121,28 @@ public enum ChromiumImportReader {
       // Another store's (Edge Add-ons, Opera's add-ons) or the browser's own: not on the Chrome Web Store by this id.
       if let update = manifest["update_url"] as? String, !isWebStoreUpdateURL(update) { continue }
       let name = localized(manifest["name"] as? String ?? id, manifest: manifest, directory: versionDirectory)
-      result.append(ImportedExtension(id: id, name: name, iconFile: iconFile(manifest: manifest, directory: versionDirectory)))
+      result.append(ImportedExtension(id: id, name: name, iconFile: iconFile(manifest: manifest, directory: versionDirectory),
+                                      manifest: installManifest(manifest), isEnabled: enabled))
     }
     return result
+  }
+
+  /// Off in the browser: Chrome keeps why in `disable_reasons` (a list of reasons since Chrome 130, a bit mask before;
+  /// none or 0 when it's on), and older versions kept `state` 0 (off) / 1 (on).
+  static func isEnabled(_ entry: [String: Any]) -> Bool {
+    if let reasons = entry["disable_reasons"] as? [Any] { return reasons.isEmpty }
+    if let mask = entry["disable_reasons"] as? Int { return mask == 0 }
+    if let state = entry["state"] as? Int { return state != 0 }
+    return true
+  }
+
+  /// The manifest the store's install call gets: the profile's, without the `key` Chrome writes into installed copies
+  /// (the store's own manifests have none).
+  static func installManifest(_ manifest: [String: Any]) -> String? {
+    var manifest = manifest
+    manifest["key"] = nil
+    guard let data = try? JSONSerialization.data(withJSONObject: manifest, options: [.sortedKeys]) else { return nil }
+    return String(data: data, encoding: .utf8)
   }
 
   /// The Chrome Web Store's update service, which every extension installed from it names in its manifest.

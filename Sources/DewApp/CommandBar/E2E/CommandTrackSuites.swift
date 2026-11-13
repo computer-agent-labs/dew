@@ -773,15 +773,20 @@ final class CommandTrackSuites: E2ESuiteProvider {
 
       Self.addExtensionActionTests(s, requires: web)
 
-      s.test("import: fixture Chrome profile → history, Favorites workspace, extension offer", timeout: 90, requires: [.shellDriver, .commandDriver]) { ctx in
+      s.test("import: fixture Chrome profile → history, Favorites workspace, its extension added", timeout: 90,
+             requires: [.shellDriver, .commandDriver]) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
         let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
         let home = try FixtureChromeHome.make()
         let originalLocator = importer.locator
         importer.locator = BrowserImportLocator(homeDirectory: home)
+        let store = E2EScriptedWebStore()
+        importer.webStore = store
         ctx.onCleanup {
           importer.locator = originalLocator
+          importer.webStore = nil
+          system.extensions?.model.cancelExpectedInstall(FixtureChromeHome.extensionID)
           try? FileManager.default.removeItem(at: home)
         }
         let historyBefore = system.env.context.historyEntries().count
@@ -804,14 +809,20 @@ final class CommandTrackSuites: E2ESuiteProvider {
           flow.selectedTypes = [.history, .bookmarks, .session, .extensions]   // no cookies / passwords: they'd ask for the Keychain
           ctx.expect(flow.upcomingPrompts.isEmpty, "no prompt ahead without cookies / passwords", "\(flow.upcomingPrompts)")
           importer.startImport(flow)
-          try await ctx.waitUntil("extension offer", timeout: 20) { flow.stage == .extensions }
-          await ctx.sleep(0.5)
-          ctx.capture(w, "import-extension-offer")
+          try await ctx.waitUntil("its extensions listed", timeout: 20) { flow.stage == .extensions }
           let summary = try ctx.unwrap(flow.summary, "summary")
           ctx.expectEqual(summary.historyItems, 2, "history items")
           ctx.expectEqual(summary.bookmarks, 3, "bookmarks")
-          ctx.expectEqual(flow.extensions.map(\.name), ["Fixture Helper"], "Web Store extension offered")
+          ctx.expectEqual(flow.extensions.map(\.name), ["Fixture Helper"], "its Web Store extension")
+          ctx.expect(flow.extensions.first?.manifest?.contains("Fixture Helper") == true, "with its manifest for the store's call")
           ctx.expect(flow.promptLog.isEmpty, "no macOS prompt", "\(flow.promptLog)")
+          let installer = try ctx.unwrap(flow.installer, "installing by itself")
+          try await ctx.waitUntil("added, with nothing opened or asked", timeout: 10) { installer.isFinished }
+          ctx.expectEqual(installer.items.map(\.state), [.added], "added")
+          ctx.expectEqual(store.installed, [FixtureChromeHome.extensionID], "one store install")
+          ctx.expect(!system.env.context.tabs.contains { $0.url?.host == "chromewebstore.google.com" }, "no store page opened")
+          await ctx.sleep(0.3)
+          ctx.capture(w, "import-extensions-added")
           importer.finishExtensions(flow)
         }
 
@@ -1332,35 +1343,136 @@ final class CommandTrackSuites: E2ESuiteProvider {
         }
       }
 
-      s.test("import: a Web Store page opens once per extension", timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
-        let (_, _, _) = try await ctx.commandTrackShell()
+      s.test("import: extensions install by themselves; one asking for more waits for Dew's prompt", timeout: 90,
+             requires: [.shellDriver, .commandDriver]) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
         let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
         let extensions = try ctx.unwrap(system.extensions, "extensions")
-        // A known password manager that isn't installed (picking it opens its store page).
-        let onePassword = try ctx.unwrap(ExtensionDefaults.passwordManagers.map(\.id).first { extensions.model.info($0) == nil },
-                                         "a password manager that isn't installed")
-        let fixtureID = "aaaabbbbccccddddeeeeffffgggghhhh"
-        let originalPasswordManager = extensions.model.settings.defaultPasswordManager
+        let more = ["Read and change all your data on all websites", "Read your browsing history"]
+        let ids = ["added", "offhere", "gone", "asks", "offline"].map { $0 + String(repeating: "a", count: 32 - $0.count) }
+        let store = E2EScriptedWebStore([ids[2]: .notOnStore, ids[3]: .asksForMore(more), ids[4]: .unreachable])
+        importer.webStore = store
+        @MainActor func storePages(_ id: String) -> [TabSummary] {
+          system.env.context.tabs.filter { $0.url?.host == "chromewebstore.google.com" && $0.url?.path.contains(id) == true }
+        }
         ctx.onCleanup {
-          extensions.model.setDefaultPasswordManager(originalPasswordManager)
-          extensions.pendingDefaultIDs.remove(onePassword)
+          importer.webStore = nil
+          for id in ids { extensions.model.cancelExpectedInstall(id) }
+          for tab in storePages(ids[4]) {
+            system.env.context.closeTab(tab.id, source: .commandLine, stackUndo: false, userInitiated: true, canUndo: false)
+          }
           importer.dismiss()
+          // Its toasts (bottom centre) would sit over the next test's window for 2.5 s.
+          for id in ["browserImport.done", "browserImport.extensions"] { system.env.context.dismissToast(id: id) }
         }
-        @MainActor func storePages(_ id: String) -> Int {
-          system.env.context.tabs.filter { $0.url?.host == "chromewebstore.google.com" && $0.url?.path.contains(id) == true }.count
+        let flow = ImportFlow(presetTypes: nil)
+        flow.browser = .chrome
+        flow.extensions = [
+          ImportedExtension(id: ids[0], name: "Tab Notes", manifest: "{}"),
+          ImportedExtension(id: ids[1], name: "Reading Ruler", manifest: "{}", isEnabled: false),
+          ImportedExtension(id: ids[2], name: "Old Helper", manifest: "{}"),
+          ImportedExtension(id: ids[3], name: "Page Marker", manifest: "{}"),
+          ImportedExtension(id: ids[4], name: "Color Picker", manifest: "{}"),
+        ]
+        try await ctx.step("they install one by one, behind the list") {
+          importer.installExtensions(flow)
+          flow.stage = .extensions
+          importer.show(flow)
+          let installer = try ctx.unwrap(flow.installer, "installing")
+          _ = try await ctx.visibleControl("import.extensions.list", in: w, "the list", timeout: 5)
+          try await ctx.waitUntil("the first one adding", timeout: 5) { installer.items.first?.state == .adding }
+          ctx.capture(w, "import-extensions-adding")
+          try await ctx.waitUntil("all tried", timeout: 20) { installer.handledCount == installer.total }
+          ctx.expectEqual(installer.items.map(\.state), [.added, .added, .notOnStore, .needsApproval(more), .storePage], "states")
+          ctx.expectEqual(installer.shown.map(\.ext.name), ["Tab Notes", "Reading Ruler", "Page Marker", "Color Picker"],
+                          "the one not on the store has no row")
+          ctx.expectEqual(installer.total, 4, "nor is it counted")
+          ctx.expectEqual(store.installed, [ids[0], ids[1]], "the two installed so far, the one asking for more not yet")
+          ctx.expectEqual(storePages(ids[4]).count, 1, "the store unreachable: its page, as before")
+          ctx.expect(storePages(ids[2]).isEmpty && storePages(ids[3]).isEmpty, "no page for the others")
+          ctx.expectEqual(extensions.pendingPrompt == nil, true, "nothing asked while the list is up")
+          await ctx.sleep(0.4)
+          ctx.capture(w, "import-extensions-list")
         }
-        try await ctx.step("picking the same password manager twice, then importing it") {
-          extensions.setDefaultPasswordManager(onePassword)
-          extensions.setDefaultPasswordManager(onePassword)
-          try await ctx.waitUntil("its store page", timeout: 5) { storePages(onePassword) >= 1 }
-          let flow = ImportFlow(presetTypes: nil)
-          flow.extensions = [ImportedExtension(id: onePassword, name: "1Password"), ImportedExtension(id: fixtureID, name: "Fixture Helper")]
-          importer.requestAllInstalls(flow)
-          importer.requestInstall(fixtureID, in: flow, switchToTab: false)
-          await ctx.sleep(0.5)
-          ctx.expectEqual(storePages(onePassword), 1, "one store page for the password manager")
-          ctx.expectEqual(storePages(fixtureID), 1, "one store page for the other extension")
+        try await ctx.step("Done: Dew's prompt asks about the one asking for more; Allow installs it") {
+          let installer = try ctx.unwrap(flow.installer, "installing")
+          importer.finishExtensions(flow)
+          try await ctx.waitUntil("Dew's prompt", timeout: 5) { extensions.pendingPrompt != nil }
+          let request = try ctx.unwrap(extensions.pendingPrompt, "the prompt")
+          ctx.expectEqual(request.extensionName, "Page Marker", "for that extension")
+          ctx.expectEqual(request.lines, more, "listing what's new, in Chrome's words")
+          _ = try await ctx.visibleControl("extension.requestPrompt", in: w, "the prompt", timeout: 5)
+          ctx.capture(w, "import-extensions-asks-for-more")
+          await ctx.sleep(0.6) // the prompt ignores a yes right as it shows
+          extensions.answerExtensionPrompt(allow: true)
+          try await ctx.waitUntil("installed with the current version", timeout: 10) { installer.isFinished }
+          ctx.expectEqual(installer.items[3].state, .added, "added")
+          ctx.expectEqual(store.installedWith[ids[3]], "current:\(ids[3])", "with the store's current manifest")
+          ctx.expectEqual(installer.notAdded.map(\.ext.name), ["Color Picker"], "what didn't come (the one not on the store unnamed)")
+          ctx.expectEqual(ImportSystem.notAddedText(installer.notAdded), "Opened in the Chrome Web Store: Color Picker.", "the toast says so")
+        }
+      }
+
+      s.test("import: extensions left when Dew quit install at the next launch, with the end toast; another account's are dropped",
+             timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in
+        _ = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let importer = try ctx.unwrap(system.importer, "ImportSystem wired")
+        let extensions = try ctx.unwrap(system.extensions, "extensions")
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app")
+        let ids = ["resumeon", "resumeoff"].map { $0 + String(repeating: "b", count: 32 - $0.count) }
+        let store = E2EScriptedWebStore()
+        importer.webStore = store
+        let setupWasShowing = importer.setupIsShowing
+        ctx.onCleanup {
+          importer.webStore = nil
+          importer.setupIsShowing = setupWasShowing
+          PendingExtensionInstalls.clear(in: importer.defaults)
+          for id in ids { extensions.model.cancelExpectedInstall(id) }
+          system.env.context.dismissToast(id: "browserImport.extensions")
+        }
+        func record(account: String, date: Date = Date()) -> PendingExtensionInstalls {
+          PendingExtensionInstalls(account: account, items: [
+            .init(id: ids[0], name: "Tab Notes", iconPath: nil, manifest: "{}", isEnabled: true, defaultPick: false),
+            .init(id: ids[1], name: "Reading Ruler", iconPath: nil, manifest: "{}", isEnabled: false, defaultPick: false),
+          ], date: date)
+        }
+        try await ctx.step("another account's record: dropped, nothing installs") {
+          PendingExtensionInstalls.clear(in: importer.defaults)
+          let other = record(account: importer.accountKey + "-another")
+          importer.defaults.set(try JSONEncoder().encode(other), forKey: PendingExtensionInstalls.key)
+          importer.resumeExtensionInstalls()
+          ctx.expect(importer.resumedInstaller == nil, "not resumed")
+          ctx.expect(PendingExtensionInstalls.load(from: importer.defaults) == nil, "the record is dropped")
+          await ctx.sleep(0.6)
+          ctx.expect(store.installed.isEmpty, "nothing installed", "\(store.installed)")
+        }
+        try await ctx.step("this account's, a week old: dropped") {
+          let old = record(account: importer.accountKey, date: Date().addingTimeInterval(-8 * 86_400))
+          importer.defaults.set(try JSONEncoder().encode(old), forKey: PendingExtensionInstalls.key)
+          importer.resumeExtensionInstalls()
+          ctx.expect(importer.resumedInstaller == nil, "not resumed")
+          ctx.expect(PendingExtensionInstalls.load(from: importer.defaults) == nil, "the record is dropped")
+        }
+        try await ctx.step("this account's: they install behind the setup, each landing as it would have; the toast waits for it") {
+          importer.setupIsShowing = { true }
+          importer.defaults.set(try JSONEncoder().encode(record(account: importer.accountKey)), forKey: PendingExtensionInstalls.key)
+          importer.resumeExtensionInstalls()
+          let installer = try ctx.unwrap(importer.resumedInstaller, "resumed")
+          ctx.expectEqual(installer.items.map(\.landsOn), [true, false], "on, and off as in the other browser")
+          try await ctx.waitUntil("both tried", timeout: 10) { installer.isFinished }
+          await ctx.sleep(1.5)
+          ctx.expect(!app.toasts.visibleToasts.contains { $0.id == "browserImport.extensions" }, "no toast over the setup")
+          importer.setupIsShowing = { false }
+          try await ctx.waitUntil("the toast once the setup is done", timeout: 5) {
+            app.toasts.visibleToasts.contains { $0.id == "browserImport.extensions" }
+          }
+          ctx.expectEqual(store.installed, ids, "installed in turn")
+          ctx.expect(PendingExtensionInstalls.load(from: importer.defaults) == nil, "the record is dropped once done")
+          ctx.expect(importer.resumedInstaller == nil, "let go")
+          let toast = app.toasts.visibleToasts.first { $0.id == "browserImport.extensions" }
+          ctx.expectEqual(toast?.title, "Added 2 extensions", "the import's end toast")
         }
       }
 
@@ -1586,6 +1698,7 @@ extension E2EContext {
 /// bookmark, a session with one window, one Web Store extension.
 enum FixtureChromeHome {
   static let safeStoragePassword = "e2e-fixture-safe-storage"
+  static let extensionID = "aaaabbbbccccddddeeeeffffgggghhhh"
 
   static func make(withSecrets: Bool = false) throws -> URL {
     let fm = FileManager.default

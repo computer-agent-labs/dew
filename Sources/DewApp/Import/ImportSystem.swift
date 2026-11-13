@@ -7,7 +7,7 @@ import SwiftUI
 /// the browser grid, the "Import from {Browser}" step with its profile / data-type options, the macOS permissions it
 /// needs (Safari's folders, authorized in an open panel, else Full Disk Access; the "access data from …" prompt macOS 27
 /// shows for Chrome, Brave, Edge and Firefox; the Keychain prompt for Chromium cookies and passwords), progress, the
-/// result and the offer to add the same extensions from the Chrome Web Store.
+/// result, and the same Web Store extensions installed by themselves (`installExtensions`).
 ///
 /// `ImportFlow` is the state a UI shows (the modal, onboarding's page, the new setup); `ImportSystem` runs it:
 /// `refreshBrowsers` → `select` → (`allowAccess`) → `startImport` → `retryDeclined` / `finishWithoutDeclined` /
@@ -53,6 +53,15 @@ final class ImportSystem {
   @ObservationIgnored var cancelFolderPanel: @MainActor () -> Void = { ImportFolderPanel.cancel() }
   /// E2E: a fixture home's Chrome / Brave / Edge / Firefox folder counts as kept by macOS, like the real one.
   @ObservationIgnored var treatsFixtureHomeAsProtected = false
+  /// The store behind an import's extension installs; nil: the engine's (`EngineWebStoreInstaller`). E2E: scripted.
+  @ObservationIgnored var webStore: (any WebStoreInstalling)?
+  /// The open account's data folder ("" where the Mac's data isn't divided): an import's unfinished extension installs
+  /// resume only for it (`resumeExtensionInstalls`).
+  @ObservationIgnored var accountKey = ""
+  /// The setup is on screen (`AppState.onboarding`): a resumed install run's prompt and toast wait for it to be done.
+  @ObservationIgnored var setupIsShowing: () -> Bool = { false }
+  /// The installs a launch picked up (`resumeExtensionInstalls`), kept until they're done.
+  @ObservationIgnored var resumedInstaller: ImportExtensionInstaller?
 
   // MARK: App hooks
 
@@ -789,23 +798,31 @@ final class ImportSystem {
     complete(flow, summary: flow.summary!, presentOffer: !modalClosed)
   }
 
-  /// The import is over: offer the extensions, or close and say what came in.
+  /// The import is over: its extensions start installing (the modal lists them as they come in; the setup's row counts
+  /// them), or it closes and says what came in.
   private func complete(_ flow: ImportFlow, summary: BrowserImportSummary, presentOffer: Bool = true) {
     let installed = Set((commands.extensions?.model.installed ?? []).map(\.id))
     let offered = summary.extensions.filter { !installed.contains($0.id) }
-    if !offered.isEmpty, presentOffer {
+    if !offered.isEmpty {
       flow.extensions = offered
+      installExtensions(flow)
+    }
+    if !offered.isEmpty, presentOffer, !flow.inline {
       flow.stage = .extensions
-      if !flow.inline, !isShowing(flow) {
-        carriedFlow = flow
-        env.modals.present(.syncBrowserView(importTypes: flow.presetTypes?.map(\.migrationType)), keyboardShortcut: false)
-      }
+      show(flow)
       return
     }
     flow.stage = .finished
     close(flow)
     // The setup's page says what came in itself.
     if !flow.inline { showToast(for: summary, problem: ImportProblem(summary: summary)) }
+  }
+
+  /// Puts the flow's modal up again (its view not built yet: carried into the presentation), unless it's showing.
+  func show(_ flow: ImportFlow) {
+    guard !flow.inline, !isShowing(flow) else { return }
+    carriedFlow = flow
+    env.modals.present(.syncBrowserView(importTypes: flow.presetTypes?.map(\.migrationType)), keyboardShortcut: false)
   }
 
   /// The flow is still on screen (its modal, or the page hosting it): a permission step that ends after the user closed
@@ -848,6 +865,8 @@ final class ImportSystem {
                                    subtitle: [reason, "Nothing was imported."].compactMap { $0 }.joined(separator: " "),
                                    icon: "xmark.circle.fill", importance: .critical, sentiment: .negative))
   }
+
+  func isShowingFlow(_ flow: ImportFlow) -> Bool { isShowing(flow) }
 
   private func isShowing(_ flow: ImportFlow) -> Bool {
     guard case .syncBrowserView = env.modals.modal else { return false }
@@ -899,48 +918,15 @@ final class ImportSystem {
 
   static func webStoreURL(_ id: String) -> URL { URL(string: "https://chromewebstore.google.com/detail/\(id)")! }
 
-  func isInstalled(_ id: String) -> Bool { commands.extensions?.model.info(id) != nil }
-
-  /// Opens the extension's Web Store page ("Add to Chrome" there shows Dew's install prompt), once: a page already
-  /// open for it is shown instead of a second one. Imported extensions install disabled (old behaviour); a password
-  /// manager / ad blocker replaces a built-in default, like the old import (that opens its page too, once).
-  func requestInstall(_ extensionID: String, in flow: ImportFlow, switchToTab: Bool = true) {
-    guard flow.requestedExtensionIDs.insert(extensionID).inserted else { return }
-    guard let extensions = commands.extensions else {
-      openWebStorePage(extensionID, switchToTab: switchToTab)
-      return
-    }
-    if extensions.pendingDefaultIDs.contains(extensionID) || extensions.currentPasswordManager == extensionID
-      || extensions.currentAdBlocker == extensionID {
-      // Already picked as the default password manager / ad blocker (onboarding's Preferences): its page, once.
-      openWebStorePage(extensionID, switchToTab: switchToTab)
-    } else if ExtensionDefaults.isPasswordManager(extensionID), extensions.currentPasswordManager == ExtensionDefaults.builtIn {
-      extensions.setDefaultPasswordManager(extensionID)
-    } else if ExtensionDefaults.isAdBlocker(extensionID), extensions.currentAdBlocker == ExtensionDefaults.builtIn {
-      extensions.setDefaultAdBlocker(extensionID)
-    } else {
-      extensions.model.expectInstall(extensionID, scope: .disabled)
-      openWebStorePage(extensionID, switchToTab: switchToTab)
-    }
-  }
-
-  private func openWebStorePage(_ extensionID: String, switchToTab: Bool) {
-    context.openWebStorePage(extensionID, switchToTab: switchToTab)
-  }
-
-  func requestAllInstalls(_ flow: ImportFlow) {
-    let pending = flow.extensions.filter { !isInstalled($0.id) && !flow.requestedExtensionIDs.contains($0.id) }
-    for (index, item) in pending.enumerated() { requestInstall(item.id, in: flow, switchToTab: index == 0) }
-    finishExtensions(flow, opened: pending.count)
-  }
-
-  func finishExtensions(_ flow: ImportFlow, opened: Int? = nil) {
+  /// "Done" on the extensions list: the import closes and says what came in; the extensions still adding go on behind
+  /// (a toast says how it went).
+  func finishExtensions(_ flow: ImportFlow) {
     let summary = flow.summary
     flow.stage = .finished
     close(flow)
-    let count = opened ?? flow.requestedExtensionIDs.count
-    let extensionsNote = count > 0 ? "Opened \(count) Chrome Web Store page\(count == 1 ? "" : "s") — click “Add to Chrome” on each." : nil
-    let subtitle = [summary.flatMap(resultSubtitle), extensionsNote].compactMap { $0 }.joined(separator: "\n")
+    let adding = flow.installer.map { !$0.isFinished } ?? false
+    let note = adding ? "Your extensions are still being added." : nil
+    let subtitle = [summary.flatMap(resultSubtitle), note].compactMap { $0 }.joined(separator: "\n")
     showResultToast(ToastRequest(id: "browserImport.done", title: "Imported from \(summary?.browser.displayName ?? "your browser")",
                                    subtitle: subtitle.isEmpty ? nil : subtitle,
                                    icon: "checkmark.circle.fill", importance: .critical, sentiment: .positive))
@@ -1060,7 +1046,8 @@ final class ImportFlow {
   var promptLog: [ImportPermission] = []
   var showOptions = false
   var extensions: [ImportedExtension] = []
-  var requestedExtensionIDs: Set<String> = []
+  /// Their installs, once the import is over (`ImportSystem.installExtensions`).
+  var installer: ImportExtensionInstaller?
   @ObservationIgnored var cancelFlag: ImportCancelFlag?
   @ObservationIgnored var accessWaiter: Task<Void, Never>?
   /// The run of Safari folder panels going on (`authorizeSafariFolders`).

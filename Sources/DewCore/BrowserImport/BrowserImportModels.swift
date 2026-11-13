@@ -229,7 +229,7 @@ public enum ImportDataType: String, CaseIterable, Sendable, Hashable, Codable {
     case .passwords: return "Passwords"
     case .bookmarks: return "Bookmarks"
     case .session: return "Open tabs"
-    case .extensions: return "Extensions (beta)"
+    case .extensions: return "Extensions"
     }
   }
 
@@ -245,7 +245,7 @@ public enum ImportDataType: String, CaseIterable, Sendable, Hashable, Codable {
     case .cookies: return "Stay signed in to your sites in Dew."
     case .passwords: return "Saved to Dew Keychain, filled in for you."
     case .bookmarks: return "Searchable in Dew, tagged by their folders."
-    case .extensions: return "Added from the Chrome Web Store, off until you turn them on in a workspace."
+    case .extensions: return "Added from the Chrome Web Store, on in every workspace."
     }
   }
 }
@@ -362,10 +362,17 @@ public struct ImportedExtension: Sendable, Equatable, Identifiable {
   public var id: String
   public var name: String
   public var iconFile: URL?
-  public init(id: String, name: String, iconFile: URL? = nil) {
+  /// Its `manifest.json` as the profile has it (Chrome's `key` left out): what Dew hands the store's install call, whose
+  /// check passes when the store's current version asks for no more than this copy did (`ImportExtensionInstaller`).
+  public var manifest: String?
+  /// On in the browser it comes from; one turned off there comes over off.
+  public var isEnabled: Bool
+  public init(id: String, name: String, iconFile: URL? = nil, manifest: String? = nil, isEnabled: Bool = true) {
     self.id = id
     self.name = name
     self.iconFile = iconFile
+    self.manifest = manifest
+    self.isEnabled = isEnabled
   }
 }
 

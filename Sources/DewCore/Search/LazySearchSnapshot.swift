@@ -59,6 +59,37 @@ public struct LazySearchSnapshot: Sendable {
   public var searchEngine: SearchEngine
   /// Settings › AI has Ask Dew on (and "AI"): Lazy Search may list its Ask Dew row.
   public var askDewOn = true
+  /// The person's reports (Help › Your reports), from `ReportsStore`'s copy on the Mac: the bar finds them by title or
+  /// code, with their status.
+  public var reports: [ReportSummary] = []
+
+  public struct ReportSummary: Sendable, Equatable {
+    /// DEW-7K2M, or DEW-12 for a report from before codes (`DewReport.code`).
+    public var code: String
+    public var title: String
+    public var status: String
+    public var isIdea: Bool
+    /// Milliseconds since 1970: newest first.
+    public var createdAt: Double
+    /// The code without "DEW-", uppercased ("7K2M"): what a typed code is matched against.
+    public var codeName: String
+    /// The title, lowercased, tokenised once (the code is matched apart: `LazySearchOptionsBuilder.matchingReports`).
+    public var tokens: SearchTokens
+    /// The bar's copy of the person's reports, each title tokenised once, when the bar opens.
+    static func of(_ reports: [DewReport]) -> [ReportSummary] {
+      reports.map {
+        ReportSummary(code: $0.code, title: $0.title, status: $0.statusTitle(currentBuild: nil), isIdea: $0.kind == .idea,
+                      createdAt: $0.createdAt)
+      }
+    }
+
+    public init(code: String, title: String, status: String, isIdea: Bool, createdAt: Double) {
+      self.code = code; self.title = title; self.status = status; self.isIdea = isIdea; self.createdAt = createdAt
+      let upper = code.uppercased()
+      codeName = upper.hasPrefix("DEW-") ? String(upper.dropFirst(4)) : upper
+      tokens = SearchTokens(title.lowercased())
+    }
+  }
   /// The current workspace's applets, in the tiles' order: ⌥⌘N's bar offers them (`LazySearchAction.applet`).
   public var applets: [TabSummary] = []
   public var walkthroughOnPagesStep: Bool
@@ -194,6 +225,7 @@ public struct LazySearchSnapshot: Sendable {
     let shownIDs = Set(snapshot.workspaces.map(\.id))
     snapshot.folders = ctx.folders.filter { shownIDs.contains($0.workspaceID) }
     snapshot.askDewOn = env.backend?.ai.isOn(.chat) ?? true
+    snapshot.reports = ReportSummary.of(env.backend?.reports.reports ?? [])
     snapshot.applets = ctx.appletIDs.compactMap { ctx.tab($0) }
     snapshot.commandLineKeycaps = env.shortcuts.keycaps(for: .lazySearchCommands)
     return snapshot

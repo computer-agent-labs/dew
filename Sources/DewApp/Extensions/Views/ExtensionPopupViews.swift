@@ -573,8 +573,10 @@ struct ExtensionRequestPromptView: View {
       ContentModalButton(title: "Keep it", role: .mainAction) { [system] in system.answerExtensionPrompt(allow: false) },
       ContentModalButton(title: "Remove", role: .mildDanger, shortcutEnabled: false) { [system] in system.answerExtensionPrompt(allow: true) },
     ]
-    ContentModalCard(title: permissions ? "\(name) asks for more" : "Remove \(name)?", icon: ExtensionPromptLayout.icon(system, request.extensionID),
-                     text: permissions ? (request.lines.isEmpty ? "It asks for new permissions." : "It asks to:") : "It's removed from every workspace.",
+    let icon = request.iconFile.flatMap { NSImage(contentsOf: $0) }.map(ContentModalIcon.image) ?? ExtensionPromptLayout.icon(system, request.extensionID)
+    ContentModalCard(title: permissions ? "\(name) asks for more" : "Remove \(name)?", icon: icon,
+                     text: request.message ?? (permissions ? (request.lines.isEmpty ? "It asks for new permissions." : "It asks to:")
+                                                           : "It's removed from every workspace."),
                      buttons: buttons, contentSpacing: request.lines.isEmpty ? nil : 12) {
       if !request.lines.isEmpty {
         PermissionRowsView(rows: permissions ? ExtensionPromptLayout.rows(request.lines)

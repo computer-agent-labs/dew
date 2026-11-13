@@ -217,6 +217,16 @@ final class CEFExtensionsController: ExtensionsController {
     onChange?()
   }
 
+  func installFromWebStore(_ id: String, manifest: String, name: String) async -> (installed: Bool, result: String) {
+    guard let core = engine?.core else { return (false, "engine gone") }
+    let answer: (Bool, String) = await withCheckedContinuation { c in
+      core.installWebStoreExtension(id, manifest: manifest, name: name) { c.resume(returning: ($0, $1)) }
+    }
+    await refresh()
+    onChange?()
+    return answer
+  }
+
   func loadUnpacked(at url: URL) async throws -> String {
     guard let core = engine?.core else { throw EngineError.failed("engine gone") }
     let (id, error): (String?, String?) = await withCheckedContinuation { c in

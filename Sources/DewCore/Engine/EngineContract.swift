@@ -851,6 +851,10 @@ public enum ExtensionPromptKind: Sendable { case permissions, removal }
   var extensionName: String { get }
   /// Chrome's lines, in its words: the permissions asked for, or who asks to remove it.
   var lines: [String] { get }
+  /// Its icon when Dew doesn't have the extension yet (an import's: the other browser's copy); nil: Dew's or the puzzle.
+  var iconFile: URL? { get }
+  /// The sentence above the lines, when not the usual "It asks to:".
+  var message: String? { get }
   /// Called if Chrome's dialog went away unanswered (the extension's page closed): the app's prompt goes too.
   var onEnd: (@MainActor () -> Void)? { get set }
   /// Allow (permissions) / Remove (removal), or Deny / Cancel.
@@ -960,6 +964,10 @@ public enum ExtensionSidePanelLookup: Sendable, Equatable {
   /// handle to embed, as `openAction(.hosted)` does (nil if it couldn't). Unset → refused.
   var onPopupRequest: (@MainActor (_ extensionID: String, _ tab: any BrowserHandle,
                                    _ open: @escaping @MainActor () async -> (any BrowserHandle)?) -> Bool)? { get set }
+  /// Installs a Chrome Web Store extension by its id with nothing shown (no store page, no prompt), as a real store
+  /// install that updates from the store. `manifest`: its manifest.json (another browser's copy will do: an older
+  /// version matches as long as the current one asks for no permission it lacks). `result` says why when it didn't.
+  func installFromWebStore(_ id: String, manifest: String, name: String) async -> (installed: Bool, result: String)
   /// Extensions a workspace with separate cookies should have active, by its isolated profile id
   /// (`ProfileKind.isolated(id:)`). The engine installs them into that profile from the shared profile's copies
   /// (a Web Store install for store extensions, the same directory for unpacked ones), enables them, disables the

@@ -108,16 +108,29 @@ enum SetupImport {
       rows.append(SetupImportRow(id: "history", types: [.history], symbol: "clock.arrow.circlepath", title: "History",
                                  count: landed(summary?.historyItems ?? 0, .history) ?? counted(.history)))
     }
-    if supported.contains(.extensions) {
+    if supported.contains(.extensions), !noExtensionsCame(flow) {
       rows.append(SetupImportRow(id: "extensions", types: [.extensions], symbol: "puzzlepiece.extension.fill", title: "Extensions",
-                                 count: landed(summary?.extensions.count ?? 0, .extensions) ?? counted(.extensions)))
+                                 count: extensionsCount(flow) ?? landed(summary?.extensions.count ?? 0, .extensions) ?? counted(.extensions)))
     }
     return rows
   }
 
-  /// What the setup ticks when a browser is picked: everything it has but its extensions (their Web Store pages open).
+  /// All tried and none came over (none on the store, or each denied or cut off): no Extensions row rather than "0".
+  static func noExtensionsCame(_ flow: ImportFlow) -> Bool {
+    guard let installer = flow.installer, installer.addedCount == 0, installer.awaitingApproval.isEmpty else { return false }
+    return installer.isFinished || installer.handledCount == installer.total
+  }
+
+  /// Once the import is over its extensions install behind the setup: "Adding 2 of 6…", then how many came in.
+  static func extensionsCount(_ flow: ImportFlow) -> String? {
+    guard let installer = flow.installer else { return nil }
+    if installer.isFinished || installer.handledCount == installer.total { return format(installer.addedCount) }
+    return "Adding \(format(installer.handledCount + 1)) of \(format(installer.total))…"
+  }
+
+  /// What the setup ticks when a browser is picked: everything it has, its extensions too (they install by themselves).
   static func initialTypes(_ browser: ImportBrowser) -> [ImportDataType] {
-    browser.supportedTypes.filter { $0 != .extensions }
+    browser.supportedTypes
   }
 
   static func format(_ n: Int) -> String { n.formatted(.number) }
