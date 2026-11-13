@@ -200,7 +200,10 @@ extension LazySearchLocalAnswer {
       if CurrencyRates.isPeg(key) { return name }
       return "\(name), \(CurrencyRates.day(source.date).map { long.string(from: $0) } ?? source.date)"
     }
-    let note = "Rates from " + named.joined(separator: ", and ")
+    // Then each cited source's notice, as its licence asks (HMRC's OGL v3.0 statement), its own full stop dropped: the
+    // spoken text ends the note with one.
+    let notices = cited.compactMap { $0.source.notice }.map { $0.hasSuffix(".") ? String($0.dropLast()) : $0 }
+    let note = (["Rates from " + named.joined(separator: ", and ")] + notices).joined(separator: ". ")
     return LazySearchLocalAnswer(kind: .currency, value: shown, question: question, copyText: copy,
                                  spoken: "\(shown), \(question). \(note).", note: note)
   }

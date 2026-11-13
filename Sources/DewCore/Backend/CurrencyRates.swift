@@ -32,8 +32,14 @@ public struct CurrencyRates: Codable, Equatable, Sendable {
     public var date: String
     public var cadence: String?
     public var viaEcb: Bool?
-    public init(name: String, url: String? = nil, date: String, cadence: String? = nil, viaEcb: Bool? = nil) {
-      self.name = name; self.url = url; self.date = date; self.cadence = cadence; self.viaEcb = viaEcb
+    /// A statement its licence asks to go with it (HMRC's: OGL v3.0's "Contains public sector information…"), and the
+    /// licence, for wherever a link can show.
+    public var notice: String?
+    public var licenseURL: String?
+    public init(name: String, url: String? = nil, date: String, cadence: String? = nil, viaEcb: Bool? = nil, notice: String? = nil,
+                licenseURL: String? = nil) {
+      self.name = name; self.url = url; self.date = date; self.cadence = cadence; self.viaEcb = viaEcb; self.notice = notice
+      self.licenseURL = licenseURL
     }
   }
 

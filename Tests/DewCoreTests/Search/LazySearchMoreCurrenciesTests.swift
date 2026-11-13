@@ -21,7 +21,9 @@ final class LazySearchMoreCurrenciesTests: XCTestCase {
       "peg:SAR": .init(name: "the Saudi Central Bank's peg of 3.75 SAR to the US dollar", date: "2026-11-12", cadence: "fixed", viaEcb: true),
       "peg:XOF": .init(name: "the BCEAO's peg of 655.957 XOF to the euro", date: "2026-11-12", cadence: "fixed", viaEcb: false),
       "nbk": .init(name: "the National Bank of Kazakhstan", date: "2026-11-12", cadence: "daily", viaEcb: true),
-      "hmrc": .init(name: "HMRC's monthly exchange rates (Open Government Licence v3.0)", date: "2026-11-01", cadence: "monthly", viaEcb: false),
+      "hmrc": .init(name: "HMRC's monthly exchange rates (Open Government Licence v3.0)", date: "2026-11-01", cadence: "monthly", viaEcb: false,
+                    notice: "Contains public sector information licensed under the Open Government Licence v3.0.",
+                    licenseURL: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"),
     ],
     sourceTables: [
       "nbk": .init(base: "USD", date: "2026-11-12", rates: ["KZT": 540.2]),
@@ -31,6 +33,8 @@ final class LazySearchMoreCurrenciesTests: XCTestCase {
   /// 12 November 2026, 18:00 UTC.
   private let now = Date(timeIntervalSince1970: 1_794_506_400)
   private let hmrc = "HMRC's monthly exchange rates (Open Government Licence v3.0), November 1, 2026"
+  /// OGL v3.0's statement, after the sources (HMRC gives none of its own).
+  private let ogl = ". Contains public sector information licensed under the Open Government Licence v3.0"
 
   private func answer(_ text: String, _ locale: String = "en_US", now: Date? = nil) -> LazySearchLocalAnswer? {
     LazySearchLocalAnswer.answer(for: text, now: now ?? self.now, timeZone: TimeZone(identifier: "UTC")!,
@@ -60,18 +64,19 @@ final class LazySearchMoreCurrenciesTests: XCTestCase {
     let twd = try XCTUnwrap(answer("1000 twd in usd"))
     XCTAssertEqual(twd.value, "$31.25", "HMRC's own dollar: 1000 / 41.6 × 1.30, not today's ECB rate")
     XCTAssertEqual(twd.question, "1,000 TWD · rates from Nov 1", "a month's rates, 11 days on: it says so")
-    XCTAssertEqual(twd.note, "Rates from \(hmrc)", "all of it HMRC's month: no ECB credit")
-    XCTAssertEqual(answer("1000 twd in eur")?.note, "Rates from \(hmrc)", "HMRC's own euro too")
+    XCTAssertEqual(twd.note, "Rates from \(hmrc)\(ogl)", "all of it HMRC's month: no ECB credit; OGL's statement")
+    XCTAssertEqual(twd.spoken, "$31.25, 1,000 TWD · rates from Nov 1. Rates from \(hmrc)\(ogl).")
+    XCTAssertEqual(answer("1000 twd in eur")?.note, "Rates from \(hmrc)\(ogl)", "HMRC's own euro too")
     XCTAssertEqual(answer("1000 twd in jpy")?.value, "¥4,712", "and its yen: 1000 / 41.6 × 196")
   }
 
   func testAConversionThroughTheECBCreditsIt() throws {
     let kzt = try XCTUnwrap(answer("10000 tenge in twd"))
     XCTAssertEqual(kzt.note, "Rates from the National Bank of Kazakhstan, November 12, 2026, and \(hmrc), and the European "
-                   + "Central Bank, November 12, 2026", "tenge per dollar goes through the ECB's dollar")
+                   + "Central Bank, November 12, 2026\(ogl)", "tenge per dollar goes through the ECB's dollar")
     XCTAssertEqual(kzt.question, "10,000 KZT · rates from Nov 1", "the oldest source's day")
     XCTAssertEqual(answer("10000 kzt in usd")?.note, "Rates from the National Bank of Kazakhstan, November 12, 2026",
-                   "within Kazakhstan's own day: tenge per dollar")
+                   "within Kazakhstan's own day: tenge per dollar, no OGL statement")
   }
 
   func testAMonthsRatesStayGoodFortyDays() {
