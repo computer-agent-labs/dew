@@ -20,7 +20,8 @@ import DewCore
 /// they're hidden, else hovered); hovered on a locked page that moved, the way back; on the grip, its dots; a report's
 /// emoji; the favicon. A page whose sub-pages are hidden says how many after its title.
 ///
-/// Not yet: the rename nudge (`TwinStub`).
+/// Renaming, Save (or Cancel while nothing changed) at the end. On the active row, resting on a page without its own
+/// name: "double-click to rename" under the title (caption, the accent), shimmering four times.
 @MainActor
 final class TwinTabRow: NSView {
   /// The pointing hand (`TwinPointer`).
@@ -75,6 +76,11 @@ final class TwinTabRow: NSView {
   private let count = TwinLabel(labelWithString: "")
   private var slotTips: [TwinToolTip] = []
   private var caretOpen: Bool?
+  // MARK: Rename's Save / Cancel and the nudge
+  private let save = TwinRenameButton()
+  private let nudge = TwinLabel(labelWithString: "double-click to rename")
+  private let nudgeShimmer = CAGradientLayer()
+  private var nudgeShown = false
   private var lastPill: CGRect?
   /// The title struck through: ✓ hovered, the parent's ✓ hovered, or Clean up hovered.
   private let strike = TwinStrikethrough()
@@ -146,6 +152,13 @@ final class TwinTabRow: NSView {
     count.textColor = .secondaryLabelColor
     count.isHidden = true
     addSubview(count)
+    save.isHidden = true
+    save.action = { [weak self] in self?.commitRenameFromButton() }
+    addSubview(save)
+    nudge.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .caption1).pointSize)
+    nudge.isHidden = true
+    nudge.wantsLayer = true
+    addSubview(nudge)
     caretButton.action = { [weak self] in if let self { self.app.actions.toggleCollapse(self.tab) } }
     backButton.action = { [weak self] in
       guard let self else { return }
@@ -453,7 +466,18 @@ final class TwinTabRow: NSView {
     let textX = slot.maxX + Metrics.tabPadding
     title.frame = CGRect(x: textX, y: pillRect.midY - textHeight / 2,
                          width: max(0, pillRect.maxX - Metrics.tabPadding - lockWidth - 7 - textX), height: textHeight)
-    updateRename(frame: CGRect(x: textX, y: pillRect.midY - 8, width: title.frame.width, height: 16))
+    // Renaming: Save / Cancel at the end (`SaveFromTextFieldButton`), the field up to it.
+    var renameWidth = max(0, pillRect.maxX - Metrics.tabPadding - textX)
+    save.isHidden = !isRenaming
+    if isRenaming {
+      let trimmed = renameText.trimmingCharacters(in: .whitespaces)
+      save.show(cancel: (tab.overriddenTitle?.isEmpty != false && trimmed.isEmpty) || trimmed == tab.overriddenTitle, palette: app.palette, appearance: appearance)
+      let ss = save.fittingSize
+      save.frame = CGRect(x: pillRect.maxX - Metrics.tabPadding - ss.width, y: pillRect.midY - ss.height / 2, width: ss.width, height: ss.height)
+      renameWidth = max(0, save.frame.minX - 5 - textX)
+    }
+    updateRename(frame: CGRect(x: textX, y: pillRect.midY - 8, width: renameWidth, height: 16))
+    layoutNudge(textX: textX, pillRect: pillRect, appearance: appearance)
     // `animatedStrikethrough(previewsDone || parent's preview || Clean up hovered)` across the title's own text.
     let struck = (hoveringDone && showsDone) || tab.parent?.liveState.sidebarDonePreview == true
       || (app.sidebar.hoveringCleanUp && !tab.locked)
@@ -611,6 +635,62 @@ final class TwinTabRow: NSView {
     if !renaming { favicon.isHidden = faceShown }
   }
 
+  /// `showRenameNudge`: hovered past 0.3 s on the active row, unlocked, not renaming, a page without its own name. The
+  /// title moves up for it (spring, 0.2 s); it fades in.
+  private func layoutNudge(textX: CGFloat, pillRect: CGRect, appearance: NSAppearance) {
+    let shows = hovered && isLongHovered && tab.isActiveInTabList(appletOpen: appletOpen) && !tab.locked && !isRenaming
+      && tab.overriddenTitle == nil && !(tab.liveState.isDraggedInSidebar && app.sidebar.tabDrag != nil)
+    let accent = tab.displayInSideView ? app.palette.accentAlt : app.palette.accent
+    nudge.textColor = accent.opacity(0.8)
+    let ns = nudge.intrinsicContentSize
+    let th = title.frame.height
+    let block = th + ns.height
+    let titleY = shows ? pillRect.midY - block / 2 : pillRect.midY - th / 2
+    let motion = AnimationPolicy.app(.spring(response: 0.2, dampingFraction: 1))
+    if shows != nudgeShown {
+      TwinLayerMotion.set(title, frame: CGRect(x: title.frame.minX, y: titleY, width: title.frame.width, height: th), animation: motion)
+      if shows {
+        nudge.isHidden = false
+        nudge.layer?.opacity = 0
+        startShimmer()
+      }
+      TwinLayerMotion.set(nudge.layer!, "opacity", to: shows ? 1 : 0, animation: AnimationPolicy.app(.easeInOut(duration: 0.2)))
+      nudgeShown = shows
+    } else {
+      title.frame.origin.y = titleY
+    }
+    nudge.frame = CGRect(x: textX - 2, y: titleY + th, width: min(ns.width, max(0, pillRect.maxX - Metrics.tabPadding - textX + 4)), height: ns.height)
+    if !shows, nudge.layer?.opacity == 0 { nudge.isHidden = true }
+    nudgeShimmer.frame = nudge.bounds
+  }
+
+  /// `shimmering(.linear(duration: 1.25).delay(0.25).repeatCount(4, autoreverses: true))`: a band at full strength over
+  /// the words at 30 %, sweeping from the top left to the bottom right.
+  private func startShimmer() {
+    nudgeShimmer.colors = [NSColor.black.withAlphaComponent(0.3).cgColor, NSColor.black.cgColor, NSColor.black.withAlphaComponent(0.3).cgColor]
+    nudgeShimmer.startPoint = CGPoint(x: 1, y: 1)
+    nudgeShimmer.endPoint = CGPoint(x: 1.3, y: 1.3)
+    nudge.layer?.mask = nudgeShimmer
+    guard AnimationPolicy.app.enabled else { return }
+    for (key, from, to) in [("startPoint", CGPoint(x: -0.3, y: -0.3), CGPoint(x: 1, y: 1)), ("endPoint", CGPoint(x: 0, y: 0), CGPoint(x: 1.3, y: 1.3))] {
+      let sweep = CABasicAnimation(keyPath: key)
+      sweep.fromValue = NSValue(point: from)
+      sweep.toValue = NSValue(point: to)
+      sweep.duration = 1.25
+      sweep.beginTime = CACurrentMediaTime() + 0.25
+      sweep.repeatCount = 2
+      sweep.autoreverses = true
+      sweep.fillMode = .backwards
+      nudgeShimmer.add(sweep, forKey: key)
+    }
+  }
+
+  private func commitRenameFromButton() {
+    guard isRenaming else { return }
+    app.actions.renameTab(tab, as: renameText.trimmingCharacters(in: .whitespaces))
+    app.sidebar.renamingTabID = nil
+  }
+
   private func layoutRenameIcon(slot: CGRect, appearance: NSAppearance) {
     let renaming = isRenaming
     if renameIcon.superlayer == nil {
@@ -729,6 +809,7 @@ extension TwinTabRow: NSTextFieldDelegate {
       needsLayout = true
     }
     renameText = new
+    needsLayout = true  // Save or Cancel
   }
 
   /// A click away keeps what was typed, as Return does; Dew Agent's suggestion left untouched isn't saved (only Return takes
