@@ -204,9 +204,11 @@ enum TwinKeycap {
   /// A row of caps as layers in `parent`, from `origin` (their layout boxes' top left), centred on `midY`: today's
   /// `HStack(spacing: 0)` of `KeycapView`s. Returns the row's width.
   @discardableResult
-  static func place(_ drawn: [Drawn], in layers: inout [CALayer], parent: CALayer, x: CGFloat, midY: CGFloat, scale: CGFloat) -> CGFloat {
+  static func place(_ drawn: [Drawn], in layers: inout [CALayer], parent: CALayer, x: CGFloat, midY: CGFloat, scale: CGFloat,
+                    spacing: CGFloat = 0) -> CGFloat {
     var cx = x
-    for cap in drawn {
+    for (i, cap) in drawn.enumerated() {
+      if i > 0 { cx += spacing }
       let layer = TwinStillLayer()
       layer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       layer.contents = cap.image

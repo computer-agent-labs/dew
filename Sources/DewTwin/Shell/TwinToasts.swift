@@ -383,14 +383,16 @@ final class TwinToasts: NSView {
       dismiss.style(symbol: "multiply", title: nil, color: NSColor.secondaryLabelColor.opacity(0.9), appearance: appearance)
       if let action = toast.action {
         primary.isHidden = false
-        if !action.shortcutHint.isEmpty { TwinStub.notBuilt("toast action key caps") }
-        primary.style(symbol: action.plain ? nil : "arrow.right", title: action.title, color: palette.accent, appearance: appearance)
+        let keys = action.plain ? [] : action.shortcutHint
+        primary.style(symbol: action.plain || !keys.isEmpty ? nil : "arrow.right", title: action.title, color: palette.accent, appearance: appearance)
+        primary.showKeys(keys, palette: palette, appearance: appearance)
       } else {
         primary.isHidden = true
       }
       if let action = toast.secondaryAction {
         secondary.isHidden = false
         secondary.style(symbol: nil, title: action.title, color: .secondaryLabelColor, appearance: appearance)
+        secondary.showKeys([], palette: palette, appearance: appearance)
       } else {
         secondary.isHidden = true
       }
@@ -482,8 +484,10 @@ final class TwinToasts: NSView {
         let drawn = toast.keys.compactMap {
           TwinKeycap.image($0, size: 20, style: .secondary, palette: app.palette, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
         }
-        if let host = content.layer { TwinKeycap.place(drawn, in: &caps, parent: host, x: cx, midY: y + 10, scale: window?.backingScaleFactor ?? 2) }
-        if drawn.count > 1 { TwinStub.notBuilt("toast key caps' 3 pt spacing") }
+        // The caps 3 pt apart (the toast's `HStack(spacing: 3)` of KeyCapViews).
+        if let host = content.layer {
+          _ = TwinKeycap.place(drawn, in: &caps, parent: host, x: cx, midY: y + 10, scale: window?.backingScaleFactor ?? 2, spacing: 3)
+        }
         y += 20
       }
       if toast.action != nil {
@@ -526,6 +530,17 @@ final class TwinToasts: NSView {
 
     private var glyphSize = CGSize.zero
     private var hasTitle = false
+    /// The action's shortcut (`ContentKeyCapRow(keys:, size: 18, style: .text)`) in place of the arrow: "Undo ⌘Z".
+    private var keyDrawn: [TwinKeycap.Drawn] = []
+    private var keyLayers: [CALayer] = []
+    private var keysWidth: CGFloat { keyDrawn.reduce(0) { $0 + $1.layout.width } }
+
+    func showKeys(_ keys: [String], palette: Palette, appearance: NSAppearance) {
+      keyDrawn = keys.compactMap {
+        TwinKeycap.image($0, size: 18, style: .text, palette: palette, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
+      }
+      needsLayout = true
+    }
 
     func style(symbol: String?, title: String?, color: NSColor, appearance: NSAppearance) {
       hasTitle = title != nil
@@ -553,8 +568,9 @@ final class TwinToasts: NSView {
 
     override var fittingSize: NSSize {
       let s = hasTitle ? label.intrinsicContentSize : .zero
-      let w = (hasTitle ? s.width - 4 : 0) + (glyphSize.width > 0 ? (hasTitle ? 4 : 0) + glyphSize.width : 0)
-      return NSSize(width: w, height: max(s.height, glyphSize.height))
+      let trailing = !keyDrawn.isEmpty ? keysWidth : glyphSize.width
+      let w = (hasTitle ? s.width - 4 : 0) + (trailing > 0 ? (hasTitle ? 4 : 0) + trailing : 0)
+      return NSSize(width: w, height: max(s.height, glyphSize.height, keyDrawn.isEmpty ? 0 : 18))
     }
 
     override func layout() {
@@ -563,6 +579,11 @@ final class TwinToasts: NSView {
       label.frame = CGRect(x: -2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
       let gx = hasTitle ? s.width - 4 + 4 : 0
       glyph.frame = CGRect(x: gx, y: (bounds.height - glyphSize.height) / 2, width: glyphSize.width, height: glyphSize.height)
+      keyLayers.forEach { $0.removeFromSuperlayer() }
+      keyLayers = []
+      if let host = layer, !keyDrawn.isEmpty {
+        _ = TwinKeycap.place(keyDrawn, in: &keyLayers, parent: host, x: gx, midY: bounds.midY, scale: window?.backingScaleFactor ?? 2)
+      }
     }
 
     override func mouseDown(with event: NSEvent) {}
