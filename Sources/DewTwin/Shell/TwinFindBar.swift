@@ -102,7 +102,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   private var tint: PaneToolbarTint {
     let palette = app.palette
     if onFrame { return .frame(palette) }
-    return followsBand ? PaneToolbarTint(tab: tab, palette: palette)
+    return followsBand && TwinMeasure.split != "band" ? PaneToolbarTint(tab: tab, palette: palette)
       : PaneToolbarTint(color: palette.titleBar, colorScheme: palette.titleBarColorScheme)
   }
 

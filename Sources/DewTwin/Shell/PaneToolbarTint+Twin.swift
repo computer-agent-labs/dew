@@ -73,11 +73,13 @@ struct PaneToolbarTint: Equatable {
   }
 
   @MainActor static func main(_ app: AppState, palette: Palette) -> PaneToolbarTint {
-    PaneToolbarTint(tab: app.displayedPrimaryTab, palette: palette)
+    if TwinMeasure.split == "band" { return .frame(palette) }
+    return PaneToolbarTint(tab: app.displayedPrimaryTab, palette: palette)
   }
 
   @MainActor static func side(_ app: AppState, palette: Palette) -> PaneToolbarTint {
-    sideShowsPage(app) ? PaneToolbarTint(tab: app.displayedSecondaryTab, palette: palette) : .frame(palette)
+    if TwinMeasure.split == "band" { return .frame(palette) }
+    return sideShowsPage(app) ? PaneToolbarTint(tab: app.displayedSecondaryTab, palette: palette) : .frame(palette)
   }
 
   /// The side card shows a page (else a side view: home, downloads, extensions…).
