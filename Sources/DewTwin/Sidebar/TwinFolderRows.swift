@@ -703,7 +703,12 @@ final class TwinTabActionButton: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let lit = hovering || forcedHover
-    layer?.backgroundColor = NSColor.labelColor.opacity(lit ? 0.08 : 0).cgColor(in: appearance)
+    // `.animationWrapper(.easeInOut(duration: 0.1), value: hovering)`: the fill and the glyph's 85 % → 100 % ease (they
+    // were set at once).
+    let hoverMotion = AnimationPolicy.app(.easeInOut(duration: 0.1))
+    if let layer {
+      TwinLayerMotion.replace(layer, "backgroundColor", to: NSColor.labelColor.opacity(lit ? 0.08 : 0).cgColor(in: appearance), animation: hoverMotion)
+    }
     if let image = TwinSymbols.image(shownSymbol, pointSize: pointSize, weight: .bold, color: NSColor.labelColor.opacity(0.6), appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       glyph.contents = image.image
@@ -713,7 +718,7 @@ final class TwinTabActionButton: NSView {
       pressLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
       glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
       if managesTransform { glyph.setAffineTransform(CGAffineTransform(rotationAngle: rotation).scaledBy(x: mirrored ? -1 : 1, y: 1)) }
-      glyph.opacity = lit ? 1 : 0.85
+      TwinLayerMotion.set(glyph, "opacity", to: lit ? 1 : 0.85, animation: hoverMotion)
     }
   }
 
