@@ -136,7 +136,7 @@ final class TwinModalLayer: NSView {
     let dimensions = ModalLayout.dimensions(for: modal)
     // A dialog card is its own width (`ModalDialogView`'s frame), centred.
     // A wide dialog is 590 pt (`ModalDialogStyle.wide`), centred on its modal's box, which may be narrower.
-    let wide = content is TwinWideDialog || content is TwinAutoSyncModal
+    let wide = content is TwinWideDialog || content is TwinAutoSyncModal || content is TwinMoveLinkRulesModal
     let width = content is TwinPromptCard ? TwinPromptCard.width : wide ? TwinWideDialog.width : content is TwinAppletPicker ? TwinAppletPicker.width
       : content is TwinPreferences || content is TwinG3Modal ? content.fittingSize.width
       : dimensions.width.map { min($0, bounds.width) } ?? 480
@@ -379,6 +379,8 @@ enum TwinCommandDialogs {
       return TwinPromptCard(app: app, title: content.title, iconSpec: content.icon, iconFlipped: content.horizontalFlipIcon, text: content.text,
                             buttons: buttons(content.buttons), identifier: "modal.dialog")
     // `BackendStubModalView`s, as today's: the screen's title and icon, why it isn't here, Got it!.
+    case .moveLinkRules(let workspaceID):
+      return TwinMoveLinkRulesModal(app: app, env: env, workspaceID: workspaceID)
     case .profileView:
       return TwinProfileModal.view(env: env, app: app)
     case .autoSyncPreferences:
