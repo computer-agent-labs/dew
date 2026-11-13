@@ -186,7 +186,9 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
                           height: toggleSize.height)
     let rs = remember.intrinsicContentSize
     remember.frame = CGRect(x: toggle.frame.minX - 5 - rs.width + 2, y: y + (M.footerHeight - rs.height) / 2, width: rs.width, height: rs.height)
-    if #available(macOS 26, *) { } else { TwinStub.notBuilt("workspace list switch tint before macOS 26") }
+    if #available(macOS 26, *) { } else {
+      TwinStub.notBuilt("workspace list switch tint before macOS 26: not reachable on any Mac we run (all on macOS 27)")
+    }
   }
 
   final class FlippedRows: NSView {
