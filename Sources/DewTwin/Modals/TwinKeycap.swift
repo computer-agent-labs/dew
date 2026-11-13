@@ -139,7 +139,7 @@ enum TwinKeycap {
     let capHeight = max(square.height, size, contentSize.height + pad.top + pad.bottom)
     let side: CGFloat = style == .text ? 0 : 2
     let layout = CGSize(width: capWidth + 2 * side, height: capHeight)
-    let margin: CGFloat = poppedOut ? 4 : 0
+    let margin: CGFloat = poppedOut ? 6 : 0
     let canvas = CGSize(width: layout.width + 2 * margin, height: layout.height + 2 * margin)
     guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(ceil(canvas.width * scale)), pixelsHigh: Int(ceil(canvas.height * scale)),
                                      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
@@ -152,9 +152,16 @@ enum TwinKeycap {
       // Drawn with y up: the cap's box, centred in the canvas.
       let box = CGRect(x: margin + side, y: margin, width: capWidth, height: capHeight)
       if poppedOut {
-        // PoppedOutShadow: the cap and its key composited, under black 2 % (r2), primary 50 % (r1, 1 down), black 2 %.
+        // PoppedOutShadow: `compositingGroup().shadow(black 2 %, r2).shadow(primary 50 %, r1, 1 down).shadow(black 2 %, r2)`,
+        // each shadow under everything before it: three groups, the outermost's shadow set first (a group's shadow falls
+        // when it's composited; inside, the shadow is off).
+        let faint = NSColor.black.withAlphaComponent(0.02).cgColor
+        cg.setShadow(offset: .zero, blur: 2 * 2, color: faint)
         cg.beginTransparencyLayer(auxiliaryInfo: nil)
         cg.setShadow(offset: CGSize(width: 0, height: -1), blur: 1 * 2, color: NSColor.labelColor.opacity(0.5).cgColor(in: appearance))
+        cg.beginTransparencyLayer(auxiliaryInfo: nil)
+        cg.setShadow(offset: .zero, blur: 2 * 2, color: faint)
+        cg.beginTransparencyLayer(auxiliaryInfo: nil)
       }
       // The rect: the cap's height, 1 pt in from top and bottom, centred.
       let rectHeight = size
@@ -191,7 +198,8 @@ enum TwinKeycap {
       }
       if poppedOut {
         cg.endTransparencyLayer()
-        TwinStub.notBuilt("key cap popped-out shadow's two faint black layers")
+        cg.endTransparencyLayer()
+        cg.endTransparencyLayer()
       }
     }
     NSGraphicsContext.restoreGraphicsState()
