@@ -40,7 +40,11 @@ extension UISuites {
       let workspace = try ctx.unwrap(app.currentWorkspace, "the workspace")
       workspace.liveState.editingAttribute = .settings
       ctx.onCleanup { workspace.liveState.editingAttribute = nil }
-      try await onScreen("workspaceSettings.profile", "the workspace's Profile row")
+      // A popover: its own window, beside the browser window.
+      try await ctx.waitUntil("the workspace's Profile row, in the settings popover", timeout: 5) {
+        NSApp.windows.contains { $0 !== w && $0.isVisible && UIAnchors.frame("workspaceSettings.profile", in: $0) != nil }
+      }
+      ctx.expect(UIAnchors.describe("workspaceSettings.profile") != nil, "the Profile row is described for guides")
       workspace.liveState.editingAttribute = nil
 
       // Settings › General and › Shortcuts: rows tagged by setting key.
