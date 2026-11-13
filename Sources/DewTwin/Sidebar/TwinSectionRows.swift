@@ -11,9 +11,21 @@ final class TwinSectionLabel: NSView {
   private(set) var section: TabListSection
   private(set) var atTop: Bool
   private let label = TwinLabel(labelWithString: "")
+  /// The symbol: comes and goes as a whole (opacity, scale); inside it, the shown glyph and the one fading out under it
+  /// (LayerSymbol's two stacked glyph layers, each fading on the change's curve).
   private let icon = TwinStillLayer()
+  private let glyph = TwinStillLayer()
+  private let fading = TwinStillLayer()
   private var observation: TwinObservation?
   private var wasFocused: Bool?
+  /// The curve of the change that last asked for a layout (TwinMotion's: the change's own animation; nil under
+  /// `.disablesAnimations`): a symbol change moves on it. Today's label is in its own row's hosting view, so it takes the
+  /// change's own transaction, not RootView's fastSnap (opening the split swaps it at once; ⌘ or the handle closing it
+  /// fades on their fastSnap; focus mode's toggle on slowSmooth).
+  private var changeMotion: Animation?
+  private var laidSymbol: String?
+  /// The icon's drawn side (it's placed from the label on every layout, drawn or not).
+  private var iconSide: CGFloat = 0
 
   init(app: AppState, section: TabListSection, atTop: Bool) {
     self.app = app
@@ -26,6 +38,11 @@ final class TwinSectionLabel: NSView {
     addSubview(label)
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
+    for l in [fading, glyph] {
+      l.contentsGravity = .resizeAspect
+      icon.addSublayer(l)
+    }
+    fading.opacity = 0
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.app.currentWorkspace?.liveState.focusedOn
@@ -33,7 +50,13 @@ final class TwinSectionLabel: NSView {
       _ = self.app.palette.accent
       _ = self.app.palette.accentAlt
       _ = self.app.palette.frameFill
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+    }, changed: { [weak self] motion in
+      guard let self else { return }
+      // Kept only for a change the label can show now: one it wasn't on screen for shows at once when it comes back.
+      let disables = (self.observation?.flags ?? []).contains(.disablesAnimations)
+      self.changeMotion = disables || self.window == nil || self.isHiddenOrHasHiddenAncestor ? nil : motion
+      self.needsLayout = true
+    })
   }
 
   @available(*, unavailable)
@@ -41,8 +64,16 @@ final class TwinSectionLabel: NSView {
 
   override var isFlipped: Bool { true }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    changeMotion = nil
+  }
+
   func show(_ section: TabListSection, atTop: Bool) {
-    if section != self.section { wasFocused = nil }
+    if section != self.section {
+      wasFocused = nil
+      changeMotion = nil
+    }
     self.section = section
     self.atTop = atTop
     needsLayout = true
@@ -72,6 +103,8 @@ final class TwinSectionLabel: NSView {
 
   override func layout() {
     super.layout()
+    // A change not yet delivered this turn (an earlier layout of an ancestor) brings its curve first.
+    observation?.fireNow()
     let appearance = effectiveAppearance
     layer?.backgroundColor = app.palette.frameFill.cgColor(in: appearance)
     let focused = isFocused
@@ -82,16 +115,42 @@ final class TwinSectionLabel: NSView {
     let x = Metrics.tabContentInset - 1 - 2
     let top: CGFloat = atTop ? 3 : 11
     label.frame = CGRect(x: x, y: top, width: min(s.width, max(0, bounds.width - x - Metrics.tabContentInset)), height: s.height)
-    // The symbol, on the title's line, coming in and out at 80 % (`.opacity.combined(with: .scale(0.8))`).
+    // The symbol, on the title's line, coming in and out at 80 % (`.opacity.combined(with: .scale(0.8))`). It shows only
+    // while its area has the focus: drawn then, and left as it was while it fades out (today's leaving icon keeps its colour).
+    // A new symbol while it shows (Main's as split screen opens or closes) cross-fades as LayerSymbol's, on the change's
+    // own curve (above); at once without one, or for a change the label wasn't laid out for while in a window.
     let scale = window?.backingScaleFactor ?? 2
-    if let image = TwinSymbols.image(symbol, pointSize: 12, weight: .semibold, color: color, appearance: appearance, scale: scale) {
-      icon.contents = image.image
-      icon.contentsScale = image.scale
-      let side = max(image.size.width, image.size.height)
-      icon.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-      icon.contentsGravity = .resizeAspect
-      icon.position = CGPoint(x: label.frame.maxX - 2 + 6 + side / 2, y: label.frame.midY)
+    let motion = window == nil ? nil : changeMotion.flatMap { AnimationPolicy.app($0) }
+    changeMotion = nil
+    if focused || glyph.contents == nil,
+       let image = TwinSymbols.image(symbol, pointSize: 12, weight: .semibold, color: color, appearance: appearance, scale: scale) {
+      // Drawn again only when the image is another (TwinSymbols caches by symbol, resolved colour and scale): a layout in
+      // between leaves a cross-fade running; a new scale or appearance draws it again.
+      if glyph.contents as AnyObject? !== image.image {
+        if let laid = laidSymbol, laid != symbol, wasFocused == true, focused, glyph.contents != nil, let motion {
+          // The old glyph fades out from where it shows as the new one fades in over it, each on the change's curve.
+          fading.contents = glyph.contents
+          fading.contentsScale = glyph.contentsScale
+          let shown = CGFloat(glyph.presentation()?.opacity ?? glyph.opacity)
+          TwinLayerMotion.set(fading, "opacity", to: shown, animation: nil)
+          TwinLayerMotion.set(fading, "opacity", to: 0, animation: motion)
+          glyph.contents = image.image
+          TwinLayerMotion.set(glyph, "opacity", to: 0, animation: nil)
+          TwinLayerMotion.set(glyph, "opacity", to: 1, animation: motion)
+        } else {
+          TwinLayerMotion.set(fading, "opacity", to: 0, animation: nil)
+          TwinLayerMotion.set(glyph, "opacity", to: 1, animation: nil)
+          glyph.contents = image.image
+        }
+        laidSymbol = symbol
+      }
+      glyph.contentsScale = image.scale
+      iconSide = max(image.size.width, image.size.height)
     }
+    // Placed from the label on every layout: a leaving icon moves with its row (a section re-used at the list's top).
+    icon.bounds = CGRect(x: 0, y: 0, width: iconSide, height: iconSide)
+    icon.position = CGPoint(x: label.frame.maxX - 2 + 6 + iconSide / 2, y: label.frame.midY)
+    for l in [fading, glyph] { l.frame = icon.bounds }
     let animation = wasFocused == nil || wasFocused == focused ? nil : AnimationPolicy.app(.interactiveSpring())
     wasFocused = focused
     TwinLayerMotion.set(icon, "opacity", to: focused ? 1 : 0, animation: animation)
