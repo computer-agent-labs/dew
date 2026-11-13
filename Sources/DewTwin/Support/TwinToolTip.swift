@@ -203,6 +203,27 @@ final class TwinToolTipBubble: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// Inline markdown at the tooltip's size, in the primary.
+  private static func markdown(_ text: String) -> NSAttributedString {
+    let base = NSFont.systemFont(ofSize: fontSize)
+    let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+    guard let parsed = try? AttributedString(markdown: text, options: options) else {
+      return NSAttributedString(string: text, attributes: [.font: base, .foregroundColor: NSColor.labelColor])
+    }
+    let out = NSMutableAttributedString()
+    for run in parsed.runs {
+      let intent = run.inlinePresentationIntent ?? []
+      var font = base
+      if intent.contains(.code) { font = .monospacedSystemFont(ofSize: fontSize, weight: .regular) }
+      var traits: NSFontDescriptor.SymbolicTraits = []
+      if intent.contains(.stronglyEmphasized) { traits.insert(.bold) }
+      if intent.contains(.emphasized) { traits.insert(.italic) }
+      if !traits.isEmpty { font = NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(traits), size: fontSize) ?? font }
+      out.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: [.font: font, .foregroundColor: NSColor.labelColor]))
+    }
+    return out
+  }
+
   private static func wraps(_ title: String) -> Bool {
     title.contains("\n") || (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: fontSize)]).width > DewToolTipMetrics.maxTextWidth
   }
@@ -220,12 +241,14 @@ final class TwinToolTipBubble: NSView {
     let withCaps = tips.contains { !$0.shortcut.isEmpty }
     var rows: [Row] = []
     for tip in tips {
-      if tip.markdown { TwinStub.notBuilt("tooltip markdown titles") }
       let label = TwinWrapLabel(wrappingLabelWithString: tip.title)
       label.font = .systemFont(ofSize: fontSize)
       label.textColor = .labelColor
       label.isSelectable = false
-      let wraps = Self.wraps(tip.title)
+      // `Text(LocalizedStringKey(tip.title))`: a Settings tile's explanation, its **bold**, *italic* and `code` runs.
+      if tip.markdown { label.attributedStringValue = Self.markdown(tip.title) }
+      // Measured without the markdown's marks (`DewToolTipBubble.wraps(_:markdown:)`).
+      let wraps = Self.wraps(tip.markdown ? tip.title.filter { !"*_`".contains($0) } : tip.title)
       label.maximumNumberOfLines = wraps ? (tip.shortcut.isEmpty ? lines : min(lines, 3)) : 1
       label.preferredMaxLayoutWidth = wraps ? DewToolTipMetrics.maxTextWidth : 10_000
       var textSize = label.intrinsicContentSize
