@@ -27,6 +27,13 @@ final class TwinTabRow: NSView {
   private var observation: TwinObservation?
   /// Rename (TabRowView's `SidebarTextField`): the field over the title, and what's typed.
   private var renameField: SidebarNSTextField?
+  /// The rename field holds Dew Agent's suggestion (`renameWithDew`: the Dew Agent mark replaces the highlighter); deleting
+  /// from it makes it the person's text.
+  private var renameWithDew = false
+  private var dewAgentSuggestion = ""
+  /// While renaming, in the favicon's place: the highlighter (13 pt bold, primary at 70 %), or Dew Agent's mark (13 pt, the
+  /// accent) while the field holds its suggestion (`TabRowIcon`).
+  private let renameIcon = TwinStillLayer()
   /// The dragged page's place in the list (TabRowCell): a dashed outline, lit where it lands.
   private let dropOutline = TwinStillShapeLayer()
   private var mouseDownPoint: CGPoint?
@@ -174,6 +181,7 @@ final class TwinTabRow: NSView {
     let slot = CGRect(x: pillRect.minX + Metrics.tabPadding, y: pillRect.minY, width: Metrics.leftIconWidth, height: pillRect.height)
     favicon.frame = CGRect(x: slot.midX - 7.5, y: slot.midY - 7.5, width: 15, height: 15)
     layoutFaviconLook()
+    layoutRenameIcon(slot: slot, appearance: appearance)
     layoutSubTabDots(appearance: appearance)
     let lockWidth = layoutLock(pillRect: pillRect, appearance: appearance)
     // The title: 13 pt, 5 pt after the slot; dimmed to 70 % once loaded unless it's the shown page; italic for a page
@@ -262,6 +270,25 @@ final class TwinTabRow: NSView {
     return Metrics.leftIconWidth
   }
 
+  private func layoutRenameIcon(slot: CGRect, appearance: NSAppearance) {
+    let renaming = isRenaming
+    if renameIcon.superlayer == nil {
+      renameIcon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+      layer?.addSublayer(renameIcon)
+    }
+    renameIcon.isHidden = !renaming
+    favicon.isHidden = renaming
+    guard renaming else { return }
+    let scale = window?.backingScaleFactor ?? 2
+    let image: TwinSymbols.Rendered? = renameWithDew
+      ? TwinSymbols.image(DewSymbol.dewAgentFilled.rawValue, pointSize: 13, color: app.palette.accent, appearance: appearance, scale: scale)
+      : TwinSymbols.image("highlighter", pointSize: 13, weight: .bold, color: NSColor.labelColor.opacity(0.7), appearance: appearance, scale: scale)
+    guard let image else { return }
+    renameIcon.contents = image.image
+    renameIcon.contentsScale = image.scale
+    renameIcon.frame = CGRect(x: slot.midX - image.size.width / 2, y: slot.midY - image.size.height / 2, width: image.size.width, height: image.size.height)
+  }
+
   /// TabRowView's rename: the field in the title's place (13 pt, the accent's caret), from the page's own custom title
   /// (empty: its title is the placeholder); Return or a click away renames, Esc cancels.
   private func updateRename(frame: CGRect) {
@@ -290,7 +317,19 @@ final class TwinTabRow: NSView {
       field.delegate = self
       addSubview(field)
       renameField = field
-      if tab.overriddenTitle == nil { TwinStub.notBuilt("Dew Agent's title suggestion in rename") }
+      // A page without a custom title gets Dew Agent's suggestion in the field.
+      renameWithDew = false
+      if tab.overriddenTitle == nil {
+        AppExtras.sidebar?.suggestTitle(for: tab, app: app) { [weak self, weak field] suggestion in
+          guard let self, let field, self.isRenaming, self.renameField === field, self.renameText.isEmpty else { return }
+          self.renameText = suggestion
+          self.dewAgentSuggestion = suggestion
+          self.renameWithDew = true
+          field.stringValue = suggestion
+          field.currentEditor()?.selectAll(nil)
+          self.needsLayout = true
+        }
+      }
       return field
     }()
     field.frame = frame
@@ -339,13 +378,22 @@ extension TwinTabRow: NSTextFieldDelegate {
   }
 
   func controlTextDidChange(_ notification: Notification) {
-    renameText = (notification.object as? NSTextField)?.stringValue ?? renameText
+    let new = (notification.object as? NSTextField)?.stringValue ?? renameText
+    // Deleting from Dew Agent's suggestion makes it the person's text.
+    if renameWithDew && new.count < renameText.count {
+      renameWithDew = false
+      needsLayout = true
+    }
+    renameText = new
   }
 
-  /// A click away keeps what was typed, as Return does.
+  /// A click away keeps what was typed, as Return does; Dew Agent's suggestion left untouched isn't saved (only Return takes
+  /// it; typed onto, it's the person's).
   func controlTextDidEndEditing(_ notification: Notification) {
     guard isRenaming else { return }
-    app.actions.renameTab(tab, as: renameText.trimmingCharacters(in: .whitespaces))
+    if !renameWithDew || renameText != dewAgentSuggestion {
+      app.actions.renameTab(tab, as: renameText.trimmingCharacters(in: .whitespaces))
+    }
     app.sidebar.renamingTabID = nil
   }
 
