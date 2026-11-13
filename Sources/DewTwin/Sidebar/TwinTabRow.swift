@@ -13,7 +13,10 @@ import DewCore
 /// previews the sub-pages'), and after 0.3 s ⋯ (the page's menu) and the lock (always on a locked page, at half on a row
 /// that isn't active); a sound's speaker and a popped-out page's way back after them. A middle click closes it.
 ///
-/// Not yet: the press travel, the loading progress fill, the caret and collapse count, the rename nudge (`TwinStub`).
+/// Pressed, the pill goes down like a key (0.5 × 1 pt, flat, grey where it had no fill) for at least 0.09 s and springs
+/// back up. The shown page's fill grows with its loading ((x² + 0.3) / 1.3, from 23 %).
+///
+/// Not yet: the caret and collapse count, the rename nudge (`TwinStub`).
 @MainActor
 final class TwinTabRow: NSView {
   /// The pointing hand (`TwinPointer`).
@@ -59,8 +62,16 @@ final class TwinTabRow: NSView {
   private var lockHovered = false
   private var miniHovered = false
   private var shownActions: [ObjectIdentifier: Bool] = [:]
+  private var lastProgress: Double?
+  private var lastPill: CGRect?
   /// The title struck through: ✓ hovered, the parent's ✓ hovered, or Clean up hovered.
   private let strike = TwinStrikethrough()
+  // MARK: The press (`pressed`, `press(_:)`)
+  private var pressed = false
+  private var pressStart = Date.distantPast
+  private var pressRelease: DispatchWorkItem?
+  private static let minPress: TimeInterval = 0.09
+  private static let pressTravel = CGSize(width: 0.5, height: 1)
   /// The favicon's look by the page's state (`TabRowIcon`): faded and greyed while unloaded, a touch more saturated once
   /// it shows (`.saturation(showActive ? 1.1 : 0.2)`).
   private let faviconSaturation: CIFilter? = {
@@ -232,6 +243,30 @@ final class TwinTabRow: NSView {
     return width
   }
 
+  /// `press(_:)`: down at once (easeOut 0.06), up on release once it has been down `minPress` (spring 0.22, 0.82): the
+  /// pill and what's on it travel onto their shadow and back.
+  private func press(_ down: Bool) {
+    pressRelease?.cancel()
+    pressRelease = nil
+    if down {
+      pressStart = Date()
+      setPressed(true, animation: AnimationPolicy.app(.easeOut(duration: 0.06)))
+    } else if pressed {
+      let wait = Self.minPress - Date().timeIntervalSince(pressStart)
+      let work = DispatchWorkItem { [weak self] in self?.setPressed(false, animation: AnimationPolicy.app(.spring(response: 0.22, dampingFraction: 0.82))) }
+      pressRelease = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + max(0, wait), execute: work)
+    }
+  }
+
+  private func setPressed(_ on: Bool, animation: Animation?) {
+    pressed = on
+    guard let layer else { return }
+    let t = on ? CATransform3DMakeTranslation(Self.pressTravel.width, Self.pressTravel.height, 0) : CATransform3DIdentity
+    TwinLayerMotion.replace(layer, "sublayerTransform", to: NSValue(caTransform3D: t), animation: animation)
+    needsLayout = true
+  }
+
   // A middle click closes the page (`MiddleClickView`).
   override func otherMouseDown(with event: NSEvent) { if event.buttonNumber != 2 { super.otherMouseDown(with: event) } }
   override func otherMouseUp(with event: NSEvent) {
@@ -285,6 +320,7 @@ final class TwinTabRow: NSView {
     _ = tab.parent?.id
     _ = tab.liveState.isDraggedInSidebar
     if tab.liveState.isDraggedInSidebar { _ = app.sidebar.tabDrag?.draggedPosition; _ = app.sidebar.tabDrag?.draggedIsSubTab }
+    if isHighlighted { _ = tab.liveState.displayedLoadProgress }
     _ = tab.liveState.isAudible
     _ = tab.liveState.isMuted
     _ = tab.liveState.miniWindowID
@@ -326,9 +362,19 @@ final class TwinTabRow: NSView {
     // The pill: 2 pt inside the 40 pt row, 36 pt tall.
     let pillRect = CGRect(x: leading, y: 2, width: max(0, bounds.width - leading), height: Metrics.tabPillHeight)
     fill.frame = bounds
-    fill.path = TwinShapes.continuous(pillRect, radius: Metrics.tabRowCornerRadius)
-    fill.fillColor = fillColor.cgColor(in: appearance)
-    emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: pill.isEmbossed)
+    // The fill grows with the shown page's loading (`acceleratedGrowth(displayedLoadProgress)`), on an interactive spring.
+    let progress = isHighlighted && !tab.isNewPage ? tab.liveState.displayedLoadProgress : 1
+    let grown = CGRect(x: pillRect.minX, y: pillRect.minY, width: pillRect.width * (progress * progress + 0.3) / 1.3, height: pillRect.height)
+    let path = TwinShapes.continuous(grown, radius: Metrics.tabRowCornerRadius)
+    if lastProgress != nil, lastProgress != progress, lastPill == pillRect {
+      TwinLayerMotion.set(fill, path: path, animation: AnimationPolicy.app(.interactiveSpring()))
+    } else {
+      fill.path = path
+    }
+    lastProgress = progress
+    lastPill = pillRect
+    fill.fillColor = (pressed && pill.fill == .none ? app.palette.frameHighlight : fillColor).cgColor(in: appearance)
+    emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: pill.isEmbossed && !pressed)
     // Dragged: never shown as a page in the list, its place a dashed outline (`PageDropOutline`), lit in its slot.
     let dragged = tab.liveState.isDraggedInSidebar && app.sidebar.tabDrag != nil
     let lit = dragged && app.sidebar.tabDrag?.draggedPosition != nil
@@ -524,12 +570,14 @@ final class TwinTabRow: NSView {
     let point = convert(event.locationInWindow, from: nil)
     if hypot(point.x - start.x, point.y - start.y) >= 10 {
       mouseDownPoint = nil
+      press(false)
       app.dragController.beginTabDrag(tab)
     }
   }
 
   override func mouseDown(with event: NSEvent) {
     mouseDownPoint = convert(event.locationInWindow, from: nil)
+    press(true)
     // A double click renames (TabRowView's `startRename`), not in select mode.
     if event.clickCount == 2, tab.workspace?.isSelectMode != true { app.sidebar.renamingTabID = tab.id }
   }
@@ -540,6 +588,7 @@ final class TwinTabRow: NSView {
   }
 
   override func mouseUp(with event: NSEvent) {
+    press(false)
     defer { mouseDownPoint = nil }
     guard mouseDownPoint != nil, bounds.contains(convert(event.locationInWindow, from: nil)), event.clickCount == 1 else { return }
     app.clickTabRow(tab, appletOpen: appletOpen)
