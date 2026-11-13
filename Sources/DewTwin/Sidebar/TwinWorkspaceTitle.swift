@@ -149,7 +149,10 @@ final class TwinWorkspaceTitle: NSView {
       cluster.inlineLimit = extensions.titleInlineLimit(fit: Int(((bounds.width - used) / 29).rounded(.down)), in: ws.id)
       cluster.rowWidth = bounds.width
       cluster.rowHovered = hovering || editing
-      cluster.sidebarShown = { [weak self] in (self?.superview as? TwinSidebar)?.isShownOnScreen ?? true }
+      // Today's ghost follows `\.sidebarShown`: the layout's observable sidebarVisible (what the shell's geometry reads), not
+      // the sidebar's stored flag, which no observation sees change (the "New extension!" popover stayed up
+      // beside a hidden floating sidebar, and one installed while hidden never showed).
+      cluster.sidebarShown = { [weak app] in app?.layout.sidebarVisible ?? true }
       let size = cluster.fittingSize
       clusterWidth = size.width
       cluster.frame = CGRect(x: bounds.width - Metrics.tabPadding - moreWidth - size.width, y: (bounds.height - size.height) / 2,
