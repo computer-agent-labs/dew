@@ -238,12 +238,38 @@ final class TwinToasts: NSView {
       return NSSize(width: s.width - 4 + 16, height: s.height + 8)
     }
 
+    /// On the glass frame: Liquid Glass in the capsule, the frame's colour at its glass fill inside it.
+    private var glass: NSView?
+    private let glassFill = NSView()
+
     func restyle(palette: Palette, appearance: NSAppearance) {
-      if palette.glassFrame { TwinStub.notBuilt("Clear all's glass") }
-      layer?.cornerRadius = fittingSize.height / 2
-      layer?.backgroundColor = palette.background.cgColor(in: appearance)
-      layer?.borderWidth = 0.5
-      layer?.borderColor = NSColor.labelColor.opacity(0.3).cgColor(in: appearance)
+      let radius = fittingSize.height / 2
+      layer?.cornerRadius = radius
+      if palette.glassFrame, #available(macOS 26, *) {
+        // `Capsule().fill(background.opacity(frameGlassFillOpacity)).liquidGlass(in: Capsule())`, a 1 pt primary 5 % line.
+        let view = (glass as? NSGlassEffectView) ?? {
+          let view = NSGlassEffectView()
+          glassFill.wantsLayer = true
+          view.contentView = glassFill
+          addSubview(view, positioned: .below, relativeTo: label)
+          glass = view
+          return view
+        }()
+        view.isHidden = false
+        view.cornerRadius = radius
+        glassFill.layer?.cornerRadius = radius
+        glassFill.layer?.backgroundColor = palette.background
+          .opacity(palette.frameGlassFillOpacity(dark: ColorMath.isDark(appearance))).cgColor(in: appearance)
+        layer?.backgroundColor = NSColor.clear.cgColor
+        layer?.borderWidth = 1
+        layer?.borderColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+      } else {
+        glass?.isHidden = true
+        layer?.backgroundColor = palette.background.cgColor(in: appearance)
+        layer?.borderWidth = 0.5
+        layer?.borderColor = NSColor.labelColor.opacity(0.3).cgColor(in: appearance)
+      }
+      glass?.frame = bounds
       label.textColor = NSColor.secondaryLabelColor.opacity(hovering ? 0.9 : 0.7)
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: 8 - 2, y: 4, width: s.width, height: s.height)
