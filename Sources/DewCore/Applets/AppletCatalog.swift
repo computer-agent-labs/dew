@@ -27,13 +27,14 @@ public enum AppletCatalog {
   }
 
   public enum Category: String, CaseIterable, Hashable, Sendable {
-    case chat, mail, docs, projects, design, create, developer, ai, social, media, money, reading
+    case chat, mail, docs, notes, projects, design, create, developer, ai, social, media, money, reading
 
     public var title: String {
       switch self {
       case .chat: return "Chat & calls"
       case .mail: return "Mail & calendar"
       case .docs: return "Docs & files"
+      case .notes: return "Notes & meetings"
       case .projects: return "Projects & CRM"
       case .design: return "Design"
       case .create: return "Create"
@@ -95,11 +96,31 @@ public enum AppletCatalog {
     App("Dropbox", "https://www.dropbox.com/home", .docs, keywords: ["files", "storage"]),
     App("Coda", "https://coda.io", .docs, keywords: ["docs", "tables"]),
     App("Airtable", "https://airtable.com", .docs, keywords: ["database", "spreadsheets", "tables"]),
-    App("Evernote", "https://www.evernote.com/client/web", .docs, keywords: ["notes"]),
-    App("Craft", "https://docs.craft.do", .docs, keywords: ["docs", "notes"]),
     App("Microsoft 365", "https://www.office.com", .docs, hosts: ["m365.cloud.microsoft"], keywords: ["word", "excel", "powerpoint", "office"]),
     App("Gamma", "https://gamma.app", .docs, keywords: ["slides", "decks", "presentations", "ai"]),
     App("QuillBot", "https://quillbot.com/paraphrasing-tool", .docs, keywords: ["paraphrase", "rewrite", "grammar"]),
+
+    // Notes & meetings
+    App("Granola", "https://notes.granola.ai", .notes, hosts: ["granola.ai"], keywords: ["meeting notes", "meetings", "notes", "ai"]),
+    App("Circleback", "https://app.circleback.ai", .notes, hosts: ["circleback.ai"], keywords: ["meeting notes", "meetings", "notes", "ai"]),
+    App("Otter", "https://otter.ai/home", .notes, keywords: ["meeting notes", "transcripts", "meetings"]),
+    App("Fireflies", "https://app.fireflies.ai", .notes, hosts: ["fireflies.ai"], keywords: ["meeting notes", "transcripts", "meetings"]),
+    App("Fathom", "https://fathom.video/home", .notes, keywords: ["meeting notes", "recordings", "meetings"]),
+    App("tl;dv", "https://tldv.io/app/meetings", .notes, keywords: ["tldv", "meeting notes", "recordings", "meetings"]),
+    App("Read AI", "https://app.read.ai", .notes, hosts: ["read.ai"], keywords: ["meeting notes", "meetings", "ai"]),
+    App("Tactiq", "https://app.tactiq.io", .notes, hosts: ["tactiq.io"], keywords: ["meeting notes", "transcripts", "meetings"]),
+    App("Krisp", "https://app.krisp.ai", .notes, hosts: ["krisp.ai"], keywords: ["meeting notes", "noise", "meetings"]),
+    App("Evernote", "https://www.evernote.com/client/web", .notes, keywords: ["notes"]),
+    App("Craft", "https://docs.craft.do", .notes, keywords: ["docs", "notes"]),
+    App("Apple Notes", "https://www.icloud.com/notes", .notes, keywords: ["notes", "icloud", "apple"]),
+    App("Google Keep", "https://keep.google.com", .notes, keywords: ["notes", "lists", "google"]),
+    App("OneNote", "https://onenote.cloud.microsoft", .notes, hosts: ["onenote.com"], keywords: ["notes", "notebooks", "microsoft"]),
+    App("Bear", "https://web.bear.app", .notes, keywords: ["notes", "markdown"]),
+    App("Mem", "https://mem.ai", .notes, keywords: ["notes", "ai"]),
+    App("Reflect", "https://reflect.app", .notes, keywords: ["notes", "journal"]),
+    App("Heptabase", "https://app.heptabase.com", .notes, keywords: ["notes", "whiteboard", "research"]),
+    App("Capacities", "https://app.capacities.io", .notes, keywords: ["notes", "knowledge"]),
+    App("Tana", "https://app.tana.inc", .notes, keywords: ["notes", "outliner"]),
 
     // Projects & CRM
     App("Linear", "https://linear.app", .projects, keywords: ["issues", "tickets", "tasks"]),

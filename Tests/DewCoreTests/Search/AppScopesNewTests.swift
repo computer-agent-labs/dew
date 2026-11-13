@@ -27,6 +27,20 @@ final class AppScopesNewTests: XCTestCase {
     XCTAssertEqual(AppletCatalog.all.first { $0.name == "Suno" }?.category, .create)
   }
 
+  /// Note-taking and meeting-notes apps have a group of their own; Apple Notes shares iCloud's host by its path.
+  func testNotesAndMeetingsApps() {
+    for name in ["Granola", "Circleback", "Otter", "Fireflies", "Fathom", "tl;dv", "Read AI", "Tactiq", "Krisp", "Evernote", "Craft",
+                 "Apple Notes", "Google Keep", "OneNote", "Bear", "Mem", "Reflect", "Heptabase", "Capacities", "Tana"] {
+      XCTAssertEqual(AppletCatalog.all.first { $0.name == name }?.category, .notes, name)
+    }
+    XCTAssertEqual(AppletCatalog.Category.notes.title, "Notes & meetings")
+    XCTAssertEqual(AppScopes.app(for: URL(string: "https://notes.granola.ai/d/3f2a"))?.name, "Granola")
+    XCTAssertEqual(AppScopes.app(for: URL(string: "https://app.circleback.ai/meetings/1"))?.name, "Circleback")
+    XCTAssertEqual(AppScopes.app(for: URL(string: "https://www.icloud.com/notes/0abc"))?.name, "Apple Notes")
+    XCTAssertEqual(AppScopes.app(for: URL(string: "https://www.icloud.com/mail"))?.name, "iCloud Mail", "the rest of iCloud stays Mail's")
+    XCTAssertEqual(AppScopes.app(for: URL(string: "https://www.onenote.com/notebooks"))?.name, "OneNote", "its old host")
+  }
+
   func testChatsProjectsAndModelsAreRead() {
     XCTAssertEqual(place("deepseek", "https://chat.deepseek.com/a/chat/s/9f2e-11", "Pricing a launch - DeepSeek")?.url,
                    "https://chat.deepseek.com/a/chat/s/9f2e-11")

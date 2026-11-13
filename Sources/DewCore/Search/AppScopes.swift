@@ -84,6 +84,8 @@ public enum AppScopes {
       if path.hasPrefix("/presentation") { return app(id: "google slides") }
       if path.hasPrefix("/document") { return app(id: "google docs") }
     }
+    // iCloud's apps share one host too: Notes is its own app, the rest stay iCloud Mail's.
+    if host == "icloud.com", url?.path.hasPrefix("/notes") == true { return app(id: "apple notes") }
     if let app = AppletCatalog.appByHost[host] { return app }
     var parts = host.split(separator: ".")
     while parts.count > 2 {
