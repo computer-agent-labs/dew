@@ -49,6 +49,8 @@ final class TwinReportSheet: NSView {
   private var crash: ReportCrashAttachment?
   private var includeCrash = false
   private var sending = false
+  /// Send was pressed while Dew's log was still being read: it goes once the log is in (`ReportBundle.waitForLog`).
+  private var waitingForLog = false
   private var error: String?
   private var observation: TwinObservation?
   private var monitor: Any?
@@ -201,9 +203,12 @@ final class TwinReportSheet: NSView {
   }
 
   private func makeSend(title: String) -> TwinPromptCard.ActionButton {
-    TwinPromptCard.ActionButton(app: app, spec: TwinPromptCard.Button(title: title, role: .mainAction, keys: ["command", "return"], testID: "report.send") {
+    let button = TwinPromptCard.ActionButton(app: app, spec: TwinPromptCard.Button(title: title, role: .mainAction, keys: ["command", "return"], testID: "report.send") {
       [weak self] in self?.sendReport()
     })
+    // Whether Send waits for the log, for the suites (`.e2eFrame(waitingForLog ? … : …)`).
+    E2EViewFramesTwin.tag(button, waitingForLog ? "report.sendWaitsForLog" : "report.sendReady")
+    return button
   }
 
   /// What the rows show, but not what's ticked: they're built again only when this changes.
@@ -213,6 +218,8 @@ final class TwinReportSheet: NSView {
       + "\(b.capturingSlow)\(b.slowFailed)\(crash?.name ?? "")\(crash?.tooLarge == true)\(b.problems.prefix(3))"
   }
   private var shownRowsKey: String?
+  /// The log's row while it's read: "Reading…" after its tick only while it's ticked, set in place so the box keeps its focus.
+  private weak var readingCheck: Check?
 
   /// Everything shown again (what's ticked, the bundle, the sign-in); the rows only when what they show changed.
   private func refresh(rows: Bool = true) {
@@ -220,16 +227,22 @@ final class TwinReportSheet: NSView {
       shownRowsKey = rowsKey
       sent.rebuild()
     }
+    if let row = readingCheck, bundle.log == nil, bundle.includeLog != (row.trailing != nil) {
+      row.trailing = bundle.includeLog ? Reading() : nil
+      row.needsLayout = true
+    }
     sent.header?.seeAll.isEnabled = selection.count > 0
     tooMuchLabel.stringValue = "That's more than a report can carry (\(ReportBundle.size(DewReportLimits.attachments))). Untick something."
     tooMuchLabel.isHidden = !tooMuch
     errorLabel.stringValue = error ?? ""
     errorLabel.isHidden = error == nil
-    // "Sending…" while it goes (the button's title, as today's).
-    let title = sending ? "Sending…" : "Send"
+    // "Reading Dew's log…" while Send waits for it, "Sending…" while it goes (the button's title, as today's).
+    let title = waitingForLog ? "Reading Dew's log…" : sending ? "Sending…" : "Send"
     if send.accessibilityLabel() != title {
       let old = send!
       send = makeSend(title: title)
+      // In the old one's place at once, so its pointer follows its state under a still pointer (`TwinPointer.refresh`).
+      send.frame = old.frame
       body.replaceSubview(old, with: send)
     }
     signInNote.isHidden = signedIn
@@ -301,7 +314,11 @@ final class TwinReportSheet: NSView {
     if let log = b.log {
       if !log.isEmpty { rows.append(check(\.includeLog, "Dew's log (addresses and your name taken out)", size: log.utf8.count, id: "report.includeLog")) }
     } else {
-      rows.append(Working("Reading Dew's log…", id: nil, secondary: true))
+      // Still being read: its tick is there already, so it can be left out without waiting (Send's wait ends too).
+      let row = check(\.includeLog, "Dew's log (addresses and your name taken out)", id: "report.includeLogReading")
+      if b.includeLog { row.trailing = Reading() }
+      readingCheck = row
+      rows.append(row)
     }
     if !b.dumps.isEmpty {
       rows.append(check(\.includeDumps, "Crash dumps from the last day (\(b.dumps.count))", size: b.dumpBytes, id: "report.includeDumps"))
@@ -321,17 +338,30 @@ final class TwinReportSheet: NSView {
 
   // MARK: Send
 
+  /// Send always carries the log when it's ticked: still being read, the button says "Reading Dew's log…" and the
+  /// report goes once it's in, or after `ReportBundle.logWait` with a line saying it wasn't ready.
   private func sendReport() {
     guard canSend, let backend else { return }
-    let submission = DewReportSubmission(kind: request.kind, text: trimmed, app: details.app, mac: details.mac,
-                                         attachments: isProblem ? bundle.attachments(crash: crash, includeCrash: includeCrash) : [])
+    let bundle = self.bundle
+    let waits = isProblem && bundle.includeLog && bundle.log == nil
     sending = true
+    waitingForLog = waits
     error = nil
     refresh(rows: false)
     let env = self.env
     let fromNote = request.fromCrashNote
     let modalID = env.modals.modalID
     Task { [weak self] in
+      if waits {
+        await bundle.waitForLog()
+        self?.waitingForLog = false
+        // Closed (or another modal opened) while waiting: nothing goes.
+        guard env.modals.modalID == modalID, let self else { self?.sending = false; self?.refresh(rows: false); return }
+        self.refresh(rows: false)
+      }
+      guard let self else { return }
+      let submission = DewReportSubmission(kind: self.request.kind, text: self.trimmed, app: self.details.app, mac: self.details.mac,
+                                           attachments: self.isProblem ? bundle.attachments(crash: self.crash, includeCrash: self.includeCrash) : [])
       do {
         let report = try await backend.reports.send(submission)
         if fromNote { (env.context as? AppState)?.crashNoteReported() }
@@ -339,9 +369,9 @@ final class TwinReportSheet: NSView {
         if env.modals.modalID == modalID { env.modals.dismiss() }
         backend.toast?("\(report.kind == .idea ? "Idea" : "Report") sent: \(report.code)", "Follow it in Help › Your reports.", "checkmark.circle.fill", false)
       } catch {
-        self?.sending = false
-        self?.error = DewAPIError.from(error).errorDescription
-        self?.refresh(rows: false)
+        self.sending = false
+        self.error = DewAPIError.from(error).errorDescription
+        self.refresh(rows: false)
       }
     }
   }
@@ -847,6 +877,41 @@ final class TwinReportSheet: NSView {
     override func layout() {
       super.layout()
       label.frame = CGRect(x: 22 - 2, y: 0, width: bounds.width - 20, height: bounds.height)
+    }
+  }
+
+  /// "Reading…" after the log's tick while it's read: a small spinner, 8 pt, the word (secondary).
+  final class Reading: NSView {
+    private let spinner = NSProgressIndicator()
+    private let label = TwinLabel(labelWithString: "Reading…")
+
+    init() {
+      super.init(frame: .zero)
+      spinner.style = .spinning
+      spinner.controlSize = .small
+      spinner.isIndeterminate = true
+      spinner.startAnimation(nil)
+      addSubview(spinner)
+      label.font = .systemFont(ofSize: 12)
+      label.textColor = .secondaryLabelColor
+      addSubview(label)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override var intrinsicContentSize: NSSize {
+      let s = label.intrinsicContentSize
+      return NSSize(width: 16 + 8 + s.width - 4, height: 16)
+    }
+
+    override func layout() {
+      super.layout()
+      spinner.frame = CGRect(x: 0, y: (bounds.height - 16) / 2, width: 16, height: 16)
+      let s = label.intrinsicContentSize
+      label.frame = CGRect(x: 16 + 8 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
     }
   }
 
