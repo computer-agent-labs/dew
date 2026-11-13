@@ -96,6 +96,8 @@ final class TwinHTMLFullscreenRoot: NSView {
   private let tab: BrowserTab
   private let state: HTMLFullscreenWindowState
   private let host: TwinBrowserHost
+  /// Stuck or crashed: `PageTroubleOverlay` over the whole window (it fades itself in and out).
+  private let trouble: TwinPageTroubleOverlay
   private var observation: TwinObservation?
   private weak var hostWindow: NSWindow?
 
@@ -105,6 +107,7 @@ final class TwinHTMLFullscreenRoot: NSView {
     self.state = state
     hostWindow = window
     host = TwinBrowserHost(app: app, tab: tab, role: .fullscreenWindow)
+    trouble = TwinPageTroubleOverlay(app: app, tab: tab)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.backgroundColor = NSColor.black.cgColor
@@ -127,7 +130,6 @@ final class TwinHTMLFullscreenRoot: NSView {
 
   private func update() {
     hostWindow?.title = tab.titleForWindow
-    if tab.liveState.trouble != nil { TwinStub.notBuilt("stuck or crashed page's card") }
     needsLayout = true
   }
 
@@ -139,6 +141,13 @@ final class TwinHTMLFullscreenRoot: NSView {
     } else {
       if host.superview == nil { addSubview(host) }
       host.frame = bounds
+    }
+    // `if !state.isEnding { … PageTroubleOverlay }`.
+    if state.isEnding {
+      trouble.removeFromSuperview()
+    } else {
+      if trouble.superview == nil { addSubview(trouble, positioned: .above, relativeTo: host) }
+      trouble.frame = bounds
     }
   }
 }

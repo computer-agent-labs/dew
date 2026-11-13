@@ -19,6 +19,8 @@ final class TwinMiniWindowRoot: NSView {
   private let background: TwinMiniWindowBackground
   private let header: TwinMiniWindowHeader
   private let host: TwinBrowserHost
+  /// Stuck or crashed: only this page frosts over, with its card (`PageTroubleOverlay`, clipped to the page's corners).
+  private let trouble: TwinPageTroubleOverlay
   private let ground = TwinStillLayer()
   private let outline = TwinStillShapeLayer()
   private var tip: TwinMiniWindowTip?
@@ -41,6 +43,7 @@ final class TwinMiniWindowRoot: NSView {
     background = TwinMiniWindowBackground(app: app)
     header = TwinMiniWindowHeader(app: app, tab: tab, state: controller.state, workspaceList: controller.workspaceList)
     host = TwinBrowserHost(app: app, tab: tab, role: .miniWindow)
+    trouble = TwinPageTroubleOverlay(app: app, tab: tab)
     let state = controller.state
     toasts = TwinToasts(app: app, isShown: { [weak state] in state?.looksKey ?? false }, fades: true)
     super.init(frame: .zero)
@@ -118,7 +121,6 @@ final class TwinMiniWindowRoot: NSView {
       wasQuestion = question
       controller.questionDidChange(showing: question)
     }
-    if tab.liveState.trouble != nil { TwinStub.notBuilt("mini-window page trouble card") }
     updateFindBar(fullscreen: fullscreen)
     updateQuestion()
     needsLayout = true
@@ -191,6 +193,11 @@ final class TwinMiniWindowRoot: NSView {
     let page = card.insetBy(dx: inset, dy: inset)
     host.frame = page
     host.cornerRadius = max(0, radius - inset)
+    if trouble.superview == nil { addSubview(trouble, positioned: .above, relativeTo: host) }
+    trouble.frame = page
+    trouble.layer?.cornerRadius = max(0, radius - inset)
+    trouble.layer?.cornerCurve = .continuous
+    trouble.layer?.masksToBounds = true
     ground.isHidden = fullscreen
     ground.frame = page
     ground.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: page.size), radius: max(0, radius - inset))
