@@ -8,10 +8,12 @@ import DewCore
 /// A sub-page sits 30 pt in. The list works out the hover from the pointer (`TabListController.reconcileHover`, shared);
 /// the row reads it. A click goes where today's does (`AppState.clickTabRow`).
 ///
-/// Built so far: the row at rest and hovered, the click, rename, the context menu, a locked page's lock, the sub-page
-/// indicator, the faded icon of a page that isn't loaded. Not yet: the press travel, the loading progress fill, the ✓ and
-/// the hover's lock and ⋯, the caret and collapse count, Dew Agent's rename suggestion, the folder items in the context menu, the middle click, the
-/// drag source, the done preview, the rename nudge (`TwinStub`).
+/// The row at rest and hovered, the click, rename (with Dew's suggestion), the context menu, the sub-page indicator, the
+/// faded icon of a page that isn't loaded, the drag. Hovered: ✓ (Mark as done; its hover strikes the title through and
+/// previews the sub-pages'), and after 0.3 s ⋯ (the page's menu) and the lock (always on a locked page, at half on a row
+/// that isn't active); a sound's speaker and a popped-out page's way back after them. A middle click closes it.
+///
+/// Not yet: the press travel, the loading progress fill, the caret and collapse count, the rename nudge (`TwinStub`).
 @MainActor
 final class TwinTabRow: NSView {
   /// The pointing hand (`TwinPointer`).
@@ -43,6 +45,22 @@ final class TwinTabRow: NSView {
   /// `LockToggle` on a locked page (closed, filled): bold 13 pt, primary at 60 %, the box at 85 %, half that on a row
   /// that isn't active.
   private let lock = TwinStillLayer()
+  // MARK: The hover's actions (`TabRowView.actions`): ⋯, the lock, ✓, the speaker, the way back from a mini-window.
+  private let moreButton = TwinTabActionButton(symbol: "ellipsis", rotation: -.pi / 2)
+  private let lockButton = TwinTabActionButton(symbol: "lock.fill")
+  private let doneButton = TwinTabActionButton(symbol: "checkmark")
+  private let audioButton = TwinTabActionButton(symbol: "speaker.wave.2.fill")
+  private let miniButton = TwinTabActionButton(symbol: "pip")
+  private var actionTips: [TwinToolTip] = []
+  /// `isLongHovered`: 0.3 s into the hover (⋯ and the lock come).
+  private var isLongHovered = false
+  private var longHoverWork: DispatchWorkItem?
+  private var hoveringDone = false
+  private var lockHovered = false
+  private var miniHovered = false
+  private var shownActions: [ObjectIdentifier: Bool] = [:]
+  /// The title struck through: ✓ hovered, the parent's ✓ hovered, or Clean up hovered.
+  private let strike = TwinStrikethrough()
   /// The favicon's look by the page's state (`TabRowIcon`): faded and greyed while unloaded, a touch more saturated once
   /// it shows (`.saturation(showActive ? 1.1 : 0.2)`).
   private let faviconSaturation: CIFilter? = {
@@ -83,7 +101,142 @@ final class TwinTabRow: NSView {
     favicon.layerUsesCoreImageFilters = true
     favicon.tab = tab
     setAccessibilityIdentifier("tabRow.\(tab.id.uuidString)")
+    setUpActions()
     observe()
+  }
+
+  private func setUpActions() {
+    for button in [moreButton, lockButton, doneButton, audioButton, miniButton] {
+      button.layer?.opacity = 0
+      button.isHidden = true
+      addSubview(button)
+    }
+    layer?.addSublayer(strike.bar)
+    moreButton.setAccessibilityLabel("Page options")
+    moreButton.setAccessibilityIdentifier("tabRow.options")
+    moreButton.action = { [weak self] in
+      guard let self else { return }
+      TwinMenus.menu(TwinTabRowMenu.items(for: self.tab, app: self.app))
+        .popUp(positioning: nil, at: CGPoint(x: 0, y: self.moreButton.bounds.maxY + 2), in: self.moreButton)
+    }
+    lockButton.setAccessibilityIdentifier("tabRow.lock")
+    lockButton.action = { [weak self] in
+      guard let self else { return }
+      self.lockHovered = false
+      self.app.actions.toggleLock(self.tab)
+    }
+    lockButton.onHover = { [weak self] on in self?.lockHovered = on; self?.needsLayout = true }
+    doneButton.setAccessibilityLabel("Mark as done")
+    doneButton.setAccessibilityIdentifier("tabRow.done")
+    doneButton.action = { [weak self] in
+      guard let self else { return }
+      self.setHoveringDone(false)
+      self.app.actions.removeTab(self.tab)
+    }
+    doneButton.onHover = { [weak self] on in self?.setHoveringDone(on) }
+    audioButton.action = { [weak self] in
+      guard let self else { return }
+      self.app.runtime.browser(for: self.tab)?.setAudioMuted(!self.tab.liveState.isMuted)
+    }
+    miniButton.mirrored = true
+    miniButton.setAccessibilityLabel("Back to the main window")
+    miniButton.action = { [weak self] in if let self { self.app.effects.returnFromMiniWindow(self.tab) } }
+    miniButton.onHover = { [weak self] on in self?.miniHovered = on; self?.needsLayout = true }
+    actionTips = [
+      TwinToolTip(on: lockButton, app: app, side: .trailing) { [weak self] in [DewToolTip(self?.tab.locked == true ? "Unlock page" : "Lock page")] },
+      TwinToolTip(on: doneButton, app: app, side: .trailing) { [weak self] in
+        guard let self else { return [] }
+        return [DewToolTip("Mark as done", shortcut: self.tab.displayInSideView ? self.app.keycaps(.doneSidePage) : self.app.keycaps(.doneMainPage))]
+      },
+      TwinToolTip(on: miniButton, app: app, side: .trailing) { [weak self] in
+        guard let self else { return [] }
+        return [DewToolTip("Back to the main window",
+                           shortcut: self.tab.displayInSideView ? self.app.keycaps(.toggleSidePagePopOut) : self.app.keycaps(.toggleMainPagePopOut))]
+      },
+    ]
+  }
+
+  /// `previewsDone` (✓ hovered while it shows): the title struck through, and the sub-pages' too (`setDonePreview`).
+  private func setHoveringDone(_ on: Bool) {
+    hoveringDone = on
+    app.sidebar.hover.setDonePreview(on && showsDone, for: tab)
+    needsLayout = true
+  }
+
+  private var showsDone: Bool { hovered && !tab.locked && !isRenaming }
+
+  /// `LongHover`: ⋯ and the lock 0.3 s into the row's hover; its end (or another page in the cell) takes them away.
+  private func trackLongHover() {
+    if hovered {
+      guard !isLongHovered, longHoverWork == nil else { return }
+      let work = DispatchWorkItem { [weak self] in
+        guard let self else { return }
+        self.longHoverWork = nil
+        self.isLongHovered = true
+        self.needsLayout = true
+      }
+      longHoverWork = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+    } else {
+      longHoverWork?.cancel()
+      longHoverWork = nil
+      isLongHovered = false
+      if hoveringDone { setHoveringDone(false) }
+      lockHovered = false
+      miniHovered = false
+    }
+  }
+
+  /// The actions at the pill's end (each a 25 pt box, sliding in 10 pt and fading on an interactive spring). Returns
+  /// the room they take.
+  private func layoutActions(pillRect: CGRect) -> CGFloat {
+    let renaming = isRenaming
+    let long = isLongHovered && hovered
+    lockButton.shownSymbol = tab.locked ? "lock.fill" : lockHovered ? "lock" : "lock.open"
+    audioButton.shownSymbol = tab.liveState.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill"
+    audioButton.setAccessibilityLabel(tab.liveState.isMuted ? "Unmute page" : "Mute page")
+    miniButton.shownSymbol = miniHovered ? "pip.exit" : "pip"
+    lockButton.setAccessibilityLabel(tab.locked ? "Unlock page" : "Lock page")
+    let items: [(TwinTabActionButton, Bool)] = [
+      (moreButton, long && !renaming),
+      (lockButton, (long || tab.locked) && !renaming),
+      (doneButton, showsDone),
+      (audioButton, (tab.liveState.isAudible || tab.liveState.isMuted) && !renaming),
+      (miniButton, tab.liveState.miniWindowID != nil && !renaming),
+    ]
+    let width = CGFloat(items.filter(\.1).count) * Metrics.leftIconWidth
+    var x = pillRect.maxX - Metrics.tabPadding - width
+    let motion = AnimationPolicy.app(.interactiveSpring())
+    for (button, shown) in items {
+      let id = ObjectIdentifier(button)
+      let was = shownActions[id]
+      if shown {
+        button.frame = CGRect(x: x, y: pillRect.minY + Metrics.tabPadding, width: Metrics.leftIconWidth, height: pillRect.height - 2 * Metrics.tabPadding)
+        x += Metrics.leftIconWidth
+      }
+      button.isEnabled = shown
+      if was != shown {
+        shownActions[id] = shown
+        button.isHidden = false
+        let animation = was == nil ? nil : motion
+        TwinLayerMotion.set(button.layer!, "opacity", to: shown ? 1 : 0, animation: animation)
+        TwinLayerMotion.replace(button.layer!, "transform.translation.x", to: shown ? 0 : 10, animation: animation)
+      }
+      button.needsLayout = true
+    }
+    // The lock at half on a row that isn't active (`LockToggle`'s opacity), easing 0.1 s.
+    let lockOpacity: CGFloat = tab.isActiveInTabList(appletOpen: appletOpen) || hovered ? 1 : 0.5
+    if shownActions[ObjectIdentifier(lockButton)] == true {
+      TwinLayerMotion.set(lockButton.layer!, "opacity", to: lockOpacity, animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
+    }
+    return width
+  }
+
+  // A middle click closes the page (`MiddleClickView`).
+  override func otherMouseDown(with event: NSEvent) { if event.buttonNumber != 2 { super.otherMouseDown(with: event) } }
+  override func otherMouseUp(with event: NSEvent) {
+    guard event.buttonNumber == 2, bounds.contains(convert(event.locationInWindow, from: nil)) else { super.otherMouseUp(with: event); return }
+    app.actions.removeTab(tab)
   }
 
   @available(*, unavailable)
@@ -100,6 +253,13 @@ final class TwinTabRow: NSView {
     favicon.tab = tab
     faviconActive = nil
     setAccessibilityIdentifier("tabRow.\(tab.id.uuidString)")
+    // Another page in the cell: the hover's leftovers go (`onChange(of: tab.id)`).
+    longHoverWork?.cancel()
+    longHoverWork = nil
+    isLongHovered = false
+    hoveringDone = false
+    lockHovered = false
+    miniHovered = false
     observe()
   }
 
@@ -125,6 +285,11 @@ final class TwinTabRow: NSView {
     _ = tab.parent?.id
     _ = tab.liveState.isDraggedInSidebar
     if tab.liveState.isDraggedInSidebar { _ = app.sidebar.tabDrag?.draggedPosition; _ = app.sidebar.tabDrag?.draggedIsSubTab }
+    _ = tab.liveState.isAudible
+    _ = tab.liveState.isMuted
+    _ = tab.liveState.miniWindowID
+    _ = tab.parent?.liveState.sidebarDonePreview
+    _ = app.sidebar.hoveringCleanUp
   }
 
   // MARK: State (TabRowView's)
@@ -183,7 +348,10 @@ final class TwinTabRow: NSView {
     layoutFaviconLook()
     layoutRenameIcon(slot: slot, appearance: appearance)
     layoutSubTabDots(appearance: appearance)
-    let lockWidth = layoutLock(pillRect: pillRect, appearance: appearance)
+    lock.isHidden = true  // the lock is the hover's button now (`LockToggle`)
+    trackLongHover()
+    let lockWidth = dragged ? 0 : layoutActions(pillRect: pillRect)
+    for button in [moreButton, lockButton, doneButton, audioButton, miniButton] where dragged { button.isHidden = true }
     // The title: 13 pt, 5 pt after the slot; dimmed to 70 % once loaded unless it's the shown page; italic for a page
     // that closes by itself or a new page.
     let loaded = tab.isNewPage || tab.liveState.loadState != .notLoaded
@@ -191,12 +359,19 @@ final class TwinTabRow: NSView {
     title.font = italic ? NSFontManager.shared.convert(.systemFont(ofSize: 13), toHaveTrait: .italicFontMask) : .systemFont(ofSize: 13)
     title.stringValue = tab.liveState.pageReport?.title ?? tab.titleForTabRow
     title.textColor = loaded ? .labelColor : .secondaryLabelColor
-    title.alphaValue = loaded && !isHighlighted ? 0.7 : 1
+    let dim: CGFloat = loaded && !isHighlighted ? 0.7 : 1
     let textHeight = ceil(title.intrinsicContentSize.height)
     let textX = slot.maxX + Metrics.tabPadding
     title.frame = CGRect(x: textX, y: pillRect.midY - textHeight / 2,
                          width: max(0, pillRect.maxX - Metrics.tabPadding - lockWidth - 7 - textX), height: textHeight)
     updateRename(frame: CGRect(x: textX, y: pillRect.midY - 8, width: title.frame.width, height: 16))
+    // `animatedStrikethrough(previewsDone || parent's preview || Clean up hovered)` across the title's own text.
+    let struck = (hoveringDone && showsDone) || tab.parent?.liveState.sidebarDonePreview == true
+      || (app.sidebar.hoveringCleanUp && !tab.locked)
+    // The title's frame is its own text's width (at most the room), as the SwiftUI Text's: the line runs across it.
+    title.frame.size.width = min(title.frame.width, title.intrinsicContentSize.width)
+    title.wantsLayer = true
+    strike.update(struck && !dragged && !isRenaming, over: title, color: .secondaryLabelColor, baseOpacity: dim, appearance: appearance)
   }
 
   private var isRenaming: Bool { app.sidebar.renamingTabID == tab.id }
