@@ -266,12 +266,14 @@ final class PeekCardEdgesView: NSView {
     Self.withoutActions { self.shape.frame = frame }
   }
 
-  /// The typing look eases in and out on the spring only when the person just pressed a key, clicked or scrolled
-  /// (`PageComebacks.lastInputAt`): a field focused by their own hand. A page moving the focus by script (autofocus, an
-  /// editor, a test suite: Speedometer does it constantly) gets the look at once. A spring redraws the window on every
-  /// frame while it runs, beside the page's own frames, about 1.3 Speedometer points on the M4.
+  /// The typing look (the outline's width and glow) eases in and out on the spring only when the person pressed a key,
+  /// clicked or scrolled in the last second (`PageComebacks.lastInputAt`, which also counts a second as the person's): a
+  /// field focused by their own hand, or left when their Enter navigates. A page moving the focus by script (autofocus,
+  /// an editor, a test suite: Speedometer does it constantly) gets the look at once. A spring redraws the window on every
+  /// frame while it runs, beside the page's own frames: about 1.3 Speedometer points on the M4. Other changes of the
+  /// outline (the appearance's colour) ease as before.
   /// `DEW_SHELL_TYPING_SPRING_ALWAYS=1` brings back the spring on every change, for measuring.
-  static let lookSpringAfterInput: TimeInterval = 0.5
+  static let lookSpringAfterInput: TimeInterval = 1.0
   private static let springAlways = ProcessInfo.processInfo.environment["DEW_SHELL_TYPING_SPRING_ALWAYS"] != nil
   private static var personJustActed: Bool {
     springAlways || ProcessInfo.processInfo.systemUptime - PageComebacks.lastInputAt < lookSpringAfterInput
@@ -298,7 +300,8 @@ final class PeekCardEdgesView: NSView {
         // Each change from what shows now, on the spring, when the person caused it; at once otherwise, any spring still
         // running from an earlier change ending where the new look is.
         var glowFades = false
-        let eases = animates && Self.personJustActed
+        let typingLookChanges = old.map { $0.lineWidth != new.lineWidth || $0.glow != new.glow } ?? false
+        let eases = animates && (!typingLookChanges || Self.personJustActed)
         if !eases, shape.animationKeys()?.isEmpty == false {
           for key in Self.lookKeys { shape.removeAnimation(forKey: key) }
         }
@@ -314,6 +317,7 @@ final class PeekCardEdgesView: NSView {
         if old?.glow != new.glow { glowGeneration &+= 1 }
         shape.borderColor = new.color
         shape.borderWidth = new.lineWidth
+        Self.lastOutlineWidth = new.lineWidth
         shape.shadowColor = new.glow
         // No glow: no shadow pass at all, once a fading one is out.
         if new.glow.alpha > 0 || glowFades {
@@ -351,8 +355,10 @@ final class PeekCardEdgesView: NSView {
     if keyPath == "borderWidth" { Self.lookSpringsStarted += 1 }
   }
 
-  /// The typing look's springs started so far (E2E: a field focused by the page's script starts none).
+  /// The typing look's springs started so far, and the outline width last set (E2E: a field focused by the page's script
+  /// starts none and gets its look at once).
   static var lookSpringsStarted = 0
+  static var lastOutlineWidth: CGFloat = 0
 
   private static func withoutActions(_ body: () -> Void) {
     CATransaction.begin()

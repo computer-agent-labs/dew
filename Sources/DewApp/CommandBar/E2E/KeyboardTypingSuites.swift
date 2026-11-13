@@ -420,8 +420,8 @@ extension CommandTrackSuites {
     }
 
     // The typing look eases in on its spring only after the person's own key, click or scroll: a field the page focuses
-    // by script gets the ring at once, with no spring (a spring redraws the window every frame beside the page's own).
-    // The ring itself shows either way.
+    // by script gets the ring at once, with no spring (a spring redraws the window every frame beside the page's own:
+    // about 1.3 Speedometer points on the M4). The ring itself shows either way.
     s.test("typing ring: a field focused by the page's script shows it at once, one the person clicks into eases it in",
            timeout: 60, requires: web.union([.foreground])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
@@ -437,6 +437,7 @@ extension CommandTrackSuites {
       try await ctx.waitUntil("the engine reports the field focused", timeout: 4) { b.state.isEditableFocused }
       await ctx.sleep(0.3)
       ctx.expect(app.isEditableFocused, "the ring shows for the script-focused field")
+      ctx.expectEqual(PeekCardEdgesView.lastOutlineWidth, 2, "its typing look (2 pt) applied at once")
       ctx.expectEqual(PeekCardEdgesView.lookSpringsStarted - before, 0, "no spring for a focus change made by the page")
       ctx.capture(w, "typing-ring-script-focus")
       // Out by script too, then in by the person's click: the spring, as before (with animations on in Settings).
@@ -446,6 +447,8 @@ extension CommandTrackSuites {
       }
       _ = try await ctx.js(b, "(document.activeElement && document.activeElement.blur(), true)")
       try await ctx.waitUntil("the field lost the focus", timeout: 4) { !b.state.isEditableFocused }
+      try await ctx.waitUntil("the outline back to 1 pt at once", timeout: 2) { PeekCardEdgesView.lastOutlineWidth == 1 }
+      ctx.expectEqual(PeekCardEdgesView.lookSpringsStarted - before, 0, "no spring for the page's blur either")
       let clicked = PeekCardEdgesView.lookSpringsStarted
       await E2EInput.click(at: try await ctx.windowPoint(for: "#custom", handle: b), in: w)
       try await ctx.waitUntil("the clicked field has the focus", timeout: 4) { b.state.isEditableFocused }
