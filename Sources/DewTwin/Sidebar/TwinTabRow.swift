@@ -81,6 +81,7 @@ final class TwinTabRow: NSView {
   private let nudge = TwinLabel(labelWithString: "double-click to rename")
   private let nudgeShimmer = CAGradientLayer()
   private var nudgeShown = false
+  private var titleBrightness: CGFloat?
   private var lastPill: CGRect?
   /// The title struck through: ✓ hovered, the parent's ✓ hovered, or Clean up hovered.
   private let strike = TwinStrikethrough()
@@ -500,6 +501,19 @@ final class TwinTabRow: NSView {
     }
     title.wantsLayer = true
     strike.update(struck && !dragged && !isRenaming, over: title, color: .secondaryLabelColor, baseOpacity: dim, appearance: appearance)
+    // `.brightness(!isHighlighted && hovered ? ±0.2 : 0)` on the title, easing 0.1 s: a hovered row's title lightens in
+    // dark, darkens in light.
+    if let titleLayer = title.layer {
+      if titleLayer.filters == nil, let filter = CIFilter(name: "CIColorControls") {
+        filter.name = "colors"
+        filter.setValue(0, forKey: kCIInputBrightnessKey)
+        titleLayer.filters = [filter]
+      }
+      let bright: CGFloat = !isHighlighted && hovered ? (ColorMath.isDark(appearance) ? 0.2 : -0.2) : 0
+      TwinLayerMotion.replace(titleLayer, "filters.colors.inputBrightness", to: bright,
+                              animation: titleBrightness == nil ? nil : AnimationPolicy.app(.easeInOut(duration: 0.1)))
+      titleBrightness = bright
+    }
   }
 
   private var isRenaming: Bool { app.sidebar.renamingTabID == tab.id }
