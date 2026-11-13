@@ -206,7 +206,7 @@ enum UIScenarios {
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
-      extlaunch, extlaunchdark
+      extlaunch, extlaunchdark, swipechain
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -928,7 +928,7 @@ enum UIScenarios {
       case .appletsempty:
         DemoContent.clearApplets(app: app)
       case .wsrowrest, .wsrowrestdark, .wsrowbubble, .wsrow, .wsrowdark, .wsrowcmd, .wsrowcmddark, .wsrowhidden, .wsrownarrow,
-           .wsrowtwo, .wsrowmany, .wsrowclip, .wsrowclipdark:
+           .wsrowtwo, .wsrowmany, .wsrowclip, .wsrowclipdark, .swipechain:
         // The workspace row (Settings › Advanced › Experimental, 2026-11-07): the sidebar of `sidebarall` without the
         // column; at rest, the icon lifted, the row pinned open, ⌘ held (numbers), ⌘ held with the sidebar hidden, the
         // narrowest sidebar, enough workspaces for two rows and for three that scroll (the block a column beside them), and
@@ -946,7 +946,7 @@ enum UIScenarios {
         if shared.tabs.isEmpty { _ = app.actions.createTab(in: shared, url: URL(string: "https://docs.example.com/shared/roadmap")!) }
         DemoContent.seedApplets(app: app, count: 6)
         if let ws { DemoContent.seedFolder(app: app, in: ws) }
-        if self == .wsrowmany || self == .wsrowtwo {
+        if self == .wsrowmany || self == .wsrowtwo || self == .swipechain {
           let icons = ["📚", "🏠", "✈️", "🎧", "🧪", "🛒", "🎮", "📈", "🌱", "🧘", "🍳", "📷", "🎨", "🧭", "🎲", "🪴"]
           for (i, icon) in icons.prefix(self == .wsrowtwo ? 4 : icons.count).enumerated() {
             _ = app.actions.createWorkspace(title: "Space \(i + 1)", icon: icon, goTo: false)
@@ -992,6 +992,31 @@ enum UIScenarios {
             try? await Task.sleep(for: .milliseconds(15))
           }
           row.view?.dripTimeScale = 1
+        case .swipechain:
+          // One quick chain of three workspace swipes, as WorkspaceSwipePerfSuite's fingers make them (the shared row
+          // controller's debug swipe hooks, the real callback path), 3 s in so a frame capture started with the launch
+          // catches it: the presentation cover holds the panes through the chain and fades 0.12 s once 0.1 s passes still.
+          if let first = app.library.visibleWorkspacesInThisWindow.first(where: { !$0.isSpecial }) { app.actions.goToWorkspace(first) }
+          try? await Task.sleep(for: .seconds(3))
+          for k in 0..<3 {
+            guard let token = row.debugBeginSwipe() else { break }
+            for step in 1...12 {
+              row.debugSwipe(token, amount: -0.05 * CGFloat(step))
+              try? await Task.sleep(for: .milliseconds(16))
+            }
+            row.debugSwipe(token, amount: -0.6, ended: true)
+            for amount in [0.72, 0.84] as [CGFloat] {
+              try? await Task.sleep(for: .milliseconds(16))
+              row.debugSwipe(token, amount: -amount)
+            }
+            if k == 2 {
+              try? await Task.sleep(for: .milliseconds(16))
+              row.debugSwipe(token, amount: -1, complete: true)
+            }
+          }
+          try? await Task.sleep(for: .milliseconds(1500))
+          NSLog("Dew swipechain: chain played, presentation holds %d, held now %@", app.presentationHolds,
+                app.presentationHold == nil ? "no" : "yes")
         default:
           break
         }
@@ -1354,7 +1379,7 @@ enum UIScenarios {
       case .darkmac:
         NSApp.appearance = nil
       case .wsrowrest, .wsrowrestdark, .wsrowbubble, .wsrow, .wsrowdark, .wsrowcmd, .wsrowcmddark, .wsrowhidden, .wsrownarrow,
-           .wsrowtwo, .wsrowmany, .wsrowclip, .wsrowclipdark:
+           .wsrowtwo, .wsrowmany, .wsrowclip, .wsrowclipdark, .swipechain:
         app.sidebar.showWorkspaceNumbers = false
         app.workspaceRow.commandHoldEnded()
         app.preferences.enableWorkspaceRow = false
