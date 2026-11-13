@@ -12,6 +12,8 @@ final class TwinTopBarButton: NSView {
   /// The band's ink (nil: off the band, the secondary ink).
   var ink: ToolbarInk? { didSet { if ink != oldValue { updateLook(animated: true) } } }
   var symbol: String { didSet { if symbol != oldValue { updateImage(animated: true) } } }
+  /// A colour of its own instead of the band's ink (Dew Agent's while the chat shows); nil: the ink.
+  var tint: NSColor? { didSet { if tint != oldValue { updateLook(animated: true) } } }
   /// The curve a new symbol or ink moves on (LayerSymbol's: the change's own animation); nil: at once.
   var changeMotion: Animation?
 
@@ -69,7 +71,7 @@ final class TwinTopBarButton: NSView {
 
   /// The glyph, drawn in the ink resolved in this view's appearance (a layer's contents don't follow it by themselves).
   private func updateLook(animated: Bool) {
-    let ink: NSColor = self.ink?.strong == true ? .labelColor : .secondaryLabelColor
+    let ink: NSColor = tint ?? (self.ink?.strong == true ? .labelColor : .secondaryLabelColor)
     if let image = TwinSymbols.image(symbol, pointSize: Metrics.topBarSymbolSize, color: ink, appearance: effectiveAppearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       // LayerSymbol: a new symbol or ink fades over on the change's curve, in the render server; else at once.

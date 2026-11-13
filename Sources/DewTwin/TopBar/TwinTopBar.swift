@@ -45,7 +45,7 @@ final class TwinTopBar: NSView {
     sidebarToggle = TwinTopBarButton(symbol: "sidebar.left", identifier: "topbar.sidebarToggle")
     lazySearch = TwinTopBarButton(symbol: "magnifyingglass", identifier: "topbar.lazySearch")
     focusMode = TwinTopBarButton(symbol: "circle.circle", identifier: "topbar.focusMode")
-    dewAgent = TwinTopBarButton(symbol: "", identifier: "topbar.dewAgent")
+    dewAgent = TwinTopBarButton(symbol: DewSymbol.dewAgent.rawValue, identifier: "topbar.dewAgent")
     splitScreen = TwinTopBarButton(symbol: "sidebar.right", identifier: "topbar.splitScreen")
     downloads = TwinTopBarButton(symbol: "arrow.down.circle", identifier: "topbar.downloads")
     mainPill = TwinTitlePill(app: app, side: false)
@@ -259,6 +259,11 @@ final class TwinTopBar: NSView {
     let dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
     let rewording = app.mainPaneTab?.liveState.isDewAgentRewording == true
     let showsDewAgent = dewAgentActive || rewording || app.backend?.ai.isOn(.chat) != false
+    // Dew's sparkle (`DewImage.symbol(.dewAgent)`); filled in Dew Agent's colour while the chat shows or a reword runs (the
+    // reword's pulse isn't built).
+    dewAgent.changeMotion = layoutMotion
+    dewAgent.symbol = (dewAgentActive || rewording ? DewSymbol.dewAgentFilled : DewSymbol.dewAgent).rawValue
+    dewAgent.tint = dewAgentActive || rewording ? TwinInk.accent(BrandColor.fig.nsColor, on: rightInk, appearance: effectiveAppearance) : nil
     splitScreen.isEnabled = app.currentWorkspace != nil
     var right = bounds.width - 15
     for (button, shown) in [(splitScreen, true), (dewAgent, showsDewAgent), (focusMode, true)] {

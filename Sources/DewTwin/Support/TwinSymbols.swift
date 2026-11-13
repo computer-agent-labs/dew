@@ -33,7 +33,9 @@ enum TwinSymbols {
     // Monochrome, as SwiftUI's `foregroundColor` draws a symbol: one colour over the whole glyph, its cut-outs left clear
     // (a one-colour palette painted every layer: `questionmark.circle.fill` came out a plain disc with no "?").
     let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight, scale: .medium)
-    guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config) else {
+    // An SF Symbol, else one of Dew's own (`DewSymbol`, DewCore's catalog: Dew Agent's sparkle).
+    guard let symbol = (NSImage(systemSymbolName: name, accessibilityDescription: nil) ?? DewImage.nsImage(named: name))?
+      .withSymbolConfiguration(config) else {
       return nil
     }
     symbol.isTemplate = true
