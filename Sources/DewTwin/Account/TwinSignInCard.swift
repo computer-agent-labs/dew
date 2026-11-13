@@ -9,7 +9,8 @@ import DewCore
 /// The first-launch intro (`TwinSignInIntro`) plays on the card: its glass, Get started, the logo, the line and the footer
 /// coming in (the ways to sign in don't yet).
 ///
-/// Not built yet: Apple's page on the card (Apple opens in its own window) (`TwinStub`).
+/// Continue with Apple opens Apple's page on the card, in the app's place on the right (rounded 12 pt, a 1 pt primary 8 %
+/// line inside its edge), as today's welcome window does.
 @MainActor
 final class TwinSignInCard: NSView, NSTextFieldDelegate {
   static let columnWidth: CGFloat = 310
@@ -21,6 +22,8 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
   private let glass: TwinSignInIntroGlass
   /// The app on the right (`SignInAppPreview`): it sizes itself in its slot and follows the intro.
   private let preview: TwinSignInAppPreview
+  /// Apple's page in the preview's place while it signs in (`WelcomeAppleWebView`).
+  private var applePage: ApplePage?
   /// The intro's Get started, over the card, and the card-at-rest mark over everything (`SignInWelcomeReady`).
   private let welcomeButton: TwinSignInWelcomeButton
   private let welcomeReady: TwinSignInWelcomeReady
@@ -54,7 +57,6 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     // In the window's corners (`SignInCard`'s `clipShape`).
     layer?.masksToBounds = true
     layer?.cornerCurve = .continuous
-    TwinStub.notBuilt("sign-in card's Apple page on the card")
     addSubview(glass)
     addSubview(preview)
     addSubview(logo)
@@ -80,6 +82,7 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
       _ = account.nameError
       _ = self.providers.isWorking
       _ = self.providers.isWaitingForSafari
+      _ = self.providers.appleWebView
     }, changed: { [weak self] _ in self?.rebuild() })
     rebuild()
   }
@@ -150,7 +153,7 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     case .confirmLink(let address, _): setColumn(key: "link \(address)", confirmLink(account, email: address))
     case .askForName: setColumn(key: "name \(account.isSavingName) \(account.nameError ?? "")", askForName(account))
     default:
-      setColumn(key: "welcome \(working) \(String(describing: account.signInStep)) \(providers.isWaitingForSafari) \(account.signedOutReason ?? "")",
+      setColumn(key: "welcome \(working) \(String(describing: account.signInStep)) \(providers.isWaitingForSafari) \(providers.appleWebView != nil) \(account.signedOutReason ?? "")",
                 welcome(account))
     }
   }
@@ -374,7 +377,7 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
 
   private func signInWithApple(_ account: DewAccount) {
     guard let backend else { return }
-    providers.apple(config: backend.config, over: window, embedded: false) { [weak self] result in
+    providers.apple(config: backend.config, over: window, embedded: true) { [weak self] result in
       switch result {
       case .success(let identity):
         Task {
@@ -452,6 +455,19 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     let slot = CGRect(x: slotX, y: 20, width: max(0, bounds.width - slotX - 20), height: max(0, bounds.height - 40))
     // The app picture's window keeps its shape, fitted and centred in the slot (it does that itself).
     preview.frame = slot
+    if let webView = providers.appleWebView {
+      if applePage?.webView !== webView {
+        applePage?.removeFromSuperview()
+        let page = ApplePage(webView: webView)
+        addSubview(page, positioned: .above, relativeTo: preview)
+        applePage = page
+      }
+      applePage?.frame = slot
+    } else if let page = applePage {
+      page.removeFromSuperview()
+      applePage = nil
+    }
+    preview.isHidden = applePage != nil
     applyIntro()
   }
 }
@@ -1035,5 +1051,47 @@ final class TwinSignInFooter: NSView {
 
   override func mouseUp(with event: NSEvent) {
     if link.frame.contains(convert(event.locationInWindow, from: nil)) { NSWorkspace.shared.open(DewURLs.privacyPolicy) }
+  }
+}
+
+extension TwinSignInCard {
+  /// `WelcomeAppleWebView` in `RoundedRectangle(cornerRadius: 12)`, with a 1 pt primary 8 % `strokeBorder` over it.
+  final class ApplePage: NSView {
+    let webView: NSView
+    private let line = CAShapeLayer()
+
+    init(webView: NSView) {
+      self.webView = webView
+      super.init(frame: .zero)
+      wantsLayer = true
+      layer?.cornerRadius = 12
+      layer?.cornerCurve = .continuous
+      layer?.masksToBounds = true
+      addSubview(webView)
+      line.fillColor = nil
+      line.lineWidth = 1
+      line.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull()]
+      layer?.addSublayer(line)
+      E2EViewFramesTwin.tag(self, "signin.appleEmbedded")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+      super.layout()
+      webView.frame = bounds
+      line.zPosition = 1
+      line.frame = bounds
+      line.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 11.5)
+      line.strokeColor = NSColor.labelColor.opacity(0.08).cgColor(in: effectiveAppearance)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
+    }
   }
 }
