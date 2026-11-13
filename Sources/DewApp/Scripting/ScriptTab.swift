@@ -192,6 +192,7 @@ final class ExecuteScriptCommand: NSScriptCommand {
   nonisolated(unsafe) private var pages: [Any]?
 
   override func execute() -> Any? {
+    // An array, even one page (`tabs whose …`) or none, is a list's worth: Chrome answers with a list then.
     if let several = evaluatedReceivers as? [Any] {
       pages = several
       receiversSpecifier = nil
@@ -201,6 +202,8 @@ final class ExecuteScriptCommand: NSScriptCommand {
 
   override func performDefaultImplementation() -> Any? {
     nonisolated(unsafe) let command = self
+    // No page matched (`tabs whose URL contains "…"`): nothing to run, and an empty list, as Chrome answers.
+    if pages?.isEmpty == true { return NSAppleEventDescriptor.list() }
     nonisolated(unsafe) let pages = pages ?? []
     MainActor.assumeIsolated {
       Self.run(pages.compactMap { $0 as? ScriptTab }, several: true, for: command)

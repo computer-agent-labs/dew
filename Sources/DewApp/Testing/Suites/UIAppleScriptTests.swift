@@ -238,9 +238,17 @@ extension UISuites {
         let run = await Self.appleScript(script)
         if script.hasPrefix("execute") {
           ctx.expect(run.out == "{\"/nav/a.html\", \"/nav/b.html\"}", "one answer per page, in order", run.err + run.out)
+          let none = await Self.appleScript("execute (tabs of front window whose URL contains \"no-such-page\") javascript \"1\"")
+          ctx.expect(none.ok && none.out == "{}", "no page matched: an empty list", none.err + none.out)
           // Arc's form, told to a page: one answer.
           let told = await Self.appleScript("tell front window\ntell active tab\nexecute javascript \"document.title\"\nend tell\nend tell")
           ctx.expectEqual(told.out, "\"Nav B\"", "execute told to a page, as Arc's scripts do")
+          // The script gives up while the first page's script runs: the second page's never starts.
+          let slow = "new Promise(r => setTimeout(() => { document.title = 'Ran'; r(1) }, 2000))"
+          let gaveUp = await Self.appleScript("with timeout of 1 second\nexecute every tab of front window javascript \"\(slow)\"\nend timeout")
+          ctx.expect(!gaveUp.ok && gaveUp.err.contains("(-1712)"), "the script timed out", gaveUp.err)
+          try await Task.sleep(for: .seconds(3))
+          ctx.expectEqual(app.tab(ids[1])?.title, "Nav B", "the second page's script never ran")
         } else {
           ctx.expect(!run.ok && run.err.contains("execute every tab"), "refused, pointing to execute every tab", run.err)
           try await Task.sleep(for: .milliseconds(500))

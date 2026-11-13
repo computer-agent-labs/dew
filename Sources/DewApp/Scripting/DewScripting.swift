@@ -128,6 +128,13 @@ enum DewScripting {
     let work = Task { @MainActor in
       var responses: [DewResponse] = []
       for argv in steps {
+        // The script gave up during the last page: the rest don't run (as `dew batch` stops between steps).
+        if Task.isCancelled {
+          watch.end()
+          fail("stopped: the script stopped waiting", command)
+          command.resumeExecution(withResult: nil)
+          return
+        }
         let request = DewRequest(argv: argv, cwd: NSHomeDirectory(), json: json)
         let response = await commands.handle(request, caller: caller, stream: { _ in }, notice: { _ in })
         if response.exitCode != 0 {
