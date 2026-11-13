@@ -185,7 +185,7 @@ enum UIScenarios {
     case main, themed, hover, split, floating, drag, error, popup, toast, toasts, toastshover, toastsdark, find, newpage, dark, confirm, downloads, flaggeddownload, extensions, miniwindow,
       wsicon, wssettings, wsrename, wsiconanim, rename, select, collapsed, loading, fullscreen, focus,
       commandbar, commandtyped, commandpalette, editurl, cheatsheet, htmlfullscreen, emptyworkspace, onboarding, setup, setupapps,
-      solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch,
+      solid, preferences, floatingopen, focusopen, floatingopendark, peekframes, slideframes, bigswitch, nowplaying, nowplayingdark,
       appletsempty, appletsone, appletstwo, appletsthree, applets, appletopen, appletsfour, appletpicker, appletpickertyped, appletdrop, appletsdark, appletsownprofile,
       appletnumbers, appletreorder, appletsfive, appletdropthree, appletdropone, appletdropempty, appletsfournarrow, sidebarresizing, appletsemptyresizing, appletcolumnframes,
       appletsprivate, appletsprivateopen, appletsprivateempty,
@@ -858,6 +858,16 @@ enum UIScenarios {
           try? await Task.sleep(for: .milliseconds(600))
         }
         try? log.write(to: UIScenarios.snapshotDir.appendingPathComponent("peekframes.txt"), atomically: true, encoding: .utf8)
+      case .nowplaying, .nowplayingdark:
+        // The player card at the sidebar's bottom (`NowPlayingCard`): the demo's "Lo-fi beats" page left playing in the
+        // background, a track with next and previous, the same in both builds.
+        app.preferences.colorScheme = self == .nowplayingdark ? .dark : .light
+        app.updatePalette()
+        guard let ws, let yt = ws.primaryTabs.first(where: { $0.title == "Lo-fi beats to code to" }),
+              let page = app.runtime.ensureBrowser(for: yt) as? MockBrowserHandle else { break }
+        page.simulateMediaSession(PageMediaSession(isPlaying: true, title: "Lo-fi beats to code to", artist: "Lofi Girl",
+                                                   canGoNext: true, canGoPrevious: true))
+        try? await Task.sleep(for: .milliseconds(1200))
       case .bigswitch:
         // A switch into and out of a 500-page workspace, 3 times each way (`bigswitch.txt`): per switch, the time from the
         // switch to the end of its run-loop turn (layout and commit included), the list's rows and the row views it made,
@@ -1454,6 +1464,13 @@ enum UIScenarios {
       case .peekframes:
         app.layout.toggleLeftPanel(focusMode: false)
         DemoContent.clearApplets(app: app)
+      case .nowplaying, .nowplayingdark:
+        if let yt = app.currentWorkspace?.primaryTabs.first(where: { $0.title == "Lo-fi beats to code to" }),
+           let page = app.runtime.browser(for: yt) as? MockBrowserHandle {
+          page.simulateMediaSession(nil)
+        }
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .drag:
         app.dragController.finish()
       case .popup, .confirm:
