@@ -819,8 +819,9 @@ final class UISuites: E2ESuiteProvider {
         try await ctx.waitUntil("'j' switched to the next tab", timeout: 4) { d.e2eActiveTabID() == ids[1] }
       }
 
-      // A page hidden with the keyboard focus in it hands the focus to the window first (AppKit would
-      // otherwise look for the next key view over the whole window); the page shown next takes it, and keys still reach it.
+      // A page hidden with the keyboard focus in it has no next key view while it hides, so the window takes the focus
+      // (AppKit would otherwise look for one over the whole window); the page shown next takes it, and keys still reach
+      // it.
       s.test("workspace switch: the focused page hands the focus over as it hides, the shown page takes it and gets the keys",
              requires: web.union([.commandDriver])) { ctx in
         let (d, w) = try await ctx.shell()
@@ -839,11 +840,17 @@ final class UISuites: E2ESuiteProvider {
         @MainActor func stat(_ h: any BrowserHandle, _ k: String) -> Int { (DewEngineBootstrap.diagnostics(h)[k] as? NSNumber)?.intValue ?? -1 }
         @MainActor func inside(_ h: any BrowserHandle) -> Bool { (DewEngineBootstrap.diagnostics(h)["firstResponderInside"] as? Bool) ?? false }
         let oldArm = ProcessInfo.processInfo.environment["DEW_ENGINE_KEY_SEARCH_ON_HIDE"] != nil
-        let released = stat(brA, "focusReleasedOnHide")
+        let released = stat(brA, "focusReleasedOnHide"), after = stat(brA, "focusReleasedAfterHide")
+        let skipped = stat(brA, "keySearchesSkipped")
         await d.e2eSelectWorkspace(id: b.ws)
         try await ctx.waitUntil("page B has the keyboard focus", timeout: 4) { inside(brB) && !inside(brA) }
-        ctx.log("A hidden: focus released by the window +\(stat(brA, "focusReleasedOnHide") - released)\(oldArm ? " (old arm)" : ""); first responder \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
-        ctx.expectEqual(stat(brA, "focusReleasedOnHide") - released, oldArm ? 0 : 1, "page A gave the focus to the window as it hid")
+        ctx.log("A hidden: the window had the focus right after +\(stat(brA, "focusReleasedOnHide") - released), moved by Dew after the hide +\(stat(brA, "focusReleasedAfterHide") - after), AppKit's asks answered with none +\(stat(brA, "keySearchesSkipped") - skipped)\(oldArm ? " (old arm)" : ""); first responder \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
+        // Counted only when the window itself is first responder right after the hide: no view was picked, so no search.
+        ctx.expectEqual(stat(brA, "focusReleasedOnHide") - released, oldArm ? 0 : 1, "right after page A hid, the window had the focus")
+        if !oldArm {
+          ctx.expect(stat(brA, "keySearchesSkipped") > skipped, "AppKit asked page A's views for the next key view and got none")
+          ctx.expectEqual(stat(brA, "focusReleasedAfterHide") - after, 0, "AppKit itself handed the focus over (no move by Dew after)")
+        }
         ctx.expectEqual(w.firstResponder.map { String(describing: type(of: $0)) }, "RenderWidgetHostViewCocoa", "the page has it, not a sidebar view")
         // Back: page A takes the focus again, its field still focused inside it, and typing lands there.
         await d.e2eSelectWorkspace(id: a.ws)

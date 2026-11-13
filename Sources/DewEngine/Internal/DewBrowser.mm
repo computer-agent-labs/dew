@@ -745,7 +745,35 @@ NSInteger DewGhostWindowCount() {
 // RenderWidgetHostViewCocoa: drop hover/move events while the owner ignores mouse moves (modals / floating
 // sidebar over the page). Tracking areas fire regardless of overlaying views.
 static const void* kRWHVOwnerKey = &kRWHVOwnerKey;
+// The page containers -setVisible:NO is hiding with the keyboard focus inside (a stack: a hide can run inside another).
+// Their views have no next key view meanwhile, so AppKit gives the focus to the window instead of searching the whole
+// window for one. Main thread only.
+static NSMutableArray<NSView*>* HidingFocusedContainers() {
+  static NSMutableArray<NSView*>* containers = [NSMutableArray array];
+  return containers;
+}
+static NSUInteger g_keySearchesSkipped = 0;
+static BOOL SkipsKeySearch(NSView* view) {
+  for (NSView* container in HidingFocusedContainers()) {
+    if (view == container || [view isDescendantOf:container]) {
+      ++g_keySearchesSkipped;
+      return YES;
+    }
+  }
+  return NO;
+}
 static void InstallRWHVHooks(Class cls) {
+  for (NSString* name in @[ @"nextValidKeyView", @"previousValidKeyView" ]) {
+    SEL keySel = NSSelectorFromString(name);
+    Hook(cls, keySel, ^id(IMP orig) {
+      return ^NSView*(NSView* self) {
+        if (HidingFocusedContainers().count && SkipsKeySearch(self)) {
+          return nil;
+        }
+        return ((NSView * (*)(id, SEL)) orig)(self, keySel);
+      };
+    });
+  }
   for (NSString* selName in @[ @"mouseMoved:", @"mouseEntered:", @"mouseExited:" ]) {
     SEL sel = NSSelectorFromString(selName);
     Hook(cls, sel, ^id(IMP orig) {
@@ -780,6 +808,20 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 }
 
 // MARK: - Host view
+
+// The page's container: no next key view while it hides with the focus in it (HidingFocusedContainers).
+@interface DewPageContainerView : NSView
+@end
+
+@implementation DewPageContainerView
+- (NSView*)nextValidKeyView {
+  return HidingFocusedContainers().count && SkipsKeySearch(self) ? nil : [super nextValidKeyView];
+}
+
+- (NSView*)previousValidKeyView {
+  return HidingFocusedContainers().count && SkipsKeySearch(self) ? nil : [super previousValidKeyView];
+}
+@end
 
 @interface DewHostView : NSView
 @property(nonatomic, weak) DewBrowser* owner;
@@ -1084,7 +1126,8 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   double _acceptedGutter;
   NSUInteger _topSampleRefresh;      // the pending verification of an accepted measurement
   NSUInteger _topSampleReuses, _topSampleInputDeferrals, _topSampleProtectedHolds, _topSampleMotionHolds;
-  NSUInteger _focusReleasedOnHide;  // hidden with the keyboard focus in it: the window took the focus first
+  NSUInteger _focusReleasedOnHide;     // hidden with the keyboard focus in it: AppKit gave it to the window in the hide
+  NSUInteger _focusReleasedAfterHide;  // hidden with it: AppKit left it inside, Dew gave it to the window after
   BOOL _topEdgeSampled;
   CGFloat _topEdgeWidth;  // host width (pt) the current measurement was captured at
   double _topEdgeZoom;     // and zoom level
@@ -1271,7 +1314,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
     _hostView.owner = self;
     _hostView.layer.backgroundColor = [_backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace].CGColor;
     _hostView.autoresizesSubviews = YES;
-    _container = [[NSView alloc] initWithFrame:_hostView.bounds];
+    _container = [[DewPageContainerView alloc] initWithFrame:_hostView.bounds];
     _container.wantsLayer = YES;
     _container.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     _container.hidden = !active;
@@ -2434,12 +2477,46 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
   [self sendShownStateToFrame:nullptr];
   if (!visible && !kKeySearchOnHide) {
     // Hiding the view that has the keyboard focus makes AppKit look for the next key view over the whole window, its
-    // sidebar rows included: 3-5 % of a switch's main thread in a 491-page workspace. Here the
-    // window takes the focus first; the page shown next gets it 50 ms later as always (AppState.focusDisplayedPage).
+    // sidebar rows included: about 28 ms of a switch on a real profile. Here the page's views have no
+    // next key view while they hide, so AppKit gives the focus to the window at once. The order stays AppKit's own:
+    // the page is hidden before it loses the focus, so it never draws itself unfocused on screen (taking the focus
+    // first did: a focus ring or caret gone one frame before the switch). The page shown next gets the focus 50 ms
+    // later as always (AppState.focusDisplayedPage).
     NSWindow* w = _hostView.window;
-    NSResponder* fr = w.firstResponder;
-    if (w && [fr isKindOfClass:NSView.class] && [(NSView*)fr isDescendantOf:_container] && [w makeFirstResponder:nil]) {
-      ++_focusReleasedOnHide;
+    auto inside = [&] {
+      NSResponder* fr = w.firstResponder;
+      return [fr isKindOfClass:NSView.class] && [(NSView*)fr isDescendantOf:_container];
+    };
+    if (w && inside()) {
+      if (NSView* rwhv = [self renderWidgetView]) {
+        InstallRWHVHooks(rwhv.class);
+      }
+      NSUInteger skippedBefore = g_keySearchesSkipped;
+      NSView* container = _container;
+      [HidingFocusedContainers() addObject:container];
+      @try {
+        _container.hidden = YES;
+      } @finally {
+        [HidingFocusedContainers() removeObjectIdenticalTo:container];  // never left behind: Tab out would stop working
+      }
+      BOOL askedAppKit = g_keySearchesSkipped > skippedBefore;  // AppKit asked for the next key view and got none
+      BOOL windowTookIt = w.firstResponder == w;  // AppKit's own hand-over, before any of Dew's
+      if (windowTookIt) {
+        ++_focusReleasedOnHide;  // no view was picked for it, so no search ran
+        static NSUInteger handOvers = 0;
+        if (++handOvers <= 3 || handOvers % 50 == 0) {
+          Log("browser %ld: hidden with the focus: the window took it, no key-view search (%lu so far%s)",
+              (long)_handleIdentifier, (unsigned long)handOvers, askedAppKit ? "" : "; AppKit didn't ask");
+        }
+      } else if (inside()) {
+        [w makeFirstResponder:nil];  // AppKit left it there: hidden by now, so the blur paints nothing
+        ++_focusReleasedAfterHide;
+        static NSUInteger moves = 0;
+        if (++moves <= 3 || moves % 50 == 0) {
+          Log("browser %ld: hidden with the focus: AppKit left it inside; Dew gave it to the window after the hide "
+              "(%lu so far)", (long)_handleIdentifier, (unsigned long)moves);
+        }
+      }
     }
   }
   _container.hidden = !visible;
@@ -6380,6 +6457,8 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"wcvHidden"] = @(_webContentsView.isHiddenOrHasHiddenAncestor);
   d[@"firstResponderInside"] = @(_hasFocus);
   d[@"focusReleasedOnHide"] = @(_focusReleasedOnHide);
+  d[@"focusReleasedAfterHide"] = @(_focusReleasedAfterHide);
+  d[@"keySearchesSkipped"] = @(g_keySearchesSkipped);
   d[@"current"] = @(_current);
   d[@"lastContextMenu"] = _lastContextMenu ?: @[];
   d[@"visible"] = @(_active);
