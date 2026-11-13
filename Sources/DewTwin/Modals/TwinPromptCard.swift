@@ -276,6 +276,14 @@ final class TwinPromptCard: NSView {
     /// keys while hovered; the same width mirrored (invisibly) before it, keeping the title centred.
     private let caps = NSView()
     private var shownCaps: (keys: [String], hovering: Bool, color: NSColor)?
+    /// Its key caps (off where there's no room: `ContentModalActionButton(showsShortcuts: false)`).
+    var showsKeys = true { didSet { if showsKeys != oldValue { shownCaps = nil; needsLayout = true } } }
+
+    /// Its width at its ideal size: the title whole, 15 pt in, and its key caps after it mirrored before it.
+    var idealWidth: CGFloat {
+      let capsWidth = layoutCaps(ink: colors().ink)
+      return label.intrinsicContentSize.width - 4 + 30 + (capsWidth > 0 ? 2 * (capsWidth + 5) : 0)
+    }
 
     init(app: AppState, spec: Button) {
       self.app = app
@@ -286,6 +294,7 @@ final class TwinPromptCard: NSView {
       layer?.cornerCurve = .continuous
       label.font = .systemFont(ofSize: 13, weight: .semibold)
       label.lineBreakMode = .byTruncatingTail
+      label.stringValue = spec.title
       addSubview(label)
       setAccessibilityRole(.button)
       setAccessibilityLabel(spec.title)
@@ -335,7 +344,7 @@ final class TwinPromptCard: NSView {
     /// hovered), 13 pt: a letter upper-cased rounded medium kerned −0.75, a word (esc, space…) rounded medium, a symbol
     /// rounded bold; 2 pt either side; 15 pt in from the button's end. Returns their width.
     private func layoutCaps(ink: NSColor) -> CGFloat {
-      let keys = (hovering || [.mainAction, .cancelAction].contains(spec.role)) ? spec.triggerKeys : []
+      let keys = showsKeys && (hovering || [.mainAction, .cancelAction].contains(spec.role)) ? spec.triggerKeys : []
       let color = ink.withAlphaComponent(ink.alphaComponent * (hovering ? 1 : 0.5))
       if shownCaps?.keys != keys || shownCaps?.hovering != hovering || shownCaps?.color != color {
         shownCaps = (keys, hovering, color)
