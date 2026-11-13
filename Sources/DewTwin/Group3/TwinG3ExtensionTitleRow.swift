@@ -653,6 +653,7 @@ final class TwinNewExtensionPopover: NSView {
   private let name = twinG3Label("", font: .systemFont(ofSize: 10), color: .secondaryLabelColor, lines: 1)
   private let icon: TwinExtensionIcon
   private let pin: TwinExtensionNavButton
+  private var oldSurface: TwinG3GlassPanelSurface?
   private var tip: TwinToolTip?
 
   init(app: AppState, system: ExtensionsSystem, info: ExtensionInfo, workspaceID: UUID, dismiss: @escaping () -> Void) {
@@ -661,6 +662,12 @@ final class TwinNewExtensionPopover: NSView {
     pin = TwinExtensionNavButton(app: app, title: "Pin to left panel", icon: "pin.fill", style: .mainAlt)
     super.init(frame: CGRect(x: 0, y: 0, width: 220, height: 100))
     wantsLayer = true
+    // Before macOS 26: a blur behind the window under the popover's content (`GlassPanelSurface(.behindWindow)`).
+    if !LiquidGlass.isAvailable {
+      let surface = TwinG3GlassPanelSurface(app: app)
+      addSubview(surface)
+      oldSurface = surface
+    }
     name.stringValue = info.name
     // `.dewToolTipReveal(name)`: the whole name when it's cut off.
     tip = TwinToolTip(on: name, app: app) { [weak name] in
@@ -690,7 +697,8 @@ final class TwinNewExtensionPopover: NSView {
     super.layout()
     layer?.backgroundColor = LiquidGlass.isAvailable
       ? app.palette.background.opacity(app.palette.frameGlassFillOpacity(dark: ColorMath.isDark(effectiveAppearance))).cgColor(in: effectiveAppearance) : nil
-    if !LiquidGlass.isAvailable { TwinStub.notBuilt("New extension popover's SigmaOS blur before macOS 26") }
+    oldSurface?.frame = bounds
+    oldSurface?.needsLayout = true
     let inner = bounds.insetBy(dx: 15, dy: 17)
     icon.frame = CGRect(x: inner.maxX - 28, y: inner.minY, width: 28, height: 28)
     let t = title.intrinsicContentSize

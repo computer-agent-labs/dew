@@ -997,7 +997,6 @@ final class TwinExtensionAnchoredPopupLayer: NSView {
                                        coverRadius: TwinExtensionPopoverLayout.cornerRadius)], animation: nil)
     } else {
       cardShadow.isHidden = true
-      TwinStub.notBuilt("extension popover's high elevation before macOS 26")
     }
     startMonitor()
   }
@@ -1050,6 +1049,7 @@ final class TwinExtensionPopoverCard: NSView {
   private let app: AppState
   private let system: ExtensionsSystem
   private let glassHost = NSView()
+  private let elevation = TwinG3Elevation(high: true)
   private var glass: NSView?
   private let fill = TwinStillShapeLayer()
   private let glassMask = TwinStillShapeLayer()
@@ -1079,6 +1079,7 @@ final class TwinExtensionPopoverCard: NSView {
     }
     glassHost.layer?.addSublayer(fill)
     addSubview(glassHost)
+    if let host = layer { elevation.install(in: host) }
     for layer in [fill, glassMask, edge, line] as [CALayer] { layer.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "fillColor": NSNull()] }
     edge.fillColor = nil
     edge.lineWidth = 0.5
@@ -1137,6 +1138,8 @@ final class TwinExtensionPopoverCard: NSView {
     glassHost.frame = bounds
     glassMask.frame = bounds
     glassMask.path = path
+    // Before macOS 26 the card and its arrow carry the high elevation (`shape.fill(…).withElevation(.high)`).
+    elevation.show(LiquidGlass.isAvailable ? nil : path, in: bounds)
     fill.frame = bounds
     fill.path = path
     if let glass {

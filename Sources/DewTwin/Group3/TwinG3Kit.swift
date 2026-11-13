@@ -245,3 +245,40 @@ func twinG3Markdown(_ text: String, font: NSFont = .systemFont(ofSize: 13), colo
   }
   return centred
 }
+
+/// `withElevation(_:)` before macOS 26 as layer shadows on a ground cut to `path`: `.low` is Apple's small shadow (black
+/// 10 %, r4, 2 down); `.high` Apple's big one reversed (black 30 % r10 7 down, and a faint wide 9 % r80 4 down).
+@MainActor
+final class TwinG3Elevation {
+  let ground = TwinStillLayer()
+  private let wide = TwinStillLayer()
+
+  init(high: Bool) {
+    for layer in [ground, wide] { layer.shadowColor = NSColor.black.cgColor }
+    if high {
+      ground.shadowOpacity = 0.3
+      ground.shadowRadius = 10
+      ground.shadowOffset = CGSize(width: 0, height: 7)
+      wide.shadowOpacity = 0.09
+      wide.shadowRadius = 80
+      wide.shadowOffset = CGSize(width: 0, height: 4)
+    } else {
+      ground.shadowOpacity = 0.1
+      ground.shadowRadius = 4
+      ground.shadowOffset = CGSize(width: 0, height: 2)
+    }
+    ground.addSublayer(wide)
+  }
+
+  /// Under `host`'s other layers, in `host`'s coordinates.
+  func install(in host: CALayer) { host.insertSublayer(ground, at: 0) }
+
+  func show(_ path: CGPath?, in bounds: CGRect) {
+    ground.isHidden = path == nil
+    ground.frame = bounds
+    wide.frame = ground.bounds
+    ground.shadowPath = path
+    wide.shadowPath = wide.shadowOpacity > 0 ? path : nil
+  }
+}
+

@@ -18,6 +18,7 @@ final class TwinSuggestionsOverlay: NSView {
   private let tabID: UUID
   private let app: AppState
   private let cardShadow = TwinCardShadow(style: .glassPanel)
+  private let elevation = TwinG3Elevation(high: false)
   private var list: TwinSuggestionList?
   private var observation: TwinObservation?
 
@@ -28,6 +29,7 @@ final class TwinSuggestionsOverlay: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(cardShadow)
+    if let host = layer { elevation.install(in: host) }
     observation = TwinObservation(read: { [weak self] in _ = self?.model() }, changed: { [weak self] _ in self?.sync() })
     sync()
   }
@@ -82,6 +84,7 @@ final class TwinSuggestionsOverlay: NSView {
       list?.removeFromSuperview()
       list = nil
       cardShadow.isHidden = true
+      elevation.show(nil, in: bounds)
       return
     }
     if list == nil {
@@ -117,7 +120,7 @@ final class TwinSuggestionsOverlay: NSView {
   override func layout() {
     super.layout()
     cardShadow.frame = bounds
-    guard let list, let model = model() else { cardShadow.isHidden = true; return }
+    guard let list, let model = model() else { cardShadow.isHidden = true; elevation.show(nil, in: bounds); return }
     let size = list.fittingSize
     // `.position(x: left + 150, y: bottom + min(height, 300) / 2 + 2)` for a 300 pt list.
     let left = min(max(model.field.minX, 0), max(bounds.width - 300, 0))
@@ -131,8 +134,9 @@ final class TwinSuggestionsOverlay: NSView {
                   animation: nil)
     } else {
       cardShadow.isHidden = true
-      TwinStub.notBuilt("suggestion list's low elevation before macOS 26")
     }
+    // `glassPanelShadow(else: .low)`: before macOS 26 the list's low elevation.
+    elevation.show(LiquidGlass.isAvailable ? nil : TwinShapes.continuous(frame, radius: TwinSuggestionList.cornerRadius), in: bounds)
   }
 }
 
@@ -158,6 +162,7 @@ final class TwinSuggestionList: NSView {
   var hover: ((Int) -> Void)?
   var keepAlive: (() -> Void)?
   private let glass: TwinPanelGlass
+  private var oldPanel: TwinG3OnboardingGlassPanel?
   private let clip = NSView()
   private let scroll = NSScrollView()
   private let document = FlippedView()
@@ -177,6 +182,18 @@ final class TwinSuggestionList: NSView {
     // `.environment(\.colorScheme, .dark)` around the glass.
     glass.appearance = NSAppearance(named: .darkAqua)
     addSubview(glass)
+    // Before macOS 26: a frosted panel in the accent, in the panel's corners (`.smoothCornerRadius`).
+    if !LiquidGlass.isAvailable {
+      let panel = TwinG3OnboardingGlassPanel(app: app, background: app.palette.accent)
+      panel.appearance = NSAppearance(named: .darkAqua)
+      panel.wantsLayer = true
+      panel.layer?.cornerRadius = Self.cornerRadius
+      panel.layer?.cornerCurve = .continuous
+      panel.layer?.masksToBounds = true
+      addSubview(panel)
+      oldPanel = panel
+      glass.isHidden = true
+    }
     clip.wantsLayer = true
     clip.layer?.cornerRadius = Self.cornerRadius
     clip.layer?.cornerCurve = .continuous
@@ -258,7 +275,8 @@ final class TwinSuggestionList: NSView {
     glass.frame = bounds
     // `PanelGlass(fill: theme.accent)`; before macOS 26 the old frosted panel in the accent.
     glass.fillColor = app.palette.accent
-    if !LiquidGlass.isAvailable { TwinStub.notBuilt("suggestion list's frosted accent panel before macOS 26") }
+    oldPanel?.frame = bounds
+    oldPanel?.background = app.palette.accent
     clip.frame = bounds
     let shown = min(rowsHeight, 200)
     scroll.frame = CGRect(x: 8, y: 8, width: bounds.width - 16, height: shown)
