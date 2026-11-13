@@ -160,7 +160,10 @@ final class TwinToasts: NSView {
       let scale = ToastStackLayout.scale(position: position, hovered: hovered)
       let opacity = ToastStackLayout.opacity(position: position, hovered: hovered)
       let target = CGRect(x: Self.clipMargin, y: top + frames.tops[index], width: width, height: heights[index])
-      if glass && position > 0 && !hovered { TwinStub.notBuilt("glass toast peek mask") }
+      // `ToastPeekMask`: on glass an older card at rest shows only its strip above the next one (the rest would show
+      // through it), revealed whole while the stack is hovered.
+      card.setPeek(ToastStackLayout.peekAmount(position: position) + Metrics.tabRowCornerRadius, height: heights[index],
+                   revealed: !(glass && position > 0 && !hovered), animation: inserted.contains(toast.id) ? nil : motion)
       if inserted.contains(toast.id) {
         // `.move(edge: .bottom).combined(with: .opacity)`, inside the clip.
         card.frame = target.offsetBy(dx: 0, dy: clipFrame.height - target.minY)
@@ -346,6 +349,22 @@ final class TwinToasts: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+
+    /// `ToastPeekMask` on the card's content (before its scale, as SwiftUI's mask comes before `scaleEffect`): the card and
+    /// `room` around it, cut `peek` below its top unless revealed.
+    private let peekMask = TwinStillShapeLayer()
+
+    func setPeek(_ peek: CGFloat, height: CGFloat, revealed: Bool, animation: Animation?) {
+      guard let layer = content.layer else { return }
+      if layer.mask !== peekMask { peekMask.fillColor = NSColor.black.cgColor; layer.mask = peekMask }
+      let room = 8.0 // ToastStack.glassShadowRoom
+      let width = TwinToasts.width
+      let full = height + room
+      let shown = max(0, min(full, revealed ? full : peek))
+      peekMask.frame = CGRect(x: 0, y: 0, width: width, height: height)
+      TwinLayerMotion.set(peekMask, path: CGPath(rect: CGRect(x: -room, y: -room, width: width + 2 * room, height: room + shown), transform: nil),
+                          animation: animation)
+    }
 
     /// Scaled from its top edge, about its middle (`scaleEffect(anchor: .top)`).
     func setScale(_ scale: CGFloat, animation: Animation?) {
