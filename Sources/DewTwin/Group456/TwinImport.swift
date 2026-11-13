@@ -1396,13 +1396,16 @@ final class TwinImportOptionsView: NSView {
     // The rows are built again when what they are changes; a switch turned only changes its state, and a count its note,
     // so the switch the user clicked keeps sliding (today's `Toggle` is the same switch from frame to frame). A profile
     // turned recounts the kinds (`ImportFlow.recount`): their counts change in place.
-    let kinds = flow.kinds.map { "\($0.type)|\($0.title)|\($0.subtitle)|\($0.permissions)|\($0.count == 0)" }
+    let kinds = flow.kinds.map { "\($0.type)|\($0.title)|\($0.subtitle)|\($0.permissions)" }
     let key = "\(flow.profiles.map(\.id))|\(flow.showsProfiles)|\(kinds)|\(flow.keychainAllowed)"
     if key == builtKey {
       for case let row as TwinPrefToggleRow in rows {
         if let type = row.type {
+          if let kind = flow.kinds.first(where: { $0.type == type }) {
+            row.disabled = kind.count == 0
+            row.setNote(countText(kind))
+          }
           row.isOn = flow.selectedTypes.contains(type)
-          if let kind = flow.kinds.first(where: { $0.type == type }) { row.setNote(countText(kind)) }
         }
         row.accent = app.palette.accent
       }
@@ -1596,7 +1599,16 @@ final class TwinPrefToggleRow: NSView {
   private let toggle = NSSwitch()
   private var hasNote: Bool
   private let hasSubtitle: Bool
-  private let disabled: Bool
+  /// Nothing to bring (`disabled: kind.count == 0`): off, greyed. In place, as SwiftUI's row stays the same row when a
+  /// profile turned takes a kind's count to or from 0 (set `isOn` after it).
+  var disabled: Bool {
+    didSet {
+      guard disabled != oldValue else { return }
+      toggle.isEnabled = !disabled
+      TwinAccent.apply(disabled ? .secondaryLabelColor : accent, to: toggle)
+      if disabled, toggle.state != .off { toggle.state = .off }
+    }
+  }
   private var target: TwinImportAction?
   /// The kind it turns on (the import's options).
   var type: ImportDataType?
@@ -1769,14 +1781,10 @@ final class TwinImportExtensionsListView: TwinImportStage {
   private let done: TwinGuideActionButton
   private var monitor: Any?
 
-  private var browserName: String { flow.browser?.displayName ?? "your browser" }
-
   /// `flow.installer?.shown`, or every extension waiting before the installer starts.
   private var items: [ImportExtensionInstaller.Item] {
     flow.installer?.shown ?? flow.extensions.map { ImportExtensionInstaller.Item(ext: $0, state: .waiting) }
   }
-
-  private var adding: Bool { flow.installer.map { !$0.isFinished && $0.handledCount < $0.total } ?? true }
 
   private func pageText(_ items: [ImportExtensionInstaller.Item]) -> String { Self.pageText(flow, items) }
 
