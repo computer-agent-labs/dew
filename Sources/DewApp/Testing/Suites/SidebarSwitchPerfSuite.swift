@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import IOKit
 
 /// What a workspace switch costs the sidebar's list, on made-up workspaces (500 pages and 72, unloaded): per switch,
 /// the main thread's turn from the switch to the end of its Core Animation commit, the row views the list holds and
@@ -112,6 +113,9 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
     var rowLayoutMs = 0.0
     var configures = 0
     var cellsMade = 0
+    /// GPU ms over the call and the settle after it: WindowServer's and Dew's own (nil: not readable here).
+    var windowServerGPUms: Double?
+    var appGPUms: Double?
     /// Where Main's part is scrolled to afterwards.
     var scrollY = 0.0
     var rootLayoutMs = 0.0
@@ -127,6 +131,7 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
     let layouts0 = SidebarCellCounters.layouts, ms0 = SidebarCellCounters.layoutMs
     let configures0 = SidebarCellCounters.configures, root0 = SidebarCellCounters.rootLayoutMs
     let made0 = SidebarCellCounters.cellsMade
+    let gpu0 = SidebarSwitchGPU.times()
     SidebarCellCounters.distinct = []
     // Call stacks cost milliseconds each: only when asked (`--extra --sidebar-stacks`), and that run's times
     // are not the list's.
@@ -152,6 +157,10 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
     m.rowLayoutMs = SidebarCellCounters.layoutMs - ms0
     m.configures = SidebarCellCounters.configures - configures0
     m.cellsMade = SidebarCellCounters.cellsMade - made0
+    if let gpu0, let gpu1 = SidebarSwitchGPU.times() {
+      m.windowServerGPUms = Double(gpu1.windowServer &- gpu0.windowServer) / 1e6
+      m.appGPUms = Double(gpu1.app &- gpu0.app) / 1e6
+    }
     m.rootLayoutMs = SidebarCellCounters.rootLayoutMs - root0
     m.distinctRows = SidebarCellCounters.distinct?.count ?? 0
     SidebarCellCounters.distinct = nil
@@ -171,6 +180,9 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
                    "\(m.rowViews)", "\(m.visibleRows)", m.scrollY))
     let parts = SwitchCost.stats.sorted { $0.value.ms > $1.value.ms }.prefix(8)
       .map { "\($0.key) \(Int($0.value.ms))ms/\($0.value.count)" }.joined(separator: ", ")
+    if let ws = m.windowServerGPUms, let own = m.appGPUms {
+      ctx.log(String(format: "  gpu: WindowServer %.1f ms, Dew %.1f ms", ws, own))
+    }
     ctx.log("  switch parts: \(parts)")
     if let turn = SwitchCost.lastTurnLine { ctx.log("  turn.parts: \(turn)") }
     for (stack, count) in m.invalidations.sorted(by: { $0.value > $1.value }).prefix(4) {
@@ -187,5 +199,50 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
     ctx.metric("\(prefix).row_layout_ms", m.rowLayoutMs)
     ctx.metric("\(prefix).row_views", Double(m.rowViews.reduce(0, +)), unit: "count")
     ctx.metric("\(prefix).cells_made", Double(m.cellsMade), unit: "count")
+    if let ws = m.windowServerGPUms, let own = m.appGPUms {
+      ctx.metric("\(prefix).windowserver_gpu_ms", ws)
+      ctx.metric("\(prefix).app_gpu_ms", own)
+    }
+  }
+}
+
+/// GPU time so far, ns, from the GPU's own accounting: every AGX client's `AppUsage[].accumulatedGPUTime` under the
+/// IOAccelerator, summed for WindowServer's clients and for clients created by one of Dew's processes (the shell-perf
+/// probe's reading, kept here so this suite stands alone). nil when no WindowServer client is found.
+@MainActor
+enum SidebarSwitchGPU {
+  struct Times { var windowServer: UInt64; var app: UInt64 }
+  private static var windowServerPID: pid_t?
+
+  static func times() -> Times? {
+    if windowServerPID == nil { windowServerPID = ShellPerfResources.windowServerPID() }
+    guard let ws = windowServerPID else { return nil }
+    var accelerators: io_iterator_t = 0
+    guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &accelerators) == KERN_SUCCESS else { return nil }
+    defer { IOObjectRelease(accelerators) }
+    var out = Times(windowServer: 0, app: 0), sawWindowServer = false
+    var accel = IOIteratorNext(accelerators)
+    while accel != 0 {
+      var children: io_iterator_t = 0
+      if IORegistryEntryGetChildIterator(accel, kIOServicePlane, &children) == KERN_SUCCESS {
+        var client = IOIteratorNext(children)
+        while client != 0 {
+          if let creator = IORegistryEntryCreateCFProperty(client, "IOUserClientCreator" as CFString, kCFAllocatorDefault, 0)?
+               .takeRetainedValue() as? String,
+             let usage = IORegistryEntryCreateCFProperty(client, "AppUsage" as CFString, kCFAllocatorDefault, 0)?
+               .takeRetainedValue() as? [[String: Any]] {
+            let ns = usage.reduce(UInt64(0)) { $0 &+ (($1["accumulatedGPUTime"] as? NSNumber)?.uint64Value ?? 0) }
+            if creator.hasPrefix("pid \(ws),") { out.windowServer &+= ns; sawWindowServer = true }
+            else if creator.range(of: #"^pid \d+, Dew"#, options: .regularExpression) != nil { out.app &+= ns }
+          }
+          IOObjectRelease(client)
+          client = IOIteratorNext(children)
+        }
+        IOObjectRelease(children)
+      }
+      IOObjectRelease(accel)
+      accel = IOIteratorNext(accelerators)
+    }
+    return sawWindowServer ? out : nil
   }
 }

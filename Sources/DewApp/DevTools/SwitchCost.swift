@@ -39,6 +39,11 @@ enum SwitchCost {
 
   static func count(_ name: String) { add(name, ms: 0) }
 
+  /// A switch's turn is open (`untilEndOfTurn`): the window's own layout and display passes are timed as parts then.
+  /// It stays open until the run loop next sleeps, so on a busy run loop that doesn't sleep, passes after the switch's
+  /// own count towards its turn.parts too.
+  static var isTurnOpen: Bool { !turnParts.isEmpty }
+
   @discardableResult
   static func measure<T>(_ name: String, _ body: () throws -> T) rethrows -> T {
     let state = signposter.beginInterval("part", id: signposter.makeSignpostID(), "\(name, privacy: .public)")
@@ -66,13 +71,13 @@ enum SwitchCost {
            state: signposter.beginInterval("part", id: signposter.makeSignpostID(), "\(name, privacy: .public)"))
   }
 
-  /// The rest of this run-loop turn, from now: what the switch set off on the main thread before it next sleeps (the
-  /// SwiftUI update, layout, the Core Animation commit and its observers), as `name`. At its end one "turn.parts" event
-  /// (`log stream --signpost`, this subsystem and category) splits it, with no tool attached: `call`, from the switch to
-  /// the first run-loop observer after it (the switch itself); `observers`, from there to the turn's end (SwiftUI's
-  /// update of its hosting views, AppKit's layout and display, the Core Animation commit); then every part timed during
-  /// the turn (`layout.rows`, `layout.column`, `layout.root`, `sidebar.update`, `pane.show`, …) as total ms / count.
-  /// Parts nest (`refresh.apply` holds `engine.syncVisibility`), so they don't add up to the total.
+  /// The rest of this run-loop turn, from now: what the switch set off on the main thread before it next sleeps
+  /// (layout, display, the Core Animation commit and its observers), as `name`. At its end one "turn.parts" event (`log
+  /// stream --signpost`, this subsystem and category) splits it, with no tool attached: `call`, from the switch to the
+  /// first run-loop observer after it (the switch itself); `observers`, from there to the turn's end (AppKit's layout
+  /// and display, the Core Animation commit); then every part timed during the turn (`layout.rows`, `layout.column`,
+  /// `layout.root`, `sidebar.update`, `pane.show`, …) as total ms / count. Parts nest (`refresh.apply` holds
+  /// `engine.syncVisibility`), so they don't add up to the total.
   static func untilEndOfTurn(_ name: String) {
     let t0 = CACurrentMediaTime()
     let state = signposter.beginInterval("turn", id: signposter.makeSignpostID(), "\(name, privacy: .public)")
@@ -81,9 +86,8 @@ enum SwitchCost {
     turnParts[turn] = [:]
     final class Marks: @unchecked Sendable { var firstObserver: CFTimeInterval? }
     let marks = Marks()
-    // Runs once, the first observer of any kind after the call: the switch itself (its events) ends there, and the
-    // rest of the turn (SwiftUI's update of its hosting views, AppKit's layout and display, the Core Animation commit,
-    // all run from run-loop observers) starts.
+    // Runs once, the first observer of any kind after the call: the switch itself (its events) ends there, and the rest
+    // of the turn (AppKit's layout and display, the Core Animation commit, all run from run-loop observers) starts.
     let first = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.allActivities.rawValue, false, CFIndex.min + 1) { _, _ in
       if marks.firstObserver == nil { marks.firstObserver = CACurrentMediaTime() }
     }
