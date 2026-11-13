@@ -343,6 +343,12 @@ extension Commands {
 
   static var navigation: [CommandDefinition] {
     [
+      CommandDefinition(.recentPageNext, row: { _ in
+        CommandRow(title: "Next recent page", icon: .symbol("clock"), category: .navigation, priority: .medium)
+      }) { inv in inv.env.cycleRecentPages(backwards: false, keyboardShortcut: inv.keyboardShortcut) },
+      CommandDefinition(.recentPagePrevious, row: { _ in
+        CommandRow(title: "Previous recent page", icon: .symbol("clock"), category: .navigation, priority: .medium)
+      }) { inv in inv.env.cycleRecentPages(backwards: true, keyboardShortcut: inv.keyboardShortcut) },
       CommandDefinition(.previousPage, row: { _ in
         CommandRow(title: "Go up a page", icon: .symbol("arrow.up.to.line.alt"), category: .navigation, keywords: "navigate tab", priority: .low)
       }) { inv in inv.context.goToPreviousTab(primary: true) },

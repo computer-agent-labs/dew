@@ -59,6 +59,12 @@ struct NavigableTextField: NSViewRepresentable {
   /// ⌘Z while nothing is typed and the field has nothing of its own to undo (the Workspaces sheet: the app's undo, of
   /// the page just moved there). Otherwise ⌘Z stays the field's own.
   var onUndoWhenEmpty: (() -> Void)?
+  /// Tab / ⇧Tab before they move the highlight or accept the grey completion: true when it handled the key (Lazy
+  /// Search: Site Search, commands only, scopes, Search ↔ Ask; `LazySearchModel.handleTab`).
+  var onTab: ((_ backward: Bool) -> Bool)?
+  /// Bumped by the owner when it empties or rewrites the text itself (Lazy Search's `textRevision`): the field then shows
+  /// `text`, whatever it holds.
+  var textRevision = 0
   var disabled = false
   var selectTextOnSubmit = false
   var autoFocus = true
@@ -96,6 +102,15 @@ struct NavigableTextField: NSViewRepresentable {
     // not the live editor, so that stale render cannot erase freshly typed text and reinsert it selected.
     let modelChanged = coordinator.lastRenderedText != text
     coordinator.lastRenderedText = text
+    if coordinator.lastTextRevision != textRevision {
+      coordinator.lastTextRevision = textRevision
+      if !coordinator.isComposing, field.stringValue != text {
+        field.stringValue = text
+        coordinator.lastEditedText = text
+        coordinator.currentPrefix = text
+        coordinator.currentSuggestion = nil
+      }
+    }
     field.insertionColor = insertionColor.map { NSColor($0) }
     field.undoWhenEmpty = onUndoWhenEmpty
     field.applyInsertionColor()
@@ -127,6 +142,7 @@ struct NavigableTextField: NSViewRepresentable {
     weak var field: NavigableNSTextField?
     var lastEditedText: String
     var lastRenderedText: String
+    var lastTextRevision = 0
     var lastActionIsInsert = false
     var freezeAutoComplete = false
     var currentPrefix: String
@@ -211,7 +227,19 @@ struct NavigableTextField: NSViewRepresentable {
       guard let field else { return }
       defer {
         let newText = field.stringValue == currentSuggestion ? currentPrefix : field.stringValue
-        if newText != parent.text { parent.text = newText }
+        if newText != parent.text {
+          parent.text = newText
+          // The model rewrote what was typed ("/ " lists the commands and empties the field; an extension's keyword and
+          // a space switch to it): show that now. A render may never see the change: "/" and the space typed before
+          // one rendered "/" left the model at "" both times, and the field kept "/ ".
+          let kept = parent.text
+          if kept != newText, !isComposing {
+            field.stringValue = kept
+            currentPrefix = kept
+            currentSuggestion = nil
+            lastRenderedText = kept
+          }
+        }
         lastActionIsInsert = field.stringValue.count > lastEditedText.count || currentSuggestion != nil
         lastEditedText = field.stringValue
       }
@@ -287,6 +315,7 @@ struct NavigableTextField: NSViewRepresentable {
         }
         options.choose(options.highlightedIndex.wrappedValue)
       case #selector(NSResponder.insertBacktab(_:)):
+        if parent.onTab?(true) == true { return true }
         if parent.replaceSearchText == nil {
           var index = options.highlightedIndex.wrappedValue
           if index == 0 { index = count }
@@ -294,6 +323,7 @@ struct NavigableTextField: NSViewRepresentable {
           options.highlightedIndex.wrappedValue = index
         }
       case #selector(NSResponder.insertTab(_:)):
+        if parent.onTab?(false) == true { return true }
         if let replace = parent.replaceSearchText {
           replace()
         } else if textView.selectedRange().length > 0, let field {
@@ -303,8 +333,10 @@ struct NavigableTextField: NSViewRepresentable {
           if index == count { index = 0 }
           options.highlightedIndex.wrappedValue = index
         }
-      case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteToBeginningOfLine(_:)):
-        if selector == #selector(NSResponder.deleteToBeginningOfLine(_:)), NSApp.currentEvent?.modifierFlags.contains(.command) == true,
+      case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteToBeginningOfLine(_:)),
+           #selector(NSResponder.deleteWordBackward(_:)):
+        // ⌘⌫, and Arc's ⌘⌥⌫ (which arrives as either selector), remove the highlighted page from history.
+        if selector != #selector(NSResponder.deleteBackward(_:)), NSApp.currentEvent?.modifierFlags.contains(.command) == true,
            parent.onCommandDelete?() == true {
           return true
         }

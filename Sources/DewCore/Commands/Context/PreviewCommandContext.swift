@@ -358,7 +358,13 @@ public final class PreviewCommandContext: CommandContext {
   }
   public func toggleExtensionPopup(_ extensionID: String) { record("toggleExtensionPopup(\(extensionID))") }
   public func importUnpackedExtension() { record("importUnpackedExtension") }
-  public func copyToPasteboard(_ string: String) { record("copy:\(string)") }
+  public func copyToPasteboard(_ string: String) { record("copy:\(string)"); pasteboard = string }
+  /// What the fake clipboard holds (`copyToPasteboard` sets it).
+  public var pasteboard: String?
+  public func pasteboardString() -> String? { pasteboard }
+  /// Bumped by tests to say something new was copied.
+  public var pasteboardChangeCount = 1
+  public func pasteboardTextChangeCount() -> Int? { pasteboard == nil ? nil : pasteboardChangeCount }
   public func openURLExternally(_ url: URL) { record("openExternally(\(url.absoluteString))") }
   public func performAIAction(_ action: AIAction, tabID: UUID?) { record("ai(\(action.rawValue))") }
   public func performBackendAction(_ action: BackendAction) { record("backend(\(action.rawValue))") }
@@ -371,6 +377,8 @@ public final class PreviewCommandContext: CommandContext {
   }
   public func startWalkthrough() { record("startWalkthrough") }
   public func endWalkthrough() { record("endWalkthrough") }
+  public var hasWhatsNew = false
+  public func showWhatsNew() { record("showWhatsNew") }
   public func handlePopup(_ popupID: UUID, action: PopupAction) { record("handlePopup(\(action))") }
   public func overrideModeDidChange(_ on: Bool) { record("overrideMode(\(on))") }
   public var isShowingUIModal = false

@@ -230,7 +230,7 @@ enum UIScenarios {
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
       prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced,
-      prefslook, prefslookdark, themepicker, themepickerdark, themegradient, themegradientdark, themenewpage, themeprefs,
+      prefslook, prefslookdark, prefssitesearch, prefssitesearchdark, themepicker, themepickerdark, themegradient, themegradientdark, themenewpage, themeprefs,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
       toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
@@ -704,6 +704,16 @@ enum UIScenarios {
         default: .advanced
         }
         app.commandSystem?.env.modals.present(.accountPreferences(category))
+        try? await Task.sleep(for: .milliseconds(500))
+      case .prefssitesearch, .prefssitesearchdark:
+        // Settings › General › Site Search in the Light (or Dark) theme, with two keywords of the person's own: one new,
+        // one that replaces a built-in keyword.
+        app.preferences.colorScheme = self == .prefssitesearchdark ? .dark : .light
+        app.updatePalette()
+        if let env = app.commandSystem?.env {
+          env.settings.settings.siteSearchShortcuts = ["hn": "https://hn.algolia.com/?q=%s", "yt": "https://music.youtube.com/search?q=%s"]
+          env.modals.present(.accountPreferences(.siteSearch))
+        }
         try? await Task.sleep(for: .milliseconds(500))
       case .prefslook, .prefslookdark:
         // Settings › General scrolled to Look: the theme's cards, in the Light (or Dark) theme.
@@ -1412,6 +1422,11 @@ enum UIScenarios {
         app.commandSystem?.env.modals.dismiss()
         app.preferences.colorScheme = .magic
         app.updatePalette()
+      case .prefssitesearch, .prefssitesearchdark:
+        app.commandSystem?.env.modals.dismiss()
+        app.commandSystem?.env.settings.settings.siteSearchShortcuts = [:]
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .themepicker, .themepickerdark, .themegradient, .themegradientdark, .themenewpage, .themeprefs:
         app.commandSystem?.env.modals.dismiss()
         app.showsThemePicker = false
@@ -2010,4 +2025,15 @@ protocol UIScenarioExtras: AnyObject {
   var names: [String] { get }
   func perform(_ name: String, app: AppState, window: NSWindow) async
   func reset(_ name: String, app: AppState) async
+}
+
+extension UIScenarios {
+  /// The first view of `type` in `view`'s tree, `view` included, depth first.
+  @MainActor
+  static func firstView<T: NSView>(_ type: T.Type, in view: NSView?) -> T? {
+    guard let view else { return nil }
+    if let match = view as? T { return match }
+    for sub in view.subviews { if let found = firstView(type, in: sub) { return found } }
+    return nil
+  }
 }

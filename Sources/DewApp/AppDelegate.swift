@@ -316,6 +316,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     importer.importLegacySigmaOS = { [weak self] in if let app = self?.appState { LegacyImportFlow.run(app: app) } }
     self.importer = importer
+    // Lazy Search lists the agents asking a question or at work (`AppChatExtras.commandsMade`).
+    AppExtras.appChat?.commandsMade(env, app: app)
     PermissionGuide.shared.defaults = importer.defaults
     PermissionGuide.shared.relaunchApp = { [weak env] in env?.relaunchApp() }
     PermissionGuide.shared.palette = { [weak app] in app?.palette }

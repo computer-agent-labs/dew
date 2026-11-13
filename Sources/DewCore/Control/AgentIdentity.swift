@@ -147,6 +147,8 @@ public struct KnownAgent: Sendable {
     KnownAgent(key: "qwen-code", name: "Qwen Code", executables: ["qwen"], markers: ["@qwen-code/qwen-code"]),
     KnownAgent(key: "cline", name: "Cline", executables: ["cline"]),
     KnownAgent(key: "droid", name: "Factory Droid", executables: ["droid"]),
+    KnownAgent(key: "openclaw", name: "OpenClaw", executables: ["openclaw"], markers: ["openclaw"]),
+    KnownAgent(key: "hermes-agent", name: "Hermes Agent", executables: ["hermes"], markers: ["hermes-agent"]),
     KnownAgent(key: "claude", name: "Claude", bundleIdentifiers: ["com.anthropic.claudefordesktop"], runsOthers: true),
     KnownAgent(key: "chatgpt", name: "ChatGPT", bundleIdentifiers: ["com.openai.chat"], runsOthers: true),
     KnownAgent(key: "windsurf", name: "Windsurf", bundleIdentifiers: ["com.exafunction.windsurf"], runsOthers: true),

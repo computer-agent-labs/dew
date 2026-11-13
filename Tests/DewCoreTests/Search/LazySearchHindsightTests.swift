@@ -124,13 +124,15 @@ final class LazySearchHindsightTests: XCTestCase {
     XCTAssertEqual(read.first?.passage, "…75% hydration dough…")
     XCTAssertEqual(read.first?.subtitle, "notes.example", "the site")
     XCTAssertEqual(read.first?.action, .historyVisit(url: URL(string: "https://notes.example/hydration")!))
-    if let top = titles.firstIndex(of: "Top Hits"), let section = titles.firstIndex(of: LazySearchModel.readSectionTitle) {
-      XCTAssertEqual(section, top + 1, "right under Top Hits")
-      let shown = Set(model.sections[top].options.compactMap(\.url))
-      XCTAssertTrue(read.allSatisfy { !shown.contains($0.url!) }, "a page Top Hits lists isn't repeated")
+    // (The calm list: the open GitHub page leads or is under Pages; what you read comes after the pages.)
+    let open = model.sections.firstIndex { $0.options.contains { $0.url?.host() == "github.com" } }
+    XCTAssertNotNil(open, "GitHub is open: \(titles)")
+    if let open, let section = titles.firstIndex(of: LazySearchModel.readSectionTitle) {
+      XCTAssertGreaterThan(section, open, "under the pages")
+      let shown = Set(model.sections[..<section].flatMap(\.options).compactMap(\.url))
+      XCTAssertTrue(read.allSatisfy { !shown.contains($0.url!) }, "a page listed above isn't repeated")
     }
     XCTAssertEqual(hindsight.searches.last, "github")
-    XCTAssertNotNil(titles.firstIndex(of: "Top Hits"), "GitHub is open")
   }
 
   func testRowsArrivingAboveTheHighlightDontMoveIt() async {

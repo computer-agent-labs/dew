@@ -150,7 +150,8 @@ extension Commands {
       }) { inv in inv.context.toggleSideView(.cheatSheet) },
 
       CommandDefinition(.restartWalkthrough, row: { _ in
-        CommandRow(title: "Restart walkthrough", icon: .symbol("checklist"), category: .help, keywords: "tutorial help", priority: .low)
+        CommandRow(title: "Restart walkthrough", icon: .symbol("checklist"), category: .help,
+                   keywords: "tutorial help getting started tour onboarding intro", priority: .low)
       }) { inv in inv.context.startWalkthrough() },
 
       CommandDefinition(.endWalkthrough, row: { _ in
@@ -160,6 +161,13 @@ extension Commands {
       CommandDefinition(.showHelp, row: { _ in
         CommandRow(title: "Show help", icon: .symbol("questionmark"), category: .help, keywords: "problem how can’t", priority: .low)
       }) { inv in inv.modals.present(.help, keyboardShortcut: inv.keyboardShortcut) },
+
+      // Only in a build with notes to show, as the app menu's What's New… is.
+      CommandDefinition(.showWhatsNew, row: { env in
+        guard env.context.hasWhatsNew else { return nil }
+        return CommandRow(title: "What's New", subtitle: "the notes of recent updates", icon: .symbol("sparkles"), category: .help,
+                          keywords: "whats release notes changes changelog updates features latest version", priority: .low)
+      }) { inv in inv.context.showWhatsNew() },
     ]
   }
 
@@ -253,6 +261,18 @@ extension Commands {
       CommandDefinition(.showWebsiteSettings, row: { _ in
         CommandRow(title: "Website settings", icon: .symbol("doc.badge.gearshape.fill"), category: .settingsPrivacy, keywords: "settings preferences", priority: .low)
       }) { inv in inv.modals.present(.preferencesList, keyboardShortcut: inv.keyboardShortcut) },
+
+      // No priority, so the commands it's named like keep leading: the cheat sheet for "shortcuts", Dew Settings for
+      // "settings".
+      CommandDefinition(.showShortcutsSettings, row: { _ in
+        CommandRow(title: "Shortcuts settings", subtitle: "change the keys of any command", icon: .symbol("keyboard"), category: .settingsPrivacy,
+                   keywords: "preferences keyboard keys hotkeys remap change customize bindings")
+      }) { inv in inv.modals.present(.accountPreferences(.shortcuts), keyboardShortcut: inv.keyboardShortcut) },
+
+      CommandDefinition(.showSiteSearchSettings, row: { _ in
+        CommandRow(title: "Site Search settings", subtitle: "keywords that search one site", icon: .symbol("text.magnifyingglass"),
+                   category: .settingsPrivacy, keywords: "preferences keyword keywords shortcuts engines custom tab", priority: .low)
+      }) { inv in inv.modals.present(.accountPreferences(.siteSearch), keyboardShortcut: inv.keyboardShortcut) },
 
       // Both shown once there's a tweak.
       CommandDefinition(.showTweaks, row: { env in
@@ -393,9 +413,10 @@ extension Commands {
     for inSide in [false, true] {
       for command in QuickCreateCommand.allCases {
         list.append(CommandDefinition(.quickCreate(command, inSide: inSide), persistedID: false, row: { _ in
-          CommandRow(title: command.commandTitle, subtitle: inSide ? "in Split Screen" : nil, icon: command.icon,
+          CommandRow(title: command.commandTitle, subtitle: inSide ? "in a Side Page" : nil, icon: command.icon,
                      newFeature: inSide ? false : command.newFeature, shiftOption: inSide, category: .webAppActions,
-                     keywords: "new create document \(command.category.rawValue)")
+                     keywords: (["new create document", command.category.rawValue] + [command.extraKeywords].compactMap { $0 })
+                       .joined(separator: " "))
         }) { inv in inv.context.createTab(url: command.url, options: TabOpenOptions(inSide: inSide)) })
       }
     }

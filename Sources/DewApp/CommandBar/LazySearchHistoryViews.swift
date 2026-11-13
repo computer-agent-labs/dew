@@ -9,7 +9,8 @@ struct LazySearchHistoryRow: View {
   let model: LazySearchModel
   let option: LazySearchOption
   let highlighted: Bool
-  let highlightColor: Color
+  /// A modifier's tint on the highlight (⌥ Replace, ⇧ Split), else nil: one neutral pill in every state.
+  let highlightColor: Color?
   let actionText: String
   let picked: Bool
   let picking: Bool
@@ -48,7 +49,7 @@ struct LazySearchHistoryRow: View {
       // The favicon's 20 pt slot: the 25 pt box hangs over it, so the text never moves.
       .frame(width: CommandRowIcon.size)
 
-      HStack(spacing: 6) {
+      HStack(spacing: highlighted ? 24 : 6) {
         Text(verbatim: option.title)
           .lineLimit(1)
           .font(.system(size: 13, weight: .regular))
@@ -67,10 +68,10 @@ struct LazySearchHistoryRow: View {
 
       if highlighted && !picking {
         HStack(spacing: 4) {
-          Text(actionText).foregroundColor(highlightColor).fontWeight(.medium)
+          Text(actionText).foregroundColor(.secondary).fontWeight(.medium)
           Image(systemName: "chevron.right")
             .font(.body.weight(.semibold))
-            .foregroundColor(highlightColor)
+            .foregroundColor(.secondary)
             .frame(width: 16, height: 16)
         }
       } else if let time = option.rightText {
@@ -86,7 +87,7 @@ struct LazySearchHistoryRow: View {
     .padding(.horizontal, 16)
     .background {
       if highlighted {
-        HoveredSurface(tint: highlightColor).smoothCornerRadius(8)
+        LazySearchHighlight(tint: highlightColor)
       } else if picked {
         pickedTint.smoothCornerRadius(8)
       }

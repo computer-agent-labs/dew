@@ -1,3 +1,4 @@
+import AppKit
 import DewCore
 import SwiftUI
 
@@ -7,11 +8,22 @@ struct LazySearchRow: View {
   let model: LazySearchModel
   let option: LazySearchOption
   let highlighted: Bool
-  let highlightColor: Color
+  /// A modifier's tint on the highlight (⌥ Replace, ⇧ Split), else nil: one neutral pill in every state. It took the
+  /// favicon's colour (blue, pink, grey by page); and well-liked bars all use
+  /// a soft grey pill.
+  let highlightColor: Color?
   let actionText: String
   let highlight: HighlightState
   /// Magic colour scheme: the highlight uses the favicon's accent, extract it as soon as the favicon loads.
   var wantsAccent = false
+  /// What kind of row it is ("Page", "Command", "Workspace"), on its right in place of a group name above
+  /// (2026-11-11). Not on the highlighted row, which says what Enter does there instead.
+  var label: String? = nil
+  /// What Tab does from this row, when it's the one row Tab acts on (`LazySearchModel.tabTargetIndex`): only that row
+  /// shows the tab key.
+  var tabHint: String? = nil
+
+  @State private var rowHovered = false
 
   private var secondarySelected: Bool { highlighted && option.secondaryAction != nil && model.useSecondaryAction }
 
@@ -33,9 +45,12 @@ struct LazySearchRow: View {
     }
   }
 
+
   var body: some View {
     HStack(spacing: 12) {
       CommandRowIcon(icon: icon, color: iconColor, wantsAccent: wantsAccent)
+        .background { DarkFaviconPlate(icon: icon) }
+        .overlay { AgentLogoRim(icon: icon) }
 
       HStack(spacing: 5) {
         Text(verbatim: option.title)
@@ -58,35 +73,29 @@ struct LazySearchRow: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
 
-      HStack(spacing: 0) {
+      // Room between every hint.
+      HStack(spacing: 16) {
+        if let label, !highlighted {
+          Text(label)
+            .font(.system(size: 12, weight: .regular))
+            .foregroundColor(Color.secondary.opacity(0.6))
+            .lineLimit(1)
+        }
         if let rightText = option.rightText {
           Text(rightText).foregroundColor(option.disabled ? .secondary.opacity(0.8) : .primary)
         }
-        if let keycaps = option.keycaps {
-          HStack(spacing: 0) {
-            ForEach(Array(ShortcutModifiers.menuOrdered(keycaps).enumerated()), id: \.offset) { _, key in
-              KeycapView(token: key, highlighted: highlighted, size: option.style.keycapSize, style: option.shiftOption ? .secondary : .plain,
-                         filled: highlighted)
-                // Unselected rows' caps are quieter, not gone (at 50 % of a 70 % secondary outline: about 1.4:1).
-                .opacity(highlighted ? 1 : 0.8)
-            }
-          }
-          .padding(.leading, 5)
+        if let keycaps = option.keycaps?.filter({ $0 != "tab" }), !keycaps.isEmpty {
+          // Unselected rows' caps are quieter, not gone.
+          BarKeys(tokens: ShortcutModifiers.menuOrdered(keycaps), emphasized: highlighted)
+        }
+        // The one row Tab acts on: a mode, an app's places, a site's search, an agent's reply. Off the highlighted row,
+        // the key alone (quiet); on it, as the round's variant says.
+        if let tabHint, !(highlighted && option.style == .standard && !option.disabled) {
+          BarKeys(tokens: ["tab"], emphasized: highlighted)
+            .dewToolTip(tabHint, shortcut: ["tab"])
         }
         if option.style == .standard, !option.disabled, highlighted {
-          if let secondary = option.secondaryAction {
-            secondaryPill(secondary)
-          }
-          HStack(spacing: 4) {
-            Text(actionText)
-              .foregroundColor(highlightColor.opacity(secondarySelected ? 0.3 : 1))
-              .fontWeight(.medium)
-            Image(systemName: "chevron.right")
-              .font(.body.weight(.semibold))
-              .foregroundColor(highlightColor.opacity(secondarySelected ? 0.3 : 1))
-              .frame(width: 16, height: 16)
-          }
-          .padding(.leading, 15)
+          highlightedHints
         }
       }
     }
@@ -97,38 +106,65 @@ struct LazySearchRow: View {
     .background {
       // Only the highlighted row builds the (blend-mode heavy) hovered surface.
       if highlighted {
-        HoveredSurface(tint: highlightColor).smoothCornerRadius(ModalOptionRow.highlightRadius)
+        LazySearchHighlight(tint: highlightColor)
       }
     }
     .padding(.horizontal, 8)
     .contentShape(Rectangle())
+    .onHover { rowHovered = $0 }
   }
 
-  private func secondaryPill(_ secondary: LazySearchSecondaryAction) -> some View {
-    HStack(spacing: 4) {
-      // Not chosen: the row's secondary ink on the pill's accent tint. 40 % of the highlight colour sank into the tinted
-      // row (a green New Page wallpaper in Magic).
-      Text(model.secondaryText(secondary))
-        .foregroundColor(secondarySelected ? .primary : .secondary)
-        .fontWeight(.medium)
-      // ⌘↩ runs it: ⌘ alone read as a key with nothing after it (dogfood, 2026-11-06).
-      HStack(spacing: 1) {
-        Image(systemName: "command")
-        Image(systemName: "return")
-      }
-      .font(.body.weight(.semibold))
-      .foregroundColor(secondarySelected ? .primary : .secondary)
-      .frame(height: 16)
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel("Command Return")
-    }
-    .padding(.horizontal, 10)
-    .padding(.vertical, 6)
-    .background(highlightColor.opacity(secondarySelected ? 0.5 : 0.1).smoothCornerRadius(5))
-    .compositingGroup()
-    .cmdHover { model.manualUseSecondaryAction = $0 }
-    .padding(.leading, 5)
+  // MARK: The highlighted row's hints (2026-11-12)
+
+  private var pointerOver: Bool { rowHovered || LazySearchRow.forceHover }
+
+  /// What Tab does and Enter's verb with its chevron ("Search Bookface tab · Jump ›"), the ✕ on the far right. ⌘ held,
+  /// Enter's verb is Duplicate; Duplicate itself is a chip in the field, beside ⌥ Replace and ⇧ Side Page.
+  @ViewBuilder private var highlightedHints: some View {
+    tabLabeled
+    actionChevron(secondarySelected ? option.secondaryAction.map(model.secondaryText) ?? actionText : actionText)
+    removeButton
   }
+
+  /// "Search Bookface tab": what Tab does, then its key.
+  @ViewBuilder private var tabLabeled: some View {
+    if let tabHint {
+      HStack(spacing: 8) {
+        Text(tabHint)
+          .font(.system(size: 12, weight: .regular))
+          .foregroundColor(.secondary)
+          .lineLimit(1)
+        BarKeys(tokens: ["tab"], emphasized: true)
+      }
+    }
+  }
+
+  /// The ✕ under the pointer only (⌘⌫ from the keyboard): one less thing on the row while typing.
+  @ViewBuilder private var removeButton: some View {
+    if pointerOver, option.isRemovablePage {
+      // Arc's ✕ on a suggestion: removes the page from history (⌘⌫ does the same), Undo in the toast.
+      RemoveSuggestionButton(help: "Remove from history", shortcut: ["command", "\u{7F}"]) { model.removePage(option) }
+    } else if pointerOver, option.isClosablePage {
+      // An open page: closes it (Chrome's tab search has the same ✕), Undo with ⌘Z.
+      RemoveSuggestionButton(help: "Close page", shortcut: []) { model.closePage(option) }
+    }
+  }
+
+  /// "Jump ›": Enter's verb and a chevron (no keycap).
+  private func actionChevron(_ verb: String) -> some View {
+    HStack(spacing: 4) {
+      Text(verb)
+        .foregroundColor(.secondary)
+        .fontWeight(.medium)
+      Image(systemName: "chevron.right")
+        .font(.body.weight(.semibold))
+        .foregroundColor(.secondary)
+        .frame(width: 16, height: 16)
+    }
+  }
+
+  /// The climb suite's captures of a row under the pointer.
+  @MainActor static var forceHover = false
 }
 
 /// "From pages you read": 56 pt, two lines. The title and the
@@ -215,6 +251,7 @@ extension LazySearchRow: Equatable {
     MainActor.assumeIsolated {
       lhs.model === rhs.model && lhs.highlight === rhs.highlight && lhs.option == rhs.option && lhs.highlighted == rhs.highlighted
         && lhs.highlightColor == rhs.highlightColor && lhs.actionText == rhs.actionText && lhs.wantsAccent == rhs.wantsAccent
+        && lhs.label == rhs.label && lhs.tabHint == rhs.tabHint
     }
   }
 }
@@ -223,18 +260,20 @@ extension LazySearchRow: Equatable {
 struct LazySearchSectionHeader: View {
   let title: String
   var body: some View {
+    // Small and quiet, as well-liked bars label groups (Figma, Notion): 12 pt medium at 70 %.
     Text(verbatim: title)
-      .foregroundColor(Color.secondary.opacity(0.8))
-      .font(.body)
-      .fontWeight(.regular)
-      .padding(.horizontal, 20)
-      .padding(.top, 12)
-      .padding(.bottom, 5)
+      .foregroundColor(Color.secondary.opacity(0.7))
+      .font(.system(size: 12, weight: .medium))
+      .padding(.horizontal, 24)
+      .padding(.top, 10)
+      .padding(.bottom, 4)
       .frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 
-/// "⌥ Replace" / "⇧ Split Screen" chip.
+/// "⌥ Replace" / "⇧ Side Page" chip in the field: its key as a glass keycap, then the word. Held or locked,
+/// the key is pressed in and takes the modifier's colour as a tint; the chip itself gets no glass. Its size never
+/// changes, so nothing beside it moves.
 struct ModifierChip: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -244,46 +283,93 @@ struct ModifierChip: View {
   let toggle: () -> Void
   @State private var hovered = false
 
-  private var color: Color { modifier == .side ? theme.accentAlt : theme.accentHereModifier }
-
-  private var backgroundOpacity: Double {
-    if locked && pressed { return 1 }
-    if locked { return 0.8 }
-    if pressed { return 0.35 }
-    if hovered { return 0.25 }
-    return 0
-  }
-
-  /// The label's ink, made to read on what's under it: the modifier's colour on its tint, the frame colour on the locked
-  /// fill (a light accent under a light frame colour in Magic), and the idle hint at secondary (it was 30 % of it, about
-  /// 1.3:1).
-  private var ink: Color {
-    guard hovered || locked || pressed else { return .secondary }
-    let fill = color.opacity(backgroundOpacity).flattened(over: theme.background)
-    return (locked ? theme.background : color).readable(on: fill)
-  }
+  private var tint: Color { modifier == .side ? theme.accentAlt : theme.accentHereModifier }
+  private var active: Bool { locked || pressed }
 
   var body: some View {
     Button(action: toggle) {
-      Text("\(modifier.symbol) \(modifier.shortText)")
-        .font(.system(.body, design: .default).weight(.medium))
-        .kerning(0.3)
-        .lineLimit(1)
-        .foregroundColor(ink)
+      ChipKeyLabel(token: modifier == .side ? "shift" : modifier == .here ? "option" : "command", word: modifier.shortText,
+                   down: active, tint: active ? tint : nil, locked: locked)
         .padding(.vertical, 4)
-        .padding(.horizontal, 6)
-        .padding(2)
-        .background(color.opacity(backgroundOpacity))
-        .smoothCornerRadius(6)
+        .padding(.horizontal, 8)
+        .background {
+          RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(hovered ? 0.06 : 0))
+        }
         // The whole chip takes the click, also at rest when its fill is clear.
         .contentShape(Rectangle())
     }
     .buttonStyle(.modifier)
     .cmdHover { hovered = $0 }
-    .scaleEffect(pressed ? 0.97 : 0.9999)
-    .animationWrapper(.fastSnap, value: locked)
-    .animationWrapper(.fastSnap, value: pressed)
     .animationWrapper(.fastSnap, value: hovered)
+    .accessibilityIdentifier("lazySearch.modifier.\(modifier.rawValue)")
+    .accessibilityValue(locked ? "locked" : pressed ? "held" : "")
+  }
+}
+
+/// A mode in the field (Site Search, Commands, History, Agents, Ask Dew, an agent, an extension's keyword): the selected
+/// page row's glass, embossed, tinted with what was picked: the site's or the agent's colour, else the accent for Dew's
+/// own lists (2026-11-11). Hovered, an ✕ to leave it (⌫ on an empty field does too).
+struct ModeChip: View {
+  @Environment(\.colorScheme) private var colorScheme
+  let name: String
+  let icon: IconSpec?
+  let tint: Color
+  let remove: () -> Void
+  @State private var hovering = false
+
+  var body: some View {
+    HStack(spacing: 6) {
+      if let icon {
+        IconGlyph(icon: icon, font: .system(size: 13, weight: .medium), size: 16, imageCornerRadius: 3)
+          .frame(width: 16, height: 16)
+      }
+      Text(name)
+        .font(.system(size: 15, weight: .medium))
+        .lineLimit(1)
+        .fixedSize()
+    }
+    // The ✕ takes no room at rest: hovered, the chip grows to the right and it slides in.
+    .overlay(alignment: .trailing) {
+      Image(systemName: "xmark")
+        .font(.system(size: 9, weight: .bold))
+        .foregroundStyle(.secondary)
+        .opacity(hovering ? 1 : 0)
+        .offset(x: hovering ? 16 : 6)
+        .allowsHitTesting(false)
+    }
+    .padding(.trailing, hovering ? 16 : 0)
+    .foregroundColor(.primary)
+    .padding(.horizontal, 8)
+    .frame(height: 28)
+    .background {
+      RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .fill(tint.opacity(colorScheme == .dark ? 0.32 : 0.22))
+        .embossed(cornerRadius: 8)
+    }
+    .contentShape(Rectangle())
+    .onHover { over in
+      withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.86)) {
+        hovering = over
+      }
+    }
+    .onTapGesture(perform: remove)
+    .dewButtonPointer()
+    .dewToolTip("Leave \(name)", shortcut: ["\u{7F}"])
+    .accessibilityElement(children: .combine)
+    .accessibilityAddTraits(.isButton)
+    .accessibilityIdentifier("lazySearch.modeChip")
+  }
+}
+
+/// An agent's own colour, for its chip (from its logo).
+func agentBrandColor(_ name: String) -> Color? {
+  switch LazySearchAgent.logoAsset(forName: name) {
+  case "agent-claude": return Color(red: 0.85, green: 0.47, blue: 0.34)
+  case "agent-codex": return Color(red: 0.06, green: 0.64, blue: 0.5)
+  case "agent-openclaw": return Color(red: 0.9, green: 0.28, blue: 0.3)
+  case "agent-muse": return Color(red: 0.18, green: 0.42, blue: 1)
+  case "agent-hermes", "agent-grokbot": return Color.gray
+  default: return nil
   }
 }
 
@@ -317,3 +403,233 @@ struct FilterChip: View {
   }
 }
 
+
+/// The highlighted row's pill: barely there, one neutral value in every state (black 6 % light, white 9 % dark; the old surface was the loudest thing on the card). Only an active modifier tints it.
+struct LazySearchHighlight: View {
+  @Environment(\.colorScheme) private var colorScheme
+  var tint: Color?
+  var body: some View {
+    // Held ⌥ / ⇧ (or locked): the row is what Enter opens in place or beside, so it takes the selected page row's glass,
+    // tinted with the modifier and embossed (2026-11-11).
+    RoundedRectangle(cornerRadius: 8, style: .continuous)
+      .fill(tint.map { $0.opacity(colorScheme == .dark ? 0.26 : 0.18) } ?? (colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.07)))
+      .embossed(tint != nil, cornerRadius: 8)
+  }
+}
+
+/// A near-black favicon (GitHub, many one-colour marks) vanished on the dark card: in dark mode it sits on a
+/// light 20 pt plate (only near-black ones, luminance under 0.08: a dark-blue brand mark reads on its own).
+/// Read from the favicon's accent (`CommandImageCache.accentColor`) once it's known.
+struct DarkFaviconPlate: View {
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.commandImageCache) private var imageCache
+  let icon: IconSpec
+
+  var body: some View {
+    if colorScheme == .dark, let url = icon.imageURL, let accent = imageCache?.accentColor(for: url, offline: true),
+       accent.relativeLuminance < 0.08 {
+      RoundedRectangle(cornerRadius: 5, style: .continuous)
+        .fill(Color.white.opacity(0.85))
+        .frame(width: 20, height: 20)
+    }
+  }
+}
+
+private extension Color {
+  /// sRGB relative luminance (0 black – 1 white).
+  var relativeLuminance: Double {
+    guard let rgb = NSColor(self).usingColorSpace(.sRGB) else { return 1 }
+    func linear(_ c: CGFloat) -> Double { let c = Double(c); return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+    return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent)
+  }
+}
+
+
+/// The ✕ on the highlighted (or hovered) page row: removes a page from history, or closes an open page. Always on a
+/// soft round plate, so it reads as a button before the pointer reaches it.
+private struct RemoveSuggestionButton: View {
+  let help: String
+  let shortcut: [String]
+  let action: () -> Void
+  @State private var hovering = false
+
+  var body: some View {
+    Button(action: action) {
+      Image(systemName: "xmark")
+        .font(.system(size: 9, weight: .bold))
+        .foregroundStyle(Color.primary.opacity(hovering ? 0.9 : 0.6))
+        .frame(width: 22, height: 22)
+        // A squircle, as the rest of Dew's controls: circles stay rare (2026-11-12).
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(hovering ? 0.16 : 0.08)))
+        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+    }
+    .buttonStyle(.dewPlain)
+    .onHover { hovering = $0 }
+    .dewToolTip(help, shortcut: shortcut)
+    .accessibilityLabel(help)
+    .accessibilityIdentifier("lazySearch.removeSuggestion")
+  }
+}
+
+/// The bar's keycaps: little mechanical keys made of glass, with room inside and between them, one style for every key
+/// hint in the bar: ⌘ ⏎, tab, a command's shortcut. A key in `pressed` is down (⌘ while it's held).
+struct BarKeys: View {
+  let tokens: [String]
+  var emphasized = false
+  var pressed: Set<String> = []
+  /// A colour on the glass of the pressed keys (a locked or held modifier: the accent).
+  var tint: Color? = nil
+
+  var body: some View {
+    HStack(spacing: 4) {
+      ForEach(Array(tokens.enumerated()), id: \.offset) { _, token in
+        BarKeycap(token: token, emphasized: emphasized, pressed: pressed.contains(token), tint: pressed.contains(token) ? tint : nil)
+      }
+    }
+    // A key keeps its shape however tight its row is ("tab" stood on end in a crowded field).
+    .fixedSize()
+  }
+}
+
+private struct BarKeycap: View {
+  @Environment(\.colorScheme) private var colorScheme
+  let token: String
+  let emphasized: Bool
+  let pressed: Bool
+  let tint: Color?
+
+  /// How tall the key's side shows under its top: the travel a press takes up.
+  private static let travel: CGFloat = 2
+
+  private var symbol: String? {
+    switch token {
+    case "command", "⌘": return "command"
+    case "option", "⌥": return "option"
+    case "shift", "⇧": return "shift"
+    case "control", "⌃": return "control"
+    case "\r", "return": return "return"
+    case "\u{7F}", "delete": return "delete.left"
+    case "→", "\u{F703}": return "arrow.right"
+    case "←", "\u{F702}": return "arrow.left"
+    case "↑", "\u{F700}": return "arrow.up"
+    case "↓", "\u{F701}": return "arrow.down"
+    case "function": return "globe"
+    default: return nil
+    }
+  }
+
+  var body: some View {
+    let dark = colorScheme == .dark
+    let top = RoundedRectangle(cornerRadius: 5, style: .continuous)
+    Group {
+      if let symbol {
+        Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
+      } else {
+        Text(token == "\t" ? "tab" : token.count == 1 ? token.uppercased() : token)
+          .font(.system(size: 11, weight: .medium, design: .rounded))
+      }
+    }
+    .foregroundStyle(emphasized ? Color.primary.opacity(0.85) : Color.secondary)
+    .padding(.horizontal, 5)
+    .frame(minWidth: 20, minHeight: 18)
+    // The top: glass, lit from above and embossed as the selected page row.
+    .background {
+      top.fill(LinearGradient(colors: [Color.white.opacity(dark ? 0.17 : 0.95), Color.white.opacity(dark ? 0.06 : 0.55)],
+                              startPoint: .top, endPoint: .bottom))
+        // Tinted: the colour through the glass.
+        .overlay { if let tint { top.fill(tint.opacity(dark ? 0.55 : 0.45)) } }
+        .overlay { top.strokeBorder(Color.primary.opacity(dark ? 0.1 : 0.08), lineWidth: 0.5) }
+        .embossed(!pressed, cornerRadius: 5)
+    }
+    // Pressed, the top travels down onto the side; nothing around it moves.
+    .offset(y: pressed ? Self.travel : 0)
+    .padding(.bottom, Self.travel)
+    // The key's side, showing under its top.
+    .background {
+      RoundedRectangle(cornerRadius: 5.5, style: .continuous)
+        .fill(Color.black.opacity(dark ? 0.4 : 0.14))
+    }
+    .opacity(emphasized ? 1 : 0.85)
+    .animationWrapper(.spring(response: 0.22, dampingFraction: 0.82), value: pressed)
+  }
+}
+
+/// A hairline round an agent's logo tile (`agent-…` assets), so a white or black tile keeps its edge on the card in
+/// light and dark (the white tiles vanished in light mode).
+private struct AgentLogoRim: View {
+  let icon: IconSpec
+  var body: some View {
+    if case .asset(let name) = icon, name.hasPrefix("agent-") {
+      RoundedRectangle(cornerRadius: 5, style: .continuous)
+        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+        .frame(width: 20, height: 20)
+        .allowsHitTesting(false)
+    }
+  }
+}
+
+/// The field's "⌘ Duplicate" chip, beside ⌥ Replace and ⇧ Side Page: for a row whose open page can be duplicated, held ⌘
+/// presses its key in, tinted.
+struct DuplicateChip: View {
+  @Environment(Palette.self) private var palette: Palette?
+  private var theme: CommandTheme { CommandTheme(palette) }
+  let active: Bool
+  let action: () -> Void
+  @State private var hovered = false
+
+  var body: some View {
+    Button(action: action) {
+      ChipKeyLabel(token: "command", word: "Duplicate", down: active, tint: active ? theme.accent : nil)
+        .padding(.vertical, 4)
+        .padding(.horizontal, 8)
+        .background {
+          RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(hovered ? 0.06 : 0))
+        }
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.modifier)
+    .cmdHover { hovered = $0 }
+    .accessibilityIdentifier("lazySearch.modifier.duplicate")
+  }
+}
+
+/// A field chip's label: its key as a glass keycap, then the word ("⌥ Replace"). Held or locked, the key is down and
+/// tinted.
+struct ChipKeyLabel: View {
+  let token: String
+  let word: String
+  let down: Bool
+  let tint: Color?
+  /// Kept on (a double tap, a click): a little vibration as it locks.
+  var locked = false
+  @State private var shake: CGFloat = 0
+  @State private var shaking: Task<Void, Never>?
+
+  var body: some View {
+    HStack(spacing: 7) {
+      BarKeys(tokens: [token], emphasized: down, pressed: down ? [token] : [], tint: tint)
+        .offset(x: shake)
+        .onChange(of: locked) { _, isLocked in
+          guard isLocked else { return }
+          // Felt on a Force Touch trackpad, seen on the key.
+          NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+          guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+          shaking?.cancel()
+          shaking = Task { @MainActor in
+            for x in [1.2, -1.0, 0.7, -0.4, 0] as [CGFloat] {
+              withAnimation(.linear(duration: 0.03)) { shake = x }
+              try? await Task.sleep(for: .milliseconds(30))
+              guard !Task.isCancelled else { return }
+            }
+          }
+        }
+      Text(word)
+        .kerning(0.3)
+        .font(.system(.body, design: .default).weight(.medium))
+        .lineLimit(1)
+        // Never cut short: the typed text gives way first.
+        .fixedSize()
+        .foregroundColor(down ? .primary : .secondary)
+    }
+  }
+}

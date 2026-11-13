@@ -34,6 +34,8 @@ public struct TabSummary: Identifiable, Hashable, Sendable {
   /// Current URL differs from the locked URL (fragment-only differences don't count).
   public var canGoBackToLockedURL: Bool
   public var isPlayingAudio: Bool
+  public var isCapturingCamera: Bool = false
+  public var isCapturingMicrophone: Bool = false
   public var isAudioMuted: Bool
   public var lastAccessed: Date?
   /// `dew://newpage` without a generated report.

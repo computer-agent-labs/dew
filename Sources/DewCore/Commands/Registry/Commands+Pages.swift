@@ -56,6 +56,20 @@ extension Commands {
         inv.env.copyLink(tabID)
       },
 
+      // (No subtitle from the clipboard: building the row would read it on every bar opening, and macOS asks before an
+      // app reads what was copied.)
+      CommandDefinition(.pasteLinkAsNewPage, row: { _ in
+        CommandRow(title: "Paste link as new page", subtitle: "the link you copied",
+                   icon: .symbol("doc.on.clipboard"), category: .pages, keywords: "paste url clipboard open tab", priority: .medium)
+      }) { inv in
+        guard let url = inv.env.clipboardLink() else {
+          inv.context.showToast(ToastRequest(title: "No link copied", subtitle: "Copy an address first", icon: "doc.on.clipboard",
+                                             importance: .critical, sentiment: .negative))
+          return
+        }
+        inv.context.createTab(url: url, options: TabOpenOptions(switchToTab: true))
+      },
+
       CommandDefinition(.moveMainPage, row: { env in
         CommandRow(title: "Move page", subtitle: pageSubtitle(env, secondary: false), icon: .symbol("arrow.up.arrow.down"),
                    disabled: noTarget(env, secondary: false), category: .pages, keywords: "tab", priority: .high)
@@ -219,10 +233,19 @@ public extension CommandEnvironment {
     }
   }
 
+  /// The address on the clipboard, if it holds one (an address or "example.com", not plain words).
+  func clipboardLink() -> URL? {
+    guard let text = context.pasteboardString()?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+          !text.contains(" "), !text.contains("\n"), URL.isWebsite(text) else { return nil }
+    return SearchNavigation.url(for: text, engine: settings.settings.preferredSearchEngine, forceSearch: false)
+  }
+
   /// Copy a page's URL and show "Link copied".
   func copyLink(_ tabID: UUID) {
     guard let tab = context.tab(tabID), let url = tab.url else { return }
     context.copyToPasteboard(url.absoluteString)
+    // The page's own address: Paste and Go doesn't offer it back.
+    if let count = context.pasteboardTextChangeCount() { copySeen = (count, now(), true) }
     context.showToast(ToastRequest(title: "Link copied", subtitle: url.absoluteString, icon: "link.circle.fill", importance: .critical,
                                    primary: !tab.isInSideView))
   }

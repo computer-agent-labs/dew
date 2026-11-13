@@ -344,7 +344,7 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(rows.first?.row.title, "New workspace")
     XCTAssertEqual(rows.first?.shortcutStrings, ["w"])
     XCTAssertTrue(rows.contains { $0.row.title == "New Google Doc" && !$0.row.shiftOption })
-    XCTAssertTrue(rows.contains { $0.row.title == "New Google Doc" && $0.row.shiftOption && $0.row.subtitle == "in Split Screen" })
+    XCTAssertTrue(rows.contains { $0.row.title == "New Google Doc" && $0.row.shiftOption && $0.row.subtitle == "in a Side Page" })
   }
 
   func testClassicTrapShowsAboutShortcuts() {

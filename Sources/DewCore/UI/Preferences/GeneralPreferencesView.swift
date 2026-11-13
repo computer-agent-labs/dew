@@ -10,14 +10,18 @@ struct GeneralPreferencesView: View {
   var lookThumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)?
   /// Look's App icon cards (`AppIconPickerRow`); nil (tests, previews), no row.
   var appIcons: AppIconChoices?
+  /// Opens another page of Settings (Search's Site Search).
+  var navigate: (PreferencesCategory) -> Void
   @State private var status: DefaultBrowserStatus
   @State private var downloadsFolder: URL?
   @State private var revision = 0
 
-  init(env: CommandEnvironment, lookThumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)? = nil, appIcons: AppIconChoices? = nil) {
+  init(env: CommandEnvironment, lookThumbnail: ((ColorSchemeSetting, CGFloat) -> AnyView)? = nil, appIcons: AppIconChoices? = nil,
+       navigate: @escaping (PreferencesCategory) -> Void = { _ in }) {
     self.env = env
     self.lookThumbnail = lookThumbnail
     self.appIcons = appIcons
+    self.navigate = navigate
     _status = State(initialValue: env.context.defaultBrowserStatus)
     _downloadsFolder = State(initialValue: env.context.downloadsFolder)
   }
@@ -57,6 +61,10 @@ struct GeneralPreferencesView: View {
                        selection: Binding(get: { settings.settings.preferredSearchEngine }, set: { settings.settings.preferredSearchEngine = $0 })) {
           ForEach(SearchEngine.allCases.filter(\.usableAsInitialDefault), id: \.self) { Text($0.displayTitle).tag($0) }
         }
+        SettingsLinkRow("Site Search", subtitle: "Type a keyword, then Tab, to search one site: “yt” for YouTube.",
+                        value: Self.siteSearchValue(settings.settings.siteSearchShortcuts.count), id: "general.siteSearch") {
+          navigate(.siteSearch)
+        }
         SettingsToggle("Blur behind Lazy Search", subtitle: "Softens the page behind it, so you can focus on the search.",
                        isOn: Binding(get: { settings.settings.allowBlurBehindModals }, set: { settings.settings.allowBlurBehindModals = $0 }))
       }
@@ -75,6 +83,11 @@ struct GeneralPreferencesView: View {
     .onAppear { status = ctx.defaultBrowserStatus }
     // Back from macOS's "Use Dew?" after its 6 s wait, or from System Settings › Default web browser: the row says so.
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in status = ctx.defaultBrowserStatus }
+  }
+
+  /// Beside Site Search's chevron: how many keywords are the person's own; nothing while there are only the built-in ones.
+  static func siteSearchValue(_ own: Int) -> String? {
+    own == 0 ? nil : "\(own) of your own"
   }
 }
 

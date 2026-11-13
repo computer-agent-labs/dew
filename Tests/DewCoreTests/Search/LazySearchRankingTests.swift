@@ -26,9 +26,9 @@ final class LazySearchValueTypeTests: XCTestCase {
     XCTAssertEqual(LazySearchModifiers.here.correspondingFlag, .option)
     XCTAssertEqual(LazySearchModifiers.side.correspondingFlag, .shift)
     XCTAssertEqual(LazySearchModifiers.here.text, "Replace current page")
-    XCTAssertEqual(LazySearchModifiers.side.text, "in Split Screen")
+    XCTAssertEqual(LazySearchModifiers.side.text, "in a Side Page")
     XCTAssertEqual(LazySearchModifiers.here.shortText, "Replace")
-    XCTAssertEqual(LazySearchModifiers.side.shortText, "Split Screen")
+    XCTAssertEqual(LazySearchModifiers.side.shortText, "Side Page")
     XCTAssertEqual(LazySearchModifiers.pressed([.shift, .option, .command]), [.here, .side], "⌘ is the secondary action, not a modifier")
   }
 
@@ -37,7 +37,7 @@ final class LazySearchValueTypeTests: XCTestCase {
     XCTAssertEqual(LazySearchModifiers().actionDescription(actionVerb: "Jump"), "Jump")
     XCTAssertEqual(LazySearchModifiers.side.actionDescription(actionVerb: "Search"), "Search")
     XCTAssertEqual(LazySearchModifiers.here.actionDescription(), "Replace current page")
-    XCTAssertEqual(LazySearchModifiers([.here, .side]).actionDescription(actionVerb: "Go"), "Replace current page in Split Screen")
+    XCTAssertEqual(LazySearchModifiers([.here, .side]).actionDescription(actionVerb: "Go"), "Replace current page in a Side Page")
   }
 
   func testVerbs() {

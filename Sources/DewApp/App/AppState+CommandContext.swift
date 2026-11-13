@@ -403,7 +403,6 @@ extension AppState: CommandContext {
     case .extensions: type = .extensions
     case .downloadManager: type = .downloadManager
     case .assistant: type = .assistant
-    default: return
     }
     withAppAnimation(.fastSnap) { rightPanel.toggleSideView(type) }
     refreshDisplayedTabs()
@@ -552,6 +551,11 @@ extension AppState: CommandContext {
     commandSystem?.env.modals.dismiss()
     showsThemePicker = true
   }
+
+  /// What's New is the app delegate's (it holds the notes this build came with).
+  var hasWhatsNew: Bool { (NSApp.delegate as? AppDelegate)?.hasWhatsNew ?? false }
+
+  func showWhatsNew() { (NSApp.delegate as? AppDelegate)?.showWhatsNew(nil) }
 
   var notificationSetting: WebNotificationSetting {
     get { preferences.notificationSetting }
@@ -884,7 +888,7 @@ extension AppState: CommandContext {
 
   private func summary(of tab: BrowserTab) -> TabSummary {
     let entry = historyIndex.entryID(for: tab.url)
-    return TabSummary(id: tab.id, workspaceID: tab.liveState.pendingDeletion ? nil : tab.workspace?.id, title: tab.title ?? "",
+    var snapshot = TabSummary(id: tab.id, workspaceID: tab.liveState.pendingDeletion ? nil : tab.workspace?.id, title: tab.title ?? "",
                       overriddenTitle: tab.overriddenTitle, url: tab.url, faviconURL: tab.faviconURL, isInSideView: tab.displayInSideView,
                       parentID: tab.parent?.id, childIDs: tab.childTabs.map(\.id), isLocked: tab.locked, lockedURL: tab.lockedURL,
                       canGoBackToLockedURL: tab.canGoBackToLockedURL, isPlayingAudio: tab.liveState.isAudible,
@@ -893,5 +897,8 @@ extension AppState: CommandContext {
                       isPoppedOut: tab.liveState.miniWindowID != nil,
                       historyEntryID: entry,
                       isPrivate: runtime.isPrivate(tab), privateWorkspaceID: tab.privateWorkspaceID)
+    snapshot.isCapturingCamera = runtime.browser(for: tab)?.state.isCapturingCamera ?? false
+    snapshot.isCapturingMicrophone = runtime.browser(for: tab)?.state.isCapturingMicrophone ?? false
+    return snapshot
   }
 }

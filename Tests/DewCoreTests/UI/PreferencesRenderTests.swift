@@ -44,6 +44,7 @@ final class PreferencesRenderTests: XCTestCase {
     ("general", .general), ("pages-and-links", .pagesAndLinks), ("websites", .websiteSettings(.settings)),
     ("websites-data", .websiteSettings(.manageWebsiteData)), ("passwords", .passwordManager), ("profiles", .profiles),
     ("shortcuts", .shortcuts), ("account", .account), ("advanced", .advanced), ("agent-access", .agentAccess),
+    ("site-search", .siteSearch),
   ]
 
   func testEveryCategoryRendersAt814PointsWideAndTheSameHeight() throws {
@@ -67,6 +68,16 @@ final class PreferencesRenderTests: XCTestCase {
     _ = try render(modal(.pagesAndLinks), name: "pages-and-links-not-default", palette: Palette(setting: .dark), dark: true)
     // "Website settings" modal (`.preferencesList`, 548 wide).
     _ = try render(SitePreferencesModalView(sites: sites, env: env).frame(width: 548, height: 560, alignment: .top), name: "website-settings-modal")
+  }
+
+  /// General › Site Search with keywords of the person's own (renders for review, light and dark): one new, one that
+  /// replaces a built-in keyword; the page is as tall as every tab, so opening it never resizes the sheet.
+  func testSiteSearchWithOwnKeywords() throws {
+    env.settings.settings.siteSearchShortcuts = ["hn": "https://hn.algolia.com/?q=%s", "yt": "https://music.youtube.com/search?q=%s"]
+    let light = try render(modal(.siteSearch), name: "site-search-own")
+    _ = try render(modal(.siteSearch), name: "site-search-own-dark", palette: Palette(setting: .dark), dark: true)
+    XCTAssertEqual(light.size.height, try render(modal(.general), name: "general-site-search-row").size.height, accuracy: 0.5)
+    _ = try render(modal(.general), name: "general-site-search-row-dark", palette: Palette(setting: .dark), dark: true)
   }
 
   /// General › Look's App icon cards (2026-11-05): 5 across Theme's width, each a Light and a Dark picture, the

@@ -27,6 +27,13 @@ struct CommandModalLayer: View {
       ModalBackdropLayer(shown: shows, blur: system.env.settings.settings.allowBlurBehindModals && modals.blurBackground) {
         modals.clickOut(keyboardShortcut: false)
       }
+      if miniWindowTabID == nil, system.env.recentPages.isVisible {
+        Color.clear.contentShape(Rectangle()).onTapGesture { system.env.recentPages.cancel() }
+        RecentPagesSwitcherView(env: system.env, maxHeight: windowSize.height - 32)
+          .frame(width: min(620, windowSize.width - 32))
+          .glassPanelShadow()
+          .padding(.top, max(16, (windowSize.height - min(CGFloat(system.env.recentPages.pages.count * 45 + 44), windowSize.height - 32)) / 2))
+      }
       if let modal = modals.modal, shows {
 
         let dimensions = ModalLayout.dimensions(for: modal)
@@ -69,7 +76,10 @@ struct CommandModalLayerHost: NSViewRepresentable {
     view.sizingOptions = []
     view.safeAreaRegions = []
     let modals = system.env.modals
-    view.receivesEvents = { [weak modals] in modals.map { CommandModalLayer.showsContent($0) } ?? false }
+    let recentPages = system.env.recentPages
+    view.receivesEvents = { [weak modals, weak recentPages] in
+      recentPages?.isVisible == true || (modals.map { CommandModalLayer.showsContent($0) } ?? false)
+    }
     system.modalHostingView = view
     return view
   }

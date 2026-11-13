@@ -50,6 +50,8 @@ public enum LazySearchRanking {
     /// Pre-tokenised lowercased title / host (built once per session for speed).
     public let titleTokens: SearchTokens
     public let hostTokens: SearchTokens
+    /// Lowercased title and site as UTF-8, for the inside-a-word match (`memmem`, not a Swift substring search per word).
+    public let textUTF8: [UInt8]
     /// Opaque payload for mapping results back (tab / history entry ids).
     public let key: String
 
@@ -60,6 +62,7 @@ public enum LazySearchRanking {
       let tokens = tokens ?? CandidateTokens(title: title, url: url)
       self.titleTokens = tokens.title
       self.hostTokens = tokens.host
+      self.textUTF8 = tokens.text
       self.key = key
     }
   }
@@ -68,9 +71,13 @@ public enum LazySearchRanking {
   public struct CandidateTokens: Sendable {
     public let title: SearchTokens
     public let host: SearchTokens
+    public let text: [UInt8]
     public init(title: String, url: URL?) {
-      self.title = SearchTokens(title.lowercased())
-      self.host = SearchTokens(url?.host?.strip(prefix: "www.").lowercased() ?? "")
+      let lowerTitle = title.lowercased()
+      let host = url?.host?.strip(prefix: "www.").lowercased() ?? ""
+      self.title = SearchTokens(lowerTitle)
+      self.host = SearchTokens(host)
+      self.text = Array("\(lowerTitle) \(host)".utf8)
     }
   }
 
@@ -198,11 +205,11 @@ public enum LazySearchRanking {
     return haystack.withUnsafeBytes { h in needle.withUnsafeBytes { n in memmem(h.baseAddress, h.count, n.baseAddress, n.count) != nil } }
   }
 
-  /// Top-hit search terms: lowercased, `http(s)://` / `www.` stripped, split on ` ./:-`.
+  /// Top-hit search terms: lowercased, `http(s)://` / `www.` stripped, split like `SearchTokens` (anything not a letter or digit).
   public static func topHitTerms(_ text: String) -> [Substring] {
     text.lowercased().trimmingCharacters(in: .whitespaces)
       .strip(prefix: "http://").strip(prefix: "https://").strip(prefix: "www.")
-      .split(omittingEmptySubsequences: true) { " ./:-".contains($0) }
+      .split(omittingEmptySubsequences: true, whereSeparator: SearchTokens.isSeparator)
   }
 
   static func stableSorted<T>(_ array: [T], by areInIncreasingOrder: (T, T) -> Bool) -> [T] {

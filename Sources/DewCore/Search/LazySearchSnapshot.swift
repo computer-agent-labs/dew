@@ -92,6 +92,10 @@ public struct LazySearchSnapshot: Sendable {
   }
   /// The current workspace's applets, in the tiles' order: ⌥⌘N's bar offers them (`LazySearchAction.applet`).
   public var applets: [TabSummary] = []
+  /// Agents driving Dew lately (`CommandEnvironment.lazySearchAgents`): asking first, then at work.
+  public var agents: [LazySearchAgent] = []
+  /// Something was copied in the last 5 minutes (text or a link) and not pasted with the bar yet: Paste and Go's row.
+  public var freshCopy = false
   public var walkthroughOnPagesStep: Bool
   /// Keycaps of the Command Line's own shortcut (the "Search all Dew Commands" row), `[]` when it has none.
   public var commandLineKeycaps: [String] = ["command", "k"]
@@ -227,6 +231,19 @@ public struct LazySearchSnapshot: Sendable {
     snapshot.askDewOn = env.backend?.ai.isOn(.chat) ?? true
     snapshot.reports = ReportSummary.of(env.backend?.reports.reports ?? [])
     snapshot.applets = ctx.appletIDs.compactMap { ctx.tab($0) }
+    // An agent on a page this bar doesn't list (a private page, from a normal workspace) says neither the page nor its
+    // question: either could tell what's on it.
+    snapshot.agents = (env.lazySearchAgents?() ?? []).map { agent in
+      guard let tabID = agent.tabID, snapshot.tabByID[tabID] == nil else { return agent }
+      var hidden = agent
+      hidden.tabID = nil
+      hidden.status = agent.isAsking ? "asks you something on a private page" : "working on a private page"
+      return hidden
+    }
+    if let count = ctx.pasteboardTextChangeCount() {
+      if env.copySeen?.count != count { env.copySeen = (count, now, false) }
+      snapshot.freshCopy = env.copySeen.map { !$0.done && now.timeIntervalSince($0.at) < 300 } ?? false
+    }
     snapshot.commandLineKeycaps = env.shortcuts.keycaps(for: .lazySearchCommands)
     return snapshot
   }
