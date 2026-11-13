@@ -48,6 +48,13 @@ extension AppState: CommandContext {
 
   func tab(_ id: UUID) -> TabSummary? { findTab(id).map(summary(of:)) }
 
+  /// The workspaces the sidebar lists, in its order: what `dew workspaces` numbers and AppleScript's `workspaces` are.
+  var sidebarWorkspaces: [WorkspaceSummary] { workspaces }
+
+  /// A workspace's pages in sidebar order, pages being closed left out: what `dew tabs` numbers and AppleScript's `tabs`
+  /// of a window or workspace are.
+  func pages(inWorkspace workspaceID: UUID) -> [TabSummary] { tabs(inWorkspace: workspaceID).filter { !$0.isPendingDeletion } }
+
   /// Same result as filtering `tabs` by `workspaceID` (the summary's `workspaceID` is nil while pending deletion),
   /// but only the matching tabs are summarised (command rows call this while the command bar opens).
   /// The workspace's own list (a page is in exactly its workspace's `tabs`), not every page of every workspace filtered.

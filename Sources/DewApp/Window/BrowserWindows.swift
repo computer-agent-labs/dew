@@ -124,20 +124,25 @@ final class BrowserWindows {
 
   /// File › New Window, ⌥⌘N: a window on the first workspace no window shows, else on Quick when no window shows it,
   /// with the command bar open for a New Page (as Q does), else on a new workspace with its name field open (as W makes
-  /// one), cascaded from the active window.
-  func openNewWindow() {
-    guard !services.requiresSignIn, services.onboarding == nil else { return }
-    let free = library.firstWorkspaceInNoWindow
-    let quick = free != nil ? nil : freeQuick
-    let workspace = free ?? quick ?? services.actions.createUntitledWorkspace(goTo: false)
+  /// one, never a throwaway quick workspace), cascaded from the active window. AppleScript's `make
+  /// new window` (`ScriptWindow`) opens it without the command bar or name field (`presentsSearch`), and `private` on a
+  /// new private workspace.
+  @discardableResult
+  func openNewWindow(presentsSearch: Bool = true, private isPrivate: Bool = false) -> AppState? {
+    guard !services.requiresSignIn, services.onboarding == nil else { return nil }
+    let free = isPrivate ? nil : library.firstWorkspaceInNoWindow
+    let quick = isPrivate || free != nil ? nil : freeQuick
+    let workspace = free ?? quick ?? (isPrivate ? services.actions.createPrivateWorkspace(goTo: false)
+                                                : services.actions.createUntitledWorkspace(goTo: false))
     let app = openWindow(showing: workspace, frame: cascadedFrame())
-    guard free == nil, app.isActiveWindow else { return }
-    if quick == nil {
-      app.startEditingWorkspace(workspace.id, attribute: .title)
-      return
+    guard free == nil, app.isActiveWindow else { return app }
+    if quick == nil, !isPrivate {
+      if presentsSearch { app.startEditingWorkspace(workspace.id, attribute: .title) }
+      return app
     }
     app.newPage(inSide: false)
-    services.commandSystem?.env.presentLazySearch()
+    if presentsSearch { services.commandSystem?.env.presentLazySearch() }
+    return app
   }
 
   /// Quick when no window shows it (one window shows a workspace at a time).
@@ -339,7 +344,7 @@ final class BrowserWindows {
           if entries.filter({ !$0.app.isClosed }).count > 1 {
             close(app)
           } else {
-            let made = services.actions.createWorkspace(title: "", icon: "", goTo: app === active, editTitle: false)
+            let made = services.actions.createUntitledWorkspace(goTo: app === active, editTitle: false)
             if app !== active { app.shownWorkspace = made; app.activeApplet = nil; updateOtherWindowsWorkspaces() }
             app.refreshDisplayedTabs(immediately: true)
           }
@@ -363,7 +368,7 @@ final class BrowserWindows {
 
   /// `app`'s window is closing: its questions are answered no, mini-windows it opened move to another window, the next
   /// window in front becomes active, and its workspace is left as a switch away leaves one (fresh New Pages go, an
-  /// emptied incognito workspace closes). The workspace keeps everything done in it; its pages are freed after a few
+  /// emptied quick workspace is deleted). The workspace keeps everything done in it; its pages are freed after a few
   /// seconds unless a window shows it again (`TabRuntime.releasePagesOfClosedWindow`).
   func windowWillClose(_ app: AppState) {
     guard !quitting, let index = entries.firstIndex(where: { $0.app === app }) else { return }

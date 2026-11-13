@@ -333,7 +333,7 @@ final class DewCommands {
 
   /// Sidebar workspaces (hidden special ones left out), numbered from 1 as `dew workspaces` shows them.
   func listedWorkspaces() throws -> [WorkspaceSummary] {
-    try app.workspaces
+    try app.sidebarWorkspaces
   }
 
   /// A workspace by number, title, or id (at least its first 4 characters): `DewReference` says what each means. Part of
@@ -362,7 +362,7 @@ final class DewCommands {
   func listedTabs(in workspaceID: UUID?) throws -> [TabSummary] {
     let app = try app
     guard let workspaceID = workspaceID ?? sessionWorkspace?.id ?? app.currentWorkspaceID else { return [] }
-    return app.tabs(inWorkspace: workspaceID).filter { !$0.isPendingDeletion }
+    return app.pages(inWorkspace: workspaceID)
   }
 
   /// A page: "active" (default), "main", "side", a number from `dew tabs`, or an id (at least its first 4 characters).
@@ -1063,14 +1063,22 @@ extension DewCommands {
     throw Failure("\"\(text)\" matches \(partial.count) commands; use one's id:\n\(names)")
   }
 
-  func runCommand(_ args: DewArguments) async throws -> Output {
+  /// The command `text` names (an id or a title), if it may run now: what `dew run` and AppleScript's `run command`
+  /// check before running one.
+  func runnableCommand(_ text: String) throws -> CommandID {
     let env = try env
-    guard let text = args.rest(from: 0) else { throw Failure("usage: dew run <command id or title>", code: 2) }
     try requireBrowser()
     let id = try command(text)
     if let row = env.row(id), row.disabled { throw Failure("\(row.title) can't run right now") }
     try refuseForAgentTool(id, title: env.row(id)?.title ?? id.rawValue)
     try refuseIfAIOff(id)
+    return id
+  }
+
+  func runCommand(_ args: DewArguments) async throws -> Output {
+    let env = try env
+    guard let text = args.rest(from: 0) else { throw Failure("usage: dew run <command id or title>", code: 2) }
+    let id = try runnableCommand(text)
     // Many act on the page in front (reload, close, back): not while the person has it.
     let waited = try await waitForPersonOnPageInFront()
     let before = try overlayDescriptions(app)

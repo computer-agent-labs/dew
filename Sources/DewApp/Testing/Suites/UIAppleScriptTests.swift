@@ -1,0 +1,274 @@
+import AppKit
+import DewCore
+import OSAKit
+
+/// Dew's AppleScript dictionary, driven with the scripts Raycast and other launchers
+/// send, compiled and run by AppleScript itself (OSAKit) and aimed at this build by its path. They run inside Dew, on a
+/// thread of their own, so their events come to Dew's main thread through the Apple Event Manager as another app's do:
+/// macOS stops an `osascript` Dew starts (-1743, "Not authorized to send Apple events", on a test Mac) and would ask
+/// the person on a Mac at work, while a process's events to itself are never asked about. Scripts leave out `activate`:
+/// macOS handles it, not the dictionary, and in background mode it would take the screen.
+extension UISuites {
+  func addAppleScriptTests(_ s: E2ESuite) {
+    s.test("applescript: Chrome's terms: the front page, every page, open, switch, navigate, reload, back, close",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let ws = await d.e2eCreateWorkspace(title: "AppleScript")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let a = try ctx.fixture("/nav/a.html").absoluteString, b = try ctx.fixture("/nav/b.html").absoluteString
+      @MainActor func mainTitle() -> String? { app.primaryTabID.flatMap(app.tab)?.title }
+      @MainActor func pages() -> [TabSummary] { UUID(uuidString: ws).map(app.pages(inWorkspace:)) ?? [] }
+
+      // Opening: Chrome's two forms.
+      let made = await Self.appleScript("tell front window to make new tab with properties {URL:\"\(a)\"}")
+      try ctx.require(made.ok, "make new tab in the front window", made.err)
+      ctx.expect(made.out.hasPrefix("tab id \""), "make answers with the new page", made.out)
+      try await ctx.waitUntil("Nav A is the main page", timeout: 15) { mainTitle() == "Nav A" }
+      let made2 = await Self.appleScript("make new tab at end of tabs of window 1 with properties {URL:\"\(b)\"}")
+      try ctx.require(made2.ok, "make new tab at end of tabs of window 1", made2.err)
+      try await ctx.waitUntil("Nav B is the main page", timeout: 15) { mainTitle() == "Nav B" }
+      ctx.expectEqual(pages().count, 2, "both pages are in the workspace in front")
+
+      // Reading: the lines launchers use most.
+      let front = await Self.appleScript("get {URL, title} of active tab of front window")
+      ctx.expectEqual(front.out, "{\"\(b)\", \"Nav B\"}", "URL and title of the active tab of the front window")
+      ctx.expectEqual(await Self.appleScript("count tabs of front window").out, "2", "count tabs")
+      let titles = await Self.appleScript("get title of every tab of front window")
+      ctx.expect(titles.out.contains("\"Nav A\"") && titles.out.contains("\"Nav B\""), "title of every tab", titles.out)
+      let windowID = await Self.appleScript("get id of front window as inches as string")
+      ctx.expect(Int(windowID.out.trimmingCharacters(in: CharacterSet(charactersIn: "\""))) != nil,
+                 "a window id is a number as text (Raycast reads it as inches)", windowID.out)
+      let id = windowID.out.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+
+      // Raycast's Chrome "search tabs" listing, as written (its favicon JavaScript left out).
+      let listing = await Self.appleScript("""
+        set _output to ""
+        repeat with w in windows
+          set _w_id to get id of w as inches as string
+          set _tab_index to 1
+          repeat with t in tabs of w
+            set _title to get title of t
+            set _url to get URL of t
+            set _output to (_output & _title & "~~~" & _url & "~~~" & _w_id & "~~~" & _tab_index & linefeed)
+            set _tab_index to _tab_index + 1
+          end repeat
+        end repeat
+        _output
+        """)
+      try ctx.require(listing.ok, "Raycast's listing script", listing.err)
+      let rows = listing.out.trimmingCharacters(in: CharacterSet(charactersIn: "\"")).replacingOccurrences(of: "\\n", with: "\n").components(separatedBy: "\n").filter { !$0.isEmpty }
+      let rowA = try ctx.unwrap(rows.first { $0.hasPrefix("Nav A~~~") }, "Nav A's row in \(rows)")
+      let indexA = try ctx.unwrap(rowA.components(separatedBy: "~~~").last, "Nav A's index")
+      ctx.expect(rowA.contains("~~~\(a)~~~\(id)~~~"), "the row has its URL and window id", rowA)
+
+      // Raycast's Chrome "switch to tab", as written (`activate` left out).
+      let switched = await Self.appleScript("""
+        set _wnd to first window where id is \(id)
+        set index of _wnd to 1
+        set active tab index of _wnd to \(indexA)
+        """)
+      try ctx.require(switched.ok, "Raycast's switch script", switched.err)
+      try await ctx.waitUntil("Nav A is the main page again", timeout: 5) { mainTitle() == "Nav A" }
+      ctx.expectEqual(await Self.appleScript("get active tab index of front window").out, indexA, "active tab index reads back")
+      let tooFar = await Self.appleScript("set active tab index of front window to 99")
+      ctx.expect(!tooFar.ok && tooFar.err.contains("no tab 99"), "an index past the end is refused", tooFar.err)
+
+      // Navigating, reloading, going back; Raycast's close.
+      try ctx.require(await Self.appleScript("set URL of active tab of front window to \"\(b)\"").ok, "set URL")
+      try await ctx.waitUntil("the page went to Nav B", timeout: 15) { mainTitle() == "Nav B" && pages().count == 2 }
+      try ctx.require(await Self.appleScript("tell active tab of front window to reload").ok, "reload")
+      try ctx.require(await Self.appleScript("go back active tab of front window").ok, "go back")
+      try await ctx.waitUntil("back on Nav A", timeout: 15) { mainTitle() == "Nav A" }
+      let refused = await Self.appleScript("set URL of active tab of front window to \"javascript:alert(1)\"")
+      ctx.expect(!refused.ok && refused.err.contains("execute"), "a javascript: address is refused", refused.err)
+      try ctx.require(await Self.appleScript("close active tab of front window").ok, "close the active tab")
+      try await ctx.waitUntil("one page left", timeout: 5) { pages().count == 1 }
+
+      // A page that's gone is AppleScript's "can't get".
+      let gone = await Self.appleScript("get URL of tab id \"00000000-0000-0000-0000-000000000000\"")
+      ctx.expect(!gone.ok && gone.err.contains("-1728"), "a closed page can't be got", gone.err)
+    }
+
+    s.test("applescript: Dew's terms and Arc's: workspaces, spaces, select, locked, properties, run command",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let one = await d.e2eCreateWorkspace(title: "AppleScript one")
+      let two = await d.e2eCreateWorkspace(title: "AppleScript two")
+      ctx.onCleanup {
+        await d.e2eDeleteWorkspace(id: one)
+        await d.e2eDeleteWorkspace(id: two)
+        if let made = app.workspaces.first(where: { $0.title == "AppleScript made" }) { await d.e2eDeleteWorkspace(id: made.id.uuidString) }
+      }
+      await d.e2eSelectWorkspace(id: one)
+      let a = try ctx.fixture("/nav/a.html").absoluteString, b = try ctx.fixture("/nav/b.html").absoluteString
+
+      let titles = await Self.appleScript("get title of every workspace")
+      ctx.expect(titles.out.contains("\"AppleScript one\"") && titles.out.contains("\"AppleScript two\""), "title of every workspace", titles.out)
+      ctx.expectEqual(await Self.appleScript("get title of active workspace of front window").out, "\"AppleScript one\"", "the window's workspace")
+
+      // A page made in a workspace not in front stays there, and the front one doesn't change.
+      let made = await Self.appleScript("make new tab at workspace \"AppleScript two\" with properties {URL:\"\(b)\"}")
+      try ctx.require(made.ok, "make new tab at a workspace", made.err)
+      let page = try ctx.unwrap(made.out.components(separatedBy: "\"").dropFirst().first, "the new page's id in \(made.out)")
+      ctx.expectEqual(app.tab(try ctx.unwrap(UUID(uuidString: page), "a page id"))?.workspaceID?.uuidString, two, "it's in that workspace")
+      ctx.expectEqual(app.currentWorkspaceID?.uuidString, one, "the front workspace stayed")
+      try ctx.require(await Self.appleScript("tell front window to make new tab with properties {URL:\"\(a)\"}").ok, "a page in the front one")
+
+      // Arc's: a space focused through the window, a tab selected by id, every tab's properties.
+      try ctx.require(await Self.appleScript("tell front window to tell space \"AppleScript two\" to focus").ok, "focus a space")
+      try await ctx.waitUntil("AppleScript two is in front", timeout: 5) { app.currentWorkspaceID?.uuidString == two }
+      try ctx.require(await Self.appleScript("tell front window to tell (first tab whose id is \"\(page)\") to select").ok, "select a tab")
+      ctx.expectEqual(app.primaryTabID?.uuidString, page, "the page selected is the main page")
+      let spaceTabs = await Self.appleScript("get id of every tab of space \"AppleScript two\"")
+      ctx.expect(spaceTabs.out.contains(page), "id of every tab of a space", spaceTabs.out)
+      let properties = await Self.appleScript("tell first window to get properties of every tab")
+      ctx.expect(properties.ok && properties.out.contains("Nav B"), "properties of every tab (Arc's listing)", properties.err + properties.out)
+      // Back to the other workspace by selecting one of its pages.
+      try ctx.require(await Self.appleScript("select (first tab whose URL is \"\(a)\")").ok, "select a page in another workspace")
+      try await ctx.waitUntil("AppleScript one is in front", timeout: 5) { app.currentWorkspaceID?.uuidString == one }
+
+      // Locked pages, as Dew says and as Arc says.
+      try ctx.require(await Self.appleScript("set locked of tab id \"\(page)\" to true").ok, "lock a page")
+      ctx.expect(app.tab(UUID(uuidString: page)!)?.isLocked == true, "it's locked")
+      ctx.expectEqual(await Self.appleScript("get location of tab id \"\(page)\"").out, "\"pinned\"", "Arc's location says pinned")
+      try ctx.require(await Self.appleScript("set locked of tab id \"\(page)\" to false").ok, "unlock it")
+
+      // Making a workspace.
+      let workspace = await Self.appleScript("make new workspace with properties {title:\"AppleScript made\", icon:\"🧪\"}")
+      try ctx.require(workspace.ok, "make new workspace", workspace.err)
+      let madeWorkspace = app.workspaces.first { $0.title == "AppleScript made" }
+      ctx.expectEqual(madeWorkspace?.icon, "🧪", "with its icon")
+      ctx.expectEqual(app.currentWorkspaceID?.uuidString, one, "without going to it")
+
+      // The command bar's commands.
+      let ids = await Self.appleScript("get id of every command")
+      ctx.expect(ids.out.contains("\"nextWorkspace\""), "id of every command", Self.scriptClip(ids.out))
+      let ran = await Self.appleScript("run command \"nextWorkspace\"")
+      try ctx.require(ran.ok, "run command by id", ran.err)
+      try await ctx.waitUntil("it ran: another workspace is in front", timeout: 5) { app.currentWorkspaceID?.uuidString != one }
+      let unknown = await Self.appleScript("run command \"no command is called this\"")
+      ctx.expect(!unknown.ok && unknown.err.contains("no command"), "an unknown command is refused with dew's words", unknown.err)
+    }
+
+    s.test("applescript: make new window, in either mode, and close it", timeout: 60, requires: [.shellDriver]) { ctx in
+      _ = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let services = try ctx.unwrap(delegate.services, "services")
+      let before = services.windows.open.count
+      let made = await Self.appleScript("make new window")
+      try ctx.require(made.ok, "make new window", made.err)
+      let id = try ctx.unwrap(made.out.components(separatedBy: "\"").dropFirst().first, "the window's id in \(made.out)")
+      ctx.onCleanup { _ = await Self.appleScript("close (every window whose id is \"\(id)\")") }
+      ctx.expectEqual(services.windows.open.count, before + 1, "a window opened")
+      ctx.expectEqual(await Self.appleScript("get mode of window id \"\(id)\"").out, "\"normal\"", "a normal window")
+      ctx.expect(delegate.commandSystem?.env.modals.modal == nil, "without the command bar open over it")
+      let changeMode = await Self.appleScript("set mode of window id \"\(id)\" to \"incognito\"")
+      ctx.expect(!changeMode.ok, "mode can't change once it's open", changeMode.err)
+      try ctx.require(await Self.appleScript("close window id \"\(id)\"").ok, "close it")
+      try await ctx.waitUntil("it closed", timeout: 5) { services.windows.open.filter { !$0.isClosed }.count == before }
+
+      let incognito = await Self.appleScript("make new window with properties {mode:\"incognito\"}")
+      try ctx.require(incognito.ok, "make new window in incognito mode", incognito.err)
+      let privateID = try ctx.unwrap(incognito.out.components(separatedBy: "\"").dropFirst().first, "its id")
+      ctx.onCleanup { _ = await Self.appleScript("close (every window whose id is \"\(privateID)\")") }
+      ctx.expectEqual(await Self.appleScript("get {mode, incognito} of window id \"\(privateID)\"").out, "{\"incognito\", true}", "it shows a private workspace")
+      try ctx.require(await Self.appleScript("close window id \"\(privateID)\"").ok, "close it")
+    }
+  }
+
+  /// Opens this build in Script Editor, which shows its dictionary, and captures that window. Another app's window needs
+  /// Screen Recording and the screen (not background mode), hence `.foreground`.
+  static func addAppleScriptDictionaryCapture(_ s: E2ESuite) {
+    s.test("applescript: Script Editor shows Dew's dictionary", timeout: 60, requires: [.captures, .foreground]) { ctx in
+      let editor = URL(fileURLWithPath: "/System/Applications/Utilities/Script Editor.app")
+      let configuration = NSWorkspace.OpenConfiguration()
+      configuration.activates = true
+      let opened = try await NSWorkspace.shared.open([Bundle.main.bundleURL], withApplicationAt: editor, configuration: configuration)
+      ctx.onCleanup { opened.terminate() }
+      @MainActor func dictionaryWindow() -> CGWindowID? {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.first { ($0[kCGWindowOwnerPID as String] as? pid_t) == opened.processIdentifier && ($0[kCGWindowLayer as String] as? Int) == 0 }
+          .flatMap { $0[kCGWindowNumber as String] as? CGWindowID }
+      }
+      try await ctx.waitUntil("Script Editor shows the dictionary", timeout: 20) { dictionaryWindow() != nil }
+      try? await Task.sleep(for: .seconds(2))  // its suites list fills in
+      let id = try ctx.unwrap(dictionaryWindow(), "the dictionary window")
+      let image = try ctx.unwrap(WindowServerCapture.windowsImage([id]), "a capture of it (Screen Recording granted?)")
+      if let png = E2ECapture.pngData(image) { _ = ctx.attach(png, name: "applescript-dictionary.png") }
+      // Further down: the Browser Suite, then the Dew Suite, through the definitions pane's scroll bar (Accessibility).
+      guard let bar = Self.tallestVerticalScrollBar(in: AXUIElementCreateApplication(opened.processIdentifier)) else {
+        return ctx.log("no scroll bar found in Script Editor: only the first capture")
+      }
+      for (position, name) in [(0.45, "applescript-dictionary-middle.png"), (1.0, "applescript-dictionary-end.png")] {
+        AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, position as CFNumber)
+        try? await Task.sleep(for: .milliseconds(500))
+        if let image = WindowServerCapture.windowsImage([id]), let png = E2ECapture.pngData(image) { _ = ctx.attach(png, name: name) }
+      }
+    }
+  }
+
+  /// The vertical scroll bar with the most height under `element`: Script Editor's definitions pane.
+  private static func tallestVerticalScrollBar(in element: AXUIElement, depth: Int = 0) -> AXUIElement? {
+    func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+      var value: CFTypeRef?
+      return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+    }
+    func height(_ element: AXUIElement) -> CGFloat {
+      guard let value = attribute(element, kAXSizeAttribute), CFGetTypeID(value) == AXValueGetTypeID() else { return 0 }
+      var size = CGSize.zero
+      AXValueGetValue(value as! AXValue, .cgSize, &size)
+      return size.height
+    }
+    var best: AXUIElement?
+    if attribute(element, kAXRoleAttribute) as? String == kAXScrollBarRole,
+       attribute(element, kAXOrientationAttribute) as? String == kAXVerticalOrientationValue {
+      best = element
+    }
+    guard depth < 12, let children = attribute(element, kAXChildrenAttribute) as? [AXUIElement] else { return best }
+    for child in children {
+      if let found = tallestVerticalScrollBar(in: child, depth: depth + 1), height(found) > best.map(height) ?? -1 { best = found }
+    }
+    return best
+  }
+
+  struct ScriptRun: Sendable {
+    var status: Int32
+    var out: String
+    var err: String
+    var ok: Bool { status == 0 }
+  }
+
+  /// `body` told to this build of Dew, by its path (unique to the run folder: never another checkout's dev Dew with the
+  /// same bundle id).
+  static func appleScript(_ body: String) async -> ScriptRun {
+    await runAppleScript("tell application \"\(Bundle.main.bundlePath)\"\n\(body)\nend tell")
+  }
+
+  /// Compiles and runs AppleScript `source` on a thread of its own (the main thread must be free to handle the events it
+  /// sends); the result in AppleScript's source form, as Script Editor and `osascript -s s` show it, or the error with
+  /// its number.
+  static func runAppleScript(_ source: String) async -> ScriptRun {
+    await withCheckedContinuation { continuation in
+      Thread.detachNewThread { continuation.resume(returning: compileAndRun(source)) }
+    }
+  }
+
+  nonisolated private static func compileAndRun(_ source: String) -> ScriptRun {
+    let script = OSAScript(source: source, language: OSALanguage(forName: "AppleScript"))
+    var info: NSDictionary?
+    func failure(_ info: NSDictionary?) -> ScriptRun {
+      let number = (info?[OSAScriptErrorNumberKey] as? NSNumber)?.intValue ?? 0
+      let message = info?[OSAScriptErrorMessageKey] as? String ?? "unknown error"
+      return ScriptRun(status: 1, out: "", err: "\(message) (\(number))")
+    }
+    guard script.compileAndReturnError(&info) else { return failure(info) }
+    var display: NSAttributedString?
+    guard script.executeAndReturnDisplayValue(&display, error: &info) != nil else { return failure(info) }
+    return ScriptRun(status: 0, out: display?.string.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", err: "")
+  }
+
+  static func scriptClip(_ text: String) -> String { text.count > 300 ? String(text.prefix(300)) + "…" : text }
+}
