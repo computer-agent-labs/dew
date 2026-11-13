@@ -158,6 +158,10 @@ public final class MaxGlassWallpaperView: NSView {
     /// Why, for the toast (a picture's file name).
     public let brief: String
   }
+  /// Measuring switch `opaquecontent`: the window keeps the system's background colour (opaque to WindowServer) and its
+  /// root view says it covers the window, so AppKit has no background to paint behind it as a panel goes.
+  public static private(set) var contentOpaque = false
+
   /// What each main window shows now, by window number.
   public static private(set) var shown: [Int: Shown] = [:]
   /// The wallpaper settings file's folder, watched while the window shows: a change in System Settings › Wallpaper
@@ -318,8 +322,9 @@ public final class MaxGlassWallpaperView: NSView {
       // (or the plain frame) covers the window. With the system's window colour there, AppKit repainted it under a
       // panel as the panel went, in the same layout and commit, and the bar's close came 1-2 frames late
       // (Esc closing ⌘T 101 ms against 87-89, ⌘K 58 against 41-42).
+      Self.contentOpaque = opaque && MaxGlass.tests.contains("opaquecontent")
       window.backgroundColor = !opaque ? .clear
-        : MaxGlass.tests.contains("opaquebg") ? .windowBackgroundColor
+        : MaxGlass.tests.contains("opaquebg") || Self.contentOpaque ? .windowBackgroundColor
         : MaxGlass.tests.contains("solidbg") ? NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
         : .clear
       // `opaquelayer`: the desktop layer itself says it's opaque, the window's colour stays clear.
