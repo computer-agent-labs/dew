@@ -2434,8 +2434,8 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
   [self sendShownStateToFrame:nullptr];
   if (!visible && !kKeySearchOnHide) {
     // Hiding the view that has the keyboard focus makes AppKit look for the next key view over the whole window, its
-    // sidebar rows included: ~20-35 ms per switch out of a 491-page workspace. Here the window
-    // takes the focus first; the page shown next gets it 50 ms later as always (AppState.focusDisplayedPage).
+    // sidebar rows included: 3-5 % of a switch's main thread in a 491-page workspace. Here the
+    // window takes the focus first; the page shown next gets it 50 ms later as always (AppState.focusDisplayedPage).
     NSWindow* w = _hostView.window;
     NSResponder* fr = w.firstResponder;
     if (w && [fr isKindOfClass:NSView.class] && [(NSView*)fr isDescendantOf:_container] && [w makeFirstResponder:nil]) {
