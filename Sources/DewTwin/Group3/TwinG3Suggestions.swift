@@ -162,7 +162,7 @@ final class TwinSuggestionList: NSView {
   private let scroll = NSScrollView()
   private let document = FlippedView()
   private var rowViews: [RowView] = []
-  private let divider = CALayer()
+  private let divider = TwinStillLayer()
   private var trailingView: RowView?
   private var selected = -1
   private var tracking: NSTrackingArea?
@@ -302,10 +302,10 @@ final class TwinSuggestionList: NSView {
     var tap: (() -> Void)?
     var enter: (() -> Void)?
     var press: (() -> Void)?
-    private let surface = CALayer()
-    private let luminosity = CALayer()
-    private let burn = CALayer()
-    private let icon = CALayer()
+    private let surface = TwinStillLayer()
+    private let luminosity = TwinStillLayer()
+    private let burn = TwinStillLayer()
+    private let icon = TwinStillLayer()
     private let title = twinG3Label("", font: .systemFont(ofSize: 13, weight: .medium), lines: 1)
     private let subtitle = twinG3Label("", font: .systemFont(ofSize: 11), color: .secondaryLabelColor, lines: 1)
     private var caps: [CALayer] = []

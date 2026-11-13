@@ -138,7 +138,7 @@ final class TwinExtensionIconButton: NSView {
   private var isTemporary = false
   /// A click on a non-interactive icon (the ghost's).
   var onTap: (() -> Void)?
-  private let hover = CALayer()
+  private let hover = TwinStillLayer()
   private let icon: TwinExtensionIcon
   private var badge: TwinExtensionBadge?
   private var hovering = false
@@ -679,9 +679,9 @@ final class TwinExtensionNavButton: NSView {
   private let style: Style
   private let bloated: Bool
   private let label = NSTextField(labelWithString: "")
-  private let glyph = CALayer()
+  private let glyph = TwinStillLayer()
   private let icon: String?
-  private let edge = CAShapeLayer()
+  private let edge = TwinStillShapeLayer()
   private var hovered = false
   private var tracking: NSTrackingArea?
 
@@ -910,7 +910,7 @@ final class TwinExtensionSettingsTile: NSView {
   private let app: AppState
   private let system: ExtensionsSystem
   private let workspaceID: UUID
-  private let plate = CALayer()
+  private let plate = TwinStillLayer()
   private let icon: TwinExtensionIcon
   private let pin = PinBadge()
   private var info: ExtensionInfo?
@@ -1007,8 +1007,8 @@ final class TwinExtensionSettingsTile: NSView {
 
   final class PinBadge: NSView {
     var tap: (() -> Void)?
-    private let circle = CAShapeLayer()
-    private let glyph = CALayer()
+    private let circle = TwinStillShapeLayer()
+    private let glyph = TwinStillLayer()
     private var tracking: NSTrackingArea?
 
     override init(frame: NSRect) {
@@ -1068,8 +1068,8 @@ final class TwinAddExtensionTile: NSView {
   private let app: AppState
   private let system: ExtensionsSystem
   private let workspaceID: UUID
-  private let plate = CALayer()
-  private let glyph = CALayer()
+  private let plate = TwinStillLayer()
+  private let glyph = TwinStillLayer()
   private var hovered = false
   private var tracking: NSTrackingArea?
 

@@ -69,8 +69,8 @@ final class TwinExtensionIcon: NSView {
   /// `ExtensionIconImage`: greyed while it needs the person's OK, the puzzle piece at 85 %; off: `ExtensionPopupIcon` (the
   /// piece at the full size, never greyed).
   var showsApproval = true
-  private let icon = CALayer()
-  private let badge = CALayer()
+  private let icon = TwinStillLayer()
+  private let badge = TwinStillLayer()
 
   private var observation: TwinObservation?
 
@@ -210,7 +210,7 @@ final class TwinG3GlyphButton: NSView {
   var hoverFill: (hovered: NSColor, pressed: NSColor)?
   /// `.basic`'s press: 80 % while held.
   var dimsWhenPressed = true
-  private let glyph = CALayer()
+  private let glyph = TwinStillLayer()
   private var hovering = false
   private var pressed = false
   private var tracking: NSTrackingArea?
@@ -335,7 +335,7 @@ enum TwinExtensionPromptRows {
 class TwinExtensionIconCard: TwinG3Modal {
   let card: TwinPromptCard
   private let picture: NSImage?
-  private let icon = CALayer()
+  private let icon = TwinStillLayer()
 
   init(card make: (IconSpec) -> TwinPromptCard, picture: NSImage?) {
     self.picture = picture
@@ -440,7 +440,7 @@ final class TwinExtensionPopupCard: TwinG3Modal {
   private let system: ExtensionsSystem
   private let extensionID: String
   private let glass: TwinPanelGlass
-  private let outline = CAShapeLayer()
+  private let outline = TwinStillShapeLayer()
   private let icon: TwinExtensionIcon
   private let name = twinG3Label("", font: .boldSystemFont(ofSize: 22), lines: 2)
   private let side = TwinG3GlyphButton(symbol: "rectangle.rightthird.inset.fill", pointSize: 17)
@@ -726,7 +726,7 @@ final class TwinExtensionSidePanelTitle: NSView {
 final class TwinG3TextButton: NSView {
   var action: (() -> Void)?
   private let label = NSTextField(labelWithString: "")
-  private let glyph = CALayer()
+  private let glyph = TwinStillLayer()
   private let symbol: String?
   private let spacing: CGFloat
   private var pressed = false
@@ -981,14 +981,14 @@ final class TwinExtensionPopoverCard: NSView {
   private let system: ExtensionsSystem
   private let glassHost = NSView()
   private var glass: NSView?
-  private let fill = CAShapeLayer()
-  private let glassMask = CAShapeLayer()
-  private let edge = CAShapeLayer()
+  private let fill = TwinStillShapeLayer()
+  private let glassMask = TwinStillShapeLayer()
+  private let edge = TwinStillShapeLayer()
   private let icon: TwinExtensionIcon
   private let name = twinG3Label("", font: .systemFont(ofSize: 13, weight: .semibold), lines: 1)
   private let toSide = TwinG3GlyphButton(symbol: "rectangle.rightthird.inset.filled", pointSize: 12, weight: .semibold)
   private let close = TwinG3GlyphButton(symbol: "xmark", pointSize: 12, weight: .semibold)
-  private let line = CALayer()
+  private let line = TwinStillLayer()
   private let box = TwinExtensionBrowserBox()
 
   init(app: AppState, system: ExtensionsSystem, extensionID: String) {

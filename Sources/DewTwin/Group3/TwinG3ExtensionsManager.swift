@@ -242,7 +242,7 @@ final class TwinExtensionsManager: NSView {
   final class InfoNudge: NSView {
     var gotIt: (() -> Void)?
     private let app: AppState
-    private let bulb = CALayer()
+    private let bulb = TwinStillLayer()
     private let heading = twinG3Label("Extensions in Dew", font: TwinG3Fonts.rounded(17, .bold), alignment: .center, lines: 1)
     private var rows: [(NSTextField, NSTextField)] = []
     private let button = NSTextField(labelWithString: "Got it!")
@@ -626,7 +626,7 @@ final class TwinExtensionsManager: NSView {
     private let app: AppState
     private let icon: String?
     private let scale: CGFloat
-    private let glyph = CALayer()
+    private let glyph = TwinStillLayer()
     private let label: NSTextField
     var keys: [String] = [] { didSet { if keys != oldValue { needsLayout = true } } }
     private var caps: [CALayer] = []
@@ -694,7 +694,7 @@ final class TwinExtensionsManager: NSView {
     private let tintWhenIdle: Bool
     private let content: TileGrid?
     private let line = twinG3Label("", font: .systemFont(ofSize: 13, weight: .medium), alignment: .center)
-    private let edge = CAShapeLayer()
+    private let edge = TwinStillShapeLayer()
     /// The disabled zone while empty: a clear 60 pt drop area only, until a tile is over it.
     var bareWhenIdle = false { didSet { needsLayout = true } }
     private var bare: Bool { bareWhenIdle && !over }

@@ -698,7 +698,7 @@ final class TwinDeviceChooserModal: TwinG3Modal {
     final class Row: NSView {
       static let height: CGFloat = 16 + 8
       private let app: AppState
-      private let circle = CALayer()
+      private let circle = TwinStillLayer()
       private let name = twinG3Label("", lines: 1)
       private let badge = twinG3Label("", font: .systemFont(ofSize: 10), color: .tertiaryLabelColor, lines: 1)
       var tap: (() -> Void)?

@@ -133,7 +133,7 @@ final class TwinExtensionsSideSlot: NSView {
   }
 
   final class EmptyState: NSView {
-    private let glyph = CALayer()
+    private let glyph = TwinStillLayer()
     private let label = twinG3Label("Extensions", font: .boldSystemFont(ofSize: 13), alignment: .center, lines: 1)
 
     override init(frame: NSRect) {

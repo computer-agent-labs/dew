@@ -323,7 +323,7 @@ final class TwinImportPasswordsModal: TwinG3Modal {
     let source: Source
     private let app: AppState
     private let icon: String
-    private let glyph = CALayer()
+    private let glyph = TwinStillLayer()
     var tap: (() -> Void)?
     var chosen = false { didSet { if chosen != oldValue { needsLayout = true } } }
     private var hovered = false
@@ -389,7 +389,7 @@ final class TwinImportPasswordsModal: TwinG3Modal {
 @MainActor
 final class TwinCardFace: NSView {
   private let app: AppState
-  private let symbol = CALayer()
+  private let symbol = TwinStillLayer()
   private let name = twinG3Label("", lines: 1)
   private let details = twinG3Label("", font: .systemFont(ofSize: 10), color: .secondaryLabelColor, lines: 1)
 
