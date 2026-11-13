@@ -86,7 +86,7 @@ final class TwinFrameBackground: NSView {
   override func layout() {
     super.layout()
     let palette = app.palette
-    if palette.frameGradient != nil || palette.frameGrain > 0 { TwinStub.notBuilt("Custom theme frame gradient and grain") }
+    TwinThemeFrameFill.apply(palette, to: fill.layer, appearance: effectiveAppearance)
     let dark = ColorMath.isDark(effectiveAppearance)
     if palette.glassFrame, !Self.bare, #available(macOS 26, *) {
       let glassView: NSGlassEffectView

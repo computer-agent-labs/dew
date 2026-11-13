@@ -39,7 +39,7 @@ final class TwinFloatingPanel: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let palette = app.palette
-    if palette.frameGradient != nil || palette.frameGrain > 0 { TwinStub.notBuilt("Custom theme fill in the floating sidebar") }
+    TwinThemeFrameFill.apply(palette, to: fill.layer, appearance: appearance)
     if palette.glassFrame, #available(macOS 26, *) {
       let view = (glass as? NSGlassEffectView) ?? {
         let view = NSGlassEffectView()
