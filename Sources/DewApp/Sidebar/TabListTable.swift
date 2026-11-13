@@ -67,8 +67,10 @@ struct TabListTable: NSViewRepresentable {
   }
 
   func updateNSView(_ container: TabListContainerView, context: Context) {
-    context.coordinator.palette = palette
-    context.coordinator.setWorkspace(workspace)
+    SwitchCost.measure("sidebar.update") {
+      context.coordinator.palette = palette
+      context.coordinator.setWorkspace(workspace)
+    }
   }
 
   /// Fills the offer. Without this SwiftUI measures the scroll view through Auto Layout (`fittingSize` over every

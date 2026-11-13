@@ -149,6 +149,7 @@ final class SidebarSwitchPerfSuites: E2ESuiteProvider {
     let parts = SwitchCost.stats.sorted { $0.value.ms > $1.value.ms }.prefix(8)
       .map { "\($0.key) \(Int($0.value.ms))ms/\($0.value.count)" }.joined(separator: ", ")
     ctx.log("  switch parts: \(parts)")
+    if let turn = SwitchCost.lastTurnLine { ctx.log("  turn.parts: \(turn)") }
     for (stack, count) in m.invalidations.sorted(by: { $0.value > $1.value }).prefix(4) {
       ctx.log("  invalidated \(count)x: \(stack)")
     }
