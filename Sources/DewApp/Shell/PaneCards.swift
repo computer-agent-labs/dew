@@ -576,6 +576,7 @@ struct BrowserHostView: NSViewRepresentable {
           guard let view, coordinator.updateGeneration == generation,
                 !tab.liveState.pendingDeletion, Self.owns(tab, isMiniWindow: isMiniWindow, isFullscreenWindow: isFullscreenWindow),
                 let b = SwitchCost.measure("browser.create", { runtime.ensureBrowser(for: tab) }) else { return }
+          LaunchMarks.mark("page.firstEngineView")
           SwitchCost.measure("pane.show") { view.show(b.view, frame: frame, containerSize: containerSize) }
         }
       }

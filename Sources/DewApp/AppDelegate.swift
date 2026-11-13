@@ -123,7 +123,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       let controller = MainWindowController(app: app)
       LaunchMarks.mark("window.controllerMade")
       commands.install()
+      LaunchMarks.mark("commands.installed")
       services.windows.attach(controller, to: app)
+      LaunchMarks.mark("window.attached")
       if firstLaunch, QuickSearchHotKey.isEnabled {
         // Kept for the app's lifetime (Carbon holds it unretained); its keys are the open data's command system's.
         quickSearchHotKey = QuickSearchHotKey(store: { [weak self] in self?.commandSystem?.env.shortcuts }) { [weak self] in
@@ -144,7 +146,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       (NSApp as? DewApplication)?.keyDownDispatched = { [weak commands] event in commands?.monitor.keyDownDispatched(event) }
       (NSApp as? DewApplication)?.dropsKeyEvent = { [weak commands] event in commands?.monitor.dropsChromiumRedispatch(event) ?? false }
       // The other windows open at the last quit, behind this one (signed out or setting up: once that's done).
+      LaunchMarks.mark("windows.restoreStart")
       services.windows.restoreSavedWindows()
+      LaunchMarks.mark("windows.restored")
       // The glass shows the window as it ends; after a Space switch or a quit, where the person is, without taking the focus
       // (`IntroStage.mayActivate`). Its full screen waits for the desk to be back: entering it is a Space change, which
       // would end the desk's return.

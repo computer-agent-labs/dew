@@ -1597,6 +1597,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   }
 
   private func configure(_ cell: HostingCellView, for row: SidebarRow, atTop: Bool) {
+    LaunchMarks.mark("sidebar.firstRow")
     // A reused cell (scrolling, or a drag move handing the cell another row) must not animate from the previous
     // row's values (indent, progress pill, hover) to this row's.
     cell.set(makeRowContent(for: row, atTop: atTop))

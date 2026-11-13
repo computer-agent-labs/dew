@@ -517,6 +517,7 @@ final class TwinPageCard: NSView {
     }
     let runtime = app.runtime
     if let browser = runtime.browser(for: tab) {
+      LaunchMarks.mark("page.firstEngineView")
       if browser.view.superview !== container { SwitchCost.count("pane.attach") }
       if let hold = shrinkHold {
         SwitchCost.measure("pane.show") { container.show(browser.view, frame: hold.frame, containerSize: hold.size, animated: true) }
@@ -533,6 +534,7 @@ final class TwinPageCard: NSView {
           guard let self, self.updateGeneration == generation, let tab = self.tab, !tab.liveState.pendingDeletion,
                 tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow,
                 let browser = SwitchCost.measure("browser.create", { runtime.ensureBrowser(for: tab) }) else { return }
+          LaunchMarks.mark("page.firstEngineView")
           SwitchCost.measure("pane.show") { self.container.show(browser.view, frame: frame, containerSize: size) }
         }
       }
