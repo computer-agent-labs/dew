@@ -365,6 +365,43 @@ enum TwinCommandDialogs {
                    buttons: buttons([ModalButton(title: "Got it!", style: .mainAction) { [env] in env.modals.dismiss() }]), identifier: "modal.dialog")
   }
 
+  /// `AskForNameModalView`: the dialog with the name's field and, under it, why it couldn't be saved (callout, alert).
+  static func askForName(env: CommandEnvironment, app: AppState) -> NSView {
+    let field = TwinG3Field(app: app, placeholder: "Name")
+    let errorLabel = TwinWrapLabel(wrappingLabelWithString: "")
+    errorLabel.font = .preferredFont(forTextStyle: .callout)
+    errorLabel.textColor = .alert
+    errorLabel.isHidden = true
+    let stack = TwinG3Stack([field, errorLabel], spacing: 6)
+    weak var card: NSView?
+    let save = { [weak env] in
+      guard let env, let backend = env.backend else { return }
+      let name = field.value
+      guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+      Task { @MainActor in
+        do {
+          try await backend.account.updateName(name)
+          env.modals.dismiss()
+        } catch {
+          errorLabel.stringValue = DewAPIError.from(error).errorDescription ?? ""
+          errorLabel.isHidden = false
+          stack.needsLayout = true
+          card?.needsLayout = true
+          card?.superview?.needsLayout = true
+        }
+      }
+    }
+    field.onSubmit = save
+    let view = TwinPromptCard(app: app, title: "How should we call you?", iconSpec: .symbol("hand.wave.fill"),
+                              text: "Your Dew account doesn’t have a name yet. It shows in Settings › Account and in Dew Agent.",
+                              buttons: buttons([ModalButton(title: "Done", style: .mainAction) { save() },
+                                                ModalButton(title: "Later", style: .cancelAction) { [env] in env.modals.dismiss() }]),
+                              content: stack, identifier: "modal.dialog")
+    card = view
+    DispatchQueue.main.async { field.focus() }
+    return view
+  }
+
   static func view(for modal: Modal, env: CommandEnvironment, app: AppState) -> NSView? {
     switch modal {
     case .sensitiveOperation(let operation):
@@ -385,6 +422,8 @@ enum TwinCommandDialogs {
     // `BackendStubModalView`s, as today's: the screen's title and icon, why it isn't here, Got it!.
     case .moveLinkRules(let workspaceID):
       return TwinMoveLinkRulesModal(app: app, env: env, workspaceID: workspaceID)
+    case .askForName:
+      return askForName(env: env, app: app)
     case .profileView:
       return TwinProfileModal.view(env: env, app: app)
     case .autoSyncPreferences:
