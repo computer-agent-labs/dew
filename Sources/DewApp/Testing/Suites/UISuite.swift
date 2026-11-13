@@ -1150,6 +1150,8 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Tweak records: Settings › Tweaks, the switches, versions (UITweaksTests.swift)
       addTweaksTests(s)
       addSuggestionsTests(s)
+      addSuggestionMakersTests(s)
+      addSiteSuggestionToastTests(s)
 
       // MARK: Workspace profiles: toggles move the shown page (UIWorkspaceProfileTests.swift)
       addWorkspaceProfileTests(s)

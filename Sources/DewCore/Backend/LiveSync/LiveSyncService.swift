@@ -20,6 +20,8 @@ public final class LiveSyncService: LiveSyncTap {
   public private(set) var lastError: String?
   /// Told when another Mac's Clear history comes in (suggestions forget what they saw too, c1).
   @ObservationIgnored public var onHistoryCleared: (@MainActor () -> Void)?
+  /// Told once a row another Mac wrote comes in: the account has another Mac (suggestions about other Macs, c2).
+  @ObservationIgnored public var onAnotherMac: (@MainActor () -> Void)?
   /// The WebSocket doorbell answers (else polling).
   public private(set) var isDoorbellConnected = false
 
@@ -817,6 +819,7 @@ public final class LiveSyncService: LiveSyncTap {
   private func take(_ rows: [LiveRow], cursor: Int?) async throws -> Set<String> {
     guard let ledger else { return [] }
     let rows = rows.map(Self.canonical)
+    if rows.contains(where: { !$0.device.isEmpty && $0.device != config.deviceID }) { onAnotherMac?() }
     let visits = rows.filter { $0.collection == LiveSyncRecords.visit && !$0.deleted && $0.device != config.deviceID }
     let clears = rows.filter { $0.collection == LiveSyncRecords.historyClear && !$0.deleted && $0.device != config.deviceID }
     let kept = rows.filter { $0.collection != LiveSyncRecords.visit }

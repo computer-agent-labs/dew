@@ -332,6 +332,8 @@ extension AppState: CommandContext {
     case .reset: newFactor = 1
     }
     browser.setZoomLevel(log(newFactor) / log(1.2))
+    // ⌘+ / ⌘− on this Mac: suggestions may offer it for the person's other Macs (c2).
+    if action != .reset, let signal = SuggestionSignal.zoomed(url: tab.url) { services.record(signal, page: tab) }
   }
 
   func setAudioMuted(_ tabID: UUID, muted: Bool) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.setAudioMuted(muted) }

@@ -152,10 +152,14 @@ public struct SuggestionMemory: Equatable, Sendable, Codable {
   public var shownID: String?
   /// Site suggestions seen already, as the toast (`Suggestions.toast(for:)`) or in their site menu first: no toast after.
   public var toasted: Set<String> = []
+  /// The day (`SuggestionLog.day`) a row another Mac wrote last came in by sync: the account has another Mac while that's
+  /// within `Suggestions.anotherMacDays` (c2's zoom suggestion). A Mac gone for good, or this one before a reinstall,
+  /// ages out.
+  public var anotherMacDay: Int?
 
   public init() {}
 
-  private enum CodingKeys: String, CodingKey { case log, done, neverKinds, shownDay, shownID, toasted }
+  private enum CodingKeys: String, CodingKey { case log, done, neverKinds, shownDay, shownID, toasted, anotherMacDay }
 
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -165,6 +169,7 @@ public struct SuggestionMemory: Equatable, Sendable, Codable {
     shownDay = try c.decodeIfPresent(Int.self, forKey: .shownDay)
     shownID = try c.decodeIfPresent(String.self, forKey: .shownID)
     toasted = try c.decodeIfPresent(Set<String>.self, forKey: .toasted) ?? []
+    anotherMacDay = try c.decodeIfPresent(Int.self, forKey: .anotherMacDay)
   }
 }
 
@@ -282,6 +287,23 @@ public final class Suggestions {
   public func take(id: String) { offered(id).map(take) }
   public func dismiss(id: String) { offered(id).map(dismiss) }
   public func never(id: String) { offered(id).map(never) }
+
+  /// How long another Mac counts after its last row came in.
+  public static let anotherMacDays = 30
+
+  /// Whether the account has another Mac now: one was seen in the last `anotherMacDays` days.
+  public var hasAnotherMac: Bool {
+    guard let day = memory.anotherMacDay else { return false }
+    return SuggestionLog.day(now()) - day < Self.anotherMacDays
+  }
+
+  /// The account has another Mac (sync saw one), today.
+  public func noteAnotherMac() {
+    let today = SuggestionLog.day(now())
+    guard memory.anotherMacDay != today else { return }
+    memory.anotherMacDay = today
+    save()
+  }
 
   /// Clear history (here, or synced from another Mac): what Dew saw goes, as history does, and so does every id that names
   /// a site (`link-rule|linear.app|…`, `site-zoom|example.com|…`: what was dismissed, taken or toasted on one). Kept: the

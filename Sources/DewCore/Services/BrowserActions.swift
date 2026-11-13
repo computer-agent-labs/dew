@@ -988,6 +988,9 @@ public final class BrowserActions {
   /// does: left as it was, the page would stay signed in to the old profile's accounts until its next reload), a locked
   /// page takes its place among the workspace's locked pages, and the undo puts the page back without going to it (the
   /// sheet stays up over the workspace it was opened on).
+  /// Told of each page the person moves to another workspace (`moveTab(_:to:)`, an undoable move): suggestions' signal.
+  public var didMoveTab: (@MainActor (BrowserTab, Workspace) -> Void)?
+
   public func moveTab(_ tab: BrowserTab, to target: Workspace, stackUndo: Bool = false, canUndo: Bool = true, inPlace: Bool = false) {
     guard let source = tab.workspace, source !== target, canMove(tab, to: target) else { return }
     let primary = !tab.displayInSideView
@@ -1030,6 +1033,8 @@ public final class BrowserActions {
       reopened = fx.reopenInWorkspaceProfile(moved)
     }
     guard canUndo else { return }
+    // A move the person made (a rule's isn't undoable): suggestions count a link from another app moved (c2).
+    didMoveTab?(tab, target)
     fx.registerUndo(title: "Page moved", stack: stackUndo, undo: { [weak self] in
       guard let self else { return }
       // Not back across the private browsing boundary: a workspace it or a subpage is in turned private or normal since.

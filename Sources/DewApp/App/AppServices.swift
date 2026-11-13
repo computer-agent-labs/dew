@@ -143,6 +143,7 @@ final class AppServices {
     pageTweaks = PageTweakRuntime(services: self)
     suggestions = Suggestions(file: userDataDirectory.appendingPathComponent("suggestions.json"))
     suggestions.isOn = { [preferences] in preferences.suggestions }
+    installSuggestionMakers()
     actions.effects = windows
     runtime.host = windows
     // Watching clicks from the start: the session's first ⌘⌥-click is known by its keys too, not by those still held.

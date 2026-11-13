@@ -136,6 +136,9 @@ public final class CommandEnvironment {
   public var lazySearchAnswerAgent: (@MainActor (_ id: String, _ done: Bool, _ reply: String?) -> Void)?
   /// Suggestions (`Suggestions`): the one the bar offers on its empty list; nil: none.
   public var suggestions: Suggestions?
+  /// Records something the person did on a page (`tabID`) for suggestions (c2); the app leaves out an agent's and
+  /// incognito's.
+  public var recordSuggestionSignal: (@MainActor (SuggestionSignal, _ tabID: UUID?) -> Void)?
   /// Paste and Go: the clipboard copy last seen (its change count), when it was first seen, and whether its row was used
   /// or the copy came from Dew itself (Copy link): then it isn't offered again.
   public var copySeen: (count: Int, at: Date, done: Bool)?
