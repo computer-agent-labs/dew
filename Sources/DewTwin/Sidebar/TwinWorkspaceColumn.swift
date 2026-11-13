@@ -44,6 +44,7 @@ final class TwinWorkspaceColumn: NSView {
       _ = self.app.sidebar.showWorkspaceNumbers
       _ = self.app.sidebar.workspaceDrag.map { $0.projected(self.app.library.visibleWorkspaces.filter { !$0.isSpecial }).map(\.id) }
       _ = self.app.sidebar.workspaceDrag?.draggingWorkspace.id
+      _ = self.app.layout.sidebarVisible
     }, changed: { [weak self] _ in self?.needsLayout = true })
   }
 
@@ -102,7 +103,8 @@ final class TwinWorkspaceColumn: NSView {
                           animation: motion)
       plus.palette = app.palette
       plus.pulse = regular.isEmpty
-      if regular.isEmpty { TwinStub.notBuilt("new workspace tile's pulse") }
+      // `.pulsing(pulse && sidebarShown)`: only while the sidebar shows.
+      plus.pulsing = regular.isEmpty && app.layout.sidebarVisible
       plus.needsLayout = true
     }
     var bottom = bounds.height - 7
@@ -408,6 +410,11 @@ final class NewWorkspaceTile: NSView {
   var action: (() -> Void)?
   var palette: Palette?
   var pulse = false
+  /// WorkspaceCreateButtonView's `.pulsing(pulse && sidebarShown)` (regular): the chip and the "+" together swing
+  /// between 1 and 1.1× once a second about their centre.
+  var pulsing = false { didSet { if pulsing != oldValue { TwinPulse.set(pulsing, on: content) } } }
+  /// The chip and the glyph, the layer the pulse scales.
+  private let content = TwinStillLayer()
   private let chip = TwinStillShapeLayer()
   private let glyph = TwinStillLayer()
   private var hovering = false
@@ -417,8 +424,9 @@ final class NewWorkspaceTile: NSView {
     super.init(frame: frame)
     wantsLayer = true
     chip.actions = ["path": NSNull(), "fillColor": NSNull(), "opacity": NSNull()]
-    layer?.addSublayer(chip)
-    layer?.addSublayer(glyph)
+    layer?.addSublayer(content)
+    content.addSublayer(chip)
+    content.addSublayer(glyph)
     setAccessibilityRole(.button)
     setAccessibilityIdentifier("workspace.create")
   }
@@ -432,6 +440,10 @@ final class NewWorkspaceTile: NSView {
     super.layout()
     let appearance = effectiveAppearance
     setAccessibilityLabel(pulse ? "Create your first workspace" : "New workspace")
+    if content.frame != bounds {
+      content.frame = bounds
+      if pulsing { TwinPulse.set(true, on: content) }  // about the new centre
+    }
     chip.frame = bounds
     chip.path = TwinShapes.continuous(bounds, radius: 10)
     chip.fillColor = (palette?.frameHighlight ?? .clear).cgColor(in: appearance)
