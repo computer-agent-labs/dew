@@ -515,19 +515,15 @@ final class TwinThemePickerView: NSView {
         // The spring is the dot's whose `dragging == index` just changed; the others' changes are at once.
         let motion = springing.contains(index) ? animation : nil
         dot.position = center
-        // Only when it changes: a layout mid-spring mustn't stop the size's or the corner's motion.
-        if dot.bounds.width != diameter {
-          Self.spring(dot, "bounds.size", from: NSValue(size: dot.bounds.size), to: NSValue(size: CGSize(width: diameter, height: diameter)),
-                      animation: motion)
-          Self.spring(dot, "cornerRadius", from: dot.cornerRadius, to: diameter / 2, animation: motion)
-        }
+        // The size and corner on the spring, added on top of one running (an unchanged value leaves it running); not the
+        // position (`.position` is outside the modifier).
+        TwinLayerMotion.set(dot, "bounds.size.width", to: diameter, animation: motion, gated: false)
+        TwinLayerMotion.set(dot, "bounds.size.height", to: diameter, animation: motion, gated: false)
+        TwinLayerMotion.set(dot, "cornerRadius", to: diameter / 2, animation: motion, gated: false)
         dot.borderWidth = index == 0 ? 3.5 : 3
         // The colour too (the fill is inside the modifier): from where it shows; a later change with no spring is at once.
-        let color = NSColor.theme(CustomTheme.swatch(dotTheme)).cgColor(in: appearance)
-        if dot.backgroundColor != color {
-          let shown = dot.presentation()?.backgroundColor ?? dot.backgroundColor ?? color
-          Self.spring(dot, "backgroundColor", from: shown, to: color, animation: motion, additive: false)
-        }
+        TwinLayerMotion.replace(dot, "backgroundColor", to: NSColor.theme(CustomTheme.swatch(dotTheme)).cgColor(in: appearance),
+                                animation: motion, gated: false)
         let probe = dotProbes[index]
         probe.frame = CGRect(x: center.x - diameter / 2, y: center.y - diameter / 2, width: diameter, height: diameter)
         probe.setAccessibilityElement(true)
@@ -539,42 +535,6 @@ final class TwinThemePickerView: NSView {
 
     /// The dots whose `dragging == index` changes in this layout (the spring's value).
     private var springing: Set<Int> = []
-
-    /// The dot's spring (`.animation(.spring(response: 0.25, dampingFraction: 0.7), value: dragging == index)`, no app
-    /// gate): the model value at once, and the spring from `from`, added on top of one running (sizes) or from where it
-    /// shows (the colour).
-    private static func spring(_ layer: CALayer, _ keyPath: String, from: Any, to: Any, animation: Animation?, additive: Bool = true) {
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
-      layer.setValue(to, forKeyPath: keyPath)
-      CATransaction.commit()
-      guard let animation, let basic = animation.caAnimation(keyPath: keyPath) as? CABasicAnimation else {
-        TwinLayerMotion.stop(layer, keyPath)
-        return
-      }
-      if additive {
-        switch (from, to) {
-        // The scalar first: a CGFloat would also cast to NSValue (as an NSNumber).
-        case let (from as CGFloat, to as CGFloat):
-          basic.fromValue = from - to
-          basic.toValue = CGFloat(0)
-        case let (from as NSValue, to as NSValue):
-          let (a, b) = (from.sizeValue, to.sizeValue)
-          basic.fromValue = NSValue(size: CGSize(width: a.width - b.width, height: a.height - b.height))
-          basic.toValue = NSValue(size: .zero)
-        default: return
-        }
-        basic.isAdditive = true
-        serial &+= 1
-        layer.add(basic, forKey: "twin.\(keyPath).\(serial)")
-      } else {
-        basic.fromValue = from
-        basic.toValue = to
-        layer.add(basic, forKey: "twin.\(keyPath)")
-      }
-    }
-
-    private static var serial = 0
 
     /// Which dot a press at `point` takes: the topmost whose circle, 6 pt bigger, holds it; else none (the canvas: the
     /// main dot moves there).

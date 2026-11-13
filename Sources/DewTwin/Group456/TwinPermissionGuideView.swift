@@ -22,11 +22,10 @@ enum TwinPermissionGuideContent {
   /// SwiftUI's `accessibilityReduceMotion`.
   static var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-  /// `withAnimation(animation)` / `.animation(animation)` on a layer, as today's strip does it: never held back by Dew's
-  /// "Allow Animations" (the strip's motion is plain SwiftUI animation), only by Reduce Motion where today's is. From
-  /// what shows now (or `from`) to `to`; the model value is set at once.
-  static func animate(_ layer: CALayer, _ keyPath: String, from: Any? = nil, to: Any, animation: Animation?) {
-    let shown = from ?? layer.presentation()?.value(forKeyPath: keyPath) ?? layer.value(forKeyPath: keyPath)
+  /// An entrance from a given start (`from`, to `to`), as today's strip runs it: never held back by Dew's "Allow
+  /// Animations" (the strip's root sets no policy), only by Reduce Motion where today's is; the model value is set at
+  /// once. A change from what shows now is `TwinLayerMotion`'s, with `gated: false`.
+  static func animate(_ layer: CALayer, _ keyPath: String, from: Any, to: Any, animation: Animation?) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     layer.setValue(to, forKeyPath: keyPath)
@@ -35,7 +34,7 @@ enum TwinPermissionGuideContent {
       layer.removeAnimation(forKey: "twin.guide.\(keyPath)")
       return
     }
-    basic.fromValue = shown
+    basic.fromValue = from
     basic.toValue = to
     layer.add(basic, forKey: "twin.guide.\(keyPath)")
   }
@@ -749,12 +748,11 @@ final class TwinGuideActionButton: NSView {
     let c = colors
     // `StandardButtonStyle`'s `animationWrapper`s: hover on `.interactiveSpring()`, a press change on the press curve.
     // Not held back by Dew's "Allow Animations": the strip's SwiftUI root never sets `\.animationPolicy`, so it's the
-    // default (enabled) there. Only a changed fill moves (a layout that changes nothing leaves a motion running).
-    let fill = c.fill.cgColor(in: appearance)
-    if let layer, layer.backgroundColor != fill {
-      // The first fill is just set (nothing showed before it).
-      TwinPermissionGuideContent.animate(layer, "backgroundColor", to: fill,
-                                         animation: quiet || layer.backgroundColor == nil ? nil : fillMotion)
+    // default (enabled) there. Only a changed fill moves (a layout that changes nothing leaves a motion running), and
+    // the first fill is just set (nothing showed before it).
+    if let layer {
+      TwinLayerMotion.replace(layer, "backgroundColor", to: c.fill.cgColor(in: appearance), animation: quiet ? nil : fillMotion,
+                              gated: false)
     }
     fillMotion = .interactiveSpring()
     label.textColor = c.ink
@@ -785,7 +783,7 @@ final class TwinGuideActionButton: NSView {
     t = CATransform3DScale(t, scale, scale, 1)
     t = CATransform3DTranslate(t, -c.x, -c.y, 0)
     let press: Animation = on ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)
-    TwinPermissionGuideContent.animate(layer, "transform", to: NSValue(caTransform3D: t), animation: quiet ? nil : press)
+    TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: t), animation: quiet ? nil : press, gated: false)
     fillMotion = press
     needsLayout = true
   }
@@ -1229,7 +1227,7 @@ final class TwinDewRow: NSView, TwinGuidePiece {
     // `.animation(.easeOut(duration: 0.15), value: dragging)`; when `lifted` changes with it (a drag from under the
     // pointer), the inner `.animation(_, value: lifted)` takes the whole change, the fade too.
     let fade: Animation = lifted != shownLifted ? .spring(response: 0.3, dampingFraction: 0.7) : .easeOut(duration: 0.15)
-    TwinPermissionGuideContent.animate(layer, "opacity", to: on ? 0.45 : 1, animation: fade)
+    TwinLayerMotion.set(layer, "opacity", to: on ? 0.45 : 1, animation: fade, gated: false)
     updateLift()
   }
 
@@ -1240,10 +1238,11 @@ final class TwinDewRow: NSView, TwinGuidePiece {
     shownLifted = on
     let spring = Animation.spring(response: 0.3, dampingFraction: 0.7)
     let appearance = effectiveAppearance
-    TwinPermissionGuideContent.animate(edge, "strokeColor", to: NSColor.labelColor.opacity(on ? 0.16 : 0.09).cgColor(in: appearance), animation: spring)
-    TwinPermissionGuideContent.animate(card, "shadowOpacity", to: Float(on ? 0.16 : 0), animation: spring)
-    TwinPermissionGuideContent.animate(card, "shadowRadius", to: CGFloat(on ? 8 : 0), animation: spring)
-    TwinPermissionGuideContent.animate(card, "shadowOffset", to: NSValue(size: CGSize(width: 0, height: on ? 3 : 0)), animation: spring)
+    TwinLayerMotion.replace(edge, "strokeColor", to: NSColor.labelColor.opacity(on ? 0.16 : 0.09).cgColor(in: appearance), animation: spring,
+                            gated: false)
+    TwinLayerMotion.set(card, "shadowOpacity", to: on ? 0.16 : 0, animation: spring, gated: false)
+    TwinLayerMotion.set(card, "shadowRadius", to: on ? 8 : 0, animation: spring, gated: false)
+    TwinLayerMotion.replace(card, "shadowOffset", to: NSValue(size: CGSize(width: 0, height: on ? 3 : 0)), animation: spring, gated: false)
     guard !reduceMotion else { return }
     // 101.2 % about the centre, 1.5 pt up.
     let s: CGFloat = on ? 1.012 : 1
@@ -1251,7 +1250,7 @@ final class TwinDewRow: NSView, TwinGuidePiece {
     var t = CATransform3DMakeTranslation(c.x, c.y + (on ? -1.5 : 0) * (isFlippedUp ? -1 : 1), 0)
     t = CATransform3DScale(t, s, s, 1)
     t = CATransform3DTranslate(t, -c.x, -c.y, 0)
-    TwinPermissionGuideContent.animate(layer, "transform", to: NSValue(caTransform3D: t), animation: spring)
+    TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: t), animation: spring, gated: false)
   }
 
   /// The row's own layer sits in its superview's coordinates: up is −y there only when that superview is flipped.
@@ -1266,7 +1265,8 @@ final class TwinDewRow: NSView, TwinGuidePiece {
     card.shadowPath = TwinShapes.continuous(bounds, radius: 10)
     edge.frame = bounds
     edge.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 9.5)
-    if edge.animation(forKey: "twin.guide.strokeColor") == nil {
+    // Not under the lift's spring (TwinLayerMotion's key): that runs to the colour itself.
+    if edge.animation(forKey: "twin.strokeColor") == nil {
       edge.strokeColor = NSColor.labelColor.opacity(shownLifted ? 0.16 : 0.09).cgColor(in: appearance)
     }
     // The bundle's icon, as System Settings' list shows Dew (not an App icon alternate on the Dock).

@@ -198,11 +198,11 @@ protocol TwinSetupFlexible: NSView {
 /// out before it's taken away.
 @MainActor
 enum TwinSetupTransition {
-  /// Fades `view` in from `dx` across and `scale` (at once with no animation, or animations off). `ungated`: the
-  /// transition's own animation (`.transition(x.animation(a))`), which SwiftUI runs whatever the transaction says, so
-  /// also with animations off (the policy only takes the transaction's animation away).
-  static func insert(_ view: NSView, animation: Animation?, dx: CGFloat = 0, scale: CGFloat = 1, ungated: Bool = false) {
-    guard let animation, ungated || AnimationPolicy.app.enabled, let layer = view.layer else { return }
+  /// Fades `view` in from `dx` across and `scale` (at once with no animation, or animations off). `gated` as
+  /// `TwinLayerMotion`'s: false for the transition's own animation (`.transition(x.animation(a))`), which SwiftUI runs
+  /// whatever the transaction says, so also with animations off (the policy only takes the transaction's animation away).
+  static func insert(_ view: NSView, animation: Animation?, dx: CGFloat = 0, scale: CGFloat = 1, gated: Bool = true) {
+    guard let animation, !gated || AnimationPolicy.app.enabled, let layer = view.layer else { return }
     let fade = animation.caAnimation(keyPath: "opacity")
     if let basic = fade as? CABasicAnimation {
       basic.fromValue = 0
@@ -223,9 +223,9 @@ enum TwinSetupTransition {
   }
 
   /// Fades `view` out (to `scale` from its middle), then takes it away; at once with no animation or animations off
-  /// (`ungated`: as `insert`'s).
-  static func remove(_ view: NSView, animation: Animation?, scale: CGFloat = 1, ungated: Bool = false) {
-    guard let animation, ungated || AnimationPolicy.app.enabled, let layer = view.layer else {
+  /// (`gated`: as `insert`'s).
+  static func remove(_ view: NSView, animation: Animation?, scale: CGFloat = 1, gated: Bool = true) {
+    guard let animation, !gated || AnimationPolicy.app.enabled, let layer = view.layer else {
       view.removeFromSuperview()
       return
     }
