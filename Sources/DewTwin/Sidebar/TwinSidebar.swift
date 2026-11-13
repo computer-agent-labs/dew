@@ -24,6 +24,7 @@ final class TwinSidebar: NSView {
   private let workspaceTitle: TwinWorkspaceTitle
   private let workspaceColumn: TwinWorkspaceColumn
   private let actionsRow: TwinWorkspaceActions
+  private var lockedObservation: TwinObservation?
   private let applets: TwinApplets
   private var observation: TwinObservation?
   private var cardObservation: TwinObservation?
@@ -97,6 +98,12 @@ final class TwinSidebar: NSView {
       _ = self?.app.actions.showsApplets(in: self?.app.currentWorkspace)
       if let ws = self?.app.currentWorkspace { _ = self?.app.library.applets(for: ws).count }
     }, changed: { [weak self] _ in self?.updateWorkspace() })
+    // The fixed Tidy and Clear row and the room under the title follow the Locked section's setting and what's in the list.
+    lockedObservation = TwinObservation(read: { [weak self] in
+      guard let self else { return }
+      _ = self.app.preferences.lockedSectionEnabled
+      if let ws = self.app.currentWorkspace { _ = Self.titleToList(of: ws) }
+    }, changed: { [weak self] _ in self?.needsLayout = true })
     cardObservation = TwinObservation(read: { [weak self] in
       _ = self?.app.nowPlaying.cardID
       _ = self?.app.nowPlaying.tab?.id
@@ -119,6 +126,21 @@ final class TwinSidebar: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  /// SidebarView's `titleToActions`: the title's pill 2 pt above the line, or Main's label next to a Side section.
+  static let titleToActions: CGFloat = 2
+
+  /// SidebarView's `titleToList(of:)`: the room under the title's pill to the list. 2 pt to the line or to Main's
+  /// label (next to a Side section); 12 pt less the row's own 2 pt above its pill to a first locked page, or to the New
+  /// Page button of a workspace without pages. From the model, so it doesn't change when a drag brings Main's label.
+  static func titleToList(of workspace: Workspace) -> CGFloat {
+    let toRow = 12 - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+    let hasMain = !workspace.primaryTabs.isEmpty || !workspace.folders.isEmpty
+    let hasSide = !workspace.secondaryTabs.isEmpty
+    if !hasMain && !hasSide { return toRow }
+    if hasMain && hasSide { return titleToActions }
+    return LockedSection.isShown(in: workspace) ? toRow : titleToActions
+  }
 
   private func updateWorkspace() {
     if let workspace = app.currentWorkspace {
@@ -422,11 +444,20 @@ final class TwinSidebar: NSView {
     TwinLayerMotion.set(workspaceTitle, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: Metrics.tabPillHeight),
                         animation: layoutMotion)
     rowTitle?.frame = workspaceTitle.frame
-    y += Metrics.tabPillHeight + 2
-    TwinLayerMotion.set(actionsRow, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: 22), animation: layoutMotion)
-    // `actionsToFirstPage` (`titleToFirstPage` 12 − 4 = 8 pt) under the 22 pt row, less the first row's 2 pt above its
-    // pill (it was 4: the list sat 4 pt high).
-    y += 22 + (12 - 4) - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+    y += Metrics.tabPillHeight
+    // With the Locked section (Classic sidebar off) the line is the list's row (`.actions`), and the title keeps
+    // `titleToList` from the list; with it on, as before: 2 pt to the fixed row above the list.
+    let lockedSection = app.preferences.lockedSectionEnabled
+    actionsRow.isHidden = lockedSection
+    if lockedSection {
+      y += app.currentWorkspace.map { Self.titleToList(of: $0) } ?? Self.titleToActions
+    } else {
+      y += Self.titleToActions
+      TwinLayerMotion.set(actionsRow, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: 22), animation: layoutMotion)
+      // `actionsToFirstPage` (`titleToFirstPage` 12 − 4 = 8 pt) under the 22 pt row, less the first row's 2 pt above its
+      // pill (it was 4: the list sat 4 pt high).
+      y += 22 + (12 - 4) - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+    }
     let bleed = TabListContainerView.bleed
     // The player card under the list, 8 pt below it.
     var bottom = c.maxY - 8
