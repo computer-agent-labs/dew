@@ -14,7 +14,11 @@ import DewCore
 @MainActor
 final class TwinFindBar: NSView, NSTextFieldDelegate {
   private let app: AppState
-  let tab: BrowserTab
+  /// The pane's page, or nil over a Peek (`FindBarView(peek:find:)`).
+  let tab: BrowserTab?
+  private let peek: (any BrowserHandle)?
+  /// What it searches with: the page's live state, or the Peek's own find.
+  private let find: any FindInPageState
   private let glass: NSView
   private let fill = NSView()
   private let count = TwinLabel(labelWithString: "")
@@ -31,11 +35,22 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   /// In a mini-window: on the frame's colour (`PaneToolbarTint.frame`), never the band's.
   private let onFrame: Bool
 
-  init(app: AppState, tab: BrowserTab, inMiniWindow: Bool = false) {
+  convenience init(app: AppState, tab: BrowserTab, inMiniWindow: Bool = false) {
+    self.init(app: app, tab: tab, peek: nil, find: tab.liveState, onFrame: inMiniWindow)
+  }
+
+  /// Over a Peek: on the frame's colour, its own find.
+  convenience init(app: AppState, peek: any BrowserHandle, find: PeekFindState) {
+    self.init(app: app, tab: nil, peek: peek, find: find, onFrame: true)
+  }
+
+  private init(app: AppState, tab: BrowserTab?, peek: (any BrowserHandle)?, find: any FindInPageState, onFrame: Bool) {
     self.app = app
     self.tab = tab
-    onFrame = inMiniWindow
-    lastFocusRequests = tab.liveState.findFocusRequests
+    self.peek = peek
+    self.find = find
+    self.onFrame = onFrame
+    lastFocusRequests = find.findFocusRequests
     if #available(macOS 26, *) { glass = NSGlassEffectView() } else { glass = NSView() }
     super.init(frame: .zero)
     wantsLayer = true
@@ -46,14 +61,14 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     count.textColor = .secondaryLabelColor
     field.bezelStyle = .roundedBezel
     field.placeholderString = "Search"
-    field.stringValue = tab.liveState.findQuery
+    field.stringValue = find.findQuery
     field.delegate = self
     field.setAccessibilityIdentifier("findBar.field")
     previous.action = { [weak self] in self?.step(forward: false) }
     next.action = { [weak self] in self?.step(forward: true) }
     done.action = { [weak self] in self?.finish() }
     done.setAccessibilityIdentifier("findBar.done")
-    E2EViewFramesTwin.tag(done, "findBar.done.\(tab.id.uuidString)")
+    E2EViewFramesTwin.tag(done, "findBar.done.\(tab?.id.uuidString ?? "peek")")
     for view in [count, field, previous, next, done] as [NSView] { addSubview(view) }
     layer?.addSublayer(divider)
     divider.zPosition = 10
@@ -62,9 +77,9 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     E2EViewFramesTwin.tag(self, "findBar")
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
-      _ = self.tab.liveState.findResult
-      _ = self.tab.liveState.findQuery
-      _ = self.tab.liveState.findFocusRequests
+      _ = self.find.findResult
+      _ = self.find.findQuery
+      _ = self.find.findFocusRequests
       _ = self.tint.color
     }, changed: { [weak self] _ in self?.update() })
     // No slide: today's `.transition(.move(edge: .top))` runs under no animation (⌘F sets isFinding outside one), so the
@@ -76,8 +91,9 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
 
   override var isFlipped: Bool { true }
 
-  private var browser: (any BrowserHandle)? { app.runtime.browser(for: tab) }
-  private var hasQuery: Bool { !tab.liveState.findQuery.isEmpty }
+  private var browser: (any BrowserHandle)? { peek ?? tab.flatMap { app.runtime.browser(for: $0) } }
+  private var isPrivate: Bool { tab.map { app.runtime.isPrivate($0) } ?? peek?.profile.isIncognito ?? false }
+  private var hasQuery: Bool { !find.findQuery.isEmpty }
 
   /// In Magic the bar is the page's (the band's look), never on the frame.
   private var followsBand: Bool { !onFrame && app.palette.setting == .magic && !app.palette.incognito }
@@ -97,22 +113,22 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     DispatchQueue.main.async { [weak self] in
       guard let self, let window = self.window else { return }
       window.makeFirstResponder(self.field)
-      if self.hasQuery, self.tab.liveState.findResult == nil { self.findNow(writesPasteboard: false) }
+      if self.hasQuery, self.find.findResult == nil { self.findNow(writesPasteboard: false) }
     }
   }
 
   private func update() {
     // Find Previous opened it: one back from where its search lands.
-    if tab.liveState.findOpensBackward, let result = tab.liveState.findResult, result.isFinal {
-      tab.liveState.findOpensBackward = false
+    if find.findOpensBackward, let result = find.findResult, result.isFinal {
+      find.findOpensBackward = false
       if FindInPageCopy.canStep(result) { step(forward: false) }
     }
     // ⌘F with the bar open: back to the field.
-    if tab.liveState.findFocusRequests != lastFocusRequests {
-      lastFocusRequests = tab.liveState.findFocusRequests
+    if find.findFocusRequests != lastFocusRequests {
+      lastFocusRequests = find.findFocusRequests
       window?.makeFirstResponder(field)
     }
-    if field.stringValue != tab.liveState.findQuery, field.currentEditor() == nil { field.stringValue = tab.liveState.findQuery }
+    if field.stringValue != find.findQuery, field.currentEditor() == nil { field.stringValue = find.findQuery }
     needsLayout = true
   }
 
@@ -137,7 +153,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     done.frame = CGRect(x: x, y: (bounds.height - 26) / 2, width: 60, height: 26)
     x -= 5
     // Previous and next, while there's a result.
-    let result = hasQuery ? tab.liveState.findResult : nil
+    let result = hasQuery ? find.findResult : nil
     previous.isHidden = result == nil
     next.isHidden = result == nil
     divider.isHidden = result == nil
@@ -159,7 +175,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     let fieldWidth = min(200, max(0, x - 10))
     x -= fieldWidth
     field.frame = CGRect(x: x, y: (bounds.height - fieldHeight) / 2, width: fieldWidth, height: fieldHeight)
-    if hasQuery, let label = FindInPageCopy.matchLabel(for: tab.liveState.findResult) {
+    if hasQuery, let label = FindInPageCopy.matchLabel(for: find.findResult) {
       count.isHidden = false
       count.stringValue = label
       let s = count.intrinsicContentSize
@@ -172,7 +188,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   // MARK: The search
 
   func controlTextDidChange(_ obj: Notification) {
-    tab.liveState.findQuery = field.stringValue
+    find.findQuery = field.stringValue
     scheduleFind()
   }
 
@@ -180,7 +196,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     switch selector {
     case #selector(NSResponder.insertNewline(_:)):
       guard hasQuery else { return true }
-      if pendingFind != nil || tab.liveState.findResult == nil { findNow(); return true }
+      if pendingFind != nil || find.findResult == nil { findNow(); return true }
       step(forward: NSApp.currentEvent?.modifierFlags.contains(.shift) != true)
       return true
     case #selector(NSResponder.cancelOperation(_:)):
@@ -192,7 +208,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   }
 
   private func step(forward: Bool) {
-    browser?.find(tab.liveState.findQuery, forward: forward, matchCase: false, findNext: true)
+    browser?.find(find.findQuery, forward: forward, matchCase: false, findNext: true)
   }
 
   /// Done, Esc: the search ends with the bar, its count goes.
@@ -200,14 +216,14 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     pendingFind?.cancel()
     pendingFind = nil
     browser?.stopFinding(clearSelection: true)
-    tab.liveState.findResult = nil
-    tab.liveState.findOpensBackward = false
-    tab.liveState.isFinding = false
+    find.findResult = nil
+    find.findOpensBackward = false
+    find.isFinding = false
   }
 
   private func scheduleFind() {
     pendingFind?.cancel()
-    let query = tab.liveState.findQuery
+    let query = find.findQuery
     let work = DispatchWorkItem { [weak self] in
       guard let self else { return }
       self.pendingFind = nil
@@ -220,16 +236,16 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   private func findNow(writesPasteboard: Bool = true) {
     pendingFind?.cancel()
     pendingFind = nil
-    search(tab.liveState.findQuery, writesPasteboard: writesPasteboard)
+    search(find.findQuery, writesPasteboard: writesPasteboard)
   }
 
   private func search(_ query: String, writesPasteboard: Bool) {
     guard !query.isEmpty else {
       browser?.stopFinding(clearSelection: true)
-      tab.liveState.findResult = nil
+      find.findResult = nil
       return
     }
-    if writesPasteboard, !app.runtime.isPrivate(tab) {
+    if writesPasteboard, !isPrivate {
       let pasteboard = NSPasteboard(name: .find)
       pasteboard.clearContents()
       pasteboard.setString(query, forType: .string)

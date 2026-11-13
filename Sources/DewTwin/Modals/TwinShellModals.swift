@@ -257,6 +257,11 @@ final class TwinPeek: NSView {
   private let page = BrowserContainerView()
   private let buttons: TwinPeekButtons
   private var opened = false
+  /// ⌘F over the Peek's page: the find bar over its top, inside the card's rounded shape, sliding in and out from the
+  /// top on easeInOut 0.2 (`FindBarView(peek:find:).transition(.move(edge: .top))`).
+  private let findClip = TwinSettingsPage.Flipped()
+  private var findBar: TwinFindBar?
+  private var findObservation: TwinObservation?
 
   static let slitWidthShare: CGFloat = 0.94
   static let slitHeight: CGFloat = 2
@@ -290,7 +295,13 @@ final class TwinPeek: NSView {
     buttons.sendToSide = { [weak self] in self?.sendToSide() }
     buttons.popOut = { [weak self] in self?.popOut() }
     TwinStub.notBuilt("Peek's wide faint shadow")
-    if app.runtime.peekFind(for: handle) != nil { TwinStub.notBuilt("Peek's find bar") }
+    findClip.wantsLayer = true
+    findClip.layer?.masksToBounds = true
+    findClip.layer?.cornerCurve = .continuous
+    addSubview(findClip, positioned: .above, relativeTo: page)
+    if let find = app.runtime.peekFind(for: handle) {
+      findObservation = TwinObservation(read: { _ = find.isFinding }, changed: { [weak self] _ in self?.updateFind(animated: true) })
+    }
   }
 
   @available(*, unavailable)
@@ -304,8 +315,33 @@ final class TwinPeek: NSView {
     return hit === self ? nil : hit
   }
 
+  private func updateFind(animated: Bool) {
+    guard let find = app.runtime.peekFind(for: handle) else { return }
+    let motion = animated ? AnimationPolicy.app(.easeInOut(duration: 0.2)) : nil
+    let shown = CGRect(x: 0, y: 0, width: findClip.bounds.width, height: TwinFindBar.height)
+    let above = shown.offsetBy(dx: 0, dy: -TwinFindBar.height)
+    if find.isFinding {
+      let bar = findBar ?? {
+        let bar = TwinFindBar(app: app, peek: handle, find: find)
+        findClip.addSubview(bar)
+        findBar = bar
+        bar.frame = above
+        return bar
+      }()
+      TwinLayerMotion.set(bar, frame: shown, animation: motion)
+    } else if let bar = findBar {
+      findBar = nil
+      TwinLayerMotion.set(bar, frame: above, animation: motion)
+      DispatchQueue.main.asyncAfter(deadline: .now() + (motion?.duration ?? 0)) { bar.removeFromSuperview() }
+    }
+  }
+
   func place(_ frames: (card: CGRect, buttons: CGRect), cornerRadius: CGFloat) {
     let card = frames.card
+    findClip.frame = card
+    findClip.layer?.cornerRadius = cornerRadius
+    if findBar == nil, app.runtime.peekFind(for: handle)?.isFinding == true { updateFind(animated: false) }
+    findBar?.frame.size.width = card.width
     let appearance = effectiveAppearance
     ground.backgroundColor = app.palette.background.cgColor(in: appearance)
     ground.cornerRadius = cornerRadius
