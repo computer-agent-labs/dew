@@ -137,8 +137,11 @@ public protocol CommandContext: AnyObject {
   func archiveWorkspace(_ workspaceID: UUID)
   func unarchiveWorkspace(_ workspaceID: UUID)
   func deleteWorkspace(_ workspaceID: UUID, undoable: Bool)
-  /// Mark every non-locked, non-snoozed page of the workspace as done (after the "sweep sweep" confirmation).
+  /// Mark as done the workspace's pages that aren't locked, nor above its hairline (`LockedSection`), after
+  /// the "sweep sweep" confirmation.
   func clearWorkspace(_ workspaceID: UUID)
+  /// How many pages `clearWorkspace` would close (the confirmation's count).
+  func clearablePageCount(inWorkspace workspaceID: UUID) -> Int
 
   // MARK: - Actions: chrome
 
@@ -412,6 +415,10 @@ public extension CommandContext {
   func newFolder() {}
   /// Tidy: the workspace's loose pages put in order with Dew's plan, with one Undo.
   func tidyWorkspace(_ workspaceID: UUID) {}
+  /// Without the app's model (previews, tests): the pages that aren't locked.
+  func clearablePageCount(inWorkspace workspaceID: UUID) -> Int {
+    tabs(inWorkspace: workspaceID).filter { !$0.isLocked }.count
+  }
 }
 
 public extension CommandContext {

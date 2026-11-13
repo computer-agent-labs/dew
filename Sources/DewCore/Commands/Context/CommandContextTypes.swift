@@ -232,7 +232,8 @@ public struct ChromeState: Sendable, Hashable {
 public struct TabOpenOptions: Sendable, Hashable {
   public var inSide: Bool
   public var switchToTab: Bool
-  /// Append at the end (⌘T / new page) instead of right after the current tab.
+  /// A New Page's (⌘T, the New Page button): first in its list, right under the button, instead of right after the
+  /// current tab (`CreateTabUseCase.Placement.sectionTop`; the name is from when it went at the list's end).
   public var createLast: Bool
   public var parentID: UUID?
   public var workspaceID: UUID?

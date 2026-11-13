@@ -145,7 +145,7 @@ extension AppState: CommandContext {
     let ws = options.workspaceID.flatMap { library.workspace(withID: $0) } ?? currentWorkspace
     let parent = options.parentID.flatMap(findTab)
     guard let tab = actions.createTab(in: ws, url: url, switchToTab: options.switchToTab, displayInSideView: options.inSide,
-                                      parent: parent, createLastTab: options.createLast) else { return nil }
+                                      parent: parent, placement: options.createLast ? .sectionTop : .nextToOpener) else { return nil }
     if options.switchToTab { refreshDisplayedTabs() }
     return tab.id
   }
@@ -171,7 +171,7 @@ extension AppState: CommandContext {
       // A page of an archived workspace: open a copy here rather than jumping into the archive (not across the private
       // browsing boundary, `BrowserActions.canMove`).
       if let url = tab.url, let here = currentWorkspace, actions.canMove(tab, to: here) {
-        actions.createTab(in: here, url: url, switchToTab: true, createLastTab: true)
+        actions.createTab(in: here, url: url, switchToTab: true, placement: .sectionTop)
       }
       return
     }
@@ -374,6 +374,9 @@ extension AppState: CommandContext {
   }
 
   func clearWorkspace(_ workspaceID: UUID) { library.workspace(withID: workspaceID).map { actions.clearWorkspace($0) } }
+  func clearablePageCount(inWorkspace workspaceID: UUID) -> Int {
+    library.workspace(withID: workspaceID).map { LockedSection.clearTargets(in: $0).count } ?? 0
+  }
 
   // MARK: Actions: chrome
 

@@ -412,7 +412,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       // Another "#…" of the open page: it scrolls there.
       if url.fragment != nil, alreadyOpen.url != url { app.runtime.navigate(alreadyOpen, to: url) }
     } else {
-      guard let made = app.actions.createTab(in: target, url: url, switchToTab: false, createLastTab: target.isSharedWithMe) else { return }
+      guard let made = app.actions.createTab(in: target, url: url, switchToTab: false, placement: .sectionTop) else { return }
       tab = made
       // A redirect before its first load re-applies the rules (`externalLinkDidRedirect`).
       tab.liveState.openingFromExternalLink = true
@@ -510,7 +510,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     tab.liveState.openingFromExternalLink = false
     if workspace !== tab.workspace, miniWindows.showsAlreadyOpenPage(tab) {
       guard let url = tab.url,
-            let copy = app.actions.createTab(in: workspace, url: url, switchToTab: false, createLastTab: workspace.isSharedWithMe) else { return }
+            let copy = app.actions.createTab(in: workspace, url: url, switchToTab: false, placement: .sectionTop) else { return }
       closeMiniWindow(tab)
       app.actions.goToTab(copy)
       app.services.windows?.showActiveWindow()

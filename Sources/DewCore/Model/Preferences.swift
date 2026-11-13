@@ -20,7 +20,8 @@ public final class Preferences {
   }
   /// "Allow Animations" (default on).
   public var enableAnimations: Bool { didSet { defaults.set(enableAnimations, forKey: Keys.enableAnimations) } }
-  /// Locked tabs are kept ahead of unlocked ones within each sibling group (default off).
+  /// Locked tabs are kept ahead of unlocked ones within each sibling group (default off). Only while Classic sidebar is on:
+  /// otherwise the Locked section does it (`LockedSection`).
   public var orderedLockedTabList: Bool { didSet { defaults.set(orderedLockedTabList, forKey: Keys.orderedLockedTabList) } }
   /// "Only Color Loaded Page Icons" (Advanced): unloaded tabs render faded, desaturated favicons (default on).
   public var onlyColorLoadedTabIcons: Bool { didSet { defaults.set(onlyColorLoadedTabIcons, forKey: Keys.onlyColorLoadedTabIcons) } }
@@ -42,7 +43,15 @@ public final class Preferences {
   /// Settings › Advanced › Experimental › "Classic sidebar" (2026-11-12): on, the sidebar stays as it was before
   /// the changes still being tried out (`enableWorkspaceRow`); off brings them in. On by default. It took over the
   /// "Workspace row" switch (2026-11-07 to 11-12): a Mac that had that on comes in with this off (`moveLegacyKeys`).
-  public var classicSidebar: Bool { didSet { defaults.set(classicSidebar, forKey: Keys.classicSidebar) } }
+  public var classicSidebar: Bool {
+    didSet {
+      defaults.set(classicSidebar, forKey: Keys.classicSidebar)
+      if classicSidebar != oldValue { onClassicSidebarChange?() }
+    }
+  }
+  /// Told of every flip, however it's made (Settings, `dew settings`, a test setting `enableWorkspaceRow`): the app
+  /// switches the Locked section with it (`AppServices.lockedSectionSwitched`).
+  @ObservationIgnored public var onClassicSidebarChange: (() -> Void)?
   /// The workspace row, with Classic sidebar off: the sidebar's workspace column gives way to a row of
   /// workspaces that drops under the workspace's title on hover or while ⌘ is held (`WorkspaceRowController`).
   public var enableWorkspaceRow: Bool {
@@ -51,7 +60,19 @@ public final class Preferences {
   }
   /// The sidebar's Locked section, with Classic sidebar off. Observable like the switch; a flip also reaches
   /// `AppState.preferenceDidChange(.classicSidebar)`.
-  public var lockedSectionEnabled: Bool { !classicSidebar }
+  public var lockedSectionEnabled: Bool { lockedSectionForTests ?? !classicSidebar }
+  /// E2E only: the Locked section on or off whatever the switch says (nil: the switch decides), so the sidebar suites
+  /// try it with the workspace column, as they did before the switch brought the workspace row in with it. Not stored.
+  public var lockedSectionForTests: Bool? = nil {
+    didSet { if lockedSectionForTests != oldValue { onClassicSidebarChange?() } }
+  }
+  /// The same from `defaults` before a `Preferences` is made (the library loads first, and its tidy-up must know):
+  /// the switch, else the workspace row's switch it took over, else on.
+  public static func lockedSectionEnabled(in defaults: UserDefaults) -> Bool {
+    if let safe = defaults.object(forKey: Keys.classicSidebar) as? Bool { return !safe }
+    if let row = defaults.object(forKey: Keys.legacyWorkspaceRow) as? Bool { return row }
+    return false
+  }
   /// "Third-party cookies" (Advanced). Off by default.
   public var allowThirdPartyCookies: Bool { didSet { defaults.set(allowThirdPartyCookies, forKey: Keys.allowThirdPartyCookies) } }
   /// Stored inverted: "High refresh rate (120 FPS)" shows `!prefer60FPS` (default: prefer 60 FPS).

@@ -34,10 +34,11 @@ public struct PreferencesModalView: View {
     self.sites = sites
     self.passwords = passwords
     self.profiles = profiles
-    // A tab this build leaves out (no password manager, no profiles, no tweaks yet) opens General instead.
+    // A tab this build leaves out (no AI, no password manager, no profiles, no tweaks yet) opens General instead.
     let wanted = selected ?? .general
-    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil) || wanted == .dewAgent
+    let missing = (wanted == .passwordManager && passwords == nil) || (wanted == .profiles && profiles == nil)
       || (wanted == .tweaks && env.context.tweakLibrary?.tweaks.isEmpty != false)
+      || wanted == .dewAgent
     _selected = State(initialValue: missing ? .general : wanted)
   }
 
@@ -376,16 +377,19 @@ struct PagesAndLinksPreferencesView: View {
         SettingsToggle("Peek links from locked pages", subtitle: "Links to other sites show over the locked page. ⌘-click opens them as a page.",
                        isOn: pref(.peekLockedPageLinks))
       }
-      SettingsGroup("Pages") {
-        SettingsToggle("Keep locked pages on top", subtitle: "Locked pages stay at the top of their workspace.", id: "Auto-order locked pages",
-                       isOn: Binding(get: { _ = revision; return ctx.boolPreference(.orderedLockedTabList) }, set: { on in
-                         if on {
-                           env.modals.present(.sensitiveOperation(AlertCatalogue.lockedAtTheTop(context: ctx)))
-                         } else {
-                           ctx.setBoolPreference(.orderedLockedTabList, false)
-                           revision += 1
-                         }
-                       }))
+      // Only with Classic sidebar on: off, the Locked section keeps locked pages on top (`LockedSection`).
+      if ctx.boolPreference(.classicSidebar) {
+        SettingsGroup("Pages") {
+          SettingsToggle("Keep locked pages on top", subtitle: "Locked pages stay at the top of their workspace.", id: "Auto-order locked pages",
+                         isOn: Binding(get: { _ = revision; return ctx.boolPreference(.orderedLockedTabList) }, set: { on in
+                           if on {
+                             env.modals.present(.sensitiveOperation(AlertCatalogue.lockedAtTheTop(context: ctx)))
+                           } else {
+                             ctx.setBoolPreference(.orderedLockedTabList, false)
+                             revision += 1
+                           }
+                         }))
+        }
       }
     }
     .onAppear { status = ctx.defaultBrowserStatus }

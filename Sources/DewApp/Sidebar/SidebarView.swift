@@ -200,10 +200,23 @@ struct TabColumnView: View {
   /// pages, which are 4 pt apart).
   static let appletsToTitle: CGFloat = 16
   static let titleToFirstPage: CGFloat = 12
-  /// The workspace's actions row (`WorkspaceActionsRow`) sits between them: 2 pt under the title's pill, and its 22 pt
-  /// 8 pt above the first page's pill (Clear's hover pill as far from it as the title's is from the row).
+  /// The workspace's hairline (`WorkspaceActionsRow`, the list's row since 2026-11-11) sits between them: 2 pt under the
+  /// title's pill, and its 22 pt 8 pt above the first row's pill (Clear's hover pill as far from it as the title's is
+  /// from the row). With a Locked section (`LockedSection`) the title is followed by its first page instead, at
+  /// `titleToFirstPage`, and the hairline comes after its last one.
   static let titleToActions: CGFloat = 2
   static let actionsToFirstPage: CGFloat = titleToFirstPage - 4
+  /// The room under the title's pill, to the list: 2 pt to the hairline or to Main's label (next to a Side section);
+  /// 12 pt less the row's own 2 pt above its pill to a first locked page, or to the New Page button of a workspace
+  /// without pages (it has no hairline). From the model, so it doesn't change when a drag brings Main's label.
+  static func titleToList(of workspace: Workspace) -> CGFloat {
+    let toRow = titleToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
+    let hasMain = !workspace.primaryTabs.isEmpty || !workspace.folders.isEmpty
+    let hasSide = !workspace.secondaryTabs.isEmpty
+    if !hasMain && !hasSide { return toRow }
+    if hasMain && hasSide { return titleToActions }
+    return LockedSection.isShown(in: workspace) ? toRow : titleToActions
+  }
   /// No footer under the column (sync went, as auto-sync does it; ⌘ went to the top bar, then into Lazy Search): what's
   /// last in it ends level with the workspace column's last tile (All workspaces, under Shared with me). The column ends 8 pt above the sidebar's
   /// bottom (`SidebarView`), the tiles 10 pt above it (7 pt under the workspace column and their 3 pt padding). A pinned
@@ -235,10 +248,16 @@ struct TabColumnView: View {
         }
       }
         .padding(.top, showsApplets || row ? 0 : (Metrics.workspaceTileSize - Metrics.tabPillHeight) / 2)
-        .padding(.bottom, Self.titleToActions)
-      // Arc's hairline with Tidy's broom and Clear at its end (2026-11-07), between the title and the pages.
-      WorkspaceActionsRow(workspace: workspace)
-        .padding(.bottom, Self.actionsToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2)
+        .padding(.bottom, app.preferences.lockedSectionEnabled ? Self.titleToList(of: workspace)
+                                                               : Self.titleToActions)
+      if !app.preferences.lockedSectionEnabled {
+        // With Classic sidebar on, as before the Locked section: Arc's hairline with Tidy's broom and Clear at its end
+        // (2026-11-07), between the title and the pages, above the list.
+        // (Its own room under it, `WorkspaceActionsRow.roomBelow`, is the 8 pt above the first page's pill.)
+        WorkspaceActionsRow(workspace: workspace)
+      }
+      // The list: the Locked section, Arc's hairline with Tidy's broom and Clear at its end (2026-11-07; the
+      // list's row since 2026-11-11), the New Page button, the pages.
       // Its pages fade out over their last 5 pt (`TabListContainerView`), above a pinned New Page row too. It reaches
       // into the column's margins (the rows stay on the column's edges), so a selected page's shadow isn't cut off.
       TabListTable(workspace: workspace)
@@ -457,7 +476,7 @@ struct WorkspaceContextMenuContent: View {
       Button("Organize…") { AppExtras.appChat?.organize(workspace, in: app) }
         .disabled(AppExtras.appChat?.canOrganize(workspace, in: app) != true)
       Button("Clear") { app.actions.confirmClearWorkspace(workspace) }
-        .disabled(workspace.tabs.allSatisfy(\.locked))
+        .disabled(!workspace.tabs.contains(where: LockedSection.isClearTarget))
       Divider()
       Button("Show All Workspaces") { app.commandSystem?.env.run(.showAllWorkspaces) }
     } else {
@@ -473,7 +492,7 @@ struct WorkspaceContextMenuContent: View {
     Button("More Settings…") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .settings }
     Divider()
     Button("Clean up") { app.actions.confirmClearWorkspace(workspace) }
-      .disabled(workspace.tabs.allSatisfy(\.locked))
+      .disabled(!workspace.tabs.contains(where: LockedSection.isClearTarget))
     if workspace.closesWhenEmpty {
       Button("Delete") { app.actions.deleteWorkspace(workspace) }.disabled(workspace.isSpecial)
     } else {

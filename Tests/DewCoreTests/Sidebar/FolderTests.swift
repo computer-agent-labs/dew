@@ -140,14 +140,15 @@ final class FolderLayoutTests: XCTestCase {
     put(b, in: f); put(c, in: f, 0)
     let rows = SidebarRowsBuilder.rows(for: ws, drag: nil)
     XCTAssertEqual(rows.map(\.debugID), [
+      "actions", "create.main",
       "tab.\(a.id.uuidString).main", "folder.\(f.id.uuidString)", "tab.\(b.id.uuidString).main",
-      "divider.\(f.dividers[0].id.uuidString)", "tab.\(c.id.uuidString).main", "create.main",
+      "divider.\(f.dividers[0].id.uuidString)", "tab.\(c.id.uuidString).main",
     ])
-    XCTAssertNil(rows[0].card)
-    XCTAssertNil(rows[1].card, "the folder row isn't on the card")
-    XCTAssertEqual(rows[2].card, .init(top: true, bottom: false))
-    XCTAssertEqual(rows[3].card, .init(top: false, bottom: false, inDivider: true, dividerStart: true), "the divider's box starts")
-    XCTAssertEqual(rows[4].card, .init(top: false, bottom: true, inDivider: true, dividerEnd: true), "and ends")
+    XCTAssertNil(rows[2].card)
+    XCTAssertNil(rows[3].card, "the folder row isn't on the card")
+    XCTAssertEqual(rows[4].card, .init(top: true, bottom: false))
+    XCTAssertEqual(rows[5].card, .init(top: false, bottom: false, inDivider: true, dividerStart: true), "the divider's box starts")
+    XCTAssertEqual(rows[6].card, .init(top: false, bottom: true, inDivider: true, dividerEnd: true), "and ends")
   }
 
   func testClosedFolderShowsItsRowOnlyAndTheShownPagePeeksOut() {
@@ -177,7 +178,7 @@ final class FolderLayoutTests: XCTestCase {
   func testWorkspaceWithOnlyAFolderShowsItAndNewPage() {
     let f = folder("F")
     let rows = SidebarRowsBuilder.rows(for: ws, drag: nil)
-    XCTAssertEqual(rows.map(\.debugID), ["folder.\(f.id.uuidString)", "folderEmpty.\(f.id.uuidString)", "create.main"])
+    XCTAssertEqual(rows.map(\.debugID), ["actions", "create.main", "folder.\(f.id.uuidString)", "folderEmpty.\(f.id.uuidString)"])
   }
 
   // MARK: Actions
@@ -433,7 +434,7 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(shown, ["[F]", "a", "b", "n", "c"], "right below the folder, not between its pages")
     XCTAssertEqual(order, ["a", "b", "n", "c"])
     XCTAssertTrue(ws.primaryTab === opened)
-    let last = try XCTUnwrap(actions.createTab(in: ws, url: BrowserTab.newPageURL, createLastTab: true, title: "last"))
+    let last = try XCTUnwrap(actions.createTab(in: ws, url: BrowserTab.newPageURL, placement: .end, title: "last"))
     XCTAssertNil(last.folderID, "New Page at the end is outside folders")
     XCTAssertEqual(shown.last, "last")
   }
@@ -578,7 +579,7 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(s.draggedPosition, DropSlot(tab: b, above: true, membership: nil))
     s.updateOverFolder(f, fractionY: 0.8)
     XCTAssertEqual(s.draggedPosition, DropSlot(tab: b, above: true, membership: FolderMembership(folderID: f.id)))
-    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { !$0.debugID.hasPrefix("header") }
+    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .create && $0.id.kind != .header }
     XCTAssertEqual(rows.map(\.debugID).prefix(4), ["tab.\(a.id.uuidString).main", "folder.\(f.id.uuidString)",
                                                     "tab.\(c.id.uuidString).main", "tab.\(b.id.uuidString).main"])
     TabDropResolver.dropOnList(s, actions: actions)
@@ -596,7 +597,7 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(s.draggedPosition, DropSlot(tab: b, above: true, membership: FolderMembership(folderID: f.id)),
                    "its whole row: the end of its pages")
     XCTAssertNil(s.hoveredTarget, "a slot, as between pages")
-    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .header }
+    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .create && $0.id.kind != .header }
     XCTAssertEqual(Array(rows.map(\.debugID).prefix(3)), ["folder.\(f.id.uuidString)", "tab.\(c.id.uuidString).main",
                                                          "tab.\(b.id.uuidString).main"], "the dragged page on its card, its pages hidden")
     XCTAssertNotNil(rows[1].card)
@@ -636,9 +637,9 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(s?.draggedPosition, DropSlot(tab: d, above: true, membership: nil), "right under it: nothing jumps")
     XCTAssertEqual(s?.selectedTabs.map(\.title), ["b", "b1", "c"])
     s?.updateVertical(over: d, fractionY: 0.8)
-    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .header }
-    XCTAssertEqual(rows.map(\.debugID), ["tab.\(a.id.uuidString).main", "tab.\(d.id.uuidString).main", "folder.\(f.id.uuidString)",
-                                         "create.main"], "its row where it lands, its pages hidden")
+    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .create && $0.id.kind != .header }
+    XCTAssertEqual(rows.map(\.debugID), ["tab.\(a.id.uuidString).main", "tab.\(d.id.uuidString).main", "folder.\(f.id.uuidString)"],
+                   "its row where it lands, its pages hidden")
     s?.updateHorizontal(fractionX: 0.9)
     XCTAssertEqual(s?.draggedIsSubTab, false, "a folder isn't indented")
     s?.updateVertical(over: d, fractionY: 0.2)
@@ -679,7 +680,7 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertFalse(s.updateOverFolder(f, fractionY: 0.8), "its own row: nothing changes")
     s.updateOverFolder(g, fractionY: 0.5)
     XCTAssertEqual(s.draggedPosition?.membership, FolderMembership(folderID: g.id), "its end, in no divider")
-    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .header }
+    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .create && $0.id.kind != .header }
     XCTAssertEqual(Array(rows.map(\.debugID).prefix(2)), ["folder.\(g.id.uuidString)", "folder.\(f.id.uuidString)"],
                    "its row on the closed folder's card")
     TabDropResolver.dropOnList(s, actions: actions)
@@ -698,7 +699,7 @@ final class FolderLayoutTests: XCTestCase {
     let s = try XCTUnwrap(TabDragSession(draggingFolder: f))
     s.updateVertical(over: x, fractionY: 0.8)
     XCTAssertEqual(s.draggedPosition, DropSlot(tab: y, above: true, membership: FolderMembership(folderID: g.id)), "where it is")
-    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .header }
+    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .create && $0.id.kind != .header }
     XCTAssertEqual(Array(rows.map(\.debugID).prefix(4)), ["folder.\(g.id.uuidString)", "tab.\(x.id.uuidString).main",
                                                          "folder.\(f.id.uuidString)", "tab.\(y.id.uuidString).main"],
                    "its row right there")
@@ -739,7 +740,7 @@ final class FolderLayoutTests: XCTestCase {
     d.isCollapsed = true
     s.updateVertical(over: b, fractionY: 0.5)
     XCTAssertEqual(s.draggedPosition, DropSlot(tab: b, above: false, membership: FolderMembership(folderID: f.id, dividerID: d.id)))
-    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .header }
+    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .create && $0.id.kind != .header }
     XCTAssertEqual(Array(rows.map(\.debugID).prefix(4)), ["folder.\(f.id.uuidString)", "tab.\(a.id.uuidString).main",
                                                          "divider.\(d.id.uuidString)", "tab.\(c.id.uuidString).main"],
                    "the dragged page under the closed divider")
@@ -758,7 +759,7 @@ final class FolderLayoutTests: XCTestCase {
     s.updateOverDivider(d2, fractionY: 0.3)
     XCTAssertEqual(s.draggedPosition, DropSlot(tab: c, above: true, membership: FolderMembership(folderID: f.id)),
                    "loose between the two, not in the closed one")
-    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .header }
+    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .create && $0.id.kind != .header }
     XCTAssertEqual(Array(rows.map(\.debugID).prefix(5)), ["folder.\(f.id.uuidString)", "tab.\(a.id.uuidString).main",
                                                          "divider.\(d1.id.uuidString)", "tab.\(x.id.uuidString).main",
                                                          "divider.\(d2.id.uuidString)"], "shown there, under the closed D1")
@@ -793,7 +794,7 @@ final class FolderLayoutTests: XCTestCase {
     let s = TabDragSession(draggingTab: a)
     s.updateOverDivider(d, fractionY: 0.5)
     XCTAssertEqual(s.draggedPosition?.membership, FolderMembership(folderID: f.id, dividerID: d.id))
-    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .header }
+    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .create && $0.id.kind != .header }
     XCTAssertEqual(Array(rows.map(\.debugID).prefix(4)), ["folder.\(f.id.uuidString)", "folderEmpty.\(f.id.uuidString)",
                                                          "divider.\(d.id.uuidString)", "tab.\(a.id.uuidString).main"],
                    "its drop area stays where it was, under the pointer")
@@ -837,7 +838,7 @@ final class FolderLayoutTests: XCTestCase {
     s.updateOverDivider(d, fractionY: 0.5)
     XCTAssertEqual(s.draggedPosition, DropSlot(tab: p, above: false, membership: FolderMembership(folderID: f.id, dividerID: d.id)))
     XCTAssertNil(s.hoveredTarget)
-    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .header }
+    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .create && $0.id.kind != .header }
     XCTAssertEqual(Array(rows.map(\.debugID).prefix(4)), ["folder.\(f.id.uuidString)", "folderEmpty.\(f.id.uuidString)",
                                                          "divider.\(d.id.uuidString)", "tab.\(p.id.uuidString).main"],
                    "shown under the divider")
@@ -904,7 +905,7 @@ final class FolderLayoutTests: XCTestCase {
     s.updateOverDivider(d, fractionY: 0.5)
     XCTAssertEqual(s.draggedPosition, DropSlot(tab: p, above: false, membership: FolderMembership(folderID: f.id, dividerID: d.id)),
                    "their first page's row")
-    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .header }
+    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .create && $0.id.kind != .header }
     XCTAssertTrue(rows.contains { $0.tab === a }, "the dragged page shows")
     s.updateHorizontal(fractionX: 0.9)
     XCTAssertEqual(s.draggedIsSubTab, false)
@@ -944,9 +945,9 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(s.selectedTabs.map(\.title), ["b", "c"])
     XCTAssertEqual(s.draggedPosition, DropSlot(tab: d, above: true, membership: FolderMembership(folderID: f.id)),
                    "its place, loose in its folder")
-    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .header }
+    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .create && $0.id.kind != .header }
     XCTAssertEqual(rows.map(\.debugID), ["folder.\(f.id.uuidString)", "tab.\(a.id.uuidString).main", "divider.\(dv.id.uuidString)",
-                                         "divider.\(e.id.uuidString)", "tab.\(d.id.uuidString).main", "create.main"],
+                                         "divider.\(e.id.uuidString)", "tab.\(d.id.uuidString).main"],
                    "its row in its place, its pages hidden: nothing jumps")
     XCTAssertFalse(s.updateOverDivider(dv, fractionY: 0.5), "its own row: nothing changes")
     s.updateOverDivider(e, fractionY: 0.2)
@@ -955,7 +956,7 @@ final class FolderLayoutTests: XCTestCase {
     s.updateHorizontal(fractionX: 0.9)
     XCTAssertEqual(s.draggedIsSubTab, false, "a divider isn't indented")
     s.leaveTargets()
-    let off = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .header }
+    let off = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .create && $0.id.kind != .header }
     XCTAssertEqual(off.map(\.debugID), rows.map(\.debugID), "off every target: its row in its place")
     s.updateOverDivider(e, fractionY: 0.2)
     TabDropResolver.dropOnList(s, actions: actions)
@@ -971,7 +972,7 @@ final class FolderLayoutTests: XCTestCase {
     let (dv, e) = (f.dividers[0], f.dividers[1])
     let s = try XCTUnwrap(TabDragSession(draggingDivider: e))
     s.updateVertical(over: a2, fractionY: 0.2)
-    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .header }
+    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .create && $0.id.kind != .header }
     XCTAssertEqual(Array(rows.map(\.debugID).prefix(6)), ["folder.\(f.id.uuidString)", "tab.\(a.id.uuidString).main",
                                                          "divider.\(e.id.uuidString)", "tab.\(a2.id.uuidString).main",
                                                          "divider.\(dv.id.uuidString)", "tab.\(b.id.uuidString).main"],
@@ -1041,7 +1042,7 @@ final class FolderLayoutTests: XCTestCase {
     let s = try XCTUnwrap(TabDragSession(draggingDivider: dv))
     s.updateVertical(over: p, fractionY: 0.2)
     XCTAssertEqual(s.draggedPosition, DropSlot(tab: p, above: true, membership: nil))
-    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .header }
+    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .create && $0.id.kind != .header }
     XCTAssertEqual(rows.first?.debugID, "divider.\(dv.id.uuidString)", "its row right there")
     XCTAssertNil(rows.first?.card, "off the cards: it'd be a folder there")
     TabDropResolver.dropOnList(s, actions: actions)
@@ -1056,15 +1057,16 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(shown, ["p", "[F]", "a", "-Reading(b b1)", "q"])
   }
 
-  func testAnUnnamedDividerDroppedOnTheNewPageRowIsANewFolderAtMainsEnd() throws {
+  /// The New Page button is the top of the pages: what's dropped on it goes first.
+  func testAnUnnamedDividerDroppedOnTheNewPageRowIsANewFolderAtMainsTop() throws {
     let a = tab("a"); let b = tab("b"); tab("q")
     let f = folder("F", dividers: [""])
     put(a, in: f); put(b, in: f, 0)
     FolderLayout.normalize(ws)
     let s = try XCTUnwrap(TabDragSession(draggingDivider: f.dividers[0]))
     s.enterCreatePage(section: .main, in: ws)
-    TabDropResolver.dropOnList(s, actions: actions)
-    XCTAssertEqual(shown, ["[F]", "a", "q", "[\(PageFolder.defaultName)]", "b"])
+    TabDropResolver.dropOnCreatePage(.main, session: s, actions: actions)
+    XCTAssertEqual(shown, ["[\(PageFolder.defaultName)]", "b", "[F]", "a", "q"])
   }
 
   func testADividerHoldingEveryPageDroppedOnTheNewPageRowBecomesAFolder() throws {
@@ -1075,11 +1077,9 @@ final class FolderLayoutTests: XCTestCase {
     let dv = f.dividers[0]
     let s = try XCTUnwrap(TabDragSession(draggingDivider: dv))
     s.enterCreatePage(section: .main, in: ws)
-    XCTAssertEqual(s.draggedPosition, DropSlot(tab: a, above: false, membership: nil), "its first page's row, outside folders")
-    let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .header }
-    XCTAssertEqual(rows.first?.debugID, "divider.\(dv.id.uuidString)")
-    XCTAssertNil(rows.first?.card)
-    TabDropResolver.dropOnList(s, actions: actions)
+    XCTAssertNil(s.draggedPosition, "no other page to place it by: the button is the target")
+    XCTAssertEqual(s.hoveredTarget, .createPage(.main))
+    TabDropResolver.dropOnCreatePage(.main, session: s, actions: actions)
     XCTAssertEqual(shown, ["[F]", "[D]", "a", "b"], "its emptied folder stays above it")
   }
 
@@ -1125,7 +1125,7 @@ final class FolderLayoutTests: XCTestCase {
       XCTAssertEqual(s.draggedPosition, DropSlot(tab: y, above: true, membership: FolderMembership(folderID: g.id)), "below x1")
       XCTAssertFalse(s.updateVertical(over: x1, fractionY: 0.3), "the same place: no new haptic")
       XCTAssertFalse(s.updateVertical(over: y, fractionY: 0.3))
-      let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .header }
+      let rows = SidebarRowsBuilder.rows(for: ws, drag: s).filter { $0.id.section == .main && $0.id.kind != .create && $0.id.kind != .header }
       XCTAssertEqual(rows.map(\.debugID).firstIndex(of: "tab.\(x1.id.uuidString).main"), 2, "x1 stays under x")
     }
     let s = try XCTUnwrap(TabDragSession(draggingDivider: f.dividers[0]))
@@ -1141,23 +1141,24 @@ final class FolderLayoutTests: XCTestCase {
 
   // MARK: Main's end, the split screen, empty folders
 
-  func testTheNewPageRowIsMainsEndOutsideTheLastFolder() throws {
+  func testTheNewPageRowIsMainsTopOutsideTheFirstFolder() throws {
     let a = tab("a"); let b = tab("b"); let c = tab("c")
     let f = folder("F")
-    put(b, in: f); put(c, in: f)
+    put(a, in: f); put(b, in: f)
     FolderLayout.normalize(ws)
-    let s = TabDragSession(draggingTab: a)
+    let s = TabDragSession(draggingTab: c)
     s.enterCreatePage(section: .main, in: ws)
-    XCTAssertEqual(s.draggedPosition, DropSlot(tab: c, above: false, membership: nil))
-    TabDropResolver.dropOnList(s, actions: actions)
-    XCTAssertEqual(shown, ["[F]", "b", "c", "a"], "a page goes under the folder, not in it")
+    XCTAssertEqual(s.draggedPosition, DropSlot(tab: a, above: true, membership: nil))
+    TabDropResolver.dropOnCreatePage(.main, session: s, actions: actions)
+    XCTAssertEqual(shown, ["c", "[F]", "a", "b"], "a page goes above the folder, not in it")
     let g = folder("G")
-    put(a, in: g)
+    put(c, in: g)
     FolderLayout.normalize(ws)
+    XCTAssertEqual(shown, ["[G]", "c", "[F]", "a", "b"])
     let fs = try XCTUnwrap(TabDragSession(draggingFolder: f))
     fs.enterCreatePage(section: .main, in: ws)
-    TabDropResolver.dropOnList(fs, actions: actions)
-    XCTAssertEqual(shown, ["[G]", "a", "[F]", "b", "c"], "a folder goes there, still a folder")
+    TabDropResolver.dropOnCreatePage(.main, session: fs, actions: actions)
+    XCTAssertEqual(shown, ["[F]", "a", "b", "[G]", "c"], "a folder goes there, still a folder")
   }
 
   func testAPageDroppedInTheSplitScreenKeepsItsFolder() {
@@ -1191,8 +1192,9 @@ final class FolderLayoutTests: XCTestCase {
     XCTAssertEqual(shown, ["[Home]", "mail", "[Work]", "notes", "-D(r)", "docs"], "at the folder's end, the folder stays")
   }
 
-  func testALockedPageBackFromTheSplitScreenStaysInItsFolderWithTheLockedOrderOn() {
-    actions.preferences.orderedLockedTabList = true
+  /// A locked page in a folder under the hairline (data from before the Locked section, or a Mac on an earlier build),
+  /// back from the split screen: it shows on its lock's side, above the hairline, out of that folder (`LockedSection`).
+  func testALockedPageBackFromTheSplitScreenLeavesAFolderUnderTheHairline() {
     let mail = tab("mail"); let docs = tab("docs"); let notes = tab("notes")
     docs.locked = true
     let home = folder("Home"); let work = folder("Work")
@@ -1200,7 +1202,8 @@ final class FolderLayoutTests: XCTestCase {
     FolderLayout.normalize(ws)
     actions.toggleTabInSideView(docs)
     actions.toggleTabInSideView(docs)
-    XCTAssertEqual(shown, ["[Home]", "mail", "[Work]", "notes", "docs"], "not above the first unlocked page, in another folder")
+    XCTAssertNil(docs.membership)
+    XCTAssertEqual(shown, ["docs", "[Home]", "mail", "[Work]", "notes"])
   }
 
   func testAnEmptyFolderStaysWhereItShowsWhenThePageBeforeItGoesIn() throws {

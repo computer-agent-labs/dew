@@ -130,8 +130,12 @@ enum DewStorageMigration {
       // Ids as saving writes them (`UUID.uuidString`), whatever the JSON had.
       for (index, folder) in folders.enumerated() {
         guard let folderID = UUID(uuidString: folder.id)?.uuidString, seen.insert(folderID).inserted else { continue }
-        try FolderRecord(id: folderID, workspaceId: workspaceID, sortKey: Double(index + 1), name: folder.name, icon: folder.icon, collapsed: folder.collapsed ?? false,
-                         anchorBefore: folder.before, anchorAfter: folder.after).insert(db)
+        // In SQL, with this migration's columns: `FolderRecord` has gained ones the table gets later (`locked`).
+        try db.execute(sql: """
+          INSERT INTO folder (id, workspaceId, sortKey, name, icon, collapsed, anchorBefore, anchorAfter)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          """, arguments: [folderID, workspaceID, Double(index + 1), folder.name, folder.icon, folder.collapsed ?? false,
+                           folder.before, folder.after])
         for (i, d) in (folder.dividers ?? []).enumerated() {
           guard let dividerID = UUID(uuidString: d.id)?.uuidString, seen.insert(dividerID).inserted else { continue }
           try DividerRecord(id: dividerID, folderId: folderID, sortKey: Double(i + 1), name: d.name, icon: d.icon, collapsed: d.collapsed ?? false,

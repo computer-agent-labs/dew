@@ -200,7 +200,7 @@ final class RealWorldSuites: E2ESuiteProvider {
               siteIndex += 1
               let url = URL(string: base.contains("#") || base.contains("?") ? base : "\(base)?ref=rw\(siteIndex)")!
               let parent = (i % 4 == 3) ? lastTop : nil
-              guard let t = app.actions.createTab(in: ws, url: url, switchToTab: false, parent: parent, createLastTab: parent == nil,
+              guard let t = app.actions.createTab(in: ws, url: url, switchToTab: false, parent: parent, placement: parent == nil ? .end : .nextToOpener,
                                                   title: url.host ?? "") else { continue }
               counts.tabs += 1
               if parent != nil { counts.sub += 1; continue }
@@ -209,7 +209,7 @@ final class RealWorldSuites: E2ESuiteProvider {
               lastTop = t
               if firstNormal == nil, !t.locked { firstNormal = t }
             }
-            if w == 0, let t = app.actions.createTab(in: ws, url: URL(string: RealWorldSuites.restoreURL)!, switchToTab: false, createLastTab: true) {
+            if w == 0, let t = app.actions.createTab(in: ws, url: URL(string: RealWorldSuites.restoreURL)!, switchToTab: false, placement: .end) {
               counts.tabs += 1
               restore = (ws, t)
             } else if let t = firstNormal {

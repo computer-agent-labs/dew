@@ -203,6 +203,8 @@ public struct BrowserImportApplier {
       workspace.insertIntoTabs(tab, at: offset)
       tab.setMembership(FolderMembership(folderID: folder.id))
     }
+    // Its pages are locked: a locked folder, in the Locked section (`LockedSection`).
+    LockedSection.repair(workspace, migrating: true)
     FolderLayout.normalize(workspace)
     workspace.primaryTab = workspace.primaryTabs.first
   }
@@ -371,6 +373,9 @@ public struct BrowserImportApplier {
       }
       tab.setMembership(FolderMembership(folderID: folder.id, dividerID: divider?.id))
     }
+    // Arc's and Zen's folders hold pinned pages: locked folders, in the Locked section; one that came with unpinned
+    // pages too is split (`LockedSection.repair`). Pinned pages outside folders go above the hairline as they are.
+    LockedSection.repair(workspace, migrating: true)
     FolderLayout.normalize(workspace)
     workspace.primaryTab = workspace.primaryTabs.first
     workspace.secondaryTab = workspace.secondaryTabs.first

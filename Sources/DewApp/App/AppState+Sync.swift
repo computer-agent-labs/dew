@@ -46,6 +46,9 @@ extension AppState {
     _ = actions.ensureWorkspaceExists()
     for profile in summary.deletedProfiles { effects.deleteProfileData(profile.engineProfile) }
     actions.unloadUnshownApplets()
+    // A Mac on a build from before the Locked section may have locked a subpage where it is: it goes above the hairline.
+    // (Folders are left as they come: theirs and their pages' changes can be in separate batches.)
+    if !summary.isEmpty { actions.repairLockedSections() }
     if summary.sitesChanged {
       runtime.sitePreferenceDidChange(host: nil)
       enginePreferences.applyDefaultContentSettings()

@@ -309,7 +309,7 @@ final class CommandRegistryTests: XCTestCase {
     env.run(.clearWorkspace)
     guard case .sensitiveOperation(let op) = env.modals.modal else { return XCTFail() }
     XCTAssertEqual(op.title, "sweep sweep")
-    XCTAssertEqual(op.message, "**3 pages** in **Work 💼** will be marked as done. \nDon't worry, locked pages will be spared.")
+    XCTAssertEqual(op.message, "**3 pages** in **Work 💼** will be marked as done. \nDon't worry, locked pages and everything above the line will be spared.")
     XCTAssertEqual(op.buttons.map(\.title), ["Clean up", "Cancel"])
     op.buttons[0].action()
     XCTAssertTrue(context.log.contains("clearWorkspace(\(context.currentWorkspaceID!))"))
