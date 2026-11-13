@@ -70,8 +70,37 @@ enum DewScripting {
   /// Who sent the Apple event `command` came in: the app (or agent) behind its sender, worked out from the sender's pid
   /// as the socket works out its peer's (`AgentIdentity.resolve(appleEventSender:)`).
   static func sender(of command: NSScriptCommand) -> AgentIdentity {
-    let pid = command.appleEvent?.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))?.int32Value ?? 0
-    return AgentIdentity.resolve(appleEventSender: pid, in: LiveProcessTable())
+    AgentIdentity.resolve(appleEventSender: senderPID(of: command), in: LiveProcessTable())
+  }
+
+  nonisolated static func senderPID(of command: NSScriptCommand) -> Int32 {
+    command.appleEvent?.attributeDescriptor(forKeyword: AEKeyword(keySenderPIDAttr))?.int32Value ?? 0
+  }
+
+  /// How long the sender waits for the answer (`keyTimeoutAttr`, in ticks): what `with timeout of …` says, two minutes
+  /// for the default; nil for an event sent to wait for ever (`kNoTimeOut`, as AppleScript run inside Dew sends them),
+  /// which only its sender's process ending stops.
+  nonisolated static func senderTimeout(of command: NSScriptCommand) -> Duration? {
+    let ticks = command.appleEvent?.attributeDescriptor(forKeyword: AEKeyword(keyTimeoutAttr))?.int32Value ?? Int32(kAEDefaultTimeout)
+    switch ticks {
+    case Int32(kNoTimeOut): return nil
+    case ...0: return .seconds(120)
+    default: return .milliseconds(Int64(ticks) * 1000 / 60)
+    }
+  }
+
+  /// What ends a command `runAsDew` runs before it's done: the script giving up.
+  @MainActor
+  private final class Watch {
+    var exit: DispatchSourceProcess?
+    var deadline: Task<Void, Never>?
+
+    func end() {
+      exit?.cancel()
+      exit = nil
+      deadline?.cancel()
+      deadline = nil
+    }
   }
 
   /// Runs `argv` as `dew` would for the sender of `command`'s event: through `DewCommands.handle`, so behind what the
@@ -79,28 +108,60 @@ enum DewScripting {
   /// agents' menu). The command waits (suspended, so Dew keeps handling events) and gets `answer`'s result (of the type
   /// the dictionary gives the command: a String for text, a descriptor for any), or `dew`'s
   /// refusal as its error: Chrome's 12 when agents are off, -1743 when the person said no.
+  ///
+  /// The script giving up stops it, as the socket stops a command when the tool hangs up: its process ending (Raycast
+  /// ends its `osascript` after 10 s) or its event's timeout passing. Nothing then clicks or runs a script after the
+  /// script was told it failed; a per-site question stays up its while, and the person's answer holds for the next run.
   static func runAsDew(_ argv: [String], json: Bool, for command: NSScriptCommand,
                        answer: @escaping @MainActor (DewResponse) -> Any?) {
+    runAsDew([argv], json: json, for: command) { answer($0[0]) }
+  }
+
+  /// `runAsDew` for several `dew` commands in turn (`execute every tab …`: one per page), in the one command: the first
+  /// refusal is the script's error, and the rest don't run; else `answer` gets every response, in order.
+  static func runAsDew(_ steps: [[String]], json: Bool, for command: NSScriptCommand,
+                       answer: @escaping @MainActor ([DewResponse]) -> Any?) {
     guard let commands else { return fail("Dew is still starting", command) }
     let caller = sender(of: command)
-    let request = DewRequest(argv: argv, cwd: NSHomeDirectory(), json: json)
     command.suspendExecution()
-    Task { @MainActor in
-      let response = await commands.handle(request, caller: caller, stream: { _ in }, notice: { _ in })
-      if response.exitCode == 0 {
-        command.resumeExecution(withResult: answer(response))
-        return
+    let watch = Watch()
+    let work = Task { @MainActor in
+      var responses: [DewResponse] = []
+      for argv in steps {
+        let request = DewRequest(argv: argv, cwd: NSHomeDirectory(), json: json)
+        let response = await commands.handle(request, caller: caller, stream: { _ in }, notice: { _ in })
+        if response.exitCode != 0 {
+          watch.end()
+          let name = argv.first ?? ""
+          var message = response.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+          if message.hasPrefix("dew \(name): ") { message.removeFirst("dew \(name): ".count) }
+          let number = switch response.exitCode {
+          case 4: javaScriptOff
+          case DewCommands.notAllowedCode: notAllowed
+          default: failed
+          }
+          fail(message.isEmpty ? "dew \(name) failed (exit \(response.exitCode))" : message, number: number, command)
+          command.resumeExecution(withResult: nil)
+          return
+        }
+        responses.append(response)
       }
-      let name = argv.first ?? ""
-      var message = response.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-      if message.hasPrefix("dew \(name): ") { message.removeFirst("dew \(name): ".count) }
-      let number = switch response.exitCode {
-      case 4: javaScriptOff
-      case DewCommands.notAllowedCode: notAllowed
-      default: failed
+      watch.end()
+      command.resumeExecution(withResult: answer(responses))
+    }
+    // Dew's own events (a script Dew runs in itself) have no other process to end.
+    let pid = senderPID(of: command)
+    if pid > 1, pid != getpid() {
+      let exit = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+      exit.setEventHandler { work.cancel() }
+      exit.resume()
+      watch.exit = exit
+    }
+    if let timeout = senderTimeout(of: command) {
+      watch.deadline = Task { @MainActor in
+        try? await Task.sleep(for: timeout)
+        if !Task.isCancelled { work.cancel() }
       }
-      fail(message.isEmpty ? "dew \(name) failed (exit \(response.exitCode))" : message, number: number, command)
-      command.resumeExecution(withResult: nil)
     }
   }
 

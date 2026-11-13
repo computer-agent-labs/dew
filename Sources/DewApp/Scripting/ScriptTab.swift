@@ -27,6 +27,9 @@ final class ScriptTab: NSObject {
     return DewScripting.specifier(key: "scriptTabs", id: id.uuidString)
   }
 
+  /// Still a page (not closed, nor being closed).
+  var isOpen: Bool { page != nil }
+
   private var page: TabSummary? {
     guard let id, let page = DewScripting.app?.tab(id), !page.isPendingDeletion else { return nil }
     return page
@@ -61,6 +64,12 @@ final class ScriptTab: NSObject {
       // A javascript: address runs in the page: asked about as `dew navigate` asks about one (Chrome gates it with execute).
       if let commands = DewScripting.commands, let url = try? commands.url(from: newValue), DewScripting.isJavaScript(url),
          let command = NSScriptCommand.current() {
+        // One page at a time: Cocoa Scripting sets each page in turn, and a set that waits (suspended) for each runs
+        // only the first. `execute every tab` runs a script in several.
+        if let pages = command.evaluatedReceivers as? [Any], pages.count > 1 {
+          return DewScripting.fail("set one page's URL to a javascript: address at a time, or run it in several with execute every tab of … javascript \"…\"",
+                                   command)
+        }
         return DewScripting.runAsDew(["navigate", "--tab", id.uuidString, "--", newValue], json: false, for: command) { _ in nil }
       }
       DewScripting.attempt {
@@ -152,21 +161,9 @@ final class ScriptTab: NSObject {
     }
   }
 
-  /// `execute … javascript "…"`: runs it in the page and returns its result as AppleScript values (`AppleScriptValue`;
-  /// promises are awaited). It is `dew js --tab <page>` for the sender: behind "Allow agents" and the per-site question,
-  /// which names the app that sent it.
+  /// `execute … javascript "…"` in this one page (`ExecuteScriptCommand`).
   @objc func handlesExecuteJavascriptScriptCommand(_ command: NSScriptCommand) -> Any? {
-    guard let id, page != nil else {
-      DewScripting.fail("that page is closed", number: DewScripting.noSuchObject, command)
-      return nil
-    }
-    guard let script = command.evaluatedArguments?["javascript"] as? String, !script.isEmpty else {
-      DewScripting.fail("give execute the JavaScript to run (execute … javascript \"…\")", command)
-      return nil
-    }
-    DewScripting.runAsDew(["js", "--tab", id.uuidString, "--", script], json: true, for: command) { response in
-      AppleScriptValue.descriptor(fromJSON: response.stdout) ?? NSAppleEventDescriptor(string: response.stdout)
-    }
+    ExecuteScriptCommand.run([self], several: false, for: command)
     return nil
   }
 
@@ -176,6 +173,60 @@ final class ScriptTab: NSObject {
     act(command) { app, id in
       try DewScripting.requireBrowser()
       app.goToTab(id)
+    }
+  }
+}
+
+/// `execute … javascript "…"`: runs it in the page and returns its result as AppleScript values (`AppleScriptValue`;
+/// promises are awaited); in several pages (`execute every tab of window 1 …`), in each in turn, with a list of their
+/// results, as Chrome answers. Each is `dew js --tab <page>` for the sender: behind "Allow agents" and the per-site
+/// question, which names the app that sent it.
+///
+/// One page is its handler's (`ScriptTab.handlesExecuteJavascriptScriptCommand`, which also takes Arc's `tell active tab
+/// … execute javascript`). Several are the command's own: Cocoa Scripting would run the page's handler for each, and a
+/// handler that suspends the command once per page takes Dew down. So the command takes the pages off its receivers and
+/// runs them all in its default implementation, in one suspension.
+@objc(DewExecuteScriptCommand)
+final class ExecuteScriptCommand: NSScriptCommand {
+  /// The pages, when there are several.
+  nonisolated(unsafe) private var pages: [Any]?
+
+  override func execute() -> Any? {
+    if let several = evaluatedReceivers as? [Any] {
+      pages = several
+      receiversSpecifier = nil
+    }
+    return super.execute()
+  }
+
+  override func performDefaultImplementation() -> Any? {
+    nonisolated(unsafe) let command = self
+    nonisolated(unsafe) let pages = pages ?? []
+    MainActor.assumeIsolated {
+      Self.run(pages.compactMap { $0 as? ScriptTab }, several: true, for: command)
+    }
+    return nil
+  }
+
+  @MainActor
+  static func run(_ tabs: [ScriptTab], several: Bool, for command: NSScriptCommand) {
+    guard !tabs.isEmpty else {
+      return DewScripting.fail("tell execute the page to run it in (execute active tab of front window javascript \"…\")", command)
+    }
+    guard let script = command.evaluatedArguments?["javascript"] as? String, !script.isEmpty else {
+      return DewScripting.fail("give execute the JavaScript to run (execute … javascript \"…\")", command)
+    }
+    var ids: [UUID] = []
+    for tab in tabs {
+      guard let id = tab.id, tab.isOpen else { return DewScripting.fail("that page is closed", number: DewScripting.noSuchObject, command) }
+      ids.append(id)
+    }
+    DewScripting.runAsDew(ids.map { ["js", "--tab", $0.uuidString, "--", script] }, json: true, for: command) { responses in
+      let values = responses.map { AppleScriptValue.descriptor(fromJSON: $0.stdout) ?? NSAppleEventDescriptor(string: $0.stdout) }
+      guard several else { return values.first }
+      let list = NSAppleEventDescriptor.list()
+      for (index, value) in values.enumerated() { list.insert(value, at: index + 1) }
+      return list
     }
   }
 }

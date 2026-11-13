@@ -202,6 +202,9 @@ extension UISuites {
       ctx.expect(info.ok && info.out.contains("/nav/a.html"), "dew \"tab <id>\", split as a shell would", info.err + info.out)
       let bad = await Self.appleScript("dew {\"no-such-command\"}")
       ctx.expect(!bad.ok && bad.err.contains("no command"), "dew's refusal is the script's error", bad.err)
+      let follow = await Self.appleScript("dew {\"console\", \"--follow\"}")
+      ctx.expect(!follow.ok && follow.err.contains("--follow"), "--follow, which streams until it's stopped, is refused", follow.err)
+
 
       // With Allow agents off, both are refused with Chrome's number; the rest of the dictionary still answers.
       let on = app.preferences.allowCommandLineControl
@@ -212,6 +215,42 @@ extension UISuites {
       let dewOff = await Self.appleScript("dew {\"tabs\"}")
       ctx.expect(!dewOff.ok && dewOff.err.contains("(12)"), "so is dew", dewOff.err)
       ctx.expect(await Self.appleScript("get URL of active tab of front window").ok, "reading pages needs no setting")
+    }
+
+    for (name, script) in [("execute every tab answers for each page, in order", "execute every tab of front window javascript \"location.pathname\""),
+                           ("set URL of every tab to a javascript: address is refused, pointing to execute every tab",
+                            "set URL of every tab of front window to \"javascript:document.title='Every'\"")] {
+      s.test("applescript: \(name)", timeout: 60, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+        let (d, _) = try await ctx.shell()
+        let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+        let ws = await d.e2eCreateWorkspace(title: "AppleScript every page")
+        ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+        await d.e2eSelectWorkspace(id: ws)
+        @MainActor func mainTitle() -> String? { app.primaryTabID.flatMap(app.tab)?.title }
+        var ids: [UUID] = []
+        for (path, title) in [("/nav/a.html", "Nav A"), ("/nav/b.html", "Nav B")] {
+          let url = try ctx.fixture(path).absoluteString
+          try ctx.require(await Self.appleScript("tell front window to make new tab with properties {URL:\"\(url)\"}").ok, "open \(path)")
+          try await ctx.waitUntil("\(title) is the main page", timeout: 15) { mainTitle() == title }
+          ids.append(try ctx.unwrap(app.primaryTabID, "its id"))
+        }
+        ctx.expectEqual(UUID(uuidString: ws).map(app.pages(inWorkspace:))?.map(\.id) ?? [], ids, "the window shows the two pages")
+        let run = await Self.appleScript(script)
+        if script.hasPrefix("execute") {
+          ctx.expect(run.out == "{\"/nav/a.html\", \"/nav/b.html\"}", "one answer per page, in order", run.err + run.out)
+          // Arc's form, told to a page: one answer.
+          let told = await Self.appleScript("tell front window\ntell active tab\nexecute javascript \"document.title\"\nend tell\nend tell")
+          ctx.expectEqual(told.out, "\"Nav B\"", "execute told to a page, as Arc's scripts do")
+        } else {
+          ctx.expect(!run.ok && run.err.contains("execute every tab"), "refused, pointing to execute every tab", run.err)
+          try await Task.sleep(for: .milliseconds(500))
+          ctx.expectEqual(ids.compactMap { app.tab($0)?.title }, ["Nav A", "Nav B"], "no page ran it")
+          let everyURL = try ctx.fixture("/nav/a.html").absoluteString
+          let plain = await Self.appleScript("set URL of every tab of front window to \"\(everyURL)\"")
+          ctx.expect(plain.ok, "an ordinary address for every page is fine", plain.err)
+          try await ctx.waitUntil("both pages went there", timeout: 10) { ids.allSatisfy { app.tab($0)?.title == "Nav A" } }
+        }
+      }
     }
 
     s.test("applescript: execute asks once per site, naming the app that sent it, and the answers hold",
@@ -262,6 +301,20 @@ extension UISuites {
       ctx.expect(!refused.ok && refused.err.contains("(-1743)"), "Don't allow is the script's error", refused.err)
       let again = await Self.appleScript(script)
       ctx.expect(!again.ok && again.err.contains("(-1743)") && !permissions.hasOpenQuestion, "and holds without asking again", again.err)
+
+      // A script that gives up (its event's timeout passes) stops waiting: allowed afterwards, nothing runs late, and
+      // the answer holds for the next run.
+      permissions.store.removeAll(agentKey: key)
+      async let gaveUp = Self.appleScript("with timeout of 2 seconds\nexecute active tab of front window javascript \"document.title = 'Late'\"\nend timeout")
+      let late = try await question()
+      let timedOut = await gaveUp
+      ctx.expect(!timedOut.ok && timedOut.err.contains("(-1712)"), "the script timed out waiting", timedOut.err)
+      try await ctx.waitUntil("Dew stopped waiting too", timeout: 5) { !late.isWaitedFor }
+      permissions.answer(late, .session)
+      try await Task.sleep(for: .seconds(1))
+      ctx.expectEqual(app.primaryTabID.flatMap(app.tab)?.title, "Nav A", "allowed after the script gave up, it didn't run late")
+      ctx.expectEqual(await Self.appleScript(script).out, "\"Nav A\"", "and the answer holds: the next run runs")
+      ctx.expect(!permissions.hasOpenQuestion, "without asking")
 
       // Allow for this session: it runs, and the next one runs without asking.
       permissions.store.removeAll(agentKey: key)

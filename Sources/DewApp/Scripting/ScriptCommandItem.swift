@@ -106,6 +106,12 @@ final class DewToolScriptCommand: NSScriptCommand {
     let jsonAt = args[..<end].firstIndex(of: "--json")
     if let jsonAt { args.remove(at: jsonAt) }
     let json = jsonAt != nil
+    // A script gets one answer, as a tool call does (`DewCommands.notToolOptions`): `--follow` streams until it's stopped.
+    if (try? DewArguments(parsing: Array(args.dropFirst())))?.has("follow") == true {
+      scriptErrorNumber = DewScripting.failed
+      scriptErrorString = "AppleScript gets one answer: leave out --follow (\(args[0]) without it gives what's there now)"
+      return nil
+    }
     // Cocoa Scripting handles it on the main thread, where it stays.
     nonisolated(unsafe) let command = self
     MainActor.assumeIsolated {

@@ -120,6 +120,24 @@ final class AgentPermissionTests: XCTestCase {
     // The same osascript over the socket's rule would be its own short session.
     XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: launcher).session.pid, 900)
 
+    // Raycast's store extensions run theirs from Raycast's own Node, outside Raycast.app: still Raycast's whole run.
+    let viaNode = FakeTable([p(901, 800, "/usr/bin/osascript", ["osascript", "-e", "…"]),
+                             p(800, 700, "/Users/me/Library/Application Support/com.raycast.macos/node/22.14.0/bin/node", ["node"]),
+                             p(700, 1, "/Applications/Raycast.app/Contents/MacOS/Raycast", app: raycast)])
+    let fromExtension = AgentIdentity.resolve(appleEventSender: 901, in: viaNode)
+    XCTAssertEqual(fromExtension.key, "app:com.raycast.macos")
+    XCTAssertEqual(fromExtension.session.pid, 700)
+    XCTAssertEqual(fromExtension.sessionKind, .own)
+    XCTAssertEqual(AgentIdentity.resolve(peer: 901, in: viaNode).session.pid, 800, "over the socket: the Node")
+
+    // A shell script command's osascript: that run's shell, as a terminal's tab is.
+    let viaShell = FakeTable([p(902, 801, "/usr/bin/osascript", ["osascript", "-e", "…"]),
+                              p(801, 700, "/bin/bash", ["bash", "script.sh"]),
+                              p(700, 1, "/Applications/Raycast.app/Contents/MacOS/Raycast", app: raycast)])
+    let fromShellScript = AgentIdentity.resolve(appleEventSender: 902, in: viaShell)
+    XCTAssertEqual(fromShellScript.key, "app:com.raycast.macos")
+    XCTAssertEqual(fromShellScript.session.pid, 801)
+
     // An app sending the event itself (Script Editor): its own process, as before.
     let itself = AgentIdentity.resolve(appleEventSender: 700, in: launcher)
     XCTAssertEqual(itself.session.pid, 700)
