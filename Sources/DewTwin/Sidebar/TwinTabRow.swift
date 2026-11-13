@@ -16,7 +16,11 @@ import DewCore
 /// Pressed, the pill goes down like a key (0.5 × 1 pt, flat, grey where it had no fill) for at least 0.09 s and springs
 /// back up. The shown page's fill grows with its loading ((x² + 0.3) / 1.3, from 23 %).
 ///
-/// Not yet: the caret and collapse count, the rename nudge (`TwinStub`).
+/// The icon slot as today's (`iconSlot`, `TabRowIcon`): select mode's box; a page with sub-pages' caret (always while
+/// they're hidden, else hovered); hovered on a locked page that moved, the way back; on the grip, its dots; a report's
+/// emoji; the favicon. A page whose sub-pages are hidden says how many after its title.
+///
+/// Not yet: the rename nudge (`TwinStub`).
 @MainActor
 final class TwinTabRow: NSView {
   /// The pointing hand (`TwinPointer`).
@@ -63,6 +67,14 @@ final class TwinTabRow: NSView {
   private var miniHovered = false
   private var shownActions: [ObjectIdentifier: Bool] = [:]
   private var lastProgress: Double?
+  // MARK: The icon slot's other faces and the collapsed count
+  private let caretButton = TwinTabActionButton(symbol: "arrowtriangle.right.fill", managesTransform: false)
+  private let backButton = TwinTabActionButton(symbol: "arrow.left")
+  private let selectButton = TwinTabActionButton(symbol: "square")
+  private let slotGlyph = TwinStillLayer()
+  private let count = TwinLabel(labelWithString: "")
+  private var slotTips: [TwinToolTip] = []
+  private var caretOpen: Bool?
   private var lastPill: CGRect?
   /// The title struck through: ✓ hovered, the parent's ✓ hovered, or Clean up hovered.
   private let strike = TwinStrikethrough()
@@ -123,6 +135,29 @@ final class TwinTabRow: NSView {
       addSubview(button)
     }
     layer?.addSublayer(strike.bar)
+    for button in [caretButton, backButton, selectButton] {
+      button.isHidden = true
+      addSubview(button)
+    }
+    slotGlyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+    slotGlyph.isHidden = true
+    layer?.addSublayer(slotGlyph)
+    count.font = .systemFont(ofSize: 12)
+    count.textColor = .secondaryLabelColor
+    count.isHidden = true
+    addSubview(count)
+    caretButton.action = { [weak self] in if let self { self.app.actions.toggleCollapse(self.tab) } }
+    backButton.action = { [weak self] in
+      guard let self else { return }
+      if let url = self.app.actions.resetToLockedURL(self.tab) { self.app.runtime.navigate(self.tab, to: url) }
+    }
+    backButton.setAccessibilityLabel("Go back to locked page")
+    selectButton.action = { [weak self] in if let self { self.app.actions.toggleSelection(self.tab) } }
+    slotTips = [TwinToolTip(on: backButton, app: app, side: .trailing) { [weak self] in
+      guard let self else { return [] }
+      return [DewToolTip("Go back to locked page",
+                         shortcut: self.tab.displayInSideView ? self.app.keycaps(.goBackToSideLockedUrl) : self.app.keycaps(.goBackToMainLockedUrl))]
+    }]
     moreButton.setAccessibilityLabel("Page options")
     moreButton.setAccessibilityIdentifier("tabRow.options")
     moreButton.action = { [weak self] in
@@ -323,6 +358,13 @@ final class TwinTabRow: NSView {
     if isHighlighted { _ = tab.liveState.displayedLoadProgress }
     _ = tab.liveState.isAudible
     _ = tab.liveState.isMuted
+    _ = tab.collapseChildren
+    _ = tab.childTabs.count
+    _ = tab.liveState.sidebarHover
+    _ = tab.workspace?.isSelectMode
+    _ = tab.workspace?.liveState.selection.count
+    _ = tab.canGoBackToLockedURL
+    _ = tab.liveState.pageReport?.emoji
     _ = tab.liveState.miniWindowID
     _ = tab.parent?.liveState.sidebarDonePreview
     _ = app.sidebar.hoveringCleanUp
@@ -393,6 +435,7 @@ final class TwinTabRow: NSView {
     favicon.frame = CGRect(x: slot.midX - 7.5, y: slot.midY - 7.5, width: 15, height: 15)
     layoutFaviconLook()
     layoutRenameIcon(slot: slot, appearance: appearance)
+    if !dragged { layoutSlot(slot, appearance: appearance) } else { [caretButton, backButton, selectButton].forEach { $0.isHidden = true }; slotGlyph.isHidden = true }
     layoutSubTabDots(appearance: appearance)
     lock.isHidden = true  // the lock is the hover's button now (`LockToggle`)
     trackLongHover()
@@ -414,8 +457,23 @@ final class TwinTabRow: NSView {
     // `animatedStrikethrough(previewsDone || parent's preview || Clean up hovered)` across the title's own text.
     let struck = (hoveringDone && showsDone) || tab.parent?.liveState.sidebarDonePreview == true
       || (app.sidebar.hoveringCleanUp && !tab.locked)
+    // A page whose sub-pages are hidden: "(N pages)" after its title (12 pt, grey, 3 pt closer), as dim as the title.
+    let children = tab.collapseChildren
+      ? tab.childTabs.filter { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }.count : 0
+    count.isHidden = !tab.collapseChildren || isRenaming || dragged
+    var countWidth: CGFloat = 0
+    if !count.isHidden {
+      count.stringValue = "(\(children) page\(children == 1 ? "" : "s"))"
+      count.alphaValue = dim
+      countWidth = count.intrinsicContentSize.width - 4 + 8 - 3
+      title.frame.size.width = max(0, title.frame.width - countWidth)
+    }
     // The title's frame is its own text's width (at most the room), as the SwiftUI Text's: the line runs across it.
     title.frame.size.width = min(title.frame.width, title.intrinsicContentSize.width)
+    if !count.isHidden {
+      let cs = count.intrinsicContentSize
+      count.frame = CGRect(x: title.frame.maxX - 2 + 8 - 3 - 2, y: pillRect.midY - cs.height / 2, width: cs.width, height: cs.height)
+    }
     title.wantsLayer = true
     strike.update(struck && !dragged && !isRenaming, over: title, color: .secondaryLabelColor, baseOpacity: dim, appearance: appearance)
   }
@@ -491,6 +549,68 @@ final class TwinTabRow: NSView {
     return Metrics.leftIconWidth
   }
 
+  /// The icon slot's face (`iconSlot`): the favicon gives way to select mode's box, the caret, the way back to the locked
+  /// page, the grip's dots or a report's emoji. The rename's icon (`layoutRenameIcon`) wins over all of them.
+  private func layoutSlot(_ slot: CGRect, appearance: NSAppearance) {
+    let box = CGRect(x: slot.minX, y: slot.minY + Metrics.tabPadding, width: slot.width, height: slot.height - 2 * Metrics.tabPadding)
+    let selectMode = tab.workspace?.isSelectMode == true
+    let visibleChildren = tab.childTabs.contains { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }
+    let showsCaret = (tab.collapseChildren && tab.liveState.pageReport == nil) || ((hovered || tab.urlString == "about:blank") && visibleChildren)
+    let renaming = isRenaming
+    let showsBack = !renaming && !selectMode && !showsCaret && hovered && tab.canGoBackToLockedURL
+    let grip = !renaming && !selectMode && !showsCaret && !showsBack && hovered && tab.liveState.sidebarHover == .grip
+    let emoji = !renaming && !selectMode && !showsCaret && !showsBack && !grip ? tab.liveState.pageReport?.emoji : nil
+    selectButton.isHidden = !selectMode || renaming
+    caretButton.isHidden = selectMode || !showsCaret || renaming
+    backButton.isHidden = !showsBack
+    for button in [selectButton, caretButton, backButton] where !button.isHidden { button.frame = box }
+    if selectMode, !renaming {
+      let selected = tab.workspace?.liveState.selection.contains(tab) == true
+      let parentSelected = tab.parent.map { tab.workspace?.liveState.selection.contains($0) == true } ?? false
+      selectButton.shownSymbol = selected ? "xmark.square.fill" : "square"
+      selectButton.alphaValue = parentSelected ? 0.4 / 0.7 : 1
+    }
+    if !caretButton.isHidden {
+      // `arrowtriangle.right.fill` at half its width, turned down while the sub-pages show (interactive spring).
+      let open = !tab.collapseChildren
+      let t = CATransform3DConcat(CATransform3DMakeScale(0.5, 1, 1), CATransform3DMakeRotation(open ? .pi / 2 : 0, 0, 0, 1))
+      let animation = caretOpen != nil && caretOpen != open ? AnimationPolicy.app(.interactiveSpring()) : nil
+      caretOpen = open
+      TwinLayerMotion.replace(caretButton.glyphLayer, "transform", to: NSValue(caTransform3D: t), animation: animation)
+      caretButton.setAccessibilityLabel(tab.collapseChildren ? "Show sub-pages" : "Hide sub-pages")
+    }
+    // The grip's two ⋯ turned upright at 40 %, or the report's emoji (13 pt).
+    let scale = window?.backingScaleFactor ?? 2
+    var image: TwinSymbols.Rendered?
+    if grip {
+      image = TwinSymbols.image("ellipsis", pointSize: 13, color: NSColor.labelColor.withAlphaComponent(0.4), appearance: appearance, scale: scale)
+    }
+    slotGlyph.isHidden = !(grip || emoji != nil)
+    if grip, let image {
+      // `VStack(spacing: 0) { ⋯; ⋯ }.rotationEffect(-90°)`: two rows of dots, one under the other, turned upright.
+      let w = image.size.width, h = image.size.height
+      let pair = NSImage(size: NSSize(width: w, height: h * 2), flipped: false) { _ in
+        guard let context = NSGraphicsContext.current?.cgContext else { return false }
+        context.draw(image.image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        context.draw(image.image, in: CGRect(x: 0, y: h, width: w, height: h))
+        return true
+      }
+      slotGlyph.contents = pair.layerContents(forContentsScale: scale)
+      slotGlyph.contentsScale = scale
+      slotGlyph.bounds = CGRect(x: 0, y: 0, width: w, height: h * 2)
+      slotGlyph.position = CGPoint(x: slot.midX, y: slot.midY)
+      slotGlyph.setAffineTransform(CGAffineTransform(rotationAngle: -.pi / 2))
+    } else if let emoji, let drawn = TwinIconGlyph.draw(.symbol(emoji), .init(color: nil, fontSize: 13, size: 15, height: 15), cache: nil, offline: true,
+                                                         appearance: appearance, scale: scale) {
+      slotGlyph.setAffineTransform(.identity)
+      slotGlyph.contents = drawn.image
+      slotGlyph.contentsScale = scale
+      slotGlyph.frame = drawn.frame.offsetBy(dx: slot.midX - 7.5, dy: slot.midY - 7.5)
+    }
+    let faceShown = !selectButton.isHidden || !caretButton.isHidden || showsBack || grip || emoji != nil
+    if !renaming { favicon.isHidden = faceShown }
+  }
+
   private func layoutRenameIcon(slot: CGRect, appearance: NSAppearance) {
     let renaming = isRenaming
     if renameIcon.superlayer == nil {
@@ -498,7 +618,7 @@ final class TwinTabRow: NSView {
       layer?.addSublayer(renameIcon)
     }
     renameIcon.isHidden = !renaming
-    favicon.isHidden = renaming
+    favicon.isHidden = renaming || (tab.liveState.isDraggedInSidebar && app.sidebar.tabDrag != nil)
     guard renaming else { return }
     let scale = window?.backingScaleFactor ?? 2
     let image: TwinSymbols.Rendered? = renameWithDew
