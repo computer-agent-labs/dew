@@ -445,7 +445,6 @@ enum TwinPrompts {
         request.respond(accept: accept, text: request.kind == .prompt ? field?.value : nil)
         dismiss()
       }
-      field?.onSubmit = { respond(true) }
       var buttons = [TwinPromptCard.Button(title: "Got it!", role: .mainAction) { respond(true) }]
       if request.kind != .alert { buttons.append(TwinPromptCard.Button(title: "Cancel", role: .cancelAction) { respond(false) }) }
       return TwinPromptCard(app: app, title: PromptCopy.alertTitle(tabTitle: tabTitle, origin: request.origin), icon: PromptCopy.fallbackAlertIcon,
