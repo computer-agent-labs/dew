@@ -164,9 +164,7 @@ enum TwinIconGlyph {
     let k = max(box.width / s.width, box.height / s.height)
     let w = s.width * k, h = s.height * k
     var plate: NSColor?
-    if let appearance, let ink = FaviconInk.of(image), ink.plate(onDark: ColorMath.isDark(appearance)) != nil {
-      plate = ink.luminance < 0.18 ? NSColor.white.withAlphaComponent(0.8) : NSColor.black.withAlphaComponent(0.7)
-    }
+    if let appearance { plate = TwinFaviconInk.of(image)?.plate(onDark: ColorMath.isDark(appearance)) }
     let canvas = plate == nil ? box : CGSize(width: box.width + 3, height: box.height + 3)
     return render(canvas, box: box, appearance: NSAppearance(named: .aqua)!, scale: scale) { rect in
       if let plate {
@@ -210,47 +208,5 @@ enum TwinIconGlyph {
     guard let image = rep.cgImage else { return nil }
     return Drawn(image: image, frame: CGRect(x: (box.width - canvas.width) / 2, y: (box.height - canvas.height) / 2,
                                              width: canvas.width, height: canvas.height))
-  }
-}
-
-/// `FaviconInk` (UI/Icons/FaviconPlate.swift, a SwiftUI file the twin doesn't build), here as the next commit's
-/// TwinFaviconInk has it: a see-through dark or light icon's mean luminance, nil for a colourful one or one with its own
-/// background. Internal: TwinFavicon measures with it too.
-struct FaviconInk {
-  let luminance: Double
-
-  static func of(_ image: NSImage) -> FaviconInk? {
-    let side = 32
-    guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
-          let space = CGColorSpace(name: CGColorSpace.sRGB),
-          let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4, space: space,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-    context.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
-    guard let data = context.data else { return nil }
-    let pixels = data.bindMemory(to: UInt8.self, capacity: side * side * 4)
-    var clear = 0, colourful = 0
-    var luminances: [Double] = [], lightnesses: [Double] = []
-    for i in stride(from: 0, to: side * side, by: 1) {
-      let alpha = Double(pixels[i * 4 + 3]) / 255
-      if 0.1 > alpha { clear += 1; continue }
-      guard alpha >= 0.5 else { continue }
-      let r = Double(pixels[i * 4]) / 255 / alpha, g = Double(pixels[i * 4 + 1]) / 255 / alpha, b = Double(pixels[i * 4 + 2]) / 255 / alpha
-      if max(r, g, b) - min(r, g, b) > 0.2 { colourful += 1 }
-      let colour = RGBA(r: r, g: g, b: b)
-      luminances.append(colour.relativeLuminance)
-      lightnesses.append(colour.lab.l)
-    }
-    let opaque = Double(luminances.count)
-    guard opaque > 0, Double(clear) >= Double(side * side) / 5, opaque / 10 > Double(colourful) else { return nil }
-    let meanLightness = lightnesses.reduce(0, +) / opaque
-    guard opaque / 10 > Double(lightnesses.filter { abs($0 - meanLightness) > 15 }.count) else { return nil }
-    return FaviconInk(luminance: luminances.reduce(0, +) / opaque)
-  }
-
-  func plate(onDark: Bool) -> NSColor? {
-    let surface = onDark ? 0.03 : 0.85
-    let contrast = (max(luminance, surface) + 0.05) / (min(luminance, surface) + 0.05)
-    guard Contrast.icon > contrast else { return nil }
-    return 0.18 > luminance ? NSColor.white.withAlphaComponent(0.8) : NSColor.black.withAlphaComponent(0.7)
   }
 }

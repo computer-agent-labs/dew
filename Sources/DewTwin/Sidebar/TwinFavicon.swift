@@ -60,11 +60,11 @@ final class TwinFavicon: NSView {
     let box = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
     plate.isHidden = true
     if let image = image {
-      if let ink = FaviconInk.of(image), ink.plate(onDark: ColorMath.isDark(effectiveAppearance)) != nil {
+      if let color = TwinFaviconInk.of(image)?.plate(onDark: ColorMath.isDark(effectiveAppearance)) {
         plate.isHidden = false
         plate.frame = box.insetBy(dx: -1.5, dy: -1.5)
         plate.cornerRadius = cornerRadius + 1.5
-        plate.backgroundColor = (ink.luminance < 0.18 ? NSColor.white.withAlphaComponent(0.8) : NSColor.black.withAlphaComponent(0.7)).cgColor
+        plate.backgroundColor = color.cgColor
       }
       imageLayer.contents = image.layerContents(forContentsScale: scale)
       imageLayer.contentsScale = scale
