@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import DewCore
 
 /// A page's row in the sidebar's list (Sidebar/Rows/TabRowView.swift, in AppKit and Core Animation): a 36 pt pill in a
@@ -7,8 +8,9 @@ import DewCore
 /// A sub-page sits 30 pt in. The list works out the hover from the pointer (`TabListController.reconcileHover`, shared);
 /// the row reads it. A click goes where today's does (`AppState.clickTabRow`).
 ///
-/// Built so far: the row at rest and hovered, the click, rename, the context menu. Not yet: the press travel, the loading progress fill, the ✓ and
-/// the lock, the caret and collapse count, the sub-page indicator's line, Dew Agent's rename suggestion, the folder items in the context menu, the middle click, the
+/// Built so far: the row at rest and hovered, the click, rename, the context menu, a locked page's lock, the sub-page
+/// indicator, the faded icon of a page that isn't loaded. Not yet: the press travel, the loading progress fill, the ✓ and
+/// the hover's lock and ⋯, the caret and collapse count, Dew Agent's rename suggestion, the folder items in the context menu, the middle click, the
 /// drag source, the done preview, the rename nudge (`TwinStub`).
 @MainActor
 final class TwinTabRow: NSView {
@@ -29,6 +31,19 @@ final class TwinTabRow: NSView {
   private let dropOutline = CAShapeLayer()
   private var mouseDownPoint: CGPoint?
   private var renameText = ""
+  /// `SubTabIndicator`: a sub-page's L of 2 pt dots in the 25 pt slot before its pill.
+  private let subTabDots = CAShapeLayer()
+  /// `LockToggle` on a locked page (closed, filled): bold 13 pt, primary at 60 %, the box at 85 %, half that on a row
+  /// that isn't active.
+  private let lock = CALayer()
+  /// The favicon's look by the page's state (`TabRowIcon`): faded and greyed while unloaded, a touch more saturated once
+  /// it shows (`.saturation(showActive ? 1.1 : 0.2)`).
+  private let faviconSaturation: CIFilter? = {
+    let filter = CIFilter(name: "CIColorControls")
+    filter?.setValue(1.1, forKey: kCIInputSaturationKey)
+    return filter
+  }()
+  private var faviconActive: Bool?
 
   init(app: AppState, tab: BrowserTab, section: TabListSection, isSubTab: Bool) {
     self.app = app
@@ -53,6 +68,12 @@ final class TwinTabRow: NSView {
     title.maximumNumberOfLines = 1
     addSubview(favicon)
     addSubview(title)
+    subTabDots.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
+    layer?.addSublayer(subTabDots)
+    lock.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
+    layer?.addSublayer(lock)
+    favicon.wantsLayer = true
+    favicon.layerUsesCoreImageFilters = true
     favicon.tab = tab
     setAccessibilityIdentifier("tabRow.\(tab.id.uuidString)")
     observe()
@@ -70,6 +91,7 @@ final class TwinTabRow: NSView {
     self.section = section
     self.isSubTab = isSubTab
     favicon.tab = tab
+    faviconActive = nil
     setAccessibilityIdentifier("tabRow.\(tab.id.uuidString)")
     observe()
   }
@@ -92,6 +114,8 @@ final class TwinTabRow: NSView {
     _ = app.palette.neutralSelection == nil
     _ = app.preferences.colorScheme
     _ = app.sidebar.renamingTabID
+    _ = app.preferences.onlyColorLoadedTabIcons
+    _ = tab.parent?.id
     _ = tab.liveState.isDraggedInSidebar
     if tab.liveState.isDraggedInSidebar { _ = app.sidebar.tabDrag?.draggedPosition; _ = app.sidebar.tabDrag?.draggedIsSubTab }
   }
@@ -149,6 +173,9 @@ final class TwinTabRow: NSView {
     // Icon slot: 25 pt after 5 pt of padding; the favicon centred in it.
     let slot = CGRect(x: pillRect.minX + Metrics.tabPadding, y: pillRect.minY, width: Metrics.leftIconWidth, height: pillRect.height)
     favicon.frame = CGRect(x: slot.midX - 7.5, y: slot.midY - 7.5, width: 15, height: 15)
+    layoutFaviconLook()
+    layoutSubTabDots(appearance: appearance)
+    let lockWidth = layoutLock(pillRect: pillRect, appearance: appearance)
     // The title: 13 pt, 5 pt after the slot; dimmed to 70 % once loaded unless it's the shown page; italic for a page
     // that closes by itself or a new page.
     let loaded = tab.isNewPage || tab.liveState.loadState != .notLoaded
@@ -159,12 +186,81 @@ final class TwinTabRow: NSView {
     title.alphaValue = loaded && !isHighlighted ? 0.7 : 1
     let textHeight = ceil(title.intrinsicContentSize.height)
     let textX = slot.maxX + Metrics.tabPadding
-    title.frame = CGRect(x: textX, y: pillRect.midY - textHeight / 2, width: max(0, pillRect.maxX - Metrics.tabPadding - 7 - textX),
-                         height: textHeight)
+    title.frame = CGRect(x: textX, y: pillRect.midY - textHeight / 2,
+                         width: max(0, pillRect.maxX - Metrics.tabPadding - lockWidth - 7 - textX), height: textHeight)
     updateRename(frame: CGRect(x: textX, y: pillRect.midY - 8, width: title.frame.width, height: 16))
   }
 
   private var isRenaming: Bool { app.sidebar.renamingTabID == tab.id }
+
+  /// `tabColor(opaqueAccent: true)`: the sub-page indicator's colour.
+  private var opaqueTint: NSColor {
+    let palette = app.palette
+    let base = app.preferences.colorScheme == .magic ? palette.accent : (section == .side ? palette.accentAlt : palette.accent)
+    switch pill.fill {
+    case .tint: return base
+    case .hover: return palette.neutralSelection == nil ? base.opacity(0.25 * 2 / 3) : palette.frameHighlight
+    case .grey: return palette.frameHighlight
+    case .none: return palette.frameHighlight.opacity(0)
+    }
+  }
+
+  /// `TabRowIcon.showActive`: the Advanced setting fades the icons of pages that aren't loaded (and new pages), unless
+  /// the row is the shown page. Faded: 35 % and saturation 0.2, else 1.1; the change eases over 0.5 s.
+  private func layoutFaviconLook() {
+    let notLoaded = tab.liveState.loadState == .notLoaded
+    let active = !app.preferences.onlyColorLoadedTabIcons || isHighlighted || (!notLoaded && !tab.isNewPage)
+    guard active != faviconActive, let layer = favicon.layer else { return }
+    let first = faviconActive == nil
+    faviconActive = active
+    let motion = first ? nil : AnimationPolicy.app(.easeInOut(duration: 0.5))
+    if let filter = faviconSaturation {
+      filter.setValue(active ? 1.1 : 0.2, forKey: kCIInputSaturationKey)
+      layer.filters = [filter]
+    }
+    TwinLayerMotion.set(layer, "opacity", to: active ? 1 : 0.35, animation: motion)
+  }
+
+  /// `SubTabIndicator`: five rows of 2 pt dots 2 pt apart (18 pt square) centred in the 25 pt slot 5 pt in: one dot above
+  /// the middle column, then the middle two of the row below and, while the row is the active one, a third; the accent
+  /// (opaque) when active, else primary; 35 % unless active or hovered.
+  private func layoutSubTabDots(appearance: NSAppearance) {
+    subTabDots.isHidden = !isSubTab
+    guard isSubTab else { return }
+    let active = tab.isActiveInTabList(appletOpen: appletOpen)
+    let origin = CGPoint(x: Metrics.tabPadding + (Metrics.leftIconWidth - 18) / 2, y: (bounds.height - 18) / 2)
+    let path = CGMutablePath()
+    var cells = [(1, 2), (2, 2), (2, 3)]
+    if active { cells.append((2, 4)) }
+    for (row, col) in cells {
+      path.addEllipse(in: CGRect(x: origin.x + CGFloat(col) * 4, y: origin.y + CGFloat(row) * 4, width: 2, height: 2))
+    }
+    subTabDots.frame = bounds
+    subTabDots.path = path
+    subTabDots.fillColor = (active ? opaqueTint : NSColor.labelColor).cgColor(in: appearance)
+    subTabDots.opacity = active || hovered ? 1 : 0.35
+  }
+
+  /// `LockToggle` at rest on a locked page (the hover's ⋯, lock and ✓ aren't built yet): `lock.fill`, bold 13 pt, primary
+  /// at 60 %, in a 25 pt box 5 pt from the pill's end, at 85 % and half that on a row that isn't the active one.
+  /// Returns the room it takes.
+  private func layoutLock(pillRect: CGRect, appearance: NSAppearance) -> CGFloat {
+    guard tab.locked, !isRenaming,
+          let drawn = TwinSymbols.image("lock.fill", pointSize: 13, weight: .bold, color: NSColor.labelColor.withAlphaComponent(0.6),
+                                        appearance: appearance, scale: window?.backingScaleFactor ?? 2) else {
+      lock.isHidden = true
+      return 0
+    }
+    lock.isHidden = false
+    let box = CGRect(x: pillRect.maxX - Metrics.tabPadding - Metrics.leftIconWidth, y: pillRect.minY + Metrics.tabPadding,
+                     width: Metrics.leftIconWidth, height: pillRect.height - 2 * Metrics.tabPadding)
+    lock.contents = drawn.image
+    lock.contentsScale = drawn.scale
+    lock.frame = CGRect(x: box.midX - drawn.size.width / 2, y: box.midY - drawn.size.height / 2, width: drawn.size.width, height: drawn.size.height)
+    let active = tab.isActiveInTabList(appletOpen: appletOpen)
+    lock.opacity = Float(0.85 * (active || hovered ? 1 : 0.5))
+    return Metrics.leftIconWidth
+  }
 
   /// TabRowView's rename: the field in the title's place (13 pt, the accent's caret), from the page's own custom title
   /// (empty: its title is the placeholder); Return or a click away renames, Esc cancels.
