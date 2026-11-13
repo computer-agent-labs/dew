@@ -12,11 +12,17 @@ import DewCore
 /// the key caps, the action pills and the progress bar, 30 pt in; 15 pt above and below, 18 at the sides; on the frame's
 /// glass with the page rows' emboss, or the frame colour with a 0.5 pt hairline.
 ///
-/// Not built yet: the solid stack's three shadows, the glass peek mask of older cards, Clear all's glass (`TwinStub`).
+/// On a solid frame the stack casts `ToastStack`'s three shadows after its clip (black 5 % r20, 6 % r10, 18 % r2, each
+/// over the last, as SwiftUI stacks `.shadow`s), so the clip doesn't cut them; glass cards cast their own.
+///
+/// Not built yet: the glass peek mask of older cards, Clear all's glass (`TwinStub`).
 @MainActor
 final class TwinToasts: NSView {
   private let app: AppState
   private let clip = FlippedView()
+  /// `ToastStack`'s shadows, outside the clip: each wraps the one before (r20 innermost), as `.shadow` after `.shadow`.
+  private let shadows = [FlippedView(), FlippedView(), FlippedView()]
+  private static let shadowSpecs: [(opacity: Float, radius: CGFloat)] = [(0.05, 20), (0.06, 10), (0.18, 2)]
   private let clearAll = ClearAllButton()
   private var cards: [String: Card] = [:]
   private var order: [String] = []
@@ -49,7 +55,17 @@ final class TwinToasts: NSView {
     wantsLayer = true
     clip.wantsLayer = true
     clip.layer?.masksToBounds = true
-    addSubview(clip)
+    var outer: NSView = self
+    for (view, spec) in zip(shadows, Self.shadowSpecs).reversed() {
+      view.wantsLayer = true
+      view.layer?.shadowColor = NSColor.black.cgColor
+      view.layer?.shadowOffset = .zero
+      view.layer?.shadowRadius = spec.radius
+      view.layer?.actions = ["shadowOpacity": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      outer.addSubview(view)
+      outer = view
+    }
+    outer.addSubview(clip)
     clearAll.alphaValue = 0
     clearAll.action = { [weak app] in app?.toasts.clearAll() }
     clip.addSubview(clearAll)
@@ -75,7 +91,7 @@ final class TwinToasts: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard isShown() else { return nil }
     let hit = super.hitTest(point)
-    return hit === self || hit === clip ? nil : hit
+    return hit === self || hit === clip || shadows.contains(where: { $0 === hit }) ? nil : hit
   }
 
   /// The window's size: the stack stays at its bottom centre (a resize moves it at once, as SwiftUI's frame did).
@@ -151,7 +167,10 @@ final class TwinToasts: NSView {
                         animation: !animated ? nil : hoverChanged ? hoverSpring : AnimationPolicy.app(.easeInOut(duration: 0.1)))
     clearAll.isEnabled = app.toasts.showsClearAll
     clearAll.restyle(palette: app.palette, appearance: appearance)
-    if !glass { TwinStub.notBuilt("toast stack's shadows on a solid frame") }
+    for (view, spec) in zip(shadows, Self.shadowSpecs) {
+      view.frame = CGRect(origin: .zero, size: bounds.size)
+      view.layer?.shadowOpacity = glass ? 0 : spec.opacity
+    }
     // Each card at its depth.
     let top = Self.clipMargin + clearRow + 5
     for (index, toast) in toasts.enumerated() {
