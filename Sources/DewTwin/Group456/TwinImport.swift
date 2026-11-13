@@ -207,8 +207,7 @@ final class TwinMigrateBrowserView: NSView, TwinListRow {
         TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
       }
       if let old {
-        // The panel's own size easing to the new stage's runs in the modal layer, which sets it at once.
-        if motion != nil { TwinStub.notBuilt("import panel easing to a new stage's size") }
+        // The panel's own size eases to the new stage's in the modal layer.
         old.dismantle()
         if let motion, let layer = old.layer {
           TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
