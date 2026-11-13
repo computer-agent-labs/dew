@@ -4,7 +4,8 @@ import DewCore
 /// The list modals' and Lazy Search's field (NavigableTextField+SwiftUI.swift's `NavigableTextField` and its coordinator,
 /// without SwiftUI): the same `NavigableNSTextField`, and the same delegate, line for line, with closures where today's
 /// has bindings. ↑/↓/⇥ move the highlight, ⏎ (also ⌥⏎ / ⌘⏎) chooses, ⎋ cancels, a domain completes inline with the
-/// rest selected.
+/// rest selected. ⇥ / ⇧⇥ go to `onTab` first, ← / → to `horizontalMove`; ⌘⌫ (and ⌘⌥⌫) to `onCommandDelete` unless text is
+/// selected; `textRevision` makes the field show the owner's text.
 @MainActor
 final class TwinNavigableField: NSObject, NSTextFieldDelegate {
   /// What today's `NavigableTextField` is given (its properties and `Options`), read again at every update.
@@ -25,11 +26,21 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
     var autoCompleteSuggestions: [String] = []
     var choose: (Int) -> Void
     var verticalMove: ((_ index: Int, _ down: Bool) -> Int)?
+    /// ← / → for the options instead of the caret (`Options.horizontalMove`): true when it took the key.
+    var horizontalMove: ((_ right: Bool) -> Bool)?
     var replaceSearchText: (() -> Void)?
     var onEmptyDelete: (() -> Void)?
     var onSuggestionChange: ((String?) -> Void)?
     var cancel: () -> Void
     var onCommandDelete: (() -> Bool)?
+    /// ⌘Z while nothing is typed and the field has nothing of its own to undo (`onUndoWhenEmpty`).
+    var onUndoWhenEmpty: (() -> Void)?
+    /// Tab / ⇧Tab before they move the highlight or accept the grey completion: true when it handled the key (`onTab`,
+    /// Lazy Search's `LazySearchModel.handleTab`).
+    var onTab: ((_ backward: Bool) -> Bool)?
+    /// Bumped by the owner when it empties or rewrites the text itself (`textRevision`): the field then shows `text`,
+    /// whatever it holds.
+    var textRevision = 0
     var disabled = false
     var selectTextOnSubmit = false
     var autoFocus = true
@@ -39,6 +50,7 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
   private var parent: Config
   private var lastEditedText: String
   private var lastRenderedText: String
+  private var lastTextRevision: Int
   private var lastActionIsInsert = false
   private var freezeAutoComplete = false
   private var currentPrefix: String
@@ -55,6 +67,7 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
     let text = config.text()
     lastEditedText = text
     lastRenderedText = text
+    lastTextRevision = config.textRevision
     currentPrefix = text
     allSuggestions = config.autoCompleteSuggestions
     candidateSuggestions = config.autoCompleteSuggestions
@@ -77,6 +90,8 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
     field.autoFocus = config.autoFocus
     field.commandBarSession = config.isCommandBar ? config.commandBarSession : nil
     field.insertionColor = config.insertionColor
+    // (Only a config that brings one sets it: the Workspaces sheet sets the field's own, `TwinWorkspaceOverview`.)
+    if let undo = config.onUndoWhenEmpty { field.undoWhenEmpty = undo }
     if config.isCommandBar { CommandBarFieldRegistry.field = field }
   }
 
@@ -92,7 +107,17 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
     let text = config.text()
     let modelChanged = lastRenderedText != text
     lastRenderedText = text
+    if lastTextRevision != config.textRevision {
+      lastTextRevision = config.textRevision
+      if !isComposing, field.stringValue != text {
+        field.stringValue = text
+        lastEditedText = text
+        currentPrefix = text
+        currentSuggestion = nil
+      }
+    }
     field.insertionColor = config.insertionColor
+    if let undo = config.onUndoWhenEmpty { field.undoWhenEmpty = undo }
     field.applyInsertionColor()
     if field.placeholderString != config.placeholder { field.placeholderString = config.placeholder }
 
@@ -166,7 +191,18 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
   private func textUpdated() {
     defer {
       let newText = field.stringValue == currentSuggestion ? currentPrefix : field.stringValue
-      if newText != parent.text() { parent.setText(newText) }
+      if newText != parent.text() {
+        parent.setText(newText)
+        // The model rewrote what was typed ("/ " lists the commands and empties the field; an extension's keyword and a
+        // space switch to it): show that now. A render may never see the change.
+        let kept = parent.text()
+        if kept != newText, !isComposing {
+          field.stringValue = kept
+          currentPrefix = kept
+          currentSuggestion = nil
+          lastRenderedText = kept
+        }
+      }
       lastActionIsInsert = field.stringValue.count > lastEditedText.count || currentSuggestion != nil
       lastEditedText = field.stringValue
     }
@@ -219,7 +255,11 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
       if let move = options.verticalMove { setIndex(move(index, true)); NSCursor.setHiddenUntilMouseMoves(true); return true }
       setIndex(index < count - 1 ? index + 1 : (options.wrapAround ? 0 : index))
       NSCursor.setHiddenUntilMouseMoves(true)
+    case #selector(NSResponder.moveLeft(_:)):
+      guard let move = options.horizontalMove, move(false) else { return false }
+      NSCursor.setHiddenUntilMouseMoves(true)
     case #selector(NSResponder.moveRight(_:)):
+      if let move = options.horizontalMove, move(true) { NSCursor.setHiddenUntilMouseMoves(true); return true }
       guard let suggestion = currentSuggestion, field.stringValue == suggestion else { return false }
       parent.setText(suggestion)
       resetAndUpdateText(clearAutocomplete: false)
@@ -233,13 +273,14 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
       }
       options.choose(options.highlightedIndex())
     case #selector(NSResponder.insertBacktab(_:)):
-      if parent.replaceSearchText == nil {
-        var index = options.highlightedIndex()
-        if index == 0 { index = count }
-        if index > 0 { index -= 1 }
-        options.setHighlightedIndex(index)
-      }
+      if parent.onTab?(true) == true { return true }
+      // The previous row, also while a grey completion shows (only ⇥ accepts it).
+      var index = options.highlightedIndex()
+      if index == 0 { index = count }
+      if index > 0 { index -= 1 }
+      options.setHighlightedIndex(index)
     case #selector(NSResponder.insertTab(_:)):
+      if parent.onTab?(false) == true { return true }
       if let replace = parent.replaceSearchText {
         replace()
       } else if textView.selectedRange().length > 0 {
@@ -249,9 +290,17 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
         if index == count { index = 0 }
         options.setHighlightedIndex(index)
       }
-    case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteToBeginningOfLine(_:)):
-      if selector == #selector(NSResponder.deleteToBeginningOfLine(_:)), NSApp.currentEvent?.modifierFlags.contains(.command) == true,
-         parent.onCommandDelete?() == true {
+    case #selector(NSResponder.deleteBackward(_:)), #selector(NSResponder.deleteToBeginningOfLine(_:)),
+         #selector(NSResponder.deleteWordBackward(_:)):
+      // ⌘⌫, and Arc's ⌘⌥⌫ (which arrives as either selector), remove the highlighted page from history. Not while text is
+      // selected: ⌘⌫ then deletes it, as in any field. The grey completion's selected remainder doesn't count.
+      let selected = textView.selectedRange()
+      let completionRemainder = currentSuggestion.map { suggestion -> Bool in
+        let typed = Self.length(currentPrefix), whole = Self.length(suggestion)
+        return field.stringValue == suggestion && whole > typed && selected == NSRange(location: typed, length: whole - typed)
+      } ?? false
+      if selector != #selector(NSResponder.deleteBackward(_:)), NSApp.currentEvent?.modifierFlags.contains(.command) == true,
+         selected.length == 0 || completionRemainder, parent.onCommandDelete?() == true {
         return true
       }
       if currentSuggestion != nil { currentSuggestion = nil }
