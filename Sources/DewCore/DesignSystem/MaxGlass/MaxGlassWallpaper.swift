@@ -284,11 +284,17 @@ public final class MaxGlassWallpaperView: NSView {
           : ("wallpaper", "\(drawn.source)\(from)", drawn.source.brief)
       }
     }
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    picture.contents = MaxGlass.tests.contains("nopicture") ? nil : image
-    picture.backgroundColor = reduce ? MaxGlassRecipe.reducedFill(dark: dark) : nil
-    CATransaction.commit()
+    // Touch the layer only when what it shows changed: the store watcher fires on every write macOS makes to the
+    // wallpaper folder, and an idle window must not commit a frame for each one.
+    let contents: CGImage? = MaxGlass.tests.contains("nopicture") ? nil : image
+    let fill = reduce ? MaxGlassRecipe.reducedFill(dark: dark) : nil
+    if (picture.contents as! CGImage?) !== contents || picture.backgroundColor != fill {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      picture.contents = contents
+      picture.backgroundColor = fill
+      CATransaction.commit()
+    }
     shownKey = (screen.displayID, dark)
     // The proof line for this window: what its frame shows, and why (again whenever either changes).
     let line = "backdrop=\(shows) (\(why))"
@@ -322,10 +328,12 @@ public final class MaxGlassWallpaperView: NSView {
     if storeWatch == nil { watchStore() }
     let inWindow = convert(bounds, to: nil)
     let onScreen = window.convertToScreen(inWindow)
+    let frame = CGRect(x: screen.frame.minX - onScreen.minX, y: screen.frame.minY - onScreen.minY,
+                       width: screen.frame.width, height: screen.frame.height)
+    guard picture.frame != frame else { return }   // a layout pass that didn't move the window changes nothing
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    picture.frame = CGRect(x: screen.frame.minX - onScreen.minX, y: screen.frame.minY - onScreen.minY,
-                           width: screen.frame.width, height: screen.frame.height)
+    picture.frame = frame
     CATransaction.commit()
   }
 }
