@@ -314,7 +314,11 @@ public final class MaxGlassWallpaperView: NSView {
       backed = nowBacked
       let opaque = nowBacked && !MaxGlass.tests.contains("seethrough")
       window.isOpaque = opaque
-      window.backgroundColor = opaque && !MaxGlass.tests.contains("clearbg") ? .windowBackgroundColor : .clear
+      // Opaque to WindowServer, but no background colour for AppKit to paint under the content: the desktop layer
+      // (or the plain frame) covers the window. With the system's window colour there, AppKit repainted it under a
+      // panel as the panel went, in the same layout and commit, and the bar's close came 1-2 frames late
+      // (Esc closing ⌘T 101 ms against 87-89, ⌘K 58 against 41-42).
+      window.backgroundColor = opaque && MaxGlass.tests.contains("opaquebg") ? .windowBackgroundColor : .clear
       let tell = onBacked
       DispatchQueue.main.async { tell?(nowBacked) }   // a SwiftUI state write, after this update
     }
