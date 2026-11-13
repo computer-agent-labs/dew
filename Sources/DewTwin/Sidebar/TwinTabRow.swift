@@ -202,6 +202,15 @@ final class TwinTabRow: NSView {
     miniButton.setAccessibilityLabel("Back to the main window")
     miniButton.action = { [weak self] in if let self { self.app.effects.returnFromMiniWindow(self.tab) } }
     miniButton.onHover = { [weak self] on in self?.miniHovered = on; self?.needsLayout = true }
+    // `pageRowButtonHover`: the pointer on one of the row's buttons keeps the page's preview card away (the button's
+    // tooltip has that place).
+    for button in [moreButton, lockButton, doneButton, audioButton, miniButton, caretButton, backButton] {
+      let own = button.onHover
+      button.onHover = { [weak self] on in
+        own?(on)
+        self?.pageButtonHovered(on)
+      }
+    }
     actionTips = [
       TwinToolTip(on: lockButton, app: app, side: .trailing) { [weak self] in [DewToolTip(self?.tab.locked == true ? "Unlock page" : "Lock page")] },
       TwinToolTip(on: doneButton, app: app, side: .trailing) { [weak self] in
@@ -329,8 +338,17 @@ final class TwinTabRow: NSView {
   override var isFlipped: Bool { true }
 
   /// A recycled cell hands the row another page.
+  private func pageButtonHovered(_ on: Bool) {
+    if on {
+      app.sidebar.pageButtonHoverID = tab.id
+    } else if app.sidebar.pageButtonHoverID == tab.id {
+      app.sidebar.pageButtonHoverID = nil
+    }
+  }
+
   func show(_ tab: BrowserTab, section: TabListSection, isSubTab: Bool) {
     guard tab !== self.tab || section != self.section || isSubTab != self.isSubTab else { return }
+    if tab !== self.tab, app.sidebar.pageButtonHoverID == self.tab.id { app.sidebar.pageButtonHoverID = nil }
     self.tab = tab
     self.section = section
     self.isSubTab = isSubTab
