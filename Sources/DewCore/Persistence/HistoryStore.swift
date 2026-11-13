@@ -121,6 +121,49 @@ public actor HistoryStore {
     try database.writer.read { db in try HistoryVisitRecord.fetchCount(db) }
   }
 
+  /// Whether a page on `host` (with or without `www.`, over http or https, on any port) was visited before `date`: Dew Agent's
+  /// site card draws a favicon only for a site the person knew before the chat (`DewAgentSiteCard.showsIcon`). A look-alike
+  /// (`githubb.com`, `github.com.evil.io`, `github.com:x@evil.io`) isn't the host.
+  public func visitedHost(_ host: String, before date: Date) throws -> Bool {
+    let key = host.lowercased()
+    let escaped = key.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%")
+      .replacingOccurrences(of: "_", with: "\\_")
+    var exact: [String] = []
+    var ported: [String] = []
+    for scheme in ["http", "https"] {
+      for www in ["", "www."] {
+        let origin = "\(scheme)://\(www)\(escaped)"
+        exact += [origin, origin + "/%", origin + "?%", origin + "#%"]
+        ported.append(origin + ":%")
+      }
+    }
+    func matching(_ patterns: [String]) -> (String, StatementArguments) {
+      let matches = patterns.map { _ in "historyItem.url LIKE ? ESCAPE '\\'" }.joined(separator: " OR ")
+      var arguments: [(any DatabaseValueConvertible)?] = [date]
+      arguments += patterns.map { $0 as (any DatabaseValueConvertible)? }
+      return ("historyVisit.visitedAt < ? AND (\(matches))", StatementArguments(arguments))
+    }
+    return try database.writer.read { db in
+      let (exactWhere, exactArguments) = matching(exact)
+      if try Bool.fetchOne(db, sql: """
+        SELECT 1 FROM historyVisit JOIN historyItem ON historyItem.id = historyVisit.itemId WHERE \(exactWhere) LIMIT 1
+        """, arguments: exactArguments) == true { return true }
+      // With a port (`http://127.0.0.1:8123/`): what follows the colon could be a user name's password instead
+      // (`github.com:x@evil.io`), so each address is read whole and its host compared.
+      let (portedWhere, portedArguments) = matching(ported)
+      let urls = try String.fetchAll(db, sql: """
+        SELECT DISTINCT historyItem.url FROM historyVisit JOIN historyItem ON historyItem.id = historyVisit.itemId
+        WHERE \(portedWhere) LIMIT 20
+        """, arguments: portedArguments)
+      return urls.contains { url in
+        guard let parts = URLComponents(string: url), parts.user == nil, parts.password == nil, parts.port != nil,
+              var found = parts.host?.lowercased() else { return false }
+        if found.hasPrefix("www.") { found.removeFirst(4) }
+        return found == key || "www." + found == key
+      }
+    }
+  }
+
   public func item(for url: URL) throws -> HistoryItemRecord? {
     try database.writer.read { db in try HistoryItemRecord.filter(Column("url") == url.absoluteString).fetchOne(db) }
   }

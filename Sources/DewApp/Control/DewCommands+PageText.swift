@@ -19,7 +19,8 @@ extension DewCommands {
     let keepHidden = args.has("all-text")
     let options: [String: Any] = ["format": format.rawValue, "all": keepHidden, "full": args.has("full"), "selector": selector ?? NSNull()]
     return try await answering(page) { [self] in
-      guard let result = try await evaluate(browser, "\(Self.pageReadScript)(\(Self.json(options)))") as? [String: Any] else {
+      // In Dew's isolated world: a `--selector` is Dew Agent's words, and the page's own scripts mustn't see it.
+      guard let result = try await evaluateInDewWorld(browser, "\(Self.pageReadScript)(\(Self.json(options)))") as? [String: Any] else {
         throw Failure("the page has no document yet")
       }
       if let failure = result["error"] as? String { throw Failure(failure == "selector" ? "nothing matches \(selector ?? "")" : failure) }

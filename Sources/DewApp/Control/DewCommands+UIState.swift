@@ -198,6 +198,8 @@ extension DewCommands {
     let name = String(describing: Swift.type(of: window))
     // A popover's shadow window (`DewBubbleShadowWindow`, with our glass) is part of its popover.
     if ["Menu", "Tooltip", "StatusBar", "ToolTip", "Shadow"].contains(where: name.contains) { return nil }
+    // Dew's list on a card only the person answers (Dew Agent's site card's Allow once): not agents' to see.
+    if window.identifier == DewMenuList.hiddenWindow { return nil }
     if name.contains("Popover") { return "popover" }
     if window is NSOpenPanel { return "open panel" }
     if window is NSSavePanel { return "save panel" }

@@ -33,10 +33,14 @@ final class DewCommands {
   /// refuse to turn on under it, and what they refused is added to the command's answer.
   func asAgentInput(_ body: () async throws -> Output) async throws -> Output {
     AgentInput.refused = nil
+    WindowInput.forgetQueuedMouseUps()
     var output = try await AgentInput.during { () async throws -> Output in
       let output = try await body()
-      // A posted mouse-up is handled on the run loop's next pass: still under the mark.
+      // A posted mouse-up is handled on the run loop's next pass: still under the mark. A control acts on it, so the
+      // answer waits for every one this command posted (up to a second), and a switch it pressed can say it refused.
       await WindowInput.settle(0.05)
+      for _ in 0..<50 where WindowInput.ownMouseUpsQueued > 0 { await WindowInput.settle(0.02) }
+      await WindowInput.settle(0.02)
       return output
     }
     if let refused = AgentInput.refused {

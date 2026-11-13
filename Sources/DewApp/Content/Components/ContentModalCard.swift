@@ -12,6 +12,17 @@ struct ContentModalButton: Identifiable {
   var shortcutEnabled = true
   /// The button's accessibility and E2E id when it isn't `promptModal.button.<title>` (an agent's question's).
   var testID: String?
+  /// More ways to answer, in Dew's list (`dewMenuList`) under an arrow joined to the button (a split button: Dew Agent's
+  /// site card's Allow, with "Allow once").
+  var more: [DewMenuItem] = []
+  /// What VoiceOver calls the arrow.
+  var moreLabel = "More options"
+  /// The answers are the person's alone: the arrow refuses to open for input another agent delivers (`AgentInput`),
+  /// saying this, and its list is hidden from `dew ui state`. Its rows' actions refuse on their own.
+  var morePersonOnly: String?
+  var toolTip: String?
+  /// What VoiceOver adds after the title ("for the rest of this chat").
+  var hint: String?
   var action: () -> Void
 
   var triggerShortcuts: [String] {
@@ -23,6 +34,15 @@ struct ContentModalButton: Identifiable {
     default: return []
     }
   }
+}
+
+/// A switch under a card's buttons, as a Settings row: its words on the left, Dew's small switch on the right (Dew Agent's
+/// site card: "Let auto mode decide sites").
+struct ContentModalSwitch {
+  var title: String
+  var isOn: Binding<Bool>
+  var testID: String
+  var toolTip: String?
 }
 
 /// The standard alert/dialog template, skinny variant:
@@ -49,6 +69,8 @@ struct ContentModalCard<Content: View>: View {
   /// The title in two lines at most, set smaller before it would be cut (Dew Agent's cards, whose names are shortened to
   /// fit and shown whole under it). Off: it wraps in full, as a page's prompt naming its site must.
   var titleFits = false
+  /// A switch row under the buttons (Dew Agent's site card: "Let auto mode decide sites").
+  var footer: ContentModalSwitch?
   @ViewBuilder var content: () -> Content
 
   var body: some View {
@@ -85,6 +107,7 @@ struct ContentModalCard<Content: View>: View {
           }
         }
       }
+      if let footer { ContentModalSwitchRow(row: footer) }
     }
     .padding(.vertical, 20)
     .padding(.horizontal, 20)
@@ -192,6 +215,23 @@ struct ContentModalPageContent: View {
   }
 }
 
+/// `ContentModalSwitch`: a Settings switch row (`SettingsToggle`) in its card, under the buttons.
+struct ContentModalSwitchRow: View {
+  let row: ContentModalSwitch
+  /// A refused turn-on (`isOn` reads off again): the switch is drawn anew, so it doesn't stay on.
+  @State private var redraw = 0
+
+  var body: some View {
+    SettingsToggle(row.title, testID: row.testID, isOn: Binding(get: { row.isOn.wrappedValue }, set: { on in
+      row.isOn.wrappedValue = on
+      if on != row.isOn.wrappedValue { redraw += 1 }
+    }))
+    .id(redraw)
+    .settingsCard()
+    .modifier(ContentModalToolTip(text: row.toolTip))
+  }
+}
+
 /// `ModalView.ActionButton` (skinny): full width (min 200), optional 15 pt icon, one-line title, key-cap hints
 /// ("return" / "esc" always for main / cancel, others on hover) mirrored invisibly on the left to keep the title
 /// centred. Keyboard triggering is done by the presenting view's key monitor.
@@ -202,6 +242,9 @@ struct ContentModalActionButton: View {
   /// Off where there's no room for them (`ContentModalCard.buttonsSideBySide` in the narrowest panel).
   var showsShortcuts = true
   @State private var hovering = false
+  @State private var showingMore = false
+  /// When the list last closed, so the click on the arrow that closed it from outside doesn't open it again.
+  @State private var moreClosedAt: Date?
 
   @ViewBuilder
   private var shortcuts: some View {
@@ -215,37 +258,153 @@ struct ContentModalActionButton: View {
   }
 
   var body: some View {
-    Button(action: button.action) {
-      HStack(spacing: 0) {
-        shortcuts
-          .opacity(0)
-          .padding(.trailing, 5)
-          .frame(minWidth: 0, idealWidth: 0)  // only centres the title: not part of what the button needs
-          .layoutPriority(-1)
-
-        Spacer(minLength: 0)
-
-        if let icon = button.icon {
-          ContentIconPrime(icon: .icon(icon), font: .system(size: 12), size: 15)
-            .frame(width: 20, height: 15)
-        }
-
-        Text(button.title)
-          .lineLimit(1)
-
-        Spacer(minLength: 0)
-
-        shortcuts
-          .padding(.leading, 5)
-      }
-      .frame(maxWidth: .infinity)
+    if button.more.isEmpty {
+      Button(action: button.action) { label }
+        .frame(minWidth: minWidth, maxWidth: .infinity)
+        .buttonStyle(ActionButtonStyle(button.role))
+        // Pointer action: none — the hover look
+        .onHover { hovering = $0 }
+        .modifier(ContentModalToolTip(text: button.toolTip, hint: button.hint))
+        .accessibilityIdentifier(id)
+        .e2eFrame(id)
+    } else {
+      split
     }
+  }
+
+  private var id: String { button.testID ?? "promptModal.button.\(button.title)" }
+
+  private var label: some View {
+    HStack(spacing: 0) {
+      shortcuts
+        .opacity(0)
+        .padding(.trailing, 5)
+        .frame(minWidth: 0, idealWidth: 0)  // only centres the title: not part of what the button needs
+        .layoutPriority(-1)
+
+      Spacer(minLength: 0)
+
+      if let icon = button.icon {
+        ContentIconPrime(icon: .icon(icon), font: .system(size: 12), size: 15)
+          .frame(width: 20, height: 15)
+      }
+
+      Text(button.title)
+        .lineLimit(1)
+
+      Spacer(minLength: 0)
+
+      shortcuts
+        .padding(.leading, 5)
+    }
+    .frame(maxWidth: .infinity)
+  }
+
+  /// A split button (2026-11-17): the answer and an arrow with the others in Dew's list, one rounded shape with
+  /// no gap, two buttons. The answer takes the width, the arrow 32 pt, a thin white line between them; each part
+  /// darkens alone under the pointer and while pressed, the arrow too while its list is open.
+  private var split: some View {
+    HStack(spacing: 0) {
+      Button(action: button.action) { label }
+        .buttonStyle(ContentModalSplitPartStyle(role: button.role, horizontalPadding: 15))
+        // Pointer action: none — the hover look
+        .onHover { hovering = $0 }
+        .modifier(ContentModalToolTip(text: button.toolTip, hint: button.hint))
+        .accessibilityIdentifier(id)
+        .e2eFrame(id)
+      Button(action: openMore) {
+        Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).frame(width: 32)
+      }
+      .buttonStyle(ContentModalSplitPartStyle(role: button.role, horizontalPadding: 0, held: showingMore))
+      .frame(width: 32)
+      .overlay(alignment: .leading) {
+        Rectangle().fill(.white.opacity(0.45)).frame(width: 1).padding(.vertical, 8).allowsHitTesting(false)
+      }
+      // Dew's list, not AppKit's menu: with Dew in the background, `dew ui click` here is refused, not listed.
+      .opensMenu()
+      .dewMenuList(isPresented: Binding(get: { showingMore }, set: { shown in
+        if !shown, showingMore { moreClosedAt = Date() }
+        showingMore = shown
+      }), items: button.more, id: "\(id).list", label: button.moreLabel,
+                   hiddenFromAgents: button.morePersonOnly != nil)
+      .accessibilityLabel(button.moreLabel)
+      .accessibilityIdentifier("\(id).more")
+      .e2eFrame("\(id).more")
+    }
+    .fixedSize(horizontal: false, vertical: true)
+    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     .frame(minWidth: minWidth, maxWidth: .infinity)
-    .buttonStyle(ActionButtonStyle(button.role))
-    // Pointer action: none — the hover look
-    .onHover { hovering = $0 }
-    .accessibilityIdentifier(button.testID ?? "promptModal.button.\(button.title)")
-    .e2eFrame(button.testID ?? "promptModal.button.\(button.title)")
+    .e2eFrame("\(id).split")
+  }
+
+  /// The arrow: opens its list, or closes it when it's open (a click outside closes it too).
+  private func openMore() {
+    if showingMore {
+      showingMore = false
+      return
+    }
+    // The press on the arrow closed the open list (a click outside it, `DewPopover`): it stays closed.
+    if let moreClosedAt, Date().timeIntervalSince(moreClosedAt) < 0.3 { return }
+    if let refusal = button.morePersonOnly, AgentInput.refuse(refusal) { return }
+    DewToolTipCenter.shared.dismissAll()
+    showingMore = true
+  }
+}
+
+/// One part of `ContentModalActionButton`'s split button: the role's fill and type (`ActionButtonStyle`) as a plain
+/// rectangle (the pair is rounded as one), darker while the pointer is over it and darker still while pressed, in both
+/// appearances; no press scale, which would pull the parts apart.
+private struct ContentModalSplitPartStyle: ButtonStyle {
+  let role: ActionButtonStyle.Role
+  let horizontalPadding: CGFloat
+  /// Drawn pressed (the arrow while its list is open).
+  var held = false
+
+  func makeBody(configuration: Configuration) -> some View {
+    ContentModalSplitPart(configuration: configuration, role: role, horizontalPadding: horizontalPadding, held: held)
+      .dewButtonPointer()
+  }
+}
+
+private struct ContentModalSplitPart: View {
+  @Environment(Palette.self) private var palette
+  let configuration: ButtonStyleConfiguration
+  let role: ActionButtonStyle.Role
+  let horizontalPadding: CGFloat
+  let held: Bool
+  @State private var hovered = false
+
+  var body: some View {
+    let colors = ActionButtonStyle.colors(for: role, background: palette.background, accent: palette.accent)
+    let fill = configuration.isPressed || held ? colors.background.darken(by: 14, invertInDarkMode: false)
+      : hovered ? colors.background.darken(by: 7, invertInDarkMode: false) : colors.background
+    configuration.label
+      .font(.system(size: 13, weight: .semibold))
+      .foregroundStyle(hovered ? colors.hoveredForeground : colors.foreground)
+      .padding(.horizontal, horizontalPadding)
+      .padding(.vertical, 12)
+      .frame(maxHeight: .infinity)
+      .background(Rectangle().fill(fill))
+      .contentShape(Rectangle())
+      // Pointer action: none — the hover look
+      .onHover { hovered = $0 }
+      .animation(.interactiveSpring(), value: hovered)
+  }
+}
+
+/// Dew's tooltip above a card's control, when it has one, which VoiceOver hears as its hint unless it has its own.
+private struct ContentModalToolTip: ViewModifier {
+  let text: String?
+  var hint: String?
+
+  func body(content: Content) -> some View {
+    if let hint {
+      content.dewToolTip(text.map { [DewToolTip($0)] } ?? [], side: .above).accessibilityHint(Text(verbatim: hint))
+    } else if let text {
+      content.dewToolTip(text, side: .above)
+    } else {
+      content
+    }
   }
 }
 
