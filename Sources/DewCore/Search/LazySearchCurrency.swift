@@ -6,8 +6,8 @@ import Foundation
 /// ("kr", or "dollars" on a Mac set to a region with its own dollar) and a currency the table lacks get no answer.
 extension LazySearchLocalAnswer {
   /// A currency's names and symbols as people type them: `main` is what it means, unless the Mac's region uses one of
-  /// `also` (a Canadian's "$" is CAD) or `conflicts` (a Taiwanese "$" is TWD, which the table lacks: no answer). No
-  /// `main`: it needs the region to say which.
+  /// `also` or `conflicts` (a Canadian's "$" is CAD, a Taiwanese "$" TWD), which it means then, or nothing when the
+  /// table lacks it (a Jamaican "$"). No `main`: it needs the region to say which ("dinars").
   struct CurrencyName {
     var main: String?
     var also: [String] = []
@@ -22,6 +22,10 @@ extension LazySearchLocalAnswer {
   static let pound = CurrencyName(main: "GBP", conflicts: ["EGP", "LBP", "SYP", "SDG", "SSP", "GIP", "FKP"])
   static let rupee = CurrencyName(main: "INR", conflicts: ["PKR", "LKR", "NPR", "MUR", "SCR"])
   static let peso = CurrencyName(main: "MXN", also: ["PHP"], conflicts: otherPesos)
+  static let dirham = CurrencyName(main: "AED", also: ["MAD"])
+  static let riyal = CurrencyName(main: "SAR", also: ["QAR", "OMR"], conflicts: ["YER", "IRR"])
+  static let dinar = CurrencyName(also: ["KWD", "BHD", "JOD", "IQD", "DZD", "TND", "RSD", "LYD"])
+  static let shilling = CurrencyName(also: ["KES", "TZS", "UGX", "SOS"])
   static let krone = CurrencyName(also: ["NOK", "DKK"])
 
   static let currencyNames: [String: CurrencyName] = {
@@ -70,6 +74,38 @@ extension LazySearchLocalAnswer {
     add("HUF", ["forint", "forints", "hungarian forint"])
     add("CZK", ["kč", "koruna", "czech koruna"])
     add("RON", ["leu", "lei", "romanian leu"])
+    // The currencies from the pegs, Norges Bank, the National Bank of Kazakhstan and HMRC (2026-11-12).
+    add(dirham, ["dirham", "dirhams", "dhs"])
+    add("AED", ["uae dirham", "uae dirhams", "emirati dirham", "emirati dirhams"])
+    add("MAD", ["moroccan dirham", "moroccan dirhams"])
+    add(riyal, ["riyal", "riyals", "rial", "rials"])
+    add("SAR", ["saudi riyal", "saudi riyals"])
+    add("QAR", ["qatari riyal", "qatari riyals"])
+    add("OMR", ["omani rial", "omani rials"])
+    add(dinar, ["dinar", "dinars"])
+    add("KWD", ["kuwaiti dinar", "kuwaiti dinars"])
+    add("BHD", ["bahraini dinar", "bahraini dinars"])
+    add("JOD", ["jordanian dinar", "jordanian dinars"])
+    add(shilling, ["shilling", "shillings"])
+    add("KES", ["kenyan shilling", "kenyan shillings"])
+    add("TWD", ["nt$", "new taiwan dollar", "new taiwan dollars", "taiwan dollar", "taiwan dollars"])
+    add("VND", ["₫", "dong", "vietnamese dong"])
+    add("PKR", ["pakistani rupee", "pakistani rupees"])
+    add("LKR", ["sri lankan rupee", "sri lankan rupees"])
+    add("BDT", ["৳", "taka"])
+    add("KZT", ["₸", "tenge"])
+    add("NGN", ["₦", "naira"])
+    add("GHS", ["₵", "cedi", "cedis"])
+    add("UAH", ["₴", "hryvnia", "hryvnias", "hryvnya"])
+    add("EGP", ["egyptian pound", "egyptian pounds"])
+    add("ARS", ["argentine peso", "argentine pesos", "argentinian peso", "argentinian pesos"])
+    add("CLP", ["chilean peso", "chilean pesos"])
+    add("COP", ["colombian peso", "colombian pesos"])
+    add("PEN", ["s/", "sol", "soles", "peruvian sol", "peruvian soles"])
+    add("GEL", ["₾", "lari"])
+    add("AMD", ["֏", "dram", "drams"])
+    add("MMK", ["kyat", "kyats"])
+    add("XOF", ["cfa franc", "cfa francs"])
     return names
   }()
 
@@ -82,10 +118,10 @@ extension LazySearchLocalAnswer {
     guard let named = currencyNames[word] else { return nil }
     let region = locale.currency?.identifier
     let code: String?
-    if let region, region == named.main || named.also.contains(region) {
+    // The region's own currency of that name when it's one (the table having it, else no answer: a Taiwanese "$" is
+    // TWD), else the name's usual one.
+    if let region, region == named.main || named.also.contains(region) || named.conflicts.contains(region) {
       code = region
-    } else if let region, named.conflicts.contains(region) {
-      code = nil
     } else {
       code = named.main
     }
@@ -96,9 +132,7 @@ extension LazySearchLocalAnswer {
   /// `normalizedNumbers`). The amount and its currency on the left, in either order; in, to, into or as; a currency on
   /// the right.
   static func currency(_ q: String, rates: CurrencyRates?, locale: Locale, now: Date) -> LazySearchLocalAnswer? {
-    // Rates a month old (a Mac offline that long) answer nothing: the date on the row wouldn't make them right.
-    guard let rates, let day = rates.day, now.timeIntervalSince(day) < maxAge,
-          let match = currencyPattern.firstMatch(in: q, range: NSRange(q.startIndex..., in: q)),
+    guard let rates, let match = currencyPattern.firstMatch(in: q, range: NSRange(q.startIndex..., in: q)),
           let leftRange = Range(match.range(at: 1), in: q), let rightRange = Range(match.range(at: 2), in: q) else { return nil }
     let left = String(q[leftRange]), right = String(q[rightRange]).trimmingCharacters(in: .whitespaces)
     guard let number = amountPattern.firstMatch(in: left, range: NSRange(left.startIndex..., in: left)),
@@ -108,6 +142,15 @@ extension LazySearchLocalAnswer {
     guard !name.isEmpty, !name.contains(where: \.isNumber), let from = currencyCode(name, rates: rates, locale: locale),
           let to = currencyCode(right, rates: rates, locale: locale), from != to,
           let converted = rates.convert(amount, from: from, to: to), converted.isFinite, converted < 1e15 else { return nil }
+    // Each currency's source (the ECB's, a central bank's, an official peg), and their older day. Rates a month old (a
+    // Mac offline that long) answer nothing: the date on the row wouldn't make them right.
+    var cited: [(key: String, source: CurrencyRates.Source)] = []
+    for each in [rates.source(of: from), rates.source(of: to)] where !cited.contains(where: { $0.key == each.key }) {
+      cited.append(each)
+    }
+    guard let day = cited.compactMap({ CurrencyRates.day($0.source.date) }).min(), now.timeIntervalSince(day) < maxAge else {
+      return nil
+    }
 
     let money = NumberFormatter()
     money.locale = locale
@@ -149,7 +192,14 @@ extension LazySearchLocalAnswer {
     long.setLocalizedDateFormatFromTemplate("dMMMMy")
     let typed = "\(amountShown) \(from)"
     let question = age > Self.staleAfterDays ? "\(typed) · rates from \(short.string(from: day))" : typed
-    let note = "Rates from the \(rates.sourceName), \(long.string(from: day))"
+    // "Rates from the European Central Bank, November 12, 2026, and the Central Bank of the UAE's peg of 3.6725 AED to
+    // the US dollar": each source as it names itself (the table's own with "the"), a peg without a day.
+    let named = cited.map { key, source -> String in
+      let name = key == rates.source ? "the \(source.name)" : source.name
+      if CurrencyRates.isPeg(key) { return name }
+      return "\(name), \(CurrencyRates.day(source.date).map { long.string(from: $0) } ?? source.date)"
+    }
+    let note = "Rates from " + named.joined(separator: ", and ")
     return LazySearchLocalAnswer(kind: .currency, value: shown, question: question, copyText: copy,
                                  spoken: "\(shown), \(question). \(note).", note: note)
   }

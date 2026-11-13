@@ -164,6 +164,30 @@ extension UISuites {
       app.colorScheme = previousScheme
       try await E2EDew.mock(ctx, "POST", "/__mock/rates", body: ["date": today])
       _ = await backend.currencyRates.refreshIfDue(force: true)
+
+      // Beyond the ECB's: a pegged currency and a central bank's, each naming its source in the tooltip.
+      for (text, name, cites) in [("100 usd in aed", "peg", "Central Bank of the UAE's peg of 3.6725 AED to the US dollar"),
+                                  ("1000 twd in usd", "central-bank", "Norges Bank, ")] {
+        system.env.modals.dismiss()
+        try await ctx.waitUntil("closed", timeout: 3) { system.currentLazySearchModel == nil }
+        for toast in app.toasts.toasts { app.toasts.dismiss(id: toast.id) }
+        system.env.presentLazySearch()
+        try await ctx.waitUntil("command bar open: \(text)", timeout: 3) { system.currentLazySearchModel != nil }
+        let more = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
+        more.searchText = text
+        try await ctx.waitUntil("\(text): the conversion first", timeout: 3) {
+          if case .copyAnswer = more.flatOptions.first?.action { return true }
+          return false
+        }
+        let credit = more.flatOptions.first?.credit ?? ""
+        ctx.expect(credit.contains(cites), "\(text): the credit names its source: \(credit)")
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.colorScheme = scheme
+          await ctx.sleep(0.5)
+          ctx.capture(w, "lazy-search-answer-currency-\(name)-\(scheme.rawValue)")
+        }
+        app.colorScheme = previousScheme
+      }
     }
 
     s.test("lazy search: each kind of answer shows on its row, light and dark", timeout: 60, requires: [.shellDriver, .commandDriver]) { ctx in

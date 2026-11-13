@@ -16,12 +16,33 @@ public struct CurrencyRates: Codable, Equatable, Sendable {
   public var rates: [String: Double]
   /// When the server fetched them (milliseconds since 1970).
   public var fetchedAt: Double
+  /// The currencies that aren't `source`'s: each one's source (`sources`' key), a central bank's day or an official peg.
+  public var currencySources: [String: String]?
+  public var sources: [String: Source]?
+
+  /// Where a currency's rate is from, cited as "Rates from <name>" with its day (a peg's day is the ECB's, whose rate
+  /// for the anchor it goes through).
+  public struct Source: Codable, Equatable, Sendable {
+    public var name: String
+    public var url: String?
+    public var date: String
+    public init(name: String, url: String? = nil, date: String) { self.name = name; self.url = url; self.date = date }
+  }
 
   public init(source: String, sourceName: String, sourceURL: String? = nil, date: String, base: String, rates: [String: Double],
-              fetchedAt: Double) {
+              fetchedAt: Double, currencySources: [String: String]? = nil, sources: [String: Source]? = nil) {
     self.source = source; self.sourceName = sourceName; self.sourceURL = sourceURL; self.date = date; self.base = base
-    self.rates = rates; self.fetchedAt = fetchedAt
+    self.rates = rates; self.fetchedAt = fetchedAt; self.currencySources = currencySources; self.sources = sources
   }
+
+  /// `code`'s source's key and description: its own when it has one, else the table's (the ECB's).
+  public func source(of code: String) -> (key: String, source: Source) {
+    if let key = currencySources?[code], let source = sources?[key] { return (key, source) }
+    return (self.source, Source(name: sourceName, url: sourceURL, date: date))
+  }
+
+  /// Whether a source is an official peg (its rate doesn't change day to day; its day is the ECB's).
+  public static func isPeg(_ key: String) -> Bool { key.hasPrefix("peg:") }
 
   /// Units of `code` per one `base`: the base itself is 1; nil for a currency the table doesn't have.
   public func rate(_ code: String) -> Double? { code == base ? 1 : rates[code].flatMap { $0 > 0 ? $0 : nil } }
@@ -36,7 +57,10 @@ public struct CurrencyRates: Codable, Equatable, Sendable {
   public var shortName: String { source == "ecb" ? "ECB" : sourceName }
 
   /// `date` as a day (noon UTC, so it's the same day in every time zone the Mac may be in), nil when it isn't one.
-  public var day: Date? {
+  public var day: Date? { Self.day(date) }
+
+  /// A YYYY-MM-DD day at noon UTC.
+  public static func day(_ date: String) -> Date? {
     let parts = date.split(separator: "-").compactMap { Int($0) }
     guard parts.count == 3 else { return nil }
     var utc = Calendar(identifier: .gregorian)

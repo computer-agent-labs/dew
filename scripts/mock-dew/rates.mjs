@@ -10,7 +10,12 @@ const DAY = {source: 'ecb', sourceName: 'European Central Bank',
              sourceURL: 'https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html',
              date: null, base: 'EUR',
              rates: {USD: 1.0832, JPY: 165.42, GBP: 0.84115, CHF: 0.9398, CAD: 1.5123, AUD: 1.6512, CNY: 7.7341, INR: 91.3415,
-                     KRW: 1512.37, SEK: 11.452, NOK: 11.7065, DKK: 7.4589, MXN: 21.6894, BRL: 6.2147}};
+                     KRW: 1512.37, SEK: 11.452, NOK: 11.7065, DKK: 7.4589, MXN: 21.6894, BRL: 6.2147,
+                     // Beyond the ECB's (`combine`): a peg and a central bank's.
+                     AED: 3.6725 * 1.0832, TWD: 34.4},
+             currencySources: {AED: 'peg:AED', TWD: 'norges'},
+             sources: {'peg:AED': {name: 'the Central Bank of the UAE\'s peg of 3.6725 AED to the US dollar', url: 'https://www.centralbank.ae/'},
+                       norges: {name: 'Norges Bank', url: 'https://www.norges-bank.no/en/topics/Statistics/exchange_rates/'}}};
 
 export function createRatesRoutes(ctx) {
   const {sendJSON, sendError, state} = ctx;
@@ -31,7 +36,11 @@ export function createRatesRoutes(ctx) {
       // The day's table until a test changes it (a reset of the mock's state brings it back).
       const day = state.rates === undefined ? DAY : state.rates;
       if (!day) return sendError(res, 503, 'not_ready', 'Currency rates aren\'t available yet.');
-      return sendJSON(res, 200, {...day, date: day.date || new Date().toISOString().slice(0, 10), fetchedAt: Date.now()});
+      // Every source's day is the table's (today, or what a test posted).
+      const date = day.date || new Date().toISOString().slice(0, 10);
+      const ecb = {name: day.sourceName, url: day.sourceURL, date};
+      const sources = Object.fromEntries(Object.entries(day.sources || {}).map(([k, s]) => [k, {...s, date}]));
+      return sendJSON(res, 200, {...day, date, sources: {ecb, ...sources}, fetchedAt: Date.now()});
     }
     return false;
   };
