@@ -109,7 +109,7 @@ final class TabListNSTableView: NSTableView {
   /// (`TabListController.setWorkspace`: the list swaps its rows and scrolls to the active page, then prepares the rows
   /// in view once).
   var holdsContent = false
-  override var visibleRect: NSRect { holdsContent ? .zero : super.visibleRect }
+  override var visibleRect: NSRect { holdsContent && !SidebarSwitchFixes.off.contains("hide") ? .zero : super.visibleRect }
   override func prepareContent(in rect: NSRect) {
     guard !holdsContent else { return }
     super.prepareContent(in: rect)
@@ -533,7 +533,6 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard pendingSwitchScroll else { return }
     pendingSwitchScroll = false
     if container?.window != nil {
-      for table in tables { table.tile() }
       scrollToActive()
     }
     for table in tables.compactMap({ $0 as? TabListNSTableView }) where table.holdsContent {
@@ -1889,7 +1888,9 @@ enum EmptyAreaCopy {
 
 /// The workspace switch's list work, each part on unless turned off at launch to measure its share alone
 /// (`--sidebar-switch-off=reuse,scroll`, or `DEW_SIDEBAR_SWITCH_OFF=reuse,scroll`): `reuse`, the rows swapped without
-/// `reloadData` so their cells are reused; `scroll`, the list at the active page before its rows are made.
+/// `reloadData` so their cells are reused; `scroll`, the list at the active page before its rows are made. For measuring
+/// the scroll part's own cost: `hide`, the held tables keep what's in view (inserting may then make rows where the last
+/// workspace was scrolled).
 enum SidebarSwitchFixes {
   static let off: Set<String> = {
     let info = ProcessInfo.processInfo
