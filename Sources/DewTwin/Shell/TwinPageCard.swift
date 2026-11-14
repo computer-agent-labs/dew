@@ -25,6 +25,8 @@ final class TwinPageCard: NSView {
   private var errorPage: (tab: ObjectIdentifier, code: Int, view: TwinErrorPage)?
   /// A new page in incognito (PaneContent's `IncognitoNewPageView`).
   private var incognitoPage: TwinIncognitoNewPage?
+  /// Dew's own page (`DewPageView`: today only dew://unpacked-extensions), over New Page's backdrop.
+  private var dewPageView: TwinUnpackedExtensionsPage?
   /// ⌘F's bar over the page's top, under the band.
   private var findBar: TwinFindBar?
   /// "Still waiting for <host>…" over a page that hasn't committed for 20 s (not while it's stuck or crashed).
@@ -221,6 +223,12 @@ final class TwinPageCard: NSView {
       (agentPoint, contentInClip, motion), (suggestions, contentInClip, motion), (agentPage, inside, motion),
     ]
     for case let (view?, frame, animation) in moving { TwinLayerMotion.set(view, frame: frame, animation: animation) }
+    // Dew's own page keeps its size and is cut back behind a Peek (`peekCutBack`: a clip, on the Peek's spring).
+    if let dewPageView {
+      TwinLayerMotion.set(dewPageView, frame: inside, animation: motion)
+      dewPageView.setTopInset(bandHeight, animation: motion)
+      dewPageView.cut(inset: peekInset, radius: contentRadius, animation: peekMotion)
+    }
     // The cover: from the band's edge down (`.padding(.top, topInset)`), square as today's.
     let coverFrame = CGRect(x: 0, y: bandHeight, width: inside.width, height: max(0, inside.height - bandHeight))
     TwinLayerMotion.set(cover, frame: coverFrame, animation: motion)
@@ -411,9 +419,9 @@ final class TwinPageCard: NSView {
   }
 
   /// PaneContent's `page` for a new page (or none): the backdrop, or in incognito its own new page (not built yet).
-  private func showNewPage(_ shown: Bool) {
-    let wanted = shown && !app.palette.incognito
-    if shown, app.palette.incognito {
+  private func showNewPage(_ shown: Bool, dewPage: Bool = false) {
+    let wanted = shown && (dewPage || !app.palette.incognito)
+    if shown, !dewPage, app.palette.incognito {
       let view = incognitoPage ?? {
         let view = TwinIncognitoNewPage()
         addSubview(view, positioned: .below, relativeTo: cover)
@@ -428,7 +436,8 @@ final class TwinPageCard: NSView {
     }
     if wanted, newPage == nil {
       let view = TwinNewPage(app: app)
-      addSubview(view, positioned: .below, relativeTo: cover)
+      // Under Dew's own page when one shows (the backdrop is under it in today's ZStack).
+      addSubview(view, positioned: .below, relativeTo: dewPageView ?? cover)
       newPage = view
       view.place(CGRect(origin: .zero, size: bounds.size), cornerRadius: contentRadius, animation: nil)
     } else if !wanted, let view = newPage {
@@ -437,17 +446,39 @@ final class TwinPageCard: NSView {
     }
   }
 
+  /// PaneContent's `page` for one of Dew's own pages: `DewPageView` over New Page's backdrop, under the band
+  /// (`.padding(.top, topInset)`), cut back behind a Peek as the backdrop is.
+  private func showDewPage(_ page: DewPage?) {
+    guard page == .unpackedExtensions, let extensions = app.commandSystem?.extensions else {
+      dewPageView?.removeFromSuperview()
+      dewPageView = nil
+      return
+    }
+    let view = dewPageView ?? {
+      let view = TwinUnpackedExtensionsPage(app: app, system: extensions)
+      addSubview(view, positioned: .below, relativeTo: cover)
+      dewPageView = view
+      return view
+    }()
+    view.frame = CGRect(origin: .zero, size: bounds.size)
+    view.setTopInset(bandHeight, animation: nil)
+    view.cut(inset: peekInset, radius: contentRadius, animation: nil)
+  }
+
   /// BrowserHostView's `updateBrowser`.
   private func updatePage(animated: Bool) {
     updateGeneration &+= 1
     let generation = updateGeneration
     container.layer?.cornerRadius = contentRadius
     if let report = reportLayer as? any PageReportOverlay, report.followedTab !== tab { report.follow(tab) }
-    guard let tab, !tab.isNewPage else {
+    // A New Page or one of Dew's own pages (`isNativePage`): drawn here, never loaded in the engine.
+    guard let tab, !tab.isNativePage else {
       container.show(nil, frame: contentInClip)
       poppedOut?.removeFromSuperview()
       poppedOut = nil
-      showNewPage(true)
+      // Dew's own page sits on New Page's backdrop, in incognito too (`NewPageBackgroundView`).
+      showNewPage(true, dewPage: tab?.dewPage != nil)
+      showDewPage(tab?.dewPage)
       findBar?.removeFromSuperview()
       findBar = nil
       slowPage?.removeFromSuperview()
@@ -474,6 +505,7 @@ final class TwinPageCard: NSView {
       return
     }
     showNewPage(false)
+    showDewPage(nil)
     showFindBar(tab)
     let away = tab.liveState.miniWindowID != nil || tab.liveState.inFullscreenWindow
     if away {

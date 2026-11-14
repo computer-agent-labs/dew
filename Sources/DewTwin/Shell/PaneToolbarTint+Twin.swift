@@ -23,7 +23,7 @@ struct PaneToolbarTint: Equatable {
       self.init(color: palette.titleBar, colorScheme: .dark, palette: palette)
       return
     }
-    if let live = tab?.liveState, tab?.isNewPage == false {
+    if let live = tab?.liveState, tab?.isNativePage == false {
       if live.miniWindowID != nil || live.loadState.error != nil {
         self = .frame(palette)
         return
@@ -42,7 +42,7 @@ struct PaneToolbarTint: Equatable {
         return
       }
     }
-    if tab?.isNewPage ?? true {
+    if tab?.isNativePage ?? true {
       let look = NewPageLook.look(palette)
       self.init(color: .clear, colorScheme: look.prefersLightScheme ? .light : .dark)
       let box = CGSize(width: 16, height: 10)
