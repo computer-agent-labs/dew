@@ -170,7 +170,7 @@ public final class MaxGlassBackdrop {
 
 /// Measurement only (`--dew-glass-test=closetrace`): times each command-bar close from the key to Core Animation's
 /// commit, and counts the shell's root layouts in between, as one `MaxGlass: close …` line (ms after the key event's own
-/// timestamp). It splits the opaque window's 15-20 ms late close into key → handler → layout → commit; the first changed frame comes from the screen capture.
+/// timestamp). It splits the opaque window's 15-20 ms late close into key → handler → layout/display → commit; the first changed frame comes from the screen capture.
 @MainActor public enum MaxGlassCloseTrace {
   public static var enabled: Bool { MaxGlass.tests.contains("closetrace") }
   private static var keyAt: TimeInterval?
@@ -189,9 +189,11 @@ public final class MaxGlassBackdrop {
     marks = ["handler=+" + since(CACurrentMediaTime())]
     layouts = 0
     layoutMs = 0
-    CATransaction.addCommitHandler({ MainActor.assumeIsolated { mark("preLayout") } }, forPhase: .preLayout)
-    CATransaction.addCommitHandler({ MainActor.assumeIsolated { mark("preCommit") } }, forPhase: .preCommit)
-    CATransaction.addCommitHandler({ MainActor.assumeIsolated { mark("postCommit"); finish() } }, forPhase: .postCommit)
+    // Core Animation commits this turn's implicit transaction from a before-waiting run-loop observer at order 2000000,
+    // after AppKit's layout and display: one-shot observers on either side split layout/display from the commit.
+    once(order: 0) { mark("turnEnd") }                 // the handler's work done; AppKit's layout and display next
+    once(order: 1_999_999) { mark("preCommit") }       // layout and display done; Core Animation's commit next
+    once(order: 2_000_001) { mark("postCommit"); finish() }
   }
 
   /// A root layout pass (`RootHostingView.layout`) and its length, while a close is being traced.
@@ -199,6 +201,13 @@ public final class MaxGlassBackdrop {
     guard open else { return }
     layouts += 1
     layoutMs += ms
+  }
+
+  private static func once(order: CFIndex, _ body: @escaping @MainActor () -> Void) {
+    let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, order) { _, _ in
+      MainActor.assumeIsolated { body() }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
   }
 
   private static func mark(_ name: String) { if open { marks.append("\(name)=+" + since(CACurrentMediaTime())) } }
