@@ -1,7 +1,7 @@
 import Foundation
 
-/// Help's word and value helpers, which Lazy Search, shortcuts and `dew settings` use too. Dew Agent's catalogue built from
-/// them (`HelpEntry`) is the private side's (docs/public-repo.md).
+/// Help's word helpers, which Lazy Search uses too. Dew Agent's catalogue built from them (`HelpEntry`) is
+/// the private side's (docs/public-repo.md).
 public enum HelpCatalogue {
   /// Words too common to rank by.
   static let stopWords: Set<String> = ["a", "an", "the", "to", "of", "in", "on", "for", "and", "or", "is", "it", "i", "my", "me", "how",
