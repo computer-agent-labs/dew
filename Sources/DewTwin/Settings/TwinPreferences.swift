@@ -6,8 +6,8 @@ import DewCore
 /// the accent for the chosen one on the accent at 10 %, 5 % hovered, r8), and the chosen tab's page, 784 × 470 pt, 20 pt
 /// in; 15 pt around, on the panel glass (r18) with the panel outline.
 ///
-/// Built so far: the sheet, the tabs, General, Advanced, Pages & Links and AI. Not built yet: the other tabs' pages, General's look pictures and app
-/// icons (`TwinStub`).
+/// Every tab's page is built, and the pages under them (Site Search under General, Website data under Websites, Agent
+/// access under AI).
 @MainActor
 final class TwinPreferences: NSView {
   private let env: CommandEnvironment
@@ -90,7 +90,8 @@ final class TwinPreferences: NSView {
     page?.removeFromSuperview()
     let view: NSView
     switch selected {
-    case .general: view = TwinGeneralPreferences.page(env: env, app: app)
+    case .general: view = TwinGeneralPreferences.page(env: env, app: app) { [weak self] in self?.select($0) }
+    case .siteSearch: view = TwinSiteSearchPreferences(app: app, env: env) { [weak self] in self?.select(.general) }
     case .advanced: view = TwinGeneralPreferences.advanced(env: env, app: app)
     case .pagesAndLinks: view = TwinGeneralPreferences.pagesAndLinks(env: env, app: app) { [weak self] in self?.select($0) }
     case .dewAgent:
@@ -113,9 +114,6 @@ final class TwinPreferences: NSView {
       view = TwinWebsiteDataPreferences.page(env: env, app: app) { [weak self] in self?.select(.websiteSettings(.settings)) }
     case .agentAccess:
       view = TwinAgentAccessPreferences.page(store: AgentGrantStore.current, app: app) { [weak self] in self?.select(.dewAgent) }
-    default:
-      TwinStub.notBuilt("Settings › \(selected.name)")
-      view = TwinSettingsPage(app: app, id: nil) { [TwinSettings.Group(title: nil, footer: nil, rows: [TwinSettings.Row(title: "\(self.selected.name) isn't in this build yet.")])] }
     }
     addSubview(view)
     page = view
@@ -300,10 +298,16 @@ final class TwinPreferences: NSView {
 }
 
 /// Settings › General (UI/Preferences/GeneralPreferencesView.swift's `GeneralPreferencesView`): Basics (default browser,
-/// downloads, quitting, hints), Search (the engines, the blur) and Look (the theme, animations, the top bar).
+/// downloads, quitting, hints), Search (the engines, Site Search, the blur) and Look (the theme, animations, the top bar).
 @MainActor
 enum TwinGeneralPreferences {
-  static func page(env: CommandEnvironment, app: AppState) -> NSView {
+  /// `GeneralPreferencesView.siteSearchValue`: beside Site Search's chevron, how many keywords are the person's own;
+  /// nothing while there are only the built-in ones.
+  static func siteSearchValue(_ own: Int) -> String? {
+    own == 0 ? nil : "\(own) of your own"
+  }
+
+  static func page(env: CommandEnvironment, app: AppState, navigate: @escaping (PreferencesCategory) -> Void) -> NSView {
     let ctx = env.context
     let settings = env.settings
     return TwinSettingsPage(app: app, id: "general") {
@@ -343,6 +347,11 @@ enum TwinGeneralPreferences {
           TwinSettings.Row(title: "Search engine", subtitle: "Where Lazy Search sends a search.", control: .picker(id: nil, titles: engines.map(\.displayTitle),
             selected: { engines.firstIndex(of: settings.settings.preferredSearchEngine) ?? 0 },
             pick: { settings.settings.preferredSearchEngine = engines[$0] })),
+          // `SettingsLinkRow`: on to Site Search, its own keywords' count beside the chevron.
+          TwinSettings.Row(title: "Site Search", subtitle: "Type a keyword, then Tab, to search one site: “yt” for YouTube.",
+                           control: .link(value: siteSearchValue(settings.settings.siteSearchShortcuts.count), id: "general.siteSearch") {
+                             navigate(.siteSearch)
+                           }),
           TwinSettings.Row(title: "Blur behind Lazy Search", subtitle: "Softens the page behind it, so you can focus on the search.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { settings.settings.allowBlurBehindModals },
                                             set: { settings.settings.allowBlurBehindModals = $0 })),
