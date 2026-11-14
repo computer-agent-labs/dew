@@ -430,14 +430,16 @@ final class MainWindow: NSWindow {
     shellMotionChanged?(false)
   }
 
-  // MARK: Drag regions held through a motion
+  // MARK: Drag regions held through a motion, and coalesced at rest
 
   /// AppKit rebuilds the window's drag regions (`-[NSWindow _resetDragMargins]`: which parts of the title-bar strip move
   /// the window) whenever the views there change, so on every frame of a shell motion, and each rebuild left the frame's
   /// commit waiting on WindowServer: 116 / 107 ms a side-panel toggle, 46 / 37 a split one (shell-perf).
-  /// While the shell moves they're rebuilt once, when it settles, as the cursor rects are; a mouse-down rebuilds them at
-  /// once first (`DewApplication.sendEvent`), so a click or a window drag meets the current shape. Installed for
-  /// `MainWindow` only, and only if AppKit's method is there and takes nothing; else nothing changes.
+  /// While the shell moves they're rebuilt once, when it settles, as the cursor rects are. At rest a rebuild asked for in a
+  /// turn runs once, after that turn's Core Animation commit (`scheduleDragRegionFlush`): a workspace switch asked ~1.8
+  /// times inside its turn, ~15 ms before its first frame (perf-sidebar-switch `drag.regions`). Either way a mouse-down rebuilds them at once first (`DewApplication.sendEvent`),
+  /// so a click or a window drag meets the current shape. Installed for `MainWindow` only, and only if AppKit's method is
+  /// there and takes nothing; else nothing changes. `--drag-regions-sync` rebuilds at rest at once, as before.
   static func installDragRegionHold() {
     _ = dragRegionHook
   }
@@ -450,32 +452,75 @@ final class MainWindow: NSWindow {
     let original = unsafeBitCast(method_getImplementation(method), to: Reset.self)
     let block: @convention(block) (NSWindow) -> Void = { window in
       let held = MainActor.assumeIsolated { () -> Bool in
-        guard let main = window as? MainWindow, main.holdsDragRegions else { return false }
+        guard let main = window as? MainWindow else { return false }
+        if main.holdsDragRegions {
+          main.dragRegionsStale = true
+          return true
+        }
+        guard !MainWindow.dragRegionsSyncAtRest else { return false }
         main.dragRegionsStale = true
+        main.scheduleDragRegionFlush()
         return true
       }
-      if !held { original(window, selector) }
+      if !held { MainActor.assumeIsolated { MainWindow.timedDragRegionReset(window) } }
     }
     class_addMethod(MainWindow.self, selector, imp_implementationWithBlock(block), types)
     resetDragRegions = { original($0, selector) }
   }()
 
   private static var resetDragRegions: ((NSWindow) -> Void)?
+  /// At rest, rebuild the drag regions at once when AppKit asks, as before (`--drag-regions-sync`; E2E A/B).
+  static var dragRegionsSyncAtRest = ProcessInfo.processInfo.arguments.contains("--drag-regions-sync")
   private var dragRegionsStale = false
+  /// Asked for and not rebuilt yet (E2E).
+  var dragRegionsAreStale: Bool { dragRegionsStale }
+  /// AppKit's own rebuilds of this window's drag regions so far (E2E).
+  private(set) static var dragRegionRebuilds = 0
   private var dragRegionHoldReleased = false
   private var holdsDragRegions: Bool { isShellMoving && !dragRegionHoldReleased }
+  private var dragRegionFlush: CFRunLoopObserver?
 
-  /// A mouse-down: the drag regions are rebuilt now if a motion held them, and not held again until the next motion.
+  /// One AppKit rebuild, timed as a switch part (`drag.regions`).
+  private static func timedDragRegionReset(_ window: NSWindow) {
+    guard let reset = resetDragRegions else { return }
+    let t0 = CACurrentMediaTime()
+    reset(window)
+    dragRegionRebuilds += 1
+    SwitchCost.add("drag.regions", ms: (CACurrentMediaTime() - t0) * 1000)
+  }
+
+  /// At rest: the stale regions are rebuilt once, when the main run loop is about to wait after this turn's Core Animation
+  /// commit (2,000,000), the after-commit engine sync (2,000,001) and a switch's timing (`SwitchCost`, 3,000,000), so not
+  /// before the turn's frame. A motion starting meanwhile keeps them held until it settles.
+  private func scheduleDragRegionFlush() {
+    guard dragRegionFlush == nil else { return }
+    let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 4_000_000) {
+      [weak self] _, _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.dragRegionFlush = nil
+        if !self.holdsDragRegions { self.flushDragRegions() }
+      }
+    }
+    guard let observer else {
+      flushDragRegions()
+      return
+    }
+    dragRegionFlush = observer
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+  }
+
+  /// A mouse-down: the drag regions are rebuilt now if they're stale (held by a motion, or waiting for the turn's end at
+  /// rest), and a motion's hold doesn't take them again until the next motion.
   func releaseDragRegionHold() {
-    guard isShellMoving else { return }
-    dragRegionHoldReleased = true
+    if isShellMoving { dragRegionHoldReleased = true }
     flushDragRegions()
   }
 
   private func flushDragRegions() {
     guard dragRegionsStale else { return }
     dragRegionsStale = false
-    Self.resetDragRegions?(self)
+    Self.timedDragRegionReset(self)
   }
 
   private static let motionHoldTail: TimeInterval = 0.25

@@ -920,6 +920,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: First click into the page after a reload / command bar / modal (UIFirstClickTests.swift)
       addFirstClickTests(s)
 
+      // MARK: The window's drag regions at rest (UIDragRegionTests.swift)
+      addDragRegionTests(s)
+
       // MARK: Sidebar row animations (UISidebarAnimationTests.swift)
       addSidebarAnimationTests(s)
 
