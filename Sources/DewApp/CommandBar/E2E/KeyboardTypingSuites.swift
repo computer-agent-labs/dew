@@ -421,9 +421,10 @@ extension CommandTrackSuites {
 
     // The typing look eases in on its spring only after the person's own key, click or scroll: a field the page focuses
     // by script gets the ring at once, with no spring (a spring redraws the window every frame beside the page's own:
-    // about 1.3 Speedometer points on the M4). The ring itself shows either way.
-    s.test("typing ring: a field focused by the page's script shows it at once, one the person clicks into eases it in",
-           timeout: 60, requires: web.union([.foreground])) { ctx in
+    // about 1.3 Speedometer points on the M4). The ring itself shows either way. Two tests: the page's own focus changes
+    // need no real input (they run in background mode); the person's click does.
+    s.test("typing ring: a field focused or blurred by the page's script shows or hides it at once, with no spring",
+           timeout: 60, requires: web) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
@@ -441,15 +442,23 @@ extension CommandTrackSuites {
       ctx.expectEqual(PeekCardEdgesView.lastOutlineWidth, 2, "its typing look (2 pt) applied at once")
       ctx.expectEqual(PeekCardEdgesView.lookSpringsStarted - before, 0, "no spring for a focus change made by the page")
       ctx.capture(w, "typing-ring-script-focus")
-      // Out by script too, then in by the person's click: the spring, as before (with animations on in Settings).
-      guard AnimationPolicy.app.enabled else {
-        ctx.log("animations are off in Settings: no spring either way; the click half isn't checked")
-        return
-      }
       _ = try await ctx.js(b, "(document.activeElement && document.activeElement.blur(), true)")
       try await ctx.waitUntil("the field lost the focus", timeout: 4) { !b.state.isEditableFocused }
       try await ctx.waitUntil("the outline back to 1 pt at once", timeout: 2) { PeekCardEdgesView.lastOutlineWidth == 1 }
       ctx.expectEqual(PeekCardEdgesView.lookSpringsStarted - before, 0, "no spring for the page's blur either")
+    }
+
+    s.test("typing ring: a field the person clicks into eases it in on its spring",
+           timeout: 60, requires: web.union([.foreground])) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      guard app.showsTypingIndicator else { try ctx.skip("the typing ring is off in this mapping") }
+      guard AnimationPolicy.app.enabled else { try ctx.skip("animations are off in Settings: no spring either way") }
+      try await ctx.waitUntil("the outline at rest (1 pt) before the click", timeout: 2) { PeekCardEdgesView.lastOutlineWidth == 1 }
       let clicked = PeekCardEdgesView.lookSpringsStarted
       await E2EInput.click(at: try await ctx.windowPoint(for: "#custom", handle: b), in: w)
       try await ctx.waitUntil("the clicked field has the focus", timeout: 4) { b.state.isEditableFocused }
