@@ -216,7 +216,7 @@ public enum ImportDataType: String, CaseIterable, Sendable, Hashable, Codable {
     case .history: return "🕰"
     case .cookies: return "🍪"
     case .passwords: return "🔑"
-    case .bookmarks: return "🏷"
+    case .bookmarks: return "📚"
     case .session: return "✨"
     case .extensions: return "🧩"
     }
@@ -244,7 +244,7 @@ public enum ImportDataType: String, CaseIterable, Sendable, Hashable, Codable {
     case .history, .session: return ""
     case .cookies: return "Stay signed in to your sites in Dew."
     case .passwords: return "Saved to Dew Keychain, filled in for you."
-    case .bookmarks: return "Searchable in Dew, tagged by their folders."
+    case .bookmarks: return "On your shelves, folders and all."
     case .extensions: return "Added from the Chrome Web Store, on in every workspace."
     }
   }
@@ -278,15 +278,22 @@ public struct ImportedVisit: Sendable, Equatable {
   }
 }
 
+/// `id` (both cases): the browser's own lasting id for the row (Chromium's `guid`, Firefox's `guid`, Safari's
+/// `WebBookmarkUUID`, Orion's when it's a UUID), nil when it keeps none. Re-importing matches on it first
+/// (`ShelfImportPlan`).
 public indirect enum ImportedBookmarkNode: Sendable, Equatable {
-  case folder(title: String, children: [ImportedBookmarkNode])
-  case bookmark(title: String, url: String)
+  case folder(title: String, children: [ImportedBookmarkNode], id: String? = nil)
+  /// `added`: when the browser says it was bookmarked (Chrome's `date_added`, Firefox's `dateAdded`, Safari's Reading
+  /// List), nil when it doesn't keep one.
+  case bookmark(title: String, url: String, added: Date? = nil, id: String? = nil)
+
+  public typealias Bookmark = (title: String, url: String, added: Date?, id: String?)
 
   /// Bookmarks under this node with the titles of the folders above them (outermost first), depth first.
-  public func flattened(path: [String] = []) -> [(bookmark: (title: String, url: String), folders: [String])] {
+  public func flattened(path: [String] = []) -> [(bookmark: Bookmark, folders: [String])] {
     switch self {
-    case let .bookmark(title, url): return [((title, url), path)]
-    case let .folder(title, children):
+    case let .bookmark(title, url, added, id): return [((title, url, added, id), path)]
+    case let .folder(title, children, _):
       let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
       let next = trimmed.isEmpty ? path : path + [trimmed]
       return children.flatMap { $0.flattened(path: next) }
@@ -294,21 +301,27 @@ public indirect enum ImportedBookmarkNode: Sendable, Equatable {
   }
 }
 
-/// Bookmarks with their top-level containers removed: the bookmarks bar's contents, and everything else (other /
-/// mobile / menu / reading list…). Folder titles inside become tags; container names don't.
+/// Bookmarks with their top-level containers removed: the bookmarks bar's contents, everything else (other / mobile /
+/// menu…), and Safari's Reading List. On Shelves (`BrowserImportApplier.shelveBookmarks`): each folder becomes a shelf
+/// with its tree, the bar's loose pages a "Bar" shelf, other loose pages an "Other" shelf, the Reading List Unsorted.
 public struct ImportedBookmarks: Sendable, Equatable {
   public var bar: [ImportedBookmarkNode]
   public var other: [ImportedBookmarkNode]
-  public init(bar: [ImportedBookmarkNode], other: [ImportedBookmarkNode]) {
+  /// Pages to read later (Safari's Reading List): to Unsorted, with when they were added.
+  public var readingList: [ImportedBookmarkNode]
+  public init(bar: [ImportedBookmarkNode], other: [ImportedBookmarkNode], readingList: [ImportedBookmarkNode] = []) {
     self.bar = bar
     self.other = other
+    self.readingList = readingList
   }
 
-  public var count: Int { (bar + other).reduce(0) { $0 + $1.flattened().count } }
+  private var all: [ImportedBookmarkNode] { bar + other + readingList }
+
+  public var count: Int { all.reduce(0) { $0 + $1.flattened().count } }
 
   /// Bookmarks of pages Dew can open (no `javascript:` / `chrome://`).
   public var importableCount: Int {
-    (bar + other).reduce(0) { $0 + $1.flattened().filter { BrowserImporter.isImportableURL($0.bookmark.url) }.count }
+    all.reduce(0) { $0 + $1.flattened().filter { BrowserImporter.isImportableURL($0.bookmark.url) }.count }
   }
 }
 
@@ -466,7 +479,8 @@ public struct BrowserImportSummary: Sendable, Equatable {
   public var historyItems = 0
   public var visits = 0
   public var bookmarks = 0
-  public var tags = 0
+  /// Shelves made (an existing one of the same name takes its folder's pages: `BrowserImportApplier.shelveBookmarks`).
+  public var shelves = 0
   public var workspaces = 0
   public var tabs = 0
   public var lockedPages = 0
@@ -499,7 +513,7 @@ public struct BrowserImportSummary: Sendable, Equatable {
       result.historyItems += part.historyItems
       result.visits += part.visits
       result.bookmarks += part.bookmarks
-      result.tags += part.tags
+      result.shelves += part.shelves
       result.workspaces += part.workspaces
       result.tabs += part.tabs
       result.lockedPages += part.lockedPages
@@ -541,6 +555,7 @@ public struct BrowserImportSummary: Sendable, Equatable {
       count(applets, "applet", "applets"),
       count(historyItems, "history item", "history items"),
       count(bookmarks, "bookmark", "bookmarks"),
+      count(shelves, "new shelf", "new shelves"),
       count(cookies, "cookie", "cookies"),
       count(passwords, "password", "passwords"),
       // The store's: ones from folders wait on their page (`dew://unpacked-extensions`), not added.

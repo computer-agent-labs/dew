@@ -774,7 +774,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
 
       Self.addExtensionActionTests(s, requires: web)
 
-      s.test("import: fixture Chrome profile → history, Favorites workspace, its extension added", timeout: 90,
+      s.test("import: fixture Chrome profile → history, Favorites workspace, shelves, its extension added", timeout: 90,
              requires: [.shellDriver, .commandDriver]) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
@@ -844,6 +844,19 @@ final class CommandTrackSuites: E2ESuiteProvider {
           await d.e2eSelectWorkspace(id: favorites.id)
           await ctx.sleep(0.6)
           ctx.capture(w, "import-favorites-workspace")
+        }
+
+        // Bookmarks onto Shelves: the bar's loose pages a "Bar" shelf, its folder a shelf,
+        // the other bookmarks an "Other" shelf; no tags.
+        try await ctx.step("bookmarks on Shelves") {
+          let titles = app.library.shelves.map(\.title)
+          for name in ["Bar", "Work", "Other"] { ctx.expect(titles.contains(name), "a \(name) shelf", "\(titles)") }
+          ctx.expect(app.library.isShelved(URL(string: "https://tracker.example.com/")!), "the Work folder's page on its shelf")
+          system.env.run(.showShelves)
+          try await ctx.waitUntil("Shelves", timeout: 5) { E2EDrivers.commands?.e2ePresentedModalID == "shelves" }
+          await ctx.sleep(0.6)
+          ctx.capture(w, "import-shelves")
+          system.env.modals.dismiss()
         }
       }
 
