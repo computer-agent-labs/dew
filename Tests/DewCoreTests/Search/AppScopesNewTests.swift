@@ -35,10 +35,24 @@ final class AppScopesNewTests: XCTestCase {
     }
     XCTAssertEqual(AppletCatalog.Category.notes.title, "Notes & meetings")
     XCTAssertEqual(AppScopes.app(for: URL(string: "https://notes.granola.ai/d/3f2a"))?.name, "Granola")
-    XCTAssertEqual(AppScopes.app(for: URL(string: "https://app.circleback.ai/meetings/1"))?.name, "Circleback")
+    XCTAssertEqual(AppScopes.app(for: URL(string: "https://circleback.ai/meetings/1"))?.name, "Circleback")
     XCTAssertEqual(AppScopes.app(for: URL(string: "https://www.icloud.com/notes/0abc"))?.name, "Apple Notes")
     XCTAssertEqual(AppScopes.app(for: URL(string: "https://www.icloud.com/mail"))?.name, "iCloud Mail", "the rest of iCloud stays Mail's")
     XCTAssertEqual(AppScopes.app(for: URL(string: "https://www.onenote.com/notebooks"))?.name, "OneNote", "its old host")
+  }
+
+  /// Work apps people talk about most, in the groups they belong to; their own subdomains count as them.
+  func testWorkAppsFromTheBuzzList() {
+    let groups: [String: AppletCatalog.Category] = [
+      "Snapchat": .chat, "HEY": .mail, "1Password": .docs, "Bitwarden": .docs, "Grammarly": .docs, "OneDrive": .docs, "DeepL": .docs,
+      "Typeform": .docs, "Zapier": .projects, "n8n": .projects, "Salesforce": .projects, "Zendesk": .projects, "Google Analytics": .projects,
+    ]
+    for (name, category) in groups { XCTAssertEqual(AppletCatalog.all.first { $0.name == name }?.category, category, name) }
+    XCTAssertEqual(AppScopes.app(for: URL(string: "https://acme.lightning.force.com/lightning/r/Account/001/view"))?.name, "Salesforce")
+    XCTAssertEqual(AppScopes.app(for: URL(string: "https://acme.zendesk.com/agent/tickets/12"))?.name, "Zendesk")
+    XCTAssertEqual(AppScopes.app(for: URL(string: "https://acme.app.n8n.cloud/workflow/1"))?.name, "n8n")
+    XCTAssertEqual(AppScopes.app(for: URL(string: "https://acme.1password.com/vaults"))?.name, "1Password")
+    XCTAssertEqual(AppScopes.app(for: URL(string: "https://analytics.google.com/analytics/web/"))?.name, "Google Analytics")
   }
 
   func testChatsProjectsAndModelsAreRead() {

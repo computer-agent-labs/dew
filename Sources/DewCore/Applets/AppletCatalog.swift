@@ -74,6 +74,7 @@ public enum AppletCatalog {
     App("Google Meet", "https://meet.google.com", .chat, keywords: ["video", "calls", "meetings"]),
     App("Zoom", "https://app.zoom.us", .chat, hosts: ["zoom.us"], keywords: ["video", "calls", "meetings"]),
     App("Element", "https://app.element.io", .chat, keywords: ["matrix", "chat"]),
+    App("Snapchat", "https://www.snapchat.com/web", .chat, keywords: ["chat", "messages", "snaps"]),
 
     // Mail & calendar
     App("Gmail", "https://mail.google.com", .mail, keywords: ["email", "google mail", "inbox"]),
@@ -86,6 +87,7 @@ public enum AppletCatalog {
     App("Notion Calendar", "https://calendar.notion.so", .mail, keywords: ["calendar", "cron"]),
     App("Calendly", "https://calendly.com/app", .mail, keywords: ["calendar", "scheduling", "meetings"]),
     App("Cal.com", "https://app.cal.com", .mail, keywords: ["calendar", "scheduling", "meetings"]),
+    App("HEY", "https://app.hey.com", .mail, hosts: ["hey.com"], keywords: ["email", "basecamp"]),
 
     // Docs & files
     App("Notion", "https://www.notion.so", .docs, hosts: ["notion.com"], keywords: ["docs", "notes", "wiki"]),
@@ -99,10 +101,16 @@ public enum AppletCatalog {
     App("Microsoft 365", "https://www.office.com", .docs, hosts: ["m365.cloud.microsoft"], keywords: ["word", "excel", "powerpoint", "office"]),
     App("Gamma", "https://gamma.app", .docs, keywords: ["slides", "decks", "presentations", "ai"]),
     App("QuillBot", "https://quillbot.com/paraphrasing-tool", .docs, keywords: ["paraphrase", "rewrite", "grammar"]),
+    App("1Password", "https://my.1password.com", .docs, hosts: ["1password.com"], keywords: ["passwords", "vault", "logins"]),
+    App("Bitwarden", "https://vault.bitwarden.com", .docs, hosts: ["vault.bitwarden.eu"], keywords: ["passwords", "vault", "logins"]),
+    App("Grammarly", "https://app.grammarly.com", .docs, keywords: ["grammar", "writing", "spelling"]),
+    App("OneDrive", "https://onedrive.live.com", .docs, hosts: ["onedrive.com"], keywords: ["files", "storage", "microsoft"]),
+    App("DeepL", "https://www.deepl.com/translator", .docs, keywords: ["translate", "translation"]),
+    App("Typeform", "https://admin.typeform.com", .docs, keywords: ["forms", "surveys"]),
 
     // Notes & meetings
     App("Granola", "https://notes.granola.ai", .notes, hosts: ["granola.ai"], keywords: ["meeting notes", "meetings", "notes", "ai"]),
-    App("Circleback", "https://app.circleback.ai", .notes, hosts: ["circleback.ai"], keywords: ["meeting notes", "meetings", "notes", "ai"]),
+    App("Circleback", "https://circleback.ai", .notes, hosts: ["app.circleback.ai"], keywords: ["meeting notes", "meetings", "notes", "ai"]),
     App("Otter", "https://otter.ai/home", .notes, keywords: ["meeting notes", "transcripts", "meetings"]),
     App("Fireflies", "https://app.fireflies.ai", .notes, hosts: ["fireflies.ai"], keywords: ["meeting notes", "transcripts", "meetings"]),
     App("Fathom", "https://fathom.video/home", .notes, keywords: ["meeting notes", "recordings", "meetings"]),
@@ -134,6 +142,11 @@ public enum AppletCatalog {
     App("Attio", "https://app.attio.com", .projects, keywords: ["crm", "sales"]),
     App("HubSpot", "https://app.hubspot.com", .projects, keywords: ["crm", "sales", "marketing"]),
     App("Intercom", "https://app.intercom.com", .projects, keywords: ["support", "inbox", "customers"]),
+    App("Zapier", "https://zapier.com/app/home", .projects, keywords: ["automation", "zaps", "workflows"]),
+    App("n8n", "https://app.n8n.cloud", .projects, hosts: ["n8n.cloud"], keywords: ["automation", "workflows"]),
+    App("Salesforce", "https://login.salesforce.com", .projects, hosts: ["salesforce.com", "force.com"], keywords: ["crm", "sales"]),
+    App("Zendesk", "https://www.zendesk.com/login/", .projects, hosts: ["zendesk.com"], keywords: ["support", "tickets", "customers"]),
+    App("Google Analytics", "https://analytics.google.com", .projects, keywords: ["analytics", "traffic", "ga4"]),
 
     // Design
     App("Figma", "https://www.figma.com/files", .design, keywords: ["design", "figjam", "prototype"]),
@@ -179,6 +192,18 @@ public enum AppletCatalog {
     App("OpenRouter", "https://openrouter.ai", .developer, keywords: ["models", "api", "llm"]),
     App("Google AI Studio", "https://aistudio.google.com", .developer, keywords: ["gemini api", "prompts", "google"]),
     App("Base44", "https://app.base44.com", .developer, hosts: ["base44.com"], keywords: ["app builder", "ai"]),
+    App("Tailscale", "https://console.tailscale.com/admin", .developer, hosts: ["login.tailscale.com"], keywords: ["vpn", "network", "machines"]),
+    App("Devin", "https://app.devin.ai", .developer, hosts: ["devin.ai"], keywords: ["coding agent", "cognition", "agents"]),
+    App("PostHog", "https://us.posthog.com", .developer, hosts: ["eu.posthog.com", "app.posthog.com", "posthog.com"], keywords: ["analytics", "feature flags", "replay"]),
+    App("Datadog", "https://app.datadoghq.com", .developer, hosts: ["datadoghq.com", "datadoghq.eu"], keywords: ["monitoring", "logs", "dashboards"]),
+    App("Heroku", "https://dashboard.heroku.com", .developer, hosts: ["heroku.com"], keywords: ["hosting", "deploy"]),
+    App("Twilio", "https://console.twilio.com", .developer, keywords: ["sms", "voice api", "phone numbers"]),
+    App("Bitbucket", "https://bitbucket.org", .developer, keywords: ["git", "code", "atlassian", "pull requests"]),
+    App("PlanetScale", "https://app.planetscale.com", .developer, keywords: ["database", "mysql", "postgres"]),
+    App("DigitalOcean", "https://cloud.digitalocean.com", .developer, keywords: ["droplets", "cloud", "hosting"]),
+    App("Fly.io", "https://fly.io/dashboard", .developer, keywords: ["fly", "hosting", "deploy"]),
+    App("Kaggle", "https://www.kaggle.com", .developer, keywords: ["datasets", "competitions", "machine learning"]),
+    App("Bolt", "https://bolt.new", .developer, keywords: ["app builder", "stackblitz", "ai"]),
 
     // AI
     App("ChatGPT", "https://chatgpt.com", .ai, hosts: ["chat.openai.com"], keywords: ["openai", "gpt", "chat", "ai"]),
@@ -218,6 +243,11 @@ public enum AppletCatalog {
     App("Hacker News", "https://news.ycombinator.com", .social, keywords: ["hn", "y combinator", "news"]),
     App("Product Hunt", "https://www.producthunt.com", .social, keywords: ["launches", "products"]),
     App("Bookface", "https://bookface.ycombinator.com", .social, keywords: ["yc", "y combinator", "founders"]),
+    App("Mastodon", "https://mastodon.social", .social, keywords: ["fediverse", "toots", "posts"]),
+    App("Strava", "https://www.strava.com/dashboard", .social, keywords: ["running", "cycling", "activities"]),
+    App("Tumblr", "https://www.tumblr.com", .social, keywords: ["blogs", "posts"]),
+    App("Letterboxd", "https://letterboxd.com", .social, keywords: ["films", "movies", "reviews"]),
+    App("Quora", "https://www.quora.com", .social, keywords: ["questions", "answers"]),
 
     // Music & video
     App("YouTube", "https://www.youtube.com", .media, hosts: ["m.youtube.com"], keywords: ["videos"]),
@@ -230,6 +260,10 @@ public enum AppletCatalog {
     App("Prime Video", "https://www.primevideo.com", .media, keywords: ["amazon", "movies", "shows"]),
     App("Disney+", "https://www.disneyplus.com", .media, keywords: ["disney plus", "movies", "shows"]),
     App("Loom", "https://www.loom.com/looms", .media, keywords: ["video", "recording", "screen"]),
+    App("Plex", "https://app.plex.tv", .media, keywords: ["media server", "movies", "shows"]),
+    App("Vimeo", "https://vimeo.com", .media, keywords: ["video", "videos"]),
+    App("Bandcamp", "https://bandcamp.com", .media, keywords: ["music", "artists", "albums"]),
+    App("Google Photos", "https://photos.google.com", .media, keywords: ["photos", "albums", "google"]),
 
     // Money & shopping
     App("Stripe", "https://dashboard.stripe.com", .money, keywords: ["payments", "billing"]),
@@ -240,6 +274,10 @@ public enum AppletCatalog {
     App("QuickBooks", "https://qbo.intuit.com", .money, keywords: ["accounting", "intuit"]),
     App("Coinbase", "https://www.coinbase.com", .money, keywords: ["crypto", "bitcoin"]),
     App("Amazon", "https://www.amazon.com", .money, keywords: ["shopping", "orders"]),
+    App("Robinhood", "https://robinhood.com", .money, keywords: ["stocks", "trading", "investing"]),
+    App("Revolut", "https://app.revolut.com", .money, keywords: ["bank", "banking", "cards"]),
+    App("TradingView", "https://www.tradingview.com/chart/", .money, keywords: ["charts", "stocks", "trading"]),
+    App("Polymarket", "https://polymarket.com", .money, keywords: ["prediction markets", "bets", "odds"]),
 
     // Reading
     App("Medium", "https://medium.com", .reading, keywords: ["articles", "blogs"]),
@@ -247,5 +285,7 @@ public enum AppletCatalog {
     App("Feedly", "https://feedly.com", .reading, keywords: ["rss", "news"]),
     App("Readwise Reader", "https://read.readwise.io", .reading, keywords: ["read later", "highlights"]),
     App("Google News", "https://news.google.com", .reading, keywords: ["news"]),
+    App("Goodreads", "https://www.goodreads.com", .reading, keywords: ["books", "reading"]),
+    App("Zotero", "https://www.zotero.org/mylibrary", .reading, keywords: ["citations", "papers", "references"]),
   ]
 }

@@ -9,7 +9,7 @@ extension AppScopes {
     youTube, spotify, appleMusic, youTubeMusic, netflix, soundCloud, twitch, primeVideo, disneyPlus, loom,
     stripe, mercury, ramp, payPal, shopify, quickBooks, coinbase, amazon,
     medium, substack, feedly, readwiseReader, googleNews,
-  ] + newScopes
+  ] + newScopes + batch3Scopes
 
   // MARK: Reading an address and a title
 
