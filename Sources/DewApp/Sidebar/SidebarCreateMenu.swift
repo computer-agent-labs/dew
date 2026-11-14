@@ -274,7 +274,7 @@ struct SidebarCreateMenu: View {
       .contentShape(Rectangle())
       .opacity(enabled ? 1 : 0.4)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .disabled(!enabled)
     .dewPointerStyle(enabled ? .link : nil)
     .onHover { inside in

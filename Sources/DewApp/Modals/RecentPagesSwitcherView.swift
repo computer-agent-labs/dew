@@ -45,7 +45,7 @@ struct RecentPagesSwitcherView: View {
                   if env.recentPages.highlightedIndex == index { LazySearchHighlight(tint: nil) }
                 }
               }
-              .buttonStyle(.plain)
+              .buttonStyle(.dewPlain)
               .environment(\.commandImagesOffline, page.isPrivate)
               .id(index)
               .accessibilityAddTraits(env.recentPages.highlightedIndex == index ? .isSelected : [])

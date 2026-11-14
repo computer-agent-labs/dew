@@ -43,9 +43,12 @@ struct DewToolTipAnchor: NSViewRepresentable {
     private var place: (() -> Void)?
     /// Read once more in `deinit` (nonisolated), which only removes them.
     nonisolated(unsafe) private var parentObservers: [NSObjectProtocol] = []
+    /// While the bubble is up: whether the pointer is still on the control (`watchPointer`).
+    nonisolated(unsafe) private var pointerWatch: Timer?
 
     deinit {
       for observer in parentObservers { NotificationCenter.default.removeObserver(observer) }
+      pointerWatch?.invalidate()
     }
 
     func update(anchor: NSView, isPresented: Bool, rows: [DewToolTip], palette: Palette?, animates: Bool, side: DewToolTipSide,
@@ -84,8 +87,11 @@ struct DewToolTipAnchor: NSViewRepresentable {
         return
       }
       if let shown, shown.rows == rows, shown.layout == layout, shown.dark == (scheme == .dark), window != nil { return }
-      // One bubble at a time: another up whose control the pointer is on keeps it, and this one doesn't show.
-      if window == nil, !DewToolTipCenter.shared.mayPresent(session) {
+      // Not unless the pointer is on the control, with nothing over it: SwiftUI's hover can still say it is after the
+      // pointer left (a list row's New Page or Tidy, a control that moved or was hidden under a still pointer), or see it
+      // through what covers the control (a mini-window, a panel laid over the list). One bubble at a time: another up
+      // whose control the pointer is on keeps it, and this one doesn't show.
+      if window == nil, !pointerIsOnControl(slack: 2, hitTest: false) || !DewToolTipCenter.shared.mayPresent(session) {
         Task { @MainActor in DewToolTipCenter.shared.dismiss(session) }
         return
       }
@@ -114,7 +120,9 @@ struct DewToolTipAnchor: NSViewRepresentable {
         self.hosting = hosting
         session.closeNow = { [weak self] in self?.close(animated: false) }
         session.presented = true
+        DewToolTipCenter.shared.lastRefusal = ""
         observe(parent)
+        watchPointer()
       }
       window.displayIfNeeded()
       if isNew, animates {
@@ -128,6 +136,8 @@ struct DewToolTipAnchor: NSViewRepresentable {
     func close(animated: Bool) {
       for observer in parentObservers { NotificationCenter.default.removeObserver(observer) }
       parentObservers = []
+      pointerWatch?.invalidate()
+      pointerWatch = nil
       place = nil
       shown = nil
       hosting = nil
@@ -140,6 +150,73 @@ struct DewToolTipAnchor: NSViewRepresentable {
       } else {
         window.orderOut(nil)
       }
+    }
+
+    /// While the bubble is up, five times a second: the pointer is still on the control (give or take a hover area's
+    /// reach past it), else the bubble goes. A missed exit kept a bubble up beside a control the pointer had left.
+    /// The first check comes right after the bubble shows, outside SwiftUI's update (its hit test asks the hosting
+    /// view, which mustn't be asked from inside its own update): one covered then goes before it's seen.
+    private func watchPointer() {
+      pointerWatch?.invalidate()
+      pointerWatch = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+        MainActor.assumeIsolated { self?.checkPointer(slack: 8) }
+      }
+      DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.checkPointer(slack: 2) } }
+    }
+
+    private func checkPointer(slack: CGFloat) {
+      guard window != nil, let session else { return }
+      if !pointerIsOnControl(slack: slack, hitTest: true) { DewToolTipCenter.shared.dismiss(session) }
+    }
+
+    /// The pointer is on the control, within `slack` points, and nothing is over the control there: no other window
+    /// (a mini-window over the sidebar), nothing else of this window's (a panel laid over the list), and the control isn't
+    /// hidden. In hidden-desktop test runs the pointer is the tests' (`mouseLocationOutsideOfEventStream`), and other
+    /// windows aren't asked (theirs are on another desktop); the window's own hit test is, as on a real screen.
+    private func pointerIsOnControl(slack: CGFloat, hitTest: Bool) -> Bool {
+      func refuse(_ why: @autoclosure () -> String) -> Bool {
+        DewToolTipCenter.shared.lastRefusal = why()
+        return false
+      }
+      guard let anchor, let window = anchor.window, window.isVisible, !anchor.isHiddenOrHasHiddenAncestor else {
+        return refuse("no visible anchor")
+      }
+      let point = window.mouseLocationOutsideOfEventStream
+      let rect = anchor.convert(anchor.bounds, to: nil)
+      guard rect.insetBy(dx: -slack, dy: -slack).contains(point) else { return refuse("pointer \(point) off the control \(rect)") }
+      let top = NSWindow.windowNumber(at: window.convertPoint(toScreen: point), belowWindowWithWindowNumber: 0)
+      if !DewToolTipCenter.hiddenDesktopTest, !window.ignoresMouseEvents, top != window.windowNumber {
+        let over = NSApp.windows.first { $0.windowNumber == top }.map { "\(type(of: $0))" } ?? "another app's"
+        return refuse("window \(top) (\(over)) over the control's \(window.windowNumber)")
+      }
+      // A panel floating over it in the same hosting view (the floating sidebar over the top bar).
+      if session?.underPanel == true, DewToolTipCenter.shared.coveredByPanel(window, point) { return refuse("under the floating sidebar") }
+      guard hitTest else { return true }
+      // What the window hits there is the control's own hosting view (or a view of its own inside it): not a list cell's
+      // control under a panel laid over the list.
+      guard let content = window.contentView, let host = Self.hostingView(around: anchor),
+            let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point) else { return true }
+      return hit === host || hit.isDescendant(of: host) ? true : refuse("hit \(type(of: hit)), the control's host \(type(of: host))")
+    }
+
+    /// The SwiftUI hosting view `view` is in (an `NSHostingView` or a subclass of one, such as the sidebar column's).
+    /// Not the box SwiftUI puts round the anchor itself (`AppKitPlatformViewHost`, whose class family says hosting
+    /// view too): with that one, every hit on the control counted as something over it.
+    private static func hostingView(around view: NSView) -> NSView? {
+      var current = view.superview
+      while let candidate = current {
+        if NSStringFromClass(type(of: candidate)).contains("PlatformViewHost") {
+          current = candidate.superview
+          continue
+        }
+        var cls: AnyClass? = type(of: candidate)
+        while let c = cls {
+          if NSStringFromClass(c).contains("HostingView") { return candidate }
+          cls = class_getSuperclass(c)
+        }
+        current = candidate.superview
+      }
+      return nil
     }
 
     /// The pointer is on the control itself, nothing over it there (which of two bubbles stays, `mayPresent`): no

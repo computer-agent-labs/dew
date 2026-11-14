@@ -37,7 +37,7 @@ extension UISuites {
           try await ctx.waitUntil("\(label): its tooltip shows", timeout: 3) { shown()?.layout != nil }
         } catch {
           // A tooltip shows only while Dew is the active app: say whether it was.
-          ctx.log("no tooltip: app active \(NSApp.isActive), window key \(w.isKeyWindow), front \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
+          ctx.log("no tooltip: app active \(NSApp.isActive), window key \(w.isKeyWindow), front \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"); last refusal: \(DewToolTipCenter.shared.lastRefusal)")
           throw error
         }
         await ctx.sleep(0.2)
@@ -221,6 +221,39 @@ extension UISuites {
         }
       }
 
+      // The pointer goes from under the button with no exit (what a missed one looks like: the last page's title
+      // tooltip stayed up beside this card's): the bubble goes by itself. And over the page, where the pointer now is,
+      // the button's tooltip doesn't come back, though the button never saw the pointer leave.
+      _ = try await hover("update card again", restart)
+      try await ctx.waitUntil("the update card's tooltip is up", timeout: 3) { shown() != nil }
+      /// Moves the pointer over the page with no event: no hover change reaches the button.
+      @MainActor func leaveWithNoExit() {
+        let off = w.convertPoint(toScreen: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5))
+        if E2EBackground.enabled {
+          E2EVirtualPointer.location = off
+        } else if let primary = NSScreen.screens.first {
+          CGWarpMouseCursorPosition(CGPoint(x: off.x, y: primary.frame.maxY - off.y))
+        }
+      }
+      leaveWithNoExit()
+      try await ctx.waitUntil("the bubble goes when the pointer leaves with no exit", timeout: 2) { shown() == nil }
+      await ctx.sleep(1)
+      ctx.expect(shown() == nil, "no tooltip for a button the pointer has left, with no exit")
+
+      // The same while it still waits (New Page's tooltip as the pointer went down onto this card): it never shows.
+      try await away("update card, left while waiting")
+      try await ctx.waitUntil("no bubble fading out either", timeout: 2) {
+        w.childWindows?.contains(where: { $0 is DewToolTipWindow && $0.isVisible }) != true
+      }
+      await E2EInput.hover(to: NSPoint(x: restart.midX, y: restart.midY), in: w)
+      leaveWithNoExit()
+      // Not even for a moment (the watch while shown would take one away within 0.2 s).
+      var flashed = false
+      for _ in 0..<40 {
+        if w.childWindows?.contains(where: { $0 is DewToolTipWindow && $0.isVisible }) == true { flashed = true }
+        await ctx.sleep(0.03)
+      }
+      ctx.expect(!flashed && shown() == nil, "no tooltip for a button the pointer left while its tooltip waited, with no exit")
     }
 
     // A page's title in its row (it was macOS's tooltip on every row): the whole title, only while the row cuts it off.
@@ -261,7 +294,12 @@ extension UISuites {
       var row = try await rest(on: cut)
       await ctx.sleep(0.5)
       ctx.expect(shown() == nil, "a cut-off title waits longer than a button's hint")
-      try await ctx.waitUntil("the cut-off title's tooltip shows", timeout: 3) { shown()?.layout != nil }
+      do {
+        try await ctx.waitUntil("the cut-off title's tooltip shows", timeout: 3) { shown()?.layout != nil }
+      } catch {
+        ctx.log("no tooltip; last refusal: \(DewToolTipCenter.shared.lastRefusal)")
+        throw error
+      }
       let tip = try ctx.unwrap(shown(), "tooltip")
       ctx.expect(tip.rows.first?.title == long, "it is the page's whole title", E2EPrivacy.enabled ? "a title" : tip.rows.first?.title)
       let bubble = try ctx.unwrap(tip.layout?.bubble, "layout")
@@ -328,7 +366,7 @@ extension UISuites {
           try await ctx.waitUntil("\(label): its tooltip shows", timeout: 3) { shown()?.layout != nil }
         } catch {
           // A tooltip shows only while Dew is the active app: say whether it was.
-          ctx.log("no tooltip: app active \(NSApp.isActive), window key \(w.isKeyWindow), front \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?")")
+          ctx.log("no tooltip: app active \(NSApp.isActive), window key \(w.isKeyWindow), front \(NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"); last refusal: \(DewToolTipCenter.shared.lastRefusal)")
           throw error
         }
         await ctx.sleep(0.3)
