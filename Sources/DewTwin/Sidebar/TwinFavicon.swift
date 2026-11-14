@@ -1,5 +1,4 @@
 import AppKit
-import CoreImage
 import DewCore
 
 /// A page's favicon (TabRowView.swift's `TabFaviconView`, on a layer): the engine's favicon, else the page's favicon URL's,
@@ -26,7 +25,6 @@ final class TwinFavicon: NSView {
   private var saturationMotion: Animation?
   /// The last picture saturated, so a layout pass with nothing new runs no Core Image.
   private var saturatedCache: (key: String, source: AnyObject?, saturation: CGFloat, result: CGImage?)?
-  private static let ciContext = CIContext(options: [.cacheIntermediates: false])
 
   init(app: AppState) {
     self.app = app
@@ -73,6 +71,8 @@ final class TwinFavicon: NSView {
   }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("favicon.layout", launchTally) }
     super.layout()
     let scale = window?.backingScaleFactor ?? 2
     let box = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
@@ -146,16 +146,41 @@ final class TwinFavicon: NSView {
     } else {
       picture = make?()
     }
-    var result: CGImage?
-    if let picture {
-      let input = CIImage(cgImage: picture)
-      let output = input.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: saturation])
-      let space = picture.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
-      result = Self.ciContext.createCGImage(output, from: input.extent, format: .RGBA8, colorSpace: space)
-    }
+    let pixels = max(1, Int((size * scale).rounded()))
+    let result = picture.flatMap { Self.saturate($0, by: saturation, pixels: pixels) }
     saturatedCache = (key, source, saturation, result)
     return result
   }
+
+  /// CIColorControls' saturation, on the CPU (no Core Image at launch: its setup was most of the first layout's card
+  /// shadow): each pixel mixed with its grey (Rec. 709 luma) in linear light, by `amount`, clamped, back to sRGB.
+  private static func saturate(_ picture: CGImage, by amount: CGFloat, pixels side: Int) -> CGImage? {
+    // At the icon's own pixels: an engine favicon can be 256 pixels for a 30-pixel slot.
+    let width = min(picture.width, side), height = min(picture.height, side)
+    guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    return pixels.withUnsafeMutableBytes { bytes -> CGImage? in
+      guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+      context.draw(picture, in: CGRect(x: 0, y: 0, width: width, height: height))
+      let s = Float(amount)
+      let p = bytes.bindMemory(to: UInt8.self)
+      for i in stride(from: 0, to: width * height * 4, by: 4) {
+        let a = Float(p[i + 3]) / 255
+        guard a > 0 else { continue }
+        let r = linear(min(1, Float(p[i]) / 255 / a)), g = linear(min(1, Float(p[i + 1]) / 255 / a))
+        let b = linear(min(1, Float(p[i + 2]) / 255 / a))
+        let luma = 0.2125 * r + 0.7154 * g + 0.0721 * b
+        p[i] = UInt8((encoded(max(0, min(1, luma + s * (r - luma)))) * a * 255).rounded())
+        p[i + 1] = UInt8((encoded(max(0, min(1, luma + s * (g - luma)))) * a * 255).rounded())
+        p[i + 2] = UInt8((encoded(max(0, min(1, luma + s * (b - luma)))) * a * 255).rounded())
+      }
+      return context.makeImage()
+    }
+  }
+
+  private static func linear(_ v: Float) -> Float { v > 0.04045 ? powf((v + 0.055) / 1.055, 2.4) : v / 12.92 }
+  private static func encoded(_ v: Float) -> Float { v > 0.0031308 ? 1.055 * powf(v, 1 / 2.4) - 0.055 : v * 12.92 }
 
   private func tinted(_ image: NSImage, _ color: NSColor) -> CGImage? {
     let size = NSSize(width: self.size, height: self.size)

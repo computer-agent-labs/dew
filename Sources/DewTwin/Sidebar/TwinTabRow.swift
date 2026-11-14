@@ -97,6 +97,8 @@ final class TwinTabRow: NSView {
   private var titleFilterOff: DispatchWorkItem?
 
   init(app: AppState, tab: BrowserTab, section: TabListSection, isSubTab: Bool) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("tabRow.init", launchTally) }
     self.app = app
     self.tab = tab
     self.section = section
@@ -441,6 +443,8 @@ final class TwinTabRow: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("tabRow.layout", launchTally) }
     let leading: CGFloat = isSubTab ? Metrics.leftIconWidth + Metrics.tabPadding : 0
     // The pill: 2 pt inside the 40 pt row, 36 pt tall.
     let pillRect = CGRect(x: leading, y: 2, width: max(0, bounds.width - leading), height: Metrics.tabPillHeight)

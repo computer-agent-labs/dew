@@ -69,6 +69,8 @@ final class TwinWorkspaceColumn: NSView {
 
   override func layout() {
     super.layout()
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("workspaceColumn.layout", launchTally) }
     // The workspaces this window's sidebar draws (`app.drawnWorkspaces`, today's `WorkspaceListView`).
     let visible = app.drawnWorkspaces
     // While a tile is dragged, the column as it would be with the tile at its place.

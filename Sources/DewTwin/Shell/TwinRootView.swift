@@ -205,6 +205,7 @@ final class TwinRootView: NSView {
         view.layoutSubtreeIfNeeded()
         LaunchMarks.took("twin.root.\(name)", ms: (CACurrentMediaTime() - s) * 1000)
       }
+      TwinLaunchTally.report()
     } else {
       layoutShell()
     }

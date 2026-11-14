@@ -24,6 +24,8 @@ enum TwinSymbols {
   /// `name` at `pointSize` in `color`, resolved in `appearance`; nil for an unknown symbol.
   static func image(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, color: NSColor,
                     appearance: NSAppearance, scale: CGFloat) -> Rendered? {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("symbols.image", launchTally) }
     var resolved = color
     appearance.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.extendedSRGB) ?? color }
     let key = Key(name: name, pointSize: pointSize, weight: weight.rawValue,

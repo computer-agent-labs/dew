@@ -259,6 +259,8 @@ final class TwinSidebar: NSView {
   /// `TopBarLeftSegment(floating: true)` heads the panel. Locking the panel hands the header to the top bar's over the
   /// docked column, whose stoplights sit 8 pt further left: this one fades out on its way there (and in from there).
   private func placeHeader(_ geometry: ShellGeometry, panel: CGRect?, motion: Animation?) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("sidebar.header", launchTally) }
     let shows = panel != nil
     if let panel {
       let inset = panel.minY - geometry.topBar.minY
@@ -406,6 +408,8 @@ final class TwinSidebar: NSView {
   }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("sidebar.ownLayout", launchTally) }
     super.layout()
     let c = columnRect.width > 0 ? columnRect : bounds
     // SidebarView: 8 pt in, 1 pt down; the workspace column 44 pt + 8 (no column with the workspace row on).

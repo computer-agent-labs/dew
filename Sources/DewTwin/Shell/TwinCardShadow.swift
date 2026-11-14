@@ -1,5 +1,5 @@
 import AppKit
-import CoreImage
+import Accelerate
 import DewCore
 import QuartzCore
 
@@ -164,9 +164,12 @@ final class TwinCardShadow: NSView {
   }
 
   private static var slices: [SliceKey: CGImage] = [:]
-  private static let context = CIContext(options: [.workingColorSpace: CGColorSpace(name: CGColorSpace.sRGB) as Any])
 
-  /// The blurred shapes of a card just big enough for both corners, with `reach` around it (today's `Cast`).
+  /// The blurred shapes of a card just big enough for both corners, with `reach` around it (today's `Cast`). Blurred on
+  /// the CPU by Accelerate, a true Gaussian with SwiftUI's radius as its sigma and the edges extended (Core Image's
+  /// `clampedToExtent`), in the slice's own sRGB values as Core Image's sRGB working space did. Core Image was the first
+  /// thing in the launch to use it, so the window's first layout paid its setup: 73 to 81 ms (launch marks,
+  /// `twin.shell.cardShadow`); a 240-pixel slice takes Accelerate well under a millisecond.
   static func slice(_ style: Style, cornerRadius: CGFloat, dark: Bool, scale: CGFloat) -> CGImage? {
     let key = SliceKey(style: style, cornerRadius: cornerRadius, dark: dark, scale: scale)
     if let image = slices[key] { return image }
@@ -174,30 +177,61 @@ final class TwinCardShadow: NSView {
     let inner = 2 * style.cornerExtent(cornerRadius: cornerRadius) + 2
     let side = inner + 2 * reach
     let pixels = Int((side * scale).rounded())
-    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-          let cg = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-    var composite: CIImage?
+    guard pixels > 0 else { return nil }
+    let count = pixels * pixels
+    // The layers' coverage, composited: each over the ones before it (`a + below × (1 − a)`), all black.
+    var total = [Float](repeating: 0, count: count)
     for layer in style.layers {
-      // Each layer: the card's shape filled black at its opacity, blurred, moved down.
-      guard let shapeContext = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
-                                         space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-      shapeContext.scaleBy(x: scale, y: scale)
-      shapeContext.setFillColor(CGColor(gray: 0, alpha: dark ? layer.darkOpacity : layer.lightOpacity))
-      // Core Graphics' origin is at the bottom: "down" is −y.
-      let rect = CGRect(x: reach, y: reach - layer.y, width: inner, height: inner)
-      shapeContext.addPath(TwinShapes.roundedRect(rect, radius: cornerRadius))
-      shapeContext.fillPath()
-      guard let shape = shapeContext.makeImage() else { return nil }
-      let blurred = CIImage(cgImage: shape).clampedToExtent()
-        .applyingGaussianBlur(sigma: Double(layer.blur * scale))
-        .cropped(to: CGRect(x: 0, y: 0, width: pixels, height: pixels))
-      composite = composite.map { blurred.composited(over: $0) } ?? blurred
+      // The card's shape at the layer's opacity, moved down, as an alpha mask.
+      var mask = [UInt8](repeating: 0, count: count)
+      let drawn = mask.withUnsafeMutableBytes { bytes -> Bool in
+        guard let context = CGContext(data: bytes.baseAddress, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: pixels,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
+        context.scaleBy(x: scale, y: scale)
+        context.setAlpha(dark ? layer.darkOpacity : layer.lightOpacity)
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        // Core Graphics' origin is at the bottom: "down" is −y.
+        let rect = CGRect(x: reach, y: reach - layer.y, width: inner, height: inner)
+        context.addPath(TwinShapes.roundedRect(rect, radius: cornerRadius))
+        context.fillPath()
+        return true
+      }
+      guard drawn else { return nil }
+      var plane = mask.map { Float($0) / 255 }
+      gaussianBlur(&plane, side: pixels, sigma: Float(layer.blur * scale))
+      for i in 0..<count { total[i] = plane[i] + total[i] * (1 - plane[i]) }
     }
-    guard let composite, let blurredImage = context.createCGImage(composite, from: composite.extent) else { return nil }
-    cg.draw(blurredImage, in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
-    let image = cg.makeImage()
+    // Premultiplied black: only the alpha byte carries anything.
+    var rgba = [UInt8](repeating: 0, count: count * 4)
+    for i in 0..<count { rgba[i * 4 + 3] = UInt8(max(0, min(255, (total[i] * 255).rounded()))) }
+    let image: CGImage? = rgba.withUnsafeMutableBytes { bytes in
+      guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let context = CGContext(data: bytes.baseAddress, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: pixels * 4,
+                                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+      return context.makeImage()
+    }
     slices[key] = image
     return image
+  }
+
+  /// A separable Gaussian of `sigma` pixels over a square plane, 3 sigma each way, the edge pixels extended past the edges.
+  private static func gaussianBlur(_ plane: inout [Float], side: Int, sigma: Float) {
+    guard sigma > 0 else { return }
+    let radius = Int((3 * sigma).rounded(.up))
+    var kernel = (-radius...radius).map { x -> Float in exp(-Float(x * x) / (2 * sigma * sigma)) }
+    let sum = kernel.reduce(0, +)
+    kernel = kernel.map { $0 / sum }
+    var scratch = [Float](repeating: 0, count: plane.count)
+    let rowBytes = side * MemoryLayout<Float>.stride
+    plane.withUnsafeMutableBytes { src in
+      scratch.withUnsafeMutableBytes { dst in
+        var a = vImage_Buffer(data: src.baseAddress, height: vImagePixelCount(side), width: vImagePixelCount(side), rowBytes: rowBytes)
+        var b = vImage_Buffer(data: dst.baseAddress, height: vImagePixelCount(side), width: vImagePixelCount(side), rowBytes: rowBytes)
+        let n = UInt32(kernel.count)
+        // Across, into the scratch plane; then down, back into the plane.
+        vImageConvolve_PlanarF(&a, &b, nil, 0, 0, kernel, 1, n, 0, vImage_Flags(kvImageEdgeExtend))
+        vImageConvolve_PlanarF(&b, &a, nil, 0, 0, kernel, n, 1, 0, vImage_Flags(kvImageEdgeExtend))
+      }
+    }
   }
 }

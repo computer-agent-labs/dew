@@ -46,7 +46,6 @@ final class TwinThemePickerPanel: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     stage.wantsLayer = true
-    addSubview(stage)
     stage.addSubview(cardShadow)
     panel.wantsLayer = true
     panel.layer?.cornerRadius = Self.cornerRadius
@@ -63,6 +62,9 @@ final class TwinThemePickerPanel: NSView {
     shown = Self.wanted(app)
     stage.alphaValue = shown ? 1 : 0
     stage.isHidden = !shown
+    // In the window only while it shows: a hidden view's subviews are still laid out with the window (the picker's panel
+    // and its parts were 8.9 ms of the first layout, though the picker itself returns early).
+    if shown { addSubview(stage, positioned: .below, relativeTo: e2eFrame) }
     e2eFrame.isHidden = !shown
     if shown { installMonitor() }
     observation = TwinObservation(read: { [weak self] in
@@ -123,6 +125,7 @@ final class TwinThemePickerPanel: NSView {
     e2eFrame.isHidden = !wanted
     if wanted {
       _ = fades.take(stage)
+      if stage.superview == nil { addSubview(stage, positioned: .below, relativeTo: e2eFrame) }
       needsLayout = true
       layoutSubtreeIfNeeded()
       stage.isHidden = false
@@ -135,6 +138,7 @@ final class TwinThemePickerPanel: NSView {
       DispatchQueue.main.asyncAfter(deadline: .now() + (motion?.duration ?? 0)) { [weak self] in
         guard let self, !self.shown, self.fades.isCurrent(ticket, for: self.stage) else { return }
         self.stage.isHidden = true
+        self.stage.removeFromSuperview()
       }
     }
     layoutSubtreeIfNeeded()

@@ -11,6 +11,8 @@ struct TwinFaviconInk: Sendable {
   /// The icon's ink, measured once per image (memoised); nil for a colourful icon or one with its own background.
   static func of(_ image: NSImage) -> TwinFaviconInk? {
     if let hit = cache.object(forKey: image) { return hit.ink }
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("faviconInk.measure", launchTally) }
     let ink = measure(image)
     cache.setObject(Box(ink), forKey: image)
     return ink
