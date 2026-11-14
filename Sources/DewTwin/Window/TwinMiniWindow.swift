@@ -170,7 +170,7 @@ final class TwinMiniWindowRoot: NSView {
   private func updateQuestion() {
     let request = controller.prompt.request
     let modal = request == nil ? controller.modals.current : nil
-    let key: String? = request.map { "prompt:\($0.title)" } ?? modal.map { "modal:\($0.id)" }
+    let key: String? = request.map { "prompt:\($0.title)" } ?? modal.map { "modal:" + TwinPrompts.viewKey(for: $0) }
     let motion = AnimationPolicy.app(.easeInOut(duration: 0.2))
     if key != questionKey {
       questionKey = key

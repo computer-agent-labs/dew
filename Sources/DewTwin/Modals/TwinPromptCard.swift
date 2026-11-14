@@ -53,18 +53,22 @@ final class TwinPromptCard: NSView {
   private let titleKeys: [String]
   private var titleCaps: [CALayer] = []
   static let width = Metrics.modalWidthSkinny
+  /// `ContentModalCard(width:)`: skinny unless given (Set up with Dew's preview is 720 pt).
+  let cardWidth: CGFloat
 
   convenience init(app: AppState, title: String?, icon: String?, iconFlipped: Bool = false, text: String?, buttons: [Button], content: NSView? = nil,
-                   contentSpacing: CGFloat? = nil, identifier: String) {
+                   contentSpacing: CGFloat? = nil, width: CGFloat = TwinPromptCard.width, keysOnly: [Button] = [], identifier: String) {
     self.init(app: app, title: title, iconSpec: icon.map { .symbol($0) }, iconFlipped: iconFlipped, text: text, buttons: buttons, content: content,
-              contentSpacing: contentSpacing, identifier: identifier)
+              contentSpacing: contentSpacing, width: width, keysOnly: keysOnly, identifier: identifier)
   }
 
   /// A command dialog (Modals/Design/ModalDialogView.swift's `ModalDialogView`, skinny): the same card, any icon (an emoji,
   /// a symbol) in `iconColor` (the accent by default), key caps under the title.
   init(app: AppState, title: String?, iconSpec: IconSpec?, iconColor: NSColor? = nil, iconFlipped: Bool = false, titleKeys: [String] = [],
-       text: String?, buttons: [Button], content: NSView? = nil, contentSpacing: CGFloat? = nil, identifier: String) {
+       text: String?, buttons: [Button], content: NSView? = nil, contentSpacing: CGFloat? = nil, width: CGFloat = TwinPromptCard.width,
+       keysOnly: [Button] = [], identifier: String) {
     self.app = app
+    cardWidth = width
     glass = TwinPanelGlass(app: app)
     self.content = content
     self.contentSpacing = contentSpacing
@@ -72,7 +76,8 @@ final class TwinPromptCard: NSView {
     self.iconColor = iconColor
     self.titleKeys = titleKeys
     self.iconFlipped = iconFlipped
-    specs = buttons
+    // `modalKeyHandling(buttons + keysOnly)`: a key with no button of its own (Esc closing a sheet).
+    specs = buttons + keysOnly
     super.init(frame: .zero)
     wantsLayer = true
     // `smoothCornerRadius(18, insetBy: 1)` clips the card, its glass included, 1 pt in (r17); the rim is on that edge.
@@ -167,7 +172,7 @@ final class TwinPromptCard: NSView {
     return out
   }
 
-  private var inner: CGFloat { Self.width - 40 }
+  private var inner: CGFloat { cardWidth - 40 }
   /// A row of 24 pt key caps.
   private var keysHeight: CGFloat { 24 }
 
@@ -190,7 +195,7 @@ final class TwinPromptCard: NSView {
     if m.text > 0 { h += 18 + m.text + (contentSpacing == nil ? 18 : 0) }
     if content != nil { h += (contentSpacing ?? 20) + m.content }
     if m.buttons > 0 { h += 20 + m.buttons }
-    return NSSize(width: Self.width, height: h + 20)
+    return NSSize(width: cardWidth, height: h + 20)
   }
 
   override func layout() {
@@ -430,8 +435,8 @@ final class TwinPromptCard: NSView {
 
 /// The page questions on `TwinPromptCard` (Content/Modals/PromptModalViews.swift's `PromptModalView`, and
 /// PageDialogModalViews.swift's): a confirmation, a page's alert / confirm / prompt, a permission and a camera,
-/// microphone or screen request. The rest (sign-in, external apps, certificates, devices, files, What's new, agents'
-/// questions) are not built yet: a placeholder card says so and closes.
+/// microphone or screen request. The rest (sign-in, external apps,
+/// certificates, devices, files, What's new, agents' questions) are not built yet: a placeholder card says so and closes.
 @MainActor
 enum TwinPrompts {
   static func view(for modal: ModalPresenter.Modal, presenter: ModalPresenter, app: AppState) -> NSView {
@@ -503,6 +508,13 @@ enum TwinPrompts {
       TwinStub.notBuilt("page question \(String(describing: modal).prefix(40))")
       return TwinModalStub(app: app, title: "Question", dismiss: dismiss)
     }
+  }
+
+  /// What a question's view is built for: a new one when this changes. Set up with Dew's preview by its model, so a
+  /// setup shown again (the pages changed under it, a new model with its notice) is a new sheet.
+  static func viewKey(for modal: ModalPresenter.Modal) -> String {
+    if case .setupPreview(let model) = modal { return "setupPreview.\(model.id)" }
+    return String(describing: modal)
   }
 
   static func role(for style: ConfirmationRequest.Button.Style) -> ActionButtonRole {

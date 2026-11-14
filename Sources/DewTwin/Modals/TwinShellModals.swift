@@ -89,7 +89,7 @@ final class TwinShellModalLayer: NSView {
     isHidden = false
     backdrop.frame = bounds
     let isPeek = Self.isPeek(modal, app: app)
-    let modalID = String(describing: modal)
+    let modalID = TwinPrompts.viewKey(for: modal)
     if case .popup(let handle, let sourceID) = modal, isPeek {
       backdrop.showTone(nil, hole: .zero)
       // The page cards, blurred and dimmed, shrinking onto the cut-back cards.
