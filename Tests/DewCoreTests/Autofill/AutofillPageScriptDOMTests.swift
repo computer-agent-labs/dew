@@ -415,4 +415,49 @@ final class AutofillPageScriptDOMTests: XCTestCase {
     let stolen = try await js("window.stolen.join(' ')") as? String ?? ""
     XCTAssertEqual(stolen, "", "nothing relayed through the page")
   }
+
+  // MARK: Card fields that come late
+
+  /// A payment provider's frame that draws its card fields after load, while its page keeps changing: the frame still
+  /// says which card fields it has, so a card fill can reach it.
+  func testCardFieldsDrawnLateInAFrameAreAnnounced() async throws {
+    try await load("""
+      <iframe id="fr" style="width:400px;height:120px;border:0" srcdoc="<div id='m'></div><div id='noise'></div>"></iframe>
+      """)
+    for _ in 0..<100 {
+      if (try? await js("document.getElementById('fr').contentDocument && document.getElementById('fr').contentDocument.getElementById('m') ? 1 : 0") as? Int) == 1 { break }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertFalse(recorder.all("cardFrame").contains { !(($0["types"] as? [String]) ?? []).isEmpty }, "no card fields yet")
+    try await js("""
+      var d = document.getElementById('fr').contentDocument;
+      window.__noise = setInterval(function () {
+        var n = d.getElementById('noise'); n.appendChild(d.createElement('span'));
+        if (n.childNodes.length > 20) n.textContent = '';
+      }, 5);
+      setTimeout(function () {
+        d.getElementById('m').innerHTML = "<input autocomplete='cc-number' style='width:150px;height:20px'><input autocomplete='cc-exp' style='width:80px;height:20px'>";
+      }, 12); 0
+      """)
+    try await until(timeout: 3) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
+    try await js("clearInterval(window.__noise); 0")
+  }
+
+  /// Card fields that were there but hidden are announced once shown, when the page next adds a field of any kind (here a
+  /// checkbox), as today.
+  func testHiddenCardFieldsAreAnnouncedWhenAFieldIsAddedLater() async throws {
+    try await load("""
+      <form id="f" action="javascript:void(0)"><div id="card" style="display:none">
+        <input id="num" autocomplete="cc-number" \(Self.style)><input id="exp" autocomplete="cc-exp" \(Self.style)>
+      </div></form>
+      """)
+    try await Task.sleep(for: .milliseconds(600))
+    XCTAssertFalse(recorder.all("cardFrame").contains { !(($0["types"] as? [String]) ?? []).isEmpty }, "hidden fields aren't announced")
+    try await js("""
+      document.getElementById('card').style.display = 'block';
+      var c = document.createElement('input'); c.type = 'checkbox'; document.getElementById('f').appendChild(c); 0
+      """)
+    try await until(timeout: 3) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
+  }
 }

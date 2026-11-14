@@ -29,13 +29,33 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
   private var recorder: Recorder!
   private var waiter: LoadWaiter!
 
-  private func load(_ body: String) async throws {
+  /// The bridge stand-in. It also keeps, for the tests of late fields, each message's type and time (`__posted`) and how
+  /// many observers the page built (`__moBuilt`) and how often they were called (`__moCalls`).
+  private static let shim = """
+    window.__posted = []; window.__moBuilt = 0; window.__moCalls = 0;
+    (function () {
+      var Native = window.MutationObserver;
+      window.MutationObserver = function (cb) {
+        window.__moBuilt++;
+        return new Native(function (r, o) { window.__moCalls++; return cb(r, o); });
+      };
+      window.MutationObserver.prototype = Native.prototype;
+    })();
+    window.dew = { postMessage: function (n, b) {
+      try { window.__posted.push([n, JSON.parse(b).type, performance.now()]); } catch (e) {}
+      window.webkit.messageHandlers.dew.postMessage({ name: n, body: b });
+    } };
+    """
+
+  private func load(_ body: String, withAutofill: Bool = false) async throws {
     let configuration = WKWebViewConfiguration()
     recorder = Recorder()
     configuration.userContentController.add(recorder, name: "dew")
-    let shim = "window.dew = { postMessage: function (n, b) { window.webkit.messageHandlers.dew.postMessage({ name: n, body: b }); } };"
-    configuration.userContentController.addUserScript(WKUserScript(source: shim, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    configuration.userContentController.addUserScript(WKUserScript(source: Self.shim, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     configuration.userContentController.addUserScript(WKUserScript(source: PasswordsPageScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    if withAutofill {
+      configuration.userContentController.addUserScript(WKUserScript(source: AutofillPageScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    }
     webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
     waiter = LoadWaiter()
     webView.navigationDelegate = waiter
@@ -355,5 +375,95 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     try await js("document.getElementById('next').click(); 0")
     try await until { self.recorder.last("username") != nil }
     XCTAssertEqual(recorder.last("username")?["username"] as? String, "me@example.com")
+  }
+
+  // MARK: Login fields that come late
+
+  /// A string as a JavaScript literal.
+  private static func literal(_ s: String) -> String {
+    String(data: (try? JSONEncoder().encode(s)) ?? Data("\"\"".utf8), encoding: .utf8) ?? "\"\""
+  }
+
+  /// An app that draws its sign-in after load, with no click: the key button is lit (`fields`) before any focus.
+  func testALoginDrawnAfterLoadIsFoundWithNoInteraction() async throws {
+    try await load("<div id='app'></div>")
+    XCTAssertNil(recorder.last("fields"))
+    try await js("document.getElementById('app').innerHTML = \(Self.literal(Self.loginForm)); 0")
+    try await until(timeout: 3) { self.recorder.last("fields") != nil }
+    XCTAssertEqual(recorder.last("fields")?["hasPassword"] as? Bool, true)
+    XCTAssertNil(recorder.last("focus"))
+  }
+
+  /// The same while the page keeps changing (a feed, a clock, an animation that adds nodes): still found.
+  func testALoginDrawnWhileThePageKeepsChangingIsFound() async throws {
+    try await load("<div id='app'></div><div id='noise'></div>")
+    try await js("""
+      window.__noise = setInterval(function () {
+        var n = document.getElementById('noise'); n.appendChild(document.createElement('span'));
+        if (n.childNodes.length > 20) n.textContent = '';
+      }, 5);
+      setTimeout(function () { document.getElementById('app').innerHTML = \(Self.literal(Self.loginForm)); }, 12); 0
+      """)
+    try await until(timeout: 3) { self.recorder.last("fields") != nil }
+    try await js("clearInterval(window.__noise); 0")
+    XCTAssertEqual(recorder.last("fields")?["hasPassword"] as? Bool, true)
+  }
+
+  /// A two-step sign-in whose second step swaps the email box for a password box: as many inputs as before, still found.
+  func testATwoStepSwapAtTheSameCountFindsThePassword() async throws {
+    try await load("""
+      <form id="f" action="javascript:void(0)"><input id="e" type="email" name="email" \(Self.field)><button type="button">Next</button></form>
+      """)
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertNil(recorder.last("fields"), "an email step alone lights nothing until it is focused")
+    try await js("""
+      var f = document.getElementById('f'), p = document.createElement('input');
+      p.type = 'password'; p.id = 'p'; p.style.cssText = 'display:block;width:200px;height:20px';
+      f.replaceChild(p, document.getElementById('e')); 0
+      """)
+    try await until(timeout: 3) { self.recorder.last("fields") != nil }
+    XCTAssertEqual(recorder.last("fields")?["hasPassword"] as? Bool, true)
+  }
+
+  /// A box made a password box later (`type` changed, no box added), and a sign-in shown later (hidden, then shown): both
+  /// found at the page's next change, as today.
+  func testATypeFlipAndALoginShownLaterAreFoundAtTheNextChange() async throws {
+    try await load("""
+      <form id="f" action="javascript:void(0)"><input id="u" name="username" \(Self.field)><input id="p" type="text" name="secret" \(Self.field)></form>
+      <div id="noise"></div>
+      """)
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertNil(recorder.last("fields"))
+    try await js("document.getElementById('p').type = 'password'; 0")
+    try await js("document.getElementById('noise').appendChild(document.createElement('span')); 0")
+    try await until(timeout: 3) { self.recorder.last("fields") != nil }
+
+    try await load("<div id='box' style='display:none'>\(Self.loginForm)</div><div id='noise'></div>")
+    XCTAssertNil(recorder.last("fields"), "a hidden sign-in isn't one yet")
+    try await js("""
+      document.getElementById('box').style.display = 'block';
+      window.__noise = setInterval(function () { document.getElementById('noise').appendChild(document.createElement('i')); }, 100); 0
+      """)
+    try await until(timeout: 5) { self.recorder.last("fields") != nil }
+    try await js("clearInterval(window.__noise); 0")
+  }
+
+  /// An app that takes the sign-in away once it has sent it: what was typed is saved straight away, even while the page
+  /// is changing (a busy page must not hold it back).
+  func testAFormTakenAwayAfterTypingIsSavedAtOnce() async throws {
+    try await load("<div id='app'>\(Self.loginForm)</div><div id='noise'></div>")
+    try await until { self.recorder.last("fields") != nil }
+    try await js("""
+      document.getElementById('noise').appendChild(document.createElement('i'));
+      var u = document.getElementById('u'), p = document.getElementById('p'); p.focus();
+      u.value = 'octo'; p.value = 'hunter2';
+      document.getElementById('noise').appendChild(document.createElement('i'));
+      window.__removedAt = performance.now(); document.getElementById('app').textContent = ''; 0
+      """)
+    try await until { self.recorder.last("submit") != nil }
+    XCTAssertEqual(recorder.last("submit")?["username"] as? String, "octo")
+    XCTAssertEqual(recorder.last("submit")?["password"] as? String, "hunter2")
+    let delay = try await js("window.__posted.filter(function (m) { return m[1] === 'submit'; })[0][2] - window.__removedAt") as? Double
+    XCTAssertLessThan(try XCTUnwrap(delay), 50, "saved in the same turn, not after a pause")
   }
 }
