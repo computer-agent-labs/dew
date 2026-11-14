@@ -1827,6 +1827,9 @@ enum UIScenarios {
         app.commandSystem?.env.modals.dismiss()
       case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfpickerdark, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit:
         while app.modals.current != nil { app.modals.dismiss() }
+        // The picker, Shelves and the open-confirm are command modals, not page questions: closed too, so none leaks into
+        // the next scene.
+        app.commandSystem?.env.modals.dismiss()
         if self == .shelfopenedfolder, let ws = app.currentWorkspace, let folder = ws.folders.first(where: { $0.name == "Recipes" }) {
           for page in FolderLayout.pages(in: folder) { ws.removeFromTabs(page) }
           ws.removeFolder(folder)
