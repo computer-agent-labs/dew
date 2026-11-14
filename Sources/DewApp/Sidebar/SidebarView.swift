@@ -355,10 +355,9 @@ struct AllWorkspacesButton: View {
         RoundedRectangle(cornerRadius: compact ? WorkspaceRowSlots.cellRadius : 10, style: .continuous)
           .foregroundColor(palette.frameHighlight)
           .opacity(lit ? 1 : 0)
-        // Three cards side by side: the sheet's strip.
-        Image(systemName: "rectangle.split.3x1")
-          .font(.system(size: compact ? 14 : 16, weight: .medium))
-          .foregroundColor(.secondary)
+        // A box stuffed with pages, its lid up on the pile (2026-11-14): lit, the lid lifts and the pages hop.
+        ClutterBoxGlyph(open: lit, size: compact ? 20 : 22)
+          .foregroundStyle(.secondary)
           .opacity(lit ? 1 : 0.5)
       }
       .frame(width: compact ? WorkspaceRowSlots.cell : Metrics.workspaceTileSize,
