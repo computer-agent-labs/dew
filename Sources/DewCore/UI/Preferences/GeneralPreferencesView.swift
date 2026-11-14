@@ -47,7 +47,6 @@ struct GeneralPreferencesView: View {
           }
         }
         DownloadLocationRow(folder: $downloadsFolder) { ctx.downloadsFolder = $0 }
-          .uiAnchor("settings.downloads-folder")
         SettingsToggle("Ask before quitting", subtitle: "⌘Q asks first, so you don't quit by accident.",
                        isOn: Binding(get: { !settings.settings.blockAccidentalQuitProtection },
                                      set: { settings.settings.blockAccidentalQuitProtection = !$0 }))
@@ -77,7 +76,6 @@ struct GeneralPreferencesView: View {
       SettingsGroup("Look") {
         ThemePickerRow(selection: Binding(get: { _ = revision; return ctx.colorScheme }, set: { ctx.colorScheme = $0; revision += 1 }),
                        thumbnail: lookThumbnail, editCustom: { ctx.showThemePicker() })
-          .uiAnchor("settings.theme")
         if let appIcons { AppIconPickerRow(choices: appIcons) }
         SettingsToggle("Animations", subtitle: "Turn them off to make Dew feel snappier.", isOn: pref(.enableAnimations))
           .uiAnchor("settings.animations")
@@ -138,6 +136,7 @@ struct ThemePickerRow: View {
       }
     }
     .settingsRowPadding()
+    .uiAnchor("settings.theme")
   }
 
   private func tile(_ scheme: ColorSchemeSetting) -> some View {

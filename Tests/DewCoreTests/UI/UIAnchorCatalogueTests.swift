@@ -43,6 +43,16 @@ final class UIAnchorCatalogueTests: XCTestCase {
     return tags
   }()
 
+  /// Sources, and Private/Sources when the checkout has it (docs/public-repo.md): one app's code, in two trees.
+  static let sourceFiles: [(url: URL, text: String)] = {
+    let files = ["Sources", "Private/Sources"].flatMap { tree in
+      FileManager.default.enumerator(at: repositoryRoot.appendingPathComponent(tree), includingPropertiesForKeys: nil)?
+        .compactMap { $0 as? URL } ?? []
+    }
+    return files.filter { $0.pathExtension == "swift" }.compactMap { url in (try? String(contentsOf: url, encoding: .utf8)).map { (url, $0) } }
+  }()
+  static var sourceText: String { sourceFiles.map(\.text).joined(separator: "\n") }
+
   /// An app source sets `UIAnchors.resolvers["<prefix>"]`.
   static func resolverRegistered(_ prefix: String) -> Bool {
     let needle = "UIAnchors.resolvers[\"\(prefix)\"] ="
@@ -75,7 +85,16 @@ final class UIAnchorCatalogueTests: XCTestCase {
   /// only tests click takes `.e2eFrame`.
   func testEveryUIAnchorIsDescribed() {
     let catalogued = UIAnchors.catalogue
-    // `settings.…` anchors are checked against the settings themselves (below).
+    for tag in Self.tags.sorted(by: { $0.fixed < $1.fixed }) where tag.guide && tag.fixed.hasPrefix("settings.") {
+      if tag.varies {
+        // The AI features' switches: only the synced ones are settings (Use your files isn't).
+        XCTAssertEqual(tag.fixed, "settings.", "\(tag.shown): only the AI features' row builds a settings. id")
+        XCTAssertTrue(Self.sourceText.contains(#".uiAnchor("settings.\(feature.settingKey)", when: feature.syncs)"#),
+                      "the AI features' row tags only the synced features")
+      } else {
+        XCTAssertNotNil(UIAnchors.describe(tag.fixed), "\(tag.shown) is a .uiAnchor with no description in the catalogue")
+      }
+    }
     for tag in Self.tags.sorted(by: { $0.fixed < $1.fixed }) where tag.guide && !tag.fixed.hasPrefix("settings.") {
       let described = catalogued.contains { entry in
         entry.isPattern ? tag.varies && tag.fixed == entry.prefix : !tag.varies && tag.fixed == entry.id
@@ -120,11 +139,17 @@ final class UIAnchorCatalogueTests: XCTestCase {
     for key in UIAnchors.settingPlaces.keys {
       XCTAssertTrue(keys.contains(key), "settingPlaces names \(key), which isn't a setting")
     }
-    let sources = Self.repositoryRoot.appendingPathComponent("Sources")
-    let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
-    let text = files.filter { $0.pathExtension == "swift" }.compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined()
-    for (key, place) in UIAnchors.settingPlaces {
-      XCTAssertTrue(text.contains("\"\(place.label)"), "\(key)'s label \"\(place.label)\" isn't written anywhere in Sources/")
+    // Each label is the tagged control's own: written in the same file, at most 40 lines above `.uiAnchor("settings.<key>")`
+    // (the row's title comes first, its anchor after the row's content).
+    for (key, place) in UIAnchors.settingPlaces.sorted(by: { $0.key < $1.key }) {
+      let anchor = #".uiAnchor("settings.\#(key)""#
+      let file = Self.sourceFiles.first { $0.text.contains(anchor) }
+      guard let file else { XCTFail("nothing is tagged settings.\(key)"); continue }
+      let lines = file.text.components(separatedBy: "\n")
+      guard let at = lines.firstIndex(where: { $0.contains(anchor) }) else { continue }
+      let above = lines[max(0, at - 40)...at]
+      XCTAssertTrue(above.contains { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") && $0.contains("\"\(place.label)") },
+                    "\(key)'s label \"\(place.label)\" isn't the tagged control's: not in the 40 lines above its anchor in \(file.url.lastPathComponent)")
     }
   }
 

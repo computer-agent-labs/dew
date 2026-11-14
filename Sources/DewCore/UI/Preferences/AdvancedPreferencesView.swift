@@ -104,6 +104,7 @@ struct DownloadLocationRow: View {
       .accessibilityLabel("Save downloads to")
       .accessibilityIdentifier("preferences.advanced.downloadLocation")
     }
+    .uiAnchor("settings.downloads-folder")
   }
 
   private func choose(_ choice: Choice) {
