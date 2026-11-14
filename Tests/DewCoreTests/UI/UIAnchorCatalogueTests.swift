@@ -109,6 +109,25 @@ final class UIAnchorCatalogueTests: XCTestCase {
     }
   }
 
+  /// A setting's anchor says where the person finds it, by the label they see: every anchored setting has a place, and
+  /// each label is written in the sources (a renamed row fails here). That each row is in its section is the E2E's
+  /// (`ui/anchors`).
+  func testEverySettingsPlaceIsOnScreen() {
+    let keys = Set(DewSettings.all.map(\.key))
+    for setting in DewSettings.all where UIAnchors.settingsWithoutAnchor[setting.key] == nil {
+      XCTAssertNotNil(UIAnchors.place(for: setting), "\(setting.key) has no place in UIAnchors.settingPlaces")
+    }
+    for key in UIAnchors.settingPlaces.keys {
+      XCTAssertTrue(keys.contains(key), "settingPlaces names \(key), which isn't a setting")
+    }
+    let sources = Self.repositoryRoot.appendingPathComponent("Sources")
+    let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
+    let text = files.filter { $0.pathExtension == "swift" }.compactMap { try? String(contentsOf: $0, encoding: .utf8) }.joined()
+    for (key, place) in UIAnchors.settingPlaces {
+      XCTAssertTrue(text.contains("\"\(place.label)"), "\(key)'s label \"\(place.label)\" isn't written anywhere in Sources/")
+    }
+  }
+
   func testDescriptionsAreOneShortLineEach() {
     var seen = Set<String>()
     for entry in UIAnchors.catalogue {
@@ -124,8 +143,13 @@ final class UIAnchorCatalogueTests: XCTestCase {
     XCTAssertNotNil(UIAnchors.describe("tabRow.lock.6F9619FF-8B86-D011-B42D-00C04FC964FF"))
     XCTAssertNil(UIAnchors.describe("tabRow.lock."), "a pattern needs its varying part")
     XCTAssertNil(UIAnchors.describe("setup.card"), "test-only anchors aren't for guides")
-    XCTAssertEqual(UIAnchors.describe("settings.animations"), "Allow animations, in Settings › General.")
-    XCTAssertEqual(UIAnchors.describe("settings.expert-mode"), "Cheat sheet expert mode, in the Shortcuts cheat sheet.")
+    XCTAssertEqual(UIAnchors.describe("settings.animations"), "Animations, in Settings › General.")
+    XCTAssertEqual(UIAnchors.describe("settings.quit-protection"), "Ask before quitting, in Settings › General.")
+    XCTAssertEqual(UIAnchors.describe("settings.preview-links"), "Show a link's address on hover, in Settings › Pages & Links.")
+    XCTAssertEqual(UIAnchors.describe("settings.notifications"), "Notifications from workspaces, in Settings › Websites.")
+    XCTAssertEqual(UIAnchors.describe("settings.locked-pages-first"),
+                   "Keep locked pages on top, in Settings › Pages & Links (with Classic sidebar on).")
+    XCTAssertEqual(UIAnchors.describe("settings.expert-mode"), "Expert Mode, in the Shortcuts cheat sheet.")
     XCTAssertNil(UIAnchors.describe("settings.glass-background"), "a setting without a control has no anchor")
     XCTAssertNotNil(UIAnchors.describe("settings.ai"))
     for feature in AIFeature.synced { XCTAssertNotNil(UIAnchors.describe("settings.\(feature.settingKey)"), feature.settingKey) }

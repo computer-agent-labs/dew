@@ -44,10 +44,10 @@ extension UIAnchors {
     Entry("sidebar.workspaceActions", "The row with Tidy and Clear, under the locked pages."),
     Entry("sidebar.tidy", "Tidy: puts the workspace's related pages together, and a big group in a folder. It can be undone."),
     Entry("sidebar.cleanUp", "Clear: closes the workspace's unlocked pages. Locked pages stay."),
-    Entry("tabRow.row.<page>", "A page's row in the sidebar. Its lock, Done and ⋯ show while the pointer rests on it."),
-    Entry("tabRow.lock.<page>", "A page's lock, in its sidebar row: a locked page stays, keeps its address, and comes back to it."),
-    Entry("tabRow.done.<page>", "Mark as done, in a page's sidebar row: closes the page."),
-    Entry("tabRow.options.<page>", "Page options (⋯), in a page's sidebar row."),
+    Entry("tabRow.row.<page>", "A page's row in the sidebar. Its ⋯ and Done show with the pointer on it, its lock after a moment."),
+    Entry("tabRow.lock.<page>", "A page's lock, in its row once the pointer rests there a moment. Found on the page in front or under the pointer."),
+    Entry("tabRow.done.<page>", "Mark as done (closes the page), in a page's row while the pointer is on it."),
+    Entry("tabRow.options.<page>", "Page options (⋯), in a page's row while the pointer is on it."),
     Entry("applets", "The applets at the top of the sidebar: sites pinned there, one click away."),
     Entry("applets.add", "Add applets, at the top of the sidebar while there are none: pin a site there to keep it one click away."),
     // Workspaces
@@ -68,12 +68,77 @@ extension UIAnchors {
     Entry("preferences.shortcuts.row.<command>", "A command's row in Settings › Shortcuts: click its keys to record new ones."),
   ]
 
+  /// Where a setting's control is, as the person sees it: `DewSetting`'s section and title are `dew settings`'
+  /// grouping and wording, not the window's.
+  public struct SettingPlace: Sendable {
+    /// The control's label on screen.
+    public let label: String
+    /// Its Settings section; nil for the Shortcuts cheat sheet.
+    public let category: PreferencesCategory?
+    /// When the row shows at all ("with Classic sidebar on"); nil when it always does.
+    public let shownWhen: String?
+
+    public init(_ label: String, _ category: PreferencesCategory?, shownWhen: String? = nil) {
+      self.label = label
+      self.category = category
+      self.shownWhen = shownWhen
+    }
+
+    public var description: String {
+      let place = category.map { "in Settings › \($0.name)" } ?? "in the Shortcuts cheat sheet"
+      return "\(label), \(place)\(shownWhen.map { " (\($0))" } ?? "")."
+    }
+  }
+
+  /// Each setting's control by key (the AI features' switches are `place(for:)`'s). `UIAnchorCatalogueTests` checks
+  /// each label is in the sources and the E2E (`ui/anchors`) opens each section and finds the rows that always show.
+  public static let settingPlaces: [String: SettingPlace] = [
+    "downloads-folder": SettingPlace("Save downloads to", .general),
+    "quit-protection": SettingPlace("Ask before quitting", .general),
+    "reduce-hints": SettingPlace("Tips and shortcut hints", .general),
+    "page-previews": SettingPlace("Page previews", .general),
+    "search-engine": SettingPlace("Search engine", .general),
+    "blur-behind-search": SettingPlace("Blur behind Lazy Search", .general),
+    "theme": SettingPlace("Theme", .general),
+    "animations": SettingPlace("Animations", .general),
+    "always-show-top-bar": SettingPlace("Always show the top bar", .general),
+    "url-in-title-bar": SettingPlace("Website name in the top bar", .general),
+    "preview-links": SettingPlace("Show a link's address on hover", .pagesAndLinks),
+    "peek-applet-links": SettingPlace("Peek links from applets", .pagesAndLinks),
+    "peek-locked-page-links": SettingPlace("Peek links from locked pages", .pagesAndLinks),
+    "locked-pages-first": SettingPlace("Keep locked pages on top", .pagesAndLinks, shownWhen: "with Classic sidebar on"),
+    "notifications": SettingPlace("Notifications from workspaces", .websiteSettings(.settings)),
+    "third-party-cookies": SettingPlace("Third-party cookies", .websiteSettings(.settings)),
+    "shortcut-mapping": SettingPlace("Shortcut style", .shortcuts),
+    "single-key-shortcuts": SettingPlace("Single-key shortcuts", .shortcuts, shownWhen: "with the Traditional shortcut style"),
+    "search-from-any-app": SettingPlace("Search from any app", .shortcuts),
+    "same-key-for-focus-mode": SettingPlace("One shortcut enters and leaves Focus mode", .shortcuts),
+    "shortcut-conflicts": SettingPlace("When shortcuts clash", .shortcuts),
+    "override-modifier": SettingPlace("Use Control as the override key", .shortcuts),
+    "expert-mode": SettingPlace("Expert Mode", nil),
+    "unload-unused-pages": SettingPlace("Unload unused pages", .advanced),
+    "fade-unloaded-icons": SettingPlace("Fade icons of unloaded pages", .advanced),
+    "high-refresh-rate": SettingPlace("High refresh rate (120 FPS)", .advanced),
+    "hardware-video-on-youtube": SettingPlace("Hardware video on YouTube", .advanced),
+    "classic-sidebar": SettingPlace("Classic sidebar", .advanced),
+    "ai": SettingPlace("AI", .dewAgent),
+    "translation-language": SettingPlace("Translate into", .dewAgent, shownWhen: "with AI and Reword and translate on"),
+    "tidy-instructions": SettingPlace("How Tidy sorts", .dewAgent, shownWhen: "with AI and Tidy pages on"),
+    "command-line": SettingPlace("Allow agents", .dewAgent),
+  ]
+
+  /// Where `setting`'s control is: `settingPlaces`, or an AI feature's switch (its own title, under AI while AI is on).
+  public static func place(for setting: DewSetting) -> SettingPlace? {
+    if let place = settingPlaces[setting.key] { return place }
+    guard let feature = AIFeature.synced.first(where: { $0.settingKey == setting.key }) else { return nil }
+    return SettingPlace(feature.title, .dewAgent, shownWhen: "with AI on")
+  }
+
   /// Each of `DewSettings.all` that has a control: where it's changed, as `settings.<key>`.
   public static var settingAnchors: [Entry] {
     DewSettings.all.compactMap { setting in
-      guard settingsWithoutAnchor[setting.key] == nil else { return nil }
-      let place = setting.key == "expert-mode" ? "in the Shortcuts cheat sheet" : "in Settings › \(setting.section)"
-      return Entry("settings.\(setting.key)", "\(setting.title), \(place).")
+      guard settingsWithoutAnchor[setting.key] == nil, let place = place(for: setting) else { return nil }
+      return Entry("settings.\(setting.key)", place.description)
     }
   }
 

@@ -6,7 +6,7 @@ import DewCore
 extension UISuites {
   func addAnchorsTests(_ s: E2ESuite) {
     s.test("anchors: the guides' controls are on screen where they're tagged: New workspace, the page's row, Lazy Search's field, the Profile row, Settings rows and Shortcuts",
-           requires: [.shellDriver, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
@@ -26,6 +26,18 @@ extension UISuites {
       // The sidebar and the top bar.
       try await onScreen("sidebar.newWorkspace", "New workspace")
       try await onScreen("tabRow.row.\(page)", "the page's row")
+      // It's that page's row: with the pointer on it, its ⋯ or Done shows inside it.
+      let row = try ctx.unwrap(UIAnchors.frame("tabRow.row.\(page)", in: w), "the page's row")
+      try await ctx.env.ensureForeground(w)
+      await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
+      try await ctx.waitUntil("the row's ⋯ or Done", timeout: 3) {
+        UIAnchors.frame("tabRow.options.\(page)", in: w) != nil || UIAnchors.frame("tabRow.done.\(page)", in: w) != nil
+      }
+      let button = try ctx.unwrap(UIAnchors.frame("tabRow.options.\(page)", in: w) ?? UIAnchors.frame("tabRow.done.\(page)", in: w),
+                                  "the row's ⋯ or Done")
+      ctx.expect(row.insetBy(dx: -1, dy: -1).contains(button), "the row's ⋯ or Done is inside the row's frame (\(row) ⊇ \(button))")
+      // A row of another workspace's page isn't in this window's list.
+      ctx.expect(UIAnchors.frame("tabRow.row.\(UUID().uuidString)", in: w) == nil, "no frame for a page that isn't there")
       try await onScreen("sidebar.workspaceTitle", "the workspace's name")
       try await onScreen("topbar.lazySearch", "Lazy Search's button")
       try await onScreen("topbar.splitScreen", "Side page's button")
@@ -47,15 +59,35 @@ extension UISuites {
       ctx.expect(UIAnchors.describe("workspaceSettings.profile") != nil, "the Profile row is described for guides")
       workspace.liveState.editingAttribute = nil
 
-      // Settings › General and › Shortcuts: rows tagged by setting key.
+      // Every setting whose row always shows is in the section its description names (`UIAnchors.settingPlaces`).
       defer { env.modals.dismiss() }
-      env.modals.present(.accountPreferences(.general))
-      for key in ["downloads-folder", "quit-protection", "reduce-hints", "page-previews"] {   // Basics, at the top
-        try await onScreen("settings.\(key)", "the \(key) row")
+      let places = UIAnchors.settingPlaces.filter { $0.value.category != nil && $0.value.shownWhen == nil }
+      let sections = Dictionary(grouping: places, by: { $0.value.category! })
+      for (category, rows) in sections.sorted(by: { $0.key.name < $1.key.name }) {
+        env.modals.dismiss()
+        try await ctx.waitUntil("Settings closed", timeout: 3) { env.modals.modal == nil }
+        env.modals.present(.accountPreferences(category))
+        try await ctx.waitUntil("Settings › \(category.name)", timeout: 5) {
+          if case .accountPreferences(let shown)? = env.modals.modal { return shown == category } else { return false }
+        }
+        // The page's own list, to scroll a row below the fold into sight (Shortcuts' rows are at its top).
+        let list: String? = switch category {
+        case .general: "preferences.general.list"
+        case .pagesAndLinks: "preferences.pagesAndLinks.list"
+        case .websiteSettings: "preferences.websites.list"
+        case .advanced: "preferences.advanced.list"
+        case .dewAgent: "preferences.dewAgent.list"
+        default: nil
+        }
+        for (key, place) in rows.sorted(by: { $0.key < $1.key }) {
+          _ = try await ctx.visibleControl("settings.\(key)", in: w, "\(place.label) in Settings › \(category.name)", scrollingIn: list)
+        }
+        ctx.capture(w, "anchors-settings-\(category.name.lowercased().replacingOccurrences(of: " & ", with: "-"))")
       }
-      ctx.capture(w, "anchors-settings-general")
+      ctx.log("not checked here (rows that show only sometimes): \(UIAnchors.settingPlaces.filter { $0.value.shownWhen != nil }.keys.sorted())")
+      env.modals.dismiss()
+      try await ctx.waitUntil("Settings closed", timeout: 3) { env.modals.modal == nil }
       env.modals.present(.accountPreferences(.shortcuts))
-      try await onScreen("settings.shortcut-mapping", "Shortcut style")
       try await onScreen("preferences.shortcuts.search", "Search shortcuts")
       // The list is lazy: only the rows in sight are built, each tagged with its command.
       try await ctx.waitUntil("commands' rows in Shortcuts", timeout: 5) {

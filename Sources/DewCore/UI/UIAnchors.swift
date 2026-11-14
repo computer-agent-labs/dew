@@ -19,6 +19,9 @@ import SwiftUI
 /// accessibility children finds none of the identifiers.
 @MainActor
 public enum UIAnchors {
+  /// `.uiAnchor`s are installed. `--ui-anchors=off` with `--e2e` turns only these off: `.e2eFrame`s stay, so an E2E test
+  /// that finds a control by an anchor that's now a `.uiAnchor` fails there (perf runs pass `--e2e-frames=off`, which
+  /// turns off both).
   public static let enabled = !ProcessInfo.processInfo.arguments.contains { $0 == "--ui-anchors=off" || $0 == "--e2e-frames=off" }
 
   /// Launched by the E2E runner (`--e2e…`), and not a perf run (`--e2e-frames=off`): the test-only traces' switch,
@@ -27,17 +30,25 @@ public enum UIAnchors {
     && !ProcessInfo.processInfo.arguments.contains("--e2e-frames=off")
 
   /// Anchors found by code instead of a probe view, by the fixed part of their id: given the rest and the window, the
-  /// frame. For what every row would otherwise carry a probe for: a probe on each page's row cost the sidebar's drag
-  /// frames 0.7 ms (300 pages, Release, a test Mac), and a resolver costs nothing until a guide asks.
-  public static var resolvers: [String: @MainActor (String, NSWindow) -> NSRect?] = [:]
-  /// The ids `resolvers` answer, for the catalogue's check against the sources (the app registers them at launch).
+  /// view that shows it and its rect in that view's coordinates. The same checks and clipping as a probe's apply. For
+  /// what every row would otherwise carry a probe for: a probe on each page's row cost the sidebar's drag frames 0.7 ms
+  /// (300 pages, Release, a test Mac), and a resolver costs nothing until something asks.
+  public static var resolvers: [String: @MainActor (String, NSWindow) -> (view: NSView, rect: NSRect)?] = [:]
+  /// The ids `resolvers` answer, for the catalogue's check against the sources (the app registers them at launch). Kept
+  /// by hand, and that test only finds the registration's text: a resolver that answers nothing passes it (the E2E,
+  /// `ui/anchors`, asks it for a real row).
   public static let resolvedPrefixes: Set<String> = ["tabRow.row."]
 
-  private static func resolved(_ id: String, in window: NSWindow) -> NSRect? {
-    for (prefix, resolve) in resolvers where id.hasPrefix(prefix) && id.count > prefix.count {
-      return resolve(String(id.dropFirst(prefix.count)), window)
+  /// Every view that may show `id`, newest first, each with the rect within it: the tagged views (their bounds), then a
+  /// resolver's answer.
+  private static func targets(_ id: String, in window: NSWindow) -> [(view: NSView, rect: NSRect)] {
+    var list: [(view: NSView, rect: NSRect)] = (views[id] ?? []).reversed().compactMap { entry in
+      entry.view.map { ($0, $0.bounds) }
     }
-    return nil
+    for (prefix, resolve) in resolvers where id.hasPrefix(prefix) && id.count > prefix.count {
+      if let found = resolve(String(id.dropFirst(prefix.count)), window) { list.append(found) }
+    }
+    return list
   }
 
   private final class Weak { weak var view: NSView?; init(_ view: NSView) { self.view = view } }
@@ -71,39 +82,37 @@ public enum UIAnchors {
   /// the window's left edge (a hidden sidebar stays mounted there) unless `pastLeftEdge`. Above or below the window
   /// counts: a control scrolled out of its list is scrolled back into sight from there.
   public static func frame(_ id: String, in window: NSWindow, pastLeftEdge: Bool = false) -> NSRect? {
-    for entry in (views[id] ?? []).reversed() {
-      guard let view = entry.view, view.window === window, !view.isHiddenOrHasHiddenAncestor else { continue }
-      let rect = view.convert(view.bounds, to: nil)
+    for (view, local) in targets(id, in: window) {
+      guard view.window === window, !view.isHiddenOrHasHiddenAncestor else { continue }
+      let rect = view.convert(local, to: nil)
       if rect.width > 0, rect.height > 0, pastLeftEdge || rect.maxX > 0 { return rect }
     }
-    return resolved(id, in: window)
+    return nil
   }
 
   /// The part of the tagged view inside the visible part of its scroll view (and of the window), in `window`
   /// coordinates; nil when none of it is visible. Use it before clicking a control inside a scroll view. (Computed from
   /// the clip view: `visibleRect` of a view hosted in a scroll view reported the whole list.)
   public static func visibleFrame(_ id: String, in window: NSWindow) -> NSRect? {
-    for entry in (views[id] ?? []).reversed() {
-      guard let view = entry.view, view.window === window, !view.isHiddenOrHasHiddenAncestor else { continue }
-      var rect = view.convert(view.bounds, to: nil)
+    for (view, local) in targets(id, in: window) {
+      guard view.window === window, !view.isHiddenOrHasHiddenAncestor else { continue }
+      var rect = view.convert(local, to: nil)
       var scroll = view.enclosingScrollView
       while let clip = scroll?.contentView {
         rect = rect.intersection(clip.convert(clip.bounds, to: nil))
         scroll = scroll?.enclosingScrollView
       }
       if let content = window.contentView { rect = rect.intersection(content.convert(content.bounds, to: nil)) }
-      if !rect.isNull, rect.width > 0, rect.height > 0 { return rect }
+      if !rect.isNull, rect.width > 0, rect.height > 0, rect.maxX > 0 { return rect }
     }
-    guard let rect = resolved(id, in: window), let content = window.contentView else { return nil }
-    let visible = rect.intersection(content.convert(content.bounds, to: nil))
-    return visible.isNull || visible.isEmpty ? nil : visible
+    return nil
   }
 
   /// Window frame of the visible part of the scroll view the tagged view is in (nil when it isn't in one): where a
   /// test turns the wheel to bring the view into sight.
   public static func scrollViewport(_ id: String, in window: NSWindow) -> NSRect? {
-    for entry in (views[id] ?? []).reversed() {
-      guard let view = entry.view, view.window === window, let clip = view.enclosingScrollView?.contentView else { continue }
+    for (view, _) in targets(id, in: window) {
+      guard view.window === window, let clip = view.enclosingScrollView?.contentView else { continue }
       return clip.convert(clip.bounds, to: nil)
     }
     return nil
