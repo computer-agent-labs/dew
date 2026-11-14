@@ -26,9 +26,12 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
     public var note: String
     /// When the step is done (`GuideCondition`). Checked as the step starts too: one that already holds is skipped.
     public var until: String
+    /// What the card says instead when the step's condition already holds as it starts, or would (a page already locked
+    /// isn't asked to be locked: that click would unlock it). The card shows it with its ✓, then moves on.
+    public var already: String?
 
-    public init(point: String, open: String? = nil, note: String, until: String) {
-      self.point = point; self.open = open; self.note = note; self.until = until
+    public init(point: String, open: String? = nil, note: String, until: String, already: String? = nil) {
+      self.point = point; self.open = open; self.note = note; self.until = until; self.already = already
     }
   }
 
@@ -37,6 +40,13 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
   }
 
   public static let noteLimit = 140
+
+  /// Why the guide can't play in a workspace (nil when it can): one that changes the workspace's profile can't finish in
+  /// an incognito workspace, whose profile can't change.
+  public func refusal(incognito: Bool) -> String? {
+    guard notInIncognito == true, incognito else { return nil }
+    return "This workspace is incognito, so its profile can't change and \"\(title)\" can't finish here. Answer in words instead."
+  }
 
   /// `note` with `{keys:<command>}` as the person's keys (`keys` gives them, nil when the command has none: then the
   /// words in brackets around it go too, "(press {keys:x})" → "").
@@ -82,9 +92,11 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
       for command in Self.keysCommands(step.note) where !commands.contains(command) {
         problems.append("\(n)'s note names the keys of \(command), which isn't a command")
       }
-      let longest = Self.note(step.note) { _ in "⌥⇧⌘W" }
-      if longest.count > Self.noteLimit { problems.append("\(n)'s note is \(longest.count) characters (\(Self.noteLimit) at most)") }
-      if longest.contains("://") || longest.contains("www.") { problems.append("\(n)'s note has a link") }
+      for (what, text) in [("note", step.note), ("already note", step.already)].compactMap({ pair in pair.1.map { (pair.0, $0) } }) {
+        let longest = Self.note(text) { _ in "⌥⇧⌘W" }
+        if longest.count > Self.noteLimit { problems.append("\(n)'s \(what) is \(longest.count) characters (\(Self.noteLimit) at most)") }
+        if longest.contains("://") || longest.contains("www.") { problems.append("\(n)'s \(what) has a link") }
+      }
       switch GuideCondition.parse(step.until) {
       case .failure(let why): problems.append("\(n): \(why)")
       case .success(let condition):

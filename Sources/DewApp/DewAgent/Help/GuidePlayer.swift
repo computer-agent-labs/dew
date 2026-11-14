@@ -126,10 +126,14 @@ final class GuidePlayer {
     // isn't run (it would leave Lazy Search open for nothing).
     let condition = try? GuideCondition.parse(step.until).get()
     let before = state()
-    if let condition, before.alreadyDone(condition, isShown: { self.locate($0) != nil }) {
+    // A page already locked: Keep a page's lock step says so instead of asking for the click that would unlock it.
+    let alreadyLocked = condition == .pageLocked && before.frontPageLocked
+    if let condition, alreadyLocked || before.alreadyDone(condition, isShown: { self.locate($0) != nil }) {
       start = before
+      if let already = step.already { card.note = Guide.note(already) { Self.keys(CommandID($0), env: env) } }
       card.done = true
-      doneAt = Date()
+      // Long enough to read a note that says it's already so.
+      doneAt = Date().addingTimeInterval(step.already == nil ? 0 : 2.2)
       tick()
       return
     }
