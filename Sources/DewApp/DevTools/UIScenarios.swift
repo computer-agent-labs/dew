@@ -246,7 +246,8 @@ enum UIScenarios {
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
       extlaunch, extlaunchdark, swipechain,
-      wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag
+      wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag,
+      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -890,6 +891,58 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(900))
       case .listmodal:
         app.commandSystem?.env.modals.present(.changePreferredColorScheme)
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit:
+        // Shelves: empty; filled, Unsorted's pages at all three ages; the picker on a saved page;
+        // Open on a shelf of 64 pages asking first.
+        guard let env = app.commandSystem?.env else { return }
+        DemoContent.clearShelves(app: app)
+        if self == .shelvesdark {
+          app.preferences.colorScheme = .dark
+          app.updatePalette()
+        }
+        if self != .shelvesempty { DemoContent.seedShelves(app: app) }
+        switch self {
+        case .shelvesstarlead:
+          // `*` typed: the Bookmarks row first, with the tab key.
+          env.modals.present(.lazySearch(LazySearchRequest(text: "*")))
+        case .shelvesstarlist:
+          // ★ Bookmarks (Tab on `*`): the shelves, then their pages under their path.
+          env.modals.present(.lazySearch(LazySearchRequest(filter: .bookmarks(scopeID: nil, path: nil))))
+        case .shelvesstarchip:
+          // ★ scoped to Recipes › Baking: its chip, and the folder's pages (Bread's under their path).
+          if let baking = app.library.shelfPlaces.first(where: { $0.path == "Recipes › Baking" }) {
+            env.modals.present(.lazySearch(LazySearchRequest(filter: .bookmarks(scopeID: baking.id, path: baking.path))))
+          }
+        case .shelvestophit:
+          // A shelved page in Top Hits with its ★ chip.
+          env.modals.present(.lazySearch(LazySearchRequest(text: "sourdough")))
+        case .shelfpicker:
+          guard let tab = ws?.primaryTab, let url = tab.url else { return }
+          let title = tab.overriddenTitle ?? tab.title ?? ""
+          app.library.saveToUnsorted(url: url, title: title)
+          env.modals.present(.shelfPicker(ShelfPickerRequest(url: url, title: title)))
+        case .shelfopenedfolder:
+          // Open on Recipes: its pages as a folder at the end of this workspace's Main (Baking and Bread as dividers),
+          // its first page shown.
+          // As Open does: the modal closes first.
+          env.modals.dismiss()
+          try? await Task.sleep(for: .milliseconds(300))
+          if let recipes = app.library.shelves.first(where: { $0.title == "Recipes" }) { app.openShelf(recipes.id) }
+          try? await Task.sleep(for: .milliseconds(800))
+          // The demo workspace fills Main: scrolled to its end, the whole folder shows above the pinned New Page row.
+          if let table = app.dragController.tabList?.table {
+            table.scrollRowToVisible(max(0, table.numberOfRows - 1))
+          }
+          try? await Task.sleep(for: .milliseconds(500))
+          return
+        case .shelfopenconfirm:
+          env.modals.present(.shelves)
+          try? await Task.sleep(for: .milliseconds(300))
+          if let big = app.library.shelves.first(where: { $0.title == DemoContent.bigShelfTitle }) { ShelfOpening.open(big.id, env: env) }
+        default:
+          env.modals.present(.shelves)
+        }
+        try? await Task.sleep(for: .milliseconds(800))
       case .lockedurl:
         // Edit locked URL with its hint pill (it fades in after 0.5 s).
         guard let t = ws?.primaryTab else { return }
@@ -1750,6 +1803,18 @@ enum UIScenarios {
         app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit:
+        while app.modals.current != nil { app.modals.dismiss() }
+        if self == .shelfopenedfolder, let ws = app.currentWorkspace, let folder = ws.folders.first(where: { $0.name == "Recipes" }) {
+          for page in FolderLayout.pages(in: folder) { ws.removeFromTabs(page) }
+          ws.removeFolder(folder)
+          FolderLayout.normalize(ws)
+        }
+        DemoContent.clearShelves(app: app)
+        if self == .shelvesdark {
+          app.preferences.colorScheme = .magic
+          app.updatePalette()
+        }
       case .extlaunch, .extlaunchdark:
         app.commandSystem?.env.modals.dismiss()
         NSApp.appearance = nil

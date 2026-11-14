@@ -231,6 +231,13 @@ public struct Shortcut: Hashable, Sendable, Codable, CustomStringConvertible {
     case .return: keyText = "⏎"
     case .tab: keyText = "⇥"
     case .delete: keyText = "⌫"
+    // Keys typed as private-use characters print nothing: written out instead (key caps draw their SF Symbols).
+    case .deleteForward: keyText = "⌦"
+    case .pageUp: keyText = "Page Up"
+    case .pageDown: keyText = "Page Down"
+    case .home: keyText = "Home"
+    case .end: keyText = "End"
+    case .clear: keyText = "Clear"
     default: keyText = displayKey ?? String(key.character).uppercased()
     }
     return modifiers.glyphs + keyText

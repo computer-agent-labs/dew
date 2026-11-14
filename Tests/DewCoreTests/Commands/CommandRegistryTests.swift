@@ -22,6 +22,35 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertTrue(rows.allSatisfy { !$0.row.title.isEmpty })
   }
 
+  /// "Extensions from folders" opens `dew://unpacked-extensions`, listed only once an import found some, with how many
+  /// aren't in Dew yet.
+  func testExtensionsFromFoldersListedOnlyWhenAnImportFoundSome() {
+    final class FakeExtensions: ExtensionCommandHandling {
+      var found = 0, toAdd = 0, opened = 0
+      var activeExtensionSummaries: [ExtensionSummary] { [] }
+      func toggleExtensionPopup(_ extensionID: String) {}
+      func importUnpackedExtension() {}
+      func modalDidChange(from oldValue: Modal?, to newValue: Modal?) {}
+      var defaultPasswordManagerExtensionID: String? { nil }
+      var unpackedExtensionsFound: Int { found }
+      var unpackedExtensionsToAdd: Int { toAdd }
+      func openUnpackedExtensionsPage() { opened += 1 }
+    }
+    func row() -> CommandRow? { env.paletteCommands().first { $0.id == .openUnpackedExtensions }?.row }
+    XCTAssertNil(row(), "no extensions system: not listed")
+    let fake = FakeExtensions()
+    env.extensions = fake
+    XCTAssertNil(row(), "none found: not listed")
+    fake.found = 2
+    fake.toAdd = 1
+    XCTAssertEqual(row()?.title, "Extensions from folders")
+    XCTAssertEqual(row()?.subtitle, "1 to add")
+    fake.toAdd = 0
+    XCTAssertNil(row()?.subtitle, "all added: no count")
+    env.run(.openUnpackedExtensions, keyboardShortcut: false)
+    XCTAssertEqual(fake.opened, 1, "opens their page")
+  }
+
   func testDroppedCommandsDoNothing() {
     for raw in ["openWorkspaceTemplateGallery", "shareToWorkspaceTemplateGallery"] {
       let id = CommandID(raw)

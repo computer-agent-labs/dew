@@ -84,7 +84,7 @@ final class DragController {
 
   func beginWorkspaceDrag(_ workspace: Workspace) {
     guard !app.sidebar.isDragging, let window, !workspace.isSpecial else { return }
-    let session = WorkspaceDragSession(draggingWorkspace: workspace, in: app.library)
+    let session = WorkspaceDragSession(draggingWorkspace: workspace, in: app.library, drawn: app.drawnWorkspaces)
     app.sidebar.workspaceDrag = session
     app.layout.isDraggingSidebarItem = true
     showPanel(for: .workspace(workspace), in: window)

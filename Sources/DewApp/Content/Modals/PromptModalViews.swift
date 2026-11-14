@@ -41,6 +41,8 @@ struct PromptModalView: View {
       AgentSwitchModalView(question: question) { allow in
         (NSApp.delegate as? AppDelegate)?.agentPermissions?.answer(question, allow: allow)
       }
+    case .setupPreview:
+      EmptyView()
     case .agentFiles(let question):
       AgentFileModalView(question: question) { allow in
         (NSApp.delegate as? AppDelegate)?.agentPermissions?.answer(question, allow: allow)
@@ -78,7 +80,7 @@ struct PopupActionBar: View {
         divider
         button(icon: "pip.exit", help: "Pop out to mini-window", id: "popup.popOut", action: onPopOut)
         divider
-        button(icon: "rectangle.righthalf.inset.fill.arrow.right", help: "Send to split screen", id: "popup.sendToSide", action: onSendToSide)
+        button(icon: "rectangle.righthalf.inset.fill.arrow.right", help: "Open as side page", id: "popup.sendToSide", action: onSendToSide)
       }
       .frame(height: Self.height)
       .layoutPriority(1)

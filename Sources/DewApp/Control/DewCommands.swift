@@ -333,7 +333,7 @@ final class DewCommands {
 
   /// Sidebar workspaces (hidden special ones left out), numbered from 1 as `dew workspaces` shows them.
   func listedWorkspaces() throws -> [WorkspaceSummary] {
-    try app.workspaces
+    try app.sidebarWorkspaces
   }
 
   /// A workspace by number, title, or id (at least its first 4 characters): `DewReference` says what each means. Part of
@@ -362,7 +362,7 @@ final class DewCommands {
   func listedTabs(in workspaceID: UUID?) throws -> [TabSummary] {
     let app = try app
     guard let workspaceID = workspaceID ?? sessionWorkspace?.id ?? app.currentWorkspaceID else { return [] }
-    return app.tabs(inWorkspace: workspaceID).filter { !$0.isPendingDeletion }
+    return app.pages(inWorkspace: workspaceID)
   }
 
   /// A page: "active" (default), "main", "side", a number from `dew tabs`, or an id (at least its first 4 characters).
@@ -556,7 +556,7 @@ extension DewCommands {
     Command(name: "tabs", usage: "tabs [--workspace <ws> | --all]", summary: "Lists the pages of the workspace in front (or another, or all).") { dew, args in try dew.tabs(args) },
     Command(name: "tab", usage: "tab [<page>]", summary: "One page: its title, URL, state.") { dew, args in try dew.tabInfo(args) },
     Command(name: "open", usage: "open <url or search> [--side] [--background] [--workspace <ws>] [--wait] [--settled] [--timeout s]",
-            summary: "Opens a new page (in the split screen with --side; without switching to it with --background).") { dew, args in try await dew.open(args) },
+            summary: "Opens a new page (as a side page with --side; without switching to it with --background).") { dew, args in try await dew.open(args) },
     Command(name: "go", usage: "go <page> [--settled] [--timeout s]", summary: "Switches to a page (and its workspace).") { dew, args in try await dew.go(args) },
     Command(name: "navigate", usage: "navigate <url or search> [--tab <page>] [--wait] [--settled] [--timeout s]",
             summary: "Loads a URL in a page (the active one by default).") { dew, args in try await dew.navigate(args) },
@@ -578,6 +578,8 @@ extension DewCommands {
             summary: "Lists, reads and changes settings, or opens the Settings window.") { dew, args in try dew.settings(args) },
     Command(name: "shortcuts", usage: "shortcuts [<search>] | set <command> <keys>… | add <command> <keys> | remove <command> <keys> | reset [<command> | --all]",
             summary: "Lists and changes keyboard shortcuts.") { dew, args in try dew.shortcuts(args) },
+    Command(name: "setup", usage: "setup [digest [--budget n] | pages <group>… | check <plan> | apply <plan> | undo]",
+            summary: "Set up with Dew: what setup sees (every workspace and page it may change, with ids), a plan checked or applied as Dew Agent's would be, or the last setup undone.") { dew, args in try dew.setup(args) },
     Command(name: "history", usage: "history [<search>] [--limit n]", summary: "Pages you've visited, most visited first.") { dew, args in try dew.historyList(args) },
     Command(name: "batch", usage: "batch [<file> | -] [--keep-going] [--timeout s] [--max-chars n]",
             summary: "Runs many commands in one call, in order: one per line as typed after dew, or JSON lines {\"args\": […]}. Stops at the first that fails (--keep-going: runs the rest).") { _, _ in
@@ -759,6 +761,7 @@ extension DewCommands {
     case .fileAccess(let r): return "\(r.origin?.host ?? "a page") asks about files (\(r.kind.rawValue)): \(r.files.map(\.name).joined(separator: ", "))"
     case .popup(let b, _): return "popup \(b.state.url?.host ?? "")"
     case .whatsNew: return "What's new"
+    case .setupPreview: return "Set Up with Dew's preview (only the person can answer this)"
     case .agentPermission(let q): return "\(AgentPermissionModalView.title(q)) (only the person can answer this)"
     case .agentSwitch(let q): return "\(AgentSwitchQuestion.title(q.agent)) (only the person can answer this)"
     case .agentFiles(let q): return "\(q.title) (only the person can answer this)"
@@ -1060,18 +1063,27 @@ extension DewCommands {
     throw Failure("\"\(text)\" matches \(partial.count) commands; use one's id:\n\(names)")
   }
 
+  /// The command `text` names (an id or a title), if it may run now: what `dew run` and AppleScript's `run command`
+  /// check before running one.
+  func runnableCommand(_ text: String) throws -> CommandID {
+    let env = try env
+    try requireBrowser()
+    let id = try command(text)
+    // The person's whatever its state, so the refusal doesn't hang on whether it could run now.
+    try refuseForAgentTool(id, title: env.row(id)?.title ?? id.rawValue)
+    if let row = env.row(id), row.disabled { throw Failure("\(row.title) can't run right now") }
+    try refuseIfAIOff(id)
+    return id
+  }
+
   func runCommand(_ args: DewArguments) async throws -> Output {
     let env = try env
     guard let text = args.rest(from: 0) else { throw Failure("usage: dew run <command id or title>", code: 2) }
-    try requireBrowser()
-    let id = try command(text)
-    if let row = env.row(id), row.disabled { throw Failure("\(row.title) can't run right now") }
-    try refuseForAgentTool(id, title: env.row(id)?.title ?? id.rawValue)
-    try refuseIfAIOff(id)
+    let id = try runnableCommand(text)
     // Many act on the page in front (reload, close, back): not while the person has it.
     let waited = try await waitForPersonOnPageInFront()
     let before = try overlayDescriptions(app)
-    // Titles change with the state ("Open split screen" / "Close split screen"): the one that was picked.
+    // Titles change with the state ("Open side page" / "Close side page"): the one that was picked.
     let title = env.row(id)?.title ?? id.rawValue
     env.run(id)
     // A command that opens something (the command bar, Rename, Settings) shows it a beat later.
@@ -1272,6 +1284,7 @@ extension DewCommands {
     let (top, modals) = (asked.modal, asked.presenter)
     let name = Self.questionName(top)
     if verb != nil, top.isAgentQuestion { throw agentQuestionIsOpen() }
+    if verb != nil, case .setupPreview = top { throw setupPreviewIsOpen() }
     // Put to the person (`dialog ask`, `ask-human`): theirs to answer.
     if verb != nil, let tabID = asked.tabID, let open = presence.question(on: tabID) {
       throw Failure("the person has this page: \(open.label) asked them \"\(Self.clip(open.message, 40))\" and the answer isn't in yet",
@@ -1319,7 +1332,8 @@ extension DewCommands {
         guard let main = request.buttons.first(where: { $0.style == .main }) ?? request.buttons.first else { break }
         main.action()
       // A permission (a device chooser and a file question included) never gets here (`personOnly`).
-      case .permission, .mediaCapture, .deviceChooser, .fileAccess, .httpAuth, .popup, .whatsNew, .agentPermission, .agentSwitch, .agentFiles:
+      case .permission, .mediaCapture, .deviceChooser, .fileAccess, .httpAuth, .popup, .whatsNew, .agentPermission, .agentSwitch, .agentFiles,
+           .setupPreview:
         modals.present(top, for: asked.tabID)
         throw Failure("answer this one in the app (or dew dialog dismiss)")
       }

@@ -58,6 +58,13 @@ extension DewCommands {
     }
   }
 
+  /// `dew text --markdown` as a script that returns the page's main content as one string ("" when there's none): what
+  /// Dew Agent's one-step jobs read of a page (Explain, Magic Previews).
+  static let markdownTextScript = """
+    (() => { const r = \(pageReadScript)({format: 'markdown', all: false, full: false, selector: null}); \
+    return r && typeof r.text === 'string' ? r.text : '' })()
+    """
+
   /// Reads the page (or `selector`'s element) as `format`, leaving out what `DewPageVisibility` calls hidden unless `all`.
   /// `{text, title, from, hidden: {blocks, bytes, reasons, reasonBytes}, clutter?}` or `{error}`.
   static let pageReadScript = #"""

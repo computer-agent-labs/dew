@@ -118,6 +118,7 @@ extension DewCommands {
     case .newDocs: filter = "new document"
     case .commandCategory(let category): filter = "\(category)"
     case .omnibox(_, let name): filter = name
+    case .bookmarks(_, let path): filter = path.map { "bookmarks: \($0)" } ?? "bookmarks"
     case .dataStore(_, let name): filter = name
     case .agents: filter = "agents"
     case .askDew: filter = "Ask Dew"

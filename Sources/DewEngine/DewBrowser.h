@@ -239,6 +239,9 @@ NS_SWIFT_UI_ACTOR
 - (void)printPage;
 - (void)viewSource;
 - (void)togglePictureInPicture;
+/// Closes the page's own Picture in Picture: a video's in any frame, and the main frame's Document Picture-in-Picture
+/// window. Never opens one.
+- (void)exitPictureInPicture;
 - (void)exitFullscreen;
 - (void)captureSnapshotWithCompletion:(void (^)(NSImage* _Nullable image))completion;
 /// The page's last picture (a JPEG, 256 px wide at most) from the top colour's captures, and the address it showed

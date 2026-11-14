@@ -8,6 +8,8 @@ extension AppState: CommandContext {
 
   var workspaces: [WorkspaceSummary] { library.workspaces.map(summary(of:)) }
 
+  var numberedWorkspaceIDs: [UUID] { drawnWorkspaces.map(\.id) }
+
   var archivedWorkspaces: [WorkspaceSummary] {
     library.archivedWorkspaces
       .sorted { ($0.archivedTimestamp ?? .distantPast) > ($1.archivedTimestamp ?? .distantPast) }
@@ -46,6 +48,13 @@ extension AppState: CommandContext {
   }
 
   func tab(_ id: UUID) -> TabSummary? { findTab(id).map(summary(of:)) }
+
+  /// The workspaces the sidebar lists, in its order: what `dew workspaces` numbers and AppleScript's `workspaces` are.
+  var sidebarWorkspaces: [WorkspaceSummary] { workspaces }
+
+  /// A workspace's pages in sidebar order, pages being closed left out: what `dew tabs` numbers and AppleScript's `tabs`
+  /// of a window or workspace are.
+  func pages(inWorkspace workspaceID: UUID) -> [TabSummary] { tabs(inWorkspace: workspaceID).filter { !$0.isPendingDeletion } }
 
   /// Same result as filtering `tabs` by `workspaceID` (the summary's `workspaceID` is nil while pending deletion),
   /// but only the matching tabs are summarised (command rows call this while the command bar opens).
@@ -315,7 +324,8 @@ extension AppState: CommandContext {
   }
 
   func setAudioMuted(_ tabID: UUID, muted: Bool) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.setAudioMuted(muted) }
-  func togglePictureInPicture(_ tabID: UUID) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.togglePictureInPicture() }
+  // A link's mini-window page belongs to no workspace: the runtime still has it.
+  func togglePictureInPicture(_ tabID: UUID) { (findTab(tabID) ?? runtime.anyTab(withID: tabID)).map(togglePictureInPicture(of:)) }
   func showDevTools(_ tabID: UUID) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.showDevTools() }
   func startAgentPick(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }

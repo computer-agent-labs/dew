@@ -1154,35 +1154,35 @@ final class AppletPickerTests: XCTestCase {
 
   func testCachedVisitedChoicesRefreshPinnedStateAfterUnpinning() {
     let slack = URL(string: "https://app.slack.com/client")!
-    let site = URL(string: "https://bookface.ycombinator.com/")!
+    let site = URL(string: "https://zephyrnotes.example.org/")!
     let history = [entry(slack.absoluteString), entry(site.absoluteString)]
     let cached = AppletPicker.mostVisited(history: history, pinnedURLs: [slack, site])
     XCTAssertTrue(cached.allSatisfy(\.isPinned))
     let unpinned = AppletPicker.sections(query: "", visited: cached, pinnedURLs: []).first!.choices
     XCTAssertTrue(unpinned.allSatisfy { !$0.isPinned })
-    let search = AppletPicker.sections(query: "bookface", visited: cached, pinnedURLs: []).last!.choices
+    let search = AppletPicker.sections(query: "zephyr", visited: cached, pinnedURLs: []).last!.choices
     XCTAssertEqual(search.first?.isPinned, false)
     let repinned = AppletPicker.sections(query: "", visited: unpinned, pinnedURLs: [slack, site]).first!.choices
     XCTAssertTrue(repinned.allSatisfy(\.isPinned))
   }
 
   func testMostVisitedSitesKeepSavedFaviconsFromSubpages() {
-    let forumIcon = URL(string: "https://forum.example.com/assets/favicon.png")!
+    let wikiIcon = URL(string: "https://zephyrnotes.example.org/assets/favicon.png")!
     let slackIcon = URL(string: "data:image/png;base64,c2xhY2s=")!
-    var forum = entry("https://forum.example.com/posts/1", score: 9000)
-    forum.faviconURL = forumIcon
+    var wiki = entry("https://zephyrnotes.example.org/posts/123", score: 9000)
+    wiki.faviconURL = wikiIcon
     var slack = entry("https://example-team.slack.com/messages/general", score: 8000)
     slack.faviconURL = slackIcon
     let visited = AppletPicker.mostVisited(history: [
-      entry("https://forum.example.com/", score: 10000),
-      entry("https://app.slack.com/client/T1", score: 9500), forum, slack,
+      entry("https://zephyrnotes.example.org/", score: 10000),
+      entry("https://app.slack.com/client/T1", score: 9500), wiki, slack,
     ], pinnedURLs: [])
     XCTAssertEqual(visited.count, 2)
-    XCTAssertEqual(visited.first { $0.id == "site:forum.example.com" }?.faviconURL, forumIcon)
+    XCTAssertEqual(visited.first { $0.id == "site:zephyrnotes.example.org" }?.faviconURL, wikiIcon)
     // Apps keep their own icon: a saved one can be another app on the same host, or Slack's unread badge.
     XCTAssertNil(visited.first { $0.id == "app:slack" }?.faviconURL)
-    let search = AppletPicker.sections(query: "forum.example", visited: visited, pinnedURLs: [])
-    XCTAssertEqual(search.last?.choices.first?.faviconURL, forumIcon)
+    let search = AppletPicker.sections(query: "zephyr", visited: visited, pinnedURLs: [])
+    XCTAssertEqual(search.last?.choices.first?.faviconURL, wikiIcon)
   }
 
   func testNoHistoryNoMostVisited() {

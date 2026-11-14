@@ -120,9 +120,11 @@ enum SetupSnapshots {
 
 /// A fake home for the setup's snapshots and E2E: Chrome (`FixtureChromeHome`, with a login and a cookie) and Arc with the
 /// design mocks' sidebar — Personal 🌿 (Figma, Linear and Notion pinned, a Reading folder, two pages), Work 💼 (a split
-/// view) and Design 🎨, six favorites — plus a little history, a login, a cookie and an extension.
+/// view) and Design 🎨, six favorites — plus a little history, a login, a cookie, an extension and, in Arc, two loaded
+/// from folders.
 enum SetupFixtureHome {
-  static func make() throws -> URL {
+  /// `extraPages`: that many more pages in Arc's Personal space (Set Up with Dew is offered from 15).
+  static func make(extraPages: Int = 0) throws -> URL {
     let fm = FileManager.default
     let home = try FixtureChromeHome.make(withSecrets: true)
     let support = home.appendingPathComponent("Library/Application Support")
@@ -133,6 +135,9 @@ enum SetupFixtureHome {
     try fm.copyItem(at: chrome.appendingPathComponent("History"), to: arc.appendingPathComponent("History"))
     try fm.copyItem(at: chrome.appendingPathComponent("Extensions"), to: arc.appendingPathComponent("Extensions"))
     try FixtureChromeHome.addSecrets(profile: arc)
+    // Two Arc loads from folders (developer mode), one turned off there: the done page offers them, unticked.
+    try FixtureChromeHome.addUnpacked(home: home, profile: arc, name: "Fixture Dev Tool")
+    try FixtureChromeHome.addUnpacked(home: home, profile: arc, name: "Fixture Page Ruler", enabled: false)
     // Chrome's bookmarks bar as people keep it (its pages land in a Favorites workspace).
     func mark(_ name: String, _ url: String) -> [String: Any] { ["type": "url", "name": name, "url": url] }
     try JSONSerialization.data(withJSONObject: ["roots": [
@@ -168,7 +173,13 @@ enum SetupFixtureHome {
     container("pin1", ["figma", "linear", "notion", "reading"])
     tab("airbnb", "https://www.airbnb.com/lisbon", "Lisbon · Stays · Airbnb")
     tab("insta", "https://www.instagram.com/", "Instagram")
-    container("unpin1", ["airbnb", "insta"])
+    let extras = (0..<extraPages).map { n in
+      let site = ["github.com/sam-rivera/api/pull/\(n)", "www.figma.com/design/\(n)", "docs.google.com/document/d/\(n)", "www.notion.so/page-\(n)"][n % 4]
+      let title = ["Pull request #\(n) · sam-rivera/api", "Design \(n) – Figma", "Notes \(n) - Google Docs", "Page \(n) – Notion"][n % 4]
+      tab("extra\(n)", "https://\(site)", title)
+      return "extra\(n)"
+    }
+    container("unpin1", ["airbnb", "insta"] + extras)
     tab("linear2", "https://linear.app/team", "Linear – Team")
     container("pin2", ["linear2"])
     tab("doc", "https://docs.google.com/document/", "Launch plan")

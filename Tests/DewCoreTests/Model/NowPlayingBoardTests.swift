@@ -78,6 +78,7 @@ final class NowPlayingBoardTests: XCTestCase {
     // The track ended: no session for a moment.
     let gap = board.update([NowPlayingBoard.Page(id: id, session: nil)], now: at(100))
     XCTAssertEqual(gap.card?.id, id)
+    XCTAssertEqual(gap.card?.session.isPlaying, false, "nothing plays in the gap: the card shows it paused")
     XCTAssertEqual(gap.next, at(100 + NowPlayingBoard.endGrace))
     // The next one starts within the grace: still the card, with the new title.
     let next = board.update([NowPlayingBoard.Page(id: id, session: playing("Next"), startedAt: at(101))], now: at(101))

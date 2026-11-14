@@ -208,6 +208,20 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(env.strictMappingState(idle), .popout)
   }
 
+  /// The PiP key in a mini-window (an applet popped out) is for its page, never the main pane's behind it.
+  func testPictureInPictureKeyInAMiniWindowIsForItsPage() {
+    let mini = context.tabs[1].id
+    context.primaryTabID = context.tabs[0].id
+    context.miniWindowTabID = mini
+    let idle = KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .webContent(.primary), editableFocused: false)
+    XCTAssertEqual(press("o", [], idle).down, .consume)
+    XCTAssertEqual(context.log.filter { $0.hasPrefix("togglePictureInPicture") }, ["togglePictureInPicture(\(mini))"])
+    context.miniWindowTabID = nil
+    XCTAssertEqual(press("o", [], page).down, .consume)
+    XCTAssertEqual(context.log.filter { $0.hasPrefix("togglePictureInPicture") }.last, "togglePictureInPicture(\(context.tabs[0].id))",
+                   "in the browser window: the main pane's page")
+  }
+
   func testOverrideKeyInvertsWhileTyping() {
     flags(.function)
     XCTAssertTrue(env.keyboard.overrideMode)

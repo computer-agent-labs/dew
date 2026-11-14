@@ -48,6 +48,15 @@ public struct AgentIdentity: Sendable, Hashable, Codable {
   /// What the person sees of that run beside the agent's name, in the menu bar and on the marker ("Dew Agent · Shopping"):
   /// the chat's workspace. Not part of who it is: grants and Stop never read it.
   public var runTitle: String?
+  /// "This session" is one run of a shortcut: Shortcuts runs each in a process of its own (`LiveProcessTable.shortcutsRunners`),
+  /// which ends with the run. What the question says a session is (`AgentPermissionModalView.sessionText`).
+  public var sessionIsShortcutRun: Bool {
+    get { shortcutRun == true }
+    set { shortcutRun = newValue ? true : nil }
+  }
+  /// Stored optional, so an identity saved before it existed still reads back (synthesized `Codable` requires every
+  /// non-optional stored property's key, default value or not).
+  private var shortcutRun: Bool?
 
   public enum SessionKind: String, Sendable, Codable {
     /// The agent's own process: the session lasts until it quits.
@@ -99,7 +108,12 @@ public struct ProcessRecord: Sendable, Hashable {
     public var path: String
     public var identifier: String?
     public var name: String
-    public init(path: String, identifier: String?, name: String) { self.path = path; self.identifier = identifier; self.name = name }
+    /// A process that runs one piece of the app's work for it, not the app itself: a Shortcuts runner
+    /// (`LiveProcessTable.shortcutsRunners`), whose session is that one run (`AgentIdentity.sessionIsShortcutRun`).
+    public var isRunner = false
+    public init(path: String, identifier: String?, name: String, isRunner: Bool = false) {
+      self.path = path; self.identifier = identifier; self.name = name; self.isRunner = isRunner
+    }
   }
 
   public init(pid: Int32, parent: Int32, path: String, arguments: [String] = [], started: TimeInterval, app: AppBundle? = nil) {
@@ -233,10 +247,15 @@ extension AgentIdentity {
 
     if let index = chain.firstIndex(where: { $0.app != nil }), let app = chain[index].app {
       let top = chain[index...].prefix { $0.app?.path == app.path }.last ?? chain[index]
-      return AgentIdentity(name: app.name, key: "app:" + (app.identifier ?? app.path), kind: .app,
-                           session: session(below: app, from: index, in: chain).sessionValue, sessionKind: index > 0 ? .started : .own,
-                           bundleIdentifier: app.identifier,
-                           signedBy: table.signingTeam(ofProcess: top.pid))
+      // A shortcut's run: the runner's own process (Run AppleScript sends from it), or what it started (Run Shell Script's
+      // shell). Never the Shortcuts app above it, were it there: that would outlast the run.
+      let sessionProcess = app.isRunner && index == 0 ? chain[index] : session(below: app, from: index, in: chain)
+      var identity = AgentIdentity(name: app.name, key: "app:" + (app.identifier ?? app.path), kind: .app,
+                                   session: sessionProcess.sessionValue, sessionKind: index > 0 ? .started : .own,
+                                   bundleIdentifier: app.identifier,
+                                   signedBy: table.signingTeam(ofProcess: top.pid))
+      identity.sessionIsShortcutRun = app.isRunner
+      return identity
     }
 
     let outermost = chain.last ?? first
@@ -251,6 +270,40 @@ extension AgentIdentity {
     return AgentIdentity(name: programNames[name] ?? (name.isEmpty ? "an unknown program" : name), key: "exe:" + (name.isEmpty ? "unknown" : name),
                          kind: .unknown, session: outermost.sessionValue, sessionKind: programNames[name] != nil ? .own : .none,
                          signedBy: table.signingTeam(ofProcess: outermost.pid))
+  }
+
+  /// Who sent an Apple event (AppleScript's `execute` and `dew`): `resolve` from the
+  /// sender's pid, except that an `osascript` an app started for the one script isn't "this session": Raycast, Alfred and
+  /// Keyboard Maestro start one per script, so its answer would end with every run. The app's own process is the session
+  /// then, as an app sending the event itself is. A terminal's `osascript` stays its tab's (`resolve`), an agent's its own.
+  public static func resolve(appleEventSender pid: Int32, in table: some ProcessTable) -> AgentIdentity {
+    var identity = resolve(peer: pid, in: table)
+    guard identity.kind == .app, let sender = table.process(pid), (sender.path as NSString).lastPathComponent == "osascript"
+    else { return identity }
+    // Up to the app, through what it runs scripts from (Raycast's extensions run theirs from its own Node, outside
+    // Raycast.app). A shell on the way is a terminal's tab, or a shell script's one run: that stays the session.
+    var process = table.process(sender.parent)
+    var seen: Set<Int32> = [pid]
+    while let current = process, current.app == nil, current.pid > 1, seen.insert(current.pid).inserted {
+      if isShell(current) { return identity }
+      process = table.process(current.parent)
+    }
+    guard let first = process, let app = first.app else { return identity }
+    // The app's outermost process (a helper's app above it is the same app). Not for a Shortcuts runner: its session is
+    // its one run, never the Shortcuts app above it, as in `resolve(peer:)`.
+    var top = first
+    while !app.isRunner, let parent = table.process(top.parent), parent.app?.path == app.path, seen.insert(parent.pid).inserted {
+      top = parent
+    }
+    identity.session = top.sessionValue
+    identity.sessionKind = .own
+    return identity
+  }
+
+  /// A shell, or the `login` a terminal starts each tab's shell with.
+  static func isShell(_ process: ProcessRecord) -> Bool {
+    let name = (process.path as NSString).lastPathComponent.lowercased()
+    return ["login", "sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "tmux", "screen"].contains(name)
   }
 
   /// The `dew` command line tool (by its executable, not by what it says its name is).

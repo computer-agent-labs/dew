@@ -12,6 +12,18 @@ public protocol ExtensionCommandHandling: AnyObject {
   func modalDidChange(from oldValue: Modal?, to newValue: Modal?)
   /// The default password manager when it is an active extension (P opens its popup).
   var defaultPasswordManagerExtensionID: String? { get }
+  /// The other browsers' extensions from folders imports found (`dew://unpacked-extensions`), and how many of them aren't
+  /// in Dew yet.
+  var unpackedExtensionsFound: Int { get }
+  var unpackedExtensionsToAdd: Int { get }
+  /// Opens their page (`dew://unpacked-extensions`).
+  func openUnpackedExtensionsPage()
+}
+
+public extension ExtensionCommandHandling {
+  var unpackedExtensionsFound: Int { 0 }
+  var unpackedExtensionsToAdd: Int { 0 }
+  func openUnpackedExtensionsPage() {}
 }
 
 public extension CommandEnvironment {

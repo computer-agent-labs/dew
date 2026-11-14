@@ -57,7 +57,7 @@ final class NowPlayingController {
   /// The page's video out to Picture in Picture, or back from it.
   func togglePictureInPicture() {
     guard let tab else { return }
-    app.runtime.browser(for: tab)?.togglePictureInPicture()
+    app.togglePictureInPicture(of: tab)
   }
 
   func toggleMute() {
@@ -65,16 +65,27 @@ final class NowPlayingController {
     app.runtime.browser(for: tab)?.setAudioMuted(!tab.liveState.isMuted)
   }
 
-  /// The card's ✕: the page's media is paused and the card goes. Back when the page is played again.
+  /// The card's ✕: the page's media is paused and the card goes, and so does the page's Picture in Picture (a paused
+  /// video would otherwise stay floating). Only ever closed, never toggled, and asked whatever `isInPictureInPicture`
+  /// says: that is
+  /// the page's report, and one a moment old must neither open a window (a toggle would) nor leave one open.
+  /// Back when the page is played again.
   func dismiss() {
     guard let tab else { return }
-    tab.liveState.mediaDismissed = true
-    if tab.liveState.mediaSession?.isPlaying == true { app.runtime.mediaControl(.pause, of: tab) }
+    app.runtime.dismissMedia(of: tab)
+    // Picture in Picture asked from full screen and still waiting for it to end goes too.
+    app.cancelPictureInPictureAfterFullscreen(for: tab)
+    app.runtime.browser(for: tab)?.exitPictureInPicture()
   }
 
-  /// To the page that plays: its workspace, its window, its mini-window's place in the list.
+  /// To the page that plays: its workspace, its window, its mini-window's place in the list; one in a mini-window
+  /// that's covered or in the Dock, that mini-window brought forward.
   func open() {
     guard let tab else { return }
+    if tab.liveState.miniWindowID != nil, app.effects.miniWindows.window(for: tab.id) != nil {
+      app.effects.miniWindows.bringForward(tabID: tab.id)
+      return
+    }
     app.actions.goToTab(tab)
   }
 
@@ -128,7 +139,8 @@ final class NowPlayingController {
       let allowed = (!tab.isPrivatePage || (tab.workspace != nil && tab.workspace === current))
         && tab.workspace?.archivedTimestamp == nil
         && (tab.workspace.map { app.library.workspaces.contains($0) } ?? true)
-      let shownHere = shown.contains { $0 === tab } || live.miniWindowID != nil || live.inFullscreenWindow
+      // A mini-window counts while it can be seen (one behind the browser window plays unseen: Spotify popped out).
+      let shownHere = shown.contains { $0 === tab } || (live.miniWindowID != nil && live.miniWindowOnScreen) || live.inFullscreenWindow
       return NowPlayingBoard.Page(id: id, session: live.mediaSession, startedAt: live.mediaStartedAt, pausedAt: live.mediaPausedAt,
                                   isShownHere: shownHere, isAllowedHere: allowed, isDismissed: live.mediaDismissed)
     }

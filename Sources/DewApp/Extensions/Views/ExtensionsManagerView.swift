@@ -226,7 +226,31 @@ struct ExtensionsManagerView: View {
         }
       }
       .cmdHover { hoveredSection = $0 ? .disabled : nil }
+
+      if !system.unpackedRecord.entries.isEmpty { unpackedRow }
     }
+  }
+
+  /// "From folders on your Mac · 2": the page of the other browsers' extensions from folders (`dew://unpacked-extensions`),
+  /// with how many aren't in Dew yet; shown once an import found any.
+  private var unpackedRow: some View {
+    let toAdd = system.unpackedToAdd
+    return Button { system.openUnpackedExtensionsPage() } label: {
+      HStack(spacing: 8) {
+        Image(systemName: "folder.fill").foregroundColor(.secondary)
+        Text("From folders on your Mac").fontWeight(.medium).frame(maxWidth: .infinity, alignment: .leading)
+        if toAdd > 0 { Text("\(toAdd)").fontWeight(.semibold).foregroundColor(.secondary) }
+        Image(systemName: "chevron.right").font(.caption.bold()).foregroundColor(.secondary)
+      }
+      .padding(.horizontal, 12)
+      .frame(height: 34)
+      .background(theme.background.highlighted(.low))
+      .smoothCornerRadius(8)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(toAdd > 0 ? "From folders on your Mac, \(toAdd) to add" : "From folders on your Mac")
+    .e2eFrame("extensions.unpacked")
   }
 
   private func dropZone<Content: View>(_ target: DropTarget, color: Color, isEmpty: Bool, idleText: String, dropText: String, tintWhenIdle: Bool = true,

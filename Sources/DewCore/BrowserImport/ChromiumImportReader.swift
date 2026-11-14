@@ -87,10 +87,76 @@ public enum ChromiumImportReader {
     string.count == 32 && string.allSatisfy { ("a"..."p").contains($0) }
   }
 
+  /// How many extensions the browser list says the profile has, without opening any extension's folder: the store's (the
+  /// profile's own `Extensions/`), or, when there are none, the ones from folders by their settings entries alone. A
+  /// folder in Desktop, Documents, Downloads, iCloud Drive or another volume would make macOS ask as the list opens, and a
+  /// "Don't Allow" there is remembered; only the import itself, after "Bring it over", reads them (`extensions`).
+  public static func extensionCount(profile: URL) throws -> Int {
+    let settings = extensionSettings(profile: profile)
+    let folders = unpackedEntries(settings: settings)
+    let store: [ImportedExtension]
+    do {
+      store = try webStoreExtensions(profile: profile, settings: settings)
+    } catch BrowserImportError.notFound where !folders.isEmpty {
+      store = []
+    }
+    return store.isEmpty ? folders.count : store.count
+  }
+
   /// Web Store extensions installed in the profile (`Extensions/<id>/<version>/manifest.json`), minus component and
-  /// default-installed ones (per `Secure Preferences` / `Preferences` when available). Firefox / Safari aren't
-  /// supported (the old "Firefox extensions" path hung the import).
+  /// default-installed ones (per `Secure Preferences` / `Preferences` when available), then the ones loaded from a folder
+  /// (`unpackedExtensions`), whose folders this opens: for the import, not the list (`extensionCount`). Firefox / Safari
+  /// aren't supported (the old "Firefox extensions" path hung the import).
   public static func extensions(profile: URL) throws -> [ImportedExtension] {
+    let settings = extensionSettings(profile: profile)
+    let unpacked = unpackedExtensions(settings: settings)
+    let store: [ImportedExtension]
+    do {
+      store = try webStoreExtensions(profile: profile, settings: settings)
+    } catch BrowserImportError.notFound where !unpacked.isEmpty {
+      store = [] // no `Extensions/` folder: only ones from folders
+    }
+    // A folder whose manifest has the store build's `key` has the store's id: the store's install is the one.
+    let ids = Set(store.map(\.id))
+    return store + unpacked.filter { !ids.contains($0.id) }
+  }
+
+  /// Chrome's `location` for an extension loaded from a folder ("Load unpacked"): it keeps only the folder's `path` and
+  /// reads its files from there, nothing under `Extensions/`.
+  static let unpackedLocation = 4
+
+  /// Extensions the browser loads from a folder on the Mac (developer mode's "Load unpacked"): its settings' entries with
+  /// location 4 whose folder still has a readable `manifest.json` and isn't a theme. Command-line loads
+  /// (`--load-extension`, location 8) are left out: they're gone at the browser's next start. Their id is the entry's key,
+  /// which Chrome takes from the manifest's `key` or else from the folder's path, so Dew loading the same folder gets the
+  /// same id (a native host's `allowed_origins` names it).
+  static func unpackedExtensions(settings: [String: [String: Any]]) -> [ImportedExtension] {
+    let fm = FileManager.default
+    var result: [ImportedExtension] = []
+    for (id, entry, folder) in unpackedEntries(settings: settings) {
+      guard fm.fileExists(atPath: folder.appendingPathComponent("manifest.json").path),
+            let manifest = BrowserImportLocator.jsonObject(at: folder.appendingPathComponent("manifest.json")),
+            manifest["theme"] == nil else { continue }
+      let name = localized(manifest["name"] as? String ?? id, manifest: manifest, directory: folder)
+      result.append(ImportedExtension(id: id, name: name, iconFile: iconFile(manifest: manifest, directory: folder),
+                                      manifest: installManifest(manifest), isEnabled: isEnabled(entry), folder: folder))
+    }
+    return result.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+  }
+
+  /// The settings' entries for folders (location 4, an absolute `path`, not pending removal), from the settings alone:
+  /// nothing in the folder is touched.
+  static func unpackedEntries(settings: [String: [String: Any]]) -> [(id: String, entry: [String: Any], folder: URL)] {
+    settings.compactMap { id, entry in
+      guard isExtensionID(id), entry["location"] as? Int == unpackedLocation else { return nil }
+      if let state = entry["state"] as? Int, state == 2 { return nil } // uninstalled, pending cleanup
+      guard let path = entry["path"] as? String, path.hasPrefix("/") else { return nil }
+      return (id, entry, URL(fileURLWithPath: path, isDirectory: true))
+    }
+  }
+
+  /// The Web Store ones (`extensions`).
+  static func webStoreExtensions(profile: URL, settings: [String: [String: Any]]) throws -> [ImportedExtension] {
     let root = profile.appendingPathComponent("Extensions", isDirectory: true)
     let fm = FileManager.default
     guard fm.fileExists(atPath: root.path) else { throw BrowserImportError.notFound(root.path) }
@@ -100,7 +166,6 @@ public enum ChromiumImportReader {
     } catch {
       throw ImportFileAccess.classify(error, url: root)
     }
-    let settings = extensionSettings(profile: profile)
     var result: [ImportedExtension] = []
     for id in ids where !builtInExtensionIDs.contains(id) {
       var enabled = true

@@ -108,10 +108,18 @@ final class ExtensionsSystem {
     iconFrames[id] = frame
   }
 
+  /// Other browsers' extensions from folders that imports found, for `dew://unpacked-extensions` (`UnpackedExtensionsPage`).
+  @ObservationIgnored let unpackedStore: UnpackedExtensionsStore
+  var unpackedRecord: UnpackedExtensionsRecord
+  /// The page's rows, made when a page first shows them (`unpackedOfferForPage`).
+  var unpackedOffer: ImportFolderExtensions?
+
   init(commands: CommandSystem, controller: any ExtensionsController, userDataDirectory: URL) {
     self.commands = commands
     self.controller = controller
     self.iconDirectory = userDataDirectory.appendingPathComponent("ExtensionIcons", isDirectory: true)
+    self.unpackedStore = UnpackedExtensionsStore(directory: userDataDirectory.appendingPathComponent("UnpackedExtensions", isDirectory: true))
+    self.unpackedRecord = unpackedStore.load()
     self.model = ExtensionsModel(controller: controller,
                                  persistence: JSONFileExtensionSettingsPersistence(url: userDataDirectory.appendingPathComponent("extensions.json")))
     commands.extensions = self
@@ -245,10 +253,11 @@ final class ExtensionsSystem {
     icons = [:]
   }
 
-  private func installedDidChange() {
+  func installedDidChange() {
     let previousNew = model.newlyInstalledID
     actionStateMayHaveReset()
     model.reloadInstalled()
+    unpackedInstalledDidChange()
     controller.isolatedProfileExtensionsDidChange()
     writeIcons()
     if let popup, model.info(popup.extensionID) == nil { closePopup() }
@@ -644,6 +653,9 @@ extension ExtensionsSystem: ExtensionCommandHandling {
   func toggleExtensionPopup(_ extensionID: String) { togglePopup(extensionID) }
 
   func importUnpackedExtension() { loadUnpacked() }
+
+  var unpackedExtensionsFound: Int { unpackedRecord.entries.count }
+  var unpackedExtensionsToAdd: Int { unpackedToAdd }
 
   var defaultPasswordManagerExtensionID: String? {
     let id = currentPasswordManager

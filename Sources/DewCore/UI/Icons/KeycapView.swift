@@ -35,39 +35,20 @@ public struct KeycapView: View {
 
   private var symbol: String { Self.symbol(for: token) }
 
-  static func symbol(for token: String) -> String {
-    switch token {
-    case " ": return "space"
-    case "\t": return "tab"
-    case "\r": return "return"
-    case "\u{7F}": return "delete.left"
-    case "function": return "globe"
-    case ">": return "chevron.right"
-    case "<": return "chevron.left"
-    case "→", "\u{F703}": return "arrow.right"
-    case "←", "\u{F702}": return "arrow.left"
-    case "↑", "\u{F700}": return "arrow.up"
-    case "↓", "\u{F701}": return "arrow.down"
-    case "+": return "plus"
-    case "-": return "minus"
-    case "?": return "questionmark"
-    case "!": return "exclamationmark"
-    case "$": return "dollarsign"
-    case "@": return "at"
-    case "click": return "cursorarrow.rays"
-    default: return token.lowercased()
-    }
-  }
+  /// The shared key table (`KeyGlyph`): "arrow.right" draws a right arrow, never the name.
+  static func symbol(for token: String) -> String { KeyGlyph.symbol(for: token) }
 
   private enum Kind { case singleCharacter, slash, symbol, special }
 
   private var kind: Kind { Self.kind(of: symbol) }
 
   private static func kind(of symbol: String) -> Kind {
-    if [";", "[", "]", ",", "space", "tab", "esc"].contains(symbol) { return .special }
+    if [";", "[", "]", ","].contains(symbol) || KeyGlyph.words.contains(symbol) { return .special }
     if symbol == "/" { return .slash }
+    if KeyGlyph.symbolNames.contains(symbol) { return .symbol }
     if symbol.count == 1 || symbol.allSatisfy(\.isNumber) { return .singleCharacter }
-    return .symbol
+    // A key no table knows is written as itself, not an SF Symbol that doesn't exist (an empty cap).
+    return .special
   }
 
   /// One key of a line of `.text` keys: a character or word, or an SF Symbol for a key with no character (a click).
@@ -76,9 +57,9 @@ public struct KeycapView: View {
   /// The character a macOS menu writes for a key whose cap draws an SF Symbol.
   static let menuCharacters: [String: String] = [
     "command": "⌘", "option": "⌥", "control": "⌃", "shift": "⇧", "globe": "fn",
-    "arrow.left": "←", "arrow.right": "→", "arrow.up": "↑", "arrow.down": "↓", "delete.left": "⌫", "return": "↩",
+    "arrow.left": "←", "arrow.right": "→", "arrow.up": "↑", "arrow.down": "↓", "delete.left": "⌫", "delete.right": "⌦",
+    "return": "↩",
     "plus": "+", "minus": "-", "questionmark": "?", "exclamationmark": "!", "dollarsign": "$", "at": "@",
-    "chevron.right": ">", "chevron.left": "<",
   ]
 
   /// Keys written as a word, set off from their neighbours by a thin space.
@@ -88,7 +69,8 @@ public struct KeycapView: View {
   static let spokenNames: [String: String] = [
     "command": "command", "option": "option", "control": "control", "shift": "shift", "globe": "function",
     "arrow.left": "left arrow", "arrow.right": "right arrow", "arrow.up": "up arrow", "arrow.down": "down arrow",
-    "delete.left": "delete", "return": "return", "esc": "escape", "escape": "escape", "space": "space", "tab": "tab",
+    "delete.left": "delete", "delete.right": "forward delete", "arrow.up.to.line": "page up",
+    "arrow.down.to.line": "page down", "arrow.up.left": "home", "arrow.down.right": "end", "clear": "clear", "return": "return", "esc": "escape", "escape": "escape", "space": "space", "tab": "tab",
     "cursorarrow.rays": "click",
   ]
 

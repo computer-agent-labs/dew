@@ -63,6 +63,67 @@ extension AppState {
     for controller in htmlFullscreenWindows { controller.end(animated: false) }
   }
 
+  /// The page's video into Picture in Picture, or back (the shortcut, the command, the top bar's and the player card's
+  /// buttons). From a page's full screen (its own window, in a Space of its own; or its mini-window's), the page leaves
+  /// full screen first and the video goes once that window is out of it: asked at once, the floating window came up in
+  /// the Space being left, and went with it. The page's own exit-and-wait (`togglePictureInPicture` in the engine)
+  /// only covers the page's side.
+  func togglePictureInPicture(of tab: BrowserTab) {
+    guard let browser = runtime.browser(for: tab) else { return }
+    // Pressed again while the first press still waits on full screen: that one's undone, nothing toggles.
+    if pictureInPictureAfterFullscreen?.tabID == tab.id {
+      cancelPictureInPictureAfterFullscreen(for: tab)
+      return
+    }
+    let live = tab.liveState
+    guard !live.isInPictureInPicture, live.isFullscreen || live.inFullscreenWindow else {
+      browser.togglePictureInPicture()
+      return
+    }
+    pictureInPictureAfterFullscreen?.task.cancel()
+    browser.exitFullscreen()
+    // For this page's document of the moment only: another document (a reload, a page away and back), its browser
+    // replaced, the card's ✕ or PiP pressed again meanwhile: nothing opens.
+    let document = live.documentGeneration, browserID = browser.id, request = UUID()
+    let task = Task { @MainActor [weak self, weak tab] in
+      // However it ends, this request no longer waits (a newer one keeps its place): the next press starts afresh.
+      defer { if self?.pictureInPictureAfterFullscreen?.request == request { self?.pictureInPictureAfterFullscreen = nil } }
+      let deadline = ContinuousClock.now + Self.fullscreenExitWait
+      while ContinuousClock.now < deadline {
+        try? await Task.sleep(for: .milliseconds(50))
+        guard !Task.isCancelled, let tab, self?.isClosed == false else { return }
+        if !tab.liveState.isFullscreen && !Self.pageIsInFullScreenWindow(tab) { break }
+      }
+      // The Space change ends a moment after the window says it left.
+      try? await Task.sleep(for: .milliseconds(250))
+      guard !Task.isCancelled, let tab, let self, !self.isClosed, !tab.liveState.isInPictureInPicture,
+            tab.liveState.documentGeneration == document,
+            let browser = self.runtime.browser(for: tab), browser.id == browserID else { return }
+      browser.togglePictureInPicture()
+    }
+    pictureInPictureAfterFullscreen = (tab.id, request, task)
+  }
+
+  /// Picture in Picture asked from `tab`'s full screen, still waiting, isn't wanted any more (the player card's ✕).
+  func cancelPictureInPictureAfterFullscreen(for tab: BrowserTab) {
+    guard let pending = pictureInPictureAfterFullscreen, pending.tabID == tab.id else { return }
+    pending.task.cancel()
+    pictureInPictureAfterFullscreen = nil
+  }
+
+  /// How long Picture in Picture waits for a page to leave full screen before it's asked anyway.
+  static let fullscreenExitWait: Duration = .seconds(4)
+
+  /// A window still in macOS full screen shows the page: its full-screen video window, or its mini-window.
+  static func pageIsInFullScreenWindow(_ tab: BrowserTab) -> Bool {
+    NSApp.windows.contains { window in
+      guard window.isVisible else { return false }
+      if let fullscreen = window as? HTMLFullscreenWindow { return fullscreen.tabID == tab.id }
+      return window is MiniWindow && tab.liveState.miniWindowID != nil && window.styleMask.contains(.fullScreen)
+        && (window.windowController as? MiniWindowController)?.tab === tab
+    }
+  }
+
   /// Fullscreen window of `window`'s page, if it is one (the keyboard snapshot treats it as a separate window).
   func htmlFullscreenTab(in window: NSWindow) -> BrowserTab? {
     htmlFullscreenWindows.first { $0.window === window && !$0.state.isEnding }?.tab
@@ -114,6 +175,7 @@ final class HTMLFullscreenWindowController: NSWindowController, NSWindowDelegate
     window.isReleasedWhenClosed = false
     window.tabbingMode = .disallowed
     window.collectionBehavior = [.fullScreenPrimary]
+    window.tabID = tab.id
     window.title = tab.titleForWindow
     // Unwrap first: `…?.handleWindowKeyEvent(event) ?? event` would turn a consumed key (nil) back into the event.
     window.keyEventFallback = { [weak services = app.services] event in
@@ -281,6 +343,8 @@ final class HTMLFullscreenWindowController: NSWindowController, NSWindowDelegate
 }
 
 final class HTMLFullscreenWindow: NSWindow {
+  /// The page it presents.
+  var tabID: UUID?
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { true }
 

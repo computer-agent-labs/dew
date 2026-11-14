@@ -21,7 +21,7 @@ struct WorkspaceSwitcherHUD: View {
       if visible {
         ScrollView(.vertical, showsIndicators: false) {
           VStack(spacing: 5) {
-            ForEach(Array(app.library.visibleWorkspaces.enumerated()), id: \.element.id) { index, ws in
+            ForEach(Array(app.drawnWorkspaces.enumerated()), id: \.element.id) { index, ws in
               Button { app.actions.goToWorkspace(ws) } label: {
                 WorkspaceTileView(workspace: ws, isSelected: ws === app.currentWorkspace, isDropTarget: false,
                                   isDragPlaceholder: false, number: app.sidebar.showWorkspaceNumbers && index < 9 ? index + 1 : nil)

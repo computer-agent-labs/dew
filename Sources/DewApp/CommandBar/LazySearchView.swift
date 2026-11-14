@@ -17,6 +17,12 @@ struct LazySearchView: View {
   var isWarmUp = false
   @State private var highlight = HighlightState()
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  /// Entering a mode by Tab: the bar presses in and springs back, as a button does (`BouncyButtonStyle`); into a site's
+  /// search, a halo of the site's colour also ripples out round it, like a coloured shadow (`SiteSearchHalo`).
+  @State private var modePressed = false
+  @State private var modeBounce: Task<Void, Never>?
+  @State private var ripple: (tint: Color, id: Int)?
+  @State private var rippleProgress: CGFloat = 0
   @Environment(\.colorScheme) private var colorScheme
 
   static let maxContentHeight: CGFloat = 450
@@ -79,6 +85,25 @@ struct LazySearchView: View {
     // showed below the panel (dogfood, 2026-11-06).
     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     .panelOverlay(showOverlay: true, cornerRadius: 14)
+    // Behind the bar, outside it only: nothing shimmers in the bar itself.
+    .background {
+      if let ripple {
+        SiteSearchHalo(tint: ripple.tint, progress: rippleProgress)
+          .id(ripple.id)
+          .allowsHitTesting(false)
+      }
+    }
+    // Arc presses its bar in about 1.5 % and lets it spring back (its Site Search clip, a development Mac 2026-11).
+    .scaleEffect(modePressed ? 0.985 : 1)
+    // Every Tab into a mode bounces the bar; a site's search also gets its colour's halo.
+    .onChange(of: model.modeEntryCount) { _, _ in
+      // (Not in ⌥⌘N's floating bar: its panel has only a little room round the bar, and would cut the halo off.)
+      bounceIntoMode(haloTint: model.opensInMiniWindow ? nil : model.siteSearch.map { iconTint(siteIcon($0)) })
+    }
+    // Out of a site's search (⌫, its chip's ✕): its halo goes with it.
+    .onChange(of: model.siteSearch == nil) { _, left in
+      if left { ripple = nil }
+    }
     .onChange(of: model.env.keyboard.modifierLockGestureCount) { _, _ in
       model.applyLockGesture(model.env.keyboard.lastLockGestureModifiers)
     }
@@ -121,6 +146,49 @@ struct LazySearchView: View {
     icon?.imageURL.flatMap { imageCache?.accentColor(for: $0, offline: model.isPrivate) }?.monoChromeSafe ?? theme.accent
   }
 
+  /// A site's icon for its chip: its favicon (a magnifying glass in private browsing).
+  private func siteIcon(_ site: SiteSearch) -> IconSpec? {
+    let page = URL(string: site.engine.searchURLTemplate.replacingOccurrences(of: "[searchTerms]", with: ""))
+    return model.isPrivate ? .symbol("magnifyingglass") : page.map { .favicon(page: $0, fallback: "magnifyingglass") }
+  }
+
+  /// Tab into a mode (the bar pressed in and back up; a site's search also gets its colour's halo, outside the bar).
+  /// The press is the button's own: in quickly, out on its bouncy spring.
+  private func bounceIntoMode(haloTint: Color?) {
+    guard !reduceMotion, !isWarmUp else { return }
+    modeBounce?.cancel()
+    modeBounce = Task { @MainActor in
+      // Once the list has its new length on screen: "yt" lists many rows (your searches on YouTube) and Tab leaves
+      // one, and a halo started in that same frame was lost in the jump (Bookface's showed,
+      // YouTube's hardly). A main thread busy laying the new list out holds this back until it's drawn.
+      await Task.yield()
+      try? await Task.sleep(for: .milliseconds(50))
+      guard !Task.isCancelled else { return }
+      var haloID: Int?
+      // (Unless the site's search was left in those 50 ms.)
+      if let haloTint, model.siteSearch != nil {
+        let id = (ripple?.id ?? 0) + 1
+        haloID = id
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+          rippleProgress = 0
+          ripple = (haloTint, id)
+        }
+        withAnimation(.timingCurve(0.2, 0.55, 0.35, 1, duration: 1.1)) { rippleProgress = 1 }
+      }
+      // In over a tenth of a second, as a key goes down (Arc's bar is in for about one frame of its clip), then out.
+      withAnimation(.easeOut(duration: 0.1)) { modePressed = true }
+      try? await Task.sleep(for: .milliseconds(100))
+      // A newer entry took over: it presses and lets go itself, and its halo (or none) replaces this one's.
+      guard !Task.isCancelled else { return }
+      withAnimation(.spring(response: 0.2, dampingFraction: 0.3)) { modePressed = false }
+      try? await Task.sleep(for: .milliseconds(1100))
+      guard !Task.isCancelled else { return }
+      if let haloID, ripple?.id == haloID { ripple = nil }
+    }
+  }
+
   /// The mode's chip: its name, icon and tint (the accent for Dew's own lists, the picked site's or
   /// agent's colour otherwise).
   private func modeChip(_ filter: LazySearchFilter) -> (name: String, icon: IconSpec?, tint: Color) {
@@ -150,8 +218,7 @@ struct LazySearchView: View {
           ModeChip(name: ext.name, icon: icon, tint: iconTint(icon)) { model.setOmniboxExtension(nil) }
         }
         if let site = model.siteSearch {
-          let page = URL(string: site.engine.searchURLTemplate.replacingOccurrences(of: "[searchTerms]", with: ""))
-          let icon: IconSpec? = model.isPrivate ? .symbol("magnifyingglass") : page.map { .favicon(page: $0, fallback: "magnifyingglass") }
+          let icon = siteIcon(site)
           ModeChip(name: site.name, icon: icon, tint: iconTint(icon)) { model.clearSiteSearch() }
         }
       }
@@ -161,6 +228,8 @@ struct LazySearchView: View {
   private func header(selectedColor: Color, optionCount: Int) -> some View {
     let ghost = model.ghostText
     let hint = model.ghostHint(fullText: ghost.typed + ghost.completion)
+    // What Tab does from the one row it acts on ("Search Bookface"), shown at the end of the field.
+    let tabHint = model.tabTarget.map { model.tabHint(for: $0.mode) }
     return HStack(spacing: 12) {
       headerIcon
       prefixChips
@@ -202,28 +271,27 @@ struct LazySearchView: View {
           HistoryPickBar(count: model.historyPicks.count, tint: theme.accent, remove: { model.removeHistoryPicks() },
                          cancel: { model.cancelHistoryPicks() })
             .padding(.trailing, 20)
-        } else if !model.modifierChips.isEmpty {
+        } else if !model.modifierChips.isEmpty || tabHint != nil {
           // ⌥ Replace / ⇧ Side Page in the field, as the bar always had them (the climb's footer of
           // key hints was one strip too many).
           // A chip that doesn't apply here (Replace in ⌘K and History) keeps its place, hidden: Split Screen stays put
           // between states.
           HStack(spacing: 8) {
-            // ⌘ Duplicate, only for a row with an open page to duplicate; hidden in its place otherwise, so the chips
-            // beside it stay put.
-            let duplicable = model.selectedOption.map { $0.secondaryAction == .duplicate && !$0.disabled && $0.closableTabID != nil } ?? false
-            DuplicateChip(active: duplicable && model.useSecondaryAction) {
-              if let selected = model.selectedOption { model.chooseSecondary(selected) }
+            // What Tab does, before the chips (in the field, where ⌘ Duplicate was; Duplicate went
+            // onto its row as ⌘⏎). First in the row, so a longer or shorter hint never moves the chips.
+            if let tabHint {
+              FieldTabHint(text: tabHint) { _ = model.handleTab() }
             }
-            .opacity(duplicable ? 1 : 0)
-            .allowsHitTesting(duplicable)
-            .accessibilityHidden(!duplicable)
-            ForEach(LazySearchModifiers.allCases, id: \.rawValue) { modifier in
-              let applies = model.modifierChips.contains(modifier)
-              ModifierChip(modifier: modifier, locked: model.lockedModifiers.contains(modifier),
-                           pressed: model.pressedModifiers.contains(modifier)) { model.toggleLock(modifier) }
-                .opacity(applies ? 1 : 0)
-                .allowsHitTesting(applies)
-                .accessibilityHidden(!applies)
+            // (None at all in ⌥⌘N's bar and Dew's own lists: no empty room after the tab chip there.)
+            if !model.modifierChips.isEmpty {
+              ForEach(LazySearchModifiers.allCases, id: \.rawValue) { modifier in
+                let applies = model.modifierChips.contains(modifier)
+                ModifierChip(modifier: modifier, locked: model.lockedModifiers.contains(modifier),
+                             pressed: model.pressedModifiers.contains(modifier)) { model.toggleLock(modifier) }
+                  .opacity(applies ? 1 : 0)
+                  .allowsHitTesting(applies)
+                  .accessibilityHidden(!applies)
+              }
             }
           }
           .padding(.trailing, 20)
@@ -351,8 +419,6 @@ struct LazySearchView: View {
     let slides = historySlides()
     // A row going: the next one has the highlight from the start of its slide.
     let highlighted = model.leavingHistoryURLs.isEmpty ? model.highlightedIndex : model.highlightPastClosingRows
-    // The one row Tab acts on shows the tab key (`LazySearchModel.tabTargetIndex`).
-    let tabIndex = model.tabTargetIndex
     ForEach(Array(sections.enumerated()), id: \.element.id) { sectionIndex, section in
       let offset = sections[..<sectionIndex].reduce(0) { $0 + $1.options.count }
       if headers, !section.title.isEmpty {
@@ -371,6 +437,10 @@ struct LazySearchView: View {
                                  slidOut: model.isHistorySlidOut(option))
               .equatable()
               .offset(y: slides.isEmpty ? 0 : -slides[index])
+          } else if option.style == .answer {
+            LazySearchAnswerRow(option: option, highlighted: isHighlighted, actionText: isHighlighted ? actionText : "",
+                                wantsAccent: theme.isMagic)
+              .equatable()
           } else if option.style == .passage {
             LazySearchPassageRow(model: model, option: option, highlighted: isHighlighted,
                                  highlightColor: isHighlighted ? highlightColor(for: option) : .clear,
@@ -379,8 +449,7 @@ struct LazySearchView: View {
           } else {
             LazySearchRow(model: model, option: option, highlighted: isHighlighted,
                           highlightColor: isHighlighted ? modifierTint : nil, actionText: isHighlighted ? actionText : "",
-                          highlight: highlight, wantsAccent: theme.isMagic, label: headers ? nil : Self.rowLabel(section.title),
-                          tabHint: index == tabIndex ? model.tabMode(for: option).map(model.tabHint) : nil)
+                          highlight: highlight, wantsAccent: theme.isMagic, label: headers ? nil : Self.rowLabel(section.title))
               .equatable()
           }
         }
@@ -460,5 +529,62 @@ private struct CloseBarButton: View {
     .accessibilityLabel("Close")
     .accessibilityIdentifier("lazySearch.close")
     .e2eFrame("lazySearch.close")
+  }
+}
+
+/// A halo of a site's colour round the bar, like its shadow taking the colour and rippling out: it leaves the bar's
+/// edge, spreads and softens, and fades (about a second). Drawn only outside the bar, so nothing in the bar shimmers
+/// (2026-11-13).
+private struct SiteSearchHalo: View {
+  @Environment(\.colorScheme) private var colorScheme
+  let tint: Color
+  let progress: CGFloat
+
+  static let radius: CGFloat = 14
+
+  /// The part of the bar it glows round: the field and the row under it. A one-row bar glows all round; a long list
+  /// (your searches on that site) glows round the field, where the eye is, fading down its sides, not round 450 pt of
+  /// rows (2026-11-14).
+  static let reach: CGFloat = 120
+
+  var body: some View {
+    VStack(spacing: 0) {
+      RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+        .fill(tint)
+        .frame(maxHeight: Self.reach)
+        .modifier(SiteSearchHaloSpread(progress: progress, peak: colorScheme == .dark ? 0.45 : 0.32))
+      Spacer(minLength: 0)
+    }
+      // Cut out the bar's own shape: the halo only shows past its edge.
+      .mask {
+        Rectangle()
+          .padding(-120)
+          .overlay {
+            RoundedRectangle(cornerRadius: Self.radius, style: .continuous).blendMode(.destinationOut)
+          }
+          .compositingGroup()
+      }
+  }
+}
+
+/// The halo's spread, softness and fade from its progress, worked out on every frame (an opacity that rises and falls
+/// can't be interpolated between its two ends, both zero).
+nonisolated private struct SiteSearchHaloSpread: ViewModifier, Animatable {
+  var progress: CGFloat
+  let peak: Double
+
+  var animatableData: CGFloat {
+    get { progress }
+    set { progress = newValue }
+  }
+
+  func body(content: Content) -> some View {
+    let p = Double(progress)
+    content
+      // From the bar's edge out to about 40 pt, softening as it goes.
+      .padding(-(2 + 38 * progress))
+      .blur(radius: 6 + 18 * progress)
+      // In quickly as it leaves the edge, then out.
+      .opacity(peak * min(1, p * 5) * (1 - p))
   }
 }

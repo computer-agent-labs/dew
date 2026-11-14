@@ -313,7 +313,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     importer.defaults = Self.profileDefaults(options)
     importer.accountKey = options.accountDirectory?.lastPathComponent ?? ""
     importer.setupIsShowing = { [weak app] in app?.onboarding != nil }
+    let importSources = ImportSourcesStore(userDataDirectory: options.dataDirectory)
     importer.onImportApplied = { [weak app] summary in
+      importSources.add(summary.sources)
       guard let app else { return }
       // Imported tab groups without a name: Dew Agent names them in the background (Name pages and workspaces on).
       AppExtras.core?.importedUnnamedFolders(summary.unnamedFolders, in: app)
@@ -342,6 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     onboarding.attach(to: app)
     self.onboarding = onboarding
     if onboarding.needsOnboarding && !Self.isAutomatedRun { app.onboarding = onboarding }
+    if !Self.isAutomatedRun { onboarding.resumeWalkthroughIfWaiting() }
     commands.sitePreferences = SitePreferencesHost(
       store: LibrarySitePreferenceStore(library: app.library) { [weak app] preference in
         // Rows live in the library (each saved when it changes); re-apply zoom to the open pages the row covers.

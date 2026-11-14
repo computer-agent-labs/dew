@@ -7,8 +7,8 @@ The rules of the command bar after the 2026-11-10 hill climb. Code: `Sources/Dew
 ## One calm list
 
 The climb tried three layouts (a calm list, scope tabs, a Search/Ask switch). The calm one was picked (2026-11-11):
-the field, the list, nothing else. ⌘ Duplicate, ⌥ Replace and ⇧ Side Page stay in the field, as they always were; there is no
-footer of key hints. Everything else is reached by typing: commands by name (or Tab / ⌘K / "/ " for all of them), Dew Agent
+the field, the list, nothing else. ⌥ Replace and ⇧ Side Page stay in the field, as they always were, with what Tab does
+beside them; Duplicate is on an open page's row (⌘⏎). There is no footer of key hints. Everything else is reached by typing: commands by name (or Tab / ⌘K / "/ " for all of them), Dew Agent
 by asking a question, agents by name, a site's own search by its keyword and Tab.
 
 ## Modes
@@ -26,15 +26,26 @@ purple for Ask Dew), with its icon. ⌫ on an empty field or a click on the chip
 | Ask Dew | `ask`, `dewAgent` | its row | Enter asks about the page in front |
 | One agent | ⇥ on its row | — | asking: what's typed is the reply (Enter: Done), or Can't; its page; Stop / Resume |
 | One web app | its name + ⇥ ("slack"), or ⇥ on a page of it | its row ("Slack ⇥") | the places you've been in it, its search, its actions |
+| Bookmarks | `*`, `bookmarks`, `shelves` | its row, a shelf's or folder's name ("reci" → Recipes ⇥), Search bookmarks in ⌘K | the shelves or folders in it (⏎ or ⇥ steps in, ⌫ back out), then their pages under their place |
 
 Nobody has to know a keyword: typing a mode's name ("youtube", "agen", "ask dew") lists its row under Search. A
 site's or an app's name counts from 3 letters, Dew's own modes from 4: "air" finds Airtable, and "agen" finds Agents. A
-keyword typed in full (3 letters or more: "wiki", "agents", "ask") puts the row first, so Enter or Tab opens it. Not in
-private browsing (except Commands).
+keyword typed in full (3 letters or more: "wiki", "agents", "ask"; and `*`) puts the row first, so Enter or Tab opens
+it. A shelf or folder named comes after the apps and sites, one at most, so a "YouTube" folder never takes Search
+YouTube's place. Not in private browsing, except Commands and Bookmarks: both stay on this Mac (bookmarks are never sent
+anywhere), so nothing typed there leaves it.
 
-**One tab key.** Tab acts on one row, and only that row shows the tab key: the highlighted row when Tab goes somewhere
-from it (a mode row, a page of a web app, any website's page, an agent), else the first row that does. On the empty bar
-it's Commands. Moving the highlight moves the key.
+**One tab key.** Tab acts on one row: the highlighted row when Tab goes somewhere from it (a mode row, a page of a web app,
+any website's page, an agent), else the first row that does. On the empty bar it's Commands. What it does shows once, at
+the end of the field, in the style of the chips beside it, key first: "⇥ Search Discogs"
+(2026-11-13); a click on it does the same. Moving the
+highlight changes it.
+
+Tab into a mode (or a click on its row) is a small delight: the whole bar presses in (98.5 %) and springs
+back on the buttons' bouncy spring. Into a site's search, a halo of the site's colour also ripples out round the bar, like its shadow taking the colour
+(about a second). Only outside the bar: nothing in it shimmers. It glows round the field and the row under it: a
+long list fades down its sides instead of glowing round all its rows. Both start once the list has its new length (Tab
+can turn many rows into one). Not with Reduce Motion.
 
 ## The empty bar
 
@@ -47,7 +58,7 @@ it's Commands. Moving the highlight moves the key.
 2. **Recent pages** (3): the page you were last on first, so Enter takes you back. The page in front is left out.
 3. **Playing** (pages with sound not already listed).
 4. **Workspaces** (3): the other workspaces, most recently used first.
-5. **Commands** (Tab opens every command; its row has the tab key) and **Customer support** (the Dew team), always.
+5. **Commands** (Tab opens every command; the field says "⇥ Every command") and **Customer support** (the Dew team), always.
 
 Each thing shows once. No group names above the rows: each row says its kind on its right ("Recent", "Workspace",
 "Page", "Command", "Agent"), except the highlighted one, which says what Enter does. ⌘K and History keep their group
@@ -65,7 +76,8 @@ Every candidate gets a score on one 0–1000 scale (`LazySearchScoring`):
 | A mode's keyword typed in full (`wiki`, `agents`, `ask`, `/`) | 930 |
 | A folder named | under 860: its group, never above Search |
 | A command whose name starts with what's typed (3+ letters) | 900; a whole word of it 880; a word start 700; keywords 470 |
-| A page | match (site name 700, title start 660, all words 620, inside a word 380) + use (up to 150) + open 60 + here 15 + tagged 15 + renamed 15 |
+| A page | match (site name 700, title start 660, all words 620, inside a word 380) + use (up to 150) + open 60 + here 15 + saved 15 (on Shelves) + renamed 15 |
+| A saved page (on Shelves, not open) | as a page, saved (+15); at most 40 matches a keystroke, inside words only in the first 3,000; one row per page (an open one is its tab), with its place as a bubble |
 | A page named exactly (every typed word a whole title word, 2 words or 5+ letters) | +120 if it's the only one (+40 if several); an open one +90 more |
 
 - Up to **two rows of different kinds that score 860 or more lead the list, above Search**. Otherwise Search is first.
@@ -104,11 +116,11 @@ page of a web app enters its scope.
 | Key | Does |
 |---|---|
 | ⏎ | The highlighted row |
-| ⌥⏎ / ⇧⏎ / ⌘⏎ | Replace / Side Page / Duplicate an open page (its chip in the field does it too) |
-| ⇥ | The row with the tab key → its mode, app, site search or agent; else a mode's keyword ("yt", "agents", "ask", "/"); empty bar → every command; grey completion → accept it; else next row |
+| ⌥⏎ / ⇧⏎ / ⌘⏎ | Replace / Side Page / Duplicate an open page (the chips in the field, and "Duplicate ⌘⏎" on the row, do it too) |
+| ⇥ | The row Tab acts on (the field says what it does) → its mode, app, site search or agent; else a mode's keyword ("yt", "agents", "ask", "/"); empty bar → every command; grey completion → accept it; else next row |
 | ⌫ on an empty field | Step back out of a mode |
 | "/ " | Lists only commands, what follows filters them |
-| ⌘⌫ / ⌘⌥⌫ / the row's ✕ | Removes the highlighted page from history (Undo in the toast), in the results too, not only in ⌘Y. Only when the row then leaves: on any other row (an open page, the one with ⌘ Duplicate; a search; a command) ⌘⌫ deletes the typed line, as in any text field; so it does with text selected |
+| ⌘⌫ / ⌘⌥⌫ / the row's ✕ | In Bookmarks: takes the page off Shelves (Undo in the toast), not out of history. Elsewhere: removes the highlighted page from history (Undo in the toast), in the results too, not only in ⌘Y. Only when the row then leaves: on any other row (an open page, the one with Duplicate ⌘⏎; a search; a command) ⌘⌫ deletes the typed line, as in any text field; so it does with text selected |
 | ⇧⇥ | The previous row (also while a grey completion shows) |
 | Double-tap or hold ⌘ / ⌥ / ⇧ | Locks its chip; a modifier pressed with a key (⌥⌫ twice quickly, a word each) is a shortcut, not a tap |
 | The ✕ on an open page's row | Closes that page (⌘Z brings it back) |
@@ -136,12 +148,13 @@ name, as the pages call themselves, then also works as a keyword: "discogs" ⇥)
 - One neutral highlight pill (black 7 % light, white 9 % dark, radius 8), whatever modifier is held.
 - Group names 12 pt medium at 70 %; the highlighted row says what Enter does on its right, in grey.
 - Keycaps outlined, never filled; ⇧ as a symbol.
-- The field's chips are a glass keycap and a word: ⌘ Duplicate (only for a row with an open page to duplicate; hidden in
-  its place otherwise), ⌥ Replace, ⇧ Side Page (never "Split Screen"). Click one, or double-tap its key, to keep it on.
+- The field's chips are a glass keycap and a word: ⌥ Replace, ⇧ Side Page (never "Split Screen"); before them, what Tab
+  does, key first ("⇥ Search Discogs"). Click one, or double-tap its key, to keep it on.
   Held or kept on, its key is pressed in and tinted with the modifier's colour; the chip gets no glass and the row keeps
   its neutral pill. Nothing scales, so nothing moves. No footer.
-- The highlighted row: what Tab does and its key ("Search Discogs tab"), Enter's verb with a chevron ("Jump ›"; with ⌘
-  held, "Duplicate ›"), and the ✕ on the far right under the pointer.
+- The highlighted row: on an open page, "Duplicate ⌘⏎" (⌘ held presses its key in, tinted; a click duplicates), Enter's
+  verb with a chevron ("Jump ›"; with ⌘ held on another row, its secondary action), and the ✕ on the far right under the
+  pointer.
 - Keycaps everywhere in the bar are little glass mechanical keys (an embossed glass top on a darker side); a press
   sends the key down onto its side and back. The ✕ is a squircle.
 - Dew Agent's sparkle, in its purple, only on what Dew Agent does: Ask Dew, Summarize, Reword.

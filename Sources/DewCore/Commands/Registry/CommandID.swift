@@ -168,18 +168,13 @@ public extension CommandID {
   static let favoriteExtensionsLauncher: CommandID = "favoriteExtensionsLauncher"
   static let toggleExtensionsManager: CommandID = "toggleExtensionsManager"
   static let importUnpackedExtension: CommandID = "importUnpackedExtension"
-  static let assignTag: CommandID = "assignTag"
-  static let assignTagSide: CommandID = "assignTagSide"
+  static let openUnpackedExtensions: CommandID = "openUnpackedExtensions"
 
   // MARK: Shelves
   static let savePage: CommandID = "savePage"
   static let saveSidePage: CommandID = "saveSidePage"
   static let showShelves: CommandID = "showShelves"
-  static let toggleTagsManager: CommandID = "toggleTagsManager"
-  static let chooseEditTag: CommandID = "chooseEditTag"
-  static let createTodoMain: CommandID = "createTodoMain"
-  static let createTodoSide: CommandID = "createTodoSide"
-  static let toggleTodos: CommandID = "toggleTodos"
+  static let searchShelves: CommandID = "searchShelves"
 
   // MARK: Advanced
   static let showInspectorMain: CommandID = "showInspectorMain"
@@ -218,6 +213,8 @@ public extension CommandID {
   static let openFeedbackForm: CommandID = "openFeedbackForm"
   static let suggestIdea: CommandID = "suggestIdea"
   static let askHowTo: CommandID = "askHowTo"
+  static let setUpWithDew: CommandID = "setUpWithDew"
+  static let putBackSetup: CommandID = "putBackSetup"
   static let reportSlow: CommandID = "reportSlow"
   static let showReports: CommandID = "showReports"
   static let toggleCheatSheet: CommandID = "toggleCheatSheet"

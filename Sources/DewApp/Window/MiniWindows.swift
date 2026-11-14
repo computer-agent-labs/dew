@@ -57,12 +57,15 @@ final class MiniWindowRegistry {
     // (BrowserHostView only takes a popped-out page when it is the mini-window's).
     let id = UUID()
     tab.liveState.miniWindowID = id
+    // On screen as it opens (macOS tells when it's covered): no player card shows for the moment it takes.
+    tab.liveState.miniWindowOnScreen = true
     let screen = screen ?? Self.screenInUse
     let controller = MiniWindowController(id: id, tab: tab, app: app, index: index, external: external,
                                           screen: screen) { [weak self] app in
       guard let self else { return }
       self.controllers[tab.id] = nil
       tab.liveState.miniWindowID = nil
+      tab.liveState.miniWindowOnScreen = false
       app.refreshDisplayedTabs(immediately: true)
     }
     controller.state.alreadyOpen = alreadyOpen
@@ -79,6 +82,8 @@ final class MiniWindowRegistry {
       controller.state.showsTip = true
     }
     controller.showWindow(nil)
+    // Shown already covered (opened behind the window in front), its occlusion may never change: looked at once.
+    DispatchQueue.main.async { [weak controller] in controller?.noteOnScreen() }
   }
 
   /// The display in use: the key Dew window's while Dew is in front, else the pointer's (a link clicked in another
@@ -548,6 +553,18 @@ final class MiniWindowController: NSWindowController, NSWindowDelegate {
   func windowDidResignKey(_ notification: Notification) {
     state.isKey = false
     keyKeeper.keyMoved()
+  }
+
+  // Whether its page can be seen (`TabLiveState.miniWindowOnScreen`, the player card's rule).
+  func windowDidChangeOcclusionState(_ notification: Notification) { noteOnScreen() }
+  func windowDidMiniaturize(_ notification: Notification) { noteOnScreen() }
+  func windowDidDeminiaturize(_ notification: Notification) { noteOnScreen() }
+
+  func noteOnScreen() {
+    guard let window, let tab, tab.liveState.miniWindowID == id else { return }
+    // A background test run's windows are on a desktop of their own, never seen: open and out of the Dock is on screen.
+    let seen = window.isVisible && !window.isMiniaturized && (E2EBackground.enabled || window.occlusionState.contains(.visible))
+    if tab.liveState.miniWindowOnScreen != seen { tab.liveState.miniWindowOnScreen = seen }
   }
 
   /// Out of full screen, macOS hands the keyboard to the browser window about half a second later: the mini-window that

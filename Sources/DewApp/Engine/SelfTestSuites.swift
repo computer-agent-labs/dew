@@ -1170,6 +1170,15 @@ extension SelfTestRunner {
       t.handle.togglePictureInPicture()
       let pipOff = await waitUntil(5) { !t.handle.state.isInPictureInPicture }
       check("video-pip-exit", pipOff, "")
+      // The player card's ✕: closes it, and asked again with none open, opens nothing.
+      t.handle.togglePictureInPicture()
+      let pipAgain = await waitUntil(5) { t.handle.state.isInPictureInPicture }
+      t.handle.exitPictureInPicture()
+      let closed = await waitUntil(5) { !t.handle.state.isInPictureInPicture }
+      t.handle.exitPictureInPicture()
+      await sleepSeconds(1)
+      check("video-pip-close", pipAgain && closed && !t.handle.state.isInPictureInPicture,
+            "opened \(pipAgain) closed \(closed) now \(t.handle.state.isInPictureInPicture)")
     }
 
     let tone = await eval(t.handle, "startTone()", gesture: true)
@@ -1186,6 +1195,14 @@ extension SelfTestRunner {
     _ = await eval(t.handle, "docPipWin.close(); true")
     let docOff = await waitUntil(5) { !t.handle.state.isInPictureInPicture }
     check("document-pip-closes", docOff, "")
+    // Closed by the app (the player card's ✕), and by the button that toggles: both close the document's window.
+    for (name, close) in [("exit", { t.handle.exitPictureInPicture() }), ("toggle", { t.handle.togglePictureInPicture() })] {
+      let reopened = await eval(t.handle, "openDocPiP()", gesture: true)
+      let on = await waitUntil(5) { t.handle.state.isInPictureInPicture }
+      close()
+      let off = await waitUntil(5) { !t.handle.state.isInPictureInPicture }
+      check("document-pip-closed-by-\(name)", on && off, "result=\(reopened ?? "nil") on=\(on) off=\(off)")
+    }
 
     // Protected video (EME): no page capture while it's there (a capture makes it blink on screen); taken out of the
     // page, it's no longer protected and the held page-top sample is taken. Clear Key, no network: the video is the page's

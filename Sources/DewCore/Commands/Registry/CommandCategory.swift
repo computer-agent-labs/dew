@@ -17,7 +17,7 @@ public enum CommandCategory: String, CaseIterable, Hashable, Sendable {
     case .customization: return "Customization"
     case .webNavigation: return "Web Navigation"
     case .lazySearch: return "Lazy Search"
-    case .splitScreen: return "Split Screen"
+    case .splitScreen: return "Side Page & Sidebar"
     case .navigation: return "Navigation"
     case .extensions: return "Extensions"
     case .shelves: return "Shelves"
