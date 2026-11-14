@@ -10,6 +10,9 @@ class TwinStandardButton: NSView {
   /// Whether it shows as one that takes clicks, for its pointer only (the pointing hand, the arrow while it's disabled);
   /// without an action it's disabled too.
   var isEnabled = true { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
+
+  /// Out of the accessibility tree while it isn't drawn, as SwiftUI leaves a view at opacity 0 out.
+  override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
   var color: NSColor = .clear { didSet { needsLayout = true } }
   /// The hover fill instead of `color` a step lighter (`StandardButtonStyle.hoveredColor`); pressed, it a step lighter.
   var hoveredColor: NSColor? { didSet { needsLayout = true } }

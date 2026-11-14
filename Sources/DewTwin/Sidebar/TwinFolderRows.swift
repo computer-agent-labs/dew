@@ -659,6 +659,9 @@ final class TwinTabActionButton: NSView {
   var onHover: ((Bool) -> Void)?
   /// Off: the arrow instead of the pointing hand (`TwinPointer.button`).
   var isEnabled = true { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
+
+  /// Out of the accessibility tree while it isn't drawn, as SwiftUI leaves a view at opacity 0 out.
+  override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
   /// Shown hovered whatever the pointer does (a list it opened is up).
   var forcedHover = false { didSet { if forcedHover != oldValue { setHover(hovering) } } }
   /// A mini-window header button's press (`MiniWindowActionButtonStyle`): the glyph shrinks to this while held and

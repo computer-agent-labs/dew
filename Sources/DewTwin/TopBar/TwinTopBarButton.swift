@@ -9,6 +9,9 @@ import DewCore
 final class TwinTopBarButton: NSView {
   var action: (() -> Void)?
   var isEnabled = true { didSet { updateLook(animated: false); if isEnabled != oldValue { TwinPointer.refresh(self) } } }
+
+  /// Out of the accessibility tree while it isn't drawn, as SwiftUI leaves a view at opacity 0 out.
+  override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
   /// The band's ink (nil: off the band, the secondary ink).
   var ink: ToolbarInk? { didSet { if ink != oldValue { updateLook(animated: true) } } }
   var symbol: String { didSet { if symbol != oldValue { updateImage(animated: true) } } }
