@@ -492,6 +492,9 @@ final class TwinSidebar: NSView {
     scroll.contentInsets = NSEdgeInsets(top: 0, left: TabListContainerView.bleed, bottom: 0, right: TabListContainerView.bleed)
     scroll.verticalScrollElasticity = .allowed
     let table = TabListNSTableView()
+    // Today's sidebar shows no table to accessibility: the table, its rows and cells leave the tree, their texts and buttons
+    // stay reachable.
+    table.flattensAccessibility = true
     table.wantsLayer = true
     table.headerView = nil
     table.backgroundColor = .clear

@@ -6,6 +6,19 @@ import DewCore
 final class TabListNSTableView: NSTableView {
   override var acceptsFirstResponder: Bool { false }
 
+  /// The table, its rows and its cells out of the accessibility tree, their texts and buttons reachable straight from the
+  /// sidebar: the AppKit twin sets it, as today's sidebar shows no table. Off here, so today's tree is unchanged.
+  var flattensAccessibility = false
+  override func isAccessibilityElement() -> Bool { flattensAccessibility ? false : super.isAccessibilityElement() }
+  /// Flattened: only the rows on screen (themselves out of the tree, so their contents come up), not AppKit's column
+  /// elements, which an ignored table would hand up too.
+  override func accessibilityChildren() -> [Any]? {
+    guard flattensAccessibility else { return super.accessibilityChildren() }
+    let shown = rows(in: visibleRect)
+    guard shown.length > 0 else { return [] }
+    return (shown.location..<(shown.location + shown.length)).compactMap { rowView(atRow: $0, makeIfNecessary: false) }
+  }
+
   /// Right-click where there's no page, folder or divider (a section's label, the New Page row, a drop area): New Page,
   /// New Folder (`SidebarEmptySpaceMenu`).
   override func menu(for event: NSEvent) -> NSMenu? {
@@ -1579,7 +1592,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
     let id = NSUserInterfaceItemIdentifier("rowView")
-    return (tableView.makeView(withIdentifier: id, owner: nil) as? UnclippedRowView) ?? UnclippedRowView(identifier: id)
+    let view = (tableView.makeView(withIdentifier: id, owner: nil) as? UnclippedRowView) ?? UnclippedRowView(identifier: id)
+    if (tableView as? TabListNSTableView)?.flattensAccessibility == true { view.setAccessibilityElement(false) }
+    return view
   }
 
   /// Recycled row views must not carry a slide / fade that belonged to their previous row.
@@ -1592,6 +1607,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard let r = self.row(row, in: tableView) else { return nil }
     let id = NSUserInterfaceItemIdentifier("row")
     let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? HostingCellView) ?? HostingCellView(identifier: id)
+    if (tableView as? TabListNSTableView)?.flattensAccessibility == true { cell.setAccessibilityElement(false) }
     configure(cell, for: r, atTop: isListTop(row, in: tableView))
     return cell
   }
