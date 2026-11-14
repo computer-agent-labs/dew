@@ -370,8 +370,27 @@ final class UISuites: E2ESuiteProvider {
         try await ctx.loadFixture(b, "/popup/links.html")
         let href = try await ctx.js(b, "document.getElementById('broken-host').getAttribute('href')").string ?? ""
         ctx.expect(href.hasSuffix("%5C/popup/child.html?via=broken"), "the page wrote the broken address", href)
-        await E2EInput.click(at: try await ctx.windowPoint(for: "#broken-host", handle: b), in: w)
-        try await ctx.waitUntil("the linked page loads", timeout: 8) { b.state.url?.path == "/popup/child.html" && !b.state.isLoading }
+        // The click as the page should get it: the window in front and the page's own mousedown recorded, so a click
+        // that never reached the page (one run in 27 on a test Mac: no navigation, the fixture page still on
+        // screen) is told apart from a link that doesn't open. Only a click the page never saw is tried again, once,
+        // and counted as lost (`input.lost_clicks`), as `E2EBrowserKit.click` does.
+        try await ctx.env.ensureForeground(w)
+        _ = try await ctx.js(b, "(window.__dewTestDown = null, window.addEventListener('mousedown', function (e) { var t = e.target; window.__dewTestDown = (t && (t.id || t.localName)) + ':' + e.isTrusted; }, true), true)")
+        let linked = { b.state.url?.path == "/popup/child.html" }
+        for attempt in 0..<2 {
+          let point = try await ctx.windowPoint(for: "#broken-host", handle: b)
+          await E2EInput.click(at: point, in: w)
+          let reached = await ctx.poll(timeout: 1.5, interval: 0.03) {
+            if linked() { return true }
+            return (try? await ctx.js(b, "window.__dewTestDown").string) != nil
+          }
+          if reached { break }
+          let rect = (try? await ctx.js(b, "JSON.stringify(document.getElementById('broken-host').getBoundingClientRect())").string) ?? "?"
+          ctx.runner.lostClicks += 1
+          ctx.log("click #broken-host at window \(point), rect \(rect), NOT seen by the page (window key \(w.isKeyWindow), app active \(NSApp.isActive))\(attempt == 0 ? ": trying once more" : "")")
+          try await ctx.env.ensureForeground(w)
+        }
+        try await ctx.waitUntil("the linked page loads", timeout: 8) { linked() && !b.state.isLoading }
         ctx.expectEqual(b.state.url?.query, "via=broken", "the link's own page")
         ctx.expectEqual(b.state.url?.host, ctx.fixtures?.baseURL.host, "the site the link named")
       }
