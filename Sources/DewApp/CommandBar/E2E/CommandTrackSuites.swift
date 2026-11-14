@@ -213,6 +213,45 @@ final class CommandTrackSuites: E2ESuiteProvider {
         await d.e2eCloseTab(id: tabID)
       }
 
+      s.test("passwords: a sign-in drawn late on a busy page lights the key button, also in a background page once shown",
+             timeout: 60, requires: web) { ctx in
+        // The login and address scripts share one field watch that rests 100 ms after each change it sees (page speed): a page that keeps changing must still have its late sign-in found, in the engine.
+        let (d, w, _) = try await ctx.commandTrackShell()
+        let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+        let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
+        try ctx.require(PasswordsSystem.usesTestStore, "E2E uses the in-memory password store (never the Keychain)")
+        if let extensions = system.extensions, extensions.currentPasswordManager != ExtensionDefaults.builtIn {
+          ctx.log("the profile's default password manager is an extension: Dew Keychain for this test")
+          extensions.model.setDefaultPasswordManager(ExtensionDefaults.builtIn)
+        }
+        try await ctx.waitUntil("Dew is the default password manager", timeout: 3) { passwords.controller.isActive }
+
+        let url = try ctx.fixture("/passwords/late-login.html")
+        let tabID = await d.e2eCreateTab(url: url, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+        let tab = try ctx.unwrap(UUID(uuidString: tabID), "tab id")
+        ctx.onCleanup { await d.e2eCloseTab(id: tabID) }
+        try await ctx.waitUntil("busy page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+        let browser = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "page browser")
+        try await ctx.waitForJS(browser, "window.__ready === true && !!window.__draw", timeout: 15)
+        await ctx.sleep(0.5)
+        ctx.expect(!passwords.controller.tabsWithLoginFields.contains(tab), "no sign-in yet: no key button")
+        _ = try await ctx.js(browser, "(window.__draw(), true)")
+        try await ctx.waitUntil("the late sign-in lights the key button", timeout: 5) { passwords.controller.tabsWithLoginFields.contains(tab) }
+        ctx.expect(passwords.showsKeyButton(tabID: tab), "title-bar key button shown")
+
+        // A page opened behind, whose sign-in is drawn while it isn't shown.
+        let backURL = try ctx.fixture("/passwords/late-login.html", ["auto": "1500"])
+        let backID = await d.e2eCreateTab(url: backURL, workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: false)
+        let back = try ctx.unwrap(UUID(uuidString: backID), "background tab id")
+        ctx.onCleanup { await d.e2eCloseTab(id: backID) }
+        await ctx.sleep(3)
+        await d.e2eSelectTab(id: backID)
+        try await ctx.waitUntil("the background page's sign-in lights the key button once shown", timeout: 5) {
+          passwords.controller.tabsWithLoginFields.contains(back)
+        }
+        ctx.expect(passwords.showsKeyButton(tabID: back), "title-bar key button shown for the page brought forward")
+      }
+
       s.test("passwords: a login in a mini-window asks \"Save password?\" there, not in the main window", timeout: 60,
              requires: web.union([.foreground])) { ctx in
         let (d, _, _) = try await ctx.commandTrackShell()

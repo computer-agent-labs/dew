@@ -30,10 +30,16 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
   private var waiter: LoadWaiter!
 
   /// The bridge stand-in. It also keeps, for the tests of late fields, each message's type and time (`__posted`) and how
-  /// many observers the page built (`__moBuilt`) and how often they were called (`__moCalls`).
+  /// many observers the page built (`__moBuilt`), how often they were called (`__moCalls`) and how many field scans
+  /// ran (`__scans`: the detector's query for every field, and the login script's for password boxes).
   private static let shim = """
-    window.__posted = []; window.__moBuilt = 0; window.__moCalls = 0;
+    window.__posted = []; window.__moBuilt = 0; window.__moCalls = 0; window.__scans = 0;
     (function () {
+      var all = Document.prototype.querySelectorAll;
+      Document.prototype.querySelectorAll = function (s) {
+        if (s === 'input,select,textarea' || s === 'input[type=password]') window.__scans++;
+        return all.apply(this, arguments);
+      };
       var Native = window.MutationObserver;
       window.MutationObserver = function (cb) {
         window.__moBuilt++;
@@ -47,14 +53,20 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     } };
     """
 
-  private func load(_ body: String, withAutofill: Bool = false) async throws {
+  enum Scripts { case passwords, passwordsThenAutofill, autofillThenPasswords }
+
+  private func load(_ body: String, scripts: Scripts = .passwords) async throws {
     let configuration = WKWebViewConfiguration()
     recorder = Recorder()
     configuration.userContentController.add(recorder, name: "dew")
     configuration.userContentController.addUserScript(WKUserScript(source: Self.shim, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-    configuration.userContentController.addUserScript(WKUserScript(source: PasswordsPageScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-    if withAutofill {
-      configuration.userContentController.addUserScript(WKUserScript(source: AutofillPageScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    let sources: [String] = switch scripts {
+    case .passwords: [PasswordsPageScript.source]
+    case .passwordsThenAutofill: [PasswordsPageScript.source, AutofillPageScript.source]
+    case .autofillThenPasswords: [AutofillPageScript.source, PasswordsPageScript.source]
+    }
+    for source in sources {
+      configuration.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     }
     webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
     waiter = LoadWaiter()
@@ -465,5 +477,64 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     XCTAssertEqual(recorder.last("submit")?["password"] as? String, "hunter2")
     let delay = try await js("window.__posted.filter(function (m) { return m[1] === 'submit'; })[0][2] - window.__removedAt") as? Double
     XCTAssertLessThan(try XCTUnwrap(delay), 50, "saved in the same turn, not after a pause")
+  }
+
+  // MARK: The shared field watch
+
+  /// A page that keeps changing and has no field at all: the two scripts share one observer, and it is called about ten
+  /// times a second at most, not once per change (it lets go of the page for 100 ms after each change it sees).
+  func testABusyPageWithoutFieldsPaysForOneThrottledWatch() async throws {
+    for order in [Scripts.passwordsThenAutofill, .autofillThenPasswords] {
+      try await load("<div id='noise'></div>", scripts: order)
+      let built = try await js("window.__moBuilt") as? Int
+      XCTAssertEqual(built, 1, "one observer for both scripts (\(order))")
+      try await js("""
+        window.__calls0 = window.__moCalls; window.__scans0 = window.__scans; window.__changes = 0;
+        window.__noise = setInterval(function () {
+          var n = document.getElementById('noise'); n.appendChild(document.createElement('span')); window.__changes++;
+          if (n.childNodes.length > 20) n.textContent = '';
+        }, 4); 0
+        """)
+      try await Task.sleep(for: .seconds(1))
+      try await js("clearInterval(window.__noise); 0")
+      let callsValue = try await js("window.__moCalls - window.__calls0") as? Int
+      let calls = try XCTUnwrap(callsValue)
+      let changesValue = try await js("window.__changes") as? Int
+      let changes = try XCTUnwrap(changesValue)
+      XCTAssertLessThanOrEqual(calls, 21, "\(changes) changes in a second, \(calls) calls (\(order))")
+      let scansValue = try await js("window.__scans - window.__scans0") as? Int
+      XCTAssertEqual(try XCTUnwrap(scansValue), 0, "no field scan on a page without fields (\(order))")
+      XCTAssertNil(recorder.last("fields"))
+    }
+  }
+
+  /// Both scripts in either order still find a late sign-in and a card form's fields.
+  func testBothScriptsInEitherOrderFindLateFields() async throws {
+    for order in [Scripts.passwordsThenAutofill, .autofillThenPasswords] {
+      try await load("<div id='app'></div>", scripts: order)
+      try await js("document.getElementById('app').innerHTML = \(Self.literal(Self.loginForm)); 0")
+      try await until(timeout: 3) { self.recorder.last("fields") != nil }
+      XCTAssertEqual(recorder.last("fields")?["hasPassword"] as? Bool, true, "\(order)")
+    }
+  }
+
+  /// A username step focused while the watch is letting go of the page, then taken away: the username is reported at
+  /// once, not when the watch looks again (focusing a field makes the watch hold on).
+  func testAStepFocusedWhileTheWatchRestsIsSavedAtOnceWhenTakenAway() async throws {
+    try await load("""
+      <div id="app"><form id="f" action="javascript:void(0)"><label>Email <input id="e" type="email" name="email" \(Self.field)></label><button type="button">Next</button></form></div>
+      <div id="noise"></div>
+      """)
+    try await js("""
+      document.getElementById('noise').appendChild(document.createElement('i'));
+      setTimeout(function () {
+        var e = document.getElementById('e'); e.focus(); e.value = 'me@example.com';
+        setTimeout(function () { window.__removedAt = performance.now(); document.getElementById('app').textContent = ''; }, 20);
+      }, 0); 0
+      """)
+    try await until { self.recorder.last("username") != nil }
+    XCTAssertEqual(recorder.last("username")?["username"] as? String, "me@example.com")
+    let delay = try await js("window.__posted.filter(function (m) { return m[1] === 'username'; })[0][2] - window.__removedAt") as? Double
+    XCTAssertLessThan(try XCTUnwrap(delay), 50, "reported in the same turn, not after the watch's 100 ms rest")
   }
 }

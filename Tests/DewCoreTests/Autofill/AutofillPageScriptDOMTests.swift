@@ -37,7 +37,15 @@ final class AutofillPageScriptDOMTests: XCTestCase {
     let configuration = WKWebViewConfiguration()
     recorder = Recorder()
     configuration.userContentController.add(recorder, name: "dew")
-    let shim = "window.dew = { postMessage: function (n, b) { window.webkit.messageHandlers.dew.postMessage({ name: n, body: b }); } };"
+    // The bridge stand-in, and a count of the detector's whole-document scans (`__scans`: its one query for every field).
+    let shim = """
+      window.__scans = 0;
+      (function () {
+        var all = Document.prototype.querySelectorAll;
+        Document.prototype.querySelectorAll = function (s) { if (s === 'input,select,textarea') window.__scans++; return all.apply(this, arguments); };
+      })();
+      window.dew = { postMessage: function (n, b) { window.webkit.messageHandlers.dew.postMessage({ name: n, body: b }); } };
+      """
     configuration.userContentController.addUserScript(WKUserScript(source: shim, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     configuration.userContentController.addUserScript(WKUserScript(source: AutofillPageScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 900), configuration: configuration)
@@ -457,6 +465,72 @@ final class AutofillPageScriptDOMTests: XCTestCase {
     try await js("""
       document.getElementById('card').style.display = 'block';
       var c = document.createElement('input'); c.type = 'checkbox'; document.getElementById('f').appendChild(c); 0
+      """)
+    try await until(timeout: 3) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
+  }
+
+  /// Card fields moved (not made anew) from a hidden part of the page into a shown one: announced, as when they are added.
+  func testCardFieldsMovedIntoViewAreAnnounced() async throws {
+    try await load("""
+      <div id="hidden" style="display:none"><div id="card">
+        <input autocomplete="cc-number" \(Self.style)><input autocomplete="cc-exp" \(Self.style)>
+      </div></div>
+      <div id="shown"></div>
+      """)
+    try await Task.sleep(for: .milliseconds(600))
+    XCTAssertFalse(recorder.all("cardFrame").contains { !(($0["types"] as? [String]) ?? []).isEmpty }, "hidden fields aren't announced")
+    try await js("document.getElementById('shown').appendChild(document.getElementById('card')); 0")
+    try await until(timeout: 3) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
+  }
+
+  /// Card fields added, then a page that never stops changing (only plain elements): the frame still reports its card
+  /// fields while the changes go on; looking again after a rest never puts off a scan that is due.
+  func testCardFieldsAreReportedWhileThePageKeepsChanging() async throws {
+    try await load("<form id='f' action='javascript:void(0)'></form><div id='noise'></div>")
+    try await js("""
+      document.getElementById('f').innerHTML = "<input autocomplete='cc-number' style='width:150px;height:20px'><input autocomplete='cc-exp' style='width:80px;height:20px'>";
+      window.__noise = setInterval(function () {
+        var n = document.getElementById('noise'); n.appendChild(document.createElement('span'));
+        if (n.childNodes.length > 20) n.textContent = '';
+      }, 20); 0
+      """)
+    try await until(timeout: 2) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
+    let stillChanging = try await js("window.__noise ? 1 : 0") as? Int
+    try await js("clearInterval(window.__noise); 0")
+    XCTAssertEqual(stillChanging, 1)
+  }
+
+  /// What the shared watch's rule costs a page with one text box whose other parts change once a second: it can't see
+  /// what changed while it rests, so each change may ask for one whole-document scan (before: none). Counted, at most
+  /// one a change.
+  func testAPageWithAFieldAndPlainChangesScansAtMostOnceAChange() async throws {
+    try await load("<input id='q' type='search' \(Self.style)><div id='noise'></div>")
+    try await Task.sleep(for: .milliseconds(600))
+    try await js("window.__scans0 = window.__scans; 0")
+    for _ in 0..<5 {
+      try await js("document.getElementById('noise').appendChild(document.createElement('span')); 0")
+      try await Task.sleep(for: .seconds(1))
+    }
+    let scansValue = try await js("window.__scans - window.__scans0") as? Int
+    let scans = try XCTUnwrap(scansValue)
+    print("shared watch: \(scans) whole-document scans for 5 plain changes, one a second, beside one text box")
+    XCTAssertLessThanOrEqual(scans, 5)
+  }
+
+  /// Card fields added hidden while the watch rests and a scan is already due, then shown by style before the next
+  /// look: still reported (one more scan follows the one that was due), as today.
+  func testCardFieldsShownAfterADueScanAreStillReported() async throws {
+    try await load("<form id='f' action='javascript:void(0)'><input id='q' \(Self.style)></form><div id='noise'></div><div id='card' style='display:none'></div>")
+    try await Task.sleep(for: .milliseconds(600))
+    try await js("""
+      var f = document.getElementById('f'), c = document.createElement('input'); c.type = 'checkbox'; f.appendChild(c);
+      setTimeout(function () {
+        document.getElementById('noise').appendChild(document.createElement('span'));
+        setTimeout(function () {
+          document.getElementById('card').innerHTML = "<input autocomplete='cc-number' style='width:150px;height:20px'><input autocomplete='cc-exp' style='width:80px;height:20px'>";
+          setTimeout(function () { document.getElementById('card').style.display = 'block'; }, 300);
+        }, 10);
+      }, 150); 0
       """)
     try await until(timeout: 3) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
   }
