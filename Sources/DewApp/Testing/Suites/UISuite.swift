@@ -375,20 +375,36 @@ final class UISuites: E2ESuiteProvider {
         // screen) is told apart from a link that doesn't open. Only a click the page never saw is tried again, once,
         // and counted as lost (`input.lost_clicks`), as `E2EBrowserKit.click` does.
         try await ctx.env.ensureForeground(w)
-        _ = try await ctx.js(b, "(window.__dewTestDown = null, window.addEventListener('mousedown', function (e) { var t = e.target; window.__dewTestDown = (t && (t.id || t.localName)) + ':' + e.isTrusted; }, true), true)")
+        _ = try await ctx.js(b, "(window.__dewTestDown = null, window.addEventListener('mousedown', function (e) { var t = e.target; window.__dewTestDown = (t && (t.id || t.localName)) + ' trusted=' + e.isTrusted; }, true), true)")
+        let start = b.state.url
         let linked = { b.state.url?.path == "/popup/child.html" }
+        // The click reached the page: it left (for the linked page or anywhere else: a navigation the link shouldn't
+        // make fails below, as a link that doesn't open), or the fixture page saw its mousedown. Nil: nothing yet.
+        let delivery: () async -> String? = {
+          if linked() || b.state.url != start { return "the page navigated" }
+          let seen = try? await ctx.js(b, "!document.getElementById('broken-host') ? 'the page left' : window.__dewTestDown")
+          return seen?.string
+        }
         for attempt in 0..<2 {
+          // A second click only while the fixture page is still there and has seen nothing (a late mousedown or
+          // navigation after the first poll ends counts as delivered: no second click on the page it opened).
+          if attempt > 0, await delivery() != nil { break }
           let point = try await ctx.windowPoint(for: "#broken-host", handle: b)
+          if attempt > 0, await delivery() != nil { break }
           await E2EInput.click(at: point, in: w)
-          let reached = await ctx.poll(timeout: 1.5, interval: 0.03) {
-            if linked() { return true }
-            return (try? await ctx.js(b, "window.__dewTestDown").string) != nil
+          var seen: String?
+          _ = await ctx.poll(timeout: 1.5, interval: 0.03) {
+            seen = await delivery()
+            return seen != nil
           }
-          if reached { break }
+          if let seen {
+            ctx.log("click #broken-host → \(seen)\(attempt > 0 ? " (after retry)" : "")")
+            break
+          }
           let rect = (try? await ctx.js(b, "JSON.stringify(document.getElementById('broken-host').getBoundingClientRect())").string) ?? "?"
           ctx.runner.lostClicks += 1
           ctx.log("click #broken-host at window \(point), rect \(rect), NOT seen by the page (window key \(w.isKeyWindow), app active \(NSApp.isActive))\(attempt == 0 ? ": trying once more" : "")")
-          try await ctx.env.ensureForeground(w)
+          if attempt == 0 { try await ctx.env.ensureForeground(w) }
         }
         try await ctx.waitUntil("the linked page loads", timeout: 8) { linked() && !b.state.isLoading }
         ctx.expectEqual(b.state.url?.query, "via=broken", "the link's own page")
