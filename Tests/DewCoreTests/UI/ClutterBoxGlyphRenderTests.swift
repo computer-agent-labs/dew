@@ -41,6 +41,26 @@ final class ClutterBoxGlyphRenderTests: XCTestCase {
     XCTAssertGreaterThanOrEqual(gap, Int(scale * 0.6), "no gap between the ball and the box: \(column)")
   }
 
+  /// The still box (`DewSymbol.clutterBox`) is a real symbol: it sizes with the font, like an SF Symbol, and draws.
+  func testTheStillBoxIsASymbolThatSizesWithTheFont() throws {
+    var heights: [CGFloat] = []
+    for points: CGFloat in [16, 64] {
+      let renderer = ImageRenderer(content: DewImage.symbol(.clutterBox).font(.system(size: points)).foregroundStyle(Color.black)
+        .padding(4))
+      renderer.scale = 2
+      let image = try XCTUnwrap(renderer.cgImage, "\(points) pt")
+      let ink = try XCTUnwrap(inkBounds(image), "\(points) pt: no ink")
+      heights.append(ink.height)
+      if points == 64 {
+        let attachment = XCTAttachment(image: NSImage(cgImage: image, size: NSSize(width: image.width / 2, height: image.height / 2)))
+        attachment.name = "clutter-box-symbol"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+      }
+    }
+    XCTAssertEqual(heights[1] / heights[0], 4, accuracy: 0.4, "ink heights \(heights)")
+  }
+
   // MARK: Helpers
 
   private func render(open: Bool) throws -> CGImage {
