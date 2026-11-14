@@ -14,6 +14,9 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
   public var done: String?
   /// It can't finish in an incognito workspace (its profile can't change there): Dew Agent answers in words instead.
   public var notInIncognito: Bool?
+  /// What Dew Agent would do if the person chose Do it for me ("Lock the page in front"), with its own tools and cards; nil
+  /// when a guide is for finding something, not doing it. The card offers Do it for me only with it.
+  public var doItForMe: String?
 
   public struct Step: Codable, Sendable, Equatable {
     /// The anchor it points at: an id from `UIAnchors.catalogue`, where `{front}` is the page in front's id
@@ -35,8 +38,20 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
     }
   }
 
-  public init(id: String, title: String, keywords: String = "", steps: [Step], done: String? = nil) {
-    self.id = id; self.title = title; self.keywords = keywords; self.steps = steps; self.done = done
+  public init(id: String, title: String, keywords: String = "", steps: [Step], done: String? = nil, doItForMe: String? = nil) {
+    self.id = id; self.title = title; self.keywords = keywords; self.steps = steps; self.done = done; self.doItForMe = doItForMe
+  }
+
+  /// A guide Dew Agent wrote: its JSON, decoded with Dew's own names checked. The id is Dew's.
+  public static func written(_ json: Data, id: String) throws -> Guide {
+    struct Written: Decodable {
+      var title: String
+      var steps: [Step]
+      var done: String?
+      var doItForMe: String?
+    }
+    let written = try JSONDecoder().decode(Written.self, from: json)
+    return Guide(id: id, title: written.title, steps: written.steps, done: written.done, doItForMe: written.doItForMe)
   }
 
   public static let noteLimit = 140
