@@ -103,6 +103,8 @@ final class TwinWorkspaceActions: NSView {
   override var isFlipped: Bool { true }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("workspaceActions.layout", launchTally) }
     super.layout()
     guard let ws = workspace ?? app.currentWorkspace else { return }
     let height = bounds.height

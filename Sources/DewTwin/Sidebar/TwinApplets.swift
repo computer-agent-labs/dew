@@ -83,6 +83,8 @@ final class TwinApplets: NSView {
   }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("applets.layout", launchTally) }
     super.layout()
     guard let workspace else { return }
     // The drag controller's target: the section's frame in the window's top-left coordinates.

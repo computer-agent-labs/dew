@@ -49,6 +49,8 @@ final class TwinWorkspaceSwipeView: NSView {
   override var isFlipped: Bool { true }
 
   init(app: AppState, swipe: WorkspaceSwipeState) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("swipeView.init", launchTally) }
     self.app = app
     self.swipe = swipe
     super.init(frame: .zero)
@@ -110,6 +112,8 @@ final class TwinWorkspaceSwipeView: NSView {
   }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("swipeView.layout", launchTally) }
     super.layout()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -356,6 +360,8 @@ final class TwinWorkspaceColumnPreview: NSView {
   private var observation: TwinObservation?
 
   init(app: AppState, workspace: Workspace, size: CGSize) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("swipePreview.init", launchTally) }
     self.app = app
     self.workspace = workspace
     self.size = size
@@ -461,6 +467,8 @@ final class TwinWorkspaceColumnPreview: NSView {
   }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("swipePreview.layout", launchTally) }
     super.layout()
     guard let workspace else { return }
     let width = bounds.width

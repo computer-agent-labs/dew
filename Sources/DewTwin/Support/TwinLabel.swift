@@ -12,6 +12,9 @@ final class TwinLabel: NSTextField {
   }
 
   override var intrinsicContentSize: NSSize {
+    // Launch tally: every TwinLabel's measuring until the first layout ends (the window's, not only the sidebar's).
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("label.measure", launchTally) }
     let size = super.intrinsicContentSize
     guard let cell, size.width != NSView.noIntrinsicMetric else { return size }
     return NSSize(width: max(size.width, ceil(cell.cellSize.width)), height: size.height)

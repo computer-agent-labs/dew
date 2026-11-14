@@ -188,6 +188,8 @@ final class TwinWorkspaceColumn: NSView {
     private var tip: TwinToolTip?
 
     init(app: AppState, workspace: Workspace) {
+      let launchTally = TwinLaunchTally.begin()
+      defer { TwinLaunchTally.end("workspaceTile.init", launchTally) }
       self.app = app
       self.workspace = workspace
       super.init(frame: .zero)
@@ -240,6 +242,8 @@ final class TwinWorkspaceColumn: NSView {
     override var isFlipped: Bool { true }
 
     override func layout() {
+      let launchTally = TwinLaunchTally.begin()
+      defer { TwinLaunchTally.end("workspaceTile.layout", launchTally) }
       super.layout()
       let appearance = effectiveAppearance
       let selected = workspace === app.currentWorkspace
@@ -471,6 +475,8 @@ final class NewWorkspaceTile: NSView {
   override var isFlipped: Bool { true }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("workspaceTile.plusLayout", launchTally) }
     super.layout()
     let appearance = effectiveAppearance
     setAccessibilityLabel(pulse ? "Create your first workspace" : "New workspace")

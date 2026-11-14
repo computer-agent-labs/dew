@@ -64,6 +64,8 @@ final class TwinSidebar: NSView {
   private var columnOrigin: CGPoint { swipeView?.frame.origin ?? .zero }
 
   init(app: AppState) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("sidebar.init", launchTally) }
     self.app = app
     controller = TabListController(app: app, palette: app.palette)
     let (scroll, table) = Self.makeList(controller)
@@ -374,6 +376,8 @@ final class TwinSidebar: NSView {
 
   /// The column again, now, on `motion` (the card and the list above it together).
   private func relayout(_ motion: Animation?) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("sidebar.relayout", launchTally) }
     layoutMotion = motion
     needsLayout = true
     layoutSubtreeIfNeeded()

@@ -36,6 +36,19 @@ final class TabListNSTableView: NSTableView {
     super.setFrameSize(newSize)
   }
   override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool { true }
+
+  // Launch tally (`DEW_LAUNCH_MARKS=1`): the table's tiling and its layout pass (where its rows and cells are made).
+  override func tile() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("tabList.tile", launchTally) }
+    super.tile()
+  }
+
+  override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("tabList.tableLayout", launchTally) }
+    super.layout()
+  }
 }
 
 /// The list in two parts, top to bottom: Shared and Main, then the Side section, which starts right under Main or sits
@@ -217,6 +230,8 @@ final class TabListContainerView: NSView {
   /// ones, a pin that came out the same stayed where it was, and a list that grew in one step (at launch, or a workspace
   /// without applets after one with them) stopped at its old bottom edge with the New Page row under it.
   override func resizeSubviews(withOldSize oldSize: NSSize) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("tabList.containerResize", launchTally) }
     place()
     onResize?()
   }
@@ -487,6 +502,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   private func rebuild(animated: Bool) {
     guard let workspace else { return }
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("tabList.rebuild", launchTally) }
     let t0 = CACurrentMediaTime()
     defer {
       if recordTimings { rebuildDurations.append((CACurrentMediaTime() - t0) * 1000) }
@@ -585,8 +602,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     defer { signposter.endInterval("applyRows", state) }
     if update == .reload {
       rows = newRows
+      let launchTally = TwinLaunchTally.begin()
       table.reloadData()
       sideTable.reloadData()
+      TwinLaunchTally.end("tabList.reload", launchTally)
       return
     }
     let animate = update == .animated && app.preferences.enableAnimations
@@ -799,6 +818,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// list (`SideSectionPlacement`). Runs after every row change and when the list's size changes.
   func placeSideSection(animated: Bool) {
     guard let container, let table, let sideTable else { return }
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("tabList.placeSide", launchTally) }
     guard sideStart < rows.count else {
       container.setSideTop(nil, animated: false)
       sideDropAreaHeight = nil
@@ -1584,6 +1605,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   func numberOfRows(in tableView: NSTableView) -> Int { tableView === sideTable ? rows.count - sideStart : sideStart }
 
   func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("tabList.heightOfRow", launchTally) }
     guard let r = self.row(row, in: tableView) else { return 40 }
     return rowHeight(r, in: tableView, at: row)
   }
@@ -1591,6 +1614,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
 
   func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("tabList.rowView", launchTally) }
     let id = NSUserInterfaceItemIdentifier("rowView")
     let view = (tableView.makeView(withIdentifier: id, owner: nil) as? UnclippedRowView) ?? UnclippedRowView(identifier: id)
     if (tableView as? TabListNSTableView)?.flattensAccessibility == true { view.setAccessibilityElement(false) }
@@ -1604,6 +1629,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   }
 
   func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("tabList.viewFor", launchTally) }
     guard let r = self.row(row, in: tableView) else { return nil }
     let id = NSUserInterfaceItemIdentifier("row")
     let cell = (tableView.makeView(withIdentifier: id, owner: nil) as? HostingCellView) ?? HostingCellView(identifier: id)

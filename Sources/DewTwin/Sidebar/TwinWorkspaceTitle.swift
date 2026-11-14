@@ -80,6 +80,8 @@ final class TwinWorkspaceTitle: NSView {
   override var isFlipped: Bool { true }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("workspaceTitle.layout", launchTally) }
     super.layout()
     // The column shows another workspace: the popover closes, the one it was open for no longer edited.
     if shownWorkspaceID != app.currentWorkspace?.id {

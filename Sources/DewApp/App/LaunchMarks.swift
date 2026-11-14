@@ -52,6 +52,8 @@ enum LaunchMarks {
     let done = taken.contains("root.firstLayout")
     lock.unlock()
     guard !done else { return }
+    // The twin printed its launch tally just before; today's app only stops it.
+    TwinLaunchTally.stop()
     mark("root.firstLayout")
     DispatchQueue.main.async { LaunchMarks.mark("root.firstTurnDone") }
   }

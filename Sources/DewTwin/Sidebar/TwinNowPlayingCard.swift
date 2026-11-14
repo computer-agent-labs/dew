@@ -54,6 +54,8 @@ final class TwinNowPlayingCard: NSView {
   static let restHeight: CGFloat = 38
 
   init(app: AppState, tab: BrowserTab, cardID: UUID) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("nowPlaying.init", launchTally) }
     self.app = app
     self.tab = tab
     self.cardID = cardID
@@ -154,6 +156,8 @@ final class TwinNowPlayingCard: NSView {
   }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("nowPlaying.layout", launchTally) }
     super.layout()
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)

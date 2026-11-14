@@ -565,6 +565,7 @@ final class TwinTabRow: NSView {
     for button in [moreButton, lockButton, doneButton, audioButton, miniButton] where dragged { button.isHidden = true }
     // The title: 13 pt, 5 pt after the slot; dimmed to 70 % once loaded unless it's the shown page; italic for a page
     // that closes by itself or a new page.
+    let textTally = TwinLaunchTally.begin()
     let loaded = tab.isNativePage || tab.liveState.loadState != .notLoaded
     let italic = !tab.locked && tab.isNewPage
     title.font = italic ? NSFontManager.shared.convert(.systemFont(ofSize: 13), toHaveTrait: .italicFontMask) : .systemFont(ofSize: 13)
@@ -575,6 +576,7 @@ final class TwinTabRow: NSView {
     let textX = slot.maxX + Metrics.tabPadding
     title.frame = CGRect(x: textX, y: pillRect.midY - textHeight / 2,
                          width: max(0, pillRect.maxX - Metrics.tabPadding - lockWidth - 7 - textX), height: textHeight)
+    TwinLaunchTally.end("tabRow.text", textTally)
     // Renaming: Save / Cancel at the end (`SaveFromTextFieldButton`), the field up to it.
     var renameWidth = max(0, pillRect.maxX - Metrics.tabPadding - textX)
     save.isHidden = !isRenaming
@@ -602,7 +604,9 @@ final class TwinTabRow: NSView {
       title.frame.size.width = max(0, title.frame.width - countWidth)
     }
     // The title's frame is its own text's width (at most the room), as the SwiftUI Text's: the line runs across it.
+    let fitTally = TwinLaunchTally.begin()
     title.frame.size.width = min(title.frame.width, title.intrinsicContentSize.width)
+    TwinLaunchTally.end("tabRow.textFit", fitTally)
     if !count.isHidden {
       let cs = count.intrinsicContentSize
       count.frame = CGRect(x: title.frame.maxX - 2 + 8 - 3 - 2, y: pillRect.midY - cs.height / 2, width: cs.width, height: cs.height)

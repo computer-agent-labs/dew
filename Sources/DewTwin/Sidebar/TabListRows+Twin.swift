@@ -30,6 +30,8 @@ struct RowContent {
 
   /// Applies itself to `current` when it's the right kind, else makes a view.
   @MainActor func view(reusing current: NSView?) -> NSView {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("cell.content", launchTally) }
     switch kind {
     case let .page(tab, section, isSubTab, card):
       if let card {
@@ -135,6 +137,8 @@ final class HostingCellView: NSTableCellView {
   private var content: NSView?
 
   init(identifier: NSUserInterfaceItemIdentifier) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("cell.init", launchTally) }
     super.init(frame: .zero)
     self.identifier = identifier
   }
@@ -143,6 +147,8 @@ final class HostingCellView: NSTableCellView {
   required init?(coder: NSCoder) { fatalError() }
 
   func set(_ row: RowContent) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("cell.set", launchTally) }
     SidebarCellCounters.configures += 1
     let view = row.view(reusing: content)
     if view !== content {
@@ -155,6 +161,8 @@ final class HostingCellView: NSTableCellView {
 
   /// Counted as today's row host counts its passes, so the shell-perf trials read both the same.
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("cell.layout", launchTally) }
     SidebarCellCounters.layouts += 1
     SidebarCellCounters.distinct?.insert(ObjectIdentifier(self))
     let t0 = CACurrentMediaTime()
