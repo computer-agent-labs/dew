@@ -8,6 +8,18 @@ public struct DewSnapshot: Equatable, Sendable {
     case control, heading, landmark, text, frame
   }
 
+  /// One choice of a drop-down list: its text, as `dew select` takes it, and whether it can be picked.
+  public struct Option: Equatable, Sendable {
+    public var text: String
+    public var disabled: Bool
+
+    public init(_ text: String, disabled: Bool = false) { self.text = text; self.disabled = disabled }
+  }
+
+  /// A list says at most this many of its options, and about this many characters of them; the rest are counted.
+  public static let optionsShown = 40
+  public static let optionsChars = 1_500
+
   public struct Item: Equatable, Sendable {
     public var kind: Kind
     /// Landmarks and frames hold what's under them, one level deeper.
@@ -32,6 +44,10 @@ public struct DewSnapshot: Equatable, Sendable {
     /// A frame the page script couldn't see into: where it is in the viewport (x, y, width, height), to find it in the
     /// engine's page model. Not part of the output.
     public var box: [Int]?
+    /// A drop-down list's choices (a `<select>`, or a closed custom list's `role=option`s), and how many more it has past
+    /// what's said (`capped`): what an agent picks from with `dew select`.
+    public var options: [Option]?
+    public var moreOptions = 0
 
     public init(kind: Kind, depth: Int = 0, ref: Int? = nil, role: String = "", name: String = "", value: String? = nil,
                 states: [String] = [], level: Int? = nil, url: String? = nil, seenInto: Bool? = nil, reason: String? = nil,
@@ -88,6 +104,10 @@ public struct DewSnapshot: Equatable, Sendable {
                      level: int(item["lvl"]), url: item["url"] as? String, seenInto: item["in"] as? Bool, reason: item["why"] as? String,
                      onScreen: item["off"] as? Bool != true)
       out.box = (item["box"] as? [NSNumber])?.map(\.intValue)
+      if let raw = item["opts"] as? [[String: Any]] {
+        let options = raw.map { Option($0["t"] as? String ?? "", disabled: $0["x"] as? Bool == true) }
+        (out.options, out.moreOptions) = Self.capped(options, more: int(item["om"]) ?? 0)
+      }
       return out
     }
     self.init(document: document, url: json["url"] as? String ?? "", title: json["title"] as? String ?? "",
@@ -98,6 +118,18 @@ public struct DewSnapshot: Equatable, Sendable {
               milliseconds: (json["ms"] as? NSNumber)?.doubleValue ?? 0, visited: int(json["visited"]) ?? 0)
     devicePixelRatio = (json["dpr"] as? NSNumber)?.doubleValue ?? 1
     scrollX = int(json["scrollX"]) ?? 0
+  }
+
+  /// A list's options as said: the first `optionsShown`, while they fit in `optionsChars` (always the first one); `more`
+  /// (left out by the page already) and those past the limits are counted.
+  public static func capped(_ options: [Option], more: Int = 0) -> ([Option], Int) {
+    var kept: [Option] = [], chars = 0
+    for option in options {
+      chars += option.text.count + 5
+      guard kept.count < optionsShown, chars <= optionsChars || kept.isEmpty else { break }
+      kept.append(option)
+    }
+    return (kept, more + options.count - kept.count)
   }
 
   // MARK: Text
@@ -130,6 +162,9 @@ public struct DewSnapshot: Equatable, Sendable {
       if let url = item.url, !url.isEmpty { line += " → " + url }
       if !item.states.isEmpty { line += " (" + item.states.joined(separator: ", ") + ")" }
       if item.ref == nil, let point = item.point, point.count == 2 { line += " at \(point[0]),\(point[1])" }
+      if let options = item.options, !options.isEmpty || item.moreOptions > 0 {
+        line += " options: " + optionsText(options, more: item.moreOptions)
+      }
       return line
     case .heading:
       return "h\(item.level ?? 2) " + quote(item.name)
@@ -142,6 +177,13 @@ public struct DewSnapshot: Equatable, Sendable {
       guard item.seenInto == true else { return "frame \(address), not seen into: \(item.reason ?? "cross-origin")" }
       return item.reason.map { "frame \(address) (\($0))" } ?? "frame \(address)"
     }
+  }
+
+  /// `"Small" | "Large" (disabled) | … and 12 more`: quoted, so an option's words can't pass for Dew's.
+  public static func optionsText(_ options: [Option], more: Int) -> String {
+    var parts = options.map { quote($0.text) + ($0.disabled ? " (disabled)" : "") }
+    if more > 0 { parts.append("… and \(more) more (dew select takes any of them by its text)") }
+    return parts.joined(separator: " | ")
   }
 
   /// What goes first when there's too much: what's off screen (with `--all`), then text, then headings, then controls,
@@ -259,7 +301,8 @@ public struct DewSnapshot: Equatable, Sendable {
     for item in new.items where item.kind == .control {
       guard let ref = item.ref else { continue }
       if let was = before[ref] {
-        if was.role != item.role || was.name != item.name || was.value != item.value || was.states != item.states || was.url != item.url {
+        if was.role != item.role || was.name != item.name || was.value != item.value || was.states != item.states || was.url != item.url
+          || was.options != item.options || was.moreOptions != item.moreOptions {
           diff.changed.append(Change(old: was, new: item))
         }
       } else {
@@ -300,6 +343,11 @@ public struct DewSnapshot: Equatable, Sendable {
     if old.name != new.name { parts.append("name \(quote(old.name)) → \(quote(new.name))") }
     if old.value != new.value { parts.append("value \(quote(old.value ?? "")) → \(quote(new.value ?? ""))") }
     if old.url != new.url { parts.append("→ \(new.url ?? "nowhere")") }
+    // A custom list that opened says no options on its line: they're controls of their own now, among the diff's added.
+    if let options = new.options, old.options != options || old.moreOptions != new.moreOptions {
+      // Emptied (a State list cleared when the Country changes): said, not left blank.
+      parts.append("options now " + (options.isEmpty && new.moreOptions == 0 ? "none" : optionsText(options, more: new.moreOptions)))
+    }
     let added = new.states.filter { !old.states.contains($0) }, removed = old.states.filter { !new.states.contains($0) }
     parts += added.map { "+\($0)" } + removed.map { "-\($0)" }
     return parts.joined(separator: ", ")
@@ -355,6 +403,10 @@ public struct DewSnapshot: Equatable, Sendable {
     if let reason = item.reason { data["reason"] = reason }
     if !item.onScreen { data["onScreen"] = false }
     if let point = item.point { data["point"] = point }
+    if let options = item.options {
+      data["options"] = options.map { option -> [String: Any] in option.disabled ? ["text": option.text, "disabled": true] : ["text": option.text] }
+      if item.moreOptions > 0 { data["moreOptions"] = item.moreOptions }
+    }
     return data
   }
 
