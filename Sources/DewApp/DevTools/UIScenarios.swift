@@ -2239,12 +2239,19 @@ struct UIClipFrame: @unchecked Sendable {
 /// window server composes (Liquid Glass and other backdrops come out empty or flat), web pages and video drawn by the
 /// engine's own surfaces, and the window's shadow. Off by default; the window-server capture stays the default.
 enum InAppWindowCapture {
+  /// Asked with the window's root layer just before a still's `render(in:)` (never a clip's frames, so a clip keeps one
+  /// look): nil draws the presented tree as always; otherwise the
+  /// layer to draw instead and what undoes its changes after. The AppKit twin sets it (`TwinInAppGlassCapture`) so its glass
+  /// draws as SwiftUI's does here; nil in today's app, whose capture doesn't change.
+  @MainActor static var beforeRender: ((CALayer, NSWindow) -> (draw: CALayer, undo: () -> Void)?)?
+
   nonisolated static var isOn: Bool {
     ProcessInfo.processInfo.environment["DEW_SNAPSHOT_IN_APP"] == "1" || CommandLine.arguments.contains("--ui-snapshot-in-app")
   }
 
   /// `rect`: a part of the window in screen points, top-left origin (as `UIClipFrame.record` takes it); nil: all of it.
-  @MainActor static func image(of window: NSWindow, rect: CGRect?) -> CGImage? {
+  /// `clip`: a frame of `record`'s, drawn as the presented tree always (`beforeRender` is for stills).
+  @MainActor static func image(of window: NSWindow, rect: CGRect?, clip: Bool = false) -> CGImage? {
     guard let root = (window.contentView?.superview ?? window.contentView), let layer = root.layer else { return nil }
     let scale = window.backingScaleFactor
     var area = CGRect(origin: .zero, size: window.frame.size)
@@ -2266,7 +2273,14 @@ enum InAppWindowCapture {
       context.translateBy(x: 0, y: window.frame.height)
       context.scaleBy(x: 1, y: -1)
     }
-    (layer.presentation() ?? layer).render(in: context)
+    var drawn = layer.presentation() ?? layer
+    var undo: (() -> Void)?
+    if !clip, let swap = beforeRender?(layer, window) {
+      drawn = swap.draw
+      undo = swap.undo
+    }
+    drawn.render(in: context)
+    undo?()
     return context.makeImage()
   }
 
@@ -2280,7 +2294,8 @@ enum InAppWindowCapture {
     while Date().timeIntervalSince(start) < seconds {
       let ms = Int(Date().timeIntervalSince(start) * 1000)
       let frame: UIClipFrame? = await MainActor.run {
-        guard let window = NSApp.window(withWindowNumber: windowNumber), let picture = InAppWindowCapture.image(of: window, rect: rect) else { return nil }
+        guard let window = NSApp.window(withWindowNumber: windowNumber),
+              let picture = InAppWindowCapture.image(of: window, rect: rect, clip: true) else { return nil }
         return UIClipFrame(ms: ms, image: picture)
       }
       if let frame { frames.append(frame) }
