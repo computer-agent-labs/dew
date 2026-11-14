@@ -128,6 +128,8 @@ final class TwinModalLayer: NSView {
           view = group3
         } else if let group2 = TwinGroup2Modals.view(for: modal, env: system.env, app: app) {
           view = group2
+        } else if let shelves = TwinShelvesModals.view(for: modal, env: system.env, app: app) {
+          view = shelves
         } else if case .syncBrowserView(let importTypes) = modal, let importer = system.importer {
           view = TwinSyncBrowserModalView(app: app, importer: importer, flow: importer.flow(modalID: modals.modalID, importTypes: importTypes))
         } else {
