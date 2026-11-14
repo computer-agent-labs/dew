@@ -32,38 +32,46 @@ extension UISuites {
       let brA = try await ctx.readyBrowser(d, w, a["a"])
       await ctx.sleep(1)
 
-      /// Rebuilds inside the action's turn (up to its Core Animation commit and the turn's end) and in the 0.5 s after.
-      @MainActor func rebuilds(_ action: () async -> Void) async -> (inTurn: Int, after: Int, staleAfter: Bool) {
-        final class Mark: @unchecked Sendable { var count: Int? }
-        let mark = Mark()
-        let n0 = MainWindow.dragRegionRebuilds
-        // Where `SwitchCost` ends a switch's turn (3,000,000): before the rest-time flush (4,000,000).
-        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 3_000_000) { _, _ in
-          MainActor.assumeIsolated { if mark.count == nil { mark.count = MainWindow.dragRegionRebuilds } }
-        }
-        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+      /// Over the action and the 0.6 s after (every turn it brings, the page's debounced refresh included): rebuilds done
+      /// at once when AppKit asked (before that turn's frame), rebuilds after the frame, and whether any is left stale.
+      @MainActor func rebuilds(_ action: () async -> Void) async -> (atOnce: Int, after: Int, staleAfter: Bool) {
+        let all0 = MainWindow.dragRegionRebuilds, once0 = MainWindow.dragRegionRebuildsAtOnce
         await action()
-        await ctx.sleep(0.5)
-        CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
-        let inTurn = (mark.count ?? n0) - n0
-        return (inTurn, MainWindow.dragRegionRebuilds - n0 - inTurn, main.dragRegionsAreStale)
+        await ctx.sleep(0.6)
+        let atOnce = MainWindow.dragRegionRebuildsAtOnce - once0
+        return (atOnce, MainWindow.dragRegionRebuilds - all0 - atOnce, main.dragRegionsAreStale)
       }
 
+      for sync in [false, true] {
+        MainWindow.dragRegionsSyncAtRest = sync
+        let how = sync ? "rebuilt at once (before)" : "rebuilt after the frame"
+        var switchesAtOnce = 0, switchesAfter = 0, pagesAtOnce = 0
+        for k in 0..<4 {
+          let r = await rebuilds { await d.e2eSelectWorkspace(id: k % 2 == 0 ? b.ws : a.ws) }
+          ctx.log("\(how), switch #\(k): at once \(r.atOnce), after the frame \(r.after), stale after \(r.staleAfter)")
+          switchesAtOnce += r.atOnce
+          switchesAfter += r.after
+          if !sync {
+            ctx.expect(r.after <= 3 && !r.staleAfter, "switch #\(k): rebuilt after its frame, at most once per turn, none left stale",
+                       "after \(r.after), stale \(r.staleAfter)")
+          }
+        }
+        for k in 0..<4 {
+          let r = await rebuilds { await d.e2eSelectTab(id: k % 2 == 0 ? a["a2"] : a["a"]) }
+          ctx.log("\(how), page change #\(k): at once \(r.atOnce), after the frame \(r.after), stale after \(r.staleAfter)")
+          pagesAtOnce += r.atOnce
+          if !sync { ctx.expect(r.after <= 3 && !r.staleAfter, "page change #\(k): at most once per turn, none left stale") }
+        }
+        if sync {
+          // The check can fail: the old way rebuilds inside the switch's turn.
+          ctx.expect(switchesAtOnce > 0, "rebuilt at once, the switches rebuild before their frame (the check below would see it)",
+                     "\(switchesAtOnce)")
+        } else {
+          ctx.expectEqual(switchesAtOnce + pagesAtOnce, 0, "no drag-region rebuild before a switch's or a page change's frame")
+          ctx.expect(switchesAfter > 0, "the switches' regions were rebuilt after the frame", "\(switchesAfter)")
+        }
+      }
       MainWindow.dragRegionsSyncAtRest = false
-      for k in 0..<4 {
-        let toB = k % 2 == 0
-        let r = await rebuilds { await d.e2eSelectWorkspace(id: toB ? b.ws : a.ws) }
-        ctx.log("switch #\(k): rebuilds in its turn \(r.inTurn), after \(r.after), stale after \(r.staleAfter)")
-        ctx.expectEqual(r.inTurn, 0, "switch #\(k): no drag-region rebuild before its frame")
-        ctx.expect(r.after <= 2 && !r.staleAfter, "switch #\(k): rebuilt after its frame (at most once per turn), none left stale",
-                   "after \(r.after), stale \(r.staleAfter)")
-      }
-      for k in 0..<4 {
-        let r = await rebuilds { await d.e2eSelectTab(id: k % 2 == 0 ? a["a2"] : a["a"]) }
-        ctx.log("page change #\(k): rebuilds in its turn \(r.inTurn), after \(r.after), stale after \(r.staleAfter)")
-        ctx.expectEqual(r.inTurn, 0, "page change #\(k): no drag-region rebuild before its frame")
-        ctx.expect(!r.staleAfter, "page change #\(k): none left stale")
-      }
       // Idle: nothing re-arms a rebuild every turn.
       await ctx.sleep(0.5)
       let idle0 = MainWindow.dragRegionRebuilds

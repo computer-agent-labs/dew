@@ -462,7 +462,7 @@ final class MainWindow: NSWindow {
         main.scheduleDragRegionFlush()
         return true
       }
-      if !held { MainActor.assumeIsolated { MainWindow.timedDragRegionReset(window) } }
+      if !held { MainActor.assumeIsolated { MainWindow.timedDragRegionReset(window, atOnce: true) } }
     }
     class_addMethod(MainWindow.self, selector, imp_implementationWithBlock(block), types)
     resetDragRegions = { original($0, selector) }
@@ -474,24 +474,28 @@ final class MainWindow: NSWindow {
   private var dragRegionsStale = false
   /// Asked for and not rebuilt yet (E2E).
   var dragRegionsAreStale: Bool { dragRegionsStale }
-  /// AppKit's own rebuilds of this window's drag regions so far (E2E).
+  /// AppKit's own rebuilds of the drag regions so far, and those done at once when AppKit asked (E2E).
   private(set) static var dragRegionRebuilds = 0
+  private(set) static var dragRegionRebuildsAtOnce = 0
   private var dragRegionHoldReleased = false
   private var holdsDragRegions: Bool { isShellMoving && !dragRegionHoldReleased }
   private var dragRegionFlush: CFRunLoopObserver?
 
   /// One AppKit rebuild, timed as a switch part (`drag.regions`).
-  private static func timedDragRegionReset(_ window: NSWindow) {
+  private static func timedDragRegionReset(_ window: NSWindow, atOnce: Bool = false) {
     guard let reset = resetDragRegions else { return }
     let t0 = CACurrentMediaTime()
     reset(window)
     dragRegionRebuilds += 1
+    if atOnce { dragRegionRebuildsAtOnce += 1 }
     SwitchCost.add("drag.regions", ms: (CACurrentMediaTime() - t0) * 1000)
   }
 
   /// At rest: the stale regions are rebuilt once, when the main run loop is about to wait after this turn's Core Animation
   /// commit (2,000,000), the after-commit engine sync (2,000,001) and a switch's timing (`SwitchCost`, 3,000,000), so not
-  /// before the turn's frame. A motion starting meanwhile keeps them held until it settles.
+  /// before the turn's frame. Asked for inside that pass (AppKit's layout in the commit), the observer misses it: the run
+  /// loop is woken so the next pass rebuilds them, rather than whenever something else wakes it. A motion starting
+  /// meanwhile keeps them held until it settles.
   private func scheduleDragRegionFlush() {
     guard dragRegionFlush == nil else { return }
     let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 4_000_000) {
@@ -508,6 +512,7 @@ final class MainWindow: NSWindow {
     }
     dragRegionFlush = observer
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    CFRunLoopWakeUp(CFRunLoopGetMain())
   }
 
   /// A mouse-down: the drag regions are rebuilt now if they're stale (held by a motion, or waiting for the turn's end at
