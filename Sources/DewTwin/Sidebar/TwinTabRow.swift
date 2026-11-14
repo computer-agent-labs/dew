@@ -35,6 +35,8 @@ final class TwinTabRow: NSView {
   private let favicon: TwinFavicon
   private let title = TwinLabel(labelWithString: "")
   private var observation: TwinObservation?
+  /// The load fill's own watch: the shown page's loading moves only the fill, never the row's layout.
+  private var progressObservation: TwinObservation?
   /// Rename (TabRowView's `SidebarTextField`): the field over the title, and what's typed.
   private var renameField: SidebarNSTextField?
   /// The rename field holds Dew Agent's suggestion (`renameWithDew`: the Dew Agent mark replaces the highlighter); deleting
@@ -69,6 +71,8 @@ final class TwinTabRow: NSView {
   private var miniHovered = false
   private var shownActions: [ObjectIdentifier: Bool] = [:]
   private var lastProgress: Double?
+  /// The fill took a loading step on its spring since the last layout (`moveLoadFill`).
+  private var fillMovedSinceLayout = false
   // MARK: The icon slot's other faces and the collapsed count
   private let caretButton = TwinTabActionButton(symbol: "arrowtriangle.right.fill", managesTransform: false)
   private let backButton = TwinTabActionButton(symbol: "arrow.left")
@@ -376,6 +380,7 @@ final class TwinTabRow: NSView {
 
   private func observe() {
     observation?.cancel()
+    progressObservation?.cancel()
     // Laid out again only when what it read changed: an observation fires on every write, the same value too, and while
     // a page runs the row's inputs are written over and over (a DEW_TWIN_COUNTS run: the rows' cells laid out
     // about 23 times a second on Speedometer). SwiftUI's TabRowView re-renders only on a changed value.
@@ -384,10 +389,45 @@ final class TwinTabRow: NSView {
       guard let self else { return }
       let now = RowWatch(self)
       guard now != watched else { return }
+      if TwinCounts.isOn, let watched { Self.countChanges(from: watched, to: now) }
       watched = now
       self.needsLayout = true
     })
+    // While a page runs its loading is written about 24 times a second (a DEW_TWIN_COUNTS run on Speedometer):
+    // each step moves the fill on its spring, as the row's layout did, without laying the row out.
+    progressObservation = TwinObservation(value: { [weak self] in self?.loadFillProgress }, changed: { [weak self] _ in
+      self?.moveLoadFill()
+    })
     needsLayout = true
+  }
+
+  /// `DEW_TWIN_COUNTS=1`: which of the row's values changed, counted with the fires (`TwinTabRow.watch.<value>`).
+  private static func countChanges(from old: RowWatch, to new: RowWatch) {
+    for (a, b) in zip(Mirror(reflecting: old).children, Mirror(reflecting: new).children) {
+      guard let label = a.label, String(describing: a.value) != String(describing: b.value) else { continue }
+      TwinCounts.fires["TwinTabRow.watch.\(label)", default: 0] += 1
+    }
+  }
+
+  /// How far the load fill reaches: the shown page's `displayedLoadProgress`, all the way for any other row or a dew://
+  /// page.
+  private var loadFillProgress: Double { isHighlighted && !tab.isNativePage ? tab.liveState.displayedLoadProgress : 1 }
+
+  /// The fill's path for `progress` in `pillRect` (`acceleratedGrowth`).
+  private static func loadFillPath(_ progress: Double, in pillRect: CGRect) -> CGPath {
+    let grown = CGRect(x: pillRect.minX, y: pillRect.minY, width: pillRect.width * (progress * progress + 0.3) / 1.3, height: pillRect.height)
+    return TwinShapes.continuous(grown, radius: Metrics.tabRowCornerRadius)
+  }
+
+  /// The loading moved: the fill grows to it on an interactive spring, in the pill it was last laid out in. A row not laid
+  /// out yet, or with a layout to come (another change, a new size), takes it in that layout, by the same rule.
+  private func moveLoadFill() {
+    guard !needsLayout, let pillRect = lastPill, let last = lastProgress else { return }
+    let progress = loadFillProgress
+    guard progress != last else { return }
+    TwinLayerMotion.set(fill, path: Self.loadFillPath(progress, in: pillRect), animation: AnimationPolicy.app(.interactiveSpring()))
+    lastProgress = progress
+    fillMovedSinceLayout = true
   }
 
   /// Everything `readState` reads, as a value to compare.
@@ -396,7 +436,10 @@ final class TwinTabRow: NSView {
     var native: Bool
     var title: String
     var reportTitle: String?
-    var loadState: TabLiveState.LoadState
+    /// The shown page (the title's dim, the hover's brightness, the icon's look); its pill doesn't always change with it.
+    var highlighted: Bool
+    /// Only whether it has loaded at all: `.loading` carries the progress, which moves the fill alone (`moveLoadFill`).
+    var notLoaded: Bool
     var locked: Bool
     var accent: NSColor
     var accentAlt: NSColor
@@ -409,7 +452,6 @@ final class TwinTabRow: NSView {
     var dragged: Bool
     var dragSlot: DropSlot?
     var dragSub: Bool?
-    var progress: Double?
     var audible: Bool
     var muted: Bool
     var collapsed: Bool
@@ -429,7 +471,8 @@ final class TwinTabRow: NSView {
       native = tab.isNativePage
       title = tab.titleForTabRow
       reportTitle = (tab.liveState.pageReport?.title).map { "\($0)" }
-      loadState = tab.liveState.loadState
+      notLoaded = tab.liveState.loadState == .notLoaded
+      highlighted = row.isHighlighted
       locked = tab.locked
       accent = app.palette.accent
       accentAlt = app.palette.accentAlt
@@ -442,7 +485,6 @@ final class TwinTabRow: NSView {
       dragged = tab.liveState.isDraggedInSidebar
       dragSlot = dragged ? app.sidebar.tabDrag?.draggedPosition : nil
       dragSub = dragged ? app.sidebar.tabDrag?.draggedIsSubTab : nil
-      progress = row.isHighlighted ? tab.liveState.displayedLoadProgress : nil
       audible = tab.liveState.isAudible
       muted = tab.liveState.isMuted
       collapsed = tab.collapseChildren
@@ -474,8 +516,8 @@ final class TwinTabRow: NSView {
     _ = app.preferences.onlyColorLoadedTabIcons
     _ = tab.parent?.id
     _ = tab.liveState.isDraggedInSidebar
+    _ = isHighlighted
     if tab.liveState.isDraggedInSidebar { _ = app.sidebar.tabDrag?.draggedPosition; _ = app.sidebar.tabDrag?.draggedIsSubTab }
-    if isHighlighted { _ = tab.liveState.displayedLoadProgress }
     _ = tab.liveState.isAudible
     _ = tab.liveState.isMuted
     _ = tab.collapseChildren
@@ -527,14 +569,18 @@ final class TwinTabRow: NSView {
     let pillRect = CGRect(x: leading, y: 2, width: max(0, bounds.width - leading), height: Metrics.tabPillHeight)
     fill.frame = bounds
     // The fill grows with the shown page's loading (`acceleratedGrowth(displayedLoadProgress)`), on an interactive spring.
-    let progress = isHighlighted && !tab.isNativePage ? tab.liveState.displayedLoadProgress : 1
-    let grown = CGRect(x: pillRect.minX, y: pillRect.minY, width: pillRect.width * (progress * progress + 0.3) / 1.3, height: pillRect.height)
-    let path = TwinShapes.continuous(grown, radius: Metrics.tabRowCornerRadius)
+    // (Its steps while the page loads move only the fill: `moveLoadFill`.)
+    let progress = loadFillProgress
+    let path = Self.loadFillPath(progress, in: pillRect)
     if lastProgress != nil, lastProgress != progress, lastPill == pillRect {
       TwinLayerMotion.set(fill, path: path, animation: AnimationPolicy.app(.interactiveSpring()))
     } else {
+      // A step taken this turn in the pill before a new size (the row resized in the same pass) springs to no width the
+      // row has: the new size takes the fill at once, as a layout with that step and that size did.
+      if fillMovedSinceLayout, lastPill != pillRect { fill.removeAnimation(forKey: "twin.path") }
       fill.path = path
     }
+    fillMovedSinceLayout = false
     lastProgress = progress
     lastPill = pillRect
     fill.fillColor = (pressed && pill.fill == .none ? app.palette.frameHighlight : fillColor).cgColor(in: appearance)
