@@ -1147,6 +1147,7 @@ extension UISuites {
       if wasActive { await ActivationWatch.putBehind(waiting: 5) }
       try await ctx.waitUntil("Dew is in the background", timeout: 5) { !NSApp.isActive }
       try await Self.expectKeyboardCheckWorks(ctx, in: frameView)
+      try await ctx.waitUntil("Dew is still in the background", timeout: 3) { !NSApp.isActive }
       await ctx.sleep(0.2)
 
       let start = Date()
@@ -1223,6 +1224,7 @@ extension UISuites {
       if wasActive { await ActivationWatch.putBehind(waiting: 5) }
       try await ctx.waitUntil("Dew is in the background", timeout: 5) { !NSApp.isActive }
       try await Self.expectKeyboardCheckWorks(ctx, in: frameView)
+      try await ctx.waitUntil("Dew is still in the background", timeout: 3) { !NSApp.isActive }
 
       // An AppKit pop-up button: picked as a choice, its action sent and its binding following.
       let popUp = NSPopUpButton(frame: NSRect(x: 20, y: 20, width: 160, height: 26), pullsDown: false)
