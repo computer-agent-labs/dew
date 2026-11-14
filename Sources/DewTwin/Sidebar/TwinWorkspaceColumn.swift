@@ -184,6 +184,26 @@ final class TwinWorkspaceColumn: NSView {
     private let cornerHalo = TwinStillLayer()
     private let dot = TwinStillLayer()
     private var wasLit: Bool?
+    /// The icon as last drawn, and what it was drawn from: a layout for anything else (selection, hover, ⌘'s number, a
+    /// drag) keeps it. Drawn on every layout it was most of the tiles' first layout (at launch: 21 tiles,
+    /// 11.3 ms, an emoji or symbol rendered each time).
+    private var drawnIcon: (key: IconKey, drawn: TwinWorkspaceIcon.Drawn)?
+
+    private struct IconKey: Equatable {
+      var icon: WorkspaceIcon
+      var placeholder: Bool
+      var accent: NSColor?
+      var appearance: NSAppearance.Name
+      var scale: CGFloat
+      /// The loaded image or site icon, once it has loaded (its fallback glyph until then): held, so another image can't
+      /// come back at its address.
+      var image: NSImage?
+
+      static func == (a: IconKey, b: IconKey) -> Bool {
+        a.icon == b.icon && a.placeholder == b.placeholder && a.accent == b.accent && a.appearance == b.appearance
+          && a.scale == b.scale && a.image === b.image
+      }
+    }
 
     private var tip: TwinToolTip?
 
@@ -271,14 +291,25 @@ final class TwinWorkspaceColumn: NSView {
       // own size, wider than 38 pt fitted, images r5), centred on the tile.
       let placeholder = false
       let shown: WorkspaceIcon = placeholder ? .symbolOrEmoji("plus") : workspace.workspaceIcon
-      _ = TwinWorkspaceIcon.loadedImage(shown)
-      if let drawn = TwinWorkspaceIcon.draw(shown, color: placeholder ? app.palette.accent : nil, fontSize: 18, weight: placeholder ? .semibold : .medium,
-                                            box: 24, imageCornerRadius: 5, maxGlyphWidth: 38, appearance: appearance,
-                                            scale: window?.backingScaleFactor ?? 2) {
-        icon.contents = drawn.image
-        icon.contentsScale = window?.backingScaleFactor ?? 2
-        icon.frame = drawn.frame.offsetBy(dx: (bounds.width - 24) / 2, dy: (bounds.height - 24) / 2)
+      let loaded = TwinWorkspaceIcon.loadedImage(shown)
+      let scale = window?.backingScaleFactor ?? 2
+      let accent = placeholder ? app.palette.accent : nil
+      let key = IconKey(icon: shown, placeholder: placeholder, accent: accent, appearance: appearance.name, scale: scale,
+                        image: loaded)
+      let drawn: TwinWorkspaceIcon.Drawn?
+      if let last = drawnIcon, last.key == key {
+        drawn = last.drawn
+      } else {
+        // A failed draw isn't kept: the next layout tries again, as every layout did.
+        drawn = TwinWorkspaceIcon.draw(shown, color: accent, fontSize: 18, weight: placeholder ? .semibold : .medium,
+                                       box: 24, imageCornerRadius: 5, maxGlyphWidth: 38, appearance: appearance, scale: scale)
+        if let drawn {
+          drawnIcon = (key, drawn)
+          icon.contents = drawn.image
+          icon.contentsScale = scale
+        }
       }
+      if let drawn { icon.frame = drawn.frame.offsetBy(dx: (bounds.width - 24) / 2, dy: (bounds.height - 24) / 2) }
       layoutCorner(selected: selected, hovered: hovered, appearance: appearance)
       badge.isHidden = number == nil
       if let number { badge.show(number, inCornerOf: bounds) }
