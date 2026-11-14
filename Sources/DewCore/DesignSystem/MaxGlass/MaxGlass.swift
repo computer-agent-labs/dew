@@ -93,6 +93,9 @@ public enum MaxGlass {
   /// - `solidbg`: a plain opaque colour as the window's background, in place of the system's window colour;
   /// - `opaquelayer`: the window's colour clear, the desktop layer itself opaque;
   /// - `opaquecontent`: the system's window colour kept, and the window's root view reporting itself opaque;
+  /// - `alpha999`: the system's window colour at 0.999 alpha (AppKit still paints it, WindowServer blends again);
+  /// - `modalopaque`: the command bar's host view reports itself opaque (a close's redraw stops there);
+  /// - `closetrace`: one `MaxGlass: close` line per command-bar close, key → handler → layout → commit (`MaxGlassCloseTrace`);
   /// - `panelclear`: the system's window colour kept, cleared just before a command panel closes and back 0.6 s later;
   /// - `liveframe`: the desktop picture and the opaque window kept, but the frame's and sidebar's glass drawn live (as in
   ///   the real-glass arm), so the shell's view tree is the same as there.
@@ -162,6 +165,52 @@ public final class MaxGlassBackdrop {
     backdrop = cycle[((cycle.firstIndex(of: backdrop) ?? -1) + 1) % cycle.count]
     MaxGlass.log("backdrop switched to \(backdrop.rawValue)")
     NotificationCenter.default.post(name: Self.didChange, object: nil)
+  }
+}
+
+/// Measurement only (`--dew-glass-test=closetrace`): times each command-bar close from the key to Core Animation's
+/// commit, and counts the shell's root layouts in between, as one `MaxGlass: close …` line (ms after the key event's own
+/// timestamp). It splits the opaque window's 15-20 ms late close into key → handler → layout → commit; the first changed frame comes from the screen capture.
+@MainActor public enum MaxGlassCloseTrace {
+  public static var enabled: Bool { MaxGlass.tests.contains("closetrace") }
+  private static var keyAt: TimeInterval?
+  private static var open = false
+  private static var marks: [String] = []
+  private static var layouts = 0
+  private static var layoutMs = 0.0
+
+  /// A key went down (the Esc that closes the bar): its timestamp is the zero of the next close's line.
+  public static func key(_ event: NSEvent) { if enabled { keyAt = event.timestamp } }
+
+  /// The bar's modal is being dismissed (`ModalCenter`): mark the handler and watch this run loop's commit.
+  public static func closing() {
+    guard enabled else { return }
+    open = true
+    marks = ["handler=+" + since(CACurrentMediaTime())]
+    layouts = 0
+    layoutMs = 0
+    CATransaction.addCommitHandler({ MainActor.assumeIsolated { mark("preLayout") } }, forPhase: .preLayout)
+    CATransaction.addCommitHandler({ MainActor.assumeIsolated { mark("preCommit") } }, forPhase: .preCommit)
+    CATransaction.addCommitHandler({ MainActor.assumeIsolated { mark("postCommit"); finish() } }, forPhase: .postCommit)
+  }
+
+  /// A root layout pass (`RootHostingView.layout`) and its length, while a close is being traced.
+  public static func layout(ms: Double) {
+    guard open else { return }
+    layouts += 1
+    layoutMs += ms
+  }
+
+  private static func mark(_ name: String) { if open { marks.append("\(name)=+" + since(CACurrentMediaTime())) } }
+
+  private static func finish() {
+    guard open else { return }
+    open = false
+    MaxGlass.log("close " + marks.joined(separator: " ") + String(format: " rootLayouts=%d rootLayoutMs=%.1f", layouts, layoutMs))
+  }
+
+  private static func since(_ t: TimeInterval) -> String {
+    String(format: "%.1f", (t - (keyAt ?? t)) * 1000)
   }
 }
 #endif

@@ -350,6 +350,7 @@ public final class MaxGlassWallpaperView: NSView {
         : MaxGlass.tests.contains("opaquebg") || Self.contentOpaque || MaxGlass.tests.contains("panelclear")
           ? .windowBackgroundColor
         : MaxGlass.tests.contains("solidbg") ? NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+        : MaxGlass.tests.contains("alpha999") ? NSColor.windowBackgroundColor.withAlphaComponent(0.999)
         : .clear
       // `opaquelayer`: the desktop layer itself says it's opaque, the window's colour stays clear.
       let opaqueLayer = opaque && MaxGlass.tests.contains("opaquelayer")

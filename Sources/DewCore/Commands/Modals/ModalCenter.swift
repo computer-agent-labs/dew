@@ -58,7 +58,10 @@ public final class ModalCenter {
     keyboardShortcutModal = nil
     #if DEW_MAX_GLASS
     // The max glass twin's `panelclear` switch: its window drops its background colour just before a panel goes.
-    if oldValue != nil, newValue == nil { NotificationCenter.default.post(name: MaxGlassWallpaperView.panelWillClose, object: nil) }
+    if oldValue != nil, newValue == nil {
+      MaxGlassCloseTrace.closing()
+      NotificationCenter.default.post(name: MaxGlassWallpaperView.panelWillClose, object: nil)
+    }
     #endif
     delegate?.modalCenterDidChange(from: oldValue, to: newValue)
   }

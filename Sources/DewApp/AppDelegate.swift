@@ -68,6 +68,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       _exit(78)
     }
     if MaxGlass.mode == .own { installMaxGlassBackdropKey() }
+    if MaxGlassCloseTrace.enabled {
+      // Every key's timestamp, so a close's line starts at the Esc that caused it (`MaxGlassCloseTrace`).
+      _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        nonisolated(unsafe) let e = event
+        MainActor.assumeIsolated { MaxGlassCloseTrace.key(e) }
+        return event
+      }
+    }
     #endif
     MaxGlassCensus.startIfAsked()
     _ = DewFont.registerBundledFonts()
