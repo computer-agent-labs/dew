@@ -10,10 +10,8 @@ public struct LiveProcessTable: ProcessTable {
   public init() {}
 
   public func process(_ pid: Int32) -> ProcessRecord? {
-    var info = proc_bsdinfo()
-    let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-    guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
-    let started = TimeInterval(info.pbi_start_tvsec) + TimeInterval(info.pbi_start_tvusec) / 1_000_000
+    guard let info = Self.bsdInfo(pid) else { return nil }
+    let started = Self.started(info)
     var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
     let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
     var identified = Self.identify(path: length > 0 ? String(cString: buffer) : "") { Self.runningApp(pid) }
@@ -56,12 +54,8 @@ public struct LiveProcessTable: ProcessTable {
   /// Whether the running process is Apple's own code with that signing identifier, valid now (`anchor apple`: signed by
   /// Apple for macOS itself, not a developer's certificate).
   static func isApplesOwn(_ pid: Int32, identifier: String) -> Bool {
-    var code: SecCode?
-    var requirement: SecRequirement?
-    guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &code) == errSecSuccess, let code,
-          SecRequirementCreateWithString("anchor apple and identifier \"\(identifier)\"" as CFString, [], &requirement) == errSecSuccess,
-          let requirement else { return false }
-    return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
+    guard let code = guest(pid) else { return false }
+    return satisfies(code, "anchor apple and identifier \"\(identifier)\"")
   }
 
   /// What LaunchServices knows of a running app (`NSRunningApplication`), never what the process says of itself.
@@ -93,16 +87,88 @@ public struct LiveProcessTable: ProcessTable {
     return (executable, app(containing: executable) ?? ProcessRecord.AppBundle(path: bundle, identifier: running.bundleIdentifier, name: name))
   }
 
-  public func signingTeam(ofProcess pid: Int32) -> String? {
-    var code: SecCode?
-    guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &code) == errSecSuccess, let code,
-          SecCodeCheckValidity(code, [], nil) == errSecSuccess else { return nil }
+  // MARK: Who signed it
+
+  /// Who signed the process's running code, checked on the process, not its file:
+  /// an app replaced on disk after it started (an update) no longer matches what runs, and comes out changed. A process
+  /// that isn't the one the walk saw start at `started` (it ended, and another has its pid), before or after the check,
+  /// is unverified.
+  public func signer(ofProcess pid: Int32, started: TimeInterval) -> CodeSigner {
+    let isSame = { Self.bsdInfo(pid).map { abs(Self.started($0) - started) < 0.001 } ?? false }
+    guard isSame() else { return .unverified }
+    let signer = Self.signer(of: pid)
+    return isSame() ? signer : .unverified
+  }
+
+  static func signer(of pid: Int32) -> CodeSigner {
+    guard let code = guest(pid) else { return .unverified }
+    switch SecCodeCheckValidity(code, [], nil) {
+    case errSecSuccess: break
+    case OSStatus(errSecCSStaticCodeChanged), OSStatus(errSecCSStaticCodeNotFound): return .changed
+    default: return .unverified
+    }
     var staticCode: SecStaticCode?
-    guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else { return nil }
     var info: CFDictionary?
-    guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-          let info = info as? [String: Any] else { return nil }
-    return info[kSecCodeInfoTeamIdentifier as String] as? String
+    guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
+          SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+          let info = info as? [String: Any], let identifier = info[kSecCodeInfoIdentifier as String] as? String,
+          isSigningIdentifier(identifier) else { return .unverified }
+    // What the signature says, then checked on the code that runs: its identifier, and macOS's anchor or a certificate
+    // Apple issued to the team it names.
+    if satisfies(code, "anchor apple and identifier \"\(identifier)\"") { return .apple(identifier: identifier) }
+    guard let team = info[kSecCodeInfoTeamIdentifier as String] as? String, isTeamIdentifier(team),
+          satisfies(code, "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"\(team)\"")
+    else { return .unverified }
+    let leaf = (info[kSecCodeInfoCertificates as String] as? [SecCertificate])?.first
+    return .developer(team: team, identifier: identifier, name: developerName(leaf.flatMap { SecCertificateCopySubjectSummary($0) as String? }))
+  }
+
+  /// A team identifier as Apple issues them (ten capitals and digits): anything else never goes into a requirement.
+  static func isTeamIdentifier(_ team: String) -> Bool {
+    team.count == 10 && team.allSatisfy { $0.isASCII && ($0.isUppercase || $0.isNumber) }
+  }
+
+  /// A signing identifier that can go into a requirement as it is: letters, digits, `.`, `-` and `_` ("com.apple.Terminal",
+  /// "codex-code-mode-host").
+  static func isSigningIdentifier(_ identifier: String) -> Bool {
+    !identifier.isEmpty && identifier.count <= 255
+      && identifier.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == "_") }
+  }
+
+  /// The developer a signing certificate names: "Developer ID Application: JANE APPLESEED (ABCDE12345)" is "Jane
+  /// Appleseed" (a name in capitals is set in words' case; an email is left alone). An App Store certificate ("Apple
+  /// Mac OS Application Signing") names none.
+  static func developerName(_ summary: String?) -> String? {
+    guard let summary, let colon = summary.range(of: ": ") else { return nil }
+    var name = summary[colon.upperBound...]
+    if let team = name.range(of: " (", options: .backwards) { name = name[..<team.lowerBound] }
+    let trimmed = name.trimmingCharacters(in: .whitespaces)
+    guard !trimmed.isEmpty else { return nil }
+    return trimmed == trimmed.uppercased() && !trimmed.contains("@") ? trimmed.capitalized : trimmed
+  }
+
+  /// The running code of a process.
+  static func guest(_ pid: Int32) -> SecCode? {
+    var code: SecCode?
+    guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &code) == errSecSuccess else { return nil }
+    return code
+  }
+
+  /// Whether running code is valid now and meets a code requirement (`csreq` syntax).
+  static func satisfies(_ code: SecCode, _ requirement: String) -> Bool {
+    var compiled: SecRequirement?
+    guard SecRequirementCreateWithString(requirement as CFString, [], &compiled) == errSecSuccess, let compiled else { return false }
+    return SecCodeCheckValidity(code, [], compiled) == errSecSuccess
+  }
+
+  static func bsdInfo(_ pid: Int32) -> proc_bsdinfo? {
+    var info = proc_bsdinfo()
+    let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+    return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size ? info : nil
+  }
+
+  static func started(_ info: proc_bsdinfo) -> TimeInterval {
+    TimeInterval(info.pbi_start_tvsec) + TimeInterval(info.pbi_start_tvusec) / 1_000_000
   }
 
   /// `argv` from the kernel: argc, the executable's path, padding, then the arguments, each ending in a NUL.

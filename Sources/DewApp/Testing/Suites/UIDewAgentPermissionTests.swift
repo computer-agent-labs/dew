@@ -24,7 +24,7 @@ extension UISuites {
       let tool = DewInstaller.tool(inApp: Bundle.main.bundleURL)
       let profile = delegate.options.resolvedUserDataDirectory.path
       // The caller, as the app works it out: no agent above, so the app the shell runs in, which is Dew itself here.
-      let key = "app:" + (Bundle.main.bundleIdentifier ?? "")
+      let key = UISuites.ownAppKey()
 
       let asked = permissions.asks, attention = permissions.drawsAttention, limit = AgentPermissions.waitLimit
       permissions.asks = true
@@ -110,6 +110,14 @@ extension UISuites {
       let first = try await question("the first read")
       ctx.expectEqual(first.site, site, "about the page's site")
       ctx.expectEqual(first.agent.key, key, "for the caller the app found")
+      // Dew itself is the caller: an ad hoc build (a test Mac's) is known by where it is, and the card says it isn't
+      // signed; a build a team signed says nothing about its signature.
+      let says = AgentPermissionModalView.text(first)
+      if key.hasPrefix("app:/") {
+        ctx.expect(says.hasPrefix("Not signed.\n\n"), "an unsigned app's card says so", says)
+      } else {
+        ctx.expect(!says.contains("Not signed"), "a signed app's card says nothing about it", says)
+      }
       ctx.expectEqual(NSApp.isActive, wasActive, "asking doesn't bring Dew forward")
       ctx.capture(w, "agent permission question")
       ctx.expectEqual(await dewArgs(["dialog", "accept"]).status, 1, "dew dialog accept can't answer it")
@@ -252,7 +260,7 @@ extension UISuites {
       let (dewArgs, scratch) = try await dewTool(ctx, delegate)
       let tool = DewInstaller.tool(inApp: Bundle.main.bundleURL)
       let profile = delegate.options.resolvedUserDataDirectory.path
-      let key = "app:" + (Bundle.main.bundleIdentifier ?? "")
+      let key = UISuites.ownAppKey()
       try ctx.require(EngineWiring.webMCPAtLaunch, "test launches turn pages' tools on")
 
       let asked = permissions.asks, attention = permissions.drawsAttention, limit = AgentPermissions.waitLimit
@@ -441,7 +449,7 @@ extension UISuites {
       let permissions = try ctx.unwrap(delegate.agentPermissions, "agent permissions")
       let store = permissions.store
       let (dew, scratch) = try await dewTool(ctx, delegate)
-      let key = "app:" + (Bundle.main.bundleIdentifier ?? "")
+      let key = UISuites.ownAppKey()
       let asked = permissions.asks, attention = permissions.drawsAttention, limit = AgentPermissions.waitLimit
       permissions.asks = true
       permissions.drawsAttention = false
@@ -545,6 +553,102 @@ extension UISuites {
       ctx.expectEqual(log.status, 0, "the console, allowed: \(log.stderr)")
       let lines = (try? String(contentsOf: scratch.appendingPathComponent("restored.log"), encoding: .utf8)) ?? ""
       ctx.expect(lines.contains("dew-site restored localhost"), "the page came back from the back-forward cache", lines)
+    }
+
+    s.test("dew cli: an app that says another app's bundle id is asked about as itself, not given that app's answers",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let permissions = try ctx.unwrap(delegate.agentPermissions, "agent permissions")
+      let store = permissions.store
+      let (dew, scratch) = try await dewTool(ctx, delegate)
+      let profile = delegate.options.resolvedUserDataDirectory.path
+
+      // A copy of an app as an agent could make one: a bundle whose Info.plist says the app's id and name, running a
+      // program of its own (here the `dew` tool, copied in as its executable). It's signed as that program is: ad hoc on
+      // a test Mac, by this build's team elsewhere; either way not as the app. The app is made up: a bundle that says a
+      // real app's id (iTerm2's, Terminal's) makes macOS warn the person that app is damaged, if this ever runs on their Mac.
+      let fake = scratch.appendingPathComponent("E2E Terminal.app")
+      let executable = fake.appendingPathComponent("Contents/MacOS/E2E Terminal")
+      try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try FileManager.default.copyItem(at: DewInstaller.tool(inApp: Bundle.main.bundleURL), to: executable)
+      let plist: [String: Any] = ["CFBundleIdentifier": "dev.dew.e2e.terminal", "CFBundleName": "E2E Terminal", "CFBundleExecutable": "E2E Terminal",
+                                  "CFBundlePackageType": "APPL"]
+      try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        .write(to: fake.appendingPathComponent("Contents/Info.plist"))
+      // The real app, signed by its maker's team, allowed on every site for good.
+      let realTeam = "E2ETEAM001"
+      let real = "app:dev.dew.e2e.terminal@" + realTeam
+
+      let asked = permissions.asks, attention = permissions.drawsAttention, limit = AgentPermissions.waitLimit
+      permissions.asks = true
+      permissions.drawsAttention = false
+      AgentPermissions.waitLimit = 20
+      let shell = try DewShell(tool: executable, profile: profile, folder: scratch)
+      var copyKey: String?
+      ctx.onCleanup {
+        shell.end()
+        permissions.asks = asked
+        permissions.drawsAttention = attention
+        AgentPermissions.waitLimit = limit
+        for question in permissions.questions { permissions.dismissed(question) }
+        store.removeAll(agentKey: real)
+        if let copyKey { store.removeAll(agentKey: copyKey) }
+        env.modals.dismiss()
+      }
+      store.removeAll(agentKey: real)
+      store.record(AgentGrant(agentKey: real, agentName: "E2E Terminal", site: "every", scope: .always, allowed: true, everySite: true,
+                              signer: .developer(team: realTeam, identifier: "dev.dew.e2e.terminal", name: "E2E Maker")),
+                   session: AgentSession(pid: 0, started: 0))
+
+      let ws = await d.e2eCreateWorkspace(title: "Agent copy")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let page = try ctx.fixture("/nav/a.html")
+      let site = try ctx.unwrap(AgentSite.site(of: page), "the fixture's site")
+      let opened = await dew(["open", page.absoluteString, "--wait", "--timeout", "15"])
+      try ctx.require(opened.status == 0, "dew open", opened.stderr)
+      let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "the new page's id")
+
+      // The copy reads the page: Dew asks, about "E2E Terminal" under a key of its own, though the real one may control
+      // every site.
+      let current = shell
+      let reading = Task { @MainActor in await current.run(["js", "document.title", "--tab", id]).status }
+      try await ctx.waitUntil("Dew asks the copy", timeout: 15) {
+        permissions.hasOpenQuestion && E2EViewFrames.frame("promptModal.button.Don't allow", in: w) != nil
+      }
+      let question = try ctx.unwrap(permissions.questions.first, "the open question")
+      copyKey = question.agent.key
+      ctx.expectEqual(question.agent.name, "E2E Terminal", "named as its bundle says")
+      ctx.expectEqual(question.site, site, "about the page's site")
+      ctx.expect(question.agent.key != real && !question.agent.key.hasSuffix("@" + realTeam), "not the real app's key", question.agent.key)
+      let says = AgentPermissionModalView.text(question)
+      if question.agent.signer == .unverified {
+        ctx.expectEqual(question.agent.key, "app:" + fake.path, "an unsigned app is known by where it is")
+        ctx.expect(says.hasPrefix("Not signed.\n\n"), "the card says so, and not where it is", says)
+        ctx.capture(w, "agent permission unsigned copy")
+      } else {
+        ctx.expect(!says.contains("Not signed"), "signed by this build's team: the card doesn't say", says)
+        ctx.capture(w, "agent permission signed copy")
+      }
+      // Always, for the copy: its own answer, beside the real app's.
+      let button = try await ctx.visibleControl("promptModal.button.Always allow", in: w, "Always allow")
+      await E2EInput.click(at: NSPoint(x: button.midX, y: button.midY), in: w)
+      ctx.expectEqual(await reading.value, 0, "the copy's read goes ahead once allowed")
+      ctx.expect(store.grants.contains { $0.agentKey == question.agent.key && $0.signer == question.agent.signer }, "kept under its key")
+
+      // Settings: two E2E Terminals, each saying who signed it.
+      let names = store.byAgent.map(\.agentName).filter { $0.hasPrefix("E2E Terminal") }
+      ctx.expect(names.contains("E2E Terminal (E2E Maker)") && names.count == 2, "both say who signed them", "\(names)")
+      env.modals.present(.accountPreferences(.dewAgent))
+      let link = try await ctx.visibleControl("preferences.link.advanced.agentAccess", in: w, "the Agent access row",
+                                              scrollingIn: AgentAccessE2E.list)
+      await E2EInput.click(at: NSPoint(x: link.midX, y: link.midY), in: w)
+      try await ctx.waitUntil("Agent access opens", timeout: 3) { E2EViewFrames.frame("preferences.agentAccess.back", in: w) != nil }
+      await ctx.sleep(0.5)
+      ctx.capture(w, "agent access two same-named apps")
     }
   }
 }
