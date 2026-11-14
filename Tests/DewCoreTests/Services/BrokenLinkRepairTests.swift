@@ -47,7 +47,7 @@ final class BrokenLinkRepairTests: XCTestCase {
   }
 
   /// The page script: valid where no page APIs exist, listens before the page (capture, on the window) to a click, a
-  /// middle-click and a right-click, and repairs the link the event went through.
+  /// middle-click and a right-click, and repairs the link a person's event went through (not a script's).
   func testTheScriptRepairsTheClickedLink() {
     let js = JSContext()!
     js.evaluateScript(Self.urlStandIn)
@@ -66,12 +66,15 @@ final class BrokenLinkRepairTests: XCTestCase {
       XCTAssertEqual(js.evaluateScript("listeners['\(type)'] && listeners['\(type)'].capture")?.toBool(), true, type)
     }
     js.evaluateScript("""
-      var broken = new Link('http://www.site.test%5C'), good = new Link('/company/1');
-      listeners.click.fn({ composedPath: function () { return [span, broken, window]; } });
-      listeners.auxclick.fn({ composedPath: function () { return [good, window]; } });
+      var broken = new Link('http://www.site.test%5C'), good = new Link('/company/1'), scripted = new Link('http://www.site.test%5C');
+      listeners.click.fn({ isTrusted: true, composedPath: function () { return [span, broken, window]; } });
+      listeners.auxclick.fn({ isTrusted: true, composedPath: function () { return [good, window]; } });
+      listeners.click.fn({ isTrusted: false, composedPath: function () { return [scripted, window]; } });
       """)
     XCTAssertEqual(js.evaluateScript("broken.attrs.href")?.toString(), "http://www.site.test/")
     XCTAssertEqual(js.evaluateScript("good.attrs.href")?.toString(), "/company/1")
+    XCTAssertEqual(js.evaluateScript("scripted.attrs.href")?.toString(), "http://www.site.test%5C",
+                   "a click a script dispatched is left as the page wrote it")
     XCTAssertEqual(BrokenLinkRepair.userScript.injectionTime, .documentStart)
     XCTAssertTrue(BrokenLinkRepair.userScript.allFrames)
   }
