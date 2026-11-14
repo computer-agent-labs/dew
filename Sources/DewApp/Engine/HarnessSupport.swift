@@ -129,6 +129,14 @@ final class ActivationWatch {
     }
   }
 
+  /// Puts Dew back in front after `putBehind()`: `activate(ignoringOtherApps:)`, since a plain `activate()` asks the app
+  /// in front to yield and the Finder given the front may not; waits up to 3 s until Dew is active.
+  static func bringForward() async {
+    guard !NSApp.isActive else { return }
+    NSApp.activate(ignoringOtherApps: true)
+    _ = await waitUntil(3) { NSApp.isActive }
+  }
+
   private init() {}
 
   func stop() {

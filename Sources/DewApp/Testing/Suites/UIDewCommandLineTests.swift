@@ -1064,7 +1064,7 @@ extension UISuites {
       ctx.onCleanup {
         added.forEach { $0.removeFromSuperview() }
         env.modals.dismiss()
-        if wasActive { NSApp.activate() }
+        if wasActive { await ActivationWatch.bringForward() }
       }
       if wasActive { await ActivationWatch.putBehind(waiting: 5) }
       try await ctx.waitUntil("Dew is in the background", timeout: 5) { !NSApp.isActive }
@@ -1148,7 +1148,7 @@ extension UISuites {
       ctx.onCleanup {
         field.removeFromSuperview()
         slider.removeFromSuperview()
-        if wasActive { NSApp.activate() }
+        if wasActive { await ActivationWatch.bringForward() }
       }
       if wasActive { await ActivationWatch.putBehind(waiting: 5) }
       try await ctx.waitUntil("Dew is in the background", timeout: 5) { !NSApp.isActive }
@@ -1223,7 +1223,7 @@ extension UISuites {
       ctx.onCleanup {
         added.forEach { $0.removeFromSuperview() }
         env.modals.dismiss()
-        if wasActive { NSApp.activate() }
+        if wasActive { await ActivationWatch.bringForward() }
       }
       if wasActive { await ActivationWatch.putBehind(waiting: 5) }
       try await ctx.waitUntil("Dew is in the background", timeout: 5) { !NSApp.isActive }
