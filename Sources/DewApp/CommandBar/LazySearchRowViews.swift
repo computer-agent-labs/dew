@@ -3,7 +3,7 @@ import DewCore
 import SwiftUI
 
 /// Command-bar row: 45 pt, glyph fitted in a 20 × 17 box (`CommandRowIcon`), 13 pt
-/// title/subtitle, keycaps, and — when highlighted — the ⌘ secondary-action pill and the action text.
+/// title/subtitle, tags, keycaps, and — when highlighted — the ⌘ secondary-action pill and the action text.
 struct LazySearchRow: View {
   let model: LazySearchModel
   let option: LazySearchOption
@@ -19,7 +19,7 @@ struct LazySearchRow: View {
   /// What kind of row it is ("Page", "Command", "Workspace"), on its right in place of a group name above
   /// (2026-11-11). Not on the highlighted row, which says what Enter does there instead.
   var label: String? = nil
-  /// What Tab does from this row, when it's the one row Tab acts on (`LazySearchModel.tabTargetIndex`): only that row
+  /// What Tab does from this row, when it's the one row Tab acts on (`LazySearchModel.tabTarget`): only that row
   /// shows the tab key.
   var tabHint: String? = nil
 
@@ -70,6 +70,11 @@ struct LazySearchRow: View {
           }
         }
 
+        if let shelfPath = option.shelfPath {
+          ShelfPathChip(path: shelfPath, selected: highlighted)
+            .opacity(highlighted ? 1 : 0.7)
+            .allowsHitTesting(false)
+        }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -141,7 +146,10 @@ struct LazySearchRow: View {
 
   /// The ✕ under the pointer only (⌘⌫ from the keyboard): one less thing on the row while typing.
   @ViewBuilder private var removeButton: some View {
-    if pointerOver, option.isRemovablePage {
+    if pointerOver, option.shelfItemID != nil {
+      // ★ Bookmarks: a saved page's ✕ takes it off Shelves (⌘⌫ too), Undo in the toast.
+      RemoveSuggestionButton(help: "Remove from Shelves", shortcut: ["command", "\u{7F}"]) { model.removeBookmark(option) }
+    } else if pointerOver, option.isRemovablePage {
       // Arc's ✕ on a suggestion: removes the page from history (⌘⌫ does the same), Undo in the toast.
       RemoveSuggestionButton(help: "Remove from history", shortcut: ["command", "\u{7F}"]) { model.removePage(option) }
     } else if pointerOver, option.isClosablePage {
@@ -462,6 +470,35 @@ struct FilterChip: View {
   }
 }
 
+/// "★ Recipes › Baking": where a row's page is on Shelves, in the tag chip's shape and the
+/// accent colour.
+struct ShelfPathChip: View {
+  @Environment(Palette.self) private var palette: Palette?
+  @Environment(\.colorScheme) private var colorScheme
+  private var theme: CommandTheme { CommandTheme(palette) }
+  let path: String
+  let selected: Bool
+
+  /// The mode chip's look, small: the accent's tint, embossed (as "★ Recipes › Baking" reads in the field once Tab
+  /// steps into it).
+  var body: some View {
+    HStack(spacing: 3) {
+      Image(systemName: "star.fill").font(.system(size: 8, weight: .bold))
+      Text(path).lineLimit(1).truncationMode(.head)
+    }
+    .font(.system(size: 11, weight: .medium))
+    .foregroundColor(.primary.opacity(selected ? 0.9 : 0.75))
+    .padding(.horizontal, 6)
+    .frame(height: 18)
+    .background {
+      RoundedRectangle(cornerRadius: 5, style: .continuous)
+        .fill(theme.accent.opacity(colorScheme == .dark ? 0.32 : 0.2))
+        .embossed(cornerRadius: 5)
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("On \(path)")
+  }
+}
 
 /// The highlighted row's pill: barely there, one neutral value in every state (black 6 % light, white 9 % dark; the old surface was the loudest thing on the card). Only an active modifier tints it.
 struct LazySearchHighlight: View {

@@ -18,7 +18,7 @@ if (new URLSearchParams(location.search).get('early') === '1') {
 <p>A 12 s tone (looped) with <code>navigator.mediaSession</code> metadata and handlers. Query: <code>mode=element|video|detached|shadow|short|webaudio</code> (video: a 6 s clip with sound, looped),
 <code>meta=0</code> (no metadata), <code>handlers=0</code> (no next / previous), <code>own=1</code> (its own play / pause handlers),
 <code>early=1</code> (only a next handler, taken by the page's first script), <code>auto=1</code>.</p>
-<div class="row"><button id="play">Play</button><button id="pause">Pause</button><button id="next">Next track</button><button id="end">End</button></div>
+<div class="row"><button id="play">Play</button><button id="pause">Pause</button><button id="next">Next track</button><button id="end">End</button><button id="swap">Swap source (slow)</button></div>
 <div id="host"></div>
 <div id="log"></div>
 <script>
@@ -80,8 +80,25 @@ if (new URLSearchParams(location.search).get('early') === '1') {
   document.getElementById('play').onclick = play;
   document.getElementById('pause').onclick = pause;
   document.getElementById('next').onclick = function () { track++; meta(); state(); };
-  // The track is over and nothing follows: its media is taken away.
-  document.getElementById('end').onclick = function () { if (a) { a.pause(); a.removeAttribute('src'); a.load(); } state(); };
+  // As YouTube goes from an ad to the video (2026-11-13): the same player paused and emptied, no source at all
+  // for 7 s while its media session keeps its title, then given the next source, played once it can be.
+  document.getElementById('swap').onclick = function () {
+    if (!a) return;
+    a.pause(); a.removeAttribute('src'); a.load();
+    F.report('swapped', (window.__result.swapped || 0) + 1);
+    setTimeout(function () {
+      a.addEventListener('canplay', function () { a.play().catch(function (e) { F.report('playError', F.errorString(e)); }); }, {once: true});
+      a.src = src + '?swap=' + Date.now();
+      a.load();
+    }, 7000);
+  };
+  // The track is over and nothing follows: its media is taken away, and the page's media session says nothing more.
+  document.getElementById('end').onclick = function () {
+    if (a) { a.pause(); a.removeAttribute('src'); a.load(); }
+    navigator.mediaSession.metadata = null;
+    for (const action of ['play', 'pause', 'nexttrack', 'previoustrack']) navigator.mediaSession.setActionHandler(action, null);
+    state();
+  };
   F.report('calls', calls);
   state();
   if (F.params.get('auto') === '1') play();

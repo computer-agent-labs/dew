@@ -133,6 +133,8 @@ public struct DevToolsUnavailable: Error, CustomStringConvertible {
 }
 
 public extension BrowserHandle {
+  func exitPictureInPicture() {}
+
   var addresses: BrowserAddresses {
     let state = state
     return BrowserAddresses(url: state.url, document: state.documentURL, pending: state.pendingNavigationURL)

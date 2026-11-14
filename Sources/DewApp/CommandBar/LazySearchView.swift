@@ -351,8 +351,8 @@ struct LazySearchView: View {
     let slides = historySlides()
     // A row going: the next one has the highlight from the start of its slide.
     let highlighted = model.leavingHistoryURLs.isEmpty ? model.highlightedIndex : model.highlightPastClosingRows
-    // The one row Tab acts on shows the tab key (`LazySearchModel.tabTargetIndex`).
-    let tabIndex = model.tabTargetIndex
+    // The one row Tab acts on shows the tab key, saying what Tab opens (`LazySearchModel.tabTarget`).
+    let tabTarget = model.tabTarget
     ForEach(Array(sections.enumerated()), id: \.element.id) { sectionIndex, section in
       let offset = sections[..<sectionIndex].reduce(0) { $0 + $1.options.count }
       if headers, !section.title.isEmpty {
@@ -384,7 +384,7 @@ struct LazySearchView: View {
             LazySearchRow(model: model, option: option, highlighted: isHighlighted,
                           highlightColor: isHighlighted ? modifierTint : nil, actionText: isHighlighted ? actionText : "",
                           highlight: highlight, wantsAccent: theme.isMagic, label: headers ? nil : Self.rowLabel(section.title),
-                          tabHint: index == tabIndex ? model.tabMode(for: option).map(model.tabHint) : nil)
+                          tabHint: index == tabTarget?.index ? tabTarget.map { model.tabHint(for: $0.mode) } : nil)
               .equatable()
           }
         }

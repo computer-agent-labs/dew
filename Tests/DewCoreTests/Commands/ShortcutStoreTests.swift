@@ -281,6 +281,7 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertTrue(ids.contains(.doneMainPage))
     XCTAssertTrue(ids.isSuperset(of: [.doneActivePage, .goBackInActive, .goForwardInActive]), "⌘W, ⌘[ and ⌘] act on the mini-window's page")
     XCTAssertTrue(ids.contains(.newWindow), "⌥⌘N opens a browser window from a mini-window too")
+    XCTAssertTrue(ids.contains(.togglePipInMainPage), "a mini-window's page (a popped-out applet) goes to Picture in Picture")
     XCTAssertFalse(ids.contains(.lazySearch))
   }
 

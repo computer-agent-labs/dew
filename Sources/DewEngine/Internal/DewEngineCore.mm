@@ -207,6 +207,10 @@ void InstallPictureInPictureCorners() {
       ((void (*)(id, SEL, NSView*))original)(window, sel, view);
       if (view && window.level == NSFloatingWindowLevel &&
           (window.collectionBehavior & NSWindowCollectionBehaviorCanJoinAllSpaces)) {
+        // Over a window in macOS full screen too (the browser window's green button, a page's full-screen video
+        // window, a mini-window's): a window that joins all Spaces still stays out of full-screen ones unless it's an
+        // auxiliary of them, so Picture in Picture asked there came up on the desktop you'd left.
+        window.collectionBehavior |= NSWindowCollectionBehaviorFullScreenAuxiliary;
         window.titlebarAppearsTransparent = YES;
         view.wantsLayer = YES;
         view.layer.cornerRadius = g_pipCornerRadius;

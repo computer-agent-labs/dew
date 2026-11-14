@@ -12,6 +12,8 @@ struct SiteSearchPreferencesView: View {
   @State private var address = ""
   /// Why the keyword being added wasn't; cleared once it's edited.
   @State private var problem: SiteSearchKeywords.Problem?
+  /// What the built-in list is narrowed to.
+  @State private var find = ""
 
   /// The keyword column, the same in both cards, so the names and addresses line up down the page.
   static let keywordWidth: CGFloat = 92
@@ -30,9 +32,16 @@ struct SiteSearchPreferencesView: View {
             }
             addRow
           }
-          SettingsGroup("Built in") {
-            ForEach(SiteSearch.builtIn, id: \.keyword) { site in
-              builtInRow(site, replaced: custom[site.keyword] != nil)
+          SettingsGroup("Built in", footer: "Search engines and popular sites with a search of their own.") {
+            SiteSearchField(text: $find, placeholder: "Find a site or keyword", label: "Find a built-in keyword",
+                            id: "preferences.siteSearch.find", commitsOnBlur: false, commit: {})
+              .settingsRowPadding()
+          }
+          ForEach(Self.builtInGroups(matching: find), id: \.title) { group in
+            SettingsGroup(group.title) {
+              ForEach(group.sites, id: \.keyword) { site in
+                builtInRow(site, replaced: custom[site.keyword] != nil)
+              }
             }
           }
         }
@@ -74,6 +83,21 @@ struct SiteSearchPreferencesView: View {
       keyword = ""
       address = ""
     }
+  }
+
+  /// The built-in keywords in Settings' groups (the first few, then the search engines, shopping…), narrowed to those
+  /// whose name or keyword has every word of `find`: over 250, one long list would bury them.
+  static func builtInGroups(matching find: String) -> [(title: String, sites: [SiteSearch])] {
+    let words = find.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+    let shown = SiteSearch.builtIn.filter { site in words.allSatisfy { site.name.lowercased().contains($0) || site.keyword.contains($0) } }
+    var groups: [(title: String, sites: [SiteSearch])] = []
+    let first = shown.filter { $0.category == nil }
+    if !first.isEmpty { groups.append(("Popular", first)) }
+    for category in SiteSearch.categories {
+      let sites = shown.filter { $0.category == category.id }
+      if !sites.isEmpty { groups.append((category.title, sites)) }
+    }
+    return groups
   }
 
   private func builtInRow(_ site: SiteSearch, replaced: Bool) -> some View {

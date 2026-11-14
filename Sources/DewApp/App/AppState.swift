@@ -136,6 +136,8 @@ final class AppState {
   var isFullScreen = false
   /// Windows presenting this window's pages in HTML fullscreen, one per page (see `HTMLFullscreen.swift`).
   var htmlFullscreenWindows: [HTMLFullscreenWindowController] = []
+  /// Picture in Picture asked from a page's full screen, waiting for the page to leave it (`togglePictureInPicture(of:)`).
+  @ObservationIgnored var pictureInPictureAfterFullscreen: (tabID: UUID, request: UUID, task: Task<Void, Never>)?
   var isKeyWindow = true
   /// The sign-in card's first-launch intro, while it plays (`SignInIntro`): nil, the card shows as it is.
   var signInIntro: SignInIntroModel?

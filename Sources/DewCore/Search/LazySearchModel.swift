@@ -72,7 +72,7 @@ public final class LazySearchModel {
   @ObservationIgnored private var visitedAppsCache: Set<String>?
   @ObservationIgnored private var learnedSiteSearchesCache: [SiteSearch]?
   @ObservationIgnored private var siteIndexCache: SiteSearch.SiteIndex?
-  @ObservationIgnored private var siteSearchByHost: [String: SiteSearch] = [:]
+  @ObservationIgnored private var siteSearchByHost: [String: SiteSearch?] = [:]
 
   /// The web apps of the catalog you've been to (their hosts or a team's subdomain, as acme.slack.com), once a
   /// presentation: their rows are offered by name.
@@ -96,6 +96,8 @@ public final class LazySearchModel {
   }
   /// Pages removed from the results with ⌘⌫ while the bar is open (History removed them too; Undo brings them back).
   public private(set) var removedPageURLs: Set<URL> = []
+  /// Saved pages taken off Shelves from ★ while the bar is open: they leave the list at once (the snapshot is older).
+  public private(set) var removedShelfItemIDs: Set<String> = []
   public private(set) var sections: [LazySearchSection] = []
   public private(set) var flatOptions: [LazySearchOption] = []
   @ObservationIgnored private var flatSectionTitles: [String] = []
@@ -894,6 +896,8 @@ public final class LazySearchModel {
   @discardableResult
   public func removeHighlightedHistory() -> Bool {
     if filterValue == nil { return removeHighlightedPage() }
+    // ★ Bookmarks: off Shelves (a place's row isn't removed: the field deletes the line).
+    if case .bookmarks = filterValue { return removeHighlightedPage() }
     guard filterValue == .history else { return false }
     if isPickingHistory {
       removeHistory(Array(historyPicks))
@@ -1239,14 +1243,18 @@ private extension LazySearchAction {
 
 extension LazySearchModel {
   /// Tab before the field moves the highlight. Returns true when Tab did something here instead:
-  /// - the highlighted row is a mode ("Search YouTube ⇥", "Agents ⇥", "Ask Dew ⇥") → that mode;
   /// - what's typed is a mode's keyword ("yt", "agents", "ask") → that mode;
+  /// - the highlighted row goes somewhere (`tabMode(for:)`) → there;
   /// - an empty bar → every command (⌘K's list).
-  /// Otherwise (false) the field accepts the grey completion or moves to the next row, as before.
+  /// Otherwise (false) the field completes what's typed: the grey completion (a website's address, a search suggestion),
+  /// else the next row. Tab only ever acts on the highlighted row: another row's Site Search further down never takes
+  /// it, so Tab still completes a typed address.
   /// Where Tab goes from a row, nil when nowhere: a mode row opens its mode; an agent's row, its reply scope ("Claude
-  /// Code ›"); a page of a web app (an applet, an open page, one from history, Go to), that app's places ("Slack ›",
-  /// 2026-11-11); any other website's page, Site Search on that site. On the empty bar only a mode row: Tab there lists
-  /// every command.
+  /// Code ›"); a page of a web app (an applet, an open page, one from history, Go to), that app's places and own search
+  /// ("Slack ›", "YouTube ›"); a page of a site with a search of its own (a built-in or your keyword, or one learned
+  /// from your history), Site Search there. Any other website has no search of its own: Tab completes its address,
+  /// since Site Search is for sites that have one, not the engine on every site. On the empty bar only a mode row: Tab
+  /// there lists every command.
   public func tabMode(for option: LazySearchOption) -> LazySearchMode? {
     if case .enterMode(let mode) = option.action { return mode }
     let typed = text.trimmingCharacters(in: .whitespaces)
@@ -1259,17 +1267,53 @@ extension LazySearchModel {
     return nil
   }
 
-  /// The one row Tab acts on, which alone shows the tab key ("air" showed ⇥ on Ask Dew and on Airtable): the
-  /// highlighted row when it goes somewhere, else the first row that does.
-  public var tabTargetIndex: Int? {
+  /// The one row Tab acts on, which alone shows the tab key, so ⇥ never shows on two rows at once (as "air" would on
+  /// Ask Dew and on Airtable). Never a row further down: a typed keyword's own mode row, the highlighted row when it
+  /// goes somewhere, or Commands on the empty bar; else none, and Tab completes.
+  public var tabTargetIndex: Int? { tabTarget?.index }
+
+  /// What Tab opens and the row whose tab key says so, one answer for both (`handleTab` follows it): a keyword's mode
+  /// shows on its own row, else on the highlighted one (a second site of a name has no row of its own), else on the first
+  /// row that draws a tab key (a passage or History row doesn't).
+  public var tabTarget: (index: Int, mode: LazySearchMode)? {
     // One letter with a grey completion: Tab takes the completion ("w" → wikipedia.org), as it always has.
-    if text.count == 1, !ghostText.completion.isEmpty { return nil }
-    if let option = selectedOption, tabMode(for: option) != nil { return highlightedIndex }
-    // The empty bar: Commands, not an agent listed above it (an agent's row takes Tab only when highlighted).
-    if text.trimmingCharacters(in: .whitespaces).isEmpty, filterValue == nil, siteSearch == nil, omniboxExtension == nil {
-      return flatOptions.firstIndex { if case .enterMode = $0.action { return true }; return false }
+    if completesOneLetter { return nil }
+    func keywordTarget(_ mode: LazySearchMode) -> (index: Int, mode: LazySearchMode)? {
+      func drawsTabKey(_ option: LazySearchOption) -> Bool { option.style != .passage && option.style != .history }
+      let index = flatOptions.firstIndex { $0.action == .enterMode(mode) }
+        ?? (selectedOption.map(drawsTabKey) == true ? highlightedIndex : flatOptions.firstIndex(where: drawsTabKey))
+      return index.map { ($0, mode) }
     }
-    return flatOptions.firstIndex { tabMode(for: $0) != nil }
+    let keyword = keywordMode
+    if let mode = keyword, !Self.isListedSite(mode) { return keywordTarget(mode) }
+    if let option = selectedOption, let mode = tabMode(for: option) { return (highlightedIndex, mode) }
+    // The empty bar: Commands, not an agent listed above it (an agent's row takes Tab only when highlighted).
+    if text.trimmingCharacters(in: .whitespaces).isEmpty, filterValue == nil, siteSearch == nil, omniboxExtension == nil,
+       let index = flatOptions.firstIndex(where: { if case .enterMode = $0.action { return true }; return false }),
+       case .enterMode(let mode) = flatOptions[index].action {
+      return (index, mode)
+    }
+    // A keyword of the shipped list ("ebay", "nyt"): only when Tab has nothing to complete, so a word that's also a
+    // site's keyword never takes completing an address away.
+    if let mode = keyword, ghostText.completion.isEmpty { return keywordTarget(mode) }
+    return nil
+  }
+
+  /// A Site Search of the shipped list (`SiteSearch+Bundled`) or learned from history, not one of the first few or yours:
+  /// its keyword (often a word: "docs", "nature") gives way to the highlighted row and to the grey completion.
+  static func isListedSite(_ mode: LazySearchMode) -> Bool {
+    if case .site(let site) = mode { return site.category != nil }
+    return false
+  }
+
+  /// One letter with a grey completion: Tab takes the completion, even when the letter is a keyword of yours.
+  private var completesOneLetter: Bool { text.count == 1 && !ghostText.completion.isEmpty }
+
+  /// The mode what's typed names outright ("yt", "agents", "/"), outside any mode: Tab opens it whatever is highlighted.
+  private var keywordMode: LazySearchMode? {
+    let typed = text.trimmingCharacters(in: .whitespaces)
+    guard !completesOneLetter, filterValue == nil, omniboxExtension == nil, siteSearch == nil, !typed.isEmpty else { return nil }
+    return mode(forKeyword: typed)
   }
 
   /// What Tab does from a row, for its key's tooltip.
@@ -1282,12 +1326,14 @@ extension LazySearchModel {
     case .filter(.agents): return "Your agents"
     case .filter(.askDew): return "Ask Dew"
     case .filter(.history): return "History"
+    case .filter(.bookmarks(_, let path)): return path.map { "Open \($0)" } ?? "Bookmarks"
     case .filter: return "Open"
     }
   }
 
   /// A website's page row's Site Search: a built-in or your keyword for that site, else the site's own search learned
-  /// from history, else your search engine on that site (`SiteSearch` + Sites).
+  /// from history; nil for a site with no search of its own (Tab completes its address there). Your
+  /// engine limited to the site (`SiteSearch.onEngine`) isn't the site's search, so it's never offered on Tab.
   public func siteSearch(forPage option: LazySearchOption) -> SiteSearch? {
     switch option.action {
     case .historyItem, .historyVisit, .tab, .goTo: break
@@ -1295,10 +1341,20 @@ extension LazySearchModel {
     }
     guard let url = option.url, ["http", "https"].contains(url.scheme ?? ""), let host = url.host()?.lowercased(), host.contains(".") else { return nil }
     if let cached = siteSearchByHost[host] { return cached }
-    let site = knownSiteSearches.first { URL(string: $0.engine.searchURLTemplate)?.host()?.lowercased() == host }
+    let custom = env.settings.settings.siteSearchShortcuts
+    // Yours first, then a built-in one for this very host, then one learned on it, then a built-in one for the site
+    // the host is part of (en.wikipedia.org). Yours takes a built-in's place only when it searches that same site:
+    // your "wiki" for wiki.acme.com never shows on Wikipedia's pages.
+    func yoursInstead(_ builtIn: SiteSearch) -> SiteSearch {
+      guard custom[builtIn.keyword] != nil, let yours = SiteSearch.match(builtIn.keyword, custom: custom),
+            SiteSearch.builtIn(forHost: SiteSearch.host(yours.engine.searchURLTemplate) ?? "") == builtIn else { return builtIn }
+      return yours
+    }
+    let site = custom.keys.sorted().compactMap { SiteSearch.match($0, custom: custom) }.first { SiteSearch.host($0.engine.searchURLTemplate) == SiteSearch.host(host) }
+      ?? SiteSearch.builtIn(forHost: host, exactly: true).map(yoursInstead)
       ?? learnedSiteSearches.first { URL(string: $0.engine.searchURLTemplate)?.host()?.lowercased() == host }
-      ?? SiteSearch.onEngine(host: host, name: siteIndex.name(for: host), engine: snapshot.searchEngine)
-    siteSearchByHost[host] = site
+      ?? SiteSearch.builtIn(forHost: host).map(yoursInstead)
+    siteSearchByHost[host] = .some(site)
     return site
   }
 
@@ -1327,17 +1383,11 @@ extension LazySearchModel {
 
   public func handleTab(backward: Bool = false) -> Bool {
     guard !backward else { return false }
-    if let index = tabTargetIndex, let option = flatOptions[safe: index], let mode = tabMode(for: option) {
+    if let mode = tabTarget?.mode ?? keywordMode.flatMap({ Self.isListedSite($0) ? nil : $0 }) {
       enterMode(mode)
       return true
     }
     let typed = text.trimmingCharacters(in: .whitespaces)
-    // (One letter with a grey completion: Tab takes the completion, even when the letter is a keyword of yours.)
-    let completes = text.count == 1 && !ghostText.completion.isEmpty
-    if !completes, filterValue == nil, omniboxExtension == nil, siteSearch == nil, !typed.isEmpty, let mode = mode(forKeyword: typed) {
-      enterMode(mode)
-      return true
-    }
     guard typed.isEmpty, omniboxExtension == nil, siteSearch == nil, filterValue == nil else { return false }
     filter = .command
     highlightedIndex = 0
@@ -1349,6 +1399,8 @@ extension LazySearchModel {
   public func mode(forKeyword typed: String) -> LazySearchMode? {
     let keyword = typed.lowercased()
     if keyword == "/" { return .filter(.command) }
+    // ★ Bookmarks: on this Mac only, so in private browsing too (as Commands).
+    if ["*", "bookmarks", "shelves"].contains(keyword), env.context.shelfLibrary != nil { return .filter(.bookmarks(scopeID: nil, path: nil)) }
     guard !isPrivate else { return nil }
     if let site = SiteSearch.match(keyword, custom: env.settings.settings.siteSearchShortcuts) { return .site(site) }
     if let site = learnedSiteSearches.first(where: { $0.keyword == keyword }) { return .site(site) }
@@ -1381,6 +1433,13 @@ extension LazySearchModel {
   /// ⌫ on an empty field steps back out: Site Search, then a filter.
   public func stepBack() {
     if siteSearch != nil { return clearSiteSearch() }
+    // ★ inside a shelf or folder: up one level ("Recipes › Baking" → "Recipes" → Bookmarks), then out.
+    if case .bookmarks(let scopeID?, _) = filterValue {
+      let parent = snapshot.shelfPlaceParent(of: scopeID)
+      filter = .bookmarks(scopeID: parent?.id, path: parent?.path)
+      highlightedIndex = 0
+      return
+    }
     if filterValue != nil, filterValue != .history || !isPickingHistory { filter = nil }
   }
 
@@ -1411,6 +1470,7 @@ extension LazySearchModel {
   }
 
   @discardableResult public func removePage(_ option: LazySearchOption) -> Bool {
+    if option.shelfItemID != nil { return removeBookmark(option) }
     guard option.isRemovablePage else { return false }
     let url: URL
     switch option.action {
@@ -1428,17 +1488,38 @@ extension LazySearchModel {
   }
 }
 
+extension LazySearchModel {
+  /// ★ Bookmarks: a saved page's ✕ (and ⌘⌫) takes it off Shelves. It leaves the list at once; the toast's Undo (or ⌘Z)
+  /// puts it back where it was.
+  @discardableResult public func removeBookmark(_ option: LazySearchOption) -> Bool {
+    guard let id = option.shelfItemID else { return false }
+    removedShelfItemIDs.insert(id)
+    env.context.removeFromShelves([id], toastTitle: "Removed from Shelves", subtitle: option.title)
+    recompute()
+    return true
+  }
+}
+
 /// A Site Search target: a keyword, the site's name and its search address.
 public struct SiteSearch: Equatable, Hashable, Sendable {
   public var keyword: String
   public var name: String
   public var engine: SearchEngine
+  /// Settings' group for a built-in one ("engine", "shopping"…, `SiteSearch+Bundled`); nil for the first few and yours.
+  public var category: String? = nil
+  /// The hosts whose pages it searches (a page row's Tab, `LazySearchModel.siteSearch(forPage:)`), besides its search
+  /// address's own host. "www."-less.
+  public var hosts: [String] = []
 
-  /// Built-in keywords (Arc's Site Search defaults, and the engines Dew already knows): two letters or more, so a
-  /// one-letter Tab still accepts the grey completion ("w" → wikipedia.org). Settings' `siteSearchShortcuts` (keyword →
-  /// address with `[searchTerms]` or `%s`) adds to and overrides them. Only Tab enters Site Search: a space after "yt"
-  /// stays typing ("yt music" is a search).
-  public static let builtIn: [SiteSearch] = [
+  /// Built-in keywords: the first few (common sites, and the engines Dew already knows), then the search
+  /// engines and the popular sites with a search of their own, hand-picked (`SiteSearch+Bundled`).
+  /// Two letters or more, so a one-letter Tab still accepts the grey completion ("w" → wikipedia.org). Settings'
+  /// `siteSearchShortcuts` (keyword → address with `[searchTerms]` or `%s`) adds to and overrides them. Only Tab enters
+  /// Site Search: a space after "yt" stays typing ("yt music" is a search).
+  public static let builtIn: [SiteSearch] = first + bundled(taken: Set(first.map(\.keyword)))
+
+  /// The first built-in keywords, listed first in Settings.
+  static let first: [SiteSearch] = [
     SiteSearch(keyword: "yt", name: "YouTube", engine: .youtube),
     SiteSearch(keyword: "wiki", name: "Wikipedia", engine: .wikipedia),
     SiteSearch(keyword: "maps", name: "Google Maps", engine: .googleMaps),

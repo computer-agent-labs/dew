@@ -164,17 +164,22 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
   /// What Enter does, said on the highlighted row, when the action's own verb doesn't fit ("Answer" on an agent's
   /// question, not "Jump").
   public var verb: String?
+  /// The page's place on Shelves ("Recipes › Baking"): a ★ chip after its title.
+  public var shelfPath: String?
+  /// ★ Bookmarks' page rows: the saved page it is. Its ✕ (and ⌘⌫) takes it off Shelves, not out of history.
+  public var shelfItemID: String?
 
   public init(id: String, action: LazySearchAction, secondaryAction: LazySearchSecondaryAction? = nil, title: String, subtitle: String? = nil,
               subtitleIcon: IconSpec? = nil, icon: IconSpec, iconTint: IconTint? = nil, url: URL? = nil,
               disabled: Bool = false, keycaps: [String]? = nil, style: Style = .standard, newFeature: Bool = false, shiftOption: Bool = false,
               category: CommandCategory? = nil, colorOnHighlight: Bool = true, priority: CommandPriority? = nil, rightText: String? = nil,
-              passage: String? = nil, fromHindsight: Bool = false) {
+              passage: String? = nil, fromHindsight: Bool = false, shelfPath: String? = nil) {
     self.id = id; self.action = action; self.secondaryAction = secondaryAction; self.title = title; self.subtitle = subtitle
     self.subtitleIcon = subtitleIcon; self.icon = icon; self.iconTint = iconTint; self.url = url; self.disabled = disabled
     self.keycaps = keycaps; self.style = style; self.newFeature = newFeature; self.shiftOption = shiftOption; self.category = category
     self.colorOnHighlight = colorOnHighlight; self.priority = priority; self.rightText = rightText; self.passage = passage
     self.fromHindsight = fromHindsight
+    self.shelfPath = shelfPath
   }
 
 
@@ -184,9 +189,10 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
     subtitle.map { $0.hasPrefix("– ") ? String($0.dropFirst(2)) : $0 }
   }
 
-  /// A page from history in the results (not an open page, not History's own rows): ⌘⌫ or its ✕ removes it.
+  /// A page from history in the results (not an open page, not History's own rows): ⌘⌫ or its ✕ removes it. (A saved
+  /// page in ★ Bookmarks is removed from Shelves instead: `shelfItemID`.)
   public var isRemovablePage: Bool {
-    guard style != .history else { return false }
+    guard style != .history, shelfItemID == nil else { return false }
     switch action {
     case .historyItem(_, let openTabID, _): return openTabID == nil
     case .historyVisit: return true
@@ -199,7 +205,7 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
 
   /// The open page a row's ✕ closes: a page's own row, or a result that leads to an open page.
   public var closableTabID: UUID? {
-    guard style != .history else { return nil }
+    guard style != .history, shelfItemID == nil else { return nil }
     switch action {
     case .tab(let id, false): return id
     case .historyItem(_, let id?, false): return id

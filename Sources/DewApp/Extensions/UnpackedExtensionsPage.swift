@@ -281,7 +281,7 @@ struct UnpackedExtensionsPageView: View {
         .buttonStyle(.plain)
         .disabled(!removable)
         .onHover { hovered = $0 ? item.id : (hovered == item.id ? nil : hovered) }
-        .help(removable ? "Remove it from Dew" : "It's already in Dew")
+        .dewToolTip(removable ? "Remove it from Dew" : "It's already in Dew")
       } else {
         Button { Task { await offer.toggle(item.id) } } label: {
           Text("Add").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)

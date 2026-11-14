@@ -334,6 +334,88 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(orphan.sessionKind, .none)
   }
 
+  // MARK: Shortcuts
+
+  static let macHelper = "/System/Library/PrivateFrameworks/WorkflowKit.framework/XPCServices/ShortcutsMacHelper.xpc/Contents/MacOS/ShortcutsMacHelper"
+
+  func testShortcutsRunnersAreKnownOnlyAtTheirOwnPlace() {
+    XCTAssertEqual(LiveProcessTable.shortcutsRunner(at: Self.macHelper), "com.apple.WorkflowKit.MacHelper")
+    XCTAssertEqual(LiveProcessTable.shortcutsRunner(at: LiveProcessTable.shortcutsServices
+                     + "BackgroundShortcutRunner.xpc/Contents/MacOS/BackgroundShortcutRunner"), "com.apple.WorkflowKit.BackgroundShortcutRunner")
+    // A copy elsewhere, another service in the folder (ShortcutsViewService too), another framework's service, or a service
+    // shared by every app's pages (WebKit's): none.
+    XCTAssertNil(LiveProcessTable.shortcutsRunner(at: "/tmp/ShortcutsMacHelper.xpc/Contents/MacOS/ShortcutsMacHelper"))
+    XCTAssertNil(LiveProcessTable.shortcutsRunner(at: LiveProcessTable.shortcutsServices + "CatalystHelper.xpc/Contents/MacOS/CatalystHelper"))
+    XCTAssertNil(LiveProcessTable.shortcutsRunner(at: LiveProcessTable.shortcutsServices + "ShortcutsViewService.xpc/Contents/MacOS/ShortcutsViewService"),
+                 "one long-lived service per user: a session there wouldn't be one run")
+    XCTAssertNil(LiveProcessTable.shortcutsRunner(at: LiveProcessTable.shortcutsServices + "ShortcutsMacHelper.xpc/Contents/MacOS/Other"))
+    XCTAssertNil(LiveProcessTable.shortcutsRunner(at: LiveProcessTable.shortcutsServices + "ShortcutsMacHelper.xpc/Contents/MacOS/ShortcutsMacHelper/x"))
+    XCTAssertNil(LiveProcessTable.shortcutsRunner(at: "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/"
+                                                  + "com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent"))
+    XCTAssertEqual(LiveProcessTable.shortcutsApp.identifier, "com.apple.shortcuts")
+    XCTAssertTrue(LiveProcessTable.shortcutsApp.isRunner)
+  }
+
+  func testApplesOwnCodeIsCheckedOnTheRunningProcess() throws {
+    let sleep = Process()
+    sleep.executableURL = URL(fileURLWithPath: "/bin/sleep")
+    sleep.arguments = ["10"]
+    try sleep.run()
+    defer { sleep.terminate() }
+    XCTAssertTrue(LiveProcessTable.isApplesOwn(sleep.processIdentifier, identifier: "com.apple.sleep"))
+    XCTAssertFalse(LiveProcessTable.isApplesOwn(sleep.processIdentifier, identifier: "com.apple.WorkflowKit.MacHelper"),
+                   "Apple's, but not that service")
+    XCTAssertFalse(LiveProcessTable.isApplesOwn(getpid(), identifier: "com.apple.WorkflowKit.MacHelper"), "not Apple's")
+  }
+
+  func testAShortcutsScriptIsShortcuts() {
+    // What a run showed on macOS 26: each run's ShortcutsMacHelper, started by launchd, sends Run AppleScript's events
+    // itself and starts Run Shell Script's shell.
+    let shortcuts = LiveProcessTable.shortcutsApp
+    // The Shortcuts app's own process (a `.app` executable: no runner).
+    let app = ProcessRecord.AppBundle(path: shortcuts.path, identifier: shortcuts.identifier, name: shortcuts.name)
+    let appleScript = AgentIdentity.resolve(appleEventSender: 700, in: FakeTable([p(700, 1, Self.macHelper, app: shortcuts)]))
+    XCTAssertEqual(appleScript.name, "Shortcuts")
+    XCTAssertEqual(appleScript.key, "app:com.apple.shortcuts", "the same as the Shortcuts app's own")
+    XCTAssertEqual(appleScript.kind, .app)
+    XCTAssertEqual(appleScript.session.pid, 700, "the run's helper")
+    XCTAssertEqual(appleScript.sessionKind, .own)
+    XCTAssertTrue(appleScript.sessionIsShortcutRun, "a session is the run")
+    let shell = AgentIdentity.resolve(peer: 900, in: FakeTable([p(900, 800, "/Applications/Dew.app/Contents/Helpers/dew", ["dew", "js", "1"]),
+                                                               p(800, 700, "/bin/zsh", ["/bin/zsh"]),
+                                                               p(700, 1, Self.macHelper, app: shortcuts)]))
+    XCTAssertEqual(shell.key, "app:com.apple.shortcuts")
+    XCTAssertEqual(shell.session.pid, 800, "the run's shell")
+    XCTAssertEqual(shell.sessionKind, .started)
+    XCTAssertTrue(shell.sessionIsShortcutRun)
+    // An osascript in a Run Shell Script: the run's shell, as for `dew`.
+    let osascript = AgentIdentity.resolve(appleEventSender: 600, in: FakeTable([p(600, 800, "/usr/bin/osascript", ["osascript", "-e", "…"]),
+                                                                               p(800, 700, "/bin/zsh", ["/bin/zsh"]),
+                                                                               p(700, 1, Self.macHelper, app: shortcuts)]))
+    XCTAssertEqual(osascript.key, "app:com.apple.shortcuts")
+    XCTAssertEqual(osascript.session.pid, 800)
+    // An osascript run by something that isn't a shell (python) climbs to the runner, and stops there: still the run,
+    // even with the Shortcuts app above it.
+    let viaPython = AgentIdentity.resolve(appleEventSender: 600, in: FakeTable([
+      p(600, 650, "/usr/bin/osascript", ["osascript", "-e", "…"]), p(650, 700, "/usr/bin/python3", ["python3", "x.py"]),
+      p(700, 500, Self.macHelper, app: shortcuts),
+      p(500, 1, "/System/Applications/Shortcuts.app/Contents/MacOS/Shortcuts", app: app)]))
+    XCTAssertEqual(viaPython.key, "app:com.apple.shortcuts")
+    XCTAssertEqual(viaPython.session.pid, 700, "the run's helper, not the Shortcuts app")
+    XCTAssertTrue(viaPython.sessionIsShortcutRun)
+    // A runner under the Shortcuts app itself still lasts its one run, not the app's life.
+    let underApp = AgentIdentity.resolve(appleEventSender: 700, in: FakeTable([p(700, 500, Self.macHelper, app: shortcuts),
+                                                                              p(500, 1, "/System/Applications/Shortcuts.app/Contents/MacOS/Shortcuts", app: app)]))
+    XCTAssertEqual(underApp.session.pid, 700)
+    // The Shortcuts app's own process isn't a run.
+    XCTAssertFalse(AgentIdentity.resolve(appleEventSender: 500, in: FakeTable([p(500, 1, "/System/Applications/Shortcuts.app/Contents/MacOS/Shortcuts",
+                                                                                  app: app)])).sessionIsShortcutRun)
+    // Not recognised (not at its place, not Apple's): what it was before, once only.
+    let unknown = AgentIdentity.resolve(appleEventSender: 700, in: FakeTable([p(700, 1, Self.macHelper)]))
+    XCTAssertEqual(unknown.key, "unknown")
+    XCTAssertEqual(unknown.sessionKind, .none)
+  }
+
   func testOnlyAnAppsOwnExecutablesRunAsTheApp() {
     XCTAssertEqual(LiveProcessTable.app(containing: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal")?.path,
                    "/System/Applications/Utilities/Terminal.app")
