@@ -93,6 +93,7 @@ public enum MaxGlass {
   /// - `solidbg`: a plain opaque colour as the window's background, in place of the system's window colour;
   /// - `opaquelayer`: the window's colour clear, the desktop layer itself opaque;
   /// - `opaquecontent`: the system's window colour kept, and the window's root view reporting itself opaque;
+  /// - `panelclear`: the system's window colour kept, cleared just before a command panel closes and back 0.6 s later;
   /// - `liveframe`: the desktop picture and the opaque window kept, but the frame's and sidebar's glass drawn live (as in
   ///   the real-glass arm), so the shell's view tree is the same as there.
   /// Never set in normal use; the arm line names them.

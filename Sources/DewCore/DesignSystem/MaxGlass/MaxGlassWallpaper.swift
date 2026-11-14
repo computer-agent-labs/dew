@@ -162,6 +162,26 @@ public final class MaxGlassWallpaperView: NSView {
   /// root view says it covers the window, so AppKit has no background to paint behind it as a panel goes.
   public static private(set) var contentOpaque = false
 
+  /// A command panel is about to go (`ModalCenter`): the `panelclear` switch clears the window's colour for the close.
+  public static let panelWillClose = Notification.Name("MaxGlassPanelWillClose")
+  private var colourBack: DispatchWorkItem?
+
+  /// `panelclear`: the system's window colour (for the page-speed gain) except while a panel closes, when AppKit would
+  /// repaint it under the panel and land the close 1-2 frames late. Back once the window is still.
+  private func panelClosing() {
+    guard let window, backed == true, MaxGlass.tests.contains("panelclear") else { return }
+    colourBack?.cancel()
+    window.backgroundColor = .clear
+    let back = DispatchWorkItem { [weak self, weak window] in
+      MainActor.assumeIsolated {
+        guard let self, let window, self.backed == true else { return }
+        window.backgroundColor = .windowBackgroundColor
+      }
+    }
+    colourBack = back
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: back)
+  }
+
   /// What each main window shows now, by window number.
   public static private(set) var shown: [Int: Shown] = [:]
   /// The wallpaper settings file's folder, watched while the window shows: a change in System Settings › Wallpaper
@@ -204,6 +224,9 @@ public final class MaxGlassWallpaperView: NSView {
         MainActor.assumeIsolated { self?.place() }
       })
     }
+    observers.append(center.addObserver(forName: Self.panelWillClose, object: nil, queue: nil) { [weak self] _ in
+      MainActor.assumeIsolated { self?.panelClosing() }   // posted on the main thread, before the panel's removal commits
+    })
     for name in [NSApplication.didChangeScreenParametersNotification, NSApplication.didBecomeActiveNotification,
                  MaxGlassBackdrop.didChange] {
       observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -324,7 +347,8 @@ public final class MaxGlassWallpaperView: NSView {
       // (Esc closing ⌘T 101 ms against 87-89, ⌘K 58 against 41-42).
       Self.contentOpaque = opaque && MaxGlass.tests.contains("opaquecontent")
       window.backgroundColor = !opaque ? .clear
-        : MaxGlass.tests.contains("opaquebg") || Self.contentOpaque ? .windowBackgroundColor
+        : MaxGlass.tests.contains("opaquebg") || Self.contentOpaque || MaxGlass.tests.contains("panelclear")
+          ? .windowBackgroundColor
         : MaxGlass.tests.contains("solidbg") ? NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
         : .clear
       // `opaquelayer`: the desktop layer itself says it's opaque, the window's colour stays clear.
