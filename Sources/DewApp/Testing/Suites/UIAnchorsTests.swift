@@ -6,7 +6,7 @@ import DewCore
 extension UISuites {
   func addAnchorsTests(_ s: E2ESuite) {
     s.test("anchors: the guides' controls are on screen where they're tagged: New workspace, the page's row, Lazy Search's field, the Profile row, Settings rows and Shortcuts",
-           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+           requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
@@ -26,17 +26,7 @@ extension UISuites {
       // The sidebar and the top bar.
       try await onScreen("sidebar.newWorkspace", "New workspace")
       try await onScreen("tabRow.row.\(page)", "the page's row")
-      // It's that page's row: with the pointer on it, its ⋯ or Done shows inside it.
-      let row = try ctx.unwrap(UIAnchors.frame("tabRow.row.\(page)", in: w), "the page's row")
-      try await ctx.env.ensureForeground(w)
-      await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
-      try await ctx.waitUntil("the row's ⋯ or Done", timeout: 3) {
-        UIAnchors.frame("tabRow.options.\(page)", in: w) != nil || UIAnchors.frame("tabRow.done.\(page)", in: w) != nil
-      }
-      let button = try ctx.unwrap(UIAnchors.frame("tabRow.options.\(page)", in: w) ?? UIAnchors.frame("tabRow.done.\(page)", in: w),
-                                  "the row's ⋯ or Done")
-      ctx.expect(row.insetBy(dx: -1, dy: -1).contains(button), "the row's ⋯ or Done is inside the row's frame (\(row) ⊇ \(button))")
-      // A row of another workspace's page isn't in this window's list.
+      // A page that isn't there has no row.
       ctx.expect(UIAnchors.frame("tabRow.row.\(UUID().uuidString)", in: w) == nil, "no frame for a page that isn't there")
       try await onScreen("sidebar.workspaceTitle", "the workspace's name")
       try await onScreen("topbar.lazySearch", "Lazy Search's button")
@@ -96,6 +86,25 @@ extension UISuites {
       for id in UIAnchors.ids(prefix: "preferences.shortcuts.row.", in: w).prefix(3) {
         ctx.expect(UIAnchors.describe(id) != nil, "\(id) is described for guides")
       }
+    }
+
+    s.test("anchors: a page's row found through the sidebar is that row: with the pointer on it, its ⋯ or Done is inside it",
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let t = try await ctx.workspace(d, "Anchor row", tree: [("a", []), ("b", [])])
+      let page = try ctx.unwrap(t["b"], "page b")
+      try await ctx.waitUntil("the page's row", timeout: 5) { UIAnchors.frame("tabRow.row.\(page)", in: w) != nil }
+      let row = try ctx.unwrap(UIAnchors.frame("tabRow.row.\(page)", in: w), "the page's row")
+      try await ctx.env.ensureForeground(w)
+      await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
+      try await ctx.waitUntil("the row's ⋯ or Done", timeout: 3) {
+        UIAnchors.frame("tabRow.options.\(page)", in: w) != nil || UIAnchors.frame("tabRow.done.\(page)", in: w) != nil
+      }
+      let button = try ctx.unwrap(UIAnchors.frame("tabRow.options.\(page)", in: w) ?? UIAnchors.frame("tabRow.done.\(page)", in: w),
+                                  "the row's ⋯ or Done")
+      ctx.expect(row.insetBy(dx: -1, dy: -1).contains(button), "the row's ⋯ or Done is inside the row's frame (\(row) ⊇ \(button))")
+      let other = try ctx.unwrap(t["a"], "page a")
+      ctx.expect(UIAnchors.frame("tabRow.row.\(other)", in: w).map { !$0.intersects(button) } ?? false, "and not inside the other page's row")
     }
   }
 }
