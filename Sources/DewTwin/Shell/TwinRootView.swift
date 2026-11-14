@@ -430,17 +430,23 @@ final class TwinRootView: NSView {
     var implicit = ImplicitKeys(self.input(size: bounds.size), app)
     var shellMotion = MotionKey(self.input(size: bounds.size), app)
     var geometryObservation: TwinObservation?
-    geometryObservation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = ShellGeometry(self.input(size: self.bounds.size))
-      _ = app.layout.windowCornerRadius
-      _ = PaneToolbarTint.sideShowsPage(app)
-      _ = app.rightPanel.showHover
-      _ = app.focus.focusMode
-      _ = app.preferences.colorScheme
-      _ = app.palette.incognito
-      _ = ModalLayerTwin.peekShown(app)
-      _ = app.showsStandInDesktop
+    // The shell's geometry and what lays it out, compared as a whole: a write of the same value (a page running) lays the
+    // shell out no more.
+    geometryObservation = TwinObservation(value: { [weak self] in
+      var r = TwinReads()
+      guard let self else { return r }
+      r.add(ShellGeometry(self.input(size: self.bounds.size)))
+      r.add(app.layout.windowCornerRadius)
+      r.add(PaneToolbarTint.sideShowsPage(app))
+      // Another side view in the same place (Home to Downloads): the same geometry, other content to place.
+      r.add(app.rightPanel.sideViewType)
+      r.add(app.rightPanel.showHover)
+      r.add(app.focus.focusMode)
+      r.add(app.preferences.colorScheme)
+      r.add(app.palette.incognito)
+      r.add(ModalLayerTwin.peekShown(app))
+      r.add(app.showsStandInDesktop)
+      return r
     }, changed: { [weak self] motion in
       guard let self else { return }
       let keys = ImplicitKeys(self.input(size: self.bounds.size), app)

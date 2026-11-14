@@ -381,12 +381,20 @@ final class TwinAgentGlass: NSView {
   private let palette: Palette
   /// Drawn still (a page's screenshot): solid, no glass.
   private let still: Bool
-  var colour: NSColor = .clear { didSet { needsLayout = true } }
-  var cornerRadius: CGFloat = Metrics.tabRowCornerRadius { didSet { needsLayout = true } }
+  var colour: NSColor = .clear { didSet { if colour != oldValue { needsLayout = true } } }
+  var cornerRadius: CGFloat = Metrics.tabRowCornerRadius { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   private var glass: NSView?
   private let fill = NSView()
   private let tint = TwinStillLayer()
   private let emboss = TwinEmboss()
+  /// Its palette's background (a Magic page's colours): laid out again, the parent setting the same `colour`.
+  private var observation: TwinObservation?
+
+  /// A colour equal across appearances (a dynamic one) resolves again in the new one: its setter compares first.
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
 
   static func appearance(_ app: AppState) -> NSAppearance? {
     NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
@@ -415,6 +423,7 @@ final class TwinAgentGlass: NSView {
     tint.zPosition = 4
     layer?.insertSublayer(emboss.shadow, at: 0)
     layer?.addSublayer(emboss.light)
+    observation = TwinObservation(read: { [weak self] in _ = self?.palette.background }, changed: { [weak self] _ in self?.needsLayout = true })
   }
 
   @available(*, unavailable)
@@ -857,8 +866,14 @@ final class TwinAgentBannerButton: NSView {
   private var pressed = false
   private var tracking: NSTrackingArea?
   private var tip: TwinToolTip?
-  var colour: NSColor = .controlAccentColor { didSet { needsLayout = true } }
-  var ink: NSColor = .white { didSet { needsLayout = true } }
+  var colour: NSColor = .controlAccentColor { didSet { if colour != oldValue { needsLayout = true } } }
+  var ink: NSColor = .white { didSet { if ink != oldValue { needsLayout = true } } }
+
+  /// A colour equal across appearances (a dynamic one) resolves again in the new one: its setter compares first.
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
 
   init(app: AppState, title: String, main: Bool, tip: String, shortcut: [String], action: @escaping () -> Void) {
     self.main = main

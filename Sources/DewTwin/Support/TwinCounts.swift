@@ -4,8 +4,9 @@ import QuartzCore
 
 /// `DEW_TWIN_COUNTS=1`: a measuring switch for page-speed runs. Counts, by class, every view laid out
 /// (`NSView.layout`), every view drawn (`NSView.draw(_:)` through `displayIfNeeded`) and every layer whose contents were
-/// redrawn (`CALayer.display`), and prints the busiest every 5 s to stderr as `twin.counts <seconds> layout … | draw … |
-/// display …`. A Speedometer run with it says which of the twin's views redo work while a page runs: what makes each
+/// redrawn (`CALayer.display`), every observation that fired (`TwinObservation`, by where it was made, `File:line`) and
+/// every one that fired for a write of the same value and so did nothing (`init(value:…)`), and prints the busiest every 5 s
+/// to stderr as `twin.counts <seconds> layout … | draw … | display … | fires … | unchanged …`. A Speedometer run with it says which of the twin's views redo work while a page runs: what makes each
 /// commit heavier than today's. Off, nothing is swapped.
 @MainActor
 enum TwinCounts {
@@ -13,6 +14,8 @@ enum TwinCounts {
   nonisolated(unsafe) static var layouts: [String: Int] = [:]
   nonisolated(unsafe) static var draws: [String: Int] = [:]
   nonisolated(unsafe) static var displays: [String: Int] = [:]
+  nonisolated(unsafe) static var fires: [String: Int] = [:]
+  nonisolated(unsafe) static var unchangedFires: [String: Int] = [:]
   private static var started = false
   private static var timer: Timer?
   private static let start = CACurrentMediaTime()
@@ -41,11 +44,14 @@ enum TwinCounts {
 
   private static func report() {
     let seconds = Int(CACurrentMediaTime() - start)
-    let line = "twin.counts \(seconds)s layout \(top(layouts)) | draw \(top(draws)) | display \(top(displays))\n"
+    let line = "twin.counts \(seconds)s layout \(top(layouts)) | draw \(top(draws)) | display \(top(displays))"
+      + " | fires \(top(fires)) | unchanged \(top(unchangedFires))\n"
     FileHandle.standardError.write(line.data(using: .utf8)!)
     layouts.removeAll(keepingCapacity: true)
     draws.removeAll(keepingCapacity: true)
     displays.removeAll(keepingCapacity: true)
+    fires.removeAll(keepingCapacity: true)
+    unchangedFires.removeAll(keepingCapacity: true)
   }
 }
 

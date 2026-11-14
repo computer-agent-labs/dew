@@ -1,6 +1,7 @@
 import AppKit
 import DewCore
 import Observation
+import ObjectiveC
 
 /// What replaces SwiftUI's update loop in the twin: a view reads the state it shows
 /// inside `read`; when any of it changes, `changed` runs once, later in the same run-loop turn, before AppKit lays out
@@ -15,12 +16,41 @@ final class TwinObservation {
   private var motion: Animation?
   /// The changing transaction's flags, while `changed` runs (`TwinMotion.flags` at the time of the change).
   private(set) var flags: TwinMotion.Flags = []
+  /// Where it was made (`DEW_TWIN_COUNTS=1` counts its fires by it).
+  private let site: String
+  /// For `init(value:…)`: whether what it reads changed since `changed` last ran (nil: always run).
+  private let isNew: (() -> Bool)?
 
   /// Starts observing: `read` runs now (registering what it reads), `changed` doesn't.
-  init(read: @escaping @MainActor () -> Void, changed: @escaping @MainActor (Animation?) -> Void) {
+  init(read: @escaping @MainActor () -> Void, changed: @escaping @MainActor (Animation?) -> Void,
+       fileID: String = #fileID, line: Int = #line) {
     self.read = read
     self.changed = changed
+    site = Self.site(fileID, line)
+    isNew = nil
     track()
+  }
+
+  /// Observes `value` and runs `changed` only when it's different from what it was the last time (`.onChange(of:)`):
+  /// an observation fires on every write of what it read, a write of the same value too (a page re-measuring the same
+  /// colours or title while it runs), and each fire otherwise laid its view out again.
+  init<Value: Equatable>(value: @escaping @MainActor () -> Value, changed: @escaping @MainActor (Animation?) -> Void,
+                         fileID: String = #fileID, line: Int = #line) {
+    var last = value()
+    self.read = { _ = value() }
+    self.changed = changed
+    site = Self.site(fileID, line)
+    isNew = {
+      let now = value()
+      guard now != last else { return false }
+      last = now
+      return true
+    }
+    track()
+  }
+
+  private static func site(_ fileID: String, _ line: Int) -> String {
+    "\((fileID as NSString).lastPathComponent.replacingOccurrences(of: ".swift", with: "")):\(line)"
   }
 
   func cancel() { cancelled = true }
@@ -49,6 +79,13 @@ final class TwinObservation {
     let motion = self.motion
     self.motion = nil
     track()
+    if TwinCounts.isOn { TwinCounts.fires[site, default: 0] += 1 }
+    // Unchanged (a write of the same value): nothing to redo.
+    if let isNew, !isNew() {
+      flags = []
+      if TwinCounts.isOn { TwinCounts.unchangedFires[site, default: 0] += 1 }
+      return
+    }
     changed(motion)
     flags = []
   }
@@ -88,3 +125,47 @@ final class TwinUpdateCycle {
     }
   }
 }
+
+/// What a view read, compared as a whole (for `TwinObservation(value:…)`): values by `==`, objects by identity (`same`).
+struct TwinReads: Equatable {
+  private var values: [any Equatable] = []
+
+  mutating func add<T: Equatable>(_ value: T) { values.append(value) }
+  /// An object by identity (a tab, a workspace): another one with the same fields is still another one; one freed
+  /// since reads as different (a new one at its address isn't it).
+  mutating func same(_ object: AnyObject?) { values.append(Same(object)) }
+
+  private struct Same: Equatable {
+    weak var object: AnyObject?
+    let isNil: Bool
+    init(_ object: AnyObject?) { self.object = object; isNil = object == nil }
+    static func == (lhs: Same, rhs: Same) -> Bool {
+      if lhs.isNil || rhs.isNil { return lhs.isNil && rhs.isNil }
+      guard let a = lhs.object, let b = rhs.object else { return false }
+      return a === b
+    }
+  }
+
+  static func == (lhs: TwinReads, rhs: TwinReads) -> Bool {
+    guard lhs.values.count == rhs.values.count else { return false }
+    for (a, b) in zip(lhs.values, rhs.values) where !equal(a, b) { return false }
+    return true
+  }
+
+  private static func equal(_ a: any Equatable, _ b: any Equatable) -> Bool {
+    func open<T: Equatable>(_ x: T) -> Bool { (b as? T) == x }
+    return open(a)
+  }
+}
+
+extension NSTextField {
+  /// Sets `text` only when it's another than the one last set this way: setting a field's words, the same ones too,
+  /// lays the window out again (a downloads row on every progress tick).
+  func setIfChanged(_ text: NSAttributedString) {
+    if let last = objc_getAssociatedObject(self, &twinLastTextKey) as? NSAttributedString, last.isEqual(to: text) { return }
+    objc_setAssociatedObject(self, &twinLastTextKey, text, .OBJC_ASSOCIATION_RETAIN)
+    attributedStringValue = text
+  }
+}
+
+nonisolated(unsafe) private var twinLastTextKey: UInt8 = 0

@@ -184,7 +184,7 @@ final class TwinSlowPageOverlay: NSView {
   }
 
   /// The message in the middle of the area below `topInset` (the band), 20 pt in.
-  var topInset: CGFloat = 0 { didSet { needsLayout = true } }
+  var topInset: CGFloat = 0 { didSet { if topInset != oldValue { needsLayout = true } } }
 
   override func layout() {
     super.layout()

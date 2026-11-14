@@ -16,7 +16,7 @@ final class TwinPageTroubleOverlay: NSView {
   private var cardShadow = TwinCardShadow()
   private var shown: PageTrouble?
   private var observation: TwinObservation?
-  var topInset: CGFloat = 0 { didSet { needsLayout = true } }
+  var topInset: CGFloat = 0 { didSet { if topInset != oldValue { needsLayout = true } } }
 
   init(app: AppState, tab: BrowserTab) {
     self.app = app

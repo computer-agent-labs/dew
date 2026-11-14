@@ -8,12 +8,12 @@ import DewCore
 @MainActor
 final class TwinPanelGlass: NSView {
   private let app: AppState
-  var cornerRadius: CGFloat = 14 { didSet { needsLayout = true } }
-  var rimInset: CGFloat = 0 { didSet { needsLayout = true } }
+  var cornerRadius: CGFloat = 14 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
+  var rimInset: CGFloat = 0 { didSet { if rimInset != oldValue { needsLayout = true } } }
   /// The colour inside the glass instead of the theme's frame colour (the sign-in card's: the static background).
-  var fillColor: NSColor? { didSet { needsLayout = true } }
+  var fillColor: NSColor? { didSet { if fillColor != oldValue { needsLayout = true } } }
   /// Without the rim (`PageFrost`: the frame's glass over a stuck page, a plain rectangle).
-  var showsRim = true { didSet { needsLayout = true } }
+  var showsRim = true { didSet { if showsRim != oldValue { needsLayout = true } } }
   private let fill = NSView()
   /// The view the glass's fill is: what's drawn over it blends with the fill, as SwiftUI's views over a `PanelGlass` do.
   var contentView: NSView { fill }
@@ -22,6 +22,12 @@ final class TwinPanelGlass: NSView {
   private let lightRim = TwinStillGradientLayer()
   private let lightRimMask = TwinStillShapeLayer()
   private var observation: TwinObservation?
+
+  /// A colour equal across appearances (a dynamic one) resolves again in the new one: its setter compares first.
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
 
   init(app: AppState) {
     self.app = app

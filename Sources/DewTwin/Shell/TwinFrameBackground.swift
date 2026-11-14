@@ -61,6 +61,8 @@ final class TwinFrameBackground: NSView {
   private static let bare = ProcessInfo.processInfo.environment["DEW_TWIN_BARE"] == "1"
 
   func update(windowCornerRadius: CGFloat, focusGlass: Bool, motion: Animation?) {
+    // Laid out again only for a change: the root calls this on each of its layouts.
+    let changed = cornerRadius != windowCornerRadius || focusGlass != self.focusGlass || bounds.size != laidSize
     cornerRadius = windowCornerRadius
     if focusGlass != self.focusGlass {
       self.focusGlass = focusGlass
@@ -69,7 +71,7 @@ final class TwinFrameBackground: NSView {
       glassMotion = motion
       glassChanged = true
     }
-    needsLayout = true
+    if changed { needsLayout = true }
   }
 
   private func readInputs() {
@@ -83,8 +85,12 @@ final class TwinFrameBackground: NSView {
     _ = palette.accent
   }
 
+  /// The size it was last laid out at (a window resized lays it out again).
+  private var laidSize = CGSize.zero
+
   override func layout() {
     super.layout()
+    laidSize = bounds.size
     let palette = app.palette
     let dark = ColorMath.isDark(effectiveAppearance)
     if palette.glassFrame, !Self.bare, #available(macOS 26, *) {

@@ -127,24 +127,31 @@ final class TwinPageCard: NSView {
     addSubview(reportLayer)
     addSubview(band)
     addSubview(cover, positioned: .below, relativeTo: band)
-    coverObservation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.app.presentationHold
-      _ = self.app.presentationRevealFades
-      _ = self.app.palette.background
+    coverObservation = TwinObservation(value: { [weak self] in
+      var r = TwinReads()
+      guard let self else { return r }
+      r.add(self.app.presentationHold)
+      r.add(self.app.presentationRevealFades)
+      r.add(self.app.palette.background)
+      return r
     }, changed: { [weak self] _ in self?.updateCover() })
     // Over the page and the band: its own layer on top, above the subviews' layers.
     outline.layer.zPosition = 10
     layer?.addSublayer(outline.layer)
-    observation = TwinObservation(read: { [weak self] in self?.readPage() }, changed: { [weak self] motion in
+    observation = TwinObservation(value: { [weak self] in self?.readPage() ?? TwinReads() }, changed: { [weak self] motion in
       self?.updatePage(animated: motion != nil)
     })
-    bandObservation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.pane == .main ? PaneToolbarTint.main(self.app, palette: self.app.palette) : PaneToolbarTint.side(self.app, palette: self.app.palette)
+    // The band's tint, re-measured from the page while it runs: laid out again only when it's another tint.
+    bandObservation = TwinObservation(value: { [weak self] () -> PaneToolbarTint? in
+      guard let self else { return nil }
+      return self.pane == .main ? PaneToolbarTint.main(self.app, palette: self.app.palette) : PaneToolbarTint.side(self.app, palette: self.app.palette)
     }, changed: { [weak self] _ in self?.updateBand() })
-    edgesObservation = TwinObservation(read: { [weak self] in _ = self?.isTyping; _ = self?.app.palette.accent },
-                                       changed: { [weak self] _ in self?.updateEdges() })
+    edgesObservation = TwinObservation(value: { [weak self] in
+      var r = TwinReads()
+      r.add(self?.isTyping)
+      r.add(self?.app.palette.accent)
+      return r
+    }, changed: { [weak self] _ in self?.updateEdges() })
   }
 
   @available(*, unavailable)
@@ -283,17 +290,26 @@ final class TwinPageCard: NSView {
     updateEdges()
   }
 
-  private func readPage() {
-    guard let tab else { return }
-    _ = tab.isNewPage
-    _ = app.palette.incognito
-    _ = tab.liveState.isFinding
-    _ = tab.liveState.miniWindowID
-    _ = tab.liveState.inFullscreenWindow
-    _ = tab.liveState.loadState.error
-    _ = tab.liveState.pendingDeletion
-    _ = tab.liveState.browserGeneration
-    _ = tab.liveState.trouble == nil
+  /// What the card shows of its page, read (and so observed) and compared as a whole: the same value written again
+  /// (a page running) redoes nothing.
+  private func readPage() -> TwinReads {
+    var r = TwinReads()
+    r.same(tab)
+    guard let tab else { return r }
+    r.add(tab.isNewPage)
+    // The address too (as the old read of `isNewPage` observed it): a settled page going to a native one (dew://…)
+    // changes nothing else here.
+    r.add(tab.url)
+    r.add(tab.isNativePage)
+    r.add(app.palette.incognito)
+    r.add(tab.liveState.isFinding)
+    r.add(tab.liveState.miniWindowID)
+    r.add(tab.liveState.inFullscreenWindow)
+    r.add(tab.liveState.loadState.error)
+    r.add(tab.liveState.pendingDeletion)
+    r.add(tab.liveState.browserGeneration)
+    r.add(tab.liveState.trouble == nil)
+    return r
   }
 
   /// PaneContent's find bar: over the page while it's finding, under the band.
@@ -629,7 +645,9 @@ final class TwinPoppedOutPlaceholder: NSView {
     tint.backgroundColor = (tab.displayInSideView ? NSColor.accentSide : NSColor.accentMain).opacity(0.3).cgColor(in: appearance)
     let color = NSColor.secondaryLabelColor.opacity(hovering ? 0.8 : 0.4)
     let symbol = fullscreen ? (hovering ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") : (hovering ? "pip.exit" : "pip")
-    label.stringValue = fullscreen ? (hovering ? "Exit full screen" : "Playing in full screen") : (hovering ? "Bring back page" : "Page open in mini-window")
+    let words = fullscreen ? (hovering ? "Exit full screen" : "Playing in full screen") : (hovering ? "Bring back page" : "Page open in mini-window")
+    // (Set only when it's different: setting a label's words lays the window out again.)
+    if label.stringValue != words { label.stringValue = words }
     label.textColor = color
     let ls = label.intrinsicContentSize
     var iconSize = CGSize.zero

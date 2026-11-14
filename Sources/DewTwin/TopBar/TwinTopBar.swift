@@ -98,7 +98,7 @@ final class TwinTopBar: NSView {
     dewAgent.action = { [weak app] in app?.commandSystem?.env.run(.toggleAssistant) }
     splitScreen.action = { [weak app] in app?.toggleSplitScreen() }
     laidFullScreen = app.isFullScreen
-    observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in
+    observation = TwinObservation(value: { [weak self] in self?.readState() ?? TwinReads() }, changed: { [weak self] _ in
       guard let self else { return }
       // `.animationWrapper(.fastSnap, value: app.isFullScreen)` (the strip's and the left segment's): full screen taking the
       // stoplights away or bringing them back, the buttons after them and the page's row glide (TwinPanelHeader's too).
@@ -186,24 +186,28 @@ final class TwinTopBar: NSView {
     }
   }
 
-  private func readState() {
-    _ = app.isFullScreen
-    _ = app.focus.focusMode
-    _ = app.rightPanel.showing
-    _ = app.rightPanel.sideViewType
-    _ = app.currentWorkspace == nil
-    _ = app.mainPaneTab?.liveState.isDewAgentRewording
-    _ = app.backend?.ai.isOn(.chat)
-    _ = PaneToolbarTint.main(app, palette: app.palette).ink
-    _ = app.preferences.enableAutoHideTopBar
-    _ = app.focusedTab
-    _ = app.mainPaneTab
-    _ = app.splitScreenShowsSideTab
-    _ = app.downloads.hasDownloads
-    _ = app.downloads.aggregateProgress
-    _ = app.currentWorkspace?.secondaryTabs.isEmpty
-    _ = app.currentWorkspace?.secondaryTab?.id
-    _ = PaneToolbarTint.side(app, palette: app.palette).ink
+  /// What the strip shows, read (and so observed) and compared as a whole: the same value written again (a page's band
+  /// re-measured while it runs) lays nothing out.
+  private func readState() -> TwinReads {
+    var r = TwinReads()
+    r.add(app.isFullScreen)
+    r.add(app.focus.focusMode)
+    r.add(app.rightPanel.showing)
+    r.add(app.rightPanel.sideViewType)
+    r.add(app.currentWorkspace == nil)
+    r.add(app.mainPaneTab?.liveState.isDewAgentRewording)
+    r.add(app.backend?.ai.isOn(.chat))
+    r.add(PaneToolbarTint.main(app, palette: app.palette).ink)
+    r.add(app.preferences.enableAutoHideTopBar)
+    r.same(app.focusedTab)
+    r.same(app.mainPaneTab)
+    r.add(app.splitScreenShowsSideTab)
+    r.add(app.downloads.hasDownloads)
+    r.add(app.downloads.aggregateProgress)
+    r.add(app.currentWorkspace?.secondaryTabs.isEmpty)
+    r.add(app.currentWorkspace?.secondaryTab?.id)
+    r.add(PaneToolbarTint.side(app, palette: app.palette).ink)
+    return r
   }
 
   /// The row's top in the strip (TopBarView's `rowTop`).

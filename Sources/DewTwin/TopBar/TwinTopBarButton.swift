@@ -8,7 +8,7 @@ import DewCore
 @MainActor
 final class TwinTopBarButton: NSView {
   var action: (() -> Void)?
-  var isEnabled = true { didSet { updateLook(animated: false); if isEnabled != oldValue { TwinPointer.refresh(self) } } }
+  var isEnabled = true { didSet { if isEnabled != oldValue { updateLook(animated: false); TwinPointer.refresh(self) } } }
 
   /// Out of the accessibility tree while it isn't drawn, as SwiftUI leaves a view at opacity 0 out.
   override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
@@ -33,7 +33,7 @@ final class TwinTopBarButton: NSView {
   private let bar = TwinStillLayer()
   /// A 25 × 2 pt capsule 2 pt under the glyph, grey at 40 %, filled to `progress` in `progressTint`; nil: none.
   var progress: Double? { didSet { if progress != oldValue { needsLayout = true } } }
-  var progressTint: NSColor = .controlAccentColor { didSet { needsLayout = true } }
+  var progressTint: NSColor = .controlAccentColor { didSet { if progressTint != oldValue { needsLayout = true } } }
   private var glyphSize = CGSize(width: 16, height: 16)
   private var hovering = false
   private var tracking: NSTrackingArea?

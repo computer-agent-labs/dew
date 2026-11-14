@@ -52,10 +52,10 @@ final class TwinTitlePill: NSView {
   /// shows the sidebar.
   private let breadcrumb = TwinBreadcrumb()
   /// The workspace breadcrumb may show (the main row's; never the side page's).
-  var showsWorkspace = true { didSet { needsLayout = true } }
+  var showsWorkspace = true { didSet { if showsWorkspace != oldValue { needsLayout = true } } }
   /// A mini-window's pill (`MiniWindowHeaderView`): the breadcrumb always (with `showsWorkspace`), no focus indicator,
   /// and a fill under the title while it's hovered (6 %, 10 % held).
-  var miniWindow = false { didSet { needsLayout = true } }
+  var miniWindow = false { didSet { if miniWindow != oldValue { needsLayout = true } } }
   private let hoverFill = TwinStillShapeLayer()
   /// The mini-window's Done hovered: the title struck through (primary at 70 %).
   var strikethrough = false { didSet { if strikethrough != oldValue { needsLayout = true } } }
@@ -131,7 +131,7 @@ final class TwinTitlePill: NSView {
   private func observe() {
     observation?.cancel()
     laidCanGoBack = tab?.liveState.canGoBack
-    observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in
+    observation = TwinObservation(value: { [weak self] in self?.readState() ?? TwinReads() }, changed: { [weak self] _ in
       guard let self else { return }
       // `TopBarNavigation.animationWrapper(.interactiveSpring(), value: tab.liveState.canGoBack)`: back coming or going
       // moves the pill's insides (the title re-centring) on that spring, and back / forward scale and fade in.
@@ -178,33 +178,38 @@ final class TwinTitlePill: NSView {
     needsLayout = true
   }
 
-  private func readState() {
-    guard let tab else { return }
-    _ = tab.userFacingTitle
-    _ = tab.url
-    _ = tab.liveState.canGoForward
-    _ = tab.liveState.canGoBack
-    _ = app.runtime.canGoBack(tab)
-    _ = tab.liveState.displaysLoading
-    _ = tab.liveState.isEditableFocused
-    _ = tab.workspace?.liveState.focusedOn
-    _ = app.splitScreenShowsSideTab
-    _ = app.preferences.showURLInTitleBar
-    _ = side ? app.palette.accentAlt : app.palette.accent
-    _ = app.layout.leftPanelFloatingEnabled
-    _ = app.focus.focusModeCache
-    _ = tab.workspace?.title
-    _ = tab.workspace?.workspaceIcon
-    _ = tab.liveState.pageReport == nil
-    _ = tab.isNativePage
-    _ = app.backend?.ai.isOn(.summaries)
-    _ = tab.liveState.hasVideo
-    _ = tab.liveState.isInPictureInPicture
-    _ = app.passwords?.showsKeyButton(tabID: tab.id)
-    _ = tab.liveState.pageLanguage
-    _ = tab.liveState.isDewAgentRewording
-    _ = app.layout.showingTranslatorPopover
-    _ = tab.url?.host()  // the site's settings popover closes on another site
+  /// What the pill shows, read (and so observed) and compared as a whole: a page writing the same title, address or
+  /// loading state again while it runs lays nothing out.
+  private func readState() -> TwinReads {
+    var r = TwinReads()
+    r.same(tab)
+    guard let tab else { return r }
+    r.add(tab.userFacingTitle)
+    r.add(tab.url)
+    r.add(tab.liveState.canGoForward)
+    r.add(tab.liveState.canGoBack)
+    r.add(app.runtime.canGoBack(tab))
+    r.add(tab.liveState.displaysLoading)
+    r.add(tab.liveState.isEditableFocused)
+    r.add(tab.workspace?.liveState.focusedOn)
+    r.add(app.splitScreenShowsSideTab)
+    r.add(app.preferences.showURLInTitleBar)
+    r.add(side ? app.palette.accentAlt : app.palette.accent)
+    r.add(app.layout.leftPanelFloatingEnabled)
+    r.add(app.focus.focusModeCache)
+    r.add(tab.workspace?.title)
+    r.add(tab.workspace?.workspaceIcon)
+    r.add(tab.liveState.pageReport == nil)
+    r.add(tab.isNativePage)
+    r.add(app.backend?.ai.isOn(.summaries))
+    r.add(tab.liveState.hasVideo)
+    r.add(tab.liveState.isInPictureInPicture)
+    r.add(app.passwords?.showsKeyButton(tabID: tab.id))
+    r.add(tab.liveState.pageLanguage)
+    r.add(tab.liveState.isDewAgentRewording)
+    r.add(app.layout.showingTranslatorPopover)
+    r.add(tab.url?.host())  // the site's settings popover closes on another site
+    return r
   }
 
   /// TitleBarPill's `showsSummaryButton`: not in a mini-window, not on a private page (its incognito tag's place); a
@@ -701,7 +706,7 @@ final class TwinPillIconButton: NSView {
   var action: (() -> Void)?
   var symbol: String { didSet { if symbol != oldValue { needsLayout = true } } }
   var ink: ToolbarInk? { didSet { if ink != oldValue { needsLayout = true } } }
-  var accent: NSColor = .accentMain { didSet { needsLayout = true } }
+  var accent: NSColor = .accentMain { didSet { if accent != oldValue { needsLayout = true } } }
   /// In the accent at rest too (`TitleBarIconButton.highlighted`: the translator).
   var highlighted = false { didSet { if highlighted != oldValue { needsLayout = true } } }
   private let glyph = TwinStillLayer()
@@ -831,7 +836,8 @@ final class TwinBreadcrumb: NSView {
       icon.contentsScale = scale
       icon.frame = drawn.frame
     }
-    name.stringValue = workspace.title ?? ""
+    // (Set only when it's different: setting a label's words lays the window out again.)
+    if name.stringValue != workspace.title ?? "" { name.stringValue = workspace.title ?? "" }
     name.textColor = ink
     slash.textColor = ink
     setAccessibilityLabel(workspace.title ?? "")

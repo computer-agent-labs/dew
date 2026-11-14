@@ -13,9 +13,15 @@ class TwinStandardButton: NSView {
 
   /// Out of the accessibility tree while it isn't drawn, as SwiftUI leaves a view at opacity 0 out.
   override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
-  var color: NSColor = .clear { didSet { needsLayout = true } }
+  var color: NSColor = .clear { didSet { if color != oldValue { needsLayout = true } } }
+
+  /// A colour equal across appearances (a dynamic one) resolves again in the new one: its setter compares first.
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
   /// The hover fill instead of `color` a step lighter (`StandardButtonStyle.hoveredColor`); pressed, it a step lighter.
-  var hoveredColor: NSColor? { didSet { needsLayout = true } }
+  var hoveredColor: NSColor? { didSet { if hoveredColor != oldValue { needsLayout = true } } }
   var radius: CGFloat = 5 { didSet { layer?.cornerRadius = radius } }
   var scaleAmount: CGFloat? = 0.97
   /// The press shrinks the content only (`.content`), else the whole button.
@@ -478,7 +484,7 @@ final class TwinDownloadsSide: NSView {
       if entry.state == .cancelled {
         nameText.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: NSRange(location: 0, length: nameText.length))
       }
-      name.attributedStringValue = nameText
+      name.setIfChanged(nameText)
       let ns = name.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude))
       var detailText: NSAttributedString
       if entry.danger != .none, entry.isActive {
@@ -493,7 +499,7 @@ final class TwinDownloadsSide: NSView {
         detailText = NSAttributedString(string: RelativeTimeCopy.string(for: entry.startedAt),
                                         attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor])
       }
-      detail.attributedStringValue = detailText
+      detail.setIfChanged(detailText)
       let ds = detail.intrinsicContentSize
       let textHeight = ns.height + ds.height
       let rowHeight = max(40, textHeight)
