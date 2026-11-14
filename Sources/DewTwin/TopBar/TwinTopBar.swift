@@ -207,6 +207,8 @@ final class TwinTopBar: NSView {
     r.add(app.currentWorkspace?.secondaryTabs.isEmpty)
     r.add(app.currentWorkspace?.secondaryTab?.id)
     r.add(PaneToolbarTint.side(app, palette: app.palette).ink)
+    // The downloads bar's tint (a Magic page's accent can change with the bands' ink the same).
+    r.add(app.palette.accent)
     return r
   }
 
@@ -262,6 +264,8 @@ final class TwinTopBar: NSView {
 
   override func layout() {
     super.layout()
+    // What it lays out from now is what it shows (`TwinObservation.resync`).
+    defer { observation?.resync() }
     guard let geometry else { return }
     let rowTop = Self.rowTop(geometry)
     let rowHeight = Metrics.topBarRowHeight

@@ -444,7 +444,9 @@ final class TwinDownloadsSide: NSView {
     }
 
     private func button(_ b: NSButton, _ text: String, color: NSColor) {
-      b.attributedTitle = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: color])
+      let title = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: color])
+      // (Set only when it's different: a title set again lays the row out again, on every other download's tick.)
+      if !b.attributedTitle.isEqual(to: title) { b.attributedTitle = title }
     }
 
     @discardableResult

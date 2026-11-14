@@ -247,6 +247,8 @@ final class TwinTitlePill: NSView {
 
   override func layout() {
     super.layout()
+    // What it lays out from now is what it shows (`TwinObservation.resync`).
+    defer { observation?.resync() }
     closeSitePopoverIfMoved()
     guard let tab else { return }
     let height = bounds.height

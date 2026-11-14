@@ -20,6 +20,8 @@ final class TwinObservation {
   private let site: String
   /// For `init(value:…)`: whether what it reads changed since `changed` last ran (nil: always run).
   private let isNew: (() -> Bool)?
+  /// For `init(value:…)`: takes what it reads now as what the view shows (`resync`).
+  private let take: (() -> Void)?
 
   /// Starts observing: `read` runs now (registering what it reads), `changed` doesn't.
   init(read: @escaping @MainActor () -> Void, changed: @escaping @MainActor (Animation?) -> Void,
@@ -28,6 +30,7 @@ final class TwinObservation {
     self.changed = changed
     site = Self.site(fileID, line)
     isNew = nil
+    take = nil
     track()
   }
 
@@ -46,8 +49,14 @@ final class TwinObservation {
       last = now
       return true
     }
+    take = { last = value() }
     track()
   }
+
+  /// For `init(value:…)`: the view has just laid itself out from the state as it is now (a layout forced mid-turn), so
+  /// that's the value to compare the next change with: a value that went A → B → A in one turn with the view laid out at
+  /// B otherwise compared A with A at the turn's end and left the view at B.
+  func resync() { take?() }
 
   private static func site(_ fileID: String, _ line: Int) -> String {
     "\((fileID as NSString).lastPathComponent.replacingOccurrences(of: ".swift", with: "")):\(line)"

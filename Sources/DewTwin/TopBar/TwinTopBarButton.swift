@@ -107,6 +107,8 @@ final class TwinTopBarButton: NSView {
     super.viewDidChangeEffectiveAppearance()
     // A move to a band of the other scheme under a shell change fades on its curve, as its ink would (LayerSymbol).
     updateLook(animated: changeMotion != nil)
+    // The progress bar's tint resolves again in the new appearance (`progressTint` compares first).
+    needsLayout = true
   }
 
   override func viewDidChangeBackingProperties() {

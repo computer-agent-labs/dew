@@ -288,6 +288,8 @@ final class TwinPageCard: NSView {
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     updateEdges()
+    // The cover's colour (the palette's, compared by equality) resolves again in the new appearance.
+    updateCover()
   }
 
   /// What the card shows of its page, read (and so observed) and compared as a whole: the same value written again
@@ -297,9 +299,8 @@ final class TwinPageCard: NSView {
     r.same(tab)
     guard let tab else { return r }
     r.add(tab.isNewPage)
-    // The address too (as the old read of `isNewPage` observed it): a settled page going to a native one (dew://…)
-    // changes nothing else here.
-    r.add(tab.url)
+    // A settled page going to a native one (dew://…) changes nothing else here (its address alone, a pushState, isn't
+    // read by `updatePage`).
     r.add(tab.isNativePage)
     r.add(app.palette.incognito)
     r.add(tab.liveState.isFinding)
@@ -483,6 +484,8 @@ final class TwinPageCard: NSView {
 
   /// BrowserHostView's `updateBrowser`.
   private func updatePage(animated: Bool) {
+    // What it shows from now is what it compares the next change with (`TwinObservation.resync`).
+    defer { observation?.resync() }
     updateGeneration &+= 1
     let generation = updateGeneration
     container.layer?.cornerRadius = contentRadius

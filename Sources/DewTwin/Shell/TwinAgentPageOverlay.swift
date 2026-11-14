@@ -423,7 +423,7 @@ final class TwinAgentGlass: NSView {
     tint.zPosition = 4
     layer?.insertSublayer(emboss.shadow, at: 0)
     layer?.addSublayer(emboss.light)
-    observation = TwinObservation(read: { [weak self] in _ = self?.palette.background }, changed: { [weak self] _ in self?.needsLayout = true })
+    observation = TwinObservation(value: { [weak self] in self?.palette.background }, changed: { [weak self] _ in self?.needsLayout = true })
   }
 
   @available(*, unavailable)
