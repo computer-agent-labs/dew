@@ -395,7 +395,8 @@ final class TwinExtensionsManager: NSView {
       self.app = app
       self.system = system
       super.init(frame: .zero)
-      observation = TwinObservation(read: { [weak self] in _ = self?.snapshot() }, changed: { [weak self] _ in self?.rebuild() })
+      // Rebuilt only when what it shows is different (a write of the same record, as Add on the folders page saves, isn't).
+      observation = TwinObservation(value: { [weak self] in self?.snapshot() }, changed: { [weak self] _ in self?.rebuild() })
       rebuild()
     }
 
@@ -415,6 +416,10 @@ final class TwinExtensionsManager: NSView {
       var ownProfile: Bool
       var pinned: [String]
       var names: [String]
+      var unpacked: [String]
+      var unpackedToAdd: Int
+      /// The workspace zone's tint, taken when it's made.
+      var accent: NSColor
     }
 
     private func snapshot() -> Snapshot {
@@ -429,7 +434,10 @@ final class TwinExtensionsManager: NSView {
                       disabled: model.disabled(in: workspaceID).map(\.id), workspaceID: workspaceID, workspaceTitle: workspace?.title,
                       workspaceIcon: workspace?.icon, ownProfile: workspace?.hasOwnProfile == true,
                       pinned: model.pinnedExtensions(in: workspaceID).map(\.id),
-                      names: model.installed.map { "\($0.id)|\($0.name)|\($0.needsPermissionApproval)|\($0.version)" })
+                      names: model.installed.map {
+                        "\($0.id)|\($0.name)|\($0.needsPermissionApproval)|\($0.version)|\($0.optionsURL?.absoluteString ?? "")"
+                      },
+                      unpacked: system.unpackedRecord.entries.map(\.id), unpackedToAdd: system.unpackedToAdd, accent: app.palette.accent)
     }
 
     private var keycaps: (CommandID) -> [String] { { [weak self] in self?.system.env.shortcuts.keycaps(for: $0) ?? [] } }
@@ -506,6 +514,8 @@ final class TwinExtensionsManager: NSView {
         title?.keys = on ? self?.keycaps(.toggleExtensionsManager) ?? [] : []
       }
       add(group)
+      // "From folders on your Mac · n", once an import found any (`unpackedRow`).
+      if !system.unpackedRecord.entries.isEmpty { add(SectionGroup([UnpackedRow(app: app, system: system)], spacing: 0)) }
       for case let group as SectionGroup in parts {
         for case let zone as DropZone in group.items {
           zone.over = dragOver == zone.target
@@ -589,6 +599,96 @@ final class TwinExtensionsManager: NSView {
     }
   }
 
+  /// "From folders on your Mac · 2" (`unpackedRow`): a plain button (no pressed look, the arrow), 34 pt tall, on the
+  /// background highlighted (low) with 8 pt smooth corners, 12 pt in: the folder (body, secondary), 8 pt, the words
+  /// (medium, taking the rest, on two lines in a narrow panel), how many aren't in Dew yet (semibold, secondary, while
+  /// any), 8 pt, the chevron (caption bold, secondary). It opens the page.
+  final class UnpackedRow: NSView {
+    static let height: CGFloat = 34
+    private let app: AppState
+    private let system: ExtensionsSystem
+    private let folder = TwinStillLayer()
+    private let chevron = TwinStillLayer()
+    private let title = twinG3Label("From folders on your Mac", font: .systemFont(ofSize: 13, weight: .medium), lines: 2)
+    private let count = twinG3Label("", font: .systemFont(ofSize: 13, weight: .semibold), color: .secondaryLabelColor, lines: 1)
+    private let toAdd: Int
+    private var observation: TwinObservation?
+
+    init(app: AppState, system: ExtensionsSystem) {
+      self.app = app
+      self.system = system
+      toAdd = system.unpackedToAdd
+      super.init(frame: .zero)
+      wantsLayer = true
+      layer?.cornerRadius = 8
+      layer?.cornerCurve = .continuous
+      for sub in [folder, chevron] { layer?.addSublayer(sub) }
+      count.stringValue = "\(toAdd)"
+      count.isHidden = toAdd == 0
+      // The row's 34 pt fit two lines; a third is cut, as today's Text is in its fixed height.
+      title.lineBreakMode = .byWordWrapping
+      title.cell?.truncatesLastVisibleLine = true
+      // Its fill follows the theme (a palette change doesn't lay the row out again by itself).
+      observation = TwinObservation(value: { [weak self] in self?.app.palette.background }, changed: { [weak self] _ in self?.needsLayout = true })
+      for view in [title, count] { addSubview(view) }
+      setAccessibilityElement(true)
+      setAccessibilityRole(.button)
+      setAccessibilityLabel(toAdd > 0 ? "From folders on your Mac, \(toAdd) to add" : "From folders on your Mac")
+      E2EViewFramesTwin.tag(self, "extensions.unpacked")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override func accessibilityChildren() -> [Any]? { [] }
+    override func accessibilityPerformPress() -> Bool { system.openUnpackedExtensionsPage(); return true }
+    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+      if bounds.contains(convert(event.locationInWindow, from: nil)) { system.openUnpackedExtensionsPage() }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      needsLayout = true
+    }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let scale = window?.backingScaleFactor ?? 2
+      layer?.backgroundColor = app.palette.background.highlighted(.low).cgColor(in: appearance)
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      var x: CGFloat = 12
+      if let g = TwinSymbols.image("folder.fill", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+        folder.contents = g.image
+        folder.contentsScale = g.scale
+        folder.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+        x += g.size.width + 8
+      }
+      var right = bounds.width - 12
+      if let g = TwinSymbols.image("chevron.right", pointSize: 10, weight: .bold, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
+        chevron.contents = g.image
+        chevron.contentsScale = g.scale
+        chevron.frame = CGRect(x: right - g.size.width, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+        right -= g.size.width + 8
+      }
+      CATransaction.commit()
+      // The labels' cells draw 2 pt in from each side: their frames reach 2 pt past the text's edges.
+      if !count.isHidden {
+        let size = count.intrinsicContentSize
+        count.frame = CGRect(x: right - size.width + 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+        right -= size.width - 4 + 8
+      }
+      let width = max(0, right - x)
+      title.preferredMaxLayoutWidth = width
+      let h = min(bounds.height, ceil(title.intrinsicContentSize.height))
+      title.frame = CGRect(x: x - 2, y: (bounds.height - h) / 2, width: width + 4, height: h)
+    }
+  }
+
   /// A section's views stacked `spacing` apart, its ⌘-hover reported (`.cmdHover`).
   final class SectionGroup: NSView {
     let items: [NSView]
@@ -613,6 +713,7 @@ final class TwinExtensionsManager: NSView {
       if let title = item as? SectionTitle { return title.height }
       if let tile = item as? TwinExtensionManagerTile { return tile.height(width: width) }
       if let inset = item as? TwinG3Inset { return inset.height(width: width) }
+      if item is UnpackedRow { return UnpackedRow.height }
       return item.fittingSize.height
     }
 
