@@ -691,6 +691,21 @@ final class CommandTrackSuites: E2ESuiteProvider {
             fallback()
           }
         }
+        /// The pinned icon, clicked as a person does. The title row's ⋯ comes in while the row is hovered, and the pinned
+        /// icons move over for it (2026-11-10), so the pointer reaches the row first and the click goes where the
+        /// icon is then: clicked where it was before the hover, it lands on the ⋯ (failing on main, 2026-11-13).
+        @MainActor func clickPinnedIcon() async throws {
+          guard ctx.canUseRealInput(w) else { extensions.togglePopup(probe.id); return }
+          let before = try ctx.unwrap(E2EViewFrames.frame(pinnedIconID, in: w), "the pinned icon on screen")
+          await E2EInput.hover(to: NSPoint(x: before.midX, y: before.midY), in: w)
+          // Up to a second for the ⋯ to come in with the icon beside it; the click then goes wherever the icon is.
+          for _ in 0..<50 {
+            if let more = E2EViewFrames.frame("workspaceTitle.more", in: w), let icon = E2EViewFrames.frame(pinnedIconID, in: w),
+               icon.maxX <= more.minX + 1 { break }
+            await ctx.sleep(0.02)
+          }
+          try await click(pinnedIconID) { extensions.togglePopup(probe.id) }
+        }
 
         try await ctx.step("pin / unpin / pin with the tile's pin button → title-row icon follows") {
           for pinned in [true, false, true] {
@@ -720,7 +735,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           system.env.context.toggleSideView(.extensions)   // close the manager
           try await ctx.waitUntil("manager closed", timeout: 5) { !app.rightPanel.showing }
           await f.clearReport("ext.popup")
-          try await click(pinnedIconID) { extensions.togglePopup(probe.id) }
+          try await clickPinnedIcon()
           try await ctx.waitUntil("popover open", timeout: 10) { extensions.popup?.placement == .anchored && extensions.popup?.handle != nil }
           try await ctx.waitUntil("popover hangs from the pinned icon", timeout: 5) { popoverHangsFromIcon() }
           let card = E2EViewFrames.frame("extension.popover", in: w)
@@ -752,7 +767,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expect(extensions.popup?.handle === handle, "still the same page")
           let back = try await ctx.js(handle, "document.getElementById('q').value")
           ctx.expectEqual(back.string, "kept", "what was typed still stays")
-          try await click(pinnedIconID) { extensions.togglePopup(probe.id) }
+          try await clickPinnedIcon()
           try await ctx.waitUntil("a second click on the icon closes the popover", timeout: 5) { extensions.popup == nil }
         }
 
