@@ -1,6 +1,7 @@
 """The Python that scripts/run-e2e.sh runs must work on Python 3.9: the test Macs have 3.9 and get no other.
 
-Run with any Python 3.9 or newer: python3 Tests/E2E/tools/test-e2e-tools-python39.py"""
+Run it with Python 3.9 itself, which is /usr/bin/python3 on a Mac: a newer Python cannot refuse everything that 3.9
+lacks (it still accepts its own f-string forms).   /usr/bin/python3 Tests/E2E/tools/test-e2e-tools-python39.py"""
 import ast
 import hashlib
 import json
@@ -17,6 +18,8 @@ TOOLS = Path(__file__).resolve().parent
 ROOT = TOOLS.parents[2]
 # Every Python file scripts/run-e2e.sh starts. A new one belongs in this list.
 ON_THE_E2E_PATH = ['build-manifest.py', 'check-process-drain.py', 'profile-leak-check.py']
+# How often each script on the path names python3: the three tools, and the one inline script. A new use shows up here.
+PYTHON_USES = {'scripts/run-e2e.sh': 3, 'scripts/e2e-background.sh': 1, 'scripts/with-gui-lock.sh': 0}
 # Names that do not exist in Python 3.9's standard library.
 NEWER_THAN_39 = re.compile(r'\b(file_digest|tomllib|pairwise|bit_count|datetime\.UTC|ExceptionGroup|TaskGroup|strict=)')
 
@@ -33,6 +36,10 @@ class RunsOnPython39(unittest.TestCase):
     def test_the_list_matches_run_e2e(self):
         started = set(re.findall(r'python3 "\$ROOT/Tests/E2E/tools/([\w-]+\.py)"', (ROOT / 'scripts/run-e2e.sh').read_text()))
         self.assertEqual(started, set(ON_THE_E2E_PATH))
+        for script, uses in PYTHON_USES.items():
+            with self.subTest(script):
+                self.assertEqual((ROOT / script).read_text().count('python3'), uses,
+                                 'a new use of python3: check it runs on Python 3.9, then add it to this test')
 
     def test_syntax_is_python39(self):
         for name, text in self.sources().items():
@@ -64,7 +71,7 @@ class BuildManifest(unittest.TestCase):
             git = ['git', '-C', str(root), '-c', 'user.name=test', '-c', 'user.email=test@example.invalid']
             subprocess.run(git + ['init', '-q'], check=True)
             subprocess.run(git + ['add', '.'], check=True)
-            subprocess.run(git + ['commit', '-q', '-m', 'one'], check=True)
+            subprocess.run(git + ['-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'one'], check=True)
             if sys.platform != 'darwin':   # sw_vers exists on a Mac only
                 (tools / 'sw_vers').write_text('#!/bin/sh\necho 0\n')
                 (tools / 'sw_vers').chmod(0o755)
