@@ -63,6 +63,15 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
     return "This workspace is incognito, so its profile can't change and \"\(title)\" can't finish here. Answer in words instead."
   }
 
+  /// The commands a guide Dew Agent writes may run as a step's `open`: ones that only bring something on screen (Lazy
+  /// Search, a Settings section, a workspace's settings, Help), never one that changes anything. Bundled guides are
+  /// reviewed; Dew Agent's are held to this, and to `DewAgentPolicy` on top.
+  public static let showingCommands: Set<String> = [
+    "lazySearch", "lazySearchInSide", "lazySearchHistory", "lazySearchCommands", "editWorkspaceSettings", "showAllWorkspaces",
+    "showShortcutsSettings", "showSiteSearchSettings", "showWebsiteSettings", "showTweaks", "showAccountInformation", "showReports",
+    "showHelp", "showWhatsNew",
+  ]
+
   /// `note` with `{keys:<command>}` as the person's keys (`keys` gives them, nil when the command has none: then the
   /// words in brackets around it go too, "(press {keys:x})" → "").
   public static func note(_ note: String, keys: (String) -> String?) -> String {
@@ -94,8 +103,9 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
   /// What's wrong with the guide in this build, empty when nothing: every anchor is in `UIAnchors.catalogue`, every
   /// command and condition exists, every note fits and has no link. Dew checks a guide before it plays (the bundled ones
   /// in a unit test, so a rename breaks the build, not a guide).
+  /// `writtenByDewAgent`: a guide Dew Agent wrote, whose `open`s must only show something (`showingCommands`).
   @MainActor
-  public func problems(commands: Set<String>, settings: Set<String> = Set(DewSettings.all.map(\.key))) -> [String] {
+  public func problems(commands: Set<String>, settings: Set<String> = Set(DewSettings.all.map(\.key)), writtenByDewAgent: Bool = false) -> [String] {
     var problems: [String] = []
     if steps.isEmpty { problems.append("\(id) has no steps") }
     if steps.count > 6 { problems.append("\(id) has \(steps.count) steps: a guide is 1–6") }
@@ -104,6 +114,9 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
       let anchor = Self.anchor(step.point, front: "00000000-0000-0000-0000-000000000000") ?? step.point
       if UIAnchors.describe(anchor) == nil { problems.append("\(n) points at \(step.point), which isn't in UIAnchors.catalogue") }
       if let open = step.open, !commands.contains(open) { problems.append("\(n) opens \(open), which isn't a command") }
+      if writtenByDewAgent, let open = step.open, !Self.showingCommands.contains(open) || DewAgentPolicy.isPersonOnly(CommandID(open)) {
+        problems.append("\(n) opens \(open): a guide's open only brings something on screen (\(Self.showingCommands.sorted().joined(separator: ", ")))")
+      }
       for command in Self.keysCommands(step.note) where !commands.contains(command) {
         problems.append("\(n)'s note names the keys of \(command), which isn't a command")
       }

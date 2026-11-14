@@ -37,6 +37,11 @@ final class GuidePlayer {
   private var doneAt: Date?
   /// Lazy Search was open at some point during this step (`page.opened` counts only a page opened from it).
   private var sawCommandBar = false
+  /// Ticks since the conditions were last read.
+  private var ticks = 0
+  private struct Drawn: Equatable { var screen: NSRect; var done: Bool; var index: Int }
+  /// What was last drawn, to skip laying out again when nothing changed.
+  private var lastDrawn: Drawn?
   private var windowClosing: NSObjectProtocol?
   /// Where the player drew last (read by the E2E tests): the control's frame on screen, and the card's.
   private(set) var pointedAt: (id: String, screen: NSRect)?
@@ -68,7 +73,9 @@ final class GuidePlayer {
       [weak self] _ in MainActor.assumeIsolated { self?.end() }
     }
     begin(0)
-    timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+    // 30 times a second the box follows its control (it trailed a dragged row at 0.15 s); the conditions are read every
+    // fifth time, as before.
+    timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.tick() }
     }
   }
@@ -89,6 +96,7 @@ final class GuidePlayer {
     release()
     markWindow?.orderOut(nil)
     cardPanel?.orderOut(nil)
+    lastDrawn = nil
     guide = nil
     pointedAt = nil
     doneAt = nil
@@ -172,6 +180,7 @@ final class GuidePlayer {
       markWindow?.orderOut(nil)
       cardPanel?.orderOut(nil)
       pointedAt = nil
+      lastDrawn = nil
       return
     }
     let step = guide.steps[stepIndex]
@@ -180,10 +189,13 @@ final class GuidePlayer {
       else { draw(step) }
       return
     }
-    if case .success(let condition) = GuideCondition.parse(step.until),
-       state().holds(condition, since: start, isShown: { self.locate($0) != nil }) {
-      card.done = true
-      doneAt = Date()
+    ticks += 1
+    if ticks >= 5, case .success(let condition) = GuideCondition.parse(step.until) {
+      ticks = 0
+      if state().holds(condition, since: start, isShown: { self.locate($0) != nil }) {
+        card.done = true
+        doneAt = Date()
+      }
     }
     draw(step)
   }
@@ -203,11 +215,19 @@ final class GuidePlayer {
     if let found {
       missingSince = nil
       card.missing = false
+      // Nothing moved and the card says the same: nothing to lay out again (this runs 30 times a second).
+      let drawn = Drawn(screen: found.screen, done: card.done, index: stepIndex)
+      if drawn == lastDrawn, cardPanel?.isVisible == true, markWindow?.isVisible == true {
+        pointedAt = (found.id, found.screen)
+        return
+      }
+      lastDrawn = drawn
       pointedAt = (found.id, found.screen)
       // The card first: the arrow starts from where it is now.
       layoutCard(near: found.screen)
       showMark(over: found.window, box: found.screen)
     } else {
+      lastDrawn = nil
       pointedAt = nil
       markWindow?.orderOut(nil)
       if missingSince == nil { missingSince = Date() }
