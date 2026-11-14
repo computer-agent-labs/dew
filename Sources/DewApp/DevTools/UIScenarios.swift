@@ -263,7 +263,7 @@ enum UIScenarios {
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
       extlaunch, extlaunchdark, swipechain,
       wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag,
-      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit
+      shelvesempty, shelves, shelvesdark, shelfpicker, shelfpickerdark, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -913,12 +913,12 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(900))
       case .listmodal:
         app.commandSystem?.env.modals.present(.changePreferredColorScheme)
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit:
-        // Shelves: empty; filled, Unsorted's pages at all three ages; the picker on a saved page;
-        // Open on a shelf of 64 pages asking first.
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfpickerdark, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit:
+        // Shelves: empty; filled, Unsorted's pages at all three ages; the picker on a saved page (in
+        // dark too); Open on a shelf of 64 pages asking first.
         guard let env = app.commandSystem?.env else { return }
         DemoContent.clearShelves(app: app)
-        if self == .shelvesdark {
+        if self == .shelvesdark || self == .shelfpickerdark {
           app.preferences.colorScheme = .dark
           app.updatePalette()
         }
@@ -938,7 +938,7 @@ enum UIScenarios {
         case .shelvestophit:
           // A shelved page in Top Hits with its ★ chip.
           env.modals.present(.lazySearch(LazySearchRequest(text: "sourdough")))
-        case .shelfpicker:
+        case .shelfpicker, .shelfpickerdark:
           guard let tab = ws?.primaryTab, let url = tab.url else { return }
           let title = tab.overriddenTitle ?? tab.title ?? ""
           app.library.saveToUnsorted(url: url, title: title)
@@ -1825,7 +1825,7 @@ enum UIScenarios {
         app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfpickerdark, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit:
         while app.modals.current != nil { app.modals.dismiss() }
         if self == .shelfopenedfolder, let ws = app.currentWorkspace, let folder = ws.folders.first(where: { $0.name == "Recipes" }) {
           for page in FolderLayout.pages(in: folder) { ws.removeFromTabs(page) }
@@ -1833,7 +1833,7 @@ enum UIScenarios {
           FolderLayout.normalize(ws)
         }
         DemoContent.clearShelves(app: app)
-        if self == .shelvesdark {
+        if self == .shelvesdark || self == .shelfpickerdark {
           app.preferences.colorScheme = .magic
           app.updatePalette()
         }
