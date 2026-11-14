@@ -259,12 +259,12 @@ if (( ${#PHASE_ARGS} )); then
   exit $?
 fi
 
-TS="$(date +%Y%m%d-%H%M%S)"
-mkdir -p "$ROOT/artifacts/e2e"
 # Where this run's scratch goes; checked before anything is made.
 SCRATCH="${DEW_E2E_SCRATCH_ROOT:-/tmp}"
 [[ -d "$SCRATCH" && -w "$SCRATCH" ]] || { print -u2 -- "DEW_E2E_SCRATCH_ROOT: not a writable folder: $SCRATCH"; exit 2; }
 SCRATCH="${SCRATCH%/}"
+TS="$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$ROOT/artifacts/e2e"
 # Runs can start in the same second: background runs go side by side, from one checkout too.
 DEST="$ROOT/artifacts/e2e/$TS"
 for n in {2..100}; do

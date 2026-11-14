@@ -23,6 +23,7 @@ class ScratchRoot(unittest.TestCase):
     def test_the_default_is_tmp_and_a_bad_root_stops_before_anything_is_made(self):
         self.assertIn('SCRATCH="${DEW_E2E_SCRATCH_ROOT:-/tmp}"', self.text)
         check = self.text.index('[[ -d "$SCRATCH" && -w "$SCRATCH" ]] ||')
+        self.assertLess(check, self.text.index('mkdir -p "$ROOT/artifacts/e2e"'))
         self.assertLess(check, self.text.index('mkdir "$DEST"'))
         self.assertLess(check, self.text.index('mktemp -d'))
         self.assertIn('exit 2', self.text[check:self.text.index('\n', check)])
