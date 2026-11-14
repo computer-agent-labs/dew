@@ -177,9 +177,9 @@ final class TwinWorkspaceSwitcherHUD: NSView {
     private let background = TwinStillLayer()
     private let scroll = NSScrollView()
     let documentView = Flipped()
-    var cornerRadius: CGFloat = 11 { didSet { needsLayout = true } }
-    var fill: CGColor? { didSet { needsLayout = true } }
-    var documentHeight: CGFloat = 0 { didSet { needsLayout = true } }
+    var cornerRadius: CGFloat = 11 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
+    var fill: CGColor? { didSet { if fill != oldValue { needsLayout = true } } }
+    var documentHeight: CGFloat = 0 { didSet { if documentHeight != oldValue { needsLayout = true } } }
 
     override init(frame frameRect: NSRect) {
       super.init(frame: frameRect)

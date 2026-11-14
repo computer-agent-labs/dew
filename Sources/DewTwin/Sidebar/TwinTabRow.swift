@@ -301,7 +301,6 @@ final class TwinTabRow: NSView {
         TwinLayerMotion.set(button.layer!, "opacity", to: shown ? 1 : 0, animation: animation)
         TwinLayerMotion.replace(button.layer!, "transform.translation.x", to: shown ? 0 : 10, animation: animation)
       }
-      button.needsLayout = true
     }
     // The lock at half on a row that isn't active (`LockToggle`'s opacity), easing 0.1 s.
     let lockOpacity: CGFloat = tab.isActiveInTabList(appletOpen: appletOpen) || hovered ? 1 : 0.5

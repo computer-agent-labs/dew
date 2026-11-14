@@ -11,8 +11,8 @@ import DewCore
 final class TwinFavicon: NSView {
   private let app: AppState
   var tab: BrowserTab? { didSet { if tab !== oldValue { observe() } } }
-  var size: CGFloat = 15 { didSet { needsLayout = true } }
-  var cornerRadius: CGFloat = 3.2 { didSet { needsLayout = true } }
+  var size: CGFloat = 15 { didSet { if size != oldValue { needsLayout = true } } }
+  var cornerRadius: CGFloat = 3.2 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   private let imageLayer = TwinStillLayer()
   private let plate = TwinStillLayer()
   private var observation: TwinObservation?

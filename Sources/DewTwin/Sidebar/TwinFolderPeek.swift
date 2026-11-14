@@ -525,7 +525,7 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
     private let favicon: TwinFavicon
     private let title = TwinLabel(labelWithString: "")
     private let subtitle = TwinLabel(labelWithString: "")
-    var isPicked = false { didSet { needsLayout = true } }
+    var isPicked = false { didSet { if isPicked != oldValue { needsLayout = true } } }
     var isHovered = false { didSet { if isHovered != oldValue { needsLayout = true } } }
     var onHover: ((Bool) -> Void)?
     var onClick: (() -> Void)?

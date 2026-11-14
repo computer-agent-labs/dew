@@ -11,10 +11,10 @@ final class TwinEmbossedCard: NSView {
   private var glass: NSView?
   private let chip = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
-  var cornerRadius: CGFloat = Metrics.tabRowCornerRadius { didSet { needsLayout = true } }
+  var cornerRadius: CGFloat = Metrics.tabRowCornerRadius { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   /// A circle's (the restart button's): its accent wash and hover light over the glass.
   private let wash = TwinStillShapeLayer()
-  var washColor: NSColor? { didSet { needsLayout = true } }
+  var washColor: NSColor? { didSet { if washColor != oldValue { needsLayout = true } } }
 
   init(app: AppState) {
     self.app = app

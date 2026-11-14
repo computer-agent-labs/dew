@@ -678,7 +678,7 @@ final class TwinTabActionButton: NSView {
   private var tracking: NSTrackingArea?
 
   /// The glyph's size (`.font(.system(size:, weight: .bold))` on the label; 13 pt by the style).
-  var pointSize: CGFloat = 13 { didSet { needsLayout = true } }
+  var pointSize: CGFloat = 13 { didSet { if pointSize != oldValue { needsLayout = true } } }
   /// The symbol shown (a play button's play / pause).
   var shownSymbol: String { didSet { if shownSymbol != oldValue { needsLayout = true } } }
 
@@ -703,13 +703,21 @@ final class TwinTabActionButton: NSView {
   /// Holds the glyph: its press scale, apart from the glyph's own turn or mirror.
   private let pressLayer = TwinStillLayer()
   /// The glyph mirrored left to right (`scaleEffect(x: -1)`: the pop-in icon).
-  var mirrored = false { didSet { needsLayout = true } }
+  var mirrored = false { didSet { if mirrored != oldValue { needsLayout = true } } }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { isEnabled ? super.hitTest(point) : nil }
+
+  /// Its glyph and hover fill are resolved for the appearance: drawn again when it changes (a row used to lay all its
+  /// buttons out on every layout of its own for this, five buttons a row many times a second while a page runs, in a
+  /// DEW_TWIN_COUNTS run).
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
 
   override func layout() {
     super.layout()
