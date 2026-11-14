@@ -37,4 +37,17 @@ final class ExtensionPermissionMessagesTests: XCTestCase {
     XCTAssertEqual(wanted.filter { !had.contains($0) }, ["Read and change all your data on all websites"])
     XCTAssertEqual(ExtensionPermissionMessages.lines(forManifest: "not json"), [])
   }
+
+  /// One line under an extension's name: a few words for each, two shown, then a count.
+  func testSummaryInAFewWords() {
+    let all = ExtensionPermissionMessages.allSites
+    XCTAssertEqual(ExtensionPermissionMessages.summary([all, "Communicate with cooperating native applications", "Display notifications"]),
+                   "All sites · Native app · +1 more")
+    XCTAssertEqual(ExtensionPermissionMessages.summary(["Read and change your data on example.com and api.example.com"]),
+                   "example.com, api.example.com")
+    XCTAssertEqual(ExtensionPermissionMessages.summary(["Read and change your data on all example.com sites"]), "All example.com sites")
+    XCTAssertEqual(ExtensionPermissionMessages.summary(["Read data you copy and paste", "Modify data you copy and paste"]), "Clipboard",
+                   "the same words once")
+    XCTAssertEqual(ExtensionPermissionMessages.summary([]), "Asks for no special access")
+  }
 }

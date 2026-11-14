@@ -319,6 +319,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     app.services.windows.activate(app)
     // Back from a mini-window (or another app's window): its page is the active tab again, for extensions.
     app.activateFocusedPage()
+    app.windowBecameKey()
   }
 
   func windowDidResignKey(_ notification: Notification) { app.isKeyWindow = false }

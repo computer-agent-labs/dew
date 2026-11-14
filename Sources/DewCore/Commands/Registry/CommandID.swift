@@ -52,6 +52,8 @@ public extension CommandID {
   static let summarizeMainPage: CommandID = "summarizeMainPage"
   static let summarizeSidePage: CommandID = "summarizeSidePage"
   static let copyLinkMainPage: CommandID = "copyLinkMainPage"
+  /// Opens the address on the clipboard as a new page (⌘⌥V).
+  static let pasteLinkAsNewPage: CommandID = "pasteLinkAsNewPage"
   static let copyLinkSidePage: CommandID = "copyLinkSidePage"
   static let moveMainPage: CommandID = "moveMainPage"
   static let moveSidePage: CommandID = "moveSidePage"
@@ -125,6 +127,8 @@ public extension CommandID {
   static let lazySearchNewDocs: CommandID = "lazySearchNewDocs"
 
   // MARK: Navigation
+  static let recentPageNext: CommandID = "recentPageNext"
+  static let recentPagePrevious: CommandID = "recentPagePrevious"
   static let previousPage: CommandID = "previousPage"
   static let nextPage: CommandID = "nextPage"
   static let previousPageInSideView: CommandID = "previousPageInSideView"
@@ -164,18 +168,13 @@ public extension CommandID {
   static let favoriteExtensionsLauncher: CommandID = "favoriteExtensionsLauncher"
   static let toggleExtensionsManager: CommandID = "toggleExtensionsManager"
   static let importUnpackedExtension: CommandID = "importUnpackedExtension"
-  static let assignTag: CommandID = "assignTag"
-  static let assignTagSide: CommandID = "assignTagSide"
+  static let openUnpackedExtensions: CommandID = "openUnpackedExtensions"
 
   // MARK: Shelves
   static let savePage: CommandID = "savePage"
   static let saveSidePage: CommandID = "saveSidePage"
   static let showShelves: CommandID = "showShelves"
-  static let toggleTagsManager: CommandID = "toggleTagsManager"
-  static let chooseEditTag: CommandID = "chooseEditTag"
-  static let createTodoMain: CommandID = "createTodoMain"
-  static let createTodoSide: CommandID = "createTodoSide"
-  static let toggleTodos: CommandID = "toggleTodos"
+  static let searchShelves: CommandID = "searchShelves"
 
   // MARK: Advanced
   static let showInspectorMain: CommandID = "showInspectorMain"
@@ -214,12 +213,16 @@ public extension CommandID {
   static let openFeedbackForm: CommandID = "openFeedbackForm"
   static let suggestIdea: CommandID = "suggestIdea"
   static let askHowTo: CommandID = "askHowTo"
+  static let setUpWithDew: CommandID = "setUpWithDew"
+  static let putBackSetup: CommandID = "putBackSetup"
   static let reportSlow: CommandID = "reportSlow"
   static let showReports: CommandID = "showReports"
   static let toggleCheatSheet: CommandID = "toggleCheatSheet"
   static let restartWalkthrough: CommandID = "restartWalkthrough"
   static let endWalkthrough: CommandID = "endWalkthrough"
   static let showHelp: CommandID = "showHelp"
+  /// The notes of recent updates, as What's New… in the app menu (published builds only).
+  static let showWhatsNew: CommandID = "showWhatsNew"
 
   // MARK: Migration
   static let migrateBrowser: CommandID = "migrateBrowser"
@@ -244,6 +247,10 @@ public extension CommandID {
   static let accountPreferences: CommandID = "accountPreferences"
   static let setDefaultBrowser: CommandID = "setDefaultBrowser"
   static let showWebsiteSettings: CommandID = "showWebsiteSettings"
+  /// Settings › Shortcuts, opened on that tab.
+  static let showShortcutsSettings: CommandID = "showShortcutsSettings"
+  /// Settings › General › Site Search: Lazy Search's keywords, the built-in ones and the person's own.
+  static let showSiteSearchSettings: CommandID = "showSiteSearchSettings"
   /// Settings › Tweaks.
   static let showTweaks: CommandID = "showTweaks"
   /// "Turn off all tweaks", or back on (`BrowserLibrary.tweaksOff`).

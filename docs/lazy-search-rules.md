@@ -1,0 +1,171 @@
+# Lazy Search: what it shows and why
+
+The rules of the command bar after the 2026-11-10 hill climb. Code: `Sources/DewCore/Search/LazySearchOptionsBuilder.swift`
+(what's listed), `LazySearchScoring.swift` (how it's ranked), `LazySearchModel.swift` (keys and modes),
+`Sources/DewApp/Modals/LazySearch.swift` (layout).
+
+## One calm list
+
+The climb tried three layouts (a calm list, scope tabs, a Search/Ask switch). The calm one was picked (2026-11-11):
+the field, the list, nothing else. ⌘ Duplicate, ⌥ Replace and ⇧ Side Page stay in the field, as they always were; there is no
+footer of key hints. Everything else is reached by typing: commands by name (or Tab / ⌘K / "/ " for all of them), Dew Agent
+by asking a question, agents by name, a site's own search by its keyword and Tab.
+
+## Modes
+
+A mode narrows the bar to one thing, and shows as a chip in the field: the selected page row's glass, embossed, tinted
+with what was picked (the site's colour from its icon, the agent's colour, the accent for Dew's own lists, Dew Agent's
+purple for Ask Dew), with its icon. ⌫ on an empty field or a click on the chip leaves it.
+
+| Mode | Keyword + ⇥ | Other ways in | What it lists |
+|---|---|---|---|
+| Site Search | `yt`, `wiki`, `gh`… and your own | its row, or ⇥ on any website's page | what you type, searched on that site |
+| Commands | `/` (or "/ " typed) | Tab on an empty bar, ⌘K | every command, by category |
+| History | — | ⌘Y | visits by day |
+| Agents | `agents` | its row | every agent seen lately: asking, working, idle, stopped; ⌘⏎ Stop / Resume |
+| Ask Dew | `ask`, `dewAgent` | its row | Enter asks about the page in front |
+| One agent | ⇥ on its row | — | asking: what's typed is the reply (Enter: Done), or Can't; its page; Stop / Resume |
+| One web app | its name + ⇥ ("slack"), or ⇥ on a page of it | its row ("Slack ⇥") | the places you've been in it, its search, its actions |
+| Bookmarks | `*`, `bookmarks`, `shelves` | its row, a shelf's or folder's name ("reci" → Recipes ⇥), Search bookmarks in ⌘K | the shelves or folders in it (⏎ or ⇥ steps in, ⌫ back out), then their pages under their place |
+
+Nobody has to know a keyword: typing a mode's name ("youtube", "agen", "ask dew") lists its row under Search. A
+site's or an app's name counts from 3 letters, Dew's own modes from 4: "air" finds Airtable, and "agen" finds Agents. A
+keyword typed in full (3 letters or more: "wiki", "agents", "ask"; and `*`) puts the row first, so Enter or Tab opens
+it. A shelf or folder named comes after the apps and sites, one at most, so a "YouTube" folder never takes Search
+YouTube's place. Not in private browsing, except Commands and Bookmarks: both stay on this Mac (bookmarks are never sent
+anywhere), so nothing typed there leaves it.
+
+**One tab key.** Tab acts on one row, and only that row shows the tab key: the highlighted row when Tab goes somewhere
+from it (a mode row, a page of a web app, any website's page, an agent), else the first row that does. On the empty bar
+it's Commands. Moving the highlight moves the key.
+
+## The empty bar
+
+0. **Paste and go** (only for 5 minutes after you copy something, once): opens the copied link or searches the copied
+   text. The bar only checks that something new was copied; it reads it when you pick the row (macOS asks before an
+   app reads the clipboard). Not in private browsing.
+1. **Agents** (only while one asks you something or is at work, 3 at most), each with its own logo (Claude, Codex, Grok
+   Bot, OpenClaw, Hermes, Muse; others a plain mark): the one asking first, with its question ("Answer" shows its page);
+   the others say what page they're working on ("Show").
+2. **Recent pages** (3): the page you were last on first, so Enter takes you back. The page in front is left out.
+3. **Playing** (pages with sound not already listed).
+4. **Workspaces** (3): the other workspaces, most recently used first.
+5. **Commands** (Tab opens every command; its row has the tab key) and **Customer support** (the Dew team), always.
+
+Each thing shows once. No group names above the rows: each row says its kind on its right ("Recent", "Workspace",
+"Page", "Command", "Agent"), except the highlighted one, which says what Enter does. ⌘K and History keep their group
+names (categories, days): every row there is one kind.
+
+## Typing
+
+Every candidate gets a score on one 0–1000 scale (`LazySearchScoring`):
+
+| Kind | Score |
+|---|---|
+| A typed address (`example.com`, `127.0.0.1:8080`) | 990 |
+| A site the grey completion offers, one you visit (top 40 domains) | 920 (others 870) |
+| A workspace or an agent whose name starts with what's typed (3+ letters) | 905 (2 letters 760) |
+| A mode's keyword typed in full (`wiki`, `agents`, `ask`, `/`) | 930 |
+| A folder named | under 860: its group, never above Search |
+| A command whose name starts with what's typed (3+ letters) | 900; a whole word of it 880; a word start 700; keywords 470 |
+| A page | match (site name 700, title start 660, all words 620, inside a word 380) + use (up to 150) + open 60 + here 15 + saved 15 (on Shelves) + renamed 15 |
+| A saved page (on Shelves, not open) | as a page, saved (+15); at most 40 matches a keystroke, inside words only in the first 3,000; one row per page (an open one is its tab), with its place as a bubble |
+| A page named exactly (every typed word a whole title word, 2 words or 5+ letters) | +120 if it's the only one (+40 if several); an open one +90 more |
+
+- Up to **two rows of different kinds that score 860 or more lead the list, above Search**. Otherwise Search is first.
+- **An open page comes first, from the first letters** (950), as a search box's autofill does: its
+  site from 2 letters, its title's words from 3 (each typed word starting one); the best match (then the most used)
+  leads, a new page (Go to) or a search second. Not the page in front, and not when what's typed names a workspace, an
+  agent or a command outright ("gam" → Gaming, "settings" → Dew Settings): then the page stays just under it.
+- A question or an instruction (3+ words ending in "?", or starting with what / how / why / summarize / translate /
+  compare…) adds **"– Ask Dew about this page"** right under Search: Enter asks Dew in the chat panel, which reads the
+  page. Not in private browsing, with Ask Dew off, or under an extension's keyword. ⌘⏎ on Search still looks it up
+  across the web (a Dew Agent report).
+- Then groups, ordered by their best row: **Pages** (4), **Agents** (3), **Commands** (3), **Workspaces** (2), **Folders** (3). (Tags went when they became shelves.)
+  Your own AI commands are commands: their emoji and "– Ask Dew"; they run on the page in front.
+- Past searches (Google, Bing, DuckDuckGo, Ecosia, Perplexity, YouTube results) don't count as the site: "goo" means
+  Google, not every Google search.
+- One row per page: an open page and its history are one row; a closed page with an open page's title is dropped, and
+  so is a second open page of the same workspace with the same title.
+- Commands that can't run here aren't offered while typing (⌘K lists them).
+- Words split on anything that isn't a letter or digit: "(543) David" matches "543" and "david".
+- History is scanned by use, at most 40 matches a key; inside-word matching only in the 3,000 most used pages.
+
+## Web apps (app scopes)
+
+Every app of the applet catalog (106) has a scope (`AppScopes`, 2026-11-11): navigate inside a web app and act
+in it. Its rows are the **places you've been in it**, read from your history and open pages on this Mac, never asked
+of the app: Slack's workspaces, channels and DMs; Notion's pages; GitHub's repositories, pull requests and issues;
+Linear's issues and projects; the rest per app (`AppScopes+Work.swift`, `AppScopes+More.swift`), or every page of it by
+title when there's nothing better. Typing filters them; the app's own search and its actions ("New issue") follow.
+
+A place opens **in the app's own page**: its applet in this workspace, else an open page of it here, else the most
+recently used one anywhere (Slack's DM opens in the Slack applet). ⌘, ⌥ and ⇧ open it as any address would. Tab on a
+page of a web app enters its scope.
+
+## Keys
+
+| Key | Does |
+|---|---|
+| ⏎ | The highlighted row |
+| ⌥⏎ / ⇧⏎ / ⌘⏎ | Replace / Side Page / Duplicate an open page (its chip in the field does it too) |
+| ⇥ | The row with the tab key → its mode, app, site search or agent; else a mode's keyword ("yt", "agents", "ask", "/"); empty bar → every command; grey completion → accept it; else next row |
+| ⌫ on an empty field | Step back out of a mode |
+| "/ " | Lists only commands, what follows filters them |
+| ⌘⌫ / ⌘⌥⌫ / the row's ✕ | In Bookmarks: takes the page off Shelves (Undo in the toast), not out of history. Elsewhere: removes the highlighted page from history (Undo in the toast), in the results too, not only in ⌘Y. Only when the row then leaves: on any other row (an open page, the one with ⌘ Duplicate; a search; a command) ⌘⌫ deletes the typed line, as in any text field; so it does with text selected |
+| ⇧⇥ | The previous row (also while a grey completion shows) |
+| Double-tap or hold ⌘ / ⌥ / ⇧ | Locks its chip; a modifier pressed with a key (⌥⌫ twice quickly, a word each) is a shortcut, not a tap |
+| The ✕ on an open page's row | Closes that page (⌘Z brings it back) |
+| ⌘L, then ⏎ unchanged | Reloads the page |
+| ⌘⌥V | Opens the copied address as a new page (also "Paste link as new page") |
+
+## Site Search
+
+"yt" then Tab searches YouTube directly. Built in: `yt` YouTube, `wiki` Wikipedia, `maps`, `img`, `amz`, `gh` GitHub,
+`rd` Reddit, `gpt`, `pp` Perplexity, `ddg`, `mail`. Two letters or more, so a one-letter Tab still accepts the grey
+completion. Your own: Settings › General › Site Search (also the "Site Search settings" command) lists the built-in
+keywords and adds, edits and removes yours; they're saved as `siteSearchShortcuts` in `commands.json` (keyword → address
+with `[searchTerms]` or `%s`). A keyword is 2 or more letters or digits, its address an http(s) one with the
+placeholder; one named as a built-in keyword replaces it. Only Tab (or its row)
+enters it: "yt music" stays a search.
+
+**Every website.** Tab on any website's page row searches that site (`SiteSearch+Sites.swift`), with, best first: a
+built-in or your keyword for it; the site's own search, learned from your history (a page address with a search
+parameter, as `www.discogs.com/search?q=…`, so a site is added once you've searched there; its
+name, as the pages call themselves, then also works as a keyword: "discogs" ⇥); else your search engine on that site
+(`site:blog.example.org …`). A web app of the catalog has its own scope instead.
+
+## Look
+
+- One neutral highlight pill (black 7 % light, white 9 % dark, radius 8), whatever modifier is held.
+- Group names 12 pt medium at 70 %; the highlighted row says what Enter does on its right, in grey.
+- Keycaps outlined, never filled; ⇧ as a symbol.
+- The field's chips are a glass keycap and a word: ⌘ Duplicate (only for a row with an open page to duplicate; hidden in
+  its place otherwise), ⌥ Replace, ⇧ Side Page (never "Split Screen"). Click one, or double-tap its key, to keep it on.
+  Held or kept on, its key is pressed in and tinted with the modifier's colour; the chip gets no glass and the row keeps
+  its neutral pill. Nothing scales, so nothing moves. No footer.
+- The highlighted row: what Tab does and its key ("Search Discogs tab"), Enter's verb with a chevron ("Jump ›"; with ⌘
+  held, "Duplicate ›"), and the ✕ on the far right under the pointer.
+- Keycaps everywhere in the bar are little glass mechanical keys (an embossed glass top on a darker side); a press
+  sends the key down onto its side and back. The ✕ is a squircle.
+- Dew Agent's sparkle, in its purple, only on what Dew Agent does: Ask Dew, Summarize, Reword.
+- A long list ends on a whole row, 8 pt above the card's edge; light mode has a near-opaque fill under the glass.
+
+## How it was measured
+
+The `lsclimb` E2E (run by name on a copy of a large profile) captures every state of the bar, light and dark
+(commands, Ask, agents, Site Search, tags, history, a locked Replace), and types queries built from the profile (top sites, distinctive page titles, open pages in other
+workspaces, workspace names, commands, plain searches), recording where the wanted row lands, keys to reach it and the
+time to build the rows. Each round, the captures were scored against other well-made command bars.
+
+## Not done, on purpose
+
+- **Clicking the sidebar with the bar open** closes the bar; the bar's
+  rows still follow the workspace you switch to. Letting clicks through would need the dimmed backdrop gone from the
+  sidebar and focus handed back and forth.
+
+## Recent pages switcher (Ctrl-Tab)
+
+Control-Tab works in both shortcut mappings. Hold Control to browse up to 12 recently used pages across visible workspaces; the current page stays first and the first press selects the second row. Private pages appear only from a private workspace. The order stays fixed until the switcher closes.
+
+Tab and Down move forward; Shift-Tab and Up move back. Releasing Control or clicking a row switches pages; Escape cancels. A quick tap switches immediately without flashing the card (150 ms delay). Rows show the favicon, title, another workspace's icon/name, and camera or microphone use. There is no key-hint footer. The two commands can be remapped in Settings; Option-[ and Option-] keep their existing behavior.

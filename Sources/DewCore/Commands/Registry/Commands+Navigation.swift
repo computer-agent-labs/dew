@@ -201,7 +201,7 @@ extension Commands {
       },
 
       documentationRow(.openLinkAsSubpage, "Open link as subpage", icon: "chevron.right", fixed: Shortcut(fake: "click", .command)),
-      documentationRow(.openLinkInSplitScreen, "Open link in split screen", icon: "rectangle.portrait.and.arrow.right", shift: true,
+      documentationRow(.openLinkInSplitScreen, "Open link as side page", icon: "rectangle.portrait.and.arrow.right", shift: true,
                        fixed: Shortcut(fake: "click", .shift)),
       documentationRow(.openLinkInSeparatePage, "Open link in separate page", icon: "doc.on.doc", shift: true,
                        fixed: Shortcut(fake: "click", [.command, .option])),
@@ -253,13 +253,13 @@ extension Commands {
         inv.context.goForward(tabID)
       },
 
-      documentationRow(.smoothScrollUpInSide, "Smooth scroll up split screen", icon: "arrow.up.square", shift: true, keywords: "vertical",
+      documentationRow(.smoothScrollUpInSide, "Smooth scroll up side page", icon: "arrow.up.square", shift: true, keywords: "vertical",
                        fixed: Shortcut("j", [.shift, .control])),
-      documentationRow(.smoothScrollDownInSide, "Smooth scroll down split screen", icon: "arrow.down.square", shift: true, keywords: "vertical",
+      documentationRow(.smoothScrollDownInSide, "Smooth scroll down side page", icon: "arrow.down.square", shift: true, keywords: "vertical",
                        fixed: Shortcut("k", [.shift, .control])),
-      documentationRow(.smoothScrollLeftInSide, "Smooth scroll left split screen", icon: "arrow.left.square", shift: true, keywords: "horizontal",
+      documentationRow(.smoothScrollLeftInSide, "Smooth scroll left side page", icon: "arrow.left.square", shift: true, keywords: "horizontal",
                        fixed: Shortcut("h", [.shift, .control])),
-      documentationRow(.smoothScrollRightInSide, "Smooth scroll right split screen", icon: "arrow.right.square", shift: true, keywords: "horizontal",
+      documentationRow(.smoothScrollRightInSide, "Smooth scroll right side page", icon: "arrow.right.square", shift: true, keywords: "horizontal",
                        fixed: Shortcut("l", [.shift, .control])),
     ]
   }
@@ -310,8 +310,8 @@ extension Commands {
       },
 
       CommandDefinition(.lazySearchInSide, row: { _ in
-        CommandRow(title: "Search in split screen", subtitle: "to multi-task", icon: .symbol("magnifyingglass"), shiftOption: true,
-                   category: .lazySearch, keywords: "go to page", priority: .low)
+        CommandRow(title: "Search in a new side page", subtitle: "to multi-task", icon: .symbol("magnifyingglass"), shiftOption: true,
+                   category: .lazySearch, keywords: "go to page split screen", priority: .low)
       }) { inv in
         if inv.modals.modal == .lazySearch(LazySearchRequest(modifiers: .side)) {
           inv.modals.dismiss()
@@ -343,6 +343,12 @@ extension Commands {
 
   static var navigation: [CommandDefinition] {
     [
+      CommandDefinition(.recentPageNext, row: { _ in
+        CommandRow(title: "Next recent page", icon: .symbol("clock"), category: .navigation, priority: .medium)
+      }) { inv in inv.env.cycleRecentPages(backwards: false, keyboardShortcut: inv.keyboardShortcut) },
+      CommandDefinition(.recentPagePrevious, row: { _ in
+        CommandRow(title: "Previous recent page", icon: .symbol("clock"), category: .navigation, priority: .medium)
+      }) { inv in inv.env.cycleRecentPages(backwards: true, keyboardShortcut: inv.keyboardShortcut) },
       CommandDefinition(.previousPage, row: { _ in
         CommandRow(title: "Go up a page", icon: .symbol("arrow.up.to.line.alt"), category: .navigation, keywords: "navigate tab", priority: .low)
       }) { inv in inv.context.goToPreviousTab(primary: true) },
@@ -445,8 +451,8 @@ extension Commands {
       CommandDefinition(.toggleRightPanel, global: true, row: { env in
         let showing = env.context.chrome.rightPanelShowing
         // Old quirk kept: the row is disabled while the split screen shows.
-        return CommandRow(title: "\(showing ? "Close" : "Open") split screen", icon: .symbol("sidebar.right"), disabled: showing, shiftOption: true,
-                          category: .splitScreen, keywords: "hide right panel", priority: .critical)
+        return CommandRow(title: "\(showing ? "Close" : "Open") side page", icon: .symbol("sidebar.right"), disabled: showing, shiftOption: true,
+                          category: .splitScreen, keywords: "hide right panel split screen", priority: .critical)
       }) { inv in inv.context.toggleSplitScreen() },
 
       CommandDefinition(.toggleLeftPanel, global: true, row: { env in

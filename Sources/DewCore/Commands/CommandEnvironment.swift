@@ -51,6 +51,7 @@ public final class CommandEnvironment {
   public let settings: CommandSettingsStore
   public let shortcuts: ShortcutStore
   public let modals: ModalCenter
+  public let recentPages = RecentPagesSwitcher()
   public let keyboard: KeyboardModeState
   public let registry: CommandRegistry
   /// Tokenised history for Lazy Search, kept across presentations.
@@ -89,6 +90,7 @@ public final class CommandEnvironment {
 
   /// Commands act on `context` from now on (another browser window became the active one).
   public func retarget(to context: any CommandContext) {
+    recentPages.cancel()
     self.context = context
   }
 
@@ -121,6 +123,15 @@ public final class CommandEnvironment {
   public private(set) var lastExecutedCommandID: CommandID?
   /// Extra history rows merged into Lazy Search snapshots (E2E latency stress: `e2eSeedHistory`).
   public var syntheticHistory: [HistoryEntry] = []
+  /// The agents driving Dew lately, for Lazy Search (the app's `AgentPresence`); nil: none.
+  public var lazySearchAgents: (@MainActor () -> [LazySearchAgent])?
+  /// Agents mode's ⌘⏎: stops the agent with this id (`LazySearchAgent.id`), or resumes it (false).
+  public var lazySearchStopAgent: (@MainActor (String, Bool) -> Void)?
+  /// An agent's scope: answers its open question, Done (with the reply, when it takes one) or Can't.
+  public var lazySearchAnswerAgent: (@MainActor (_ id: String, _ done: Bool, _ reply: String?) -> Void)?
+  /// Paste and Go: the clipboard copy last seen (its change count), when it was first seen, and whether its row was used
+  /// or the copy came from Dew itself (Copy link): then it isn't offered again.
+  public var copySeen: (count: Int, at: Date, done: Bool)?
 
   public func run(_ id: CommandID, keyboardShortcut: Bool = false, eventCharacters: String? = nil) {
     guard allowsBrowserCommands() || [.showEmojiPicker, .windowFullscreen].contains(id) else { return }
@@ -144,7 +155,7 @@ public final class CommandEnvironment {
 
   public func isLayerBehind(_ id: CommandID) -> Bool {
     if registry[id]?.layerBehind == true { return true }
-    return DefaultShortcuts.classic.contains { $0.trapID == id }
+    return DefaultShortcuts.classicTrapIDs.contains(id)
   }
 
   /// Row for a command (nil when it has none or is inactive).

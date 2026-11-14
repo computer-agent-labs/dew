@@ -3,9 +3,21 @@ import Foundation
 /// Lazy Search filters.
 public enum LazySearchFilter: Equatable, Hashable, Sendable {
   case history, command, ai
+  /// Agents mode ("agents" ⇥): every agent seen lately, what it's doing, Stop / Resume.
+  case agents
+  /// Ask Dew mode ("ask" ⇥): what's typed is a question about the page in front.
+  case askDew
+  /// One agent (Tab on its row): what's typed answers its question; its page, Stop / Resume.
+  case agent(id: String, name: String)
+  /// One web app (its name + Tab, or Tab on a page of it): the places you've been in it, its search and actions
+  /// (`AppScopes`).
+  case app(id: String, name: String)
   case newDocs
   case commandCategory(CommandCategory)
   case omnibox(extensionID: String, name: String)
+  /// ★: pages on Shelves, all of them or those of one shelf or folder (`scopeID`, its path for
+  /// the chip: "Recipes › Baking").
+  case bookmarks(scopeID: String?, path: String?)
   /// Only used by the Website Data manager's profile picker.
   case dataStore(workspaceID: UUID?, name: String)
 
@@ -20,8 +32,13 @@ public enum LazySearchFilter: Equatable, Hashable, Sendable {
     case .command: return "command"
     case .newDocs: return "newDocs"
     case .ai: return "ai"
+    case .agents: return "agents"
+    case .askDew: return "askDew"
+    case .agent(let id, _): return "agent:\(id)"
+    case .app(let id, _): return "app:\(id)"
     case .commandCategory(let category): return category.rawValue
     case .omnibox(_, let name): return name
+    case .bookmarks: return "bookmarks"
     case .dataStore: return "dataStore"
     }
   }
@@ -32,8 +49,12 @@ public enum LazySearchFilter: Equatable, Hashable, Sendable {
     case .command: return "Commands"
     case .newDocs: return "New"
     case .ai: return "Reword"
+    case .agents: return "Agents"
+    case .askDew: return "Ask Dew"
+    case .agent(_, let name), .app(_, let name): return name
     case .commandCategory(let category): return category.rawValue
     case .omnibox(_, let name): return name
+    case .bookmarks(_, let path): return path ?? "Bookmarks"
     case .dataStore(_, let name): return name
     }
   }
@@ -51,8 +72,11 @@ public enum LazySearchFilter: Equatable, Hashable, Sendable {
     switch self {
     case .history: return .symbol("clock")
     case .command: return .symbol("square.2.stack.3d")
-    case .ai: return .custom("dew.sparkle.filled")
+    case .ai, .askDew: return .custom("dew.sparkle.filled")
+    case .agents: return .symbol("cursorarrow.rays")
     case .dataStore: return .symbol("doc.on.doc")
+    // ★ Bookmarks: the mode chip shows it before the place's name (one star).
+    case .bookmarks: return .symbol("star.fill")
     default: return nil
     }
   }
@@ -60,7 +84,13 @@ public enum LazySearchFilter: Equatable, Hashable, Sendable {
   public var placeholder: String {
     switch self {
     case .ai: return "Start typing…"
+    case .agents: return "Search agents…"
+    case .askDew: return "Ask about this page…"
+    case .agent(_, let name): return "Reply to \(name)…"
+    case .app(_, let name): return "Go to a place in \(name)…"
     case .history: return "Search history"
+    case .command, .commandCategory: return "Search commands…"
+    case .bookmarks: return "Search bookmarks…"  // the chip says which shelf or folder
     default: return ""
     }
   }
@@ -89,7 +119,8 @@ public struct LazySearchModifiers: OptionSet, Hashable, Sendable {
   public var text: String {
     switch self {
     case .here: return "Replace current page"
-    case .side: return "in Split Screen"
+    // "Side Page", not "Split Screen": the product's name for it.
+    case .side: return "in a Side Page"
     default: return ""
     }
   }
@@ -97,7 +128,7 @@ public struct LazySearchModifiers: OptionSet, Hashable, Sendable {
   public var shortText: String {
     switch self {
     case .here: return "Replace"
-    case .side: return "Split Screen"
+    case .side: return "Side Page"
     default: return ""
     }
   }
@@ -126,7 +157,7 @@ public struct LazySearchModifiers: OptionSet, Hashable, Sendable {
   var generators: [LazySearchModifiers] { Self.allCases.filter { contains($0) } }
 
   /// Action text on the highlighted row: the option's verb, unless two modifiers are active
-  /// ("Replace current page in Split Screen").
+  /// ("Replace current page in a Side Page").
   public func actionDescription(actionVerb: String? = nil) -> String {
     guard !isEmpty else { return actionVerb ?? "Go" }
     let array = generators
@@ -145,4 +176,47 @@ public struct LazySearchModifiers: OptionSet, Hashable, Sendable {
 /// ⌘ secondary action on a row.
 public enum LazySearchSecondaryAction: String, Sendable, Hashable {
   case duplicate
+  /// Agents mode: ⌘⏎ stops an agent (its commands are refused) or resumes a stopped one.
+  case stopAgent, resumeAgent
+}
+
+/// A mode the bar can switch into, by its keyword and Tab or from its row ("Search YouTube ⇥", "Agents ⇥"): a site's
+/// own search, or one of the bar's lists (commands, agents, Ask Dew). The field then shows it as a chip; ⌫ on an empty
+/// field leaves it.
+public enum LazySearchMode: Equatable, Hashable, Sendable {
+  case site(SiteSearch)
+  case filter(LazySearchFilter)
+}
+
+/// An agent driving Dew (`dew` from Claude Code, Codex…), as Lazy Search lists it: its question, or what it's on.
+public struct LazySearchAgent: Sendable, Equatable {
+  public var id: String
+  public var name: String
+  /// "asks: Which card should I use?", "on Stripe – Payments", "stopped".
+  public var status: String
+  /// The page its question is on, or the one it's acting on: Enter brings it forward.
+  public var tabID: UUID?
+  public var isAsking: Bool
+  /// Acting on a page now (the empty bar lists it; one idle since is only in Agents mode).
+  public var isWorking: Bool
+  /// Stopped from Dew (Agents › Stop): its commands are refused until it's resumed.
+  public var isStopped: Bool
+  /// Its question takes a written reply (else only Done / Can't).
+  public var allowsReply = false
+  public init(id: String, name: String, status: String, tabID: UUID?, isAsking: Bool, isWorking: Bool = true, isStopped: Bool = false,
+              allowsReply: Bool = false) {
+    self.id = id; self.name = name; self.status = status; self.tabID = tabID; self.isAsking = isAsking; self.isWorking = isWorking
+    self.isStopped = isStopped; self.allowsReply = allowsReply
+  }
+
+  /// The agent's own logo (the app's asset catalogue, as T3 Code shows them), by its name: Claude Code and Claude,
+  /// Codex, Grok Bot, OpenClaw, Hermes Agent, Muse. Nil for others, which get a plain symbol.
+  public static func logoAsset(forName name: String) -> String? {
+    let n = name.lowercased().filter { $0.isLetter }
+    for (needle, asset) in [("claude", "agent-claude"), ("codex", "agent-codex"), ("grok", "agent-grokbot"),
+                            ("openclaw", "agent-openclaw"), ("hermes", "agent-hermes"), ("muse", "agent-muse")] where n.contains(needle) {
+      return asset
+    }
+    return nil
+  }
 }

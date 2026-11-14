@@ -154,9 +154,13 @@ extension BrowserActions {
       tab.parent = parent
     }
     if parent != nil || below != nil {
-      index = CreateTabUseCase.insertionIndex(for: tab, in: destination, belowTab: below, createLastTab: false, orderedLockedTabList: false)
+      index = CreateTabUseCase.insertionIndex(for: tab, in: destination, belowTab: below)
     }
     destination.insertIntoTabs(tab, at: index)
+    // On its lock's side of the hairline, whatever changed there while it was pinned (`LockedSection`).
+    leaveFolderAcrossHairline(tab)
+    FolderLayout.normalize(destination)
+    // (With Classic sidebar on and "Keep locked pages on top": among the locked pages, as before.)
     if tab.locked { reorderForLockedList(tab) }
     let isCurrent = destination === library.currentWorkspace
     if wasActive && isCurrent {

@@ -124,4 +124,28 @@ public struct ShelfPlace: Identifiable, Hashable, Sendable {
   /// The shelf's emoji (a folder takes its shelf's).
   public var icon: String
   public var isShelf: Bool
+  /// Its own name ("Baking"), and the place it's in (nil for a shelf): Lazy Search's ★ steps into it and back out.
+  public var name: String
+  public var parentID: String?
+
+  public init(id: String, path: String, icon: String, isShelf: Bool, name: String? = nil, parentID: String? = nil) {
+    self.id = id; self.path = path; self.icon = icon; self.isShelf = isShelf
+    self.name = name ?? path.components(separatedBy: ShelfSection.pathSeparator).last ?? path
+    self.parentID = parentID
+  }
+}
+
+/// A page on Shelves with its place (`BrowserLibrary.shelvedPagesInOrder`): what Lazy Search's ★ finds.
+public struct ShelvedPage: Hashable, Sendable {
+  public var page: ShelfItem
+  /// From its shelf down: ["Recipes", "Baking"]; ["Unsorted"] for Unsorted's.
+  public var path: [String]
+  /// The shelf and the folders it's in, outermost first: a ★ scope on any of them takes it.
+  public var placeIDs: [String]
+
+  public init(page: ShelfItem, path: [String], placeIDs: [String]) { self.page = page; self.path = path; self.placeIDs = placeIDs }
+
+  /// "Recipes › Baking", as the ★ chip and a row's path show it.
+  public var pathText: String { path.joined(separator: ShelfSection.pathSeparator) }
+  public var isUnsorted: Bool { placeIDs.first == ShelfItem.unsortedID }
 }

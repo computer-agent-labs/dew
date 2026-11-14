@@ -1,0 +1,746 @@
+import AppKit
+import DewCore
+
+/// Lazy Search hill climb (`scripts/run-e2e.sh lsclimb --profile DIR --extra "--e2e-private-captures"`): run only by name,
+/// on a copy of a large profile.
+/// - `states`: the bar in fixed states, light and dark, captured for review.
+/// - `results`: queries built from the profile (its most visited sites, distinctive page titles, open pages in other
+///   workspaces, workspace names) plus fixed command and search queries, typed one key at a time. It records where the
+///   wanted row lands, how many keys it took to be first, and how long each key took, in `lsclimb-results.json`. That
+///   file holds the profile's titles and addresses, so it is kept only on request and
+///   it stays out of git.
+final class LazySearchClimbSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("lsclimb", explicitOnly: true) { s in
+      s.summary = "Lazy Search hill climb: the bar's states captured light and dark, and a results report on the profile's own data."
+      let ui: Set<E2ERequirement> = [.shellDriver, .commandDriver]
+
+      s.test("lsclimb: switcher (capture)", timeout: 120, requires: ui) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let bar = try LazySearchClimbBar(ctx: ctx, window: w)
+        let env = bar.system.env
+        let appearance = NSApp.appearance
+        ctx.onCleanup { env.recentPages.cancel(); NSApp.appearance = appearance }
+        for (look, name) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
+          NSApp.appearance = NSAppearance(named: look)
+          env.modals.dismiss()
+          await ctx.sleep(0.5)
+          if let e = E2EInput.flagsChanged(.control, keyCode: 59, in: w) { E2EInput.dispatch(e) }
+          if let e = E2EInput.keyEvent(.keyDown, key: .tab, modifiers: .control, in: w) { E2EInput.dispatch(e) }
+          if let e = E2EInput.keyEvent(.keyUp, key: .tab, modifiers: .control, in: w) { E2EInput.dispatch(e) }
+          await ctx.sleep(0.3)
+          ctx.expect(env.recentPages.isVisible, "holding Control shows the switcher")
+          ctx.capture(w, "switcher-\(name)")
+          if let e = E2EInput.keyEvent(.keyDown, key: .escape, modifiers: .control, in: w) { E2EInput.dispatch(e) }
+          if let e = E2EInput.keyEvent(.keyUp, key: .escape, modifiers: .control, in: w) { E2EInput.dispatch(e) }
+          if let e = E2EInput.flagsChanged([], keyCode: 59, in: w) { E2EInput.dispatch(e) }
+          // Posted events: give the queue a moment before checking.
+          await ctx.sleep(0.2)
+          ctx.expect(!env.recentPages.isOpen, "Escape cancels before Control is released")
+          let order = RecentPagesSwitcher.ordered(tabs: env.context.tabs, workspaces: env.context.workspaces,
+            currentWorkspaceID: env.context.currentWorkspaceID, activeTabID: env.context.activeTabID)
+          let expected = order.count > 1 ? order[1].id : order.first?.id
+          if let e = E2EInput.flagsChanged(.control, keyCode: 59, in: w) { E2EInput.dispatch(e) }
+          if let e = E2EInput.keyEvent(.keyDown, key: .tab, modifiers: .control, in: w) { E2EInput.dispatch(e) }
+          if let e = E2EInput.keyEvent(.keyUp, key: .tab, modifiers: .control, in: w) { E2EInput.dispatch(e) }
+          if let e = E2EInput.flagsChanged([], keyCode: 59, in: w) { E2EInput.dispatch(e) }
+          await ctx.sleep(0.2)
+          ctx.expect(!env.recentPages.isVisible && !env.recentPages.isOpen, "a quick tap never reveals the card")
+          ctx.expect(env.context.activeTabID == expected, "Control release picks the previous page")
+        }
+      }
+
+      // Frame sequences for short clips of each feature (the review, 2026-11-11): one capture a step, dark.
+      s.test("lsclimb: flows (capture)", timeout: 600, requires: ui) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let bar = try LazySearchClimbBar(ctx: ctx, window: w)
+        let env = bar.system.env
+        let before = NSApp.appearance
+        let agentsBefore = env.lazySearchAgents
+        ctx.onCleanup { NSApp.appearance = before; env.lazySearchAgents = agentsBefore; env.recentPages.cancel() }
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        await ctx.sleep(1.2)
+        var frame = 0
+        @MainActor func shot(_ flow: String) { frame += 1; ctx.capture(w, String(format: "flow-%@-%02d", flow, frame)) }
+        @MainActor func typeSlowly(_ text: String, _ flow: String, every: Int = 1) async throws {
+          var typed = ""
+          for (i, c) in text.enumerated() {
+            typed.append(c)
+            try await bar.type(typed)
+            if (i + 1) % every == 0 || i == text.count - 1 { await ctx.sleep(0.25); shot(flow) }
+          }
+        }
+        try await bar.open()
+        let snapshot = try ctx.unwrap(bar.model?.snapshot, "the bar's snapshot")
+        let otherTab = snapshot.tabs.first { $0.workspaceID != snapshot.currentWorkspaceID && !$0.title.isEmpty }
+        bar.close()
+
+        try await ctx.step("site search") {
+          frame = 0
+          try await bar.open(); await ctx.sleep(0.6); shot("sitesearch")
+          try await typeSlowly("yt", "sitesearch")
+          _ = bar.model?.handleTab(); await ctx.sleep(0.4); shot("sitesearch")
+          try await typeSlowly("lofi beats", "sitesearch", every: 3)
+          bar.close(); await ctx.sleep(0.3)
+        }
+        try await ctx.step("find a mode by its name") {
+          frame = 0
+          try await bar.open(); await ctx.sleep(0.4)
+          try await typeSlowly("wikipedia", "modename", every: 3)
+          if let model = bar.model, let i = model.flatOptions.firstIndex(where: { if case .enterMode = $0.action { return true }; return false }) {
+            model.highlightedIndex = i; await ctx.sleep(0.3); shot("modename")
+            _ = model.handleTab(); await ctx.sleep(0.4); shot("modename")
+            try await typeSlowly("ada lovelace", "modename", every: 4)
+          }
+          bar.close(); await ctx.sleep(0.3)
+        }
+        try await ctx.step("ask dew") {
+          frame = 0
+          try await bar.open(); await ctx.sleep(0.4)
+          try await typeSlowly("what does this page say about pricing", "ask", every: 6)
+          bar.model?.highlightedIndex = 1; await ctx.sleep(0.4); shot("ask")
+          bar.close(); await ctx.sleep(0.3)
+          try await bar.open()
+          try await typeSlowly("ask", "ask")
+          _ = bar.model?.handleTab(); await ctx.sleep(0.4); shot("ask")
+          try await typeSlowly("is this worth reading", "ask", every: 5)
+          bar.close(); await ctx.sleep(0.3)
+        }
+        try await ctx.step("agents") {
+          frame = 0
+          env.lazySearchAgents = {
+            [LazySearchAgent(id: "a1", name: "Claude Code", status: "asks: Which card should I pay with?", tabID: otherTab?.id, isAsking: true, allowsReply: true),
+             LazySearchAgent(id: "a2", name: "Codex", status: "working on \(otherTab?.title ?? "a page")", tabID: otherTab?.id, isAsking: false),
+             LazySearchAgent(id: "a3", name: "Hermes Agent", status: "active 4 minutes ago", tabID: nil, isAsking: false, isWorking: false),
+             LazySearchAgent(id: "a4", name: "OpenClaw", status: "active 20 minutes ago", tabID: nil, isAsking: false, isWorking: false),
+             LazySearchAgent(id: "a5", name: "Grok Bot", status: "stopped", tabID: nil, isAsking: false, isWorking: false, isStopped: true),
+             LazySearchAgent(id: "a6", name: "Muse", status: "active 1 hour ago", tabID: nil, isAsking: false, isWorking: false)]
+          }
+          try await bar.open(); await ctx.sleep(0.6); shot("agents")
+          try await typeSlowly("agents", "agents", every: 2)
+          _ = bar.model?.handleTab(); await ctx.sleep(0.5); shot("agents")
+          bar.model?.highlightedIndex = 1; await ctx.sleep(0.3); shot("agents")
+          bar.model?.manualUseSecondaryAction = true; await ctx.sleep(0.3); shot("agents")
+          bar.model?.manualUseSecondaryAction = false
+          bar.close(); await ctx.sleep(0.3)
+          env.lazySearchAgents = agentsBefore
+        }
+        if let word = LazySearchClimbBar.switchWord(snapshot) {
+          try await ctx.step("switch to an open page first") {
+            frame = 0
+            try await bar.open(); await ctx.sleep(0.4)
+            try await typeSlowly(word, "switch")
+            bar.close(); await ctx.sleep(0.3)
+          }
+        }
+        if let app = LazySearchClimbBar.appWithPlaces(snapshot) {
+          try await ctx.step("an app's places") {
+            frame = 0
+            try await bar.open(); await ctx.sleep(0.4)
+            try await typeSlowly(String(app.name.lowercased().prefix(4)), "app")
+            if let model = bar.model, let i = model.flatOptions.firstIndex(where: { $0.action == .enterMode(.filter(.app(id: app.id, name: app.name))) }) {
+              model.highlightedIndex = i; await ctx.sleep(0.3); shot("app")
+            }
+            bar.model?.enterMode(.filter(.app(id: app.id, name: app.name))); await ctx.sleep(0.7); shot("app")
+            if let place = bar.model?.appPlaces(app.id).dropFirst(2).first {
+              try await typeSlowly(String(place.name.lowercased().prefix(4)), "app")
+            }
+            bar.close(); await ctx.sleep(0.3)
+          }
+        }
+        try await ctx.step("commands") {
+          frame = 0
+          try await bar.open(); await ctx.sleep(0.5); shot("commands")
+          _ = bar.model?.handleTab(); await ctx.sleep(0.5); shot("commands")
+          try await typeSlowly("tid", "commands")
+          bar.close(); await ctx.sleep(0.3)
+          try await bar.open()
+          try await typeSlowly("/ spl", "commands")
+          bar.close(); await ctx.sleep(0.3)
+        }
+        try await ctx.step("remove a suggestion") {
+          frame = 0
+          try await bar.open()
+          let word = try await { () async throws -> String? in
+            for (_, word) in bar.distinctivePages(12) {
+              try await bar.type(word)
+              if bar.model?.flatOptions.contains(where: \.isRemovablePage) == true { return word }
+            }
+            return nil
+          }()
+          bar.close(); await ctx.sleep(0.3)
+          if let word {
+            try await bar.open()
+            try await typeSlowly(word, "remove", every: 3)
+            if let model = bar.model, let i = model.flatOptions.firstIndex(where: \.isRemovablePage) {
+              model.highlightedIndex = i; await ctx.sleep(0.4); shot("remove")
+              model.removePage(model.flatOptions[i]); await ctx.sleep(0.6); shot("remove")
+              await ctx.sleep(0.8); shot("remove")
+            }
+            bar.close(); await ctx.sleep(0.3)
+          }
+        }
+        try await ctx.step("paste and go") {
+          frame = 0
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString("https://www.theverge.com/tech", forType: .string)
+          env.copySeen = nil
+          try await bar.open(); await ctx.sleep(0.7); shot("paste")
+          bar.model?.toggleLock(.side); await ctx.sleep(0.4); shot("paste")
+          bar.model?.toggleLock(.side)
+          bar.close(); await ctx.sleep(0.3)
+          env.copySeen = (NSPasteboard.general.changeCount, Date(), true)
+        }
+        try await ctx.step("recent pages switcher") {
+          frame = 0
+          env.modals.dismiss(); await ctx.sleep(0.4)
+          if let e = E2EInput.flagsChanged(.control, keyCode: 59, in: w) { E2EInput.dispatch(e) }
+          for _ in 0..<3 {
+            if let e = E2EInput.keyEvent(.keyDown, key: .tab, modifiers: .control, in: w) { E2EInput.dispatch(e) }
+            if let e = E2EInput.keyEvent(.keyUp, key: .tab, modifiers: .control, in: w) { E2EInput.dispatch(e) }
+            await ctx.sleep(0.35); shot("switcher")
+          }
+          if let e = E2EInput.keyEvent(.keyDown, key: .escape, modifiers: .control, in: w) { E2EInput.dispatch(e) }
+          if let e = E2EInput.keyEvent(.keyUp, key: .escape, modifiers: .control, in: w) { E2EInput.dispatch(e) }
+          if let e = E2EInput.flagsChanged([], keyCode: 59, in: w) { E2EInput.dispatch(e) }
+        }
+      }
+
+      // The highlighted row's hints and the field's keycap chips (2026-11-12): typing, ⌘ held, ⌥ held, ⌥
+      // locked, the pointer on the row, and a Search row (no Duplicate chip), dark and light.
+      s.test("lsclimb: hints (capture)", timeout: 600, requires: ui) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let bar = try LazySearchClimbBar(ctx: ctx, window: w)
+        let before = NSApp.appearance
+        ctx.onCleanup { NSApp.appearance = before; LazySearchRow.forceHover = false }
+        try await bar.open()
+        let site = bar.topSites(1).first.map { String($0.prefix(3)) } ?? "goo"
+        bar.close()
+        for (look, name) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
+          NSApp.appearance = NSAppearance(named: look)
+          await ctx.sleep(1.5)
+          try await ctx.step("hints, \(name)") {
+            let tag = "hints-B1-\(name)"
+            LazySearchRow.forceHover = false
+            try await bar.open(); try await bar.type(site); await ctx.sleep(0.8)
+            ctx.capture(w, "\(tag)-typing")
+            bar.model?.manualUseSecondaryAction = true; await ctx.sleep(0.5)
+            ctx.capture(w, "\(tag)-command")
+            bar.model?.manualUseSecondaryAction = false
+            // ⌥ held: its key down and tinted in the Replace chip.
+            if let e = E2EInput.flagsChanged(.option, keyCode: 58, in: w) { E2EInput.dispatch(e) }
+            await ctx.sleep(0.5)
+            ctx.capture(w, "\(tag)-option")
+            if let e = E2EInput.flagsChanged([], keyCode: 58, in: w) { E2EInput.dispatch(e) }
+            await ctx.sleep(0.3)
+            bar.model?.toggleLock(.side); await ctx.sleep(0.5)
+            ctx.capture(w, "\(tag)-locked")
+            bar.model?.toggleLock(.side)
+            // A search: nothing to duplicate, so no Duplicate chip.
+            try await bar.type("weather tomorrow"); await ctx.sleep(0.6)
+            ctx.capture(w, "\(tag)-search")
+            bar.close(); await ctx.sleep(0.3)
+            LazySearchRow.forceHover = true
+            try await bar.open(); try await bar.type(site); await ctx.sleep(0.8)
+            ctx.capture(w, "\(tag)-pointer")
+            LazySearchRow.forceHover = false
+            bar.close(); await ctx.sleep(0.3)
+          }
+        }
+      }
+
+      s.test("lsclimb: states (capture)", timeout: 600, requires: ui) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let bar = try LazySearchClimbBar(ctx: ctx, window: w)
+        let before = NSApp.appearance
+        let agentsBefore = bar.system.env.lazySearchAgents
+        ctx.onCleanup { NSApp.appearance = before; bar.system.env.lazySearchAgents = agentsBefore }
+        try await bar.open()
+        let site = bar.topSites(1).first.map { String($0.prefix(3)) } ?? "goo"
+        let snapshot = try ctx.unwrap(bar.model?.snapshot, "the bar's snapshot")
+        let workspace = snapshot.visibleWorkspaces.first { $0.id != snapshot.currentWorkspaceID && $0.title.count >= 3 }
+        let otherTab = snapshot.tabs.first { $0.workspaceID != snapshot.currentWorkspaceID && !$0.title.isEmpty }
+        bar.close()
+        // Two agents as `AgentPresence` lists them: one asking on a page of another workspace, one at work here.
+        let agents = [
+          LazySearchAgent(id: "a1", name: "Claude Code", status: "asks: Which card should I pay with?", tabID: otherTab?.id, isAsking: true, allowsReply: true),
+          LazySearchAgent(id: "a2", name: "Codex", status: "working on \(otherTab?.title ?? "a page")", tabID: otherTab?.id, isAsking: false),
+          LazySearchAgent(id: "a3", name: "Hermes Agent", status: "active 4 minutes ago", tabID: nil, isAsking: false, isWorking: false),
+          LazySearchAgent(id: "a4", name: "OpenClaw", status: "active 20 minutes ago", tabID: nil, isAsking: false, isWorking: false),
+          LazySearchAgent(id: "a5", name: "Grok Bot", status: "stopped", tabID: nil, isAsking: false, isWorking: false, isStopped: true),
+          LazySearchAgent(id: "a6", name: "Muse", status: "active 1 hour ago", tabID: nil, isAsking: false, isWorking: false),
+        ]
+        // An open page of another workspace, by the first word of its title (switching to it comes first).
+        let switchWord = LazySearchClimbBar.switchWord(snapshot)
+        for (look, name) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
+          NSApp.appearance = NSAppearance(named: look)
+          // The window and the bar redraw in the new appearance (0.4 s caught some light shots still dark).
+          await ctx.sleep(1.5)
+          let tag = name
+          try await ctx.step("states, \(tag)") {
+            bar.system.env.lazySearchAgents = agentsBefore
+            try await bar.open(); await ctx.sleep(1.0); ctx.capture(w, "\(tag)-01-empty")
+            try await bar.type(site); await ctx.sleep(0.9); ctx.capture(w, "\(tag)-02-site")
+            try await bar.type("weather tomorrow"); await ctx.sleep(0.9); ctx.capture(w, "\(tag)-03-search")
+            try await bar.type("pin"); await ctx.sleep(0.9); ctx.capture(w, "\(tag)-04-command")
+            try await bar.type("the"); await ctx.sleep(0.9); ctx.capture(w, "\(tag)-05-many")
+            try await bar.type("zqxj vkq"); await ctx.sleep(0.4); ctx.capture(w, "\(tag)-06-no-results")
+            try await bar.type("what does this page say about pricing"); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-11-ask")
+            try await bar.type("summ"); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-12-ai-command")
+            if let workspace {
+              try await bar.type(String(workspace.title.lowercased().prefix(4))); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-13-workspace")
+            }
+            try await bar.type("")
+            // Tab on the empty bar: every command.
+            _ = bar.model?.handleTab(); await ctx.sleep(0.5); ctx.capture(w, "\(tag)-07-tab")
+            bar.close(); await ctx.sleep(0.3)
+            try await bar.open()
+            try await bar.type("/ tid"); await ctx.sleep(0.5); ctx.capture(w, "\(tag)-14-slash")
+            bar.close(); await ctx.sleep(0.3)
+            try await bar.open()
+            bar.model?.filter = .history; await ctx.sleep(0.8); ctx.capture(w, "\(tag)-08-history")
+            bar.close(); await ctx.sleep(0.3)
+            try await bar.open()
+            try await bar.type("yt"); _ = bar.model?.handleTab()
+            try await bar.type("lofi beats"); await ctx.sleep(0.4); ctx.capture(w, "\(tag)-10-site-search")
+            bar.close(); await ctx.sleep(0.3)
+            try await bar.open()
+            try await bar.type("#"); await ctx.sleep(0.5); ctx.capture(w, "\(tag)-15-tags")
+            bar.close(); await ctx.sleep(0.3)
+            try await bar.open()
+            try await bar.type(site); bar.model?.toggleLock(.here); await ctx.sleep(0.5); ctx.capture(w, "\(tag)-16-replace-locked")
+            bar.model?.toggleLock(.here)
+            bar.close(); await ctx.sleep(0.3)
+            // Agents: the empty bar with one asking and one at work, then one typed by name.
+            bar.system.env.lazySearchAgents = { agents }
+            try await bar.open(); await ctx.sleep(0.8); ctx.capture(w, "\(tag)-17-agents")
+            try await bar.type("cla"); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-18-agent-typed")
+            try await bar.open()
+            bar.model?.enterMode(.filter(.agents)); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-21-agents-mode")
+            // One agent's scope: Tab on Claude Code's row, then a reply typed.
+            if let model = bar.model, let i = model.flatOptions.firstIndex(where: { $0.agentID == "a1" }) {
+              model.highlightedIndex = i
+              _ = model.handleTab(); await ctx.sleep(0.5)
+              try await bar.type("the blue one"); await ctx.sleep(0.5); ctx.capture(w, "\(tag)-27-agent-scope")
+            }
+            bar.close(); await ctx.sleep(0.3)
+            // An app's scope: Slack when the profile has been there, else the app with the most places.
+            let scoped = LazySearchClimbBar.appWithPlaces(snapshot)
+            if let app = scoped {
+              try await bar.open()
+              try await bar.type(String(app.name.lowercased().prefix(3))); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-28-app-row")
+              bar.model?.enterMode(.filter(.app(id: app.id, name: app.name))); await ctx.sleep(0.8); ctx.capture(w, "\(tag)-29-app-scope")
+              if let second = bar.model?.appPlaces(app.id).dropFirst().first {
+                try await bar.type(String(second.name.lowercased().prefix(3))); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-30-app-scope-typed")
+              }
+            }
+            bar.close(); await ctx.sleep(0.3)
+            bar.system.env.lazySearchAgents = agentsBefore
+            if let switchWord {
+              try await bar.type(switchWord); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-19-switch-first")
+            }
+            try await bar.type("youtube"); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-20-mode-row")
+            try await bar.type("agents"); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-24-agents-keyword")
+            bar.close(); await ctx.sleep(0.3)
+            try await bar.open()
+            bar.model?.enterMode(.filter(.askDew)); await ctx.sleep(0.6); ctx.capture(w, "\(tag)-22-ask-mode")
+            try await bar.type("is this worth reading"); await ctx.sleep(0.5); ctx.capture(w, "\(tag)-23-ask-mode-typed")
+            bar.close(); await ctx.sleep(0.3)
+            // A page from history highlighted: its ✕.
+            for (_, word) in bar.distinctivePages(12) {
+              try await bar.type(word)
+              guard let model = bar.model, let index = model.flatOptions.firstIndex(where: \.isRemovablePage) else { continue }
+              model.highlightedIndex = index
+              await ctx.sleep(0.5); ctx.capture(w, "\(tag)-25-remove-x")
+              break
+            }
+            bar.close(); await ctx.sleep(0.3)
+            // Paste and Go: something just copied.
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString("https://www.theverge.com/tech", forType: .string)
+            bar.system.env.copySeen = nil
+            try await bar.open(); await ctx.sleep(0.8); ctx.capture(w, "\(tag)-26-paste-and-go")
+            bar.close(); await ctx.sleep(0.3)
+            bar.system.env.copySeen = (NSPasteboard.general.changeCount, Date(), true)
+            if let tabID = bar.system.env.context.primaryTabID {
+              bar.system.env.editTabURL(tabID)
+              try await ctx.waitUntil("the bar edits the address", timeout: 3) { bar.system.currentLazySearchModel != nil }
+              await ctx.sleep(0.5); ctx.capture(w, "\(tag)-09-edit-address")
+              bar.close(); await ctx.sleep(0.3)
+            }
+          }
+        }
+      }
+
+      s.test("lsclimb: results (report)", timeout: 1500, requires: ui) { ctx in
+        let (_, w, _) = try await ctx.commandTrackShell()
+        let bar = try LazySearchClimbBar(ctx: ctx, window: w)
+        bar.resetTimings()
+        var report = LazySearchClimbReport()
+        report.style = "calm"
+        try await bar.open()
+        report.openMs = bar.lastOpenMs
+        let snapshot = try ctx.unwrap(bar.model?.snapshot, "the bar's snapshot")
+
+        try await ctx.step("empty bar") {
+          try await bar.type("")
+          let rows = bar.rows()
+          report.emptyBar = rows
+          var seen = Set<String>()
+          report.emptyBarRepeats = rows.compactMap { row in seen.insert(row.target).inserted ? nil : row.target }
+        }
+
+        try await ctx.step("sites: keys until the site is first") {
+          for host in bar.topSites(25) {
+            var result = LazySearchClimbReport.Query(kind: "site", query: host, expected: host)
+            var typed = ""
+            for character in host.prefix(10) {
+              typed.append(character)
+              try await bar.type(typed)
+              if result.firstAfterKeys == nil, bar.rows().first?.host == host { result.firstAfterKeys = typed.count }
+              if typed.count == 3 {
+                result.rows = bar.rows(limit: 6)
+                result.position = result.rows.firstIndex { $0.host == host }
+              }
+              if result.firstAfterKeys != nil, typed.count >= 3 { break }
+            }
+            report.queries.append(result)
+          }
+        }
+
+        try await ctx.step("pages by a distinctive word of their title") {
+          for (entry, word) in bar.distinctivePages(30) {
+            try await bar.type(word)
+            let rows = bar.rows(limit: 8)
+            report.queries.append(.init(kind: "page", query: word, expected: entry.url.absoluteString, rows: rows,
+                                        position: rows.firstIndex { $0.url == entry.url.absoluteString }))
+          }
+        }
+
+        try await ctx.step("open pages in other workspaces, by the start of their title") {
+          let pages = snapshot.tabs.filter {
+            $0.workspaceID != nil && $0.workspaceID != snapshot.currentWorkspaceID && !($0.overriddenTitle ?? $0.title).isEmpty
+          }
+          for tab in pages.prefix(12) {
+            let title = tab.overriddenTitle ?? tab.title
+            let words: [String] = title.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map { String($0) }.filter { $0.count >= 3 && !$0.allSatisfy(\.isNumber) }
+            guard !words.isEmpty else { continue }
+            let query = words[0..<min(2, words.count)].joined(separator: " ").lowercased()
+            try await bar.type(query)
+            let rows = bar.rows(limit: 8)
+            report.queries.append(.init(kind: "open-page", query: query, expected: "tab:\(tab.id.uuidString)", rows: rows,
+                                        position: rows.firstIndex { $0.target == "tab:\(tab.id.uuidString)" }))
+          }
+        }
+
+        try await ctx.step("workspaces by the start of their name") {
+          for workspace in snapshot.visibleWorkspaces {
+            let letters = workspace.title.filter { $0.isLetter || $0.isNumber || $0 == " " }.trimmingCharacters(in: .whitespaces)
+            guard letters.count >= 2 else { continue }
+            let query = String(letters.prefix(3)).lowercased()
+            try await bar.type(query)
+            let rows = bar.rows(limit: 12)
+            report.queries.append(.init(kind: "workspace", query: query, expected: "ws:\(workspace.id.uuidString)", rows: rows,
+                                        position: rows.firstIndex { $0.target == "ws:\(workspace.id.uuidString)" }))
+          }
+        }
+
+        try await ctx.step("commands") {
+          let commands: [(String, String)] = [
+            ("pin", "pin"), ("split", "side page"), ("settings", "settings"), ("history", "history"), ("new workspace", "new workspace"),
+            ("mute", "mute"), ("find", "find"), ("copy link", "copy"), ("close", "close"), ("reload", "reload"),
+            ("dark", "color scheme"), ("archive", "archive"), ("rename", "rename"), ("duplicate", "duplicate"),
+          ]
+          for (query, wanted) in commands {
+            try await bar.type(query)
+            let rows = bar.rows(limit: 8)
+            report.queries.append(.init(kind: "command", query: query, expected: wanted, rows: rows,
+                                        position: rows.firstIndex { $0.kind == "command" && $0.title.lowercased().contains(wanted) }))
+          }
+        }
+
+        try await ctx.step("plain searches: Search comes first") {
+          for query in ["weather tomorrow", "how to make sourdough", "best running shoes", "what time is it in tokyo", "translate hello to french"] {
+            try await bar.type(query)
+            let rows = bar.rows(limit: 4)
+            report.queries.append(.init(kind: "search", query: query, expected: "search", rows: rows,
+                                        position: rows.firstIndex { $0.kind == "search" }))
+          }
+        }
+
+        try await ctx.step("app scopes: places found per app") {
+          for app in AppletCatalog.all {
+            let places = AppScopes.places(appID: app.id, history: snapshot.history, tabs: snapshot.tabs, limit: 500)
+            guard !places.isEmpty else { continue }
+            report.appPlaces[app.id] = Dictionary(grouping: places, by: \.kind).mapValues(\.count)
+          }
+        }
+
+        try await ctx.step("questions: Search first, Ask Dew right under it") {
+          for query in ["what does this page say about pricing", "how do i cancel my plan", "summarize the reviews here",
+                        "is this open on sundays?", "compare these two laptops"] {
+            try await bar.type(query)
+            let rows = bar.rows(limit: 4)
+            report.queries.append(.init(kind: "ask", query: query, expected: "ask", rows: rows,
+                                        position: rows.firstIndex { $0.kind == "ask" }.map { $0 - 1 }))
+          }
+        }
+
+        bar.close()
+        report.keyMs = bar.keyMs
+        report.computeMs = bar.computeMs
+        report.summarize()
+        ctx.log(report.summary)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        // Real local data, kept deliberately (see the type's comment).
+        ctx.attach(try encoder.encode(report), name: "lsclimb-results.json", allowedWhenPrivate: true)
+      }
+    }]
+  }
+}
+
+/// Opens the bar and types into it one key at a time, as a person does (the field's inline completion runs).
+@MainActor
+final class LazySearchClimbBar {
+  let ctx: E2EContext
+  let window: NSWindow
+  let system: CommandSystem
+  private(set) var keyMs: [Double] = []
+  /// The bar's own row building per key (`LazySearchModel.lastRecomputeMs`), apart from drawing and machine load.
+  private(set) var computeMs: [Double] = []
+  private(set) var lastOpenMs: Double = 0
+
+  func resetTimings() { keyMs = []; computeMs = [] }
+
+  init(ctx: E2EContext, window: NSWindow) throws {
+    self.ctx = ctx
+    self.window = window
+    system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+  }
+
+  var model: LazySearchModel? { system.currentLazySearchModel }
+
+  func open() async throws {
+    let start = e2eNowNs()
+    if model == nil { system.env.presentLazySearch() }
+    try await ctx.waitUntil("Lazy Search open", timeout: 3) { self.model != nil }
+    try await ctx.waitUntil("the bar's field focused", timeout: 3) {
+      self.window.firstResponder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true
+    }
+    lastOpenMs = Double(e2eNowNs() - start) / 1e6
+  }
+
+  func close() {
+    system.env.modals.dismiss()
+  }
+
+  /// Replaces what's typed with `text`, one key at a time; records each key's time until the bar has it.
+  func type(_ text: String) async throws {
+    try await open()
+    let model = try ctx.unwrap(self.model, "Lazy Search")
+    let editor = try ctx.unwrap(window.firstResponder as? NSTextView, "the field editor")
+    // Keep what's already typed when `text` continues it (the sites step types a key at a time).
+    var typed = model.searchText
+    if !text.lowercased().hasPrefix(typed.lowercased()) || typed.isEmpty {
+      editor.selectAll(nil)
+      editor.insertText("", replacementRange: editor.selectedRange())
+      _ = await ctx.poll(timeout: 2, interval: 0.001) { model.searchText.isEmpty }
+      typed = ""
+    }
+    for character in text.dropFirst(typed.count) {
+      typed.append(character)
+      let start = e2eNowNs()
+      editor.insertText(String(character), replacementRange: editor.selectedRange())
+      let target = typed.lowercased()
+      if await ctx.poll(timeout: 2, interval: 0.001, { model.searchText.lowercased() == target }) {
+        keyMs.append(Double(e2eNowNs() - start) / 1e6)
+        computeMs.append(model.lastRecomputeMs)
+      } else {
+        ctx.log("the bar didn't take a key (it has \(model.searchText.count) characters)")
+      }
+    }
+    await ctx.sleep(0.03)
+  }
+
+  func rows(limit: Int = 30) -> [LazySearchClimbReport.Row] {
+    guard let model else { return [] }
+    return model.flatOptions.prefix(limit).enumerated().map { index, option in
+      LazySearchClimbReport.Row(option: option, section: model.sectionTitle(ofOptionAt: index), snapshot: model.snapshot)
+    }
+  }
+
+  /// Slack if the profile has places in it, else the catalog app with the most.
+  static func appWithPlaces(_ snapshot: LazySearchSnapshot) -> AppletCatalog.App? {
+    var best: (app: AppletCatalog.App, count: Int)?
+    for app in AppletCatalog.all {
+      let count = AppScopes.places(appID: app.id, history: snapshot.history, tabs: snapshot.tabs).count
+      if app.id == "slack", count >= 3 { return app }
+      if count > (best?.count ?? 2) { best = (app, count) }
+    }
+    return best?.app
+  }
+
+  /// The first word (5+ letters) of an open page's title in another workspace: typed, switching to that page leads.
+  static func switchWord(_ snapshot: LazySearchSnapshot) -> String? {
+    for tab in snapshot.tabs where tab.workspaceID != nil && tab.workspaceID != snapshot.currentWorkspaceID {
+      let first = (tab.overriddenTitle ?? tab.title).split(whereSeparator: { !$0.isLetter && !$0.isNumber }).first.map(String.init)
+      if let first, first.count >= 5, first.allSatisfy(\.isLetter) { return first.lowercased() }
+    }
+    return nil
+  }
+
+  /// The profile's most visited sites (history score summed per host, without "www.").
+  func topSites(_ count: Int) -> [String] {
+    guard let snapshot = model?.snapshot else { return [] }
+    var score: [String: Double] = [:]
+    for entry in snapshot.history {
+      guard let host = entry.url.host?.lowercased().strip(prefix: "www."), host.contains(".") else { continue }
+      score[host, default: 0] += entry.visitScore
+    }
+    return score.sorted { $0.value > $1.value }.prefix(count).map(\.key)
+  }
+
+  /// Well-visited pages (not a site's front page) and the rarest long word of their title.
+  func distinctivePages(_ count: Int) -> [(HistoryEntry, String)] {
+    guard let snapshot = model?.snapshot else { return [] }
+    func words(_ title: String) -> Set<String> {
+      Set(title.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init).filter { $0.count >= 5 && !$0.allSatisfy(\.isNumber) })
+    }
+    var frequency: [String: Int] = [:]
+    for entry in snapshot.history { for word in words(entry.displayTitle) { frequency[word, default: 0] += 1 } }
+    var out: [(HistoryEntry, String)] = []
+    for entry in snapshot.history.sorted(by: { $0.visitScore > $1.visitScore }) {
+      let path = entry.url.path
+      guard !path.isEmpty, path != "/" else { continue }
+      let candidates = words(entry.displayTitle).filter { (frequency[$0] ?? 0) <= 2 }
+      guard let word = candidates.max(by: { ($0.count, $1) < ($1.count, $0) }) else { continue }
+      out.append((entry, word))
+      if out.count == count { break }
+    }
+    return out
+  }
+}
+
+struct LazySearchClimbReport: Codable {
+  struct Row: Codable {
+    var section: String
+    var kind: String
+    var title: String
+    var url: String?
+    var host: String?
+    /// What the row leads to: "tab:…", "ws:…", the address, "cmd:…", "search".
+    var target: String
+
+    @MainActor init(option: LazySearchOption, section: String, snapshot: LazySearchSnapshot) {
+      self.section = section
+      title = option.title
+      var url = option.url
+      switch option.action {
+      case .goTo(let text):
+        kind = "go-to"
+        url = URL(string: text.contains("://") ? text : "https://\(text)")
+        target = url?.absoluteString ?? text
+      case .search: kind = "search"; target = "search"
+      case .historyItem(let address, let tabID, _):
+        kind = tabID == nil ? "history" : "open-page"
+        url = address
+        target = tabID.map { "tab:\($0.uuidString)" } ?? address.absoluteString
+      case .historyVisit(let address): kind = "history"; url = address; target = address.absoluteString
+      case .tab(let id, _): kind = "open-page"; url = snapshot.tabByID[id]?.url ?? url; target = "tab:\(id.uuidString)"
+      case .workspace(let id): kind = "workspace"; target = "ws:\(id.uuidString)"
+      case .command(let id): kind = "command"; target = "cmd:\(id.rawValue)"
+      case .optionFilter: kind = "filter"; target = "filter:\(option.title)"
+      case .reword: kind = "reword"; target = "reword"
+      case .omnibox: kind = "extension"; target = "extension:\(option.title)"
+      case .ask: kind = "ask"; target = "ask"
+      case .applet(let id): kind = "applet"; target = "tab:\(id.uuidString)"
+      case .folder(let id): kind = "folder"; target = "folder:\(id.uuidString)"
+      case .setUpHindsight: kind = "hindsight"; target = "hindsight"
+      case .enterMode(let mode):
+        kind = "mode"
+        switch mode {
+        case .site(let site): target = "mode:site:\(site.keyword)"
+        case .filter(let filter): target = "mode:\(filter.description)"
+        }
+      case .settings: kind = "settings"; target = "settings"
+      case .pasteAndGo: kind = "paste-and-go"; target = "paste-and-go"
+      case .answerAgent: kind = "answer-agent"; target = "answer-agent"
+      case .stopAgent: kind = "stop-agent"; target = "stop-agent"
+      case .openInApp(let place, _): kind = "app-place"; url = place; target = place.absoluteString
+      case .askDew: kind = "ask"; target = "ask"
+      case .askHelp: kind = "ask-help"; target = "ask-help"
+      case .copyAnswer: kind = "answer"; target = "answer"
+      case .setting(let key, _, _): kind = "setting"; target = "setting:\(key)"
+      case .report(let code): kind = "report"; target = "report:\(code)"
+      }
+      self.url = url?.absoluteString
+      host = url?.host?.lowercased().strip(prefix: "www.")
+    }
+  }
+
+  struct Query: Codable {
+    var kind: String
+    var query: String
+    var expected: String
+    var rows: [Row] = []
+    /// Where the wanted row is (0 = first, nil = not in the rows kept).
+    var position: Int?
+    /// Sites: keys typed before the site was the first row (nil = not within 10).
+    var firstAfterKeys: Int?
+  }
+
+  struct KindSummary: Codable {
+    var count = 0
+    var first = 0
+    var topThree = 0
+    var missing = 0
+    var meanKeys: Double?
+  }
+
+  var style = ""
+  var openMs: Double = 0
+  var keyMs: [Double] = []
+  var keyMedianMs: Double = 0
+  var keyP95Ms: Double = 0
+  var computeMs: [Double] = []
+  var computeMedianMs: Double = 0
+  var computeP95Ms: Double = 0
+  var emptyBar: [Row] = []
+  var emptyBarRepeats: [String] = []
+  var queries: [Query] = []
+  /// Places found per web app in the profile's history (kind → count): how much each app's scope has to show.
+  var appPlaces: [String: [String: Int]] = [:]
+  var byKind: [String: KindSummary] = [:]
+  var summary = ""
+
+  mutating func summarize() {
+    var kinds: [String: KindSummary] = [:]
+    for query in queries {
+      var k = kinds[query.kind] ?? KindSummary()
+      k.count += 1
+      if query.position == 0 { k.first += 1 }
+      if let position = query.position, position < 3 { k.topThree += 1 }
+      if query.position == nil { k.missing += 1 }
+      kinds[query.kind] = k
+    }
+    let siteKeys = queries.filter { $0.kind == "site" }.compactMap(\.firstAfterKeys)
+    if !siteKeys.isEmpty { kinds["site"]?.meanKeys = Double(siteKeys.reduce(0, +)) / Double(siteKeys.count) }
+    byKind = kinds
+    let sorted = keyMs.sorted()
+    if !sorted.isEmpty {
+      keyMedianMs = sorted[sorted.count / 2]
+      keyP95Ms = sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))]
+    }
+    let compute = computeMs.sorted()
+    if !compute.isEmpty {
+      computeMedianMs = compute[compute.count / 2]
+      computeP95Ms = compute[min(compute.count - 1, Int(Double(compute.count) * 0.95))]
+    }
+    let all = queries.count
+    let first = queries.filter { $0.position == 0 }.count
+    summary = "\(first)/\(all) first, open \(Int(openMs)) ms, key median \(String(format: "%.1f", keyMedianMs)) ms "
+      + "(rows built in \(String(format: "%.1f", computeMedianMs)) ms, p95 \(String(format: "%.1f", computeP95Ms))), "
+      + "\(emptyBarRepeats.count) repeats on the empty bar"
+  }
+}

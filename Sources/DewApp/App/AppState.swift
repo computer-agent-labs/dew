@@ -136,6 +136,8 @@ final class AppState {
   var isFullScreen = false
   /// Windows presenting this window's pages in HTML fullscreen, one per page (see `HTMLFullscreen.swift`).
   var htmlFullscreenWindows: [HTMLFullscreenWindowController] = []
+  /// Picture in Picture asked from a page's full screen, waiting for the page to leave it (`togglePictureInPicture(of:)`).
+  @ObservationIgnored var pictureInPictureAfterFullscreen: (tabID: UUID, request: UUID, task: Task<Void, Never>)?
   var isKeyWindow = true
   /// The sign-in card's first-launch intro, while it plays (`SignInIntro`): nil, the card shows as it is.
   var signInIntro: SignInIntroModel?
@@ -161,6 +163,10 @@ final class AppState {
   /// Page the last `focusDisplayedPage` pass was for: a pass for the same page (not a switch) leaves the keyboard focus
   /// in an extension popup.
   @ObservationIgnored private var focusPassTabID: UUID?
+  /// A pass that found the window not key (a `dew` or agent switch while Dew is behind another app): the page gets the
+  /// keyboard focus when the window next becomes key, if nothing else has it then (`windowBecameKey`). A page hidden
+  /// with the focus in it hands it to the window (DewBrowser `-setVisible:`), so nothing else would give it back.
+  @ObservationIgnored private var focusWhenKey = false
 
   /// - Parameters:
   ///   - workspace: what the window shows; `activeApplet` the applet open in it.
@@ -206,6 +212,9 @@ final class AppState {
 
   /// Every open window's state (this one alone with a single window).
   var allWindows: [AppState] { services.windows.open }
+
+  /// The workspaces this window's sidebar draws, in order (`SidebarWorkspaces`).
+  var drawnWorkspaces: [Workspace] { SidebarWorkspaces.shown(in: library, window: currentWorkspace) }
 
   /// Another open window shows `workspace`: its tile says so, and picking it brings that window forward.
   func isShownInAnotherWindow(_ workspace: Workspace) -> Bool {
@@ -517,6 +526,15 @@ final class AppState {
   /// A command modal closed: give the page its keyboard focus back.
   func refocusDisplayedPage() { focusDisplayedPage() }
 
+  /// The window became key: a focus pass that found it in the background runs now, when no view has the focus (the
+  /// window itself is the first responder), with the pass's own rules (a modal up, a New Page: nothing).
+  func windowBecameKey() {
+    guard focusWhenKey else { return }
+    focusWhenKey = false  // only this first time back: a later return finds the focus wherever the person put it
+    guard let window, window.firstResponder === window else { return }
+    focusDisplayedPage()
+  }
+
   /// Any modal (a page prompt or popup, or a command-bar modal) is up in the main window.
   var isAnyModalShowing: Bool {
     if modals.current != nil { return true }
@@ -536,8 +554,14 @@ final class AppState {
     focusTask?.cancel()
     focusTask = Task { @MainActor [weak self] in
       do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
-      guard let self, !self.requiresSignIn, self.onboarding == nil, !self.isAnyModalShowing, let tab = self.focusedTab, !tab.isNewPage,
-            let window = self.window, window.isKeyWindow else { return }
+      guard let self else { return }
+      self.focusWhenKey = false
+      guard !self.requiresSignIn, self.onboarding == nil, !self.isAnyModalShowing, let tab = self.focusedTab, !tab.isNewPage,
+            let window = self.window else { return }
+      guard window.isKeyWindow else {
+        self.focusWhenKey = true
+        return
+      }
       if window.firstResponder is NSTextView { return }
       let switched = self.focusPassTabID != tab.id
       self.focusPassTabID = tab.id
@@ -593,9 +617,6 @@ final class AppState {
       for app in allWindows { app.layout.autoHideTopBar = preferences.enableAutoHideTopBar }
     case .allowThirdPartyCookies:
       enginePreferences.applyThirdPartyCookies()
-    case .orderedLockedTabList:
-      // "Organize my locked pages": every workspace is re-ordered, locked pages first.
-      if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
     case .enableAnimations:
       AnimationPolicy.app = AnimationPolicy(enabled: preferences.enableAnimations)
     case .preferHardwareVideoOnYouTube:
@@ -604,6 +625,10 @@ final class AppState {
       if let passwords { passwords.onUserScriptsChanged() } else { engine.setUserScripts(PageScripts.all) }
     case .classicSidebar:
       for app in allWindows { app.workspaceRowSettingChanged() }
+      // (The Locked section follows the switch by itself: `Preferences.onClassicSidebarChange`.)
+    case .orderedLockedTabList:
+      // Turned on (with Classic sidebar on): every workspace's locked pages first, as before.
+      if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
     case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints, .pagePreviews,
          .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
          .peekLockedPageLinks:

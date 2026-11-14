@@ -212,6 +212,45 @@ public struct AppDatabase: Sendable {
     m.registerMigration("v9-tips") { db in
       try applyLearnedRecords(db, keys: "key = 'tips/all'")
     }
+    // The Locked section (`LockedSection`): a folder above the workspace's hairline (`PageFolder.isLocked`). Existing
+    // folders start under it; loading puts the ones holding locked pages right (`LockedSection.repair`).
+    m.registerMigration("v10-locked-section") { db in
+      try db.alter(table: "folder") { t in t.add(column: "locked", .boolean).notNull().defaults(to: false) }
+      // A folder locked on another Mac while this one ran an earlier build: its record's `locked` was taken in and
+      // left. The folder takes it here, so it isn't sent back as unlocked with the folder's next change. Only that
+      // field (not the records applied again, `applyLearnedRecords`): what the first launch puts right in the folders
+      // (`LockedSection.repair`) stays this Mac's change, and goes to the others.
+      for row in try Row.fetchAll(db, sql: "SELECT key, base FROM liveRecord WHERE key LIKE 'folder/%' AND base IS NOT NULL") {
+        let key: String = row["key"]
+        guard let base: String = row["base"], let json = try? JSONSerialization.jsonObject(with: Data(base.utf8)) as? [String: Any],
+              json["deletedAt"] == nil || json["deletedAt"] is NSNull,
+              let fields = json["fields"] as? [String: Any], fields["locked"] as? Bool == true else { continue }
+        try db.execute(sql: "UPDATE folder SET locked = 1 WHERE id = ?", arguments: [String(key.dropFirst("folder/".count))])
+      }
+    }
+    // Dew Agent's reports (`DewAgentReportSnapshot` version 2): the ones saved before, by the earlier agents, are
+    // cleared, quietly. Their pages stay.
+    m.registerMigration("v11-dew-agent-reports-v1c") { db in
+      for table in ["tab", "applet"] {
+        try db.execute(sql: "UPDATE \(table) SET dewAgentReport = NULL WHERE dewAgentReport IS NOT NULL")
+      }
+    }
+    // Shelves (`ShelfItem`): bookmarks and their folders, one tree. Not synced yet.
+    m.registerMigration("v12-shelves") { db in
+      // (`ifNotExists`: a dev copy that ran this branch before it was renumbered has the table already.)
+      try db.create(table: "bookmark", options: [.ifNotExists]) { t in
+        t.primaryKey("id", .text)
+        t.column("parentId", .text)
+        t.column("sortKey", .double).notNull().defaults(to: 0)
+        t.column("kind", .text).notNull()
+        t.column("title", .text).notNull().defaults(to: "")
+        t.column("url", .text)
+        t.column("icon", .text)
+        t.column("addedAt", .datetime).notNull()
+        t.column("source", .text)
+      }
+      try db.create(index: "bookmark_on_parentId_sortKey", on: "bookmark", columns: ["parentId", "sortKey"], options: [.ifNotExists])
+    }
     return m
   }
 

@@ -113,6 +113,52 @@ extension UISuites {
       ctx.expect(ctx.isDisplayed(d, w2, b["b"]), "B's page stays in the second window")
     }
 
+    // File › New Window with every workspace shown opens on Quick when no window shows it. Quick is a tile in
+    // every window, the first of Dew's own (on the left), and "+" stays "+".
+    s.test("windows: a new window on Quick; every window draws Quick first of Dew's own and keeps its \"+\"", timeout: 60,
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      let a = try await ctx.workspace(d, "Plus A", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      await d.e2eSelectWorkspace(id: a.ws)
+      _ = try await ctx.readyBrowser(d, w, a["a"])
+      try await ctx.waitUntil("the first window has its \"+\"", timeout: 3) { first.sidebar.dropFrames.newWorkspaceButton != nil }
+      let quick = try ctx.unwrap(first.library.workspaces.first(where: \.isQuick), "Quick, made at launch")
+      let workspaceCount = first.library.workspaces.count
+      ctx.capture(w, "windows-plus-first-before-new-window")
+
+      // What New Window does when no workspace is free (the profile here may have one free, so its branch is taken by
+      // hand): a window on Quick, a New Page there.
+      let second = windows.openWindow(showing: quick, frame: nil)
+      second.newPage(inSide: false)
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.onCleanup { if !second.isClosed { w2.close() } }
+      try await ctx.waitUntil("the second window is the active one, on Quick", timeout: 4) {
+        windows.active === second && second.currentWorkspace === quick
+      }
+      ctx.expectEqual(first.library.workspaces.count, workspaceCount, "no workspace made for the window")
+
+      // Both windows draw Quick, the first of Dew's own, and keep "+"; ⌘ numbers reach it from both.
+      for (name, app) in [("first", first), ("second", second)] {
+        ctx.expect(app.drawnWorkspaces.first(where: \.isSpecial) === quick, "Quick is the first of Dew's own", name)
+        ctx.expect(app.numberedWorkspaceIDs.contains(quick.id), "⌘ numbers reach Quick", name)
+      }
+      try await ctx.waitUntil("each window keeps its \"+\"", timeout: 4) {
+        first.sidebar.dropFrames.newWorkspaceButton != nil && second.sidebar.dropFrames.newWorkspaceButton != nil
+      }
+      if second.workspaceRow.isOn { ctx.expect(E2EViewFrames.frame("sidebar.create", in: w2) != nil, "the corner \"+\" with its menu stays") }
+      await ctx.sleep(0.3)
+      ctx.capture(w, "windows-plus-first-after-new-window")
+      ctx.capture(w2, "windows-plus-new-window")
+
+      // The second window closed with Quick's New Page unused: Quick stays.
+      w2.close()
+      try await ctx.waitUntil("the second window closes", timeout: 4) { second.isClosed }
+      ctx.expect(first.library.workspaces.contains(quick), "Quick stays when its window closes")
+      ctx.expect(!quick.tabs.contains(where: \.isFreshNewPage), "its unused New Page goes")
+    }
+
     // The fresh side New Page a closing window leaves behind went, and closed the split screen of
     // the window that became active.
     s.test("windows: closing a window with a fresh side New Page keeps the other window's split screen", timeout: 60,

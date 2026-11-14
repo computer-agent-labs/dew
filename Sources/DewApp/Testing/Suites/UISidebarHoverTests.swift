@@ -12,6 +12,7 @@ extension UISuites {
   func addSidebarHoverTests(_ s: E2ESuite) {
     s.test("sidebar: hovering a row's favicon or title counts as hovering the row", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let ids = try await ctx.workspace(d, "Hover", tree: [("a", []), ("b", [])])
       let id = try ctx.unwrap(ids["b"], "row b")
@@ -53,6 +54,7 @@ extension UISuites {
     // itself; the fix is a pop-up button that opens the menu on the press.
     s.test("sidebar: a page row's ⋯ opens the page's menu", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let ids = try await ctx.workspace(d, "Row menu", tree: [("a", []), ("b", [])])
       let id = try ctx.unwrap(ids["b"], "row b")
@@ -112,6 +114,7 @@ extension UISuites {
     s.test("sidebar: the hover follows the rows under a still pointer, and a ✓ preview ends with it",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let t = try await ctx.workspace(d, "Still pointer", tree: [("P", ["c"]), ("a", []), ("b", [])])
       @MainActor func page(_ name: String) throws -> BrowserTab {
@@ -171,6 +174,7 @@ extension UISuites {
 
     s.test("sidebar: lock button toggles from every edge of its rectangle", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let ids = try await ctx.workspace(d, "Lock hit area", tree: [("a", []), ("b", [])])
       let id = try ctx.unwrap(ids["b"], "row b")
       let activeID = d.e2eActiveTabID()
@@ -196,14 +200,13 @@ extension UISuites {
       ctx.checkTree(d, "after toggling the lock at every edge")
     }
 
-    // Found: with Auto-order locked pages on, unlocking a subpage whose siblings were all locked sent it to the
-    // end of the list, where it showed as a subpage of the last page. It stays under its parent, below its siblings.
-    s.test("sidebar: auto-order keeps an unlocked subpage under its parent", requires: [.shellDriver, .fixtures]) { ctx in
+    // Found (with the old Auto-order locked pages setting): unlocking a subpage whose siblings were all locked sent
+    // it to the end of the list, where it showed as a subpage of the last page. With the Locked section a
+    // subpage of a locked page keeps its place whatever its own lock: it stays under its page, above the hairline.
+    s.test("sidebar: an unlocked subpage stays under its locked page", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      let wasOrdered = app.preferences.orderedLockedTabList
-      ctx.onCleanup { app.setBoolPreference(.orderedLockedTabList, wasOrdered) }
-      app.setBoolPreference(.orderedLockedTabList, true)
       let t = try await ctx.workspace(d, "Unlock subpage", tree: [("A", ["a1", "a2"]), ("B", []), ("C", [])])
       for name in ["A", "a1", "a2"] {
         let tab = try ctx.unwrap(UUID(uuidString: t[name]).flatMap(app.findTab), "tab \(name)")
@@ -215,14 +218,23 @@ extension UISuites {
       let id = t["a1"]
       try await ctx.env.ensureForeground(w)
       @MainActor func buttonFrame() -> NSRect? { E2EViewFrames.frame("tabRow.lock.\(id)", in: w) }
-      let row = try ctx.unwrap(await ctx.rowFrame(d, id), "a1 row frame")
+      // The family goes above the line as it's locked: a1's row is read once it's where it stays. Above the line a
+      // lock shows only with the pointer on its row, so a place read too early loses the hover, and the lock with it.
+      var row = try ctx.unwrap(await ctx.rowFrame(d, id), "a1 row frame")
+      var last: NSRect?
+      try await ctx.waitUntil("a1's row is where it stays", timeout: 3, poll: 0.2) {
+        guard let now = d.e2eSidebarRowFrame(tabID: id) else { return false }
+        defer { last = now }
+        row = now
+        return now == last
+      }
       await E2EInput.hover(to: NSPoint(x: row.midX, y: row.midY), in: w)
       try await ctx.waitUntil("a1's lock button visible", timeout: 2) { buttonFrame() != nil }
       await ctx.sleep(0.4)   // wait for the hover animations
       let frame = try ctx.unwrap(buttonFrame(), "a1's lock button frame")
       await E2EInput.click(at: NSPoint(x: frame.midX, y: frame.midY), in: w)
       try await ctx.waitUntil("a1 unlocked", timeout: 2) { ctx.tab(d, id)?.isLocked == false }
-      ctx.expectEqual(ctx.order(d, t.ws), [t["A"], t["a2"], t["a1"]] + others, "a1 moved below a2, not to the end")
+      ctx.expectEqual(ctx.order(d, t.ws), family + others, "a1 stays where it was, not at the end")
       ctx.expectEqual(ctx.tab(d, id)?.parentID, t["A"], "a1 is still A's subpage")
       await ctx.sleep(0.4)   // let the row move settle before reading the rendered rows
       ctx.capture(w, "unlocked-subpage")
@@ -235,6 +247,7 @@ extension UISuites {
     s.test("sidebar: renaming a page without a custom title starts empty, its title as the placeholder",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let ids = try await ctx.workspace(d, "Rename", tree: [("a", []), ("b", [])])
       let b = try ctx.unwrap(UUID(uuidString: ids["b"]), "row b")

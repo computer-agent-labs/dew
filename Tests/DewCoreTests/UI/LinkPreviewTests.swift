@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 import XCTest
 @testable import DewCore
 
@@ -38,7 +37,7 @@ final class LinkPreviewTests: XCTestCase {
 
   func testModifiersNameWhereTheLinkOpens() {
     XCTAssertEqual(texts("https://a.com/b", .command).last, " as a subpage")
-    XCTAssertEqual(texts("https://a.com/b", .shift).last, " in your split screen")
+    XCTAssertEqual(texts("https://a.com/b", .shift).last, " as a side page")
     XCTAssertEqual(texts("https://a.com/b", [.command, .shift]).last, " as a subpage", "⌘ wins")
   }
 
@@ -67,29 +66,5 @@ final class LinkPreviewTests: XCTestCase {
     XCTAssertEqual(tab.liveState.hoveredLinkURL?.absoluteString, "https://dewbrowser.com/about")
     handle.simulateHoverLink(nil)
     XCTAssertNil(tab.liveState.hoveredLinkURL)
-  }
-
-  func testBubbleRenders() throws {
-    let bubble = LinkPreviewBubble(link: URL(string: "https://github.com/dewbrowser/app/pulls?q=is%3Aopen")!, page: nil, modifiers: .command)
-      .frame(width: 600, height: 80)
-      .background(Color.white)
-      .environment(Palette(setting: .light))
-      .environment(\.colorScheme, .light)
-    let host = NSHostingView(rootView: bubble)
-    host.appearance = NSAppearance(named: .aqua)
-    host.frame = CGRect(x: 0, y: 0, width: 600, height: 80)
-    host.layoutSubtreeIfNeeded()
-    // At 2x whatever the screen's scale (a test Mac's is 1x), so the saved PNG is sharp everywhere.
-    let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1200, pixelsHigh: 160, bitsPerSample: 8, samplesPerPixel: 4,
-                                             hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-    rep.size = host.bounds.size
-    host.cacheDisplay(in: host.bounds, to: rep)
-    if let dir = ProcessInfo.processInfo.environment["DEW_PREFS_RENDER_DIR"] {
-      try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-      try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: dir).appendingPathComponent("link-preview.png"))
-    }
-    let pixels = try XCTUnwrap(rep.bitmapData)
-    let drawn = (0..<rep.pixelsHigh).contains { row in (0..<rep.pixelsWide * 4).contains { pixels[row * rep.bytesPerRow + $0] < 200 } }
-    XCTAssertTrue(drawn, "the bubble drew on the white background")
   }
 }

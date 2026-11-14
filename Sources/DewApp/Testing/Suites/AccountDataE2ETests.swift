@@ -335,7 +335,7 @@ final class AccountDataSuites: E2ESuiteProvider {
   @MainActor
   static func openPage(_ ctx: E2EContext, _ app: AppState, _ url: URL) async throws -> any BrowserHandle {
     let workspace = try ctx.unwrap(app.currentWorkspace, "current workspace")
-    let tab = try ctx.unwrap(app.actions.createTab(in: workspace, url: url, switchToTab: true, createLastTab: true), "a new page")
+    let tab = try ctx.unwrap(app.actions.createTab(in: workspace, url: url, switchToTab: true, placement: .end), "a new page")
     app.actions.goToTab(tab)
     var handle: (any BrowserHandle)?
     try await ctx.waitUntil("\(url.query ?? "the page") loaded", timeout: 20) {

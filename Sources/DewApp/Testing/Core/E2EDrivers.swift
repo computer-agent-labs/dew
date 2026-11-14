@@ -43,6 +43,8 @@ struct E2ETreeContext: Sendable {
   /// Sidebar rows currently rendered for the current workspace (tab ids in display order, dragged placeholder included).
   var renderedTabRows: [String]?
   var renderedWorkspaceID: String?
+  var checksLockedSection = true
+  /// With Classic sidebar on and "Keep locked pages on top": locked tabs first within each sibling group, as before.
   var orderedLockedTabList = false
 }
 

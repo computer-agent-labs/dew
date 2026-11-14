@@ -37,11 +37,13 @@ public struct FolderRecord: Codable, Sendable, Equatable, FetchableRecord, Persi
   /// `FolderAnchor`: where it shows while it has no pages.
   public var anchorBefore: String?
   public var anchorAfter: String?
+  /// `PageFolder.isLocked`: in the Locked section (since `v10-locked-section`).
+  public var locked: Bool = false
 
   public init(id: String, workspaceId: String, sortKey: Double, name: String, icon: String? = nil, collapsed: Bool = false,
-              anchorBefore: String? = nil, anchorAfter: String? = nil) {
+              anchorBefore: String? = nil, anchorAfter: String? = nil, locked: Bool = false) {
     self.id = id; self.workspaceId = workspaceId; self.sortKey = sortKey; self.name = name; self.icon = icon; self.collapsed = collapsed
-    self.anchorBefore = anchorBefore; self.anchorAfter = anchorAfter
+    self.anchorBefore = anchorBefore; self.anchorAfter = anchorAfter; self.locked = locked
   }
 }
 
@@ -410,6 +412,8 @@ public enum AppStateKey {
   public static let currentWorkspaceId = "currentWorkspaceId"
   public static let legacyImportMarker = "legacyImport.sourceStoreUUID"
   public static let didSeedDefaultWorkspace = "didSeedDefaultWorkspace"
+  /// Set once this Mac's data has been put right for the Locked section (`BrowserActions.repairLockedSections`).
+  public static let didMigrateLockedSection = "didMigrateLockedSection"
   /// Set once this Mac's tags have been put on Shelves.
   public static let didShelveTags = "didShelveTags"
 }

@@ -9,6 +9,8 @@ extension AppState: CommandContext {
 
   var workspaces: [WorkspaceSummary] { library.workspaces.map(summary(of:)) }
 
+  var numberedWorkspaceIDs: [UUID] { drawnWorkspaces.map(\.id) }
+
   var archivedWorkspaces: [WorkspaceSummary] {
     library.archivedWorkspaces
       .sorted { ($0.archivedTimestamp ?? .distantPast) > ($1.archivedTimestamp ?? .distantPast) }
@@ -47,6 +49,13 @@ extension AppState: CommandContext {
   }
 
   func tab(_ id: UUID) -> TabSummary? { findTab(id).map(summary(of:)) }
+
+  /// The workspaces the sidebar lists, in its order: what `dew workspaces` numbers and AppleScript's `workspaces` are.
+  var sidebarWorkspaces: [WorkspaceSummary] { workspaces }
+
+  /// A workspace's pages in sidebar order, pages being closed left out: what `dew tabs` numbers and AppleScript's `tabs`
+  /// of a window or workspace are.
+  func pages(inWorkspace workspaceID: UUID) -> [TabSummary] { tabs(inWorkspace: workspaceID).filter { !$0.isPendingDeletion } }
 
   /// Same result as filtering `tabs` by `workspaceID` (the summary's `workspaceID` is nil while pending deletion),
   /// but only the matching tabs are summarised (command rows call this while the command bar opens).
@@ -145,7 +154,7 @@ extension AppState: CommandContext {
     let ws = options.workspaceID.flatMap { library.workspace(withID: $0) } ?? currentWorkspace
     let parent = options.parentID.flatMap(findTab)
     guard let tab = actions.createTab(in: ws, url: url, switchToTab: options.switchToTab, displayInSideView: options.inSide,
-                                      parent: parent, createLastTab: options.createLast) else { return nil }
+                                      parent: parent, placement: options.createLast ? .sectionTop : .nextToOpener) else { return nil }
     if options.switchToTab { refreshDisplayedTabs() }
     return tab.id
   }
@@ -171,7 +180,7 @@ extension AppState: CommandContext {
       // A page of an archived workspace: open a copy here rather than jumping into the archive (not across the private
       // browsing boundary, `BrowserActions.canMove`).
       if let url = tab.url, let here = currentWorkspace, actions.canMove(tab, to: here) {
-        actions.createTab(in: here, url: url, switchToTab: true, createLastTab: true)
+        actions.createTab(in: here, url: url, switchToTab: true, placement: .sectionTop)
       }
       return
     }
@@ -316,7 +325,8 @@ extension AppState: CommandContext {
   }
 
   func setAudioMuted(_ tabID: UUID, muted: Bool) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.setAudioMuted(muted) }
-  func togglePictureInPicture(_ tabID: UUID) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.togglePictureInPicture() }
+  // A link's mini-window page belongs to no workspace: the runtime still has it.
+  func togglePictureInPicture(_ tabID: UUID) { (findTab(tabID) ?? runtime.anyTab(withID: tabID)).map(togglePictureInPicture(of:)) }
   func showDevTools(_ tabID: UUID) { findTab(tabID).flatMap { runtime.browser(for: $0) }?.showDevTools() }
   func startAgentPick(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
@@ -374,6 +384,9 @@ extension AppState: CommandContext {
   }
 
   func clearWorkspace(_ workspaceID: UUID) { library.workspace(withID: workspaceID).map { actions.clearWorkspace($0) } }
+  func clearablePageCount(inWorkspace workspaceID: UUID) -> Int {
+    library.workspace(withID: workspaceID).map { LockedSection.clearTargets(in: $0).count } ?? 0
+  }
 
   // MARK: Actions: chrome
 
@@ -400,7 +413,6 @@ extension AppState: CommandContext {
     case .extensions: type = .extensions
     case .downloadManager: type = .downloadManager
     case .assistant: type = .assistant
-    default: return
     }
     withAppAnimation(.fastSnap) { rightPanel.toggleSideView(type) }
     refreshDisplayedTabs()
@@ -549,6 +561,11 @@ extension AppState: CommandContext {
     commandSystem?.env.modals.dismiss()
     showsThemePicker = true
   }
+
+  /// What's New is the app delegate's (it holds the notes this build came with).
+  var hasWhatsNew: Bool { (NSApp.delegate as? AppDelegate)?.hasWhatsNew ?? false }
+
+  func showWhatsNew() { (NSApp.delegate as? AppDelegate)?.showWhatsNew(nil) }
 
   var notificationSetting: WebNotificationSetting {
     get { preferences.notificationSetting }
@@ -881,7 +898,7 @@ extension AppState: CommandContext {
 
   private func summary(of tab: BrowserTab) -> TabSummary {
     let entry = historyIndex.entryID(for: tab.url)
-    return TabSummary(id: tab.id, workspaceID: tab.liveState.pendingDeletion ? nil : tab.workspace?.id, title: tab.title ?? "",
+    var snapshot = TabSummary(id: tab.id, workspaceID: tab.liveState.pendingDeletion ? nil : tab.workspace?.id, title: tab.title ?? "",
                       overriddenTitle: tab.overriddenTitle, url: tab.url, faviconURL: tab.faviconURL, isInSideView: tab.displayInSideView,
                       parentID: tab.parent?.id, childIDs: tab.childTabs.map(\.id), isLocked: tab.locked, lockedURL: tab.lockedURL,
                       canGoBackToLockedURL: tab.canGoBackToLockedURL, isPlayingAudio: tab.liveState.isAudible,
@@ -890,5 +907,8 @@ extension AppState: CommandContext {
                       isPoppedOut: tab.liveState.miniWindowID != nil,
                       historyEntryID: entry,
                       isPrivate: runtime.isPrivate(tab), privateWorkspaceID: tab.privateWorkspaceID)
+    snapshot.isCapturingCamera = runtime.browser(for: tab)?.state.isCapturingCamera ?? false
+    snapshot.isCapturingMicrophone = runtime.browser(for: tab)?.state.isCapturingMicrophone ?? false
+    return snapshot
   }
 }

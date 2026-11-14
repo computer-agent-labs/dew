@@ -120,6 +120,30 @@ extension UISuites {
       try await ctx.waitUntil("the closed page's card goes", timeout: 5) { p.cardFrame() == nil }
     }
 
+    // YouTube playing an ad and then the video, switched away from, got no player card.
+    // YouTube left 7.4 s with nothing playing between two ads, its player loading the next one; the card went 1.5 s
+    // in. The player is asked whether it's loading what comes next, not timed: the card stays, paused, until it plays.
+    s.test("now playing: a player loading what comes next (an ad's end to the video) keeps its card through the wait, shown paused, and plays on in it",
+           requires: web) { ctx in
+      let p = try await NowPlayingScene(ctx)
+      try await p.play()
+      try await p.leave()
+      _ = try await p.waitForCard()
+      _ = try await ctx.js(p.browser, "document.getElementById('swap').click(), true", userGesture: true)
+      try await ctx.waitUntil("the player has stopped for its new source", timeout: 5) { p.tab.liveState.mediaSession?.isPlaying == false }
+      // The new source takes 7 s: the card stays the whole time.
+      var lost = 0
+      for _ in 0..<24 {
+        await ctx.sleep(0.25)
+        if p.app.nowPlaying.card?.id != p.tab.id { lost += 1 }
+      }
+      ctx.expect(lost == 0, "the card stayed while the player loaded what comes next", "missing in \(lost) of 24 looks")
+      ctx.expect(p.tab.liveState.mediaSession != nil, "the page still has its session")
+      try await ctx.waitUntil("what came next plays, in the same card", timeout: 12) {
+        p.tab.liveState.mediaSession?.isPlaying == true && p.app.nowPlaying.card?.id == p.tab.id && p.app.nowPlaying.card?.session.isPlaying == true
+      }
+    }
+
     s.test("now playing: a page without handlers shows its own title and site, previous and next dimmed, and still pauses; paused before it's left it gets no card; nor does a sound under 5 s",
            requires: web) { ctx in
       let p = try await NowPlayingScene(ctx, query: ["handlers": "0", "meta": "0"])
@@ -190,6 +214,48 @@ extension UISuites {
       ctx.expectEqual(await framed.result("ownPaused"), .bool(false), "the page's own tone wasn't paused: the button went to one frame")
     }
 
+    // Spotify sometimes got no player card: an applet popped out plays in a mini-window, which hid the card even
+    // behind the browser window or in the Dock.
+    s.test("now playing: a page playing in a mini-window gets no card while that window shows; in the Dock it does, and the card's page button brings the mini-window back",
+           requires: web) { ctx in
+      let p = try await NowPlayingScene(ctx)
+      try await p.play()
+      await p.d.e2eOpenMiniWindow(tabID: p.id)
+      try await ctx.waitUntil("the page is in a mini-window", timeout: 5) { p.d.e2eMiniWindow(tabID: p.id) != nil && p.tab.liveState.miniWindowID != nil }
+      let mini = try ctx.unwrap(p.d.e2eMiniWindow(tabID: p.id), "the mini-window")
+      let tabID = p.tab.id, app = p.app
+      ctx.onCleanup {
+        if mini.isMiniaturized { mini.deminiaturize(nil) }
+        app.effects.miniWindows.close(tabID: tabID)
+      }
+      try await ctx.waitUntil("its mini-window shows", timeout: 3) { p.tab.liveState.miniWindowOnScreen }
+      await ctx.sleep(1.0)
+      ctx.expect(p.tab.liveState.miniWindowOnScreen && p.cardFrame() == nil, "no card while its mini-window shows")
+      if !E2EBackground.enabled {
+        // On a real screen: wholly behind the browser window, it plays unseen; brought back over it, it shows.
+        let main = p.w.frame, size = mini.frame.size
+        if size.width < main.width - 40, size.height < main.height - 40 {
+          mini.setFrameOrigin(NSPoint(x: main.midX - size.width / 2, y: main.midY - size.height / 2))
+          p.w.makeKeyAndOrderFront(nil)
+          try await ctx.waitUntil("covered by the browser window, it's unseen", timeout: 5) { !p.tab.liveState.miniWindowOnScreen }
+          _ = try await p.waitForCard("playing unseen behind the browser window: the card")
+          mini.makeKeyAndOrderFront(nil)
+          try await ctx.waitUntil("in front again: seen, no card", timeout: 6) { p.tab.liveState.miniWindowOnScreen && p.cardFrame() == nil }
+        } else {
+          ctx.log("the mini-window is as big as the browser window here: not covered")
+        }
+      }
+      mini.miniaturize(nil)
+      try await ctx.waitUntil("the mini-window is in the Dock", timeout: 5) { mini.isMiniaturized && !p.tab.liveState.miniWindowOnScreen }
+      _ = try await p.waitForCard("playing unseen in the Dock: the card")
+      try await p.click("play")
+      try await ctx.waitUntil("pause reaches the page in the mini-window", timeout: 5) { await p.result("paused") == .bool(true) }
+      try await p.click("open")
+      try await ctx.waitUntil("the card's page button brings the mini-window back", timeout: 6) { !mini.isMiniaturized && mini.isVisible }
+      try await ctx.waitUntil("and its card goes", timeout: 6) { p.cardFrame() == nil }
+      ctx.expect(p.tab.liveState.miniWindowID != nil, "the page stays in its mini-window")
+    }
+
     s.test("now playing: notes lift from the card's icon while the page plays music; none through a pause, from a muted page or from a video",
            requires: web) { ctx in
       let p = try await NowPlayingScene(ctx, query: ["own": "1"])
@@ -249,7 +315,7 @@ extension UISuites {
     }
 
     // Picture in Picture shows a window on every desktop: only with the app in front.
-    s.test("now playing: a page's video offers Picture in Picture in the grown card's row, out and back",
+    s.test("now playing: a page's video offers Picture in Picture in the grown card's row, out and back; ✕ closes it with the card",
            requires: web.union([.foreground])) { ctx in
       let p = try await NowPlayingScene(ctx, query: ["mode": "video"])
       try await p.play()
@@ -271,6 +337,62 @@ extension UISuites {
       }
       try await p.click("pipExit")
       try await ctx.waitUntil("and comes back from it", timeout: 8) { !p.tab.liveState.isInPictureInPicture }
+
+      // Out again, then ✕: the video stops, its Picture in
+      // Picture closes, the card goes; nothing opens it again.
+      try await p.click("pip")
+      try await ctx.waitUntil("in Picture in Picture again", timeout: 8) { p.tab.liveState.isInPictureInPicture }
+      try await p.click("close")
+      try await ctx.waitUntil("✕ closes Picture in Picture", timeout: 8) { !p.tab.liveState.isInPictureInPicture }
+      try await ctx.waitUntil("the card goes", timeout: 5) { p.cardFrame() == nil }
+      try await ctx.waitUntil("and the video stops", timeout: 5) { await p.result("paused") == .bool(true) }
+      await ctx.sleep(1.5)
+      ctx.expect(!p.tab.liveState.isInPictureInPicture, "nothing opened it again")
+    }
+
+    // Picture in Picture from applets and from full screen. The command (its
+    // shortcut) from a page's full-screen video window, then from a mini-window (an applet popped out), whose page isn't
+    // the main pane's.
+    s.test("now playing: Picture in Picture from a page's full screen leaves it and floats over every Space; from a mini-window it's for the mini-window's page",
+           requires: web.union([.foreground])) { ctx in
+      let p = try await NowPlayingScene(ctx, path: "/media/fullscreen.html")
+      let app = p.app, tab = p.tab, tabID = p.tab.id
+      @MainActor func pipWindows() -> [NSWindow] {
+        NSApp.windows.filter { $0.isVisible && $0.level == .floating && NSStringFromClass(type(of: $0)).contains("NativeWidgetMac") }
+      }
+      ctx.onCleanup {
+        if tab.liveState.isInPictureInPicture { app.runtime.browser(for: tab)?.exitPictureInPicture() }
+        if tab.liveState.isFullscreen { app.runtime.browser(for: tab)?.exitFullscreen() }
+        app.effects.miniWindows.close(tabID: tabID)
+      }
+      try await ctx.waitUntil("the video plays", timeout: 8) { tab.liveState.hasVideo }
+      _ = try await ctx.js(p.browser, "document.getElementById('video-fs').click(), true", userGesture: true)
+      try await ctx.waitUntil("the video in its full-screen window", timeout: 10) {
+        tab.liveState.inFullscreenWindow && AppState.pageIsInFullScreenWindow(tab)
+      }
+      await ctx.sleep(0.5)
+      app.commandSystem?.env.run(.togglePipInMainPage, keyboardShortcut: true)
+      try await ctx.waitUntil("Picture in Picture opens, out of full screen", timeout: 12) {
+        tab.liveState.isInPictureInPicture && !tab.liveState.isFullscreen && !AppState.pageIsInFullScreenWindow(tab)
+      }
+      try await ctx.waitUntil("its window floats", timeout: 3) { !pipWindows().isEmpty }
+      let floating = pipWindows()
+      ctx.expect(floating.allSatisfy { $0.collectionBehavior.contains(.fullScreenAuxiliary) && $0.collectionBehavior.contains(.canJoinAllSpaces) },
+                 "over full-screen Spaces too", floating.map { "\($0.collectionBehavior.rawValue)" }.joined(separator: " "))
+      app.commandSystem?.env.run(.togglePipInMainPage, keyboardShortcut: true)
+      try await ctx.waitUntil("and back", timeout: 8) { !tab.liveState.isInPictureInPicture }
+
+      // In a mini-window, with the main pane on another page: the command is for the mini-window's page.
+      try await p.leave()
+      await p.d.e2eOpenMiniWindow(tabID: p.id)
+      try await ctx.waitUntil("in a mini-window", timeout: 5) { p.d.e2eMiniWindow(tabID: p.id) != nil }
+      let mini = try ctx.unwrap(p.d.e2eMiniWindow(tabID: p.id), "the mini-window")
+      try await ctx.env.ensureForeground(mini)
+      try await ctx.waitUntil("the mini-window is key", timeout: 5) { mini.isKeyWindow && app.miniWindowTabID == tabID }
+      app.commandSystem?.env.run(.togglePipInMainPage, keyboardShortcut: true)
+      try await ctx.waitUntil("the mini-window's video goes to Picture in Picture", timeout: 8) { tab.liveState.isInPictureInPicture }
+      app.commandSystem?.env.run(.togglePipInMainPage, keyboardShortcut: true)
+      try await ctx.waitUntil("and back", timeout: 8) { !tab.liveState.isInPictureInPicture }
     }
 
     s.test("now playing: the player is the sidebar's last card, under the update card, level with the workspace column's last tile, whole at the narrowest and the widest sidebar; hidden with the sidebar it comes back out with it",
@@ -526,6 +648,117 @@ final class NowPlayingWebSuites: E2ESuiteProvider {
         try await click("play")
         try await ctx.waitUntil("play reaches the video", timeout: 8) { await videoPaused() == .bool(false) }
         try await ctx.waitUntil("the card says playing", timeout: 5) { app.nowPlaying.card?.session.isPlaying == true }
+      }
+
+      // A YouTube ad, then the video: switched away from either, the page still gets its player card. Both ways of
+      // switching: during the ad, and once the video plays after it. Every
+      // change of what YouTube's player and the page's session say goes to the log, so a failure shows where it stops.
+      // Skipped when YouTube shows no ad that day.
+      for (index, switchDuringAd) in [false, true].enumerated() {
+        let when = switchDuringAd ? "during the ad" : "once the video plays after the ad"
+        s.test("YouTube ad then video: switched away \(when) the page gets the player card", timeout: 330,
+               requires: [.shellDriver, .realEngine]) { ctx in
+          let (d, w) = try await ctx.shell()
+          let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+          let wsID = await d.e2eCreateWorkspace(title: "E2E Now playing ad \(Int.random(in: 100...999))")
+          await d.e2eSelectWorkspace(id: wsID)
+          let other = await d.e2eCreateTab(url: URL(string: "https://example.com/")!, workspaceID: wsID, parentID: nil, select: false)
+          // Music videos, which nearly always open with an ad for a signed-out viewer.
+          let video = ["kJQP7kiw5Fk", "JGwWNGJdvx8"][index]
+          let id = await d.e2eCreateTab(url: URL(string: "https://www.youtube.com/watch?v=\(video)")!, workspaceID: wsID, parentID: nil, select: true)
+          ctx.onCleanup { await d.e2eCloseTabs(ids: [id, other]) }
+          _ = await ctx.poll(timeout: 10, interval: 0.005) { d.e2eBrowser(tabID: id) != nil }
+          let b = try ctx.unwrap(d.e2eBrowser(tabID: id), "the video page's browser")
+          b.setAudioMuted(true)
+          let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "the video page")
+          let start = Date()
+          var lastLine = ""
+          // What the player and the session say now; logged when it changes. Returns whether an ad shows.
+          @MainActor func look() async -> (ad: Bool, playing: Bool) {
+            let probe = """
+              (() => { const p = document.getElementById('movie_player'); const vs = [...document.querySelectorAll('video')];
+                const v = vs.map(v => [v.className.split(' ')[0] || '-', v.paused ? 'paused' : 'plays', v.muted ? 'muted' : '',
+                  'rs' + v.readyState, 'ns' + v.networkState, v.ended ? 'ended' : '', 'd' + (isFinite(v.duration) ? v.duration.toFixed(1) : v.duration), 't' + v.currentTime.toFixed(1),
+                  v.isConnected ? '' : 'detached', (v.currentSrc || '').slice(0, 12)].filter(Boolean).join(' ')).join(' | ');
+                return { ad: !!(p && p.classList.contains('ad-showing')), v, hidden: document.hidden }; })()
+              """
+            let page = (try? await ctx.js(b, probe, timeout: 5)) ?? .null
+            let ad = page["ad"].bool ?? false
+            let s = tab.liveState.mediaSession
+            let session = s.map { "\($0.isPlaying ? "playing" : "paused") \"\($0.title.prefix(30))\" video \($0.hasVideo)" } ?? "none"
+            let line = "ad \(ad) hidden \(page["hidden"].bool ?? false) audible \(tab.liveState.isAudible) session \(session) "
+              + "card \(app.nowPlaying.card?.id == tab.id) videos [\(page["v"].string ?? "?")]"
+            if line != lastLine {
+              lastLine = line
+              ctx.log(String(format: "%6.1fs ", Date().timeIntervalSince(start)) + line)
+            }
+            return (ad, s?.isPlaying == true)
+          }
+          @MainActor func host() -> String { b.state.url?.host() ?? "" }
+          // The ad starts (or the video, when there's none).
+          var sawAd = false
+          var kicked = false
+          let began = await ctx.poll(timeout: 40, interval: 0.25) {
+            if host().hasPrefix("consent.") || host().hasPrefix("accounts.") { return true }
+            let now = await look()
+            sawAd = sawAd || now.ad
+            // Waiting for a click: asked to play, once.
+            if !kicked, !now.playing, Date().timeIntervalSince(start) > 8 {
+              kicked = true
+              _ = try? await ctx.js(b, "(() => { const v = document.querySelector('video'); if (v && v.paused) v.play(); return true })()", userGesture: true)
+            }
+            return now.ad || (now.playing && Date().timeIntervalSince(start) > 15)
+          }
+          if host().hasPrefix("consent.") || host().hasPrefix("accounts.") { try ctx.skip("YouTube shows a consent or sign-in wall here (\(host()))") }
+          let wall = (try? await ctx.js(b, "(document.body && document.body.innerText.match(/confirm you.re not a bot|unusual traffic|Video unavailable/i) || [''])[0]", timeout: 5))?.string ?? ""
+          if !wall.isEmpty { try ctx.skip("YouTube refuses this Mac: \"\(wall)\"") }
+          if !began || !sawAd { try ctx.skip("YouTube showed no ad for this video today") }
+          if switchDuringAd {
+            await ctx.sleep(1)
+            await d.e2eSelectTab(id: other)
+            ctx.log("switched away during the ad")
+          }
+          // Through the ad: skipped when YouTube offers it, else waited out (they run to 3 min and more). Switched away
+          // during it, the card must stay from its first showing on, through the gap to what follows (another ad, or
+          // the video), whatever comes next.
+          var cardShown = false, cardLost = 0, gapSeen = false, resumed = false
+          let after = await ctx.poll(timeout: 240, interval: 0.25) {
+            let now = await look()
+            if switchDuringAd {
+              let card = app.nowPlaying.card?.id == tab.id
+              if card { cardShown = true } else if cardShown { cardLost += 1 }
+              // The gap: nothing plays (the session paused while the player loads what's next, or gone).
+              if cardShown, tab.liveState.mediaSession?.isPlaying != true { gapSeen = true }
+              if gapSeen, now.playing { resumed = true }
+              if resumed, card, !now.ad { return true }
+            }
+            if now.ad {
+              _ = try? await ctx.js(b, "(() => { const s = [...document.querySelectorAll('#movie_player button, #movie_player [role=button]')].find(e => /skip/i.test(e.className + ' ' + (e.id || '') + ' ' + (e.getAttribute('aria-label') || '') + ' ' + e.textContent)); if (s) s.click(); return !!s })()",
+                                    userGesture: true, timeout: 3)
+            }
+            return !now.ad && now.playing
+          }
+          if switchDuringAd {
+            if !gapSeen { try ctx.skip("YouTube's ad ran past the test's 4 minutes with nothing after it") }
+            ctx.expect(cardLost == 0, "the card stayed from the ad through the gap to what followed", "missing in \(cardLost) looks; \(lastLine)")
+            ctx.expect(resumed && app.nowPlaying.card?.id == tab.id, "what followed the ad plays, with the card", lastLine)
+            if !after { ctx.log("ads ran on past the test's wait: checked through an ad-to-ad gap only") }
+          } else {
+            ctx.expect(after, "the video plays after the ad, with a media session", lastLine)
+          }
+          if !switchDuringAd {
+            await ctx.sleep(1)
+            await d.e2eSelectTab(id: other)
+            ctx.log("switched away once the video played")
+          }
+          let shown = await ctx.poll(timeout: 10, interval: 0.25) {
+            _ = await look()
+            return E2EViewFrames.frame("sidebar.nowPlaying", in: w) != nil && app.nowPlaying.card?.id == tab.id
+          }
+          _ = await look()
+          _ = ctx.capture(w, "now-playing-youtube-ad-\(switchDuringAd ? "during" : "after")")
+          ctx.expect(shown, "the player card shows for the video", lastLine)
+        }
       }
     }]
   }

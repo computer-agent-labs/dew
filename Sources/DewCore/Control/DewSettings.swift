@@ -92,7 +92,7 @@ public enum DewSettings {
     .bool("tips", section: "General", title: "Tips", .enableNudges),
     .bool("page-previews", section: "General", title: "Page previews", .pagePreviews),
     .bool("glass-background", section: "General", title: "Glass window background", .glassBackground),
-    .bool("locked-pages-first", section: "General", title: "Keep locked pages first", .orderedLockedTabList),
+    .bool("locked-pages-first", section: "General", title: "Keep locked pages first (with Classic sidebar on)", .orderedLockedTabList),
     DewSetting("downloads-folder", section: "General", title: "Save downloads to (a folder, or \"ask\")", kind: .text,
                get: { $0.context.downloadsFolder?.path ?? "ask" },
                set: { env, value in
@@ -151,7 +151,7 @@ public enum DewSettings {
     .bool("fade-unloaded-icons", section: "Advanced", title: "Fade icons of unloaded pages", .onlyColorLoadedTabIcons),
     .bool("high-refresh-rate", section: "Advanced", title: "High refresh rate (120 FPS; after a restart)", .prefer60FPS, inverted: true),
     .bool("hardware-video-on-youtube", section: "Advanced", title: "Hardware video on YouTube", .preferHardwareVideoOnYouTube),
-    .bool("classic-sidebar", section: "Advanced", title: "Classic sidebar (off: the workspace row)", .classicSidebar),
+    .bool("classic-sidebar", section: "Advanced", title: "Classic sidebar (off: the workspace row and the Locked section)", .classicSidebar),
     .bool("command-line", section: "AI", title: "Allow agents", .allowCommandLineControl),
     tidyInstructions,
   ] + aiSwitches

@@ -11,6 +11,7 @@ extension UISuites {
     s.test("drag: the list scrolls under a page held a moment on its top or bottom edge, not one passing through, and a page picked up low moves the list up by the split screen's drop area, which waits a quarter second",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
       let app = try ctx.unwrap(adapter.app, "app state")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
@@ -30,10 +31,13 @@ extension UISuites {
       }
       @MainActor func x() -> CGFloat { mainView().minX + TabListContainerView.bleed + mainView().width * 0.3 }
       /// A point `depth` pt into Main's bottom zone (the empty Side section's label, over the drop area) or its top one
-      /// (its label), from the zone's inner edge.
+      /// (Main's title, stuck on its top edge or in its place, else the hairline and New Page button stuck there), from
+      /// the zone's inner edge.
       @MainActor func bottomZone(_ depth: CGFloat) -> NSPoint { NSPoint(x: x(), y: mainView().minY - depth) }
       @MainActor func topZone(_ depth: CGFloat) -> NSPoint {
-        NSPoint(x: x(), y: mainView().maxY - TabListDividerView.height(atTop: true) - DragEdgeScroll.pastLabel + depth)
+        let titled = list.rows.first?.debugID == "header.main"
+        let label = titled ? TabListDividerView.height(atTop: true) : container.main.label?.height ?? TabListDividerView.height(atTop: true)
+        return NSPoint(x: x(), y: mainView().maxY - label - DragEdgeScroll.pastLabel + depth)
       }
       @MainActor func middle() -> NSPoint { NSPoint(x: x(), y: mainView().midY + 7) }
       @MainActor func pickUp(_ id: String) async throws -> E2EDragGesture {
@@ -101,7 +105,7 @@ extension UISuites {
       let topVisible = try ctx.unwrap(order.first { d.e2eSidebarRowFrame(tabID: $0) != nil }, "top row in view")
       _ = await hold(g, at: middle(), for: 0.15)
       let up = await hold(g, at: topZone(22), for: 0.6)
-      ctx.log("22 pt into the top zone (on Main's label) for 0.6 s: \(up) pt")
+      ctx.log("22 pt into the top zone (on Main's stuck title) for 0.6 s: \(up) pt")
       ctx.expect(up < -60, "it scrolled up", "\(up) pt")
       ctx.capture(w, "drag-scroll-up")
       let slotUp = try ctx.unwrap(d.e2eDragProjection()?.anchorTabID, "slot")
@@ -224,9 +228,10 @@ extension UISuites {
       try await ctx.waitUntil("the page is a side page", timeout: 3) { ctx.tab(d, lastPage)?.area == .side }
     }
 
-    s.test("sidebar: a section's label stays on its part's top edge while its pages scroll under it, and a page dragged onto it goes to the top of the pages in view",
+    s.test("sidebar: a section's New Page button stays on its part's top edge while its pages scroll under it, and a page dragged onto it goes to the top of the pages in view",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
       let app = try ctx.unwrap(adapter.app, "app state")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
@@ -252,25 +257,36 @@ extension UISuites {
       }
       for id in long.order.suffix(12) { if let tab = adapter.tab(id) { app.actions.toggleTabInSideView(tab) } }
       try await ctx.waitUntil("twelve side pages", timeout: 3) { order(long.ws, .side).count == 12 }
+      // The list takes them on its next pass, and Main's label comes in above its rows: a click before that lands a
+      // row too high (on the New Page button, whose Lazy Search then takes every key and hover).
+      try await ctx.waitUntil("the list shows the Side section, Main under its label", timeout: 3) {
+        list.rows.first?.debugID == "header.main" && list.sideStart < list.rows.count
+      }
+      await E2EInput.settle(0.2)
       try await ctx.clickRow(d, w, try ctx.unwrap(order(long.ws, .main).first, "first main page"))
       await ctx.sleep(0.35)
-      ctx.expect(container.main.label == nil, "at the top, Main's label is in its place")
+      ctx.expect(container.main.label == nil, "at the top, Main's New Page button is in its place")
 
-      // Main scrolled: its label on the part's top edge, the pages going under it.
+      // Main scrolled: its New Page button (the section's label) on the part's top edge, the pages going
+      // under it.
       let mainView = inView(container.main)
       E2EInput.scroll(dy: -300, at: NSPoint(x: mainView.midX, y: mainView.midY), in: w)
-      try await ctx.waitUntil("Main's label stuck on the top edge", timeout: 2) {
+      try await ctx.waitUntil("Main's New Page button stuck on the top edge", timeout: 2) {
         container.main.label?.section == .main && container.main.label?.top == 0
       }
       let firstInView = try ctx.unwrap(order(long.ws, .main).first { d.e2eSidebarRowFrame(tabID: $0) != nil }, "a page in view")
       let firstFrame = try ctx.unwrap(d.e2eSidebarRowFrame(tabID: firstInView), "its row")
-      ctx.expect(firstFrame.maxY <= mainView.maxY - TabListDividerView.height(atTop: true) + 1, "the first page in view starts under the label")
+      let stuckHeight = try ctx.unwrap(container.main.label?.height, "the stuck rows' height")
+      // Main's title stays too.
+      ctx.expectEqual(stuckHeight, TabListDividerView.height(atTop: true) + WorkspaceActionsRow.rowHeight(atTop: false) + Metrics.tabRowPitch,
+                      "Main's title, the hairline's row under it and the button")
+      ctx.expect(firstFrame.maxY <= mainView.maxY - stuckHeight + 1, "the first page in view starts under the stuck hairline and button")
       ctx.capture(w, "stuck-label-main")
 
-      // The Side section, on the mark with its twelve pages, scrolled on its own: its label stays too.
+      // The Side section, on the mark with its twelve pages, scrolled on its own: its New Side Page button stays too.
       let sideView = inView(container.side)
       E2EInput.scroll(dy: -200, at: NSPoint(x: sideView.midX, y: sideView.midY), in: w)
-      try await ctx.waitUntil("Side's label stuck on its part's top edge", timeout: 2) { container.side.label?.section == .side }
+      try await ctx.waitUntil("New Side Page stuck on its part's top edge", timeout: 2) { container.side.label?.section == .side }
       ctx.expect(container.main.label?.section == .main, "Main's stays")
       ctx.capture(w, "stuck-label-side")
 
@@ -285,7 +301,7 @@ extension UISuites {
       await g.move(to: NSPoint(x: labelPoint.x, y: inView(container.main).midY), duration: 0.2)
       await g.move(to: labelPoint, duration: 0.15)
       await g.hover(0.08)
-      ctx.expect(container.main.label?.section == .main, "the label is stuck while dragging")
+      ctx.expect(container.main.label?.section == .main, "the button is stuck while dragging")
       @MainActor func firstWhollyUnder() -> String? {
         order(long.ws, .main).first { $0 != dragged && (d.e2eSidebarRowFrame(tabID: $0)?.height ?? 0) > 39 }
       }
@@ -307,20 +323,25 @@ extension UISuites {
       ctx.expect(d.e2eDragProjection()?.anchorTabID == nil, "over nothing, no slot")
       ctx.capture(w, "dragged-over-nothing")
       await g.move(to: labelPoint, duration: 0.15)
-      await g.hover(0.08)
+      await g.hover(0.04)
       // Asked again: the capture above can outlast the label's scroll-zone wait (`DragEdgeScroll.startDelay`; slower in
-      // background mode), and the list then scrolls a few points under the held page.
+      // background mode), and the list then scrolls a few points under the held page. Released right away for the same
+      // reason: held in the stuck rows' scroll zone for the wait, the list scrolls between the check and the release.
       let underNow = try ctx.unwrap(firstWhollyUnder(), "the first page wholly under it, back on it")
       ctx.expect(slotRightAbove(underNow), "back on the label, the slot under it")
-      await g.release()
+      @MainActor func place(_ id: String) -> String { order(long.ws, .main).firstIndex(of: id).map { "#\($0 + 1)" } ?? "none" }
+      ctx.log("before the release: the page at \(place(dragged)), the first page under the button at \(place(underNow)); the slot at \(d.e2eDragProjection()?.anchorTabID.map(place) ?? "none"), above \(d.e2eDragProjection()?.above ?? false); target \(adapter.dragHoveredTarget() ?? "none"); Main scrolled \(container.main.scroll.contentView.bounds.minY) pt")
+      await g.release(hold: 0.02)
       try await ctx.waitUntil("drag ended", timeout: 2) { d.e2eDragProjection() == nil }
+      ctx.log("after the release: the page at \(place(dragged)), the first page under the button then at \(place(underNow)); Main scrolled \(container.main.scroll.contentView.bounds.minY) pt")
       let after = order(long.ws, .main)
       ctx.expectEqual(after.firstIndex(of: dragged).map { after[safe: $0 + 1] }, underNow, "dropped above it")
     }
 
-    s.test("drag: the Side section's label scrolls Main down for a page coming down onto it and the Side section up for one coming up onto it, the list's bottom zone reaches past its edge, and Main's last pages have none",
+    s.test("drag: the Side section's New Page button scrolls Main down for a page coming down onto it and the Side section up for one coming up onto it, the list's bottom zone reaches past its edge, and Main's last pages have none",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
       let app = try ctx.unwrap(adapter.app, "app state")
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
@@ -346,6 +367,12 @@ extension UISuites {
       }
       for id in long.order.suffix(12) { if let tab = adapter.tab(id) { app.actions.toggleTabInSideView(tab) } }
       try await ctx.waitUntil("twelve side pages", timeout: 3) { order(long.ws, .side).count == 12 }
+      // The list takes them on its next pass, and Main's label comes in above its rows: a click before that lands a
+      // row too high (on the New Page button, whose Lazy Search then takes every key and hover).
+      try await ctx.waitUntil("the list shows the Side section, Main under its label", timeout: 3) {
+        list.rows.first?.debugID == "header.main" && list.sideStart < list.rows.count
+      }
+      await E2EInput.settle(0.2)
       try await ctx.clickRow(d, w, try ctx.unwrap(order(long.ws, .main).first, "first main page"))
       await ctx.sleep(0.35)
       // Both parts scrolled to the middle of their pages.
@@ -360,7 +387,8 @@ extension UISuites {
       await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y - 14), duration: 0.08)
       try await ctx.waitUntil("drag started", timeout: 1.5) { d.e2eDragProjection() != nil }
       await g.hover(0.3)
-      let sideLabel = inView(container.side).maxY - TabListDividerView.height(atTop: false) / 2
+      // The Side section's label is its New Side Page button (stuck on its top edge: it's scrolled).
+      let sideLabel = inView(container.side).maxY - Metrics.tabRowPitch / 2
 
       // Main's last page in view, just above the Side section's label: no zone.
       _ = await hold(g, at: inView(container.main).midY, for: 0.15)

@@ -79,7 +79,7 @@ struct TabRowMenuContent: View {
       let toSide = !tab.displayInSideView
       for t in roots where t.displayInSideView != toSide { app.actions.toggleTabInSideView(t) }
     } label: {
-      Label(tab.displayInSideView ? "Shift to Main area" : "Shift to Split screen",
+      Label(tab.displayInSideView ? "Shift to Main area" : "Shift to Side page",
             systemImage: tab.displayInSideView ? "rectangle.lefthalf.inset.fill" : "rectangle.righthalf.inset.fill")
     }
     if tab.liveState.miniWindowID != nil {

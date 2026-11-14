@@ -18,7 +18,7 @@ struct ShelvesModalView: View {
   static let buttonHeight = ArchivedWorkspacesModalView.buttonHeight
 
   var body: some View {
-    let library = (env.context as? AppState)?.library
+    let library = env.context.shelfLibrary
     let shelves = library?.shelves ?? []
     let empty = (library?.unsortedPages.isEmpty ?? true) && shelves.isEmpty
     let background = theme.background
@@ -82,7 +82,7 @@ struct ShelvesModalView: View {
   /// `shelfOpenConfirmLimit` pages it asks first, and Cancel comes back here.
   @MainActor
   static func open(_ shelfID: String, env: CommandEnvironment) {
-    guard let library = (env.context as? AppState)?.library, let shelf = library.shelfItem(shelfID) else { return }
+    guard let library = env.context.shelfLibrary, let shelf = library.shelfItem(shelfID) else { return }
     let count = library.shelfPageCount(shelfID)
     guard count > 0 else { return }
     let name = shelf.isUnsorted ? ShelfItem.unsortedTitle : shelf.displayTitle
@@ -126,7 +126,7 @@ private struct ShelfCardView: View {
   private var isUnsorted: Bool { shelfID == ShelfItem.unsortedID }
 
   var body: some View {
-    let library = (env.context as? AppState)?.library
+    let library = env.context.shelfLibrary
     let shelf = library?.shelfItem(shelfID)
     let sections = library?.shelfSections(shelfID) ?? []
     let count = sections.reduce(0) { $0 + $1.pages.count }
@@ -214,7 +214,7 @@ private struct ShelfCardView: View {
       .accessibilityLabel(isUnsorted ? "Unsorted" : "Change icon")
       .popover(isPresented: $pickingIcon, arrowEdge: .bottom) {
         FolderIconPicker(selected: shelf?.icon) { icon in
-          (env.context as? AppState)?.library.setShelfIcon(shelfID, to: icon ?? ShelfItem.defaultShelfIcon)
+          env.context.shelfLibrary?.setShelfIcon(shelfID, to: icon ?? ShelfItem.defaultShelfIcon)
           pickingIcon = false
         }
       }
@@ -225,7 +225,7 @@ private struct ShelfCardView: View {
   private func commitRename() {
     guard renaming else { return }
     renaming = false
-    (env.context as? AppState)?.library.renameShelfItem(shelfID, to: draft)
+    env.context.shelfLibrary?.renameShelfItem(shelfID, to: draft)
   }
 
   private var emptyState: some View {
@@ -318,14 +318,14 @@ private struct ShelfCardView: View {
 
       Menu {
         if isUnsorted {
-          let faded = ((env.context as? AppState)?.library.unsortedPages ?? []).filter { ShelfAging(addedAt: $0.addedAt, now: now) == .faded }
+          let faded = (env.context.shelfLibrary?.unsortedPages ?? []).filter { ShelfAging(addedAt: $0.addedAt, now: now) == .faded }
           Button("Clear faded (\(faded.count))") {
             env.context.removeFromShelves(faded.map(\.id), toastTitle: "Cleared \(faded.count) faded \("page".pluralize(count: faded.count))",
                                           subtitle: nil)
           }
           .disabled(faded.isEmpty)
           Button("Clear all") {
-            let ids = (env.context as? AppState)?.library.unsortedPages.map(\.id) ?? []
+            let ids = env.context.shelfLibrary?.unsortedPages.map(\.id) ?? []
             env.context.removeFromShelves(ids, toastTitle: "Cleared Unsorted", subtitle: nil)
           }
           .disabled(count == 0)
@@ -408,7 +408,7 @@ private struct NewShelfCard: View {
     naming = false
     name = ""
     guard !trimmed.isEmpty else { return }
-    (env.context as? AppState)?.library.addShelf(title: trimmed)
+    env.context.shelfLibrary?.addShelf(title: trimmed)
   }
 }
 

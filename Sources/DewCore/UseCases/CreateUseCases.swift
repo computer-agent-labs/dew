@@ -5,6 +5,18 @@ import Foundation
 public struct CreateTabUseCase {
   public init() {}
 
+  /// Where a new page that isn't a subpage goes in its list.
+  public enum Placement: Sendable {
+    /// After the page it was opened from (`belowTab`, else the page shown) and that page's subpages. From a page above
+    /// the hairline (`LockedSection`): `sectionTop`, since a new page isn't locked.
+    case nextToOpener
+    /// The first place of its list, right under the New Page button: in Main the first under the hairline, in the
+    /// split screen the first side page.
+    case sectionTop
+    /// After the workspace's last page (a New Page made for a folder, which then goes to that folder's end).
+    case end
+  }
+
   public struct Request {
     public var workspace: Workspace
     public var url: URL
@@ -12,7 +24,8 @@ public struct CreateTabUseCase {
     public var overriddenTitle: String?
     public var displayInSideView: Bool
     public var parent: BrowserTab?
-    public var createLastTab: Bool
+    public var placement: Placement
+    /// "Keep locked pages on top" (with Classic sidebar on, `LockedSection.isEnabled` false).
     public var orderedLockedTabList: Bool
     /// The previously created tab and the tab it was created under (chains sibling tabs under one parent).
     public var lastCreated: BrowserTab?
@@ -20,11 +33,11 @@ public struct CreateTabUseCase {
 
     public init(workspace: Workspace, url: URL, title: String = "", overriddenTitle: String? = nil,
                 displayInSideView: Bool = false, parent: BrowserTab? = nil,
-                createLastTab: Bool = false, orderedLockedTabList: Bool = false,
+                placement: Placement = .nextToOpener, orderedLockedTabList: Bool = false,
                 lastCreated: BrowserTab? = nil, lastCreatedBy: BrowserTab? = nil) {
       self.workspace = workspace; self.url = url; self.title = title; self.overriddenTitle = overriddenTitle
       self.displayInSideView = displayInSideView; self.parent = parent
-      self.createLastTab = createLastTab; self.orderedLockedTabList = orderedLockedTabList
+      self.placement = placement; self.orderedLockedTabList = orderedLockedTabList
       self.lastCreated = lastCreated; self.lastCreatedBy = lastCreatedBy
     }
   }
@@ -51,15 +64,62 @@ public struct CreateTabUseCase {
       newTab.parent = rootParent
     }
 
-    let index = Self.insertionIndex(for: newTab, in: request.workspace, belowTab: belowTab,
-                                    createLastTab: request.createLastTab, orderedLockedTabList: request.orderedLockedTabList)
+    let index = Self.insertionIndex(for: newTab, in: request.workspace, belowTab: belowTab, placement: request.placement,
+                                    orderedLockedTabList: request.orderedLockedTabList)
     request.workspace.insertIntoTabs(newTab, at: index)
     return newTab
   }
 
   /// Index at which a freshly created `newTab` (parent already set, not yet in the list) is inserted.
   public static func insertionIndex(for newTab: BrowserTab, in workspace: Workspace, belowTab: BrowserTab?,
-                                    createLastTab: Bool, orderedLockedTabList: Bool) -> Int {
+                                    placement: Placement = .nextToOpener, orderedLockedTabList: Bool = false) -> Int {
+    guard LockedSection.isEnabled else {
+      return classicSidebarIndex(for: newTab, in: workspace, belowTab: belowTab, createLastTab: placement != .nextToOpener,
+                            orderedLockedTabList: orderedLockedTabList)
+    }
+    var index: Int
+    let tabsArray = workspace.tabsArray
+    if let parent = newTab.parent {
+      if let belowTab, let rootIndex = tabsArray.firstIndex(of: belowTab) {
+        index = rootIndex + 1
+      } else if let parentIndex = tabsArray.firstIndex(of: parent) {
+        index = parentIndex + parent.childTabs.filter { !$0.liveState.pendingDeletion }.count
+      } else {
+        index = 0
+      }
+    } else {
+      let opener = belowTab ?? workspace.primaryTab
+      var placement = placement
+      // A page opened from one above the hairline (Open as Page, Duplicate, the page shown): under the button.
+      if placement == .nextToOpener, !newTab.displayInSideView, let opener, LockedSection.contains(opener) { placement = .sectionTop }
+      switch placement {
+      case .sectionTop:
+        if newTab.displayInSideView {
+          // Right under the New Side Page button: before the first side page under the split screen's line, else
+          // after its last page.
+          let side = tabsArray.indices.filter { tabsArray[$0].displayInSideView }
+          index = side.first { !LockedSection.contains(tabsArray[$0]) } ?? side.last.map { $0 + 1 } ?? tabsArray.count
+        } else {
+          index = LockedSection.boundaryIndex(in: workspace)
+        }
+      case .nextToOpener, .end:
+        var rootTab: BrowserTab? = placement == .end ? tabsArray.last : opener
+        while let parent = rootTab?.parent { rootTab = parent }
+        if let rootTab, let rootTabIndex = tabsArray.firstIndex(of: rootTab) {
+          index = rootTabIndex + rootTab.childTabs.filter { !$0.liveState.pendingDeletion }.count + 1
+        } else {
+          index = 0
+        }
+      }
+    }
+    return min(index, tabsArray.count)
+  }
+
+  /// Where a new page goes with Classic sidebar on, as before the Locked section: a New Page (`createLastTab`) after the
+  /// workspace's last page, any other after the page it was opened from, or after the last locked page when it's
+  /// locked and "Keep locked pages on top" is on.
+  static func classicSidebarIndex(for newTab: BrowserTab, in workspace: Workspace, belowTab: BrowserTab?, createLastTab: Bool,
+                             orderedLockedTabList: Bool) -> Int {
     var index: Int
     let tabsArray = workspace.tabsArray
     if let parent = newTab.parent {
@@ -144,15 +204,21 @@ public struct CreateWorkspaceUseCase {
 /// Workspace reorder index math.
 @MainActor
 public enum MoveWorkspaceUseCase {
+  /// ⌥⌘↑ / ⌥⌘↓ step past the tiles the active window draws (`SidebarWorkspaces`): another window's "+" placeholder isn't
+  /// one of them, or the key would swap with a tile the window doesn't show and seem to do nothing.
+  static func regularTiles(in library: BrowserLibrary) -> [Workspace] {
+    SidebarWorkspaces.shown(in: library, window: library.currentWorkspace).filter { !$0.isSpecial }
+  }
+
   public static func targetIndexMovingUp(_ workspace: Workspace, in library: BrowserLibrary) -> Int? {
-    let list = library.regularVisibleWorkspaces
+    let list = regularTiles(in: library)
     guard let oldIndexInList = list.firstIndex(of: workspace) else { return nil }
     guard let other = list[..<oldIndexInList].last else { return nil }
     return library.workspacesArray.firstIndex(of: other)
   }
 
   public static func targetIndexMovingDown(_ workspace: Workspace, in library: BrowserLibrary) -> Int? {
-    let list = library.regularVisibleWorkspaces
+    let list = regularTiles(in: library)
     guard let oldIndexInList = list.firstIndex(of: workspace) else { return nil }
     guard let other = list[(oldIndexInList + 1)...].first else { return nil }
     return library.workspacesArray.firstIndex(of: other)

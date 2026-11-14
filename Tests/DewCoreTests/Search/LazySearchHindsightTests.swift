@@ -77,6 +77,30 @@ final class LazySearchHindsightTests: XCTestCase {
     XCTAssertEqual(hindsight.searches.last, "bread")
   }
 
+  /// ⌘⌫ in History on a row Hindsight found, or on a page it also kept: the row leaves and stays gone (it slid out and
+  /// came back, from what Hindsight found), and Undo brings both back.
+  func testRemovedRowsDontComeBackFromWhatHindsightKept() async {
+    let hindsight = FakeHindsight(on: true)
+    hindsight.hits = [hit("https://bread.example/basics", "Bread basics", "…the crumb opens…"),
+                      hit("https://notes.example/hydration", "Hydration notes", "…75% hydration dough…")]
+    context.hindsight = hindsight
+    let model = model()
+    model.historyLeaveDelay = 0
+    model.searchText = "bread"
+    await settle(model) { model.sections.contains { $0.title == LazySearchModel.keptSectionTitle } }
+    func urls() -> [String] { model.flatOptions.compactMap { $0.url?.absoluteString } }
+    // A page History lists by its visit, that Hindsight kept too: once the visit leaves, it isn't listed again.
+    model.highlightedIndex = try! XCTUnwrap(model.flatOptions.firstIndex { $0.title == "Bread basics" })
+    XCTAssertTrue(model.removeHighlightedHistory())
+    XCTAssertEqual(urls(), ["https://notes.example/hydration"], "not back under In page text")
+    // A row only Hindsight found.
+    model.highlightedIndex = 0
+    XCTAssertTrue(model.removeHighlightedHistory())
+    XCTAssertEqual(urls(), [], "it left and stays gone")
+    context.undoRemoveHistory()
+    XCTAssertEqual(urls(), ["https://notes.example/hydration"], "Undo brings it back")
+  }
+
   func testHindsightRowsAreMarked() async {
     let hindsight = FakeHindsight(on: true)
     hindsight.hits = [hit("https://www.notes.example/hydration", "Hydration notes", "…75% hydration dough…")]
@@ -124,13 +148,34 @@ final class LazySearchHindsightTests: XCTestCase {
     XCTAssertEqual(read.first?.passage, "…75% hydration dough…")
     XCTAssertEqual(read.first?.subtitle, "notes.example", "the site")
     XCTAssertEqual(read.first?.action, .historyVisit(url: URL(string: "https://notes.example/hydration")!))
-    if let top = titles.firstIndex(of: "Top Hits"), let section = titles.firstIndex(of: LazySearchModel.readSectionTitle) {
-      XCTAssertEqual(section, top + 1, "right under Top Hits")
-      let shown = Set(model.sections[top].options.compactMap(\.url))
-      XCTAssertTrue(read.allSatisfy { !shown.contains($0.url!) }, "a page Top Hits lists isn't repeated")
+    // (The calm list: the open GitHub page leads or is under Pages; what you read comes after the pages.)
+    let open = model.sections.firstIndex { $0.options.contains { $0.url?.host() == "github.com" } }
+    XCTAssertNotNil(open, "GitHub is open: \(titles)")
+    if let open, let section = titles.firstIndex(of: LazySearchModel.readSectionTitle) {
+      XCTAssertGreaterThan(section, open, "under the pages")
+      let shown = Set(model.sections[..<section].flatMap(\.options).compactMap(\.url))
+      XCTAssertTrue(read.allSatisfy { !shown.contains($0.url!) }, "a page listed above isn't repeated")
     }
     XCTAssertEqual(hindsight.searches.last, "github")
-    XCTAssertNotNil(titles.firstIndex(of: "Top Hits"), "GitHub is open")
+  }
+
+  /// ⌘⌫ on a "From pages you read" row: the row leaves (Hindsight still had its words, so it stayed and ⌘⌫ seemed to do
+  /// nothing), and Undo brings it back.
+  func testCommandDeleteRemovesAPageYouReadFromTheBar() async {
+    let hindsight = FakeHindsight(on: true)
+    hindsight.hits = [hit("https://notes.example/hydration", "Hydration notes", "…hydration…")]
+    context.hindsight = hindsight
+    context.visits.append(HistoryVisitEntry(url: URL(string: "https://notes.example/hydration")!, title: "Hydration notes", visitDate: Date()))
+    let model = barModel()
+    model.searchText = "github"
+    await settle(model) { model.sections.contains { $0.title == LazySearchModel.readSectionTitle } }
+    let index = try! XCTUnwrap(model.flatOptions.firstIndex { $0.style == .passage })
+    model.highlightedIndex = index
+    XCTAssertTrue(model.removeHighlightedHistory())
+    XCTAssertFalse(model.flatOptions.contains { $0.url?.absoluteString == "https://notes.example/hydration" }, "it left the list")
+    context.undoRemoveHistory()
+    XCTAssertTrue(model.flatOptions.contains { $0.style == .passage && $0.url?.absoluteString == "https://notes.example/hydration" },
+                  "Undo brings it back")
   }
 
   func testRowsArrivingAboveTheHighlightDontMoveIt() async {
@@ -209,5 +254,28 @@ final class LazySearchHindsightTests: XCTestCase {
     let model = model()
     model.searchText = "quillfeather"
     XCTAssertTrue(model.flatOptions.isEmpty)
+  }
+
+  /// A keyword whose mode has no row of its own (a second site of one name) with a page you read highlighted: Tab's
+  /// key shows on a row that draws it, not on the passage row, and Tab opens that site's search.
+  func testAKeywordsTabKeyNeverLandsOnAPassageRow() async {
+    context.history.append(HistoryEntry(url: URL(string: "https://forum.example.com/search?query=a")!, lastVisitTitle: "Search | Founders Forum",
+                                        visitScore: 300))
+    // (Two of its pages say its name, so it's "Founders Forum" and the second site of that name gets its address's keyword.)
+    context.history.append(HistoryEntry(url: URL(string: "https://forum.example.com/posts/1")!, lastVisitTitle: "Demo Day | Founders Forum", visitScore: 300))
+    context.history.append(HistoryEntry(url: URL(string: "https://investors.example.com/search?q=a")!, lastVisitTitle: "Search | Founders Forum",
+                                        visitScore: 50))
+    context.history.append(HistoryEntry(url: URL(string: "https://investors.example.com/x")!, lastVisitTitle: "X | Founders Forum", visitScore: 50))
+    let hindsight = FakeHindsight(on: true)
+    hindsight.hits = [hit("https://notes.example/investors", "Investor notes", "…investors ycombinator…")]
+    context.hindsight = hindsight
+    let model = barModel()
+    model.searchText = "investorsexample"
+    await settle(model) { model.flatOptions.contains { $0.style == .passage } }
+    model.highlightedIndex = try! XCTUnwrap(model.flatOptions.firstIndex { $0.style == .passage })
+    let target = try! XCTUnwrap(model.tabTarget)
+    XCTAssertNotEqual(model.flatOptions[target.index].style, .passage, "the key goes on a row that draws it")
+    XCTAssertTrue(model.handleTab())
+    XCTAssertEqual(model.siteSearch?.keyword, "investorsexample")
   }
 }

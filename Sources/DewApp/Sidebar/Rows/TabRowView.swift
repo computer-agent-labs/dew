@@ -68,6 +68,15 @@ struct TabRowView: View {
   private var hovered: Bool { tab.liveState.sidebarHover != .none && !app.sidebar.isDragging }
   /// The left third of the pill: the select-box zone (the favicon turns into the grip).
   private var hoveringLeftHalf: Bool { hovered && tab.liveState.sidebarHover == .grip }
+  /// The lock shows on a row hovered a moment (to lock it), and on a locked one: always where nothing else says it's
+  /// locked (a page not yet in its place), but above a line (the Locked section, the Side section's
+  /// locked pages) only with the pointer, at once: the place says they're locked, and every row there looks the same.
+  private var showsLock: Bool {
+    if isLongHovered && hovered { return true }
+    guard tab.locked else { return false }
+    return hovered || !LockedSection.contains(tab)
+  }
+
   /// ✓ shows on a hovered row, unlocked and not being renamed.
   private var showsDone: Bool { hovered && !tab.locked && !isRenaming }
   /// The pointer is on the ✓: the title strikes through, its sub-pages' too ("mark as done" preview).
@@ -241,7 +250,7 @@ struct TabRowView: View {
             } else {
               TabRowTitle(tab: tab, isHighlighted: isHighlighted, hovered: hovered,
                           strikethrough: previewsDone || tab.parent?.liveState.sidebarDonePreview == true
-                            || (app.sidebar.hoveringCleanUp && !tab.locked),
+                            || (app.sidebar.hoveringCleanUp && LockedSection.isClearTarget(tab)),
                           // The page's card shows its whole title (`PageHoverCardController`): no tooltip as well. A page on
                           // screen has no card, so it keeps its tooltip.
                           revealsTitle: !showRenameNudge
@@ -296,7 +305,7 @@ struct TabRowView: View {
     GeometryReader { proxy in
       RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
         .fill(pressed && pill.fill == .none ? palette.frameHighlight : tabColor(opaqueAccent: false))
-        .frame(width: proxy.size.width * Self.acceleratedGrowth(isHighlighted && !tab.isNewPage ? tab.liveState.displayedLoadProgress : 1))
+        .frame(width: proxy.size.width * Self.acceleratedGrowth(isHighlighted && !tab.isNativePage ? tab.liveState.displayedLoadProgress : 1))
         .animationWrapper(.interactiveSpring(), value: tab.liveState.displayedLoadProgress)
         .allowsHitTesting(false)
     }
@@ -371,7 +380,7 @@ struct TabRowView: View {
           .accessibilityIdentifier("tabRow.options")
           .e2eFrame("tabRow.options.\(tab.id.uuidString)")
         }
-        if (isLongHovered && hovered) || tab.locked {
+        if showsLock {
           // Quieter on rows that aren't active, but there: at 0.2 an unselected locked row's lock all but vanished.
           let opacity: Double = isActiveRow || hovered ? 1 : 0.5
           LockToggle(tab: tab)
@@ -415,7 +424,7 @@ struct TabRowView: View {
                                 action: commitRename)
       }
     }
-    .animationWrapper(.interactiveSpring(), value: isLongHovered || tab.locked)
+    .animationWrapper(.interactiveSpring(), value: showsLock)
     .pageRowButtonHover(tab, app: app)
   }
 
@@ -533,7 +542,7 @@ struct TabRowIcon: View {
 
   private var showActive: Bool {
     let notLoaded = tab.liveState.loadState == .notLoaded
-    return !app.preferences.onlyColorLoadedTabIcons || isHighlighted || (!notLoaded && !tab.isNewPage)
+    return !app.preferences.onlyColorLoadedTabIcons || isHighlighted || (!notLoaded && !tab.isNativePage)
   }
 
   var body: some View {
@@ -627,7 +636,7 @@ struct TabRowTitle: View {
   @Environment(AppState.self) private var app
 
   var body: some View {
-    let loaded = tab.isNewPage || tab.liveState.loadState != .notLoaded
+    let loaded = tab.isNativePage || tab.liveState.loadState != .notLoaded
     let fade = animationPolicy(.easeInOut(duration: 0.1))
     let dim = loaded && !isHighlighted ? 0.7 : 1.0
     let children = tab.collapseChildren

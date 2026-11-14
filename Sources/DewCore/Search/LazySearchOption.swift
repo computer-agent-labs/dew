@@ -33,6 +33,20 @@ public enum LazySearchAction: Equatable, Sendable {
   case askHelp
   /// One of the person's reports, by its code (DEW-7K2M): Your reports, open at it.
   case report(String)
+  /// Asks Dew about the page in front (the chat panel reads it), as a question typed there would be.
+  case ask(query: String)
+  /// Switches the bar into a mode: a site's own search, Agents, Ask Dew, Commands ("Search YouTube ⇥").
+  case enterMode(LazySearchMode)
+  /// Opens a Settings page (Agents mode with no agent yet: AI › Agent access).
+  case settings(PreferencesCategory)
+  /// Paste and Go: opens the copied link, or searches the copied text.
+  case pasteAndGo
+  /// One agent's scope: answers its question (Done, with what's typed as the reply; or Can't).
+  case answerAgent(id: String, done: Bool, reply: String?)
+  /// One agent's scope: stops it (its commands refused) or lets it go on.
+  case stopAgent(id: String, stop: Bool)
+  /// A place in a web app (`AppScopes`): opened in that app's page (its applet, or an open page of it), else a new one.
+  case openInApp(url: URL, appID: String)
 
   /// Action text on the highlighted row.
   public var verb: String {
@@ -55,6 +69,12 @@ public enum LazySearchAction: Equatable, Sendable {
     case .setting(_, _, let verb): return verb
     case .askHelp: return "Ask"
     case .report: return "Open"
+    case .ask: return "Ask"
+    case .enterMode, .settings: return "Open"
+    case .pasteAndGo: return "Go"
+    case .answerAgent(_, let done, _): return done ? "Reply" : "Can't"
+    case .stopAgent(_, let stop): return stop ? "Stop" : "Resume"
+    case .openInApp: return "Open"
     }
   }
 
@@ -79,6 +99,13 @@ public enum LazySearchAction: Equatable, Sendable {
     case .setting: return "setting"
     case .askHelp: return "askHelp"
     case .report: return "report"
+    case .ask: return "ask"
+    case .enterMode: return "enterMode"
+    case .settings: return "settings"
+    case .pasteAndGo: return "pasteAndGo"
+    case .answerAgent: return "answerAgent"
+    case .stopAgent: return "stopAgent"
+    case .openInApp: return "openInApp"
     }
   }
 }
@@ -102,6 +129,9 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
     /// "From pages you read" (Hindsight in the default mode): two lines, the title and site, then the passage around the
     /// words (`LazySearchOption.passage`) with them marked; when it was read at the end.
     case passage
+    /// An answer worked out on the Mac (`LazySearchLocalAnswer`): its kind's glyph, what it answers small and muted, and
+    /// the answer large and bold at the end, as Spotlight and Raycast show a sum.
+    case answer
     public var keycapSize: Double { self == .command ? 18 : 15 }
   }
 
@@ -131,17 +161,25 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
   /// A row of what Hindsight kept (History's "In page text", the bar's "From pages you read"): set where it's built.
   /// It's the person's reading, so `dew ui state` leaves it out and an agent's window screenshot isn't taken over it.
   public var fromHindsight: Bool
+  /// What Enter does, said on the highlighted row, when the action's own verb doesn't fit ("Answer" on an agent's
+  /// question, not "Jump").
+  public var verb: String?
+  /// The page's place on Shelves ("Recipes › Baking"): a ★ chip after its title.
+  public var shelfPath: String?
+  /// ★ Bookmarks' page rows: the saved page it is. Its ✕ (and ⌘⌫) takes it off Shelves, not out of history.
+  public var shelfItemID: String?
 
   public init(id: String, action: LazySearchAction, secondaryAction: LazySearchSecondaryAction? = nil, title: String, subtitle: String? = nil,
               subtitleIcon: IconSpec? = nil, icon: IconSpec, iconTint: IconTint? = nil, url: URL? = nil,
               disabled: Bool = false, keycaps: [String]? = nil, style: Style = .standard, newFeature: Bool = false, shiftOption: Bool = false,
               category: CommandCategory? = nil, colorOnHighlight: Bool = true, priority: CommandPriority? = nil, rightText: String? = nil,
-              passage: String? = nil, fromHindsight: Bool = false) {
+              passage: String? = nil, fromHindsight: Bool = false, shelfPath: String? = nil) {
     self.id = id; self.action = action; self.secondaryAction = secondaryAction; self.title = title; self.subtitle = subtitle
     self.subtitleIcon = subtitleIcon; self.icon = icon; self.iconTint = iconTint; self.url = url; self.disabled = disabled
     self.keycaps = keycaps; self.style = style; self.newFeature = newFeature; self.shiftOption = shiftOption; self.category = category
     self.colorOnHighlight = colorOnHighlight; self.priority = priority; self.rightText = rightText; self.passage = passage
     self.fromHindsight = fromHindsight
+    self.shelfPath = shelfPath
   }
 
 
@@ -151,13 +189,52 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
     subtitle.map { $0.hasPrefix("– ") ? String($0.dropFirst(2)) : $0 }
   }
 
+  /// A page from history in the results (not an open page, not History's own rows): ⌘⌫ or its ✕ removes it. (A saved
+  /// page in ★ Bookmarks is removed from Shelves instead: `shelfItemID`.)
+  public var isRemovablePage: Bool {
+    guard style != .history, shelfItemID == nil else { return false }
+    switch action {
+    case .historyItem(_, let openTabID, _): return openTabID == nil
+    case .historyVisit: return true
+    default: return false
+    }
+  }
+
+  /// An open page's row (not History's, not one already closing): its ✕ closes it.
+  public var isClosablePage: Bool { closableTabID != nil }
+
+  /// The open page a row's ✕ closes: a page's own row, or a result that leads to an open page.
+  public var closableTabID: UUID? {
+    guard style != .history, shelfItemID == nil else { return nil }
+    switch action {
+    case .tab(let id, false): return id
+    case .historyItem(_, let id?, false): return id
+    default: return nil
+    }
+  }
+
+  /// The web app this row's page belongs to (the applet catalog's), whose places Tab lists.
+  public var appScope: AppletCatalog.App? {
+    switch action {
+    case .historyItem, .historyVisit, .tab, .goTo, .applet: return AppScopes.app(for: url)
+    default: return nil
+    }
+  }
+
+  /// An agent's row ("…|agent:<id>"): the agent it stands for.
+  public var agentID: String? {
+    guard let range = id.range(of: "|agent:") else { return nil }
+    return String(id[range.upperBound...])
+  }
+
   /// Modifiers a row accepts.
   public func allowedModifiers(hasTargetTab: Bool) -> LazySearchModifiers {
     switch action {
     // No Replace in History: ⇧ opens in Split Screen, else a new page.
     case .historyVisit: return [.side]
-    case .historyItem, .tab, .search, .goTo, .omnibox: return .all
-    case .workspace, .applet, .folder, .setUpHindsight, .copyAnswer, .setting, .askHelp, .report: return []
+    case .historyItem, .tab, .search, .goTo, .omnibox, .pasteAndGo, .openInApp: return .all
+    case .workspace, .applet, .folder, .setUpHindsight, .copyAnswer, .setting, .askHelp, .report, .ask, .enterMode, .settings,
+         .answerAgent, .stopAgent: return []
     case .command, .reword, .askDew: return [.side]
     case .optionFilter(let filter): return filter == .ai ? [] : [.side]
     }

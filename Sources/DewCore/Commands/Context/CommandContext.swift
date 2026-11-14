@@ -14,6 +14,9 @@ public protocol CommandContext: AnyObject {
 
   /// Non-archived workspaces in sidebar order.
   var workspaces: [WorkspaceSummary] { get }
+  /// The workspaces ⌘1…⌘9 go to, in order: the ones this window's sidebar draws (`SidebarWorkspaces`; a quick
+  /// workspace another window shows as its "+" isn't one of them).
+  var numberedWorkspaceIDs: [UUID] { get }
   /// Archived workspaces, newest archive first.
   var archivedWorkspaces: [WorkspaceSummary] { get }
   /// The sidebar folders of the open workspaces, in sidebar order.
@@ -93,6 +96,10 @@ public protocol CommandContext: AnyObject {
   func removeSubtab(_ tabID: UUID)
   func newFolder()
   func tidyWorkspace(_ workspaceID: UUID)
+  /// The last Set Up with Dew can still be put back (its record is kept a week on this Mac).
+  var canPutBackSetup: Bool { get }
+  /// Puts the last setup back, as its Put it back does.
+  func putBackSetup()
   func goToNextTab(primary: Bool)
   func goToPreviousTab(primary: Bool)
   func goToPreviousLastAccessedTab(from tabID: UUID)
@@ -137,8 +144,11 @@ public protocol CommandContext: AnyObject {
   func archiveWorkspace(_ workspaceID: UUID)
   func unarchiveWorkspace(_ workspaceID: UUID)
   func deleteWorkspace(_ workspaceID: UUID, undoable: Bool)
-  /// Mark every non-locked, non-snoozed page of the workspace as done (after the "sweep sweep" confirmation).
+  /// Mark as done the workspace's pages that aren't locked, nor above its hairline (`LockedSection`), after
+  /// the "sweep sweep" confirmation.
   func clearWorkspace(_ workspaceID: UUID)
+  /// How many pages `clearWorkspace` would close (the confirmation's count).
+  func clearablePageCount(inWorkspace workspaceID: UUID) -> Int
 
   // MARK: - Actions: chrome
 
@@ -282,6 +292,11 @@ public protocol CommandContext: AnyObject {
   func toggleExtensionPopup(_ extensionID: String)
   func importUnpackedExtension()
   func copyToPasteboard(_ string: String)
+  /// The clipboard's text, if any ("Paste link as new page").
+  func pasteboardString() -> String?
+  /// The clipboard's change count while it holds text or a link, else nil. Reads only what kind of thing is there, not
+  /// the thing: Paste and Go offers its row without reading the clipboard (no paste prompt from macOS until it's picked).
+  func pasteboardTextChangeCount() -> Int?
   /// Opens the system share sheet / Mail etc. for pages (backend-free part of sharing).
   func openURLExternally(_ url: URL)
   /// Summarize / reword / translate / Dew Agent (Dew backend features).
@@ -301,6 +316,10 @@ public protocol CommandContext: AnyObject {
   var activeDownloadCount: Int { get }
   func startWalkthrough()
   func endWalkthrough()
+  /// This build has notes of recent updates to show (a published build; default: none).
+  var hasWhatsNew: Bool { get }
+  /// Shows them, as What's New… in the app menu does (default: nothing).
+  func showWhatsNew()
   /// A `window.open` popup shown in the `.popup` modal: close it, or adopt it as a split-screen tab / mini-window.
   func handlePopup(_ popupID: UUID, action: PopupAction)
   /// The override key (fn/⌃) was pressed/released: mirror into `AppFocusState.overrideMode` (whose sidebar peek asks
@@ -345,6 +364,8 @@ public enum AIAction: String, Sendable {
   case summarize, reword, translate, toggleAssistant, toggleVoiceRecording
   /// Dew Agent in Help mode (Help's "Ask how to do anything", the command bar's "How do I…").
   case askHelp
+  /// Set Up with Dew: a chat that lays out the whole browser, applied once the person checks it.
+  case setUp
 }
 
 /// Who opens links from other apps.
@@ -365,6 +386,7 @@ public enum BackendAction: String, Sendable {
 }
 
 public extension CommandContext {
+  var numberedWorkspaceIDs: [UUID] { visibleWorkspaces.map(\.id) }
   var linkRules: [LinkRule] { [] }
   var linkPreviewMode: LinkPreviewMode {
     get { .always }
@@ -412,6 +434,12 @@ public extension CommandContext {
   func newFolder() {}
   /// Tidy: the workspace's loose pages put in order with Dew's plan, with one Undo.
   func tidyWorkspace(_ workspaceID: UUID) {}
+  /// Without the app's model (previews, tests): the pages that aren't locked.
+  func clearablePageCount(inWorkspace workspaceID: UUID) -> Int {
+    tabs(inWorkspace: workspaceID).filter { !$0.isLocked }.count
+  }
+  var canPutBackSetup: Bool { false }
+  func putBackSetup() {}
 }
 
 public extension CommandContext {
@@ -443,6 +471,10 @@ public extension CommandContext {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(string, forType: .string)
   }
+  func pasteboardString() -> String? { NSPasteboard.general.string(forType: .string) }
+  func pasteboardTextChangeCount() -> Int? {
+    NSPasteboard.general.availableType(from: [.string, .URL]) == nil ? nil : NSPasteboard.general.changeCount
+  }
   func openURLExternally(_ url: URL) { NSWorkspace.shared.open(url) }
   func performAIAction(_ action: AIAction, tabID: UUID?) {
     showToast(ToastRequest(title: "Dew Agent is not available yet", subtitle: "This feature needs the Dew backend.", icon: "sparkles", sentiment: .negative))
@@ -457,6 +489,8 @@ public extension CommandContext {
   var activeDownloadCount: Int { 0 }
   func startWalkthrough() {}
   func endWalkthrough() {}
+  var hasWhatsNew: Bool { false }
+  func showWhatsNew() {}
   func handlePopup(_ popupID: UUID, action: PopupAction) {}
   func overrideModeDidChange(_ on: Bool) {}
   var isShowingUIModal: Bool { false }

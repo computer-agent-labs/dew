@@ -1,7 +1,7 @@
 import Foundation
 
 /// Shelves in the library (`ShelfItem`). Every change goes through these, so each is logged
-/// (`ModelChangeLog.touchLibrary`) and written with the next flush.
+/// (`ModelChangeLog.touchBookmark`) and written with the next flush.
 extension BrowserLibrary {
   private static let topLevel = ""
 
@@ -84,6 +84,30 @@ extension BrowserLibrary {
     return name.isEmpty ? "Untitled" : name
   }
 
+  /// Every page on Shelves in the cards' order: Unsorted's (newest first), then each shelf's sections. Kept until
+  /// Shelves change (`shelvesVersion`), so Lazy Search reads 20k bookmarks once, not at every ⌘K.
+  public var shelvedPagesInOrder: [ShelvedPage] {
+    _ = shelfItems.isEmpty
+    if let cached = shelvedPagesCache, cached.version == shelvesVersion { return cached.pages }
+    var pages: [ShelvedPage] = []
+    let unsorted = [ShelfItem.unsortedTitle]
+    for page in unsortedPages { pages.append(ShelvedPage(page: page, path: unsorted, placeIDs: [ShelfItem.unsortedID])) }
+    for shelf in shelves {
+      let shelfName = Self.folderName(shelf)
+      for section in shelfSections(shelf.id) {
+        var ids: [String] = []
+        var current = shelfItems[section.id]
+        while let item = current, ids.count < 64 {
+          ids.insert(item.id, at: 0)
+          current = item.parentID.flatMap { shelfItems[$0] }
+        }
+        for page in section.pages { pages.append(ShelvedPage(page: page, path: [shelfName] + section.path, placeIDs: ids)) }
+      }
+    }
+    shelvedPagesCache = (shelvesVersion, pages)
+    return pages
+  }
+
   /// Where the shelf picker can put a page: Unsorted, then each shelf followed by its folders, as paths.
   public var shelfPlaces: [ShelfPlace] {
     var places = [ShelfPlace(id: ShelfItem.unsortedID, path: ShelfItem.unsortedTitle, icon: ShelfItem.unsortedIcon, isShelf: true)]
@@ -94,7 +118,8 @@ extension BrowserLibrary {
         guard depth < ShelfItem.maxDepth else { return }
         for folder in shelfChildren(of: folderID) where folder.kind == .folder {
           let path = path + [Self.folderName(folder)]
-          places.append(ShelfPlace(id: folder.id, path: path.joined(separator: ShelfSection.pathSeparator), icon: icon, isShelf: false))
+          places.append(ShelfPlace(id: folder.id, path: path.joined(separator: ShelfSection.pathSeparator), icon: icon, isShelf: false,
+                                   name: Self.folderName(folder), parentID: folderID))
           walk(folder.id, path: path, depth: depth + 1)
         }
       }
@@ -121,13 +146,14 @@ extension BrowserLibrary {
 
   private func put(_ item: ShelfItem) {
     storeShelfItem(item, id: item.id)
-    changeLog.touchLibrary()
+    changeLog.touchBookmark(item.id)
   }
 
   /// Sets (or, for nil, takes out) one item, and moves it in the index if there is one.
   private func storeShelfItem(_ item: ShelfItem?, id: String) {
     let old = shelfItems[id]
     shelfItems[id] = item
+    shelvesVersion &+= 1
     guard var index = shelfIndexCache else { return }
     shelfIndexCache = nil  // the one copy, mutated in place
     if let old { index[old.parentID ?? Self.topLevel]?.removeAll { $0.id == id } }
@@ -236,7 +262,7 @@ extension BrowserLibrary {
       for child in shelfChildren(of: id) { remove(child.id) }
       guard !item.isUnsorted else { return }
       storeShelfItem(nil, id: id)
-      changeLog.touchLibrary()
+      changeLog.touchBookmark(id)
       removed.append(item)
     }
     for id in ids { remove(id) }
@@ -373,8 +399,9 @@ extension BrowserLibrary {
     changeLog.withoutRecording {
       shelfItems = items
       shelfIndexCache = nil
+      shelvesVersion &+= 1
     }
     // A moved row is saved where it now is (it keeps its sort key and when it was added).
-    if moved.contains(where: { items[$0] != nil }) { changeLog.touchLibrary() }
+    for id in moved where items[id] != nil { changeLog.touchBookmark(id) }
   }
 }

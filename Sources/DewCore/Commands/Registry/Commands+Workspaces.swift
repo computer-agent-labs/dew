@@ -107,12 +107,31 @@ extension Commands {
 
       CommandDefinition(.clearWorkspace, row: { env in
         let workspace = env.context.currentWorkspace
-        let clearable = workspace.map { ws in env.context.tabFlags(inWorkspace: ws.id).contains { !$0.isLocked } } ?? false
+        // What Clear closes (`LockedSection.clearTargets`): not an unlocked subpage of a locked page, above the hairline.
+        let clearable = workspace.map { env.context.clearablePageCount(inWorkspace: $0.id) > 0 } ?? false
         return CommandRow(title: "Clean up workspace", subtitle: workspace?.title, icon: .symbol("tornado"), disabled: !clearable,
                           category: .workspaces, keywords: "clear clean delete remove", priority: .medium)
       }) { inv in
         guard let workspace = inv.context.currentWorkspace else { return }
         inv.env.confirmClearWorkspace(workspace)
+      },
+
+      // Set Up with Dew: the whole browser laid out (workspaces, folders, applets, links from other apps), checked on a
+      // preview and applied once.
+      CommandDefinition(.setUpWithDew, row: { _ in
+        CommandRow(title: "Set Up with Dew…", subtitle: "organise your workspaces, folders and applets", icon: .symbol("sparkles.rectangle.stack"),
+                   category: .workspaces, keywords: "setup set up organise organize arrange layout workspaces folders applets dewAgent tidy sort import",
+                   priority: .medium)
+      }) { inv in inv.context.performAIAction(.setUp, tabID: inv.context.activeTabID) },
+
+      // The last setup's Undo, for the week its record is kept: after a relaunch or a New chat, when its Put it back is gone.
+      CommandDefinition(.putBackSetup, row: { env in
+        CommandRow(title: "Put Back Last Setup", subtitle: "undo Set Up with Dew", icon: .symbol("arrow.uturn.backward"),
+                   disabled: !env.context.canPutBackSetup, category: .workspaces,
+                   keywords: "undo setup set up dewAgent restore revert workspaces", priority: .low)
+      }) { inv in
+        guard inv.context.canPutBackSetup else { return }
+        inv.context.putBackSetup()
       },
 
       // Tidy, not near Clean up: people pressing a broom expect their pages to clear.
@@ -133,10 +152,10 @@ extension Commands {
 public extension CommandEnvironment {
   /// "sweep sweep" confirmation.
   func confirmClearWorkspace(_ workspace: WorkspaceSummary) {
-    let count = context.tabs(inWorkspace: workspace.id).filter { !$0.isLocked }.count
+    let count = context.clearablePageCount(inWorkspace: workspace.id)
     modals.present(.sensitiveOperation(SensitiveOperation(
       title: "sweep sweep",
-      message: "**\(count.description + " page".pluralize(count: count))** in **\(IconText.titleWithIcon(workspace))** will be marked as done. \nDon't worry, locked pages will be spared.",
+      message: "**\(count.description + " page".pluralize(count: count))** in **\(IconText.titleWithIcon(workspace))** will be marked as done. \nDon't worry, locked pages\(LockedSection.isEnabled ? " and everything above the line" : "") will be spared.",
       icon: .symbol("🧹"),
       buttons: [
         ModalButton(title: "Clean up", icon: .symbol("tornado"), style: .mainAction) { [weak self] in self?.context.clearWorkspace(workspace.id) },

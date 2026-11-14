@@ -230,7 +230,7 @@ enum UIScenarios {
       longlist, longlistend, longlistside, longlistsideone, longlistfresh, longlistfade, longlistdrag, longlistdragempty,
       privatehistory, syncprefs, autosyncprefs, privatebadgesdark, privatebadgesin, privatebadges,
       prefslinks, prefsdewagent, prefsaccount, prefsshortcuts, prefswebsites, prefswebdata, prefsprofiles, prefspasswords, prefsadvanced,
-      prefslook, prefslookdark, themepicker, themepickerdark, themegradient, themegradientdark, themenewpage, themeprefs,
+      prefslook, prefslookdark, prefssitesearch, prefssitesearchdark, themepicker, themepickerdark, themegradient, themegradientdark, themenewpage, themeprefs,
       sidebarall, sidebaralldark, sidebarhover, sidebarhoverdark, longlistupdate, longlistupdatedark,
       toolbarrow, toolbarrowdark, toolbarrowplain, toolbarrowext, toolbarrowextdark, toolbarrownarrow,
       folders, foldersdark, foldershover, foldershoverdark, dividerhover, dividerhoverdark, folderpeek, folderpeekdark, folderpeekdivider,
@@ -243,7 +243,7 @@ enum UIScenarios {
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
       wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag,
-      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder
+      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -705,6 +705,16 @@ enum UIScenarios {
         }
         app.commandSystem?.env.modals.present(.accountPreferences(category))
         try? await Task.sleep(for: .milliseconds(500))
+      case .prefssitesearch, .prefssitesearchdark:
+        // Settings › General › Site Search in the Light (or Dark) theme, with two keywords of the person's own: one new,
+        // one that replaces a built-in keyword.
+        app.preferences.colorScheme = self == .prefssitesearchdark ? .dark : .light
+        app.updatePalette()
+        if let env = app.commandSystem?.env {
+          env.settings.settings.siteSearchShortcuts = ["hn": "https://hn.algolia.com/?q=%s", "yt": "https://music.youtube.com/search?q=%s"]
+          env.modals.present(.accountPreferences(.siteSearch))
+        }
+        try? await Task.sleep(for: .milliseconds(500))
       case .prefslook, .prefslookdark:
         // Settings › General scrolled to Look: the theme's cards, in the Light (or Dark) theme.
         app.preferences.colorScheme = self == .prefslookdark ? .dark : .light
@@ -850,7 +860,7 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(900))
       case .listmodal:
         app.commandSystem?.env.modals.present(.changePreferredColorScheme)
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit:
         // Shelves: empty; filled, Unsorted's pages at all three ages; the picker on a saved page;
         // Open on a shelf of 64 pages asking first.
         guard let env = app.commandSystem?.env else { return }
@@ -861,6 +871,20 @@ enum UIScenarios {
         }
         if self != .shelvesempty { DemoContent.seedShelves(app: app) }
         switch self {
+        case .shelvesstarlead:
+          // `*` typed: the Bookmarks row first, with the tab key.
+          env.modals.present(.lazySearch(LazySearchRequest(text: "*")))
+        case .shelvesstarlist:
+          // ★ Bookmarks (Tab on `*`): the shelves, then their pages under their path.
+          env.modals.present(.lazySearch(LazySearchRequest(filter: .bookmarks(scopeID: nil, path: nil))))
+        case .shelvesstarchip:
+          // ★ scoped to Recipes › Baking: its chip, and the folder's pages (Bread's under their path).
+          if let baking = app.library.shelfPlaces.first(where: { $0.path == "Recipes › Baking" }) {
+            env.modals.present(.lazySearch(LazySearchRequest(filter: .bookmarks(scopeID: baking.id, path: baking.path))))
+          }
+        case .shelvestophit:
+          // A shelved page in Top Hits with its ★ chip.
+          env.modals.present(.lazySearch(LazySearchRequest(text: "sourdough")))
         case .shelfpicker:
           guard let tab = ws?.primaryTab, let url = tab.url else { return }
           let title = tab.overriddenTitle ?? tab.title ?? ""
@@ -1412,6 +1436,11 @@ enum UIScenarios {
         app.commandSystem?.env.modals.dismiss()
         app.preferences.colorScheme = .magic
         app.updatePalette()
+      case .prefssitesearch, .prefssitesearchdark:
+        app.commandSystem?.env.modals.dismiss()
+        app.commandSystem?.env.settings.settings.siteSearchShortcuts = [:]
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .themepicker, .themepickerdark, .themegradient, .themegradientdark, .themenewpage, .themeprefs:
         app.commandSystem?.env.modals.dismiss()
         app.showsThemePicker = false
@@ -1581,7 +1610,7 @@ enum UIScenarios {
         app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit:
         while app.modals.current != nil { app.modals.dismiss() }
         if self == .shelfopenedfolder, let ws = app.currentWorkspace, let folder = ws.folders.first(where: { $0.name == "Recipes" }) {
           for page in FolderLayout.pages(in: folder) { ws.removeFromTabs(page) }
@@ -2010,4 +2039,15 @@ protocol UIScenarioExtras: AnyObject {
   var names: [String] { get }
   func perform(_ name: String, app: AppState, window: NSWindow) async
   func reset(_ name: String, app: AppState) async
+}
+
+extension UIScenarios {
+  /// The first view of `type` in `view`'s tree, `view` included, depth first.
+  @MainActor
+  static func firstView<T: NSView>(_ type: T.Type, in view: NSView?) -> T? {
+    guard let view else { return nil }
+    if let match = view as? T { return match }
+    for sub in view.subviews { if let found = firstView(type, in: sub) { return found } }
+    return nil
+  }
 }

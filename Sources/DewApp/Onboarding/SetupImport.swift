@@ -110,15 +110,22 @@ enum SetupImport {
     }
     if supported.contains(.extensions), !noExtensionsCame(flow) {
       rows.append(SetupImportRow(id: "extensions", types: [.extensions], symbol: "puzzlepiece.extension.fill", title: "Extensions",
-                                 count: extensionsCount(flow) ?? landed(summary?.extensions.count ?? 0, .extensions) ?? counted(.extensions)))
+                                 count: extensionsCount(flow) ?? landed(storeExtensions(summary).count, .extensions) ?? counted(.extensions)))
     }
     return rows
   }
 
   /// All tried and none came over (none on the store, or each denied or cut off): no Extensions row rather than "0".
   static func noExtensionsCame(_ flow: ImportFlow) -> Bool {
+    // Only ones from folders: they're under "From folders on your Mac", ticked one by one.
+    if let summary = flow.summary, summary.succeeded.contains(.extensions), storeExtensions(summary).isEmpty { return true }
     guard let installer = flow.installer, installer.addedCount == 0, installer.awaitingApproval.isEmpty else { return false }
     return installer.isFinished || installer.handledCount == installer.total
+  }
+
+  /// The import's Web Store extensions (the row's), not the ones from folders.
+  static func storeExtensions(_ summary: BrowserImportSummary?) -> [ImportedExtension] {
+    (summary?.extensions ?? []).filter { !$0.isFromFolder }
   }
 
   /// Once the import is over its extensions install behind the setup: "Adding 2 of 6…", then how many came in.

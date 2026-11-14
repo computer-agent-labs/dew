@@ -16,9 +16,52 @@ public struct LiveProcessTable: ProcessTable {
     let started = TimeInterval(info.pbi_start_tvsec) + TimeInterval(info.pbi_start_tvusec) / 1_000_000
     var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
     let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-    let identified = Self.identify(path: length > 0 ? String(cString: buffer) : "") { Self.runningApp(pid) }
+    var identified = Self.identify(path: length > 0 ? String(cString: buffer) : "") { Self.runningApp(pid) }
+    if identified.app == nil, let identifier = Self.shortcutsRunner(at: identified.path),
+       Self.isApplesOwn(pid, identifier: identifier) {
+      identified.app = Self.shortcutsApp
+    }
     return ProcessRecord(pid: pid, parent: Int32(info.pbi_ppid), path: identified.path, arguments: Self.arguments(of: pid),
                          started: started, app: identified.app)
+  }
+
+  // MARK: Shortcuts' runners
+
+  /// Shortcuts runs a shortcut's scripts (Run AppleScript, Run Shell Script) in services of its own, which launchd starts:
+  /// no app is above them, so they'd be "an unknown program". These are Shortcuts', by
+  /// their place on the sealed system volume and Apple's signature with their own identifier, and only these: a service
+  /// shared by other apps' work (WebKit's web content, say) is never taken for one app. Each starts for one run and ends
+  /// with it, which is what "this session" means for them (`AgentIdentity.sessionIsShortcutRun`). Not
+  /// `ShortcutsViewService`: one long-lived copy per user, so a session there would span every later run.
+  /// Executable name → signing identifier.
+  static let shortcutsRunners: [String: String] = [
+    "BackgroundShortcutRunner": "com.apple.WorkflowKit.BackgroundShortcutRunner",
+    "ShortcutsMacHelper": "com.apple.WorkflowKit.MacHelper",
+  ]
+  static let shortcutsServices = "/System/Library/PrivateFrameworks/WorkflowKit.framework/XPCServices/"
+
+  /// The signing identifier the process at `path` must have to be one of Shortcuts' runners: only for exactly a
+  /// runner's own executable in WorkflowKit (a copy elsewhere, or anything else in that folder, is none).
+  static func shortcutsRunner(at path: String) -> String? {
+    guard path.hasPrefix(shortcutsServices) else { return nil }
+    let rest = path.dropFirst(shortcutsServices.count)
+    return shortcutsRunners.first { rest == "\($0.key).xpc/Contents/MacOS/\($0.key)" }?.value
+  }
+
+  /// The Shortcuts app, as its runners are named and granted (`app:com.apple.shortcuts`, the same as the app's own process):
+  /// fixed, not read from the app's Info.plist, so the key never falls back to the path.
+  static let shortcutsApp = ProcessRecord.AppBundle(path: "/System/Applications/Shortcuts.app", identifier: "com.apple.shortcuts",
+                                                    name: "Shortcuts", isRunner: true)
+
+  /// Whether the running process is Apple's own code with that signing identifier, valid now (`anchor apple`: signed by
+  /// Apple for macOS itself, not a developer's certificate).
+  static func isApplesOwn(_ pid: Int32, identifier: String) -> Bool {
+    var code: SecCode?
+    var requirement: SecRequirement?
+    guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &code) == errSecSuccess, let code,
+          SecRequirementCreateWithString("anchor apple and identifier \"\(identifier)\"" as CFString, [], &requirement) == errSecSuccess,
+          let requirement else { return false }
+    return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
   }
 
   /// What LaunchServices knows of a running app (`NSRunningApplication`), never what the process says of itself.
@@ -37,10 +80,13 @@ public struct LiveProcessTable: ProcessTable {
   /// A process's executable and app: from the kernel's path; when that's empty or doesn't lead to an app (on the Mac
   /// host the Dew app itself has now and then come out with no app from it), from LaunchServices' record of the app,
   /// which a tool or a shell doesn't have; with neither path nor record, none, and the process can't be told
-  /// (`ProcessRecord.path`).
+  /// (`ProcessRecord.path`). A record whose bundle is no `.app` is none: macOS records a tool that sends Apple events
+  /// or uses AppKit too, with its executable as its "bundle" (`/usr/bin/osascript`, Raycast's Node at
+  /// `…/NodeJS/…/bin/node` named "Raycast Helper (Extensions)"), and taking it would name that tool, not the app that
+  /// ran it.
   static func identify(path: String, running: () -> RunningApp?) -> (path: String, app: ProcessRecord.AppBundle?) {
     if let app = app(containing: path) { return (path, app) }
-    guard let running = running() else { return (path, nil) }
+    guard let running = running(), running.bundleURL.pathExtension.lowercased() == "app" else { return (path, nil) }
     let executable = path.isEmpty ? running.executableURL?.path ?? "" : path
     let bundle = running.bundleURL.path
     let name = running.name ?? ((bundle as NSString).lastPathComponent as NSString).deletingPathExtension

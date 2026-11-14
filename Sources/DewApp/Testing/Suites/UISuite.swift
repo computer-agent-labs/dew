@@ -247,11 +247,14 @@ final class UISuites: E2ESuiteProvider {
         await E2EInput.press(.escape, in: w)
         let ended = await ctx.poll(timeout: 1.5) { d.e2eDragProjection() == nil }
         let releaseAt = ctx.elapsedMs
-        // Back over the source row before releasing: the drop lands in the original slot.
-        await g.move(to: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), duration: 0.2)
+        // Back over the source row's place before releasing: the drop lands in the original slot. Its upper half: page 2
+        // is there by now, and at its exact middle the slot stays under it (the midline rule, `updateVertical`).
+        await g.move(to: NSPoint(x: src.minX + src.width * 0.3, y: src.midY + 8), duration: 0.2)
         await g.hover(0.1)
+        ctx.log("the slot before the release: \(d.e2eDragProjection().map { "\($0.anchorTabID.map { ctx.name(d, $0) } ?? "none"), above \($0.above)" } ?? "none"); target \((d as? E2EShellAdapter)?.dragHoveredTarget() ?? "none")")
         await g.release()
         await E2EInput.settle(0.2)
+        ctx.log("after the release: \(ctx.describe(d, ws))")
         if let escMonitor { NSEvent.removeMonitor(escMonitor) }
         ctx.log("Esc keyDown reached local monitors at \(escSeenAt.map { String(format: "%.0f ms", $0) } ?? "never"); mouse released at \(String(format: "%.0f ms", releaseAt))")
         // Esc does not cancel a drag — AppKit's mouse tracking loop holds key events until mouse-up.
@@ -816,6 +819,84 @@ final class UISuites: E2ESuiteProvider {
         try await ctx.waitUntil("'j' switched to the next tab", timeout: 4) { d.e2eActiveTabID() == ids[1] }
       }
 
+      // A page hidden with the keyboard focus in it has no next key view while it hides, so the window takes the focus
+      // (AppKit would otherwise look for one over the whole window); the page shown next takes it, and keys still reach
+      // it.
+      s.test("workspace switch: the focused page hands the focus over as it hides, the shown page takes it and gets the keys",
+             requires: web.union([.commandDriver])) { ctx in
+        let (d, w) = try await ctx.shell()
+        let editable = try ctx.fixture("/focus/editable.html")
+        let b = try await ctx.workspace(d, "Focus B", tree: [("b", [])], urls: [editable])
+        try await ctx.clickRow(d, w, b["b"])  // shown only once it's the active page (readyBrowser waits for that)
+        let brB = try await ctx.readyBrowser(d, w, b["b"])
+        let a = try await ctx.workspace(d, "Focus A", tree: [("a", []), ("a2", [])], urls: [editable, try ctx.fixture("/tab", ["n": "61"])])
+        ctx.onCleanup {
+          await d.e2eDeleteWorkspace(id: a.ws)
+          await d.e2eDeleteWorkspace(id: b.ws)
+        }
+        try await ctx.clickRow(d, w, a["a"])
+        let brA = try await ctx.readyBrowser(d, w, a["a"])
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#text", handle: brA), in: w)
+        try await ctx.waitUntil("page A's field has the focus", timeout: 4) { brA.state.isEditableFocused }
+        @MainActor func stat(_ h: any BrowserHandle, _ k: String) -> Int { (DewEngineBootstrap.diagnostics(h)[k] as? NSNumber)?.intValue ?? -1 }
+        @MainActor func inside(_ h: any BrowserHandle) -> Bool { (DewEngineBootstrap.diagnostics(h)["firstResponderInside"] as? Bool) ?? false }
+        let oldArm = ProcessInfo.processInfo.environment["DEW_ENGINE_KEY_SEARCH_ON_HIDE"] != nil
+        let released = stat(brA, "focusReleasedOnHide"), after = stat(brA, "focusReleasedAfterHide")
+        let skipped = stat(brA, "keySearchesSkipped")
+        await d.e2eSelectWorkspace(id: b.ws)
+        try await ctx.waitUntil("page B has the keyboard focus", timeout: 4) { inside(brB) && !inside(brA) }
+        ctx.log("A hidden: the window had the focus right after +\(stat(brA, "focusReleasedOnHide") - released), moved by Dew after the hide +\(stat(brA, "focusReleasedAfterHide") - after), AppKit's asks answered with none +\(stat(brA, "keySearchesSkipped") - skipped)\(oldArm ? " (old arm)" : ""); first responder \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
+        // Counted only when the window itself is first responder right after the hide: no view was picked, so no search.
+        ctx.expectEqual(stat(brA, "focusReleasedOnHide") - released, oldArm ? 0 : 1, "right after page A hid, the window had the focus")
+        if !oldArm {
+          ctx.expect(stat(brA, "keySearchesSkipped") > skipped, "AppKit asked page A's views for the next key view and got none")
+          ctx.expectEqual(stat(brA, "focusReleasedAfterHide") - after, 0, "AppKit itself handed the focus over (no move by Dew after)")
+        }
+        ctx.expectEqual(w.firstResponder.map { String(describing: type(of: $0)) }, "RenderWidgetHostViewCocoa", "the page has it, not a sidebar view")
+        // Back: page A takes the focus again, its field still focused inside it, and typing lands there.
+        await d.e2eSelectWorkspace(id: a.ws)
+        try await ctx.waitUntil("page A has the keyboard focus again", timeout: 4) { inside(brA) && brA.state.isEditableFocused }
+        await E2EInput.type("jk", in: w)
+        try await ctx.waitForJS(brA, "document.getElementById('text').value === 'jk'", timeout: 4)
+        ctx.expectEqual(d.e2eActiveTabID(), a["a"], "typing 'j'/'k' went to the field, not to the tab shortcuts")
+      }
+      s.test("workspace switch in the background (another window key): back in the window, the page has the keys without a click",
+             requires: web.union([.commandDriver])) { ctx in
+        let (d, w) = try await ctx.shell()
+        let editable = try ctx.fixture("/focus/editable.html")
+        let b = try await ctx.workspace(d, "Back B", tree: [("b", [])], urls: [editable])
+        try await ctx.clickRow(d, w, b["b"])  // shown only once it's the active page (readyBrowser waits for that)
+        _ = try await ctx.readyBrowser(d, w, b["b"])
+        let a = try await ctx.workspace(d, "Back A", tree: [("a", [])], urls: [editable])
+        let other = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 320, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        other.title = "E2E other window"
+        ctx.onCleanup {
+          other.close()
+          await d.e2eDeleteWorkspace(id: a.ws)
+          await d.e2eDeleteWorkspace(id: b.ws)
+        }
+        try await ctx.clickRow(d, w, a["a"])
+        let brA = try await ctx.readyBrowser(d, w, a["a"])
+        await E2EInput.click(at: try await ctx.windowPoint(for: "#text", handle: brA), in: w)
+        try await ctx.waitUntil("page A's field has the focus", timeout: 4) { brA.state.isEditableFocused }
+        @MainActor func inside(_ h: any BrowserHandle) -> Bool { (DewEngineBootstrap.diagnostics(h)["firstResponderInside"] as? Bool) ?? false }
+        other.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("the other window is key", timeout: 3) { other.isKeyWindow && !w.isKeyWindow }
+        // Away and back while the window isn't key, as a `dew workspaces` call from a terminal does.
+        await d.e2eSelectWorkspace(id: b.ws)
+        await ctx.sleep(0.3)
+        await d.e2eSelectWorkspace(id: a.ws)
+        await ctx.sleep(0.3)
+        ctx.log("in the background: first responder \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"), A inside \(inside(brA))")
+        other.orderOut(nil)
+        w.makeKeyAndOrderFront(nil)
+        try await ctx.waitUntil("the window is key again", timeout: 3) { w.isKeyWindow }
+        try await ctx.waitUntil("page A has the keyboard focus again, its field focused", timeout: 4) { inside(brA) && brA.state.isEditableFocused }
+        await E2EInput.type("jk", in: w)
+        try await ctx.waitForJS(brA, "document.getElementById('text').value === 'jk'", timeout: 4)
+      }
+
       s.test("command bar: open with Space, type a URL, Enter navigates", requires: shell.union([.commandDriver, .foreground])) { ctx in
         let (d, w) = try await ctx.shell()
         let c = E2EDrivers.commands!
@@ -875,6 +956,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Agents asked before they control a site, and the answers in Settings (UIDewAgentPermissionTests.swift)
       addDewAgentPermissionTests(s)
+
+      // MARK: AppleScript, as launchers drive it (UIAppleScriptTests.swift)
+      addAppleScriptTests(s)
 
       // With AI agents off, Dew asks to turn them on (UIDewAgentSwitchTests.swift)
       addDewAgentSwitchTests(s)
@@ -971,6 +1055,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Lazy Search's answers on the Mac: first, Return copies (UILazySearchAnswerTests.swift)
       addLazySearchAnswerTests(s)
+
+      // MARK: Lazy Search's ⌘⌫ with real keys: the line on an open page's row, no ⌘ lock (UILazySearchKeysTests.swift)
+      addLazySearchKeysTests(s)
 
       // MARK: The permission guide over System Settings (UIPermissionGuideTests.swift)
       addPermissionGuideTests(s)
@@ -1650,6 +1737,10 @@ final class QuitSuites: E2ESuiteProvider {
         ctx.runner.requestRealQuit(.appleEvent(reason: nil))
       }
     },
+    E2ESuite("applescript-dictionary", explicitOnly: true) { s in
+      s.summary = "Script Editor's view of Dew's AppleScript dictionary, captured for review (opens Script Editor; needs the screen, so not in background mode)."
+      UISuites.addAppleScriptDictionaryCapture(s)
+    },
     E2ESuite("quit-close-light", explicitOnly: true) { s in
       s.summary = "Live pages and a mini-window, then the close light of the only browser window: it closes the mini-window too and the app quits. The script asserts exit ≤ 10 s, CefShutdown, no crash report, and nothing of Dew left on screen once the quit starts."
       s.test("prepare pages + mini-window, then the last window's close light", requires: [.shellDriver, .fixtures]) { ctx in
@@ -1838,5 +1929,21 @@ final class StressSuites: E2ESuiteProvider {
         ctx.metric("stress.close_all_50", Double(e2eNowNs() - t0) / 1e6)
       }
     }]
+  }
+}
+
+extension E2EContext {
+  /// The Locked section on for this test, as it was after. The sidebar suites test the Locked section's list; with Classic
+  /// sidebar on it's main's from before it.
+  /// Only the section: the switch would bring the workspace row in too (no workspace column), which these suites don't
+  /// test (`Preferences.lockedSectionForTests`). The rows are made again before the test goes on.
+  @MainActor func lockedSectionOn() async {
+    guard let app = (NSApp.delegate as? AppDelegate)?.appState, !app.preferences.lockedSectionEnabled else { return }
+    app.preferences.lockedSectionForTests = true
+    onCleanup {
+      app.preferences.lockedSectionForTests = nil
+      await E2EInput.settle(0.3)
+    }
+    await E2EInput.settle(0.3)
   }
 }

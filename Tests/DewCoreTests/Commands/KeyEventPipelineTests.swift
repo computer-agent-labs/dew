@@ -208,6 +208,20 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(env.strictMappingState(idle), .popout)
   }
 
+  /// The PiP key in a mini-window (an applet popped out) is for its page, never the main pane's behind it.
+  func testPictureInPictureKeyInAMiniWindowIsForItsPage() {
+    let mini = context.tabs[1].id
+    context.primaryTabID = context.tabs[0].id
+    context.miniWindowTabID = mini
+    let idle = KeyboardFocusSnapshot(window: .miniWindow(tabID: mini), responder: .webContent(.primary), editableFocused: false)
+    XCTAssertEqual(press("o", [], idle).down, .consume)
+    XCTAssertEqual(context.log.filter { $0.hasPrefix("togglePictureInPicture") }, ["togglePictureInPicture(\(mini))"])
+    context.miniWindowTabID = nil
+    XCTAssertEqual(press("o", [], page).down, .consume)
+    XCTAssertEqual(context.log.filter { $0.hasPrefix("togglePictureInPicture") }.last, "togglePictureInPicture(\(context.tabs[0].id))",
+                   "in the browser window: the main pane's page")
+  }
+
   func testOverrideKeyInvertsWhileTyping() {
     flags(.function)
     XCTAssertTrue(env.keyboard.overrideMode)
@@ -767,10 +781,11 @@ final class KeyEventPipelineTests: XCTestCase {
       }
     }
     reset()
-    let previous = context.log.filter { $0 == "goToPreviousTab(primary:true)" }.count
+    // ⌃Tab / ⌃⇧Tab open the recent pages switcher, before the page, also while typing.
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 48, characters: "\t", flags: [.control, .shift]), snapshot: typingInPage), .consume, "⌃⇧Tab")
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 48, characters: "\t", flags: .control), snapshot: typingInPage), .consume, "⌃Tab")
-    XCTAssertEqual(context.log.filter { $0 == "goToPreviousTab(primary:true)" }.count, previous + 1)
+    XCTAssertTrue(env.recentPages.isOpen)
+    env.recentPages.cancel()
   }
 
   /// Traditional, single keys off, as switching gives it ("Always the website"): Chrome's order. Reserved shortcuts
@@ -1177,7 +1192,8 @@ final class KeyEventPipelineTests: XCTestCase {
     flags(.control)
     XCTAssertTrue(env.keyboard.overrideMode)
     XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 48, characters: "\t", flags: .control), snapshot: typingInPage), .consume)
-    XCTAssertTrue(context.log.contains("goToNextTab(primary:true)"))
+    XCTAssertTrue(env.recentPages.isOpen, "⌃Tab opens the recent pages switcher")
+    env.recentPages.cancel()
   }
 
   /// Dew's own fields and modals keep their keys: no reserved shortcut over them.
@@ -1517,6 +1533,36 @@ final class KeyEventPipelineTests: XCTestCase {
     flags(.option)
     XCTAssertFalse(env.keyboard.modifiersDoubleTapped, "too slow")
     XCTAssertEqual(env.keyboard.modifierLockGestureCount, before + 1)
+  }
+
+  /// Two quick ⌥⌫ (or ⌘⌫) in Lazy Search: the second press isn't a double-tap of the modifier, which would lock ⌥
+  /// Replace.
+  func testAModifierPressedWithAKeyIsNotATap() {
+    let field = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: false))
+    let before = env.keyboard.modifierLockGestureCount
+    flags(.command)
+    _ = pipeline.handleKeyDown(event(.keyDown, keyCode: 51, characters: "\u{7F}", flags: .command), snapshot: field)
+    flags([])
+    flags(.command)
+    XCTAssertFalse(env.keyboard.modifiersDoubleTapped, "⌘⌫ then ⌘ again")
+    _ = pipeline.handleKeyDown(event(.keyDown, keyCode: 51, characters: "\u{7F}", flags: .command), snapshot: field)
+    flags([])
+    XCTAssertEqual(env.keyboard.modifierLockGestureCount, before, "nothing locks")
+    // ⌥ tap, a letter, ⌥ again: not a double-tap either.
+    flags(.option)
+    flags([])
+    _ = pipeline.handleKeyDown(down("a"), snapshot: field)
+    flags(.option)
+    XCTAssertFalse(env.keyboard.modifiersDoubleTapped)
+    flags([])
+    // A clean double-tap still locks, also after ↓ (its event carries fn) to reach a row.
+    _ = pipeline.handleKeyDown(arrowDown(KeyCode.downArrow), snapshot: field)
+    flags(.command)
+    flags([])
+    flags(.command)
+    XCTAssertTrue(env.keyboard.modifiersDoubleTapped)
+    XCTAssertEqual(env.keyboard.modifierLockGestureCount, before + 1)
+    flags([])
   }
 
   func testLongPressModifierIsALockGesture() async throws {

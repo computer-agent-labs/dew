@@ -92,9 +92,81 @@ public struct LazySearchSnapshot: Sendable {
   }
   /// The current workspace's applets, in the tiles' order: ⌥⌘N's bar offers them (`LazySearchAction.applet`).
   public var applets: [TabSummary] = []
+  /// Agents driving Dew lately (`CommandEnvironment.lazySearchAgents`): asking first, then at work.
+  public var agents: [LazySearchAgent] = []
+  /// Something was copied in the last 5 minutes (text or a link) and not pasted with the bar yet: Paste and Go's row.
+  public var freshCopy = false
   public var walkthroughOnPagesStep: Bool
   /// Keycaps of the Command Line's own shortcut (the "Search all Dew Commands" row), `[]` when it has none.
   public var commandLineKeycaps: [String] = ["command", "k"]
+
+  // Shelves (★), set by `setShelves`.
+  /// What ★ needs that depends on Shelves alone, built once per change to them (`ShelfIndex`, kept in
+  /// `LazySearchIndexCache`).
+  public private(set) var shelf = ShelfIndex()
+  /// The open (not pending deletion) tab of each address (`ShelfItem.addressKey`): this presentation's own part.
+  public private(set) var openTabByKey: [String: UUID] = [:]
+  /// Every page on Shelves in the cards' order (Unsorted first).
+  public var shelvedPages: [ShelvedPage] { shelf.pages }
+  /// Each one's tokenised title / host, by index.
+  public var shelvedPageTokens: [LazySearchRanking.CandidateTokens] { shelf.tokens }
+  /// Where a ★ scope can be: Unsorted, the shelves and their folders, as the shelf picker lists them.
+  public var shelfPlaces: [ShelfPlace] { shelf.places }
+  /// Pages under each place (its folders' included), by place id.
+  public var shelfPageCounts: [String: Int] { shelf.counts }
+
+  /// Shelves for Lazy Search, built from `BrowserLibrary.shelvedPagesInOrder` once per `shelvesVersion` (walking,
+  /// parsing and tokenising 20k pages at every Space press cost ~100 ms). Only the open tabs are per presentation.
+  public struct ShelfIndex: Sendable {
+    /// The library and change it was built for.
+    var libraryID: ObjectIdentifier?
+    var version = -1
+    public private(set) var pages: [ShelvedPage] = []
+    public private(set) var tokens: [LazySearchRanking.CandidateTokens] = []
+    public private(set) var places: [ShelfPlace] = []
+    public private(set) var counts: [String: Int] = [:]
+    /// A shelved page's place by address ("Recipes › Baking"): the ★ chip on its rows.
+    public private(set) var pathByKey: [String: String] = [:]
+    /// One ranking candidate per address, the first place it's on (`s<i>` = `pages[i]`), open ones included: Top Hits
+    /// leaves those out per presentation (`candidateKeys`).
+    public private(set) var candidates: [LazySearchRanking.SearchCandidate] = []
+    public private(set) var candidateKeys: [String] = []
+    /// Tokens by page id, for the next build (a ⌘S doesn't tokenise 20k titles again).
+    var tokensByID: [String: TabTokens] = [:]
+
+    init() {}
+
+    init(pages all: [ShelvedPage], places: [ShelfPlace], libraryID: ObjectIdentifier?, version: Int, previous: ShelfIndex?) {
+      self.libraryID = libraryID
+      self.version = version
+      self.places = places
+      pages = all.filter { $0.page.url != nil }
+      let known = previous?.libraryID == libraryID ? previous?.tokensByID ?? [:] : [:]
+      tokens.reserveCapacity(pages.count)
+      tokensByID.reserveCapacity(pages.count)
+      for (index, shelved) in pages.enumerated() {
+        let url = shelved.page.url!
+        let title = shelved.page.displayTitle
+        let pageTokens: LazySearchRanking.CandidateTokens
+        if let cached = known[shelved.page.id], cached.title == title, cached.url == url {
+          pageTokens = cached.tokens
+        } else {
+          pageTokens = LazySearchRanking.CandidateTokens(title: title, url: url)
+        }
+        tokensByID[shelved.page.id] = TabTokens(title: title, url: url, tokens: pageTokens)
+        tokens.append(pageTokens)
+        for id in shelved.placeIDs { counts[id, default: 0] += 1 }
+        let key = ShelfItem.addressKey(url)
+        guard pathByKey[key] == nil else { continue }
+        pathByKey[key] = shelved.pathText
+        // Kept on purpose, as a tagged page had: the same small lift in the typed scoring (`LazySearchScoring.pageScore`).
+        candidates.append(LazySearchRanking.SearchCandidate(
+          url: url, title: title, visitCountScore: 0, hasOverriddenTitle: false, isInCurrentWorkspace: false, isOpenTab: false,
+          key: "s\(index)", tokens: pageTokens))
+        candidateKeys.append(key)
+      }
+    }
+  }
 
   // Derived indexes.
   public private(set) var tabByID: [UUID: TabSummary] = [:]
@@ -227,9 +299,72 @@ public struct LazySearchSnapshot: Sendable {
     snapshot.askDewOn = env.backend?.ai.isOn(.chat) ?? true
     snapshot.reports = ReportSummary.of(env.backend?.reports.reports ?? [])
     snapshot.applets = ctx.appletIDs.compactMap { ctx.tab($0) }
+    // An agent on a page this bar doesn't list (a private page, from a normal workspace) says neither the page nor its
+    // question: either could tell what's on it.
+    snapshot.agents = (env.lazySearchAgents?() ?? []).map { agent in
+      guard let tabID = agent.tabID, snapshot.tabByID[tabID] == nil else { return agent }
+      var hidden = agent
+      hidden.tabID = nil
+      hidden.status = agent.isAsking ? "asks you something on a private page" : "working on a private page"
+      return hidden
+    }
+    if let count = ctx.pasteboardTextChangeCount() {
+      if env.copySeen?.count != count { env.copySeen = (count, now, false) }
+      snapshot.freshCopy = env.copySeen.map { !$0.done && now.timeIntervalSince($0.at) < 300 } ?? false
+    }
     snapshot.commandLineKeycaps = env.shortcuts.keycaps(for: .lazySearchCommands)
+    if let library = ctx.shelfLibrary {
+      let id = ObjectIdentifier(library)
+      if cache.shelfIndex?.libraryID != id || cache.shelfIndex?.version != library.shelvesVersion {
+        cache.shelfIndex = ShelfIndex(pages: library.shelvedPagesInOrder, places: library.shelfPlaces, libraryID: id,
+                                      version: library.shelvesVersion, previous: cache.shelfIndex)
+      }
+      snapshot.setShelves(cache.shelfIndex ?? ShelfIndex())
+    }
     return snapshot
   }
+
+  /// Takes Shelves in, and finds which of their pages are open now. An open page on Shelves keeps the small lift a
+  /// tagged one had (`SearchCandidate.isSaved`).
+  mutating func setShelves(_ index: ShelfIndex) {
+    shelf = index
+    var openTabs: [String: UUID] = [:]
+    for tab in tabs where !tab.isPendingDeletion && !pendingTabIDs.contains(tab.id) {
+      guard let url = tab.url else { continue }
+      let key = ShelfItem.addressKey(url)
+      if openTabs[key] == nil { openTabs[key] = tab.id }
+    }
+    openTabByKey = openTabs
+    guard !index.pathByKey.isEmpty else { return }
+    for i in tabCandidates.indices {
+      if let url = tabCandidates[i].url { tabCandidates[i].isSaved = index.pathByKey[ShelfItem.addressKey(url)] != nil }
+    }
+  }
+
+  /// The places under `scopeID` (every one for nil), in the picker's order: a shelf, then its folders.
+  public func shelfPlaces(under scopeID: String?) -> [ShelfPlace] {
+    guard let scopeID else { return shelf.places }
+    let byID = Dictionary(shelf.places.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    return shelf.places.filter { place in
+      var parent = place.parentID
+      var steps = 0
+      while let id = parent, steps <= ShelfItem.maxDepth {
+        if id == scopeID { return true }
+        parent = byID[id]?.parentID
+        steps += 1
+      }
+      return false
+    }
+  }
+
+  /// The place `id` is in (nil for a shelf, or when it's gone): ⌫ in ★ steps back out to it.
+  public func shelfPlaceParent(of id: String) -> ShelfPlace? {
+    guard let parentID = shelf.places.first(where: { $0.id == id })?.parentID else { return nil }
+    return shelf.places.first { $0.id == parentID }
+  }
+
+  /// The ★ chip of a page at `url` ("Recipes › Baking"), when it's on Shelves.
+  public func shelfPath(for url: URL?) -> String? { url.flatMap { shelf.pathByKey[ShelfItem.addressKey($0)] } }
 
   public var currentWorkspace: WorkspaceSummary? { currentWorkspaceID.flatMap { workspaceByID[$0] } }
   public var visibleWorkspaces: [WorkspaceSummary] { workspaces }
@@ -268,6 +403,9 @@ public struct LazySearchSnapshot: Sendable {
       guard history.indices.contains(index) else { return nil }
       let entry = history[index]
       return TopHit(entry: entry, tab: nil, title: entry.displayTitle, url: entry.url)
+    case "s":
+      guard shelvedPages.indices.contains(index), let url = shelvedPages[index].page.url else { return nil }
+      return TopHit(entry: nil, tab: nil, title: shelvedPages[index].page.displayTitle, url: url)
     default:
       return nil
     }

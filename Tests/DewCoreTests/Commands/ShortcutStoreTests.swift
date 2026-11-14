@@ -67,7 +67,7 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertTrue(newPage[0].reserved, "before the page, as in Traditional (2026-10-24)")
     XCTAssertFalse(newPage[0].layerBehind)
     XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("z"), Shortcut("z", .command)])
-    XCTAssertNil(store.standardMapping[.nextPageInActive], "⌃⇥ is Traditional-only")
+    XCTAssertNil(store.standardMapping[.nextPageInActive], "Sidebar-order browser aliases stay Traditional-only")
     // ⇧W first (the one shown), ⌃W, and ⇧⌘N in Modern too.
     XCTAssertEqual(store.shortcuts(for: .createPrivateWorkspace), [Shortcut("w", .shift), Shortcut("w", .control), Shortcut("n", [.command, .shift])])
     XCTAssertTrue(store.shortcuts(for: .createPrivateWorkspace)[2].layerBehind)
@@ -80,9 +80,9 @@ final class ShortcutStoreTests: XCTestCase {
     settings.shortcutMappingMode = .traditional
     let (store, _) = makeStore(settings)
     XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("z"), Shortcut("t", [.command, .shift]), Shortcut("z", .command)])
-    XCTAssertEqual(store.shortcuts(for: .nextPageInActive), [Shortcut(.tab, .control), Shortcut("]", [.command, .shift]),
+    XCTAssertEqual(store.shortcuts(for: .nextPageInActive), [Shortcut("]", [.command, .shift]),
                                                              Shortcut(.rightArrow, [.command, .option]), Shortcut(.pageDown, .control)])
-    XCTAssertEqual(store.shortcuts(for: .previousPageInActive), [Shortcut(.tab, [.control, .shift]), Shortcut("[", [.command, .shift]),
+    XCTAssertEqual(store.shortcuts(for: .previousPageInActive), [Shortcut("[", [.command, .shift]),
                                                                  Shortcut(.leftArrow, [.command, .option]), Shortcut(.pageUp, .control)])
     XCTAssertEqual(store.shortcuts(for: .createPrivateWorkspace), [Shortcut("w", .shift), Shortcut("w", .control), Shortcut("n", [.command, .shift])])
     XCTAssertEqual(store.displayShortcut(for: .createPrivateWorkspace), Shortcut("n", [.command, .shift]), "Traditional's hints show the browser's key")
@@ -117,7 +117,7 @@ final class ShortcutStoreTests: XCTestCase {
   /// reserved.
   func testModernKeepsItsOrderButNewPageIsReserved() {
     let (store, _) = makeStore()
-    XCTAssertEqual(store.appMapping.pairs.filter { $0.shortcut.reserved }.map(\.id), [.newPage])
+    XCTAssertEqual(store.appMapping.pairs.filter { $0.shortcut.reserved }.map(\.id), [.newPage, .recentPageNext, .recentPagePrevious])
     XCTAssertEqual(store.appMapping[.newPage]?.first { $0 == Shortcut("t", .command) }?.layerBehind, false)
     XCTAssertEqual(store.appMapping[.createPrivateWorkspace]?.first { $0 == Shortcut("n", [.command, .shift]) }?.layerBehind, true)
     XCTAssertEqual(store.appMapping[.editActivePageLink]?.first { $0 == Shortcut("l", .command) }?.layerBehind, true)
@@ -151,7 +151,7 @@ final class ShortcutStoreTests: XCTestCase {
     store.settings.settings.shortcutMappingMode = .modern
     store.rebuild()
     XCTAssertEqual(store.appMapping[.undoLastAction]?.contains(Shortcut("t", [.command, .shift])), true, "the remap keeps ⇧⌘T")
-    XCTAssertEqual(store.appMapping.pairs.filter { $0.shortcut.reserved }.map(\.id), [.newPage], "Modern's own: ⌘T only")
+    XCTAssertEqual(store.appMapping.pairs.filter { $0.shortcut.reserved }.map(\.id), [.newPage, .recentPageNext, .recentPagePrevious], "Modern reserves new page and recent pages")
     XCTAssertEqual(store.appMapping[.createWorkspace]?.first { $0 == Shortcut("n", .command) }?.layerBehind, true, "Modern's ⌘N alias")
   }
 
@@ -281,6 +281,7 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertTrue(ids.contains(.doneMainPage))
     XCTAssertTrue(ids.isSuperset(of: [.doneActivePage, .goBackInActive, .goForwardInActive]), "⌘W, ⌘[ and ⌘] act on the mini-window's page")
     XCTAssertTrue(ids.contains(.newWindow), "⌥⌘N opens a browser window from a mini-window too")
+    XCTAssertTrue(ids.contains(.togglePipInMainPage), "a mini-window's page (a popped-out applet) goes to Picture in Picture")
     XCTAssertFalse(ids.contains(.lazySearch))
   }
 

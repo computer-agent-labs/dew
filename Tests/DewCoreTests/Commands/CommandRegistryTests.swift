@@ -22,6 +22,35 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertTrue(rows.allSatisfy { !$0.row.title.isEmpty })
   }
 
+  /// "Extensions from folders" opens `dew://unpacked-extensions`, listed only once an import found some, with how many
+  /// aren't in Dew yet.
+  func testExtensionsFromFoldersListedOnlyWhenAnImportFoundSome() {
+    final class FakeExtensions: ExtensionCommandHandling {
+      var found = 0, toAdd = 0, opened = 0
+      var activeExtensionSummaries: [ExtensionSummary] { [] }
+      func toggleExtensionPopup(_ extensionID: String) {}
+      func importUnpackedExtension() {}
+      func modalDidChange(from oldValue: Modal?, to newValue: Modal?) {}
+      var defaultPasswordManagerExtensionID: String? { nil }
+      var unpackedExtensionsFound: Int { found }
+      var unpackedExtensionsToAdd: Int { toAdd }
+      func openUnpackedExtensionsPage() { opened += 1 }
+    }
+    func row() -> CommandRow? { env.paletteCommands().first { $0.id == .openUnpackedExtensions }?.row }
+    XCTAssertNil(row(), "no extensions system: not listed")
+    let fake = FakeExtensions()
+    env.extensions = fake
+    XCTAssertNil(row(), "none found: not listed")
+    fake.found = 2
+    fake.toAdd = 1
+    XCTAssertEqual(row()?.title, "Extensions from folders")
+    XCTAssertEqual(row()?.subtitle, "1 to add")
+    fake.toAdd = 0
+    XCTAssertNil(row()?.subtitle, "all added: no count")
+    env.run(.openUnpackedExtensions, keyboardShortcut: false)
+    XCTAssertEqual(fake.opened, 1, "opens their page")
+  }
+
   func testDroppedCommandsDoNothing() {
     for raw in ["openWorkspaceTemplateGallery", "shareToWorkspaceTemplateGallery"] {
       let id = CommandID(raw)
@@ -309,7 +338,7 @@ final class CommandRegistryTests: XCTestCase {
     env.run(.clearWorkspace)
     guard case .sensitiveOperation(let op) = env.modals.modal else { return XCTFail() }
     XCTAssertEqual(op.title, "sweep sweep")
-    XCTAssertEqual(op.message, "**3 pages** in **Work 💼** will be marked as done. \nDon't worry, locked pages will be spared.")
+    XCTAssertEqual(op.message, "**3 pages** in **Work 💼** will be marked as done. \nDon't worry, locked pages and everything above the line will be spared.")
     XCTAssertEqual(op.buttons.map(\.title), ["Clean up", "Cancel"])
     op.buttons[0].action()
     XCTAssertTrue(context.log.contains("clearWorkspace(\(context.currentWorkspaceID!))"))
@@ -344,7 +373,7 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(rows.first?.row.title, "New workspace")
     XCTAssertEqual(rows.first?.shortcutStrings, ["w"])
     XCTAssertTrue(rows.contains { $0.row.title == "New Google Doc" && !$0.row.shiftOption })
-    XCTAssertTrue(rows.contains { $0.row.title == "New Google Doc" && $0.row.shiftOption && $0.row.subtitle == "in Split Screen" })
+    XCTAssertTrue(rows.contains { $0.row.title == "New Google Doc" && $0.row.shiftOption && $0.row.subtitle == "in a Side Page" })
   }
 
   func testClassicTrapShowsAboutShortcuts() {

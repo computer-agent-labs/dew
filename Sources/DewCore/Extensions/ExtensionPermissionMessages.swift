@@ -68,6 +68,42 @@ public enum ExtensionPermissionMessages {
     ("ttsEngine", "Read all text spoken using synthesized speech"),
   ]
 
+  /// The lines in a few words, for one line under an extension's name: "All sites · Native app · +1 more". The sites
+  /// named stay names ("example.com, api.example.com"); `limit` phrases, then a count of the rest.
+  public static func summary(_ lines: [String], limit: Int = 2) -> String {
+    let sitesPrefix = "Read and change your data on "
+    var seen = Set<String>()
+    let phrases = lines.map { line -> String in
+      if line == allSites { return "All sites" }
+      if line == "Read and change your data on a number of websites" { return "Many sites" }
+      if line.hasPrefix(sitesPrefix) {
+        return String(line.dropFirst(sitesPrefix.count)).replacingOccurrences(of: ", and ", with: ", ")
+          .replacingOccurrences(of: " and ", with: ", ")
+      }
+      if line.hasPrefix("Change your settings that control websites") { return "Site settings" }
+      return shortPhrases[line] ?? line
+    }.filter { seen.insert($0).inserted }
+    guard !phrases.isEmpty else { return "Asks for no special access" }
+    let shown = phrases.prefix(limit).joined(separator: " · ")
+    let rest = phrases.count - min(limit, phrases.count)
+    let line = rest > 0 ? "\(shown) · +\(rest) more" : shown
+    // "all example.com sites" begins the line with a capital; site names keep theirs ("example.com").
+    return line.hasPrefix("all ") ? "A" + line.dropFirst() : line
+  }
+
+  static let shortPhrases: [String: String] = [
+    readHistory: "Your history", history: "Your history", "Access the page debugger backend": "Page debugger",
+    "Read a list of your most frequently visited websites": "Top sites", "Read and change your bookmarks": "Bookmarks",
+    "Read and change entries in the reading list": "Reading list", "Read the icons of the websites you visit": "Site icons",
+    "Read data you copy and paste": "Clipboard", "Modify data you copy and paste": "Clipboard",
+    "Manage your downloads": "Downloads", "Open downloaded files": "Downloads", "Block content on any page": "Blocks content",
+    "Capture content of your screen": "Screen", "Use your microphone": "Microphone", "Use your camera": "Camera",
+    "Detect your physical location": "Location", "Know your email address": "Your email",
+    "Manage your apps, extensions, and themes": "Extensions", "Communicate with cooperating native applications": "Native app",
+    "Display notifications": "Notifications", "Change your privacy-related settings": "Privacy settings",
+    "Identify and eject storage devices": "Storage devices", "Read all text spoken using synthesized speech": "Speech",
+  ]
+
   /// "Read and change all your data on all websites", or on the sites named (three at most), or "a number of websites".
   static func hostLine(_ patterns: [String], all: Bool) -> String? {
     var sites: [String] = []

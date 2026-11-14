@@ -12,7 +12,8 @@ public enum QuickCreateCommand: String, CaseIterable, Sendable {
   case gitRepo, spotifyPlaylist, codePenSandBox, canvaProject, linearIssue, stripeInvoice, bitlyLink, asanaTask, mondayBoard
   case openTableResevation, discordCommunity, slackWorkspace
   case dashlanePassword
-  case figma
+  case figma, figJam
+  case replit
 
   public var name: String {
     switch self {
@@ -42,6 +43,8 @@ public enum QuickCreateCommand: String, CaseIterable, Sendable {
     case .slackWorkspace: return "Slack workspace"
     case .dashlanePassword: return "Password"
     case .figma: return "Figma file"
+    case .figJam: return "FigJam board"
+    case .replit: return "Repl"
     case .substack: return "Substack post"
     }
   }
@@ -80,10 +83,10 @@ public enum QuickCreateCommand: String, CaseIterable, Sendable {
     case .pitch, .googleSlides, .powerpoint: return .presentation
     case .openTableResevation, .googleCalendarEvent: return .event
     case .googleMeetCall: return .call
-    case .gitRepo, .codePenSandBox: return .developerTools
+    case .gitRepo, .codePenSandBox, .replit: return .developerTools
     case .asanaTask, .linearIssue, .mondayBoard: return .projectManagement
     case .stripeInvoice, .bitlyLink: return .work
-    case .canvaProject, .figma: return .designTools
+    case .canvaProject, .figma, .figJam: return .designTools
     case .discordCommunity, .slackWorkspace: return .community
     default: return .default
     }
@@ -118,9 +121,21 @@ public enum QuickCreateCommand: String, CaseIterable, Sendable {
     case .slackWorkspace: string = "https://slack.new"
     case .dashlanePassword: string = "https://password.new"
     case .figma: string = "https://figma.new"
+    case .figJam: string = "https://figjam.new"
+    case .replit: string = "https://replit.com/new"
     case .substack: string = "https://substack.new"
     }
     return URL(string: string) ?? URL(string: "https://dewbrowser.com")!
+  }
+
+  /// Words that find the command besides its title and category: the site's name where the title doesn't say it
+  /// ("replit" for New Repl), and what else people call the thing.
+  public var extraKeywords: String? {
+    switch self {
+    case .figJam: return "figma whiteboard"
+    case .replit: return "replit code"
+    default: return nil
+    }
   }
 
   public var newFeature: Bool {
