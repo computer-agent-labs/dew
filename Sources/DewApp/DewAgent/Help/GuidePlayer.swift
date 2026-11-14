@@ -249,6 +249,8 @@ final class GuidePlayer {
   /// the same ids.
   private func locate(_ anchor: String) -> (id: String, window: NSWindow, screen: NSRect)? {
     guard let app, let main = app.window, let id = Guide.anchor(anchor, front: app.mainPaneTab?.id.uuidString) else { return nil }
+    // A window with no parent counts too: SwiftUI's popovers (the workspace's settings) and Dew's panels have none. Other
+    // browser windows, mini-windows and full-screen pages are left out by their class below.
     func ownedByMain(_ window: NSWindow) -> Bool {
       var parent = window.parent
       while let p = parent { if p === main { return true }; parent = p.parent }
@@ -272,6 +274,7 @@ final class GuidePlayer {
     state.commandBarOpen = app.commandSystem?.currentLazySearchModel != nil
     if state.commandBarOpen { sawCommandBar = true }
     state.commandBarSeenOpen = sawCommandBar
+    state.commandBarChoices = LazySearchModel.choices
     let front = app.mainPaneTab
     state.frontPage = front?.id.uuidString
     state.frontPageAddress = front?.url?.absoluteString

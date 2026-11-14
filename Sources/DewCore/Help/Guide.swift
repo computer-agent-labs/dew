@@ -148,8 +148,9 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
 public enum GuideCondition: Equatable, Sendable {
   /// Lazy Search (the command bar) is open.
   case commandBarOpen
-  /// Lazy Search was open during the step and has closed, with another page in front or another address (not just a
-  /// `#` part): a page was opened from it, not by the page itself.
+  /// A row was run from Lazy Search during the step, which has closed, with another page in front or another address
+  /// (not just a `#` part): a page was opened from it, not by the page itself (even one that went elsewhere while Lazy
+  /// Search was open and then Esc closed it).
   case pageOpened
   /// The side page is open, and when `filled`, it shows a page.
   case sidePageOpen(filled: Bool)
@@ -236,6 +237,8 @@ public struct GuideState: Equatable, Sendable {
   public var shortcutsRevision = 0
   /// Lazy Search was open at some point since the step started (the player keeps it).
   public var commandBarSeenOpen = false
+  /// Rows run from Lazy Search so far (`LazySearchModel.choices`).
+  public var commandBarChoices = 0
 
   public init() {}
 
@@ -244,7 +247,7 @@ public struct GuideState: Equatable, Sendable {
     switch condition {
     case .commandBarOpen: return commandBarOpen
     case .pageOpened:
-      guard commandBarSeenOpen, !commandBarOpen, frontPage != nil else { return false }
+      guard commandBarChoices > start.commandBarChoices, !commandBarOpen, frontPage != nil else { return false }
       func page(_ address: String?) -> String? { address.map { $0.components(separatedBy: "#")[0] } }
       return frontPage != start.frontPage || page(frontPageAddress) != page(start.frontPageAddress)
     case .sidePageOpen(let filled): return sidePageOpen && (!filled || sidePageFilled)
