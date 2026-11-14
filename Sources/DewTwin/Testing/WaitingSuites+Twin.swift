@@ -62,3 +62,14 @@ extension DewAccountSuites {
   func addSetupTests(_ s: E2ESuite) {}
   func addSigmaOSMoveTests(_ s: E2ESuite) {}
 }
+
+// The command-bar track's groups whose files wait (ExtensionActionTests, KeyboardTypingSuites, KeyboardLayoutSuites,
+// InlineMenuSuites, CommandBarFieldSuites, CommandBarDogfoodSuites): registered as nothing.
+extension CommandTrackSuites {
+  static func addExtensionActionTests(_ s: E2ESuite, requires web: Set<E2ERequirement>) {}
+  static func keyboardTests(_ s: E2ESuite) {}
+  static func keyboardLayoutTests(_ s: E2ESuite) {}
+  static func inlineMenuTests(_ s: E2ESuite) {}
+  static func commandBarFieldTests(_ s: E2ESuite) {}
+  static func commandBarDogfoodTests(_ s: E2ESuite) {}
+}

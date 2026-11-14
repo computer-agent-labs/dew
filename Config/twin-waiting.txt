@@ -4,7 +4,6 @@
 Sources/DewApp/Autofill/E2E/AutofillSuites.swift
 Sources/DewApp/CommandBar/E2E/CommandBarDogfoodSuites.swift
 Sources/DewApp/CommandBar/E2E/CommandBarFieldSuites.swift
-Sources/DewApp/CommandBar/E2E/CommandTrackSuites.swift
 Sources/DewApp/CommandBar/E2E/KeyboardTypingSuites.swift
 Sources/DewApp/Testing/Suites/AccountDataE2ETests.swift
 Sources/DewApp/Testing/Suites/DashlaneSuite.swift
