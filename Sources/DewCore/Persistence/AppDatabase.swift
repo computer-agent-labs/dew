@@ -45,6 +45,10 @@ public struct AppDatabase: Sendable {
     try AppDatabase(DatabaseQueue(configuration: Configuration()))
   }
 
+  /// A migration that adds columns or changes values, and rebuilds no table, is registered with
+  /// `foreignKeyChecks: .immediate`: the default (`.deferred`) checks every foreign key in the database
+  /// (`PRAGMA foreign_key_check`) when it ends: a pass over all of history, before the first window of the launch after
+  /// an update. Each migration still runs in a transaction of its own, and FOREIGN KEY constraints stay on during it.
   static var migrator: DatabaseMigrator {
     var m = DatabaseMigrator()
     m.registerMigration("v1") { db in
@@ -214,7 +218,7 @@ public struct AppDatabase: Sendable {
     }
     // The Locked section (`LockedSection`): a folder above the workspace's hairline (`PageFolder.isLocked`). Existing
     // folders start under it; loading puts the ones holding locked pages right (`LockedSection.repair`).
-    m.registerMigration("v10-locked-section") { db in
+    m.registerMigration("v10-locked-section", foreignKeyChecks: .immediate) { db in
       try db.alter(table: "folder") { t in t.add(column: "locked", .boolean).notNull().defaults(to: false) }
       // A folder locked on another Mac while this one ran an earlier build: its record's `locked` was taken in and
       // left. The folder takes it here, so it isn't sent back as unlocked with the folder's next change. Only that
@@ -230,13 +234,13 @@ public struct AppDatabase: Sendable {
     }
     // Dew Agent's reports (`DewAgentReportSnapshot` version 2): the ones saved before, by the earlier agents, are
     // cleared, quietly. Their pages stay.
-    m.registerMigration("v11-dew-agent-reports-v1c") { db in
+    m.registerMigration("v11-dew-agent-reports-v1c", foreignKeyChecks: .immediate) { db in
       for table in ["tab", "applet"] {
         try db.execute(sql: "UPDATE \(table) SET dewAgentReport = NULL WHERE dewAgentReport IS NOT NULL")
       }
     }
     // Shelves (`ShelfItem`): bookmarks and their folders, one tree. Not synced yet.
-    m.registerMigration("v12-shelves") { db in
+    m.registerMigration("v12-shelves", foreignKeyChecks: .immediate) { db in
       // (`ifNotExists`: a dev copy that ran this branch before it was renumbered has the table already.)
       try db.create(table: "bookmark", options: [.ifNotExists]) { t in
         t.primaryKey("id", .text)
