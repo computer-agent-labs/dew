@@ -92,14 +92,9 @@ final class TwinTabRow: NSView {
   private var pressRelease: DispatchWorkItem?
   private static let minPress: TimeInterval = 0.09
   private static let pressTravel = CGSize(width: 0.5, height: 1)
-  /// The favicon's look by the page's state (`TabRowIcon`): faded and greyed while unloaded, a touch more saturated once
-  /// it shows (`.saturation(showActive ? 1.1 : 0.2)`).
-  private let faviconSaturation: CIFilter? = {
-    let filter = CIFilter(name: "CIColorControls")
-    filter?.setValue(1.1, forKey: kCIInputSaturationKey)
-    return filter
-  }()
   private var faviconActive: Bool?
+  /// Takes the title's hover filter off once it has eased back to zero.
+  private var titleFilterOff: DispatchWorkItem?
 
   init(app: AppState, tab: BrowserTab, section: TabListSection, isSubTab: Bool) {
     self.app = app
@@ -129,7 +124,6 @@ final class TwinTabRow: NSView {
     lock.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
     layer?.addSublayer(lock)
     favicon.wantsLayer = true
-    favicon.layerUsesCoreImageFilters = true
     favicon.tab = tab
     setAccessibilityIdentifier("tabRow.\(tab.id.uuidString)")
     setUpActions()
@@ -535,15 +529,32 @@ final class TwinTabRow: NSView {
     strike.update(struck && !dragged && !isRenaming, over: title, color: .secondaryLabelColor, baseOpacity: dim, appearance: appearance)
     // `.brightness(!isHighlighted && hovered ? ±0.2 : 0)` on the title, easing 0.1 s: a hovered row's title lightens in
     // dark, darkens in light.
+    // The filter is on the title only while it's off zero (hovered, or easing back): a filter at rest still sent every
+    // commit with the row in it through Core Image (a panel opening hitched 7 times with it, once without).
     if Self.rowFilters, let titleLayer = title.layer {
-      if titleLayer.filters == nil, let filter = CIFilter(name: "CIColorControls") {
-        filter.name = "colors"
-        filter.setValue(0, forKey: kCIInputBrightnessKey)
-        titleLayer.filters = [filter]
-      }
       let bright: CGFloat = !isHighlighted && hovered ? (ColorMath.isDark(appearance) ? 0.2 : -0.2) : 0
-      TwinLayerMotion.replace(titleLayer, "filters.colors.inputBrightness", to: bright,
-                              animation: titleBrightness == nil ? nil : AnimationPolicy.app(.easeInOut(duration: 0.1)))
+      if bright != 0 || titleLayer.filters != nil {
+        titleFilterOff?.cancel()
+        if titleLayer.filters == nil, let filter = CIFilter(name: "CIColorControls") {
+          filter.name = "colors"
+          filter.setValue(0, forKey: kCIInputBrightnessKey)
+          title.layerUsesCoreImageFilters = true
+          titleLayer.filters = [filter]
+        }
+        let motion = titleBrightness == nil ? nil : AnimationPolicy.app(.easeInOut(duration: 0.1))
+        TwinLayerMotion.replace(titleLayer, "filters.colors.inputBrightness", to: bright, animation: motion)
+        if bright == 0 {
+          let off = DispatchWorkItem { [weak self, weak titleLayer] in
+            guard let self, let titleLayer, self.titleBrightness == 0 else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            titleLayer.filters = nil
+            CATransaction.commit()
+          }
+          titleFilterOff = off
+          DispatchQueue.main.asyncAfter(deadline: .now() + (motion?.duration ?? 0) + 0.05, execute: off)
+        }
+      }
       titleBrightness = bright
     }
   }
@@ -573,10 +584,8 @@ final class TwinTabRow: NSView {
     let first = faviconActive == nil
     faviconActive = active
     let motion = first ? nil : AnimationPolicy.app(.easeInOut(duration: 0.5))
-    if Self.rowFilters, let filter = faviconSaturation {
-      filter.setValue(active ? 1.1 : 0.2, forKey: kCIInputSaturationKey)
-      layer.filters = [filter]
-    }
+    // Drawn into the icon's picture (`TwinFavicon.setSaturation`), not a filter on the layer.
+    favicon.setSaturation(active ? 1.1 : 0.2, animation: motion)
     TwinLayerMotion.set(layer, "opacity", to: active ? 1 : 0.35, animation: motion)
   }
 

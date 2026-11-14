@@ -544,6 +544,9 @@ final class TwinTitlePill: NSView {
     guard TwinMeasure.coreImage, struck != faviconStruck, let layer = favicon.layer else { return }
     let first = faviconStruck == nil
     faviconStruck = struck
+    // At rest unstruck (saturation 1) the icon has no filter: a filter at rest still sent every commit with the pill in it
+    // through Core Image (a page that keeps changing its title, Speedometer, commits the pill all the time).
+    if first, !struck { return }
     favicon.layerUsesCoreImageFilters = true
     if layer.filters == nil, let filter = CIFilter(name: "CIColorControls") {
       filter.name = "colors"
@@ -551,10 +554,21 @@ final class TwinTitlePill: NSView {
       layer.filters = [filter]
     }
     faviconSaturationWork?.cancel()
-    let apply = { [weak layer] in
+    let motion = first ? nil : AnimationPolicy.app(.easeInOut(duration: 0.2))
+    let apply = { [weak self, weak layer] in
       guard let layer else { return }
-      TwinLayerMotion.replace(layer, "filters.colors.inputSaturation", to: struck ? 0.2 : 1,
-                              animation: first ? nil : AnimationPolicy.app(.easeInOut(duration: 0.2)))
+      TwinLayerMotion.replace(layer, "filters.colors.inputSaturation", to: struck ? 0.2 : 1, animation: motion)
+      guard !struck else { return }
+      // Back at 1 once the ease ends: the filter comes off.
+      let off = DispatchWorkItem { [weak self, weak layer] in
+        guard let self, let layer, self.faviconStruck == false else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.filters = nil
+        CATransaction.commit()
+      }
+      self?.faviconSaturationWork = off
+      DispatchQueue.main.asyncAfter(deadline: .now() + (motion?.duration ?? 0) + 0.05, execute: off)
     }
     if struck, !first {
       let work = DispatchWorkItem(block: apply)
