@@ -27,6 +27,8 @@
 #   DEW_E2E_DEW_API=URL  the Dew server the app signs in to instead of the mock (the `sync-convex` runs)
 #   DEW_E2E_APP_ENV="A=1 B=2"  the app's environment (e.g. DEW_ENGINE_EXTENSION_BROAD_VOTER=1 for an A/B arm)
 #   DEW_E2E_AS_LAUNCHED=1  speed runs: no keep-showing switches and no probe extension, as a person's launch
+#   DEW_E2E_SCRATCH_ROOT=DIR  make the run's scratch folder and throwaway profile inside DIR (default /tmp). DIR must
+#                   exist. A job runner passes its own folder, so it can remove exactly what this run made.
 # Exit: 0 pass · 1 test failures · 2 usage/build error · 3 only ENV-BLOCKED problems · 4 app crash/timeout
 set -u
 setopt no_nomatch
@@ -259,14 +261,18 @@ fi
 
 TS="$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$ROOT/artifacts/e2e"
+# Where this run's scratch goes; checked before anything is made.
+SCRATCH="${DEW_E2E_SCRATCH_ROOT:-/tmp}"
+[[ -d "$SCRATCH" && -w "$SCRATCH" ]] || { print -u2 -- "DEW_E2E_SCRATCH_ROOT: not a writable folder: $SCRATCH"; exit 2; }
+SCRATCH="${SCRATCH%/}"
 # Runs can start in the same second: background runs go side by side, from one checkout too.
 DEST="$ROOT/artifacts/e2e/$TS"
 for n in {2..100}; do
   mkdir "$DEST" 2>/dev/null && break
   DEST="$ROOT/artifacts/e2e/$TS-$n"
 done
-WORK="$(mktemp -d /tmp/dew-e2e-$TS-XXXX)"
-PROFILE="$(mktemp -d /tmp/dew-e2e-profile-$TS-XXXX)"
+WORK="$(mktemp -d "$SCRATCH/dew-e2e-$TS-XXXX")" || exit 2
+PROFILE="$(mktemp -d "$SCRATCH/dew-e2e-profile-$TS-XXXX")" || exit 2
 
 # ---- real-profile mode: a private clone of the source profile + its preferences suite ----
 suite_for() { print -r -- "com.dewbrowser.macos.profile.$(print -rn -- "$1" | shasum -a 256 | cut -c1-24)" }
@@ -288,7 +294,7 @@ if [[ -n "$SOURCE_PROFILE" ]]; then
   [[ -f "$SOURCE_PROFILE/Dew.sqlite" ]] || { log "--profile: no Dew.sqlite in $SOURCE_PROFILE"; exit 2; }
   pgrep -f -- "--user-data-dir=$SOURCE_PROFILE" >/dev/null && { log "--profile: the source profile is open in an app; quit it first"; exit 2; }
   rmdir "$PROFILE"
-  PROFILE="$(mktemp -d /tmp/dew-e2e-real-$TS-XXXX)" && chmod 700 "$PROFILE" || exit 2
+  PROFILE="$(mktemp -d "$SCRATCH/dew-e2e-real-$TS-XXXX")" && chmod 700 "$PROFILE" || exit 2
   cp -cR "$SOURCE_PROFILE/." "$PROFILE/" || { log "--profile: clone failed"; rm -rf "$PROFILE"; exit 2; }
   for p in "$PROFILE" "/private$PROFILE"; do
     defaults export "$(suite_for "$SOURCE_PROFILE")" - 2>/dev/null | defaults import "$(suite_for "$p")" - 2>/dev/null
