@@ -469,8 +469,14 @@ final class MainWindow: NSWindow {
   }()
 
   private static var resetDragRegions: ((NSWindow) -> Void)?
-  /// At rest, rebuild the drag regions at once when AppKit asks, as before (`--drag-regions-sync`; E2E A/B).
-  static var dragRegionsSyncAtRest = ProcessInfo.processInfo.arguments.contains("--drag-regions-sync")
+  /// At rest, rebuild the drag regions at once when AppKit asks, as before (`--drag-regions-sync` or
+  /// `DEW_DRAG_REGIONS_SYNC=1`; measuring arms and the E2E A/B).
+  static var dragRegionsSyncAtRest: Bool = {
+    let info = ProcessInfo.processInfo
+    if info.arguments.contains("--drag-regions-sync") { return true }
+    let env = info.environment["DEW_DRAG_REGIONS_SYNC"]?.lowercased()
+    return env == "1" || env == "true" || env == "yes"
+  }()
   private var dragRegionsStale = false
   /// Asked for and not rebuilt yet (E2E).
   var dragRegionsAreStale: Bool { dragRegionsStale }
