@@ -56,3 +56,9 @@ extension UISuites {
   func addLeftoverPagesTests(_ s: E2ESuite) {}
   func addLazySearchAnswerTests(_ s: E2ESuite) {}
 }
+
+// The account suite's groups whose files wait (SetupFlowTests, SigmaOSMoveTests): registered as nothing.
+extension DewAccountSuites {
+  func addSetupTests(_ s: E2ESuite) {}
+  func addSigmaOSMoveTests(_ s: E2ESuite) {}
+}

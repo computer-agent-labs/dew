@@ -1,0 +1,108 @@
+import AppKit
+import DewCore
+
+// What the setup suites share: what a setup run changes put back afterwards, a recording Dock, a setup on a throwaway
+// state folder and the wait for its card. Used by the setup flow (SetupFlowTests) and Set up with Dew (DewSetupDewAgentTests),
+// in a file of its own so the latter builds in the AppKit twin, where the setup flow suite waits.
+extension DewAccountSuites {
+  /// Everything a setup run changes, put back afterwards.
+  @MainActor
+  struct SetupRestore {
+    let app: AppState
+    let colorScheme: ColorSchemeSetting
+    let search: SearchEngine
+    let mode: ShortcutMappingMode
+    let singleKeys: Bool
+    let aiEnabled: Bool?
+    let workspace: Workspace?
+    let applets: Set<UUID>
+    let workspaces: Set<UUID>
+
+    init(app: AppState) {
+      self.app = app
+      let settings = app.commandSystem?.env.settings.settings
+      colorScheme = app.preferences.colorScheme
+      search = settings?.preferredSearchEngine ?? .google
+      mode = settings?.shortcutMappingMode ?? .modern
+      singleKeys = settings?.enableSingleKeyShortcuts ?? true
+      aiEnabled = app.backend?.ai.enabled
+      workspace = app.currentWorkspace
+      applets = Set(app.library.allApplets.map(\.id))
+      workspaces = Set(app.library.workspaces.map(\.id))
+    }
+
+    func restore() {
+      app.colorScheme = colorScheme
+      if let env = app.commandSystem?.env {
+        env.settings.settings.preferredSearchEngine = search
+        env.setMappingMode(mode)
+        env.settings.settings.enableSingleKeyShortcuts = singleKeys
+      }
+      if let aiEnabled { app.backend?.ai.enabled = aiEnabled }
+      for tab in app.library.allApplets where !applets.contains(tab.id) { app.library.removeApplet(tab) }
+      if let workspace, app.library.workspaces.contains(where: { $0 === workspace }) {
+        app.actions.goToWorkspace(workspace, userInitiated: false)
+      }
+      // What the imports brought.
+      for added in app.library.workspaces where !workspaces.contains(added.id) {
+        app.actions.deleteWorkspace(added, undoable: false, userInitiated: false)
+      }
+    }
+  }
+
+  /// A Dock that records what setup asks of it.
+  @MainActor
+  final class RecordingDock: SetupDock {
+    var added: [URL] = []
+    /// False: Dew runs from somewhere the Dock doesn't keep (its disk image, Downloads).
+    var canAddApps = true
+    func canAdd(_ appURL: URL) -> Bool { canAddApps }
+    func contains(_ appURL: URL, bundleID: String?) -> Bool { added.contains(appURL) }
+    func add(_ appURL: URL, bundleID: String?) -> Bool {
+      added.append(appURL)
+      return true
+    }
+  }
+
+  /// A setup on a throwaway state folder, in `app`'s window, its import reading `SetupFixtureHome` with `keychain`
+  /// answering the Keychain; the importer is put back on cleanup.
+  @MainActor
+  static func makeSetup(_ app: AppState, dock: RecordingDock, keychain: E2EScriptedKeychain, _ ctx: E2EContext,
+                        directory existing: URL? = nil, extraPages: Int = 0) throws -> OnboardingSystem {
+    guard let commands = app.commandSystem, let importer = (NSApp.delegate as? AppDelegate)?.importer else {
+      throw E2ESkip(description: "no command system or importer")
+    }
+    let home = try SetupFixtureHome.make(extraPages: extraPages)
+    let locator = importer.locator, keys = importer.keyProvider
+    importer.locator = BrowserImportLocator(homeDirectory: home)
+    importer.keyProvider = keychain
+    // Its extension installs for pretend (no store, nothing installed).
+    importer.webStore = E2EScriptedWebStore()
+    let directory = existing ?? FileManager.default.temporaryDirectory.appendingPathComponent("dew-setup-e2e-\(UUID().uuidString)")
+    ctx.onCleanup {
+      importer.locator = locator
+      importer.keyProvider = keys
+      importer.webStore = nil
+      for ext in importer.inlineFlow?.extensions ?? [] { commands.extensions?.model.cancelExpectedInstall(ext.id) }
+      importer.inlineFlow = nil
+      try? FileManager.default.removeItem(at: home)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let setup = OnboardingSystem(commands: commands, importer: importer, userDataDirectory: directory)
+    setup.attach(to: app)
+    setup.allowsDefaultBrowserChange = false
+    setup.startsWalkthroughOnCompletion = false
+    setup.dock = dock
+    return setup
+  }
+
+  /// The window became the 940 × 560 card and the setup is laid out at its size.
+  @MainActor
+  static func waitForSetupCard(_ w: NSWindow, _ app: AppState, _ ctx: E2EContext) async throws {
+    let controller = try ctx.unwrap(app.services.windows.controller(of: app), "window controller")
+    try await ctx.waitUntil("the window is the 940 × 560 card, laid out", timeout: 5) {
+      controller.showsSignInCard && w.contentView?.bounds.size == Metrics.signInWindowSize
+        && E2EViewFrames.frame("setup.card", in: w)?.size == Metrics.signInWindowSize
+    }
+  }
+}
