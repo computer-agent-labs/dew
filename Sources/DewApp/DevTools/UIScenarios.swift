@@ -2236,11 +2236,6 @@ struct UIClipFrame: @unchecked Sendable {
 /// window server composes (Liquid Glass and other backdrops come out empty or flat), web pages and video drawn by the
 /// engine's own surfaces, and the window's shadow. Off by default; the window-server capture stays the default.
 enum InAppWindowCapture {
-  /// Called with the layer tree about to be drawn (the presented copy of it) just before `render(in:)`; what it returns
-  /// undoes its changes after. The AppKit twin sets it (`TwinInAppGlassCapture`) so its glass draws as SwiftUI's does here;
-  /// nil in today's app, whose capture doesn't change.
-  @MainActor static var beforeRender: ((CALayer, NSWindow) -> (() -> Void))?
-
   nonisolated static var isOn: Bool {
     ProcessInfo.processInfo.environment["DEW_SNAPSHOT_IN_APP"] == "1" || CommandLine.arguments.contains("--ui-snapshot-in-app")
   }
@@ -2268,10 +2263,7 @@ enum InAppWindowCapture {
       context.translateBy(x: 0, y: window.frame.height)
       context.scaleBy(x: 1, y: -1)
     }
-    let drawn = layer.presentation() ?? layer
-    let undo = beforeRender?(drawn, window)
-    drawn.render(in: context)
-    undo?()
+    (layer.presentation() ?? layer).render(in: context)
     return context.makeImage()
   }
 

@@ -7,9 +7,7 @@ import DewCore
 extension MainWindowController {
   /// The window's content: the whole shell (`TwinRootView`).
   static func makeRootView(app: AppState) -> NSView {
-    // In-app snapshots draw the twin's glass as today's capture draws SwiftUI's (`TwinInAppGlassCapture`).
-    TwinInAppGlassCapture.install()
-    return TwinRootView(app: app)
+    TwinRootView(app: app)
   }
 
   /// Runs `body` with the shell's animations off (a live resize follows the window's edge instead of a spring).
