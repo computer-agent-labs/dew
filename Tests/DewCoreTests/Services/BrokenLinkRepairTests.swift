@@ -69,10 +69,11 @@ final class BrokenLinkRepairTests: XCTestCase {
       var broken = new Link('http://www.site.test%5C'), good = new Link('/company/1');
       var scriptedOnLink = new Link('http://www.site.test%5C'), scriptedInside = new Link('http://www.site.test%5C');
       var noPath = function () { throw new Error('a script click builds no path'); };
+      var pathsBuilt = 0, pathThroughLink = function () { pathsBuilt++; return [span, scriptedInside, window]; };
       listeners.click.fn({ isTrusted: true, target: span, composedPath: function () { return [span, broken, window]; } });
       listeners.auxclick.fn({ isTrusted: true, target: good, composedPath: function () { return [good, window]; } });
       listeners.click.fn({ isTrusted: false, target: scriptedOnLink, composedPath: noPath });
-      listeners.click.fn({ isTrusted: false, target: span, composedPath: noPath });
+      listeners.click.fn({ isTrusted: false, target: span, composedPath: pathThroughLink });
       """)
     XCTAssertNil(js.exception, js.exception?.toString() ?? "")
     XCTAssertEqual(js.evaluateScript("broken.attrs.href")?.toString(), "http://www.site.test/")
@@ -80,7 +81,8 @@ final class BrokenLinkRepairTests: XCTestCase {
     XCTAssertEqual(js.evaluateScript("scriptedOnLink.attrs.href")?.toString(), "http://www.site.test/",
                    "a script's click dispatched on the link itself (a card's handler, a keyboard-link extension) is repaired")
     XCTAssertEqual(js.evaluateScript("scriptedInside.attrs.href")?.toString(), "http://www.site.test%5C",
-                   "a script's click elsewhere builds no path and leaves links as the page wrote them")
+                   "a script's click elsewhere leaves the links along its path as the page wrote them")
+    XCTAssertEqual(js.evaluateScript("pathsBuilt")?.toInt32(), 0, "a script's click builds no path")
     XCTAssertEqual(BrokenLinkRepair.userScript.injectionTime, .documentStart)
     XCTAssertTrue(BrokenLinkRepair.userScript.allFrames)
   }
