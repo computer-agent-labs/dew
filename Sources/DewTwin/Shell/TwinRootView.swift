@@ -117,7 +117,7 @@ final class TwinRootView: NSView {
   }
 
   /// What RootView's palette `.onChange(of:)`s compare.
-  private struct PaletteInputs: Equatable {
+  private struct PaletteWatch: Equatable {
     var pageColors: PageColors?
     var includesFavicon: Bool
     var colorScheme: ColorSchemeSetting
@@ -460,7 +460,7 @@ final class TwinRootView: NSView {
     // PaletteInputs: RootView's `.onChange(of:)`s, which act on a changed value only. An observation fires on every write
     // (a page re-measuring the same colours while it runs: Speedometer), and each palette update then laid the shell and
     // its rows out again and committed them (a trace: 22 % more commits, each 3× as heavy).
-    var paletteInputs = PaletteInputs(app)
+    var paletteInputs = PaletteWatch(app)
     observations.append(TwinObservation(read: {
       _ = app.displayedPageColors
       _ = app.paletteIncludesFaviconColor
@@ -469,7 +469,7 @@ final class TwinRootView: NSView {
       _ = app.frameIsGlass
       _ = app.showsIncognito
     }, changed: { _ in
-      let now = PaletteInputs(app)
+      let now = PaletteWatch(app)
       guard now != paletteInputs else { return }
       paletteInputs = now
       app.updatePalette()
