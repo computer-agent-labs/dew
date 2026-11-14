@@ -170,56 +170,43 @@ public final class MaxGlassBackdrop {
 
 /// Measurement only (`--dew-glass-test=closetrace`): times each command-bar close from the key to Core Animation's
 /// commit, and counts the shell's root layouts in between, as one `MaxGlass: close …` line (ms after the key event's own
-/// timestamp). It splits the opaque window's 15-20 ms late close into key → handler → layout/display → commit; the first changed frame comes from the screen capture.
+/// timestamp). It splits the opaque window's 15-20 ms late close: when the handler ran and every root layout
+/// (end time:ms); the first changed frame comes from the screen capture.
 @MainActor public enum MaxGlassCloseTrace {
   public static var enabled: Bool { MaxGlass.tests.contains("closetrace") }
   private static var keyAt: TimeInterval?
+  private static var zero: TimeInterval = 0
   private static var open = false
-  private static var marks: [String] = []
-  private static var layouts = 0
-  private static var layoutMs = 0.0
+  private static var handler = 0.0
+  private static var layouts: [(at: Double, ms: Double)] = []
 
-  /// A key went down (the Esc that closes the bar): its timestamp is the zero of the next close's line.
+  /// A key went down: kept as the zero of the next close's line if the close can't see its own event.
   public static func key(_ event: NSEvent) { if enabled { keyAt = event.timestamp } }
 
-  /// The bar's modal is being dismissed (`ModalCenter`): mark the handler and watch this run loop's commit.
+  /// The bar's modal is being dismissed (`ModalCenter`): from the key that caused it, log every root layout for 400 ms.
   public static func closing() {
-    guard enabled else { return }
+    guard enabled, !open else { return }
+    let now = CACurrentMediaTime()
+    // The event being handled now is the Esc (or the click) that closes the bar; its timestamp shares the clock.
+    zero = NSApp.currentEvent.map(\.timestamp) ?? keyAt ?? now
     open = true
-    marks = ["handler=+" + since(CACurrentMediaTime())]
-    layouts = 0
-    layoutMs = 0
-    // Core Animation commits this turn's implicit transaction from a before-waiting run-loop observer at order 2000000,
-    // after AppKit's layout and display: one-shot observers on either side split layout/display from the commit.
-    once(order: 0) { mark("turnEnd") }                 // the handler's work done; AppKit's layout and display next
-    once(order: 1_999_999) { mark("preCommit") }       // layout and display done; Core Animation's commit next
-    once(order: 2_000_001) { mark("postCommit"); finish() }
+    handler = (now - zero) * 1000
+    layouts = []
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { MainActor.assumeIsolated { finish() } }
   }
 
-  /// A root layout pass (`RootHostingView.layout`) and its length, while a close is being traced.
+  /// A root layout pass (`RootHostingView.layout`): when it ended and how long it took, while a close is traced.
   public static func layout(ms: Double) {
     guard open else { return }
-    layouts += 1
-    layoutMs += ms
+    layouts.append(((CACurrentMediaTime() - zero) * 1000, ms))
   }
-
-  private static func once(order: CFIndex, _ body: @escaping @MainActor () -> Void) {
-    let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, order) { _, _ in
-      MainActor.assumeIsolated { body() }
-    }
-    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-  }
-
-  private static func mark(_ name: String) { if open { marks.append("\(name)=+" + since(CACurrentMediaTime())) } }
 
   private static func finish() {
     guard open else { return }
     open = false
-    MaxGlass.log("close " + marks.joined(separator: " ") + String(format: " rootLayouts=%d rootLayoutMs=%.1f", layouts, layoutMs))
-  }
-
-  private static func since(_ t: TimeInterval) -> String {
-    String(format: "%.1f", (t - (keyAt ?? t)) * 1000)
+    let list = layouts.map { String(format: "%.1f:%.1f", $0.at, $0.ms) }.joined(separator: ",")
+    MaxGlass.log(String(format: "close handler=+%.1f layouts=%d layoutMs=%.1f at=[%@]", handler, layouts.count,
+                        layouts.reduce(0) { $0 + $1.ms }, list))
   }
 }
 #endif
