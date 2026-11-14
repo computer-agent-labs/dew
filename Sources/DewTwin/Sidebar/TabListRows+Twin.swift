@@ -27,9 +27,6 @@ struct RowContent {
 
   let app: AppState
   let kind: Kind
-  /// A row with the same identity in every workspace (a section's title, the line, New Page, a drop area) starts afresh
-  /// in another workspace's list (TabListTable+SwiftUI.swift's `.id(switchKey)`): a different key, no view reused.
-  var switchKey = 0
 
   /// Applies itself to `current` when it's the right kind, else makes a view.
   @MainActor func view(reusing current: NSView?) -> NSView {
@@ -145,12 +142,9 @@ final class HostingCellView: NSTableCellView {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  private var shownKey = 0
-
   func set(_ row: RowContent) {
     SidebarCellCounters.configures += 1
-    let view = row.view(reusing: row.switchKey == shownKey ? content : nil)
-    shownKey = row.switchKey
+    let view = row.view(reusing: content)
     if view !== content {
       content?.removeFromSuperview()
       content = view
@@ -185,12 +179,6 @@ extension TabListController {
   }
 
   func makeRowContent(for row: SidebarRow, atTop: Bool) -> RowContent {
-    var content = makeRowContentKind(for: row, atTop: atTop)
-    content.switchKey = row.id.tabID == nil ? generation : 0
-    return content
-  }
-
-  private func makeRowContentKind(for row: SidebarRow, atTop: Bool) -> RowContent {
     switch row.kind {
     case .tab(let tab, let section):
       return RowContent(app: app, kind: .page(tab, section, isSubTab: tab.isSubTab, card: row.card))

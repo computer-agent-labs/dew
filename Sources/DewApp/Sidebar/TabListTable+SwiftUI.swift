@@ -72,10 +72,8 @@ struct TabListTable: NSViewRepresentable {
   }
 
   func updateNSView(_ container: TabListContainerView, context: Context) {
-    SwitchCost.measure("sidebar.update") {
-      context.coordinator.palette = palette
-      context.coordinator.setWorkspace(workspace)
-    }
+    context.coordinator.palette = palette
+    context.coordinator.setWorkspace(workspace)
   }
 
   /// Fills the offer. Without this SwiftUI measures the scroll view through Auto Layout (`fittingSize` over every
@@ -125,13 +123,8 @@ extension TabListController {
   /// A cell's row. A reused cell (scrolling, or a drag move handing the cell another row) must not animate from the
   /// previous row's values (indent, progress pill, hover) to this row's.
   func makeRowContent(for row: SidebarRow, atTop: Bool) -> RowContent {
-    // A row with the same identity in every workspace (a section's title, the line with Tidy and Clear, New Page, a drop
-    // area) starts afresh in another workspace's list, as a new cell did: no state, hover or animation carried over
-    // from the last workspace's row in the cell it reuses.
-    let switchKey = row.id.tabID == nil ? generation : 0
-    return AnyView(content(for: row, atTop: atTop)
-      .id(switchKey)
-      .transaction(value: TabListRowKey(id: row.id, switchKey: switchKey)) { $0.disablesAnimations = true }
+    AnyView(content(for: row, atTop: atTop)
+      .transaction(value: row.id) { $0.disablesAnimations = true }
       .environment(app).environment(palette).environment(app.library).sidebarAnimationPolicy(app))
   }
 
@@ -223,12 +216,6 @@ final class RowHostingView: NSHostingView<AnyView> {
     guard !Self.isSafeAreaKey(key) else { return }
     super.didChangeValue(forKey: key)
   }
-  override var needsLayout: Bool {
-    didSet {
-      guard needsLayout, !oldValue, SidebarCellCounters.invalidations != nil else { return }
-      SidebarCellCounters.invalidations?[SidebarCellCounters.stack(skipping: 2, depth: 16), default: 0] += 1
-    }
-  }
   override func layout() {
     SidebarCellCounters.layouts += 1
     SidebarCellCounters.distinct?.insert(ObjectIdentifier(self))
@@ -262,7 +249,6 @@ final class HostingCellView: NSTableCellView {
   init(identifier: NSUserInterfaceItemIdentifier) {
     super.init(frame: .zero)
     self.identifier = identifier
-    SidebarCellCounters.cellsMade += 1
     hosting.sizingOptions = []
     hosting.translatesAutoresizingMaskIntoConstraints = true
     hosting.autoresizingMask = [.width, .height]
@@ -282,10 +268,4 @@ final class HostingCellView: NSTableCellView {
     super.layout()
     hosting.frame = bounds
   }
-}
-
-/// A row's identity in its cell (`makeRowContent`).
-private struct TabListRowKey: Hashable {
-  let id: SidebarRow.RowID
-  let switchKey: Int
 }
