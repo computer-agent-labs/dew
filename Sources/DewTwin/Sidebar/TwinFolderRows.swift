@@ -719,6 +719,11 @@ final class TwinTabActionButton: NSView {
     needsLayout = true
   }
 
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    needsLayout = true
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
@@ -729,6 +734,10 @@ final class TwinTabActionButton: NSView {
     if let layer {
       TwinLayerMotion.replace(layer, "backgroundColor", to: NSColor.labelColor.opacity(lit ? 0.08 : 0).cgColor(in: appearance), animation: hoverMotion)
     }
+    // Not drawn while it has no size or is hidden (a row's actions wait at a zero frame until shown, and select mode's
+    // box, the caret and the way back are hidden): their glyphs were most of the 231 symbol renders in the window's first
+    // layout (launch tally, 21 ms). A size, or being shown, lays it out again.
+    guard bounds.width > 0, bounds.height > 0, !isHiddenOrHasHiddenAncestor else { return }
     if let image = TwinSymbols.image(shownSymbol, pointSize: pointSize, weight: .bold, color: NSColor.labelColor.opacity(0.6), appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       glyph.contents = image.image
