@@ -513,6 +513,22 @@ final class MainWindow: NSWindow {
     super.close()
   }
 
+  /// In a switch's turn, the window's layout and display passes are its parts `window.layout` and `window.display`
+  /// (`SwitchCost`): with SwiftUI's own update, what the turn's observers spend.
+  override func layoutIfNeeded() {
+    guard SwitchCost.isTurnOpen else { return super.layoutIfNeeded() }
+    let timing = SwitchCost.start("window.layout")
+    super.layoutIfNeeded()
+    timing.finish()
+  }
+
+  override func displayIfNeeded() {
+    guard SwitchCost.isTurnOpen else { return super.displayIfNeeded() }
+    let timing = SwitchCost.start("window.display")
+    super.displayIfNeeded()
+    timing.finish()
+  }
+
   override func invalidateCursorRects(for view: NSView) {
     if ShellPerfCounters.enabled { ShellPerfCounters.cursorRectInvalidations += 1 }
     super.invalidateCursorRects(for: view)
