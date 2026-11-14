@@ -84,7 +84,12 @@ public struct LiveProcessTable: ProcessTable {
     let executable = path.isEmpty ? running.executableURL?.path ?? "" : path
     let bundle = running.bundleURL.path
     let name = running.name ?? ((bundle as NSString).lastPathComponent as NSString).deletingPathExtension
-    return (executable, app(containing: executable) ?? ProcessRecord.AppBundle(path: bundle, identifier: running.bundleIdentifier, name: name))
+    // The bundle on disk when it can be read. When it can't (moved or deleted under the running app), LaunchServices'
+    // identifier and name still say which app it is, but only when that's the same bundle: the outermost .app of a
+    // helper's executable (Cursor's inside Cursor.app) is another app, whose identity LaunchServices' isn't.
+    if let fromPath = app(containing: executable),
+       fromPath.identifier != nil || fromPath.path != (bundle as NSString).standardizingPath { return (executable, fromPath) }
+    return (executable, ProcessRecord.AppBundle(path: bundle, identifier: running.bundleIdentifier, name: name))
   }
 
   // MARK: Who signed it

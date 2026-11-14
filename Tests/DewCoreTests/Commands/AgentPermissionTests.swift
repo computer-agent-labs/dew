@@ -322,6 +322,19 @@ final class AgentPermissionTests: XCTestCase {
     let byLaunchServices = LiveProcessTable.identify(path: "") { claudeApp }
     XCTAssertEqual(byLaunchServices.path, "/Applications/Claude.app/Contents/MacOS/Claude")
     XCTAssertEqual(byLaunchServices.app?.identifier, "com.anthropic.claudefordesktop")
+    // An app whose bundle can't be read (moved or deleted while it runs, or not on this Mac): still LaunchServices' app.
+    let goneApp = LiveProcessTable.RunningApp(bundleURL: URL(fileURLWithPath: "/Applications/Gone 7f3a.app"), bundleIdentifier: "inc.cal.test.gone",
+                                              name: "Gone", executableURL: URL(fileURLWithPath: "/Applications/Gone 7f3a.app/Contents/MacOS/Gone"))
+    let gone = LiveProcessTable.identify(path: "") { goneApp }
+    XCTAssertEqual(gone.path, "/Applications/Gone 7f3a.app/Contents/MacOS/Gone")
+    XCTAssertEqual(gone.app, ProcessRecord.AppBundle(path: "/Applications/Gone 7f3a.app", identifier: "inc.cal.test.gone", name: "Gone"))
+    // A helper app inside one that can't be read: the outer app, as its path says, never with the helper's identity.
+    let helperApp = LiveProcessTable.RunningApp(
+      bundleURL: URL(fileURLWithPath: "/Applications/Gone 7f3a.app/Contents/Frameworks/Gone Helper.app"), bundleIdentifier: "inc.cal.test.gone.helper",
+      name: "Gone Helper", executableURL: URL(fileURLWithPath: "/Applications/Gone 7f3a.app/Contents/Frameworks/Gone Helper.app/Contents/MacOS/Gone Helper"))
+    let helper = LiveProcessTable.identify(path: "") { helperApp }
+    XCTAssertEqual(helper.app?.path, "/Applications/Gone 7f3a.app")
+    XCTAssertNil(helper.app?.identifier, "not the helper's")
     let noExecutable = LiveProcessTable.identify(path: "") { LiveProcessTable.RunningApp(bundleURL: claudeApp.bundleURL, bundleIdentifier: claudeApp.bundleIdentifier) }
     XCTAssertEqual(noExecutable.path, "")
     XCTAssertEqual(noExecutable.app?.name, "Claude", "the bundle's name")

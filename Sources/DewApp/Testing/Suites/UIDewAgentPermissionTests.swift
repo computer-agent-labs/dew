@@ -230,7 +230,16 @@ extension UISuites {
         menu = NSApp.windows.first { $0.isVisible && E2EViewFrames.frame("preferences.menuCell.agentAccess.\(otherKey)", in: $0) != nil }
         return menu != nil
       }
-      try await click("preferences.menuCell.agentAccess.\(otherKey)", "Codex in the menu", in: try ctx.unwrap(menu, "the menu"))
+      // The popover grows out of the button: until it's done AppKit already gives its whole frame, but a click lands on
+      // nothing (test Mac, 2026-11-13: 27 × 16 on screen when the test clicked, 226 × 122 after). Click once the window
+      // server shows it whole.
+      let popover = try ctx.unwrap(menu, "the menu")
+      try await ctx.waitUntil("the agent menu shown whole", timeout: 3) {
+        guard let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(popover.windowNumber)) as? [[String: Any]])?.first,
+              let bounds = (info[kCGWindowBounds as String] as? NSDictionary).flatMap({ CGRect(dictionaryRepresentation: $0) }) else { return false }
+        return abs(bounds.width - popover.frame.width) < 1 && abs(bounds.height - popover.frame.height) < 1
+      }
+      try await click("preferences.menuCell.agentAccess.\(otherKey)", "Codex in the menu", in: popover)
       try await ctx.waitUntil("only Codex's answers", timeout: 3) {
         E2EViewFrames.frame("preferences.row.agentGrant.\(agentKey).everySite", in: w) == nil
           && E2EViewFrames.frame("preferences.row.agentGrant.\(otherKey).github.com", in: w) != nil
