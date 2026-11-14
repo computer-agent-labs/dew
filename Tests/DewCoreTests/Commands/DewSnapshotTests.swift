@@ -62,6 +62,59 @@ final class DewSnapshotTests: XCTestCase {
                    #"frame "https://ads.example", not seen into: cross-origin"#)
   }
 
+  /// A drop-down list says what it holds, so an agent can pick from it (`dew select`): the page script's options, quoted,
+  /// the disabled ones marked, past 40 counted; in the JSON, and as a change when they change.
+  func testADropDownListSaysItsOptions() throws {
+    let json: [String: Any] = [
+      "doc": "d1", "items": [
+        ["k": "c", "ref": 4, "role": "combobox", "name": "Subject", "value": "Select an option:", "st": ["required"],
+         "opts": [["t": "Select an option:"], ["t": "Sales \"Inquiry\""], ["t": "Sold out", "x": true]]],
+        ["k": "c", "ref": 5, "role": "combobox", "name": "Country", "value": "", "opts": (1...40).map { ["t": "Country \($0)"] }, "om": 210],
+      ],
+    ]
+    let snapshot = try XCTUnwrap(DewSnapshot(json: json))
+    let subject = snapshot.items[0]
+    XCTAssertEqual(subject.options, [DewSnapshot.Option("Select an option:"), DewSnapshot.Option("Sales \"Inquiry\""), DewSnapshot.Option("Sold out", disabled: true)])
+    XCTAssertEqual(DewSnapshot.line(subject),
+                   #"@4 combobox "Subject" = "Select an option:" (required) options: "Select an option:" | "Sales \"Inquiry\"" | "Sold out" (disabled)"#)
+    let country = DewSnapshot.line(snapshot.items[1])
+    XCTAssertTrue(country.hasSuffix(#""Country 40" | … and 210 more (dew select takes any of them by its text)"#), country)
+
+    let options = try XCTUnwrap(DewSnapshot.data(subject)["options"] as? [[String: Any]])
+    XCTAssertEqual(options.map { $0["text"] as? String }, ["Select an option:", "Sales \"Inquiry\"", "Sold out"])
+    XCTAssertEqual(options.map { $0["disabled"] as? Bool }, [nil, nil, true])
+    XCTAssertNil(DewSnapshot.data(control(1, "Save"))["options"], "only lists have options")
+
+    var changed = snapshot
+    changed.items[0].options = [DewSnapshot.Option("Window cleaning")]
+    let diff = DewSnapshot.diff(from: snapshot, to: changed)
+    XCTAssertEqual(DewSnapshot.render(diff), [#"~ @4 combobox "Subject": options now "Window cleaning""#])
+
+    // A custom list that opened: its options are controls of their own now, not "options now" nothing.
+    var opened = snapshot
+    opened.items[0].options = nil
+    opened.items[0].states = ["required", "expanded"]
+    XCTAssertEqual(DewSnapshot.render(DewSnapshot.diff(from: snapshot, to: opened)), [#"~ @4 combobox "Subject": +expanded"#])
+
+    // A list emptied (no options left, not none read): says so.
+    var emptied = snapshot
+    emptied.items[0].options = []
+    XCTAssertEqual(DewSnapshot.render(DewSnapshot.diff(from: snapshot, to: emptied)), [#"~ @4 combobox "Subject": options now none"#])
+  }
+
+  /// Past 40 options, or about 1,500 characters of them, the rest are counted, never cut in the middle of one.
+  func testOptionsAreCappedByCountAndLength() {
+    let many = (1...50).map { DewSnapshot.Option("Option \($0)") }
+    let (shown, more) = DewSnapshot.capped(many)
+    XCTAssertEqual(shown.count, 40)
+    XCTAssertEqual(more, 10)
+    let long = (1...10).map { DewSnapshot.Option(String(repeating: "x", count: 300) + "\($0)") }
+    let (fit, rest) = DewSnapshot.capped(long, more: 5)
+    XCTAssertEqual(fit.count, 4, "about 1,500 characters")
+    XCTAssertEqual(rest, 11)
+    XCTAssertEqual(DewSnapshot.capped([DewSnapshot.Option(String(repeating: "y", count: 2_000))]).0.count, 1, "the first always")
+  }
+
   func testTooMuchDropsTextThenHeadingsThenControlsFromTheEnd() {
     let items = [
       Item(kind: .landmark, role: "main"),

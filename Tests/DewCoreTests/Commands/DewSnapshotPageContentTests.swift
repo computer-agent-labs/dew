@@ -76,12 +76,13 @@ final class DewSnapshotPageContentTests: XCTestCase {
   }
 
   static func control(_ type: Int, id: Int, name: String = "", value: String? = nil, checked: Bool = false, required: Bool = false,
-                      placeholder: String = "") -> (inout Proto) -> Void {
+                      placeholder: String = "", options: [(String, Bool)] = []) -> (inout Proto) -> Void {
     { a in
       a.message(20, Proto().with { c in
         c.string(1, name)
         if let value { c.string(2, value) }
         c.int(3, type)
+        for (text, selected) in options { c.message(4, Proto().with { $0.string(2, text); if selected { $0.bool(3, true) } }) }
         if !placeholder.isEmpty { c.string(5, placeholder) }
         if checked { c.bool(6, true) }
         if required { c.bool(7, true) }
@@ -154,6 +155,17 @@ final class DewSnapshotPageContentTests: XCTestCase {
       "h1 \"Pay\"", "\"Hello there\"", "textbox = \"••••\" (required) at 70,330", "checkbox (checked) at 30,360", "link \"Help\" → /help/ at 45,385",
     ])
     XCTAssertTrue(found.first?.items.allSatisfy { $0.ref == nil } == true, "no refs in another site's frame")
+  }
+
+  /// A drop-down list in another site's frame says its options, as the page script's do: what's picked, and what can be.
+  func testADropDownInAFrameSaysItsOptions() throws {
+    let found = try frames([Self.crossFrame([
+      Self.node(.formControl, id: 3, box: Self.rect(20, 320, 100, 20),
+                Self.control(12, id: 3, name: "service", options: [("Choose…", true), ("Window cleaning", false), ("Gutters", false)])),
+    ])], focused: nil)
+    XCTAssertEqual(lines(found.first?.items ?? []), [
+      #"combobox = "Choose…" at 70,330 options: "Choose…" | "Window cleaning" | "Gutters""#,
+    ])
   }
 
   func testLabelsNameTheirFieldsAndSecretsStayOut() throws {
