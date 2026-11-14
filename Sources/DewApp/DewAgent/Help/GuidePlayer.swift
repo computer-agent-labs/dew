@@ -37,8 +37,8 @@ final class GuidePlayer {
   private var doneAt: Date?
   /// Lazy Search was open at some point during this step (`page.opened` counts only a page opened from it).
   private var sawCommandBar = false
-  /// Ticks since the conditions were last read.
-  private var ticks = 0
+  /// When the conditions were last read.
+  private var lastConditions: Date?
   private struct Drawn: Equatable { var screen: NSRect?; var panel: NSRect?; var done: Bool; var index: Int; var missing: Bool }
   private var appActivity: [NSObjectProtocol] = []
   /// What was last drawn, to skip laying out again when nothing changed.
@@ -91,19 +91,27 @@ final class GuidePlayer {
     if NSApp.isActive { resume() } else { pause() }
   }
 
-  /// 30 times a second, but the work is 6 times a second (the conditions, finding the control, drawing) unless a mouse
-  /// button is down: then the box follows a dragged control every time (it trailed a dragged row at 6).
+  /// 6 times a second: the conditions, finding the control, drawing. While a mouse button is down it runs 30 times a
+  /// second, so the box follows a dragged control (it trailed a dragged row at 6), then slows down again.
   private func resume() {
     guard isPlaying, timer == nil else { return }
-    timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+    schedule(fast: NSEvent.pressedMouseButtons != 0)
+    tickNow()
+  }
+
+  private var fast = false
+
+  private func schedule(fast: Bool) {
+    timer?.invalidate()
+    self.fast = fast
+    timer = Timer.scheduledTimer(withTimeInterval: fast ? 1.0 / 30 : 0.15, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.tick() }
     }
-    tickNow()
   }
 
   /// A tick that does the full work now (a step starting, Dew back in front), not waiting for its turn.
   private func tickNow() {
-    ticks = 4
+    lastConditions = nil
     tick()
   }
 
@@ -232,15 +240,19 @@ final class GuidePlayer {
       card.note = Guide.note(step.note) { Self.keys(CommandID($0), env: env) }
       start = state()
     }
-    ticks += 1
-    let everyFifth = ticks % 5 == 0
-    guard everyFifth || NSEvent.pressedMouseButtons != 0 else { return }
+    // Faster while a mouse button is down (a drag), back to 6 times a second after.
+    let held = NSEvent.pressedMouseButtons != 0
+    if held != fast, timer != nil { schedule(fast: held) }
+    // The conditions 6 times a second whatever the rate.
+    let now = Date()
+    let readConditions = lastConditions.map { now.timeIntervalSince($0) >= 0.14 } ?? true
+    if readConditions { lastConditions = now }
     if let doneAt {
       if Date().timeIntervalSince(doneAt) > 0.6 { next() }
       else { draw(step) }
       return
     }
-    if everyFifth, case .success(let condition) = GuideCondition.parse(step.until),
+    if readConditions, case .success(let condition) = GuideCondition.parse(step.until),
        state().holds(condition, since: start, isShown: { self.locate($0) != nil }) {
       card.done = true
       doneAt = Date()
