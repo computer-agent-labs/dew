@@ -12,6 +12,8 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
   public var steps: [Step]
   /// What the last card says once it's done, as well as "Done".
   public var done: String?
+  /// It can't finish in an incognito workspace (its profile can't change there): Dew Agent answers in words instead.
+  public var notInIncognito: Bool?
 
   public struct Step: Codable, Sendable, Equatable {
     /// The anchor it points at: an id from `UIAnchors.catalogue`, where `{front}` is the page in front's id
@@ -106,17 +108,18 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
 public enum GuideCondition: Equatable, Sendable {
   /// Lazy Search (the command bar) is open.
   case commandBarOpen
-  /// The page in front changed, or its address did (a page was opened).
+  /// Lazy Search was open during the step and has closed, with another page in front or another address (not just a
+  /// `#` part): a page was opened from it, not by the page itself.
   case pageOpened
   /// The side page is open, and when `filled`, it shows a page.
   case sidePageOpen(filled: Bool)
-  /// The window has more workspaces than when the step started.
+  /// The window switched to a workspace that didn't exist when the step started (not one added elsewhere).
   case workspaceAdded
-  /// The workspace in front has a name it didn't have when the step started.
+  /// The workspace in front, unnamed when the step started, has a name now (not a switch to a named one).
   case workspaceNamed
   /// The workspace in front's profile changed.
   case profileChanged
-  /// The page in front is locked.
+  /// The page in front became locked during the step.
   case pageLocked
   /// The anchor is on screen (`{front}` allowed): for what shows on hover, like a row's lock.
   case shown(String)
@@ -183,12 +186,16 @@ public struct GuideState: Equatable, Sendable {
   public var sidePageOpen = false
   public var sidePageFilled = false
   public var workspaceCount = 0
+  /// Every workspace's id.
+  public var workspaceIDs: Set<String> = []
   public var workspace: String?
   public var workspaceName: String?
   public var workspaceProfile: String?
   public var settings: [String: String] = [:]
   /// Bumps with every shortcut change (`ShortcutStore.revision`).
   public var shortcutsRevision = 0
+  /// Lazy Search was open at some point since the step started (the player keeps it).
+  public var commandBarSeenOpen = false
 
   public init() {}
 
@@ -196,14 +203,17 @@ public struct GuideState: Equatable, Sendable {
   public func holds(_ condition: GuideCondition, since start: GuideState, isShown: (String) -> Bool) -> Bool {
     switch condition {
     case .commandBarOpen: return commandBarOpen
-    case .pageOpened: return frontPage != nil && (frontPage != start.frontPage || frontPageAddress != start.frontPageAddress)
+    case .pageOpened:
+      guard commandBarSeenOpen, !commandBarOpen, frontPage != nil else { return false }
+      func page(_ address: String?) -> String? { address.map { $0.components(separatedBy: "#")[0] } }
+      return frontPage != start.frontPage || page(frontPageAddress) != page(start.frontPageAddress)
     case .sidePageOpen(let filled): return sidePageOpen && (!filled || sidePageFilled)
-    case .workspaceAdded: return workspaceCount > start.workspaceCount
+    case .workspaceAdded: return workspace.map { !start.workspaceIDs.contains($0) && workspaceIDs.contains($0) } ?? false
     case .workspaceNamed:
-      guard let name = workspaceName, !name.isEmpty else { return false }
-      return workspace != start.workspace || name != start.workspaceName
+      guard workspace == start.workspace, start.workspaceName?.isEmpty ?? true, let name = workspaceName else { return false }
+      return !name.isEmpty
     case .profileChanged: return workspace == start.workspace && workspaceProfile != start.workspaceProfile
-    case .pageLocked: return frontPageLocked
+    case .pageLocked: return frontPageLocked && !start.frontPageLocked && frontPage == start.frontPage
     case .shown(let anchor): return isShown(anchor)
     case .settingChanged(let key): return settings[key] != start.settings[key]
     case .shortcutChanged: return shortcutsRevision != start.shortcutsRevision
@@ -217,8 +227,8 @@ public struct GuideState: Equatable, Sendable {
     switch condition {
     case .commandBarOpen: return commandBarOpen
     case .sidePageOpen(let filled): return sidePageOpen && (!filled || sidePageFilled)
-    case .pageLocked: return frontPageLocked
     case .shown(let anchor): return isShown(anchor)
+    // A page already locked still gets the step (Next goes on): locking can't have happened before it began.
     default: return false
     }
   }

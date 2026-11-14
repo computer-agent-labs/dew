@@ -35,6 +35,7 @@ extension UIAnchors {
     Entry("topbar.splitScreen", "Side page, in the top bar: opens a second page beside this one."),
     Entry("topbar.sidebarToggle", "Shows or hides the sidebar."),
     Entry("topbar.translator", "Translate, in the top bar while the page is in another language."),
+    Entry("commandBar.panel", "Lazy Search's panel while it's open: its field and the results under it."),
     Entry("commandBar.field", "Lazy Search's text field, while Lazy Search is open: type a site, a page's name or a command."),
     // Sidebar
     Entry("sidebar", "The sidebar: the workspace's pages, folders and applets."),

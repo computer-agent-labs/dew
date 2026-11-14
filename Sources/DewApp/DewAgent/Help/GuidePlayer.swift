@@ -6,15 +6,16 @@ import SwiftUI
 /// control it names (in `dew point`'s style, in Dew Agent's colour) with an arrow from a card that says what to do, and Dew
 /// moves on by itself once the step's condition holds. Only Dew Agent starts one (its Show me).
 ///
-/// - The box is drawn by a click-through window over the window the control is in (a popover is a window of its own, so
-///   every window is searched). The person clicks the real control: pointing never clicks.
+/// - The box is drawn by a click-through window over the window the control is in: the guide's window or one of its own
+///   (a popover, a panel), never another browser window. The person clicks the real control: pointing never clicks.
 /// - The card is a panel that never takes the keyboard, so typing goes on in Lazy Search; it sits clear of the control,
-///   and of Lazy Search's results while they show. Next moves on (running the next step's `open`), End or Esc (when no
-///   Dew panel is open to take it) ends.
+///   and of Lazy Search's results while they show. Next moves on (running the next step's `open`), End or Esc ends; Esc
+///   only in the guide's window with nothing else to take it (a Dew panel, a field, the page).
 /// - A step whose condition already holds when it starts is passed. A control that isn't on screen is brought out:
 ///   a hidden top bar or sidebar shows (as hovering their edge does) until the step moves on; still not there, the card
 ///   says so and offers Next.
-/// - Only changes in the guide's own window count, and nothing moves on while Dew isn't in front.
+/// - Only changes in the guide's own window count, and nothing moves on while Dew isn't in front. The guide ends with its
+///   window.
 @MainActor
 final class GuidePlayer {
   static let shared = GuidePlayer()
@@ -34,10 +35,15 @@ final class GuidePlayer {
   private var missingSince: Date?
   /// The step is done: ✓, then the next one.
   private var doneAt: Date?
+  /// Lazy Search was open at some point during this step (`page.opened` counts only a page opened from it).
+  private var sawCommandBar = false
+  private var windowClosing: NSObjectProtocol?
   /// Where the player drew last (read by the E2E tests): the control's frame on screen, and the card's.
   private(set) var pointedAt: (id: String, screen: NSRect)?
   var cardFrame: NSRect? { cardPanel?.isVisible == true ? cardPanel?.frame : nil }
   var isPlaying: Bool { guide != nil }
+  /// The last card says Done.
+  var isFinishing: Bool { isPlaying && card.finished }
 
   /// The person's keys for a command, as notes show them ("⌥⌘S"); nil when it has none.
   static func keys(_ id: CommandID, env: CommandEnvironment?) -> String? { env?.shortcuts.glyphs(for: id) }
@@ -54,9 +60,12 @@ final class GuidePlayer {
     card.next = { [weak self] in self?.next() }
     card.end = { [weak self] in self?.end() }
     keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-      guard let self, event.keyCode == 53, self.isPlaying, !self.escapeIsTaken else { return event }
+      guard let self, event.keyCode == 53, self.isPlaying, self.escapeEndsGuide(event) else { return event }
       self.end()
       return nil
+    }
+    windowClosing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: app.window, queue: .main) {
+      [weak self] _ in MainActor.assumeIsolated { self?.end() }
     }
     begin(0)
     timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
@@ -75,6 +84,8 @@ final class GuidePlayer {
     timer = nil
     if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
     keyMonitor = nil
+    if let windowClosing { NotificationCenter.default.removeObserver(windowClosing) }
+    windowClosing = nil
     release()
     markWindow?.orderOut(nil)
     cardPanel?.orderOut(nil)
@@ -84,10 +95,18 @@ final class GuidePlayer {
     missingSince = nil
   }
 
-  /// Esc belongs to a Dew panel that's open (Lazy Search, Settings, a sheet): it closes that first.
-  private var escapeIsTaken: Bool {
-    guard let env else { return true }
-    return env.modals.modal != nil
+  /// Esc ends the guide only when nothing else would take it: in the guide's window while it's key, with no Dew panel
+  /// open (Lazy Search, Settings, a sheet close first), no field with the keyboard (a rename, Find, a popover's name) and
+  /// not the page (its own Esc, a video). Otherwise it goes on as if there were no guide.
+  private func escapeEndsGuide(_ event: NSEvent) -> Bool {
+    guard let app, let env, let window = app.window, event.window === window, window.isKeyWindow, env.modals.modal == nil else { return false }
+    let responder = window.firstResponder
+    if responder is NSText { return false }
+    if let view = responder as? NSView {
+      let pages = [app.mainPaneTab, app.currentWorkspace?.secondaryTab].compactMap { $0 }.compactMap { app.runtime.browser(for: $0)?.view }
+      if pages.contains(where: { view === $0 || view.isDescendant(of: $0) }) { return false }
+    }
+    return true
   }
 
   private func begin(_ index: Int) {
@@ -96,20 +115,26 @@ final class GuidePlayer {
     stepIndex = index
     doneAt = nil
     missingSince = nil
+    sawCommandBar = false
     let step = guide.steps[index]
-    if let open = step.open { env.run(CommandID(open)) }
-    start = state()
     card.index = index
     card.finished = false
     card.missing = false
     card.note = Guide.note(step.note) { Self.keys(CommandID($0), env: env) }
     card.done = false
-    // Already true as it starts (the command bar is open, the page is locked): passed, with its ✓.
-    if case .success(let condition) = GuideCondition.parse(step.until),
-       start.alreadyDone(condition, isShown: { self.locate($0) != nil }) {
+    // Already true as it starts (Lazy Search is open, the side page shows a page): passed, with its ✓, and its `open`
+    // isn't run (it would leave Lazy Search open for nothing).
+    let condition = try? GuideCondition.parse(step.until).get()
+    let before = state()
+    if let condition, before.alreadyDone(condition, isShown: { self.locate($0) != nil }) {
+      start = before
       card.done = true
       doneAt = Date()
+      tick()
+      return
     }
+    if let open = step.open { env.run(CommandID(open)) }
+    start = state()
     tick()
   }
 
@@ -132,11 +157,17 @@ final class GuidePlayer {
   // MARK: Each moment
 
   private func tick() {
-    guard let guide, let app, let window = app.window, !card.finished, stepIndex < guide.steps.count else { return }
+    guard let guide, let app, let window = app.window else {
+      // The window (or its app) is gone: so is the guide.
+      if isPlaying { end() }
+      return
+    }
+    guard !card.finished, stepIndex < guide.steps.count else { return }
     // Paused while Dew isn't in front (or the window is minimized): nothing moves on, nothing is drawn.
     guard NSApp.isActive, window.isVisible, !window.isMiniaturized else {
       markWindow?.orderOut(nil)
       cardPanel?.orderOut(nil)
+      pointedAt = nil
       return
     }
     let step = guide.steps[stepIndex]
@@ -156,15 +187,15 @@ final class GuidePlayer {
   private func draw(_ step: Guide.Step) {
     guard let app else { return }
     let id = Guide.anchor(step.point, front: app.mainPaneTab?.id.uuidString)
-    var found = id.flatMap(locate)
-    if found == nil, let id {
-      // A hidden top bar or sidebar shows as hovering its edge would show it, until the step moves on.
-      if id.hasPrefix("topbar.") { app.layout.guideHoldsTopBar = true }
-      if id.hasPrefix("sidebar.") || id.hasPrefix("tabRow.") || id.hasPrefix("applets") || id.hasPrefix("workspace") {
-        app.layout.guideHoldsSidebar = true
-      }
-      found = locate(id)
+    if let id {
+      // A hidden top bar or sidebar shows as hovering its edge would show it, until the step moves on. Hidden, they stay
+      // laid out (their controls have frames), so it's whether they show, not whether the control is found.
+      if id.hasPrefix("topbar."), !app.layout.currentShowTopBar { app.layout.guideHoldsTopBar = true }
+      let inSidebar = id.hasPrefix("sidebar.") || id.hasPrefix("tabRow.") || id.hasPrefix("applets") || id.hasPrefix("workspaceRow.")
+        || id.hasPrefix("workspaceTitle.")
+      if inSidebar, !app.layout.sidebarVisible { app.layout.guideHoldsSidebar = true }
     }
+    let found = id.flatMap(locate)
     if let found {
       missingSince = nil
       card.missing = false
@@ -189,23 +220,34 @@ final class GuidePlayer {
 
   // MARK: Where things are
 
-  /// The anchor (`{front}` filled in) on screen, in any of Dew's windows: a popover's own window first, then the guide's.
+  /// The anchor (`{front}` filled in) on screen, in the guide's window or one of its own: a popover or panel (searched
+  /// first: they're over it), never another browser window, a mini-window or a page in full screen, whose controls have
+  /// the same ids.
   private func locate(_ anchor: String) -> (id: String, window: NSWindow, screen: NSRect)? {
-    guard let app, let id = Guide.anchor(anchor, front: app.mainPaneTab?.id.uuidString) else { return nil }
-    let main = app.window
-    let others = NSApp.windows.filter { $0 !== main && $0.isVisible && !($0 is GuideMarkWindow) && !($0 is GuideCardPanel) }
-    for window in others + [main].compactMap({ $0 }) {
+    guard let app, let main = app.window, let id = Guide.anchor(anchor, front: app.mainPaneTab?.id.uuidString) else { return nil }
+    func ownedByMain(_ window: NSWindow) -> Bool {
+      var parent = window.parent
+      while let p = parent { if p === main { return true }; parent = p.parent }
+      return window.parent == nil
+    }
+    let own = NSApp.windows.filter { window in
+      window !== main && window.isVisible && !(window is MainWindow) && !(window is MiniWindow) && !(window is HTMLFullscreenWindow)
+        && !(window is GuideMarkWindow) && !(window is GuideCardPanel) && ownedByMain(window)
+    }
+    for window in own + [main] {
       guard let rect = UIAnchors.visibleFrame(id, in: window) else { continue }
       return (id, window, window.convertToScreen(rect))
     }
     return nil
   }
 
-  /// What the conditions read, in the guide's window.
+  /// What the conditions read, in the guide's window (a setting only when the step's condition is about it).
   private func state() -> GuideState {
     var state = GuideState()
     guard let app, let env else { return state }
     state.commandBarOpen = app.commandSystem?.currentLazySearchModel != nil
+    if state.commandBarOpen { sawCommandBar = true }
+    state.commandBarSeenOpen = sawCommandBar
     let front = app.mainPaneTab
     state.frontPage = front?.id.uuidString
     state.frontPageAddress = front?.url?.absoluteString
@@ -214,10 +256,14 @@ final class GuidePlayer {
     state.sidePageOpen = app.rightPanel.showing && app.rightPanel.sideViewType == .sideWebView
     state.sidePageFilled = app.splitScreenShowsSideTab
     state.workspaceCount = app.library.workspaces.count
+    state.workspaceIDs = Set(app.library.workspaces.map(\.id.uuidString))
     state.workspace = app.currentWorkspace?.id.uuidString
     state.workspaceName = app.currentWorkspace?.title
     state.workspaceProfile = app.currentWorkspace?.profileID?.uuidString ?? "default"
-    for setting in DewSettings.all { state.settings[setting.key] = setting.get(env) }
+    if let guide, stepIndex < guide.steps.count, case .settingChanged(let key)? = try? GuideCondition.parse(guide.steps[stepIndex].until).get(),
+       let setting = DewSettings.setting(key) {
+      state.settings[key] = setting.get(env)
+    }
     state.shortcutsRevision = env.shortcuts.revision
     return state
   }
@@ -244,37 +290,12 @@ final class GuidePlayer {
     let bounds = (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
     var avoid: [NSRect] = []
     if let target { avoid.append(target.insetBy(dx: -10, dy: -10)) }
-    if let field = locate("commandBar.field")?.screen {
-      // Lazy Search's field and the results under it.
-      avoid.append(NSRect(x: field.minX - 20, y: field.minY - 420, width: field.width + 40, height: field.height + 420))
-    }
+    // Lazy Search's panel, its field and the results under it, as tall as they are now.
+    if let panel = locate("commandBar.panel")?.screen { avoid.append(panel.insetBy(dx: -8, dy: -8)) }
     let frame = GuideCardPlacement.place(size: size, near: target, in: window.frame, screen: bounds, avoid: avoid)
     panel.level = NSWindow.Level(rawValue: (markWindow?.level.rawValue ?? NSWindow.Level.normal.rawValue + 1) + 1)
     if panel.frame != frame { panel.setFrame(frame, display: true) }
     if !panel.isVisible { panel.orderFront(nil) }
-  }
-}
-
-/// Where the card goes: below the control, else above it, to its right or left, each 14 pt off it, inside the screen and
-/// clear of `avoid`; the first that fits. With nothing to point at, under the window's top, centred.
-enum GuideCardPlacement {
-  static let gap: CGFloat = 14
-
-  static func place(size: NSSize, near target: NSRect?, in window: NSRect, screen: NSRect, avoid: [NSRect]) -> NSRect {
-    guard let target else {
-      return NSRect(x: window.midX - size.width / 2, y: window.maxY - 90 - size.height, width: size.width, height: size.height)
-    }
-    func clampX(_ x: CGFloat) -> CGFloat { min(max(x, screen.minX + 8), screen.maxX - size.width - 8) }
-    func clampY(_ y: CGFloat) -> CGFloat { min(max(y, screen.minY + 8), screen.maxY - size.height - 8) }
-    let candidates = [
-      NSRect(x: clampX(target.midX - size.width / 2), y: target.minY - gap - size.height, width: size.width, height: size.height),
-      NSRect(x: clampX(target.midX - size.width / 2), y: target.maxY + gap, width: size.width, height: size.height),
-      NSRect(x: target.maxX + gap, y: clampY(target.midY - size.height / 2), width: size.width, height: size.height),
-      NSRect(x: target.minX - gap - size.width, y: clampY(target.midY - size.height / 2), width: size.width, height: size.height),
-    ]
-    for frame in candidates where screen.contains(frame) && !avoid.contains(where: { $0.intersects(frame) }) { return frame }
-    for frame in candidates where screen.contains(frame) && !frame.intersects(target) { return frame }
-    return candidates[0]
   }
 }
 
