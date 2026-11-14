@@ -1,6 +1,7 @@
 import AppKit
 import DewCore
 import GRDB
+import ImageIO
 
 /// `--ui-scenario=setup` and `setupapps` (DevTools/SetupSnapshots.swift's `SetupSnapshots`, for the twin; each on a fresh
 /// profile): every page of the setup in the card, in light and dark, named like the design mocks (`S2-import-light.png`
@@ -314,14 +315,27 @@ private final class TwinScriptedKeychain: SafeStorageKeyProvider, @unchecked Sen
 /// only shows through its glass. Never hit.
 @MainActor
 final class TwinSetupStandInDesktop: NSView {
-  private static let wallpaper: NSImage? = ["Mac Purple.heic", "Mac Purple.png"].lazy
-    .compactMap { NSImage(contentsOfFile: "/System/Library/Desktop Pictures/\($0)") }.first
+  /// The wallpaper's file (a 6016 × 6016 HEIC on macOS 26 and 27).
+  private static let wallpaperURL: URL? = ["Mac Purple.heic", "Mac Purple.png"].lazy
+    .map { URL(fileURLWithPath: "/System/Library/Desktop Pictures/\($0)") }
+    .first { FileManager.default.fileExists(atPath: $0.path) }
+
+  /// The wallpaper decoded at `pixels` on its longer side: what an aspect fill of the window shows, pixel for pixel, without
+  /// the whole 6016 × 6016 picture in memory (it was rasterised at that size in half float, 1.4 s at launch).
+  private static func wallpaper(pixels: CGFloat) -> CGImage? {
+    guard let url = wallpaperURL, let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                    kCGImageSourceCreateThumbnailWithTransform: true,
+                                    kCGImageSourceThumbnailMaxPixelSize: max(1, Int(pixels.rounded(.up)))]
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+  }
+  private var decodedPixels: CGFloat = 0
 
   private let picture = TwinStillLayer()
   private let fallback: TwinStandInDesktop?
 
   override init(frame frameRect: NSRect) {
-    fallback = TwinSetupStandInDesktop.wallpaper == nil ? TwinStandInDesktop() : nil
+    fallback = TwinSetupStandInDesktop.wallpaperURL == nil ? TwinStandInDesktop() : nil
     super.init(frame: frameRect)
     wantsLayer = true
     layer?.masksToBounds = true
@@ -343,9 +357,13 @@ final class TwinSetupStandInDesktop: NSView {
   override func layout() {
     super.layout()
     fallback?.frame = bounds
-    guard fallback == nil, let image = Self.wallpaper else { return }
+    guard fallback == nil else { return }
     let scale = window?.backingScaleFactor ?? 2
     picture.frame = bounds
-    if picture.contents == nil { picture.contents = image.layerContents(forContentsScale: scale) }
+    // A square picture filling the window: as many pixels on a side as the window's longer side has.
+    let needed = max(bounds.width, bounds.height) * scale
+    guard needed > 0, needed > decodedPixels, let image = Self.wallpaper(pixels: needed) else { return }
+    decodedPixels = needed
+    picture.contents = image
   }
 }

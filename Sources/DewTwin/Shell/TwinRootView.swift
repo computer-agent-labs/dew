@@ -12,9 +12,12 @@ import DewCore
 final class TwinRootView: NSView {
   let app: AppState
   private let frameBackground: TwinFrameBackground
-  private let standInDesktop = TwinStandInDesktop()
+  /// The stand-in desktops (snapshots and tests only) exist only while they show: the setup one holds the Mac's
+  /// wallpaper, and made up front it was rasterised in the window's first commit even hidden (a traced launch:
+  /// 1.4 s and a 6016 × 6016 half-float image, every launch).
+  private var standInDesktop: TwinStandInDesktop?
   /// Under the sign-in and setup card instead (RootView's `SetupStandInDesktop`).
-  private let setupDesktop = TwinSetupStandInDesktop()
+  private var setupDesktop: TwinSetupStandInDesktop?
   private let cardShadow = TwinCardShadow()
   private let mainCard: TwinPageCard
   private let topBar: TwinTopBar
@@ -79,8 +82,6 @@ final class TwinRootView: NSView {
     super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
     TwinRootView.announceOnce()
     wantsLayer = true
-    addSubview(standInDesktop)
-    addSubview(setupDesktop)
     addSubview(frameBackground)
     addSubview(cardShadow)
     addSubview(mainCard)
@@ -131,6 +132,34 @@ final class TwinRootView: NSView {
       customTheme = app.preferences.customTheme
       glass = app.frameIsGlass
       incognito = app.showsIncognito
+    }
+  }
+
+  /// Under everything, made when one shows and gone when it doesn't (`standInDesktop`).
+  private func placeStandInDesktops() {
+    if app.showsStandInDesktop && !app.showsWelcomeCard {
+      let view = standInDesktop ?? {
+        let view = TwinStandInDesktop()
+        addSubview(view, positioned: .below, relativeTo: nil)
+        standInDesktop = view
+        return view
+      }()
+      view.frame = bounds
+    } else if let view = standInDesktop {
+      view.removeFromSuperview()
+      standInDesktop = nil
+    }
+    if app.showsStandInDesktop && app.showsWelcomeCard {
+      let view = setupDesktop ?? {
+        let view = TwinSetupStandInDesktop()
+        addSubview(view, positioned: .below, relativeTo: nil)
+        setupDesktop = view
+        return view
+      }()
+      view.frame = bounds
+    } else if let view = setupDesktop {
+      view.removeFromSuperview()
+      setupDesktop = nil
     }
   }
 
@@ -192,10 +221,7 @@ final class TwinRootView: NSView {
     let motion = nextMotion
     nextMotion = nil
     geometry = geo
-    standInDesktop.isHidden = !app.showsStandInDesktop || app.showsWelcomeCard
-    standInDesktop.frame = bounds
-    setupDesktop.isHidden = !(app.showsStandInDesktop && app.showsWelcomeCard)
-    setupDesktop.frame = bounds
+    placeStandInDesktops()
     frameBackground.frame = bounds
     // RootView's `focusGlass`: Magic + focus mode, not incognito, the sidebar and the top bar hidden.
     let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic && !app.palette.incognito
