@@ -490,9 +490,11 @@ public final class WorkspaceDragSession {
   public var draggedPosition: (workspace: Workspace, above: Bool)?
   public var isOutsideWindow = false
 
-  public init(draggingWorkspace ws: Workspace, in library: BrowserLibrary) {
+  /// It starts at its own place among the tiles the sidebar draws (`drawn`, `SidebarWorkspaces`; every workspace when
+  /// nil): a tile the window doesn't draw (another window's "+") can't be its neighbor, or it would leave its place.
+  public init(draggingWorkspace ws: Workspace, in library: BrowserLibrary, drawn: [Workspace]? = nil) {
     self.draggingWorkspace = ws
-    let list = library.workspaces
+    let list = drawn ?? library.workspaces
     if let i = list.firstIndex(of: ws) {
       if let below = list.dropFirst(i + 1).first(where: { !$0.isSpecial }) {
         draggedPosition = (below, true)

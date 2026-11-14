@@ -296,7 +296,7 @@ struct WorkspaceListView: View {
   @Environment(AppState.self) private var app
 
   var body: some View {
-    let visible = app.library.visibleWorkspaces
+    let visible = app.drawnWorkspaces
     let regular = visible.filter { !$0.isSpecial }
     let special = visible.filter(\.isSpecial)
     let projected = app.sidebar.workspaceDrag?.projected(regular) ?? regular

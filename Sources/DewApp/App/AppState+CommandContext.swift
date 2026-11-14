@@ -9,6 +9,8 @@ extension AppState: CommandContext {
 
   var workspaces: [WorkspaceSummary] { library.workspaces.map(summary(of:)) }
 
+  var numberedWorkspaceIDs: [UUID] { drawnWorkspaces.map(\.id) }
+
   var archivedWorkspaces: [WorkspaceSummary] {
     library.archivedWorkspaces
       .sorted { ($0.archivedTimestamp ?? .distantPast) > ($1.archivedTimestamp ?? .distantPast) }
