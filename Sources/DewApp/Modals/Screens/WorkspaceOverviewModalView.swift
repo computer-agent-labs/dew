@@ -4,10 +4,11 @@ import SwiftUI
 
 /// "Workspaces" (`Modal.workspaceOverview`; Arc's Library "Space viewer"), a workspace viewer that pages can be
 /// dragged between: a sheet in the Archived Workspaces family with every open workspace as a card listing its
-/// pages (`WorkspaceOverview`). A click on a page goes to it; a page dragged onto another card moves there (with its
-/// subpages), the sheet staying up and the move's toast offering Undo; a page's right-click menu moves it without a
-/// drag. Typing searches every workspace; ↑ / ↓ walk the pages, ← / → the cards while nothing is typed (⇥ / ⇧⇥
-/// always), ↩ opens, ⎋ clears the search, then closes.
+/// pages (`WorkspaceOverview`). A click anywhere on a card goes to its workspace (the card rises under the pointer); a
+/// page dragged onto another card moves there (with its subpages), the sheet staying up and the move's toast offering
+/// Undo; a page's right-click menu moves it without a drag. Typing searches every workspace; the arrows walk the cards
+/// (← / → only while nothing is typed; ⇥ / ⇧⇥ always), ↩ goes to the card's workspace, ⎋ clears the search, then
+/// closes.
 ///
 /// The cards are a plain row, not a lazy one: every card has a frame to drop on, wherever the strip is. Each card's list
 /// is lazy.
@@ -170,7 +171,7 @@ struct WorkspaceOverviewModalView: View {
         guard let current = state.current?.id else { return }
         DispatchQueue.main.async { proxy.scrollTo(current, anchor: .center) }
       }
-      .onChange(of: state.highlightCard) { _, card in
+      .onChange(of: state.highlight) { _, card in
         guard let card else { return }
         withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(card) }
       }

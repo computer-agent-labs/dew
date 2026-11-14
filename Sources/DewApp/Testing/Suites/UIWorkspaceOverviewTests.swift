@@ -2,7 +2,8 @@ import AppKit
 import DewCore
 
 /// The Workspaces sheet (`WorkspaceOverviewModalView`, "Show all workspaces"): every workspace as a card with its pages;
-/// a click goes to a page, a drag moves it to another workspace with the sheet staying up, typing searches.
+/// a click on a card goes to its workspace, a drag moves a page to another workspace with the sheet staying up, typing
+/// searches.
 extension UISuites {
   func addWorkspaceOverviewTests(_ s: E2ESuite) {
     let shell: Set<E2ERequirement> = [.shellDriver, .fixtures]
@@ -45,13 +46,19 @@ extension UISuites {
     @MainActor func page(_ id: String) -> String { "workspaceOverview.page.\(id)" }
     @MainActor func card(_ id: String) -> String { "workspaceOverview.card.\(id)" }
 
-    s.test("workspace overview: opens on this workspace's card with every workspace's pages; a click on a page or a card's name goes there",
+    s.test("workspace overview: opens on this workspace's card with every workspace's pages; a click on a page, a card's name or the room under its pages goes to the workspace as it was",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
       ctx.onCleanup { env.modals.dismiss() }
       let first = try await ctx.workspace(d, "Overview A", tree: [("a", ["a1"]), ("b", [])])
       let second = try await ctx.workspace(d, "Overview B", tree: [("c", [])])
+      // The first workspace shows a, the second c.
+      await d.e2eSelectWorkspace(id: first.ws)
+      try await ctx.waitUntil("its rows show", timeout: 5) { await ctx.rowFrame(d, first["a"]) != nil }
+      try await ctx.clickRow(d, w, first["a"])
+      await d.e2eSelectWorkspace(id: second.ws)
+      try await ctx.waitUntil("its rows show", timeout: 5) { await ctx.rowFrame(d, second["c"]) != nil }
       try await ctx.clickRow(d, w, second["c"])
       ctx.expectEqual(d.e2eCurrentWorkspaceID(), second.ws, "the second workspace is shown")
 
@@ -65,15 +72,39 @@ extension UISuites {
       let parent = try await shown(ctx, page(first["a"]), in: w, "a"), child = try await shown(ctx, page(first["a1"]), in: w, "a1")
       ctx.expect(child.minY < parent.minY, "a subpage is listed under its page", "a \(parent) a1 \(child)")
       _ = ctx.capture(w, "workspace-overview")
+      // The pointer on the other card: it rises as this workspace's card is.
+      let other = try await shown(ctx, card(first.ws), in: w, "the other card")
+      await E2EInput.hover(to: NSPoint(x: other.midX, y: other.maxY - 20), in: w)
+      await ctx.sleep(0.4)
+      // Only the real pointer counts (`E2EInput.hover` moves it only in an active foreground run): elsewhere it stays
+      // where it rested, no hover counts, and this picture shows no card raised.
+      _ = ctx.capture(w, "workspace-overview-hover")
+      if NSApp.isActive && !E2EBackground.enabled {
+        ctx.expectEqual(WorkspaceOverviewState.shown?.pointedCard?.uuidString, first.ws, "the card under the pointer is the raised one")
+      }
 
-      // A click on a page: the sheet closes, its workspace and the page show.
+      // A click on a page: the sheet closes on its workspace, showing the page it showed (a), not the one clicked.
       let b = try await shown(ctx, page(first["b"]), in: w, "page b")
       await E2EInput.click(at: NSPoint(x: b.midX, y: b.midY), in: w)
       try await ctx.waitUntil("the sheet closes and the page's workspace shows", timeout: 5) {
         env.modals.modal == nil && d.e2eCurrentWorkspaceID() == first.ws
       }
-      try await ctx.waitUntil("page b is shown", timeout: 10) { ctx.isDisplayed(d, w, first["b"]) }
+      try await ctx.waitUntil("page a is still the page shown", timeout: 10) { ctx.isDisplayed(d, w, first["a"]) }
+      ctx.expect(!ctx.isDisplayed(d, w, first["b"]), "the page clicked isn't opened")
       ctx.expectEqual(ctx.order(d, first.ws), first.order, "nothing moved")
+
+      // A click under a card's pages: that workspace (once the strip has scrolled to this workspace's card).
+      try await openOverview(ctx, env, w)
+      await ctx.sleep(0.4)
+      let empty = try await shown(ctx, card(second.ws), in: w, "the other card")
+      let last = try await shown(ctx, page(second["c"]), in: w, "its page")
+      ctx.expect(empty.minY < last.minY - 40, "room under the card's pages", "card \(empty) c \(last)")
+      await E2EInput.click(at: NSPoint(x: empty.midX, y: empty.minY + 20), in: w)
+      try await ctx.waitUntil("the sheet closes on that workspace", timeout: 5) {
+        env.modals.modal == nil && d.e2eCurrentWorkspaceID() == second.ws
+      }
+      try await ctx.waitUntil("its page is shown", timeout: 10) { ctx.isDisplayed(d, w, second["c"]) }
+      await d.e2eSelectWorkspace(id: first.ws)
 
       // A click on a card's name: that workspace.
       try await openOverview(ctx, env, w)
@@ -84,7 +115,7 @@ extension UISuites {
       }
     }
 
-    s.test("workspace overview: the workspace column's last tile opens it; ↓ starts on the page this workspace shows, → and ← go to the card beside on the same line, ↩ opens",
+    s.test("workspace overview: the workspace column's last tile opens it; the first arrow starts on this workspace's card, the arrows go a card at a time, ↩ goes to the card's workspace",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
@@ -133,54 +164,35 @@ extension UISuites {
       let (atFirst, atSecond) = (try ctx.unwrap(order.firstIndex(of: first.ws), "first card"), try ctx.unwrap(order.firstIndex(of: second.ws), "second card"))
       ctx.expectEqual(abs(atFirst - atSecond), 1, "the two workspaces' cards are side by side")
       let toSecond: E2EInput.Key = atFirst < atSecond ? .rightArrow : .leftArrow, toFirst: E2EInput.Key = atFirst < atSecond ? .leftArrow : .rightArrow
-      let names = Dictionary(uniqueKeysWithValues: ["a", "b", "c"].map { (first[$0], $0) } + ["d", "e"].map { (second[$0], $0) })
-      @MainActor func on() -> String { highlight().map { names[$0] ?? "another page" } ?? "nothing" }
-      /// Presses a key and waits for the highlight to be on a page.
+      let names = [first.ws: "the first card", second.ws: "the second card"]
+      @MainActor func on() -> String { highlight().map { names[$0] ?? "another card" } ?? "nothing" }
+      /// Presses a key and waits for the highlight to be on a card.
       @MainActor func press(_ key: E2EInput.Key, _ what: String, lands id: String) async throws {
         await E2EInput.press(key, in: w)
         await ctx.sleep(0.25)
         ctx.log("\(what): on \(on())")
         try await ctx.waitUntil(what, timeout: 3) { highlight() == id }
       }
-      // The cards list their pages in the workspaces' own order.
-      let f = first.order, g = second.order
-      ctx.expectEqual(f.count, 3, "three pages on the first card")
-      ctx.expectEqual(g.count, 2, "two on the second")
-      // The line the highlight is on, as the keys move it (↓ past a card's last page goes on to the next card, so the
-      // test never presses it there).
-      var line = try ctx.unwrap(f.firstIndex(of: first["b"]), "page b's line")
       ctx.expect(highlight() == nil, "nothing is highlighted before a key")
-      try await press(.downArrow, "↓ starts on the page this workspace shows", lands: f[line])
-      line = min(line, g.count - 1)
-      try await press(toSecond, "an arrow goes to the card beside, on the same line", lands: g[line])
+      try await press(toSecond, "the first arrow starts on this workspace's card", lands: first.ws)
+      try await press(toSecond, "an arrow goes to the card beside", lands: second.ws)
       _ = ctx.capture(w, "workspace-overview-keys")
-      try await press(toFirst, "the other arrow comes back", lands: f[line])
-      if line < f.count - 1 {
-        line += 1
-        try await press(.downArrow, "↓ goes down the card", lands: f[line])
-      }
-      line = min(line, g.count - 1)
-      try await press(toSecond, "the arrow stops on a shorter card's last page", lands: g[line])
-      if line > 0 {
-        line -= 1
-        try await press(.upArrow, "↑ goes up the card", lands: g[line])
-      }
+      try await press(toFirst, "the other arrow comes back", lands: first.ws)
+      try await press(atFirst < atSecond ? .downArrow : .upArrow, "↑ / ↓ go a card at a time too", lands: second.ws)
       await E2EInput.press(.returnKey, in: w)
-      try await ctx.waitUntil("↩ opens it in its workspace", timeout: 5) {
+      try await ctx.waitUntil("↩ goes to its workspace", timeout: 5) {
         env.modals.modal == nil && d.e2eCurrentWorkspaceID() == second.ws
       }
-      let opened = g[line]
-      try await ctx.waitUntil("the highlighted page is shown", timeout: 10) { ctx.isDisplayed(d, w, opened) }
 
       // With a search typed, ← and → are the field's own: the highlight stays.
       try await openOverview(ctx, env, w)
       await E2EInput.type("Overview keys A", in: w)
       try await ctx.waitUntil("the search leaves this card", timeout: 3) {
-        E2EViewFrames.frame(card(second.ws), in: w) == nil && highlight() == f[0]
+        E2EViewFrames.frame(card(second.ws), in: w) == nil && highlight() == first.ws
       }
       await E2EInput.press(.leftArrow, in: w)
       await ctx.sleep(0.2)
-      ctx.expectEqual(highlight(), f[0], "← moved the caret, not the highlight")
+      ctx.expectEqual(highlight(), first.ws, "← moved the caret, not the highlight")
 
       // With the workspace row (no column), the button is in the sidebar's bottom-left corner, under the pages.
       env.modals.dismiss()
@@ -279,7 +291,7 @@ extension UISuites {
       ctx.expect(E2EViewFrames.frame("workspaceOverview.dragPreview", in: w) == nil, "the floating page is gone")
     }
 
-    s.test("workspace overview: a search leaves the cards with a match; ↩ opens the first; Esc clears the search, then closes",
+    s.test("workspace overview: a search leaves the cards with a match; ↩ goes to the first one's workspace; Esc clears the search, then closes",
            requires: shell) { ctx in
       let (d, w) = try await ctx.shell()
       let env = try ctx.unwrap(E2ECommandDriver.system?.env, "command system")
@@ -298,21 +310,18 @@ extension UISuites {
       }
       _ = ctx.capture(w, "workspace-overview-search")
       await E2EInput.press(.returnKey, in: w)
-      try await ctx.waitUntil("↩ opens the match in its workspace", timeout: 5) {
+      try await ctx.waitUntil("↩ goes to the match's workspace", timeout: 5) {
         env.modals.modal == nil && d.e2eCurrentWorkspaceID() == first.ws
       }
-      try await ctx.waitUntil("the match is shown", timeout: 10) { ctx.isDisplayed(d, w, first["\(tag)beta"]) }
 
-      // A subpage found: its page is over it to place it, and ↩ opens the subpage, the match.
+      // A subpage found: its page is over it to place it.
       await d.e2eSelectWorkspace(id: second.ws)
       try await openOverview(ctx, env, w)
       await E2EInput.type("\(tag)ki", in: w)
       _ = try await shown(ctx, page(first["\(tag)kid"]), in: w, "the matching subpage")
       _ = try await shown(ctx, page(first["\(tag)alpha"]), in: w, "its page, over it")
-      await E2EInput.press(.returnKey, in: w)
-      try await ctx.waitUntil("↩ opens the subpage, not its page", timeout: 10) {
-        env.modals.modal == nil && ctx.isDisplayed(d, w, first["\(tag)kid"])
-      }
+      env.modals.dismiss()
+      try await ctx.waitUntil("the sheet closes", timeout: 3) { env.modals.modal == nil }
 
       try await openOverview(ctx, env, w)
       await E2EInput.type("\(tag)zzz", in: w)
@@ -324,11 +333,11 @@ extension UISuites {
         E2EViewFrames.frame(card(first.ws), in: w) != nil && E2EViewFrames.frame(card(second.ws), in: w) != nil
       }
       ctx.expect(env.modals.modal == .workspaceOverview, "the sheet is still up after the first Esc")
-      // ↓ walks the pages, ↩ opens the one it's on.
+      // ↓ goes to a card; Esc closes without going there.
       await E2EInput.press(.downArrow, in: w)
       await E2EInput.press(.escape, in: w)
       try await ctx.waitUntil("Esc closes the sheet", timeout: 3) { env.modals.modal == nil }
-      ctx.expectEqual(d.e2eCurrentWorkspaceID(), first.ws, "nothing was gone to")
+      ctx.expectEqual(d.e2eCurrentWorkspaceID(), second.ws, "nothing was gone to")
     }
 
     s.test("workspace overview: a page held on the strip's edge brings in the cards past it and drops on one, its own card out of sight",
