@@ -64,7 +64,7 @@ final class TwinModalSearchList: NSView {
   private let highlightSurface = TwinSurfaceLayer()
   private var highlightKey = ""
   private let maxContentHeight: CGFloat
-  private let options: [TwinModalOption]
+  private var options: [TwinModalOption]
   private let searchOverride: ((String) -> [TwinModalOption])?
   private let cancelAction: (() -> Void)?
   private let iconColorOverride: ((TwinModalOption?) -> NSColor?)?
@@ -287,6 +287,13 @@ final class TwinModalSearchList: NSView {
 
   /// The rows again, as the options they come from changed (a colour picked under the field).
   func refreshOptions() { rebuild() }
+
+  /// New options in place of the old (a computed `options` that today's view reads again when what it reads changes),
+  /// what's typed kept.
+  func replaceOptions(_ options: [TwinModalOption]) {
+    self.options = options
+    rebuild()
+  }
 
   private func rebuild() {
     let options = taskComplete == nil ? searched : []

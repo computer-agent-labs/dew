@@ -122,6 +122,8 @@ final class TwinModalLayer: NSView {
           view = dialog
         } else if let list = TwinListModals.view(for: modal, env: system.env, app: app) {
           view = list
+        } else if let picker = TwinShelfPicker.view(for: modal, env: system.env, app: app) {
+          view = picker
         } else if let group3 = PasswordCommandModals.view(for: modal, system: system, app: app) {
           view = group3
         } else if let group2 = TwinGroup2Modals.view(for: modal, env: system.env, app: app) {
