@@ -488,7 +488,8 @@ final class MainWindow: NSWindow {
     reset(window)
     dragRegionRebuilds += 1
     if atOnce { dragRegionRebuildsAtOnce += 1 }
-    SwitchCost.add("drag.regions", ms: (CACurrentMediaTime() - t0) * 1000)
+    // Before the frame (`drag.regions`), or after it, at a motion's end or on a click (`drag.regions.after`).
+    SwitchCost.add(atOnce ? "drag.regions" : "drag.regions.after", ms: (CACurrentMediaTime() - t0) * 1000)
   }
 
   /// At rest: the stale regions are rebuilt once, when the main run loop is about to wait after this turn's Core Animation
@@ -503,7 +504,8 @@ final class MainWindow: NSWindow {
       MainActor.assumeIsolated {
         guard let self else { return }
         self.dragRegionFlush = nil
-        if !self.holdsDragRegions { self.flushDragRegions() }
+        // A closed (or minimized) window waits: a click, or AppKit asking again once it's back, rebuilds them.
+        if !self.holdsDragRegions, self.isVisible { self.flushDragRegions() }
       }
     }
     guard let observer else {
