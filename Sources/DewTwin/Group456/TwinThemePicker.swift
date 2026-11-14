@@ -123,6 +123,8 @@ final class TwinThemePickerPanel: NSView {
     e2eFrame.isHidden = !wanted
     if wanted {
       _ = fades.take(stage)
+      needsLayout = true
+      layoutSubtreeIfNeeded()
       stage.isHidden = false
       picker.reset()
       installMonitor()
@@ -175,6 +177,9 @@ final class TwinThemePickerPanel: NSView {
   override func layout() {
     super.layout()
     stage.frame = bounds
+    // Not shown: nothing of the picker is laid out (it was 14.6 ms of the window's first layout, in launch timings);
+    // showing it lays it out first.
+    guard shown || !stage.isHidden else { return }
     cardShadow.frame = bounds
     let size = TwinThemePickerView.size
     // Windows go down to 400 pt, shorter than the picker: scaled down to fit, so its top stays in the window.

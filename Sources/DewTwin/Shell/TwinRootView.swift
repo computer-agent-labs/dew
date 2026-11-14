@@ -188,7 +188,9 @@ final class TwinRootView: NSView {
     let t0 = CACurrentMediaTime()
     if !timedFirstLayout, LaunchMarks.printing {
       timedFirstLayout = true
+      timesSteps = true
       layoutShell()
+      timesSteps = false
       LaunchMarks.took("twin.root.layoutShell", ms: (CACurrentMediaTime() - t0) * 1000)
       let parts: [(String, NSView?)] = [("frameBackground", frameBackground), ("mainCard", mainCard), ("sideCard", sideCard),
                                          ("sidePanel", sidePanel), ("sideViews", sideViews), ("topBar", topBar), ("sidebar", sidebar),
@@ -211,22 +213,33 @@ final class TwinRootView: NSView {
     LaunchMarks.rootLaidOut()
   }
 
+  /// While the first layout is timed (`DEW_LAUNCH_MARKS=1`): each step of `layoutShell` says what it took.
+  private var timesSteps = false
+  private func step(_ name: String, _ body: () -> Void) {
+    guard timesSteps else { return body() }
+    let s = CACurrentMediaTime()
+    body()
+    LaunchMarks.took("twin.shell.\(name)", ms: (CACurrentMediaTime() - s) * 1000)
+  }
+
   private func layoutShell() {
-    super.layout()
+    step("super") { super.layout() }
     // A layout pass forced earlier in the turn than the geometry's own update (another view's update laying the window
     // out) took the frames to their end with no animation, and the update then found nothing to move: the shell's
     // slides snapped. The pending change and its animation are taken here first.
-    geometryWatch?.fireNow()
-    let geo = ShellGeometry(input(size: bounds.size))
+    step("fireNow") { geometryWatch?.fireNow() }
+    var geoMade: ShellGeometry!
+    step("geometry") { geoMade = ShellGeometry(input(size: bounds.size)) }
+    let geo: ShellGeometry = geoMade
     let motion = nextMotion
     nextMotion = nil
     geometry = geo
-    placeStandInDesktops()
+    step("standIn") { placeStandInDesktops() }
     frameBackground.frame = bounds
     // RootView's `focusGlass`: Magic + focus mode, not incognito, the sidebar and the top bar hidden.
     let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic && !app.palette.incognito
       && !geo.input.sidebarVisible && !geo.input.topBarVisible
-    frameBackground.update(windowCornerRadius: app.layout.windowCornerRadius, focusGlass: focusGlass, motion: motion)
+    step("frameBackground") { frameBackground.update(windowCornerRadius: app.layout.windowCornerRadius, focusGlass: focusGlass, motion: motion) }
     cardShadow.frame = bounds
     // SidePaneCard: the side page's card, or a side view on the panel glass; hover mode (a page dragged over) not built.
     let sideShowsPage = PaneToolbarTint.sideShowsPage(app)
@@ -262,22 +275,24 @@ final class TwinRootView: NSView {
       sideViews.isHidden = true
     }
     // SidePaneCard's hover mode: the drop target over the side card's place, fading in and out.
-    splitDropTarget.show(app.rightPanel.showHover ? geo.sideCard : nil, cornerRadius: geo.cornerRadius)
+    step("splitDropTarget") { splitDropTarget.show(app.rightPanel.showHover ? geo.sideCard : nil, cornerRadius: geo.cornerRadius) }
     // SplitHandleView: always laid out (off the window's edge while the panel is shut), between the cards and the bars.
-    splitHandle.place(handle: geo.handle, gutterWidth: ShellGeometry.handleColumn, motion: motion)
+    step("splitHandle") { splitHandle.place(handle: geo.handle, gutterWidth: ShellGeometry.handleColumn, motion: motion) }
     // RootView's `.animation(openSpring, value: peekShown)` is on the shadow alone: the rest of the shell keeps its curve.
     let shadowMotion = peek != shadowPeek
       ? AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction)) : motion
     shadowPeek = peek
-    cardShadow.show(shadows, animation: shadowMotion)
-    mainCard.place(card: geo.mainCard, content: geo.mainContent, cornerRadius: geo.cornerRadius, band: geo.toolbarBand,
-                   motion: motion)
-    topBar.place(geo, motion: motion)
+    step("cardShadow") { cardShadow.show(shadows, animation: shadowMotion) }
+    step("mainCard") {
+      mainCard.place(card: geo.mainCard, content: geo.mainContent, cornerRadius: geo.cornerRadius, band: geo.toolbarBand,
+                     motion: motion)
+    }
+    step("topBar") { topBar.place(geo, motion: motion) }
     agentGlows.frame = bounds
-    agentGlows.place(main: geo.mainCard, side: sideShowsPage ? geo.sideCard : nil, cornerRadius: geo.cornerRadius)
+    step("agentGlows") { agentGlows.place(main: geo.mainCard, side: sideShowsPage ? geo.sideCard : nil, cornerRadius: geo.cornerRadius) }
     agentLabels.frame = bounds
-    agentLabels.place(main: geo.mainCard, side: geo.sideCard, band: geo.toolbarBand)
-    sidebar.place(geo, motion: motion)
+    step("agentLabels") { agentLabels.place(main: geo.mainCard, side: geo.sideCard, band: geo.toolbarBand) }
+    step("sidebar") { sidebar.place(geo, motion: motion) }
     // SidebarResizeDivider: on the docked, shown sidebar's edge, below the top bar.
     sidebarDivider.isHidden = !(geo.input.sidebarDocked && geo.input.sidebarVisible)
     if !sidebarDivider.isHidden {
@@ -286,9 +301,9 @@ final class TwinRootView: NSView {
     workspaceSwitcher.frame = bounds
     workspaceSwitcher.shellMotion = motion
     workspaceSwitcher.sidebarVisible = geo.input.sidebarVisible
-    workspaceSwitcher.layoutSubtreeIfNeeded()
+    step("workspaceSwitcher") { workspaceSwitcher.layoutSubtreeIfNeeded() }
     workspaceSwitcher.shellMotion = nil
-    placeWelcomeCard()
+    step("welcomeCard") { placeWelcomeCard() }
     themePicker.isHidden = app.showsWelcomeCard
     themePicker.frame = bounds
     // ModalLayer: not while signed out.
@@ -298,13 +313,13 @@ final class TwinRootView: NSView {
       layer.topBarBottom = geo.topBar.maxY
     }
     shellModals.isHidden = app.requiresSignIn
-    if !app.requiresSignIn { shellModals.place(geo) }
-    placeModalLayer(geo)
+    if !app.requiresSignIn { step("shellModals") { shellModals.place(geo) } }
+    step("modalLayer") { placeModalLayer(geo) }
     // ToastStackView, over the modal layer, under the not-key dim.
-    toasts.place(size: bounds.size)
+    step("toasts") { toasts.place(size: bounds.size) }
     keyDim.frame = bounds
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
-    (window as? MainWindow)?.noteShellLayout()
+    step("noteShellLayout") { (window as? MainWindow)?.noteShellLayout() }
   }
 
   /// RootView's command modal layer: not while signed out, only in the active window, below the top bar's bottom.
