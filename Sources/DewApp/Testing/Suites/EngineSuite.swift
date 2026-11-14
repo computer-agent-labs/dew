@@ -460,6 +460,14 @@ final class EngineSuites: E2ESuiteProvider {
         try await ctx.waitForJS(br.handle, "window.__result.inPip === true", timeout: 8)
         br.handle.togglePictureInPicture()
         try await ctx.waitForJS(br.handle, "window.__result.inPip === false", timeout: 8)
+        // The player card's ✕ closes it; asked with none open, it opens nothing.
+        br.handle.togglePictureInPicture()
+        try await ctx.waitForJS(br.handle, "window.__result.inPip === true", timeout: 8)
+        br.handle.exitPictureInPicture()
+        try await ctx.waitForJS(br.handle, "window.__result.inPip === false", timeout: 8)
+        br.handle.exitPictureInPicture()
+        await ctx.sleep(1)
+        ctx.expect(try await ctx.js(br.handle, "window.__result.inPip") == .bool(false), "closing again opens nothing")
       }
 
       s.test("pip: the video Picture-in-Picture window has rounded corners", requires: web.union([.inProcessGPU, .captures, .foreground])) { ctx in
@@ -515,6 +523,13 @@ final class EngineSuites: E2ESuiteProvider {
         // Page closes its PiP window (pipWindow.close() → engine close request → the app closes the child).
         _ = try await ctx.js(br.handle, "documentPictureInPicture.window && (documentPictureInPicture.window.close(), true)")
         try await ctx.waitForJS(br.handle, "window.__result.closed >= 1 && window.__result.playerBack === true", timeout: 8)
+        // Opened again, closed by the app (the player card's ✕), then by the button that toggles it.
+        for (n, close) in [(2, { br.handle.exitPictureInPicture() }), (3, { br.handle.togglePictureInPicture() })] {
+          try await ctx.click("#open", in: br)
+          try await ctx.waitForJS(br.handle, "window.__result.opened >= \(n)", timeout: 10)
+          close()
+          try await ctx.waitForJS(br.handle, "window.__result.closed >= \(n)", timeout: 8)
+        }
       }
 
       s.test("fullscreen: element.requestFullscreen → state.isFullscreen → exitFullscreen()", requires: web.union([.foreground])) { ctx in

@@ -4078,6 +4078,15 @@ static NSColor* ParseCSSColor(NSString* s) {
     }
     _mediaFrames[frameId] = {args->GetBool(0), args->GetBool(1), args->GetBool(2), args->GetSize() > 3 && args->GetBool(3)};
     [self recomputeMedia];
+    // What kept the page's media from playing (kMediaObserver: an element's error, a key system's refusal), with the
+    // frame's site. A private page's stays out of the log.
+    if (args->GetSize() > 5 && !IsOffTheRecord(self, _cefBrowser)) {
+      const std::string error = args->GetString(5).ToString();
+      if (!error.empty()) {
+        NSURL* url = frame ? ToURL(frame->GetURL()) : nil;
+        Log("media error (%s): %s", (url.host ?: @"?").UTF8String, error.c_str());
+      }
+    }
     const std::string session = args->GetSize() > 4 ? args->GetString(4).ToString() : std::string();
     if (session.empty()) {
       _mediaSessionFrames.erase(frameId);
@@ -5726,11 +5735,16 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
 }
 
 - (void)togglePictureInPicture {
-  // Largest playing, PiP-capable video. requestPictureInPicture()
+  // Out of the page's Picture in Picture when it has one (its video's, or its Document Picture-in-Picture window: the
+  // page reports both as one state, so the button that says "back" must close either). Else the largest playing,
+  // PiP-capable video, one that's heard before a muted one (the media
+  // session follows the heard one: the card's PiP and its pause act on the same video). requestPictureInPicture()
   // needs transient user activation, hence CDP Runtime.evaluate with userGesture:true.
   static NSString* const kScript =
       @"(async () => {"
        "  if (document.pictureInPictureElement) { await document.exitPictureInPicture(); return 'exited'; }"
+       "  try { const w = window.documentPictureInPicture && documentPictureInPicture.window;"
+       "    if (w) { w.close(); return 'exited-document'; } } catch (e) {}"
        "  const all = [];"
        "  const collect = (root) => { root.querySelectorAll('video').forEach(v => all.push(v));"
        "    root.querySelectorAll('*').forEach(e => { if (e.shadowRoot) collect(e.shadowRoot); }); };"
@@ -5738,7 +5752,8 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
        "  const vids = all.filter(v => v.readyState > 0 && !v.disablePictureInPicture);"
        "  if (!vids.length) return 'no-video';"
        "  const area = v => { const r = v.getBoundingClientRect(); return r.width * r.height; };"
-       "  vids.sort((a, b) => (b.paused ? 0 : 1) - (a.paused ? 0 : 1) || area(b) - area(a));"
+       "  const heard = v => !v.paused && !v.muted && v.volume > 0 ? 1 : 0;"
+       "  vids.sort((a, b) => (b.paused ? 0 : 1) - (a.paused ? 0 : 1) || heard(b) - heard(a) || area(b) - area(a));"
        "  if (document.fullscreenElement) { await document.exitFullscreen(); await new Promise(r => setTimeout(r, 500)); }"
        "  await vids[0].requestPictureInPicture(); return 'entered';"
        "})()";
@@ -5753,6 +5768,29 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
                   }
                   Log("togglePictureInPicture -> %s %s", json.UTF8String ?: "", error.UTF8String ?: "");
                 }];
+}
+
+- (void)exitPictureInPicture {
+  // Leaving needs no user activation: sent to every frame (a video in another site's frame has its own document's
+  // PiP), the Document Picture-in-Picture window closed from the main frame, which alone can open one.
+  if (!_cefBrowser || _discarded) {
+    return;
+  }
+  static NSString* const kVideo =
+      @"try { if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {}); } catch (e) {}";
+  static NSString* const kDocument =
+      @"try { const w = window.documentPictureInPicture && documentPictureInPicture.window; if (w) w.close(); } catch (e) {}";
+  CefRefPtr<CefFrame> main = _cefBrowser->GetMainFrame();
+  std::vector<CefString> ids;
+  _cefBrowser->GetFrameIdentifiers(ids);
+  for (const auto& fid : ids) {
+    CefRefPtr<CefFrame> f = _cefBrowser->GetFrameByIdentifier(fid);
+    if (!f || !f->IsValid()) {
+      continue;
+    }
+    const bool isMain = main && f->GetIdentifier().ToString() == main->GetIdentifier().ToString();
+    f->ExecuteJavaScript(ToStd(isMain ? [kVideo stringByAppendingString:kDocument] : kVideo), "", 0);
+  }
 }
 
 - (void)exitFullscreen {

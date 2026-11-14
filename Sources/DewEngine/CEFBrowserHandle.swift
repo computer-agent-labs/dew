@@ -236,6 +236,7 @@ final class CEFBrowserHandle: NSObject, BrowserHandle, DewBrowserDelegate {
   func printPage() { core.printPage() }
   func viewSource() { core.viewSource() }
   func togglePictureInPicture() { core.togglePictureInPicture() }
+  func exitPictureInPicture() { core.exitPictureInPicture() }
   func mediaControl(_ action: MediaControlAction) { core.mediaControl(action.rawValue) }
 
   func captureSnapshot() async -> NSImage? {

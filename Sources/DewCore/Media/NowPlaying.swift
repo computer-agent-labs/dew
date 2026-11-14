@@ -36,7 +36,8 @@ public struct NowPlayingBoard: Equatable, Sendable {
     public var startedAt: Date?
     /// Since when it's paused; nil while it plays.
     public var pausedAt: Date?
-    /// On screen for this window: in one of its panes, in a mini-window or a Peek, in its own full-screen window.
+    /// On screen for this window: in one of its panes, in a mini-window that can be seen or a Peek, in its own
+    /// full-screen window.
     public var isShownHere: Bool
     /// May show in this window at all (a private page only in its own workspace's window; never an archived one).
     public var isAllowedHere: Bool
@@ -57,7 +58,9 @@ public struct NowPlayingBoard: Equatable, Sendable {
 
   /// Leaving a playing page: the card comes after this (a quick hop through pages shows none).
   public static let showDelay: TimeInterval = 0.4
-  /// The session ended or left with the page still there: the card stays this long (the next track starts one again).
+  /// The session ended or left with the page still there: the card stays this long (the next track starts one again),
+  /// shown paused meanwhile. Only for a page that says nothing in between: a player loading what comes next (YouTube
+  /// from an ad to the video, 6 to 8 s) keeps its session, not playing, for as long as it loads (`kMediaObserver`).
   public static let endGrace: TimeInterval = 1.5
   /// A paused page's card, and the page itself (`SuspensionPolicy.pausedMediaKeep`), last this long.
   public static let pausedLife: TimeInterval = 30 * 60
@@ -91,6 +94,8 @@ public struct NowPlayingBoard: Equatable, Sendable {
         let ended = entry.endedAt ?? now
         guard now.timeIntervalSince(ended) < Self.endGrace else { entries[page.id] = nil; continue }
         entry.endedAt = ended
+        // Nothing plays: the card says so (its play button and notes follow it).
+        entry.session.isPlaying = false
         entry.isDismissed = page.isDismissed
         entries[page.id] = entry
         wake(ended.addingTimeInterval(Self.endGrace))

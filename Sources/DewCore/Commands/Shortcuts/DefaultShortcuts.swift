@@ -407,5 +407,7 @@ public enum DefaultShortcuts {
     .newWindow,
     // Its address is edited there (⌥Space, ⌘L) and M opens its workspace list.
     .editMainPageLink, .editActivePageLink, .moveMainPage,
+    // Picture in Picture of its page: an applet popped out plays its video there.
+    .togglePipInMainPage,
   ]
 }

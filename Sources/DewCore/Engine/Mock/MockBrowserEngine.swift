@@ -538,6 +538,14 @@ public final class MockBrowserHandle: BrowserHandle, PagePictureCapturing {
     state.isInPictureInPicture.toggle()
     notify(.media)
   }
+  /// How many times `exitPictureInPicture` was asked (the player card's ✕).
+  public private(set) var pictureInPictureExits = 0
+  public func exitPictureInPicture() {
+    pictureInPictureExits += 1
+    guard state.isInPictureInPicture else { return }
+    state.isInPictureInPicture = false
+    notify(.media)
+  }
   /// Pictures taken (`PagePictureCapturing`); `pictureResult` decides what each gives (default: a small JPEG-sized blob
   /// of `pictureBytes`, none while hidden like a page that draws nothing).
   public private(set) var pictureCaptures = 0
