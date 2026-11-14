@@ -114,6 +114,7 @@ final class TwinRootView: NSView {
     guard !announced else { return }
     announced = true
     TwinBuild.announce()
+    TwinCounts.startIfAsked()
   }
 
   /// What RootView's palette `.onChange(of:)`s compare.
