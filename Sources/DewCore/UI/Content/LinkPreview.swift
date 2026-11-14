@@ -25,7 +25,7 @@ public enum LinkPreview {
   /// ⌘ opens the link as a subpage, ⇧ in the split screen.
   public static func suffix(_ modifiers: ShortcutModifiers) -> String {
     if modifiers.contains(.command) { return " as a subpage" }
-    if modifiers.contains(.shift) { return " in your split screen" }
+    if modifiers.contains(.shift) { return " as a side page" }
     return ""
   }
 

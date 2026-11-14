@@ -847,8 +847,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .tab, .createPage, .folder, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight
     case .emptyDropArea(let section):
-      let natural = EmptyTabsDropAreaView.height(for: section, width: table.bounds.width,
-                                                  quick: workspace?.isQuick == true && workspace?.tabs.isEmpty == true)
+      let natural = EmptyTabsDropAreaView.height(for: section, width: table.bounds.width)
       return section == .side ? max(natural, sideDropAreaHeight ?? 0) : natural
     }
   }
@@ -1795,7 +1794,7 @@ enum EmptyAreaCopy {
     if quick && section == .main { return Self.quick }
     switch section {
     case .main: return "Drop a page here to show it in the main area"
-    case .side: return "Drop a page here to send it to the split screen"
+    case .side: return "Drop a page here to open it as a side page"
     }
   }
 }

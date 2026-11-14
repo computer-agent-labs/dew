@@ -364,14 +364,14 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(ws.primaryTab === source, "background child doesn't steal focus")
   }
 
-  // MARK: A link's context menu ("Open Link as Subpage / in Split Screen / in Separate Page")
+  // MARK: A link's context menu ("Open Link as Subpage / as Side Page / in Separate Page")
 
   private func link(_ url: String) -> ContextMenuContext { ContextMenuContext(linkURL: URL(string: url)!) }
 
   func testALinksMenuOffersItsThreeOpenItems() {
     let source = openTab("https://a.com")
     XCTAssertEqual(runtime.contextMenuActions(for: source, context: link("https://www.youtube.com/watch?v=x")).map(\.title),
-                   ["Open Link as Subpage", "Open Link in Split Screen", "Open Link in Separate Page"])
+                   ["Open Link as Subpage", "Open Link as Side Page", "Open Link in Separate Page"])
     XCTAssertTrue(runtime.contextMenuActions(for: source, context: ContextMenuContext()).isEmpty, "not without a link")
     XCTAssertTrue(runtime.contextMenuActions(for: source, context: link("mailto:a@b.com")).isEmpty, "not for a mail link")
     XCTAssertTrue(runtime.contextMenuActions(for: source, context: link("javascript:void(0)")).isEmpty, "not for a script")
@@ -455,7 +455,7 @@ final class TabRuntimeTests: XCTestCase {
     ContextMenuContext(linkURL: link.flatMap(URL.init(string:)), imageURL: URL(string: url)!)
   }
 
-  private let imageOpenItems = ["Open Image as Subpage", "Open Image in Split Screen", "Open Image in Separate Page"]
+  private let imageOpenItems = ["Open Image as Subpage", "Open Image as Side Page", "Open Image in Separate Page"]
 
   func testAnImagesMenuOpensItAsALinkAndUsesItAsTheWorkspaceIcon() {
     let source = openTab("https://a.com")
@@ -464,7 +464,7 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(runtime.contextMenuActions(for: source, context: image("data:image/png;base64,AAAA")).isEmpty, "not a data: image")
 
     let thumbnail = runtime.contextMenuActions(for: source, context: image("https://i.ytimg.com/t.jpg", link: "https://www.youtube.com/watch?v=x"))
-    XCTAssertEqual(thumbnail.map(\.title), ["Open Link as Subpage", "Open Link in Split Screen", "Open Link in Separate Page", ""]
+    XCTAssertEqual(thumbnail.map(\.title), ["Open Link as Subpage", "Open Link as Side Page", "Open Link in Separate Page", ""]
                    + imageOpenItems + ["", "Set as Workspace Icon"], "a linked image: the link's items first")
     XCTAssertTrue(thumbnail[3].isSeparator)
   }

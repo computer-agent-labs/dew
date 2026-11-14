@@ -211,6 +211,9 @@ final class AppState {
   /// Every open window's state (this one alone with a single window).
   var allWindows: [AppState] { services.windows.open }
 
+  /// The workspaces this window's sidebar draws, in order (`SidebarWorkspaces`).
+  var drawnWorkspaces: [Workspace] { SidebarWorkspaces.shown(in: library, window: currentWorkspace) }
+
   /// Another open window shows `workspace`: its tile says so, and picking it brings that window forward.
   func isShownInAnotherWindow(_ workspace: Workspace) -> Bool {
     // Every window opened, closed or made active changes the library's list: the tiles follow it.

@@ -108,7 +108,9 @@ page of a web app enters its scope.
 | ⇥ | The row with the tab key → its mode, app, site search or agent; else a mode's keyword ("yt", "agents", "ask", "/"); empty bar → every command; grey completion → accept it; else next row |
 | ⌫ on an empty field | Step back out of a mode |
 | "/ " | Lists only commands, what follows filters them |
-| ⌘⌫ / ⌘⌥⌫ / the row's ✕ | Removes the highlighted page from history (Undo in the toast), in the results too, not only in ⌘Y |
+| ⌘⌫ / ⌘⌥⌫ / the row's ✕ | Removes the highlighted page from history (Undo in the toast), in the results too, not only in ⌘Y. Only when the row then leaves: on any other row (an open page, the one with ⌘ Duplicate; a search; a command) ⌘⌫ deletes the typed line, as in any text field; so it does with text selected |
+| ⇧⇥ | The previous row (also while a grey completion shows) |
+| Double-tap or hold ⌘ / ⌥ / ⇧ | Locks its chip; a modifier pressed with a key (⌥⌫ twice quickly, a word each) is a shortcut, not a tap |
 | The ✕ on an open page's row | Closes that page (⌘Z brings it back) |
 | ⌘L, then ⏎ unchanged | Reloads the page |
 | ⌘⌥V | Opens the copied address as a new page (also "Paste link as new page") |

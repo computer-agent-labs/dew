@@ -204,15 +204,21 @@ public struct CreateWorkspaceUseCase {
 /// Workspace reorder index math.
 @MainActor
 public enum MoveWorkspaceUseCase {
+  /// ⌥⌘↑ / ⌥⌘↓ step past the tiles the active window draws (`SidebarWorkspaces`): another window's "+" placeholder isn't
+  /// one of them, or the key would swap with a tile the window doesn't show and seem to do nothing.
+  static func regularTiles(in library: BrowserLibrary) -> [Workspace] {
+    SidebarWorkspaces.shown(in: library, window: library.currentWorkspace).filter { !$0.isSpecial }
+  }
+
   public static func targetIndexMovingUp(_ workspace: Workspace, in library: BrowserLibrary) -> Int? {
-    let list = library.regularVisibleWorkspaces
+    let list = regularTiles(in: library)
     guard let oldIndexInList = list.firstIndex(of: workspace) else { return nil }
     guard let other = list[..<oldIndexInList].last else { return nil }
     return library.workspacesArray.firstIndex(of: other)
   }
 
   public static func targetIndexMovingDown(_ workspace: Workspace, in library: BrowserLibrary) -> Int? {
-    let list = library.regularVisibleWorkspaces
+    let list = regularTiles(in: library)
     guard let oldIndexInList = list.firstIndex(of: workspace) else { return nil }
     guard let other = list[(oldIndexInList + 1)...].first else { return nil }
     return library.workspacesArray.firstIndex(of: other)

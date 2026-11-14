@@ -14,6 +14,9 @@ public protocol CommandContext: AnyObject {
 
   /// Non-archived workspaces in sidebar order.
   var workspaces: [WorkspaceSummary] { get }
+  /// The workspaces ⌘1…⌘9 go to, in order: the ones this window's sidebar draws (`SidebarWorkspaces`; a quick
+  /// workspace another window shows as its "+" isn't one of them).
+  var numberedWorkspaceIDs: [UUID] { get }
   /// Archived workspaces, newest archive first.
   var archivedWorkspaces: [WorkspaceSummary] { get }
   /// The sidebar folders of the open workspaces, in sidebar order.
@@ -93,6 +96,10 @@ public protocol CommandContext: AnyObject {
   func removeSubtab(_ tabID: UUID)
   func newFolder()
   func tidyWorkspace(_ workspaceID: UUID)
+  /// The last Set Up with Dew can still be put back (its record is kept a week on this Mac).
+  var canPutBackSetup: Bool { get }
+  /// Puts the last setup back, as its Put it back does.
+  func putBackSetup()
   func goToNextTab(primary: Bool)
   func goToPreviousTab(primary: Bool)
   func goToPreviousLastAccessedTab(from tabID: UUID)
@@ -357,6 +364,8 @@ public enum AIAction: String, Sendable {
   case summarize, reword, translate, toggleAssistant, toggleVoiceRecording
   /// Dew Agent in Help mode (Help's "Ask how to do anything", the command bar's "How do I…").
   case askHelp
+  /// Set Up with Dew: a chat that lays out the whole browser, applied once the person checks it.
+  case setUp
 }
 
 /// Who opens links from other apps.
@@ -377,6 +386,7 @@ public enum BackendAction: String, Sendable {
 }
 
 public extension CommandContext {
+  var numberedWorkspaceIDs: [UUID] { visibleWorkspaces.map(\.id) }
   var linkRules: [LinkRule] { [] }
   var linkPreviewMode: LinkPreviewMode {
     get { .always }
@@ -428,6 +438,8 @@ public extension CommandContext {
   func clearablePageCount(inWorkspace workspaceID: UUID) -> Int {
     tabs(inWorkspace: workspaceID).filter { !$0.isLocked }.count
   }
+  var canPutBackSetup: Bool { false }
+  func putBackSetup() {}
 }
 
 public extension CommandContext {

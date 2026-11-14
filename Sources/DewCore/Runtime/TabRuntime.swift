@@ -276,7 +276,7 @@ public final class TabRuntime {
       if tab.liveState.isDiscarded { b.reloadIfDiscarded() }
       return b
     }
-    guard let url = tab.url, !tab.isNewPage else { return nil }
+    guard let url = tab.url, !tab.isNativePage else { return nil }
     let config = BrowserConfig(initialURL: nil, profile: expectedProfile(for: tab), backgroundColor: RGBA(r: 1, g: 1, b: 1),
                                startsHidden: startsHidden)
     let handle = engine.createBrowser(config)
@@ -546,10 +546,17 @@ public final class TabRuntime {
   public func navigate(_ tab: BrowserTab, to url: URL) {
     // A SigmaOS `sigma://` address goes to Dew's `dew://` (never kept as it came).
     let url = BrowserTab.internalURL(url) ?? url
+    // A javascript: address runs in the page that's there (a bookmarklet, `dew navigate javascript:…`, AppleScript's
+    // set URL): it isn't where the page goes, and no navigation commits to correct it, so the page keeps its address.
+    if url.scheme?.lowercased() == "javascript" {
+      (browsers[tab.id] ?? ensureBrowser(for: tab))?.load(url)
+      return
+    }
     crashReloads[tab.id] = nil
     tab.url = url
     tab.liveState.lastErrorCleared()
-    if url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix) { unload(tab); return }
+    // Dew's own pages (New Page, a `DewPage`) are drawn by Dew: the page they replace goes, with its sound and history.
+    if BrowserTab.isNewPageAddress(url.absoluteString) || DewPage.page(url) != nil { unload(tab); return }
     if let b = browsers[tab.id] { b.load(url) } else { ensureBrowser(for: tab) }
     if let ws = tab.workspace { actions.noteNavigation(in: ws) }
   }

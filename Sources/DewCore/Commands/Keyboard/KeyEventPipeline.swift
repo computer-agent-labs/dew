@@ -56,6 +56,9 @@ public final class KeyEventPipeline {
   private var holdingQuitKeyCode: UInt16?
   private let quitTimer = DelayedAction()
   private let longPressTimer = DelayedAction()
+  /// A key was pressed while the modifiers now held were down (⌥⌫): they made a shortcut, not a tap, so their release
+  /// isn't the first tap of a double-tap. Otherwise two quick ⌥⌫ (a word each) would lock ⌥ Replace in Lazy Search.
+  private var modifiersMadeAChord = false
   private let escapeUnfocus = DelayedAction()
 
   /// Day formatter for the once-a-day "Shortcuts disabled" toast.
@@ -80,6 +83,11 @@ public final class KeyEventPipeline {
     let keys = shortcutCharacters(event)
     let keyCharacter = keys.label
     let flags = event.relevantModifiers
+    // A key the pipeline sees between two modifier presses: the second press isn't a double-tap (⌥ tap, a letter, ⌥
+    // again), and the modifiers held with it don't count as a tap when let go. Held: what flagsChanged reported, not the
+    // event's flags, which carry fn on every arrow (↓ to a row, then double-tap ⌘ still locks).
+    keyboard.lastNonEmptyModifiers = nil
+    if !keyboard.currentModifiers.isEmpty { modifiersMadeAChord = true }
 
     // 1. Non-app windows: ⌘W closes them; the HTML-fullscreen video window keeps the PiP shortcut.
     if case .other(let fullscreenTabID) = snapshot.window {
@@ -560,9 +568,10 @@ public final class KeyEventPipeline {
     if !flags.isEmpty, let last = keyboard.lastNonEmptyModifiers {
       doubleTapped = last.flags == flags && abs(last.timestamp - timestamp) < env.timing.modifierDoubleTap
     }
-    if !keyboard.currentModifiers.isEmpty {
+    if !keyboard.currentModifiers.isEmpty, !modifiersMadeAChord {
       keyboard.lastNonEmptyModifiers = (keyboard.currentModifiers, keyboard.currentModifiersTimestamp)
     }
+    if flags.isEmpty { modifiersMadeAChord = false }
     keyboard.currentModifiers = flags
     keyboard.currentModifiersTimestamp = timestamp
     keyboard.modifiersDoubleTapped = doubleTapped

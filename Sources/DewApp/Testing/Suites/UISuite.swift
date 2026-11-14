@@ -957,6 +957,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Agents asked before they control a site, and the answers in Settings (UIDewAgentPermissionTests.swift)
       addDewAgentPermissionTests(s)
 
+      // MARK: AppleScript, as launchers drive it (UIAppleScriptTests.swift)
+      addAppleScriptTests(s)
+
       // With AI agents off, Dew asks to turn them on (UIDewAgentSwitchTests.swift)
       addDewAgentSwitchTests(s)
 
@@ -1052,6 +1055,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Lazy Search's answers on the Mac: first, Return copies (UILazySearchAnswerTests.swift)
       addLazySearchAnswerTests(s)
+
+      // MARK: Lazy Search's ⌘⌫ with real keys: the line on an open page's row, no ⌘ lock (UILazySearchKeysTests.swift)
+      addLazySearchKeysTests(s)
 
       // MARK: The permission guide over System Settings (UIPermissionGuideTests.swift)
       addPermissionGuideTests(s)
@@ -1730,6 +1736,10 @@ final class QuitSuites: E2ESuiteProvider {
         try await Self.preparePagesForQuit(ctx, "Quit event")
         ctx.runner.requestRealQuit(.appleEvent(reason: nil))
       }
+    },
+    E2ESuite("applescript-dictionary", explicitOnly: true) { s in
+      s.summary = "Script Editor's view of Dew's AppleScript dictionary, captured for review (opens Script Editor; needs the screen, so not in background mode)."
+      UISuites.addAppleScriptDictionaryCapture(s)
     },
     E2ESuite("quit-close-light", explicitOnly: true) { s in
       s.summary = "Live pages and a mini-window, then the close light of the only browser window: it closes the mini-window too and the app quits. The script asserts exit ≤ 10 s, CefShutdown, no crash report, and nothing of Dew left on screen once the quit starts."

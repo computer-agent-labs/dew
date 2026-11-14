@@ -943,7 +943,9 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(titles(model).first, "Answer")
     let row = rows(model, "Answer").first
     XCTAssertEqual(row?.title, "36")
-    XCTAssertEqual(row?.subtitle, "– 15% of 240")
+    XCTAssertEqual(row?.subtitle, "15% of 240", "what it answers, small on the left")
+    XCTAssertEqual(row?.icon, .symbol("percent"))
+    XCTAssertEqual(row?.style, .answer)
     XCTAssertEqual(model.verb(for: model.selectedOption), "Copy")
     model.choose(at: 0)
     XCTAssertTrue(context.log.contains("toast:Copied 36"))
@@ -1331,6 +1333,25 @@ final class LazySearchModelTests: XCTestCase {
     let history = historyModel()
     history.searchText = "nothing like this"
     XCTAssertFalse(history.removeHighlightedHistory(), "no row: ⌘⌫ deletes the typed text")
+  }
+
+  /// With an open page highlighted (its row offers ⌘ Duplicate), ⌘⌫ deletes the typed line: "removing" it from history
+  /// would change nothing you could see, since an open page stays listed, and the line could never go in one go.
+  func testCommandDeleteOnAnOpenPageDeletesTheTypedLine() {
+    let model = makeModel()
+    model.searchText = "git"
+    // The result that leads to the open page (a page's own .tab row was never removable).
+    let index = try! XCTUnwrap(model.flatOptions.firstIndex { option in
+      guard case .historyItem(_, _?, _) = option.action else { return false }
+      return option.title == "GitHub" && option.secondaryAction == .duplicate
+    })
+    model.highlightedIndex = index
+    XCTAssertFalse(model.selectedOption!.isRemovablePage)
+    let before = context.log.count
+    XCTAssertFalse(model.removeHighlightedHistory(), "the field deletes the line")
+    XCTAssertFalse(context.log.dropFirst(before).contains { $0.hasPrefix("removeHistory") }, "and the page's history stays")
+    XCTAssertFalse(model.removePage(model.selectedOption!), "its ✕ closes it instead; removing would leave it listed")
+    XCTAssertEqual(model.flatOptions[index].title, "GitHub")
   }
 
   func testHistoryPicksRangeAndRemove() {

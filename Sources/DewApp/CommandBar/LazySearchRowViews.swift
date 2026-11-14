@@ -244,6 +244,65 @@ extension LazySearchPassageRow: Equatable {
   }
 }
 
+/// An answer worked out on the Mac, as Spotlight and Raycast show a sum: 52 pt,
+/// its kind's glyph, what it answers small and muted, then the answer large and bold at the end, before Copy.
+struct LazySearchAnswerRow: View {
+  let option: LazySearchOption
+  let highlighted: Bool
+  let actionText: String
+  var wantsAccent = false
+
+  var body: some View {
+    HStack(spacing: 12) {
+      CommandRowIcon(icon: option.icon, color: nil, wantsAccent: wantsAccent)
+      Text(verbatim: option.subtitle ?? "")
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .font(.system(size: 13))
+        .foregroundColor(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      Text(verbatim: option.title)
+        .lineLimit(1)
+        .font(.system(size: 22, weight: .semibold).monospacedDigit())
+        // A long conversion shrinks rather than being cut: a cut number reads as another value.
+        .minimumScaleFactor(0.5)
+        .foregroundColor(.primary)
+        .layoutPriority(1)
+      if highlighted {
+        // "Copy ›" in grey, as every highlighted row says what Enter does.
+        HStack(spacing: 4) {
+          Text(actionText).foregroundColor(.secondary).fontWeight(.medium)
+          Image(systemName: "chevron.right").font(.body.weight(.semibold)).foregroundColor(.secondary).frame(width: 16, height: 16)
+        }
+        .padding(.leading, 15)
+      }
+    }
+    .padding(.vertical, 4)
+    .frame(height: 52)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 16)
+    .background {
+      if highlighted { LazySearchHighlight(tint: nil) }
+    }
+    .padding(.horizontal, 8)
+    .contentShape(Rectangle())
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel("\(option.title), \(option.subtitle ?? "")")
+    .accessibilityAddTraits(.isButton)
+    .accessibilityHint(option.action.verb)
+    .e2eFrame("lazySearch.answer")
+  }
+}
+
+extension LazySearchAnswerRow: Equatable {
+  nonisolated static func == (lhs: LazySearchAnswerRow, rhs: LazySearchAnswerRow) -> Bool {
+    MainActor.assumeIsolated {
+      lhs.option == rhs.option && lhs.highlighted == rhs.highlighted && lhs.actionText == rhs.actionText
+        && lhs.wantsAccent == rhs.wantsAccent
+    }
+  }
+}
+
 /// Rows whose inputs are unchanged skip re-rendering when the list updates (their observed model state still updates
 /// them).
 extension LazySearchRow: Equatable {
@@ -501,32 +560,18 @@ private struct BarKeycap: View {
   /// How tall the key's side shows under its top: the travel a press takes up.
   private static let travel: CGFloat = 2
 
-  private var symbol: String? {
-    switch token {
-    case "command", "⌘": return "command"
-    case "option", "⌥": return "option"
-    case "shift", "⇧": return "shift"
-    case "control", "⌃": return "control"
-    case "\r", "return": return "return"
-    case "\u{7F}", "delete": return "delete.left"
-    case "→", "\u{F703}": return "arrow.right"
-    case "←", "\u{F702}": return "arrow.left"
-    case "↑", "\u{F700}": return "arrow.up"
-    case "↓", "\u{F701}": return "arrow.down"
-    case "function": return "globe"
-    default: return nil
-    }
-  }
+  /// The shared key table (`KeyGlyph`): a saved "arrow.right" draws a right arrow, never the name.
+  private var face: KeyGlyph.Face { KeyGlyph.face(for: token) }
 
   var body: some View {
     let dark = colorScheme == .dark
     let top = RoundedRectangle(cornerRadius: 5, style: .continuous)
     Group {
-      if let symbol {
+      switch face {
+      case .symbol(let symbol):
         Image(systemName: symbol).font(.system(size: 10, weight: .semibold))
-      } else {
-        Text(token == "\t" ? "tab" : token.count == 1 ? token.uppercased() : token)
-          .font(.system(size: 11, weight: .medium, design: .rounded))
+      case .text(let text):
+        Text(text).font(.system(size: 11, weight: .medium, design: .rounded))
       }
     }
     .foregroundStyle(emphasized ? Color.primary.opacity(0.85) : Color.secondary)

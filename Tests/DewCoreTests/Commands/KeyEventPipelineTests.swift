@@ -1521,6 +1521,36 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(env.keyboard.modifierLockGestureCount, before + 1)
   }
 
+  /// Two quick ⌥⌫ (or ⌘⌫) in Lazy Search: the second press isn't a double-tap of the modifier, which would lock ⌥
+  /// Replace.
+  func testAModifierPressedWithAKeyIsNotATap() {
+    let field = KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: false))
+    let before = env.keyboard.modifierLockGestureCount
+    flags(.command)
+    _ = pipeline.handleKeyDown(event(.keyDown, keyCode: 51, characters: "\u{7F}", flags: .command), snapshot: field)
+    flags([])
+    flags(.command)
+    XCTAssertFalse(env.keyboard.modifiersDoubleTapped, "⌘⌫ then ⌘ again")
+    _ = pipeline.handleKeyDown(event(.keyDown, keyCode: 51, characters: "\u{7F}", flags: .command), snapshot: field)
+    flags([])
+    XCTAssertEqual(env.keyboard.modifierLockGestureCount, before, "nothing locks")
+    // ⌥ tap, a letter, ⌥ again: not a double-tap either.
+    flags(.option)
+    flags([])
+    _ = pipeline.handleKeyDown(down("a"), snapshot: field)
+    flags(.option)
+    XCTAssertFalse(env.keyboard.modifiersDoubleTapped)
+    flags([])
+    // A clean double-tap still locks, also after ↓ (its event carries fn) to reach a row.
+    _ = pipeline.handleKeyDown(arrowDown(KeyCode.downArrow), snapshot: field)
+    flags(.command)
+    flags([])
+    flags(.command)
+    XCTAssertTrue(env.keyboard.modifiersDoubleTapped)
+    XCTAssertEqual(env.keyboard.modifierLockGestureCount, before + 1)
+    flags([])
+  }
+
   func testLongPressModifierIsALockGesture() async throws {
     let before = env.keyboard.modifierLockGestureCount
     flags(.shift)

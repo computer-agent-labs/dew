@@ -186,8 +186,8 @@ struct LazySearchOptionsBuilder {
     }
     if let answer = model.localAnswer {
       sections.insert(section("Answer", [LazySearchOption(
-        id: "Answer|answer", action: .copyAnswer(answer.copyText), title: answer.value, subtitle: "– \(answer.question)",
-        icon: .symbol("equal"))]), at: Self.promotedIndex(sections.filter { $0.title != "Dew Agent" }))
+        id: "Answer|answer", action: .copyAnswer(answer.copyText), title: answer.value, subtitle: answer.question,
+        icon: .symbol(answer.symbol), style: .answer)]), at: Self.promotedIndex(sections.filter { $0.title != "Dew Agent" }))
     }
     let reports = matchingReports(LazySearchRanking.topHitTerms(text))
     if !reports.isEmpty { sections.append(section("Your reports", reports)) }
@@ -1060,7 +1060,7 @@ struct LazySearchOptionsBuilder {
     if model.keepsPageText {
       // Hindsight: pages whose words match, under the ones found by title or address (once each).
       let shown = Set(groups.flatMap { $0.1.map { visits[$0.payload].url } })
-      let rows = model.keptHits.filter { !shown.contains($0.url) }.map { hit in
+      let rows = model.keptHits.filter { !shown.contains($0.url) && !model.removedPageURLs.contains($0.url) }.map { hit in
         let site = Self.historySite(hit.url)
         return LazySearchOption(id: LazySearchModel.keptRowIDPrefix + hit.url.absoluteString, action: .historyVisit(url: hit.url), title: hit.title.isEmpty ? site : hit.title,
                                 subtitle: hit.snippet.isEmpty ? site : hit.snippet, icon: Self.pageIcon(favicon: nil, page: hit.url),
@@ -1080,7 +1080,10 @@ struct LazySearchOptionsBuilder {
   /// Pages with every word come first, then pages with some.
   private func readSection(shown: Set<URL>) -> LazySearchSection? {
     guard model.filterValue == nil, model.keepsPageText, model.keptSearchLimit != nil else { return nil }
-    let rows = model.keptHits.filter { !shown.contains($0.url) }.prefix(LazySearchModel.readLimit).map { hit in
+    // A page removed with ⌘⌫ or its ✕ leaves here too: Hindsight still has its words, and the row stayed (⌘⌫ took the key
+    // and nothing left).
+    let rows = model.keptHits.filter { !shown.contains($0.url) && !model.removedPageURLs.contains($0.url) }
+      .prefix(LazySearchModel.readLimit).map { hit in
       let site = Self.historySite(hit.url)
       return LazySearchOption(
         id: "\(LazySearchModel.readSectionTitle)|\(hit.url.absoluteString)", action: .historyVisit(url: hit.url),

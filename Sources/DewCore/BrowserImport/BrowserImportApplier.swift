@@ -117,6 +117,7 @@ public struct BrowserImportApplier {
       summary.lockedPages += workspace.tabs.filter(\.locked).count
       summary.sidePages += workspace.tabs.filter(\.displayInSideView).count
       summary.folders += workspace.folders.count
+      summary.sources[workspace.id] = ImportSourcesStore.label(for: workspace.title, browser: payload.browser.displayName)
     }
     summary.workspaces = created.count
     // Only folders whose workspace came in (one already imported was left out, and its folder with it).

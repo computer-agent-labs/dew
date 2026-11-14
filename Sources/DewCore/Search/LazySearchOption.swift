@@ -129,6 +129,9 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
     /// "From pages you read" (Hindsight in the default mode): two lines, the title and site, then the passage around the
     /// words (`LazySearchOption.passage`) with them marked; when it was read at the end.
     case passage
+    /// An answer worked out on the Mac (`LazySearchLocalAnswer`): its kind's glyph, what it answers small and muted, and
+    /// the answer large and bold at the end, as Spotlight and Raycast show a sum.
+    case answer
     public var keycapSize: Double { self == .command ? 18 : 15 }
   }
 

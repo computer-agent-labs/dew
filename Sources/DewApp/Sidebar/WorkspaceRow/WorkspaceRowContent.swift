@@ -22,12 +22,12 @@ enum WorkspaceRowSlots {
 
   /// The regular workspaces in the row's order (a dragged tile at its projected place).
   @MainActor static func regular(_ app: AppState) -> [Workspace] {
-    let regular = app.library.visibleWorkspaces.filter { !$0.isSpecial }
+    let regular = app.drawnWorkspaces.filter { !$0.isSpecial }
     return app.sidebar.workspaceDrag?.projected(regular) ?? regular
   }
 
   @MainActor static func special(_ app: AppState) -> [Workspace] {
-    app.library.visibleWorkspaces.filter(\.isSpecial)
+    app.drawnWorkspaces.filter(\.isSpecial)
   }
 
   /// Where the tiles go across `width` (`WorkspaceGridPlan`).
@@ -37,13 +37,13 @@ enum WorkspaceRowSlots {
   }
 
   @MainActor static func byID(_ app: AppState) -> [UUID: Workspace] {
-    Dictionary(app.library.visibleWorkspaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    Dictionary(app.drawnWorkspaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
   }
 
-  /// ⌘1…⌘9 go to the first nine visible workspaces, specials included (`BrowserActions.goToWorkspace(number:)`).
+  /// ⌘1…⌘9 go to the first nine workspaces this window draws, specials included (`numberedWorkspaceIDs`).
   @MainActor static func numbers(_ app: AppState) -> [UUID: Int] {
     var out: [UUID: Int] = [:]
-    for (i, ws) in app.library.visibleWorkspaces.prefix(9).enumerated() { out[ws.id] = i + 1 }
+    for (i, ws) in app.drawnWorkspaces.prefix(9).enumerated() { out[ws.id] = i + 1 }
     return out
   }
 }

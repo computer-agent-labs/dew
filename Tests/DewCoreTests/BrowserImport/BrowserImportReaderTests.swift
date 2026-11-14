@@ -649,6 +649,81 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(try ChromiumImportReader.extensions(profile: fixture.url(profile)).map(\.id), [webStore, unpackedish])
   }
 
+  /// Extensions loaded from a folder ("Load unpacked", location 4) aren't under `Extensions/`: they come from the settings'
+  /// entry and its folder, after the store's, with `folder` set. Left out: a folder gone, a theme, a command-line load
+  /// (location 8), one pending removal, and one whose id the store's list already has (a copied `key`).
+  func testExtensionsFromFoldersComeFromTheirSettingsAndFolder() throws {
+    let profile = "Library/Application Support/Google/Chrome/Default"
+    let store = String(repeating: "a", count: 32), tool = String(repeating: "b", count: 32), off = String(repeating: "c", count: 32)
+    let gone = String(repeating: "d", count: 32), theme = String(repeating: "e", count: 32), commandLine = String(repeating: "f", count: 32)
+    let removed = String(repeating: "g", count: 32)
+    try fixture.writeJSON(["name": "Store one", "version": "1", "update_url": "https://clients2.google.com/service/update2/crx"],
+                          to: "\(profile)/Extensions/\(store)/1_0/manifest.json")
+    func folder(_ name: String, _ manifest: [String: Any]) throws -> String {
+      try fixture.writeJSON(manifest, to: "Developer/\(name)/manifest.json")
+      return fixture.url("Developer/\(name)").path
+    }
+    let toolPath = try folder("tool", ["name": "__MSG_appName__", "default_locale": "en", "version": "0.1", "manifest_version": 3,
+                                       "key": "MIIB", "permissions": ["storage", "nativeMessaging"],
+                                       "host_permissions": ["https://*.example.com/*"]])
+    try fixture.writeJSON(["appName": ["message": "Dev Tool"]], to: "Developer/tool/_locales/en/messages.json")
+    let offPath = try folder("off", ["name": "Another Tool", "version": "1"])
+    let themePath = try folder("theme", ["name": "A Theme", "version": "1", "theme": [:] as [String: Any]])
+    let storeCopyPath = try folder("store-copy", ["name": "Store one (dev)", "version": "2"])
+    let commandLinePath = try folder("cli", ["name": "CLI", "version": "1"])
+    try fixture.writeJSON(["extensions": ["settings": [
+      store: ["location": 1],
+      tool: ["location": 4, "path": toolPath, "disable_reasons": [] as [Int]],
+      off: ["location": 4, "path": offPath, "disable_reasons": [1]],
+      gone: ["location": 4, "path": fixture.url("Developer/gone").path],
+      theme: ["location": 4, "path": themePath],
+      commandLine: ["location": 8, "path": commandLinePath],
+      removed: ["location": 4, "path": offPath, "state": 2],
+    ]]], to: "\(profile)/Secure Preferences")
+    // The store build's key copied into a dev folder: the same id as the store's install, which wins.
+    try fixture.writeJSON(["extensions": ["settings": [store: ["location": 4, "path": storeCopyPath]]]], to: "\(profile)/Preferences")
+    let found = try ChromiumImportReader.extensions(profile: fixture.url(profile))
+    XCTAssertEqual(found.map(\.id), [store, off, tool], "the store's, then the folders' by name")
+    XCTAssertEqual(found.map(\.isFromFolder), [false, true, true])
+    XCTAssertEqual(found.map(\.name), ["Store one", "Another Tool", "Dev Tool"])
+    XCTAssertEqual(found.map(\.isEnabled), [true, false, true])
+    XCTAssertEqual(found.last?.folder?.path, toolPath)
+    let manifest = try XCTUnwrap(found.last?.manifest)
+    XCTAssertEqual(ExtensionPermissionMessages.lines(forManifest: manifest),
+                   ["Read and change your data on all example.com sites", "Communicate with cooperating native applications"])
+  }
+
+  /// A profile with no `Extensions/` folder still brings its extensions from folders; with neither it's not found.
+  func testExtensionsFromFoldersWithoutAnExtensionsFolder() throws {
+    let profile = "Library/Application Support/Google/Chrome/Default"
+    let tool = String(repeating: "b", count: 32)
+    try fixture.writeJSON(["name": "Dev Tool", "version": "1"], to: "Developer/tool/manifest.json")
+    try fixture.writeJSON(["extensions": ["settings": [:] as [String: Any]]], to: "\(profile)/Preferences")
+    XCTAssertThrowsError(try ChromiumImportReader.extensions(profile: fixture.url(profile)))
+    try fixture.writeJSON(["extensions": ["settings": [tool: ["location": 4, "path": fixture.url("Developer/tool").path]]]],
+                          to: "\(profile)/Preferences")
+    XCTAssertEqual(try ChromiumImportReader.extensions(profile: fixture.url(profile)).map(\.id), [tool])
+  }
+
+  /// The browser list counts without opening any extension's folder (macOS would ask for one in Documents as the list
+  /// opens): the store's when there are any, else the folders' entries, even for a folder that isn't there.
+  func testTheListCountsWithoutOpeningFolders() throws {
+    try fixture.makeChrome()
+    let profile = "Library/Application Support/Google/Chrome/Default"
+    try FileManager.default.removeItem(at: fixture.url("\(profile)/Extensions/\(BrowserImportFixtureHome.extensionID)"))
+    let store = String(repeating: "a", count: 32), tool = String(repeating: "b", count: 32), other = String(repeating: "c", count: 32)
+    let nowhere = fixture.url("Documents/not-here").path
+    try fixture.writeJSON(["extensions": ["settings": [
+      tool: ["location": 4, "path": nowhere], other: ["location": 4, "path": nowhere + "-2"],
+    ]]], to: "\(profile)/Preferences")
+    XCTAssertEqual(try ChromiumImportReader.extensionCount(profile: fixture.url(profile)), 2, "no store ones: the folders' entries")
+    XCTAssertNotNil(importer().scan(browser: .chrome, counting: false).counts[.extensions], "the list offers them")
+    XCTAssertEqual(try ChromiumImportReader.extensions(profile: fixture.url(profile)).count, 0, "the import reads the folders: none there")
+    try fixture.writeJSON(["name": "Store one", "version": "1", "update_url": "https://clients2.google.com/service/update2/crx"],
+                          to: "\(profile)/Extensions/\(store)/1_0/manifest.json")
+    XCTAssertEqual(try ChromiumImportReader.extensionCount(profile: fixture.url(profile)), 1, "the store's, as the setup's row counts")
+  }
+
   func testSafariMissingDataIsReportedPerType() {
     let payload = importer().read(browser: .safari, profile: nil, types: [.history, .extensions], now: now)
     XCTAssertTrue(payload.succeeded.isEmpty)
