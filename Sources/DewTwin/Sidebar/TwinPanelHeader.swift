@@ -19,9 +19,12 @@ final class TwinPanelHeader: NSView {
   private var minX: CGFloat = 0
   var layoutMotion: Animation?
   /// Fading out (the panel locked into the docked column): no clicks, no hover, not in the accessibility tree.
-  var isHiddenWhenOut = false {
-    didSet { setAccessibilityElement(!isHiddenWhenOut); for view in subviews { view.setAccessibilityElement(!isHiddenWhenOut) } }
-  }
+  var isHiddenWhenOut = false
+
+  /// No element of its own, as today's header isn't (its controls sit straight in the window's tree); while it's out,
+  /// none of them either, the zoom light's system button included.
+  override func isAccessibilityElement() -> Bool { false }
+  override func accessibilityChildren() -> [Any]? { isHiddenWhenOut ? [] : super.accessibilityChildren() }
 
   init(app: AppState) {
     self.app = app

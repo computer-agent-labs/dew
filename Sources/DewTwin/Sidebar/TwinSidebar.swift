@@ -18,6 +18,15 @@ import DewCore
 /// (`TwinStub`; their room is kept).
 @MainActor
 final class TwinSidebar: NSView {
+  /// Its controls are in the accessibility tree only while it shows (`place`).
+  private var accessibilityShown = false
+  override func isAccessibilityElement() -> Bool { false }
+  /// Nothing from the page list either (its tables, the pinned New Page row's and stuck labels' copies): today's tree shows
+  /// no page list.
+  override func accessibilityChildren() -> [Any]? {
+    guard accessibilityShown else { return [] }
+    return super.accessibilityChildren()?.filter { !((($0 as? NSView)?.isDescendant(of: list)) ?? false) }
+  }
   private let app: AppState
   private let controller: TabListController
   private let list: TabListContainerView
@@ -226,7 +235,9 @@ final class TwinSidebar: NSView {
       panelShadow.show([TwinCardShadow.Card(rect: local, cornerRadius: radius, coverRadius: radius)], animation: motion)
     }
     isHidden = false
-    setAccessibilityElement(shown)
+    // Today's sidebar is no element of its own: its controls sit straight in the window's tree;
+    // slid away, it shows none.
+    accessibilityShown = shown
     // `onChange(of: shown)`.
     if wasShown != shown {
       if !shown {
@@ -503,6 +514,8 @@ final class TwinSidebar: NSView {
     // Today's sidebar shows no table to accessibility: the table, its rows and cells leave the tree, their texts and buttons
     // stay reachable.
     table.flattensAccessibility = true
+    // No scroll area either: today's tree has none.
+    scroll.setAccessibilityElement(false)
     table.wantsLayer = true
     table.headerView = nil
     table.backgroundColor = .clear

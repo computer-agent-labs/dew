@@ -6,17 +6,15 @@ import DewCore
 final class TabListNSTableView: NSTableView {
   override var acceptsFirstResponder: Bool { false }
 
-  /// The table, its rows and its cells out of the accessibility tree, their texts and buttons reachable straight from the
-  /// sidebar: the AppKit twin sets it, as today's sidebar shows no table. Off here, so today's tree is unchanged.
+  /// The table, its rows and its cells out of the accessibility tree, with nothing of theirs handed up: the AppKit twin sets
+  /// it, as today's sidebar shows no page list. Off here, so today's tree is unchanged.
   var flattensAccessibility = false
   override func isAccessibilityElement() -> Bool { flattensAccessibility ? false : super.isAccessibilityElement() }
-  /// Flattened: only the rows on screen (themselves out of the tree, so their contents come up), not AppKit's column
-  /// elements, which an ignored table would hand up too.
+  /// Flattened: no children, as today's tree shows no page list; not AppKit's column elements
+  /// either, which an ignored table would hand up.
   override func accessibilityChildren() -> [Any]? {
     guard flattensAccessibility else { return super.accessibilityChildren() }
-    let shown = rows(in: visibleRect)
-    guard shown.length > 0 else { return [] }
-    return (shown.location..<(shown.location + shown.length)).compactMap { rowView(atRow: $0, makeIfNecessary: false) }
+    return []
   }
 
   /// Right-click where there's no page, folder or divider (a section's label, the New Page row, a drop area): New Page,
