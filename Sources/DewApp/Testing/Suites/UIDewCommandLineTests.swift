@@ -1324,7 +1324,7 @@ extension UISuites {
   /// How many times WindowServer gave this Dew the keyboard since `start` (its `StealKeyFocus…` "key thief updated
   /// <connection> <ASN> (Dew)" lines: the ASN, as other runs' Dews may be up too), and whether it went back after (a later "key thief updated 0" or another app's); nil when its log can't be
   /// read.
-  nonisolated static func keyboard(since start: Date) async -> (taken: Int, back: Bool)? {
+  nonisolated static func keyboard(since start: Date) async -> (taken: Int, back: Bool, format: String)? {
     // The log takes a moment to have it.
     try? await Task.sleep(for: .seconds(1))
     guard let asn = await asn() else { return nil }
@@ -1333,8 +1333,9 @@ extension UISuites {
     formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
     let log = Process()
     log.executableURL = URL(fileURLWithPath: "/usr/bin/log")
-    log.arguments = ["show", "--style", "compact", "--start", formatter.string(from: start.addingTimeInterval(-2)),
-                     "--predicate", "process == \"WindowServer\" AND eventMessage CONTAINS \"key thief updated\""]
+    // --info: macOS 15 logs it at the info level only (KeyFocusLog).
+    log.arguments = ["show", "--info", "--style", "compact", "--start", formatter.string(from: start.addingTimeInterval(-2)),
+                     "--predicate", KeyFocusLog.predicate]
     let out = FileManager.default.temporaryDirectory.appendingPathComponent("dew-keythief-\(UUID().uuidString)")
     FileManager.default.createFile(atPath: out.path, contents: nil)
     defer { try? FileManager.default.removeItem(at: out) }
@@ -1347,23 +1348,22 @@ extension UISuites {
     }
     try? handle.close()
     guard status == 0, let text = try? String(contentsOf: out, encoding: .utf8) else { return nil }
-    // The thief is on a line of its own, after the message's first line, which has the time. That time is cut to the
-    // millisecond, and a menu takes the keyboard within the millisecond `start` was taken in: compared in whole
-    // milliseconds, `start` rounded down (LogLineTime), or that line reads as before it (taken: 0 on a test Mac,
-    // 2026-11-13, with WindowServer's line there).
-    let times = LogLineTime()
-    let from = LogLineTime.milliseconds(start, rounding: .down)
-    var at: Int?
-    var taken = 0
-    var back = true
-    for line in text.split(separator: "\n") {
-      if let time = times.milliseconds(ofLine: line) { at = time }
-      guard let at, at >= from, line.hasPrefix("} for reason: key thief updated") else { continue }
-      let ours = line.contains(" \(asn) (")
-      if ours { taken += 1 }
-      back = !ours
-    }
-    return (taken, back)
+    // The log's times are cut to the millisecond, and a menu takes the keyboard within the millisecond `start` was taken
+    // in: compared in whole milliseconds, `start` rounded down (LogLineTime), or that line reads as before it (taken: 0
+    // on a test Mac, 2026-11-13, with WindowServer's line there).
+    let tally = KeyFocusLog.tally(text, asn: asn, connection: windowServerConnection(),
+                                  from: LogLineTime.milliseconds(start, rounding: .down))
+    return (tally.taken, tally.back, tally.format)
+  }
+
+  /// This process's main WindowServer connection, in hex as WindowServer's log writes it ("3c707"): how macOS 15's
+  /// key-focus lines name the app (KeyFocusLog). SkyLight's SLSMainConnectionID (CGSMainConnectionID), as E2EBackground
+  /// reaches it; nil when it can't be had.
+  nonisolated static func windowServerConnection() -> String? {
+    guard let sky = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW),
+          let symbol = dlsym(sky, "SLSMainConnectionID") else { return nil }
+    let id = unsafeBitCast(symbol, to: (@convention(c) () -> Int32).self)()
+    return id > 0 ? String(id, radix: 16) : nil
   }
 
   /// This process's ASN as WindowServer's log writes it ("0x0-0x676676"), from `lsappinfo`.
