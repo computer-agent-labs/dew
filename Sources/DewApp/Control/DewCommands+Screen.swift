@@ -64,7 +64,8 @@ extension DewCommands {
   }
 
   /// Through `dew mcp`, no window picture while it shows the person's reading (`personsReading`). Synchronous: called
-  /// right before the capture and again right after it, with nothing awaited in between.
+  /// before the capture and again right after the picture is taken, in the same main-actor turn as it (the redraw and
+  /// other awaits come before), so what opened meanwhile drops the picture.
   func refuseOverPersonsReading(_ window: NSWindow) throws {
     guard Self.forAgentTool, let state = windowState(of: window), let shown = Self.personsReading(in: state) else { return }
     throw Failure("""
