@@ -381,6 +381,7 @@ final class TwinTabRow: NSView {
 
   private func readState() {
     _ = pill
+    _ = tab.isNativePage // the load fill, the icon's look and "loaded" (a page that turns into a dew:// page)
     _ = tab.titleForTabRow
     _ = tab.liveState.pageReport?.title
     _ = tab.liveState.loadState
@@ -445,7 +446,7 @@ final class TwinTabRow: NSView {
     let pillRect = CGRect(x: leading, y: 2, width: max(0, bounds.width - leading), height: Metrics.tabPillHeight)
     fill.frame = bounds
     // The fill grows with the shown page's loading (`acceleratedGrowth(displayedLoadProgress)`), on an interactive spring.
-    let progress = isHighlighted && !tab.isNewPage ? tab.liveState.displayedLoadProgress : 1
+    let progress = isHighlighted && !tab.isNativePage ? tab.liveState.displayedLoadProgress : 1
     let grown = CGRect(x: pillRect.minX, y: pillRect.minY, width: pillRect.width * (progress * progress + 0.3) / 1.3, height: pillRect.height)
     let path = TwinShapes.continuous(grown, radius: Metrics.tabRowCornerRadius)
     if lastProgress != nil, lastProgress != progress, lastPill == pillRect {
@@ -483,7 +484,7 @@ final class TwinTabRow: NSView {
     for button in [moreButton, lockButton, doneButton, audioButton, miniButton] where dragged { button.isHidden = true }
     // The title: 13 pt, 5 pt after the slot; dimmed to 70 % once loaded unless it's the shown page; italic for a page
     // that closes by itself or a new page.
-    let loaded = tab.isNewPage || tab.liveState.loadState != .notLoaded
+    let loaded = tab.isNativePage || tab.liveState.loadState != .notLoaded
     let italic = !tab.locked && tab.isNewPage
     title.font = italic ? NSFontManager.shared.convert(.systemFont(ofSize: 13), toHaveTrait: .italicFontMask) : .systemFont(ofSize: 13)
     title.stringValue = tab.liveState.pageReport?.title ?? tab.titleForTabRow
@@ -579,7 +580,7 @@ final class TwinTabRow: NSView {
   /// the row is the shown page. Faded: 35 % and saturation 0.2, else 1.1; the change eases over 0.5 s.
   private func layoutFaviconLook() {
     let notLoaded = tab.liveState.loadState == .notLoaded
-    let active = !app.preferences.onlyColorLoadedTabIcons || isHighlighted || (!notLoaded && !tab.isNewPage)
+    let active = !app.preferences.onlyColorLoadedTabIcons || isHighlighted || (!notLoaded && !tab.isNativePage)
     guard active != faviconActive, let layer = favicon.layer else { return }
     let first = faviconActive == nil
     faviconActive = active

@@ -92,7 +92,8 @@ final class TwinTitlePill: NSView {
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
     }
     for view in ([titleGroup, back, forward, reload, copyLink, summary, translator, pip, passwords, incognitoTag, focusHost] as [NSView?]).compactMap { $0 } { addSubview(view) }
-    pip.action = { [weak self] in if let self, let tab = self.tab { self.app.runtime.browser(for: tab)?.togglePictureInPicture() } }
+    // `app.togglePictureInPicture(of:)`: from a page's full screen it waits for the page to leave it first.
+    pip.action = { [weak self] in if let self, let tab = self.tab { self.app.togglePictureInPicture(of: tab) } }
     passwords.action = { [weak self] in if let self, let tab = self.tab { self.app.passwords?.keyButtonAction(tabID: tab.id) } }
     focusIndicator.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(focusIndicator)
@@ -195,7 +196,7 @@ final class TwinTitlePill: NSView {
     _ = tab.workspace?.title
     _ = tab.workspace?.workspaceIcon
     _ = tab.liveState.pageReport == nil
-    _ = tab.isNewPage
+    _ = tab.isNativePage
     _ = app.backend?.ai.isOn(.summaries)
     _ = tab.liveState.hasVideo
     _ = tab.liveState.isInPictureInPicture
@@ -210,7 +211,7 @@ final class TwinTitlePill: NSView {
   /// report, or a page with summaries on.
   private var showsSummary: Bool {
     guard !miniWindow, let tab, !app.runtime.isPrivate(tab) else { return false }
-    return tab.liveState.pageReport != nil || (!tab.isNewPage && app.backend?.ai.isOn(.summaries) != false)
+    return tab.liveState.pageReport != nil || (!tab.isNativePage && app.backend?.ai.isOn(.summaries) != false)
   }
 
   /// `showsWorkspace, miniWindow || (leftPanelFloatingEnabled && focusModeCache != true)`: not because focus mode floated

@@ -15,7 +15,7 @@ import DewCore
 ///
 /// A tile dragged 10 pt is picked up (its place an empty tile, the others making room over 0.1 s).
 ///
-/// The corner badges (the hat and glasses), the unread glow and dot, a workspace open in another window sunk.
+/// The corner badges (the bolt, the hat and glasses), the unread glow and dot, a workspace open in another window sunk.
 ///
 /// The regular tiles and the "+" scroll in the column above the special ones (no scroller), its frames clipped to the
 /// visible part for drops; a tile's name (and its ⌘ number's keys) in a tooltip on its right.
@@ -44,15 +44,16 @@ final class TwinWorkspaceColumn: NSView {
     plus.action = { [weak app] in app?.actions.createWorkspace(title: "", icon: "", editTitle: true) }
     plusTip = TwinToolTip(on: plus, app: app, side: .trailing) { [weak self] in
       guard let self else { return [] }
-      let has = self.app.library.visibleWorkspaces.contains { !$0.isSpecial }
+      let has = self.app.drawnWorkspaces.contains { !$0.isSpecial }
       return [DewToolTip("\(has ? "New" : "Create your first") workspace", shortcut: self.app.keycaps(.createWorkspace))]
     }
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
-      _ = self.app.library.visibleWorkspaces.map(\.id)
+      // `app.drawnWorkspaces`: all but a "+" placeholder another window shows.
+      _ = self.app.drawnWorkspaces.map(\.id)
       _ = self.app.currentWorkspace?.id
       _ = self.app.sidebar.showWorkspaceNumbers
-      _ = self.app.sidebar.workspaceDrag.map { $0.projected(self.app.library.visibleWorkspaces.filter { !$0.isSpecial }).map(\.id) }
+      _ = self.app.sidebar.workspaceDrag.map { $0.projected(self.app.drawnWorkspaces.filter { !$0.isSpecial }).map(\.id) }
       _ = self.app.sidebar.workspaceDrag?.draggingWorkspace.id
       _ = self.app.layout.sidebarVisible
     }, changed: { [weak self] _ in self?.needsLayout = true })
@@ -68,7 +69,8 @@ final class TwinWorkspaceColumn: NSView {
 
   override func layout() {
     super.layout()
-    let visible = app.library.visibleWorkspaces
+    // The workspaces this window's sidebar draws (`app.drawnWorkspaces`, today's `WorkspaceListView`).
+    let visible = app.drawnWorkspaces
     // While a tile is dragged, the column as it would be with the tile at its place.
     let unprojected = visible.filter { !$0.isSpecial }
     let regular = app.sidebar.workspaceDrag?.projected(unprojected) ?? unprojected
@@ -114,9 +116,9 @@ final class TwinWorkspaceColumn: NSView {
       TwinLayerMotion.set(plus, frame: CGRect(x: 3, y: y + 3 + 1, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize),
                           animation: motion)
       plus.palette = app.palette
-      plus.pulse = regular.isEmpty
+      plus.pulse = unprojected.isEmpty // `hasWorkspaces: !regular.isEmpty`, before the drag projects it
       // `.pulsing(pulse && sidebarShown)`: only while the sidebar shows.
-      plus.pulsing = regular.isEmpty && app.layout.sidebarVisible
+      plus.pulsing = unprojected.isEmpty && app.layout.sidebarVisible
       plus.needsLayout = true
     }
     // The scrolling part: from the top to the special tiles (7 pt over the bottom), as tall as its tiles or the room.
@@ -172,7 +174,7 @@ final class TwinWorkspaceColumn: NSView {
     /// This tile is being dragged: its place an empty tile in the selection's colour at 40 %.
     var isPlaceholder = false { didSet { if isPlaceholder != oldValue { needsLayout = true } } }
     private var mouseDownPoint: CGPoint?
-    /// The top-right corner's badge (an incognito workspace's hat and glasses), its glow, the
+    /// The top-right corner's badge (an incognito workspace's hat and glasses, a quick workspace's bolt), its glow, the
     /// unread dot, and the icon's box (scaled with the badge's hover).
     private let iconBox = TwinStillLayer()
     private let corner = TwinStillLayer()
@@ -276,10 +278,10 @@ final class TwinWorkspaceColumn: NSView {
       if let number { badge.show(number, inCornerOf: bounds) }
     }
 
-    private enum CornerBadge { case incognito }
+    private enum CornerBadge { case bolt, incognito }
 
-    /// `WorkspaceTileView.cornerBadge`: the hat and glasses on an incognito workspace (none when its icon is them). (Quick
-    /// workspaces' bolt went with them: Quick is one inbox, its icon the bolt.)
+    /// `WorkspaceTileView.cornerBadge`: the hat and glasses on an incognito workspace (none when its icon is them), else
+    /// the bolt on a quick workspace once it has a page.
     private var cornerBadge: CornerBadge? {
       if workspace.isPrivate { return workspace.icon == Workspace.incognitoIcon ? nil : .incognito }
       return nil
@@ -313,6 +315,10 @@ final class TwinWorkspaceColumn: NSView {
       let image: CGImage?
       let size: CGSize
       switch badge {
+      case .bolt:
+        let drawn = TwinSymbols.image("bolt.fill", pointSize: 8, color: ink, appearance: appearance, scale: scale)
+        image = drawn?.image
+        size = drawn?.size ?? .zero
       case .incognito:
         let drawn = DewImage.nsImage(named: DewSymbol.incognito.rawValue).flatMap { Self.tint($0, ink, pointSize: 9, appearance: appearance, scale: scale) }
         image = drawn?.0
@@ -329,7 +335,7 @@ final class TwinWorkspaceColumn: NSView {
       corner.shadowOpacity = 1
       corner.shadowRadius = 1
       corner.shadowOffset = .zero
-      let glows = false   // only the bolt glowed
+      let glows = badge == .bolt
       for (l, radius, amount) in [(cornerGlow, CGFloat(2), glows ? (selected ? 0.8 : hovered ? 0.4 : 0) : 0),
                                   (cornerHalo, CGFloat(5), glows && lit ? 0.3 : 0)] {
         l.shadowColor = app.palette.accent.cgColor(in: appearance)
