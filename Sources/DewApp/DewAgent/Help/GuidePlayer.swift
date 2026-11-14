@@ -49,6 +49,11 @@ final class GuidePlayer {
   var isPlaying: Bool { guide != nil }
   /// The last card says Done.
   var isFinishing: Bool { isPlaying && card.finished }
+  /// What the card says now (read by the E2E tests).
+  var cardNote: String { card.note }
+  /// The step is being passed because it was already so ("This page is already locked"): if that stops being so before
+  /// it moves on (a click on the lock unlocked the page), the step is back on.
+  private var passingAsAlready = false
 
   /// The person's keys for a command, as notes show them ("⌥⌘S"); nil when it has none.
   static func keys(_ id: CommandID, env: CommandEnvironment?) -> String? { env?.shortcuts.glyphs(for: id) }
@@ -124,6 +129,7 @@ final class GuidePlayer {
     doneAt = nil
     missingSince = nil
     sawCommandBar = false
+    passingAsAlready = false
     let step = guide.steps[index]
     card.index = index
     card.finished = false
@@ -138,6 +144,7 @@ final class GuidePlayer {
     let alreadyLocked = condition == .pageLocked && before.frontPageLocked
     if let condition, alreadyLocked || before.alreadyDone(condition, isShown: { self.locate($0) != nil }) {
       start = before
+      passingAsAlready = alreadyLocked
       if let already = step.already { card.note = Guide.note(already) { Self.keys(CommandID($0), env: env) } }
       card.done = true
       // Long enough to read a note that says it's already so.
@@ -184,6 +191,14 @@ final class GuidePlayer {
       return
     }
     let step = guide.steps[stepIndex]
+    // The page was unlocked while the card said it was already locked: the lock step is back, waiting for a lock.
+    if passingAsAlready, let env, !(app.mainPaneTab?.locked ?? false) {
+      passingAsAlready = false
+      doneAt = nil
+      card.done = false
+      card.note = Guide.note(step.note) { Self.keys(CommandID($0), env: env) }
+      start = state()
+    }
     if let doneAt {
       if Date().timeIntervalSince(doneAt) > 0.6 { next() }
       else { draw(step) }
