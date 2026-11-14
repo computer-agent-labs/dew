@@ -161,6 +161,9 @@ public final class MaxGlassWallpaperView: NSView {
   /// Measuring switch `opaquecontent`: the window keeps the system's background colour (opaque to WindowServer) and its
   /// root view says it covers the window, so AppKit has no background to paint behind it as a panel goes.
   public static private(set) var contentOpaque = false
+  /// The main window is opaque under the desktop picture: the command bar's host then reports itself opaque, so a close's
+  /// redraw stops at it (⌘K's late closes 8 of 36 → 1 of 36).
+  public static private(set) var windowOpaque = false
 
   /// A command panel is about to go (`ModalCenter`): the `panelclear` switch clears the window's colour for the close.
   public static let panelWillClose = Notification.Name("MaxGlassPanelWillClose")
@@ -341,6 +344,7 @@ public final class MaxGlassWallpaperView: NSView {
       backed = nowBacked
       let opaque = nowBacked && !MaxGlass.tests.contains("seethrough")
       window.isOpaque = opaque
+      Self.windowOpaque = opaque
       // Opaque to WindowServer, but no background colour for AppKit to paint under the content: the desktop layer
       // (or the plain frame) covers the window. With the system's window colour there, AppKit repainted it under a
       // panel as the panel went, in the same layout and commit, and the bar's close came 1-2 frames late
