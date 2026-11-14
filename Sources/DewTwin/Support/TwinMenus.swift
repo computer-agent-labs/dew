@@ -162,7 +162,7 @@ enum TwinTabRowMenu {
       })
     }
     items.append(.divider)
-    items.append(.button(tab.displayInSideView ? "Shift to Main area" : "Shift to Split screen",
+    items.append(.button(tab.displayInSideView ? "Shift to Main area" : "Shift to Side page",
                          systemImage: tab.displayInSideView ? "rectangle.lefthalf.inset.fill" : "rectangle.righthalf.inset.fill") {
       let toSide = !tab.displayInSideView
       for t in roots where t.displayInSideView != toSide { app.actions.toggleTabInSideView(t) }

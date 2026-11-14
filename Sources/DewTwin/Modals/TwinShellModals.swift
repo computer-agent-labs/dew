@@ -496,7 +496,7 @@ final class TwinPeekButtons: NSView {
       ("checkmark", "Close Peek", "peek.close", traditional ? keys(.closePeek) : keys(.closePopup), { [weak self] in self?.close?() }),
       ("arrow.up.left.and.arrow.down.right", "Keep as a page", "peek.keep",
        keys(.keepPopupAsPage, preferring: traditional ? Shortcut("o", .command) : nil), { [weak self] in self?.keep?() }),
-      ("rectangle.righthalf.inset.fill.arrow.right", "Send to split screen", "peek.sendToSide", keys(.sendPopupToSideView),
+      ("rectangle.righthalf.inset.fill.arrow.right", "Open as side page", "peek.sendToSide", keys(.sendPopupToSideView),
        { [weak self] in self?.sendToSide?() }),
       ("pip.exit", "Pop out to mini-window", "peek.popOut", keys(.sendPopupToMiniWindow), { [weak self] in self?.popOut?() }),
     ]
@@ -828,7 +828,7 @@ final class TwinPopupStack: NSView {
       toolTips = [
         TwinToolTip(on: done, app: app, text: { "Mark pop-up as done" }, side: .above),
         TwinToolTip(on: popOut, app: app, text: { "Pop out to mini-window" }, side: .above),
-        TwinToolTip(on: side, app: app, text: { "Send to split screen" }, side: .above),
+        TwinToolTip(on: side, app: app, text: { "Open as side page" }, side: .above),
       ]
       for tip in toolTips { tip.layer = .modal }
     }

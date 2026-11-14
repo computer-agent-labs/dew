@@ -138,7 +138,7 @@ final class TwinTopBar: NSView {
       },
       TwinToolTip(on: splitScreen, app: app) { [weak app] in
         guard let app else { return [] }
-        return [DewToolTip("\(app.rightPanel.showing ? "Close" : "Open") split screen", shortcut: app.keycaps(.toggleRightPanel))]
+        return [DewToolTip("\(app.rightPanel.showing ? "Close" : "Open") side page", shortcut: app.keycaps(.toggleRightPanel))]
       },
     ]
     // The left segment's under the floating panel or leaving: the panel's header has its own.

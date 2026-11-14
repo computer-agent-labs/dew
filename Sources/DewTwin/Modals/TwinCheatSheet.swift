@@ -18,7 +18,7 @@ final class TwinCheatSheet: NSView {
   private let expert = NSSwitch()
   private let split = NSSwitch()
   private let expertLabel = TwinLabel(labelWithString: "Expert Mode")
-  private let splitLabel = TwinLabel(labelWithString: "Split Screen")
+  private let splitLabel = TwinLabel(labelWithString: "Side Page")
   private let searchBox = NSView()
   private let searchIcon = NSImageView()
   private let search = NSTextField()
@@ -161,7 +161,7 @@ final class TwinCheatSheet: NSView {
       let keycapWidth: CGFloat = includeSplit ? 110 : 92
       var y: CGFloat = 0
       var rows = sections
-      if includeSplit { rows.insert(("Split Screen Shortcuts", [("Split Screen Action", ["shift"])]), at: 0) }
+      if includeSplit { rows.insert(("Side Page Shortcuts", [("Side Page Action", ["shift"])]), at: 0) }
       for (title, entries) in rows where !entries.isEmpty {
         let header = TwinLabel(labelWithString: title)
         header.font = .systemFont(ofSize: 13, weight: .medium)
@@ -186,9 +186,9 @@ final class TwinCheatSheet: NSView {
             TwinKeycap.image(key, poppedOut: true, size: 20, style: key == "shift" ? .secondary : .plain, filled: true,
                              palette: palette, appearance: appearance, scale: scale)
           }
-          // "Split Screen Action": ⇧ then " + key" (body, secondary).
+          // "Side Page Action": ⇧ then " + key" (body, secondary).
           var plusKey: TwinLabel?
-          if name == "Split Screen Action" {
+          if name == "Side Page Action" {
             drawn = Array(drawn.prefix(1))
             let text = TwinLabel(labelWithString: " + key")
             text.font = .systemFont(ofSize: 13)
