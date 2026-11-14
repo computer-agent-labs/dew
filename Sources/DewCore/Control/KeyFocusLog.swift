@@ -8,12 +8,13 @@ import Foundation
 ///   key focus to <private>` when the app takes it, `<connection>[ReleaseKeyFocusWithID]: releaseKeyFocus: …` when it
 ///   gives it back. The app is known by its WindowServer connection alone (its main connection, in hex as the log
 ///   writes it), seen in the macOS 15 VM, 2026-11-14.
-/// Where lines of the first kind are there, the second kind is ignored, so a system logging both counts a steal once.
+/// Each kind is counted apart and the larger count kept, so a steal logged both ways counts once and neither kind can hide
+/// one the other has; the keyboard is back only when both kinds say so.
 public enum KeyFocusLog {
   public struct Tally: Equatable, Sendable {
     public var taken: Int
     public var back: Bool
-    /// Which lines it came from: "key thief" (26 and later) or "key focus" (15).
+    /// Which kinds of line were there: "key thief" (26 and later), "key focus" (15), both, or "none".
     public var format: String
   }
 
@@ -26,26 +27,29 @@ public enum KeyFocusLog {
   public static func tally(_ text: String, asn: String, connection: String?, from: Int) -> Tally {
     let times = LogLineTime()
     var at: Int?
-    var thief = Tally(taken: 0, back: true, format: "key thief")
-    var focus = Tally(taken: 0, back: true, format: "key focus")
-    var thiefLines = 0
+    var thief = (taken: 0, back: true, lines: 0)
+    var focus = (taken: 0, back: true, lines: 0)
     for line in text.split(separator: "\n") {
       // A message's first line has its time; the thief is on a later line of the same message.
       if let time = times.milliseconds(ofLine: line) { at = time }
       guard let at, at >= from else { continue }
       if line.hasPrefix("} for reason: key thief updated") {
-        thiefLines += 1
+        thief.lines += 1
         let ours = line.contains(" \(asn) (")
         if ours { thief.taken += 1 }
         thief.back = !ours
       } else if let steal = line.range(of: "[StealKeyFocusReturningID]: Telling connection") {
+        focus.lines += 1
         let ours = connection.map { line[..<steal.lowerBound].hasSuffix(" \($0)") } ?? false
         if ours { focus.taken += 1 }
         focus.back = !ours
-      } else if let connection, line.contains(" \(connection)[ReleaseKeyFocusWithID]: releaseKeyFocus:") {
-        focus.back = true
+      } else if line.contains("[ReleaseKeyFocusWithID]: releaseKeyFocus:") {
+        focus.lines += 1
+        if let connection, line.contains(" \(connection)[ReleaseKeyFocusWithID]: releaseKeyFocus:") { focus.back = true }
       }
     }
-    return thiefLines > 0 || connection == nil ? thief : focus
+    let kinds = [thief.lines > 0 ? "key thief" : nil, focus.lines > 0 ? "key focus" : nil].compactMap { $0 }
+    return Tally(taken: max(thief.taken, focus.taken), back: thief.back && focus.back,
+                 format: kinds.isEmpty ? "none" : kinds.joined(separator: " + "))
   }
 }

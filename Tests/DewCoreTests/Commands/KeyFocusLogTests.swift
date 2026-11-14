@@ -37,8 +37,7 @@ final class KeyFocusLogTests: XCTestCase {
   func testMacOS15FocusLinesByConnection() {
     let t = KeyFocusLog.tally(focus, asn: "0x0-0x1", connection: "3c707", from: from("2026-11-14 09:58:06.000"))
     XCTAssertEqual(t, .init(taken: 1, back: true, format: "key focus"))
-    let open = KeyFocusLog.tally(String(focus.split(separator: "\n")[0]), asn: "0x0-0x1", connection: "3c707",
-                                 from: from("2026-11-14 09:58:06.000"))
+    let open = KeyFocusLog.tally(line(focus, 0), asn: "0x0-0x1", connection: "3c707", from: from("2026-11-14 09:58:06.000"))
     XCTAssertEqual(open, .init(taken: 1, back: false, format: "key focus"), "not given back yet")
     XCTAssertEqual(KeyFocusLog.tally(focus, asn: "0x0-0x1", connection: "2011f", from: from("2026-11-14 09:58:06.000")).taken, 0,
                    "another connection's steal")
@@ -46,14 +45,42 @@ final class KeyFocusLogTests: XCTestCase {
                    "no connection: 15's lines can't be told apart")
   }
 
-  func testThiefLinesWinOverFocusLines() {
+  func testAConnectionThatIsTheTailOfAnotherDoesntMatch() {
+    XCTAssertEqual(KeyFocusLog.tally(focus, asn: "0x0-0x1", connection: "c707", from: from("2026-11-14 09:58:06.000")).taken, 0)
+  }
+
+  func testAnotherConnectionsReleaseIsntTheKeyboardComingBack() {
+    let release = line(focus, 1).replacingOccurrences(of: "3c707[", with: "2011f[")
+    let t = KeyFocusLog.tally(line(focus, 0) + "\n" + release, asn: "0x0-0x1", connection: "3c707", from: from("2026-11-14 09:58:06.000"))
+    XCTAssertEqual(t, .init(taken: 1, back: false, format: "key focus"))
+  }
+
+  func testAnotherAppsStealAfterDewsGivesTheKeyboardBack() {
+    let other = line(focus, 0).replacingOccurrences(of: "09:58:06.009", with: "09:58:06.500").replacingOccurrences(of: "3c707[", with: "2011f[")
+    let t = KeyFocusLog.tally(line(focus, 0) + "\n" + other, asn: "0x0-0x1", connection: "3c707", from: from("2026-11-14 09:58:06.000"))
+    XCTAssertEqual(t, .init(taken: 1, back: true, format: "key focus"))
+  }
+
+  func testBothKindsCountAStealOnceAndNeitherHidesOne() {
+    // One steal logged both ways (as a system logging both would): counted once.
     let both = thief + "\n" + focus.replacingOccurrences(of: "2026-11-14 09:58:06", with: "2026-11-13 23:08:48").replacingOccurrences(of: "3c707", with: "966f7")
     XCTAssertEqual(KeyFocusLog.tally(both, asn: "0x0-0x184d84c", connection: "966f7", from: from("2026-11-13 23:08:48.000")),
-                   .init(taken: 1, back: true, format: "key thief"), "a steal logged both ways counts once")
+                   .init(taken: 1, back: true, format: "key thief + key focus"))
+    // Another app's thief line in the window doesn't hide Dew's steal in the other kind.
+    let mixed = thief.replacingOccurrences(of: "0x0-0x184d84c (Dew Vm Macos15 (Dev))", with: "0x0-0x9 (Other)") + "\n"
+      + line(focus, 0).replacingOccurrences(of: "2026-11-14 09:58:06.009", with: "2026-11-13 23:08:49.000")
+    let t = KeyFocusLog.tally(mixed, asn: "0x0-0x184d84c", connection: "3c707", from: from("2026-11-13 23:08:48.000"))
+    XCTAssertEqual(t, .init(taken: 1, back: false, format: "key thief + key focus"))
   }
 
   func testLinesBeforeTheStartDontCount() {
     XCTAssertEqual(KeyFocusLog.tally(focus, asn: "0x0-0x1", connection: "3c707", from: from("2026-11-14 09:58:06.010")).taken, 0)
     XCTAssertEqual(KeyFocusLog.tally(thief, asn: "0x0-0x184d84c", connection: nil, from: from("2026-11-13 23:08:48.262")).taken, 0)
   }
+
+  func testNothingLoggedReadsAsNone() {
+    XCTAssertEqual(KeyFocusLog.tally("", asn: "0x0-0x1", connection: "3c707", from: 0), .init(taken: 0, back: true, format: "none"))
+  }
+
+  func line(_ text: String, _ index: Int) -> String { String(text.split(separator: "\n")[index]) }
 }

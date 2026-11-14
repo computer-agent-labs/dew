@@ -1070,14 +1070,8 @@ extension UISuites {
       try await ctx.waitUntil("Dew is in the background", timeout: 5) { !NSApp.isActive }
 
       // The check itself: a menu Dew opens in the background shows up as Dew taking the keyboard.
+      try await Self.expectKeyboardCheckWorks(ctx, in: content)
       var start = Date()
-      let control = NSMenu()
-      control.addItem(withTitle: "dew-fixture", action: nil, keyEquivalent: "")
-      RunLoop.main.add(Timer(timeInterval: 0.4, repeats: false) { _ in control.cancelTracking() }, forMode: .common)
-      control.popUp(positioning: nil, at: NSPoint(x: 40, y: 40), in: content)
-      let seen = try ctx.unwrap(await Self.keyboard(since: start), "WindowServer's log")
-      ctx.expect(seen.taken > 0, "a menu Dew opens in the background takes the keyboard (the check works)", "\(seen)")
-      ctx.expect(seen.back, "and gives it back when closed", "\(seen)")
       try await ctx.waitUntil("Dew is still in the background", timeout: 3) { !NSApp.isActive }
 
       // A control marked as opening a menu whose items Dew can't read: refused before anything is sent. (Dew's own
@@ -1152,6 +1146,7 @@ extension UISuites {
       }
       if wasActive { await ActivationWatch.putBehind(waiting: 5) }
       try await ctx.waitUntil("Dew is in the background", timeout: 5) { !NSApp.isActive }
+      try await Self.expectKeyboardCheckWorks(ctx, in: frameView)
       await ctx.sleep(0.2)
 
       let start = Date()
@@ -1227,6 +1222,7 @@ extension UISuites {
       }
       if wasActive { await ActivationWatch.putBehind(waiting: 5) }
       try await ctx.waitUntil("Dew is in the background", timeout: 5) { !NSApp.isActive }
+      try await Self.expectKeyboardCheckWorks(ctx, in: frameView)
 
       // An AppKit pop-up button: picked as a choice, its action sent and its binding following.
       let popUp = NSPopUpButton(frame: NSRect(x: 20, y: 20, width: 160, height: 26), pullsDown: false)
@@ -1356,14 +1352,30 @@ extension UISuites {
     return (tally.taken, tally.back, tally.format)
   }
 
+  /// What a run's "the check works" saw (KeyFocusLog's format), once a menu Dew opened in the background showed up as
+  /// taken and given back. nil until then.
+  @MainActor static var keyboardCheckWorked: String?
+
+  /// That `keyboard(since:)` sees Dew take the keyboard here, before a spec counts on it seeing nothing ("nothing took
+  /// the keyboard" passes seeing no lines at all: no connection on 15, menus on another connection).
+  /// Once per app run: a menu Dew opens in the background, closed after 0.4 s, must show up as taken and given back.
+  @MainActor static func expectKeyboardCheckWorks(_ ctx: E2EContext, in view: NSView) async throws {
+    if let seen = keyboardCheckWorked { ctx.log("the keyboard check works here (\(seen))"); return }
+    let start = Date()
+    let control = NSMenu()
+    control.addItem(withTitle: "dew-fixture", action: nil, keyEquivalent: "")
+    RunLoop.main.add(Timer(timeInterval: 0.4, repeats: false) { _ in control.cancelTracking() }, forMode: .common)
+    control.popUp(positioning: nil, at: NSPoint(x: 40, y: 40), in: view)
+    let seen = try ctx.unwrap(await keyboard(since: start), "WindowServer's log")
+    ctx.expect(seen.taken > 0, "a menu Dew opens in the background takes the keyboard (the check works)", "\(seen)")
+    ctx.expect(seen.back, "and gives it back when closed", "\(seen)")
+    if seen.taken > 0, seen.back { keyboardCheckWorked = seen.format }
+  }
+
   /// This process's main WindowServer connection, in hex as WindowServer's log writes it ("3c707"): how macOS 15's
-  /// key-focus lines name the app (KeyFocusLog). SkyLight's SLSMainConnectionID (CGSMainConnectionID), as E2EBackground
-  /// reaches it; nil when it can't be had.
+  /// key-focus lines name the app (KeyFocusLog).
   nonisolated static func windowServerConnection() -> String? {
-    guard let sky = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW),
-          let symbol = dlsym(sky, "SLSMainConnectionID") else { return nil }
-    let id = unsafeBitCast(symbol, to: (@convention(c) () -> Int32).self)()
-    return id > 0 ? String(id, radix: 16) : nil
+    E2EBackground.mainConnection().map { String($0, radix: 16) }
   }
 
   /// This process's ASN as WindowServer's log writes it ("0x0-0x676676"), from `lsappinfo`.
