@@ -168,7 +168,8 @@ final class TwinMigrateBrowserView: NSView, TwinListRow {
     _ = flow.extensions
     _ = flow.profiles
     _ = flow.profile
-    // The extensions' list follows their installs.
+    // The extensions' list follows their installs, and its folders' row their count.
+    _ = flow.folderCount
     _ = flow.installer?.shown
     _ = flow.installer?.isFinished
     _ = app.palette.accent
@@ -1768,8 +1769,9 @@ final class TwinImportAction: NSObject {
 /// extensions (a row each, 38 pt tall: its icon, 18 pt in 24, in a 28 pt box, its name, 14 pt medium, one line, and where
 /// it's at: "Waiting", a small spinner while adding or waiting on Dew's prompt, ✓ "Added" / "Added, off", nothing once
 /// its prompt was answered no, "Not added", or "Open in Web Store"; 10 pt in, on the theme's background a step on, r8, 6
-/// pt apart; five whole, then it scrolls), 18 pt, then "Done" (the main action, ⏎) at the trailing end; 10 pt in at the
-/// sides, 5 under. "Done" closes it; the ones still adding go on behind.
+/// pt apart; five whole, then it scrolls; none, no list), 18 pt, the extensions from folders' row when the other browser
+/// had some ("2 extensions from folders · Review"; the list then four whole), 18 pt, then "Done" (the main action, ⏎) at
+/// the trailing end; 10 pt in at the sides, 5 under. "Done" closes it; the ones still adding go on behind.
 @MainActor
 final class TwinImportExtensionsListView: TwinImportStage {
   private let app: AppState
@@ -1784,6 +1786,7 @@ final class TwinImportExtensionsListView: TwinImportStage {
   /// spinner going on and the button keeping its hover).
   private var rowKeys: [String: String] = [:]
   private let done: TwinGuideActionButton
+  private var folders: TwinImportFoldersRow?
   private var monitor: Any?
 
   /// `flow.installer?.shown`, or every extension waiting before the installer starts.
@@ -1890,6 +1893,25 @@ final class TwinImportExtensionsListView: TwinImportStage {
     rowKeys = keys
     // The rows' fill is the frame's (`layout`): a palette change reaches the kept ones too.
     for row in rows { row.needsLayout = true }
+    scroll.isHidden = items.isEmpty
+    // The other browser's extensions from folders: their own page, which the row opens.
+    let count = flow.folderCount
+    if count > 0 {
+      let row = folders ?? TwinImportFoldersRow(app: app) { [weak importer, weak flow] in
+        guard let importer, let flow else { return }
+        importer.finishExtensions(flow)
+        importer.commands.extensions?.openUnpackedExtensionsPage()
+      }
+      if folders == nil {
+        addSubview(row)
+        folders = row
+      }
+      row.count = count
+      row.needsLayout = true
+    } else if let row = folders {
+      row.removeFromSuperview()
+      folders = nil
+    }
     needsLayout = true
   }
 
@@ -1897,11 +1919,17 @@ final class TwinImportExtensionsListView: TwinImportStage {
     rows.isEmpty ? 0 : CGFloat(rows.count) * TwinImportExtensionRow.height + CGFloat(rows.count - 1) * 6
   }
 
-  /// `.frame(maxHeight: max(0, min(count × 44 − 6, 262)))`: rows of 38 and 6 between, five whole, then it scrolls.
-  private var scrollHeight: CGFloat { max(0, min(CGFloat(items.count) * 44 - 6, 262)) }
+  /// `.frame(maxHeight: max(0, min(count × 44 − 6, folders ? 218 : 262)))`: rows of 38 and 6 between, five whole (four above
+  /// the folders' row), then it scrolls.
+  private var scrollHeight: CGFloat { max(0, min(CGFloat(items.count) * 44 - 6, flow.folderCount > 0 ? 218 : 262)) }
+
+  /// The VStack's parts after the page, each 18 pt after the one before: the list (if any), the folders' row (if any), Done.
+  private var middleHeight: CGFloat {
+    (items.isEmpty ? 0 : scrollHeight + 18) + (folders == nil ? 0 : TwinImportFoldersRow.height + 18)
+  }
 
   override func height(width: CGFloat) -> CGFloat {
-    page.height + 18 + scrollHeight + 18 + done.naturalSize.height + 5
+    page.height + 18 + middleHeight + done.naturalSize.height + 5
   }
 
   override func layout() {
@@ -1910,18 +1938,110 @@ final class TwinImportExtensionsListView: TwinImportStage {
     var y: CGFloat = 0
     page.frame = CGRect(x: (bounds.width - TwinImportDialogPage.width) / 2, y: y, width: TwinImportDialogPage.width, height: page.height)
     y += page.height + 18
-    scroll.frame = CGRect(x: 10, y: y, width: inner, height: scrollHeight)
-    list.frame = CGRect(x: 0, y: 0, width: inner, height: listContentHeight)
-    var ry: CGFloat = 0
-    for row in rows {
-      // `.padding(.horizontal, 2)`.
-      row.frame = CGRect(x: 2, y: ry, width: inner - 4, height: TwinImportExtensionRow.height)
-      ry += TwinImportExtensionRow.height + 6
+    if !items.isEmpty {
+      scroll.frame = CGRect(x: 10, y: y, width: inner, height: scrollHeight)
+      list.frame = CGRect(x: 0, y: 0, width: inner, height: listContentHeight)
+      var ry: CGFloat = 0
+      for row in rows {
+        // `.padding(.horizontal, 2)`.
+        row.frame = CGRect(x: 2, y: ry, width: inner - 4, height: TwinImportExtensionRow.height)
+        ry += TwinImportExtensionRow.height + 6
+      }
+      y += scrollHeight + 18
     }
-    y += scrollHeight + 18
+    if let folders {
+      // `.padding(.horizontal, 2)`, as the list's rows.
+      folders.frame = CGRect(x: 12, y: y, width: inner - 4, height: TwinImportFoldersRow.height)
+      y += TwinImportFoldersRow.height + 18
+    }
     let d = done.naturalSize
     // `Spacer` then Done: at the trailing end.
     done.frame = CGRect(x: 10 + inner - d.width, y: y, width: d.width, height: d.height)
+  }
+}
+
+/// "2 extensions from folders · Review" (`ImportExtensionsListView.foldersRow`): the other browser's extensions loaded
+/// from folders wait on their own page (`dew://unpacked-extensions`), which a click opens (the import closes; the store's
+/// go on adding behind). A plain button, 38 pt tall: the folder symbol (15 pt, grey) in a 28 pt box, 10 pt, the count
+/// (14 pt medium) filling the line, 10 pt, "Review" (13 pt semibold) and a chevron (11 pt semibold), both in the accent,
+/// 10 apart; 10 pt in, on the theme's background a step on, r8 (as the extensions' rows).
+@MainActor
+final class TwinImportFoldersRow: NSView {
+  static let height: CGFloat = 38
+  private let app: AppState
+  private let action: () -> Void
+  private let symbol = TwinSetupSymbol("folder.fill", pointSize: 15, color: .secondaryLabelColor)
+  private let title = TwinLabel(labelWithString: "")
+  private let review = TwinLabel(labelWithString: "Review")
+  private let chevron: TwinSetupSymbol
+  var count = 0 {
+    didSet {
+      guard count != oldValue else { return }
+      title.stringValue = "\(count) extension\(count == 1 ? "" : "s") from folders"
+      // SwiftUI joins the label's words: "2 extensions from folders, Review".
+      setAccessibilityLabel(title.stringValue + ", Review")
+      needsLayout = true
+    }
+  }
+
+  init(app: AppState, action: @escaping () -> Void) {
+    self.app = app
+    self.action = action
+    chevron = TwinSetupSymbol("chevron.right", pointSize: 11, weight: .semibold, color: app.palette.accent)
+    super.init(frame: .zero)
+    wantsLayer = true
+    layer?.cornerRadius = 8
+    layer?.cornerCurve = .continuous
+    title.font = .systemFont(ofSize: 14, weight: .medium)
+    title.lineBreakMode = .byTruncatingTail
+    title.maximumNumberOfLines = 1
+    review.font = .systemFont(ofSize: 13, weight: .semibold)
+    for view in [symbol, title, review, chevron] as [NSView] { addSubview(view) }
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    // `.plain`: no pointing hand.
+    E2EViewFramesTwin.tag(self, "import.extensions.folders")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+  override func accessibilityChildren() -> [Any]? { [] }
+  override func hitTest(_ point: NSPoint) -> NSView? { isHidden || !frame.contains(point) ? nil : self }
+
+  override func accessibilityPerformPress() -> Bool {
+    action()
+    return true
+  }
+
+  // `.plain`: no press look; a click that ends on the row opens the page.
+  override func mouseDown(with event: NSEvent) {}
+
+  override func mouseUp(with event: NSEvent) {
+    if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    layer?.backgroundColor = app.palette.background.highlighted(.low).cgColor(in: appearance)
+    let accent = app.palette.accent
+    review.textColor = accent
+    chevron.color = accent
+    let h = bounds.height
+    let ss = symbol.intrinsicContentSize
+    symbol.frame = CGRect(x: 10 + (28 - ss.width) / 2, y: (h - ss.height) / 2, width: ss.width, height: ss.height)
+    // From the right: the chevron 10 in, 10 pt, "Review", 10 pt, then the count up to it.
+    let cs = chevron.intrinsicContentSize
+    chevron.frame = CGRect(x: bounds.width - 10 - cs.width, y: (h - cs.height) / 2, width: cs.width, height: cs.height)
+    // A label's text sits 2 pt in from its frame on each side (its cell's padding).
+    let rs = review.intrinsicContentSize
+    review.frame = CGRect(x: chevron.frame.minX - 10 - rs.width + 2, y: (h - rs.height) / 2, width: rs.width, height: rs.height)
+    let ts = title.intrinsicContentSize
+    let x: CGFloat = 10 + 28 + 10
+    let titleRight = review.frame.minX + 2 - 10
+    title.frame = CGRect(x: x - 2, y: (h - ts.height) / 2, width: max(0, titleRight - x + 4), height: ts.height)
   }
 }
 
