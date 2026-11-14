@@ -2,8 +2,9 @@ import AppKit
 import DewCore
 
 /// One of the bar's glass keycaps (CommandBar/LazySearchRowViews.swift's `BarKeycap`) on Core Animation: a little
-/// mechanical key made of glass. The key (an SF Symbol at 10 pt semibold, or its name at 11 pt rounded medium, a single
-/// character upper-cased, "\t" as "tab"), primary at 85 % emphasized else secondary, 5 pt each side, at least 20 × 18; its
+/// mechanical key made of glass. The key as the shared key table draws it (`KeyGlyph.face`: an SF Symbol at 10 pt
+/// semibold, else its word or upper-cased character at 11 pt rounded medium; a saved "arrow.right" is an arrow, "\t" is
+/// "tab"), primary at 85 % emphasized else secondary, 5 pt each side, at least 20 × 18; its
 /// top a r5 continuous rect of white from 95 % to 55 % top to bottom (17 % to 6 % dark), a tint through the glass (45 %,
 /// 55 % dark), a 0.5 pt rim of primary at 8 % (10 % dark) and the page rows' emboss; under it the key's side, 2 pt
 /// taller, a r5.5 rect of black at 14 % (40 % dark). Pressed, the top travels the 2 pt down onto its side and loses its
@@ -39,24 +40,6 @@ final class TwinBarKeycap {
     tintFill.opacity = 0
   }
 
-  /// `BarKeycap.symbol`: the SF Symbol a token shows, nil for a word or a character.
-  static func symbol(_ token: String) -> String? {
-    switch token {
-    case "command", "⌘": return "command"
-    case "option", "⌥": return "option"
-    case "shift", "⇧": return "shift"
-    case "control", "⌃": return "control"
-    case "\r", "return": return "return"
-    case "\u{7F}", "delete": return "delete.left"
-    case "→", "\u{F703}": return "arrow.right"
-    case "←", "\u{F702}": return "arrow.left"
-    case "↑", "\u{F700}": return "arrow.up"
-    case "↓", "\u{F701}": return "arrow.down"
-    case "function": return "globe"
-    default: return nil
-    }
-  }
-
   private struct TextKey: Hashable {
     var text: String
     var ink: String
@@ -65,9 +48,8 @@ final class TwinBarKeycap {
 
   private static var texts: [TextKey: (image: CGImage, size: CGSize)] = [:]
 
-  /// A word or character key: 11 pt rounded medium.
-  private static func text(_ token: String, ink: NSColor, appearance: NSAppearance, scale: CGFloat) -> (image: CGImage, size: CGSize)? {
-    let string = token == "\t" ? "tab" : token.count == 1 ? token.uppercased() : token
+  /// A word or character key (`KeyGlyph.Face.text`, already upper-cased): 11 pt rounded medium.
+  private static func text(_ string: String, ink: NSColor, appearance: NSAppearance, scale: CGFloat) -> (image: CGImage, size: CGSize)? {
     guard !string.isEmpty else { return nil }
     let rgba = ink.rgba(for: appearance)
     let key = TextKey(text: string, ink: "\(rgba)", scale: scale)
@@ -87,17 +69,21 @@ final class TwinBarKeycap {
     let dark = ColorMath.isDark(appearance)
     let ink: NSColor = emphasized ? NSColor.labelColor.opacity(0.85) : .secondaryLabelColor
     var content = CGSize.zero
-    if let name = Self.symbol(token),
-       let image = TwinSymbols.image(name, pointSize: 10, weight: .semibold, color: ink, appearance: appearance, scale: scale) {
-      glyph.contents = image.image
-      glyph.contentsScale = image.scale
-      content = image.size
-    } else if let drawn = Self.text(token, ink: ink, appearance: appearance, scale: scale) {
-      glyph.contents = drawn.image
-      glyph.contentsScale = scale
-      content = drawn.size
-    } else {
-      glyph.contents = nil
+    glyph.contents = nil
+    // The shared key table (`KeyGlyph`), as `BarKeycap.face`.
+    switch KeyGlyph.face(for: token) {
+    case .symbol(let name):
+      if let image = TwinSymbols.image(name, pointSize: 10, weight: .semibold, color: ink, appearance: appearance, scale: scale) {
+        glyph.contents = image.image
+        glyph.contentsScale = image.scale
+        content = image.size
+      }
+    case .text(let string):
+      if let drawn = Self.text(string, ink: ink, appearance: appearance, scale: scale) {
+        glyph.contents = drawn.image
+        glyph.contentsScale = scale
+        content = drawn.size
+      }
     }
     // `.padding(.horizontal, 5).frame(minWidth: 20, minHeight: 18)`.
     let box = CGSize(width: max(20, content.width + 10), height: max(18, content.height))
@@ -170,9 +156,10 @@ final class TwinBarKeys {
 }
 
 extension TwinLazySearch {
-  /// A field chip (`ModifierChip`, `DuplicateChip` and their `ChipKeyLabel`): its key as a glass keycap, then its word
+  /// A field chip (`ModifierChip`, `FieldTabHint` and their `ChipKeyLabel`): its key as a glass keycap, then its word
   /// (body medium, kerned 0.3, primary while down, else secondary) 7 pt after it; 8 pt each side and 4 above and below, on
-  /// primary at 6 % hovered (r7; the modifier chips' hover on fastSnap). Held or locked the key is down and tinted; it
+  /// primary at 6 % hovered (r7; the hover on fastSnap). What Tab does is one ("⇥ Search YouTube", its key never down; a
+  /// click does what Tab does), before ⌥ Replace and ⇧ Side Page. Held or locked the key is down and tinted; it
   /// never changes size. As it locks the key shakes (1.2, −1, 0.7, −0.4, 0 pt, 30 ms each, linear; not with Reduce Motion)
   /// and the trackpad ticks (`NSHapticFeedbackManager`, `.levelChange`). A click runs `action`; held, the chip shrinks to
   /// 98 % (`.modifier`), with the pointing hand.
@@ -182,7 +169,7 @@ extension TwinLazySearch {
     private let word = TwinLabel(labelWithString: "")
     private let hoverFill = TwinStillLayer()
     private let press = TwinPress(scale: 0.98)
-    /// The modifier chips animate their hover (`.animationWrapper(.fastSnap, value: hovered)`); Duplicate's is instant.
+    /// The chips animate their hover (`.animationWrapper(.fastSnap, value: hovered)`).
     private let animatesHover: Bool
     private var hovered = false
     private var tracking: NSTrackingArea?
@@ -418,9 +405,170 @@ extension TwinLazySearch {
     override func accessibilityPerformPress() -> Bool { remove(); return true }
   }
 
+  /// "Duplicate ⌘⏎" on the highlighted row of an open page (`DuplicateHint`): "Duplicate" (12 pt, primary while ⌘ is held
+  /// or under the pointer, else secondary), then ⌘ ⏎ as glass keycaps 8 pt after it, emphasized; held ⌘ presses its key
+  /// in, tinted with the accent, as ⌥ and ⇧ do in their chips. 6 pt each side and 3 above and below, on primary at 6 %
+  /// hovered (r7, at once); that fill hangs 6 pt past the word and keys each side (`.padding(.horizontal, -6)`), so the word
+  /// lines up with the row's other hints. A click duplicates; held, it shrinks to 98 % (`.modifier`), with the pointing
+  /// hand.
+  final class RowDuplicateHint: NSView {
+    var action: (() -> Void)?
+    private let keys = TwinBarKeys()
+    private let word = TwinLabel(labelWithString: "Duplicate")
+    private let hoverFill = TwinStillLayer()
+    private let press = TwinPress(scale: 0.98)
+    private var hovered = false
+    private var active = false
+    private var tracking: NSTrackingArea?
+    private var pointer: TwinPointer?
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      hoverFill.cornerRadius = 7
+      hoverFill.cornerCurve = .continuous
+      layer?.addSublayer(hoverFill)
+      layer?.addSublayer(keys.layer)
+      word.font = .systemFont(ofSize: 12)
+      word.lineBreakMode = .byClipping
+      addSubview(word)
+      pointer = TwinPointer(on: self)
+      setAccessibilityElement(true)
+      setAccessibilityRole(.button)
+      setAccessibilityLabel("Duplicate")
+      setAccessibilityIdentifier("lazySearch.duplicate")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    /// What it takes up in the row: the word, 8 pt, the keys (the fill's 6 pt each side hang past it).
+    var contentWidth: CGFloat { word.intrinsicContentSize.width - 4 + 8 + keys.size.width }
+
+    override var fittingSize: NSSize {
+      NSSize(width: 6 + contentWidth + 6, height: 3 + max(keys.size.height, word.intrinsicContentSize.height) + 3)
+    }
+
+    func show(active: Bool, accent: NSColor, appearance: NSAppearance, scale: CGFloat) {
+      self.active = active
+      keys.update(["command", "\r"], emphasized: true, pressed: active ? ["command"] : [], tint: active ? accent : nil, appearance: appearance,
+                  scale: scale)
+      restyle(appearance)
+      needsLayout = true
+    }
+
+    private func restyle(_ appearance: NSAppearance) {
+      word.textColor = active || hovered ? .labelColor : .secondaryLabelColor
+      hoverFill.backgroundColor = NSColor.labelColor.opacity(hovered ? 0.06 : 0).cgColor(in: appearance)
+    }
+
+    override func layout() {
+      super.layout()
+      hoverFill.frame = bounds
+      let w = word.intrinsicContentSize
+      word.frame = CGRect(x: 6 - 2, y: (bounds.height - w.height) / 2, width: w.width, height: w.height)
+      keys.place(at: CGPoint(x: 6 + w.width - 4 + 8, y: (bounds.height - keys.size.height) / 2))
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    /// `cmdHover`, no animation.
+    private func setHovered(_ on: Bool) {
+      guard on != hovered else { return }
+      hovered = on
+      restyle(effectiveAppearance)
+    }
+
+    override func mouseEntered(with event: NSEvent) { setHovered(true) }
+    override func mouseExited(with event: NSEvent) { setHovered(false) }
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if window == nil { setHovered(false) }  // `cmdHover`'s `onDisappear`
+    }
+    override var isHidden: Bool { didSet { if isHidden { setHovered(false) } } }
+    override func mouseDown(with event: NSEvent) { press.down(self) }
+    override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
+    override func mouseUp(with event: NSEvent) {
+      press.up(self)
+      if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+    }
+    override func accessibilityPerformPress() -> Bool { action?(); return true }
+  }
+
+  /// Where a row's page is on Shelves (`ShelfPathChip`: "★ Recipes › Baking"), in the tag chip's shape: a star (8 pt
+  /// bold) and the path (11 pt medium, cut at its head when short of room) 3 pt apart, both primary at 90 % on the
+  /// highlighted row (75 % otherwise), 6 pt each side, 18 pt tall, on the accent at 20 % (32 % dark), r5 continuous,
+  /// embossed. The row shows it after the tags, at 70 % unless highlighted.
+  @MainActor
+  final class RowShelfChip {
+    let layer = TwinStillLayer()
+    private let fill = TwinStillShapeLayer()
+    private let emboss = TwinEmboss()
+    private let star = TwinStillLayer()
+    private let text = TwinStillLayer()
+    private(set) var size = CGSize.zero
+
+    init() {
+      for sub in [emboss.shadow, fill, emboss.light, star, text] as [CALayer] { layer.addSublayer(sub) }
+    }
+
+    /// Draws the chip at most `maxWidth` wide and sizes `layer` (the caller places it); nil when even the star and a few
+    /// letters don't fit.
+    @discardableResult
+    func update(path: String, selected: Bool, accent: NSColor, maxWidth: CGFloat, appearance: NSAppearance, scale: CGFloat) -> CGSize? {
+      let dark = ColorMath.isDark(appearance)
+      let ink = NSColor.labelColor.opacity(selected ? 0.9 : 0.75)
+      let starImage = TwinSymbols.image("star.fill", pointSize: 8, weight: .bold, color: ink, appearance: appearance, scale: scale)
+      let starSize = starImage?.size ?? .zero
+      let style = NSMutableParagraphStyle()
+      style.lineBreakMode = .byTruncatingHead
+      let attributed = NSAttributedString(string: path, attributes: [
+        .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: ink, .paragraphStyle: style,
+      ])
+      let measured = attributed.size()
+      let fixed = 6 + starSize.width + 3 + 6
+      let textWidth = min(ceil(measured.width), maxWidth - fixed)
+      guard textWidth >= 20 || textWidth >= ceil(measured.width) else { return nil }
+      let textSize = CGSize(width: max(0, textWidth), height: ceil(measured.height))
+      size = CGSize(width: fixed + textSize.width, height: 18)
+      layer.bounds = CGRect(origin: .zero, size: size)
+      let rect = layer.bounds
+      fill.frame = rect
+      fill.path = TwinShapes.continuous(rect, radius: 5)
+      fill.fillColor = accent.opacity(dark ? 0.32 : 0.2).cgColor(in: appearance)
+      emboss.update(rect: rect, cornerRadius: 5, dark: dark, isOn: true)
+      if let starImage {
+        star.contents = starImage.image
+        star.contentsScale = starImage.scale
+        star.frame = CGRect(x: 6, y: (size.height - starSize.height) / 2, width: starSize.width, height: starSize.height)
+      } else {
+        star.contents = nil
+      }
+      text.contents = TwinRaster.draw(size: textSize, scale: scale, appearance: appearance) {
+        attributed.draw(in: CGRect(origin: .zero, size: textSize))  // `.byTruncatingHead` cuts it to the width
+      }
+      text.contentsScale = scale
+      text.frame = CGRect(x: 6 + starSize.width + 3, y: (size.height - textSize.height) / 2, width: textSize.width, height: textSize.height)
+      return size
+    }
+
+    /// Places the chip with its top left at `origin`, in its superlayer's (top-down) coordinates.
+    func place(at origin: CGPoint) {
+      layer.position = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+    }
+  }
+
   /// The ✕ on the highlighted page row under the pointer (`RemoveSuggestionButton`): a 9 pt bold ✕, primary at 60 % (90 %
-  /// hovered), on a 22 pt r6 continuous plate of primary at 8 % (16 % hovered); a click removes the page from history or
-  /// closes the open page. Its tooltip, the pointing hand.
+  /// hovered), on a 22 pt r6 continuous plate of primary at 8 % (16 % hovered); a click takes a saved page off Shelves (★
+  /// Bookmarks), removes the page from history or closes the open page. Its tooltip, the pointing hand.
   final class PageRemoveButton: NSView {
     var action: (() -> Void)?
     private let plate = TwinStillLayer()

@@ -2,10 +2,13 @@ import AppKit
 import DewCore
 
 /// The command bar card (CommandBar/LazySearchView.swift's `LazySearchView` and LazySearchRowViews.swift's rows, in
-/// AppKit): a 60 pt header with the icon, the 18 pt field with its ghost completion and the field's key chips (⌘ Duplicate,
-/// ⌥ Replace, ⇧ Side Page), then the list as tall as its rows up to 450 pt, ending on a whole row, on the panel glass (r14,
-/// rim 1 pt in; light mode over a near-opaque fill), clipped 1 pt in, with its faint outline. The same model
+/// AppKit): a 60 pt header with the icon, the 18 pt field with its ghost completion and the field's key chips (what Tab
+/// does, ⌥ Replace, ⇧ Side Page), then the list as tall as its rows up to 450 pt, ending on a whole row, on the panel glass
+/// (r14, rim 1 pt in; light mode over a near-opaque fill), clipped 1 pt in, with its faint outline. The same model
 /// (`LazySearchModel`) drives it: typing, ↑ ↓ ⇥ ⏎ ⎋, hover and click.
+///
+/// Each entry into a mode (Tab, or its row) presses the bar in to 98.5 % and springs it back; into a site's search a halo
+/// of the site's colour also ripples out round it (`SiteSearchHalo`), outside the bar only.
 ///
 /// Incognito's banner on top; ⌥⌘N's bar has an × at its end.
 ///
@@ -35,8 +38,9 @@ final class TwinLazySearch: NSView {
   private let headerIcon = TwinStillLayer()
   private let field: TwinNavigableField
   private let ghost = TwinLabel(labelWithString: "")
-  /// The field's key chips, in their places whether they apply or not: ⌘ Duplicate, ⌥ Replace, ⇧ Side Page.
-  private let duplicateChip = FieldKeyChip(animatesHover: false)
+  /// The field's key chips: what Tab does ("⇥ Search YouTube", `FieldTabHint`), first, when Tab opens something; then
+  /// ⌥ Replace and ⇧ Side Page, in their places whether they apply or not.
+  private let tabChip = FieldKeyChip(animatesHover: true)
   private let modifierChips: [(modifier: LazySearchModifiers, chip: FieldKeyChip)]
   /// History: the pick bar in place of the chips, and the footer under the list.
   private let pickCount = TwinLabel(labelWithString: "")
@@ -50,6 +54,7 @@ final class TwinLazySearch: NSView {
   private var rows: [String: Row] = [:]
   private var historyRows: [String: HistoryRow] = [:]
   private var passageRows: [String: PassageRow] = [:]
+  private var answerRows: [String: AnswerRow] = [:]
   private var lastHistoryEdits = 0
   private var lastLeavesFinished = 0
   private var headers: [String: NSTextField] = [:]
@@ -68,6 +73,13 @@ final class TwinLazySearch: NSView {
   private var blockHoverUntil = Date.distantPast
   /// A mode chip's hover grew or shrank it: the header's next layout moves on this.
   private var pendingHeaderMotion: Animation?
+  /// `onChange(of: model.modeEntryCount)` and `onChange(of: model.siteSearch == nil)`.
+  private var lastModeEntries: Int
+  private var lastInSiteSearch: Bool
+  /// The press into a mode and its halo (`bounceIntoMode`), and the halo showing, with its number.
+  private var modeBounce: Task<Void, Never>?
+  private var halo: CALayer?
+  private var haloID = 0
 
   init(system: CommandSystem, app: AppState, model: LazySearchModel, sessionID: UUID?) {
     self.system = system
@@ -79,6 +91,8 @@ final class TwinLazySearch: NSView {
     lastOpenInSide = model.openInSide
     lastOpenHere = model.openHere
     lastWorkspaceID = model.env.context.currentWorkspaceID
+    lastModeEntries = model.modeEntryCount
+    lastInSiteSearch = model.siteSearch != nil
     modifierChips = LazySearchModifiers.allCases.map { (modifier: $0, chip: FieldKeyChip(animatesHover: true)) }
     field = TwinNavigableField(Self.fieldConfig(model, sessionID: sessionID, insertion: nil, count: model.flatOptions.count))
     super.init(frame: .zero)
@@ -98,12 +112,10 @@ final class TwinLazySearch: NSView {
     ghost.lineBreakMode = .byClipping
     clip.addSubview(ghost)
     clip.addSubview(field.field)
-    duplicateChip.action = { [weak model] in
-      guard let model, let selected = model.selectedOption else { return }
-      model.chooseSecondary(selected)
-    }
-    duplicateChip.setAccessibilityIdentifier("lazySearch.modifier.duplicate")
-    clip.addSubview(duplicateChip)
+    // A click does what Tab does.
+    tabChip.action = { [weak model] in _ = model?.handleTab() }
+    tabChip.setAccessibilityIdentifier("lazySearch.tabHint")
+    clip.addSubview(tabChip)
     for (modifier, chip) in modifierChips {
       chip.action = { [weak model] in model?.toggleLock(modifier) }
       chip.setAccessibilityIdentifier("lazySearch.modifier.\(modifier.rawValue)")
@@ -159,7 +171,10 @@ final class TwinLazySearch: NSView {
 
   override var isFlipped: Bool { true }
 
-  func dismantle() { field.dismantle() }
+  func dismantle() {
+    modeBounce?.cancel()
+    field.dismantle()
+  }
 
   private static func fieldConfig(_ model: LazySearchModel, sessionID: UUID?, insertion: NSColor?, count: Int) -> TwinNavigableField.Config {
     let ghost = model.ghostText
@@ -200,7 +215,8 @@ final class TwinLazySearch: NSView {
     _ = model.siteSearch
     _ = model.omniboxExtension
     _ = model.selectedOption
-    _ = model.tabTargetIndex
+    _ = model.tabTarget
+    _ = model.modeEntryCount
     _ = model.disabled
     _ = model.useSecondaryAction
     _ = model.historyEdits
@@ -252,6 +268,18 @@ final class TwinLazySearch: NSView {
       lastOpenHere = model.openHere
       model.env.modals.blurBackground = !model.openHere && model.env.context.primaryTab?.isNewPage == false
     }
+    // Every entry into a mode bounces the bar; a site's search also gets its colour's halo (not in ⌥⌘N's floating bar:
+    // its panel has only a little room round the bar, and would cut the halo off).
+    if model.modeEntryCount != lastModeEntries {
+      lastModeEntries = model.modeEntryCount
+      bounceIntoMode(haloTint: model.opensInMiniWindow ? nil : model.siteSearch.map { iconTint(siteIcon($0)) })
+    }
+    // Out of a site's search (⌫, its chip's ✕): its halo goes with it.
+    let inSiteSearch = model.siteSearch != nil
+    if inSiteSearch != lastInSiteSearch {
+      lastInSiteSearch = inSiteSearch
+      if !inSiteSearch { removeHalo() }
+    }
   }
 
   /// LazySearchView's `highlightColor(for:)`: the caret's colour, and "From pages you read" rows' highlight.
@@ -296,7 +324,8 @@ final class TwinLazySearch: NSView {
     guard !options.isEmpty else { return }
     let target = index > previous ? min(index + 1, options.count - 1) : max(index - 1, 0)
     blockHoverBriefly()
-    if let row: NSView = rows[options[target].id] ?? historyRows[options[target].id] { row.scrollToVisible(row.bounds) }
+    let id = options[target].id
+    if let row: NSView = rows[id] ?? historyRows[id] ?? answerRows[id] { row.scrollToVisible(row.bounds) }
   }
 
   /// LazySearchView's `historySlides`: how far each row (by flat index, plus one past the end) sits up, 45 pt per row
@@ -359,8 +388,8 @@ final class TwinLazySearch: NSView {
     }
   }
 
-  /// A row's key caps, in the order they show (`LazySearchRow`: the option's keycaps without "tab", which only the row Tab
-  /// acts on shows, in macOS's menu order). The one place the row's caps are ordered.
+  /// A row's key caps, in the order they show (`LazySearchRow`: the option's keycaps without "tab", which the field's tab
+  /// chip says instead, in macOS's menu order). The one place the row's caps are ordered.
   static func rowKeycaps(_ option: LazySearchOption) -> [String] {
     guard let keycaps = option.keycaps?.filter({ $0 != "tab" }), !keycaps.isEmpty else { return [] }
     return ShortcutModifiers.menuOrdered(keycaps)
@@ -430,11 +459,16 @@ final class TwinLazySearch: NSView {
       specs.append(ModeChipSpec(name: ext.name, icon: icon, tint: iconTint(icon), remove: { $0.setOmniboxExtension(nil) }))
     }
     if let site = model.siteSearch {
-      let page = URL(string: site.engine.searchURLTemplate.replacingOccurrences(of: "[searchTerms]", with: ""))
-      let icon: IconSpec? = model.isPrivate ? .symbol("magnifyingglass") : page.map { .favicon(page: $0, fallback: "magnifyingglass") }
+      let icon = siteIcon(site)
       specs.append(ModeChipSpec(name: site.name, icon: icon, tint: iconTint(icon), remove: { $0.clearSiteSearch() }))
     }
     return specs
+  }
+
+  /// A site's icon for its chip and its halo's colour: its favicon (a magnifying glass in private browsing).
+  private func siteIcon(_ site: SiteSearch) -> IconSpec? {
+    let page = URL(string: site.engine.searchURLTemplate.replacingOccurrences(of: "[searchTerms]", with: ""))
+    return model.isPrivate ? .symbol("magnifyingglass") : page.map { .favicon(page: $0, fallback: "magnifyingglass") }
   }
 
   /// An agent's own colour, for its chip (from its logo; `agentBrandColor`).
@@ -492,8 +526,6 @@ final class TwinLazySearch: NSView {
     let showsHeaders = Self.showsHeaders(model.filter)
     let actionText = model.activeModifiers.actionDescription(actionVerb: model.verb(for: model.selectedOption))
     let highlighted = model.leavingHistoryURLs.isEmpty ? model.highlightedIndex : model.highlightPastClosingRows
-    // The one row Tab acts on shows the tab key (`LazySearchModel.tabTargetIndex`).
-    let tabIndex = model.tabTargetIndex
     var y: CGFloat = 0
     var seenRows = Set<String>(), seenHeaders = Set<String>()
     var offset = 0
@@ -524,6 +556,22 @@ final class TwinLazySearch: NSView {
       }
       for (rowIndex, option) in section.options.enumerated() {
         let index = offset + rowIndex
+        if option.style == .answer {
+          // An answer worked out on the Mac (`LazySearchAnswerRow`): 52 pt.
+          let row = answerRows[option.id] ?? {
+            let row = AnswerRow(owner: self)
+            list.addSubview(row)
+            answerRows[option.id] = row
+            return row
+          }()
+          seenRows.insert(option.id)
+          let isHighlighted = index == highlighted
+          row.frame = CGRect(x: 0, y: y, width: width, height: AnswerRow.height)
+          row.show(option, index: index, highlighted: isHighlighted, actionText: isHighlighted ? actionText : "", model: model, palette: palette,
+                   cache: system.imageCache, appearance: appearance, scale: scale)
+          y += AnswerRow.height
+          continue
+        }
         if option.style == .passage {
           let row = passageRows[option.id] ?? {
             let row = PassageRow(owner: self)
@@ -567,9 +615,8 @@ final class TwinLazySearch: NSView {
         let isHighlighted = index == highlighted
         row.frame = CGRect(x: 0, y: y, width: width, height: Self.rowHeight)
         row.show(option, index: index, highlighted: isHighlighted, actionText: isHighlighted ? actionText : "",
-                 label: showsHeaders ? nil : Self.rowLabel(section.title),
-                 tabHint: index == tabIndex ? model.tabMode(for: option).map { model.tabHint(for: $0) } : nil,
-                 model: model, palette: palette, cache: system.imageCache, appearance: appearance, scale: scale)
+                 label: showsHeaders ? nil : Self.rowLabel(section.title), model: model, palette: palette, cache: system.imageCache,
+                 appearance: appearance, scale: scale)
         y += Self.rowHeight
       }
       offset += section.options.count
@@ -578,6 +625,7 @@ final class TwinLazySearch: NSView {
     for (id, row) in rows where !seenRows.contains(id) { row.removeFromSuperview(); rows[id] = nil }
     for (id, row) in historyRows where !seenRows.contains(id) { row.removeFromSuperview(); historyRows[id] = nil }
     for (id, row) in passageRows where !seenRows.contains(id) { row.removeFromSuperview(); passageRows[id] = nil }
+    for (id, row) in answerRows where !seenRows.contains(id) { row.removeFromSuperview(); answerRows[id] = nil }
     for (id, header) in headers where !seenHeaders.contains(id) { header.removeFromSuperview(); headers[id] = nil }
     contentHeight = y
     // As tall as the rows, up to the tallest height that ends on a whole row; a capped list keeps 8 pt under it.
@@ -629,37 +677,43 @@ final class TwinLazySearch: NSView {
       headerIcon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
       if headerSpec == .symbol("safari") { headerIcon.setAffineTransform(CGAffineTransform(rotationAngle: -.pi / 2)) }
     }
-    // The key chips at the trailing end, 20 pt in, 8 apart: ⌘ Duplicate, ⌥ Replace, ⇧ Side Page, each in its place
-    // (hidden where it doesn't apply).
-    let showsChips = !model.isPickingHistory && !model.modifierChips.isEmpty
-    let allChips = [duplicateChip] + modifierChips.map { $0.chip }
-    for chip in allChips { chip.isHidden = !showsChips }
+    // The key chips at the trailing end, 20 pt in, 8 apart: what Tab does ("⇥ Search YouTube") first, when Tab opens
+    // something, so a longer or shorter hint never moves the others; then ⌥ Replace and ⇧ Side Page, each in its place
+    // (hidden where it doesn't apply), none at all where none applies (⌥⌘N's bar, Dew's own lists).
+    let picking = model.isPickingHistory
+    let tabHint = model.tabTarget.map { model.tabHint(for: $0.mode) }
+    let showsTab = !picking && tabHint != nil
+    let showsModifiers = !picking && !model.modifierChips.isEmpty
+    let showsChips = showsTab || showsModifiers
+    tabChip.isHidden = !showsTab
+    for (_, chip) in modifierChips { chip.isHidden = !showsModifiers }
     var trailing = clip.bounds.width + 1 - 20 - 1
-    // ⌥⌘N's bar floats alone over another app: an × at its end, 16 pt in.
+    // ⌥⌘N's bar floats alone over another app: an × at its end, 16 pt in, 10 after the field or the chips' 20 pt.
     if let closeButton {
       let end = clip.bounds.width + 1 - 16 - 1
       closeButton.frame = CGRect(x: end - 24, y: headerY + (Self.headerHeight - 24) / 2, width: 24, height: 24)
-      trailing = closeButton.frame.minX - (showsChips || model.isPickingHistory ? 20 : 0)
+      trailing = closeButton.frame.minX - 10 - (showsChips || picking ? 20 : 0)
     }
     if showsChips {
-      let accent = palette?.accent ?? .accentMain
-      // ⌘ Duplicate only for a row with an open page to duplicate.
-      let duplicable = model.selectedOption.map { $0.secondaryAction == .duplicate && !$0.disabled && $0.closableTabID != nil } ?? false
-      let duplicateDown = duplicable && model.useSecondaryAction
-      duplicateChip.show(token: "command", word: "Duplicate", down: duplicateDown, tint: duplicateDown ? accent : nil, locked: false,
-                         appearance: appearance, scale: scale)
-      duplicateChip.isHidden = !duplicable
-      for (modifier, chip) in modifierChips {
-        let locked = model.lockedModifiers.contains(modifier)
-        let pressed = model.pressedModifiers.contains(modifier)
-        let down = locked || pressed
-        let tint = modifier == .side ? (palette?.accentAlt ?? .accentSide) : (palette?.accentHereModifier ?? Swatch.pink)
-        chip.show(token: modifier == .side ? "shift" : modifier == .here ? "option" : "command", word: modifier.shortText, down: down,
-                  tint: down ? tint : nil, locked: locked, appearance: appearance, scale: scale)
-        chip.setAccessibilityValue(locked ? "locked" : pressed ? "held" : "")
-        chip.isHidden = !model.modifierChips.contains(modifier)
+      var laidOut: [FieldKeyChip] = []
+      if let tabHint {
+        tabChip.show(token: "tab", word: tabHint, down: false, tint: nil, locked: false, appearance: appearance, scale: scale)
+        laidOut.append(tabChip)
       }
-      for chip in allChips.reversed() {
+      if showsModifiers {
+        for (modifier, chip) in modifierChips {
+          let locked = model.lockedModifiers.contains(modifier)
+          let pressed = model.pressedModifiers.contains(modifier)
+          let down = locked || pressed
+          let tint = modifier == .side ? (palette?.accentAlt ?? .accentSide) : (palette?.accentHereModifier ?? Swatch.pink)
+          chip.show(token: modifier == .side ? "shift" : modifier == .here ? "option" : "command", word: modifier.shortText, down: down,
+                    tint: down ? tint : nil, locked: locked, appearance: appearance, scale: scale)
+          chip.setAccessibilityValue(locked ? "locked" : pressed ? "held" : "")
+          chip.isHidden = !model.modifierChips.contains(modifier)
+          laidOut.append(chip)
+        }
+      }
+      for chip in laidOut.reversed() {
         let s = chip.fittingSize
         trailing -= s.width
         chip.frame = CGRect(x: trailing, y: headerY + (Self.headerHeight - s.height) / 2, width: s.width, height: s.height)
@@ -667,13 +721,12 @@ final class TwinLazySearch: NSView {
       }
       trailing += 8 - 10
     }
-    // History's pick bar: "3 selected", Remove (⌘⌫) on the accent's tint, Cancel; 20 pt from the end, 8 apart.
-    let picking = model.isPickingHistory
+    // History's pick bar: "3 selected", Remove (⌘⌫) on the accent's tint, Cancel; 20 pt from the end (or the ×), 8 apart.
     for view in [pickCount, removePicked, cancelPicks] as [NSView] { view.isHidden = !picking }
     if picking {
       cancelPicks.restyle(tint: nil, appearance: appearance)
       removePicked.restyle(tint: palette?.accent ?? .accentMain, appearance: appearance)
-      var x = clip.bounds.width - 20
+      var x = trailing
       for button in [cancelPicks, removePicked] {
         let size = button.fittingSize
         x -= size.width
@@ -747,10 +800,10 @@ final class TwinLazySearch: NSView {
   }
 
   /// A command bar row (`LazySearchRow`): 45 pt, the glyph in its 20 × 17 box (a near-black favicon on a light plate in
-  /// dark mode, an agent's logo with a hairline rim), the 13 pt title and subtitle; on its right, 16 apart: its kind (12
-  /// pt, secondary 60 %, not highlighted), the right text, the key caps, the tab key on the one row Tab acts on; and on the
-  /// highlighted row what Tab does with its key, Enter's verb and chevron (secondary), and under the pointer the ✕. The
-  /// highlight is one neutral pill (r8, black 7 % / white 9 % dark), 8 pt in.
+  /// dark mode, an agent's logo with a hairline rim), the 13 pt title and subtitle, its tags and its place on Shelves (★
+  /// Recipes › Baking); on its right, 16 apart: its kind (12 pt, secondary 60 %, not highlighted), the right text, the key
+  /// caps; and on the highlighted row "Duplicate ⌘⏎" for an open page, Enter's verb and chevron (secondary), and under the
+  /// pointer the ✕. The highlight is one neutral pill (r8, black 7 % / white 9 % dark), 8 pt in.
   final class Row: NSView {
     /// The climb suite's captures of a row under the pointer (`LazySearchRow.forceHover`).
     static var forceHover = false
@@ -766,18 +819,13 @@ final class TwinLazySearch: NSView {
     private let subtitle = TwinLabel(labelWithString: "")
     private let kind = TwinLabel(labelWithString: "")
     private let right = TwinLabel(labelWithString: "")
-    private let tabText = TwinLabel(labelWithString: "")
     private let action = TwinLabel(labelWithString: "")
     private let chevron = TwinStillLayer()
     private let subtitleIcon = TwinStillLayer()
     private let keycaps = TwinBarKeys()
-    private let quietTab = TwinBarKeys()
-    private let labeledTab = TwinBarKeys()
-    /// The quiet tab key's tooltip ("Search YouTube" ⇥).
-    private let quietTabHost = NSView()
-    private var quietTabTip: TwinToolTip?
-    private var tabHint: String?
+    private var duplicateHint: RowDuplicateHint?
     private var removeButton: PageRemoveButton?
+    private let shelfChip = RowShelfChip()
     private var tracking: NSTrackingArea?
     private var rowHovered = false
 
@@ -799,21 +847,17 @@ final class TwinLazySearch: NSView {
       rim.fillColor = nil
       rim.lineWidth = 0.5
       layer?.addSublayer(rim)
-      for keys in [keycaps, quietTab, labeledTab] { layer?.addSublayer(keys.layer) }
-      for label in [title, subtitle, kind, right, tabText, action] {
+      layer?.addSublayer(keycaps.layer)
+      shelfChip.layer.isHidden = true
+      layer?.addSublayer(shelfChip.layer)
+      for label in [title, subtitle, kind, right, action] {
         label.font = .systemFont(ofSize: 13)
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1
         addSubview(label)
       }
       kind.font = .systemFont(ofSize: 12)
-      tabText.font = .systemFont(ofSize: 12)
       action.font = .systemFont(ofSize: 13, weight: .medium)
-      addSubview(quietTabHost)
-      quietTabTip = TwinToolTip(on: quietTabHost, app: owner.app, layer: .modal) { [weak self] in
-        guard let hint = self?.tabHint else { return [] }
-        return [DewToolTip(hint, shortcut: ["tab"])]
-      }
     }
 
     @available(*, unavailable)
@@ -830,11 +874,10 @@ final class TwinLazySearch: NSView {
       return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent)
     }
 
-    func show(_ option: LazySearchOption, index: Int, highlighted: Bool, actionText: String, label: String?, tabHint: String?,
+    func show(_ option: LazySearchOption, index: Int, highlighted: Bool, actionText: String, label: String?,
               model: LazySearchModel, palette: Palette?, cache: CommandImageCache, appearance: NSAppearance, scale: CGFloat) {
       self.option = option
       self.index = index
-      self.tabHint = tabHint
       let width = bounds.width, height = bounds.height
       let dark = ColorMath.isDark(appearance)
       let secondarySelected = highlighted && option.secondaryAction != nil && model.useSecondaryAction
@@ -888,7 +931,7 @@ final class TwinLazySearch: NSView {
       let showsHints = option.style == .standard && !option.disabled && highlighted
       // The ✕ under the pointer only (⌘⌫ from the keyboard).
       let pointerOver = rowHovered || Self.forceHover
-      if showsHints, pointerOver, option.isRemovablePage || option.isClosablePage {
+      if showsHints, pointerOver, option.shelfItemID != nil || option.isRemovablePage || option.isClosablePage {
         let button = removeButton ?? {
           let button = PageRemoveButton(app: owner?.app)
           addSubview(button)
@@ -896,7 +939,11 @@ final class TwinLazySearch: NSView {
           return button
         }()
         button.isHidden = false
-        if option.isRemovablePage {
+        if option.shelfItemID != nil {
+          // ★ Bookmarks: a saved page's ✕ takes it off Shelves (⌘⌫ too), Undo in the toast.
+          button.show(help: "Remove from Shelves", shortcut: ["command", "\u{7F}"])
+          button.action = { [weak model] in _ = model?.removeBookmark(option) }
+        } else if option.isRemovablePage {
           // Removes the page from history (⌘⌫ does the same), Undo in the toast.
           button.show(help: "Remove from history", shortcut: ["command", "\u{7F}"])
           button.action = { [weak model] in _ = model?.removePage(option) }
@@ -910,9 +957,12 @@ final class TwinLazySearch: NSView {
       } else {
         removeButton?.isHidden = true
       }
-      // Enter's verb and its chevron, secondary ("Jump ›"); ⌘ held, the secondary action's.
+      // An open page that ⌘⏎ duplicates says so on its row ("Duplicate ⌘⏎", before Enter's verb); ⌘ held, its ⌘ is down.
+      let duplicable = option.secondaryAction == .duplicate && !option.disabled && option.closableTabID != nil
+      // Enter's verb and its chevron, secondary ("Jump ›"); ⌘ held, the secondary action's (not an open page's: its
+      // Duplicate hint says that).
       if showsHints {
-        let verb = secondarySelected ? option.secondaryAction.map { model.secondaryText($0) } ?? actionText : actionText
+        let verb = secondarySelected && !duplicable ? option.secondaryAction.map { model.secondaryText($0) } ?? actionText : actionText
         action.isHidden = false
         action.stringValue = verb
         action.textColor = .secondaryLabelColor
@@ -931,33 +981,22 @@ final class TwinLazySearch: NSView {
         action.isHidden = true
         chevron.isHidden = true
       }
-      // What Tab does, then its key (12 pt secondary, 8 apart), on the highlighted row.
-      if showsHints, let tabHint {
-        tabText.isHidden = false
-        tabText.stringValue = tabHint
-        tabText.textColor = .secondaryLabelColor
-        labeledTab.layer.isHidden = false
-        labeledTab.update(["tab"], emphasized: true, appearance: appearance, scale: scale)
-        let s = tabText.intrinsicContentSize
-        let tx = slot(s.width - 4 + 8 + labeledTab.size.width)
-        tabText.frame = CGRect(x: tx - 2, y: (height - s.height) / 2, width: s.width, height: s.height)
-        labeledTab.place(at: CGPoint(x: tx + s.width - 4 + 8, y: (height - labeledTab.size.height) / 2))
+      if showsHints, duplicable {
+        let hint = duplicateHint ?? {
+          let hint = RowDuplicateHint()
+          addSubview(hint)
+          duplicateHint = hint
+          return hint
+        }()
+        hint.isHidden = false
+        hint.action = { [weak model] in model?.chooseSecondary(option) }
+        hint.show(active: model.useSecondaryAction, accent: palette?.accent ?? .accentMain, appearance: appearance, scale: scale)
+        // Its fill hangs 6 pt past the word and keys each side; they line up with the other hints.
+        let hx = slot(hint.contentWidth)
+        let hs = hint.fittingSize
+        hint.frame = CGRect(x: hx - 6, y: (height - hs.height) / 2, width: hs.width, height: hs.height)
       } else {
-        tabText.isHidden = true
-        labeledTab.layer.isHidden = true
-      }
-      // Off the highlighted row, the tab key alone (quiet), its tooltip saying what Tab does.
-      if tabHint != nil, !showsHints {
-        quietTab.layer.isHidden = false
-        quietTabHost.isHidden = false
-        quietTab.update(["tab"], emphasized: highlighted, appearance: appearance, scale: scale)
-        let kx = slot(quietTab.size.width)
-        let origin = CGPoint(x: kx, y: (height - quietTab.size.height) / 2)
-        quietTab.place(at: origin)
-        quietTabHost.frame = CGRect(origin: origin, size: quietTab.size)
-      } else {
-        quietTab.layer.isHidden = true
-        quietTabHost.isHidden = true
+        duplicateHint?.isHidden = true
       }
       // The option's key caps (quieter unless highlighted).
       let tokens = TwinLazySearch.rowKeycaps(option)
@@ -1024,6 +1063,19 @@ final class TwinLazySearch: NSView {
         subtitle.isHidden = true
         subtitleIcon.isHidden = true
       }
+      let afterText = subtitle.isHidden
+        ? title.frame.maxX - 2 : max(title.frame.maxX - 2, subtitleIcon.isHidden ? subtitle.frame.maxX - 2 : subtitleIcon.frame.maxX)
+      // Its place on Shelves after the text, 5 pt on ("★ Recipes › Baking", cut at its head when short of room), at 70 %
+      // unless the row is highlighted.
+      if let shelfPath = option.shelfPath,
+         shelfChip.update(path: shelfPath, selected: highlighted, accent: palette?.accent ?? .accentMain, maxWidth: end - (afterText + 5),
+                          appearance: appearance, scale: scale) != nil {
+        shelfChip.layer.isHidden = false
+        shelfChip.place(at: CGPoint(x: afterText + 5, y: (height - shelfChip.size.height) / 2))
+        shelfChip.layer.opacity = highlighted ? 1 : 0.7
+      } else {
+        shelfChip.layer.isHidden = true
+      }
     }
 
     override func updateTrackingAreas() {
@@ -1038,7 +1090,7 @@ final class TwinLazySearch: NSView {
       guard on != rowHovered else { return }
       rowHovered = on
       // Only a page row shows anything for it (its ✕).
-      if let option, option.isRemovablePage || option.isClosablePage { owner?.rowHoverChanged() }
+      if let option, option.shelfItemID != nil || option.isRemovablePage || option.isClosablePage { owner?.rowHoverChanged() }
     }
 
     override func mouseEntered(with event: NSEvent) { setRowHovered(true); owner?.hovered(index) }
@@ -1340,6 +1392,277 @@ final class TwinLazySearch: NSView {
       guard let option, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       owner?.clicked(index, option: option)
     }
+  }
+}
+
+extension TwinLazySearch {
+  /// An answer worked out on the Mac (CommandBar/LazySearchRowViews.swift's `LazySearchAnswerRow`),
+  /// as Spotlight and Raycast show a sum: 52 pt, its kind's glyph in the 20 × 17 box, what it
+  /// answers (13 pt, secondary, cut at its tail) 12 pt on, then the answer at the end, large and bold (22 pt semibold,
+  /// monospaced digits, primary), shrinking to half its size rather than being cut (a cut number reads as another value);
+  /// on the highlighted row "Copy ›" (13 pt medium, secondary, a 13 pt semibold chevron in 16 pt) 27 pt after it. 12 apart,
+  /// 24 pt in each side, on the rows' neutral pill (r8, black 7 % / white 9 % dark, 8 pt in) when highlighted. VoiceOver
+  /// hears one button, "answer, question", with what Enter does as its hint; pressing it chooses the row, as a click does.
+  final class AnswerRow: NSView {
+    static let height: CGFloat = 52
+
+    private weak var owner: TwinLazySearch?
+    private var option: LazySearchOption?
+    private var index = 0
+    private let pill = TwinStillLayer()
+    private let icon = TwinStillLayer()
+    private let question = TwinLabel(labelWithString: "")
+    private let answer = TwinLabel(labelWithString: "")
+    private let action = TwinLabel(labelWithString: "")
+    private let chevron = TwinStillLayer()
+    private var tracking: NSTrackingArea?
+
+    init(owner: TwinLazySearch) {
+      self.owner = owner
+      super.init(frame: .zero)
+      wantsLayer = true
+      pill.cornerRadius = 8
+      pill.cornerCurve = .continuous
+      layer?.addSublayer(pill)
+      for l in [icon, chevron] {
+        l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull(), "hidden": NSNull()]
+        layer?.addSublayer(l)
+      }
+      for label in [question, answer, action] {
+        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        // One element for VoiceOver (`.accessibilityElement(children: .ignore)`).
+        label.setAccessibilityElement(false)
+        addSubview(label)
+      }
+      question.font = .systemFont(ofSize: 13)
+      action.font = .systemFont(ofSize: 13, weight: .medium)
+      setAccessibilityElement(true)
+      setAccessibilityRole(.button)
+      E2EViewFramesTwin.tag(self, "lazySearch.answer")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    private static func answerFont(_ size: CGFloat) -> NSFont { .monospacedDigitSystemFont(ofSize: size, weight: .semibold) }
+
+    func show(_ option: LazySearchOption, index: Int, highlighted: Bool, actionText: String, model: LazySearchModel, palette: Palette?,
+              cache: CommandImageCache, appearance: NSAppearance, scale: CGFloat) {
+      self.option = option
+      self.index = index
+      let width = bounds.width, height = bounds.height
+      let dark = ColorMath.isDark(appearance)
+      pill.isHidden = !highlighted
+      pill.frame = CGRect(x: 8, y: 0, width: width - 16, height: height)
+      pill.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.07)).cgColor
+      // The glyph (`CommandRowIcon`, no tint).
+      let x: CGFloat = 8 + 16
+      let glyph = option.icon
+      let boxHeight: CGFloat = glyph.isIconLike ? 17 : 20
+      if let drawn = TwinIconGlyph.draw(glyph, .init(color: nil, fontSize: 16, size: 20, height: boxHeight, imageCornerRadius: 3, templateRendering: true,
+                                                     wantsAccent: palette?.setting == .magic),
+                                        cache: cache, offline: model.isPrivate, appearance: appearance, scale: scale) {
+        icon.isHidden = false
+        icon.contents = drawn.image
+        icon.contentsScale = scale
+        icon.frame = drawn.frame.offsetBy(dx: x, dy: (height - boxHeight) / 2)
+      } else {
+        icon.isHidden = true
+      }
+      let textX = x + 20 + 12
+      var end = width - 8 - 16
+      // "Copy ›" on the highlighted row, 15 pt in from the answer's 12.
+      chevron.isHidden = !highlighted
+      action.isHidden = !highlighted
+      if highlighted {
+        if let symbol = TwinSymbols.image("chevron.right", pointSize: 13, weight: .semibold, color: .secondaryLabelColor, appearance: appearance,
+                                          scale: scale) {
+          chevron.contents = symbol.image
+          chevron.contentsScale = symbol.scale
+          chevron.frame = CGRect(x: end - 16 + (16 - symbol.size.width) / 2, y: (height - symbol.size.height) / 2, width: symbol.size.width,
+                                 height: symbol.size.height)
+        }
+        end -= 16 + 4
+        action.stringValue = actionText
+        action.textColor = .secondaryLabelColor
+        let s = action.intrinsicContentSize
+        end -= s.width - 4
+        action.frame = CGRect(x: end - 2, y: (height - s.height) / 2, width: s.width, height: s.height)
+        end -= 15 + 12
+      }
+      // The answer first (`.layoutPriority(1)`): its whole width, shrunk (down to half its size) only past what the
+      // question leaves it at the least (its "…").
+      let questionText = option.subtitle ?? ""
+      let leastQuestion = questionText.isEmpty ? 0 : ceil(NSAttributedString(string: "…", attributes: [.font: NSFont.systemFont(ofSize: 13)]).size().width)
+      let room = max(0, end - textX - 12 - leastQuestion)
+      let natural = NSAttributedString(string: option.title, attributes: [.font: Self.answerFont(22)]).size().width
+      let size: CGFloat = natural > room && natural > 0 ? max(11, 22 * room / natural) : 22
+      answer.font = Self.answerFont(size)
+      answer.stringValue = option.title
+      answer.textColor = .labelColor
+      let a = answer.intrinsicContentSize
+      let answerWidth = min(a.width - 4, room)
+      let answerX = end - answerWidth
+      answer.frame = CGRect(x: answerX - 2, y: (height - a.height) / 2, width: answerWidth + 4, height: a.height)
+      // What it answers, from the glyph to 12 pt before the answer, leading.
+      question.stringValue = questionText
+      question.textColor = .secondaryLabelColor
+      let q = question.intrinsicContentSize
+      question.frame = CGRect(x: textX - 2, y: (height - q.height) / 2, width: max(0, min(q.width, answerX - 12 - textX + 4)), height: q.height)
+      question.isHidden = questionText.isEmpty
+      setAccessibilityLabel("\(option.title), \(questionText)")
+      setAccessibilityHelp(option.action.verb)
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { owner?.hovered(index) }
+    override func mouseMoved(with event: NSEvent) { owner?.hovered(index) }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+      guard let option, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      owner?.clicked(index, option: option)
+    }
+    /// VoiceOver's press: what a click does (the list's tap).
+    override func accessibilityPerformPress() -> Bool {
+      guard let option else { return false }
+      owner?.clicked(index, option: option)
+      return true
+    }
+  }
+}
+
+extension TwinLazySearch {
+  /// Tab into a mode (`LazySearchView.bounceIntoMode`): once the list has its new length on screen (a yield, then 50 ms),
+  /// the bar presses in to 98.5 % about its centre over 0.1 s (ease out) and 100 ms later springs back (response 0.2,
+  /// damping 0.3), as a button does; into a site's search (still in it then) its halo starts with the press and goes
+  /// 1.1 s after the release. A newer entry takes over: it presses and lets go itself, and its halo (or none) replaces
+  /// this one's. Not with Reduce Motion; raw `withAnimation`s, so not gated by Allow Animations.
+  fileprivate func bounceIntoMode(haloTint: NSColor?) {
+    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+    modeBounce?.cancel()
+    modeBounce = Task { @MainActor [weak self] in
+      await Task.yield()
+      try? await Task.sleep(for: .milliseconds(50))
+      guard let self, !Task.isCancelled else { return }
+      var shownHalo: Int?
+      if let haloTint, self.model.siteSearch != nil { shownHalo = self.showHalo(tint: haloTint) }
+      self.setModePressed(true, animation: .easeOut(duration: 0.1))
+      try? await Task.sleep(for: .milliseconds(100))
+      guard !Task.isCancelled else { return }
+      self.setModePressed(false, animation: .spring(response: 0.2, dampingFraction: 0.3))
+      try? await Task.sleep(for: .milliseconds(1100))
+      guard !Task.isCancelled else { return }
+      if let shownHalo, self.haloID == shownHalo { self.removeHalo() }
+    }
+  }
+
+  /// `.scaleEffect(modePressed ? 0.985 : 1)`: about the card's centre, whatever its layer's anchor; the halo behind it
+  /// with it.
+  private func setModePressed(_ pressed: Bool, animation: Animation) {
+    guard let layer else { return }
+    var transform = CATransform3DIdentity
+    if pressed {
+      let dx = bounds.width * (0.5 - layer.anchorPoint.x), dy = bounds.height * (0.5 - layer.anchorPoint.y)
+      transform = CATransform3DMakeTranslation(dx, dy, 0)
+      transform = CATransform3DScale(transform, 0.985, 0.985, 1)
+      transform = CATransform3DTranslate(transform, -dx, -dy, 0)
+    }
+    TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: transform), animation: animation, gated: false)
+  }
+
+  /// A halo of a site's colour round the bar (`SiteSearchHalo`), like its shadow taking the colour and rippling out: the
+  /// bar's top (half its height, at most 120 pt: the field and the row under it; a long list glows round the field, fading
+  /// down its sides), r14, leaves the bar's edge and spreads out (2 + 38 p pt), softening (blur 6 + 18 p) and fading in fast
+  /// then out (peak · min(1, 5 p) · (1 − p), the peak 32 % of the colour, 45 % dark), p running 0 → 1 over 1.1 s on
+  /// timingCurve(0.2, 0.55, 0.35, 1), sampled per frame as SwiftUI's `Animatable` does. Drawn only outside the bar (cut out
+  /// by its r14 shape, up to 120 pt past it), behind it. Returns its number.
+  private func showHalo(tint: NSColor) -> Int {
+    removeHalo()
+    haloID += 1
+    guard let host = layer, bounds.width > 0, bounds.height > 0 else { return haloID }
+    let appearance = effectiveAppearance
+    let pad: CGFloat = 120
+    let container = TwinStillLayer()
+    container.frame = bounds.insetBy(dx: -pad, dy: -pad)
+    let card = CGRect(x: pad, y: pad, width: bounds.width, height: bounds.height)
+    // Cut out the bar's own shape: the halo only shows past its edge.
+    let cut = TwinStillShapeLayer()
+    cut.frame = container.bounds
+    let outside = CGMutablePath()
+    outside.addRect(container.bounds)
+    outside.addPath(TwinShapes.continuous(card, radius: 14))
+    cut.path = outside
+    cut.fillRule = .evenOdd
+    container.mask = cut
+    // The coloured shape, blurred: a layer's shadow of it (no fill of its own), as `TwinEmboss` blurs its shadow.
+    let glow = TwinStillLayer()
+    glow.frame = container.bounds
+    glow.shadowColor = tint.cgColor(in: appearance)
+    glow.shadowOffset = .zero
+    glow.shadowOpacity = 1
+    container.addSublayer(glow)
+    // `VStack { shape.frame(maxHeight: 120); Spacer(minLength: 0) }`: the shape and the spacer share the bar's height,
+    // the shape taking half of it up to 120 pt.
+    let reach = CGRect(x: card.minX, y: card.minY, width: card.width, height: min(card.height / 2, 120))
+    let peak: CGFloat = ColorMath.isDark(appearance) ? 0.45 : 0.32
+    let steps = 66  // 60 a second over 1.1 s
+    var paths: [CGPath] = [], radii: [CGFloat] = [], opacities: [CGFloat] = [], times: [NSNumber] = []
+    for step in 0...steps {
+      let u = CGFloat(step) / CGFloat(steps)
+      let p = Self.bezierProgress(u, x1: 0.2, y1: 0.55, x2: 0.35, y2: 1)
+      let spread = 2 + 38 * p
+      paths.append(TwinShapes.continuous(reach.insetBy(dx: -spread, dy: -spread), radius: 14))
+      radii.append(6 + 18 * p)
+      opacities.append(peak * min(1, p * 5) * (1 - p))
+      times.append(NSNumber(value: Double(u)))
+    }
+    // The end as the model (spread, soft, gone), the run on top.
+    glow.shadowPath = paths.last
+    glow.shadowRadius = radii.last ?? 24
+    container.opacity = 0
+    func run(_ keyPath: String, _ values: [Any]) -> CAKeyframeAnimation {
+      let animation = CAKeyframeAnimation(keyPath: keyPath)
+      animation.values = values
+      animation.keyTimes = times
+      animation.calculationMode = .linear
+      animation.duration = 1.1
+      return animation
+    }
+    glow.add(run("shadowPath", paths), forKey: "twin.halo.spread")
+    glow.add(run("shadowRadius", radii), forKey: "twin.halo.blur")
+    container.add(run("opacity", opacities), forKey: "twin.halo.fade")
+    host.insertSublayer(container, at: 0)
+    halo = container
+    return haloID
+  }
+
+  /// The halo goes (its run ended, the site's search was left, or a newer one replaces it).
+  private func removeHalo() {
+    halo?.removeFromSuperlayer()
+    halo = nil
+  }
+
+  /// A cubic Bézier timing curve's progress at time fraction `u` (x solved by bisection; x1 and x2 in 0…1).
+  static func bezierProgress(_ u: CGFloat, x1: CGFloat, y1: CGFloat, x2: CGFloat, y2: CGFloat) -> CGFloat {
+    func coordinate(_ s: CGFloat, _ a: CGFloat, _ b: CGFloat) -> CGFloat {
+      3 * (1 - s) * (1 - s) * s * a + 3 * (1 - s) * s * s * b + s * s * s
+    }
+    var low: CGFloat = 0, high: CGFloat = 1
+    for _ in 0..<32 {
+      let mid = (low + high) / 2
+      if coordinate(mid, x1, x2) < u { low = mid } else { high = mid }
+    }
+    return coordinate((low + high) / 2, y1, y2)
   }
 }
 
