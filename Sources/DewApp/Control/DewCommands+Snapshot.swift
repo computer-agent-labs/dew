@@ -316,6 +316,30 @@ extension DewCommands {
       const v = el.getAttribute('aria-valuetext') || el.getAttribute('aria-valuenow');
       return v === null ? undefined : clip(v, 40);
     };
+    // A drop-down list's choices, as a person picks them (`dew select` takes their text): a <select>'s (in option groups
+    // too; not the hidden ones), or a custom list's `role=option`s while it's closed, from the listbox it controls or
+    // owns (aria-controls, aria-owns) or holds, when that is in the page. An open one's options are listed as controls
+    // with refs of their own, so they aren't said twice. Nothing from a list drawn masked. At most 40 (`DewSnapshot.optionsShown`);
+    // `om` counts the rest.
+    const optionsOf = (el, role) => {
+      if (masked(el)) return undefined;
+      let found;
+      if (el.tagName === 'SELECT') {
+        found = [...el.options].filter(o => !o.hidden)
+          .map(o => ({ t: clip(o.label || o.text, 80), x: o.disabled || (o.parentElement && o.parentElement.tagName === 'OPTGROUP' && o.parentElement.disabled) }));
+      } else if (role === 'combobox' || role === 'listbox') {
+        const doc = el.ownerDocument, lists = [el];
+        for (const attr of ['aria-controls', 'aria-owns']) {
+          for (const id of (el.getAttribute(attr) || '').split(/\s+/)) { const l = id && doc.getElementById(id); if (l && !lists.includes(l)) lists.push(l); }
+        }
+        const opts = [];
+        for (const l of lists) for (const o of l.querySelectorAll('[role=option]')) if (!opts.includes(o)) opts.push(o);
+        if (!opts.length || opts.some(o => drawn(o) && o.getBoundingClientRect().height > 1)) return undefined;
+        found = opts.map(o => ({ t: clip(o.getAttribute('aria-label') || o.textContent, 80), x: o.getAttribute('aria-disabled') === 'true' }));
+      } else return undefined;
+      const out = found.slice(0, 40).map(o => o.x ? o : { t: o.t });
+      return { opts: out, more: found.length - out.length };
+    };
     const statesOf = (el, active) => {
       const s = [], a = n => el.getAttribute(n), tag = el.tagName;
       if (el.checked === true || a('aria-checked') === 'true') s.push('checked');
@@ -416,7 +440,8 @@ extension DewCommands {
       // positioned out of them, which the hit tests at the end find.
       const pruned = new Set();
       const MAX_TEXTS = 3000;
-      const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'META', 'LINK', 'TITLE']);
+      // A <select>'s options are said on its own line (`optionsOf`), a list box's too.
+      const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'META', 'LINK', 'TITLE', 'OPTION', 'OPTGROUP']);
       const LANDMARKS = new Set(['banner', 'navigation', 'main', 'complementary', 'contentinfo', 'search', 'region', 'form', 'dialog', 'alertdialog']);
       const SECTIONING = new Set(['ARTICLE', 'ASIDE', 'MAIN', 'NAV', 'SECTION']);
       const landmarkOf = el => {
@@ -554,6 +579,8 @@ extension DewCommands {
             const item = { k: 'c', d: c.depth, ref: refOf(el), role: role || 'clickable', name: nameOf(el, role), st: statesOf(el, active) };
             const value = valueOf(el, role);
             if (value !== undefined) item.value = value;
+            const options = optionsOf(el, role);
+            if (options) { item.opts = options.opts; if (options.more) item.om = options.more; }
             if (role === 'link' && el.href) { const u = shortURL(el.href); if (u) item.url = u; }
             if (!inView) item.off = true;
             items.push(item);

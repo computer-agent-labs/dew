@@ -419,6 +419,53 @@ extension CommandTrackSuites {
       }
     }
 
+    // The typing look eases in on its spring only after the person's own key, click or scroll: a field the page focuses
+    // by script gets the ring at once, with no spring (a spring redraws the window every frame beside the page's own:
+    // about 1.3 Speedometer points on the M4). The ring itself shows either way. Two tests: the page's own focus changes
+    // need no real input (they run in background mode); the person's click does.
+    s.test("typing ring: a field focused or blurred by the page's script shows or hides it at once, with no spring",
+           timeout: 60, requires: web) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      guard app.showsTypingIndicator else { try ctx.skip("the typing ring is off in this mapping") }
+      await ctx.sleep(Double(PeekCardEdgesView.lookSpringAfterInput) + 0.3)  // past the person's last input
+      let before = PeekCardEdgesView.lookSpringsStarted
+      ctx.expectEqual(PeekCardEdgesView.lastOutlineWidth, 1, "the outline at rest (1 pt) before the focus")
+      try await ctx.focusField("plain", in: b, window: w)  // by script: no key or click
+      try await ctx.waitUntil("the engine reports the field focused", timeout: 4) { b.state.isEditableFocused }
+      await ctx.sleep(0.3)
+      ctx.expect(app.isEditableFocused, "the ring shows for the script-focused field")
+      ctx.expectEqual(PeekCardEdgesView.lastOutlineWidth, 2, "its typing look (2 pt) applied at once")
+      ctx.expectEqual(PeekCardEdgesView.lookSpringsStarted - before, 0, "no spring for a focus change made by the page")
+      ctx.capture(w, "typing-ring-script-focus")
+      _ = try await ctx.js(b, "(document.activeElement && document.activeElement.blur(), true)")
+      try await ctx.waitUntil("the field lost the focus", timeout: 4) { !b.state.isEditableFocused }
+      try await ctx.waitUntil("the outline back to 1 pt at once", timeout: 2) { PeekCardEdgesView.lastOutlineWidth == 1 }
+      ctx.expectEqual(PeekCardEdgesView.lookSpringsStarted - before, 0, "no spring for the page's blur either")
+    }
+
+    s.test("typing ring: a field the person clicks into eases it in on its spring",
+           timeout: 60, requires: web.union([.foreground])) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      guard app.showsTypingIndicator else { try ctx.skip("the typing ring is off in this mapping") }
+      guard AnimationPolicy.app.enabled else { try ctx.skip("animations are off in Settings: no spring either way") }
+      try await ctx.waitUntil("the outline at rest (1 pt) before the click", timeout: 2) { PeekCardEdgesView.lastOutlineWidth == 1 }
+      let clicked = PeekCardEdgesView.lookSpringsStarted
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#custom", handle: b), in: w)
+      try await ctx.waitUntil("the clicked field has the focus", timeout: 4) { b.state.isEditableFocused }
+      await ctx.sleep(0.3)
+      ctx.expect(PeekCardEdgesView.lookSpringsStarted > clicked, "the person's click into a field eases the ring in")
+    }
+
     // Found (2026-10-24): typed right after ⌘T, the command bar could drop the first letter ("ttp://…").
     // ⌘T runs before the page in both mappings (Chrome's reserved new tab; Modern too since 2026-10-24), and its handler
     // lays the bar out and focuses its field: typed keys go straight in, none waits. ⌘L goes to the page first.
