@@ -42,10 +42,14 @@ final class TwinObservation {
     var last = value()
     self.read = { _ = value() }
     self.changed = changed
-    site = Self.site(fileID, line)
+    let site = Self.site(fileID, line)
+    self.site = site
     isNew = {
       let now = value()
       guard now != last else { return false }
+      if TwinCounts.isOn, let a = now as? TwinReads, let b = last as? TwinReads, let field = a.firstDifference(from: b) {
+        TwinCounts.changedFields["\(site)#\(field)", default: 0] += 1
+      }
       last = now
       return true
     }
@@ -95,7 +99,15 @@ final class TwinObservation {
       if TwinCounts.isOn { TwinCounts.unchangedFires[site, default: 0] += 1 }
       return
     }
-    changed(motion)
+    if TwinCounts.isOn {
+      // Who marks the shell for layout names this observation (`TwinCounts.laidOutFor`).
+      let outer = TwinCounts.firingSite
+      TwinCounts.firingSite = site
+      changed(motion)
+      TwinCounts.firingSite = outer
+    } else {
+      changed(motion)
+    }
     flags = []
   }
 }
@@ -153,6 +165,15 @@ struct TwinReads: Equatable {
       guard let a = lhs.object, let b = rhs.object else { return false }
       return a === b
     }
+  }
+
+  /// The first field that differs (by its place in the order it was read), for `DEW_TWIN_COUNTS=1`; -1 when another
+  /// number of fields was read (a branch reading other state). A branch reading as many other fields names a place, not
+  /// the same field.
+  func firstDifference(from other: TwinReads) -> Int? {
+    guard values.count == other.values.count else { return -1 }
+    for (i, (a, b)) in zip(values, other.values).enumerated() where !Self.equal(a, b) { return i }
+    return nil
   }
 
   static func == (lhs: TwinReads, rhs: TwinReads) -> Bool {
