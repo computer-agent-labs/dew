@@ -115,6 +115,25 @@ final class TwinRootView: NSView {
     TwinBuild.announce()
   }
 
+  /// What RootView's palette `.onChange(of:)`s compare.
+  private struct PaletteInputs: Equatable {
+    var pageColors: PageColors?
+    var includesFavicon: Bool
+    var colorScheme: ColorSchemeSetting
+    var customTheme: CustomTheme
+    var glass: Bool
+    var incognito: Bool
+
+    @MainActor init(_ app: AppState) {
+      pageColors = app.displayedPageColors
+      includesFavicon = app.paletteIncludesFaviconColor
+      colorScheme = app.preferences.colorScheme
+      customTheme = app.preferences.customTheme
+      glass = app.frameIsGlass
+      incognito = app.showsIncognito
+    }
+  }
+
   // MARK: Layout
 
   /// Counted as today's root host counts its passes (`RootHostingView`), so the shell-perf trials read both the same.
@@ -412,7 +431,10 @@ final class TwinRootView: NSView {
       _ = app.isActiveWindow
       _ = app.commandSystem
     }, changed: { [weak self] _ in self?.needsLayout = true }))
-    // PaletteInputs.
+    // PaletteInputs: RootView's `.onChange(of:)`s, which act on a changed value only. An observation fires on every write
+    // (a page re-measuring the same colours while it runs: Speedometer), and each palette update then laid the shell and
+    // its rows out again and committed them (a trace: 22 % more commits, each 3× as heavy).
+    var paletteInputs = PaletteInputs(app)
     observations.append(TwinObservation(read: {
       _ = app.displayedPageColors
       _ = app.paletteIncludesFaviconColor
@@ -420,7 +442,12 @@ final class TwinRootView: NSView {
       _ = app.preferences.customTheme
       _ = app.frameIsGlass
       _ = app.showsIncognito
-    }, changed: { _ in app.updatePalette() }))
+    }, changed: { _ in
+      let now = PaletteInputs(app)
+      guard now != paletteInputs else { return }
+      paletteInputs = now
+      app.updatePalette()
+    }))
     // DisplayedTabsTriggers.
     observations.append(TwinObservation(read: {
       _ = app.currentWorkspace?.primaryTab?.id
