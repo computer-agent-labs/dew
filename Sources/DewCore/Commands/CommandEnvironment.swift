@@ -50,6 +50,9 @@ public final class CommandEnvironment {
   public private(set) var context: any CommandContext
   public let settings: CommandSettingsStore
   public let shortcuts: ShortcutStore
+  /// Rows run from this window's Lazy Search: a Help guide's `page.opened` counts a page opened from it, not one the page
+  /// went to by itself or one opened in another window (`GuideState.commandBarChoices`).
+  public var lazySearchChoices = 0
   public let modals: ModalCenter
   public let recentPages = RecentPagesSwitcher()
   public let keyboard: KeyboardModeState

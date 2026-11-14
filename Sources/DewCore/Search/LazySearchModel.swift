@@ -546,13 +546,9 @@ public final class LazySearchModel {
     // A removed History row still on its way out opens nothing.
     guard !option.disabled, !isHistoryLeaving(option) else { return }
     let secondary = useSecondaryAction ? option.secondaryAction : nil
-    Self.choices += 1
+    env.lazySearchChoices += 1
     perform(option, sectionTitle: flatSectionTitles[index], secondaryAction: secondary)
   }
-
-  /// Rows run from Lazy Search since launch, in any window: a Help guide's `page.opened` counts a page opened from Lazy
-  /// Search, not one the page itself went to (`GuideState.commandBarChoices`).
-  public private(set) static var choices = 0
 
   /// A row's secondary action by a click on its "Duplicate ⌘⏎" (a mouse's ⌘⏎).
   public func chooseSecondary(_ option: LazySearchOption) {

@@ -39,7 +39,8 @@ final class GuidePlayer {
   private var sawCommandBar = false
   /// Ticks since the conditions were last read.
   private var ticks = 0
-  private struct Drawn: Equatable { var screen: NSRect; var done: Bool; var index: Int }
+  private struct Drawn: Equatable { var screen: NSRect?; var panel: NSRect?; var done: Bool; var index: Int; var missing: Bool }
+  private var appActivity: [NSObjectProtocol] = []
   /// What was last drawn, to skip laying out again when nothing changed.
   private var lastDrawn: Drawn?
   private var windowClosing: NSObjectProtocol?
@@ -77,12 +78,42 @@ final class GuidePlayer {
     windowClosing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: app.window, queue: .main) {
       [weak self] _ in MainActor.assumeIsolated { self?.end() }
     }
+    // Nothing runs while Dew is in the back: the timer stops, and starts again when it's in front.
+    appActivity = [
+      NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.pause() }
+      },
+      NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.resume() }
+      },
+    ]
     begin(0)
-    // 30 times a second the box follows its control (it trailed a dragged row at 0.15 s); the conditions are read every
-    // fifth time, as before.
+    if NSApp.isActive { resume() } else { pause() }
+  }
+
+  /// 30 times a second, but the work is 6 times a second (the conditions, finding the control, drawing) unless a mouse
+  /// button is down: then the box follows a dragged control every time (it trailed a dragged row at 6).
+  private func resume() {
+    guard isPlaying, timer == nil else { return }
     timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.tick() }
     }
+    tickNow()
+  }
+
+  /// A tick that does the full work now (a step starting, Dew back in front), not waiting for its turn.
+  private func tickNow() {
+    ticks = 4
+    tick()
+  }
+
+  private func pause() {
+    timer?.invalidate()
+    timer = nil
+    markWindow?.orderOut(nil)
+    cardPanel?.orderOut(nil)
+    pointedAt = nil
+    lastDrawn = nil
   }
 
   /// Next: the step is left as it is and the next one starts (its `open` runs); after the last, the guide is done.
@@ -94,6 +125,8 @@ final class GuidePlayer {
   func end() {
     timer?.invalidate()
     timer = nil
+    appActivity.forEach { NotificationCenter.default.removeObserver($0) }
+    appActivity = []
     if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
     keyMonitor = nil
     if let windowClosing { NotificationCenter.default.removeObserver(windowClosing) }
@@ -149,12 +182,12 @@ final class GuidePlayer {
       card.done = true
       // Long enough to read a note that says it's already so.
       doneAt = Date().addingTimeInterval(step.already == nil ? 0 : 2.2)
-      tick()
+      tickNow()
       return
     }
     if let open = step.open { env.run(CommandID(open)) }
     start = state()
-    tick()
+    tickNow()
   }
 
   private func finish() {
@@ -199,18 +232,18 @@ final class GuidePlayer {
       card.note = Guide.note(step.note) { Self.keys(CommandID($0), env: env) }
       start = state()
     }
+    ticks += 1
+    let everyFifth = ticks % 5 == 0
+    guard everyFifth || NSEvent.pressedMouseButtons != 0 else { return }
     if let doneAt {
       if Date().timeIntervalSince(doneAt) > 0.6 { next() }
       else { draw(step) }
       return
     }
-    ticks += 1
-    if ticks >= 5, case .success(let condition) = GuideCondition.parse(step.until) {
-      ticks = 0
-      if state().holds(condition, since: start, isShown: { self.locate($0) != nil }) {
-        card.done = true
-        doneAt = Date()
-      }
+    if everyFifth, case .success(let condition) = GuideCondition.parse(step.until),
+       state().holds(condition, since: start, isShown: { self.locate($0) != nil }) {
+      card.done = true
+      doneAt = Date()
     }
     draw(step)
   }
@@ -227,11 +260,13 @@ final class GuidePlayer {
       if inSidebar, !app.layout.sidebarVisible { app.layout.guideHoldsSidebar = true }
     }
     let found = id.flatMap(locate)
+    // Lazy Search's panel, while it's open, is part of where the card may go.
+    let panel = app.commandSystem?.currentLazySearchModel != nil ? locate("commandBar.panel")?.screen : nil
     if let found {
       missingSince = nil
       card.missing = false
-      // Nothing moved and the card says the same: nothing to lay out again (this runs 30 times a second).
-      let drawn = Drawn(screen: found.screen, done: card.done, index: stepIndex)
+      // Nothing moved and the card says the same: nothing to lay out again.
+      let drawn = Drawn(screen: found.screen, panel: panel, done: card.done, index: stepIndex, missing: false)
       if drawn == lastDrawn, cardPanel?.isVisible == true, markWindow?.isVisible == true {
         pointedAt = (found.id, found.screen)
         return
@@ -242,11 +277,14 @@ final class GuidePlayer {
       layoutCard(near: found.screen)
       showMark(over: found.window, box: found.screen)
     } else {
-      lastDrawn = nil
       pointedAt = nil
       markWindow?.orderOut(nil)
       if missingSince == nil { missingSince = Date() }
       card.missing = Date().timeIntervalSince(missingSince ?? Date()) > 1.2
+      // The card where it was and saying the same: not measured again.
+      let drawn = Drawn(screen: nil, panel: panel, done: card.done, index: stepIndex, missing: card.missing)
+      guard drawn != lastDrawn || cardPanel?.isVisible != true else { return }
+      lastDrawn = drawn
       layoutCard(near: nil)
     }
   }
@@ -289,7 +327,7 @@ final class GuidePlayer {
     state.commandBarOpen = app.commandSystem?.currentLazySearchModel != nil
     if state.commandBarOpen { sawCommandBar = true }
     state.commandBarSeenOpen = sawCommandBar
-    state.commandBarChoices = LazySearchModel.choices
+    state.commandBarChoices = env.lazySearchChoices
     let front = app.mainPaneTab
     state.frontPage = front?.id.uuidString
     state.frontPageAddress = front?.url?.absoluteString

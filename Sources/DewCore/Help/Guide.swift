@@ -43,29 +43,36 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
   }
 
   /// A guide Dew Agent wrote: its JSON, decoded with Dew's own names checked. The id is Dew's.
+  /// It never carries `doItForMe` (whatever Dew Agent sent): Do it for me is only on reviewed, bundled guides, so Dew Agent's own
+  /// words never come back to it as the person's request.
   public static func written(_ json: Data, id: String) throws -> Guide {
     struct Written: Decodable {
       var title: String
       var steps: [Step]
       var done: String?
-      var doItForMe: String?
     }
     let written = try JSONDecoder().decode(Written.self, from: json)
-    return Guide(id: id, title: written.title, steps: written.steps, done: written.done, doItForMe: written.doItForMe)
+    return Guide(id: id, title: written.title, steps: written.steps, done: written.done)
   }
+
+  /// A guide Dew Agent wrote, not a reviewed, bundled one.
+  public var isWritten: Bool { id.hasPrefix("dew-agent-") }
 
   public static let noteLimit = 140
 
   /// Why the guide can't play in a workspace (nil when it can): one that changes the workspace's profile can't finish in
   /// an incognito workspace, whose profile can't change.
   public func refusal(incognito: Bool) -> String? {
-    guard notInIncognito == true, incognito else { return nil }
+    // A written guide can't say so itself: one that waits for the profile to change is the same.
+    let changesProfile = notInIncognito == true || steps.contains { $0.until.trimmingCharacters(in: .whitespaces) == "workspace.profileChanged" }
+    guard changesProfile, incognito else { return nil }
     return "This workspace is incognito, so its profile can't change and \"\(title)\" can't finish here. Answer in words instead."
   }
 
   /// The commands a guide Dew Agent writes may run as a step's `open`: ones that only bring something on screen (Lazy
   /// Search, a Settings section, a workspace's settings, Help), never one that changes anything. Bundled guides are
-  /// reviewed; Dew Agent's are held to this, and to `DewAgentPolicy` on top.
+  /// reviewed; Dew Agent's are held to this, and to `DewAgentPolicy` on top. (None of these is person-only today, so the
+  /// policy check changes nothing yet; it's there so adding a command here can never let a person-only one through.)
   public static let showingCommands: Set<String> = [
     "lazySearch", "lazySearchInSide", "lazySearchHistory", "lazySearchCommands", "editWorkspaceSettings", "showAllWorkspaces",
     "showShortcutsSettings", "showSiteSearchSettings", "showWebsiteSettings", "showTweaks", "showAccountInformation", "showReports",
@@ -108,11 +115,20 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
   public func problems(commands: Set<String>, settings: Set<String> = Set(DewSettings.all.map(\.key)), writtenByDewAgent: Bool = false) -> [String] {
     var problems: [String] = []
     if steps.isEmpty { problems.append("\(id) has no steps") }
+    if writtenByDewAgent {
+      // Dew Agent's own words on Dew's card and overlay: held to a note's rules, the title a few words.
+      if title.count > 60 { problems.append("\(id)'s title is \(title.count) characters (60 at most)") }
+      for (what, text) in [("title", title), ("done", done)].compactMap({ pair in pair.1.map { (pair.0, $0) } }) {
+        if text.count > Self.noteLimit { problems.append("\(id)'s \(what) is \(text.count) characters (\(Self.noteLimit) at most)") }
+        if text.contains("://") || text.contains("www.") { problems.append("\(id)'s \(what) has a link") }
+      }
+    }
     if steps.count > 6 { problems.append("\(id) has \(steps.count) steps: a guide is 1–6") }
     for (i, step) in steps.enumerated() {
       let n = "\(id) step \(i + 1)"
       let anchor = Self.anchor(step.point, front: "00000000-0000-0000-0000-000000000000") ?? step.point
       if UIAnchors.describe(anchor) == nil { problems.append("\(n) points at \(step.point), which isn't in UIAnchors.catalogue") }
+      if writtenByDewAgent, let why = Self.personsOwn(anchor) { problems.append("\(n) points at \(step.point): \(why)") }
       if let open = step.open, !commands.contains(open) { problems.append("\(n) opens \(open), which isn't a command") }
       if writtenByDewAgent, let open = step.open, !Self.showingCommands.contains(open) || DewAgentPolicy.isPersonOnly(CommandID(open)) {
         problems.append("\(n) opens \(open): a guide's open only brings something on screen (\(Self.showingCommands.sorted().joined(separator: ", ")))")
@@ -129,9 +145,28 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
       case .failure(let why): problems.append("\(n): \(why)")
       case .success(let condition):
         for problem in condition.problems(commands: commands, settings: settings) { problems.append("\(n): \(problem)") }
+        if writtenByDewAgent {
+          if case .settingChanged(let key) = condition, let why = Self.personsOwn("settings.\(key)") { problems.append("\(n) waits for \(key): \(why)") }
+          if case .shown(let shown) = condition, let why = Self.personsOwn(Self.anchor(shown, front: "00000000-0000-0000-0000-000000000000") ?? shown) {
+            problems.append("\(n) waits for \(shown): \(why)")
+          }
+        }
       }
     }
     return problems
+  }
+
+  /// Why a guide Dew Agent wrote may not point at `anchor`, nil when it may: a setting only the person changes (Help can't
+  /// put it on a card: agents' access, AI, cookies…), or a control that closes pages. Dew Agent's words beside them, which a
+  /// page could have steered ("turn this on to go on"), would sit in Dew's own overlay.
+  @MainActor
+  public static func personsOwn(_ anchor: String) -> String? {
+    if anchor.hasPrefix("settings.") {
+      let key = String(anchor.dropFirst("settings.".count))
+      return DewSettings.helpAccess(key) == .card ? nil : "that setting is the person's to change, not a guide's to point at"
+    }
+    if anchor == "sidebar.cleanUp" || anchor.hasPrefix("tabRow.done.") { return "it closes pages: a guide doesn't point at that" }
+    return nil
   }
 
   static func keysCommands(_ note: String) -> [String] {
@@ -237,7 +272,7 @@ public struct GuideState: Equatable, Sendable {
   public var shortcutsRevision = 0
   /// Lazy Search was open at some point since the step started (the player keeps it).
   public var commandBarSeenOpen = false
-  /// Rows run from Lazy Search so far (`LazySearchModel.choices`).
+  /// Rows run from the guide's window's Lazy Search so far (`CommandEnvironment.lazySearchChoices`).
   public var commandBarChoices = 0
 
   public init() {}
