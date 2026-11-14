@@ -89,7 +89,8 @@ public enum MaxGlass {
   /// - `seethrough`: the desktop picture drawn, the window left see-through (not opaque);
   /// - `nopicture`: the window opaque, its desktop layer empty (the plain window colour under the clear glass);
   /// - `noaware`: no AppKit material samples behind the window (its backdrop sees only Dew's own layers);
-  /// - `opaquebg`: the system's window background colour under the content again (before 2026-11-13; the late close);
+  /// - `opaquebg`: the system's window colour (the default again since 2026-11-14; kept so older arm lists still read);
+  /// - `clearbg`: a clear window colour (the default 2026-11-13 to 14: closes on time, loses the WindowServer saving);
   /// - `solidbg`: a plain opaque colour as the window's background, in place of the system's window colour;
   /// - `opaquelayer`: the window's colour clear, the desktop layer itself opaque;
   /// - `opaquecontent`: the system's window colour kept, and the window's root view reporting itself opaque;

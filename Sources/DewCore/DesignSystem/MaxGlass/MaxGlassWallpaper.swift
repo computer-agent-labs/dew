@@ -350,12 +350,14 @@ public final class MaxGlassWallpaperView: NSView {
       // panel as the panel went, in the same layout and commit, and the bar's close came 1-2 frames late
       // (Esc closing ⌘T 101 ms against 87-89, ⌘K 58 against 41-42).
       Self.contentOpaque = opaque && MaxGlass.tests.contains("opaquecontent")
+      // The system's window colour: with it WindowServer treats the window as opaque and stops blending it with what's
+      // behind, the whole of the desktop picture's saving (measured 2026-11-14: WindowServer GPU on a workspace switch
+      // 8/15 ms against 164/258 with a clear colour; Speedometer +1.1 to +1.8 at 60 Hz). `clearbg` takes it away again.
       window.backgroundColor = !opaque ? .clear
-        : MaxGlass.tests.contains("opaquebg") || Self.contentOpaque || MaxGlass.tests.contains("panelclear")
-          ? .windowBackgroundColor
+        : MaxGlass.tests.contains("clearbg") ? .clear
         : MaxGlass.tests.contains("solidbg") ? NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
         : MaxGlass.tests.contains("alpha999") ? NSColor.windowBackgroundColor.withAlphaComponent(0.999)
-        : .clear
+        : .windowBackgroundColor
       // `opaquelayer`: the desktop layer itself says it's opaque, the window's colour stays clear.
       let opaqueLayer = opaque && MaxGlass.tests.contains("opaquelayer")
       layer?.isOpaque = opaqueLayer
