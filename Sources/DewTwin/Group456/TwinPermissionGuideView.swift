@@ -1396,6 +1396,9 @@ final class TwinActionKeyCaps: NSView {
           let fs = field.intrinsicContentSize
           field.frame = CGRect(x: x - 2, y: (Self.height - fs.height) / 2, width: fs.width, height: fs.height)
           addSubview(field)
+        case let .slash(l, size):
+          l.position = CGPoint(x: x + size.width / 2, y: Self.height / 2)
+          layer?.addSublayer(l)
         }
         x += piece.width + 2
       }
@@ -1408,6 +1411,8 @@ final class TwinActionKeyCaps: NSView {
   private enum Content {
     case image(TwinSymbols.Rendered)
     case text(NSTextField)
+    /// `/`: the minus turned 120° (`TwinKeycap.slashLayer`), the size of the unturned symbol.
+    case slash(CALayer, CGSize)
   }
 
   private static func rounded(_ weight: NSFont.Weight) -> NSFont {
@@ -1418,13 +1423,16 @@ final class TwinActionKeyCaps: NSView {
   /// One key: an SF Symbol for ↩ and the like, else its letters.
   private static func piece(_ key: String, color: NSColor, appearance: NSAppearance, scale: CGFloat) -> (content: Content, width: CGFloat) {
     let symbol = TwinKeycap.symbol(key)
-    // (Shift as its symbol, ⇧.)
-    let special: Set<String> = [";", "[", "]", ",", "space", "tab", "esc"]
-    if !special.contains(symbol), symbol != "/", !(symbol.count == 1 || symbol.allSatisfy(\.isNumber)),
+    // The shared key table's kind (`KeyGlyph`, as KeycapView's `kind`).
+    let kind = TwinKeycap.kind(symbol)
+    if kind == .symbol,
        let image = TwinSymbols.image(symbol, pointSize: 13, weight: .bold, color: color, appearance: appearance, scale: scale) {
       return (.image(image), image.size.width)
     }
-    let single = !special.contains(symbol)
+    if kind == .slash, let slash = TwinKeycap.slashLayer(pointSize: 13, color: color, appearance: appearance, scale: scale, flipped: true) {
+      return (.slash(slash.layer, slash.size), slash.size.width)
+    }
+    let single = kind != .special
     let field = TwinLabel(labelWithAttributedString: NSAttributedString(string: single ? symbol.uppercased() : symbol, attributes: [
       .font: rounded(.medium), .foregroundColor: color, .kern: single ? -0.75 : 0,
     ]))

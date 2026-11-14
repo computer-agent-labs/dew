@@ -365,8 +365,9 @@ final class TwinPromptCard: NSView {
         for key in ShortcutModifiers.menuOrdered(keys) {
           let symbol = TwinKeycap.symbol(key)
           x += 2
-          let special: Set<String> = [";", "[", "]", ",", "space", "tab", "esc"]
-          if !special.contains(symbol), symbol != "/", !(symbol.count == 1 || symbol.allSatisfy(\.isNumber)),
+          // The shared key table's kind (`KeyGlyph`, as ContentKeyCapView's `characterType`).
+          let kind = TwinKeycap.kind(symbol)
+          if kind == .symbol,
              let image = TwinSymbols.image(symbol, pointSize: 13, weight: .bold, color: color, appearance: effectiveAppearance, scale: scale) {
             let l = TwinStillLayer()
             l.contents = image.image
@@ -374,8 +375,13 @@ final class TwinPromptCard: NSView {
             l.frame = CGRect(x: x, y: (17 - image.size.height) / 2, width: image.size.width, height: image.size.height)
             caps.layer?.addSublayer(l)
             x += image.size.width
+          } else if kind == .slash,
+                    let slash = TwinKeycap.slashLayer(pointSize: 13, color: color, appearance: effectiveAppearance, scale: scale, flipped: caps.isFlipped) {
+            slash.layer.position = CGPoint(x: x + slash.size.width / 2, y: 17 / 2)
+            caps.layer?.addSublayer(slash.layer)
+            x += slash.size.width
           } else {
-            let single = special.contains(symbol) == false
+            let single = kind != .special
             let text = single ? symbol.uppercased() : symbol
             let field = TwinLabel(labelWithAttributedString: NSAttributedString(string: text, attributes: [
               .font: rounded(.medium), .foregroundColor: color, .kern: single ? -0.75 : 0,

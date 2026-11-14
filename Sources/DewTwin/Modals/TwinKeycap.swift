@@ -12,7 +12,8 @@ import DewCore
 /// `.text` keys in a row are one line of text instead (`KeycapText`, `textLine`): "⇧⌘K" as a macOS menu sets it. Rows
 /// write the modifiers in macOS's order (`ShortcutModifiers.menuOrdered`: ⌥⌘←), as every row of today's does.
 ///
-/// Not built yet: the action-button style (`TwinStub`).
+/// The action-button style's keys (13 pt, no cap) are drawn where those buttons are (`TwinPromptCard`, `TwinActionKeyCaps`),
+/// from the same `kind`; `slashLayer` draws their `/`.
 @MainActor
 enum TwinKeycap {
   enum Style { case primary, secondary, plain, text }
@@ -25,39 +26,35 @@ enum TwinKeycap {
     let margin: CGFloat
   }
 
-  /// KeycapView's `symbol`.
-  static func symbol(_ token: String) -> String {
-    switch token {
-    case " ": return "space"
-    case "\t": return "tab"
-    case "\r": return "return"
-    case "\u{7F}": return "delete.left"
-    case "function": return "globe"
-    case ">": return "chevron.right"
-    case "<": return "chevron.left"
-    case "→", "\u{F703}": return "arrow.right"
-    case "←", "\u{F702}": return "arrow.left"
-    case "↑", "\u{F700}": return "arrow.up"
-    case "↓", "\u{F701}": return "arrow.down"
-    case "+": return "plus"
-    case "-": return "minus"
-    case "?": return "questionmark"
-    case "!": return "exclamationmark"
-    case "$": return "dollarsign"
-    case "@": return "at"
-    case "click": return "cursorarrow.rays"
-    default: return token.lowercased()
-    }
+  /// The name a cap draws a token as, from the shared key table (`KeyGlyph`, as KeycapView's `symbol`): a saved
+  /// "arrow.right" draws a right arrow, never its name; `<` and `>` as themselves.
+  static func symbol(_ token: String) -> String { KeyGlyph.symbol(for: token) }
+
+  enum Kind { case singleCharacter, slash, symbol, special }
+
+  /// An action button's `/` key (`.slash`): the minus at `pointSize` medium turned 120° clockwise
+  /// (`Image(systemName: "minus").rotationEffect(.degrees(120))`), in a layer the size of the unturned symbol, as SwiftUI
+  /// lays it out. `flipped`: the host's coordinates run top-down.
+  static func slashLayer(pointSize: CGFloat, color: NSColor, appearance: NSAppearance, scale: CGFloat, flipped: Bool) -> (layer: CALayer, size: CGSize)? {
+    guard let image = TwinSymbols.image("minus", pointSize: pointSize, weight: .medium, color: color, appearance: appearance, scale: scale) else { return nil }
+    let l = TwinStillLayer()
+    l.contents = image.image
+    l.contentsScale = image.scale
+    l.bounds = CGRect(origin: .zero, size: image.size)
+    // Clockwise on screen: a positive turn where y runs down, a negative one where it runs up.
+    l.setAffineTransform(CGAffineTransform(rotationAngle: (flipped ? 1 : -1) * 120 * .pi / 180))
+    return (l, image.size)
   }
 
-  private enum Kind { case singleCharacter, slash, symbol, special }
-
-  private static func kind(_ s: String) -> Kind {
-    // (Shift is its symbol, ⇧, as every key cap of today's draws it: not the word.)
-    if [";", "[", "]", ",", "space", "tab", "esc"].contains(s) { return .special }
+  /// KeycapView's `kind(of:)`: a few punctuation keys and the table's words as words, `/` turned, the table's SF Symbols as
+  /// symbols, a character (or number) upper-cased; a key no table knows written as itself, never an SF Symbol that doesn't
+  /// exist (an empty cap).
+  static func kind(_ s: String) -> Kind {
+    if [";", "[", "]", ","].contains(s) || KeyGlyph.words.contains(s) { return .special }
     if s == "/" { return .slash }
+    if KeyGlyph.symbolNames.contains(s) { return .symbol }
     if s.count == 1 || s.allSatisfy(\.isNumber) { return .singleCharacter }
-    return .symbol
+    return .special
   }
 
   /// KeycapView's style for a token list (`style(for:)`): ⇧ / → combos in the secondary (split screen) style.
@@ -221,9 +218,9 @@ enum TwinKeycap {
   /// KeycapView's `menuCharacters`: the character a macOS menu writes for a key whose cap draws an SF Symbol.
   static let menuCharacters: [String: String] = [
     "command": "⌘", "option": "⌥", "control": "⌃", "shift": "⇧", "globe": "fn",
-    "arrow.left": "←", "arrow.right": "→", "arrow.up": "↑", "arrow.down": "↓", "delete.left": "⌫", "return": "↩",
+    "arrow.left": "←", "arrow.right": "→", "arrow.up": "↑", "arrow.down": "↓", "delete.left": "⌫", "delete.right": "⌦",
+    "return": "↩",
     "plus": "+", "minus": "-", "questionmark": "?", "exclamationmark": "!", "dollarsign": "$", "at": "@",
-    "chevron.right": ">", "chevron.left": "<",
   ]
 
   /// KeycapView's `menuWords`: keys written as a word, set off from their neighbours by a thin space.
@@ -233,7 +230,8 @@ enum TwinKeycap {
   static let spokenNames: [String: String] = [
     "command": "command", "option": "option", "control": "control", "shift": "shift", "globe": "function",
     "arrow.left": "left arrow", "arrow.right": "right arrow", "arrow.up": "up arrow", "arrow.down": "down arrow",
-    "delete.left": "delete", "return": "return", "esc": "escape", "escape": "escape", "space": "space", "tab": "tab",
+    "delete.left": "delete", "delete.right": "forward delete", "arrow.up.to.line": "page up",
+    "arrow.down.to.line": "page down", "arrow.up.left": "home", "arrow.down.right": "end", "clear": "clear", "return": "return", "esc": "escape", "escape": "escape", "space": "space", "tab": "tab",
     "cursorarrow.rays": "click",
   ]
 
