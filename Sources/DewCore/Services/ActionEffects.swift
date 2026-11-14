@@ -60,8 +60,28 @@ public struct ConfirmationRequest: Sendable {
   public var shownItems: (items: [Item], more: Int) {
     items.count <= Self.shownItemLimit ? (items, 0) : (Array(items.prefix(Self.shownItemLimit - 1)), items.count - Self.shownItemLimit + 1)
   }
-  public init(title: String, message: String, icon: String, flipsIcon: Bool = false, items: [Item] = [], buttons: [Button]) {
+  /// Dropped without a button (Esc, a click beside it, the window closing): what that answers. Nil answers nothing.
+  public var onDismiss: (@MainActor @Sendable () -> Void)?
+  public init(title: String, message: String, icon: String, flipsIcon: Bool = false, items: [Item] = [], buttons: [Button],
+              onDismiss: (@MainActor @Sendable () -> Void)? = nil) {
     self.title = title; self.message = message; self.icon = icon; self.flipsIcon = flipsIcon; self.items = items; self.buttons = buttons
+    self.onDismiss = onDismiss
+  }
+}
+
+/// An answer given once: a second (a double click, Return after the click, a drop after a button) does nothing, so a
+/// continuation behind it is never resumed twice.
+@MainActor
+public final class OnceAnswer<Value: Sendable> {
+  private var continuation: CheckedContinuation<Value, Never>?
+  public init(_ continuation: CheckedContinuation<Value, Never>) { self.continuation = continuation }
+  /// False when it was already answered.
+  @discardableResult
+  public func answer(_ value: Value) -> Bool {
+    guard let continuation else { return false }
+    self.continuation = nil
+    continuation.resume(returning: value)
+    return true
   }
 }
 

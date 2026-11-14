@@ -355,7 +355,7 @@ struct TopBarRightButtons: View {
         }
         .buttonStyle(TopBarButtonStyle())
         .disabled(app.currentWorkspace == nil)
-        .dewToolTip([DewToolTip("\(app.rightPanel.showing ? "Close" : "Open") split screen", shortcut: app.keycaps(.toggleRightPanel))])
+        .dewToolTip([DewToolTip("\(app.rightPanel.showing ? "Close" : "Open") side page", shortcut: app.keycaps(.toggleRightPanel))])
         .accessibilityIdentifier("topbar.splitScreen")
         .e2eFrame("topbar.splitScreen")
       }

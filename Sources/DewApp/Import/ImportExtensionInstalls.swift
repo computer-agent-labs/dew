@@ -158,7 +158,8 @@ extension ImportSystem {
     guard accountIsOpen else { return }
     if installer.total == 0 || (installer.addedCount == 0 && installer.notAdded.isEmpty) {
       // None could come over (none on the store), or every prompt was answered no: nothing to list or say.
-      if let flow, flow.stage == .extensions, isShowingFlow(flow) { finishExtensions(flow) }
+      // (The list stays while it has its "extensions from folders" row.)
+      if let flow, flow.stage == .extensions, isShowingFlow(flow), flow.folderCount == 0 { finishExtensions(flow) }
       return
     }
     if let flow, flow.stage == .extensions, isShowingFlow(flow) { return }

@@ -51,7 +51,7 @@ struct CommandCheatSheetView: View {
       HStack(spacing: 5) {
         CheatSheetToggle(title: "Expert Mode", tint: theme.accent,
                          isOn: Binding(get: { env.settings.settings.expertMode }, set: { env.settings.settings.expertMode = $0 }))
-        CheatSheetToggle(title: "Split Screen", tint: .accentSide, isOn: $includeSplitScreen)
+        CheatSheetToggle(title: "Side Page", tint: .accentSide, isOn: $includeSplitScreen)
       }
       .padding(.bottom, 10)
 
@@ -73,13 +73,13 @@ struct CommandCheatSheetView: View {
         LazyVStack(alignment: .leading, spacing: 2, pinnedViews: LiquidGlass.isAvailable ? [] : .sectionHeaders) {
           if includeSplitScreen {
             Section {
-              row(title: "Split Screen Action") {
+              row(title: "Side Page Action") {
                 HStack(spacing: 0) {
                   KeycapView(token: "shift", poppedOut: true, size: 20, style: .secondary, filled: true)
                   Text(" + key").foregroundColor(.secondary)
                 }
               }
-            } header: { header("Split Screen Shortcuts") }
+            } header: { header("Side Page Shortcuts") }
           }
           ForEach(sections, id: \.title) { section in
             if !section.entries.isEmpty {

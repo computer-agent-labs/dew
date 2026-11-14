@@ -305,7 +305,7 @@ struct TabRowView: View {
     GeometryReader { proxy in
       RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
         .fill(pressed && pill.fill == .none ? palette.frameHighlight : tabColor(opaqueAccent: false))
-        .frame(width: proxy.size.width * Self.acceleratedGrowth(isHighlighted && !tab.isNewPage ? tab.liveState.displayedLoadProgress : 1))
+        .frame(width: proxy.size.width * Self.acceleratedGrowth(isHighlighted && !tab.isNativePage ? tab.liveState.displayedLoadProgress : 1))
         .animationWrapper(.interactiveSpring(), value: tab.liveState.displayedLoadProgress)
         .allowsHitTesting(false)
     }
@@ -542,7 +542,7 @@ struct TabRowIcon: View {
 
   private var showActive: Bool {
     let notLoaded = tab.liveState.loadState == .notLoaded
-    return !app.preferences.onlyColorLoadedTabIcons || isHighlighted || (!notLoaded && !tab.isNewPage)
+    return !app.preferences.onlyColorLoadedTabIcons || isHighlighted || (!notLoaded && !tab.isNativePage)
   }
 
   var body: some View {
@@ -636,7 +636,7 @@ struct TabRowTitle: View {
   @Environment(AppState.self) private var app
 
   var body: some View {
-    let loaded = tab.isNewPage || tab.liveState.loadState != .notLoaded
+    let loaded = tab.isNativePage || tab.liveState.loadState != .notLoaded
     let fade = animationPolicy(.easeInOut(duration: 0.1))
     let dim = loaded && !isHighlighted ? 0.7 : 1.0
     let children = tab.collapseChildren

@@ -27,6 +27,14 @@ extension Commands {
         CommandRow(title: "Install unpacked extensions", icon: .symbol("puzzlepiece.extension.fill"), category: .extensions,
                    keywords: "chrome plug-in custom unpackaged", priority: .high)
       }) { inv in inv.env.importUnpackedExtension() },
+
+      // The other browsers' extensions from folders (`dew://unpacked-extensions`): listed only once an import found some.
+      CommandDefinition(.openUnpackedExtensions, persistedID: false, row: { env in
+        guard let extensions = env.extensions, extensions.unpackedExtensionsFound > 0 else { return nil }
+        let toAdd = extensions.unpackedExtensionsToAdd
+        return CommandRow(title: "Extensions from folders", subtitle: toAdd > 0 ? "\(toAdd) to add" : nil, icon: .symbol("folder.fill"),
+                          category: .extensions, keywords: "unpacked developer mode load chrome plug-in import", priority: .medium)
+      }) { inv in inv.env.extensions?.openUnpackedExtensionsPage() },
     ]
   }
 
@@ -437,9 +445,9 @@ extension Commands {
     var list: [CommandDefinition] = []
     for index in 0..<9 {
       list.append(CommandDefinition(.goToWorkspace(index)) { inv in
-        let visible = inv.context.visibleWorkspaces
-        guard index < visible.count else { return }
-        inv.context.goToWorkspace(visible[index].id)
+        let numbered = inv.context.numberedWorkspaceIDs
+        guard index < numbered.count else { return }
+        inv.context.goToWorkspace(numbered[index])
       })
     }
     list += goToApplets

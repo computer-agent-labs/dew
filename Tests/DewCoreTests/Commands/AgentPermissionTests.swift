@@ -107,6 +107,58 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(claude.session.pid, 900)
   }
 
+  func testAnAppleEventFromAnOsascriptAnAppStartedIsTheAppsForItsWholeRun() {
+    let raycast = ProcessRecord.AppBundle(path: "/Applications/Raycast.app", identifier: "com.raycast.macos", name: "Raycast")
+    // Raycast runs each script in an osascript of its own: the session is Raycast's process, not that osascript's.
+    let launcher = FakeTable([p(900, 700, "/usr/bin/osascript", ["osascript", "-e", "…"]),
+                              p(700, 1, "/Applications/Raycast.app/Contents/MacOS/Raycast", app: raycast)])
+    let fromLauncher = AgentIdentity.resolve(appleEventSender: 900, in: launcher)
+    XCTAssertEqual(fromLauncher.name, "Raycast")
+    XCTAssertEqual(fromLauncher.key, "app:com.raycast.macos")
+    XCTAssertEqual(fromLauncher.session.pid, 700)
+    XCTAssertEqual(fromLauncher.sessionKind, .own)
+    // The same osascript over the socket's rule would be its own short session.
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: launcher).session.pid, 900)
+
+    // Raycast's store extensions run theirs from Raycast's own Node, outside Raycast.app: still Raycast's whole run.
+    let viaNode = FakeTable([p(901, 800, "/usr/bin/osascript", ["osascript", "-e", "…"]),
+                             p(800, 700, "/Users/me/Library/Application Support/com.raycast.macos/node/22.14.0/bin/node", ["node"]),
+                             p(700, 1, "/Applications/Raycast.app/Contents/MacOS/Raycast", app: raycast)])
+    let fromExtension = AgentIdentity.resolve(appleEventSender: 901, in: viaNode)
+    XCTAssertEqual(fromExtension.key, "app:com.raycast.macos")
+    XCTAssertEqual(fromExtension.session.pid, 700)
+    XCTAssertEqual(fromExtension.sessionKind, .own)
+    XCTAssertEqual(AgentIdentity.resolve(peer: 901, in: viaNode).session.pid, 800, "over the socket: the Node")
+
+    // A shell script command's osascript: that run's shell, as a terminal's tab is.
+    let viaShell = FakeTable([p(902, 801, "/usr/bin/osascript", ["osascript", "-e", "…"]),
+                              p(801, 700, "/bin/bash", ["bash", "script.sh"]),
+                              p(700, 1, "/Applications/Raycast.app/Contents/MacOS/Raycast", app: raycast)])
+    let fromShellScript = AgentIdentity.resolve(appleEventSender: 902, in: viaShell)
+    XCTAssertEqual(fromShellScript.key, "app:com.raycast.macos")
+    XCTAssertEqual(fromShellScript.session.pid, 801)
+
+    // An app sending the event itself (Script Editor): its own process, as before.
+    let itself = AgentIdentity.resolve(appleEventSender: 700, in: launcher)
+    XCTAssertEqual(itself.session.pid, 700)
+
+    // A terminal's osascript: still the tab (login), not the terminal app.
+    let terminal = FakeTable(terminalChain(agent: p(500, 400, "/bin/zsh", ["zsh"])).map {
+      $0.pid == 900 ? p(900, 800, "/usr/bin/osascript", ["osascript", "-e", "…"]) : $0
+    })
+    let fromTerminal = AgentIdentity.resolve(appleEventSender: 900, in: terminal)
+    XCTAssertEqual(fromTerminal.name, "Terminal")
+    XCTAssertEqual(fromTerminal.session.pid, 300)
+
+    // An agent's osascript: the agent, its own process.
+    let agent = FakeTable(terminalChain(agent: p(500, 400, "/Users/me/.local/bin/claude", ["claude"])).map {
+      $0.pid == 900 ? p(900, 800, "/usr/bin/osascript", ["osascript", "-e", "…"]) : $0
+    })
+    let fromAgent = AgentIdentity.resolve(appleEventSender: 900, in: agent)
+    XCTAssertEqual(fromAgent.key, "claude-code")
+    XCTAssertEqual(fromAgent.session.pid, 500)
+  }
+
   func testDewMCPRunsForTheAgentThatStartedIt() {
     // `dew mcp` is the peer: a long-running dew a client started. The dew itself is never the caller.
     let viaDisclaimer = FakeTable([
@@ -218,6 +270,21 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertFalse(me?.arguments.isEmpty ?? true)
     XCTAssertTrue(AgentSession(pid: getpid(), started: me?.started ?? 0).isAlive(in: table))
     XCTAssertFalse(AgentSession(pid: getpid(), started: (me?.started ?? 0) - 5).isAlive(in: table), "a reused pid isn't the same process")
+  }
+
+  func testAToolTheMacRecordsAsAnAppIsntOne() {
+    // macOS records a tool that sends Apple events (osascript), or Raycast's Node, as a running app whose bundle is the
+    // executable itself: that's no app, so the walk goes on to the app that ran it.
+    let osascript = LiveProcessTable.RunningApp(bundleURL: URL(fileURLWithPath: "/usr/bin/osascript"), bundleIdentifier: nil,
+                                                name: "osascript", executableURL: URL(fileURLWithPath: "/usr/bin/osascript"))
+    XCTAssertNil(LiveProcessTable.identify(path: "/usr/bin/osascript") { osascript }.app)
+    XCTAssertNil(LiveProcessTable.identify(path: "") { osascript }.app)
+    let node = "/Users/me/Library/Application Support/com.raycast.macos/NodeJS/runtime/22.23.5/bin/node"
+    let raycastNode = LiveProcessTable.RunningApp(bundleURL: URL(fileURLWithPath: node), bundleIdentifier: nil,
+                                                  name: "Raycast Helper (Extensions)", executableURL: URL(fileURLWithPath: node))
+    let helper = LiveProcessTable.identify(path: node) { raycastNode }
+    XCTAssertNil(helper.app)
+    XCTAssertEqual(helper.path, node, "the kernel's path stays")
   }
 
   func testAnAppWithoutAPathIsFoundByLaunchServicesAndNeverByItsArguments() {
