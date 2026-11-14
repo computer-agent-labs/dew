@@ -82,11 +82,12 @@ extension Commands {
         inv.withSelectionTarget(.primaryTab) { target in inv.modals.present(.workspaceMoveView(target), keyboardShortcut: inv.keyboardShortcut) }
       },
 
+      // In a mini-window (an applet popped out, a link's page): that window's page, not the main pane's behind it.
       CommandDefinition(.togglePipInMainPage, row: { env in
-        CommandRow(title: "Toggle Picture in Picture", icon: .symbol("pip.enter"), disabled: env.context.primaryTabID == nil,
+        CommandRow(title: "Toggle Picture in Picture", icon: .symbol("pip.enter"), disabled: env.context.miniWindowOrPrimaryTabID == nil,
                    category: .pages, keywords: "tab pip video picture-in-picture", priority: .medium)
       }) { inv in
-        guard let tabID = inv.tabID(.primaryTab) else { return }
+        guard let tabID = inv.tabID(.miniWindowAndPrimaryTab) else { return }
         inv.context.togglePictureInPicture(tabID)
       },
 

@@ -668,6 +668,9 @@ public enum ActivationReason: Sendable, Equatable {
   func viewSource()
   /// Toggle picture-in-picture for the page's primary playing video.
   func togglePictureInPicture()
+  /// Closes the page's own Picture in Picture, a video's (in any of its frames) and a document's, and never opens one:
+  /// the player card's ✕. Nothing when it has none.
+  func exitPictureInPicture()
   /// Renders the current page to an image (thumbnails, previews, tests).
   func captureSnapshot() async -> NSImage?
   /// The page's last picture, from the captures the engine takes anyway (the top colour's): kept after a crash, so the

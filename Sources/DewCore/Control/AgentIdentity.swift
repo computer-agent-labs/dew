@@ -48,6 +48,15 @@ public struct AgentIdentity: Sendable, Hashable, Codable {
   /// What the person sees of that run beside the agent's name, in the menu bar and on the marker ("Dew Agent · Shopping"):
   /// the chat's workspace. Not part of who it is: grants and Stop never read it.
   public var runTitle: String?
+  /// "This session" is one run of a shortcut: Shortcuts runs each in a process of its own (`LiveProcessTable.shortcutsRunners`),
+  /// which ends with the run. What the question says a session is (`AgentPermissionModalView.sessionText`).
+  public var sessionIsShortcutRun: Bool {
+    get { shortcutRun == true }
+    set { shortcutRun = newValue ? true : nil }
+  }
+  /// Stored optional, so an identity saved before it existed still reads back (synthesized `Codable` requires every
+  /// non-optional stored property's key, default value or not).
+  private var shortcutRun: Bool?
 
   public enum SessionKind: String, Sendable, Codable {
     /// The agent's own process: the session lasts until it quits.
@@ -99,7 +108,12 @@ public struct ProcessRecord: Sendable, Hashable {
     public var path: String
     public var identifier: String?
     public var name: String
-    public init(path: String, identifier: String?, name: String) { self.path = path; self.identifier = identifier; self.name = name }
+    /// A process that runs one piece of the app's work for it, not the app itself: a Shortcuts runner
+    /// (`LiveProcessTable.shortcutsRunners`), whose session is that one run (`AgentIdentity.sessionIsShortcutRun`).
+    public var isRunner = false
+    public init(path: String, identifier: String?, name: String, isRunner: Bool = false) {
+      self.path = path; self.identifier = identifier; self.name = name; self.isRunner = isRunner
+    }
   }
 
   public init(pid: Int32, parent: Int32, path: String, arguments: [String] = [], started: TimeInterval, app: AppBundle? = nil) {
@@ -233,10 +247,15 @@ extension AgentIdentity {
 
     if let index = chain.firstIndex(where: { $0.app != nil }), let app = chain[index].app {
       let top = chain[index...].prefix { $0.app?.path == app.path }.last ?? chain[index]
-      return AgentIdentity(name: app.name, key: "app:" + (app.identifier ?? app.path), kind: .app,
-                           session: session(below: app, from: index, in: chain).sessionValue, sessionKind: index > 0 ? .started : .own,
-                           bundleIdentifier: app.identifier,
-                           signedBy: table.signingTeam(ofProcess: top.pid))
+      // A shortcut's run: the runner's own process (Run AppleScript sends from it), or what it started (Run Shell Script's
+      // shell). Never the Shortcuts app above it, were it there: that would outlast the run.
+      let sessionProcess = app.isRunner && index == 0 ? chain[index] : session(below: app, from: index, in: chain)
+      var identity = AgentIdentity(name: app.name, key: "app:" + (app.identifier ?? app.path), kind: .app,
+                                   session: sessionProcess.sessionValue, sessionKind: index > 0 ? .started : .own,
+                                   bundleIdentifier: app.identifier,
+                                   signedBy: table.signingTeam(ofProcess: top.pid))
+      identity.sessionIsShortcutRun = app.isRunner
+      return identity
     }
 
     let outermost = chain.last ?? first
@@ -270,9 +289,12 @@ extension AgentIdentity {
       process = table.process(current.parent)
     }
     guard let first = process, let app = first.app else { return identity }
-    // The app's outermost process (a helper's app above it is the same app).
+    // The app's outermost process (a helper's app above it is the same app). Not for a Shortcuts runner: its session is
+    // its one run, never the Shortcuts app above it, as in `resolve(peer:)`.
     var top = first
-    while let parent = table.process(top.parent), parent.app?.path == app.path, seen.insert(parent.pid).inserted { top = parent }
+    while !app.isRunner, let parent = table.process(top.parent), parent.app?.path == app.path, seen.insert(parent.pid).inserted {
+      top = parent
+    }
     identity.session = top.sessionValue
     identity.sessionKind = .own
     return identity

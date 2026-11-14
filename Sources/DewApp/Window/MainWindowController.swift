@@ -319,6 +319,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     app.services.windows.activate(app)
     // Back from a mini-window (or another app's window): its page is the active tab again, for extensions.
     app.activateFocusedPage()
+    app.windowBecameKey()
   }
 
   func windowDidResignKey(_ notification: Notification) { app.isKeyWindow = false }
@@ -510,6 +511,22 @@ final class MainWindow: NSWindow {
     endMotionCursorHold()
     endShellMotion()
     super.close()
+  }
+
+  /// In a switch's turn, the window's layout and display passes are its parts `window.layout` and `window.display`
+  /// (`SwitchCost`): with SwiftUI's own update, what the turn's observers spend.
+  override func layoutIfNeeded() {
+    guard SwitchCost.isTurnOpen else { return super.layoutIfNeeded() }
+    let timing = SwitchCost.start("window.layout")
+    super.layoutIfNeeded()
+    timing.finish()
+  }
+
+  override func displayIfNeeded() {
+    guard SwitchCost.isTurnOpen else { return super.displayIfNeeded() }
+    let timing = SwitchCost.start("window.display")
+    super.displayIfNeeded()
+    timing.finish()
   }
 
   override func invalidateCursorRects(for view: NSView) {

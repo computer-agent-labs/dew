@@ -120,7 +120,8 @@ enum SetupSnapshots {
 
 /// A fake home for the setup's snapshots and E2E: Chrome (`FixtureChromeHome`, with a login and a cookie) and Arc with the
 /// design mocks' sidebar — Personal 🌿 (Figma, Linear and Notion pinned, a Reading folder, two pages), Work 💼 (a split
-/// view) and Design 🎨, six favorites — plus a little history, a login, a cookie and an extension.
+/// view) and Design 🎨, six favorites — plus a little history, a login, a cookie, an extension and, in Arc, two loaded
+/// from folders.
 enum SetupFixtureHome {
   /// `extraPages`: that many more pages in Arc's Personal space (Set Up with Dew is offered from 15).
   static func make(extraPages: Int = 0) throws -> URL {
@@ -134,6 +135,9 @@ enum SetupFixtureHome {
     try fm.copyItem(at: chrome.appendingPathComponent("History"), to: arc.appendingPathComponent("History"))
     try fm.copyItem(at: chrome.appendingPathComponent("Extensions"), to: arc.appendingPathComponent("Extensions"))
     try FixtureChromeHome.addSecrets(profile: arc)
+    // Two Arc loads from folders (developer mode), one turned off there: the done page offers them, unticked.
+    try FixtureChromeHome.addUnpacked(home: home, profile: arc, name: "Fixture Dev Tool")
+    try FixtureChromeHome.addUnpacked(home: home, profile: arc, name: "Fixture Page Ruler", enabled: false)
     // Chrome's bookmarks bar as people keep it (its pages land in a Favorites workspace).
     func mark(_ name: String, _ url: String) -> [String: Any] { ["type": "url", "name": name, "url": url] }
     try JSONSerialization.data(withJSONObject: ["roots": [

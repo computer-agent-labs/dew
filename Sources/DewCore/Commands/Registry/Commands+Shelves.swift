@@ -1,6 +1,7 @@
 import Foundation
 
-/// Shelves: Save page (⌘S, page first; `b` as a single key), Save side page, Show shelves.
+/// Shelves: Save page (⌘S, page first; `b` as a single key), Save side page, Show shelves,
+/// Search bookmarks.
 extension Commands {
   static var shelves: [CommandDefinition] {
     [
@@ -20,6 +21,12 @@ extension Commands {
         CommandRow(title: "Show shelves", icon: .symbol("books.vertical.fill"), category: .shelves,
                    keywords: "bookmarks library favorites unsorted read later", priority: .medium)
       }) { inv in inv.modals.present(.shelves, keyboardShortcut: inv.keyboardShortcut) },
+
+      // ★ in Lazy Search (also `*` there, to pick a shelf or folder).
+      CommandDefinition(.searchShelves, row: { _ in
+        CommandRow(title: "Search bookmarks", icon: .symbol("star.fill"), category: .shelves,
+                   keywords: "shelves find star unsorted read later", priority: .medium)
+      }) { inv in inv.modals.present(.lazySearch(LazySearchRequest(filter: .bookmarks(scopeID: nil, path: nil))), keyboardShortcut: inv.keyboardShortcut) },
     ]
   }
 

@@ -152,6 +152,8 @@ final class OnboardingSystem {
       app.onboarding = nil
       app.refreshDisplayedTabs(immediately: true)
       app.offerSigmaOSDataIfNeeded()
+      // The other browser's extensions from folders: their page, once ("Open the page once").
+      app.commandSystem?.extensions?.openUnpackedExtensionsPageAfterSetup()
     }
   }
 

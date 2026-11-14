@@ -15,6 +15,8 @@
 
 #include <unistd.h>
 
+#include <cstdlib>
+
 #include <functional>
 #include <map>
 #include <string>
@@ -39,6 +41,25 @@ constexpr char kMsgContent[] = "dew.content";
 constexpr char kMsgPing[] = "dew.ping";
 constexpr char kMsgShown[] = "dew.shown";
 constexpr char kMsgMediaControl[] = "dew.mediactl";
+
+// Measurement only (renderers get the app's environment): DEW_ENGINE_NO_PAGE_SCRIPTS=1 adds none
+// of Dew's user scripts, focus reports or edit / media / colour observers to pages (the DOM-loaded report, the print
+// hold and extension popups' shim stay). Without the colour observer the top-colour capture may wait for scroll state
+// it never gets. Each of these leaves out one of them:
+// DEW_ENGINE_NO_COLOR_OBSERVER=1, DEW_ENGINE_NO_EDIT_OBSERVER=1, DEW_ENGINE_NO_MEDIA_OBSERVER=1,
+// DEW_ENGINE_NO_FOCUS_REPORTS=1, and DEW_ENGINE_SKIP_SCRIPTS=name[,name] the user scripts named (dew-passwords,
+// dew-autofill, dew-notification-filter…). With DEW_ENGINE_NO_FOCUS_REPORTS keys typed into a page don't reach it: the
+// app takes them for its own shortcuts, not knowing a field is being edited (for runs that send no real keys only).
+const bool kNoPageScripts = getenv("DEW_ENGINE_NO_PAGE_SCRIPTS") != nullptr;
+const bool kNoColorObserver = kNoPageScripts || getenv("DEW_ENGINE_NO_COLOR_OBSERVER") != nullptr;
+const bool kNoEditObserver = kNoPageScripts || getenv("DEW_ENGINE_NO_EDIT_OBSERVER") != nullptr;
+const bool kNoMediaObserver = kNoPageScripts || getenv("DEW_ENGINE_NO_MEDIA_OBSERVER") != nullptr;
+const bool kNoFocusReports = kNoPageScripts || getenv("DEW_ENGINE_NO_FOCUS_REPORTS") != nullptr;
+const std::string kSkipScripts =
+    getenv("DEW_ENGINE_SKIP_SCRIPTS") ? "," + std::string(getenv("DEW_ENGINE_SKIP_SCRIPTS")) + "," : "";
+bool SkipScript(const std::string& name) {
+  return kNoPageScripts || (!kSkipScripts.empty() && kSkipScripts.find("," + name + ",") != std::string::npos);
+}
 
 struct UserScript {
   std::string name;
@@ -231,6 +252,10 @@ class Bridge : public CefV8Handler {
       msg->GetArgumentList()->SetBool(2, bits.size() > 2 && bits[2] == '1');
       msg->GetArgumentList()->SetBool(3, bits.size() > 3 && bits[3] == '1');
       msg->GetArgumentList()->SetString(4, str(1));  // the frame's media session, "" for none (kMediaObserver)
+      const std::string error = str(2);                // a media or key system error, for the engine's log
+      if (!error.empty()) {
+        msg->GetArgumentList()->SetString(5, error);
+      }
       frame->SendProcessMessage(PID_BROWSER, msg);
     } else if (n == "edited") {
       frame->SendProcessMessage(PID_BROWSER, CefProcessMessage::Create(kMsgEdited));
@@ -407,12 +432,25 @@ const char kMediaObserver[] = R"JS((function (report) {
   const wasConnected = new WeakSet(), heard = new WeakSet();
   const handlers = new Map();  // the page's media session action handlers
   let current = null;          // the element the session follows
+  let lastPlayer = null;       // the one it followed until its media ended or was taken away: it may load what's next
   // Web Audio alone can be the session only in a document no element ever was: an element's sound routed through Web
   // Audio is the element's session, and over with it.
   let webAudioHeard = false, hadElement = false;
   const stringify = JSON.stringify;  // the engine reads this text: not what the page may make of `JSON` later
   const clip = v => (typeof v === 'string' ? v : '').slice(0, 200);
   const audibleNow = el => !el.paused && !el.ended && el.readyState > 1 && !el.muted && el.volume > 0;
+  // Between two things a player plays: not ended, not failed, not yet able to play on, still the page's, and either
+  // given a new source, or emptied while the page still says it has media (its media session's title or play / pause
+  // handlers). YouTube empties its player between an ad and the next ad or the video, 6 to 8 s with no source at all
+  // (no src, NETWORK_EMPTY), and keeps its session's title throughout. A page whose media is over
+  // with nothing to follow says so by clearing its session, or by the player ending; it's over then.
+  const hasSource = el => { try { return !!(el.getAttribute('src') || el.srcObject || el.querySelector('source[src]')); } catch (e) { return false; } };
+  const declaresMedia = () => {
+    if (handlers.has('play') || handlers.has('pause')) return true;
+    try { return !!(navigator.mediaSession && navigator.mediaSession.metadata); } catch (e) { return false; }
+  };
+  const loadingNext = el => !el.ended && !el.error && el.readyState < 3 && (el.isConnected || heard.has(el)) &&
+    (hasSource(el) || declaresMedia());
   const session = () => {
     let playing;
     if (current) {
@@ -440,7 +478,7 @@ const char kMediaObserver[] = R"JS((function (report) {
   const compute = () => {
     pending = false;
     wrapSession();
-    let audible = false, video = false, prot = false, sounding = null;
+    let audible = false, video = false, prot = false, sounding = null, elementHeard = false;
     const els = new Set(known);
     document.querySelectorAll('video,audio').forEach(e => els.add(e));
     for (const el of els) {
@@ -455,6 +493,7 @@ const char kMediaObserver[] = R"JS((function (report) {
       const playing = !el.paused && !el.ended && el.readyState > 1;
       if (playing && !el.muted && el.volume > 0) {
         audible = true;
+        elementHeard = true;
         if (!(el.duration < 5) && (!sounding || el === current)) sounding = el;
       }
       // A video that isn't in the page (a canvas or WebGL texture's source) is nothing to show or to hold captures for.
@@ -463,8 +502,17 @@ const char kMediaObserver[] = R"JS((function (report) {
       if (!el.isConnected && el.paused && el !== current) known.delete(el);
     }
     if (sounding && !(current && audibleNow(current))) { current = sounding; hadElement = true; }
-    // Ended, or its media taken away: the session is over (the next track starts one again).
-    if (current && (current.ended || current.readyState === 0)) current = null;
+    // Ended, or its media taken away: the session is over (the next track starts one again); unless the player is
+    // already loading what comes next. Asked of the player itself, never timed: YouTube leaves 6 to 8 s with nothing
+    // playing between an ad and the next ad or the video, a playlist a moment between two tracks;
+    // the same player, still in the page, has a new source it's fetching. The session goes on through it, not playing,
+    // until the player plays, or ends, or is emptied with nothing to load.
+    if (current && (current.ended || current.readyState === 0) && !loadingNext(current)) { lastPlayer = current; current = null; }
+    if (!current && lastPlayer) {
+      if (loadingNext(lastPlayer)) current = lastPlayer;
+      else if (!lastPlayer.isConnected && !heard.has(lastPlayer)) lastPlayer = null;
+    }
+    if (current) lastPlayer = null;
     if (webAudioAudible) { audible = true; webAudioHeard = true; }
     const pip = !!document.pictureInPictureElement;
     const bits = (audible ? '1' : '0') + (video ? '1' : '0') + (pip ? '1' : '0') + (prot ? '1' : '0');
@@ -473,8 +521,11 @@ const char kMediaObserver[] = R"JS((function (report) {
     if (prot && !protPoll) protPoll = setInterval(schedule, 1000);
     else if (!prot && protPoll) { clearInterval(protPoll); protPoll = 0; }
     // Looked at again while there is a session: a field of its metadata changed, or its element taken out of the
-    // page, says nothing. Every 2 s while it plays, every 15 s paused.
-    const every = now === '' ? 0 : sessionPlays ? 2000 : 15000;
+    // page, says nothing. Every 2 s while it plays, every 15 s paused. And every 2 s while something is heard with no
+    // session: what keeps it from being one (its length under 5 s, its readiness) can change without an event that
+    // reaches here (a player's media source growing from an ad's few seconds to the video's length). An element's sound
+    // only: Web Audio alone has its own level poll.
+    const every = now === '' ? (elementHeard ? 2000 : 0) : sessionPlays ? 2000 : 15000;
     if (every !== pollEvery) {
       if (metaPoll) clearInterval(metaPoll);
       pollEvery = every;
@@ -536,20 +587,63 @@ const char kMediaObserver[] = R"JS((function (report) {
     }
   } catch (e) {}
   const events = ['play', 'playing', 'pause', 'ended', 'volumechange', 'emptied', 'loadeddata', 'loadedmetadata', 'encrypted',
-                  'waitingforkey', 'enterpictureinpicture', 'leavepictureinpicture'];
+                  'waitingforkey', 'enterpictureinpicture', 'leavepictureinpicture', 'durationchange', 'canplay', 'loadstart'];
   const edges = new Set(['play', 'playing', 'pause', 'ended', 'emptied']);
   const onEvent = e => {
     if (e.target instanceof HTMLMediaElement) known.add(e.target);
     if (edges.has(e.type) && document.hidden) soon();
     schedule();
   };
+  // What keeps a song or a video from playing goes to the engine's log, a few times per document at most: the
+  // element's error (a codec, a decode or a decryption failure) and the key system's refusals (songs that don't
+  // play on Spotify, for one), so a failing one leaves its reason. Never the page's own content: codes, the
+  // browser's message, the media type.
+  let errorsTold = 0;
+  const tell = text => {
+    if (errorsTold >= 20) return;
+    errorsTold++;
+    try { report(last || '0000', lastSession, clip(text)); } catch (e) {}
+  };
+  // Nothing the page made is read beyond what the browser itself sets (the error, the key statuses), and no promise of
+  // the page's gets a handler: its own error reporting sees what it always did.
+  const typeOf = el => { try { return (el.currentSrc || '').split(':')[0] || 'none'; } catch (e) { return '?'; } };
+  const told = new WeakSet();
+  const onError = e => {
+    const el = e.target;
+    if (!(el instanceof HTMLMediaElement) || !el.error || told.has(el.error)) return;
+    told.add(el.error);  // heard on the document and on the element itself: once
+    tell(`element ${el.tagName.toLowerCase()} error ${el.error.code} "${el.error.message || ''}" src ${typeOf(el)}`);
+  };
+  document.addEventListener('error', onError, true);
+  try {
+    const MK = window.MediaKeys && MediaKeys.prototype;
+    if (MK && typeof MK.createSession === 'function') {
+      const create = MK.createSession;
+      Object.defineProperty(MK, 'createSession', { configurable: true, writable: true, value: new Proxy(create, {
+        apply(target, self, args) {
+          const session = Reflect.apply(target, self, args);
+          try {
+            session.addEventListener('keystatuseschange', () => {
+              const bad = [];
+              session.keyStatuses.forEach(s => { if (s !== 'usable' && s !== 'status-pending') bad.push(s); });
+              if (bad.length) tell(`key session statuses ${[...new Set(bad)].join(',')}`);
+            });
+          } catch (e) {}
+          return session;
+        }
+      }) });
+    }
+  } catch (e) {}
   for (const t of events) document.addEventListener(t, onEvent, true);
+  // Left (another page shown, the window hidden): looked at again at once, so the player card is for what plays then.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) soon(); else schedule(); }, true);
   // An element in a shadow root or never put in the document: heard on itself from its first `play()`.
   const hear = el => {
     if (heard.has(el)) return;
     heard.add(el);
     known.add(el);
     for (const t of events) el.addEventListener(t, onEvent, true);
+    el.addEventListener('error', onError, true);
   };
   try {
     const proto = window.HTMLMediaElement && HTMLMediaElement.prototype;
@@ -558,7 +652,12 @@ const char kMediaObserver[] = R"JS((function (report) {
       Object.defineProperty(proto, 'play', { configurable: true, writable: true, value: new Proxy(play, {
         apply(target, self, args) {
           try {
-            if (self instanceof HTMLMediaElement && !(self.isConnected && self.getRootNode() === document)) hear(self);
+            if (self instanceof HTMLMediaElement && !(self.isConnected && self.getRootNode() === document)) {
+              // Played out of the page, after it was in it (a player taken out, then played on its own): one made in
+              // script now, not one taken away.
+              if (!self.isConnected) wasConnected.delete(self);
+              hear(self);
+            }
           } catch (e) {}
           const r = Reflect.apply(target, self, args);
           schedule();
@@ -1511,22 +1610,24 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
                      static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTENUM |
                                                              V8_PROPERTY_ATTRIBUTE_DONTDELETE));
 
-    if (is_web || IsBlankFrameOfWebPage(frame)) {
+    if (!kNoEditObserver && (is_web || IsBlankFrameOfWebPage(frame))) {
       RunWithFunction(context, kEditObserver, CefV8Value::CreateFunction("edited", bridge));
     }
     if (is_web || IsBlankFrameOfWebPage(frame)) {
       InstallPrintHold(browser, frame, context);
     }
-    if (is_web) {
+    // A web page's about:blank / srcdoc frame plays too (a player written into one): its media is the page's.
+    if (is_web || IsBlankFrameOfWebPage(frame)) {
       // Its control, for this document: "dew.mediactl" reaches it until the context goes (`OnContextReleased`).
-      CefRefPtr<CefV8Value> control = RunWithFunction(context, kMediaObserver, CefV8Value::CreateFunction("media", bridge));
+      CefRefPtr<CefV8Value> control =
+          kNoMediaObserver ? nullptr : RunWithFunction(context, kMediaObserver, CefV8Value::CreateFunction("media", bridge));
       const std::string key = frame->GetIdentifier().ToString();
       if (control && control->IsFunction()) {
         media_controls_[key] = {context, control};
       } else {
         media_controls_.erase(key);
       }
-      if (is_main) {
+      if (is_main && !kNoColorObserver) {
         RunWithFunction(context, kColorObserver, CefV8Value::CreateFunction("colors", bridge));
       }
     }
@@ -1553,7 +1654,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       RunWithFunction(context, kPopupShim, target);
     }
     for (const auto& s : it->second.scripts) {
-      if (!ScriptApplies(s, url, is_main)) {
+      if (SkipScript(s.name) || !ScriptApplies(s, url, is_main)) {
         continue;
       }
       std::string code = s.start ? s.source
@@ -1566,7 +1667,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   }
 
   void OnFocusedNodeChanged(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefDOMNode> node) override {
-    if (!frame) {
+    if (!frame || kNoFocusReports) {
       return;
     }
     bool editable = false;

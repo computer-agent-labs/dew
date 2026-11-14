@@ -1,11 +1,12 @@
 import Foundation
 
 extension AppScopes {
-  /// Chat, mail, docs, projects and design places read only from the person's own pages.
+  /// Chat, mail, docs, notes, projects and design places read only from the person's own pages.
   static let workScopes: [AppScope] = [
     discordScope, telegramScope, messengerScope, teamsScope, googleChatScope, meetScope, zoomScope, elementScope,
     gmailScope, outlookScope, calendarScope, protonScope, fastmailScope, superhumanScope, calendlyScope, calScope,
     googleDocsScope, googleSheetsScope, googleSlidesScope, driveScope, dropboxScope, codaScope, airtableScope, evernoteScope, craftScope,
+    granolaScope, circlebackScope, otterScope, firefliesScope, fathomScope, tldvScope,
     jiraScope, asanaScope, trelloScope, clickupScope, mondayScope, todoistScope, basecampScope, attioScope, hubspotScope, intercomScope,
     figmaScope, canvaScope, framerScope, miroScope, webflowScope, pitchScope, whimsicalScope, splineScope, dribbbleScope, excalidrawScope,
   ]
@@ -33,7 +34,8 @@ extension AppScopes {
   private static func workName(_ title: String, app: String) -> String? {
     let cleaned = cleanTitle(title, appName: app)
     let documentApps: Set<String> = ["Google Docs", "Google Sheets", "Google Slides", "Coda", "Craft", "Canva", "Figma",
-                                     "Miro", "Spline", "Pitch", "Framer", "Webflow", "Whimsical", "Evernote"]
+                                     "Miro", "Spline", "Pitch", "Framer", "Webflow", "Whimsical", "Evernote",
+                                     "Granola", "Circleback", "Otter.ai", "Fireflies", "Fathom", "tl;dv"]
     let name = documentApps.contains(app) ? cleaned : (titleParts(cleaned).first ?? "")
     return name.isEmpty || name.caseInsensitiveCompare(app) == .orderedSame ? nil : name
   }
@@ -276,6 +278,36 @@ extension AppScopes {
   private static let craftScope = workRoutes("craft", "Craft", [
     WorkRoute("^(/editor/d/([^/]+)/[^/]+)(?:/|$)", "Document", detail: 2),
     WorkRoute("^(/s/[A-Za-z0-9_-]+)(?:/|$)", "Document"),
+  ])
+
+  // Granola: notes at notes.granola.ai/d/<id> and folders at /f/<id> (its web pages; most people use the Mac app).
+  private static let granolaScope = workRoutes("granola", "Granola", [
+    WorkRoute("^(/d/[A-Za-z0-9-]+)(?:/|$)", "Note"), WorkRoute("^(/f/[A-Za-z0-9-]+)(?:/|$)", "Folder"),
+  ])
+
+  // Circleback: meetings at circleback.ai/meetings/<id>; the sharing link's meetingName/senderName are dropped.
+  private static let circlebackScope = workRoutes("circleback", "Circleback", [
+    WorkRoute("^(/meetings/[A-Za-z0-9_-]+)(?:/|$)", "Meeting"),
+  ])
+
+  // Otter: conversations at otter.ai/u/<id>.
+  private static let otterScope = workRoutes("otter", "Otter.ai", [
+    WorkRoute("^(/u/[A-Za-z0-9_-]+)(?:/|$)", "Conversation"),
+  ])
+
+  // Fireflies: meetings at app.fireflies.ai/view/<Name>::<id>.
+  private static let firefliesScope = workRoutes("fireflies", "Fireflies", [
+    WorkRoute("^(/view/[^/]+::[A-Za-z0-9]+)(?:/|$)", "Meeting"),
+  ])
+
+  // Fathom: calls at fathom.video/calls/<id> and shared calls at /share/<id>.
+  private static let fathomScope = workRoutes("fathom", "Fathom", [
+    WorkRoute("^(/calls/[A-Za-z0-9_-]+)(?:/|$)", "Call"), WorkRoute("^(/share/[A-Za-z0-9_-]+)(?:/|$)", "Call"),
+  ])
+
+  // tl;dv: meetings at tldv.io/app/meetings/<id>.
+  private static let tldvScope = workRoutes("tl;dv", "tl;dv", [
+    WorkRoute("^(/app/meetings/[A-Za-z0-9]+)(?:/|$)", "Meeting"),
   ])
 
   // Jira: issues at /browse/<key> and project boards at /jira/software/projects/<key>/boards/<id>.

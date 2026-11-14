@@ -991,9 +991,9 @@ public final class BrowserActions {
     goToWorkspace(visible[(oldIndex - 1 + visible.count) % visible.count])
   }
 
-  /// ⌘1…⌘9 (first nine visible workspaces).
+  /// ⌘1…⌘9 (first nine workspaces the active window's sidebar draws).
   public func goToWorkspace(number: Int) {
-    let visible = library.visibleWorkspaces
+    let visible = SidebarWorkspaces.shown(in: library, window: library.currentWorkspace)
     guard number >= 1, number <= min(9, visible.count) else { return }
     goToWorkspace(visible[number - 1])
   }

@@ -276,7 +276,7 @@ public final class TabRuntime {
       if tab.liveState.isDiscarded { b.reloadIfDiscarded() }
       return b
     }
-    guard let url = tab.url, !tab.isNewPage else { return nil }
+    guard let url = tab.url, !tab.isNativePage else { return nil }
     let config = BrowserConfig(initialURL: nil, profile: expectedProfile(for: tab), backgroundColor: RGBA(r: 1, g: 1, b: 1),
                                startsHidden: startsHidden)
     let handle = engine.createBrowser(config)
@@ -555,7 +555,8 @@ public final class TabRuntime {
     crashReloads[tab.id] = nil
     tab.url = url
     tab.liveState.lastErrorCleared()
-    if url.absoluteString.hasPrefix(BrowserTab.newPageURLPrefix) { unload(tab); return }
+    // Dew's own pages (New Page, a `DewPage`) are drawn by Dew: the page they replace goes, with its sound and history.
+    if BrowserTab.isNewPageAddress(url.absoluteString) || DewPage.page(url) != nil { unload(tab); return }
     if let b = browsers[tab.id] { b.load(url) } else { ensureBrowser(for: tab) }
     if let ws = tab.workspace { actions.noteNavigation(in: ws) }
   }
@@ -1228,7 +1229,9 @@ public final class TabRuntime {
     live.mediaSession = session
     guard let session else {
       live.mediaStartedAt = nil
-      live.mediaPausedAt = nil
+      // Hidden with ✕: kept, as the time it was paused for its ✕ is what lets a person's play bring the card back (a
+      // player that empties itself once paused, then is played again, started a session with no pause before it).
+      if !live.mediaDismissed { live.mediaPausedAt = nil }
       return
     }
     let now = mediaNow()
@@ -1242,6 +1245,18 @@ public final class TabRuntime {
     } else if !session.isPlaying, wasPlaying || live.mediaPausedAt == nil {
       live.mediaPausedAt = now
     }
+  }
+
+  /// The player card's ✕: the card is hidden until the page is played again after a pause, and its media is paused.
+  /// The pause is dated now, not when the page reports it: a player that empties itself as it pauses reports no paused
+  /// session at all, and a person's play later must still bring the card back. Asked of a session that isn't playing too
+  /// (YouTube's gap between an ad and the video, shown paused): the page's own pause can stop what it would play next.
+  public func dismissMedia(of tab: BrowserTab) {
+    let live = tab.liveState
+    live.mediaDismissed = true
+    guard live.mediaSession != nil else { return }
+    live.mediaPausedAt = mediaNow()
+    mediaControl(.pause, of: tab)
   }
 
   /// Play, pause, next or previous, asked of the page's media session (the player card's buttons).
@@ -1738,6 +1753,7 @@ public final class TabRuntime {
     if let tab = findTab(id) {
       setMediaSession(nil, of: tab)
       tab.liveState.mediaDismissed = false
+      tab.liveState.mediaPausedAt = nil
       tab.liveState.hasBrowser = false; tab.liveState.isDiscarded = false; tab.liveState.loadState = .notLoaded; tab.liveState.isFullscreen = false; tab.liveState.fullscreenExitPending = false
       tab.liveState.mainContentLoadedAt = nil; tab.liveState.navigationPendingSince = nil
       tab.liveState.trouble = nil; tab.liveState.troublePicture = nil
@@ -2389,6 +2405,7 @@ public final class TabRuntime {
       guard let runtime, let tab = runtime.tab(for: browser) else { return }
       tab.liveState.documentGeneration &+= 1
       tab.liveState.mediaDismissed = false  // another document: its media is something else
+      if tab.liveState.mediaSession == nil { tab.liveState.mediaPausedAt = nil }  // kept for the ✕ only
       runtime.holdToolbar(of: tab)
       runtime.mainDocumentStarted(in: tab, url: browser.state.documentURL)
       runtime.onDocumentLoadStarted?(tab.id)

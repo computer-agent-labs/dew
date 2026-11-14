@@ -243,7 +243,7 @@ enum UIScenarios {
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
       wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag,
-      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder
+      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -860,7 +860,7 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(900))
       case .listmodal:
         app.commandSystem?.env.modals.present(.changePreferredColorScheme)
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit:
         // Shelves: empty; filled, Unsorted's pages at all three ages; the picker on a saved page;
         // Open on a shelf of 64 pages asking first.
         guard let env = app.commandSystem?.env else { return }
@@ -871,6 +871,20 @@ enum UIScenarios {
         }
         if self != .shelvesempty { DemoContent.seedShelves(app: app) }
         switch self {
+        case .shelvesstarlead:
+          // `*` typed: the Bookmarks row first, with the tab key.
+          env.modals.present(.lazySearch(LazySearchRequest(text: "*")))
+        case .shelvesstarlist:
+          // ★ Bookmarks (Tab on `*`): the shelves, then their pages under their path.
+          env.modals.present(.lazySearch(LazySearchRequest(filter: .bookmarks(scopeID: nil, path: nil))))
+        case .shelvesstarchip:
+          // ★ scoped to Recipes › Baking: its chip, and the folder's pages (Bread's under their path).
+          if let baking = app.library.shelfPlaces.first(where: { $0.path == "Recipes › Baking" }) {
+            env.modals.present(.lazySearch(LazySearchRequest(filter: .bookmarks(scopeID: baking.id, path: baking.path))))
+          }
+        case .shelvestophit:
+          // A shelved page in Top Hits with its ★ chip.
+          env.modals.present(.lazySearch(LazySearchRequest(text: "sourdough")))
         case .shelfpicker:
           guard let tab = ws?.primaryTab, let url = tab.url else { return }
           let title = tab.overriddenTitle ?? tab.title ?? ""
@@ -1596,7 +1610,7 @@ enum UIScenarios {
         app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit:
         while app.modals.current != nil { app.modals.dismiss() }
         if self == .shelfopenedfolder, let ws = app.currentWorkspace, let folder = ws.folders.first(where: { $0.name == "Recipes" }) {
           for page in FolderLayout.pages(in: folder) { ws.removeFromTabs(page) }

@@ -135,6 +135,32 @@ final class InternalPagesTests: XCTestCase {
     XCTAssertNil(runtime.browser(for: tab), "a New Page has no engine page")
   }
 
+  /// `dew://unpacked-extensions` typed over a web page (or opened in it by `dew`): Dew draws it, so the web page's engine
+  /// page goes (its sound, its history), as for a New Page; a new tab of it never gets one.
+  func testADewPageInPlaceOfAWebPageUnloadsIt() throws {
+    XCTAssertEqual(DewPage.page(URL(string: "dew://unpacked-extensions")), .unpackedExtensions)
+    XCTAssertEqual(DewPage.page(URL(string: "sigma://Unpacked-Extensions")), .unpackedExtensions)
+    XCTAssertNil(DewPage.page(URL(string: "dew://extensions")), "Chromium's page under Dew's name isn't one")
+    XCTAssertNil(DewPage.page(URL(string: "https://unpacked-extensions.example.com/")))
+    let library = BrowserLibrary()
+    let ws = Workspace(title: "W")
+    library.addToWorkspaces(ws)
+    library.currentWorkspace = ws
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "internal-\(UUID())")!))
+    let runtime = TabRuntime(engine: MockBrowserEngine(loadDuration: .zero), library: library, actions: actions, preferences: actions.preferences,
+                             history: nil)
+    let tab = try XCTUnwrap(actions.createTab(in: ws, url: URL(string: "https://example.com/")!, switchToTab: true))
+    runtime.ensureBrowser(for: tab)
+    XCTAssertNotNil(runtime.browser(for: tab))
+    runtime.navigate(tab, to: DewPage.unpackedExtensions.url)
+    XCTAssertEqual(tab.dewPage, .unpackedExtensions)
+    XCTAssertTrue(tab.isNativePage)
+    XCTAssertEqual(tab.userFacingTitle, "From folders on your Mac")
+    XCTAssertNil(runtime.browser(for: tab), "the web page's engine page is gone")
+    let fresh = try XCTUnwrap(actions.createTab(in: ws, url: DewPage.unpackedExtensions.url, switchToTab: true))
+    XCTAssertNil(runtime.ensureBrowser(for: fresh), "never loaded in the engine")
+  }
+
   /// A page's link to `sigma://newpage` opens Dew's New Page in that page: `dew://newpage`, never loaded.
   func testALinkToSigmaNewPageOpensDewsNewPage() async throws {
     let library = BrowserLibrary()

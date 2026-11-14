@@ -209,6 +209,21 @@ extension DewAccountSuites {
                  "no store page behind the setup")
       // The page before fades out with its chevron.
       try await ctx.waitUntil("the chevron goes once it's done", timeout: 3) { E2EViewFrames.frame("setup.back", in: w) == nil }
+      // Arc's extensions from folders: recorded for their page, nothing loaded, no group on the page (it opens after).
+      let extensions = try ctx.unwrap(app.commandSystem?.extensions, "extensions system")
+      let recordBefore = extensions.unpackedRecord
+      ctx.onCleanup {
+        extensions.unpackedRecord = recordBefore
+        extensions.unpackedStore.save(recordBefore)
+        extensions.unpackedOffer = nil
+        for tab in app.commandSystem?.env.context.tabs ?? [] where DewPage.page(tab.url) == .unpackedExtensions {
+          app.commandSystem?.env.context.closeTab(tab.id, source: .app, stackUndo: false, userInitiated: false, canUndo: false)
+        }
+      }
+      let folderNames = Set(extensions.unpackedRecord.entries.map(\.name))
+      ctx.expect(folderNames.isSuperset(of: ["Fixture Dev Tool", "Fixture Page Ruler"]), "Arc's two from folders recorded", "\(folderNames)")
+      ctx.expect(extensions.unpackedRecord.entries.allSatisfy { extensions.model.info($0.id) == nil }, "none loaded")
+      ctx.expect(flow.folderCount == 2, "counted for their page", "\(flow.folderCount)")
       ctx.capture(w, "setup-import-done")
       try await Self.click("setup.primary", "Continue", in: w, ctx)
       if setup.model.page == .apps { try await Self.click("setup.skipApps", "Skip for now", in: w, ctx) }
@@ -282,6 +297,15 @@ extension DewAccountSuites {
       ctx.expectEqual(finished, 1, "setup finishes once")
       ctx.expect(setup.store.load().completed, "setup is remembered as done")
       ctx.expectEqual(dock.added, [Bundle.main.bundleURL], "Dew was added to the Dock once")
+      // Then the page of Arc's extensions from folders, once.
+      try await ctx.waitUntil("their page in front", timeout: 5) { app.currentWorkspace?.primaryTab?.dewPage == .unpackedExtensions }
+      ctx.expect(extensions.unpackedRecord.openedAfterSetup, "remembered as opened")
+      _ = try await ctx.visibleControl("unpacked.list", in: w, "the page's rows", timeout: 5)
+      await ctx.sleep(0.5)
+      ctx.capture(w, "setup-unpacked-page")
+      extensions.openUnpackedExtensionsPageAfterSetup()
+      ctx.expectEqual((app.commandSystem?.env.context.tabs ?? []).filter { DewPage.page($0.url) == .unpackedExtensions }.count, 1,
+                      "only once")
     }
 
     s.test("setup: Start fresh shows Pick your apps (six steps); picks become applets, going back and unpicking takes one off",

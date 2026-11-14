@@ -727,7 +727,7 @@ struct TitleBarPill: View {
       case .pip:
         return (tab.liveState.isInPictureInPicture ? "pip.exit" : "pip.enter",
                 DewToolTip("Toggle Picture-in-Picture", shortcut: side ? app.keycaps(.togglePipInSidePage) : app.keycaps(.togglePipInMainPage)),
-                { app.runtime.browser(for: tab)?.togglePictureInPicture() })
+                { app.togglePictureInPicture(of: tab) })
       case .passwords:
         return ("key.fill", DewToolTip(app.passwords?.pendingSave(tabID: tab.id) != nil ? "Save password" : "Passwords"),
                 { app.passwords?.keyButtonAction(tabID: tab.id) })

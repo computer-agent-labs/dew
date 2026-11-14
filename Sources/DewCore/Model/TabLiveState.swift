@@ -106,6 +106,9 @@ public final class TabLiveState {
   // Windows / presentation
   /// Non-nil while the tab lives in a mini-window (pop-out); the value identifies that window.
   public var miniWindowID: UUID?
+  /// Its mini-window can be seen: open, not in the Dock, not wholly covered (on another desktop it can't be). A page in
+  /// a mini-window behind the browser window plays unseen: it gets the browser window's player card.
+  public var miniWindowOnScreen = false
   /// The page is shown in its own HTML fullscreen window (a video's full screen button), not in its pane.
   public var inFullscreenWindow = false
   /// That window was let go and the page was asked to leave fullscreen, which it hasn't confirmed yet: it gets no new

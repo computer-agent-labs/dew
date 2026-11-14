@@ -105,6 +105,40 @@ final class TabRuntimeMediaSessionTests: XCTestCase {
     XCTAssertFalse(live.mediaDismissed, "paused, then played again")
   }
 
+  /// ✕ pauses the page; a player that empties itself once paused (its session gone), then is played by a person after
+  /// a while, brings the card back: the time of its pause outlives the empty spell.
+  func testAHiddenCardComesBackWhenAPlayerThatEmptiedItselfIsPlayedAgain() {
+    let tab = openTab()
+    let live = tab.liveState
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: true, title: "One"))
+    runtime.dismissMedia(of: tab)
+    XCTAssertTrue(live.mediaDismissed)
+    XCTAssertEqual(mock(tab).mediaControls, [.pause], "✕ pauses the page")
+    XCTAssertEqual(live.mediaPausedAt, now, "dated as ✕ pauses it")
+    now += 1
+    // Emptied as it paused: the page reports no paused session in between.
+    mock(tab).simulateMediaSession(nil)
+    XCTAssertNotNil(live.mediaPausedAt, "still known when it was paused for its ✕")
+    now += TabRuntime.mediaDismissalPause
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: true, title: "One"))
+    XCTAssertFalse(live.mediaDismissed, "played again after a pause: the card may show")
+  }
+
+  /// ✕ on a session that isn't playing (YouTube's gap between an ad and the video, shown paused): the page is still asked
+  /// to pause, and the pause is dated now, so the next item playing at once doesn't bring the card back.
+  func testHidingAPausedCardStillAsksThePageToPauseAndDatesIt() {
+    let tab = openTab()
+    let live = tab.liveState
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: false, title: "Ad"))
+    now += 5
+    runtime.dismissMedia(of: tab)
+    XCTAssertEqual(mock(tab).mediaControls, [.pause])
+    XCTAssertEqual(live.mediaPausedAt, now)
+    now += 1
+    mock(tab).simulateMediaSession(PageMediaSession(isPlaying: true, title: "Video"))
+    XCTAssertTrue(live.mediaDismissed, "what followed at once isn't a person's play")
+  }
+
   func testAnotherDocumentForgetsTheHiddenCard() {
     let tab = openTab()
     mock(tab).simulateMediaSession(PageMediaSession(isPlaying: true))
