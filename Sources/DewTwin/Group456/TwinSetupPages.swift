@@ -876,6 +876,7 @@ fileprivate final class TwinSetupImportProfileItem: TwinSetupButton {
     destinationLabel = state.destination.map { TwinSetupText.line($0, font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor) }
     checkbox = TwinSetupCheckbox(on: state.on)
     super.init(press: .plain, action: action)
+    pointsHand = false // today's is `.plain` (no pointing hand)
     line.alphaValue = state.on ? 1 : 0.55
     addSubview(line)
     for view in [symbol, nameLabel, arrow, destinationLabel, checkbox].compactMap({ $0 }) { line.addSubview(view) }
@@ -1891,7 +1892,9 @@ private final class TwinSetupDefaultBrowserContent: TwinSetupBox, TwinSetupFlexi
 /// The finale (SetupPages.swift's `WelcomeColumn`), bookending the sign-in: its logo where the steps were (37 pt down),
 /// then between two equal spaces "you’re in, <first name>" (the brand font 50 bold at its own line height, down to 60 %,
 /// the sign-in's three strokes after it) 40 pt down and "Welcome home. Here’s your member card." 14 pt under it; then,
-/// unless Dew is in the Dock already, "Keep Dew in the Dock" (an 18 pt tick, 13 pt) 20 pt above Let's go.
+/// unless Dew is in the Dock already, "Keep Dew in the Dock" (an 18 pt tick, 13 pt) 20 pt above what follows; then, when
+/// the import brought enough pages and AI is on (`offersSetup`), "Set Up with Dew" (the tick, on at first) 20 pt above
+/// Let's go.
 @MainActor
 private final class TwinWelcomeColumn: TwinSetupBox, TwinSetupLeavable {
   private let system: OnboardingSystem
@@ -1899,6 +1902,7 @@ private final class TwinWelcomeColumn: TwinSetupBox, TwinSetupLeavable {
   private let titleView: TwinSetupWelcomeTitle
   private let subtitle = TwinSetupText.wrapping("Welcome home. Here’s your member card.", font: .systemFont(ofSize: 13.5), color: .secondaryLabelColor)
   private let keepInDock: TwinSetupKeepInDock
+  private let setUpWithDew: TwinSetupDewAgentTick
   private let primary: TwinSetupPrimaryButton
   private var observation: TwinObservation?
   var isLeaving = false
@@ -1907,6 +1911,7 @@ private final class TwinWelcomeColumn: TwinSetupBox, TwinSetupLeavable {
     self.system = system
     titleView = TwinSetupWelcomeTitle(firstName: system.firstName)
     keepInDock = TwinSetupKeepInDock(on: system.keepInDock) { [weak system] in system?.keepInDock.toggle() }
+    setUpWithDew = TwinSetupDewAgentTick(on: system.setUpWithDew) { [weak system] in system?.setUpWithDew.toggle() }
     primary = TwinSetupPrimaryButton(title: "Let’s go", icon: "arrow.right") { [weak system] in
       guard let system else { return }
       Task { await system.model.next() }
@@ -1916,15 +1921,20 @@ private final class TwinWelcomeColumn: TwinSetupBox, TwinSetupLeavable {
     addSubview(titleView)
     addSubview(subtitle)
     addSubview(keepInDock)
+    addSubview(setUpWithDew)
     addSubview(primary)
     E2EViewFramesTwin.tag(titleView, "setup.welcomeTitle")
     E2EViewFramesTwin.tag(keepInDock, "setup.keepInDock")
+    E2EViewFramesTwin.tag(setUpWithDew, "setup.setUpWithDew")
     refresh()
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.system.firstName
       _ = self.system.offersKeepInDock
       _ = self.system.keepInDock
+      _ = self.system.offersSetup
+      _ = self.system.setUpWithDew
+      _ = self.system.importSummary?.tabs
       TwinSetupLogo.observe()
     }, changed: { [weak self] _ in self?.refresh() })
   }
@@ -1943,6 +1953,8 @@ private final class TwinWelcomeColumn: TwinSetupBox, TwinSetupLeavable {
     titleView.update(firstName: system.firstName)
     keepInDock.isHidden = !system.offersKeepInDock
     keepInDock.on = system.keepInDock
+    setUpWithDew.isHidden = !system.offersSetup
+    setUpWithDew.update(on: system.setUpWithDew, pages: system.importSummary?.tabs ?? 0)
     logo.needsLayout = true
     needsLayout = true
   }
@@ -1959,10 +1971,15 @@ private final class TwinWelcomeColumn: TwinSetupBox, TwinSetupLeavable {
     subtitle.textColor = .secondaryLabelColor
     let subH = TwinSetupText.height(subtitle, width: w)
     let dockH: CGFloat = keepInDock.isHidden ? 0 : 18 + 20
-    // From the bottom: the quiet action's room, Let's go, the Dock's tick.
+    let dewAgentH: CGFloat = setUpWithDew.isHidden ? 0 : setUpWithDew.height(width: w) + 20
+    // From the bottom: the quiet action's room, Let's go, Set Up with Dew, the Dock's tick.
     let primaryY = bottom - TwinSetupMetrics.secondaryRoom - 40
     primary.frame = CGRect(x: x, y: primaryY, width: w, height: 40)
-    let dockY = primaryY - dockH
+    let dewAgentY = primaryY - dewAgentH
+    if !setUpWithDew.isHidden {
+      setUpWithDew.frame = CGRect(x: x, y: dewAgentY, width: setUpWithDew.width(in: w), height: dewAgentH - 20)
+    }
+    let dockY = dewAgentY - dockH
     if !keepInDock.isHidden {
       let ks = keepInDock.intrinsicContentSize
       keepInDock.frame = CGRect(x: x, y: dockY, width: ks.width, height: 18)
@@ -2054,6 +2071,69 @@ private final class TwinSetupWelcomeTitle: TwinSetupDecor {
       strokes[k].position = CGPoint(x: box.x + size * spec.dx, y: box.y + size * spec.dy)
       strokes[k].setAffineTransform(CGAffineTransform(rotationAngle: spec.angle * .pi / 180))
     }
+  }
+}
+
+/// "Set Up with Dew" (`WelcomeColumn`, `offersSetup`): the 18 pt tick at the top, 9 pt, then the command's name (13 pt)
+/// and 2 pt under it "Sorts your N pages. You check it first." (12 pt grey, wrapping). Today's is a `.plain` button (no
+/// pointing hand); VoiceOver hears On or Off.
+@MainActor
+private final class TwinSetupDewAgentTick: TwinSetupButton {
+  private let checkbox: TwinSetupCheckbox
+  private let title = TwinSetupText.line("Set Up with Dew", font: .systemFont(ofSize: 13))
+  private let detail = TwinSetupText.wrapping("", font: .systemFont(ofSize: 12), color: .secondaryLabelColor)
+  private var pages = -1
+
+  init(on: Bool, action: @escaping () -> Void) {
+    checkbox = TwinSetupCheckbox(on: on, size: 18)
+    super.init(press: .plain, action: action)
+    pointsHand = false
+    addSubview(checkbox)
+    addSubview(title)
+    addSubview(detail)
+    setAccessibilityLabel("Set Up with Dew")
+    setAccessibilityValue(on ? "On" : "Off")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  func update(on: Bool, pages: Int) {
+    checkbox.on = on
+    setAccessibilityValue(on ? "On" : "Off")
+    guard pages != self.pages else { return }
+    self.pages = pages
+    detail.stringValue = "Sorts your \(pages) pages. You check it first."
+    // SwiftUI joins the label's words: the name, then the line under it.
+    setAccessibilityLabel("Set Up with Dew, " + detail.stringValue)
+    needsLayout = true
+    superview?.needsLayout = true
+  }
+
+  /// The text column's width in a column `width` wide: what's left after the tick and 9 pt.
+  private func textWidth(_ width: CGFloat) -> CGFloat { max(0, width - 18 - 9) }
+
+  /// Its own width (a button hugs its label): the tick, 9 pt, the wider of the two lines, as wrapped in `width`.
+  func width(in width: CGFloat) -> CGFloat {
+    let room = textWidth(width)
+    let detailW = min(room, ceil(detail.sizeThatFits(NSSize(width: room + 4, height: .greatestFiniteMagnitude)).width) - 4)
+    return 18 + 9 + max(min(room, TwinSetupText.size(title).width), detailW)
+  }
+
+  override func height(width: CGFloat) -> CGFloat {
+    let room = textWidth(width)
+    return max(18, TwinSetupText.size(title).height + 2 + TwinSetupText.height(detail, width: room))
+  }
+
+  override func layout() {
+    super.layout()
+    checkbox.frame = CGRect(x: 0, y: 0, width: 18, height: 18)
+    title.textColor = .labelColor
+    detail.textColor = .secondaryLabelColor
+    let room = max(0, bounds.width - 27)
+    let ts = TwinSetupText.size(title)
+    TwinSetupText.place(title, x: 27, y: 0, width: min(room, ts.width))
+    TwinSetupText.place(detail, x: 27, y: ts.height + 2, width: room, height: TwinSetupText.height(detail, width: room))
   }
 }
 

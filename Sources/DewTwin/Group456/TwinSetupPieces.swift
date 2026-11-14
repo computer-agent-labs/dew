@@ -341,6 +341,8 @@ class TwinSetupButton: TwinSetupBox {
   var isEnabledButton = true { didSet { applyPress(); if isEnabledButton != oldValue { TwinPointer.refresh(self) } } }
   /// `allowsHitTesting`: false lets clicks through (a row while the import runs, the main action with its progress).
   var allowsHits = true { didSet { if allowsHits != oldValue { TwinPointer.refresh(self) } } }
+  /// False for a SwiftUI `.plain` button, which has no pointing hand (`.dewPlain` adds it).
+  var pointsHand = true { didSet { if pointsHand != oldValue { TwinPointer.refresh(self) } } }
   private(set) var isPressed = false
 
   init(press: Press, action: @escaping () -> Void) {
@@ -350,7 +352,7 @@ class TwinSetupButton: TwinSetupBox {
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     // Every Dew button style's pointer: the pointing hand, the arrow while it's off or lets clicks through.
-    TwinPointer.button(self) { [weak self] in self.map { $0.isEnabledButton && $0.allowsHits } ?? false }
+    TwinPointer.button(self) { [weak self] in self.map { $0.pointsHand && $0.isEnabledButton && $0.allowsHits } ?? false }
   }
 
   @available(*, unavailable)
