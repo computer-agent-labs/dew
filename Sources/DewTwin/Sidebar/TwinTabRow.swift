@@ -376,8 +376,86 @@ final class TwinTabRow: NSView {
 
   private func observe() {
     observation?.cancel()
-    observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in self?.needsLayout = true })
+    // Laid out again only when what it read changed: an observation fires on every write, the same value too, and while
+    // a page runs the row's inputs are written over and over (a DEW_TWIN_COUNTS run: the rows' cells laid out
+    // about 23 times a second on Speedometer). SwiftUI's TabRowView re-renders only on a changed value.
+    var watched: RowWatch? = RowWatch(self)
+    observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in
+      guard let self else { return }
+      let now = RowWatch(self)
+      guard now != watched else { return }
+      watched = now
+      self.needsLayout = true
+    })
     needsLayout = true
+  }
+
+  /// Everything `readState` reads, as a value to compare.
+  private struct RowWatch: Equatable {
+    var pill: TabRowPill
+    var native: Bool
+    var title: String
+    var reportTitle: String?
+    var loadState: TabLiveState.LoadState
+    var locked: Bool
+    var accent: NSColor
+    var accentAlt: NSColor
+    var frameHighlight: NSColor
+    var neutral: Bool
+    var colorScheme: ColorSchemeSetting
+    var renaming: UUID?
+    var onlyColorLoaded: Bool
+    var parent: UUID?
+    var dragged: Bool
+    var dragSlot: DropSlot?
+    var dragSub: Bool?
+    var progress: Double?
+    var audible: Bool
+    var muted: Bool
+    var collapsed: Bool
+    var children: Int
+    var hover: SidebarRowHover
+    var selectMode: Bool?
+    var selected: Int?
+    var backToLocked: Bool
+    var emoji: String?
+    var miniWindow: UUID?
+    var parentDonePreview: Bool?
+    var cleanUp: Bool
+
+    @MainActor init(_ row: TwinTabRow) {
+      let tab = row.tab, app = row.app
+      pill = row.pill
+      native = tab.isNativePage
+      title = tab.titleForTabRow
+      reportTitle = (tab.liveState.pageReport?.title).map { "\($0)" }
+      loadState = tab.liveState.loadState
+      locked = tab.locked
+      accent = app.palette.accent
+      accentAlt = app.palette.accentAlt
+      frameHighlight = app.palette.frameHighlight
+      neutral = app.palette.neutralSelection == nil
+      colorScheme = app.preferences.colorScheme
+      renaming = app.sidebar.renamingTabID
+      onlyColorLoaded = app.preferences.onlyColorLoadedTabIcons
+      parent = tab.parent?.id
+      dragged = tab.liveState.isDraggedInSidebar
+      dragSlot = dragged ? app.sidebar.tabDrag?.draggedPosition : nil
+      dragSub = dragged ? app.sidebar.tabDrag?.draggedIsSubTab : nil
+      progress = row.isHighlighted ? tab.liveState.displayedLoadProgress : nil
+      audible = tab.liveState.isAudible
+      muted = tab.liveState.isMuted
+      collapsed = tab.collapseChildren
+      children = tab.childTabs.count
+      hover = tab.liveState.sidebarHover
+      selectMode = tab.workspace?.isSelectMode
+      selected = tab.workspace?.liveState.selection.count
+      backToLocked = tab.canGoBackToLockedURL
+      emoji = (tab.liveState.pageReport?.emoji).map { "\($0)" }
+      miniWindow = tab.liveState.miniWindowID
+      parentDonePreview = tab.parent?.liveState.sidebarDonePreview
+      cleanUp = app.sidebar.hoveringCleanUp
+    }
   }
 
   private func readState() {
