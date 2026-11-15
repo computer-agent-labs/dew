@@ -19,7 +19,20 @@ final class TwinPanelHeader: NSView {
   private var minX: CGFloat = 0
   var layoutMotion: Animation?
   /// Fading out (the panel locked into the docked column): no clicks, no hover, not in the accessibility tree.
-  var isHiddenWhenOut = false { didSet { lights.zoomActive = !isHiddenWhenOut } }
+  ///
+  /// Out, its sidebar toggle and Lazy Search report no E2E frames either: today's floating segment isn't in the window
+  /// then, so the ids find the top bar's own buttons over the docked sidebar. This one stays drawn at opacity 0, laid
+  /// out for the panel's width when it last showed, and E2E found its Lazy Search instead (`ui/sidebar bottom`: 307 pt at
+  /// every sidebar width).
+  var isHiddenWhenOut = false {
+    didSet {
+      lights.zoomActive = !isHiddenWhenOut
+      guard isHiddenWhenOut != oldValue else { return }
+      for (button, id) in [(sidebarToggle, "topbar.sidebarToggle"), (lazySearch, "topbar.lazySearch")] {
+        if isHiddenWhenOut { E2EViewFramesTwin.untag(button) } else { E2EViewFramesTwin.tag(button, id) }
+      }
+    }
+  }
 
   /// No element of its own, as today's header isn't (its controls sit straight in the window's tree); while it's out,
   /// none of them either, the zoom light's system button included.
@@ -118,7 +131,8 @@ final class TwinPanelHeader: NSView {
     let toggleSize = sidebarToggle.intrinsicContentSize
     put(sidebarToggle, CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
     // At the panel's end; left out when it no longer fits a panel narrower than a sidebar's least width.
-    let searchSize = lazySearch.intrinsicContentSize
+    // 35 pt, as the top bar's (`TwinTopBar.searchSize`): today's flexible frame next to a Spacer takes its whole width.
+    let searchSize = TwinTopBar.searchSize(lazySearch)
     let searchX = max(sidebarToggle.frame.maxX + 10, bounds.width - Metrics.appMargin - searchSize.width)
     lazySearch.isHidden = bounds.width < Metrics.sidebarMinWidth && searchX + searchSize.width + Metrics.appMargin > bounds.width
     put(lazySearch, CGRect(x: searchX, y: rowTop + (rowHeight - searchSize.height) / 2, width: searchSize.width, height: searchSize.height))
