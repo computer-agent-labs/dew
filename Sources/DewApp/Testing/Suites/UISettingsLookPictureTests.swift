@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// Settings › General › Theme's pictures as stills (`SettingsLookPicture`).
 ///
@@ -10,8 +9,8 @@ import SwiftUI
 ///    compare the two runs' `settings_open.*` metrics.
 /// 2. Look: in Light and in Dark, the five cards are on screen, each picture is drawn for that appearance, and each
 ///    card's pixels are logged against the live copy's (the same Settings, opened again with the live copy). The still's
-///    words, emoji and favicons are softer than live (5.6–8.4 % of pixels off on the front E2E), accepted
-///    (15 Nov 2026), so the bound only catches a broken picture: at most 15 % off the live copy (a blank picture, or one
+///    words, emoji and favicons are softer than live (5.6–6.9 % of pixels off on the front E2E), accepted, so the
+///    bound only catches a broken picture: at most 15 % off the live copy (a blank picture, or one
 ///    in the wrong appearance, is far more), and Magic's Light and Dark stills differ from each other by more than that.
 ///    Captures `settings-theme-{light,dark}-{still,live}`.
 extension UISuites {
@@ -115,7 +114,7 @@ extension UISuites {
         return regions
       }
 
-      /// A broken picture's bound: the accepted softness is 5.6–8.4 %; blank or the wrong appearance is far more.
+      /// A broken picture's bound: the accepted softness is 5.6–6.9 %; blank or the wrong appearance is far more.
       let limit = 0.15
       var stills: [ColorSchemeSetting: [ColorSchemeSetting: E2ERegion]] = [:]
       for scheme in [ColorSchemeSetting.light, .dark] {
