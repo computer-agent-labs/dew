@@ -11,7 +11,6 @@ Sources/DewApp/Testing/Suites/PageContentProbe.swift
 Sources/DewApp/Testing/Suites/UIAgentCursorTests.swift
 Sources/DewApp/Testing/Suites/UIAgentPointTests.swift
 Sources/DewApp/Testing/Suites/UIAirTrafficTests.swift
-Sources/DewApp/Testing/Suites/UIAppletsTests.swift
 Sources/DewApp/Testing/Suites/UICrashNoteComebackTests.swift
 Sources/DewApp/Testing/Suites/UIDewAgentPageTests.swift
 Sources/DewApp/Testing/Suites/UIDewAgentPermissionTests.swift
@@ -24,18 +23,12 @@ Sources/DewApp/Testing/Suites/UIMiniWindowDisplayTests.swift
 Sources/DewApp/Testing/Suites/UIMiniWindowDropdownPerfTests.swift
 Sources/DewApp/Testing/Suites/UIMiniWindowLeftoverTests.swift
 Sources/DewApp/Testing/Suites/UIMiniWindowWorkspaceListTests.swift
-Sources/DewApp/Testing/Suites/UINowPlayingTests.swift
 Sources/DewApp/Testing/Suites/UIPeekTests.swift
 Sources/DewApp/Testing/Suites/UIQuitProbeSuite.swift
 Sources/DewApp/Testing/Suites/UIReportsTests.swift
-Sources/DewApp/Testing/Suites/UISidebarAnimationTests.swift
-Sources/DewApp/Testing/Suites/UISidebarBottomTests.swift
-Sources/DewApp/Testing/Suites/UISidebarDragScrollTests.swift
-Sources/DewApp/Testing/Suites/UISidebarSideSectionTests.swift
 Sources/DewApp/Testing/Suites/UISiteDeviceTests.swift
 Sources/DewApp/Testing/Suites/UIToolTipTests.swift
 Sources/DewApp/Testing/Suites/UIWindowFullScreenTests.swift
-Sources/DewApp/Testing/Suites/UIWorkspaceRowTests.swift
 Sources/DewApp/Testing/Suites/WalkthroughSuite.swift
 Sources/DewApp/Testing/Suites/WorkspaceSwipePerfSuite.swift
 Sources/DewApp/DevTools/SetupSnapshots.swift
@@ -50,7 +43,6 @@ Sources/DewApp/Testing/Suites/LagWalkthroughSuite.swift
 Sources/DewApp/Testing/Suites/MagicPerformanceSuite.swift
 Sources/DewApp/Testing/Suites/UILazySearchAnswerTests.swift
 Sources/DewApp/Testing/Suites/UILeftoverPagesTests.swift
-Sources/DewApp/Testing/Suites/UISidebarNewPagePinTests.swift
 Sources/DewApp/Testing/Suites/UIWindowsTests.swift
 Sources/DewApp/Testing/Suites/SigmaOSMoveTests.swift
 Sources/DewApp/Testing/Suites/UILazySearchKeysTests.swift

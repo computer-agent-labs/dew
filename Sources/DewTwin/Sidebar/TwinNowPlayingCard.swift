@@ -52,6 +52,8 @@ final class TwinNowPlayingCard: NSView {
   static let controlWidth: CGFloat = 24
   static let sideInset: CGFloat = 7
   static let restHeight: CGFloat = 38
+  /// Grown, with its caption: 6 + 14 + 20 + 26 + 6 (today's `NowPlayingCard.height`).
+  static let height: CGFloat = 6 + captionHeight + titleRowHeight + controlsRowHeight + 6
 
   init(app: AppState, tab: BrowserTab, cardID: UUID) {
     let launchTally = TwinLaunchTally.begin()

@@ -190,6 +190,62 @@ final class TwinWorkspaceSwipeView: NSView {
     return preview
   }
 
+  // MARK: Test hooks (WorkspaceSwipe.swift's, for UIWorkspaceRowTests)
+
+  /// Test only (renders both): how far the current workspace's parked preview differs from the real column, as the
+  /// share of compared pixels that differ visibly (any channel off by more than 40 of 255), over the column's top
+  /// `height` points; nil without a parked preview. Both images are written next to the E2E's temp files for a look.
+  func debugPreviewMismatch(height: CGFloat) -> Double? {
+    guard let id = offsets.first(where: { $0.value == 0 })?.key, let parked = previews[id] else { return nil }
+    let wasHidden = parked.isHidden
+    parked.isHidden = false
+    defer { parked.isHidden = wasHidden }
+    let rect = CGRect(x: 0, y: 0, width: bounds.width, height: min(height, bounds.height))
+    func render(_ view: NSView) -> CGImage? {
+      view.layoutSubtreeIfNeeded()
+      guard let rep = view.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
+      view.cacheDisplay(in: rect, to: rep)
+      return rep.cgImage
+    }
+    guard let a = render(live), let b = render(parked) else { return nil }
+    for (name, image) in [("live", a), ("preview", b)] {
+      let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("wsrow-preview-check-\(name).png")
+      try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
+    }
+    let w = Int(rect.width), h = Int(rect.height)
+    func pixels(_ image: CGImage) -> [UInt8] {
+      var data = [UInt8](repeating: 0, count: w * h * 4)
+      data.withUnsafeMutableBytes { bytes in
+        let context = CGContext(data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        context?.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+      }
+      return data
+    }
+    let pa = pixels(a), pb = pixels(b)
+    var differing = 0
+    for i in stride(from: 0, to: pa.count, by: 4) {
+      if (0..<4).contains(where: { abs(Int(pa[i + $0]) - Int(pb[i + $0])) > 40 }) { differing += 1 }
+    }
+    return Double(differing) / Double(max(1, w * h))
+  }
+
+  /// The UI regression rejects a blank neighbour: the next one's preview has drawn something (test only: it renders it).
+  var nextPreviewHasInk: Bool {
+    guard let id = offsets.first(where: { $0.value == 1 })?.key, let previewHost = previews[id],
+          let rep = previewHost.bitmapImageRepForCachingDisplay(in: previewHost.bounds) else { return false }
+    previewHost.cacheDisplay(in: previewHost.bounds, to: rep)
+    guard let image = rep.cgImage else { return false }
+    var pixels = [UInt8](repeating: 0, count: 32 * 32 * 4)
+    return pixels.withUnsafeMutableBytes { bytes in
+      guard let context = CGContext(data: bytes.baseAddress, width: 32, height: 32, bitsPerComponent: 8,
+        bytesPerRow: 128, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+      context.draw(image, in: CGRect(x: 0, y: 0, width: 32, height: 32))
+      let values = bytes.bindMemory(to: UInt8.self)
+      return stride(from: 3, to: values.count, by: 4).filter { values[$0] > 16 }.count > 5
+    }
+  }
+
   func begin(previous: Workspace?, next: Workspace?) {
     warmup?.cancel()
     layoutSubtreeIfNeeded()

@@ -9,7 +9,6 @@ extension UISuites {
   func addAgentCursorTests(_ s: E2ESuite) {}
   func addAgentPointTests(_ s: E2ESuite) {}
   func addAirTrafficTests(_ s: E2ESuite) {}
-  func addAppletsTests(_ s: E2ESuite) {}
   func addComebackTests(_ s: E2ESuite) {}
   func addCrashNoteTests(_ s: E2ESuite) {}
   func addDewAgentPageTests(_ s: E2ESuite) {}
@@ -18,30 +17,23 @@ extension UISuites {
   func addDewCDPTests(_ s: E2ESuite) {}
   func addDewConnectTests(_ s: E2ESuite) {}
   func addDewMCPTests(_ s: E2ESuite) {}
-  func addDragScrollTests(_ s: E2ESuite) {}
   func addEmptyWorkspaceTests(_ s: E2ESuite) {}
   func addLagTests(_ s: E2ESuite) {}
   func addMiniWindowDisplayTests(_ s: E2ESuite) {}
   func addMiniWindowDropdownPerfTests(_ s: E2ESuite) {}
   func addMiniWindowLeftoverTests(_ s: E2ESuite) {}
   func addMiniWindowWorkspaceListTests(_ s: E2ESuite) {}
-  func addNowPlayingTests(_ s: E2ESuite) {}
   func addLazySearchKeysTests(_ s: E2ESuite) {}
   func addPeekTests(_ s: E2ESuite) {}
   func addReportsTests(_ s: E2ESuite) {}
-  func addSideSectionTests(_ s: E2ESuite) {}
-  func addSidebarAnimationTests(_ s: E2ESuite) {}
-  func addSidebarBottomTests(_ s: E2ESuite) {}
   func addSiteDeviceMoveTests(_ s: E2ESuite) {}
   func addSiteDeviceTests(_ s: E2ESuite) {}
   func addQuickWorkspaceTests(_ s: E2ESuite) {}
   func addToolTipTests(_ s: E2ESuite) {}
   func addWindowFullScreenTests(_ s: E2ESuite) {}
-  func addWorkspaceRowTests(_ s: E2ESuite) {}
   func addWindowsTests(_ s: E2ESuite) {}
   func addWindowsPersistWriteTest(_ s: E2ESuite) {}
   func addWindowsPersistVerifyTest(_ s: E2ESuite) {}
-  func addNewPagePinTests(_ s: E2ESuite) {}
   func addLeftoverPagesTests(_ s: E2ESuite) {}
   func addLazySearchAnswerTests(_ s: E2ESuite) {}
 }
