@@ -107,6 +107,9 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+  override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
+  /// Out of the accessibility tree while it isn't drawn (hidden, or faded out), as today's.
+  override func accessibilityChildren() -> [Any]? { TwinAccessibility.isDrawn(self) ? super.accessibilityChildren() : [] }
 
   private var browser: (any BrowserHandle)? { peek ?? tab.flatMap { app.runtime.browser(for: $0) } }
   private var isPrivate: Bool { tab.map { app.runtime.isPrivate($0) } ?? peek?.profile.isIncognito ?? false }
