@@ -780,7 +780,12 @@ final class TwinTabRow: NSView {
       TwinLayerMotion.stop(fill, "position")
       if fill.frame != fillRect { fill.frame = fillRect }
     } else if fill.frame != fillRect {
-      // A new size: there at once; a step still springing goes on onto it.
+      // A new size: there at once; a step still springing goes on onto it, unless the row became or left the shown page
+      // (then that spring stops, as above).
+      if lastFillShows != fillShows {
+        TwinLayerMotion.stop(fill, "bounds.size")
+        TwinLayerMotion.stop(fill, "position")
+      }
       fill.frame = fillRect
     }
     fillMovedSinceLayout = false

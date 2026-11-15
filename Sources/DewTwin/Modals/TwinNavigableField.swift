@@ -124,7 +124,7 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
     field.commandBarSession = config.isCommandBar ? config.commandBarSession : nil
     field.insertionColor = config.insertionColor
     field.applyInsertionColor()
-    if let undo = config.onUndoWhenEmpty { field.undoWhenEmpty = undo }
+    field.undoWhenEmpty = config.onUndoWhenEmpty  // always, as today's updateNSView
     if config.isCommandBar { CommandBarFieldRegistry.field = field }
     field.startOver(autoFocus: config.autoFocus)
   }
@@ -156,7 +156,7 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
       }
     }
     field.insertionColor = config.insertionColor
-    if let undo = config.onUndoWhenEmpty { field.undoWhenEmpty = undo }
+    field.undoWhenEmpty = config.onUndoWhenEmpty  // always, as today's updateNSView
     field.applyInsertionColor()
     if field.placeholderString != config.placeholder { field.placeholderString = config.placeholder }
 

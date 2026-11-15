@@ -496,10 +496,6 @@ enum TwinG3Images {
   }
 }
 
-/// An extension's badge (`ExtensionActionBadge`, chrome.action.setBadgeText) drawn like Chrome's: at most four characters,
-/// 8.5 pt semibold, monospaced digits, 2.5 pt in, at least 12 × 11 pt, r3.5, in the extension's colours (drawn opaque),
-/// else a neutral one with the most contrasting text.
-@MainActor
 extension TwinExtensionIconButton: AXCustomContentProvider {
   nonisolated var accessibilityCustomContent: [AXCustomContent]! {
     get { badgeContent }
@@ -507,6 +503,10 @@ extension TwinExtensionIconButton: AXCustomContentProvider {
   }
 }
 
+/// An extension's badge (`ExtensionActionBadge`, chrome.action.setBadgeText) drawn like Chrome's: at most four characters,
+/// 8.5 pt semibold, monospaced digits, 2.5 pt in, at least 12 × 11 pt, r3.5, in the extension's colours (drawn opaque),
+/// else a neutral one with the most contrasting text.
+@MainActor
 final class TwinExtensionBadge: NSView {
   private let label = NSTextField(labelWithString: "")
   private var background: RGBA?
