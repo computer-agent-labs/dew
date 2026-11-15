@@ -13,8 +13,8 @@ struct RootView: View {
       let _ = Self.noteBody()
       let geo = ShellGeometry(input(size: proxy.size))
       // The root's animated inputs (`ShellAnimations`). The key-window state isn't one of them unless the old whole-root
-      // animations are switched on (`AppState.rootAnimationsWhole`): its dim reads it itself (`KeyWindowDim`), so a key
-      // change re-renders the dim and the toast layer, not the root.
+      // animations are switched on (`AppState.rootAnimationsWhole`): the dim and the custom stoplights read it themselves
+      // (`keyWindowFade`), so a key change re-renders them and the toast layer, not the root.
       let whole = AppState.rootAnimationsWhole
       let motion = ShellMotionValues(geo: geo, app: app)
       // Not in incognito: Magic takes no colour from the page there.

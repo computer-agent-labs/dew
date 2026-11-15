@@ -1,12 +1,13 @@
 import AppKit
 import DewCore
 
-/// The shell's animations apply to the parts they move, not
-/// to the whole root (`ShellAnimations`). A key-window change re-renders the dim (`KeyWindowDim`) and the toast layer, not
-/// the root, on the same 0.2 s curve. `DEW_ROOT_ANIMATIONS_WHOLE=1` (or `DEW_TOASTS_IN_ROOT=1` and the switches below it,
-/// the ladder) keeps them on the whole root as before: run both arms. Counters are a provisional diagnostic, never a
-/// score; SwiftUI has no count of the views it animates, so a press logs the root's bodies and layout passes, the pages'
-/// resizes, and how many of the parts it follows moved through the animation (frames in flight).
+/// The shell's animations apply to the parts they move,
+/// not to the whole root (`ShellAnimations`). A key-window change re-renders the dim (`KeyWindowDim`), the custom
+/// stoplights and the toast layer, not the root, on the same 0.2 s curve. `DEW_ROOT_ANIMATIONS_WHOLE=1` (or
+/// `DEW_TOASTS_IN_ROOT=1` and the switches below it, the ladder) keeps them on the whole root as before: run both arms.
+/// Counters are a provisional diagnostic, never a score; there's no count of the views an animation moves, so a
+/// press logs the root's bodies and layout passes, the pages' resizes, and how many of the parts it follows moved
+/// through the animation (frames in flight).
 extension UISuites {
   func addRootAnimationScopeTests(_ s: E2ESuite) {
     s.test("root animations: a key-window change fades the dim and the toasts without re-rendering the root",
@@ -15,7 +16,7 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let whole = AppState.rootAnimationsWhole
       ctx.log(whole ? "DEW_ROOT_ANIMATIONS_WHOLE=1 (or a later switch of the ladder): the root animates the key change"
-                    : "scoped: a key change animates the dim and the toast layer only")
+                    : "scoped: a key change animates the dim, the stoplights and the toast layer only")
       try await ctx.waitUntil("the window is key", timeout: 3) { NSApp.isActive && w.isKeyWindow && app.isKeyWindow }
       // A toast in the stack: it fades out and back with the window's key state.
       let toastID = "e2e.rootAnimations.key"
