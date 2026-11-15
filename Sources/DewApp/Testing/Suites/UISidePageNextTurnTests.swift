@@ -58,10 +58,19 @@ extension UISuites {
         return nil
       }
       @MainActor func nextTurnAsks() -> Int { SwitchCost.stats["refresh.ask.nextTurn"]?.count ?? 0 }
+      /// Esc leaves the side page's field (Dew moves the page's focus off it), so ⌘ keys go to Dew, not to the field.
+      @MainActor func leaveField(_ label: String) async throws {
+        guard side.liveState.isEditableFocused else { return }
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("\(label): Esc left the side page's field", timeout: 4) { !side.liveState.isEditableFocused }
+      }
 
       for round in 1...3 {
         // Close with ⌘→: the side page leaves the window after the debounce, as before (it slides shut in the card).
         try await ctx.env.ensureForeground(w)
+        // The side page's field has the keyboard, and a field being typed in takes ⌘→ (to the end of the line): leave it
+        // with Esc first, as a person would, so the shortcut reaches Dew.
+        try await leaveField("round \(round)")
         await ctx.sleep(0.3)   // past the 0.1 s burst window: a single press, not a burst
         var t0 = CACurrentMediaTime()
         E2EInput.pressNow(.rightArrow, modifiers: .command, in: w)
@@ -103,6 +112,7 @@ extension UISuites {
       }
 
       // Two presses under 0.1 s apart are still a burst: debounced as before, and they leave the panel as it was.
+      try await leaveField("the burst")
       await ctx.sleep(0.3)
       E2EInput.pressNow(.rightArrow, modifiers: .command, in: w)
       E2EInput.pressNow(.rightArrow, modifiers: .command, in: w)
