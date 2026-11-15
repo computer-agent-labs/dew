@@ -62,7 +62,8 @@ public enum MaxGlassWallpaper {
     let placement = options.map { "\($0.key.rawValue)=\($0.value)" }.sorted()
     let space = screen.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
     let wanted = Key(base: Base(screen: screen.displayID, source: "\(source) \(placement)", modified: modified,
-                                size: screen.frame.size, space: spaceID(space)), dark: dark, key: key)
+                                size: screen.frame.size, space: spaceID(space)), dark: dark, key: key,
+                 colour: MaxGlassColour.constants)
     book.want(wanted, by: viewer)
     watchScreens()
     var entry = book.value(wanted)
@@ -82,7 +83,7 @@ public enum MaxGlassWallpaper {
     switch entry {
     case let .picture(image)?: return (.ready(image), source)
     case let .failed(why)?: return (.undrawable, .unreadable(why))
-    case nil: return (.glazing(standIn: standIn(source, dark: dark, key: key, space: space)), source)
+    case nil: return (.glazing(standIn: standIn(source, dark: dark, key: key, colour: wanted.colour, space: space)), source)
     }
   }
 
@@ -108,7 +109,7 @@ public enum MaxGlassWallpaper {
     let laid = laidOut(key.base, canvas)
     let layOutMs = milliseconds(since: start)
     let began = DispatchTime.now()
-    let made = laid.flatMap { glaze($0, dark: key.dark, key: key.key, space: canvas.space) }
+    let made = laid.flatMap { glaze($0, dark: key.dark, key: key.key, colour: key.colour, space: canvas.space) }
     let timing = Timing(layOut: layOutMs, glaze: milliseconds(since: began), onMain: Thread.isMainThread)
     landed(key, made.map(Entry.picture) ?? .failed("unreadable file: \(source)"), timing, waited: waited)
     return book.value(key)
@@ -176,7 +177,9 @@ public enum MaxGlassWallpaper {
     let base: Base
     let dark: Bool
     let key: Bool
-    var otherLook: Key { Key(base: base, dark: dark, key: !key) }
+    /// The colour set it's glazed in (`MaxGlassColourSet`): a switch asks for new pictures, from the same laid-out desktop.
+    let colour: MaxGlassColour.Constants
+    var otherLook: Key { Key(base: base, dark: dark, key: !key, colour: colour) }
     var description: String {
       "screen \(base.screen) \(Int(base.size.width))×\(Int(base.size.height)) pt \(dark ? "dark" : "light") \(key ? "key" : "non-key")"
     }
@@ -302,7 +305,7 @@ public enum MaxGlassWallpaper {
       let layOutMs = milliseconds(since: start)
       for key in keys {
         let began = DispatchTime.now()
-        let made = laid.flatMap { glaze($0, dark: key.dark, key: key.key, space: canvas.space) }
+        let made = laid.flatMap { glaze($0, dark: key.dark, key: key.key, colour: key.colour, space: canvas.space) }
         let timing = Timing(layOut: key == keys[0] ? layOutMs : 0, glaze: milliseconds(since: began),
                             onMain: Thread.isMainThread)
         // Into the mailbox first: a first show blocked on the main thread takes it from there (`awaitFirst`).
@@ -391,7 +394,8 @@ public enum MaxGlassWallpaper {
   /// A solid-colour desktop's glazed colour, worked out on the CPU (a blurred solid is the same solid): what a window
   /// with nothing to show yet fills with while its picture is made, so it doesn't change when the picture lands (within
   /// the cube's interpolation, under one 8-bit step). nil for a picture.
-  private static func standIn(_ source: MaxGlassDesktop.Source, dark: Bool, key: Bool, space: CGColorSpace) -> CGColor? {
+  private static func standIn(_ source: MaxGlassDesktop.Source, dark: Bool, key: Bool, colour set: MaxGlassColour.Constants,
+                              space: CGColorSpace) -> CGColor? {
     let colour: CGColor?
     switch source {
     case let .swatch(file): colour = swatchColour(file)
@@ -403,7 +407,7 @@ public enum MaxGlassWallpaper {
     guard let c = colour?.converted(to: space, intent: .defaultIntent, options: nil)?.components, c.count >= 3 else {
       return nil
     }
-    let out = MaxGlassColour.map(SIMD3(Double(c[0]), Double(c[1]), Double(c[2])), dark: dark, key: key)
+    let out = MaxGlassColour.map(SIMD3(Double(c[0]), Double(c[1]), Double(c[2])), dark: dark, key: key, set)
     return CGColor(colorSpace: space, components: [CGFloat(out.x), CGFloat(out.y), CGFloat(out.z), 1])
   }
 
@@ -429,10 +433,24 @@ public enum MaxGlassWallpaper {
     return ctx.makeImage()
   }
 
-  /// The colour cubes, per appearance and key look (`MaxGlassColour`'s fit sampled 17 steps a channel): [dark][key].
-  nonisolated private static let cubes: [Bool: [Bool: Data]] = [
-    false: [true: MaxGlassColour.cube(size: 17, dark: false), false: MaxGlassColour.cube(size: 17, dark: false, key: false)],
-    true: [true: MaxGlassColour.cube(size: 17, dark: true), false: MaxGlassColour.cube(size: 17, dark: true, key: false)]]
+  /// The colour cubes, per colour set, appearance and key look (`MaxGlassColour`'s fit sampled 17 steps a channel):
+  /// [dark][key]. Each set's four are made the first time a glaze needs that set (⌃⌥⌘C, `MaxGlassColourSet`), once.
+  nonisolated private static func cubes(_ set: MaxGlassColour.Constants) -> [Bool: [Bool: Data]] {
+    switch set {
+    case .run4: cubesRun4
+    case .run4Exact: cubesRun4Exact
+    case .before: cubesBefore
+    }
+  }
+  nonisolated private static let cubesRun4 = makeCubes(.run4)
+  nonisolated private static let cubesRun4Exact = makeCubes(.run4Exact)
+  nonisolated private static let cubesBefore = makeCubes(.before)
+  nonisolated private static func makeCubes(_ set: MaxGlassColour.Constants) -> [Bool: [Bool: Data]] {
+    [false: [true: MaxGlassColour.cube(size: 17, dark: false, key: true, set),
+             false: MaxGlassColour.cube(size: 17, dark: false, key: false, set)],
+     true: [true: MaxGlassColour.cube(size: 17, dark: true, key: true, set),
+            false: MaxGlassColour.cube(size: 17, dark: true, key: false, set)]]
+  }
 
   /// The picture as the desktop shows it on the canvas's screen (fill, fit, stretch or centre), at `resolution`. Any
   /// thread.
@@ -486,14 +504,16 @@ public enum MaxGlassWallpaper {
   /// Our glass's blur and colour, once, with Core Image, in the screen's own (gamma-encoded) colour space, where the
   /// fit was made: the gaussian, then `MaxGlassColour`'s mapping as a colour cube. Any thread; never called on the
   /// main one by the app (the colour rig calls it directly).
-  nonisolated static func glaze(_ image: CGImage, dark: Bool, key: Bool, space: CGColorSpace) -> CGImage? {
+  nonisolated static func glaze(_ image: CGImage, dark: Bool, key: Bool,
+                                colour set: MaxGlassColour.Constants = MaxGlassColour.constants,
+                                space: CGColorSpace) -> CGImage? {
     let context = contexts.context(for: space)
     let input = CIImage(cgImage: image)
     let sigma = (dark ? MaxGlassColour.darkBlur : MaxGlassColour.lightBlur) * resolution
     let blurred = input.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: sigma])
     let coloured = blurred.applyingFilter("CIColorCubeWithColorSpace", parameters: [
       "inputCubeDimension": 17,
-      "inputCubeData": cubes[dark]![key]!,
+      "inputCubeData": cubes(set)[dark]![key]!,
       "inputColorSpace": space,
     ]).cropped(to: input.extent)
     return context.createCGImage(coloured, from: input.extent, format: .RGBA8, colorSpace: space)
@@ -503,9 +523,9 @@ public enum MaxGlassWallpaper {
 /// The wallpaper pictures' bookkeeping, apart from Core Image and the screens (tests): what's made, what's being made,
 /// and what each window wants. One glaze per key at a time (`begin`); a result is stored while its `family` (screen,
 /// desktop, size, colour space) is one a window wants, whatever the look, and dropped once none does (`land`): a window
-/// whose appearance flickers (dark → light → dark as the theme is applied) keeps the glaze it started. Beyond `cap`,
-/// the least recently used go first, never one a window wants or its `sibling` (its other key look), so the pair a
-/// window shows survives any number of other screens and appearances.
+/// whose appearance flickers (dark → light → dark as SwiftUI applies it) keeps the glaze it started. Beyond `cap`, the
+/// least recently used go first, never one a window wants or its `sibling` (its other key look), so the pair a window
+/// shows survives any number of other screens and appearances.
 struct MaxGlassPictureBook<Key: Hashable, Value> {
   let cap: Int
   let sibling: (Key) -> Key
@@ -681,7 +701,7 @@ public final class MaxGlassWallpaperView: NSView {
     // `didGlaze`: a picture made off the main thread has landed; a window waiting for it draws it (any other window
     // finds its own picture cached and changes nothing).
     for name in [NSApplication.didChangeScreenParametersNotification, NSApplication.didBecomeActiveNotification,
-                 MaxGlassBackdrop.didChange, MaxGlassWallpaper.didGlaze] {
+                 MaxGlassBackdrop.didChange, MaxGlassColourSet.didChange, MaxGlassWallpaper.didGlaze] {
       observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.refresh() }
       })
@@ -730,7 +750,7 @@ public final class MaxGlassWallpaperView: NSView {
 
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    // The appearance is set again as the shell changes (a workspace switch): redraw only when light or dark changed.
+    // SwiftUI sets the appearance again as the shell changes (a workspace switch): redraw only when light or dark changed.
     let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     if shownKey?.dark != dark { refresh() }
   }
@@ -751,9 +771,8 @@ public final class MaxGlassWallpaperView: NSView {
   private var pictureScreen: UInt32?
   /// Not on screen yet (`MaxGlassWallpaper.picture(firstShow:)`): a hidden refresh waits only for a glaze already under
   /// way; the first visible one waits for its picture, or makes it here. The first refresh comes from
-  /// `viewDidMoveToWindow`, before the theme's look is applied (`preferredColorScheme`), which can differ from the
-  /// Mac's. Cleared at the first visible refresh, when the window first comes on screen, or 2 s after the first
-  /// refresh.
+  /// `viewDidMoveToWindow`, before SwiftUI applies the theme's look (`preferredColorScheme`), which can differ from the
+  /// Mac's. Cleared at the first visible refresh, when the window first comes on screen, or 2 s after the first refresh.
   private var firstShow = true
   private var firstRefresh: CFTimeInterval?
 

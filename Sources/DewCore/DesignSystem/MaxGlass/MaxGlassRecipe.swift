@@ -42,7 +42,25 @@ enum MaxGlassRecipe {
     case (.run4, false, false): Run4.lightNonKeyFace
     case (.run4, true, true): Run4.darkKeyFace
     case (.run4, true, false): Run4.darkNonKeyFace
+    case (.run4Exact, false, true): Run4Exact.lightKeyFace
+    case (.run4Exact, false, false): Run4.lightNonKeyFace
+    case (.run4Exact, true, true): Run4.darkKeyFace
+    case (.run4Exact, true, false): Run4.darkNonKeyFace
     }
+  }
+
+  /// Run 4's first fit (`c1`), exact on flat colours: only the light key look differs from `Run4`'s.
+  enum Run4Exact {
+    static let lightKeyFace = Face(blurRadius: MaxGlassColour.lightBlur,
+                             matrix: [[0.57008, -0.6323, -0.00337, 0.56677],
+                                      [0.16039, 0.70855, -0.00471, 0.14017],
+                                      [-0.08195, -0.49574, 0.4929, 0.72499]],
+                             curves: [[0.00933, 0.36123, 0.64753, 0.95915],
+                                      [0.001, 0.36698, 0.74522, 0.96052],
+                                      [0.00002, 0.36564, 0.66244, 0.9675]])
+    static let lightKeyAfter: [[Double]]? = [[1.4505, 0.6613, -0.08168, -0.3178],
+                                           [-0.36727, 0.54589, -0.07633, 0.71084],
+                                           [-0.13038, 0.7607, 2.07867, -1.00038]]
   }
 
   enum Run4 {
@@ -143,6 +161,10 @@ enum MaxGlassRecipe {
     case (.run4, false, false): Run4.lightNonKeyAfter
     case (.run4, true, true): Run4.darkKeyAfter
     case (.run4, true, false): Run4.darkNonKeyAfter
+    case (.run4Exact, false, true): Run4Exact.lightKeyAfter
+    case (.run4Exact, false, false): Run4.lightNonKeyAfter
+    case (.run4Exact, true, true): Run4.darkKeyAfter
+    case (.run4Exact, true, false): Run4.darkNonKeyAfter
     }
   }
 

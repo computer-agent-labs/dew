@@ -90,7 +90,7 @@ private struct MaxGlassRepresentable: NSViewRepresentable {
 /// Like Apple's, it changes colour when its window stops being key (`MaxGlassKeyLook`): the filter chain is set again
 /// then, and only then (no per-frame cost).
 final class MaxGlassView: NSView {
-  /// The outline may be handed over on every update (each frame of a sidebar slide, for every tile): lay out again only
+  /// SwiftUI hands the outline over on every update (each frame of a sidebar slide, for every tile): lay out again only
   /// when the cut really changed, so a glass that just moves costs no layer work.
   var outline: MaxGlassOutline = .rect(radius: 0, continuous: false) {
     didSet { if !outline.sameCut(as: oldValue) { cutChanged = true; needsLayout = true } }
@@ -149,11 +149,16 @@ final class MaxGlassView: NSView {
     for name in MaxGlassKeyLook.appNotifications {
       NotificationCenter.default.addObserver(self, selector: #selector(keyStateChanged), name: name, object: nil)
     }
+    // ⌃⌥⌘C (`MaxGlassColourSet`): the chain again in the new colour set, once.
+    NotificationCenter.default.addObserver(self, selector: #selector(colourSetChanged), name: MaxGlassColourSet.didChange,
+                                           object: nil)
   }
 
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
   @objc private func keyStateChanged() { keyLook = MaxGlassKeyLook.of(window) }
+
+  @objc private func colourSetChanged() { applyRecipe() }
 
   @objc private func displayOptionsChanged() {
     reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
@@ -184,7 +189,7 @@ final class MaxGlassView: NSView {
   }
 
   /// Also when the window turns opaque or see-through while this glass shows (its screen's picture became readable or
-  /// not): its host calls it as the window's backing changes, after the window's opacity has changed.
+  /// not): SwiftUI updates the view then, after the window's opacity has changed.
   func matchWindowOpacity() {
     guard let window, MaxGlassRecipe.isSupported else { return }
     let aware = !window.isOpaque

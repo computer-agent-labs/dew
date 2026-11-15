@@ -998,13 +998,24 @@ private final class SidePanelWindowBox {
 #if DEW_MAX_GLASS
 extension AppDelegate {
   /// The max glass lab: ⌃⌥⌘G cycles the frame's backdrop (wallpaper, live, plain) while Dew runs, to
-  /// compare them by eye; a toast names the one now showing and what it measured.
+  /// compare them by eye; a toast names the one now showing and what it measured. ⌃⌥⌘C cycles the glass's colour
+  /// constants (c2 → c1 → old, `MaxGlassColourSet`) the same way, with a toast naming the set.
   func installMaxGlassBackdropKey() {
     _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
       nonisolated(unsafe) let e = event
       let handled = MainActor.assumeIsolated { () -> Bool in
-        guard e.modifierFlags.intersection([.control, .option, .command, .shift]) == [.control, .option, .command],
-              e.charactersIgnoringModifiers?.lowercased() == "g" else { return false }
+        guard e.modifierFlags.intersection([.control, .option, .command, .shift]) == [.control, .option, .command]
+        else { return false }
+        let letter = e.charactersIgnoringModifiers?.lowercased()
+        if letter == "c" {
+          if e.isARepeat { return true }
+          MaxGlassColourSet.next()
+          _ = self?.appState?.activeApp.toasts.post(Toast(title: MaxGlassColourSet.title, text: MaxGlassColourSet.code,
+                                                          icon: "paintpalette", keys: ["control", "option", "command", "c"],
+                                                          keysLabel: "Next"))
+          return true
+        }
+        guard letter == "g" else { return false }
         if e.isARepeat { return true }
         MaxGlassBackdrop.shared.next()
         // What the active window really shows now: its proof line, written as it redrew for the switch.

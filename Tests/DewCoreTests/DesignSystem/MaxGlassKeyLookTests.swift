@@ -5,7 +5,8 @@ import XCTest
 
 /// Max glass's colour constants and key look (`MaxGlassColour`, `MaxGlassRecipe`, `MaxGlassKeyLook`): run 4's
 /// constants by default, and `--dew-glass-test=oldcolour` (`.before`) exactly the formulas before run 4 (the key map
-/// lifted 0.065 in light, a non-key window's dark glass saturated 1.085, the light one without the lift).
+/// lifted 0.065 in light, a non-key window's dark glass saturated 1.085, the light one without the lift), and the three
+/// colour sets ⌃⌥⌘C cycles (c2, c1, old).
 /// Runs with `make test GLASS=max`.
 final class MaxGlassKeyLookTests: XCTestCase {
   private let samples: [SIMD3<Double>] = [[0, 0, 0], [1, 1, 1], [0.5, 0.5, 0.5], [0.9, 0.2, 0.1], [0.1, 0.6, 0.3],
@@ -118,7 +119,7 @@ final class MaxGlassKeyLookTests: XCTestCase {
 
   func testCubeFollowsTheMap() {
     let size = 3
-    for set in [C.Constants.before, .run4] {
+    for set in C.Constants.allCases {
       for (dark, key) in [(true, false), (false, true), (false, false), (true, true)] {
         let cube = C.cube(size: size, dark: dark, key: key, set)
         let floats = cube.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
@@ -133,6 +134,92 @@ final class MaxGlassKeyLookTests: XCTestCase {
     }
     XCTAssertEqual(C.cube(size: size, dark: true), C.cube(size: size, dark: true, key: true, .run4))
     XCTAssertNotEqual(C.cube(size: size, dark: false, key: true, .run4), C.cube(size: size, dark: false, key: true, .before))
+  }
+
+  // MARK: The colour sets (⌃⌥⌘C, `--dew-glass-colour=`)
+
+  func testColourSetParsing() {
+    XCTAssertEqual(C.Constants.parse("c2"), .run4)
+    XCTAssertEqual(C.Constants.parse("c1"), .run4Exact)
+    XCTAssertEqual(C.Constants.parse("old"), .before)
+    XCTAssertEqual(C.Constants.parse(" OLD "), .before)
+    XCTAssertEqual(C.Constants.parse("C1"), .run4Exact)
+    for bad in ["", "c3", "run4", "before", "c2,c1"] { XCTAssertNil(C.Constants.parse(bad), bad) }
+    XCTAssertEqual(C.Constants.launch(asked: nil, tests: []), .run4)
+    XCTAssertEqual(C.Constants.launch(asked: "c1", tests: []), .run4Exact)
+    XCTAssertEqual(C.Constants.launch(asked: "old", tests: []), .before)
+    XCTAssertEqual(C.Constants.launch(asked: nil, tests: ["oldcolour"]), .before)   // --dew-glass-test=oldcolour = old
+    XCTAssertEqual(C.Constants.launch(asked: "c2", tests: ["oldcolour"]), .run4)    // the colour argument wins
+    XCTAssertEqual(C.Constants.launch(asked: "nonsense", tests: []), .run4)
+    XCTAssertEqual(C.Constants.launch(asked: "nonsense", tests: ["oldcolour", "closetrace"]), .before)
+    XCTAssertEqual(C.launchConstants, .run4)   // unit tests run with neither argument
+  }
+
+  func testColourSetCycleAndNames() {
+    XCTAssertEqual(C.Constants.run4.next, .run4Exact)
+    XCTAssertEqual(C.Constants.run4Exact.next, .before)
+    XCTAssertEqual(C.Constants.before.next, .run4)
+    XCTAssertEqual(C.Constants.allCases.map(\.rawValue), ["c2", "c1", "old"])
+    XCTAssertEqual(C.Constants.run4.title, "Colour: new (balanced)")
+    XCTAssertEqual(C.Constants.run4Exact.title, "Colour: new (exact on flat colour)")
+    XCTAssertEqual(C.Constants.before.title, "Colour: before")
+  }
+
+  /// c2's constants as committed in 4a64e1bcf, c1's in bb97dfe47 (first rows and last values): each set's map and live
+  /// chain take exactly its own source's numbers.
+  func testEachSetsMapIsItsSourceConstants() {
+    // The picture's map, light and dark key: c2 (4a64e1bcf) and c1 (bb97dfe47).
+    XCTAssertEqual(C.channel(dark: false, key: true, .run4).matrix[0], [0.56185, -0.5362, -0.00093, 0.19378])
+    XCTAssertEqual(C.channel(dark: false, key: true, .run4).after[2], [0.09384, 0.89779, 1.29784, -0.15907])
+    XCTAssertEqual(C.channel(dark: true, key: true, .run4).matrix[0], [0.94018, -0.99835, 0.01628, 0.32028])
+    XCTAssertEqual(C.channel(dark: true, key: true, .run4).curves[2].last, 2.80595)
+    XCTAssertEqual(C.channel(dark: false, key: true, .run4Exact).matrix[0], [0.41366, -0.52397, 0.03435, 0.27208])
+    XCTAssertEqual(C.channel(dark: false, key: true, .run4Exact).after[2], [-0.02341, 0.91645, 1.12617, -0.18207])
+    XCTAssertEqual(C.channel(dark: true, key: true, .run4Exact).matrix[0], [0.93139, -0.98177, 0.00815, 0.31824])
+    XCTAssertEqual(C.channel(dark: true, key: true, .run4Exact).curves[2].last, 3.3899)
+    // Non-key looks: the same in c1 and c2 (c2's refit changed only the key looks).
+    for dark in [false, true] {
+      let c1 = C.channel(dark: dark, key: false, .run4Exact), c2 = C.channel(dark: dark, key: false, .run4)
+      XCTAssertEqual(c1.matrix, c2.matrix)
+      XCTAssertEqual(c1.curves, c2.curves)
+      XCTAssertEqual(c1.after, c2.after)
+    }
+    XCTAssertEqual(C.channel(dark: false, key: false, .run4Exact).matrix[0], [0.48224, -0.58038, 0.04046, 0.26484])
+    XCTAssertEqual(C.channel(dark: true, key: false, .run4Exact).after[0], [1.47163, 1.75062, -0.06, 0.54246])
+    // The live chain: c1's light key face and stage (bb97dfe47), c2's (4a64e1bcf); the rest shared.
+    XCTAssertEqual(MaxGlassRecipe.face(dark: false, key: true, .run4).matrix[0], [0.5559, -0.69979, 0.00125, 0.5322])
+    XCTAssertEqual(MaxGlassRecipe.afterCurves(dark: false, key: true, .run4)?[0], [1.46014, 0.72249, -0.0193, -0.2498])
+    XCTAssertEqual(MaxGlassRecipe.face(dark: false, key: true, .run4Exact).matrix[0], [0.57008, -0.6323, -0.00337, 0.56677])
+    XCTAssertEqual(MaxGlassRecipe.face(dark: false, key: true, .run4Exact).curves[2], [0.00002, 0.36564, 0.66244, 0.9675])
+    XCTAssertEqual(MaxGlassRecipe.afterCurves(dark: false, key: true, .run4Exact)?[0], [1.4505, 0.6613, -0.08168, -0.3178])
+    for (dark, key) in [(false, false), (true, true), (true, false)] {
+      let c1 = MaxGlassRecipe.face(dark: dark, key: key, .run4Exact), c2 = MaxGlassRecipe.face(dark: dark, key: key, .run4)
+      XCTAssertEqual(c1.matrix, c2.matrix, "dark \(dark) key \(key)")
+      XCTAssertEqual(c1.curves, c2.curves, "dark \(dark) key \(key)")
+      XCTAssertEqual(MaxGlassRecipe.afterCurves(dark: dark, key: key, .run4Exact),
+                     MaxGlassRecipe.afterCurves(dark: dark, key: key, .run4), "dark \(dark) key \(key)")
+    }
+    // The map follows each set's chain, and old is the map before run 4.
+    for set in [C.Constants.run4, .run4Exact] {
+      for c in samples {
+        for dark in [false, true] {
+          for key in [false, true] {
+            let m = C.channel(dark: dark, key: key, set)
+            let z = C.affine(c, m.matrix)
+            let y = SIMD3(interpolate(z.x, C.lightKnots, m.curves[0]), interpolate(z.y, C.lightKnots, m.curves[1]),
+                          interpolate(z.z, C.lightKnots, m.curves[2]))
+            XCTAssertEqual(C.map(c, dark: dark, key: key, set), simd_clamp(C.affine(y, m.after), .zero, .one),
+                           "\(set) \(c) dark \(dark) key \(key)")
+          }
+        }
+      }
+    }
+    XCTAssertEqual(C.map([0.9, 0.2, 0.1], dark: false, key: true, .before), beforeMap([0.9, 0.2, 0.1], dark: false, key: true))
+    // The three sets draw three different key looks.
+    for dark in [false, true] {
+      let looks = C.Constants.allCases.map { C.cube(size: 3, dark: dark, key: true, $0) }
+      XCTAssertEqual(Set(looks).count, 3, "dark \(dark)")
+    }
   }
 
   func testWhichWindowsLookKey() {

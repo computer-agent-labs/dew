@@ -22,6 +22,9 @@ import Observation
 /// - `--dew-glass-fill=<α>` or `=<dark>,<light>`: how much of the theme's frame colour fills the frame's glass, for every
 ///   style alike (Apple's, live and desktop picture), in place of Dew's 85 % dark / 65 % light (`Palette.glassFillOpacity`),
 ///   so a compare is glass against glass at one fill. Incognito keeps its Ink fill.
+/// - `--dew-glass-colour=c2|c1|old`: the colour constants the glass starts with (`MaxGlassColour.Constants`; default
+///   `c2`, `old` also by `--dew-glass-test=oldcolour`). ⌃⌥⌘C cycles them while Dew runs (`MaxGlassColourSet`), so the
+///   sets can be compared by eye in one copy.
 /// Each is also read from the environment (`DEW_GLASS=system`, `DEW_GLASS_SCALE`, `DEW_GLASS_AREA`, `DEW_GLASS_FILTER`;
 /// `open --env`), as the measuring rig sets its switches; a launch argument wins over the environment.
 public enum MaxGlass {
@@ -72,6 +75,9 @@ public enum MaxGlass {
   public static let fill: Fill? = fillAsked.flatMap(Fill.parse)
   private static let fillAsked: String? = value("--dew-glass-fill=")
 
+  /// `--dew-glass-colour=` (`DEW_GLASS_COLOUR`), as given (`MaxGlassColour.launchConstants` reads it).
+  static let colourAsked: String? = value("--dew-glass-colour=")
+
   private static let requestedMode: Mode = value("--dew-glass=").flatMap(Mode.init(rawValue:)) ?? .own
 
   /// The AppKit blur materials (`MaxGlassMaterial`) are ours in the `own` arm (unless it shows Apple's glass now: a
@@ -84,7 +90,7 @@ public enum MaxGlass {
   @MainActor public static var arm: String {
     let glass = mode == requestedMode ? mode.rawValue : "\(mode.rawValue)(unsupported)"
     return "DewMaxGlass=1 glass=\(glass) scale=\(scale) filter=\(filter.rawValue)" + backdropLabel
-      + fillLabel + (glowAlways ? " glowAlways=1" : "") + (strict ? " strict=1" : "")
+      + fillLabel + colourLabel + (glowAlways ? " glowAlways=1" : "") + (strict ? " strict=1" : "")
       + (tests.isEmpty ? "" : " test=" + tests.sorted().joined(separator: ","))
   }
 
@@ -92,6 +98,12 @@ public enum MaxGlass {
   private static var fillLabel: String {
     if let fill { return " fill=\(fill.dark),\(fill.light)" }
     return fillAsked.map { " fill=\"\($0)\"(ignored)" } ?? ""
+  }
+
+  /// The colour part of `arm`: `colour=<set showing now>`, and the value given when it doesn't parse.
+  private static var colourLabel: String {
+    let ignored = colourAsked.flatMap { MaxGlassColour.Constants.parse($0) == nil ? "(\"\($0)\" ignored)" : nil } ?? ""
+    return " colour=\(MaxGlassColour.constants.rawValue)" + ignored
   }
 
   /// The backdrop part of `arm`: the one asked for and the main screen's desktop (each window then logs what it shows,
@@ -197,6 +209,26 @@ public final class MaxGlassBackdrop {
     backdrop = cycle[((cycle.firstIndex(of: backdrop) ?? -1) + 1) % cycle.count]
     MaxGlass.log("backdrop switched to \(backdrop.rawValue)")
     NotificationCenter.default.post(name: Self.didChange, object: nil)
+  }
+}
+
+/// The colour constants showing now, switchable while the twin runs (⌃⌥⌘C, `next()`): c2 → c1 → old → c2
+/// (`MaxGlassColour.Constants`). Every live glass re-applies its chain (`MaxGlassView`) and every desktop picture is
+/// glazed again off the main thread in the new set (`MaxGlassWallpaper`: the window keeps its picture until the new one
+/// lands, and the laid-out desktop is reused). Nothing runs per frame.
+@MainActor
+public enum MaxGlassColourSet {
+  public static let didChange = Notification.Name("MaxGlassColourSetDidChange")
+
+  /// `c2`, `c1` or `old`.
+  public static var code: String { MaxGlassColour.constants.rawValue }
+  /// "Colour: new (balanced)", "Colour: new (exact on flat colour)" or "Colour: before".
+  public static var title: String { MaxGlassColour.constants.title }
+
+  public static func next() {
+    MaxGlassColour.use(MaxGlassColour.constants.next)
+    MaxGlass.log("colour=\(code) (\(title), switched)")
+    NotificationCenter.default.post(name: didChange, object: nil)
   }
 }
 

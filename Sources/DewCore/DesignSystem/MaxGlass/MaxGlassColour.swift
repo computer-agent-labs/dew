@@ -3,17 +3,70 @@ import Foundation
 import simd
 
 /// How Apple's Liquid Glass maps the colour behind it, in the display's (gamma-encoded) colour space: the desktop
-/// picture's colour cube is built from `map`. Run 4's constants (`Run4`) are fitted over flat colours; the ones before
-/// (`Before`, `--dew-glass-test=oldcolour`) over a 136-colour patch pattern. The blur before it: a gaussian of 12.9 pt
+/// picture's colour cube is built from `map`. Run 4's constants (`Run4`, `c2`; its first fit `Run4Exact`, `c1`) are
+/// fitted over flat colours; the ones before (`Before`, `old`, `--dew-glass-test=oldcolour`) over a 136-colour patch
+/// pattern (`Constants`). The blur before it: a gaussian of 12.9 pt
 /// (light) / 12.4 pt (dark), fitted through the 12 Nov curves from a step edge.
 enum MaxGlassColour {
   static let lightBlur = 12.9
   static let darkBlur = 12.4
 
-  /// Which constants the glass draws with: run 4's (the colour rig, flat colours, 15 Nov), or the ones before
-  /// it with `--dew-glass-test=oldcolour`, kept for the A/B compare.
-  enum Constants: Sendable { case before, run4 }
-  static let constants: Constants = MaxGlass.tests.contains("oldcolour") ? .before : .run4
+  /// Which constants the glass draws with, for comparing by eye (⌃⌥⌘C cycles them while the twin runs,
+  /// `MaxGlassColourSet`; `--dew-glass-colour=c2|c1|old` picks the first):
+  /// - `run4` (`c2`, the default): run 4's, fitted over flat colours, the key looks also held to today's mean error and
+  ///   murk on run 1's patches;
+  /// - `run4Exact` (`c1`): run 4's first fit, exact on flat colours; only its key looks differ from `c2`'s;
+  /// - `before` (`old`, also `--dew-glass-test=oldcolour`): the ones before run 4.
+  enum Constants: String, Sendable, CaseIterable {
+    case run4 = "c2", run4Exact = "c1", before = "old"
+
+    /// `c2`, `c1` or `old` (any case); nil for anything else.
+    static func parse(_ text: String) -> Constants? {
+      Constants(rawValue: text.trimmingCharacters(in: .whitespaces).lowercased())
+    }
+
+    /// The set a launch starts with: `--dew-glass-colour=` when it parses, else `old` for `--dew-glass-test=oldcolour`,
+    /// else `c2`.
+    static func launch(asked: String?, tests: Set<String>) -> Constants {
+      asked.flatMap(parse) ?? (tests.contains("oldcolour") ? .before : .run4)
+    }
+
+    /// What ⌃⌥⌘C steps to: c2 → c1 → old → c2.
+    var next: Constants {
+      switch self {
+      case .run4: .run4Exact
+      case .run4Exact: .before
+      case .before: .run4
+      }
+    }
+
+    /// The toast's name for it.
+    var title: String {
+      switch self {
+      case .run4: "Colour: new (balanced)"
+      case .run4Exact: "Colour: new (exact on flat colour)"
+      case .before: "Colour: before"
+      }
+    }
+  }
+
+  static let launchConstants = Constants.launch(asked: MaxGlass.colourAsked, tests: MaxGlass.tests)
+
+  /// The set showing now: read from any thread (a background glaze takes its set from its picture's key instead),
+  /// changed only on the main thread (`MaxGlassColourSet.next`).
+  static var constants: Constants { current.value }
+  @MainActor static func use(_ set: Constants) { current.value = set }
+
+  private static let current = Current(launchConstants)
+  private final class Current: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Constants
+    init(_ set: Constants) { stored = set }
+    var value: Constants {
+      get { lock.lock(); defer { lock.unlock() }; return stored }
+      set { lock.lock(); stored = newValue; lock.unlock() }
+    }
+  }
 
   /// One look's map: a matrix, a curve per channel (`lightKnots`), then a matrix after the curves (the stage that held
   /// the frame-size lift: `[1, 0, 0, lift]`… for the light key look before run 4, identity for its non-key look). Light
@@ -39,15 +92,19 @@ enum MaxGlassColour {
     case (.before, false): Before.lightNonKey
     case (.run4, true): Run4.lightKey
     case (.run4, false): Run4.lightNonKey
+    case (.run4Exact, true): Run4Exact.lightKey
+    case (.run4Exact, false): Run4Exact.lightNonKey
     }
   }
 
   /// The dark map before run 4 (run 4's dark glass takes the channel form, `light(key:)`'s `Run4.darkKey` / `darkNonKey`).
   static func beforeDark(key: Bool) -> DarkMap { key ? Before.darkKey : Before.darkNonKey }
 
-  /// The channel form's constants for a look: light before run 4, light and dark since.
+  /// The channel form's constants for a look: light before run 4, light and dark since (dark asked of `before` gives
+  /// `c2`'s: `map` takes the luma form for it).
   static func channel(dark: Bool, key: Bool, _ set: Constants = constants) -> LightMap {
-    dark ? (key ? Run4.darkKey : Run4.darkNonKey) : light(key: key, set)
+    guard dark else { return light(key: key, set) }
+    return set == .run4Exact ? (key ? Run4Exact.darkKey : Run4Exact.darkNonKey) : (key ? Run4.darkKey : Run4.darkNonKey)
   }
 
   /// The saturation step as a 3×4 matrix (r, g, b weights and a bias per row): luma + s·(colour − luma).
@@ -124,6 +181,32 @@ enum MaxGlassColour {
                              after: [[1.47163, 1.75062, -0.06, 0.54246],
                              [-0.42818, 1.9843, -0.07153, -0.30455],
                              [-0.13484, 1.59703, 0.51927, -0.41612]])
+  }
+
+  /// Run 4's first fit (`c1`): exact on flat colours (light 2 of 255 at most, after Dew's 65 % fill 0.7),
+  /// before the key looks were held to `before`'s error and murk on run 1's patches (`Run4`). Its non-key looks are
+  /// `Run4`'s.
+  enum Run4Exact {
+    static let lightKey = LightMap(matrix: [[0.41366, -0.52397, 0.03435, 0.27208],
+                             [0.23202, 0.91114, 0.03724, -0.15196],
+                             [-0.09242, -0.37047, 0.39997, 0.18406]],
+                             curves: [[-0.51215, -0.33568, -0.15956, 0.02882, 0.202, 0.37544, 0.55108, 0.72345, 0.89054, 1.06355, 1.23926, 1.41384, 1.58739, 1.76109, 1.93482, 2.10855, 2.28228],
+                             [0.41694, 0.48471, 0.54878, 0.60732, 0.6749, 0.74438, 0.79274, 0.85939, 0.91191, 0.96205, 1.00652, 1.0566, 1.08987, 1.14203, 1.19555, 1.24894, 1.30343],
+                             [-0.54346, -0.32284, -0.10494, 0.10392, 0.30775, 0.52064, 0.71347, 0.91364, 1.11116, 1.30899, 1.50558, 1.70229, 1.89914, 2.09606, 2.29302, 2.48998, 2.68695]],
+                             after: [[1.0146, 0.87003, -0.14384, -0.14672],
+                             [-0.27573, 0.62981, -0.04533, 0.36245],
+                             [-0.02341, 0.91645, 1.12617, -0.18207]])
+    static let lightNonKey = Run4.lightNonKey
+    static let darkKey = LightMap(matrix: [[0.93139, -0.98177, 0.00815, 0.31824],
+                             [0.27763, 0.76254, 0.21701, -0.20293],
+                             [-0.0889, -0.36105, 0.46506, 0.22553]],
+                             curves: [[0.07527, 0.14219, 0.13335, 0.21191, 0.22018, 0.30841, 0.31175, 0.41482, 0.50862, 0.50198, 0.59816, 0.6479, 0.71636, 0.81678, 0.90205, 0.98049, 1.05884],
+                             [0.42058, 0.46874, 0.52735, 0.58347, 0.62501, 0.66466, 0.69106, 0.72241, 0.73747, 0.75844, 0.76038, 0.76373, 0.76523, 0.73849, 0.71719, 0.69861, 0.67744],
+                             [-0.26659, -0.14657, -0.09069, -0.00435, 0.12784, 0.28489, 0.46063, 0.66185, 0.94688, 1.302, 1.58847, 1.8741, 2.17487, 2.4788, 2.7824, 3.08614, 3.3899]],
+                             after: [[1.42363, 1.13045, -0.15039, -0.74715],
+                             [-0.44487, 1.04084, -0.12776, -0.14491],
+                             [-0.06333, 0.97233, 1.16372, -0.4511]])
+    static let darkNonKey = Run4.darkNonKey
   }
 
   /// The constants before run 4 (`--dew-glass-test=oldcolour`). From captures of `glassEffect(.regular)` over a
