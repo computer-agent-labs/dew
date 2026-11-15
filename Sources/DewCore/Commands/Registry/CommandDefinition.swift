@@ -1,6 +1,7 @@
 import Foundation
 
-/// Command-bar row data, rebuilt on every query so titles can be dynamic.
+/// Command-bar row data, rebuilt on every query so titles can be dynamic (except fixed rows,
+/// `CommandDefinition.rowIsFixed`, which the registry builds once).
 public struct CommandRow: Sendable, Hashable {
   public var title: String
   public var subtitle: String?
