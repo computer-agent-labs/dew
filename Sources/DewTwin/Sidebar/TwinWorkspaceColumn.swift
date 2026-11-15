@@ -628,6 +628,11 @@ final class TwinWorkspaceColumn: NSView {
       app.actions.goToWorkspace(workspace)
       return true
     }
+    /// VoiceOver's "show menu": the sidebar tile's workspace menu (today's `.contextMenu`); the switcher's has none.
+    override func accessibilityPerformShowMenu() -> Bool { isSidebarTile && TwinAccessibility.showContextMenu(of: self) }
+    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+      selector == #selector(accessibilityPerformShowMenu) ? isSidebarTile : super.isAccessibilitySelectorAllowed(selector)
+    }
 
     override func resetCursorRects() {
       super.resetCursorRects()

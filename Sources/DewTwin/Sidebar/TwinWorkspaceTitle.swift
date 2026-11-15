@@ -75,6 +75,7 @@ final class TwinWorkspaceTitle: NSView {
     layer?.addSublayer(moreSlide)
     titleButton.setAccessibilityIdentifier("workspaceTitle.settings")
     titleButton.press = { [weak self] in self?.toggleSettings() }
+    titleButton.showMenu = { [weak self] in self.map { TwinAccessibility.showContextMenu(of: $0, at: $0.titleButton) } ?? false }
     addSubview(titleButton)
     moreHost.setAccessibilityLabel("Workspace settings")
     moreHost.press = { [weak self] in self?.toggleSettings() }
@@ -388,11 +389,17 @@ final class TwinWorkspaceTitle: NSView {
 @MainActor
 final class TwinTitleAXButton: NSView {
   var press: (() -> Void)?
+  /// VoiceOver's "show menu" (the title's `.contextMenu`): nil, none.
+  var showMenu: (() -> Bool)?
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func isAccessibilityElement() -> Bool { true }
   override func accessibilityRole() -> NSAccessibility.Role? { .button }
   override func accessibilityPerformPress() -> Bool {
     press?()
     return press != nil
+  }
+  override func accessibilityPerformShowMenu() -> Bool { showMenu?() ?? false }
+  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+    selector == #selector(accessibilityPerformShowMenu) ? showMenu != nil : super.isAccessibilitySelectorAllowed(selector)
   }
 }

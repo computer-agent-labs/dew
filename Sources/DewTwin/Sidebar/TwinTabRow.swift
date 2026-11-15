@@ -1603,6 +1603,8 @@ final class TwinTabRow: NSView {
     app.clickTabRow(tab, appletOpen: appletOpen)
     return true
   }
+  /// VoiceOver's "show menu": its context menu (today's `.contextMenu` on the row).
+  override func accessibilityPerformShowMenu() -> Bool { TwinAccessibility.showContextMenu(of: self) }
 
   // MARK: Click
 
