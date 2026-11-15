@@ -159,6 +159,19 @@ final class HostingCellView: NSTableCellView {
     view.frame = bounds
   }
 
+  // Launch tally: the cell and its row joining the window (layers, tracking areas, tooltips), and its tracking areas.
+  override func viewDidMoveToWindow() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("cell.moveToWindow", launchTally) }
+    super.viewDidMoveToWindow()
+  }
+
+  override func updateTrackingAreas() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("cell.trackingAreas", launchTally) }
+    super.updateTrackingAreas()
+  }
+
   /// Counted as today's row host counts its passes, so the shell-perf trials read both the same.
   override func layout() {
     let launchTally = TwinLaunchTally.begin()
@@ -222,6 +235,8 @@ final class TwinAnchoredCopy: NSView {
   private var section: TabListSection = .main
 
   init(app: AppState) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("anchoredCopy.init", launchTally) }
     self.app = app
     super.init(frame: .zero)
     setAccessibilityElement(false)
@@ -284,6 +299,8 @@ final class TwinAnchoredCopy: NSView {
   }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("anchoredCopy.layout", launchTally) }
     super.layout()
     var y: CGFloat = 0
     if let title, let titleAtTop {

@@ -9,6 +9,8 @@ final class TwinPointer: NSResponder {
 
   /// Puts the area on `view` (it follows the view's visible rect by itself); `wants` says whether the hand shows now.
   init(on view: NSView, wants: @escaping () -> Bool = { true }) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("pointer.init", launchTally) }
     self.wants = wants
     super.init()
     view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.cursorUpdate, .activeInActiveApp, .inVisibleRect], owner: self))

@@ -289,6 +289,8 @@ final class TwinWorkspaceActions: NSView {
     }
 
     override func updateTrackingAreas() {
+      let launchTally = TwinLaunchTally.begin()
+      defer { TwinLaunchTally.end("workspaceActions.trackingAreas", launchTally) }
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
