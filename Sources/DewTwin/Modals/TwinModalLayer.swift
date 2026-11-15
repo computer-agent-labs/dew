@@ -131,6 +131,7 @@ final class TwinModalLayer: NSView {
     let key = shows ? ContentKey(id: modals.modalID, signedIn: profileSignedIn(modals.modal)) : nil
     if key != contentKey {
       (content as? TwinLazySearch)?.dismantle()
+      Self.releaseKeyboard(leaving: content, in: window)
       content?.removeFromSuperview()
       content = nil
       contentKey = key
@@ -172,6 +173,18 @@ final class TwinModalLayer: NSView {
       }
     }
     needsLayout = true
+  }
+
+  /// A modal leaving with the keyboard gives it up first, as today's does when SwiftUI takes its field away. AppKit leaves
+  /// a removed field's editor as the window's first responder: the next bar's field then never took the keys (they
+  /// waited for it in `KeyboardMonitor`, ⌘⌫ reached nothing), and the page never got them back (`refocusDisplayedPage`
+  /// skips while an NSTextView has them). An editor already left behind that way (its field out of the window) goes too.
+  static func releaseKeyboard(leaving view: NSView?, in window: NSWindow?) {
+    guard let window, let responder = window.firstResponder as? NSView else { return }
+    let editor = responder as? NSTextView
+    let holder = (editor?.isFieldEditor == true ? editor?.delegate as? NSView : nil) ?? responder
+    let leaving = view.map { holder === $0 || holder.isDescendant(of: $0) } ?? false
+    if leaving || holder.window !== window { window.makeFirstResponder(nil) }
   }
 
   override func layout() {
