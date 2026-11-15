@@ -54,107 +54,35 @@ extension DragController {
   }
 }
 
-/// Borderless, non-activating floating panel that follows the cursor.
-final class DragPreviewPanel: NSPanel {
+/// Today's drag preview panel: the preview in SwiftUI, in the shared panel (`DragPreviewPanelBase`, DragController.swift)
+/// that follows the cursor and plays the gulp into a closed folder.
+final class DragPreviewPanel: DragPreviewPanelBase {
   private let hosting = NSHostingView(rootView: AnyView(EmptyView()))
-  /// The preview's size while it's swallowed by a closed folder (`gulp`).
+  /// The preview's size while it's swallowed by a closed folder, in the SwiftUI arm (`stepScale`).
   private let scale = GulpScale()
-  /// Bumped by each `show` and `gulp`: a gulp's end hides only the preview it was for.
-  private var generation = 0
-  private var gulpTask: Task<Void, Never>?
 
-  init() {
-    super.init(contentRect: NSRect(origin: .zero, size: NSSize(width: 190, height: 175)),
-               styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView], backing: .buffered, defer: false)
-    isFloatingPanel = true
-    level = .floating
-    collectionBehavior.insert(.fullScreenAuxiliary)
-    hidesOnDeactivate = true
-    backgroundColor = .clear
-    isOpaque = false
-    hasShadow = false
-    ignoresMouseEvents = true
-    // No window fade: a reused panel's orderOut otherwise ran a ~0.5 s synchronous fade at every drop.
-    animationBehavior = .none
+  override init() {
+    super.init()
     hosting.sizingOptions = []
-    contentView = hosting
+    install(hosting)
   }
 
-  /// Distance from the panel's top edge down to the cursor (see `follow`).
-  private var cursorOffsetFromTop: CGFloat = 18
-
   func show(_ content: AnyView, size: NSSize, cursorOffsetFromTop: CGFloat) {
-    generation += 1
-    gulpTask?.cancel()
-    gulpTask = nil
-    scale.value = 1
-    alphaValue = 1
-    self.cursorOffsetFromTop = cursorOffsetFromTop
-    if frame.size != size { setContentSize(size) }
+    prepareShow(size: size, cursorOffsetFromTop: cursorOffsetFromTop)
     let anchor = UnitPoint(x: 0.5, y: size.height > 0 ? cursorOffsetFromTop / size.height : 0.5)
     hosting.rootView = AnyView(GulpScaled(scale: scale, anchor: anchor) {
       content.frame(width: size.width, height: size.height, alignment: .top)
     })
   }
 
-  /// Swallowed by a closed folder (the drop-in, `FolderDropIn`): the preview shrinks into the folder's icon (`target`,
-  /// on screen, read at each frame), faster as it goes; whole until the last stretch, where it fades. Then hidden.
-  func gulp(into target: @escaping @MainActor @Sendable () -> CGPoint?, duration: TimeInterval, landsAt: Double,
-            landed: @escaping @MainActor @Sendable () -> Void) {
-    generation += 1
-    let current = generation
-    let origin = frame.origin
-    let cursor = CGPoint(x: frame.midX, y: frame.maxY - cursorOffsetFromTop)
-    gulpTask?.cancel()
-    gulpTask = Task { @MainActor [weak self] in
-      var end = target() ?? cursor
-      // Its own clock, a frame at most per step: the drop's own work (the list rebuilt) can hold the main thread for a few
-      // frames, and the gulp waits instead of jumping ahead.
-      var elapsed = 0.0
-      var last: Double?
-      var hasLanded = false
-      defer { if !hasLanded { landed() } }
-      while !Task.isCancelled {
-        guard let panel = self, panel.generation == current else { return }
-        let now = CACurrentMediaTime()
-        elapsed += min(now - (last ?? now), 1.0 / 60)
-        last = now
-        let t = min(1, elapsed / duration)
-        if let point = target() { end = point }
-        // Drawn in: slow at first, quickening into the icon.
-        let e = t * t
-        panel.setFrameOrigin(NSPoint(x: origin.x + (end.x - cursor.x) * e, y: origin.y + (end.y - cursor.y) * e))
-        panel.scale.value = 1 - 0.88 * e
-        panel.alphaValue = t < 0.6 ? 1 : max(0, 1 - (t - 0.6) / 0.4)
-        if t >= landsAt && !hasLanded {
-          hasLanded = true
-          landed()
-        }
-        if t >= 1 {
-          panel.orderOut(nil)
-          panel.clear()
-          panel.alphaValue = 1
-          panel.scale.value = 1
-          return
-        }
-        try? await Task.sleep(for: .milliseconds(8))
-      }
-    }
-  }
-
   /// Drops the preview (and the drag session it references) once hidden.
-  func clear() { hosting.rootView = AnyView(EmptyView()) }
-  override var canBecomeKey: Bool { false }
-  override var canBecomeMain: Bool { false }
+  override func clear() { hosting.rootView = AnyView(EmptyView()) }
 
-  /// Preview centred horizontally on the cursor, hanging down from it: the panel's top edge is `cursorOffsetFromTop`
-  /// above the cursor (a tab row's vertical midpoint on the cursor, like the old `mouse − (w/2, h − 18)`).
-  func follow(_ screenPoint: CGPoint) {
-    setFrameOrigin(NSPoint(x: screenPoint.x - frame.width / 2, y: screenPoint.y - frame.height + cursorOffsetFromTop))
-  }
+  /// The SwiftUI arm's steps rescale the preview's SwiftUI.
+  override func stepScaleChanged() { scale.value = stepScale }
 }
 
-/// The drag preview's size, shrunk as a closed folder swallows it (`DragPreviewPanel.gulp`).
+/// The drag preview's size, shrunk as a closed folder swallows it in the SwiftUI arm (`DragPreviewPanelBase.stepGulp`).
 @MainActor
 @Observable
 private final class GulpScale { var value: CGFloat = 1 }

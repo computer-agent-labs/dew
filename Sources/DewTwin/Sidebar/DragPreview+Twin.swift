@@ -416,3 +416,10 @@ private final class TwinDragCountBadge: NSView {
     label.frame = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
   }
 }
+
+/// The gulp E2E's sample (`DragPreviewPanelBase.e2eGulpSample`): the twin's panel doesn't play the gulp yet, so it has
+/// none and the spec reading it waits.
+extension DragPreviewPanel {
+  typealias E2EGulpSample = DragPreviewPanelBase.E2EGulpSample
+  func e2eGulpSample() -> E2EGulpSample? { nil }
+}

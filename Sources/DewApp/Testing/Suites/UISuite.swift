@@ -1173,6 +1173,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The workspace column's drop frames follow layout and scroll during a drag only (UISidebarDropFramesTests.swift)
       addSidebarDropFramesTests(s)
 
+      // MARK: A page dropped into a closed folder is swallowed by a Core Animation move (UISidebarGulpTests.swift)
+      addSidebarGulpTests(s)
+
       // MARK: macOS puts the one-time code bubble under the caret (UIAutofillAnchorTests.swift)
       addAutofillAnchorTests(s)
 
