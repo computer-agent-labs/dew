@@ -231,6 +231,15 @@ final class TwinToolTip: NSResponder {
     }
   }
 
+  /// The row's hover changed, for a `rowHovered` that reads what its row kept (the page, folder and divider rows'
+  /// `shown.hovered`), not observable state, so this tooltip's observation can't see it change: the row tells it here
+  /// (`onChange(of: rowHovered)`). The list taking the hover off the row under a still pointer (`SidebarHover.clear()`)
+  /// takes its tooltip away, and the hover coming back to it (`reconcileHover()`) starts its wait again.
+  func rowHoveredChanged() {
+    rowChanged()
+    update()
+  }
+
   /// The control went away or was hidden under the pointer.
   func dismiss() { state.dismiss() }
 
