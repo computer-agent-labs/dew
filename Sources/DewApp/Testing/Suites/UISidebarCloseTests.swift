@@ -63,6 +63,7 @@ extension UISuites {
       ctx.onCleanup { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
       let showsBefore = SidebarCellCounters.closeShowsFirst, lateBefore = SidebarCellCounters.rowPassesBeforeNextShown
 
+      await ctx.sleep(0.15)   // past the click's 0.1 s: D's refresh is a next-turn one, not the app's wait
       LagInput.pressNow(done, in: w)   // D, handled before anything else of the app runs
       try await ctx.waitUntil("the row pass ran", timeout: 3, poll: 0.002) { list.rowIndex(ofTab: shown.id) == nil }
       ctx.expect(shown.liveState.pendingDeletion, "D marked the shown page as done")
