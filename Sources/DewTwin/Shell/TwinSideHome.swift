@@ -40,6 +40,9 @@ class TwinStandardButton: NSView {
   }
   /// The hover fill instead of `color` a step lighter (`StandardButtonStyle.hoveredColor`); pressed, it a step lighter.
   var hoveredColor: NSColor? { didSet { if hoveredColor != oldValue { needsLayout = true } } }
+  /// The pressed fill instead (`StandardButtonStyle.pressedColor`); nil: `hoveredColor` a step lighter, or `color` a
+  /// mild step lighter, as before.
+  var pressedColor: NSColor? { didSet { if pressedColor != oldValue { needsLayout = true } } }
   var radius: CGFloat = 5 { didSet { layer?.cornerRadius = radius } }
   var scaleAmount: CGFloat? = 0.97
   /// The press shrinks the content only (`.content`), else the whole button.
@@ -73,7 +76,7 @@ class TwinStandardButton: NSView {
   override var isFlipped: Bool { true }
 
   private var fill: NSColor {
-    if pressed { return hoveredColor?.highlighted(.low) ?? color.highlighted(.mild) }
+    if pressed { return pressedColor ?? hoveredColor?.highlighted(.low) ?? color.highlighted(.mild) }
     if hovering { return hoveredColor ?? color.highlighted(.low) }
     return color
   }
