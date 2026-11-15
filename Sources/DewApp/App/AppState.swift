@@ -559,6 +559,11 @@ final class AppState {
   /// it.
   static let rootAnimationsWhole = ProcessInfo.processInfo.environment["DEW_ROOT_ANIMATIONS_WHOLE"] == "1" || toastsInRoot
 
+  /// `DEW_DROP_FRAMES_ALWAYS=1` (read once): the workspace column's drop targets (its tiles, its "+", its visible part)
+  /// follow every layout and scroll as before, not only during a drag that can use them (`SidebarUIState.dropFramesLive`;
+  /// perf comparison). Also on with `DEW_ROOT_ANIMATIONS_WHOLE=1` and the switches below it.
+  static let dropFramesAlways = ProcessInfo.processInfo.environment["DEW_DROP_FRAMES_ALWAYS"] == "1" || rootAnimationsWhole
+
   /// A workspace switch showed its pages in its turn; hiding the pages left behind waits for the window's commit
   /// (`finishSwitchAfterCommit`). Every engine sync until then only shows.
   @ObservationIgnored private var switchFinishPending = false
@@ -906,6 +911,17 @@ final class SidebarUIState {
   var isDragging: Bool { tabDrag != nil || workspaceDrag != nil || appletDrag != nil }
   /// Frames (window top-left coordinates) of non-list drop targets, registered by their views.
   @ObservationIgnored var dropFrames = SidebarDropFrames()
+  /// The workspace column's drop targets (tiles, "+", its visible part) follow layout and scroll: only during a drag
+  /// that can drop on them or reorder them, and once as it starts. Outside one they
+  /// keep the frames they had (registered as they appear, removed as they go), so scrolling the column runs none of their
+  /// closures. A folder's or divider's drag only moves in the list; an applet's uses the applets section, which isn't gated.
+  var dropFramesLive: Bool {
+    AppState.dropFramesAlways || dropFramesKeptLive || workspaceDrag != nil || tabDrag.map { !$0.movesGroup } == true
+  }
+  /// E2E: live outside drags too, because the tests' helpers find tiles and the "+" by these frames after scrolling the
+  /// column with the wheel (`revealInWorkspaceColumn`). Perf runs (`--e2e-frames=off`) and the gate's own test
+  /// (`UISidebarDropFramesTests`) run without it.
+  var dropFramesKeptLive = E2EViewFrames.enabled
   /// The page row under the pointer (`TabListController.reconcileHover` writes it; rows read their page's live state).
   @ObservationIgnored let hover = SidebarHoverTracker()
 }
@@ -946,6 +962,18 @@ struct SidebarDropFrames {
     guard !newWorkspaceButtonPinned, let viewport = workspaceListViewport else { return frame }
     let visible = frame.intersection(viewport)
     return visible.isNull || visible.isEmpty ? nil : visible
+  }
+
+  /// A tile picked up at `actualMinY` (window top-left) where the column scrolled since the frames were last written
+  /// (no drag on: `SidebarUIState.dropFramesLive`): the scrolling tiles and the column's "+" move by the same scroll, so
+  /// the drag's first event finds the tile under the pointer. Less than `slack` is left alone: the pointer gives the
+  /// tile's place to within a press's bounce. The column only scrolls up and down.
+  mutating func realignScrolling(pickedUp id: UUID, actualMinY: CGFloat, slack: CGFloat = 4) {
+    guard scrollingWorkspaceIDs.contains(id), let registered = workspaces[id] else { return }
+    let dy = actualMinY - registered.minY
+    guard abs(dy) > slack else { return }
+    for tile in scrollingWorkspaceIDs { workspaces[tile] = workspaces[tile]?.offsetBy(dx: 0, dy: dy) }
+    if !newWorkspaceButtonPinned, let plus = newWorkspaceButton { newWorkspaceButton = plus.offsetBy(dx: 0, dy: dy) }
   }
 
   /// Tiles under `point`, only where they are visible.

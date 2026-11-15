@@ -1178,6 +1178,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The shell's animations on the parts they move, not the whole root (UIRootAnimationScopeTests.swift)
       addRootAnimationScopeTests(s)
 
+      // MARK: The workspace column's drop frames follow layout and scroll during a drag only (UISidebarDropFramesTests.swift)
+      addSidebarDropFramesTests(s)
+
       // MARK: macOS puts the one-time code bubble under the caret (UIAutofillAnchorTests.swift)
       addAutofillAnchorTests(s)
 
