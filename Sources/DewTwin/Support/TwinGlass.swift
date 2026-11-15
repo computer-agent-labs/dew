@@ -80,12 +80,16 @@ final class TwinMaxGlassView: NSView {
     clip.wantsLayer = true
     clip.layer?.masksToBounds = true
     clip.layer?.cornerCurve = .continuous
+    // Follows the glass's size at once too (layout sets it again): a caller that sizes the glass, then its content, in
+    // its own layout never sees the content cut to an old size for a frame.
+    clip.autoresizingMask = [.width, .height]
     // Selector observers: the notification centre drops them when the view goes.
     let center = NotificationCenter.default
     center.addObserver(self, selector: #selector(backdropChanged), name: MaxGlassBackdrop.didChange, object: nil)
     center.addObserver(self, selector: #selector(backingChanged(_:)), name: TwinMaxGlass.backingDidChange, object: nil)
     center.addObserver(self, selector: #selector(parkingChanged), name: TwinMaxGlass.parkingDidChange, object: nil)
-    arrange()
+    // No glass until it's in a window (`arrange`): the callers set `overDesktop` after init, and which glass it is
+    // depends on the window.
   }
 
   @available(*, unavailable)
@@ -117,22 +121,23 @@ final class TwinMaxGlassView: NSView {
     own?.dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
   }
 
-  /// Which glass draws now (`MaxGlassModifier`'s choice). Glass over the desktop that isn't in a window yet waits clear:
-  /// whether its window lies over the picture is known only there (no live backdrop made and dropped at launch).
+  /// Which glass draws now (`MaxGlassModifier`'s choice), read once the view is in a window (`arrange`).
   private var wanted: Kind {
     switch MaxGlass.mode {
     case .system: return .apple
     case .off, .offAll: return .clear
     case .own:
       if MaxGlassBackdrop.shared.backdrop == .apple { return .apple }
-      if overDesktop, window == nil || TwinMaxGlass.isBacked(window), !MaxGlass.tests.contains("liveframe") { return .clear }
+      if overDesktop, TwinMaxGlass.isBacked(window), !MaxGlass.tests.contains("liveframe") { return .clear }
       return .own
     }
   }
 
   /// Puts the glass `wanted` names under the content, if it changed (a view's glass changes only on a switch or a
-  /// change of where it sits, never per frame).
+  /// change of where it sits, never per frame). Only in a window: the first glass is made when it first gets one, and a
+  /// view taken out of its window keeps the glass it has (a window round trip rebuilds nothing).
   private func arrange() {
+    guard window != nil else { return }
     let next = wanted
     guard next != kind else { return }
     kind = next
