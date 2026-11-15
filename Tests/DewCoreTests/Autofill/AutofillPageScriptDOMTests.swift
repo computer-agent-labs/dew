@@ -33,13 +33,41 @@ final class AutofillPageScriptDOMTests: XCTestCase {
   private var waiter: LoadWaiter!
   private let origin = "https://shop.example.com"
 
-  private func load(_ body: String) async throws {
+  /// Which scripts a frame gets, injected as the CEF engine evaluates them (`PageScriptInjection`: the shared detector
+  /// once, then each script), or `autofillAsOneScript`: `AutofillPageScript.source`, the detector and this script as one
+  /// string, as an engine that doesn't share preludes runs it.
+  enum Scripts { case autofill, passwordsThenAutofill, autofillThenPasswords, autofillAsOneScript }
+
+  /// `broken`: these scripts' own sources are replaced by a syntax error (`PageScriptInjection`). Each evaluation also
+  /// notes its name in `window.__evaluated` first.
+  private func load(_ body: String, scripts: Scripts = .autofill, broken: Set<String> = []) async throws {
     let configuration = WKWebViewConfiguration()
     recorder = Recorder()
     configuration.userContentController.add(recorder, name: "dew")
-    let shim = "window.dew = { postMessage: function (n, b) { window.webkit.messageHandlers.dew.postMessage({ name: n, body: b }); } };"
+    // The bridge stand-in, and a count of the detector's whole-document scans (`__scans`: its one query for every field).
+    let shim = """
+      window.__scans = 0;
+      (function () {
+        var all = Document.prototype.querySelectorAll;
+        Document.prototype.querySelectorAll = function (s) { if (s === 'input,select,textarea') window.__scans++; return all.apply(this, arguments); };
+      })();
+      window.dew = { postMessage: function (n, b) { window.webkit.messageHandlers.dew.postMessage({ name: n, body: b }); } };
+      """
     configuration.userContentController.addUserScript(WKUserScript(source: shim, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-    configuration.userContentController.addUserScript(WKUserScript(source: AutofillPageScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    let passwords = PasswordsPageScript.userScript, autofill = AutofillPageScript.userScript
+    let userScripts: [UserScript] = switch scripts {
+    case .autofill, .autofillAsOneScript: [autofill]
+    case .passwordsThenAutofill: [passwords, autofill]
+    case .autofillThenPasswords: [autofill, passwords]
+    }
+    let sources: [String] = scripts == .autofillAsOneScript
+      ? ["(window.__evaluated = window.__evaluated || []).push('one script');\n" + AutofillPageScript.source]
+      : PageScriptInjection.evaluations(userScripts, broken: broken).map {
+        "(window.__evaluated = window.__evaluated || []).push('\($0.name)');\n" + $0.source
+      }
+    for source in sources {
+      configuration.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    }
     webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 800, height: 900), configuration: configuration)
     waiter = LoadWaiter()
     webView.navigationDelegate = waiter
@@ -414,5 +442,164 @@ final class AutofillPageScriptDOMTests: XCTestCase {
     try await Task.sleep(for: .milliseconds(50))
     let stolen = try await js("window.stolen.join(' ')") as? String ?? ""
     XCTAssertEqual(stolen, "", "nothing relayed through the page")
+  }
+
+  // MARK: Card fields that come late
+
+  /// A payment provider's frame that draws its card fields after load, while its page keeps changing: the frame still
+  /// says which card fields it has, so a card fill can reach it.
+  func testCardFieldsDrawnLateInAFrameAreAnnounced() async throws {
+    try await load("""
+      <iframe id="fr" style="width:400px;height:120px;border:0" srcdoc="<div id='m'></div><div id='noise'></div>"></iframe>
+      """)
+    for _ in 0..<100 {
+      if (try? await js("document.getElementById('fr').contentDocument && document.getElementById('fr').contentDocument.getElementById('m') ? 1 : 0") as? Int) == 1 { break }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertFalse(recorder.all("cardFrame").contains { !(($0["types"] as? [String]) ?? []).isEmpty }, "no card fields yet")
+    try await js("""
+      var d = document.getElementById('fr').contentDocument;
+      window.__noise = setInterval(function () {
+        var n = d.getElementById('noise'); n.appendChild(d.createElement('span'));
+        if (n.childNodes.length > 20) n.textContent = '';
+      }, 5);
+      setTimeout(function () {
+        d.getElementById('m').innerHTML = "<input autocomplete='cc-number' style='width:150px;height:20px'><input autocomplete='cc-exp' style='width:80px;height:20px'>";
+      }, 12); 0
+      """)
+    try await until(timeout: 3) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
+    try await js("clearInterval(window.__noise); 0")
+  }
+
+  /// Card fields that were there but hidden are announced once shown, when the page next adds a field of any kind (here a
+  /// checkbox), as today.
+  func testHiddenCardFieldsAreAnnouncedWhenAFieldIsAddedLater() async throws {
+    try await load("""
+      <form id="f" action="javascript:void(0)"><div id="card" style="display:none">
+        <input id="num" autocomplete="cc-number" \(Self.style)><input id="exp" autocomplete="cc-exp" \(Self.style)>
+      </div></form>
+      """)
+    try await Task.sleep(for: .milliseconds(600))
+    XCTAssertFalse(recorder.all("cardFrame").contains { !(($0["types"] as? [String]) ?? []).isEmpty }, "hidden fields aren't announced")
+    try await js("""
+      document.getElementById('card').style.display = 'block';
+      var c = document.createElement('input'); c.type = 'checkbox'; document.getElementById('f').appendChild(c); 0
+      """)
+    try await until(timeout: 3) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
+  }
+
+  /// Card fields moved (not made anew) from a hidden part of the page into a shown one: announced, as when they are added.
+  func testCardFieldsMovedIntoViewAreAnnounced() async throws {
+    try await load("""
+      <div id="hidden" style="display:none"><div id="card">
+        <input autocomplete="cc-number" \(Self.style)><input autocomplete="cc-exp" \(Self.style)>
+      </div></div>
+      <div id="shown"></div>
+      """)
+    try await Task.sleep(for: .milliseconds(600))
+    XCTAssertFalse(recorder.all("cardFrame").contains { !(($0["types"] as? [String]) ?? []).isEmpty }, "hidden fields aren't announced")
+    try await js("document.getElementById('shown').appendChild(document.getElementById('card')); 0")
+    try await until(timeout: 3) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
+  }
+
+  /// Card fields added, then a page that never stops changing (only plain elements): the frame still reports its card
+  /// fields while the changes go on; looking again after a rest never puts off a scan that is due.
+  func testCardFieldsAreReportedWhileThePageKeepsChanging() async throws {
+    try await load("<form id='f' action='javascript:void(0)'></form><div id='noise'></div>")
+    try await js("""
+      document.getElementById('f').innerHTML = "<input autocomplete='cc-number' style='width:150px;height:20px'><input autocomplete='cc-exp' style='width:80px;height:20px'>";
+      window.__noise = setInterval(function () {
+        var n = document.getElementById('noise'); n.appendChild(document.createElement('span'));
+        if (n.childNodes.length > 20) n.textContent = '';
+      }, 20); 0
+      """)
+    try await until(timeout: 2) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
+    let stillChanging = try await js("window.__noise ? 1 : 0") as? Int
+    try await js("clearInterval(window.__noise); 0")
+    XCTAssertEqual(stillChanging, 1)
+  }
+
+  /// What the shared watch's rule costs a page with one text box whose other parts change once a second: it can't see
+  /// what changed while it rests, so each change may ask for one whole-document scan (before: none). Counted, at most
+  /// one a change.
+  func testAPageWithAFieldAndPlainChangesScansAtMostOnceAChange() async throws {
+    try await load("<input id='q' type='search' \(Self.style)><div id='noise'></div>")
+    try await Task.sleep(for: .milliseconds(600))
+    try await js("window.__scans0 = window.__scans; 0")
+    for _ in 0..<5 {
+      try await js("document.getElementById('noise').appendChild(document.createElement('span')); 0")
+      try await Task.sleep(for: .seconds(1))
+    }
+    let scansValue = try await js("window.__scans - window.__scans0") as? Int
+    let scans = try XCTUnwrap(scansValue)
+    print("shared watch: \(scans) whole-document scans for 5 plain changes, one a second, beside one text box")
+    XCTAssertLessThanOrEqual(scans, 5)
+  }
+
+  /// Card fields added hidden while the watch rests and a scan is already due, then shown by style before the next
+  /// look: still reported (one more scan follows the one that was due), as today.
+  func testCardFieldsShownAfterADueScanAreStillReported() async throws {
+    try await load("<form id='f' action='javascript:void(0)'><input id='q' \(Self.style)></form><div id='noise'></div><div id='card' style='display:none'></div>")
+    try await Task.sleep(for: .milliseconds(600))
+    try await js("""
+      var f = document.getElementById('f'), c = document.createElement('input'); c.type = 'checkbox'; f.appendChild(c);
+      setTimeout(function () {
+        document.getElementById('noise').appendChild(document.createElement('span'));
+        setTimeout(function () {
+          document.getElementById('card').innerHTML = "<input autocomplete='cc-number' style='width:150px;height:20px'><input autocomplete='cc-exp' style='width:80px;height:20px'>";
+          setTimeout(function () { document.getElementById('card').style.display = 'block'; }, 300);
+        }, 10);
+      }, 150); 0
+      """)
+    try await until(timeout: 3) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
+  }
+
+  // MARK: The shared detector
+
+  private func evaluated() async throws -> [String] { try await js("window.__evaluated || []") as? [String] ?? [] }
+
+  /// This script alone and with the login script in either order: one detector evaluation per frame, before the first
+  /// script, and the address form and the card form work each time.
+  func testTheDetectorIsEvaluatedOnceAloneAndWithTheLoginScriptInEitherOrder() async throws {
+    for (order, names) in [(Scripts.autofill, ["dew-fields", "dew-autofill"]),
+                           (.passwordsThenAutofill, ["dew-fields", "dew-passwords", "dew-autofill"]),
+                           (.autofillThenPasswords, ["dew-fields", "dew-autofill", "dew-passwords"])] {
+      try await load(Self.declaredForm + Self.cardForm, scripts: order)
+      let ran = try await evaluated()
+      XCTAssertEqual(ran, names, "\(order)")
+      let focus = try await focusField("name")
+      XCTAssertEqual(focus["kind"] as? String, "address", "\(order)")
+      let card = try await focusField("num")
+      XCTAssertEqual(card["kind"] as? String, "card", "\(order)")
+      let hooks = try await js("[typeof window.__dewPasswords, typeof window.__dewAutofill].join(' ')") as? String
+      XCTAssertEqual(hooks, order == .autofill ? "undefined object" : "object object", "\(order)")
+    }
+  }
+
+  /// The detector and this script as one string (`AutofillPageScript.source`) still work.
+  func testTheAddressScriptAsOneScriptStillWorks() async throws {
+    try await load(Self.declaredForm, scripts: .autofillAsOneScript)
+    let focus = try await focusField("name")
+    XCTAssertEqual(focus["kind"] as? String, "address")
+    let ran = try await evaluated()
+    XCTAssertEqual(ran, ["one script"])
+  }
+
+  /// A login script that can't even start (a syntax error), before or after this one, takes neither the detector nor
+  /// this script with it.
+  func testABrokenLoginScriptDoesNotStopTheAddressScript() async throws {
+    for order in [Scripts.passwordsThenAutofill, .autofillThenPasswords] {
+      try await load(Self.declaredForm, scripts: order, broken: [PasswordsPageScript.scriptName])
+      let ran = try await evaluated()
+      XCTAssertEqual(ran, ["dew-fields", "dew-autofill"], "the broken script ran nothing (\(order))")
+      let focus = try await focusField("name")
+      XCTAssertEqual(focus["kind"] as? String, "address", "\(order)")
+      let token = try XCTUnwrap(focus["token"] as? String)
+      try await dispatch(.fill(origin: origin, pageOrigin: origin, token: token, kind: .address,
+                               values: AutofillValues.values(for: SavedAddress(fullName: "Jane Appleseed", street: "5 Elm St", postcode: "10001"))))
+      let name = try await value("name")
+      XCTAssertEqual(name, "Jane Appleseed", "\(order)")
+    }
   }
 }

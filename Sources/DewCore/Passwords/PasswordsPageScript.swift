@@ -20,18 +20,19 @@ import Foundation
 /// the top window. No DOM is added to pages (the old in-page 🔑 button is gone; suggestions are a Dew popover).
 ///
 /// Which field is the username and which password is current, new or a confirmation comes from the shared
-/// `FieldDetector` (prepended to `source`): suggestions show on a username (also alone, on a two-step login's first
+/// `FieldDetector` (this script's prelude): suggestions show on a username (also alone, on a two-step login's first
 /// step) and a current password, never on a new or confirm password, a name, a newsletter box or a card's security code.
 public enum PasswordsPageScript {
   public static let messageName = "dew.passwords"
   public static let scriptName = "dew-passwords"
 
   public static var userScript: UserScript {
-    UserScript(name: scriptName, source: source, injectionTime: .documentStart, allFrames: true)
+    UserScript(name: scriptName, source: loginSource, injectionTime: .documentStart, allFrames: true, prelude: FieldDetector.prelude)
   }
 
-  /// The shared field detector, then the login script that uses it.
-  public static let source: String = FieldDetector.source + loginSource
+  /// The shared field detector, then the login script that uses it, as one script (`userScript` carries the detector
+  /// as its prelude instead, which a frame running the address / card script too evaluates once for both).
+  public static let source: String = userScript.fullSource
 
   /// JS evaluated in the main frame to deliver `payload` to the frame `targetOrigin` / `token`.
   public static func dispatchScript(_ payload: DispatchPayload) -> String {
@@ -85,7 +86,7 @@ public enum PasswordsPageScript {
   })();
   var isTop = window.top === window;
   var valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-  // What each field is for comes from the shared detector (FieldDetector, prepended to this script).
+  // What each field is for comes from the shared detector (FieldDetector, run before this script as its prelude).
   var fields = window.__dewFields;
   if (!fields) return;
   // Only for the username-only step's fallback (a submitted form with no field the detector calls a username).
@@ -320,27 +321,29 @@ public enum PasswordsPageScript {
     }
     return null;
   }
-  var observe = function () {
-    try {
-      new MutationObserver(function (mutations) {
-        var gone = (watchedPass && !watchedPass.isConnected) || (watchedNew && !watchedNew.isConnected) ||
-                   (watchedUser && !watchedUser.isConnected && !watchedPass && !watchedNew);
-        if (gone) {
-          capture();
-          if (watchedPass && !watchedPass.isConnected) watchedPass = null;
-          if (watchedNew && !watchedNew.isConnected) watchedNew = null;
-          if (watchedUser && !watchedUser.isConnected) watchedUser = null;
-        }
-        if (!watchedPass && !watchedNew && document.querySelector('input[type=password]')) {
-          var c = firstLoginPassword();
-          if (c) watch(c);
-        }
-      }).observe(document.documentElement, { childList: true, subtree: true });
-    } catch (e) {}
-    var first = firstLoginPassword();
-    if (first) watch(first);
-  };
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', observe, { once: true }); else observe();
+  // The page's changes come from the detector's shared watch (one for this script and the address / card one). This
+  // script is always eager: the watch hands it every change at once, with no rest, as its own observer did. A sign-in
+  // drawn late lights the key button as soon as it appears, even for a moment, and a form taken away counts as sent
+  // straight away, whether the person or the page filled it in.
+  function changed() {
+    var gone = (watchedPass && !watchedPass.isConnected) || (watchedNew && !watchedNew.isConnected) ||
+               (watchedUser && !watchedUser.isConnected && !watchedPass && !watchedNew);
+    if (gone) {
+      capture();
+      if (watchedPass && !watchedPass.isConnected) watchedPass = null;
+      if (watchedNew && !watchedNew.isConnected) watchedNew = null;
+      if (watchedUser && !watchedUser.isConnected) watchedUser = null;
+    }
+    if (!watchedPass && !watchedNew && document.querySelector('input[type=password]')) {
+      var c = firstLoginPassword();
+      if (c) watch(c);
+    }
+  }
+  if (typeof fields.watch === 'function') {
+    fields.watch({ tick: changed, eager: function () { return true; } });
+  }
+  var scanFirst = function () { var first = firstLoginPassword(); if (first) watch(first); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scanFirst, { once: true }); else scanFirst();
 
   Object.defineProperty(window, '__dewPasswords', {
     value: Object.freeze({

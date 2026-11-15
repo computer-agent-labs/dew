@@ -228,7 +228,7 @@ struct PaneToolbarTint: Equatable {
       return
     }
     if let live = tab?.liveState, tab?.isNativePage == false {
-      if live.miniWindowID != nil || live.loadState.error != nil {
+      if live.miniWindowID != nil || live.loadError != nil {
         self = .frame(palette)
         return
       }
@@ -426,7 +426,7 @@ struct PaneContent: View {
           .padding(.top, topInset)
           .background(palette.background)
           .peekCutBack(peekInset, cornerRadius: cornerRadius)
-      } else if let error = tab.liveState.loadState.error {
+      } else if let error = tab.liveState.loadError {
         ErrorPageView(tab: tab, error: error)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
           .padding(.top, topInset)

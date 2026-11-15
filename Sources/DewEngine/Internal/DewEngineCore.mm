@@ -2167,12 +2167,21 @@ static NSString* const kWebStoreLabelScript =
     d->SetList("matches", matches);
     list->SetDictionary(i++, d);
   }
+  // A shared prelude's source goes once per list, with the first script naming it; the helper finds it by name.
+  NSMutableSet<NSString*>* preludesSent = [NSMutableSet set];
   for (DewUserScript* s in _userScripts) {
     CefRefPtr<CefDictionaryValue> d = CefDictionaryValue::Create();
     d->SetString("name", dew::ToStd(s.name));
     d->SetString("source", dew::ToStd(s.source));
     d->SetBool("start", s.atDocumentStart);
     d->SetBool("allFrames", s.allFrames);
+    if (s.preludeName.length > 0 && s.preludeSource) {
+      d->SetString("prelude", dew::ToStd(s.preludeName));
+      if (![preludesSent containsObject:s.preludeName]) {
+        [preludesSent addObject:s.preludeName];
+        d->SetString("preludeSource", dew::ToStd(s.preludeSource));
+      }
+    }
     CefRefPtr<CefListValue> matches = CefListValue::Create();
     size_t j = 0;
     for (NSString* m in s.matches) {

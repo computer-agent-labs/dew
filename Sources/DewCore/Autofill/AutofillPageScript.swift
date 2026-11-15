@@ -17,9 +17,9 @@ import Foundation
 /// | `submit` | a form with an address or a card was submitted (submit, or a click on its button) | `kind`, `address` or `card` (number, name, expiry: never the security code) |
 /// | `offset` | (top frame) position of a sub-frame's field in the page | `x`, `y` |
 ///
-/// What each field is comes from the shared detector (`FieldDetector`, Chromium's public autofill patterns;
-/// 2026-11-09), prepended to this script: this script has no field rules of its own. It is the one place that turns the
-/// detector's answer into an address form (`analyze`): two or more kinds of address / contact field in the focused
+/// What each field is comes from the shared detector (`FieldDetector`, Chromium's public autofill patterns), this
+/// script's prelude (run before it): this script has no field rules of its own. It is the one place
+/// that turns the detector's answer into an address form (`analyze`): two or more kinds of address / contact field in the focused
 /// field's form, and no login field (a sign-up form is the password manager's). Fills go to the focused field's section
 /// only (shipping or billing), and set only empty fields (and the focused one). A card form is one with a card-number
 /// field, or, in a sub-frame, any card field (the app still refuses fills into frames of another site); a card fill writes the expiry in the detector's `format` and never touches the security code (it gets the
@@ -29,7 +29,7 @@ public enum AutofillPageScript {
   public static let scriptName = "dew-autofill"
 
   public static var userScript: UserScript {
-    UserScript(name: scriptName, source: source, injectionTime: .documentStart, allFrames: true)
+    UserScript(name: scriptName, source: script, injectionTime: .documentStart, allFrames: true, prelude: FieldDetector.prelude)
   }
 
   /// JS the engine runs in the frames of `payload.targetOrigin` (only those) for the frame with `token`.
@@ -68,8 +68,9 @@ public enum AutofillPageScript {
     }
   }
 
-  /// The shared detector, then this script.
-  public static let source = FieldDetector.source + ";\n" + script
+  /// The shared detector, then this script, as one script (`userScript` carries the detector as its prelude instead,
+  /// which a frame running the login script too evaluates once for both).
+  public static let source = userScript.fullSource
 
   // swiftlint:disable line_length
   static let script = #"""
@@ -400,22 +401,36 @@ public enum AutofillPageScript {
     announcedCard = key;
     post({ type: 'cardFrame', token: token, types: types });
   }
-  function scheduleScan() { clearTimeout(scanTimer); scanTimer = setTimeout(announceCardFields, 400); }
-  function watchFields() {
-    announceCardFields();
-    try {
-      new MutationObserver(function (mutations) {
-        for (var i = 0; i < mutations.length; i++) {
-          var added = mutations[i].addedNodes;
-          for (var j = 0; j < added.length; j++) {
-            var n = added[j];
-            if (n.nodeType === 1 && (/^(INPUT|SELECT)$/.test(n.tagName) || (n.querySelector && n.querySelector('input,select')))) { scheduleScan(); return; }
-          }
-        }
-      }).observe(document.documentElement, { childList: true, subtree: true });
-    } catch (e) {}
+  var scanAgainAt = 0;
+  function scheduleScan(wait) {
+    clearTimeout(scanTimer);
+    scanTimer = setTimeout(function () {
+      scanTimer = null;
+      announceCardFields();
+      if (scanAgainAt) { var later = Math.max(0, scanAgainAt - Date.now()); scanAgainAt = 0; scheduleScan(later); }
+    }, wait === undefined ? 400 : wait);
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchFields, { once: true }); else watchFields();
+  // The page's changes come from the detector's shared watch (one for this script and the login one). With the
+  // changes' records: an added input or select, or an added element holding one (moved ones too), as before. Without
+  // (the watch looking again after letting go of the page for a moment): it can't tell what was added or moved, so any
+  // input or select on the page asks for a scan 400 ms on. It never puts off a scan already due: it asks for one more,
+  // 400 ms after itself, once that one has run.
+  function changed(mutations) {
+    if (!mutations) {
+      if (!document.querySelector('input,select')) return;
+      if (scanTimer === null) scheduleScan(); else scanAgainAt = Date.now() + 400;
+      return;
+    }
+    for (var i = 0; i < mutations.length; i++) {
+      var added = mutations[i].addedNodes;
+      for (var j = 0; j < added.length; j++) {
+        var n = added[j];
+        if (n.nodeType === 1 && (/^(INPUT|SELECT)$/.test(n.tagName) || (n.querySelector && n.querySelector('input,select')))) { scheduleScan(); return; }
+      }
+    }
+  }
+  if (typeof D.watch === 'function') D.watch({ tick: changed });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', announceCardFields, { once: true }); else announceCardFields();
 
   document.addEventListener('focusin', function (e) { onFocus(e.target, false); }, true);
   // A click on a field shows the list too: it may already be focused (list dismissed with ⎋).

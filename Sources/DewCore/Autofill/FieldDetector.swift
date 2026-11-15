@@ -26,7 +26,21 @@ import Foundation
 ///                                     //   element's form (its <form>, or all form-less fields of the document)
 /// __dewFields.classify(root)          // the same for every form under `root` (a Document or Element; default
 ///                                     //   `document`), in document order
+/// __dewFields.watch({tick, eager})    // the page's one shared field watch (below); returns { wake() }
 /// ```
+///
+/// `watch` is how the login and the address / card scripts learn that the page changed, so a frame running both
+/// pays for one watch, not two (each script's own page-wide MutationObserver cost Speedometer about half a point on the
+/// M4, measured 2026-11-14). The watch starts at DOMContentLoaded with its first subscriber. On a
+/// change it calls every subscriber's `tick(records)` at once, then lets go of the page for 100 ms (a disconnected
+/// observer makes the engine record nothing) and calls `tick(null)` when it looks again, so a page that keeps changing
+/// costs at most about ten ticks a second and a still page none. While a subscriber's `eager()` is true, every change is delivered at once with its records,
+/// as before; a subscriber whose `eager()` may have turned true calls `wake()`. A page coming back into view gets the
+/// look it was waiting for straight away. The login script is always eager (a sign-in that shows for a moment, or a
+/// form the page fills in and takes away, must be seen as it happens), so in a frame running it the watch never rests
+/// and both scripts get every change at once, as with their own observers: the saving is the one observer instead of
+/// two. The rest only applies to a frame running the address / card script alone, which Dew doesn't ship today
+/// (`PasswordsSystem.userScripts` adds it only beside the login script; `DEW_ENGINE_SKIP_SCRIPTS=dew-passwords` does).
 ///
 /// `type` is a `FieldType` raw value, `group` a `FieldGroup` raw value. `section` tells apart two addresses in one form
 /// (`"shipping"`, `"billing"`, an `autocomplete` `section-*` name, or `"1"`, `"2"`… when a type repeats); `format` is
@@ -39,6 +53,11 @@ public enum FieldDetector {
   /// The detector script. Prepend it to a page script that uses `window.__dewFields` (it is a no-op when already
   /// defined in that world).
   public static let source: String = scriptHead + chromiumPatterns + scriptBody
+
+  /// The detector as the shared prelude of Dew's login and address / card scripts (`UserScript.prelude`): a frame
+  /// running both evaluates it once (with a copy in each script, every frame would parse this ~60 KB twice, the second
+  /// copy only returning at its guard).
+  public static let prelude = UserScript.Prelude(name: "dew-fields", source: source)
 }
 
 /// What a field is for. Raw values are the HTML `autocomplete` tokens where one exists; the rest follow the same style.
@@ -768,8 +787,65 @@ extension FieldDetector {
     return out;
   }
 
+  // --- The shared field watch (see FieldDetector.swift's comment) ---------------------------------------------------
+  // The natives are taken now, before any page script runs, and bound so a page replacing `Function.prototype.call`
+  // later changes nothing: observeNative(observer, target, options), setTimer(window, fn, ms)…
+  var NativeObserver = window.MutationObserver, uncall = Function.prototype.bind.bind(Function.prototype.call);
+  var setTimer = uncall(window.setTimeout), clearTimer = uncall(window.clearTimeout);
+  var observeNative = NativeObserver && uncall(NativeObserver.prototype.observe);
+  var disconnectNative = NativeObserver && uncall(NativeObserver.prototype.disconnect);
+  var COOL_MS = 100, WATCH_OPTIONS = { childList: true, subtree: true };
+  var subscribers = [], observer = null, attached = false, cooling = null, starting = false;
+  function anyEager() {
+    for (var i = 0; i < subscribers.length; i++) {
+      try { if (subscribers[i].eager && subscribers[i].eager()) return true; } catch (e) {}
+    }
+    return false;
+  }
+  function tickAll(records) {
+    for (var i = 0; i < subscribers.length; i++) { try { subscribers[i].tick(records); } catch (e) {} }
+  }
+  function attach() {
+    if (attached || !observer || !document.documentElement) return;
+    try { observeNative(observer, document.documentElement, WATCH_OPTIONS); attached = true; } catch (e) {}
+  }
+  function lookAgain() {
+    if (cooling !== null) { clearTimer(window, cooling); cooling = null; }
+    tickAll(null);
+    attach();
+  }
+  function changed(records) {
+    tickAll(records);
+    if (anyEager()) return;
+    try { disconnectNative(observer); } catch (e) {}
+    attached = false;
+    cooling = setTimer(window, lookAgain, COOL_MS);
+  }
+  function startWatch() {
+    if (observer || !NativeObserver) return;
+    try { observer = new NativeObserver(changed); } catch (e) { return; }
+    attach();
+  }
+  function watch(subscriber) {
+    if (subscriber && typeof subscriber.tick === 'function') subscribers.push(subscriber);
+    if (!starting) {
+      starting = true;
+      // Added now, at document start, before a page script could replace addEventListener.
+      document.addEventListener('visibilitychange', function () {
+        if (cooling !== null && document.visibilityState === 'visible') lookAgain();
+      });
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startWatch, { once: true });
+      else startWatch();
+    }
+    return Object.freeze({
+      // Called by a subscriber that may now need every change (its eager() may have turned true): while the watch is
+      // letting go of the page, it looks again at once and holds on.
+      wake: function () { if (cooling !== null && anyEager()) lookAgain(); }
+    });
+  }
+
   Object.defineProperty(window, '__dewFields', {
-    value: Object.freeze({ version: 1, field: field, formFields: formFields, classify: classify }),
+    value: Object.freeze({ version: 1, field: field, formFields: formFields, classify: classify, watch: watch }),
     writable: false, enumerable: false, configurable: false
   });
 })();
