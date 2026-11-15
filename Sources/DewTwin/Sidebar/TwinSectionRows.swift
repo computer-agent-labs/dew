@@ -45,15 +45,10 @@ final class TwinSectionLabel: NSView {
       icon.addSublayer(l)
     }
     fading.opacity = 0
-    observation = TwinObservation(read: { [weak self] in
+    shown = readShown()
+    observation = TwinObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] motion in
       guard let self else { return }
-      _ = self.app.currentWorkspace?.liveState.focusedOn
-      _ = self.app.splitScreenShowsSideTab
-      _ = self.app.palette.accent
-      _ = self.app.palette.accentAlt
-      _ = self.app.palette.frameFill
-    }, changed: { [weak self] motion in
-      guard let self else { return }
+      self.shown = self.readShown()
       // Kept only for a change the label can show now: one it wasn't on screen for shows at once when it comes back.
       let disables = (self.observation?.flags ?? []).contains(.disablesAnimations)
       self.changeMotion = disables || self.window == nil || self.isHiddenOrHasHiddenAncestor ? nil : motion
@@ -92,30 +87,41 @@ final class TwinSectionLabel: NSView {
 
   private var symbol: String {
     switch section {
-    case .main: return app.splitScreenShowsSideTab ? "rectangle.lefthalf.inset.fill" : "rectangle.inset.fill"
+    case .main: return shown.splitSide ? "rectangle.lefthalf.inset.fill" : "rectangle.inset.fill"
     case .side: return "rectangle.righthalf.inset.fill"
     }
   }
 
   private var isFocused: Bool {
-    let focus = app.currentWorkspace?.liveState.focusedOn
     switch section {
-    case .main: return focus == .primary
-    case .side: return focus == .secondary
+    case .main: return shown.focus == .primary
+    case .side: return shown.focus == .secondary
     }
+  }
+
+  /// What the label shows, read in its observation: `layout()` reads only this.
+  private struct Shown: Equatable {
+    var focus: FocusedPane?
+    var splitSide = false
+    var colors = TwinPaletteColors()
+  }
+
+  private var shown = Shown()
+
+  private func readShown() -> Shown {
+    Shown(focus: app.currentWorkspace?.liveState.focusedOn, splitSide: app.splitScreenShowsSideTab, colors: TwinPaletteColors(app.palette))
   }
 
   override func layout() {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("sectionLabel.layout", launchTally) }
     super.layout()
-    // A change not yet delivered this turn (an earlier layout of an ancestor) brings its curve first.
-    observation?.fireNow()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = app.palette.frameFill.cgColor(in: appearance)
+    let colors = shown.colors
+    layer?.backgroundColor = colors.frameFill.cgColor(in: appearance)
     let focused = isFocused
-    let color: NSColor = focused ? (section == .side ? app.palette.accentAlt : app.palette.accent) : NSColor.labelColor.opacity(0.6)
-    label.stringValue = title
+    let color: NSColor = focused ? (section == .side ? colors.accentAlt : colors.accent) : NSColor.labelColor.opacity(0.6)
+    if label.stringValue != title { label.stringValue = title }
     label.textColor = color
     let s = label.intrinsicContentSize
     let x = Metrics.tabContentInset - 1 - 2
@@ -261,6 +267,8 @@ final class TwinCreatePageRow: NSView {
     var lit = false
     var dragging = false
     var freshPage = false
+    var accent = NSColor.clear
+    var accentAlt = NSColor.clear
   }
   private var shown = Shown()
   private var isHiddenForFreshPage: Bool { shown.classicSidebar && shown.freshPage }
@@ -278,7 +286,8 @@ final class TwinCreatePageRow: NSView {
     let now = Shown(classicSidebar: !app.preferences.lockedSectionEnabled,
                     hasSidePages: shownWorkspace?.secondaryTabs.isEmpty == false,
                     lit: section.map { drag?.hoveredTarget == .createPage($0) && drag?.draggedPosition == nil } ?? false,
-                    dragging: app.sidebar.isDragging, freshPage: hasFreshNewPage)
+                    dragging: app.sidebar.isDragging, freshPage: hasFreshNewPage,
+                    accent: app.palette.accent, accentAlt: app.palette.accentAlt)
     guard now != shown else { return }
     shown = now
     if now.dragging, hovering { hovering = false }
@@ -297,10 +306,12 @@ final class TwinCreatePageRow: NSView {
     let title = self.title
     setAccessibilityIdentifier(inSide ? "sidebar.newSidePage" : "sidebar.newPage")
     setAccessibilityLabel(title)
+    // Hidden (`EmptyView()`): no button to accessibility either.
+    setAccessibilityElement(!hidden)
     guard !hidden else { return }
     let pill = CGRect(x: 0, y: 2, width: bounds.width, height: Metrics.tabPillHeight)
     let on = hovering || shown.lit
-    let iconColor: NSColor = on ? (inSide ? app.palette.accentAlt : app.palette.accent) : .secondaryLabelColor
+    let iconColor: NSColor = on ? (inSide ? shown.accentAlt : shown.accent) : .secondaryLabelColor
     chip.frame = pill
     chip.backgroundColor = iconColor.opacity(on ? 0.1 : 0).cgColor(in: appearance)
     let scale = window?.backingScaleFactor ?? 2
@@ -310,7 +321,7 @@ final class TwinCreatePageRow: NSView {
       plus.bounds = CGRect(origin: .zero, size: image.size)
       plus.position = CGPoint(x: Metrics.tabContentInset + 7.5, y: pill.midY)
     }
-    label.stringValue = title
+    if label.stringValue != title { label.stringValue = title }
     label.textColor = .secondaryLabelColor
     let s = label.intrinsicContentSize
     let x = Metrics.tabContentInset + 15 + 10 - 2
