@@ -1,5 +1,4 @@
 import AppKit
-import CoreImage
 import DewCore
 
 /// The Shelves sheet's view for the twin's modal layer.
@@ -62,6 +61,8 @@ final class TwinShelves: NSView {
   private var placeholder: TwinShelfPlaceholder?
   private var cards: [NSView] = []
   private var observation: TwinObservation?
+  /// The palette's colours as last read (`layout()` reads this copy).
+  private var colors: TwinPaletteColors
 
   init(env: CommandEnvironment, app: AppState) {
     self.env = env
@@ -69,6 +70,7 @@ final class TwinShelves: NSView {
     glass = TwinPanelGlass(app: app)
     unsortedCard = TwinShelfCard(env: env, app: app, shelfID: ShelfItem.unsortedID)
     newShelf = TwinNewShelfCard(env: env, app: app)
+    colors = TwinPaletteColors(app.palette)
     super.init(frame: .zero)
     wantsLayer = true
     glass.cornerRadius = 18
@@ -109,19 +111,26 @@ final class TwinShelves: NSView {
     outline.actions = ["path": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(outline)
     setAccessibilityIdentifier("shelves.modal")
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
+    // Value-compared: a write of the same shelves (an import re-saving them) rebuilds nothing.
+    observation = TwinObservation(value: { [weak self] () -> TwinReads in
+      var r = TwinReads()
+      guard let self else { return r }
       let library = self.env.context.shelfLibrary
       let shelves = library?.shelves ?? []
-      _ = library?.unsortedPages
+      r.add(shelves)
+      r.add(library?.unsortedPages)
       for id in [ShelfItem.unsortedID] + shelves.map(\.id) {
-        _ = library?.shelfItem(id)
-        _ = library?.shelfSections(id)
+        r.add(library?.shelfItem(id))
+        r.add(library?.shelfSections(id))
       }
-      _ = self.saveKeys
-      _ = self.app.palette.background
-      _ = self.app.palette.accent
-    }, changed: { [weak self] _ in self?.rebuild() })
+      r.add(self.saveKeys)
+      r.add(TwinPaletteColors(self.app.palette))
+      return r
+    }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.colors = TwinPaletteColors(self.app.palette)
+      self.rebuild()
+    })
     rebuild()
   }
 
@@ -176,7 +185,7 @@ final class TwinShelves: NSView {
 
   /// The books symbol as drawn in the header (title bold, the accent).
   private func booksSymbol(appearance: NSAppearance, scale: CGFloat) -> TwinSymbols.Rendered? {
-    TwinSymbols.image("books.vertical.fill", pointSize: 22, weight: .bold, color: app.palette.accent, appearance: appearance, scale: scale)
+    TwinSymbols.image("books.vertical.fill", pointSize: 22, weight: .bold, color: colors.accent, appearance: appearance, scale: scale)
   }
 
   /// The header row's height: the taller of the symbol and "Shelves" (`HStack(alignment: .center)`).
@@ -194,7 +203,7 @@ final class TwinShelves: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    let palette = app.palette
+    let palette = colors
     let glassy = LiquidGlass.isAvailable
     glass.frame = bounds
     if !glassy {
@@ -341,11 +350,15 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   private var shownTitle = ""
   private var now = Date()
   private var saveKeys = ""
+  /// The palette's colours as last read (layout and the rows made in it read this copy).
+  private var colors: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
 
   init(env: CommandEnvironment, app: AppState, shelfID: String) {
     self.env = env
     self.app = app
     self.shelfID = shelfID
+    colors = TwinPaletteColors(app.palette)
     super.init(frame: .zero)
     wantsLayer = true
     captionIcon.actions = ["contents": NSNull(), "frame": NSNull()]
@@ -407,10 +420,17 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     }
     openButton.setAccessibilityIdentifier("shelves.open.\(shelfID)")
     card.addSubview(openButton)
-    more.app = app
+    more.ink = colors.background
     more.onOpen = { [weak self] in self?.showMenu() }
     more.opensMenu { [weak self] in self?.menuItems ?? [] }
     card.addSubview(more)
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      guard let self else { return }
+      self.colors = colors
+      self.more.ink = colors.background
+      self.refreshMade()
+      self.needsLayout = true
+    }
     border.fillColor = nil
     border.lineWidth = 0.5
     border.zPosition = 5
@@ -475,7 +495,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   /// The made views brought up to the items (`ForEach` by id): a kept row takes its page as it is now and its age, a kept
   /// divider its name and the accent; one whose page or folder is gone is let go (out of the list at the next layout).
   private func refreshMade() {
-    let accent = app.palette.accent
+    let accent = colors.accent
     var pages: [String: ShelfItem] = [:]
     var dividers: [String: String] = [:]
     for item in items {
@@ -501,7 +521,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       // From the scroll's offset and the list's height (the clip may not be sized yet on the first pass).
       let margin = max(list.frame.height, 36 * 10)
       let near = CGRect(x: 0, y: clip.bounds.minY - margin, width: max(1, list.frame.width), height: list.frame.height + 2 * margin)
-      let accent = app.palette.accent
+      let accent = colors.accent
       for (item, frame) in zip(items, itemFrames) {
         let wanted = frame.intersects(near)
         switch item {
@@ -556,7 +576,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    let background = app.palette.background
+    let background = colors.background
     // The caption line (`HStack(alignment: .firstTextBaseline, spacing: 4)`): the text's baseline the caption font's
     // ascender down; the symbol on it as a symbol sits on a baseline (centred on its font's cap height).
     let baseline = TwinShelves.captionFont.ascender
@@ -1107,7 +1127,8 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   /// ⋯ (a `Menu` in the button style, `.plain`: the arrow over it): the ellipsis (16 pt semibold, the background's colour)
   /// on secondary at 30 %, 44 pt wide, r10; its menu drops under it as it's pressed.
   final class MoreButton: NSView {
-    weak var app: AppState?
+    /// The ellipsis's colour: the frame's background (its card sets it from its stored palette).
+    var ink: NSColor = .white { didSet { if ink != oldValue { needsLayout = true } } }
     var onOpen: (() -> Void)?
     private let glyph = TwinStillLayer()
     override init(frame: NSRect) {
@@ -1119,6 +1140,8 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       layer?.addSublayer(glyph)
       setAccessibilityElement(true)
       setAccessibilityRole(.menuButton)
+      // The pointing hand (`.buttonStyle(.dewPlain)` on its `Menu`, main f4f1ae05f).
+      TwinPointer.button(self)
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -1132,7 +1155,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       super.layout()
       let appearance = effectiveAppearance
       layer?.backgroundColor = NSColor.secondaryLabelColor.opacity(0.3).cgColor(in: appearance)
-      if let image = TwinSymbols.image("ellipsis", pointSize: 16, weight: .semibold, color: app?.palette.background ?? .white,
+      if let image = TwinSymbols.image("ellipsis", pointSize: 16, weight: .semibold, color: ink,
                                        appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         glyph.contents = image.image
         glyph.contentsScale = image.scale
@@ -1149,14 +1172,27 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   /// fading in over half a second (rounded, body), as Archived's Revive. Disabled: no hover fill (`hovered` is the pointer
   /// on it and enabled), no press, the arrow.
   final class OpenButton: TwinStandardButton {
-    weak var app: AppState?
+    /// Its app: the palette's colours are read from it into `colors` as they change (layout reads only that copy).
+    weak var app: AppState? {
+      didSet {
+        colors = app.map { TwinPaletteColors($0.palette) }
+        paletteObservation = app.map { app in
+          TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+            self?.colors = colors
+            self?.needsLayout = true
+          }
+        }
+      }
+    }
+    private var colors: TwinPaletteColors?
+    private var paletteObservation: TwinObservation?
     /// Enabled or not under a still pointer: the hover fill comes or goes on the style's interactive spring.
     override var isEnabled: Bool {
       didSet {
-        guard isEnabled != oldValue, let app, let layer else { return }
-        let rest = app.palette.accent.saturate(by: -30)
-        hoveredColor = isEnabled ? app.palette.accent : rest
-        let fill = hovering && isEnabled ? app.palette.accent : rest
+        guard isEnabled != oldValue, let colors, let layer else { return }
+        let rest = colors.accent.saturate(by: -30)
+        hoveredColor = isEnabled ? colors.accent : rest
+        let fill = hovering && isEnabled ? colors.accent : rest
         TwinLayerMotion.replace(layer, "backgroundColor", to: fill.cgColor(in: effectiveAppearance), animation: AnimationPolicy.app(.interactiveSpring()))
       }
     }
@@ -1239,15 +1275,15 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     }
 
     override func layout() {
-      if let app {
-        let rest = app.palette.accent.saturate(by: -30)
+      if let colors {
+        let rest = colors.accent.saturate(by: -30)
         color = rest
-        hoveredColor = isEnabled ? app.palette.accent : rest
+        hoveredColor = isEnabled ? colors.accent : rest
       }
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      let ink = app?.palette.background ?? .white
+      let ink = colors?.background ?? .white
       word.textColor = ink
       let ws = word.intrinsicContentSize
       let image = TwinSymbols.image(pointerInside ? "folder.fill.badge.plus" : "folder.badge.plus", pointSize: 16, weight: .semibold, color: ink,
@@ -1287,11 +1323,19 @@ final class TwinNewShelfCard: NSView, NSTextFieldDelegate {
   private var naming = false
   private var hovering = false
   private var tracking: NSTrackingArea?
+  /// The palette's colours as last read.
+  private var colors: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
 
   init(env: CommandEnvironment, app: AppState) {
     self.env = env
     self.app = app
+    colors = TwinPaletteColors(app.palette)
     super.init(frame: .zero)
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      self?.colors = colors
+      self?.needsLayout = true
+    }
     wantsLayer = true
     card.wantsLayer = true
     card.layer?.cornerRadius = 15
@@ -1348,12 +1392,12 @@ final class TwinNewShelfCard: NSView, NSTextFieldDelegate {
     let lit = hovering || naming
     let cardFrame = CGRect(x: 0, y: TwinShelves.headHeight, width: bounds.width, height: TwinShelves.cardHeight)
     card.frame = cardFrame
-    card.layer?.backgroundColor = app.palette.background.opacity(lit ? 1 : 0.6).cgColor(in: appearance)
+    card.layer?.backgroundColor = colors.background.opacity(lit ? 1 : 0.6).cgColor(in: appearance)
     dashes.frame = bounds
     // `strokeBorder`: the line inside the shape, its corners 0.5 pt tighter.
     dashes.path = TwinShapes.continuous(cardFrame.insetBy(dx: 0.5, dy: 0.5), radius: 14.5)
     dashes.strokeColor = NSColor.secondaryLabelColor.opacity(0.3).cgColor(in: appearance)
-    let symbol = TwinSymbols.image("plus", pointSize: 26, weight: .medium, color: app.palette.accent.opacity(lit ? 1 : 0.6),
+    let symbol = TwinSymbols.image("plus", pointSize: 26, weight: .medium, color: colors.accent.opacity(lit ? 1 : 0.6),
                                    appearance: appearance, scale: scale)
     let plusHeight = symbol?.size.height ?? 0
     let textHeight: CGFloat
@@ -1470,20 +1514,25 @@ final class TwinShelfPlaceholder: NSView {
   private let card = TwinShelfCard.Flipped()
   private let bars = TwinStillShapeLayer()
   private let border = TwinStillShapeLayer()
-  private let brightness = CIFilter(name: "CIColorControls")!
+  /// The palette's colours as last read.
+  private var colors: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
 
   init(app: AppState) {
     self.app = app
+    colors = TwinPaletteColors(app.palette)
     super.init(frame: .zero)
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      self?.colors = colors
+      self?.needsLayout = true
+    }
     wantsLayer = true
     card.wantsLayer = true
-    card.layerUsesCoreImageFilters = true
     card.layer?.cornerRadius = 15
     card.layer?.cornerCurve = .continuous
     card.layer?.masksToBounds = true
-    brightness.setDefaults()
-    brightness.setValue(-0.02, forKey: kCIInputBrightnessKey)
-    card.layer?.filters = [brightness]
+    // `.brightness(-0.02)` is baked into the card's two colours (`dimmed`), not a Core Image filter on it at rest:
+    // brightness shifts every channel by the same amount, so shifting each colour shifts what they compose.
     addSubview(card)
     bars.opacity = 0.7
     for l in [bars, border] as [CALayer] {
@@ -1512,12 +1561,12 @@ final class TwinShelfPlaceholder: NSView {
     let appearance = effectiveAppearance
     let frame = CGRect(x: 0, y: TwinShelves.headHeight, width: bounds.width, height: TwinShelves.cardHeight)
     card.frame = frame
-    card.layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
+    card.layer?.backgroundColor = Self.dimmed(colors.background, by: 0.02, in: appearance).cgColor
     border.frame = bounds
     border.path = TwinShapes.continuous(frame, radius: 15)
     border.strokeColor = NSColor.secondaryLabelColor.opacity(0.2).cgColor(in: appearance)
     bars.frame = card.bounds
-    bars.fillColor = NSColor.secondaryLabelColor.opacity(0.1).cgColor(in: appearance)
+    bars.fillColor = Self.dimmed(NSColor.secondaryLabelColor.opacity(0.1), by: 0.02, in: appearance).cgColor
     let inner = card.bounds.insetBy(dx: 20, dy: 20)
     let path = CGMutablePath()
     // The header row (28 pt, 6 pt above and below): the title's bar centred on it, the chip at the right.
@@ -1535,4 +1584,16 @@ final class TwinShelfPlaceholder: NSView {
 
   override func isAccessibilityElement() -> Bool { false }
   override func accessibilityChildren() -> [Any]? { [] }
+
+  /// `color` with Core Image's `CIColorControls` brightness `-amount` applied (in its linear working space: each channel
+  /// less `amount`, clamped at 0), alpha kept, resolved in `appearance`.
+  static func dimmed(_ color: NSColor, by amount: CGFloat, in appearance: NSAppearance) -> NSColor {
+    var rgb: NSColor?
+    appearance.performAsCurrentDrawingAppearance { rgb = color.usingColorSpace(.sRGB) }
+    guard let rgb else { return color }
+    func linear(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+    func encoded(_ c: CGFloat) -> CGFloat { c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055 }
+    func shift(_ c: CGFloat) -> CGFloat { encoded(max(0, linear(c) - amount)) }
+    return NSColor(srgbRed: shift(rgb.redComponent), green: shift(rgb.greenComponent), blue: shift(rgb.blueComponent), alpha: rgb.alphaComponent)
+  }
 }

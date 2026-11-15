@@ -223,7 +223,10 @@ final class TwinModalLayer: NSView {
     placedContent = content
     TwinLayerMotion.set(content, frame: frame, animation: stageMotion)
     // `glassPanelShadow`: around the panel's glass, 1 pt in (its rim inset), outside it only.
-    if LiquidGlass.isAvailable {
+    if content.frame.width <= 0 || content.frame.height <= 0 {
+      // Nothing drawn (an empty prompt): no shadow round nothing (today's shadow follows its content's shape).
+      panelShadow.isHidden = true
+    } else if LiquidGlass.isAvailable {
       panelShadow.isHidden = false
       panelShadow.frame = bounds
       // The import panel's corners are r18 (its glass's rim 1 pt in).
