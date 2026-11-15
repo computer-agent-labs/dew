@@ -215,6 +215,8 @@ final class TwinRootView: NSView {
   private var timedFirstLayout = false
 
   override func layout() {
+    // RootHostingView.layout's (only with DEW_LAUNCH_MARKS=1; the first call prints).
+    LaunchMarks.mark("root.firstLayoutStart")
     let t0 = CACurrentMediaTime()
     if !timedFirstLayout, LaunchMarks.printing {
       timedFirstLayout = true
