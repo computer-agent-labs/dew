@@ -56,7 +56,10 @@ final class LazySearchMoreCurrenciesTests: XCTestCase {
     XCTAssertEqual(shown.runs.compactMap(\.link).map(\.absoluteString),
                    ["https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"], "only the licence is a link")
     odd.sources?["hmrc"]?.licenseURL = "javascript:alert(1)"
-    XCTAssertEqual(answer("1000 twd in usd", rates: odd)?.credit.map { $0.contains("](") }, false, "a web address only")
+    let script = try XCTUnwrap(answer("1000 twd in usd", rates: odd)?.credit)
+    XCTAssertFalse(script.contains("javascript"), "a web address only")
+    let scriptLinks = answer("1000 twd in usd", rates: odd)?.creditLinks ?? []
+    XCTAssertTrue(LazySearchLocalAnswer.creditText(script, links: scriptLinks).runs.allSatisfy { $0.link == nil }, "no link at all")
   }
 
   func testAPegToTheDollarCitesItsPegAndTheECB() throws {
