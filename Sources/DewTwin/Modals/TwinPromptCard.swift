@@ -627,12 +627,9 @@ enum TwinPrompts {
   /// setup shown again (the pages changed under it, a new model with its notice) is a new sheet.
   static func viewKey(for modal: ModalPresenter.Modal) -> String {
     if case .setupPreview(let model) = modal { return "setupPreview.\(model.id)" }
-    // A request object prints as its type alone: two camera prompts would share a key and the second keep the first's
-    // card (ui/permission guide; F-B).
-    if case .mediaCapture(let request, _, _) = modal {
-      return "mediaCapture.\(ObjectIdentifier(request).hashValue).\(String(describing: modal))"
-    }
-    return String(describing: modal)
+    // Today's own id (each request object's identity) first: a request prints as its type alone, so two prompts of one
+    // kind would share a key and the second keep the first's card (ui/permission guide).
+    return "\(modal.id).\(String(describing: modal))"
   }
 
   static func role(for style: ConfirmationRequest.Button.Style) -> ActionButtonRole {
