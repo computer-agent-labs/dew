@@ -316,11 +316,19 @@ class Ledger:
         # from twin.yml without a word (the twin then loses its code, or fails to link). Compare the twin's side of
         # the last merge of main (its first parent) with this tree: every DewCore, DewShared or DewApp Swift file the
         # twin compiled there and still has must still be compiled, or carry an "excluded: <path>  # why" line.
-        merge = None
-        for line in git("rev-list", "--first-parent", "--merges", "--parents", "HEAD").splitlines():
-            parts = line.split()
-            if main in parts[2:]:
-                merge = parts
+        # When main came in through another branch (a thread merged main into its own branch, and that branch was
+        # merged here as a second parent), the merge that counts is the one on this branch's first-parent line that
+        # brought main in: the newest whose first parent lacks main and another parent has it.
+        merges = [line.split() for line in git("rev-list", "--first-parent", "--merges", "--parents", "HEAD").splitlines()]
+        merge = next((parts for parts in merges if main in parts[2:]), None)
+        if merge is None:
+            for parts in merges:
+                if is_ancestor(main, parts[1]):
+                    continue
+                if any(is_ancestor(main, p) for p in parts[2:]):
+                    merge = parts
+                    self.notes.append(f"main {main[:9]} came in through {merge[0][:9]}'s second parent: dropped "
+                                      f"files checked against its first parent {merge[1][:9]}")
                 break
         if merge is None:
             self.notes.append(f"no merge of main {main[:9]} on this branch's first-parent line: dropped files not checked")
