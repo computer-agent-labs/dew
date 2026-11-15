@@ -72,6 +72,9 @@ extension UISuites {
         if round == 2 { panel.sideViewType = .home }
         // Open with ⌘→: attached (and focused) on the next turn; a key typed then lands in its field.
         await ctx.sleep(0.3)
+        // The close focused the main page (its focus pass, 50 ms after the refresh, made it the focused pane): pick the
+        // side pane again, as a click on it would, so the reopened side page is the one that takes the keys.
+        workspace.liveState.focusedOn = .secondary
         let asks = nextTurnAsks()
         let before = try await ctx.js(browser, "document.getElementById('sidekey').value").string ?? ""
         t0 = CACurrentMediaTime()
@@ -83,7 +86,11 @@ extension UISuites {
           ctx.expect((openSeconds ?? 1) < 0.06, "round \(round): attached on the next turn (\(Int((openSeconds ?? 1) * 1000)) ms from the press; the 10 ms open step, then the debounce was 100)")
           ctx.expect(nextTurnAsks() > asks, "round \(round): the open asked for a next-turn refresh")
         }
-        ctx.expect(app.focusedTab === side, "round \(round): the side page is still the focused pane")
+        ctx.expect(app.focusedTab === side, "round \(round): the side page is the focused pane")
+        // The keyboard follows in the focus pass (50 ms after the attach): type once the side page has it.
+        try await ctx.waitUntil("round \(round): the side page has the keyboard", timeout: 2) {
+          (w.firstResponder as? NSView)?.isDescendant(of: browser.view) == true
+        }
         E2EInput.pressNow(.character("k")!, in: w)
         let typed = await ctx.poll(timeout: 2) {
           ((try? await ctx.js(browser, "document.getElementById('sidekey').value"))?.string ?? "") == before + "k"
