@@ -346,7 +346,7 @@ extension UISuites {
       if SidebarDragFixes.hoverQueriesEachMove {
         ctx.expect(asks >= moves, "with the switch on, one ask per move", "\(asks) asks, \(moves) moves")
       } else {
-        // One for each 0.1 s recheck, and one each for a move that came between a recheck and its sample.
+        // One for each 0.1 s recheck (and the first move's full sample); twice that is slack for a late timer.
         let allowed = 2 * (Int(seconds / 0.1) + 1)
         ctx.expect(asks <= allowed, "at most one ask per 0.1 s, not one per move", "\(asks) asks, \(moves) moves, allowed \(allowed)")
       }

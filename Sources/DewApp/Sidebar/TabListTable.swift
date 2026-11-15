@@ -2027,8 +2027,9 @@ final class DragFrameGate: NSObject {
   /// Row hover samples (`TabListController.reconcileHover`) and their main-thread time (ms).
   static var hoverSamples = 0
   static var hoverMs = 0.0
-  /// Of those, the samples for a pointer move over the list, and the window server's answers the samples asked for (the
-  /// window under the pointer, `TabListController.isFrontmost`; a move inside a row found uncovered reuses its answer).
+  /// Of those, the samples for a pointer move over the list (or onto or off a page row's button), and the window
+  /// server's answers the samples asked for (the window under the pointer, `TabListController.isFrontmost`; a move
+  /// inside a row found uncovered reuses its answer).
   static var hoverMoveSamples = 0
   static var hoverWindowQueries = 0
   static var layouts = 0
