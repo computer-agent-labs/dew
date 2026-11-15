@@ -17,6 +17,9 @@ class TwinWorkspaceRowTileContainer: NSView {
   private(set) var tiles: [UUID: TwinWorkspaceRowTile] = [:]
   private var observation: TwinObservation?
   private var lastPlan: WorkspaceGridPlan?
+  /// The plan and the row's width it was worked out for, kept by `sync` (from the observation): `layout()` places the
+  /// tiles from these only.
+  private var shownPlan: (plan: WorkspaceGridPlan, width: CGFloat)?
 
   init(app: AppState, controller: WorkspaceRowController) {
     self.app = app
@@ -52,6 +55,7 @@ class TwinWorkspaceRowTileContainer: NSView {
   private func sync() {
     let width = controller.rowFrame.width
     let plan = WorkspaceRowSlots.plan(app, width: width)
+    shownPlan = (plan, width)
     let byID = WorkspaceRowSlots.byID(app)
     let numbers = WorkspaceRowSlots.numbers(app)
     var keep = Set<UUID>()
@@ -74,7 +78,8 @@ class TwinWorkspaceRowTileContainer: NSView {
     }
     // `.accessibilityHidden(!controller.isInteractive)`.
     setAccessibilityElement(false)
-    for view in subviews { view.setAccessibilityElement(controller.isInteractive) }
+    let interactive = controller.isInteractive
+    for view in subviews { view.setAccessibilityElement(interactive) }
     needsLayout = true
     if reportsPlan, plan != lastPlan {
       lastPlan = plan
@@ -84,8 +89,8 @@ class TwinWorkspaceRowTileContainer: NSView {
 
   override func layout() {
     super.layout()
-    let width = controller.rowFrame.width
-    let plan = WorkspaceRowSlots.plan(app, width: width)
+    guard let shownPlan else { return }
+    let plan = shownPlan.plan, width = shownPlan.width
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     for cell in cells(plan, width: width) {
@@ -162,6 +167,8 @@ class TwinWorkspaceRowTileBase: NSView {
   var observation: TwinObservation?
   /// The chip's shown state, to animate only its changes (easeOut 0.12).
   var shownOn: Bool?
+  /// Keyboard focus on this tile (← → on a pinned row), kept from the tile's observation: `layoutRing` reads it.
+  var isFocused = false
 
   init(app: AppState, controller: WorkspaceRowController) {
     self.app = app
@@ -236,7 +243,7 @@ class TwinWorkspaceRowTileBase: NSView {
 
   /// ← → on a pinned row: a ring on the tile Return goes to (accent at 80 %, 2 pt, its cell's corners + 2, 2 pt out).
   func layoutRing(appearance: NSAppearance) {
-    let focused = tileID != nil && controller.keyboardFocus == tileID
+    let focused = isFocused
     ring.isHidden = !focused
     guard focused else { return }
     ring.frame = bounds
@@ -248,6 +255,13 @@ class TwinWorkspaceRowTileBase: NSView {
 
   /// What a click does (when the row takes clicks).
   func activate() {}
+
+  /// VoiceOver's press (today's tile is a Button): what a click does.
+  override func accessibilityPerformPress() -> Bool {
+    guard controller.isInteractive else { return false }
+    activate()
+    return true
+  }
   /// Whether a drag of 10 pt picks the tile up.
   var draggable: Bool { false }
   func beginDrag() {}
@@ -324,42 +338,106 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     }
     tip.showWhen = { [weak self] in self.map { $0.isHovered } ?? false }
     tooltip = tip
-    observation = TwinObservation(read: { [weak self] in
+    show(Shown(self))
+    observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
-      let ws = self.workspace
-      _ = ws.workspaceIcon
-      _ = TwinWorkspaceIcon.loadedImage(ws.workspaceIcon)
-      _ = ws.displayTitle
-      _ = ws.liveState.isTabDropTarget
-      _ = ws.showBadge
-      _ = ws.isPrivate
-      _ = ws.onlyContainsFreshNewPage
-      _ = self.app.currentWorkspace?.id
-      _ = self.app.isShownInAnotherWindow(ws)
-      _ = self.app.sidebar.workspaceDrag?.draggingWorkspace.id
-      _ = self.app.sidebar.isDragging
-      _ = self.app.sidebar.showWorkspaceNumbers
-      _ = self.app.palette.accentComplement
-      _ = self.app.palette.frameHighlight
-      _ = self.app.palette.accent
-      _ = self.controller.hoveredTile
-      _ = self.controller.keyboardFocus
-      _ = self.controller.isSettledIdle
-      _ = self.controller.fullyVisibleSlots
-    }, changed: { [weak self] motion in
-      self?.needsLayout = true
+      self.show(Shown(self))
     })
   }
 
   override var tileID: UUID? { workspace.id }
 
+  /// What the tile shows (WorkspaceRowTile's and WorkspaceRowIcon's inputs), read in its observation: `layout()` reads
+  /// only this.
+  private struct Shown: Equatable {
+    var selected = false
+    var dropTarget = false
+    var dragPlaceholder = false
+    var sidebarDragging = false
+    var hovered = false
+    var focused = false
+    /// Open in another window (and not the current one): pressed into the glass, the icon at 0.92.
+    var elsewhere = false
+    var placeholder = false
+    var icon: WorkspaceIcon?
+    var loaded: NSImage?
+    var isPrivate = false
+    var incognitoIcon = false
+    var onlyFresh = false
+    var showBadge = false
+    var title = ""
+    var settledIdle = false
+    var showNumbers = false
+    var fullyVisible: Range<Int> = 0..<0
+    var tileColor = NSColor.clear
+    var frameHighlight = NSColor.clear
+    var accent = NSColor.clear
+
+    init() {}
+
+    @MainActor init(_ tile: TwinWorkspaceRowTile) {
+      let app = tile.app, ws = tile.workspace, controller = tile.controller
+      selected = ws === app.currentWorkspace
+      dropTarget = ws.liveState.isTabDropTarget
+      dragPlaceholder = app.sidebar.workspaceDrag?.draggingWorkspace === ws
+      sidebarDragging = app.sidebar.isDragging
+      hovered = controller.hoveredTile == ws.id
+      focused = controller.keyboardFocus == ws.id
+      elsewhere = !selected && app.isShownInAnotherWindow(ws)
+      let shown: WorkspaceIcon = placeholder ? .symbolOrEmoji("plus") : ws.workspaceIcon
+      icon = shown
+      loaded = TwinWorkspaceIcon.loadedImage(shown)
+      isPrivate = ws.isPrivate
+      incognitoIcon = ws.icon == Workspace.incognitoIcon
+      onlyFresh = ws.onlyContainsFreshNewPage
+      showBadge = ws.showBadge
+      title = ws.displayTitle
+      settledIdle = controller.isSettledIdle
+      showNumbers = app.sidebar.showWorkspaceNumbers
+      fullyVisible = controller.fullyVisibleSlots
+      let palette = app.palette
+      tileColor = palette.neutralSelection?.tile ?? palette.accentComplement.opacity(0.25)
+      frameHighlight = palette.frameHighlight
+      accent = palette.accent
+    }
+  }
+
+  private var shown = Shown()
+  /// The icon as last drawn and what from: drawn again only when one of them changed.
+  private var drawnIcon: (key: IconKey, drawn: TwinWorkspaceIcon.Drawn, overflow: CGFloat)?
+  private struct IconKey: Equatable {
+    var icon: WorkspaceIcon
+    var loaded: NSImage?
+    var accent: NSColor?
+    var appearance: NSAppearance.Name
+    var scale: CGFloat
+  }
+  private var shownLabel: String?
+
+  private func show(_ new: Shown) {
+    shown = new
+    isFocused = new.focused
+    // Accessibility: its name, what's new about it, and whether it's the current one.
+    var parts = [new.title]
+    if new.showBadge { parts.append("unread") }
+    if new.isPrivate { parts.append("incognito") }
+    if new.elsewhere { parts.append("in another window") }
+    let label = parts.joined(separator: ", ")
+    if label != shownLabel {
+      shownLabel = label
+      setAccessibilityLabel(label)
+    }
+    if isAccessibilitySelected() != new.selected { setAccessibilitySelected(new.selected) }
+    needsLayout = true
+  }
+
   private var tip: DewToolTip {
     return DewToolTip(workspace.displayTitle, shortcut: number.map { app.keycaps(.goToWorkspace($0 - 1)) } ?? [])
   }
 
-  private var isSelected: Bool { workspace === app.currentWorkspace }
-  private var isDragPlaceholder: Bool { app.sidebar.workspaceDrag?.draggingWorkspace === workspace }
-  private var shownElsewhere: Bool { !isSelected && app.isShownInAnotherWindow(workspace) }
+  private var isSelected: Bool { shown.selected }
+  private var isDragPlaceholder: Bool { shown.dragPlaceholder }
+  private var shownElsewhere: Bool { shown.elsewhere }
 
   override var draggable: Bool { !workspace.isSpecial }
   override func beginDrag() { app.dragController.beginWorkspaceDrag(workspace) }
@@ -373,12 +451,12 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
 
   /// How far right of centre today's row draws an emoji: its glyph is bare text in the icon's 20 pt frame (no fixed size),
   /// so a 21 pt emoji is laid out 20 pt wide and drawn from that frame's left edge, half a point right of centre.
-  private static func emojiOverflow(_ icon: WorkspaceIcon) -> CGFloat {
+  private static func emojiOverflow(_ icon: WorkspaceIcon, loaded: NSImage?) -> CGFloat {
     let glyph: String
     switch icon {
     case .symbolOrEmoji(let s): glyph = s
     case .image(_, let fallback), .favicon(_, let fallback):
-      guard TwinWorkspaceIcon.loadedImage(icon) == nil else { return 0 }
+      guard loaded == nil else { return 0 }
       glyph = fallback
     }
     guard case .emoji(let emoji) = SidebarGlyph.resolve(glyph) else { return 0 }
@@ -400,16 +478,16 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    let palette = app.palette
+    let shown = self.shown
     let cell = self.cell
     content.frame = bounds
     // The chip: the workspace tiles' selected colour when lit (current, a page's drop target, the dragged tile's place),
     // the frame's hover chip while hovered (not during a drag).
-    let lit = isSelected || workspace.liveState.isTabDropTarget || isDragPlaceholder
-    let on = lit || isHovered && !app.sidebar.isDragging
+    let lit = isSelected || shown.dropTarget || isDragPlaceholder
+    let on = lit || shown.hovered && !shown.sidebarDragging
     chip.frame = bounds
     chip.path = TwinShapes.continuous(cell, radius: WorkspaceRowSlots.cellRadius)
-    chip.fillColor = (lit ? (palette.neutralSelection?.tile ?? palette.accentComplement.opacity(0.25)) : palette.frameHighlight).cgColor(in: appearance)
+    chip.fillColor = (lit ? shown.tileColor : shown.frameHighlight).cgColor(in: appearance)
     // `.animationWrapper(.easeOut(duration: 0.12), value: isHovered)`.
     let motion = shownOn == nil || shownOn == on ? nil : AnimationPolicy.app(.easeOut(duration: 0.12))
     shownOn = on
@@ -419,17 +497,23 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       glass.update(rect: cell, cornerRadius: WorkspaceRowSlots.cellRadius, dark: ColorMath.isDark(appearance))
     }
     // Every icon in the same 18 pt box (an emoji, a symbol and a picture take the same room), in a 20 pt frame.
-    let placeholder = false
-    let shown: WorkspaceIcon = placeholder ? .symbolOrEmoji("plus") : workspace.workspaceIcon
-    _ = TwinWorkspaceIcon.loadedImage(shown)
-    if let drawn = TwinWorkspaceIcon.draw(shown, color: placeholder ? palette.accent : nil, fontSize: 15, weight: .medium, box: 18,
+    let placeholder = shown.placeholder
+    let iconShown: WorkspaceIcon = shown.icon ?? .symbolOrEmoji("plus")
+    let key = IconKey(icon: iconShown, loaded: shown.loaded, accent: placeholder ? shown.accent : nil, appearance: appearance.name,
+                      scale: scale)
+    if drawnIcon?.key != key,
+       let drawn = TwinWorkspaceIcon.draw(iconShown, color: key.accent, fontSize: 15, weight: .medium, box: 18,
                                           imageCornerRadius: 4, maxGlyphWidth: 20, appearance: appearance, scale: scale) {
+      drawnIcon = (key, drawn, Self.emojiOverflow(iconShown, loaded: shown.loaded))
       icon.contents = drawn.image
       icon.contentsScale = scale
+    }
+    if let drawnIcon {
+      let drawn = drawnIcon.drawn, overflow = drawnIcon.overflow
       // On the window's pixel grid, as SwiftUI places its text: a glyph drawn between pixels sat about half a point off
       // today's. The tile itself sits at a fraction of a point (a slot is the row's width over its columns), so the icon is
       // rounded in the window's pixels, not the tile's.
-      iconFrame = drawn.frame.offsetBy(dx: cell.midX - 9 + Self.emojiOverflow(shown), dy: cell.midY - 9)
+      iconFrame = drawn.frame.offsetBy(dx: cell.midX - 9 + overflow, dy: cell.midY - 9)
       resnap()
     }
     icon.opacity = 1
@@ -443,7 +527,7 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     layoutRing(appearance: appearance)
     // Its number, not the tile's own: only once the row is open and still, only on a tile wholly in view; at 80 %, 6 pt
     // right and 5 down from its cell's corner.
-    let showsNumber = controller.isSettledIdle && app.sidebar.showWorkspaceNumbers && (place.map { controller.fullyVisibleSlots.contains($0) } ?? true)
+    let showsNumber = shown.settledIdle && shown.showNumbers && (place.map { shown.fullyVisible.contains($0) } ?? true)
     badge.isHidden = !(showsNumber && number != nil)
     if showsNumber, let number {
       badge.show(number, inCornerOf: cell)
@@ -455,27 +539,20 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       badge.frame.origin.x += 6
       badge.frame.origin.y += 5
     }
-    // Accessibility.
-    var parts = [workspace.displayTitle]
-    if workspace.showBadge { parts.append("unread") }
-    if workspace.isPrivate { parts.append("incognito") }
-    if !isSelected && app.isShownInAnotherWindow(workspace) { parts.append("in another window") }
-    setAccessibilityLabel(parts.joined(separator: ", "))
-    setAccessibilitySelected(isSelected)
   }
 
   private func layoutCorner(cell: CGRect, appearance: NSAppearance, scale: CGFloat) {
     dot.isHidden = true
     corner.isHidden = true
-    if workspace.showBadge && !isSelected {
+    if shown.showBadge && !isSelected {
       dot.isHidden = false
-      dot.backgroundColor = app.palette.accent.cgColor(in: appearance)
+      dot.backgroundColor = shown.accent.cgColor(in: appearance)
       dot.frame = CGRect(x: cell.maxX - 6 + 1, y: cell.minY - 1, width: 6, height: 6)
       return
     }
     let image: (image: CGImage, size: CGSize)?
     let offset: CGSize
-    if workspace.isPrivate && workspace.icon != Workspace.incognitoIcon {
+    if shown.isPrivate && !shown.incognitoIcon {
       image = DewImage.nsImage(named: DewSymbol.incognito.rawValue).flatMap { Self.tint($0, NSColor.labelColor.opacity(0.6), pointSize: 7,
                                                                                          appearance: appearance, scale: scale) }
       offset = CGSize(width: 2, height: -2)
