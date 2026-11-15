@@ -1147,7 +1147,11 @@ final class TwinTabRow: NSView {
   private var slideSerial = 0
   /// The parts a depth or ← slide moved since the row last showed another page.
   private var slidLayers: [CALayer] = []
-  private func noteSlid(_ part: CALayer) { if !slidLayers.contains(where: { $0 === part }) { slidLayers.append(part) } }
+  private func noteSlid(_ part: CALayer) {
+    // Parts gone from the row since (a rename field closed) leave the list.
+    slidLayers.removeAll { $0.superlayer !== layer }
+    if !slidLayers.contains(where: { $0 === part }) { slidLayers.append(part) }
+  }
 
   /// Another page in the row: the last one's slides end where they were going, so the new page is drawn as it is.
   private func stopSlides() {
