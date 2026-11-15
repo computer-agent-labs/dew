@@ -511,6 +511,12 @@ final class AppState {
   /// comparison). Also on with `DEW_SWITCH_SYNC_SAME_TURN=1` or `DEW_SIDE_PAGE_DEBOUNCE=1`.
   static let toastsInRoot = ProcessInfo.processInfo.environment["DEW_TOASTS_IN_ROOT"] == "1" || switchSyncSameTurn
 
+  /// `DEW_ROOT_ANIMATIONS_WHOLE=1` (read once): the shell's animations sit on the whole root view as before
+  /// (`ShellAnimations`): a key-window change animates the whole root on its 0.2 s curve, not only the dim layer and the
+  /// toast layer (perf comparison). Also on with `DEW_TOASTS_IN_ROOT=1` and the switches below
+  /// it.
+  static let rootAnimationsWhole = ProcessInfo.processInfo.environment["DEW_ROOT_ANIMATIONS_WHOLE"] == "1" || toastsInRoot
+
   /// A workspace switch showed its pages in its turn; hiding the pages left behind waits for the window's commit
   /// (`finishSwitchAfterCommit`). Every engine sync until then only shows.
   @ObservationIgnored private var switchFinishPending = false
