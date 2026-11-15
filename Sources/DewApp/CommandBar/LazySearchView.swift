@@ -16,6 +16,8 @@ struct LazySearchView: View {
   /// bar's nor takes focus.
   var isWarmUp = false
   @State private var highlight = HighlightState()
+  /// The answer row's height as laid out (its credit open or not), for `snappedMaxHeight`: one answer at a time.
+  @State private var answerHeights: [String: CGFloat] = [:]
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   /// Entering a mode by Tab: the bar presses in and springs back, as a button does (`BouncyButtonStyle`); into a site's
   /// search, a halo of the site's colour also ripples out round it, like a coloured shadow (`SiteSearchHalo`).
@@ -315,18 +317,23 @@ struct LazySearchView: View {
   // MARK: List
 
   static let rowHeight: CGFloat = 45
+  /// An answer's row (`LazySearchAnswerRow`) before it's measured: 52 pt, its credit closed.
+  static let answerRowHeight: CGFloat = 52
   /// A group name's height: 12 pt medium's line, 10 above and 4 below (`LazySearchSectionHeader`).
   static let headerHeight: CGFloat = 14 + ceil(NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: 12, weight: .medium)))
 
   /// The list's tallest height that ends on a whole row, at most `maxContentHeight`: a long list ends on a full row, as
   /// Arc's and Figma's do (an early try cut rows in half; a fade in their place still showed half a row).
-  static func snappedMaxHeight(_ sections: [LazySearchSection], headers: Bool = true) -> (height: CGFloat, capped: Bool) {
+  /// Rows count at `rowHeight`, an answer at its measured height (`heights`, by option id): with its credit open it's
+  /// taller, and counting it short cut the last row.
+  static func snappedMaxHeight(_ sections: [LazySearchSection], headers: Bool = true,
+                               heights: [String: CGFloat] = [:]) -> (height: CGFloat, capped: Bool) {
     var height: CGFloat = 0
     var fits: CGFloat = 0
     for section in sections {
       if headers, !section.title.isEmpty { height += headerHeight }
-      for _ in section.options {
-        height += rowHeight
+      for option in section.options {
+        height += heights[option.id] ?? (option.style == .answer ? answerRowHeight : rowHeight)
         guard height <= maxContentHeight - 8 else { return (max(fits, rowHeight), true) }
         fits = height
       }
@@ -337,7 +344,7 @@ struct LazySearchView: View {
   private var list: some View {
     let sections = model.sections
     let lazy = model.flatOptions.count > 20
-    let snapped = Self.snappedMaxHeight(sections, headers: headers)
+    let snapped = Self.snappedMaxHeight(sections, headers: headers, heights: answerHeights)
     return ScrollViewReader { proxy in
       // As tall as the rows, up to `maxContentHeight`, sized in the same layout pass as the rows.
       ContentHeightCappedLayout(maxHeight: snapped.height) {
@@ -445,6 +452,7 @@ struct LazySearchView: View {
                                 wantsAccent: theme.isMagic, creditOpen: model.openCredit == option.id,
                                 toggleCredit: { model.toggleCredit(option) })
               .equatable()
+              .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { answerHeights = [option.id: $0] }
           } else if option.style == .passage {
             LazySearchPassageRow(model: model, option: option, highlighted: isHighlighted,
                                  highlightColor: isHighlighted ? highlightColor(for: option) : .clear,

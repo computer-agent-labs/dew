@@ -23,8 +23,19 @@ public struct LazySearchLocalAnswer: Equatable, Sendable {
   /// A conversion's rates, cited ("Rates from the European Central Bank, November 12, 2026"), as VoiceOver says it.
   public var note: String?
   /// The same credit for the row's ⓘ, as markdown: a licence's link where it asks for one (`note` otherwise).
-  public var credit: String? { creditMarkdown ?? note }
+  public var credit: String? { creditMarkdown ?? note.map(Self.markdownEscaped) }
   var creditMarkdown: String?
+
+  /// Text from elsewhere (the rates server's names and notices) made literal for `AttributedString(markdown:)`, so only
+  /// the links the app adds are markdown.
+  static func markdownEscaped(_ text: String) -> String {
+    var escaped = ""
+    for character in text {
+      if "\\`*_[]<>~&".contains(character) { escaped.append("\\") }
+      escaped.append(character)
+    }
+    return escaped
+  }
 
   public init(kind: Kind, value: String, question: String, copyText: String, measure: Measure? = nil, spoken: String? = nil,
               note: String? = nil) {

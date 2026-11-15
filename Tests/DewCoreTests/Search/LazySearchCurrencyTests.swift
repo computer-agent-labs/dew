@@ -90,6 +90,15 @@ final class LazySearchCurrencyTests: XCTestCase {
     XCTAssertEqual(answer("0.25 usd in gbp", rates: even)?.copyText, "0.13")
   }
 
+  func testTheServersWordsAreLiteralInTheCredit() throws {
+    let odd = CurrencyRates(source: "ecb", sourceName: "Bank [of](https://example.com) *the* `Test` <b>", date: "2026-11-12",
+                            base: "EUR", rates: ["USD": 1.0832], fetchedAt: 0)
+    let credit = try XCTUnwrap(answer("20 usd in eur", rates: odd)?.credit)
+    let shown = try AttributedString(markdown: credit, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+    XCTAssertEqual(String(shown.characters), "Rates from the Bank [of](https://example.com) *the* `Test` <b>, November 12, 2026")
+    XCTAssertFalse(shown.runs.contains { $0.link != nil || $0.inlinePresentationIntent != nil }, "no link, emphasis or code")
+  }
+
   func testNoAnswerWithoutTheRatesOrForACurrencyTheyLack() {
     XCTAssertNil(LazySearchLocalAnswer.answer(for: "5 usd in eur", now: now, locale: Locale(identifier: "en_US")), "no table yet")
     XCTAssertNil(answer("5 usd in rub"), "not in the ECB's table")

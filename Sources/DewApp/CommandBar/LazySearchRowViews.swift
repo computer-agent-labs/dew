@@ -255,7 +255,8 @@ struct LazySearchAnswerRow: View {
       if creditOpen, let credit = option.credit {
         // The credit as the source asks: names and days, and a licence's link where it asks for one (OGL's), in Dew's
         // accent so it reads as a link.
-        Text(Self.markdown(credit))
+        let text = Self.markdown(credit)
+        Text(text)
           .font(.system(size: 12))
           .foregroundColor(.secondary)
           .tint(CommandTheme(palette).accent)
@@ -263,6 +264,8 @@ struct LazySearchAnswerRow: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(.leading, 32)
           .padding(.bottom, 10)
+          // VoiceOver already reads the credit with the row (`spoken`): the open credit only for a link to reach.
+          .accessibilityHidden(!text.runs.contains { $0.link != nil })
           .e2eFrame("lazySearch.answer.credit")
       }
     }
@@ -296,7 +299,8 @@ struct LazySearchAnswerRow: View {
           Button(action: toggleCredit) {
             Image(systemName: creditOpen ? "info.circle.fill" : "info.circle")
               .font(.system(size: 12))
-              .foregroundColor(.secondary.opacity(creditOpen ? 0.9 : 0.6))
+              // 0.8 closed: at 0.6 it fell under 3:1 in dark and in the Magic theme.
+              .foregroundColor(.secondary.opacity(creditOpen ? 1 : 0.8))
               .frame(width: 18, height: 18)
               .contentShape(Rectangle())
           }
