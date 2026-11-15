@@ -81,6 +81,12 @@ final class TwinTitlePill: NSView {
   private var observation: TwinObservation?
   /// Whether an agent's mark or Dew Agent's notice is on the page (`agentLabelsShown`), the only time the title's gap is read.
   private var agentObservation: TwinObservation?
+  /// Stop or Reload (`displaysLoading`), apart from `observation`: the load's phase flips loading <-> loaded at every
+  /// load start and end (iframes' too), and each read the whole pill again (its page's back, its key, its translator…)
+  /// though Reload stayed Reload once the page looked loaded. Now that reads only the phase.
+  private var loadingObservation: TwinObservation?
+  /// Stop (else Reload), as `loadingObservation` last read it.
+  private var shownLoading = false
   private var toolTips: [TwinToolTip] = []
   /// What it shows, as last read (`readShown`).
   private var shown = Shown()
@@ -109,8 +115,6 @@ final class TwinTitlePill: NSView {
     /// The page's own `canGoBack` (its change moves the pill on a spring).
     var pageCanGoBack = false
     var canForward = false
-    /// Stop, else Reload (`displaysLoading`): the load's phase only, not its progress.
-    var displaysLoading = false
     /// The focus indicator's symbol ("text.cursor" while typing, else the pane's), nil without one: a script moving the
     /// focus between fields, or on and off one in a pill with no indicator, lays nothing out.
     var focusSymbol: String?
@@ -195,12 +199,21 @@ final class TwinTitlePill: NSView {
   private func observe() {
     observation?.cancel()
     agentObservation?.cancel()
+    loadingObservation?.cancel()
     agentLabels = agentLabelsShown()
     agentObservation = TwinObservation(value: { [weak self] in self?.agentLabelsShown() ?? false }, changed: { [weak self] _ in
       guard let self else { return }
       self.agentLabels = self.agentLabelsShown()
       // A mark or notice came: the gap as last laid out goes to it now, in this update, before its label is placed.
       if self.agentLabels { self.publishLaidTitleGap() }
+    })
+    shownLoading = readLoading()
+    loadingObservation = TwinObservation(value: { [weak self] in self?.readLoading() ?? false }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.shownLoading = self.readLoading()
+      // What a change of it did as one of `Shown`'s fields: the symbol and its id, and a layout.
+      self.applyShown()
+      self.needsLayout = true
     })
     shown = readShown()
     laidCanGoBack = shown.pageCanGoBack
@@ -231,6 +244,9 @@ final class TwinTitlePill: NSView {
     needsLayout = true
   }
 
+  /// Stop, else Reload (`displaysLoading`): the load's phase only, not its progress (observed by `loadingObservation`).
+  private func readLoading() -> Bool { tab?.liveState.displaysLoading ?? false }
+
   /// What the pill shows, read (and so observed by `observation`).
   private func readShown() -> Shown {
     var s = Shown()
@@ -243,7 +259,6 @@ final class TwinTitlePill: NSView {
     s.canBack = app.runtime.canGoBack(tab)
     s.pageCanGoBack = live.canGoBack
     s.canForward = live.canGoForward
-    s.displaysLoading = live.displaysLoading
     // The focused page's pill only (split screen has one per pane): its pane, or "Currently typing". The page's focus is
     // read only here, and only with the indicator on (`showsTypingIndicator` first): a pill that can't show it (a
     // mini-window's, the other pane's) isn't told of every focus change a page's scripts make.
@@ -275,7 +290,7 @@ final class TwinTitlePill: NSView {
   /// What follows from what it shows, outside layout: the symbols and their ids, the site's popover going with another
   /// page or site, the translator's popover hanging from its button.
   private func applyShown() {
-    reload.symbol = shown.displaysLoading ? "xmark" : "arrow.clockwise"
+    reload.symbol = shownLoading ? "xmark" : "arrow.clockwise"
     pip.symbol = shown.inPictureInPicture ? "pip.exit" : "pip.enter"
     pip.highlighted = shown.inPictureInPicture
     retag()
