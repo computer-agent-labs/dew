@@ -556,8 +556,10 @@ final class TwinFolderIcon: NSView {
 @MainActor
 final class TwinCardSlice: NSView {
   private let shape = TwinStillShapeLayer()
-  private let carve = TwinStillShapeLayer()
-  private let carveMask = TwinStillShapeLayer()
+  /// The carve, baked: the outline's blur drawn once into a picture (no Core Image filter on a card at
+  /// rest), drawn again only when the slice's size, its edges, light or dark, or the screen's scale change.
+  private let carve = TwinStillLayer()
+  private var carveKey: CarveKey?
   private let light = TwinStillGradientLayer()
   private let lightMask = TwinStillShapeLayer()
   private let box = TwinStillShapeLayer()
@@ -567,15 +569,11 @@ final class TwinCardSlice: NSView {
     defer { TwinLaunchTally.end("cardSlice.init", launchTally) }
     super.init(frame: frame)
     wantsLayer = true
-    layerUsesCoreImageFilters = true
-    for l in [shape, carve, carveMask, light, lightMask, box] as [CALayer] {
+    for l in [shape, carve, light, lightMask, box] as [CALayer] {
       l.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(),
-                   "colors": NSNull(), "hidden": NSNull()]
+                   "colors": NSNull(), "hidden": NSNull(), "contents": NSNull()]
     }
     layer?.addSublayer(shape)
-    carve.fillColor = nil
-    carve.lineWidth = 3
-    carve.mask = carveMask
     layer?.addSublayer(carve)
     light.mask = lightMask
     lightMask.fillColor = nil
@@ -637,13 +635,15 @@ final class TwinCardSlice: NSView {
     let outlineRect = CGRect(x: rect.minX, y: rect.minY + (edges.top ? 0 : open), width: rect.width,
                              height: rect.height - (edges.top ? 0 : open) - (edges.bottom ? 0 : open))
     carve.frame = bounds
-    carve.path = Self.path(outlineRect, top: edges.top ? r : 0, bottom: edges.bottom ? r : 0)
-    carve.strokeColor = NSColor.black.withAlphaComponent(dark ? 0.55 : 0.13).cgColor
-    carve.shadowPath = nil
-    carve.filters = [CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: 1.6]) as Any].compactMap { $0 }
-    carve.setAffineTransform(CGAffineTransform(translationX: 0.6, y: 1.1))
-    carveMask.frame = CGRect(x: -0.6, y: -1.1, width: bounds.width, height: bounds.height)
-    carveMask.path = path
+    let scale = window?.backingScaleFactor ?? 2
+    let key = CarveKey(size: bounds.size, top: edges.top, bottom: edges.bottom, dark: dark, scale: scale)
+    if key != carveKey {
+      carveKey = key
+      carve.contents = Self.bakeCarve(size: bounds.size, scale: scale,
+                                      outline: Self.path(outlineRect, top: edges.top ? r : 0, bottom: edges.bottom ? r : 0),
+                                      clip: path, ink: NSColor.black.withAlphaComponent(dark ? 0.55 : 0.13).cgColor)
+      carve.contentsScale = scale
+    }
     // The bottom light: a 0.75 pt line inside the edge, from clear at the middle to white at the bottom.
     light.frame = bounds
     light.colors = [NSColor.white.withAlphaComponent(0).cgColor, NSColor.white.withAlphaComponent(dark ? 0.09 : 0.6).cgColor]
@@ -654,6 +654,39 @@ final class TwinCardSlice: NSView {
     lightMask.path = Self.path(CGRect(x: inner.minX, y: rect.minY + (edges.top ? 0.375 : open), width: inner.width,
                                       height: rect.maxY - 0.375 - (rect.minY + (edges.top ? 0.375 : open))),
                                top: edges.top ? r - 0.375 : 0, bottom: r - 0.375)
+  }
+
+  private struct CarveKey: Equatable {
+    var size: CGSize
+    var top: Bool
+    var bottom: Bool
+    var dark: Bool
+    var scale: CGFloat
+  }
+
+  /// The carve as one picture, in the slice's own top-down points: the outline (3 pt) blurred as CIGaussianBlur's 1.6
+  /// radius blurred it (a shadow blur of twice that), nudged 0.6 pt right and 1.1 pt down, inside the card's shape only.
+  /// The outline is drawn far off the picture and only its shadow lands in it, so the picture is the blur alone.
+  static func bakeCarve(size: CGSize, scale: CGFloat, outline: CGPath, clip: CGPath, ink: CGColor) -> CGImage? {
+    let w = Int((size.width * scale).rounded(.up)), h = Int((size.height * scale).rounded(.up))
+    guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    // Points, y down (the slice's own coordinates), the picture's first row at its top.
+    context.scaleBy(x: scale, y: scale)
+    context.translateBy(x: 0, y: size.height)
+    context.scaleBy(x: 1, y: -1)
+    context.addPath(clip)
+    context.clip()
+    // A shadow's offset and blur are in the picture's pixels, y up, whatever the drawing's transform.
+    let far: CGFloat = 4 * max(size.width, size.height) + 100
+    context.setShadow(offset: CGSize(width: (far + 0.6) * scale, height: -1.1 * scale), blur: 2 * 1.6 * scale, color: ink)
+    context.translateBy(x: -far, y: 0)
+    context.addPath(outline)
+    context.setLineWidth(3)
+    context.setStrokeColor(CGColor(gray: 0, alpha: 1))
+    context.strokePath()
+    return context.makeImage()
   }
 
   /// A rect with continuous-looking corners only at the top or the bottom (`UnevenRoundedRectangle`).
