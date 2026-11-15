@@ -342,6 +342,9 @@ enum TwinGeneralPreferences {
           TwinSettings.Row(title: "Tips and shortcut hints", subtitle: "Small notes that point out features and their keys.",
                            control: .toggle(id: "Fewer hints", disabled: false, disabledValue: false, get: { !ctx.boolPreference(.reduceHints) },
                                             set: { ctx.setBoolPreference(.reduceHints, !$0) })),
+          TwinSettings.Row(title: "Page previews", subtitle: "Rest the pointer on a page in the sidebar to see it.",
+                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.pagePreviews) },
+                                            set: { ctx.setBoolPreference(.pagePreviews, $0) })),
         ]),
         TwinSettings.Group(title: "Search", footer: nil, rows: [
           TwinSettings.Row(title: "Search engine", subtitle: "Where Lazy Search sends a search.", control: .picker(id: nil, titles: engines.map(\.displayTitle),
