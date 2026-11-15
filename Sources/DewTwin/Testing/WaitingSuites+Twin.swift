@@ -31,10 +31,6 @@ extension UISuites {
   func addQuickWorkspaceTests(_ s: E2ESuite) {}
   func addToolTipTests(_ s: E2ESuite) {}
   func addWindowFullScreenTests(_ s: E2ESuite) {}
-  func addWindowsTests(_ s: E2ESuite) {}
-  func addWindowsPersistWriteTest(_ s: E2ESuite) {}
-  func addWindowsPersistVerifyTest(_ s: E2ESuite) {}
-  func addLeftoverPagesTests(_ s: E2ESuite) {}
   func addLazySearchAnswerTests(_ s: E2ESuite) {}
 }
 

@@ -42,7 +42,5 @@ Sources/DewApp/Testing/Suites/HindsightSuite.swift
 Sources/DewApp/Testing/Suites/LagWalkthroughSuite.swift
 Sources/DewApp/Testing/Suites/MagicPerformanceSuite.swift
 Sources/DewApp/Testing/Suites/UILazySearchAnswerTests.swift
-Sources/DewApp/Testing/Suites/UILeftoverPagesTests.swift
-Sources/DewApp/Testing/Suites/UIWindowsTests.swift
 Sources/DewApp/Testing/Suites/SigmaOSMoveTests.swift
 Sources/DewApp/Testing/Suites/UILazySearchKeysTests.swift
