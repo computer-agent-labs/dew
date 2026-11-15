@@ -125,6 +125,7 @@ extension CommandTrackSuites {
           ctx.expectEqual(again, first, "the bar opens as it did the first time (text, field, highlighted row, mode)")
           ctx.expect(again.text != query && !again.field.contains(query), "nothing of the last opening's query", "\(again)")
           if keeps { ctx.expect(CommandBarFieldRegistry.field === firstField, "the card was kept: the same field") }
+          _ = try ctx.unwrap(listScrollView(), "the bar's list")
           try await ctx.waitUntil("\(opener): the list at its top", timeout: 2) { (scrollOffset() ?? 0) <= 1 }
           ctx.expect(fieldFocused(), "the field has the keyboard")
           let editor = try ctx.unwrap(w.firstResponder as? NSTextView, "the field editor")

@@ -181,7 +181,7 @@ struct LazySearchView: View {
       // A mode's chip carries its icon: the field keeps the plain magnifier then.
       if showsModeChip {
         Image(systemName: "magnifyingglass").foregroundColor(.primary).font(.system(size: 20).weight(.medium))
-      } else if let icon = model.headerIcon {
+      } else if isShown, let icon = model.headerIcon {
         // Rounded corners (r3 on the 20 pt box) for images only: clipping every header icon would cut wide symbols
         // (`folder.badge.minus` at 18 pt medium is about 25 pt wide).
         IconGlyph(icon: icon, font: .system(size: 18).weight(.medium), size: 20, imageCornerRadius: 3)
@@ -284,7 +284,8 @@ struct LazySearchView: View {
 
   private func header(selectedColor: Color, optionCount: Int) -> some View {
     let ghost = model.ghostText
-    let hint = model.ghostHint(fullText: ghost.typed + ghost.completion)
+    // (It reads the held ⌘: not while closed.)
+    let hint = isShown ? model.ghostHint(fullText: ghost.typed + ghost.completion) : nil
     // What Tab does from the one row it acts on ("Search Bookface"), shown at the end of the field.
     let tabHint = isShown ? model.tabTarget.map { model.tabHint(for: $0.mode) } : nil
     return HStack(spacing: 12) {
