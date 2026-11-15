@@ -728,8 +728,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   }
 
   /// The main pane's page, closed, and the page the workspace has instead, when this list's workspace is the one shown.
+  /// Not while a swipe chain holds the panes: its landing shows the pages (a closed page has no workspace any more, so a
+  /// pass of the workspace landed on could otherwise end the hold early).
   private func shownClosed() -> (shown: BrowserTab, next: BrowserTab)? {
-    guard let workspace, app.currentWorkspace === workspace,
+    guard let workspace, app.currentWorkspace === workspace, app.presentationHold == nil,
           let shown = app.displayedPrimaryTab, shown.liveState.pendingDeletion,
           let next = app.mainPaneTab, next !== shown, !next.liveState.pendingDeletion else { return nil }
     return (shown, next)
