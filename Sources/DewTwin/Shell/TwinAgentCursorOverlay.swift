@@ -14,23 +14,37 @@ final class TwinAgentCursorOverlay: NSView {
   private var shownSerial: Int?
   private var observation: TwinObservation?
 
+  /// What it shows, read in its observation and compared as a whole: the page's cursor while the page has the marker, not
+  /// while the person has it (paused) or a question is open on it; the marker's agent; the palette's colours.
+  struct Shown: Equatable {
+    var cursor: AgentPresence.Cursor?
+    var key: AgentCallerKey?
+    var look = TwinAgentLook()
+  }
+
   init(app: AppState, tab: BrowserTab) {
     self.app = app
     self.tab = tab
     super.init(frame: .zero)
     wantsLayer = true
     layer?.masksToBounds = true
-    observation = TwinObservation(read: { [weak self] in
+    observation = TwinObservation(value: { [weak self] in self?.read() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
-      let presence = AgentPresence.shared
-      _ = presence.cursors[self.tab.id]
-      _ = presence.marks[self.tab.id] != nil
-      _ = presence.pauses[self.tab.id]
-      _ = presence.questions[self.tab.id] != nil
-      _ = presence.markersHidden
-      _ = self.app.palette.accent
-    }, changed: { [weak self] _ in self?.refresh() })
-    refresh()
+      self.show(self.read())
+    })
+    show(read())
+  }
+
+  private func read() -> Shown {
+    let presence = AgentPresence.shared
+    let id = tab.id
+    var s = Shown()
+    s.cursor = presence.cursors[id].flatMap { c in
+      presence.marks[id] != nil && presence.pauses[id] == nil && presence.questions[id] == nil && presence.markersHidden == 0 ? c : nil
+    }
+    s.key = presence.marks[id]?.key
+    s.look = TwinAgentLook(app.palette)
+    return s
   }
 
   @available(*, unavailable)
@@ -45,12 +59,8 @@ final class TwinAgentCursorOverlay: NSView {
     super.removeFromSuperview()
   }
 
-  private func refresh() {
-    let presence = AgentPresence.shared
-    let cursor = presence.cursors[tab.id].flatMap { c in
-      presence.marks[tab.id] != nil && presence.pauses[tab.id] == nil && presence.questions[tab.id] == nil && presence.markersHidden == 0 ? c : nil
-    }
-    guard let cursor else {
+  private func show(_ shown: Shown) {
+    guard let cursor = shown.cursor else {
       box?.removeFromSuperview()
       box = nil
       pointer?.stop()
@@ -61,8 +71,7 @@ final class TwinAgentCursorOverlay: NSView {
       return
     }
     E2EViewFramesTwin.tag(self, "agent.cursor.\(tab.id.uuidString)")
-    let key = presence.marks[tab.id]?.key
-    let colour: NSColor = key.map(DewCaller.isDewAgent) == true ? .dewAgent : cursor.colour.map(\.color) ?? app.palette.accent
+    let colour: NSColor = shown.key.map(DewCaller.isDewAgent) == true ? .dewAgent : cursor.colour.map(\.color) ?? shown.look.accent
     let fresh = shownSerial != cursor.serial
     shownSerial = cursor.serial
     if let target = cursor.target {
@@ -79,12 +88,13 @@ final class TwinAgentCursorOverlay: NSView {
     }
     if let tip = cursor.point {
       if pointer == nil {
-        let p = TwinAgentPointer(app: app)
+        let p = TwinAgentPointer()
         addSubview(p)
         pointer = p
       }
       E2EViewFramesTwin.tag(pointer!, "agent.cursor.pointer.\(tab.id.uuidString)")
-      pointer?.show(tip: tip, colour: colour, label: cursor.label, serial: cursor.serial, presses: cursor.kind == .click)
+      pointer?.show(tip: tip, colour: colour, background: shown.look.background, label: cursor.label, serial: cursor.serial,
+                    presses: cursor.kind == .click)
     } else {
       pointer?.stop()
       pointer?.removeFromSuperview()
@@ -184,7 +194,6 @@ final class TwinAgentTargetBox: NSView {
 /// or Reduce Motion: it jumps and keeps still.
 @MainActor
 final class TwinAgentPointer: NSView {
-  private let app: AppState
   /// Sways while it waits.
   private let sway = TwinStillLayer()
   /// Leans and presses.
@@ -203,8 +212,7 @@ final class TwinAgentPointer: NSView {
   private var movedAt = Date()
   private var swayTimer: Timer?
 
-  init(app: AppState) {
-    self.app = app
+  init() {
     super.init(frame: .zero)
     wantsLayer = true
     sway.anchorPoint = .zero
@@ -252,7 +260,8 @@ final class TwinAgentPointer: NSView {
     swayTimer = nil
   }
 
-  func show(tip new: CGPoint, colour: NSColor, label: String, serial newSerial: Int, presses: Bool) {
+  /// `background`: the palette's, under the tag's tint.
+  func show(tip new: CGPoint, colour: NSColor, background: NSColor, label: String, serial newSerial: Int, presses: Bool) {
     let appearance = effectiveAppearance
     // The dart.
     let path = TwinAgentShapes.dart(at: .zero)
@@ -268,7 +277,7 @@ final class TwinAgentPointer: NSView {
     let ns = name.intrinsicContentSize
     let tagSize = CGSize(width: 8 + 6 + 5 + ns.width - 4 + 8, height: 20)
     tagGlass.frame = CGRect(origin: .zero, size: tagSize)
-    tagGlass.backgroundColor = app.palette.background.cgColor(in: appearance)
+    tagGlass.backgroundColor = background.cgColor(in: appearance)
     tagTint.frame = tagGlass.frame
     tagTint.backgroundColor = colour.withAlphaComponent(0.25).cgColor
     dot.frame = CGRect(x: 8, y: 7, width: 6, height: 6)

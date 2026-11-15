@@ -87,11 +87,7 @@ final class TwinAgentEdgeGlow: NSView {
     layerUsesCoreImageFilters = true
     band.fillColor = nil
     band.lineWidth = 18
-    band.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]
-    if TwinMeasure.coreImage, let blur = CIFilter(name: "CIGaussianBlur") {
-      blur.setValue(14.5, forKey: kCIInputRadiusKey)
-      band.filters = [blur]
-    }
+    band.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "filters": NSNull()]
     layer?.addSublayer(band)
     layer?.mask = clip
     layer?.opacity = 0
@@ -117,7 +113,18 @@ final class TwinAgentEdgeGlow: NSView {
     // `strokeBorder`: the band inside the edge.
     band.path = TwinShapes.continuous(local.insetBy(dx: 9, dy: 9), radius: max(0, cornerRadius - 9))
     CATransaction.commit()
+    // The band's blur only while a glow shows (port rule 3): on before it fades in, off once it has faded out.
+    if colour != nil { setBlur(true) }
+    CATransaction.begin()
+    // Only when this call starts the fade-out: a later call (each root layout) adds no animation, so its completion
+    // would run at once, mid-fade.
+    if colour == nil, shownColour != nil, band.filters != nil {
+      CATransaction.setCompletionBlock { [weak self] in
+        MainActor.assumeIsolated { if let self, self.shownColour == nil { self.setBlur(false) } }
+      }
+    }
     TwinLayerMotion.set(layer, "opacity", to: colour == nil ? 0 : 1, animation: AnimationPolicy.app(.easeInOut(duration: 0.35)))
+    CATransaction.commit()
     guard let colour else {
       shownColour = nil
       band.removeAnimation(forKey: "breathe")
@@ -138,5 +145,13 @@ final class TwinAgentEdgeGlow: NSView {
         band.add(breathe, forKey: "breathe")
       }
     }
+  }
+
+  /// `strokeBorder(…).blur(radius: 14.5)`: a Core Image blur on the band (off with `DEW_TWIN_CI=0`).
+  private func setBlur(_ on: Bool) {
+    guard TwinMeasure.coreImage, on != (band.filters?.isEmpty == false) else { return }
+    let blur = on ? CIFilter(name: "CIGaussianBlur") : nil
+    blur?.setValue(14.5, forKey: kCIInputRadiusKey)
+    band.filters = blur.map { [$0] }
   }
 }
