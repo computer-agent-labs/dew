@@ -82,8 +82,9 @@ const bool kNoNativeFormSignal = getenv("DEW_ENGINE_NO_NATIVE_FORM_SIGNAL") != n
 constexpr char kFieldsPrelude[] = "dew-fields";
 
 using NativeFormSignalFn = int (*)(int enable);
-// How the lookup went, for the report to the app (kMsgNativeFormSignal): "found", "off by DEW_ENGINE_NO_NATIVE_FORM_SIGNAL",
-// "no framework image", "dlopen failed: <dlerror>" or "no symbol in <image>: <dlerror>".
+// How the lookup went, for the report to the app (kMsgNativeFormSignal): "found by …" (and the framework images it
+// skipped), "off by DEW_ENGINE_NO_NATIVE_FORM_SIGNAL", "no framework image", "dlopen… failed: <dlerror>" or
+// "no symbol in <image>: <dlerror>".
 std::string& NativeFormSignalLookup() {
   static std::string lookup;
   return lookup;
@@ -100,6 +101,7 @@ NativeFormSignalFn NativeFormSignalExport() {
     // itself (not a dylib under its Libraries/), and if a no-load reopen gives no handle in this (sandboxed) process, a
     // plain reopen with the library loader's own flags, which finds the loaded image.
     lookup = "no framework image";
+    std::string skipped;  // images inside the framework that aren't its binary, ahead of it
     for (uint32_t i = 0, n = _dyld_image_count(); i < n; i++) {
       const char* name = _dyld_get_image_name(i);
       if (!name) {
@@ -108,7 +110,11 @@ NativeFormSignalFn NativeFormSignalExport() {
       const char* tail = strstr(name, "/Chromium Embedded Framework.framework/");
       const size_t len = strlen(name);
       constexpr char kBinary[] = "/Chromium Embedded Framework";
-      if (!tail || len < sizeof(kBinary) - 1 || strcmp(name + len - (sizeof(kBinary) - 1), kBinary) != 0) {
+      if (!tail) {
+        continue;
+      }
+      if (len < sizeof(kBinary) - 1 || strcmp(name + len - (sizeof(kBinary) - 1), kBinary) != 0) {
+        skipped += std::string(skipped.empty() ? "" : ", ") + (strrchr(name, '/') + 1);
         continue;
       }
       dlerror();
@@ -126,7 +132,9 @@ NativeFormSignalFn NativeFormSignalExport() {
       dlerror();
       auto found = reinterpret_cast<NativeFormSignalFn>(dlsym(handle, "dew_native_form_signal_v1"));
       if (found) {
-        lookup = "found";
+        lookup = std::string(lookup.rfind("dlopen(NOLOAD) failed", 0) == 0 ? "found by a plain reopen after " + lookup
+                                                                            : "found by a no-load reopen") +
+                 (skipped.empty() ? "" : "; skipped before it: " + skipped);
         return found;
       }
       const char* e = dlerror();
@@ -1960,7 +1968,8 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     } else if (native_form_signal_ == kSignalUnknownVersion) {
       state = "export answered an unknown version";
     } else if (native_form_signal_ == 1) {
-      state = UsesFieldWatch(d) ? "on (flag set)" : "on, page without the field scripts";
+      state = std::string(UsesFieldWatch(d) ? "on (flag set)" : "on, page without the field scripts") + "; export " +
+              NativeFormSignalLookup();
     } else {
       state = native_form_signal_ == 0 ? "switched off" : "never switched on";
     }
