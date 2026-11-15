@@ -71,7 +71,44 @@ final class TwinShellModalLayer: NSView {
     }
     next.cardRadius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
     shown = next
+    syncViews()
     needsLayout = true
+  }
+
+  /// The Peek or the modal's card for what `shown` holds: made here as it changes (a new one per view key, a Peek per
+  /// page), not in `layout()`, which only places them.
+  private func syncViews() {
+    guard let modal = shown.modal else {
+      peek?.removeFromSuperview(); peek = nil
+      stub?.removeFromSuperview(); stub = nil
+      shownModalID = nil
+      return
+    }
+    let modalID = TwinPrompts.viewKey(for: modal)
+    if case .popup(let handle, let sourceID) = modal, shown.isPeek {
+      stub?.removeFromSuperview(); stub = nil
+      if peek?.handle.id != handle.id {
+        peek?.removeFromSuperview()
+        let view = TwinPeek(app: app, handle: handle, sourceTabID: sourceID, presenter: app.modals)
+        addSubview(view)
+        peek = view
+      }
+    } else {
+      peek?.removeFromSuperview(); peek = nil
+      let keepsPopups: Bool = { if case .popup = modal { return stub is TwinPopupStack } else { return false } }()
+      if !keepsPopups, shownModalID != modalID || stub == nil {
+        stub?.removeFromSuperview()
+        let view: NSView
+        if case .popup = modal {
+          view = TwinPopupStack(app: app, presenter: app.modals)
+        } else {
+          view = TwinPrompts.view(for: modal, presenter: app.modals, app: app)
+        }
+        addSubview(view)
+        stub = view
+      }
+    }
+    shownModalID = modalID
   }
 
   @available(*, unavailable)
@@ -119,56 +156,30 @@ final class TwinShellModalLayer: NSView {
     super.layout()
     guard let geometry, let modal = shown.modal else {
       isHidden = true
-      peek?.removeFromSuperview(); peek = nil
-      stub?.removeFromSuperview(); stub = nil
       blurs.forEach { $0.removeFromSuperview() }; blurs = []
-      shownModalID = nil
       return
     }
     isHidden = false
     backdrop.frame = bounds
-    let isPeek = shown.isPeek
-    let modalID = TwinPrompts.viewKey(for: modal)
-    if case .popup(let handle, let sourceID) = modal, isPeek {
+    if case .popup = modal, shown.isPeek {
       backdrop.showTone(nil, hole: .zero)
       // The page cards, blurred and dimmed, shrinking onto the cut-back cards.
       let rects = geometry.peekBlurred
       while blurs.count < rects.count { let b = TwinPeekBlur(cornerRadius: geometry.cornerRadius); addSubview(b, positioned: .above, relativeTo: backdrop); blurs.append(b) }
       while blurs.count > rects.count { blurs.removeLast().removeFromSuperview() }
       for (blur, rect) in zip(blurs, rects) { blur.place(rect) }
-      stub?.removeFromSuperview(); stub = nil
       let fromSide = shown.peekFromSide
       let frames = geometry.peek(over: fromSide ? geometry.sideCard ?? geometry.mainCard : geometry.mainCard)
-      if peek?.handle.id != handle.id {
-        peek?.removeFromSuperview()
-        let view = TwinPeek(app: app, handle: handle, sourceTabID: sourceID, presenter: app.modals)
-        addSubview(view)
-        peek = view
-      }
       peek?.frame = bounds
       peek?.place(frames, cornerRadius: shown.cardRadius)
     } else {
       blurs.forEach { $0.removeFromSuperview() }; blurs = []
-      peek?.removeFromSuperview(); peek = nil
       let sidebar = geometry.sidebarPanelShown ? geometry.sidebarPanel ?? geometry.sidebar : geometry.sidebar
       let hole = shown.isPageQuestion && geometry.input.sidebarVisible ? sidebar : .zero
       backdrop.showTone(effectiveAppearance, hole: hole)
-      let keepsPopups: Bool = { if case .popup = modal { return stub is TwinPopupStack } else { return false } }()
-      if !keepsPopups, shownModalID != modalID || stub == nil {
-        stub?.removeFromSuperview()
-        let view: NSView
-        if case .popup = modal {
-          view = TwinPopupStack(app: app, presenter: app.modals)
-        } else {
-          view = TwinPrompts.view(for: modal, presenter: app.modals, app: app)
-        }
-        addSubview(view)
-        stub = view
-      }
       if let popups = stub as? TwinPopupStack, case .popup(let handle, let sourceID) = modal {
         popups.frame = bounds
         popups.show(front: handle, sourceTabID: sourceID)
-        shownModalID = modalID
         return
       }
       let size = stub?.fittingSize ?? .zero
@@ -176,7 +187,6 @@ final class TwinShellModalLayer: NSView {
                            y: ((bounds.height - size.height) / 2 + (modal.isPopup ? Metrics.topBarHeight / 2 : 0)).rounded(),
                            width: size.width, height: size.height)
     }
-    shownModalID = modalID
   }
 
   /// The backdrop: clear for a Peek, else grey at 30 % in luminosity with its hole; a click on it (outside the hole) taps.

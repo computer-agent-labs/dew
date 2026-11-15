@@ -203,11 +203,11 @@ final class TwinShelves: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    let palette = colors
+    let tints = colors
     let glassy = LiquidGlass.isAvailable
     glass.frame = bounds
     if !glassy {
-      layer?.backgroundColor = palette.background.cgColor(in: appearance)
+      layer?.backgroundColor = tints.background.cgColor(in: appearance)
       layer?.cornerRadius = 18
       layer?.cornerCurve = .continuous
     }
@@ -258,8 +258,8 @@ final class TwinShelves: NSView {
       rightShade.isHidden = true
     } else {
       stripHost.layer?.mask = nil
-      let bg = palette.background.cgColor(in: appearance)
-      let clear = palette.background.opacity(0).cgColor(in: appearance)
+      let bg = tints.background.cgColor(in: appearance)
+      let clear = tints.background.opacity(0).cgColor(in: appearance)
       for (shade, colors, x) in [(leftShade, [bg, clear], CGFloat(0)), (rightShade, [clear, bg], stripFrame.width - 45)] {
         shade.isHidden = false
         shade.frame = CGRect(x: x, y: 0, width: 45, height: stripFrame.height)
