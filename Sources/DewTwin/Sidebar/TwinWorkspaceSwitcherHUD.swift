@@ -34,17 +34,37 @@ final class TwinWorkspaceSwitcherHUD: NSView {
     wantsLayer = true
     addSubview(panel)
     panel.isHidden = true
-    observation = TwinObservation(read: { [weak self] in
+    state = readState()
+    workspaces = app.drawnWorkspaces
+    observation = TwinObservation(value: { [weak self] in self?.readState() ?? State() }, changed: { [weak self] _ in
       guard let self else { return }
-      _ = self.app.workspaceRow.isOn
-      _ = self.app.layout.showLeftPanel
-      _ = self.app.sidebar.showWorkspaceNumbers
-      _ = self.app.sidebar.flashWorkspaceSwitcher
-      _ = self.app.drawnWorkspaces.map(\.id)
-      _ = self.app.currentWorkspace?.id
-      _ = self.app.palette.background
-      _ = self.app.layout.windowCornerRadius
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+      self.state = self.readState()
+      self.workspaces = self.app.drawnWorkspaces
+      self.needsLayout = true
+    })
+  }
+
+  /// Everything the switcher lays out from, read in its observation and compared as a whole; `layout()` reads only this
+  /// (and `workspaces`, read with it).
+  private struct State: Equatable {
+    var rowOn = false
+    var showLeftPanel = false
+    var showNumbers = false
+    var flash = false
+    var workspaceIDs: [UUID] = []
+    var currentID: UUID?
+    var background: NSColor?
+    var windowCornerRadius: CGFloat = 0
+  }
+
+  private var state = State()
+  /// The workspaces this window draws (`app.drawnWorkspaces`), as last read with `state`.
+  private var workspaces: [Workspace] = []
+
+  private func readState() -> State {
+    State(rowOn: app.workspaceRow.isOn, showLeftPanel: app.layout.showLeftPanel, showNumbers: app.sidebar.showWorkspaceNumbers,
+          flash: app.sidebar.flashWorkspaceSwitcher, workspaceIDs: app.drawnWorkspaces.map(\.id), currentID: app.currentWorkspace?.id,
+          background: app.palette.background, windowCornerRadius: app.layout.windowCornerRadius)
   }
 
   @available(*, unavailable)
@@ -59,18 +79,29 @@ final class TwinWorkspaceSwitcherHUD: NSView {
   }
 
   private var visible: Bool {
-    !sidebarVisible && !app.workspaceRow.isOn && !app.layout.showLeftPanel
-      && (app.sidebar.showWorkspaceNumbers || app.sidebar.flashWorkspaceSwitcher)
+    !sidebarVisible && !state.rowOn && !state.showLeftPanel && (state.showNumbers || state.flash)
   }
 
   /// The sidebar shown or hidden as last laid out: that alone adds or removes the whole switcher on the sidebar's own
   /// change (RootView's `if !sidebarVisible`), fading, not sliding.
   private var laidSidebarVisible = false
-  /// The root's change's curve for that (the shell's motion), set by the root before it lays the switcher out.
+  /// The root's change's curve for that (the shell's motion), set by the root in its layout (`place`): this view's own
+  /// layout, right after the root's in the same pass, takes it and clears it.
   var shellMotion: Animation?
+
+  /// From the root's layout: its frame, the sidebar shown or not and the change's curve. It lays itself out after the
+  /// root's layout, in the same pass (not nested inside the root's, whose reads its own would join). With nothing for it
+  /// to lay out, the curve isn't kept for a later change.
+  func place(frame: CGRect, sidebarVisible: Bool, motion: Animation?) {
+    self.frame = frame
+    self.sidebarVisible = sidebarVisible
+    shellMotion = needsLayout ? motion : nil
+  }
 
   override func layout() {
     super.layout()
+    let shellMotion = self.shellMotion
+    self.shellMotion = nil
     let visible = visible
     if visible { layoutPanel() }
     let bySidebar = laidSidebarVisible != sidebarVisible
@@ -129,7 +160,7 @@ final class TwinWorkspaceSwitcherHUD: NSView {
 
   /// The column at the left centre, its tiles as this window draws them (`app.drawnWorkspaces`: not a "+" placeholder another window shows) (numbered 1…9 while ⌘ shows the numbers).
   private func layoutPanel() {
-    let workspaces = app.drawnWorkspaces
+    let workspaces = workspaces
     let pad: CGFloat = 8
     let size = Metrics.workspaceTileSize
     let content = CGFloat(workspaces.count) * size + CGFloat(max(0, workspaces.count - 1)) * 5 + 2 * pad
@@ -137,8 +168,8 @@ final class TwinWorkspaceSwitcherHUD: NSView {
     let width = size + 2 * pad
     let pixel = window?.backingScaleFactor ?? 2
     panel.frame = CGRect(x: 8, y: ((bounds.height - height) / 2 * pixel).rounded() / pixel, width: width, height: height)
-    panel.cornerRadius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
-    panel.fill = app.palette.background.cgColor(in: effectiveAppearance)
+    panel.cornerRadius = ShellGeometry.cardCornerRadius(windowCornerRadius: state.windowCornerRadius)
+    panel.fill = state.background?.cgColor(in: effectiveAppearance)
     panel.documentHeight = content
     var seen = Set<UUID>()
     for (index, ws) in workspaces.enumerated() {
@@ -146,7 +177,7 @@ final class TwinWorkspaceSwitcherHUD: NSView {
       let entry = tiles[ws.id] ?? makeEntry(ws)
       tiles[ws.id] = entry
       entry.tile.frame = CGRect(x: pad, y: pad + CGFloat(index) * (size + 5), width: size, height: size)
-      entry.tile.number = app.sidebar.showWorkspaceNumbers && index < 9 ? index + 1 : nil
+      entry.tile.number = state.showNumbers && index < 9 ? index + 1 : nil
       entry.tile.needsLayout = true
     }
     for (id, entry) in tiles where !seen.contains(id) {
