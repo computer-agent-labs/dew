@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""Self-test of twin-sources.py's merge guard (--check --merges) and the PR lines.
+
+Builds throwaway repos in a temp dir, each with a copy of twin-sources.py and a ledger, and runs --check in them.
+Plain Python 3 and git (2.38+ for `git merge-tree --write-tree`). Run: python3 scripts/twin-sources-merges-test.py
+"""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent / "twin-sources.py"
+
+
+class Repo:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        root.mkdir(parents=True)
+        self.git("init", "-q", "-b", "main")
+        (root / "scripts").mkdir()
+        shutil.copy(SCRIPT, root / "scripts" / "twin-sources.py")
+        (root / "Config").mkdir()
+        self.write("lib/a.txt", "".join(f"a{i}\n" for i in range(20)))
+        self.write("lib/b.txt", "b\n")
+        self.write("lib/c.txt", "c\n")
+        self.run_script()  # writes twin.yml
+        self.commit_all("main: start")
+        self.fork = self.sha("HEAD")
+        self.ledger_extra: list[str] = []
+        self.write_ledger()
+        self.git("checkout", "-q", "-b", "twin")
+        self.commit_all("twin: ledger")
+
+    def git(self, *args: str, check: bool = True) -> str:
+        p = subprocess.run(["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                           capture_output=True, text=True)
+        if check and p.returncode != 0:
+            raise RuntimeError(f"git {' '.join(args)}: {p.stderr}")
+        return p.stdout
+
+    def sha(self, rev: str) -> str:
+        return self.git("rev-parse", rev).strip()
+
+    def write(self, path: str, text: str) -> None:
+        f = self.root / path
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+
+    def edit_line(self, path: str, old: str, new: str) -> None:
+        f = self.root / path
+        f.write_text(f.read_text().replace(old, new, 1))
+
+    def commit_all(self, msg: str) -> str:
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", msg)
+        return self.sha("HEAD")
+
+    def write_ledger(self) -> None:
+        lines = [f"fork: {self.fork}", f"main: {self.fork}", *self.ledger_extra]
+        self.write("Config/twin-main-ledger.txt", "\n".join(lines) + "\n")
+
+    def add_ledger(self, *lines: str) -> None:
+        self.ledger_extra.extend(lines)
+        self.write_ledger()
+        self.commit_all("ledger")
+
+    def merge(self, branch: str, *opts: str) -> str:
+        self.git("merge", "-q", "--no-ff", "--no-edit", *opts, branch)
+        return self.sha("HEAD")
+
+    def run_script(self, *args: str) -> tuple[int, str]:
+        p = subprocess.run([sys.executable, str(self.root / "scripts" / "twin-sources.py"), *args],
+                           capture_output=True, text=True)
+        return p.returncode, p.stdout + p.stderr
+
+    def check(self) -> tuple[int, str]:
+        return self.run_script("--check", "--no-merge-cache")
+
+
+FAILED: list[str] = []
+
+
+def expect(name: str, repo: Repo, ok: bool, contains: str = "") -> None:
+    rc, out = repo.check()
+    good = (rc == 0) == ok and contains in out
+    summary = next((line for line in out.splitlines() if line.startswith("merges: ")), "")
+    print(f"{'ok  ' if good else 'FAIL'} {name} (exit {rc}; {summary.split(';')[0] or 'no guard summary'})")
+    if not good:
+        FAILED.append(name)
+        print("     " + out.replace("\n", "\n     "))
+
+
+def branch_from(repo: Repo, name: str, start: str) -> None:
+    repo.git("checkout", "-q", "-b", name, start)
+
+
+def test_clean(tmp: Path) -> None:
+    r = Repo(tmp / "clean")
+    branch_from(r, "x", "twin")
+    r.edit_line("lib/a.txt", "a1\n", "a1 x\n")
+    r.commit_all("x")
+    r.git("checkout", "-q", "twin")
+    r.edit_line("lib/a.txt", "a15\n", "a15 twin\n")
+    r.commit_all("twin edit")
+    r.merge("x")
+    expect("clean merge passes", r, True, "0 unread")
+
+
+def test_overwrite(tmp: Path) -> None:
+    r = Repo(tmp / "overwrite")
+    branch_from(r, "x", "twin")
+    r.edit_line("lib/b.txt", "b\n", "b x\n")
+    r.commit_all("x")
+    r.git("checkout", "-q", "twin")
+    r.edit_line("lib/a.txt", "a3\n", "a3 twin\n")
+    r.commit_all("twin edit")
+    r.merge("x", "-s", "ours")  # the twin's copy of lib/b.txt over x's change
+    expect("overwrite fails", r, False, "lib/b.txt (the merge kept parent 1's copy; parent 2's change is not in it)")
+
+
+def test_conflict_and_note(tmp: Path) -> None:
+    r = Repo(tmp / "conflict")
+    branch_from(r, "x", "twin")
+    r.edit_line("lib/a.txt", "a5\n", "a5 x\n")
+    r.commit_all("x")
+    r.git("checkout", "-q", "twin")
+    r.edit_line("lib/a.txt", "a5\n", "a5 twin\n")
+    r.commit_all("twin edit")
+    r.git("merge", "-q", "--no-ff", "x", check=False)
+    r.edit_line("lib/a.txt", "<<<<<<< HEAD\na5 twin\n=======\na5 x\n>>>>>>> x\n", "a5 twin x\n")
+    m = r.commit_all("merge x (conflict resolved)")
+    expect("resolved conflict fails without a note", r, False, "git's merge conflicts here")
+    r.add_ledger(f"merge-note: {m[:9]} lib/a.txt  # both sides' a5 kept")
+    expect("resolved conflict passes with a note", r, True, "0 unread")
+
+
+def test_merge_only_edit(tmp: Path) -> None:
+    r = Repo(tmp / "merge-only")
+    branch_from(r, "x", "twin")
+    r.edit_line("lib/a.txt", "a1\n", "a1 x\n")
+    r.commit_all("x")
+    r.git("checkout", "-q", "twin")
+    r.merge("x")
+    r.edit_line("lib/c.txt", "c\n", "c edited inside the merge\n")
+    r.git("add", "-A")
+    r.git("commit", "-q", "--amend", "--no-edit")
+    m = r.sha("HEAD")
+    expect("merge-only edit fails without a note", r, False, "lib/c.txt (neither parent changed it; the merge did)")
+    r.add_ledger(f"merge-note: {m[:9]} lib/c.txt  # c's new wording, named in the merge message")
+    expect("merge-only edit passes with a note", r, True, "0 unread")
+    r.add_ledger(f"merge-note: {m[:9]} lib/b.txt  # nothing here")
+    expect("a note on a path with no item fails", r, False, "the merge has no item at that path")
+
+
+def test_criss_cross(tmp: Path) -> None:
+    r = Repo(tmp / "criss-cross")
+    branch_from(r, "x", "twin")
+    r.edit_line("lib/a.txt", "a1\n", "a1 x\n")
+    x1 = r.commit_all("x1")
+    r.git("checkout", "-q", "twin")
+    r.edit_line("lib/a.txt", "a18\n", "a18 twin\n")
+    t1 = r.commit_all("twin1")
+    r.merge(x1)  # twin <- x1
+    r.edit_line("lib/b.txt", "b\n", "b twin\n")
+    r.commit_all("twin2")
+    r.git("checkout", "-q", "x")
+    r.merge(t1)  # x <- twin1: two merge bases (x1, twin1) from here on
+    r.edit_line("lib/c.txt", "c\n", "c x\n")
+    r.commit_all("x2")
+    r.git("checkout", "-q", "twin")
+    bases = r.git("merge-base", "--all", "twin", "x").split()
+    assert len(bases) == 2, bases
+    r.merge("x")
+    expect("criss-cross clean merge passes", r, True, "0 unread")
+
+
+def test_t1_rebase(tmp: Path) -> None:
+    r = Repo(tmp / "t1")
+    branch_from(r, "pr", r.fork)
+    r.write("pr/a.txt", "a\n")
+    r.commit_all("PR commit a")
+    r.write("pr/b.txt", "b\n")
+    b = r.commit_all("PR commit b")
+    r.git("checkout", "-q", "twin")
+    m1 = r.merge("pr")
+    r.add_ledger(f"main-ahead: 7 {b[:9]} merged in {m1[:9]}")
+    expect("PR head merged passes --check", r, True, "1 main-ahead PR heads")
+    rc, out = r.run_script("--publishable")
+    good = rc == 1 and "main-ahead" in out
+    print(f"{'ok  ' if good else 'FAIL'} main-ahead blocks --publishable (exit {rc})")
+    if not good:
+        FAILED.append("publishable")
+        print(out)
+    # The PR amends b: the new head b2 still holds a.
+    r.git("checkout", "-q", "pr")
+    r.git("rm", "-q", "pr/b.txt")
+    r.write("pr/b2.txt", "b amended\n")
+    r.git("add", "-A")
+    r.git("commit", "-q", "--amend", "-m", "PR commit b, amended")
+    b2 = r.sha("HEAD")
+    r.git("checkout", "-q", "twin")
+    r.git("revert", "--no-edit", "-m", "1", m1)
+    revert = r.sha("HEAD")
+    m2 = r.merge("pr")
+    r.ledger_extra = [f"main-ahead: 7 {b2[:9]} merged in {m2[:9]}",
+                      f"main-ahead-reverted: 7 {b[:9]} reverted in {revert[:9]}"]
+    r.write_ledger()
+    r.commit_all("ledger: PR 7 rebased")
+    assert not (r.root / "pr/a.txt").exists()  # what the rule is for: a is lost
+    expect("revert + merge of the new head fails (commit a stays reverted)", r, False, "is also in the later merged head")
+    r.git("revert", "--no-edit", revert)  # revert the revert: a (and old b) back
+    r.git("rm", "-q", "pr/b.txt")  # reconcile: the old b is replaced by b2
+    r.commit_all("reconcile PR 7: the old b gives way to b2")
+    expect("revert of the revert passes", r, True, "0 unread")
+
+
+def test_shallow(tmp: Path) -> None:
+    r = Repo(tmp / "full")
+    branch_from(r, "x", "twin")
+    r.edit_line("lib/a.txt", "a1\n", "a1 x\n")
+    r.commit_all("x")
+    r.git("checkout", "-q", "twin")
+    r.merge("x")
+    shallow = tmp / "shallow"
+    subprocess.run(["git", "clone", "-q", "--depth", "1", "--branch", "twin", f"file://{r.root}", str(shallow)],
+                   check=True, capture_output=True)
+    s = Repo.__new__(Repo)
+    s.root = shallow
+    expect("a shallow clone fails (no silent skip)", s, False, "the merge guard needs the full history")
+
+
+def main() -> int:
+    with tempfile.TemporaryDirectory(prefix="twin-merges-test-") as d:
+        tmp = Path(d)
+        for t in (test_clean, test_overwrite, test_conflict_and_note, test_merge_only_edit, test_criss_cross,
+                  test_t1_rebase, test_shallow):
+            t(tmp)
+    print(f"{'FAILED: ' + ', '.join(FAILED) if FAILED else 'all passed'}")
+    return 1 if FAILED else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
