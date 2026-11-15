@@ -996,6 +996,45 @@ class TwinTabActionButton: NSView {
     if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }
 
+  /// VoiceOver's press: what a click does (a SwiftUI Button's).
+  override func accessibilityPerformPress() -> Bool {
+    guard isEnabled, !passesClicks, let action else { return false }
+    action()
+    return true
+  }
+
+  // MARK: Keyboard (opt in: a card's controls, which SwiftUI's Buttons made Full Keyboard Access stops)
+
+  /// A Full Keyboard Access stop (Tab reaches it, Space presses it, a focus ring on it).
+  var keyboardFocusable = false
+  /// It took or lost keyboard focus.
+  var onKeyboardFocus: ((Bool) -> Void)?
+
+  override var acceptsFirstResponder: Bool { keyboardFocusable && isEnabled && NSApp.isFullKeyboardAccessEnabled }
+  override var canBecomeKeyView: Bool { acceptsFirstResponder && TwinAccessibility.isDrawn(self) }
+  override var focusRingMaskBounds: NSRect { bounds }
+  override func drawFocusRingMask() {
+    NSBezierPath(roundedRect: bounds, xRadius: Metrics.tabActionCornerRadius, yRadius: Metrics.tabActionCornerRadius).fill()
+  }
+
+  override func becomeFirstResponder() -> Bool {
+    let took = super.becomeFirstResponder()
+    if took { onKeyboardFocus?(true) }
+    return took
+  }
+
+  override func resignFirstResponder() -> Bool {
+    let gave = super.resignFirstResponder()
+    if gave { onKeyboardFocus?(false) }
+    return gave
+  }
+
+  override func keyDown(with event: NSEvent) {
+    guard keyboardFocusable, event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
+          event.charactersIgnoringModifiers == " " else { return super.keyDown(with: event) }
+    if isEnabled { action?() }
+  }
+
 
 }
 
