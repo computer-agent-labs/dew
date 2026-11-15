@@ -435,6 +435,7 @@ final class TwinTabRow: NSView {
     lastPill = nil
     caretOpen = nil
     titleBrightness = nil
+    backAfterShown = nil
     pressRelease?.cancel()
     pressRelease = nil
     if pressed { setPressed(false, animation: nil) }
@@ -746,6 +747,8 @@ final class TwinTabRow: NSView {
     gripProbe.isHidden = face != .grip
     gripProbe.frame = CGRect(x: slot.midX - 7.5, y: slot.minY, width: 15, height: slot.height)
     flipSlot(to: face)
+    // The caret holds the slot on a locked page with sub-pages: the way back to its locked page comes after it.
+    let afterWidth = layoutBackAfter(shows: !dragged && face == .caret && hovered && shown.backToLocked, slot: slot)
     layoutSubTabDots(appearance: appearance)
     lock.isHidden = true  // the lock is the hover's button now (`LockToggle`)
     trackLongHover()
@@ -758,7 +761,7 @@ final class TwinTabRow: NSView {
     setTitle(shown.title, italic: shown.italic, loaded: loaded)
     let dim: CGFloat = loaded && !shown.highlighted ? 0.7 : 1
     let textHeight = ceil(title.intrinsicContentSize.height)
-    let textX = slot.maxX + Metrics.tabPadding
+    let textX = slot.maxX + Metrics.tabPadding + afterWidth
     title.frame = CGRect(x: textX, y: pillRect.midY - textHeight / 2,
                          width: max(0, pillRect.maxX - Metrics.tabPadding - lockWidth - 7 - textX), height: textHeight)
     TwinLaunchTally.end("tabRow.text", textTally)
@@ -866,6 +869,47 @@ final class TwinTabRow: NSView {
     subTabDots.path = path
     subTabDots.fillColor = (active ? shown.tabColor(opaque: true) : NSColor.labelColor).cgColor(in: appearance)
     subTabDots.opacity = active || hovered ? 1 : 0.35
+  }
+
+  /// The ← after the slot (`BackToLockedURLButton` beside the caret), made the first time it shows.
+  private var backAfter: TwinTabActionButton?
+  private var backAfterTip: TwinToolTip?
+  private var backAfterShown: Bool?
+
+  /// Returns the room it takes after the slot (its 25 pt box and the row's 5 pt gap), sliding in 10 pt and fading on an
+  /// interactive spring (`.transition(.offset(x: -10).combined(with: .opacity))`).
+  private func layoutBackAfter(shows: Bool, slot: CGRect) -> CGFloat {
+    guard shows || backAfter != nil else { return 0 }
+    let button = backAfter ?? {
+      let button = TwinTabActionButton(symbol: "arrow.left")
+      button.action = { [weak self] in
+        guard let self else { return }
+        if let url = self.app.actions.resetToLockedURL(self.tab) { self.app.runtime.navigate(self.tab, to: url) }
+      }
+      button.setAccessibilityLabel("Go back to locked page")
+      button.onHover = { [weak self] on in self?.pageButtonHovered(on) }
+      button.layer?.opacity = 0
+      addSubview(button)
+      let tip = TwinToolTip(on: button, app: app, side: .trailing) { [weak self] in
+        guard let self else { return [] }
+        return [DewToolTip("Go back to locked page",
+                           shortcut: self.tab.displayInSideView ? self.app.keycaps(.goBackToSideLockedUrl) : self.app.keycaps(.goBackToMainLockedUrl))]
+      }
+      tip.rowHovered = { [weak self] in self?.hovered }
+      backAfterTip = tip
+      backAfter = button
+      return button
+    }()
+    button.frame = CGRect(x: slot.maxX + Metrics.tabPadding, y: slot.minY + Metrics.tabPadding, width: Metrics.leftIconWidth,
+                          height: slot.height - 2 * Metrics.tabPadding)
+    button.isEnabled = shows
+    if backAfterShown != shows {
+      let animation = backAfterShown == nil ? nil : AnimationPolicy.app(.interactiveSpring())
+      backAfterShown = shows
+      TwinLayerMotion.set(button.layer!, "opacity", to: shows ? 1 : 0, animation: animation)
+      TwinLayerMotion.replace(button.layer!, "transform.translation.x", to: shows ? 0 : -10, animation: animation)
+    }
+    return shows ? Metrics.leftIconWidth + Metrics.tabPadding : 0
   }
 
   /// The icon slot's face (`iconSlot`): the favicon gives way to select mode's box, the caret, the way back to the locked
