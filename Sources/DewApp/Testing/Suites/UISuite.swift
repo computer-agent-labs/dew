@@ -959,6 +959,8 @@ final class UISuites: E2ESuiteProvider {
       addSidebarAnimationTests(s)
       // MARK: Closing the shown page shows the next one before the row pass (UISidebarCloseTests.swift)
       addSidebarCloseTests(s)
+      // MARK: Classic sidebar's flip keeps the rows both sidebars have (UISidebarClassicSwitchTests.swift)
+      addSidebarClassicSwitchTests(s)
 
       // MARK: Empty workspace: New Page row + wallpaper from the first frames (UIEmptyWorkspaceTests.swift)
       addEmptyWorkspaceTests(s)

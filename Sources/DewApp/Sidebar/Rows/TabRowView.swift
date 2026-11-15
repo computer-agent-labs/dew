@@ -69,12 +69,15 @@ struct TabRowView: View {
   /// The left third of the pill: the select-box zone (the favicon turns into the grip).
   private var hoveringLeftHalf: Bool { hovered && tab.liveState.sidebarHover == .grip }
   /// The lock shows on a row hovered a moment (to lock it), and on a locked one: always where nothing else says it's
-  /// locked (a page not yet in its place), but above a line (the Locked section, the Side section's
-  /// locked pages) only with the pointer, at once: the place says they're locked, and every row there looks the same.
+  /// locked (a page not yet in its place), but above a line (the Locked section, the Side section's locked pages) only
+  /// with the pointer, at once: the place says they're locked, and every row there looks the same. The switch is read
+  /// from the preferences too, which the row observes: a flip of Classic sidebar keeps the rows' cells
+  /// (`RowUpdate.keep`), so the row draws again for it by itself (`LockedSection.isEnabled` is a plain static, and the
+  /// same by then).
   private var showsLock: Bool {
     if isLongHovered && hovered { return true }
     guard tab.locked else { return false }
-    return hovered || !LockedSection.contains(tab)
+    return hovered || !app.preferences.lockedSectionEnabled || !LockedSection.contains(tab)
   }
 
   /// ✓ shows on a hovered row, unlocked and not being renamed.
