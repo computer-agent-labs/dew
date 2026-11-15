@@ -308,7 +308,9 @@ struct PaneToolbarTint: Equatable {
 
 /// A card's band fill. A new look fades in over the previous one (0.2 s), which stays opaque underneath, so the page never
 /// shows through midway; Reduce Motion switches at once. Only the fill fades, and only within one appearance: the
-/// controls' appearance switches at once, so a band turning from light to dark (or back) switches at once too.
+/// controls' appearance switches at once, so a band turning from light to dark (or back) switches at once too. A change
+/// no one can see (`ToolbarBandFade`: within ΔE76 2, as a busy page's resampled top mostly is) takes the new colour at
+/// once on the layer shown, or is left as drawn under one 8-bit step: no crossfade layer for it.
 /// Core Animation layers: the fade runs in the render server (a SwiftUI animation re-rendered the window's SwiftUI tree
 /// every frame on the main thread, about 5 points of main-thread CPU in the Magic perf churn phases).
 struct ToolbarBandFill: NSViewRepresentable {
