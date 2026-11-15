@@ -47,6 +47,7 @@ constexpr char kMsgContent[] = "dew.content";
 constexpr char kMsgPing[] = "dew.ping";
 constexpr char kMsgShown[] = "dew.shown";
 constexpr char kMsgMediaControl[] = "dew.mediactl";
+constexpr char kMsgNativeFormSignal[] = "dew.nfs";
 
 // Measurement only (renderers get the app's environment): DEW_ENGINE_NO_PAGE_SCRIPTS=1 adds none
 // of Dew's user scripts, focus reports or edit / media / colour observers to pages (the DOM-loaded report, the print
@@ -81,19 +82,55 @@ const bool kNoNativeFormSignal = getenv("DEW_ENGINE_NO_NATIVE_FORM_SIGNAL") != n
 constexpr char kFieldsPrelude[] = "dew-fields";
 
 using NativeFormSignalFn = int (*)(int enable);
+// How the lookup went, for the report to the app (kMsgNativeFormSignal): "found", "off by DEW_ENGINE_NO_NATIVE_FORM_SIGNAL",
+// "no framework image", "dlopen failed: <dlerror>" or "no symbol in <image>: <dlerror>".
+std::string& NativeFormSignalLookup() {
+  static std::string lookup;
+  return lookup;
+}
 NativeFormSignalFn NativeFormSignalExport() {
   static const NativeFormSignalFn fn = []() -> NativeFormSignalFn {
+    std::string& lookup = NativeFormSignalLookup();
     if (kNoNativeFormSignal) {
+      lookup = "off by DEW_ENGINE_NO_NATIVE_FORM_SIGNAL";
       return nullptr;
     }
     // CefScopedLibraryLoader loaded the framework (RTLD_LOCAL): reopen that image under the name dyld knows it by, as
-    // the engine does for the other dew_* exports (DewRequests.mm's FrameworkHandle).
+    // the engine does for the other dew_* exports (DewRequests.mm's FrameworkHandle). Only the framework binary
+    // itself (not a dylib under its Libraries/), and if a no-load reopen gives no handle in this (sandboxed) process, a
+    // plain reopen with the library loader's own flags, which finds the loaded image.
+    lookup = "no framework image";
     for (uint32_t i = 0, n = _dyld_image_count(); i < n; i++) {
       const char* name = _dyld_get_image_name(i);
-      if (name && strstr(name, "/Chromium Embedded Framework.framework/")) {
-        void* handle = dlopen(name, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD);
-        return handle ? reinterpret_cast<NativeFormSignalFn>(dlsym(handle, "dew_native_form_signal_v1")) : nullptr;
+      if (!name) {
+        continue;
       }
+      const char* tail = strstr(name, "/Chromium Embedded Framework.framework/");
+      const size_t len = strlen(name);
+      constexpr char kBinary[] = "/Chromium Embedded Framework";
+      if (!tail || len < sizeof(kBinary) - 1 || strcmp(name + len - (sizeof(kBinary) - 1), kBinary) != 0) {
+        continue;
+      }
+      dlerror();
+      void* handle = dlopen(name, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD);
+      if (!handle) {
+        const char* e = dlerror();
+        lookup = std::string("dlopen(NOLOAD) failed: ") + (e ? e : "?");
+        handle = dlopen(name, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST);
+      }
+      if (!handle) {
+        const char* e = dlerror();
+        lookup += std::string("; dlopen failed: ") + (e ? e : "?");
+        continue;
+      }
+      dlerror();
+      auto found = reinterpret_cast<NativeFormSignalFn>(dlsym(handle, "dew_native_form_signal_v1"));
+      if (found) {
+        lookup = "found";
+        return found;
+      }
+      const char* e = dlerror();
+      lookup = std::string("no symbol in ") + name + ": " + (e ? e : "?");
     }
     return nullptr;
   }();
@@ -1675,6 +1712,13 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
         dew->SetValue("nativeFormSignal", CefV8Value::CreateInt(1),
                       static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTDELETE));
       }
+      // Which link of the native path holds in this renderer, for the app's diagnostics (DewBrowser debugInfo
+      // "nativeFormSignalRenderer"): only for a page running the field scripts, once per main-frame document.
+      if (data != browsers_.end() && frame->IsMain() && UsesFieldWatch(data->second)) {
+        CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(kMsgNativeFormSignal);
+        msg->GetArgumentList()->SetString(0, NativeFormSignalReport(data->second));
+        frame->SendProcessMessage(PID_BROWSER, msg);
+      }
     }
     global->SetValue("dew", dew,
                      static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTENUM |
@@ -1906,6 +1950,22 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   }
 
   bool NativeFormSignalActive(const BrowserData& d) const { return native_form_signal_ == 1 && UsesFieldWatch(d); }
+
+  // "on (flag set)", or why the page's flag isn't set: the export's lookup, the engine's answer, or the switch state.
+  std::string NativeFormSignalReport(const BrowserData& d) {
+    NativeFormSignalFn fn = NativeFormSignalExport();
+    std::string state;
+    if (!fn) {
+      state = "no export: " + NativeFormSignalLookup();
+    } else if (native_form_signal_ == kSignalUnknownVersion) {
+      state = "export answered an unknown version";
+    } else if (native_form_signal_ == 1) {
+      state = UsesFieldWatch(d) ? "on (flag set)" : "on, page without the field scripts";
+    } else {
+      state = native_form_signal_ == 0 ? "switched off" : "never switched on";
+    }
+    return state;
+  }
 
   // CefFrame::GetV8Context() is the frame's main-world context (blink MainWorldScriptContext); CEF exposes no world
   // id, so a context is the main world iff it is that context. During the main world's own creation the context is

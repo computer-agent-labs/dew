@@ -2000,11 +2000,14 @@ extension E2EContext {
     onCleanup { app.runtime.onScriptMessage = forward }
 
     try await waitForJS(browser, "window.__ready === true", timeout: 15)
-    let probe = "JSON.stringify({flag: window.dew && window.dew.nativeFormSignal, stats: window.__dewFields ? window.__dewFields.stats() : null})"
+    let probe = "JSON.stringify({flag: window.dew ? String(window.dew.nativeFormSignal) : 'no window.dew', stats: window.__dewFields ? window.__dewFields.stats() : null})"
     let active = await poll(timeout: 5) {
       (try? await self.js(browser, "!!(window.dew && window.dew.nativeFormSignal === 1 && window.__dewFields && window.__dewFields.stats().native && window.__dewFields.stats().engineWakes > 0)"))?.truthy == true
     }
-    let state = (try? await js(browser, probe))?.string ?? "?"
+    let inPage = (try? await js(browser, probe))?.string ?? "?"
+    // The renderer's own report says which link broke: the export's lookup, the engine's answer, or the switch.
+    let renderer = DewEngineBootstrap.diagnostics(browser)["nativeFormSignalRenderer"] as? String ?? "?"
+    let state = "page \(inPage); renderer: \(renderer.isEmpty ? "no report" : renderer)"
     log("native form signal in the page: \(state)")
     try require(active, "the native path is on in the page (renderer flag, detector on it, an engine wake received)", state)
     return page
