@@ -17,7 +17,7 @@ const DAY = {source: 'ecb', sourceName: 'European Central Bank',
              currencySources: {AED: 'peg:AED', KZT: 'nbk', TWD: 'hmrc'},
              sources: {'peg:AED': {name: 'the Central Bank of the UAE\'s peg of 3.6725 AED to the US dollar', url: 'https://www.centralbank.ae/', cadence: 'fixed', viaEcb: true},
                        nbk: {name: 'the National Bank of Kazakhstan', url: 'https://nationalbank.kz/en/page/data-usage-terms', cadence: 'daily', viaEcb: true},
-                       hmrc: {name: 'HMRC\'s monthly exchange rates (Open Government Licence v3.0)', url: 'https://www.trade-tariff.service.gov.uk/exchange_rates', cadence: 'monthly', viaEcb: false,
+                       hmrc: {name: 'HMRC\'s monthly exchange rates', url: 'https://www.trade-tariff.service.gov.uk/exchange_rates', cadence: 'monthly', viaEcb: false,
                               notice: 'Contains public sector information licensed under the Open Government Licence v3.0.',
                               licenseURL: 'https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/'}},
              sourceTables: {nbk: {base: 'USD', rates: {KZT: 540.2}}, hmrc: {base: 'GBP', rates: {EUR: 1.18, USD: 1.30, TWD: 41.6}}}};

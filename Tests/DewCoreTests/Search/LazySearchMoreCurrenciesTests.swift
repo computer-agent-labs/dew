@@ -21,7 +21,7 @@ final class LazySearchMoreCurrenciesTests: XCTestCase {
       "peg:SAR": .init(name: "the Saudi Central Bank's peg of 3.75 SAR to the US dollar", date: "2026-11-12", cadence: "fixed", viaEcb: true),
       "peg:XOF": .init(name: "the BCEAO's peg of 655.957 XOF to the euro", date: "2026-11-12", cadence: "fixed", viaEcb: false),
       "nbk": .init(name: "the National Bank of Kazakhstan", date: "2026-11-12", cadence: "daily", viaEcb: true),
-      "hmrc": .init(name: "HMRC's monthly exchange rates (Open Government Licence v3.0)", date: "2026-11-01", cadence: "monthly", viaEcb: false,
+      "hmrc": .init(name: "HMRC's monthly exchange rates", date: "2026-11-01", cadence: "monthly", viaEcb: false,
                     notice: "Contains public sector information licensed under the Open Government Licence v3.0.",
                     licenseURL: "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"),
     ],
@@ -32,7 +32,7 @@ final class LazySearchMoreCurrenciesTests: XCTestCase {
     ])
   /// 12 November 2026, 18:00 UTC.
   private let now = Date(timeIntervalSince1970: 1_794_506_400)
-  private let hmrc = "HMRC's monthly exchange rates (Open Government Licence v3.0), November 1, 2026"
+  private let hmrc = "HMRC's monthly exchange rates, November 1, 2026"
   /// OGL v3.0's statement, after the sources (HMRC gives none of its own).
   private let ogl = ". Contains public sector information licensed under the Open Government Licence v3.0"
 
