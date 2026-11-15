@@ -304,6 +304,58 @@ extension UISuites {
         app.sidebar.renamingTabID == nil && tab.overriddenTitle == "Clicked away"
       }
     }
+
+    // Speed: hovering Clean up (Clear) strikes through the pages it would close, and only those
+    // rows read the hover (`TabRowView.struckByCleanUp`): the locked rows above the line don't redraw on each hover in and
+    // out. Counts the row views laid out per hover change (`SidebarCellCounters.distinct`). With
+    // `DEW_CLEANUP_HOVER_ALL_ROWS=1` every row reads it as before: the counts are logged, not checked.
+    s.test("sidebar: hovering Clean up redraws only the rows it would clear", requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      await ctx.lockedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let names = ["a", "b", "c", "d", "e", "f", "g", "h"]
+      let t = try await ctx.workspace(d, "Clear hover", tree: names.map { ($0, []) })
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: t.ws) }
+      let ws = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      // Six locked (above the line), two left for Clear.
+      for name in names.prefix(6) {
+        let tab = try ctx.unwrap(UUID(uuidString: t[name]).flatMap { app.library.tab(withID: $0) }, "page \(name)")
+        if !tab.locked { app.actions.toggleLock(tab, notify: false) }
+      }
+      try await ctx.waitUntil("six pages locked above the line", timeout: 3) {
+        ws.tabs.filter { $0.locked }.count >= 6 && LockedSection.clearTargets(in: ws).count >= 2
+      }
+      let targets = LockedSection.clearTargets(in: ws).count
+      let rows = ws.tabs.filter { !$0.liveState.pendingDeletion }.count
+      // No row hovered: the pointer is over the page, off the sidebar.
+      let content = try ctx.unwrap(w.contentView, "content view")
+      await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
+      await ctx.sleep(0.5)
+      app.sidebar.hoveringCleanUp = false
+      ctx.onCleanup {
+        app.sidebar.hoveringCleanUp = false
+        SidebarCellCounters.distinct = nil
+      }
+      let oldArm = TabRowView.cleanUpHoverAllRows
+      var laidOut: [Double] = []
+      for round in 0..<3 {
+        for on in [true, false] {
+          await ctx.sleep(0.3)   // the list settled
+          SidebarCellCounters.distinct = []
+          app.sidebar.hoveringCleanUp = on
+          await ctx.sleep(0.2)   // a few frames: every row the change reached has laid out
+          let n = SidebarCellCounters.distinct?.count ?? 0
+          SidebarCellCounters.distinct = nil
+          laidOut.append(Double(n))
+          if on && round == 0 { ctx.capture(w, "clean-up-hovered") }
+          ctx.log("Clean up hover \(on ? "in" : "out") \(round): \(n) row views laid out (\(targets) clear targets, \(rows) pages)")
+          // The rows Clear closes, and one spare for the line's own row (Tidy and Clear).
+          if !oldArm { ctx.expect(n <= targets + 1, "only the rows Clear would close redraw", "\(n) laid out, \(targets) targets") }
+        }
+      }
+      ctx.metric("ui.sidebar.cleanup_hover.rows_laid_out", samples: laidOut, unit: "rows")
+      ctx.expect(!app.sidebar.hoveringCleanUp, "the hover ends")
+    }
   }
 }
 
