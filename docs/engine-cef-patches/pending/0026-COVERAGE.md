@@ -1,8 +1,8 @@
 # 0026 native form signal: coverage map
 
-Read from Chromium 156.0.8078.80 (`fb096c00`, sparse clone of the tag) and CEF `cf671c0` (branch 8078). Dew side: design B,
-`origin/perf/shared-field-watch-nogap` at `61f438f92` (`FieldDetector.swift`, `PasswordsPageScript.swift`,
-`AutofillPageScript.swift`, and their two DOM test files). Nothing here was built or run.
+Read from Chromium 156.0.8078.80 (`fb096c00`, sparse clone of the tag) and CEF `cf671c0` (branch 8078). Dew side: design B
+(`FieldDetector.swift`, `PasswordsPageScript.swift`, `AutofillPageScript.swift`, and their two DOM test files). The map itself was read, not run. The patch was later built
+into the measurement engine E26 (release engine + 0026), where the `cmd/passwords (0026 native signal)` E2Es pass.
 
 ## Verdict
 
@@ -129,8 +129,8 @@ are not part of the watch and stay as they are.
 | `testBothScriptsInEitherOrderFindLateFields` | late login, both orders | `kAdd` (form) |
 | `testAStepFocusedWhileTheWatchRestsIsSavedAtOnceWhenTakenAway` | focused step taken away, < 50 ms | focus → watched → eager observer; `kRemove` too |
 | `testALateSignInRightAfterAChangeIsFoundAtOnce` | late login < 50 ms after drawing | `kAdd` (form); the wake is the next task |
-| `testASignInShownAndHiddenWithin100msStillLightsTheKeyButton` | login present for 30 ms, never focused | `kAdd` → wake runs before the 30 ms timer (assumes no long task in between) |
-| `testASelfFilledFormTakenAwayWithin100msStillAsksToSave` | page fills and removes within 30 ms | `kAdd` → wake → `watch()` makes the script eager → observer attached before the removal; `kRemove` as a second chance (the detached fields keep their values) |
+| `testASignInShownAndHiddenWithin100msStillLightsTheKeyButton` | login present for 30 ms, never focused | `kAdd` → wake runs before the 30 ms timer (assumes no long task in between). Accepted limit: the wake is a task, not B's microtask, so a sign-in drawn and taken away before it runs (a task queued ahead of it) is missed where B saw it |
+| `testASelfFilledFormTakenAwayWithin100msStillAsksToSave` | page fills and removes within 30 ms | `kAdd` → wake → `watch()` makes the script eager → observer attached before the removal |
 
 ### `AutofillPageScriptDOMTests.swift`
 
@@ -182,22 +182,26 @@ are not part of the watch and stay as they are.
   `Document::DidChangeFormRelatedElementDynamically(kReassociate)` when a box becomes a password box. It is left out of
   this draft because it would also make Chrome's own agent re-extract forms, so Chrome's own behaviour changes, even with
   the signal off.
-- **K2 (login shown later).** Keep today's eager `childList` observer only while the frame has an `input[type=password]`
-  that isn't watched (hidden, or not a login yet, e.g. a card's security code box). That is the only state in which B's
-  rescan-at-the-next-change can find anything. Pages with no password box (Speedometer) never attach it.
+- **K2 (login shown later).** Keep today's eager `childList` observer while the frame has any `input[type=password]`
+  (watched or not: hidden, not a login yet, e.g. a card's security code box) or a watched field. Only an unwatched box
+  needs it (B's rescan-at-the-next-change can find nothing else); a watched one keeps it under the eager rule anyway. So
+  a page with a hidden sign-in dialog keeps the observer for its life, with no saving there. Pages with no password box
+  (Speedometer) never attach it.
 - The address / card script needs no keeper in the app. Its hidden-then-shown fields are found only when an input or
   select is added, both in B with the login script running and natively. Its "rest, then rescan at the next change" path
   exists only without the login script, which the app never registers.
 
-## Script-side changes needed (a later step; not done here)
+## Script-side changes (the plan as drafted, with what changed)
 
-1. **Helper** (`Sources/Helper/helper_app.mm`): in the renderer, before any page (e.g. `OnWebKitInitialized`),
-   `dlsym(RTLD_DEFAULT, "dew_native_form_signal_v1")`. If it is found, call it with 1 while Dew's login scripts are
-   registered and with 0 otherwise (another password manager is the default). Expose a read-only
+1. **Helper** (`Sources/Helper/helper_app.mm`): in the renderer, look up `dew_native_form_signal_v1` in the CEF
+   framework binary itself (not `RTLD_DEFAULT`, and not the first framework image: in a helper the framework's
+   `libcef_sandbox.dylib` comes first). Call it with 1 while a page in the renderer runs or ran Dew's field scripts and
+   with 0 once all such pages are gone (another password manager is the default). Expose a read-only
    `window.dew.nativeFormSignal = 1` in each main world before the user scripts, only when the call answered 1.
 2. **`FieldDetector`**: take `NATIVE = window.dew && window.dew.nativeFormSignal === 1` at document start. Add
    `engineWake` to the frozen `__dewFields`. While the page-wide observer is attached it does nothing, because the
-   observer delivers. Otherwise it ticks every subscriber once with an "engine" marker (not `null`: it means a form, input
+   observer delivers (as built it ticks then too: the observer may have been attached after the change). Otherwise it
+   ticks every subscriber once with an "engine" marker (not `null`: it means a form, input
    or select changed). With `NATIVE`, `watch()` attaches the `childList` observer only while some subscriber is eager,
    and drops it when none is. Today's rest logic stays on the old path.
 3. **Login script**: with `NATIVE`, `eager()` is true while a field is watched or while K2's condition holds. Call

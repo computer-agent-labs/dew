@@ -508,6 +508,30 @@ final class AutofillPageScriptDOMTests: XCTestCase {
     }
   }
 
+  /// Patch 0026's native path: card fields added in the same task as a change that makes the login script eager (here a
+  /// box turned into a password box, K1) are still announced. The page-wide observer attached after they were added has
+  /// no record of them, so the engine's wake for them still ticks the watch.
+  func testTheNativePathAnnouncesCardFieldsAddedAsTheWatchAttaches() async throws {
+    for order in [Scripts.passwordsThenAutofill, .autofillThenPasswords] {
+      try await load("""
+        <form id="login" action="javascript:void(0)">
+          <input id="u" name="username" autocomplete="username" \(Self.style)><input id="p" name="password" \(Self.style)>
+        </form>
+        <div id="m"></div>
+        """, scripts: order, native: true)
+      try await Task.sleep(for: .milliseconds(150))
+      let idle = try await js("JSON.stringify(window.__dewFields.stats())") as? String
+      XCTAssertEqual(idle?.contains("\"observing\":false"), true, "idle before (\(order)): \(idle ?? "nil")")
+      try await js("""
+        document.getElementById('m').innerHTML = "<input autocomplete='cc-number' \(Self.style)><input autocomplete='cc-exp' \(Self.style)>";
+        document.getElementById('p').type = 'password'; 0
+        """)
+      try await until(timeout: 3) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
+      let after = try await js("JSON.stringify(window.__dewFields.stats())") as? String
+      XCTAssertEqual(after?.contains("\"observing\":true"), true, "the login script watches the box (\(order)): \(after ?? "nil")")
+    }
+  }
+
   /// Card fields that were there but hidden are announced once shown, when the page next adds a field of any kind (here a
   /// checkbox), as today.
   func testHiddenCardFieldsAreAnnouncedWhenAFieldIsAddedLater() async throws {

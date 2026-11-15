@@ -7,8 +7,8 @@ so releases go out without it. The app must fall back when the patch's exports a
 Waiting now: `0006-webauthn-embedder-window.patch` (system passkeys): the passkey sheet gets the window that holds
 the page. It is here so system passkeys land on 156; it was ported and compiled with the switch to 156.
 
-Drafted, not on main, never built: `0026-native-form-signal.patch`, for a measurement engine only. When Dew's
-renderer-side app turns it on, Chrome's
+Drafted, not on main, built only into the measurement engine E26 (release engine + 0026): `0026-native-form-signal.patch`,
+for a measurement engine only. When Dew's renderer-side app turns it on, Chrome's
 `AutofillAgent` (the frame's `WebAutofillClient` in CEF's Chrome runtime) handles Blink's
 `DidChangeFormRelatedElementDynamically` for a form, an `<input>` or a `<select>` (`kAdd`, `kRemove`, `kReassociate`;
 `kHide` is ignored) ahead of Chrome's own filters. It sets a per-frame bit and, if none is pending, posts one
@@ -25,8 +25,10 @@ Dew's side: the helper looks the export up in
 the renderer and turns the signal on while a page there runs the field scripts, sets `window.dew.nativeFormSignal = 1`
 in those pages' main worlds, and `debugInfo` reports `nativeFormSignal` (the export is there) and `nativeFormSignalOff`
 (`DEW_ENGINE_NO_NATIVE_FORM_SIGNAL=1`). The detector's watch then drops the page-wide observer while no subscriber is
-eager, and the login script keeps K1 and K2. The `passwords (0026 native signal)` E2Es in the `cmd` suite are its gate;
-they are ENV-blocked on an engine without 0026.
+eager, and the login script keeps K1 and K2. The signal stays on in a renderer while a page there runs or ran the field
+scripts (its loaded documents keep their native watch after Dew Keychain is switched off); frames there without the
+scripts get a no-op script run per batch of form changes. The `passwords (0026 native signal)` E2Es in the `cmd` suite
+are its gate; they are ENV-blocked on an engine without 0026.
 
 Before that: 0011, 0012, 0013, 0014, 0016, 0017, 0018, 0019, 0020 and 0021 waited here (from 2026-11-04 on) and moved
 to the top level together on 2026-11-11, with the official 156 engine that holds them (see `../README.md`). 0015

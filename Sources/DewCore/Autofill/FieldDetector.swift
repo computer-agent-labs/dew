@@ -49,7 +49,7 @@ import Foundation
 /// The native path (Chromium patch 0026, `docs/engine-cef-patches/pending/0026-COVERAGE.md`): when the
 /// renderer sets `window.dew.nativeFormSignal = 1` before the scripts, Blink's form signal makes the engine call
 /// `engineWake()` once per frame per batch of changes, from a posted task. The page-wide observer is then attached only
-/// while a subscriber is eager (there is no rest timer), and while it isn't, `engineWake()` ticks every subscriber with
+/// while a subscriber is eager (there is no rest timer), and `engineWake()` ticks every subscriber with
 /// `ENGINE`, meaning a form, input or select was added, moved, re-associated or taken away. One wake also runs after
 /// the page's own DOMContentLoaded handlers. The login script is eager only while it watches a field, or while the
 /// frame has a password box it doesn't watch (a sign-in shown later), and keeps its own narrow `type` observer for a
@@ -847,9 +847,9 @@ extension FieldDetector {
     if (anyEager()) attach(); else detach();
   }
   // A tick with the engine's marker, standing for "a form, input or select changed" (not a record list, not the
-  // rest's null). The observer, when attached, already delivers every change.
+  // rest's null). Also while the observer is attached: it may have been attached after the change the wake is for (a
+  // field focused in the same task as card fields added), and then has no record of it.
   function wakeAll() {
-    if (attached) return;
     tickAll(ENGINE);
     settle();
   }

@@ -173,6 +173,9 @@ struct BrowserData {
   std::string popup_target_title;
   // Whether Dew shows the page (the print hold): -1 not told (Chromium's visibilityState decides), 0 / 1.
   int shown = -1;
+  // Patch 0026: this page ran the field scripts at some point. Its documents loaded then keep their native-path watch
+  // after the scripts are taken away (Dew Keychain switched off), so the renderer's signal stays on for them.
+  bool field_watch = false;
 };
 
 std::vector<UserScript> ParseScripts(CefRefPtr<CefListValue> list) {
@@ -1932,19 +1935,17 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     return false;
   }
 
-  // The signal is process-wide in the engine: on while a page in this renderer runs the field scripts (Dew Keychain is
-  // the password manager), off once none does, so a renderer with only other pages posts no wakes.
+  // The signal is process-wide in the engine: on while a page in this renderer runs or ran the field scripts (Dew
+  // Keychain is the password manager), off once all of them are gone, so a renderer with only other pages posts no wakes.
   void UpdateNativeFormSignal() {
     NativeFormSignalFn fn = NativeFormSignalExport();
     if (!fn || native_form_signal_ == kSignalUnknownVersion) {
       return;
     }
     bool wanted = false;
-    for (const auto& entry : browsers_) {
-      if (UsesFieldWatch(entry.second)) {
-        wanted = true;
-        break;
-      }
+    for (auto& entry : browsers_) {
+      entry.second.field_watch = entry.second.field_watch || UsesFieldWatch(entry.second);
+      wanted = wanted || entry.second.field_watch;
     }
     const int state = wanted ? 1 : 0;
     if (state == native_form_signal_) {
