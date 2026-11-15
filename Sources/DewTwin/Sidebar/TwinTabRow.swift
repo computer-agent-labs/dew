@@ -439,6 +439,9 @@ final class TwinTabRow: NSView {
 
   /// What the row last drew, which its next layout animates from: gone, so the next one is drawn as it is, at once.
   private func forgetShownState() {
+    laidOutDepth = nil
+    dotsHide?.cancel()
+    dotsHide = nil
     shownActions = [:]
     for work in actionHides.values { work.cancel() }
     actionHides = [:]
@@ -762,6 +765,15 @@ final class TwinTabRow: NSView {
     let appearance = effectiveAppearance
     // A dragged row in a slot takes the slot's depth.
     let subTab = shownIsSubTab
+    // `TabRowCell`'s `.animationWrapper(.easeInOut(duration: 0.1), value: isSub)`: a depth change in place (the drag slot
+    // crossing between page and sub-page, Indent, Remove indent) slides the row's insides; another page or section in the
+    // cell (`.transaction(value: rowID)`) takes its depth at once.
+    let depth = DepthKey(tab: ObjectIdentifier(tab), section: section, subTab: subTab)
+    let depthMotion = laidOutDepth.map { $0.tab == depth.tab && $0.section == depth.section && $0.subTab != depth.subTab } == true
+      ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil
+    laidOutDepth = depth
+    let beforeDepth = depthMotion == nil ? nil : depthSnapshot()
+    defer { if let beforeDepth, let depthMotion { slideDepth(from: beforeDepth, motion: depthMotion) } }
     let leading: CGFloat = subTab ? Metrics.leftIconWidth + Metrics.tabPadding : 0
     // The pill: 2 pt inside the 40 pt row, 36 pt tall.
     let pillRect = CGRect(x: leading, y: 2, width: max(0, bounds.width - leading), height: Metrics.tabPillHeight)
@@ -816,7 +828,7 @@ final class TwinTabRow: NSView {
     flipSlot(to: face)
     // The caret holds the slot on a locked page with sub-pages: the way back to its locked page comes after it.
     let afterWidth = layoutBackAfter(shows: !dragged && face == .caret && hovered && shown.backToLocked, slot: slot)
-    layoutSubTabDots(appearance: appearance)
+    layoutSubTabDots(appearance: appearance, motion: depthMotion)
     lock.isHidden = true  // the lock is the hover's button now (`LockToggle`)
     trackLongHover()
     let lockWidth = dragged ? 0 : layoutActions(pillRect: pillRect)
@@ -960,9 +972,31 @@ final class TwinTabRow: NSView {
   /// `SubTabIndicator`: five rows of 2 pt dots 2 pt apart (18 pt square) centred in the 25 pt slot 5 pt in: one dot above
   /// the middle column, then the middle two of the row below and, while the row is the active one, a third; the accent
   /// (opaque) when active, else primary; 35 % unless active or hovered.
-  private func layoutSubTabDots(appearance: NSAppearance) {
-    subTabDots.isHidden = !shownIsSubTab
-    guard shownIsSubTab else { return }
+  ///
+  /// It comes and goes with the depth's slide as today's `if isSubTab` (its default `.opacity` transition on the 0.1 s
+  /// ease), and at once otherwise.
+  private func layoutSubTabDots(appearance: NSAppearance, motion: Animation?) {
+    guard shownIsSubTab else {
+      if let motion, !subTabDots.isHidden {
+        // Fades where it was, then goes.
+        TwinLayerMotion.set(subTabDots, "opacity", to: 0, animation: motion)
+        dotsHide?.cancel()
+        let hide = DispatchWorkItem { [weak self] in
+          guard let self, !self.shownIsSubTab else { return }
+          self.subTabDots.isHidden = true
+          self.dotsHide = nil
+        }
+        dotsHide = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration, execute: hide)
+      } else if dotsHide == nil {
+        subTabDots.isHidden = true
+      }
+      return
+    }
+    dotsHide?.cancel()
+    dotsHide = nil
+    let appearing = subTabDots.isHidden || subTabDots.opacity == 0
+    subTabDots.isHidden = false
     let active = shown.activeInList
     let origin = CGPoint(x: Metrics.tabPadding + (Metrics.leftIconWidth - 18) / 2, y: (bounds.height - 18) / 2)
     let path = CGMutablePath()
@@ -974,7 +1008,68 @@ final class TwinTabRow: NSView {
     subTabDots.frame = bounds
     subTabDots.path = path
     subTabDots.fillColor = (active ? shown.tabColor(opaque: true) : NSColor.labelColor).cgColor(in: appearance)
-    subTabDots.opacity = active || hovered ? 1 : 0.35
+    let opacity: CGFloat = active || hovered ? 1 : 0.35
+    if appearing, motion != nil {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      subTabDots.opacity = 0
+      CATransaction.commit()
+    }
+    TwinLayerMotion.set(subTabDots, "opacity", to: opacity, animation: appearing ? motion : nil)
+  }
+
+  /// Hides the dots once their fade out has run (a depth change in place).
+  private var dotsHide: DispatchWorkItem?
+
+  /// The page, section and depth the row was last laid out at: the depth's slide runs when only the depth changed.
+  private struct DepthKey {
+    var tab: ObjectIdentifier
+    var section: TabListSection
+    var subTab: Bool
+  }
+  private var laidOutDepth: DepthKey?
+
+  /// Where the row's parts were before a depth change's layout: their frames, and the drag outline's path.
+  private struct DepthSnapshot {
+    var frames: [(layer: CALayer, frame: CGRect)]
+    var outline: CGPath?
+  }
+
+  private func depthSnapshot() -> DepthSnapshot {
+    let parts = (layer?.sublayers ?? []).filter { $0 !== subTabDots && $0 !== dropOutline }
+    return DepthSnapshot(frames: parts.map { ($0, $0.frame) }, outline: dropOutline.path)
+  }
+
+  /// The depth's slide, from where each part was to where the layout put it (the model is there already). The pill's own
+  /// layers (the fill, the emboss) move and resize on the curve as SwiftUI's frames do; a view's layer (the favicon, the
+  /// title, the slot's buttons) and a picture of its own size slide by their leading edge and take their new size at once,
+  /// as SwiftUI's text is never stretched; the drag outline's path moves with the pill.
+  private func slideDepth(from before: DepthSnapshot, motion: Animation) {
+    for (part, old) in before.frames where part.superlayer === layer && !part.isHidden {
+      let new = part.frame
+      guard new != old, old.width > 0 || old.height > 0 else { continue }
+      if part.delegate is NSView || old.size == new.size {
+        let delta = CGPoint(x: old.minX - new.minX, y: old.minY - new.minY)
+        guard delta != .zero, let slide = motion.caAnimation(keyPath: "position") as? CABasicAnimation else { continue }
+        slide.fromValue = NSValue(point: delta)
+        slide.toValue = NSValue(point: .zero)
+        slide.isAdditive = true
+        part.add(slide, forKey: "twin.depth.position")
+      } else {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        part.frame = old
+        CATransaction.commit()
+        TwinLayerMotion.set(part, frame: new, animation: motion)
+      }
+    }
+    if let old = before.outline, let new = dropOutline.path, !dropOutline.isHidden, old != new {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      dropOutline.path = old
+      CATransaction.commit()
+      TwinLayerMotion.set(dropOutline, path: new, animation: motion)
+    }
   }
 
   /// The ← after the slot (`BackToLockedURLButton` beside the caret), made the first time it shows.
