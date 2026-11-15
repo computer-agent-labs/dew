@@ -1,0 +1,114 @@
+import AppKit
+import DewCore
+
+/// Launch work the first picture and the first key don't need waits until the window's first frame is
+/// committed (`LaunchAfterShow`; launch split 2026-11-15: ~82 ms ran after the show in the same turn). What stays in the
+/// turn: activation, the person's own command shortcuts, links from other apps that came during the launch.
+/// `DEW_AFTER_SHOW_SAME_TURN=1` (and `DEW_LAUNCH_FRAME_OLD=1`, the lane's ladder) runs everything in the turn, in the
+/// old order, which these tests expect to see in that arm.
+///
+/// The input tests need their launch switches (`E2ELaunchInputs`) and skip without them:
+///   ui/after show: ⌘T*      --e2e-launch-new-tab --e2e-launch-type=dew
+///   ui/after show: a key*   --e2e-launch-type=x
+///   ui/after show: a link*  --e2e-launch-url=/nav/a.html
+///   ui/after show: dew*     --e2e-launch-dew-open=/nav/b.html
+extension UISuites {
+  func addLaunchAfterShowTests(_ s: E2ESuite) {
+    /// The steps' names in the old order (in the turn, after the show).
+    let oldOrder = ["updates", "commandLine", "pageTweaks", "userCommands", "activate", "scenarios", "pendingURLs",
+                    "resumeImports", "permissionGuide"]
+    let inTurn: Set<String> = ["userCommands", "activate", "pendingURLs"]
+
+    /// A page with a browser at `url` (same host and path), in any window or a mini-window.
+    @MainActor func page(at url: URL, _ app: AppState) -> BrowserTab? {
+      app.runtime.tabIDsWithBrowsers.lazy.compactMap { app.runtime.anyTab(withID: $0) }
+        .first { $0.url?.host == url.host && $0.url?.path == url.path }
+    }
+
+    s.test("after show: the launch's later steps waited for the window's first frame, ran once and did their part",
+           timeout: 30, requires: [.shellDriver]) { ctx in
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let report = try ctx.unwrap(LaunchAfterShow.launch, "the launch's later steps ran")
+      let names = report.steps.map { $0.name.replacingOccurrences(of: " (in the turn)", with: "") }
+      ctx.log("steps: " + report.steps.map { "\($0.name) \(String(format: "%.1f", $0.ms)) ms" }.joined(separator: ", "))
+      if let scheduled = report.scheduledAt, let ran = report.ranAt {
+        ctx.log("ran \(String(format: "%.1f", (ran - scheduled) * 1000)) ms after the show's turn scheduled them (\(report.trigger?.rawValue ?? "?"))")
+      }
+      if LaunchAfterShow.sameTurn {
+        ctx.expect(!report.deferred && report.trigger == .sameTurn, "kill switch: in the turn", report.trigger?.rawValue ?? "none")
+        ctx.expectEqual(names, oldOrder, "kill switch: the old order")
+      } else {
+        ctx.expect(report.deferred && report.trigger == .commit, "after the first commit", report.trigger?.rawValue ?? "none")
+        ctx.expectEqual(Set(names), Set(oldOrder), "every step ran, once")
+        ctx.expectEqual(names.count, oldOrder.count, "no step twice")
+        ctx.expectEqual(Array(names.prefix(inTurn.count)).sorted(), inTurn.sorted(), "activation, own shortcuts and links first, in the turn")
+        ctx.expectEqual(names.filter { !inTurn.contains($0) }, oldOrder.filter { !inTurn.contains($0) }, "the others in their old order")
+        ctx.expect(report.steps.filter { inTurn.contains($0.name.replacingOccurrences(of: " (in the turn)", with: "")) }
+                     .allSatisfy { $0.name.hasSuffix("(in the turn)") }, "the kept ones are marked as run in the turn")
+      }
+      // What the moved steps are for.
+      ctx.expect(delegate.dewCommands != nil, "the dew commands are made")
+      if delegate.services?.defaults.bool(forKey: Preferences.Keys.allowCommandLineControl) == true {
+        try await ctx.waitUntil("the dew socket listens", timeout: 5) { delegate.services?.commandLine?.isListening == true }
+      }
+      if AppUpdater.disabledReason() == nil { ctx.expect(delegate.updater != nil, "updates started") }
+    }
+
+    s.test("after show: ⌘T and text typed as the window first shows reach Lazy Search", timeout: 30,
+           requires: [.shellDriver, .commandDriver, .foreground]) { ctx in
+      guard let keys = E2ELaunchInputs.keys, keys.newTab else { try ctx.skip("needs --e2e-launch-new-tab --e2e-launch-type=<text>") }
+      let (_, w) = try await ctx.shell()
+      let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      ctx.log("posted to window \(keys.windowNumber) (main \(w.windowNumber)); later steps had run: \(keys.afterShowHadRun)")
+      ctx.log("key-downs: " + E2ELaunchInputs.keyDowns.map { "\($0.characters) → \($0.windowNumber) \($0.firstResponder) ran:\($0.afterShowHadRun)" }
+        .joined(separator: "; "))
+      ctx.expectEqual(keys.windowNumber, w.windowNumber, "posted to the main window")
+      if !LaunchAfterShow.sameTurn { ctx.expect(!keys.afterShowHadRun, "posted before the later steps ran (as the window first shows)") }
+      try await ctx.waitUntil("Lazy Search is open", timeout: 5) { c.e2eIsCommandBarOpen }
+      try await ctx.waitUntil("its field has the text typed", timeout: 5) { c.e2eCommandBarText == keys.text }
+      ctx.expectEqual(c.e2eCommandBarText, keys.text, "every key typed is in the field, in order")
+    }
+
+    s.test("after show: a key typed as the window first shows reaches the page's view in the main window", timeout: 30,
+           requires: [.shellDriver, .foreground]) { ctx in
+      guard let keys = E2ELaunchInputs.keys, !keys.newTab, let first = keys.text.first else {
+        try ctx.skip("needs --e2e-launch-type=<text> (no --e2e-launch-new-tab)")
+      }
+      let (_, w) = try await ctx.shell()
+      try await ctx.waitUntil("the key was dispatched", timeout: 5) { !E2ELaunchInputs.keyDowns.isEmpty }
+      let down = try ctx.unwrap(E2ELaunchInputs.keyDowns.first, "first key-down")
+      ctx.log("first key-down: \(down.characters) → window \(down.windowNumber), first responder \(down.firstResponder), later steps had run: \(down.afterShowHadRun)")
+      ctx.expectEqual(down.characters, String(first), "the key typed")
+      ctx.expectEqual(down.windowNumber, w.windowNumber, "to the main window")
+      ctx.expect(w.isKeyWindow || E2EBackground.enabled, "the main window is key")
+      ctx.expect(down.firstResponder != "none" && down.firstResponder != String(describing: type(of: w)),
+                 "a view in the window has the keyboard (the page's, or a field)", down.firstResponder)
+    }
+
+    s.test("after show: a link from another app during the launch opens, and the first window shows it", timeout: 40,
+           requires: [.shellDriver, .fixtures]) { ctx in
+      guard let url = E2ELaunchInputs.url else { try ctx.skip("needs --e2e-launch-url=<url or /fixture path>") }
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      ctx.expect(delegate.pendingURLs.isEmpty, "no link left waiting")
+      try await ctx.waitUntil("a page at the link", timeout: 15) { page(at: url, app) != nil }
+      let tab = try ctx.unwrap(page(at: url, app), "the link's page")
+      let focused = app.focusedTab?.id == tab.id
+      let inMini = d.e2eMiniWindow(tabID: tab.id.uuidString) != nil
+      ctx.log("the link's page: focused in the main window \(focused), in a mini-window \(inMini)")
+      ctx.expect(focused || inMini, "the link is what's in front (the main window's page, or its mini-window)")
+    }
+
+    s.test("after show: dew open, started as Dew launches, waits for the socket and opens the page", timeout: 60,
+           requires: [.shellDriver, .fixtures]) { ctx in
+      guard E2ELaunchInputs.dewOpen != nil else { try ctx.skip("needs --e2e-launch-dew-open=<url or /fixture path>") }
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      try await ctx.waitUntil("dew open is done", timeout: 45) { E2ELaunchInputs.dewOpen?.status != nil }
+      let run = try ctx.unwrap(E2ELaunchInputs.dewOpen, "dew open")
+      ctx.expectEqual(run.status, 0, "dew open succeeded (\(run.stderr))")
+      try await ctx.waitUntil("a page at its address", timeout: 15) { page(at: run.url, app) != nil }
+    }
+  }
+}

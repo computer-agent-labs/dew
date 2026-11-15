@@ -1169,6 +1169,8 @@ final class UISuites: E2ESuiteProvider {
       addWindowsTests(s)
       // MARK: A window takes its frame before its content is laid out (UILaunchFrameTests.swift)
       addLaunchFrameTests(s)
+      // MARK: Launch work the first picture doesn't need waits until it's drawn (UILaunchAfterShowTests.swift)
+      addLaunchAfterShowTests(s)
       // MARK: A Dock click keeps the window that was in front (UIDockReopenTests.swift)
       addDockReopenTests(s)
       // MARK: A closed window's pages are freed, with their processes (UIClosedWindowMemoryTests.swift)

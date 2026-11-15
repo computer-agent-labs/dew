@@ -40,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var reopensAfterQuit = false
   /// Automatic updates (published builds only), kept across account switches.
   var updater: AppUpdater?
+  /// The launch's steps that wait for the window's first frame (`LaunchAfterShow`), until they've run.
+  var afterShow: LaunchAfterShow?
   /// Another account's data is being opened in place (`switchAccountData`): windows closing don't quit the app, and
   /// links from other apps wait.
   var isSwitchingAccountData = false
@@ -193,46 +195,76 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         signInIntro?.onFinished = { [weak self] in self?.signInIntro = nil }
         controller.showAndRestoreFullScreen()
       }
+      // What the first picture and the first key don't need waits until the window's first frame is committed
+      // (`LaunchAfterShow`; at a launch only, and not with `DEW_AFTER_SHOW_SAME_TURN=1`). The PR has the table of
+      // what moved and why the rest stays.
+      let later = LaunchAfterShow(deferred: firstLaunch)
+      afterShow = later
       if firstLaunch {
-        startUpdates(app: app)
+        later.add("updates") { [weak self, weak app] in if let app { self?.startUpdates(app: app) } }
       } else {
         attachUpdater(to: app)
       }
-      // The `dew` tool's socket answers for the open data's services (stopped with them at a switch).
-      startCommandLineControl(services: services)
-      // After the passwords' and Dew Agent' load hooks, which it chains.
-      services.pageTweaks.install()
-      // The person's own commands' shortcuts (command tweaks).
-      UserCommands.follow(services.library, env: commands.env)
+      // The `dew` tool's socket answers for the open data's services (stopped with them at a switch). `dew` waits for it
+      // (45 s after starting Dew, `DewTarget`).
+      later.add("commandLine") { [weak self, weak services] in if let services { self?.startCommandLineControl(services: services) } }
+      // After the passwords' and Dew Agent' load hooks, which it chains. Loads report back through the engine in later
+      // turns, and a page's tweaks are sent again once it has loaded (`PageTweakRuntime.documentLoaded`).
+      later.add("pageTweaks") { [weak services] in services?.pageTweaks.install() }
+      // In the turn: the person's own commands' shortcuts (command tweaks), for a first key that is one; the shortcut
+      // pipeline's monitor sees a key before anything could run these.
+      later.inTurn("userCommands") { [weak services, weak commands] in
+        if let services, let commands { UserCommands.follow(services.library, env: commands.env) }
+      }
       guard firstLaunch else {
+        later.schedule()
         for url in pendingURLs { open(url) }
         pendingURLs = []
         if app.onboarding == nil { importer?.resumePendingImport() }
         importer?.resumeExtensionInstalls()
         return
       }
-      if !AppActivation.startedInBackground { AppActivation.activate() }
-      if let window = controller.window { UIScenarios.run(app: app, window: window, options: options) }
-      if let path = options.passthroughSwitches["ui-import-legacy"].flatMap({ $0 }) {
-        LegacyImportFlow.run(app: app, storeURL: URL(fileURLWithPath: path))
-      } else if let spec = options.passthroughSwitches["ui-import-browser"].flatMap({ $0 }), let importer {
-        ImportScriptedRun.run(spec: spec, importer: importer, app: app, reportDirectory: options.dataDirectory,
-                              noPrompt: options.passthroughSwitches.keys.contains("ui-import-browser-no-prompt"),
-                              openOnly: options.passthroughSwitches.keys.contains("ui-import-browser-open-only"),
-                              profileFolder: options.passthroughSwitches["ui-import-browser-profile"].flatMap { $0 },
-                              home: options.passthroughSwitches["ui-import-browser-home"].flatMap { $0 },
-                              allowMore: options.passthroughSwitches.keys.contains("ui-import-browser-allow-more"),
-                              quitWhenDone: options.passthroughSwitches.keys.contains("ui-import-browser-quit"))
-      } else if let path = options.passthroughSwitches["ui-import-legacy-cookies"].flatMap({ $0 }) {
-        LegacyImportFlow.runCookiesOnly(containerDataDirectory: URL(fileURLWithPath: (path as NSString).expandingTildeInPath),
-                                        app: app, userDataDirectory: options.dataDirectory,
-                                        quitWhenDone: options.passthroughSwitches.keys.contains("ui-import-legacy-cookies-quit"))
+      // In the turn (`inTurn`; with the kill switch, in the old order with the rest): the window is in front and key for
+      // the first typed key.
+      later.inTurn("activate") { if !AppActivation.startedInBackground { AppActivation.activate() } }
+      // Scripted runs (test and dev switches only).
+      later.add("scenarios") { [weak self, weak app, weak controller] in
+        guard let self, let app else { return }
+        if let window = controller?.window { UIScenarios.run(app: app, window: window, options: options) }
+        runScriptedImports(app: app)
       }
-      for url in pendingURLs { open(url) }
-      pendingURLs = []
-      if app.onboarding == nil { importer?.resumePendingImport() }
-      importer?.resumeExtensionInstalls()
-      PermissionGuide.shared.noteAfterRelaunch { [weak app] in app?.showToast($0) }
+      // In the turn: a link opened from another app during the launch is the page the first picture shows.
+      later.inTurn("pendingURLs") { [weak self] in
+        guard let self else { return }
+        for url in pendingURLs { open(url) }
+        pendingURLs = []
+      }
+      later.add("resumeImports") { [weak self, weak app] in
+        guard let self, let app else { return }
+        if app.onboarding == nil { importer?.resumePendingImport() }
+        importer?.resumeExtensionInstalls()
+      }
+      later.add("permissionGuide") { [weak app] in PermissionGuide.shared.noteAfterRelaunch { [weak app] in app?.showToast($0) } }
+      later.schedule()
+    }
+  }
+
+  /// The launch's scripted imports (`ui-import-*` switches, test and dev runs only).
+  private func runScriptedImports(app: AppState) {
+    if let path = options.passthroughSwitches["ui-import-legacy"].flatMap({ $0 }) {
+      LegacyImportFlow.run(app: app, storeURL: URL(fileURLWithPath: path))
+    } else if let spec = options.passthroughSwitches["ui-import-browser"].flatMap({ $0 }), let importer {
+      ImportScriptedRun.run(spec: spec, importer: importer, app: app, reportDirectory: options.dataDirectory,
+                            noPrompt: options.passthroughSwitches.keys.contains("ui-import-browser-no-prompt"),
+                            openOnly: options.passthroughSwitches.keys.contains("ui-import-browser-open-only"),
+                            profileFolder: options.passthroughSwitches["ui-import-browser-profile"].flatMap { $0 },
+                            home: options.passthroughSwitches["ui-import-browser-home"].flatMap { $0 },
+                            allowMore: options.passthroughSwitches.keys.contains("ui-import-browser-allow-more"),
+                            quitWhenDone: options.passthroughSwitches.keys.contains("ui-import-browser-quit"))
+    } else if let path = options.passthroughSwitches["ui-import-legacy-cookies"].flatMap({ $0 }) {
+      LegacyImportFlow.runCookiesOnly(containerDataDirectory: URL(fileURLWithPath: (path as NSString).expandingTildeInPath),
+                                      app: app, userDataDirectory: options.dataDirectory,
+                                      quitWhenDone: options.passthroughSwitches.keys.contains("ui-import-legacy-cookies-quit"))
     }
   }
 
