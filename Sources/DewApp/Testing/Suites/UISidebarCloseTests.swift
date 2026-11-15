@@ -41,8 +41,11 @@ extension UISuites {
       let (table, closedRow) = try ctx.unwrap(list.place(ofRow: closedIndex), "b's table")
       let closedRect = table.rect(ofRow: closedRow)
 
-      // After each commit of the window (order 2,000,001, as `LagSwitchProbe`): the first one that shows the next page,
-      // selected, displayed and its view in the window, and whether a row pass had run by then.
+      await ctx.sleep(0.15)   // past the click's 0.1 s: D's refresh is a next-turn one, not the app's wait
+
+      // After each commit of the window from D on (order 2,000,001, as `LagSwitchProbe`): the first one that shows the next
+      // page, selected, displayed and its view in the window, and whether a row pass had run by then. The observer goes on
+      // just before D, with nothing awaited between them, so the turns of the sleep above aren't counted.
       final class Turns { var commits = 0; var shownAt: Int?; var rowsAt: Int? }
       let turns = Turns()
       @MainActor func nextAttached() -> Bool {
@@ -62,8 +65,6 @@ extension UISuites {
       CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
       ctx.onCleanup { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
       let showsBefore = SidebarCellCounters.closeShowsFirst, lateBefore = SidebarCellCounters.rowPassesBeforeNextShown
-
-      await ctx.sleep(0.15)   // past the click's 0.1 s: D's refresh is a next-turn one, not the app's wait
       LagInput.pressNow(done, in: w)   // D, handled before anything else of the app runs
       try await ctx.waitUntil("the row pass ran", timeout: 3, poll: 0.002) { list.rowIndex(ofTab: shown.id) == nil }
       ctx.expect(shown.liveState.pendingDeletion, "D marked the shown page as done")
