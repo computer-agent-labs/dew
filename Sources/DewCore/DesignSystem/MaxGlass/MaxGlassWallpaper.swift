@@ -503,9 +503,9 @@ public enum MaxGlassWallpaper {
 /// The wallpaper pictures' bookkeeping, apart from Core Image and the screens (tests): what's made, what's being made,
 /// and what each window wants. One glaze per key at a time (`begin`); a result is stored while its `family` (screen,
 /// desktop, size, colour space) is one a window wants, whatever the look, and dropped once none does (`land`): a window
-/// whose appearance flickers (dark → light → dark as SwiftUI applies it) keeps the glaze it started. Beyond `cap`, the
-/// least recently used go first, never one a window wants or its `sibling` (its other key look), so the pair a window
-/// shows survives any number of other screens and appearances.
+/// whose appearance flickers (dark → light → dark as the theme is applied) keeps the glaze it started. Beyond `cap`,
+/// the least recently used go first, never one a window wants or its `sibling` (its other key look), so the pair a
+/// window shows survives any number of other screens and appearances.
 struct MaxGlassPictureBook<Key: Hashable, Value> {
   let cap: Int
   let sibling: (Key) -> Key
@@ -686,10 +686,11 @@ public final class MaxGlassWallpaperView: NSView {
         MainActor.assumeIsolated { self?.refresh() }
       })
     }
-    // The key look (`MaxGlassKeyLook`): a window that stops or starts being key swaps to the other cached picture.
+    // First time on screen: stop waiting for the first show's picture (`occlusionChanged`).
     observers.append(center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.occlusionChanged() }
     })
+    // The key look (`MaxGlassKeyLook`): a window that stops or starts being key swaps to the other cached picture.
     for name in MaxGlassKeyLook.windowNotifications {
       observers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.keyStateChanged() }
@@ -729,7 +730,7 @@ public final class MaxGlassWallpaperView: NSView {
 
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    // SwiftUI sets the appearance again as the shell changes (a workspace switch): redraw only when light or dark changed.
+    // The appearance is set again as the shell changes (a workspace switch): redraw only when light or dark changed.
     let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     if shownKey?.dark != dark { refresh() }
   }
@@ -748,10 +749,11 @@ public final class MaxGlassWallpaperView: NSView {
   /// The screen the picture in the layer was made for: while a new one is made, a picture of the same screen stays up
   /// (an appearance, key look or wallpaper change: the right desktop a moment ago), another screen's never does.
   private var pictureScreen: UInt32?
-  /// Not on screen yet: until the window is first visible, every refresh waits for its picture
-  /// (`MaxGlassWallpaper.picture(firstShow:)`), later ones never. Not just the first refresh: that one comes from
-  /// `viewDidMoveToWindow`, before SwiftUI applies the theme's look (`preferredColorScheme`), which can differ from the
-  /// Mac's. A window still hidden 2 s after its first refresh stops waiting too.
+  /// Not on screen yet (`MaxGlassWallpaper.picture(firstShow:)`): a hidden refresh waits only for a glaze already under
+  /// way; the first visible one waits for its picture, or makes it here. The first refresh comes from
+  /// `viewDidMoveToWindow`, before the theme's look is applied (`preferredColorScheme`), which can differ from the
+  /// Mac's. Cleared at the first visible refresh, when the window first comes on screen, or 2 s after the first
+  /// refresh.
   private var firstShow = true
   private var firstRefresh: CFTimeInterval?
 
