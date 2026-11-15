@@ -160,6 +160,9 @@ final class TwinTrafficLights: NSView {
         addSubview(zoom)
         setAccessibilityElement(false)
       } else {
+        // Today's `Button` with its `accessibilityLabel`: an element of its own (a plain view isn't one, so its role and
+        // label were never read).
+        setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(label ?? "")
         // Close and minimize are Dew's own buttons: the pointing hand (zoom is the native one).
