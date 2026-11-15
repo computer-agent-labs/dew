@@ -29,7 +29,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
 
   /// What it lays out, from its session, the library and the palette, made in its observation: `layout()` reads only
   /// this (port rule 1).
-  private struct Model {
+  private struct Listed {
     var list: [(workspace: Workspace, title: String, icon: WorkspaceIcon)] = []
     weak var current: Workspace?
     var filtering = false
@@ -40,7 +40,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     var accent: NSColor = .accentMain
   }
 
-  private var model = Model()
+  private var listed = Listed()
 
   init(app: AppState, tab: BrowserTab, session: WorkspaceListSession, go: @escaping (Workspace, Bool) -> Void, cancel: @escaping () -> Void) {
     self.app = app
@@ -120,7 +120,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
 
   private func update() {
     defer { observation?.resync() }
-    var m = Model()
+    var m = Listed()
     m.list = shown.map { ($0, $0.displayTitle, $0.workspaceIcon) }
     m.current = tab.workspace
     m.filtering = !session.query.trimmingCharacters(in: .whitespaces).isEmpty
@@ -129,7 +129,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     m.background = app.palette.background
     m.fillOpacity = (app.palette.frameGlassFillOpacity(dark: false), app.palette.frameGlassFillOpacity(dark: true))
     m.accent = app.palette.accent
-    model = m
+    listed = m
     if field.stringValue != session.query, field.currentEditor() == nil { field.stringValue = session.query }
     toggle.state = session.remember ? .on : .off
     TwinAccent.apply(app.palette.accent, to: toggle)  // `.tint(palette.accent)`
@@ -170,10 +170,10 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     let dark = ColorMath.isDark(appearance)
     // `popoverFill`: the theme's background at the frame's glass fill, past the popover's edges.
     fill.frame = bounds.insetBy(dx: -60, dy: -60)
-    let model = model
+    let listed = listed
     let opacity: Double
-    if #available(macOS 26, *) { opacity = dark ? model.fillOpacity.dark : model.fillOpacity.light } else { opacity = 1 }
-    fill.backgroundColor = model.background.opacity(opacity).cgColor(in: appearance)
+    if #available(macOS 26, *) { opacity = dark ? listed.fillOpacity.dark : listed.fillOpacity.light } else { opacity = 1 }
+    fill.backgroundColor = listed.background.opacity(opacity).cgColor(in: appearance)
     let inner = bounds.insetBy(dx: M.inset, dy: M.inset)
     var y = inner.minY
     // The search row: the glass (secondary), 6 pt, the field; 10 pt in.
@@ -189,8 +189,8 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     y += M.searchHeight + M.spacing
     // The rows.
     scroll.frame = CGRect(x: inner.minX, y: y, width: inner.width, height: M.rowsHeight)
-    let list = model.list
-    let current = model.current
+    let list = listed.list
+    let current = listed.current
     while rows.count < list.count {
       let row = Row(app: app)
       rowsView.addSubview(row)
@@ -201,8 +201,8 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     for (k, (row, entry)) in zip(rows, list).enumerated() {
       let workspace = entry.workspace
       row.frame = CGRect(x: 0, y: CGFloat(k) * M.rowHeight, width: inner.width, height: M.rowHeight)
-      row.show(workspace, title: entry.title, icon: entry.icon, accent: model.accent, isDefault: !model.remember && workspace === current,
-               remember: model.remember, highlighted: model.filtering && k == 0) { [weak self] in
+      row.show(workspace, title: entry.title, icon: entry.icon, accent: listed.accent, isDefault: !listed.remember && workspace === current,
+               remember: listed.remember, highlighted: listed.filtering && k == 0) { [weak self] in
         guard let self else { return }
         self.go(workspace, self.session.remember)
       }
@@ -212,7 +212,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     divider.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor(in: appearance)
     y += M.dividerHeight + M.spacing
     // "Remember for <site>" (caption, the site medium; secondary 70 %) and its switch (60 %, the accent).
-    let site = model.site
+    let site = listed.site
     let text = NSMutableAttributedString(string: "Remember for ", attributes: [.font: NSFont.systemFont(ofSize: 10)])
     text.append(NSAttributedString(string: site, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium)]))
     text.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor.opacity(0.7), range: NSRange(location: 0, length: text.length))
