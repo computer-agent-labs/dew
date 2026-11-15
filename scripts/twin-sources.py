@@ -49,8 +49,11 @@ DECL = re.compile(
     r"|@preconcurrency|@usableFromInline|@frozen)\s+)*(?:struct|class|enum|protocol|actor|typealias)\s+([A-Z]\w*)",
     re.M,
 )
-COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
-STRING = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"')
+# Strings and comments in one left-to-right pass, so a `//` inside a string ("https://…") is not read as a comment.
+STRING_OR_COMMENT = re.compile(r'(?P<s>"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*")|//[^\n]*|/\*.*?\*/', re.S)
+# Any declaration, nested ones too (indented): a file that declares its own nested `FlippedView` does not name the
+# excluded top-level one.
+ANY_DECL = re.compile(DECL.pattern.replace("^(?:", "^[ \t]*(?:", 1), re.M)
 
 
 def swift_files(dirs: list[str]) -> list[Path]:
@@ -63,7 +66,8 @@ def swift_files(dirs: list[str]) -> list[Path]:
 
 
 def code_of(path: Path) -> str:
-    return STRING.sub('""', COMMENT.sub("", path.read_text(encoding="utf-8", errors="replace")))
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return STRING_OR_COMMENT.sub(lambda m: '""' if m.group("s") is not None else "", text)
 
 
 def top_level_types(path: Path) -> set[str]:
@@ -109,7 +113,9 @@ class Plan:
         if candidates:
             names = re.compile(r"\b(" + "|".join(sorted(map(re.escape, candidates), key=len, reverse=True)) + r")\b")
             for p in self.compiled:
-                for t in set(names.findall(code_of(p))):
+                code = code_of(p)
+                own = set(ANY_DECL.findall(code))
+                for t in set(names.findall(code)) - own:
                     self.open.setdefault(t, []).append(p)
         self.open_declared_in = {t: candidates[t] for t in self.open}
 
