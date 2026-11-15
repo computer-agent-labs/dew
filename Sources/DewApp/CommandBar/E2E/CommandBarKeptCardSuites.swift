@@ -149,7 +149,13 @@ extension CommandTrackSuites {
         if opener != "⌘L" { try await ctx.step("\(opener): typed with the opening key, in one go: the key lands") {
           try await open(opener, typing: "w")
           try await ctx.waitUntil("\(opener): \"w\" in the bar", timeout: 3) { c.e2eCommandBarText == "w" }
-          ctx.expectEqual(CommandBarFieldRegistry.field?.stringValue, "w", "the field shows it")
+          // On a fresh profile the field can complete the letter inline (a site, its remainder selected, which the next
+          // key replaces): the typed part is the text before the selection.
+          let editor = try ctx.unwrap(w.firstResponder as? NSTextView, "the field editor")
+          let typed = (editor.string as NSString).substring(to: min(editor.selectedRange().location, (editor.string as NSString).length))
+          ctx.expectEqual(typed, "w", "the field shows it (what was typed, before any inline completion)")
+          ctx.expect(CommandBarFieldRegistry.field?.stringValue.hasPrefix("w") == true, "the field's text starts with it",
+                     CommandBarFieldRegistry.field?.stringValue ?? "nil")
           try await close(opener)
         } }
       }
