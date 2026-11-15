@@ -91,15 +91,20 @@ final class LazySearchCurrencyTests: XCTestCase {
   }
 
   func testTheServersWordsAreLiteralInTheCredit() throws {
-    let name = "Bank [of](https://example.com) *the* `Test` <b> HTTPS://x.example www.y.example z@q.example # 1."
+    let name = "Bank [of](https://example.com) *the* `Test` <b> HTTPS://x.example www.y.example z@q.example "
+      + "https://bücher.example/ü # 1. \\ end"
     let odd = CurrencyRates(source: "ecb", sourceName: name, date: "2026-11-12",
                             base: "EUR", rates: ["USD": 1.0832], fetchedAt: 0)
-    let credit = try XCTUnwrap(answer("20 usd in eur", rates: odd)?.credit)
-    let shown = LazySearchLocalAnswer.creditText(credit)
-    XCTAssertEqual(String(shown.characters), "Rates from the \(name), November 12, 2026")
-    XCTAssertFalse(shown.runs.contains { $0.link != nil || $0.inlinePresentationIntent != nil }, "no link, emphasis or code")
-    XCTAssertEqual(LazySearchLocalAnswer.creditText("See [the licence](https://example.com/l).").runs.compactMap(\.link),
-                   [URL(string: "https://example.com/l")!], "the app's own links stay")
+    let shown = try XCTUnwrap(answer("20 usd in eur", rates: odd))
+    XCTAssertEqual(shown.credit, "Rates from the \(name), November 12, 2026", "the words as they are: no escapes")
+    XCTAssertEqual(shown.creditLinks, [])
+    let text = LazySearchLocalAnswer.creditText(shown.credit ?? "", links: shown.creditLinks)
+    XCTAssertEqual(String(text.characters), shown.credit)
+    XCTAssertFalse(text.runs.contains { $0.link != nil || $0.inlinePresentationIntent != nil }, "no link, emphasis or code")
+    let licence = LazySearchLocalAnswer.CreditLink(words: "the licence", url: URL(string: "https://example.com/l")!)
+    let linked = LazySearchLocalAnswer.creditText("The licence's words: see the licence.", links: [licence])
+    XCTAssertEqual(linked.runs.compactMap { $0.link == nil ? nil : String(linked[$0.range].characters) }, ["the licence"],
+                   "the app's link on its own words, the last place they appear")
   }
 
   func testNoAnswerWithoutTheRatesOrForACurrencyTheyLack() {

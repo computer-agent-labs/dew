@@ -160,8 +160,10 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
   public var passage: String?
   /// What VoiceOver reads for the row, when it isn't the title and subtitle (an answer's rates and their day).
   public var spoken: String?
-  /// The credit the row's ⓘ opens (an answer's rates, cited), markdown: a link only where a licence asks for one.
+  /// The credit the row's ⓘ opens (an answer's rates, cited), as plain words.
   public var credit: String?
+  /// The app's links in `credit` (a licence's, where it asks for one): the only links the ⓘ shows.
+  public var creditLinks: [LazySearchLocalAnswer.CreditLink] = []
   /// A row of what Hindsight kept (History's "In page text", the bar's "From pages you read"): set where it's built.
   /// It's the person's reading, so `dew ui state` leaves it out and an agent's window screenshot isn't taken over it.
   public var fromHindsight: Bool

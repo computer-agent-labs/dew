@@ -22,34 +22,27 @@ public struct LazySearchLocalAnswer: Equatable, Sendable {
   public var spoken: String?
   /// A conversion's rates, cited ("Rates from the European Central Bank, November 12, 2026"), as VoiceOver says it.
   public var note: String?
-  /// The same credit for the row's ⓘ, as markdown: a licence's link where it asks for one (`note` otherwise).
-  public var credit: String? { creditMarkdown ?? note.map(Self.markdownEscaped) }
-  var creditMarkdown: String?
+  /// The same credit for the row's ⓘ, as plain words: `note`, or the words `creditLinks` link where a licence asks for
+  /// one. Nothing in it is markdown, so the rates server's words are shown as they are.
+  public var credit: String? { creditWords ?? note }
+  var creditWords: String?
+  /// The app's own links in `credit`: its words and their address. Only these are links, never an address in the
+  /// server's words.
+  public var creditLinks: [CreditLink] = []
 
-  /// Text from elsewhere (the rates server's names and notices) made literal for `AttributedString(markdown:)`, so only
-  /// the links the app adds are markdown. Bare addresses Foundation links anyway: `creditText` drops them.
-  static func markdownEscaped(_ text: String) -> String {
-    var escaped = ""
-    for character in text {
-      if "\\`*_[]<>~&".contains(character) { escaped.append("\\") }
-      escaped.append(character)
-    }
-    return escaped
+  /// A link the app puts in a credit (a licence's, where it asks for one).
+  public struct CreditLink: Equatable, Sendable {
+    public var words: String
+    public var url: URL
+    public init(words: String, url: URL) { self.words = words; self.url = url }
   }
 
-  /// A credit as the ⓘ shows it: the markdown parsed, keeping only the web links the app wrote as `[name](address)`.
-  /// Foundation turns a bare `https://…`, `www.…` or email address into a link even escaped; a link whose words are its
-  /// own address, or that isn't to the web, came from the server's words, so those are plain text.
-  public static func creditText(_ markdown: String) -> AttributedString {
-    guard var text = try? AttributedString(markdown: markdown, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-    else { return AttributedString(markdown) }
-    for run in text.runs {
-      guard let link = run.link else { continue }
-      let words = String(text[run.range].characters).lowercased()
-      let address = link.absoluteString.lowercased()
-      let web = ["http", "https"].contains(link.scheme?.lowercased() ?? "")
-      let ownAddress = [words, "http://" + words, "https://" + words].contains(address)
-      if !web || ownAddress { text[run.range].link = nil }
+  /// A credit as the ⓘ shows it: its words as they are, with each of the app's links on its words (the last place they
+  /// appear, so a source's name that says them too stays text).
+  public static func creditText(_ credit: String, links: [CreditLink]) -> AttributedString {
+    var text = AttributedString(credit)
+    for link in links {
+      if let range = text.range(of: link.words, options: .backwards) { text[range].link = link.url }
     }
     return text
   }
