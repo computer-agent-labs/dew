@@ -400,22 +400,36 @@ public enum AutofillPageScript {
     announcedCard = key;
     post({ type: 'cardFrame', token: token, types: types });
   }
-  function scheduleScan() { clearTimeout(scanTimer); scanTimer = setTimeout(announceCardFields, 400); }
-  function watchFields() {
-    announceCardFields();
-    try {
-      new MutationObserver(function (mutations) {
-        for (var i = 0; i < mutations.length; i++) {
-          var added = mutations[i].addedNodes;
-          for (var j = 0; j < added.length; j++) {
-            var n = added[j];
-            if (n.nodeType === 1 && (/^(INPUT|SELECT)$/.test(n.tagName) || (n.querySelector && n.querySelector('input,select')))) { scheduleScan(); return; }
-          }
-        }
-      }).observe(document.documentElement, { childList: true, subtree: true });
-    } catch (e) {}
+  var scanAgainAt = 0;
+  function scheduleScan(wait) {
+    clearTimeout(scanTimer);
+    scanTimer = setTimeout(function () {
+      scanTimer = null;
+      announceCardFields();
+      if (scanAgainAt) { var later = Math.max(0, scanAgainAt - Date.now()); scanAgainAt = 0; scheduleScan(later); }
+    }, wait === undefined ? 400 : wait);
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchFields, { once: true }); else watchFields();
+  // The page's changes come from the detector's shared watch (one for this script and the login one). With the
+  // changes' records: an added input or select, or an added element holding one (moved ones too), as before. Without
+  // (the watch looking again after letting go of the page for a moment): it can't tell what was added or moved, so any
+  // input or select on the page asks for a scan 400 ms on. It never puts off a scan already due: it asks for one more,
+  // 400 ms after itself, once that one has run.
+  function changed(mutations) {
+    if (!mutations) {
+      if (!document.querySelector('input,select')) return;
+      if (scanTimer === null) scheduleScan(); else scanAgainAt = Date.now() + 400;
+      return;
+    }
+    for (var i = 0; i < mutations.length; i++) {
+      var added = mutations[i].addedNodes;
+      for (var j = 0; j < added.length; j++) {
+        var n = added[j];
+        if (n.nodeType === 1 && (/^(INPUT|SELECT)$/.test(n.tagName) || (n.querySelector && n.querySelector('input,select')))) { scheduleScan(); return; }
+      }
+    }
+  }
+  if (typeof D.watch === 'function') D.watch({ tick: changed });
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', announceCardFields, { once: true }); else announceCardFields();
 
   document.addEventListener('focusin', function (e) { onFocus(e.target, false); }, true);
   // A click on a field shows the list too: it may already be focused (list dismissed with ⎋).
