@@ -6,7 +6,8 @@ import DewCore
 /// a question is open on the page or the person has it (paused), not behind a Peek, not for a page in a mini-window or
 /// its full-screen window. A glow: a soft light inside the card's edge in the agent's colour (an 18 pt band blurred
 /// 14.5 pt, clipped to the card), breathing 54 % ↔ 36 % on a 2.4 s ease-in-out (still with animations off or Reduce
-/// Motion), fading in and out.
+/// Motion). It comes and goes at once, as today's `.transition(.opacity)` with no animation of its own: faded only under
+/// the change's animation (a shell motion, an animated write), and it reports `agent.glow.<page>` only while it shows.
 @MainActor
 final class TwinAgentEdgeGlows: NSView {
   private let app: AppState
@@ -31,10 +32,10 @@ final class TwinAgentEdgeGlows: NSView {
     wantsLayer = true
     addSubview(main)
     addSubview(side)
-    observation = TwinObservation(value: { [weak self] in self?.readGlows() ?? Glows() }, changed: { [weak self] _ in
+    observation = TwinObservation(value: { [weak self] in self?.readGlows() ?? Glows() }, changed: { [weak self] motion in
       guard let self else { return }
       self.glows = self.readGlows()
-      self.refresh()
+      self.refresh(motion: motion)
     })
     glows = readGlows()
   }
@@ -51,10 +52,10 @@ final class TwinAgentEdgeGlows: NSView {
     return Glows(main: colour(for: main), mainTab: main?.id, side: colour(for: side), sideTab: side?.id)
   }
 
-  /// Where the cards are (the shell's geometry), in this view's coordinates.
-  func place(main mainCard: CGRect, side sideCard: CGRect?, cornerRadius: CGFloat) {
+  /// Where the cards are (the shell's geometry), in this view's coordinates, under the shell's motion.
+  func place(main mainCard: CGRect, side sideCard: CGRect?, cornerRadius: CGFloat, motion: Animation? = nil) {
     cards = (mainCard, sideCard, cornerRadius)
-    refresh()
+    refresh(motion: motion)
   }
 
   private func colour(for tab: BrowserTab?) -> NSColor? {
@@ -66,11 +67,12 @@ final class TwinAgentEdgeGlows: NSView {
     return mark.colour.map(\.color) ?? app.palette.accent
   }
 
-  private func refresh() {
-    main.show(colour: glows.main, card: cards.main, cornerRadius: cards.radius)
-    if let tab = glows.mainTab { E2EViewFramesTwin.tag(main, "agent.glow.\(tab.uuidString)") }
-    side.show(colour: cards.side == nil ? nil : glows.side, card: cards.side ?? .zero, cornerRadius: cards.radius)
-    if let tab = glows.sideTab { E2EViewFramesTwin.tag(side, "agent.glow.\(tab.uuidString)") }
+  private func refresh(motion: Animation?) {
+    main.show(colour: glows.main, card: cards.main, cornerRadius: cards.radius, animation: motion)
+    main.report(glows.main == nil ? nil : glows.mainTab)
+    let sideColour = cards.side == nil ? nil : glows.side
+    side.show(colour: sideColour, card: cards.side ?? .zero, cornerRadius: cards.radius, animation: motion)
+    side.report(sideColour == nil ? nil : glows.sideTab)
   }
 }
 
@@ -80,6 +82,8 @@ final class TwinAgentEdgeGlow: NSView {
   private let band = TwinStillShapeLayer()
   private let clip = TwinStillShapeLayer()
   private var shownColour: NSColor?
+  /// The page whose `agent.glow.<page>` it reports: only while it shows (today's glow has its frame only then).
+  private var reported: UUID?
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -101,7 +105,16 @@ final class TwinAgentEdgeGlow: NSView {
 
   private var moves: Bool { AnimationPolicy.app.enabled && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-  func show(colour: NSColor?, card: CGRect, cornerRadius: CGFloat) {
+  /// Reports `agent.glow.<tab>` (nil: none), tagging again only when the page changes (it runs in every root layout).
+  func report(_ tab: UUID?) {
+    guard tab != reported else { return }
+    reported = tab
+    E2EViewFramesTwin.untag(self)
+    if let tab { E2EViewFramesTwin.tag(self, "agent.glow.\(tab.uuidString)") }
+  }
+
+  /// Shows the glow in `colour` round `card` (nil: none), fading only under `animation` (the change's, or the shell's).
+  func show(colour: NSColor?, card: CGRect, cornerRadius: CGFloat, animation: Animation?) {
     guard let layer else { return }
     frame = card
     let local = CGRect(origin: .zero, size: card.size)
@@ -115,21 +128,28 @@ final class TwinAgentEdgeGlow: NSView {
     CATransaction.commit()
     // The band's blur only while a glow shows (port rule 3): on before it fades in, off once it has faded out.
     if colour != nil { setBlur(true) }
-    CATransaction.begin()
-    // Only when this call starts the fade-out: a later call (each root layout) adds no animation, so its completion
-    // would run at once, mid-fade.
-    if colour == nil, shownColour != nil, band.filters != nil {
-      CATransaction.setCompletionBlock { [weak self] in
-        MainActor.assumeIsolated { if let self, self.shownColour == nil { self.setBlur(false) } }
-      }
-    }
-    TwinLayerMotion.set(layer, "opacity", to: colour == nil ? 0 : 1, animation: AnimationPolicy.app(.easeInOut(duration: 0.35)))
-    CATransaction.commit()
     guard let colour else {
+      let fading = shownColour != nil
+      // Cleared before the fade's completion can run (with no animation it runs as the transaction commits).
       shownColour = nil
-      band.removeAnimation(forKey: "breathe")
+      CATransaction.begin()
+      // Only when this call starts the fade-out: a later call (each root layout) adds no animation, so its completion
+      // would run at once, mid-fade.
+      if fading {
+        CATransaction.setCompletionBlock { [weak self] in
+          MainActor.assumeIsolated {
+            if let self, self.shownColour == nil {
+              self.setBlur(false)
+              self.band.removeAnimation(forKey: "breathe")
+            }
+          }
+        }
+      }
+      TwinLayerMotion.set(layer, "opacity", to: 0, animation: animation)
+      CATransaction.commit()
       return
     }
+    TwinLayerMotion.set(layer, "opacity", to: 1, animation: animation)
     if shownColour != colour {
       shownColour = colour
       band.strokeColor = colour.withAlphaComponent(0.54).cgColor

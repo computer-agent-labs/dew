@@ -334,9 +334,11 @@ final class TwinRootView: NSView {
     if let hole = geo.sideHole { sideDim.place(hole, cornerRadius: geo.cornerRadius, motion: motion) }
     step("topBar") { topBar.place(geo, motion: motion) }
     agentGlows.frame = bounds
-    step("agentGlows") { agentGlows.place(main: geo.mainCard, side: sideShowsPage ? geo.sideCard : nil, cornerRadius: geo.cornerRadius) }
+    step("agentGlows") {
+      agentGlows.place(main: geo.mainCard, side: sideShowsPage ? geo.sideCard : nil, cornerRadius: geo.cornerRadius, motion: motion)
+    }
     agentLabels.frame = bounds
-    step("agentLabels") { agentLabels.place(main: geo.mainCard, side: geo.sideCard, band: geo.toolbarBand) }
+    step("agentLabels") { agentLabels.place(main: geo.mainCard, side: geo.sideCard, band: geo.toolbarBand, motion: motion) }
     step("sidebar") { sidebar.place(geo, motion: motion) }
     // SidebarResizeDivider: on the docked, shown sidebar's edge, below the top bar.
     sidebarDivider.isHidden = !(geo.input.sidebarDocked && geo.input.sidebarVisible)

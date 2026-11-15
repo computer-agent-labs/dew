@@ -518,10 +518,18 @@ enum AgentPointDrawing {
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     else { return nil }
     context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-    // View points (top left) → image pixels (bottom left).
+    // View points → image pixels. The boxes, brackets and arrows are layers placed top-down in each pointing's layer;
+    // `render(in:)` turns them over once for each geometry-flipped layer above them (how AppKit flips a flipped view's
+    // layer off a window isn't fixed), so the bitmap's bottom-up context is turned over only when they'd land bottom-up
+    // (an even count). Turned over regardless, the box came out mirrored: none on the button (UIAgentPointTests).
     let scale = CGFloat(image.width) / viewSize.width
-    context.translateBy(x: 0, y: CGFloat(image.height))
-    context.scaleBy(x: scale, y: -scale)
+    let topDown = root.subviews.first?.layer.map(TwinThemeFrameFill.laysOutTopDown) ?? false
+    if topDown {
+      context.scaleBy(x: scale, y: scale)
+    } else {
+      context.translateBy(x: 0, y: CGFloat(image.height))
+      context.scaleBy(x: scale, y: -scale)
+    }
     layer.render(in: context)
     return context.makeImage()
   }
