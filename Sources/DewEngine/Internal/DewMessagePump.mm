@@ -59,6 +59,8 @@ bool g_timer_pending = false;  // main thread only (the old bound's)
 // DEW_PUMP_BOUND_OLD=1: the fixed 33 ms bound (read once, at install). Otherwise the bound follows activity.
 bool g_bound_old = false;
 PumpDeadlines g_deadlines;  // main thread only. Chromium's is also kept with the old bound, for the statistics only
+// The deadline the timer is set for (main thread only, the bound that follows activity); none once it has fired.
+double g_timer_at = kPumpNoDeadline;
 // The last input, shell motion or page load, on the pump's clock (DewPumpNoteActivity).
 std::atomic<double> g_activity_ms{-kPumpBusyWindowMs};
 
@@ -283,9 +285,16 @@ void SetTimerOnMain(int64_t delay_ms) {
 }
 
 // The bound that follows activity: the timer fires at the earlier of Chromium's deadline and the fallback.
+// Most turns leave both deadlines as they were: the timer, already set for that one, is left alone (as the old bound
+// re-armed only once per 33 ms).
 void RearmTimerOnMain() {
+  const double at = std::min(g_deadlines.chromium, g_deadlines.fallback);
+  if (at == g_timer_at) {
+    return;
+  }
   const double delay_ms = PumpTimerDelayMs(g_deadlines, PumpNowMs());
   if (delay_ms != kPumpNoDeadline) {
+    g_timer_at = at;
     CFRunLoopTimerSetNextFireDate(g_timer, CFAbsoluteTimeGetCurrent() + delay_ms / 1000.0);
   }
 }
@@ -330,7 +339,9 @@ void PumpInstall() {
                                                 return;
                                               }
                                               // Chromium's deadline (kept until a turn services it) or the fallback;
-                                              // DoWork arms the next fallback.
+                                              // DoWork arms the next fallback. The timer has moved on by its 1 h
+                                              // interval, so it is set for no deadline now.
+                                              g_timer_at = kPumpNoDeadline;
                                               const bool chromium = PumpTimerFiredForChromium(g_deadlines, PumpNowMs());
                                               DoWork(chromium ? kWakeChromiumTimer : kWakeWatchdog);
                                             });
