@@ -356,7 +356,7 @@ final class TwinSettingsRowView: NSView {
     switch newRow.control {
     case let .toggle(_, disabled, disabledValue, get, set):
       guard let toggle = control as? NSSwitch else { return }
-      TwinAccent.apply(disabled ? .secondaryLabelColor : app.palette.accent, to: toggle)
+      TwinAccent.apply(disabled || newRow.unavailable ? .secondaryLabelColor : app.palette.accent, to: toggle)
       let on: NSControl.StateValue = (disabled ? disabledValue : get()) ? .on : .off
       if toggle.state != on { toggle.state = on }
       toggle.isEnabled = !disabled
@@ -428,8 +428,9 @@ final class TwinSettingsRowView: NSView {
     case let .toggle(id, disabled, disabledValue, get, set):
       let toggle = NSSwitch()
       toggle.controlSize = .small
-      // `SettingsToggle`'s `.tint(disabled || !isEnabled ? .secondary : CommandTheme(palette).accent)`.
-      TwinAccent.apply(disabled ? .secondaryLabelColor : app.palette.accent, to: toggle)
+      // `SettingsToggle`'s `.tint(disabled || !isEnabled ? .secondary : CommandTheme(palette).accent)`: a row that can't
+      // be used (`settingsUnavailable`'s `.disabled`) is `!isEnabled` too.
+      TwinAccent.apply(disabled || row.unavailable ? .secondaryLabelColor : app.palette.accent, to: toggle)
       toggle.state = (disabled ? disabledValue : get()) ? .on : .off
       toggle.isEnabled = !disabled
       let target = ActionTarget { [weak toggle] in
