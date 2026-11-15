@@ -63,6 +63,7 @@ final class TwinFolderRow: NSView {
     self.app = app
     self.folder = folder
     super.init(frame: .zero)
+    TwinToolTipLane.mark(self)  // `FolderRowView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
     pointer = TwinPointer(on: self)
     wantsLayer = true
     fill.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]

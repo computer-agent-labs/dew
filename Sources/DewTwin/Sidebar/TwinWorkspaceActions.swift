@@ -36,6 +36,7 @@ final class TwinWorkspaceActions: NSView {
     self.app = app
     lockMark = TwinLockLineMark(app: app, coverable: true)
     super.init(frame: .zero)
+    TwinToolTipLane.mark(self)  // `WorkspaceActionsRow`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
     wantsLayer = true
     hairline.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
     layer?.addSublayer(hairline)
