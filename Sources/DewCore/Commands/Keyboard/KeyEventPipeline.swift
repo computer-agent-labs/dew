@@ -682,6 +682,7 @@ public final class KeyEventPipeline {
     // AppKit can omit a key-up during a full-screen transition. A fresh, non-repeated key-down is still
     // a second press; stale hold state must not swallow the user's confirmation.
     guard !event.isARepeat else { return .consume }
+    QuitMarks.mark("quit.keyDown")
     if env.modals.modal == .quitting || env.settings.settings.blockAccidentalQuitProtection {
       quit()
       return consumed(event)
@@ -697,6 +698,7 @@ public final class KeyEventPipeline {
   }
 
   private func quit() {
+    QuitMarks.mark("quit.confirmed")
     quitTimer.cancel()
     (env.terminate ?? { [context] in context.terminateApp() })()
   }

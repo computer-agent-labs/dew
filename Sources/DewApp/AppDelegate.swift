@@ -673,6 +673,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// ⌘Q's hold / double-tap is the keyboard pipeline's (`KeyEventPipeline.handleQuit`, with "Hold or double tap ⌘Q to
   /// quit" from `CommandSettings`): a quit that reaches here is confirmed.
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    QuitMarks.mark("app.shouldTerminate")
     let reply = shutDownThenTerminate()
     // A held log out / restart / shutdown quit whose request ends here without starting Dew's quit ("Quitting Dew?"):
     // answered at once, cancelled, as AppKit did, instead of never (`PowerOffQuit`). Checked here, not after the
@@ -689,20 +690,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// A log out, restart or shutdown's quit is held meanwhile and answered just before Dew terminates (`PowerOffQuit`):
   /// cancelling it would show "“Dew” interrupted logout" until Dew is gone.
   private func shutDownThenTerminate() -> NSApplication.TerminateReply {
-    if engineShutDown { return .terminateNow }
+    if engineShutDown { QuitMarks.mark("app.terminateNow"); return .terminateNow }
     guard !isTerminating else { return .terminateCancel }
     isTerminating = true
+    QuitMarks.watchQuit()
     // A first-launch intro playing: from now on it takes no focus, and the windows it slid aside come back (below).
     IntroStage.quitting = true
     Self.quitLog.notice("quit: flushing session, shutting the engine down")
     // The windows open now come back at the next launch.
     services?.windows.prepareForQuit()
+    QuitMarks.mark("quit.windowsSaved")
     appState?.shutdown()
+    QuitMarks.mark("quit.sessionFlushed")
     services?.stopFlightRecorder(quitting: true)
+    QuitMarks.mark("quit.recorderFlushed")
     let forcedExitMarker = options.e2eOutput?.appendingPathComponent("shutdown-forced")
     Thread.detachNewThread {
       Thread.sleep(forTimeInterval: Self.quitDeadline)
       if let forcedExitMarker { try? "quit watchdog\n".write(to: forcedExitMarker, atomically: true, encoding: .utf8) }
+      QuitMarks.mark("quit.watchdogExit")
       _exit(70)
     }
     // An engine shutdown that overruns: macOS's held quit is still answered (no error) before the watchdog exits.
@@ -721,7 +727,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let hiddenMarker = options.e2eOutput?.appendingPathComponent("quit-hidden.json")
     Task { @MainActor in
       await restored.value
+      QuitMarks.mark("quit.introRestored")
       Self.leaveScreenForQuit()
+      QuitMarks.mark("quit.windowsOffScreen")
+      if QuitMarks.isOn {
+        // The hide completes after `hide` returns.
+        if NSApp.isHidden { QuitMarks.mark("quit.appHidden") } else {
+          Self.quitMarksHideObserver = NotificationCenter.default.addObserver(forName: NSApplication.didHideNotification, object: nil,
+                                                                              queue: .main) { _ in QuitMarks.mark("quit.appHidden") }
+        }
+      }
       Self.quitLog.notice("quit: Dew's windows are off the screen")
       guard let hiddenMarker else { return }
       // E2E: what's on screen now, written again once the hide has taken effect (it completes after `hide` returns).
@@ -738,10 +753,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
     }
     Task { @MainActor [weak self] in
+      QuitMarks.mark("engine.awaitStart")
       await engine.shutdown()
+      QuitMarks.mark("engine.awaitDone")
       Self.quitLog.notice("quit: engine shut down")
       await restored.value
       self?.engineShutDown = true
+      QuitMarks.mark("app.terminateAgain")
       NSApp.terminate(nil)
     }
     return .terminateCancel
@@ -762,6 +780,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   /// E2E runs: rewrites `quit-hidden.json` once the quit's hide has taken effect.
   private static var quitHideObserver: (any NSObjectProtocol)?
+  /// Quit marks on (`DEW_QUIT_MARKS=1`): `quit.appHidden` once the quit's hide has taken effect.
+  private static var quitMarksHideObserver: (any NSObjectProtocol)?
   /// E2E runs: the active window and current workspace as the quit began, compared as the app terminates (the session's
   /// last flush saves the current workspace then) in `quit-kept.json`.
   private struct QuitKept {
@@ -831,11 +851,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    QuitMarks.mark("app.willTerminate")
     Self.quitLog.notice("quit: will terminate")
     PowerOffQuit.answerHeld()
     services?.commandLine?.stop()
+    QuitMarks.mark("quit.commandLineStopped")
     AppExtras.core?.terminating(services)
+    QuitMarks.mark("quit.cropsDeleted")
     appState?.shutdown()
+    QuitMarks.mark("quit.sessionFlushedAgain")
+    defer { QuitMarks.mark("app.willTerminateEnd") }
     if let kept = quitKept, let windows = services?.windows {
       let workspaceKept = appState?.library.currentWorkspace?.id == kept.workspace
       let activeKept = windows.active === kept.active
@@ -844,7 +869,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !isSwitchingAccountData }
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+    QuitMarks.mark("app.lastWindowClosed")
+    return !isSwitchingAccountData
+  }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     // Asked to open while quitting: macOS's own "Quit & Reopen" (as a privacy switch goes on) quits the app and opens it

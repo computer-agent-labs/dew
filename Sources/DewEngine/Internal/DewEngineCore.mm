@@ -1,6 +1,7 @@
 // DewEngineCore: Chromium lifecycle, command line, profiles (request contexts), downloads, shutdown.
 #import "DewInternal.h"
 #import "DewClient.h"
+#include "DewQuitMarks.h"
 
 #import <objc/runtime.h>
 #include <CommonCrypto/CommonDigest.h>
@@ -2724,6 +2725,7 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
       [b close:YES];
     }
     dew::CloseAllLiveBrowsers();
+    dew::QuitMark("engine.browsersCloseSent");
   }
   const BOOL browsersGone = _browsers.count == 0 && dew::LiveBrowserCount() == 0;
   if (browsersGone && dew::LiveGhostWindowCount() > 0 && !_forcedWindowClose && now - _quitStartedMs > 1500) {
@@ -2755,6 +2757,7 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
   }
   if (_quiescentSinceMs == 0) {
     _quiescentSinceMs = now;
+    dew::QuitMark("engine.quiescentStart");
   }
   return now - _quiescentSinceMs >= 250;
 }
@@ -3039,6 +3042,7 @@ class DewNetworkServiceExitWatch {
   [self forgetChromiumUIWatch:nil];
   g_chromiumUIExempt.clear();
   const double t0 = dew::NowMs();
+  dew::QuitMark("engine.finishStart");
   const size_t liveBrowsers = dew::LiveBrowserCount();
   const size_t liveGhosts = dew::LiveGhostWindowCount();
   dew::BrowserPipe::Get()->Shutdown();
@@ -3059,6 +3063,7 @@ class DewNetworkServiceExitWatch {
     }
     dew::PumpDrain(0.2);
     dew::PumpSetRunning(false);
+    dew::QuitMark("engine.cefShutdownSkipped");
     return;
   }
   dew::PumpSetRunning(false);
@@ -3069,7 +3074,9 @@ class DewNetworkServiceExitWatch {
   [_browsers removeAllObjects];
   DewNetworkServiceExitWatch networkService;
   const double shutdownStart = dew::NowMs();
+  dew::QuitMark("engine.cefShutdownStart");
   CefShutdown();
+  dew::QuitMark("engine.cefShutdownEnd");
   dew::Log("shutdown complete: %.0f ms closing, %.0f ms CefShutdown (%s)", t0 - _quitStartedMs, dew::NowMs() - t0,
           networkService.Describe(shutdownStart).c_str());
 }
