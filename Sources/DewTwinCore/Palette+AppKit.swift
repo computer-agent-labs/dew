@@ -24,6 +24,10 @@ extension ColorSchemeSetting {
 @MainActor
 @Observable
 public final class Palette {
+  /// `DEW_PALETTE_WRITE_ALWAYS=1` (set once by the app, `AppState.paletteWritesAlways`); the twin's palette writes
+  /// every update as before either way.
+  public static var writesEqualUpdates = false
+
   // MARK: Inputs
 
   /// Theme setting (`UserPreferences.preferredColorScheme`).

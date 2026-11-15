@@ -1167,6 +1167,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Peek, the pages' questions and pop-ups drawn in their own layer (UIModalLayerHostTests.swift)
       addModalLayerHostTests(s)
 
+      // MARK: A palette update with the same outputs writes nothing (UIPaletteEqualUpdatesTests.swift)
+      addPaletteEqualUpdatesTests(s)
+
       // MARK: macOS puts the one-time code bubble under the caret (UIAutofillAnchorTests.swift)
       addAutofillAnchorTests(s)
 
