@@ -28,6 +28,7 @@ extension UISuites {
       let b = try await ctx.readyBrowser(d, w, tree["band"])
       if app.palette.incognito { try ctx.skip("a private window's band is the ink band, not the page's top") }
 
+      // The page's sampled top: the band's look, not its layer (the step counters are what the band did with it).
       @MainActor func shown() -> RGBA? {
         if case .solid(let c)? = tab.liveState.toolbarAppearance { return c }
         return nil
@@ -38,7 +39,7 @@ extension UISuites {
       }
       let start = try ctx.unwrap(RGBA(hex: "ffcc00"), "start colour")
       // The sampled top may be off sRGB by a little (the display's colour space): near, not exact.
-      try await ctx.waitUntil("the band takes the page's #ffcc00 top", timeout: 10) { distance(shown(), start) < 4 }
+      try await ctx.waitUntil("the page's sampled top reads #ffcc00", timeout: 10) { distance(shown(), start) < 4 }
       await ctx.sleep(0.5)   // past the first colour's fade
 
       ShellPerfCounters.enabled = true
@@ -47,15 +48,15 @@ extension UISuites {
         ShellPerfCounters.enabled = false
         ShellPerfCounters.reset()
       }
-      var colours: [RGBA] = [try ctx.unwrap(shown(), "the band's first colour")]
+      var colours: [RGBA] = [try ctx.unwrap(shown(), "the page's first sampled top")]
       for hex in small + [big] {
         let before = tab.liveState.toolbarAppearance
         _ = try await ctx.js(b, "setTop('\(hex)')")
-        try await ctx.waitUntil("the band follows the page's top to \(hex)", timeout: 6) {
+        try await ctx.waitUntil("the page's sampled top follows it to \(hex)", timeout: 6) {
           tab.liveState.toolbarAppearance != before && shown() != nil
         }
         await ctx.sleep(0.4)   // past a fade (0.2 s), and a resample of the same colour if one comes
-        colours.append(try ctx.unwrap(shown(), "the band's colour after \(hex)"))
+        colours.append(try ctx.unwrap(shown(), "the page's sampled top after \(hex)"))
       }
       let steps = ShellPerfCounters.bandSteps[id] ?? [:]
       ShellPerfCounters.enabled = false
@@ -82,7 +83,7 @@ extension UISuites {
       }
       // Same look: the band ends on the page's colour either way.
       let target = try ctx.unwrap(RGBA(hex: "ffe680"), "big step colour")
-      ctx.expect(distance(last, target) < 4, "the band shows the big step's colour", String(format: "ΔE76 %.2f", distance(last, target)))
+      ctx.expect(distance(last, target) < 4, "the page's sampled top ends on the big step's colour (the band's look; its layer isn't read here)", String(format: "ΔE76 %.2f", distance(last, target)))
     }
   }
 }

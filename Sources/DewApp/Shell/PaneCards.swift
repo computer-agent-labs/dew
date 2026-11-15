@@ -680,8 +680,9 @@ final class ToolbarBandFillView: NSView {
       let step = ToolbarBandFade.step(distance: distance, everySample: Self.fadesEverySample)
       if step != .fade {
         ShellPerfCounters.band(step, page: pageID)
-        // Left as drawn only while the band's span is the same (else the span moves at once, as before).
-        if step == .snap || previous.start != new.start || previous.end != new.end {
+        // Left as drawn only while the band's span is the same (else the span moves at once, as before), and only for a
+        // page's own colour: a palette colour (the title-bar cover) is redrawn per appearance, so it's replaced.
+        if step == .snap || previous.start != new.start || previous.end != new.end || previous.tint.appearance == nil {
           look = new
           configure(top, new)
         }
@@ -753,8 +754,9 @@ final class ToolbarBandFillView: NSView {
     fill.endPoint = CGPoint(x: look.end, y: 0.5)
     if let appearance = look.tint.appearance, case .gradient = appearance {
       // Sampled densely from the encoded-sRGB interpolation (the page's CSS one), whatever space Core Animation mixes in.
+      // The points `ToolbarBandFade` compares two looks at.
       let count = ToolbarBandFade.samplePoints
-      fill.colors = (0..<count).map { appearance.color(at: Double($0) / Double(count - 1)).cgColor }
+      fill.colors = ToolbarBandFade.samples(appearance).map(\.cgColor)
       fill.locations = (0..<count).map { NSNumber(value: Double($0) / Double(count - 1)) }
     } else {
       var cg = CGColor(gray: 1, alpha: 1)
