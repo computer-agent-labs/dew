@@ -1037,6 +1037,11 @@ final class BrowserContainerView: NSView {
   /// `DEW_PANE_ATTACH_OLD=1` (read once at launch): a page from elsewhere joins the container first and is framed after,
   /// as before (the engine then syncs its page at window entry with the frame it brought). Kill switch for `show`.
   static let attachesBeforeFraming = ProcessInfo.processInfo.environment["DEW_PANE_ATTACH_OLD"] == "1"
+  /// `DEW_PANE_TOP_SEED_ALWAYS=1` (read once at launch): a page attached here starts at the probe's top whenever that
+  /// differs from the layout's, as before, even on a plain switch (it was then shown taller and resized a turn later).
+  /// Kill switch for `show`'s seed. Also on with `DEW_PANE_ATTACH_OLD=1`: this change is only run on top of the framing
+  /// before attach, never without it (one switch off = every later one in the lane off).
+  static let seedsTopAlways = ProcessInfo.processInfo.environment["DEW_PANE_TOP_SEED_ALWAYS"] == "1" || attachesBeforeFraming
 
   /// - Parameters:
   ///   - frame: the page's frame for the container's final size.
@@ -1066,11 +1071,25 @@ final class BrowserContainerView: NSView {
     let container = containerSize ?? CGSize(width: frame.maxX, height: frame.maxY)
     // An animated new top: the page stays where it is until the probe's first frame moves it (it was framed at the end
     // top here, a turn before the probe's frames began: a 40 pt jump on the first frames of focus mode and split screen).
-    // A page attached now starts where the probe stands, not at a frame it brought from another host.
+    // A page attached now starts where the probe stands, not at a frame it brought from another host, but only
+    // while that top moves (an animated update, or the probe moved within 0.1 s): on a plain switch to a layout with
+    // another top, the probe's height is the old layout's until it is laid out, and starting there showed the page taller
+    // than its card (`reach`, rounded up) and resized it a turn later (the settle pass), which held the window's frames
+    // until the page had drawn again. A page shown on a switch is resized at most once, at attach.
+    // Focus mode, split and Peek motions keep the hold: they are animated, or the probe is moving.
+    let topMovesNow = animated || topLink?.isMoving == true
+    if !wasHere, ShellPerfCounters.enabled, let top = topLink?.top, abs(frame.minY - top) > 0.5 {
+      ShellPerfCounters.attachesAtOtherTop += 1
+      ShellPerfCounters.touch()
+    }
+    if !wasHere, !topMovesNow, !Self.seedsTopAlways, liveTop != nil {
+      // Left from the page before (its motion's settle pass hadn't run): not a motion this page joins.
+      liveTop = nil
+    }
     if let link = topLink, liveTop == nil {
       if wasHere, animated, abs(frame.minY - browserView.frame.minY) > 0.5 {
         liveTop = browserView.frame.minY
-      } else if !wasHere, let top = link.top, abs(frame.minY - top) > 0.5 {
+      } else if !wasHere, let top = link.top, abs(frame.minY - top) > 0.5, topMovesNow || Self.seedsTopAlways {
         liveTop = top
       }
     }
@@ -1245,6 +1264,10 @@ final class BrowserContainerView: NSView {
   weak var container: BrowserContainerView?
   /// The probe's height now (the page's top as it moves): where a page attached mid-motion starts.
   var top: CGFloat?
+  /// When the probe's height last changed (system uptime).
+  var movedAt: TimeInterval = 0
+  /// The top moves now: the probe changed within the last 0.1 s (a motion's frames come every 8-17 ms).
+  var isMoving: Bool { ProcessInfo.processInfo.systemUptime - movedAt < 0.1 }
 }
 
 /// As tall as the page's top inset: SwiftUI animates its frame with the card's, and each new height moves the page
@@ -1264,6 +1287,7 @@ final class PageTopProbeView: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
+    if let link, link.top != newSize.height { link.movedAt = ProcessInfo.processInfo.systemUptime }
     link?.top = newSize.height
     link?.container?.slidePageTop(to: newSize.height)
   }

@@ -12,6 +12,9 @@ import QuartzCore
   /// Of those, the writes to a page already in a window: a page shown on a switch is framed before it joins its pane
   /// (`BrowserContainerView.show`), so a plain switch makes none.
   static var pageFrameWritesInWindow = 0
+  /// `BrowserContainerView.show` attached a page while the page-top probe stood at another top than the layout's (a
+  /// switch to a layout with another page top, before the probe is laid out).
+  static var attachesAtOtherTop = 0
   /// A browser view was moved into a pane's container.
   static var browserAttaches = 0
   /// `TabListController.rebuild` ran, and its main-thread time (ms).
@@ -43,6 +46,7 @@ import QuartzCore
     pageFrameWrites = 0
     pageResizes = 0
     pageFrameWritesInWindow = 0
+    attachesAtOtherTop = 0
     browserAttaches = 0
     tableRebuilds = 0
     tableRebuildMs = 0
