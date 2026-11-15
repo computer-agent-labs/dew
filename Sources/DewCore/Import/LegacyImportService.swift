@@ -128,10 +128,6 @@ public struct LegacyImportService {
     let marker = snapshot.sourceStoreUUID
     let counts = try database.writer.write { db -> (Int, Int) in
       var items = 0, visits = 0
-      // In the old order (the reader's).
-      for (index, tag) in tags.enumerated() {
-        try TagRecord(id: tag.id.uuidString, name: tag.name ?? "Tag", color: tag.color ?? "quick", sortKey: Double(index)).upsert(db)
-      }
       let now = Date()
       for h in history {
         let stored = try HistoryItemRecord.filter(Column("url") == h.url).fetchOne(db)
@@ -166,14 +162,30 @@ public struct LegacyImportService {
           try visit.insert(db)
           visits += 1
         }
-        for tagID in h.tagIDs { try HistoryItemTagRecord(itemId: item.id!, tagId: tagID.uuidString).upsert(db) }
       }
       if let marker { try AppStateRecord(key: AppStateKey.legacyImportMarker, value: marker).upsert(db) }
       return (items, visits)
     }
     summary.historyItems = counts.0
     summary.visits = counts.1
+    // Its tags go on Shelves, as this Mac's own did (`TagShelves`), in the old order (the reader's).
+    library.shelveTags(Self.tagShelfSource(tags: tags, history: history))
     return summary
+  }
+
+  /// SigmaOS's tags and tagged pages for `BrowserLibrary.shelveTags`.
+  static func tagShelfSource(tags: [LegacyTag], history: [LegacyHistoryItem]) -> TagShelves.Source {
+    let known = Set(tags.map(\.id))
+    return TagShelves.Source(
+      tags: tags.enumerated().map { index, tag in
+        TagShelves.Tag(id: tag.id.uuidString, name: tag.name ?? "Tag", color: tag.color ?? "quick", sortKey: Double(index))
+      },
+      pages: history.compactMap { h in
+        let tagIDs = h.tagIDs.filter(known.contains).map(\.uuidString)
+        guard !tagIDs.isEmpty else { return nil }
+        let title = h.overriddenTitle ?? h.visits.last(where: { $0.title?.isEmpty == false })?.title ?? ""
+        return TagShelves.Page(url: h.url, title: title, keepsTitle: h.overriddenTitle != nil, lastVisit: h.lastVisitTime, tagIDs: tagIDs)
+      })
   }
 
   /// The imported default row onto the library's: the settings it sets replace the base defaults, the ones it leaves
