@@ -43,7 +43,8 @@ import Foundation
 /// look it was waiting for straight away. The login script is always eager (a sign-in that shows for a moment, or a
 /// form the page fills in and takes away, must be seen as it happens), so in a frame running it the watch never rests
 /// and both scripts get every change at once, as with their own observers: the saving is the one observer instead of
-/// two. The rest only applies to a frame running the address / card script alone.
+/// two. The rest only applies to a frame running the address / card script alone, which Dew doesn't ship today
+/// (`PasswordsSystem.userScripts` adds it only beside the login script; `DEW_ENGINE_SKIP_SCRIPTS=dew-passwords` does).
 ///
 /// The native path (Chromium patch 0026, `docs/engine-cef-patches/pending/0026-COVERAGE.md`): when the
 /// renderer sets `window.dew.nativeFormSignal = 1` before the scripts, Blink's form signal makes the engine call
