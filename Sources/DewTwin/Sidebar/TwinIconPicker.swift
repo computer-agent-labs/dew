@@ -12,7 +12,8 @@ import UniformTypeIdentifiers
 /// here or click to upload from files", callout, the accent) that takes a dropped image or opens one from files, and 10 pt
 /// under it a rounded field for a link to a website (its icon) or an image.
 ///
-/// Not built yet: the tab highlight's slide (`TwinStub`).
+/// The workspace editor's tab highlight slides to the picked tab on an interactive spring (`matchedGeometryEffect` under
+/// `.animationWrapper(.interactiveSpring(), value: tab)`); the folder's has no slide today and moves at once.
 @MainActor
 final class TwinIconPicker: NSView, NSTextFieldDelegate {
   private let app: AppState
@@ -23,6 +24,10 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
   private var tab = 0
   private var query = ""
   private var tabButtons: [TabButton] = []
+  /// The shown tab's fill (the accent at 10 %, r5), one layer under the tabs so it can slide between them.
+  private let tabHighlight = TwinStillLayer()
+  /// The tab the highlight was last laid out on (its slide runs when it changes).
+  private var laidOutTab: Int?
   private let defaultButton = NSButton()
   private let searchBox = TwinStillLayer()
   private let glass = TwinStillLayer()
@@ -62,6 +67,10 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     grid = Grid(app: app)
     super.init(frame: .zero)
     wantsLayer = true
+    tabHighlight.cornerRadius = 5
+    tabHighlight.cornerCurve = .continuous
+    tabHighlight.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
+    layer?.insertSublayer(tabHighlight, at: 0)
     for (i, title) in (sections ? ["Emojis", "Icons", "Custom"] : ["Emojis", "Icons"]).enumerated() {
       let button = TabButton(title: title)
       button.action = { [weak self] in self?.select(tab: i) }
@@ -178,6 +187,12 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
       button.frame = CGRect(x: 12 + CGFloat(i) * tabWidth, y: y, width: tabWidth, height: tabHeight)
       button.show(selected: i == tab, accent: accent, appearance: appearance)
     }
+    tabHighlight.backgroundColor = accent.opacity(0.1).cgColor(in: appearance)
+    if tabButtons.indices.contains(tab) {
+      let slides = sections && laidOutTab != nil && laidOutTab != tab
+      TwinLayerMotion.set(tabHighlight, frame: tabButtons[tab].frame, animation: slides ? .interactiveSpring() : nil)
+    }
+    laidOutTab = tab
     if hasDefault {
       let ds = defaultButton.intrinsicContentSize
       defaultButton.frame = CGRect(x: bounds.width - 12 - 8 - ds.width, y: y + (tabHeight - ds.height) / 2, width: ds.width, height: ds.height)
@@ -273,8 +288,6 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     init(title: String) {
       super.init(frame: .zero)
       wantsLayer = true
-      layer?.cornerRadius = 5
-      layer?.cornerCurve = .continuous
       label.stringValue = title
       label.font = .systemFont(ofSize: 13, weight: .medium)
       addSubview(label)
@@ -286,8 +299,8 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
+    /// Its fill is the picker's `tabHighlight`, under it.
     func show(selected: Bool, accent: NSColor, appearance: NSAppearance) {
-      layer?.backgroundColor = selected ? accent.opacity(0.1).cgColor(in: appearance) : nil
       label.textColor = selected ? accent : .secondaryLabelColor
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
