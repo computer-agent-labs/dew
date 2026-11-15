@@ -343,6 +343,9 @@ final class TwinApplets: NSView {
     override func mouseEntered(with event: NSEvent) { hovered = true; needsLayout = true }
     override func mouseExited(with event: NSEvent) { hovered = false; needsLayout = true }
     private let press = TwinPress(scale: 0.95)
+    /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
+    /// (`allowsWindowActivationEvents`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
       mouseDownPoint = convert(event.locationInWindow, from: nil)
       press.down(self)
@@ -433,6 +436,9 @@ final class TwinApplets: NSView {
 
     /// `BouncyButtonStyle(scale: 0.95)`; the add box's 0.98.
     var press = TwinPress(scale: 0.95)
+    /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
+    /// (`allowsWindowActivationEvents`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { press.down(self) }
     override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
     override func mouseUp(with event: NSEvent) {

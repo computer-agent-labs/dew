@@ -370,6 +370,9 @@ final class TwinFolderRow: NSView {
     needsLayout = true
   }
 
+  /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
+  /// (`allowsWindowActivationEvents`).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func mouseDown(with event: NSEvent) {
     mouseDownPoint = convert(event.locationInWindow, from: nil)
     press.down(self)
@@ -996,7 +999,9 @@ class TwinTabActionButton: NSView {
     didSet { if opensMenuOnMouseDown != oldValue { setAccessibilityRole(opensMenuOnMouseDown ? .popUpButton : .button) } }
   }
 
-  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { opensMenuOnMouseDown || super.acceptsFirstMouse(for: event) }
+  /// Today's is a SwiftUI `Button` (a ⋯ menu, `RowMenuAreaView`, takes it too), which since macOS 15 takes the click
+  /// that makes its window key (`allowsWindowActivationEvents`).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
   override func mouseDown(with event: NSEvent) {
     if opensMenuOnMouseDown {
@@ -1140,6 +1145,9 @@ final class TwinRenameButton: NSView {
 
   override func mouseEntered(with event: NSEvent) { hovering = true; layer?.backgroundColor = color.opacity(0.5).cgColor(in: effectiveAppearance) }
   override func mouseExited(with event: NSEvent) { hovering = false; layer?.backgroundColor = color.opacity(0.3).cgColor(in: effectiveAppearance) }
+  /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
+  /// (`allowsWindowActivationEvents`).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func mouseDown(with event: NSEvent) {}
   override func mouseUp(with event: NSEvent) {
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
