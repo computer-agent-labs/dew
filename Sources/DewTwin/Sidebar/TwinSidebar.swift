@@ -606,9 +606,11 @@ final class TwinSidebar: NSView {
     let row = shown.rowOn
     let left: CGFloat = c.minX + 8 + (row ? 0 : Metrics.workspaceTilePitch + 8)
     workspaceColumn.isHidden = row
-    // The column: 44 pt wide, from 1 pt below the top (its tiles start 3 pt above their padding) to the bottom.
-    TwinLayerMotion.set(workspaceColumn, frame: CGRect(x: c.minX + 8 - 3, y: c.minY + 1 - 3, width: Metrics.workspaceTilePitch,
-                                                       height: c.height - 1 + 3), animation: layoutMotion)
+    // The column: WorkspaceListView's ScrollView, 3 pt wider each side than its 44 pt (`.padding(.horizontal, -3)`), from
+    // 1 pt below the top to the bottom; its tiles 6 pt in (the VStack's 3 and the button's 3), so 11 pt from the
+    // sidebar's left, and the first tile's top at the column's (the VStack's −3 cancels the button's 3).
+    TwinLayerMotion.set(workspaceColumn, frame: CGRect(x: c.minX + 8 - 3, y: c.minY + 1, width: Metrics.workspaceTilePitch + 6,
+                                                       height: c.height - 1), animation: layoutMotion)
     let columnWidth = max(0, c.maxX - left - 8)
     var y: CGFloat = c.minY + 1
     // The workspace row on: the column's views are in the swipe view, which is the column above the player card
