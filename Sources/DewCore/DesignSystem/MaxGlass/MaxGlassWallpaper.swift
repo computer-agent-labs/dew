@@ -3,6 +3,7 @@ import AppKit
 import CoreImage
 import ImageIO
 import QuartzCore
+import simd
 import SwiftUI
 
 /// The twin's wallpaper glass (review fork, `--dew-glass-backdrop=wallpaper`, the default): the main window is opaque,
@@ -14,64 +15,72 @@ import SwiftUI
 ///
 /// What it can't show: windows behind Dew, and a moving wallpaper past its first frame. A desktop it can't draw exactly
 /// leaves the window see-through with live glass; the window's line says `backdrop=live (fallback, …)`.
+///
+/// The main thread never waits for a picture: a picture not made yet is laid out and
+/// glazed on a background queue, one glaze per picture at a time, and the window keeps what it shows until it lands
+/// (`didGlaze`). Each glaze logs one `MaxGlass: glaze …` line with its time and thread.
 @MainActor
 public enum MaxGlassWallpaper {
   /// Pixels per point of the rendered picture: it's blurred by ~14 pt, so a half-resolution picture loses nothing.
   nonisolated static let resolution: CGFloat = 0.5
 
+  /// Posted on the main thread when a picture a window wants has landed in the cache: windows waiting for one draw again.
+  public static let didGlaze = Notification.Name("MaxGlassWallpaperDidGlaze")
+
+  /// What a screen's desktop picture is for a window now.
+  enum Picture {
+    /// Made: show it.
+    case ready(CGImage)
+    /// Being made off the main thread (`didGlaze` follows). `standIn` is the exact glazed colour of a solid-colour
+    /// desktop, for a window that has nothing of this screen's to show meanwhile; nil for a picture.
+    case glazing(standIn: CGColor?)
+    /// The desktop can't be drawn exactly: the window shows live glass.
+    case undrawable
+  }
+
   /// The desktop for `screen`, blurred and coloured for light or dark glass in a key window or not (`MaxGlassKeyLook`),
-  /// and what it was made from; nil when the desktop can't be drawn exactly (the window then shows live glass).
+  /// as `viewer` wants it now, and what it was made from. Never glazes on the calling (main) thread: a picture not made
+  /// yet comes back `.glazing`, and `didGlaze` is posted when it lands.
   ///
   /// Both key looks are kept per screen and appearance, so a window that stops or starts being key only swaps its
-  /// layer's contents: the asked one is glazed here, the other right after on a background queue from the same laid-out
-  /// desktop. The second picture costs one more half-resolution RGBA8 bitmap per screen and appearance in use: points
-  /// × 0.25 × 4 bytes, 1.5 MB on a 1512×982 pt screen, 5.1 MB on a 3008×1692 pt one.
-  static func picture(for screen: NSScreen, dark: Bool, key: Bool = true) -> (image: CGImage?, source: MaxGlassDesktop.Source) {
+  /// layer's contents: the asked one is glazed first, the other right after from the same laid-out desktop. The second
+  /// picture costs one more half-resolution RGBA8 bitmap per screen and appearance in use: points × 0.25 × 4 bytes,
+  /// 1.5 MB on a 1512×982 pt screen, 5.1 MB on a 3008×1692 pt one.
+  static func picture(for screen: NSScreen, dark: Bool, key: Bool = true, viewer: ObjectIdentifier)
+    -> (picture: Picture, source: MaxGlassDesktop.Source) {
     let source = MaxGlassDesktop.source(for: screen)
+    if case .unreadable = source { book.unwant(viewer); return (.undrawable, source) }
     let url: URL? = switch source { case let .file(file), let .swatch(file): file; default: nil }
     let modified = url.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
     let options = NSWorkspace.shared.desktopImageOptions(for: screen) ?? [:]
     let placement = options.map { "\($0.key.rawValue)=\($0.value)" }.sorted()
     let wanted = Key(screen: screen.displayID, source: "\(source) \(placement)", modified: modified, size: screen.frame.size,
                      dark: dark, key: key)
-    if let hit = cache[wanted] { return (hit, source) }
+    book.want(wanted, by: viewer)
     let space = screen.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
-    let laid: CGImage?
-    switch source {
-    case let .file(file):
-      laid = CGImageSourceCreateWithURL(file as CFURL, nil)
-        .flatMap { CGImageSourceCreateImageAtIndex($0, CGImageSourceGetPrimaryImageIndex($0), nil) }
-        .flatMap { layOut($0, on: screen.frame.size, options: options, space: space) }
-    case let .swatch(file):
-      // A solid colour fills the whole screen, whatever the picture placement says.
-      laid = swatchColour(file).flatMap { solid($0, on: screen.frame.size, space: space) }
-    case let .colour(r, g, b):
-      let generic = NSColorSpace.genericRGB.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
-      laid = CGColor(colorSpace: generic, components: [r, g, b, 1]).flatMap { solid($0, on: screen.frame.size, space: space) }
-    case .unreadable:
-      return (nil, source)
-    }
-    guard let laid, let picture = glaze(laid, dark: dark, key: key, space: space) else {
-      return (nil, .unreadable("unreadable file: \(source)"))
-    }
-    store(picture, wanted)
-    let other = wanted.otherLook
-    if cache[other] == nil, glazing.insert(other).inserted {
-      let input = Unchecked(value: (laid, space))
-      DispatchQueue.global(qos: .utility).async {
-        let made = Unchecked(value: glaze(input.value.0, dark: dark, key: !key, space: input.value.1))
-        DispatchQueue.main.async {
-          MainActor.assumeIsolated {
-            glazing.remove(other)
-            if let image = made.value, cache[other] == nil { store(image, other) }
-          }
-        }
+    let hit = book.value(wanted)
+    // Glaze what isn't made or being made: the asked look first, then the other one from the same laid-out desktop.
+    let missing = [wanted, wanted.otherLook].filter { !book.contains($0) && !book.inFlight.contains($0) }
+    if !missing.isEmpty {
+      if let canvas = Canvas(source, screen: screen, options: options, space: space) {
+        let jobs = missing.filter { book.begin($0) }
+        glaze(jobs, from: canvas, urgent: jobs.first == wanted, source: source)
+      } else {
+        for key in missing { _ = book.land(key, .failed("unreadable colour: \(source)")) }
+        return (.undrawable, .unreadable("unreadable colour: \(source)"))
       }
     }
-    return (picture, source)
+    switch hit {
+    case let .picture(image)?: return (.ready(image), source)
+    case let .failed(why)?: return (.undrawable, .unreadable(why))
+    case nil: return (.glazing(standIn: standIn(source, dark: dark, key: key, space: space)), source)
+    }
   }
 
-  private struct Key: Hashable, Sendable {
+  /// A window stopped wanting a picture (it shows another backdrop, or left its window): its pictures may be evicted.
+  static func unwant(_ viewer: ObjectIdentifier) { book.unwant(viewer) }
+
+  struct Key: Hashable, Sendable, CustomStringConvertible {
     let screen: UInt32
     let source: String
     let modified: Date?
@@ -79,22 +88,134 @@ public enum MaxGlassWallpaper {
     let dark: Bool
     let key: Bool
     var otherLook: Key { Key(screen: screen, source: source, modified: modified, size: size, dark: dark, key: !key) }
+    var description: String { "screen \(screen) \(Int(size.width))×\(Int(size.height)) pt \(dark ? "dark" : "light") \(key ? "key" : "non-key")" }
   }
+
+  enum Entry {
+    case picture(CGImage)
+    /// The desktop's file couldn't be read or glazed: the reason, for the window's line.
+    case failed(String)
+  }
+
+  /// The pictures made, kept per screen, source, appearance and key look: the ones a window shows (and their other key
+  /// look) always, the rest least recently used first beyond 16.
+  private static var book = MaxGlassPictureBook<Key, Entry>(cap: 16, sibling: \.otherLook)
 
   /// CGImage and CGColorSpace are immutable and thread-safe; this carries them to and from the background glaze.
   private struct Unchecked<T>: @unchecked Sendable { let value: T }
 
-  private static var cache: [Key: CGImage] = [:]
-  /// Second pictures being glazed in the background.
-  private static var glazing: Set<Key> = []
+  /// What a glaze is made from, read on the main thread (the screen, the desktop's placement), used off it.
+  private struct Canvas: @unchecked Sendable {
+    enum What { case picture(URL), swatch(URL), colour(CGColor) }
+    let what: What
+    let size: CGSize
+    let space: CGColorSpace
+    /// The desktop's placement (`NSWorkspace.desktopImageOptions`).
+    let scaling: NSImageScaling
+    let clips: Bool
+    let surround: CGColor
+    let backingScale: CGFloat
 
-  private static func store(_ picture: CGImage, _ key: Key) {
-    if cache.count >= 16 { cache.removeAll() }
-    cache[key] = picture
+    @MainActor init?(_ source: MaxGlassDesktop.Source, screen: NSScreen, options: [NSWorkspace.DesktopImageOptionKey: Any],
+          space: CGColorSpace) {
+      switch source {
+      case let .file(file): what = .picture(file)
+      case let .swatch(file): what = .swatch(file)
+      case let .colour(r, g, b):
+        let generic = NSColorSpace.genericRGB.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let colour = CGColor(colorSpace: generic, components: [r, g, b, 1]) else { return nil }
+        what = .colour(colour)
+      case .unreadable:
+        return nil
+      }
+      size = screen.frame.size
+      self.space = space
+      scaling = (options[.imageScaling] as? NSNumber).flatMap { NSImageScaling(rawValue: $0.uintValue) } ?? .scaleProportionallyUpOrDown
+      clips = (options[.allowClipping] as? NSNumber)?.boolValue ?? true
+      surround = (options[.fillColor] as? NSColor)?.cgColor.converted(to: space, intent: .defaultIntent, options: nil)
+        ?? CGColor(gray: 0, alpha: 1)
+      backingScale = NSScreen.main?.backingScaleFactor ?? 2
+    }
+
+    /// The desktop as the screen shows it, at `resolution`. Any thread.
+    func laidOut() -> CGImage? {
+      switch what {
+      case let .picture(file):
+        return CGImageSourceCreateWithURL(file as CFURL, nil)
+          .flatMap { CGImageSourceCreateImageAtIndex($0, CGImageSourceGetPrimaryImageIndex($0), nil) }
+          .flatMap { MaxGlassWallpaper.layOut($0, canvas: self) }
+      case let .swatch(file):
+        // A solid colour fills the whole screen, whatever the picture placement says.
+        return MaxGlassWallpaper.swatchColour(file).flatMap { MaxGlassWallpaper.solid($0, on: size, space: space) }
+      case let .colour(colour):
+        return MaxGlassWallpaper.solid(colour, on: size, space: space)
+      }
+    }
   }
 
-  /// A named colour's swatch file's colour (its first pixel).
-  private static func swatchColour(_ url: URL) -> CGColor? {
+  /// Lays out and glazes `keys` (all one screen and source; the first the one a window waits for) on a background
+  /// queue; each lands on the main thread as soon as it's made.
+  private static func glaze(_ keys: [Key], from canvas: Canvas, urgent: Bool, source: MaxGlassDesktop.Source) {
+    let failed = "unreadable file: \(source)"
+    DispatchQueue.global(qos: urgent ? .userInitiated : .utility).async {
+      let start = DispatchTime.now()
+      let laid = canvas.laidOut()
+      let layOutMs = milliseconds(since: start)
+      for key in keys {
+        let began = DispatchTime.now()
+        let made = laid.flatMap { glaze($0, dark: key.dark, key: key.key, space: canvas.space) }
+        let timing = Timing(layOut: key == keys[0] ? layOutMs : 0, glaze: milliseconds(since: began),
+                            onMain: Thread.isMainThread)
+        let result = Unchecked(value: made.map(Entry.picture) ?? .failed(failed))
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated { landed(key, result.value, timing) }
+        }
+      }
+    }
+  }
+
+  private struct Timing: Sendable { let layOut: Double; let glaze: Double; let onMain: Bool }
+
+  nonisolated private static func milliseconds(since start: DispatchTime) -> Double {
+    Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e6
+  }
+
+  /// A glaze is done: kept while a window still wants it (or its other key look), dropped when stale (the window moved
+  /// to another screen, desktop or appearance meanwhile), and logged either way.
+  private static func landed(_ key: Key, _ entry: Entry, _ timing: Timing) {
+    let kept = book.land(key, entry)
+    let made: String
+    switch entry {
+    case let .picture(image): made = "\(image.width)×\(image.height) px"
+    case let .failed(why): made = "failed (\(why))"
+    }
+    MaxGlass.log(String(format: "glaze %@ %@ %.1f ms (lay out %.1f, glaze %.1f) %@ the main thread%@", "\(key)", made,
+                        timing.layOut + timing.glaze, timing.layOut, timing.glaze, timing.onMain ? "ON" : "off",
+                        kept ? "" : ", dropped (stale)"))
+    if kept { NotificationCenter.default.post(name: didGlaze, object: nil) }
+  }
+
+  /// A solid-colour desktop's glazed colour, worked out on the CPU (a blurred solid is the same solid): what a window
+  /// with nothing to show yet fills with while its picture is made, so it doesn't change when the picture lands (within
+  /// the cube's interpolation, under one 8-bit step). nil for a picture.
+  private static func standIn(_ source: MaxGlassDesktop.Source, dark: Bool, key: Bool, space: CGColorSpace) -> CGColor? {
+    let colour: CGColor?
+    switch source {
+    case let .swatch(file): colour = swatchColour(file)
+    case let .colour(r, g, b):
+      let generic = NSColorSpace.genericRGB.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+      colour = CGColor(colorSpace: generic, components: [r, g, b, 1])
+    default: colour = nil
+    }
+    guard let c = colour?.converted(to: space, intent: .defaultIntent, options: nil)?.components, c.count >= 3 else {
+      return nil
+    }
+    let out = MaxGlassColour.map(SIMD3(Double(c[0]), Double(c[1]), Double(c[2])), dark: dark, key: key)
+    return CGColor(colorSpace: space, components: [CGFloat(out.x), CGFloat(out.y), CGFloat(out.z), 1])
+  }
+
+  /// A named colour's swatch file's colour (its first pixel). Any thread.
+  nonisolated private static func swatchColour(_ url: URL) -> CGColor? {
     guard let image = CGImageSourceCreateWithURL(url as CFURL, nil).flatMap({ CGImageSourceCreateImageAtIndex($0, 0, nil) }),
           let space = CGColorSpace(name: CGColorSpace.sRGB),
           let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
@@ -104,8 +225,8 @@ public enum MaxGlassWallpaper {
     return CGColor(colorSpace: space, components: [CGFloat(p[0]) / 255, CGFloat(p[1]) / 255, CGFloat(p[2]) / 255, 1])
   }
 
-  /// A screen-sized canvas of one colour, at `resolution`.
-  private static func solid(_ colour: CGColor, on size: CGSize, space: CGColorSpace) -> CGImage? {
+  /// A screen-sized canvas of one colour, at `resolution`. Any thread.
+  nonisolated private static func solid(_ colour: CGColor, on size: CGSize, space: CGColorSpace) -> CGImage? {
     let width = Int(size.width * resolution), height = Int(size.height * resolution)
     guard width > 0, height > 0,
           let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
@@ -120,33 +241,29 @@ public enum MaxGlassWallpaper {
     false: [true: MaxGlassColour.cube(size: 17, dark: false), false: MaxGlassColour.cube(size: 17, dark: false, key: false)],
     true: [true: MaxGlassColour.cube(size: 17, dark: true), false: MaxGlassColour.cube(size: 17, dark: true, key: false)]]
 
-  /// The picture as the desktop shows it on a screen of `size` points (fill, fit, stretch or centre), at `resolution`.
-  private static func layOut(_ image: CGImage, on size: CGSize, options: [NSWorkspace.DesktopImageOptionKey: Any],
-                             space: CGColorSpace) -> CGImage? {
-    let width = Int(size.width * resolution), height = Int(size.height * resolution)
+  /// The picture as the desktop shows it on the canvas's screen (fill, fit, stretch or centre), at `resolution`. Any
+  /// thread.
+  nonisolated private static func layOut(_ image: CGImage, canvas screen: Canvas) -> CGImage? {
+    let width = Int(screen.size.width * resolution), height = Int(screen.size.height * resolution)
     guard width > 0, height > 0,
-          let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+          let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: screen.space,
                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
     let canvas = CGRect(x: 0, y: 0, width: width, height: height)
-    let fill = (options[.fillColor] as? NSColor)?.cgColor.converted(to: space, intent: .defaultIntent, options: nil)
-      ?? CGColor(gray: 0, alpha: 1)
-    ctx.setFillColor(fill)
+    ctx.setFillColor(screen.surround)
     ctx.fill(canvas)
     ctx.interpolationQuality = .high
     let imageSize = CGSize(width: image.width, height: image.height)
-    let scaling = (options[.imageScaling] as? NSNumber).flatMap { NSImageScaling(rawValue: $0.uintValue) } ?? .scaleProportionallyUpOrDown
-    let clips = (options[.allowClipping] as? NSNumber)?.boolValue ?? true
     var rect: CGRect
-    switch scaling {
+    switch screen.scaling {
     case .scaleAxesIndependently:
       rect = canvas
     case .scaleNone:
       // Centred at its own size: its pixels are the screen's (backing scale), drawn at `resolution` pixels per point.
-      let s = resolution / (NSScreen.main?.backingScaleFactor ?? 2)
+      let s = resolution / screen.backingScale
       rect = CGRect(x: 0, y: 0, width: imageSize.width * s, height: imageSize.height * s)
     default:
       let sx = canvas.width / imageSize.width, sy = canvas.height / imageSize.height
-      let s = clips ? max(sx, sy) : min(sx, sy)
+      let s = screen.clips ? max(sx, sy) : min(sx, sy)
       rect = CGRect(x: 0, y: 0, width: imageSize.width * s, height: imageSize.height * s)
     }
     rect.origin = CGPoint(x: (canvas.width - rect.width) / 2, y: (canvas.height - rect.height) / 2)
@@ -154,10 +271,30 @@ public enum MaxGlassWallpaper {
     return ctx.makeImage()
   }
 
+  /// One Core Image context per colour space, made once and shared: a `CIContext` is safe to use from several threads
+  /// at once, and making one per glaze cost its setup every time.
+  nonisolated private static let contexts = Contexts()
+
+  private final class Contexts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var made: [(space: CGColorSpace, context: CIContext)] = []
+
+    func context(for space: CGColorSpace) -> CIContext {
+      lock.lock()
+      defer { lock.unlock() }
+      if let hit = made.first(where: { CFEqual($0.space, space) }) { return hit.context }
+      // One-shot pictures: no intermediate kept for a next render that won't come.
+      let context = CIContext(options: [.workingColorSpace: space, .outputColorSpace: space, .cacheIntermediates: false])
+      made.append((space, context))
+      return context
+    }
+  }
+
   /// Our glass's blur and colour, once, with Core Image, in the screen's own (gamma-encoded) colour space, where the
-  /// fit was made: the gaussian, then `MaxGlassColour`'s mapping as a colour cube. Any thread.
-  nonisolated private static func glaze(_ image: CGImage, dark: Bool, key: Bool, space: CGColorSpace) -> CGImage? {
-    let context = CIContext(options: [.workingColorSpace: space, .outputColorSpace: space])
+  /// fit was made: the gaussian, then `MaxGlassColour`'s mapping as a colour cube. Any thread; never called on the
+  /// main one by the app (the colour rig calls it directly).
+  nonisolated static func glaze(_ image: CGImage, dark: Bool, key: Bool, space: CGColorSpace) -> CGImage? {
+    let context = contexts.context(for: space)
     let input = CIImage(cgImage: image)
     let sigma = (dark ? MaxGlassColour.darkBlur : MaxGlassColour.lightBlur) * resolution
     let blurred = input.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: sigma])
@@ -167,6 +304,74 @@ public enum MaxGlassWallpaper {
       "inputColorSpace": space,
     ]).cropped(to: input.extent)
     return context.createCGImage(coloured, from: input.extent, format: .RGBA8, colorSpace: space)
+  }
+}
+
+/// The wallpaper pictures' bookkeeping, apart from Core Image and the screens (tests): what's made, what's being made,
+/// and what each window wants. One glaze per key at a time (`begin`); a result no window wants any more is dropped, not
+/// stored (`land`); beyond `cap`, the least recently used go first, never one a window wants or its `sibling` (its other
+/// key look), so the pair a window shows survives any number of other screens and appearances.
+struct MaxGlassPictureBook<Key: Hashable, Value> {
+  let cap: Int
+  let sibling: (Key) -> Key
+  private var entries: [Key: Value] = [:]
+  private var lastUse: [Key: UInt64] = [:]
+  private var clock: UInt64 = 0
+  private(set) var inFlight: Set<Key> = []
+  private var wants: [AnyHashable: Key] = [:]
+
+  init(cap: Int, sibling: @escaping (Key) -> Key) {
+    self.cap = cap
+    self.sibling = sibling
+  }
+
+  var count: Int { entries.count }
+  func contains(_ key: Key) -> Bool { entries[key] != nil }
+
+  /// What `viewer` shows or waits for now (it replaces what it wanted before).
+  mutating func want(_ key: Key, by viewer: AnyHashable) { wants[viewer] = key }
+  mutating func unwant(_ viewer: AnyHashable) { wants[viewer] = nil }
+
+  /// The keys never evicted and never dropped: each wanted one and its sibling.
+  var kept: Set<Key> { Set(wants.values.flatMap { [$0, sibling($0)] }) }
+
+  /// The value made for `key`, marked as just used.
+  mutating func value(_ key: Key) -> Value? {
+    guard let value = entries[key] else { return nil }
+    touch(key)
+    return value
+  }
+
+  /// Claims `key`'s glaze: false when it's made already or being made.
+  mutating func begin(_ key: Key) -> Bool {
+    guard entries[key] == nil, !inFlight.contains(key) else { return false }
+    inFlight.insert(key)
+    return true
+  }
+
+  /// `key`'s glaze is done: stored (true) while a window wants it or its sibling, else dropped as stale (false).
+  mutating func land(_ key: Key, _ value: Value) -> Bool {
+    inFlight.remove(key)
+    guard kept.contains(key) else { return false }
+    entries[key] = value
+    touch(key)
+    evict()
+    return true
+  }
+
+  private mutating func touch(_ key: Key) {
+    clock += 1
+    lastUse[key] = clock
+  }
+
+  private mutating func evict() {
+    guard entries.count > cap else { return }
+    let keep = kept
+    let oldest = entries.keys.filter { !keep.contains($0) }.sorted { lastUse[$0, default: 0] < lastUse[$1, default: 0] }
+    for key in oldest.prefix(entries.count - cap) {
+      entries[key] = nil
+      lastUse[key] = nil
+    }
   }
 }
 
@@ -241,6 +446,7 @@ public final class MaxGlassWallpaperView: NSView {
     if newWindow == nil {
       storeWatch?.cancel(); storeWatch = nil
       if let window { Self.shown[window.windowNumber] = nil }
+      MaxGlassWallpaper.unwant(ObjectIdentifier(self))
     }
   }
 
@@ -268,8 +474,10 @@ public final class MaxGlassWallpaperView: NSView {
     observers.append(center.addObserver(forName: Self.panelWillClose, object: nil, queue: nil) { [weak self] _ in
       MainActor.assumeIsolated { self?.panelClosing() }   // posted on the main thread, before the panel's removal commits
     })
+    // `didGlaze`: a picture made off the main thread has landed; a window waiting for it draws it (any other window
+    // finds its own picture cached and changes nothing).
     for name in [NSApplication.didChangeScreenParametersNotification, NSApplication.didBecomeActiveNotification,
-                 MaxGlassBackdrop.didChange] {
+                 MaxGlassBackdrop.didChange, MaxGlassWallpaper.didGlaze] {
       observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.refresh() }
       })
@@ -328,7 +536,11 @@ public final class MaxGlassWallpaperView: NSView {
     place()
   }
 
+  /// What the window shows or waits for (a picture being made counts as asked: it's not asked again meanwhile).
   private var shownKey: (screen: UInt32, dark: Bool, key: Bool)?
+  /// The screen the picture in the layer was made for: while a new one is made, a picture of the same screen stays up
+  /// (an appearance, key look or wallpaper change: the right desktop a moment ago), another screen's never does.
+  private var pictureScreen: UInt32?
   /// The backdrop last drawn (a window off its screen during a switch catches up at its next move).
   private var drawnBackdrop: MaxGlass.Backdrop?
 
@@ -345,7 +557,10 @@ public final class MaxGlassWallpaperView: NSView {
     let backdrop = MaxGlassBackdrop.shared.backdrop
     drawnBackdrop = backdrop
     var image: CGImage?
+    /// The layer's colour while a picture is made and the window has none of this screen's to keep up.
+    var standIn: CGColor?
     let shows: String, why: String, brief: String
+    if reduce || backdrop != .wallpaper { MaxGlassWallpaper.unwant(ObjectIdentifier(self)) }
     if reduce {
       (shows, why, brief) = ("solid", "Reduce Transparency", "Reduce Transparency is on")
     } else {
@@ -357,11 +572,23 @@ public final class MaxGlassWallpaperView: NSView {
       case .apple:
         (shows, why, brief) = ("apple", "chosen", "")
       case .wallpaper:
-        let drawn = MaxGlassWallpaper.picture(for: screen, dark: dark, key: key)
-        image = drawn.image
+        let drawn = MaxGlassWallpaper.picture(for: screen, dark: dark, key: key, viewer: ObjectIdentifier(self))
+        var drawable = true
+        switch drawn.picture {
+        case let .ready(made):
+          image = made
+        case let .glazing(solid):
+          // Being made off the main thread (`didGlaze` draws it): keep this screen's picture up meanwhile; with none,
+          // a solid desktop's exact glazed colour, or for a picture the window's plain colour (as the `plain` backdrop
+          // shows, under the frame's fill) for the glaze's time. Never another screen's picture.
+          if pictureScreen == screen.displayID, let kept = picture.contents { image = (kept as! CGImage) }
+          else { standIn = solid ?? plainColour() }
+        case .undrawable:
+          drawable = false
+        }
         let setting = MaxGlassDesktop.setting(for: screen)
         let from = setting.isEmpty ? "" : " [\(setting)]"
-        (shows, why, brief) = drawn.image == nil
+        (shows, why, brief) = !drawable
           ? ("live", "fallback, \(drawn.source)\(from)", "the desktop can't be drawn: \(drawn.source.brief)")
           : ("wallpaper", "\(drawn.source)\(from)", drawn.source.brief)
       }
@@ -369,7 +596,8 @@ public final class MaxGlassWallpaperView: NSView {
     // Touch the layer only when what it shows changed: the store watcher fires on every write macOS makes to the
     // wallpaper folder, and an idle window must not commit a frame for each one.
     let contents: CGImage? = MaxGlass.tests.contains("nopicture") ? nil : image
-    let fill = reduce ? MaxGlassRecipe.reducedFill(dark: dark) : nil
+    let fill = reduce ? MaxGlassRecipe.reducedFill(dark: dark)
+      : MaxGlass.tests.contains("nopicture") ? nil : standIn
     if (picture.contents as! CGImage?) !== contents || picture.backgroundColor != fill {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -377,6 +605,7 @@ public final class MaxGlassWallpaperView: NSView {
       picture.backgroundColor = fill
       CATransaction.commit()
     }
+    pictureScreen = contents == nil ? nil : screen.displayID   // a picture shown is this screen's (made or kept)
     shownKey = (screen.displayID, dark, key)
     // The proof line for this window: what its frame shows, and why (again whenever either changes).
     let line = "backdrop=\(shows) (\(why))"
@@ -467,6 +696,13 @@ public final class MaxGlassWallpaperView: NSView {
       found += ownBackdrops(of: sublayer, view: view)
     }
     return found
+  }
+
+  /// The window's plain colour in its appearance (what an opaque window with no picture shows).
+  private func plainColour() -> CGColor {
+    var colour = CGColor(gray: 0.5, alpha: 1)
+    effectiveAppearance.performAsCurrentDrawingAppearance { colour = NSColor.windowBackgroundColor.cgColor }
+    return colour
   }
 
   /// Puts the picture where the screen is, relative to the window.
