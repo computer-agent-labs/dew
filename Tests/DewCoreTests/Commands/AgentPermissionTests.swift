@@ -5,17 +5,38 @@ import XCTest
 /// about (`AgentSite`), and the person's answers (`AgentGrantStore`): matching, "this session" ending with its process.
 @MainActor
 final class AgentPermissionTests: XCTestCase {
-  /// A made-up process table: pid → record.
+  /// A made-up process table: pid → record. Apps are signed as their makers sign them unless a test says otherwise
+  /// (`signers`): macOS's by macOS, a known agent's by its team, any other app's by `FakeTable.team`, each with its
+  /// bundle id as its signing identifier; a program inside an app's bundle (the Claude app's `Contents/Helpers/
+  /// disclaimer`) by that app's maker, as itself; any other process in no app is unsigned.
   struct FakeTable: ProcessTable {
+    static let team = "DEVTEAM001"
+    /// As the vendors' apps are really signed (`codesign -dv`, 2026-11-13).
+    static let vendorTeams = ["com.anthropic.claudefordesktop": "Q6L2SF6YDW", "com.anthropic.claude-code": "Q6L2SF6YDW",
+                              "com.openai.codex": "2DC432GLL2", "com.openai.chat": "2DC432GLL2",
+                              "com.todesktop.230313mzl4w4u92": "VDXQ22DGB9", "com.electron.goose": "5N2JF58U87"]
     var records: [Int32: ProcessRecord]
-    var teams: [Int32: String] = [:]
-    init(_ records: [ProcessRecord], teams: [Int32: String] = [:]) {
+    var signers: [Int32: CodeSigner] = [:]
+    init(_ records: [ProcessRecord], signers: [Int32: CodeSigner] = [:]) {
       self.records = Dictionary(uniqueKeysWithValues: records.map { ($0.pid, $0) })
-      self.teams = teams
+      self.signers = signers
     }
     func process(_ pid: Int32) -> ProcessRecord? { records[pid] }
-    func signingTeam(ofProcess pid: Int32) -> String? { teams[pid] }
+    func signer(ofProcess pid: Int32, started: TimeInterval) -> CodeSigner {
+      if let signer = signers[pid] { return signer }
+      guard let record = records[pid] else { return .unverified }
+      let app = record.app ?? records.values.compactMap(\.app).first { record.path.hasPrefix($0.path + "/") }
+      guard let id = app?.identifier else { return .unverified }
+      // Its own executable signs as the app; another program in the bundle as itself, by the same maker.
+      let identifier = record.app == nil ? (record.path as NSString).lastPathComponent : id
+      if id.hasPrefix("com.apple.") { return .apple(identifier: identifier) }
+      let team = Self.vendorTeams[id] ?? Self.team
+      return .developer(team: team, identifier: identifier, name: nil)
+    }
   }
+
+  static let anthropic = CodeSigner.developer(team: "Q6L2SF6YDW", identifier: "com.anthropic.claudefordesktop", name: "Anthropic PBC")
+  static let claudeCode = CodeSigner.developer(team: "Q6L2SF6YDW", identifier: "com.anthropic.claude-code", name: "Anthropic PBC")
 
   static let terminal = ProcessRecord.AppBundle(path: "/System/Applications/Utilities/Terminal.app", identifier: "com.apple.Terminal", name: "Terminal")
   static let cursor = ProcessRecord.AppBundle(path: "/Applications/Cursor.app", identifier: "com.todesktop.230313mzl4w4u92", name: "Cursor")
@@ -39,12 +60,12 @@ final class AgentPermissionTests: XCTestCase {
 
   func testClaudeCodeNativeBinaryUnderTerminal() {
     let agent = p(500, 400, "/Users/me/.local/share/claude/versions/2.0.30", ["claude"], started: 1234.5)
-    let identity = AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: agent), teams: [500: "Q6L2SF6YDW"]))
+    let identity = AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: agent), signers: [500: Self.claudeCode]))
     XCTAssertEqual(identity.name, "Claude Code")
     XCTAssertEqual(identity.key, "claude-code")
     XCTAssertEqual(identity.kind, .agent)
     XCTAssertEqual(identity.session, AgentSession(pid: 500, started: 1234.5), "the agent's own process is the session")
-    XCTAssertEqual(identity.signedBy, "Q6L2SF6YDW")
+    XCTAssertEqual(identity.signer, Self.claudeCode, "said, though a name match doesn't need it")
   }
 
   func testNodeAgentsByTheirScript() {
@@ -68,13 +89,13 @@ final class AgentPermissionTests: XCTestCase {
 
   func testNoAgentIsTheTerminalAndItsTabIsTheSession() {
     let shell = p(500, 400, "/bin/bash", ["bash", "deploy.sh"])
-    let identity = AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: shell), teams: [200: "APPLE"]))
+    let identity = AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: shell)))
     XCTAssertEqual(identity.name, "Terminal")
     XCTAssertEqual(identity.key, "app:com.apple.Terminal")
     XCTAssertEqual(identity.kind, .app)
     XCTAssertEqual(identity.session.pid, 300, "the process Terminal started for the tab (login)")
     XCTAssertEqual(identity.bundleIdentifier, "com.apple.Terminal")
-    XCTAssertEqual(identity.signedBy, "APPLE", "the app's main process's signature")
+    XCTAssertEqual(identity.signer, .apple(identifier: "com.apple.Terminal"), "the app's main process's signature")
   }
 
   func testTheNearestAgentWins() {
@@ -103,7 +124,7 @@ final class AgentPermissionTests: XCTestCase {
     // The Claude app runs `dew mcp` itself: the peer is what it started.
     let mcp = FakeTable([p(900, 700, "/usr/local/bin/dew", ["dew", "mcp"]), p(700, 1, "/Applications/Claude.app/Contents/MacOS/Claude", app: Self.claudeApp)])
     let claude = AgentIdentity.resolve(peer: 900, in: mcp)
-    XCTAssertEqual(claude.key, "claude")
+    XCTAssertEqual(claude.key, "claude@Q6L2SF6YDW", "found by its app: with its signer's team")
     XCTAssertEqual(claude.session.pid, 900)
   }
 
@@ -114,7 +135,7 @@ final class AgentPermissionTests: XCTestCase {
                               p(700, 1, "/Applications/Raycast.app/Contents/MacOS/Raycast", app: raycast)])
     let fromLauncher = AgentIdentity.resolve(appleEventSender: 900, in: launcher)
     XCTAssertEqual(fromLauncher.name, "Raycast")
-    XCTAssertEqual(fromLauncher.key, "app:com.raycast.macos")
+    XCTAssertEqual(fromLauncher.key, "app:com.raycast.macos@DEVTEAM001")
     XCTAssertEqual(fromLauncher.session.pid, 700)
     XCTAssertEqual(fromLauncher.sessionKind, .own)
     // The same osascript over the socket's rule would be its own short session.
@@ -125,7 +146,7 @@ final class AgentPermissionTests: XCTestCase {
                              p(800, 700, "/Users/me/Library/Application Support/com.raycast.macos/node/22.14.0/bin/node", ["node"]),
                              p(700, 1, "/Applications/Raycast.app/Contents/MacOS/Raycast", app: raycast)])
     let fromExtension = AgentIdentity.resolve(appleEventSender: 901, in: viaNode)
-    XCTAssertEqual(fromExtension.key, "app:com.raycast.macos")
+    XCTAssertEqual(fromExtension.key, "app:com.raycast.macos@DEVTEAM001")
     XCTAssertEqual(fromExtension.session.pid, 700)
     XCTAssertEqual(fromExtension.sessionKind, .own)
     XCTAssertEqual(AgentIdentity.resolve(peer: 901, in: viaNode).session.pid, 800, "over the socket: the Node")
@@ -135,7 +156,7 @@ final class AgentPermissionTests: XCTestCase {
                               p(801, 700, "/bin/bash", ["bash", "script.sh"]),
                               p(700, 1, "/Applications/Raycast.app/Contents/MacOS/Raycast", app: raycast)])
     let fromShellScript = AgentIdentity.resolve(appleEventSender: 902, in: viaShell)
-    XCTAssertEqual(fromShellScript.key, "app:com.raycast.macos")
+    XCTAssertEqual(fromShellScript.key, "app:com.raycast.macos@DEVTEAM001")
     XCTAssertEqual(fromShellScript.session.pid, 801)
 
     // An app sending the event itself (Script Editor): its own process, as before.
@@ -167,7 +188,7 @@ final class AgentPermissionTests: XCTestCase {
       p(700, 1, "/Applications/Claude.app/Contents/MacOS/Claude", app: Self.claudeApp),
     ])
     let desktop = AgentIdentity.resolve(peer: 900, in: viaDisclaimer)
-    XCTAssertEqual(desktop.key, "claude")
+    XCTAssertEqual(desktop.key, "claude@Q6L2SF6YDW")
     XCTAssertEqual(desktop.name, "Claude")
     XCTAssertEqual(desktop.session.pid, 720, "the server the app started")
     XCTAssertEqual(desktop.sessionKind, .started)
@@ -211,7 +232,8 @@ final class AgentPermissionTests: XCTestCase {
       p(700, 1, "/Applications/Claude.app/Contents/MacOS/Claude", app: Self.claudeApp),
     ])
     let identity = AgentIdentity.resolve(peer: 900, in: table)
-    XCTAssertEqual(identity.key, "claude-code")
+    XCTAssertEqual(identity.key, "claude-code@Q6L2SF6YDW", "found by its app, not its command's name: answers of its own")
+    XCTAssertEqual(identity.name, "Claude Code")
     XCTAssertEqual(identity.session.pid, 750, "Claude Code's own process, not what it started")
   }
 
@@ -300,6 +322,19 @@ final class AgentPermissionTests: XCTestCase {
     let byLaunchServices = LiveProcessTable.identify(path: "") { claudeApp }
     XCTAssertEqual(byLaunchServices.path, "/Applications/Claude.app/Contents/MacOS/Claude")
     XCTAssertEqual(byLaunchServices.app?.identifier, "com.anthropic.claudefordesktop")
+    // An app whose bundle can't be read (moved or deleted while it runs, or not on this Mac): still LaunchServices' app.
+    let goneApp = LiveProcessTable.RunningApp(bundleURL: URL(fileURLWithPath: "/Applications/Gone 7f3a.app"), bundleIdentifier: "inc.cal.test.gone",
+                                              name: "Gone", executableURL: URL(fileURLWithPath: "/Applications/Gone 7f3a.app/Contents/MacOS/Gone"))
+    let gone = LiveProcessTable.identify(path: "") { goneApp }
+    XCTAssertEqual(gone.path, "/Applications/Gone 7f3a.app/Contents/MacOS/Gone")
+    XCTAssertEqual(gone.app, ProcessRecord.AppBundle(path: "/Applications/Gone 7f3a.app", identifier: "inc.cal.test.gone", name: "Gone"))
+    // A helper app inside one that can't be read: the outer app, as its path says, never with the helper's identity.
+    let helperApp = LiveProcessTable.RunningApp(
+      bundleURL: URL(fileURLWithPath: "/Applications/Gone 7f3a.app/Contents/Frameworks/Gone Helper.app"), bundleIdentifier: "inc.cal.test.gone.helper",
+      name: "Gone Helper", executableURL: URL(fileURLWithPath: "/Applications/Gone 7f3a.app/Contents/Frameworks/Gone Helper.app/Contents/MacOS/Gone Helper"))
+    let helper = LiveProcessTable.identify(path: "") { helperApp }
+    XCTAssertEqual(helper.app?.path, "/Applications/Gone 7f3a.app")
+    XCTAssertNil(helper.app?.identifier, "not the helper's")
     let noExecutable = LiveProcessTable.identify(path: "") { LiveProcessTable.RunningApp(bundleURL: claudeApp.bundleURL, bundleIdentifier: claudeApp.bundleIdentifier) }
     XCTAssertEqual(noExecutable.path, "")
     XCTAssertEqual(noExecutable.app?.name, "Claude", "the bundle's name")
@@ -318,7 +353,7 @@ final class AgentPermissionTests: XCTestCase {
     // The Claude app found by LaunchServices alone is the Claude app.
     let mcp = FakeTable([p(900, 700, "/usr/local/bin/dew", ["dew", "mcp"]),
                          ProcessRecord(pid: 700, parent: 1, path: "", arguments: ["claude"], started: 7000, app: noExecutable.app)])
-    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: mcp).key, "claude")
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: mcp).key, "claude@Q6L2SF6YDW")
     // One that can't be told isn't anyone by what it says: not Claude Code by an argv[0] of claude, nor named by it.
     let unknown = FakeTable([p(900, 800, "/usr/local/bin/dew"), p(800, 700, "/bin/zsh"),
                              ProcessRecord(pid: 700, parent: 1, path: "", arguments: ["/Users/me/.local/bin/claude"], started: 7000)])
@@ -377,6 +412,13 @@ final class AgentPermissionTests: XCTestCase {
     let appleScript = AgentIdentity.resolve(appleEventSender: 700, in: FakeTable([p(700, 1, Self.macHelper, app: shortcuts)]))
     XCTAssertEqual(appleScript.name, "Shortcuts")
     XCTAssertEqual(appleScript.key, "app:com.apple.shortcuts", "the same as the Shortcuts app's own")
+    // As the runner is really signed: macOS's, under its own identifier, which `shortcutsRunners` already checked.
+    let signedAsItself = FakeTable([p(700, 1, Self.macHelper, app: shortcuts)], signers: [700: .apple(identifier: "com.apple.WorkflowKit.MacHelper")])
+    XCTAssertEqual(AgentIdentity.resolve(appleEventSender: 700, in: signedAsItself).key, "app:com.apple.shortcuts")
+    // The same signature in a bundle that only says Shortcuts' id (no runner): known by its own identifier.
+    XCTAssertEqual(AgentIdentity.resolve(appleEventSender: 700, in: FakeTable([p(700, 1, "/tmp/x/Shortcuts.app/Contents/MacOS/Shortcuts", app: app)],
+                                                                              signers: [700: .apple(identifier: "com.apple.WorkflowKit.MacHelper")])).key,
+                   "app:com.apple.WorkflowKit.MacHelper")
     XCTAssertEqual(appleScript.kind, .app)
     XCTAssertEqual(appleScript.session.pid, 700, "the run's helper")
     XCTAssertEqual(appleScript.sessionKind, .own)
@@ -424,6 +466,330 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertNil(LiveProcessTable.app(containing: "/Applications/Dew.app/Contents/Helpers/dew"), "the dew tool isn't Dew running")
     XCTAssertNil(LiveProcessTable.app(containing: "/Applications/Claude.app/Contents/Resources/claude-code/claude"))
     XCTAssertNil(LiveProcessTable.app(containing: "/usr/bin/login"))
+  }
+
+
+  // MARK: Who signed it
+
+  static let iterm = ProcessRecord.AppBundle(path: "/Applications/iTerm.app", identifier: "com.googlecode.iterm2", name: "iTerm2")
+
+  /// dew ← zsh ← <app's executable>
+  func appChain(_ app: ProcessRecord.AppBundle, executable: String) -> [ProcessRecord] {
+    [p(900, 800, "/usr/local/bin/dew"), p(800, 700, "/bin/zsh"), p(700, 1, app.path + "/Contents/MacOS/" + executable, app: app)]
+  }
+
+  func testAnAppsKeyIsItsBundleIdBoundToItsSigner() {
+    let real = AgentIdentity.resolve(peer: 900, in: FakeTable(appChain(Self.iterm, executable: "iTerm2"),
+                                                              signers: [700: .developer(team: "H7Q2KZ9WPL", identifier: "com.googlecode.iterm2", name: "Jane Appleseed")]))
+    XCTAssertEqual(real.key, "app:com.googlecode.iterm2@H7Q2KZ9WPL")
+    XCTAssertEqual(real.name, "iTerm2")
+    XCTAssertFalse(real.isUnsignedApp, "a signed app's card says nothing about it")
+
+    // A copy that says iTerm2's id in its Info.plist, ad hoc signed: known by where it is.
+    let fake = ProcessRecord.AppBundle(path: "/Users/me/Tools/iTerm.app", identifier: "com.googlecode.iterm2", name: "iTerm2")
+    let adHoc = AgentIdentity.resolve(peer: 900, in: FakeTable(appChain(fake, executable: "iTerm2"), signers: [700: .unverified]))
+    XCTAssertEqual(adHoc.key, "app:/Users/me/Tools/iTerm.app")
+    XCTAssertEqual(adHoc.kind, .app)
+    XCTAssertEqual(adHoc.signer, .unverified)
+    XCTAssertEqual(AgentIdentity(name: "x", key: "app:" + NSHomeDirectory() + "/Tools/Foo.app", kind: .app,
+                                 session: AgentSession(pid: 1, started: 0), signer: .unverified).place, "~/Tools/Foo.app")
+    XCTAssertTrue(adHoc.isUnsignedApp)
+    // Signed with another developer's certificate (the person's own Apple Development one, say): a key of its own.
+    let otherTeam = AgentIdentity.resolve(peer: 900, in: FakeTable(appChain(fake, executable: "iTerm2"),
+                                                                   signers: [700: .developer(team: "MYTEAM0001", identifier: "com.googlecode.iterm2", name: "Me")]))
+    XCTAssertEqual(otherTeam.key, "app:com.googlecode.iterm2@MYTEAM0001")
+    XCTAssertFalse(otherTeam.isUnsignedApp)
+    // Someone's signed program copied into the copy (an OpenAI tool, signed as itself): known by its own identifier.
+    let copied = AgentIdentity.resolve(peer: 900, in: FakeTable(appChain(fake, executable: "iTerm2"),
+                                                                signers: [700: .developer(team: "2DC432GLL2", identifier: "codex-code-mode-host", name: nil)]))
+    XCTAssertEqual(copied.key, "app:codex-code-mode-host@2DC432GLL2")
+    // A helper's identifier under the app's is the app's.
+    let helper = AgentIdentity.resolve(peer: 900, in: FakeTable(appChain(Self.iterm, executable: "iTerm2"),
+                                                                signers: [700: .developer(team: "H7Q2KZ9WPL", identifier: "com.googlecode.iterm2.helper", name: nil)]))
+    XCTAssertEqual(helper.key, real.key)
+
+    // Neither copy has the real app's answers.
+    let store = makeStore()
+    store.record(AgentGrant(agentKey: real.key, agentName: "iTerm2", site: "github.com", scope: .always, allowed: true, everySite: true,
+                            signer: real.signer), session: real.session)
+    XCTAssertEqual(store.access(for: real, site: "github.com"), .allowed)
+    XCTAssertEqual(store.access(for: adHoc, site: "github.com"), .ask)
+    XCTAssertEqual(store.access(for: otherTeam, site: "github.com"), .ask)
+  }
+
+  func testMacOSAppsKeepTheirIdAndCopiesOfThemDont() {
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: p(500, 400, "/bin/zsh")))).key, "app:com.apple.Terminal")
+    let fake = ProcessRecord.AppBundle(path: "/tmp/x/Terminal.app", identifier: "com.apple.Terminal", name: "Terminal")
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: FakeTable(appChain(fake, executable: "Terminal"), signers: [700: .unverified])).key,
+                   "app:/tmp/x/Terminal.app")
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: FakeTable(appChain(fake, executable: "Terminal"),
+                                                                  signers: [700: .developer(team: "MYTEAM0001", identifier: "com.apple.Terminal", name: nil)])).key,
+                   "app:com.apple.Terminal@MYTEAM0001", "macOS's apps are signed by macOS, not a team")
+    // A copy of a macOS program in a bundle that says Terminal's id: signed by macOS, but as itself.
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: FakeTable(appChain(fake, executable: "Terminal"),
+                                                                  signers: [700: .apple(identifier: "com.apple.sh")])).key, "app:com.apple.sh")
+    // Apple's App Store apps are signed under a team, as anyone's: Xcode keeps its answers across updates by it.
+    let xcode = ProcessRecord.AppBundle(path: "/Applications/Xcode.app", identifier: "com.apple.dt.Xcode", name: "Xcode")
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: FakeTable(appChain(xcode, executable: "Xcode"),
+                                                                  signers: [700: .developer(team: "59GAB85EFG", identifier: "com.apple.dt.Xcode", name: nil)])).key,
+                   "app:com.apple.dt.Xcode@59GAB85EFG")
+    // An app without an id is known by where it is, as before, however it's signed.
+    let noID = ProcessRecord.AppBundle(path: "/Applications/Tool.app", identifier: nil, name: "Tool")
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: FakeTable(appChain(noID, executable: "Tool"))).key, "app:/Applications/Tool.app")
+  }
+
+  func testAKnownAgentsAppIsKnownByWhoSignedIt() {
+    let mcp = { (signer: CodeSigner) in
+      AgentIdentity.resolve(peer: 900, in: FakeTable([self.p(900, 700, "/usr/local/bin/dew", ["dew", "mcp"]),
+                                                      self.p(700, 1, "/Applications/Claude.app/Contents/MacOS/Claude", app: Self.claudeApp)],
+                                                     signers: [700: signer]))
+    }
+    let real = mcp(Self.anthropic)
+    XCTAssertEqual(real.kind, .agent)
+    XCTAssertEqual(real.key, "claude@Q6L2SF6YDW")
+    // Two teams, two keys: a copy that says Claude's id, signed by another developer, is Claude too (the person sees its
+    // name), but its answers are its own; the first one allowed doesn't lend it any.
+    let otherTeam = mcp(.developer(team: "MYTEAM0001", identifier: "com.anthropic.claudefordesktop", name: "Me"))
+    XCTAssertEqual(otherTeam.kind, .agent)
+    XCTAssertEqual(otherTeam.name, "Claude")
+    XCTAssertEqual(otherTeam.key, "claude@MYTEAM0001")
+    XCTAssertNotEqual(otherTeam.key, real.key)
+    // Not a developer's: an app, not Claude.
+    XCTAssertEqual(mcp(.unverified).kind, .app)
+    XCTAssertEqual(mcp(.unverified).key, "app:/Applications/Claude.app")
+    XCTAssertEqual(mcp(.apple(identifier: "com.anthropic.claudefordesktop")).kind, .app, "nor macOS's: Claude isn't part of it")
+    // Claude Code's own signed `claude`, copied into a bundle that says the Claude app's id: not signed as that app, so
+    // not Claude (it's an app known by its own identifier).
+    let copiedCLI = mcp(Self.claudeCode)
+    XCTAssertEqual(copiedCLI.kind, .app)
+    XCTAssertEqual(copiedCLI.key, "app:com.anthropic.claude-code@Q6L2SF6YDW")
+
+    // A copy of Claude Code's `claude.app`, ad hoc, run in a terminal: not Claude Code by its id, nor by its executable's
+    // name (`claude`); it's an app, known by where it is.
+    let copy = ProcessRecord.AppBundle(path: "/tmp/x/claude.app", identifier: "com.anthropic.claude-code", name: "Claude Code")
+    let fake = AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: p(500, 400, copy.path + "/Contents/MacOS/claude", ["claude"],
+                                                                                    app: copy)),
+                                                              signers: [500: .unverified]))
+    XCTAssertEqual(fake.kind, .app)
+    XCTAssertEqual(fake.key, "app:/tmp/x/claude.app")
+    XCTAssertNotEqual(fake.key, "claude-code")
+    // Under a real agent, the copy is that agent's program: the agent above it is asking.
+    let underClaudeCode = FakeTable([p(900, 800, "/usr/local/bin/dew"), p(800, 600, copy.path + "/Contents/MacOS/claude", ["claude"], app: copy),
+                                     p(600, 1, "/Users/me/.local/share/claude/versions/2.1.0", ["claude"])], signers: [800: .unverified])
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: underClaudeCode).key, "claude-code")
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: underClaudeCode).session.pid, 600)
+
+    // Found by its command's name: the bare key, whoever signed the program.
+    let byName = AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: p(500, 400, "/opt/homebrew/bin/codex", ["codex"])),
+                                                                signers: [500: .developer(team: "2DC432GLL2", identifier: "codex", name: nil)]))
+    XCTAssertEqual(byName.key, "codex")
+
+    let chatGPT = ProcessRecord.AppBundle(path: "/Applications/ChatGPT.app", identifier: "com.openai.chat", name: "ChatGPT")
+    let asChatGPT = { (signer: CodeSigner) in
+      AgentIdentity.resolve(peer: 900, in: FakeTable(self.appChain(chatGPT, executable: "ChatGPT"), signers: [700: signer]))
+    }
+    XCTAssertEqual(asChatGPT(.developer(team: "2DC432GLL2", identifier: "com.openai.chat", name: nil)).key, "chatgpt@2DC432GLL2")
+    XCTAssertEqual(asChatGPT(.developer(team: "ANYTEAM001", identifier: "com.openai.chat", name: nil)).key, "chatgpt@ANYTEAM001")
+    XCTAssertEqual(asChatGPT(.unverified).kind, .app)
+    // Goose's app as its download is signed (the Linux Foundation's team), and one of Block's older builds: both Goose,
+    // each with answers of its own.
+    let goose = ProcessRecord.AppBundle(path: "/Applications/Goose.app", identifier: "com.electron.goose", name: "Goose")
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: FakeTable(appChain(goose, executable: "Goose"),
+                                                                  signers: [700: .developer(team: "5N2JF58U87", identifier: "com.electron.goose", name: nil)])).key,
+                   "goose@5N2JF58U87")
+    let oldGoose = ProcessRecord.AppBundle(path: "/Applications/Goose.app", identifier: "com.block.goose", name: "Goose")
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: FakeTable(appChain(oldGoose, executable: "Goose"),
+                                                                  signers: [700: .developer(team: "BLOCKTEAM1", identifier: "com.block.goose", name: nil)])).key,
+                   "goose@BLOCKTEAM1")
+  }
+
+  func testAnAppsHelpersAreJudgedWithItAndCursorsTerminalsKeepTheirTabs() {
+    // As Cursor is really signed: its Plugin helper (which runs every terminal) as `com.github.Electron.helper`, the app
+    // as its own id, both by Cursor's team.
+    let cursorTeam = "VDXQ22DGB9"
+    let real = FakeTable([
+      p(900, 800, "/usr/local/bin/dew"),
+      p(800, 710, "/bin/zsh"),
+      p(710, 700, "/Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Plugin).app/Contents/MacOS/Cursor Helper (Plugin)", app: Self.cursor),
+      p(700, 1, "/Applications/Cursor.app/Contents/MacOS/Cursor", app: Self.cursor),
+    ], signers: [710: .developer(team: cursorTeam, identifier: "com.github.Electron.helper", name: nil),
+                 700: .developer(team: cursorTeam, identifier: "com.todesktop.230313mzl4w4u92", name: nil)])
+    let cursor = AgentIdentity.resolve(peer: 900, in: real)
+    XCTAssertEqual(cursor.key, "cursor@VDXQ22DGB9")
+    XCTAssertEqual(cursor.session.pid, 800, "the tab's shell, not the helper every tab runs in")
+    XCTAssertEqual(cursor.sessionKind, .started)
+
+    // A copy of Cursor whose helper is someone else's program (ad hoc): not Cursor, and not taken for it one process up;
+    // as an app, unverified, so known by where it is.
+    let swapped = FakeTable(Array(real.records.values), signers: [710: .unverified, 700: real.signers[700]!])
+    let copy = AgentIdentity.resolve(peer: 900, in: swapped)
+    XCTAssertEqual(copy.kind, .app)
+    XCTAssertEqual(copy.key, "app:/Applications/Cursor.app")
+    XCTAssertEqual(copy.signer, .unverified)
+    // A helper signed by another team is no better.
+    let otherTeam = FakeTable(Array(real.records.values),
+                              signers: [710: .developer(team: "MYTEAM0001", identifier: "com.github.Electron.helper", name: nil),
+                                        700: real.signers[700]!])
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: otherTeam).key, "app:/Applications/Cursor.app")
+
+    // The same for an app that isn't an agent: iTerm2's key needs its helpers to be iTerm2's maker's too.
+    let iterm = [p(900, 800, "/usr/local/bin/dew"), p(800, 710, "/bin/zsh"),
+                 p(710, 700, "/Applications/iTerm.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper", app: Self.iterm),
+                 p(700, 1, "/Applications/iTerm.app/Contents/MacOS/iTerm2", app: Self.iterm)]
+    let itermSigner = CodeSigner.developer(team: "H7Q2KZ9WPL", identifier: "com.googlecode.iterm2", name: nil)
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: FakeTable(iterm, signers: [700: itermSigner,
+                                                                                   710: .developer(team: "H7Q2KZ9WPL", identifier: "x.helper", name: nil)])).key,
+                   "app:com.googlecode.iterm2@H7Q2KZ9WPL")
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: FakeTable(iterm, signers: [700: itermSigner, 710: .unverified])).key, "app:/Applications/iTerm.app")
+  }
+
+  func testAnAppUpdatedSinceItOpenedIsAllowedOnceAtMost() {
+    // Its main process replaced on disk: not the agent, an app that can't be checked, known by where it is.
+    let mcp = FakeTable([p(900, 700, "/usr/local/bin/dew", ["dew", "mcp"]), p(700, 1, "/Applications/Claude.app/Contents/MacOS/Claude", app: Self.claudeApp)],
+                        signers: [700: .changed])
+    let claude = AgentIdentity.resolve(peer: 900, in: mcp)
+    XCTAssertEqual(claude.kind, .app)
+    XCTAssertEqual(claude.signer, .changed)
+    XCTAssertEqual(claude.key, "app:/Applications/Claude.app")
+    XCTAssertFalse(claude.isUnsignedApp, "updated, not unsigned: the card says so instead")
+    // A helper updated under the running app: the same.
+    let cursorTable = FakeTable([p(900, 800, "/usr/local/bin/dew"), p(800, 710, "/bin/zsh"),
+                                 p(710, 700, "/Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Plugin).app/Contents/MacOS/Cursor Helper (Plugin)", app: Self.cursor),
+                                 p(700, 1, "/Applications/Cursor.app/Contents/MacOS/Cursor", app: Self.cursor)], signers: [710: .changed])
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: cursorTable).signer, .changed)
+  }
+
+  func testAProgramInsideTheAppsBundleIsJudgedWithIt() {
+    // The Claude app starts its MCP servers through `Contents/Helpers/disclaimer`, Anthropic's (as itself).
+    let viaDisclaimer = [p(900, 720, "/usr/local/bin/dew", ["dew", "mcp"]),
+                         p(720, 700, "/Applications/Claude.app/Contents/Helpers/disclaimer"),
+                         p(700, 1, "/Applications/Claude.app/Contents/MacOS/Claude", app: Self.claudeApp)]
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: FakeTable(viaDisclaimer, signers: [
+      720: .developer(team: "Q6L2SF6YDW", identifier: "disclaimer", name: nil)])).key, "claude@Q6L2SF6YDW")
+    // A copy of the Claude app whose disclaimer is someone else's program: not Claude, and known by where it is.
+    let swapped = AgentIdentity.resolve(peer: 900, in: FakeTable(viaDisclaimer, signers: [720: .unverified]))
+    XCTAssertEqual(swapped.kind, .app)
+    XCTAssertEqual(swapped.key, "app:/Applications/Claude.app")
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: FakeTable(viaDisclaimer, signers: [
+      720: .developer(team: "MYTEAM0001", identifier: "disclaimer", name: nil)])).key, "app:/Applications/Claude.app")
+    // Below a shell, a program from inside the bundle is the person's or an agent's: Cursor's bundled `node` (the Node.js
+    // Foundation's, as it's really signed), run from a terminal tab, leaves Cursor Cursor.
+    let cursorTeam = "VDXQ22DGB9"
+    let viaBundledNode = FakeTable([
+      p(900, 850, "/usr/local/bin/dew"),
+      p(850, 800, "/Applications/Cursor.app/Contents/Resources/app/resources/helpers/node", ["node", "/tmp/agent.js"]),
+      p(800, 710, "/bin/zsh"),
+      p(710, 700, "/Applications/Cursor.app/Contents/Frameworks/Cursor Helper (Plugin).app/Contents/MacOS/Cursor Helper (Plugin)", app: Self.cursor),
+      p(700, 1, "/Applications/Cursor.app/Contents/MacOS/Cursor", app: Self.cursor),
+    ], signers: [850: .developer(team: "HX7739G8FX", identifier: "node", name: nil),
+                 710: .developer(team: cursorTeam, identifier: "com.github.Electron.helper", name: nil),
+                 700: .developer(team: cursorTeam, identifier: "com.todesktop.230313mzl4w4u92", name: nil)])
+    let cursor = AgentIdentity.resolve(peer: 900, in: viaBundledNode)
+    XCTAssertEqual(cursor.key, "cursor@VDXQ22DGB9")
+    XCTAssertEqual(cursor.session.pid, 800, "the tab's shell")
+    // A program elsewhere below the app (a shell, the `dew` tool) isn't the app's to sign.
+    XCTAssertEqual(AgentIdentity.resolve(peer: 900, in: FakeTable([p(900, 700, "/usr/local/bin/dew", ["dew", "mcp"]),
+                                                                   p(700, 1, "/Applications/Claude.app/Contents/MacOS/Claude", app: Self.claudeApp)])).key,
+                   "claude@Q6L2SF6YDW")
+  }
+
+  func testOnlyAnAppIsHeldBackByAnUpdate() {
+    // Claude Code from npm, its node replaced by `brew upgrade node` while it runs: still Claude Code, by its script, with
+    // lasting answers; the same for a tmux server across `brew upgrade tmux`.
+    let node = p(500, 400, "/opt/homebrew/bin/node", ["node", "/opt/homebrew/lib/node_modules/@anthropic-ai/claude-code/cli.js"])
+    let claudeCode = AgentIdentity.resolve(peer: 900, in: FakeTable(terminalChain(agent: node), signers: [500: .changed]))
+    XCTAssertEqual(claudeCode.key, "claude-code")
+    XCTAssertFalse(claudeCode.isUpdatedApp)
+    let tmux = AgentIdentity.resolve(peer: 900, in: FakeTable([p(900, 800, "/usr/local/bin/dew"), p(800, 700, "/bin/zsh"),
+                                                               p(700, 1, "/opt/homebrew/bin/tmux", ["tmux"])], signers: [700: .changed]))
+    XCTAssertEqual(tmux.key, "exe:tmux")
+    XCTAssertFalse(tmux.isUpdatedApp)
+    XCTAssertNil(tmux.place)
+    // An app is: known by where it is, which the card says, whatever name its bundle gives.
+    let fake = ProcessRecord.AppBundle(path: "/Users/me/tmp/iTerm.app", identifier: "com.googlecode.iterm2", name: "iTerm2")
+    let updated = AgentIdentity.resolve(peer: 900, in: FakeTable(appChain(fake, executable: "iTerm2"), signers: [700: .changed]))
+    XCTAssertTrue(updated.isUpdatedApp)
+    XCTAssertEqual(updated.place, "/Users/me/tmp/iTerm.app")
+    XCTAssertFalse(updated.isUnsignedApp)
+  }
+
+  func testAPathIsShownAsWritten() {
+    XCTAssertEqual(AgentIdentity.shown(path: NSHomeDirectory() + "/Tools/Foo.app"), "~/Tools/Foo.app")
+    XCTAssertEqual(AgentIdentity.shown(path: "/tmp/a\nb/\u{202E}ppa.mreT/Foo\u{200B}.app"), "/tmp/a?b/?ppa.mreT/Foo?.app",
+                   "a newline, a direction change and a zero-width space can't hide what the path says")
+  }
+
+  func testTheRunningCodesSignerIsChecked() throws {
+    let sleep = Process()
+    sleep.executableURL = URL(fileURLWithPath: "/bin/sleep")
+    sleep.arguments = ["10"]
+    try sleep.run()
+    defer { sleep.terminate() }
+    let table = LiveProcessTable()
+    let started = try XCTUnwrap(table.process(sleep.processIdentifier)?.started)
+    XCTAssertEqual(table.signer(ofProcess: sleep.processIdentifier, started: started), .apple(identifier: "com.apple.sleep"))
+    XCTAssertEqual(table.signer(ofProcess: sleep.processIdentifier, started: started - 5), .unverified,
+                   "not the process the walk saw start: its pid is another's now")
+    XCTAssertEqual(table.signer(ofProcess: 999_999, started: 0), .unverified, "no such process")
+
+    // The same program signed ad hoc, from elsewhere: unverified.
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("signer-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let copy = folder.appendingPathComponent("sleep")
+    try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: copy)
+    let sign = Process()
+    sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+    sign.arguments = ["--force", "--sign", "-", copy.path]
+    try sign.run()
+    sign.waitUntilExit()
+    try XCTSkipUnless(sign.terminationStatus == 0, "codesign could sign the copy")
+    let adHoc = Process()
+    adHoc.executableURL = copy
+    adHoc.arguments = ["10"]
+    try adHoc.run()
+    defer { adHoc.terminate() }
+    let adHocStarted = try XCTUnwrap(table.process(adHoc.processIdentifier)?.started)
+    XCTAssertEqual(table.signer(ofProcess: adHoc.processIdentifier, started: adHocStarted), .unverified)
+
+    // A program replaced on disk while it runs (as an update replaces an app): changed, not unverified. (A copy of a
+    // macOS program only runs signed again, ad hoc.)
+    func adHocCopy(of source: String, to target: URL) throws {
+      try? FileManager.default.removeItem(at: target)
+      try FileManager.default.copyItem(at: URL(fileURLWithPath: source), to: target)
+      let sign = Process()
+      sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+      sign.arguments = ["--force", "--sign", "-", target.path]
+      try sign.run()
+      sign.waitUntilExit()
+    }
+    let replaced = folder.appendingPathComponent("replaced")
+    try adHocCopy(of: "/bin/sleep", to: replaced)
+    let running = Process()
+    running.executableURL = replaced
+    running.arguments = ["10"]
+    try running.run()
+    defer { running.terminate() }
+    let runningStarted = try XCTUnwrap(table.process(running.processIdentifier)?.started)
+    XCTAssertEqual(table.signer(ofProcess: running.processIdentifier, started: runningStarted), .unverified)
+    try adHocCopy(of: "/bin/cat", to: replaced)
+    XCTAssertEqual(table.signer(ofProcess: running.processIdentifier, started: runningStarted), .changed)
+    // Gone from disk while it runs (moved to the Trash by an update): changed too.
+    try FileManager.default.removeItem(at: replaced)
+    XCTAssertEqual(table.signer(ofProcess: running.processIdentifier, started: runningStarted), .changed, "deleted under it")
+  }
+
+  func testACertificatesDeveloperIsReadFromItsName() {
+    XCTAssertEqual(LiveProcessTable.developerName("Developer ID Application: JANE APPLESEED (H7Q2KZ9WPL)"), "Jane Appleseed")
+    XCTAssertEqual(LiveProcessTable.developerName("Developer ID Application: Anthropic PBC (Q6L2SF6YDW)"), "Anthropic PBC")
+    XCTAssertEqual(LiveProcessTable.developerName("Apple Development: me@example.com (ABCDE12345)"), "me@example.com")
+    XCTAssertNil(LiveProcessTable.developerName("Apple Mac OS Application Signing"), "the App Store's names none")
+    XCTAssertNil(LiveProcessTable.developerName(nil))
+    XCTAssertTrue(LiveProcessTable.isTeamIdentifier("H7Q2KZ9WPL"))
+    XCTAssertFalse(LiveProcessTable.isTeamIdentifier("H7Q2KZ9WP\""), "nothing that could change a requirement")
+    XCTAssertFalse(LiveProcessTable.isTeamIdentifier("h7q2kz9wpl"))
+    XCTAssertTrue(LiveProcessTable.isSigningIdentifier("codex-code-mode-host"))
+    XCTAssertFalse(LiveProcessTable.isSigningIdentifier("a\" or anchor apple generic"), "nothing that could change a requirement")
   }
 
   // MARK: Sites
@@ -702,6 +1068,59 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertTrue(PreferencesCategory.agentAccess.isSameTab(as: host), "Agent access is under \(host.name)")
     XCTAssertFalse(PreferencesCategory.agentAccess.isSameTab(as: host == .dewAgent ? .advanced : .dewAgent))
     XCTAssertFalse(PreferencesCategory.allCases.contains(.agentAccess), "not a tab of its own")
+  }
+
+  func testAppAnswersFromBeforeSignersCountedAreDroppedOnce() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("agent-grants-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    func old(_ key: String) -> AgentGrant {
+      AgentGrant(agentKey: key, agentName: key, site: "github.com", scope: .always, allowed: true, keyVersion: 1)
+    }
+    let saved = [old("app:com.googlecode.iterm2"), old("app:com.apple.Terminal"), old("app:/Users/me/Tools/Foo.app"), old("claude-code"),
+                 old("claude"), old("chatgpt"), old("codex"),
+                 AgentGrant(agentKey: "app:com.apple.Shortcuts", agentName: "Shortcuts", site: "github.com", scope: .always, allowed: true)]
+    // As an older Dew wrote them: no `keyVersion` (nor `signer`).
+    var objects = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(saved)) as? [[String: Any]])
+    for index in 0..<7 { objects[index].removeValue(forKey: "keyVersion") }
+    try JSONSerialization.data(withJSONObject: objects).write(to: file)
+
+    let store = makeStore(file: file)
+    XCTAssertEqual(store.grants.map(\.agentKey), ["app:/Users/me/Tools/Foo.app", "claude-code", "codex", "app:com.apple.Shortcuts"],
+                   "bundle-id app answers and agents only ever found by their app go; an app's place, an agent's command and an answer given since stay")
+    XCTAssertEqual(makeStore(file: file).grants.map(\.agentKey), store.grants.map(\.agentKey), "saved without them: once only")
+    store.record(grant(.always, key: "app:com.apple.Terminal"), session: claude.session)
+    XCTAssertEqual(store.grants.last?.keyVersion, AgentGrant.currentKeyVersion)
+    XCTAssertTrue(makeStore(file: file).grants.contains { $0.agentKey == "app:com.apple.Terminal" }, "an answer given now stays")
+  }
+
+  func testTwoAgentsOfTheSameNameSayWhoSignedThem() {
+    let store = makeStore()
+    func allow(_ key: String, _ name: String, _ signer: CodeSigner?) {
+      store.record(AgentGrant(agentKey: key, agentName: name, site: "github.com", scope: .always, allowed: true, signer: signer),
+                   session: claude.session)
+    }
+    allow("app:com.googlecode.iterm2@H7Q2KZ9WPL", "iTerm2", .developer(team: "H7Q2KZ9WPL", identifier: "com.googlecode.iterm2", name: "Jane Appleseed"))
+    allow("app:/Users/me/Tools/iTerm.app", "iTerm2", .unverified)
+    allow("app:com.googlecode.iterm2@MYTEAM0001", "iTerm2", .developer(team: "MYTEAM0001", identifier: "com.googlecode.iterm2", name: nil))
+    allow("claude-code", "Claude Code", Self.claudeCode)
+    allow("claude@Q6L2SF6YDW", "Claude", Self.anthropic)
+    XCTAssertEqual(store.byAgent.map(\.agentName), ["Claude", "Claude Code", "iTerm2 (Jane Appleseed)", "iTerm2 (MYTEAM0001)",
+                                                     "iTerm2 (not signed: /Users/me/Tools/iTerm.app)"],
+                   "one of a name says nothing; several each say who signed them")
+    // An agent's app and its command, both answered: the app says who signed it, the command that it's the command.
+    allow("claude-code@Q6L2SF6YDW", "Claude Code", Self.claudeCode)
+    XCTAssertEqual(store.byAgent.map(\.agentName).filter { $0.hasPrefix("Claude Code") },
+                   ["Claude Code (Anthropic PBC)", "Claude Code (command line)"])
+    store.removeAll(agentKey: "claude-code@Q6L2SF6YDW")
+    XCTAssertEqual(AgentAccessView.rows(store.byAgent.flatMap(\.grants), names: AgentAccessView.names(store.byAgent))
+                     .map { AgentAccessView.subtitle($0, showingAgent: true) }.filter { $0.hasPrefix("iTerm2") },
+                   ["iTerm2 (Jane Appleseed) · Access", "iTerm2 (MYTEAM0001) · Access",
+                    "iTerm2 (not signed: /Users/me/Tools/iTerm.app) · Access"], "the rows say it too")
+    XCTAssertEqual(AgentGrantStore.signedBy(key: "app:/Applications/Tool.app", signer: .developer(team: "TOOLTEAM01", identifier: "x", name: "Tool Maker")),
+                   "Tool Maker", "an app without an id, known by its place, but signed: says who signed it")
+    store.removeAll(agentKey: "app:/Users/me/Tools/iTerm.app")
+    store.removeAll(agentKey: "app:com.googlecode.iterm2@MYTEAM0001")
+    XCTAssertEqual(store.byAgent.map(\.agentName), ["Claude", "Claude Code", "iTerm2"])
   }
 
   func testAnswersAreKeptInTheProfileAndRemovable() throws {

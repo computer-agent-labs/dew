@@ -30,10 +30,12 @@ struct AgentAccessView: View {
   }
 
   /// Answers, in `AgentGrantStore.byAgent`'s order, as rows: an agent's access and tools answers about a site together.
-  static func rows(_ grants: [AgentGrant]) -> [Row] {
+  /// `names`: what each agent is called (`byAgent`'s, which say who signed agents of the same name), by key.
+  static func rows(_ grants: [AgentGrant], names: [String: String] = [:]) -> [Row] {
     var rows: [Row] = []
     for grant in grants {
-      let row = Row(agentKey: grant.agentKey, agentName: grant.agentName, title: title(grant), everySite: grant.everySite, grants: [grant])
+      let row = Row(agentKey: grant.agentKey, agentName: names[grant.agentKey] ?? grant.agentName, title: title(grant),
+                    everySite: grant.everySite, grants: [grant])
       if let index = rows.firstIndex(where: { $0.id == row.id }) { rows[index].grants.append(grant) } else { rows.append(row) }
     }
     return rows
@@ -90,13 +92,19 @@ struct AgentAccessView: View {
 
   /// The picked rows that still have answers, shown or not: a search that hides one doesn't drop it.
   static func picked(_ ids: Set<String>, in store: AgentGrantStore?) -> [Row] {
-    rows((store?.byAgent ?? []).flatMap(\.grants)).filter { ids.contains($0.id) }
+    let groups = store?.byAgent ?? []
+    return rows(groups.flatMap(\.grants), names: names(groups)).filter { ids.contains($0.id) }
+  }
+
+  static func names(_ groups: [(agentKey: String, agentName: String, grants: [AgentGrant])]) -> [String: String] {
+    Dictionary(groups.map { ($0.agentKey, $0.agentName) }, uniquingKeysWith: { first, _ in first })
   }
 
   /// The rows shown: the chosen agent's (or every agent's, agent by agent), whose site matches the search ("every site"
   /// finds the every-site ones).
   private func shown(_ store: AgentGrantStore) -> [Row] {
-    let rows = Self.rows(chosen(store)?.grants ?? store.byAgent.flatMap(\.grants))
+    let groups = store.byAgent
+    let rows = Self.rows(chosen(store)?.grants ?? groups.flatMap(\.grants), names: Self.names(groups))
     let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     return query.isEmpty ? rows : rows.filter { $0.title.lowercased().contains(query) }
   }

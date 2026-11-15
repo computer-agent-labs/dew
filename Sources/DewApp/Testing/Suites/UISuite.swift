@@ -1101,6 +1101,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The workspace row: workspaces under the title (UIWorkspaceRowTests.swift)
       addWorkspaceRowTests(s)
 
+      // MARK: The sidebar's corner "+" and its create menu, with the workspace row (UISidebarCreateMenuTests.swift)
+      addSidebarCreateMenuTests(s)
+
       // MARK: Preferences rows take effect (UIPreferencesTests.swift)
       addPreferencesTests(s)
 

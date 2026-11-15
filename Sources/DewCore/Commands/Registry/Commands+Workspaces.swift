@@ -83,7 +83,7 @@ extension Commands {
 
       // A workspace viewer: every workspace with its pages, in one sheet.
       CommandDefinition(.showAllWorkspaces, row: { _ in
-        CommandRow(title: "Show all workspaces", subtitle: "every page, to jump to or move", icon: .symbol("square.grid.2x2.fill"),
+        CommandRow(title: "Show all workspaces", subtitle: "every page, to jump to or move", icon: .custom(DewSymbol.clutterBox.rawValue),
                    category: .workspaces, keywords: "overview manage spaces viewer library move pages", priority: .medium)
       }) { inv in
         // Its keys and its tile close it again.

@@ -26,14 +26,14 @@ public enum FirefoxImportReader {
 
   // MARK: Bookmarks
 
-  /// `moz_bookmarks` tree: the toolbar → bar; menu, other ("unfiled") and mobile → other; Firefox tags (folders under
-  /// the tags root) become folders, hence Dew tags.
+  /// `moz_bookmarks` tree: the toolbar → bar; menu, other ("unfiled") and mobile → other. Firefox's tags (folders
+  /// under the tags root) are left out: they list bookmarks the tree already has, and would make shelves twice over.
   public static func bookmarks(profile: URL) throws -> ImportedBookmarks {
     try ImportFileAccess.withDatabaseCopy(of: profile.appendingPathComponent("places.sqlite")) { db in
-      struct Entry { var id: Int64; var type: Int; var parent: Int64; var title: String; var url: String?; var guid: String }
+      struct Entry { var id: Int64; var type: Int; var parent: Int64; var title: String; var url: String?; var guid: String; var added: Int64? }
       let rows = try Row.fetchAll(db, sql: """
         SELECT b.id AS id, b.type AS type, b.parent AS parent, IFNULL(b.title, IFNULL(p.title, '')) AS title, p.url AS url,
-               IFNULL(b.guid, '') AS guid
+               IFNULL(b.guid, '') AS guid, b.dateAdded AS added
         FROM moz_bookmarks b LEFT JOIN moz_places p ON b.fk = p.id
         ORDER BY b.parent, b.position
         """)
@@ -41,17 +41,22 @@ public enum FirefoxImportReader {
       // non-optional read of NULL is a fatal error).
       let entries = rows.compactMap { row -> Entry? in
         guard let id: Int64 = row["id"], let type: Int = row["type"], let parent: Int64 = row["parent"] else { return nil }
-        return Entry(id: id, type: type, parent: parent, title: row["title"] ?? "", url: row["url"], guid: row["guid"] ?? "")
+        return Entry(id: id, type: type, parent: parent, title: row["title"] ?? "", url: row["url"], guid: row["guid"] ?? "", added: row["added"])
       }
       let children = Dictionary(grouping: entries, by: \.parent)
       func node(_ entry: Entry, depth: Int) -> ImportedBookmarkNode? {
         switch entry.type {
         case 1:
           guard let url = entry.url else { return nil }
-          return .bookmark(title: entry.title, url: url)
+          // PRTime: microseconds since 1970.
+          let added = entry.added.map { Date(timeIntervalSince1970: Double($0) / 1_000_000) }.flatMap {
+            BrowserImportApplier.isPlausibleVisitDate($0) ? $0 : nil
+          }
+          return .bookmark(title: entry.title, url: url, added: added, id: entry.guid.isEmpty ? nil : entry.guid)
         case 2:
           guard depth < 64 else { return nil }
-          return .folder(title: entry.title, children: (children[entry.id] ?? []).compactMap { node($0, depth: depth + 1) })
+          return .folder(title: entry.title, children: (children[entry.id] ?? []).compactMap { node($0, depth: depth + 1) },
+                         id: entry.guid.isEmpty ? nil : entry.guid)
         default:
           return nil
         }
@@ -61,7 +66,7 @@ public enum FirefoxImportReader {
         return (children[root.id] ?? []).compactMap { node($0, depth: 1) }
       }
       return ImportedBookmarks(bar: contents("toolbar_____"),
-                               other: contents("menu________") + contents("unfiled_____") + contents("mobile______") + contents("tags________"))
+                               other: contents("menu________") + contents("unfiled_____") + contents("mobile______"))
     }
   }
 
