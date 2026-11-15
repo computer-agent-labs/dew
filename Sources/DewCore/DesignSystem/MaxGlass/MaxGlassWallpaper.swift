@@ -17,18 +17,24 @@ import SwiftUI
 @MainActor
 public enum MaxGlassWallpaper {
   /// Pixels per point of the rendered picture: it's blurred by ~14 pt, so a half-resolution picture loses nothing.
-  static let resolution: CGFloat = 0.5
+  nonisolated static let resolution: CGFloat = 0.5
 
-  /// The desktop for `screen`, blurred and coloured for light or dark glass, and what it was made from; nil when the
-  /// desktop can't be drawn exactly (the window then shows live glass).
-  static func picture(for screen: NSScreen, dark: Bool) -> (image: CGImage?, source: MaxGlassDesktop.Source) {
+  /// The desktop for `screen`, blurred and coloured for light or dark glass in a key window or not (`MaxGlassKeyLook`),
+  /// and what it was made from; nil when the desktop can't be drawn exactly (the window then shows live glass).
+  ///
+  /// Both key looks are kept per screen and appearance, so a window that stops or starts being key only swaps its
+  /// layer's contents: the asked one is glazed here, the other right after on a background queue from the same laid-out
+  /// desktop. The second picture costs one more half-resolution RGBA8 bitmap per screen and appearance in use: points
+  /// × 0.25 × 4 bytes, 1.5 MB on a 1512×982 pt screen, 5.1 MB on a 3008×1692 pt one.
+  static func picture(for screen: NSScreen, dark: Bool, key: Bool = true) -> (image: CGImage?, source: MaxGlassDesktop.Source) {
     let source = MaxGlassDesktop.source(for: screen)
     let url: URL? = switch source { case let .file(file), let .swatch(file): file; default: nil }
     let modified = url.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
     let options = NSWorkspace.shared.desktopImageOptions(for: screen) ?? [:]
     let placement = options.map { "\($0.key.rawValue)=\($0.value)" }.sorted()
-    let key = Key(screen: screen.displayID, source: "\(source) \(placement)", modified: modified, size: screen.frame.size, dark: dark)
-    if let hit = cache[key] { return (hit, source) }
+    let wanted = Key(screen: screen.displayID, source: "\(source) \(placement)", modified: modified, size: screen.frame.size,
+                     dark: dark, key: key)
+    if let hit = cache[wanted] { return (hit, source) }
     let space = screen.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
     let laid: CGImage?
     switch source {
@@ -45,23 +51,47 @@ public enum MaxGlassWallpaper {
     case .unreadable:
       return (nil, source)
     }
-    guard let laid, let picture = glaze(laid, dark: dark, space: space) else {
+    guard let laid, let picture = glaze(laid, dark: dark, key: key, space: space) else {
       return (nil, .unreadable("unreadable file: \(source)"))
     }
-    if cache.count > 8 { cache.removeAll() }
-    cache[key] = picture
+    store(picture, wanted)
+    let other = wanted.otherLook
+    if cache[other] == nil, glazing.insert(other).inserted {
+      let input = Unchecked(value: (laid, space))
+      DispatchQueue.global(qos: .utility).async {
+        let made = Unchecked(value: glaze(input.value.0, dark: dark, key: !key, space: input.value.1))
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated {
+            glazing.remove(other)
+            if let image = made.value, cache[other] == nil { store(image, other) }
+          }
+        }
+      }
+    }
     return (picture, source)
   }
 
-  private struct Key: Hashable {
+  private struct Key: Hashable, Sendable {
     let screen: UInt32
     let source: String
     let modified: Date?
     let size: CGSize
     let dark: Bool
+    let key: Bool
+    var otherLook: Key { Key(screen: screen, source: source, modified: modified, size: size, dark: dark, key: !key) }
   }
 
+  /// CGImage and CGColorSpace are immutable and thread-safe; this carries them to and from the background glaze.
+  private struct Unchecked<T>: @unchecked Sendable { let value: T }
+
   private static var cache: [Key: CGImage] = [:]
+  /// Second pictures being glazed in the background.
+  private static var glazing: Set<Key> = []
+
+  private static func store(_ picture: CGImage, _ key: Key) {
+    if cache.count >= 16 { cache.removeAll() }
+    cache[key] = picture
+  }
 
   /// A named colour's swatch file's colour (its first pixel).
   private static func swatchColour(_ url: URL) -> CGColor? {
@@ -85,9 +115,10 @@ public enum MaxGlassWallpaper {
     return ctx.makeImage()
   }
 
-  /// The colour cubes, per appearance (`MaxGlassColour`'s fit sampled 17 steps a channel).
-  private static let cubes: [Bool: Data] = [false: MaxGlassColour.cube(size: 17, dark: false),
-                                            true: MaxGlassColour.cube(size: 17, dark: true)]
+  /// The colour cubes, per appearance and key look (`MaxGlassColour`'s fit sampled 17 steps a channel): [dark][key].
+  nonisolated private static let cubes: [Bool: [Bool: Data]] = [
+    false: [true: MaxGlassColour.cube(size: 17, dark: false), false: MaxGlassColour.cube(size: 17, dark: false, key: false)],
+    true: [true: MaxGlassColour.cube(size: 17, dark: true), false: MaxGlassColour.cube(size: 17, dark: true, key: false)]]
 
   /// The picture as the desktop shows it on a screen of `size` points (fill, fit, stretch or centre), at `resolution`.
   private static func layOut(_ image: CGImage, on size: CGSize, options: [NSWorkspace.DesktopImageOptionKey: Any],
@@ -124,15 +155,15 @@ public enum MaxGlassWallpaper {
   }
 
   /// Our glass's blur and colour, once, with Core Image, in the screen's own (gamma-encoded) colour space, where the
-  /// fit was made: the gaussian, then `MaxGlassColour`'s mapping as a colour cube.
-  private static func glaze(_ image: CGImage, dark: Bool, space: CGColorSpace) -> CGImage? {
+  /// fit was made: the gaussian, then `MaxGlassColour`'s mapping as a colour cube. Any thread.
+  nonisolated private static func glaze(_ image: CGImage, dark: Bool, key: Bool, space: CGColorSpace) -> CGImage? {
     let context = CIContext(options: [.workingColorSpace: space, .outputColorSpace: space])
     let input = CIImage(cgImage: image)
     let sigma = (dark ? MaxGlassColour.darkBlur : MaxGlassColour.lightBlur) * resolution
     let blurred = input.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: sigma])
     let coloured = blurred.applyingFilter("CIColorCubeWithColorSpace", parameters: [
       "inputCubeDimension": 17,
-      "inputCubeData": cubes[dark]!,
+      "inputCubeData": cubes[dark]![key]!,
       "inputColorSpace": space,
     ]).cropped(to: input.extent)
     return context.createCGImage(coloured, from: input.extent, format: .RGBA8, colorSpace: space)
@@ -236,6 +267,15 @@ public final class MaxGlassWallpaperView: NSView {
         MainActor.assumeIsolated { self?.refresh() }
       })
     }
+    // The key look (`MaxGlassKeyLook`): a window that stops or starts being key swaps to the other cached picture.
+    for name in MaxGlassKeyLook.windowNotifications {
+      observers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.keyStateChanged() }
+      })
+    }
+    observers.append(center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.keyStateChanged() }
+    })
     for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification] {
       observers.append(NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.refresh() }
@@ -272,12 +312,16 @@ public final class MaxGlassWallpaperView: NSView {
     if shownKey?.dark != dark { refresh() }
   }
 
+  private func keyStateChanged() {
+    if shownKey?.key != MaxGlassKeyLook.of(window) { refresh() }
+  }
+
   public override func layout() {
     super.layout()
     place()
   }
 
-  private var shownKey: (screen: UInt32, dark: Bool)?
+  private var shownKey: (screen: UInt32, dark: Bool, key: Bool)?
   /// The backdrop last drawn (a window off its screen during a switch catches up at its next move).
   private var drawnBackdrop: MaxGlass.Backdrop?
 
@@ -289,6 +333,7 @@ public final class MaxGlassWallpaperView: NSView {
     guard let window, let screen = window.screen else { return }
     if storeWatch == nil { watchStore() }   // its folder was missing or being replaced: try again
     let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    let key = MaxGlassKeyLook.of(window)
     let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     let backdrop = MaxGlassBackdrop.shared.backdrop
     drawnBackdrop = backdrop
@@ -305,7 +350,7 @@ public final class MaxGlassWallpaperView: NSView {
       case .apple:
         (shows, why, brief) = ("apple", "chosen", "")
       case .wallpaper:
-        let drawn = MaxGlassWallpaper.picture(for: screen, dark: dark)
+        let drawn = MaxGlassWallpaper.picture(for: screen, dark: dark, key: key)
         image = drawn.image
         let setting = MaxGlassDesktop.setting(for: screen)
         let from = setting.isEmpty ? "" : " [\(setting)]"
@@ -325,7 +370,7 @@ public final class MaxGlassWallpaperView: NSView {
       picture.backgroundColor = fill
       CATransaction.commit()
     }
-    shownKey = (screen.displayID, dark)
+    shownKey = (screen.displayID, dark, key)
     // The proof line for this window: what its frame shows, and why (again whenever either changes).
     let line = "backdrop=\(shows) (\(why))"
     Self.shown[window.windowNumber] = Shown(shows: shows, why: why, brief: brief)

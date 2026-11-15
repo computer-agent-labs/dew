@@ -66,8 +66,20 @@ enum MaxGlassRecipe {
     backdrop.setValue(enabled, forKey: "enabled")
   }
 
-  /// Our filter chain on `backdrop` and the tone over it, for light or dark glass.
-  static func apply(to backdrop: CALayer, tone: CALayer, dark: Bool, reduceTransparency: Bool) {
+  /// The colour matrix after the curves, if any: the light frame-size lift in a key window, the dark saturation step in
+  /// a window that isn't key (`MaxGlassColour`'s non-key look), none otherwise (one stage fewer).
+  static func afterCurves(dark: Bool, key: Bool) -> [[Double]]? {
+    switch (dark, key) {
+    case (false, true):
+      let l = MaxGlassColour.lightLift
+      return [[1, 0, 0, l], [0, 1, 0, l], [0, 0, 1, l]]
+    case (true, false): return MaxGlassColour.saturationMatrix(MaxGlassColour.nonKeyDarkSaturationLive)
+    default: return nil
+    }
+  }
+
+  /// Our filter chain on `backdrop` and the tone over it, for light or dark glass, in a key window or not.
+  static func apply(to backdrop: CALayer, tone: CALayer, dark: Bool, key: Bool = true, reduceTransparency: Bool) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
@@ -96,7 +108,7 @@ enum MaxGlassRecipe {
       filters.append(blur)
     }
     if let matrix = filter("colorMatrix") {
-      matrix.setValue(colorMatrix(face), forKey: "inputColorMatrix")
+      matrix.setValue(colorMatrix(face.matrix), forKey: "inputColorMatrix")
       filters.append(matrix)
     }
     if let curves = filter("curves") {
@@ -105,13 +117,10 @@ enum MaxGlassRecipe {
       }
       filters.append(curves)
     }
-    if !dark, let lift = filter("colorMatrix") {
-      // The frame-size lift (`MaxGlassColour.lightLift`), after the curve.
-      let l = Float(MaxGlassColour.lightLift)
-      let m: [Float] = [1, 0, 0, 0, l, 0, 1, 0, 0, l, 0, 0, 1, 0, l, 0, 0, 0, 1, 0]
-      lift.setValue(m.withUnsafeBytes { NSValue(bytes: $0.baseAddress!, objCType: "{CAColorMatrix=ffffffffffffffffffff}") },
-                    forKey: "inputColorMatrix")
-      filters.append(lift)
+    if let after = afterCurves(dark: dark, key: key), let stage = filter("colorMatrix") {
+      // The light lift (key) or the dark non-key saturation, after the curve.
+      stage.setValue(colorMatrix(after), forKey: "inputColorMatrix")
+      filters.append(stage)
     }
     backdrop.filters = filters
     tone.backgroundColor = nil
@@ -125,12 +134,34 @@ enum MaxGlassRecipe {
     filterClass?.perform(NSSelectorFromString("filterWithType:"), with: type)?.takeUnretainedValue() as? NSObject
   }
 
-  /// A CAColorMatrix (4×5, row-major) from the face's 3×4 matrix; alpha passes through.
-  private static func colorMatrix(_ f: Face) -> NSValue {
+  /// A CAColorMatrix (4×5, row-major) from a 3×4 matrix (r, g, b weights and a bias per row); alpha passes through.
+  private static func colorMatrix(_ matrix: [[Double]]) -> NSValue {
     var m: [Float] = []
-    for row in f.matrix { m += [Float(row[0]), Float(row[1]), Float(row[2]), 0, Float(row[3])] }
+    for row in matrix { m += [Float(row[0]), Float(row[1]), Float(row[2]), 0, Float(row[3])] }
     m += [0, 0, 0, 1, 0]
     return m.withUnsafeBytes { NSValue(bytes: $0.baseAddress!, objCType: "{CAColorMatrix=ffffffffffffffffffff}") }
   }
+}
+
+/// Whether a glass takes the key look or the non-key one (`MaxGlassColour`): key in the key window, and in the main
+/// window while the app is active (a panel of its own being key keeps it); not key in any other window, or in every
+/// window once the app is in the background. Apple's non-key look was measured with the app active and the glass's
+/// window neither key nor main.
+enum MaxGlassKeyLook {
+  static func isKey(windowIsKey: Bool, windowIsMain: Bool, appActive: Bool) -> Bool {
+    windowIsKey || (windowIsMain && appActive)
+  }
+
+  /// A window's look now (key for a glass not yet in a window).
+  @MainActor static func of(_ window: NSWindow?) -> Bool {
+    guard let window else { return true }
+    return isKey(windowIsKey: window.isKeyWindow, windowIsMain: window.isMainWindow, appActive: NSApp.isActive)
+  }
+
+  /// What can change it, for a window (`object:` the window) and for the app (`object:` nil).
+  static let windowNotifications: [Notification.Name] = [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification,
+                                                         NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification]
+  static let appNotifications: [Notification.Name] = [NSApplication.didBecomeActiveNotification,
+                                                      NSApplication.didResignActiveNotification]
 }
 #endif

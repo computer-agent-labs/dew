@@ -17,16 +17,38 @@ enum MaxGlassColour {
   /// Dark read within 1.5 of 255 and needs none.
   static let lightLift = 0.065
 
-  static func map(_ rgb: SIMD3<Double>, dark: Bool) -> SIMD3<Double> {
+  // MARK: A window that isn't key
+
+  /// Apple's glass keeps more of the colour behind in a window that isn't key (or main in the active app,
+  /// `MaxGlassKeyLook`): +8 % of the tint in dark, +28 % in light, pure glass (the colour rig's run 1,
+  /// a test Mac, macOS 27.0, `NSGlassTintAmount` 0.511). Ours was the same key or not. Fitted on run 1's non-key
+  /// captures (frame size, cube80 + Electric Blue, no fill), checked on the with-fill rows and in run 3:
+  /// - dark: the key map, then a saturation step about Rec. 709 luma (greys stay put), one value per arm, because the
+  ///   live chain and the picture's cube miss Apple a little differently;
+  /// - light: the key map without the frame-size lift (Apple's non-key light glass is the 12 Nov fit itself).
+  /// The key constants are untouched.
+  static let nonKeyDarkSaturationLive = 1.055
+  static let nonKeyDarkSaturationPicture = 1.075
+
+  /// The saturation step as a 3×4 matrix (r, g, b weights and a bias per row): luma + s·(colour − luma).
+  static func saturationMatrix(_ s: Double) -> [[Double]] {
+    let luma = [0.2126, 0.7152, 0.0722]
+    return (0..<3).map { row in (0..<3).map { col in (1 - s) * luma[col] + (row == col ? s : 0) } + [0] }
+  }
+
+  /// The colour behind → our glass's colour, before the fill. `key` false: the non-key look (above), with the
+  /// picture's saturation value (the wallpaper glass's cube is built from this; the live chain has its own stage).
+  static func map(_ rgb: SIMD3<Double>, dark: Bool, key: Bool = true) -> SIMD3<Double> {
     if dark {
       let z = affine(rgb, darkMatrix)
       let luma = min(1, max(0, 0.2126 * z.x + 0.7152 * z.y + 0.0722 * z.z))
       let shift = interpolate(luma, darkLumaKnots, darkLumaCurve) - luma
-      return clamp(z + SIMD3(repeating: shift))
+      let out = clamp(z + SIMD3(repeating: shift))
+      return key ? out : clamp(affine(out, saturationMatrix(nonKeyDarkSaturationPicture)))
     }
     let z = affine(rgb, lightMatrix)
     return clamp(SIMD3(interpolate(z.x, lightKnots, lightCurves[0]), interpolate(z.y, lightKnots, lightCurves[1]),
-                       interpolate(z.z, lightKnots, lightCurves[2])) + SIMD3(repeating: lightLift))
+                       interpolate(z.z, lightKnots, lightCurves[2])) + SIMD3(repeating: key ? lightLift : 0))
   }
 
   /// Rows: r, g, b weights and a bias.
@@ -43,7 +65,7 @@ enum MaxGlassColour {
   static let darkLumaKnots: [Double] = [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]
   static let darkLumaCurve: [Double] = [-0.73238, -0.39417, -0.05595, 0.28226, 0.43883, 0.49184, 0.42055, 0.34925, 0.27795, 0.20665, 0.13535]
 
-  private static func affine(_ v: SIMD3<Double>, _ m: [[Double]]) -> SIMD3<Double> {
+  static func affine(_ v: SIMD3<Double>, _ m: [[Double]]) -> SIMD3<Double> {
     SIMD3(m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z + m[0][3],
           m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z + m[1][3],
           m[2][0] * v.x + m[2][1] * v.y + m[2][2] * v.z + m[2][3])
@@ -62,14 +84,14 @@ enum MaxGlassColour {
   private static func clamp(_ v: SIMD3<Double>) -> SIMD3<Double> { simd_clamp(v, .zero, .one) }
 
   /// A colour cube (`CIColorCubeWithColorSpace`'s data: RGBA floats, red fastest) of `size` steps per channel.
-  static func cube(size: Int, dark: Bool) -> Data {
+  static func cube(size: Int, dark: Bool, key: Bool = true) -> Data {
     var values = [Float]()
     values.reserveCapacity(size * size * size * 4)
     let step = 1 / Double(size - 1)
     for b in 0..<size {
       for g in 0..<size {
         for r in 0..<size {
-          let out = map(SIMD3(Double(r) * step, Double(g) * step, Double(b) * step), dark: dark)
+          let out = map(SIMD3(Double(r) * step, Double(g) * step, Double(b) * step), dark: dark, key: key)
           values += [Float(out.x), Float(out.y), Float(out.z), 1]
         }
       }

@@ -81,6 +81,9 @@ private struct MaxGlassRepresentable: NSViewRepresentable {
 ///
 /// With Reduce Transparency on it draws no backdrop: the fills over it go opaque-looking on their own, as with the
 /// system's glass (`MaxGlassRecipe.reducedFill`).
+///
+/// Like Apple's, it changes colour when its window stops being key (`MaxGlassKeyLook`): the filter chain is set again
+/// then, and only then (no per-frame cost).
 final class MaxGlassView: NSView {
   /// SwiftUI hands the outline over on every update (each frame of a sidebar slide, for every tile): lay out again only
   /// when the cut really changed, so a glass that just moves costs no layer work.
@@ -90,6 +93,8 @@ final class MaxGlassView: NSView {
   private var cutChanged = true
   private var laidOutSize: CGSize?
   var dark = false { didSet { if dark != oldValue { applyRecipe() } } }
+  /// The window's key look (`MaxGlassKeyLook`).
+  private var keyLook = true { didSet { if keyLook != oldValue { applyRecipe() } } }
 
   private let root = CALayer()
   private let backdrop: CALayer = MaxGlassRecipe.makeBackdrop()
@@ -111,9 +116,14 @@ final class MaxGlassView: NSView {
     // A selector observer: the notification centre drops it when the view goes.
     NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayOptionsChanged),
                                                       name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    for name in MaxGlassKeyLook.appNotifications {
+      NotificationCenter.default.addObserver(self, selector: #selector(keyStateChanged), name: name, object: nil)
+    }
   }
 
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+  @objc private func keyStateChanged() { keyLook = MaxGlassKeyLook.of(window) }
 
   @objc private func displayOptionsChanged() {
     reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
@@ -125,9 +135,22 @@ final class MaxGlassView: NSView {
 
   /// In an opaque window (wallpaper glass) there's nothing behind the window to see: the backdrop samples only the
   /// window's own layers, without WindowServer's behind-window capture. In a see-through window it sees what's behind.
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    super.viewWillMove(toWindow: newWindow)
+    if let window {
+      for name in MaxGlassKeyLook.windowNotifications { NotificationCenter.default.removeObserver(self, name: name, object: window) }
+    }
+  }
+
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     matchWindowOpacity()
+    if let window {
+      for name in MaxGlassKeyLook.windowNotifications {
+        NotificationCenter.default.addObserver(self, selector: #selector(keyStateChanged), name: name, object: window)
+      }
+    }
+    keyStateChanged()
   }
 
   /// Also when the window turns opaque or see-through while this glass shows (its screen's picture became readable or
@@ -173,7 +196,7 @@ final class MaxGlassView: NSView {
   }
 
   private func applyRecipe() {
-    MaxGlassRecipe.apply(to: backdrop, tone: tone, dark: dark, reduceTransparency: reduceTransparency)
+    MaxGlassRecipe.apply(to: backdrop, tone: tone, dark: dark, key: keyLook, reduceTransparency: reduceTransparency)
     cutChanged = true   // the backdrop's on/off follows Reduce Transparency, set in layout
     needsLayout = true
   }
