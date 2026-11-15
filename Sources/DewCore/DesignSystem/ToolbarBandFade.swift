@@ -13,7 +13,8 @@ public enum ToolbarBandFade {
   /// CIE76 ΔE under which the band isn't redrawn at all: less than one 8-bit step of any grey (≈0.27 at black, ≈0.35 at
   /// white), i.e. jitter in the measured column means, not a colour the page changed to.
   public static let skipDistance = 0.25
-  /// Points across the band at which two looks are compared (a gradient's colour can change in its middle only).
+  /// Even points across the band at which two looks are compared (a gradient's colour can change in its middle only), with
+  /// every stop of either (`locations(_:_:)`).
   public static let samplePoints = 9
 
   public enum Step: Hashable, Sendable {
@@ -34,6 +35,23 @@ public enum ToolbarBandFade {
   /// The band's colours at `samplePoints` points across it, left to right.
   public static func samples(_ appearance: ToolbarAppearance) -> [RGBA] {
     (0..<samplePoints).map { appearance.color(at: Double($0) / Double(samplePoints - 1)) }
+  }
+
+  /// Where two bands are compared, left to right: `samplePoints` points across, and every stop of either. Two gradients
+  /// are each straight between their stops, so they differ most at a stop; a stop sits at a measured column's centre,
+  /// which with 8, 16, 32 or 64 columns is never one of the even points.
+  public static func locations(_ a: ToolbarAppearance, _ b: ToolbarAppearance) -> [Double] {
+    var at = Set((0..<samplePoints).map { Double($0) / Double(samplePoints - 1) })
+    for appearance in [a, b] {
+      if case .gradient(let stops) = appearance { at.formUnion(stops.map { min(1, max(0, $0.location)) }) }
+    }
+    return at.sorted()
+  }
+
+  /// The largest CIE76 ΔE between two bands' looks (`locations(_:_:)`); infinite when either has a colour that isn't opaque.
+  public static func distance(_ a: ToolbarAppearance, _ b: ToolbarAppearance) -> Double {
+    let at = locations(a, b)
+    return distance(at.map(a.color(at:)), at.map(b.color(at:)))
   }
 
   /// The largest CIE76 ΔE between two bands' colours at the same points (one colour stands for a flat band, all across

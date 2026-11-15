@@ -675,7 +675,8 @@ final class ToolbarBandFillView: NSView {
     // A colour change on the same page that no one can see, its controls unchanged: no crossfade (`ToolbarBandFade`).
     // Measured against the colour shown, so small changes in a row still fade once they add up to a visible one.
     if fade, let previous, let top, previous.tint != new.tint, keepsControls(previous.tint, new.tint) {
-      let distance = ToolbarBandFade.distance(colors(previous.tint), colors(new.tint))
+      let distance = bandLook(previous.tint).flatMap { a in bandLook(new.tint).map { ToolbarBandFade.distance(a, $0) } }
+        ?? .infinity
       let step = ToolbarBandFade.step(distance: distance, everySample: Self.fadesEverySample)
       if step != .fade {
         ShellPerfCounters.band(step, page: pageID)
@@ -723,12 +724,13 @@ final class ToolbarBandFillView: NSView {
     resolvedScheme(a) == resolvedScheme(b) && a.ink?.strong == b.ink?.strong
   }
 
-  /// The band's colours as `configure` draws them, across it (one for a flat band); none when it's clear (New Page).
-  private func colors(_ tint: PaneToolbarTint) -> [RGBA] {
-    if tint.overBackdrop { return [] }
-    if let appearance = tint.appearance { return ToolbarBandFade.samples(appearance) }
-    if tint.gradient != nil { return [] }
-    return [tint.color.srgbRGBA(for: effectiveAppearance)]
+  /// The band's colours as `configure` draws them: the page's look, or the one colour of a palette band (resolved in this
+  /// view's appearance, as `configure` does); none when it's clear (New Page): such a change is never a small one.
+  private func bandLook(_ tint: PaneToolbarTint) -> ToolbarAppearance? {
+    if tint.overBackdrop { return nil }
+    if let appearance = tint.appearance { return appearance }
+    if tint.gradient != nil { return nil }
+    return .solid(tint.color.srgbRGBA(for: effectiveAppearance))
   }
 
   /// The appearance the band's controls take (the window's when the tint sets none).
