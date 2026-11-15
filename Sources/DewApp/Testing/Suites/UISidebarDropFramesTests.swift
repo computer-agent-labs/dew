@@ -131,9 +131,9 @@ extension UISuites {
       // One event 12 pt down, past the tile's 10 pt drag distance and still on it.
       await tg.move(to: NSPoint(x: pickedFrame.midX, y: pickedFrame.midY - 12), duration: 0.001)
       try await ctx.waitUntil("the tile drag started", timeout: 3) { app.sidebar.workspaceDrag != nil }
-      let firstPlace = app.sidebar.workspaceDrag?.draggedPosition.map { $0.workspace.id }
-      ctx.expect(firstPlace == nil, "the first event is over the picked tile itself: nothing reordered",
-                 "over \(String(describing: firstPlace))")
+      // The drag starts at the tile's own place (`WorkspaceDragSession.init`): the order the column draws is the same.
+      let firstOrder = app.sidebar.workspaceDrag?.projected(regular).map(\.id)
+      ctx.expectEqual(firstOrder, regular.map(\.id), "the first event is over the picked tile itself: nothing reordered")
       await tg.move(to: NSPoint(x: pickedFrame.midX, y: pickedFrame.midY), duration: 0.05)
       await tg.release()
       try await ctx.waitUntil("the tile drag ended", timeout: 3) { app.sidebar.workspaceDrag == nil }
