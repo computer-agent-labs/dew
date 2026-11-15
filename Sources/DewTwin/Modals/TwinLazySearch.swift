@@ -1904,11 +1904,11 @@ extension TwinLazySearch {
 
   /// `PressedCardShadowShape(scale:)` in the shadow's frame: the card is 1 pt wider each side, and shrinks by (1 - scale)
   /// of its own size.
-  fileprivate func showOwnShadow(animation: Animation?) {
+  fileprivate func showOwnShadow(animation: Animation?, gated: Bool = true) {
     guard let shadow = ownShadow else { return }
     let rect = shadow.bounds
     let dx = (rect.width + 2) * (1 - ownShadowScale) / 2, dy = (rect.height + 2) * (1 - ownShadowScale) / 2
-    shadow.show([TwinCardShadow.Card(rect: rect.insetBy(dx: dx, dy: dy), cornerRadius: 13, coverRadius: 13)], animation: animation)
+    shadow.show([TwinCardShadow.Card(rect: rect.insetBy(dx: dx, dy: dy), cornerRadius: 13, coverRadius: 13)], animation: animation, gated: gated)
   }
 
   /// The card's own shadow goes (the card closed, left the layer, or the modal layer draws it).
@@ -1959,7 +1959,8 @@ extension TwinLazySearch {
     let scale: CGFloat = pressed ? 0.985 : 1
     if scale != ownShadowScale {
       ownShadowScale = scale
-      showOwnShadow(animation: animation)
+      // Ungated with the press (a raw `withAnimation`).
+      showOwnShadow(animation: animation, gated: false)
     }
   }
 
