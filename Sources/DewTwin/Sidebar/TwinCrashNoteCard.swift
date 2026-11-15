@@ -126,6 +126,14 @@ final class TwinCrashNoteCard: NSView {
     private let label = TwinLabel(labelWithString: "")
     private var hovering = false
     private var tracking: NSTrackingArea?
+    /// The palette's background and accent (what its colours come from), kept from their observation: `layout()` reads
+    /// only these.
+    private struct Shown: Equatable {
+      var background = NSColor.clear
+      var accent = NSColor.clear
+    }
+    private var shown = Shown()
+    private var observation: TwinObservation?
 
     init(app: AppState, title: String, id: String, main: Bool, action: @escaping () -> Void) {
       self.app = app
@@ -144,6 +152,14 @@ final class TwinCrashNoteCard: NSView {
       setAccessibilityIdentifier(id)
       E2EViewFramesTwin.tag(self, id)
       TwinPointer.button(self)
+      shown = Shown(background: app.palette.background, accent: app.palette.accent)
+      observation = TwinObservation(value: { [weak self] in
+        self.map { Shown(background: $0.app.palette.background, accent: $0.app.palette.accent) } ?? Shown()
+      }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.shown = Shown(background: self.app.palette.background, accent: self.app.palette.accent)
+        self.needsLayout = true
+      })
     }
 
     @available(*, unavailable)
@@ -154,7 +170,7 @@ final class TwinCrashNoteCard: NSView {
 
     override func layout() {
       super.layout()
-      let c = TwinActionColors.colors(for: main ? .mainAction : .secondaryAction, background: app.palette.background, accent: app.palette.accent)
+      let c = TwinActionColors.colors(for: main ? .mainAction : .secondaryAction, background: shown.background, accent: shown.accent)
       layer?.backgroundColor = (hovering ? c.hovered : c.fill).cgColor(in: effectiveAppearance)
       label.textColor = hovering ? c.hoveredInk : c.ink
       let s = label.intrinsicContentSize

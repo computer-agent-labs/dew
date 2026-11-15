@@ -251,12 +251,29 @@ final class TwinSideLockLine: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
     setAccessibilityLabel("Locked side pages are above this line")
-    observation = TwinObservation(read: { [weak self] in
+    shown = Shown(app)
+    observation = TwinObservation(value: { [weak self] in self.map { Shown($0.app) } ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
-      _ = self.app.sidebar.tabDrag?.hoveredTarget
-      _ = self.app.palette.accentAlt
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+      self.shown = Shown(self.app)
+      self.needsLayout = true
+    })
   }
+
+  /// Whether a page is dragged, whether it's on the line, and the Side section's colour, kept from their observation:
+  /// `layout()` reads only these.
+  private struct Shown: Equatable {
+    var dragging = false
+    var targeted = false
+    var color = NSColor.clear
+    init() {}
+    @MainActor init(_ app: AppState) {
+      let drag = app.sidebar.tabDrag
+      dragging = drag != nil
+      targeted = drag?.hoveredTarget == .sideLockedSection
+      color = app.palette.accentAlt
+    }
+  }
+  private var shown = Shown()
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -276,9 +293,9 @@ final class TwinSideLockLine: NSView {
     defer { TwinLaunchTally.end("sideLockLine.layout", launchTally) }
     super.layout()
     let appearance = effectiveAppearance
-    let drag = app.sidebar.tabDrag
-    let targeted = drag?.hoveredTarget == .sideLockedSection
-    let color = app.palette.accentAlt
+    let dragging = shown.dragging
+    let targeted = shown.targeted
+    let color = shown.color
     if let shownTargeted, shownTargeted != targeted { twinLockFade([label.layer, mark.layer]) }
     let motion = shownTargeted == nil || shownTargeted == targeted ? nil : twinLockMotion()
     shownTargeted = targeted
@@ -291,7 +308,7 @@ final class TwinSideLockLine: NSView {
     mark.ink = targeted ? color : NSColor.labelColor.opacity(0.65)
     mark.frame = CGRect(x: start, y: rect.minY, width: Metrics.faviconSize, height: rect.height)
     var lineEnd = end
-    let showsLabel = drag != nil
+    let showsLabel = dragging
     if showsLabel {
       if let labelLayer = label.layer { TwinLayerMotion.set(labelLayer, "opacity", to: 1, animation: nil) }
       label.isHidden = false
@@ -301,7 +318,7 @@ final class TwinSideLockLine: NSView {
         // the line grows back, then goes.
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
-          guard let self, self.app.sidebar.tabDrag == nil, let layer = self.label.layer, layer.opacity == 0 else { return }
+          guard let self, !self.shown.dragging, let layer = self.label.layer, layer.opacity == 0 else { return }
           self.label.isHidden = true
           TwinLayerMotion.set(layer, "opacity", to: 1, animation: nil)
         }
@@ -312,7 +329,7 @@ final class TwinSideLockLine: NSView {
         label.isHidden = true
       }
     }
-    if drag != nil {
+    if dragging {
       let size = label.intrinsicContentSize
       let textWidth = ceil(size.width) - 4
       label.textColor = targeted ? color : NSColor.labelColor.opacity(0.5)
@@ -358,12 +375,25 @@ final class TwinLockDropArea: NSView {
     label.lineBreakMode = .byTruncatingTail
     addSubview(label)
     setAccessibilityElement(false)
-    observation = TwinObservation(read: { [weak self] in
+    shown = Shown(app)
+    observation = TwinObservation(value: { [weak self] in self.map { Shown($0.app) } ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
-      _ = self.app.sidebar.tabDrag?.hoveredTarget
-      _ = self.app.palette.accent
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+      self.shown = Shown(self.app)
+      self.needsLayout = true
+    })
   }
+
+  /// Whether a page is over it and the accent, kept from their observation: `layout()` reads only these.
+  private struct Shown: Equatable {
+    var lit = false
+    var color = NSColor.clear
+    init() {}
+    @MainActor init(_ app: AppState) {
+      lit = app.sidebar.tabDrag?.hoveredTarget == .lockedSection
+      color = app.palette.accent
+    }
+  }
+  private var shown = Shown()
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -378,8 +408,8 @@ final class TwinLockDropArea: NSView {
     defer { TwinLaunchTally.end("lockDropArea.layout", launchTally) }
     super.layout()
     let appearance = effectiveAppearance
-    let color = app.palette.accent
-    let lit = app.sidebar.tabDrag?.hoveredTarget == .lockedSection
+    let color = shown.color
+    let lit = shown.lit
     let inset = TabListRowMetrics.emptyDropAreaVerticalInset
     let area = CGRect(x: 0, y: inset, width: bounds.width, height: max(0, bounds.height - 2 * inset))
     frameHost.frame = area

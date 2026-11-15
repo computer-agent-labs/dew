@@ -7,19 +7,7 @@ extension UISuites {
   func addAgentCursorTests(_ s: E2ESuite) {}
   // UIAgentPointTests reads UIAgentCursorTests' CursorPage (waiting).
   func addAgentPointTests(_ s: E2ESuite) {}
-  func addAppletsTests(_ s: E2ESuite) {}
-  func addDragScrollTests(_ s: E2ESuite) {}
-  func addNowPlayingTests(_ s: E2ESuite) {}
-  func addSideSectionTests(_ s: E2ESuite) {}
-  func addSidebarAnimationTests(_ s: E2ESuite) {}
-  func addSidebarBottomTests(_ s: E2ESuite) {}
   func addQuickWorkspaceTests(_ s: E2ESuite) {}
-  func addWorkspaceRowTests(_ s: E2ESuite) {}
-  func addWindowsTests(_ s: E2ESuite) {}
-  func addWindowsPersistWriteTest(_ s: E2ESuite) {}
-  func addWindowsPersistVerifyTest(_ s: E2ESuite) {}
-  func addNewPagePinTests(_ s: E2ESuite) {}
-  func addLeftoverPagesTests(_ s: E2ESuite) {}
 }
 
 extension CommandTrackSuites {

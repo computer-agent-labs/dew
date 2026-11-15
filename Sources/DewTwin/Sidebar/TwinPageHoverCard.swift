@@ -50,6 +50,8 @@ final class TwinPageHoverCardView: NSView {
   private var reported: CGSize?
   private var radius = M.cornerRadius(windowCornerRadius: ShellGeometry.defaultWindowCornerRadius)
   private var look = NSAppearance(named: .aqua)!
+  /// The palette's part of the background, kept by `update` (from the observation): `layout()` reads only this.
+  private var ground = TwinPageHoverCardBackground.Look()
   private var observation: TwinObservation?
 
   init(controller: PageHoverCardController, resized: @escaping @MainActor (CGSize) -> Void) {
@@ -103,6 +105,7 @@ final class TwinPageHoverCardView: NSView {
     let dark = app.palette.resolvedColorScheme == .dark
     look = NSAppearance(named: dark ? .darkAqua : .aqua)!
     if appearance?.name != look.name { appearance = look }
+    ground = TwinPageHoverCardBackground.Look(app.palette)
     radius = M.cornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
     layOutCard()
     guard let tab = controller.model.tab else {
@@ -156,10 +159,9 @@ final class TwinPageHoverCardView: NSView {
 
   /// The card in the window, the room for the emboss's shadow around it.
   private func layOutCard() {
-    guard let controller else { return }
     let card = CGRect(x: M.pad, y: M.pad, width: max(0, bounds.width - 2 * M.pad), height: max(0, bounds.height - 2 * M.pad))
     background.frame = bounds
-    background.show(card: card, radius: radius, palette: controller.app.palette, appearance: look)
+    background.show(card: card, radius: radius, look: ground, appearance: look)
     clip.frame = card
     clip.layer?.cornerRadius = radius
   }
@@ -194,8 +196,21 @@ final class TwinPageHoverCardBackground: NSView {
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+  /// The palette's part of it: kept by its card from the card's observation, so a layout reads no app state.
+  struct Look: Equatable {
+    var glassFrame = false
+    var background = NSColor.clear
+    var incognito = false
+    init() {}
+    @MainActor init(_ palette: Palette) {
+      glassFrame = palette.glassFrame
+      background = palette.background
+      incognito = palette.incognito
+    }
+  }
+
   /// The background on `card` (in this view's top-down coordinates).
-  func show(card: CGRect, radius: CGFloat, palette: Palette, appearance: NSAppearance) {
+  func show(card: CGRect, radius: CGFloat, look palette: Look, appearance: NSAppearance) {
     let empty = card.width <= 0 || card.height <= 0
     isHidden = empty
     guard !empty else { return }

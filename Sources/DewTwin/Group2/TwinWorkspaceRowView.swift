@@ -40,6 +40,22 @@ final class TwinWorkspaceRowView: NSView {
   private let divider = TwinStillLayer()
   private var edgeScrollStep: CGFloat = 0
   private var colorObservation: TwinObservation?
+  /// The workspaces the plan places (the regular ones in the row's order, a dragged tile at its place; the special ones),
+  /// kept from their observation: the plan is worked out from these and the row's width, so `layout()` reads no app
+  /// state.
+  private struct PlanIDs: Equatable {
+    var regular: [UUID] = []
+    var special: [UUID] = []
+    init() {}
+    @MainActor init(_ app: AppState) {
+      regular = WorkspaceRowSlots.regular(app).map(\.id)
+      special = WorkspaceRowSlots.special(app).map(\.id)
+    }
+  }
+  private var planIDs = PlanIDs()
+  private var planObservation: TwinObservation?
+  /// The visible slots last handed to the controller (written only when they change).
+  private var shownVisibleSlots: Range<Int>?
 
   struct Colors: Equatable {
     var surface: NSColor = .windowBackgroundColor
@@ -116,6 +132,12 @@ final class TwinWorkspaceRowView: NSView {
     let pinned = TwinWorkspaceRowPinned(app: app, controller: controller)
     content.addSubview(pinned)
     pinnedHost = pinned
+    planIDs = PlanIDs(app)
+    planObservation = TwinObservation(value: { [weak self] in self?.app.map { PlanIDs($0) } ?? PlanIDs() }, changed: { [weak self] _ in
+      guard let self, let app = self.app else { return }
+      self.planIDs = PlanIDs(app)
+      self.needsLayout = true
+    })
     colorObservation = TwinObservation(read: { [weak self] in
       guard let app = self?.app else { return }
       _ = app.palette.background
@@ -133,6 +155,7 @@ final class TwinWorkspaceRowView: NSView {
       controller.view = nil
     }
     colorObservation?.cancel()
+    planObservation?.cancel()
     regularHost?.stop()
     pinnedHost?.stop()
   }
@@ -197,8 +220,8 @@ final class TwinWorkspaceRowView: NSView {
 
   /// Where the tiles go for the panel's width now (`WorkspaceGridPlan`).
   private var plan: WorkspaceGridPlan {
-    guard let app = controller?.app else { return WorkspaceGridPlan(regular: [], special: [], create: false, across: 6) }
-    return WorkspaceRowSlots.plan(app, width: bounds.width)
+    // `WorkspaceRowSlots.plan(app, width:)`, from the ids its observation kept.
+    WorkspaceGridPlan(regular: planIDs.regular, special: planIDs.special, create: false, across: WorkspaceGridPlan.across(width: bounds.width))
   }
 
   // The row moved (its applets above grew, the swipe docked): its tiles keep their frames, so their glyphs snap again.
@@ -331,7 +354,11 @@ final class TwinWorkspaceRowView: NSView {
     let first = Int(((clip.minY + above) / WorkspaceGridPlan.rowPitch).rounded(.up))
     let last = Int(((clip.maxY - below - WorkspaceGridPlan.slotHeight) / WorkspaceGridPlan.rowPitch).rounded(.down))
     let range = first * across..<max(first, last + 1) * across
-    if controller?.fullyVisibleSlots != range { controller?.fullyVisibleSlots = range }
+    // Compared with what it last wrote, not read back from the controller (app state, in a layout pass).
+    if shownVisibleSlots != range {
+      shownVisibleSlots = range
+      controller?.fullyVisibleSlots = range
+    }
   }
 
   /// The current workspace's row wholly in view, without animating (on opening, and when it changes with the row out).

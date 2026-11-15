@@ -45,6 +45,38 @@ final class TwinWorkspaceDragPreview: NSView {
   private let corner = TwinStillLayer()
   private let cornerGlow = TwinStillLayer()
   private let cornerHalo = TwinStillLayer()
+  private var observation: TwinObservation?
+
+  /// What the tile draws, read in its observation: `layout()` reads only this.
+  private struct Shown: Equatable {
+    var tile = NSColor.clear
+    var accent = NSColor.clear
+    var background = NSColor.clear
+    var showBadge = false
+    var placeholder = false
+    var icon: WorkspaceIcon?
+    var loaded: NSImage?
+    var isPrivate = false
+    var incognitoIcon = false
+    var bolt = false
+
+    init() {}
+
+    @MainActor init(_ app: AppState, _ workspace: Workspace) {
+      let palette = app.palette
+      tile = palette.neutralSelection?.tile ?? palette.accentComplement.opacity(0.25)
+      accent = palette.accent
+      background = palette.background
+      showBadge = workspace.showBadge
+      let shown: WorkspaceIcon = placeholder ? .symbolOrEmoji("plus") : workspace.workspaceIcon
+      icon = shown
+      loaded = TwinWorkspaceIcon.loadedImage(shown)
+      isPrivate = workspace.isPrivate
+      incognitoIcon = workspace.icon == Workspace.incognitoIcon
+    }
+  }
+
+  private var shown = Shown()
 
   init(app: AppState, workspace: Workspace, panel: CGSize) {
     self.app = app
@@ -57,6 +89,12 @@ final class TwinWorkspaceDragPreview: NSView {
       l.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "path": NSNull()]
       layer?.addSublayer(l)
     }
+    shown = Shown(app, workspace)
+    observation = TwinObservation(value: { [weak self] in self.map { Shown($0.app, $0.workspace) } ?? Shown() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.shown = Shown(self.app, self.workspace)
+      self.needsLayout = true
+    })
   }
 
   @available(*, unavailable)
@@ -68,17 +106,17 @@ final class TwinWorkspaceDragPreview: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    let palette = app.palette
+    let palette = self.shown
     fill.frame = bounds
     fill.path = TwinShapes.continuous(tile, radius: 10)
-    fill.fillColor = (palette.neutralSelection?.tile ?? palette.accentComplement.opacity(0.25)).cgColor(in: appearance)
+    fill.fillColor = palette.tile.cgColor(in: appearance)
     fill.shadowColor = palette.accent.cgColor(in: appearance)
-    fill.shadowOpacity = workspace.showBadge ? 0.5 : 0
+    fill.shadowOpacity = palette.showBadge ? 0.5 : 0
     fill.shadowRadius = 4
     fill.shadowOffset = .zero
-    let placeholder = false
-    let shown: WorkspaceIcon = placeholder ? .symbolOrEmoji("plus") : workspace.workspaceIcon
-    if let drawn = TwinWorkspaceIcon.draw(shown, color: placeholder ? palette.accent : nil, fontSize: 18, weight: placeholder ? .semibold : .medium, box: 24,
+    let placeholder = palette.placeholder
+    let shown: WorkspaceIcon = palette.icon ?? .symbolOrEmoji("plus")
+    if let drawn = TwinWorkspaceIcon.draw(shown, loaded: palette.loaded, color: placeholder ? palette.accent : nil, fontSize: 18, weight: placeholder ? .semibold : .medium, box: 24,
                                           imageCornerRadius: 5, maxGlyphWidth: 38, appearance: appearance, scale: scale) {
       icon.contents = drawn.image
       icon.contentsScale = scale
@@ -87,10 +125,10 @@ final class TwinWorkspaceDragPreview: NSView {
     // The badge 2 pt in from the icon box's top-right corner (12 pt box), full ink (picked); the bolt's glow (80 % r2, 30 % r5).
     let image: (image: CGImage, size: CGSize)?
     var glows = false
-    if workspace.isPrivate {
-      image = workspace.icon == Workspace.incognitoIcon ? nil
+    if palette.isPrivate {
+      image = palette.incognitoIcon ? nil
         : DewImage.nsImage(named: DewSymbol.incognito.rawValue).flatMap { TwinWorkspaceRowTile.tint($0, .labelColor, pointSize: 9, appearance: appearance, scale: scale) }
-    } else if false {
+    } else if palette.bolt {
       image = TwinSymbols.image("bolt.fill", pointSize: 8, color: .labelColor, appearance: appearance, scale: scale).map { ($0.image, $0.size) }
       glows = true
     } else {
@@ -128,6 +166,9 @@ final class TwinAppletDragPreview: NSView {
   private let tint = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
   private let favicon: TwinFavicon
+  /// `appletTint`'s accent, kept from its observation: `layout()` reads only this.
+  private var accent = NSColor.clear
+  private var observation: TwinObservation?
 
   init(app: AppState, tab: BrowserTab, width: CGFloat, panel: CGSize) {
     self.app = app
@@ -147,6 +188,12 @@ final class TwinAppletDragPreview: NSView {
     favicon.size = 18
     favicon.cornerRadius = 3.8
     addSubview(favicon)
+    accent = app.palette.accent
+    observation = TwinObservation(value: { [weak self] in self?.app.palette.accent }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.accent = self.app.palette.accent
+      self.needsLayout = true
+    })
   }
 
   @available(*, unavailable)
@@ -166,7 +213,7 @@ final class TwinAppletDragPreview: NSView {
     tint.frame = bounds
     tint.path = path
     // `appletTint`: the accent in Magic, else Main's colour (the accent).
-    tint.fillColor = app.palette.accent.opacity(0.14).cgColor(in: appearance)
+    tint.fillColor = accent.opacity(0.14).cgColor(in: appearance)
     emboss.update(rect: tileFrame, cornerRadius: radius, dark: dark, isOn: true)
     favicon.frame = CGRect(x: tileFrame.midX - 9, y: tileFrame.midY - 9, width: 18, height: 18)
   }

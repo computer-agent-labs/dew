@@ -35,6 +35,22 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
   var customLink: ((URL) -> Void)?
   private lazy var drop = TwinIconCustomDrop(app: app) { [weak self] url in self?.customImage?(url) }
   private let link = NSTextField()
+  /// The workspace picker's ⓧ after what's typed (it clears the search); made the first time there's something typed.
+  private var clear: ClearButton?
+  private var observation: TwinObservation?
+
+  /// The accent, the background and the picked value, kept from their observation: `layout()` and the grid's `draw`
+  /// read only these.
+  private struct Shown: Equatable {
+    var accent = NSColor.clear
+    var background = NSColor.clear
+    var selected: String?
+  }
+  private var shown = Shown()
+
+  private func readShown() -> Shown {
+    Shown(accent: app.palette.accent, background: app.palette.background, selected: selected())
+  }
 
   init(app: AppState, sections: Bool, hasDefault: Bool, width: CGFloat, selected: @escaping () -> String?, onPick: @escaping (String?) -> Void) {
     self.app = app
@@ -76,7 +92,26 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     scroll.documentView = grid
     addSubview(scroll)
     grid.pick = { [weak self] value in self?.onPick(value) }
-    grid.selected = selected
+    // `.e2eFrame("workspaceSettings.iconPicker")` on the workspace's editor.
+    if sections { E2EViewFramesTwin.tag(self, "workspaceSettings.iconPicker") }
+    apply(readShown())
+    observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.apply(self.readShown())
+    })
+    reload()
+  }
+
+  private func apply(_ new: Shown) {
+    shown = new
+    grid.show(accent: new.accent, selected: new.selected)
+    needsLayout = true
+  }
+
+  /// ⓧ: the search empties (`query = ""`).
+  private func clearSearch() {
+    field.stringValue = ""
+    query = ""
     reload()
   }
 
@@ -104,6 +139,13 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
   }
 
   private func reload() {
+    if sections, !query.isEmpty, clear == nil {
+      let button = ClearButton()
+      button.action = { [weak self] in self?.clearSearch() }
+      addSubview(button)
+      clear = button
+    }
+    clear?.isHidden = query.isEmpty
     field.placeholderString = tab == 0 ? "Search emojis by keyword" : "Search icons"
     if tab == 0 {
       grid.sections = sections ? EmojiCatalog.sections(matching: query).map { ($0.title, $0.items) } : [(nil, EmojiCatalog.uniqueItems(matching: query))]
@@ -120,7 +162,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let accent = app.palette.accent
+    let accent = shown.accent
     var y: CGFloat = 12
     let tabsWidth = bounds.width - 24 - (hasDefault ? defaultButton.intrinsicContentSize.width + 16 : 0)
     let tabWidth = tabsWidth / CGFloat(tabButtons.count)
@@ -136,6 +178,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     y += tabHeight + 8
     let showsGrid = tab < 2
     for view in [field, scroll] as [NSView] { view.isHidden = !showsGrid }
+    clear?.isHidden = !showsGrid || query.isEmpty
     searchBox.isHidden = !showsGrid
     glass.isHidden = !showsGrid
     if !showsGrid {
@@ -151,6 +194,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
         addSubview(link)
       }
       drop.isHidden = false
+      drop.accent = shown.accent
       link.isHidden = false
       let lh = link.intrinsicContentSize.height
       link.frame = CGRect(x: 12, y: bounds.height - 12 - lh, width: bounds.width - 24, height: lh)
@@ -162,16 +206,57 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     let fh = field.intrinsicContentSize.height
     let box = CGRect(x: 12, y: y, width: bounds.width - 24, height: fh + 12)
     searchBox.frame = box
-    searchBox.backgroundColor = app.palette.background.highlighted(.low).cgColor(in: appearance)
+    searchBox.backgroundColor = shown.background.highlighted(.low).cgColor(in: appearance)
     if let image = TwinSymbols.image("magnifyingglass", pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       glass.contents = image.image
       glass.contentsScale = image.scale
       glass.frame = CGRect(x: box.minX + 6, y: box.midY - image.size.height / 2, width: image.size.width, height: image.size.height)
     }
-    field.frame = CGRect(x: glass.frame.maxX + 5 - 2, y: box.minY + 6, width: box.maxX - 6 - glass.frame.maxX - 5, height: fh)
+    // The ⓧ at the box's end (5 pt after the field), while there's something typed.
+    var fieldEnd = box.maxX - 6
+    if let clear, !clear.isHidden {
+      let side = clear.side
+      clear.frame = CGRect(x: box.maxX - 6 - side, y: box.midY - side / 2, width: side, height: side)
+      fieldEnd = clear.frame.minX - 5
+    }
+    field.frame = CGRect(x: glass.frame.maxX + 5 - 2, y: box.minY + 6, width: max(0, fieldEnd - glass.frame.maxX - 5 + 2), height: fh)
     y = box.maxY + 8
     scroll.frame = CGRect(x: (bounds.width - grid.columnsWidth) / 2, y: y, width: grid.columnsWidth + 15, height: max(0, bounds.height - y - 12))
     grid.frame = CGRect(x: 0, y: 0, width: grid.columnsWidth, height: max(grid.contentHeight, scroll.bounds.height))
+  }
+
+  /// The search's ⓧ (`xmark.circle.fill`, secondary, at the field's size; `.dewPlain`: the pointing hand).
+  final class ClearButton: NSView {
+    var action: (() -> Void)?
+    private let glyph = TwinStillLayer()
+    /// The glyph's box (13 pt text's line).
+    let side: CGFloat = 16
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      wantsLayer = true
+      glyph.actions = ["contents": NSNull(), "frame": NSNull()]
+      layer?.addSublayer(glyph)
+      setAccessibilityRole(.button)
+      setAccessibilityElement(true)
+      setAccessibilityLabel("Clear")
+      TwinPointer.button(self)
+    }
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+    override func layout() {
+      super.layout()
+      if let image = TwinSymbols.image("xmark.circle.fill", pointSize: 13, color: .secondaryLabelColor, appearance: effectiveAppearance,
+                                       scale: window?.backingScaleFactor ?? 2) {
+        glyph.contents = image.image
+        glyph.contentsScale = image.scale
+        glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
+                             width: image.size.width, height: image.size.height)
+      }
+    }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() } }
+    override func accessibilityPerformPress() -> Bool { action?(); return true }
   }
 
   /// A tab: its title, the accent on the accent at 10 % (r5) while shown.
@@ -209,8 +294,12 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     private let app: AppState
     var sections: [(title: String?, items: [String])] = [] { didSet { recompute() } }
     var isEmoji = true
-    var selected: (() -> String?)?
     var pick: ((String) -> Void)?
+    /// The accent and the picked value, handed in by the picker (from its observation): `draw` reads only these.
+    private var accent = NSColor.clear
+    private var current: String?
+    /// Under `--e2e`, each cell's probe (`.e2eFrame("workspaceSettings.iconCell.<value>")` on today's IconCell).
+    private var probes: [CellProbe] = []
     private var cells: [(rect: CGRect, value: String)] = []
     private var headers: [(rect: CGRect, title: String)] = []
     private var hovered: Int?
@@ -230,6 +319,16 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
+
+    func show(accent: NSColor, selected: String?) {
+      guard accent != self.accent || selected != current else { return }
+      let old = current, recolored = accent != self.accent
+      self.accent = accent
+      self.current = selected
+      // Another accent: every cell; another pick: the two cells it moved between.
+      if recolored { needsDisplay = true; return }
+      for cell in cells where cell.value == old || cell.value == selected { setNeedsDisplay(cell.rect) }
+    }
 
     private func recompute() {
       cells = []
@@ -251,11 +350,42 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
       contentHeight = y + 2
       hovered = nil
       TwinPointer.refresh(self)
+      syncProbes()
+    }
+
+    private func syncProbes() {
+      guard E2EViewFrames.enabled else { return }
+      while probes.count > cells.count { probes.removeLast().removeFromSuperview() }
+      while probes.count < cells.count {
+        let probe = CellProbe()
+        addSubview(probe)
+        probes.append(probe)
+      }
+      for (probe, cell) in zip(probes, cells) {
+        probe.frame = cell.rect
+        probe.id = "workspaceSettings.iconCell.\(cell.value)"
+      }
+    }
+
+    /// A drawn cell's E2E frame: takes no clicks, registered under its id while in a window.
+    final class CellProbe: NSView {
+      var id = "" {
+        didSet {
+          guard id != oldValue, window != nil else { return }
+          E2EViewFrames.unregister(self, id: oldValue)
+          E2EViewFrames.register(self, id: id)
+        }
+      }
+      override func hitTest(_ point: NSPoint) -> NSView? { nil }
+      override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { E2EViewFrames.register(self, id: id) } else { E2EViewFrames.unregister(self, id: id) }
+      }
     }
 
     override func draw(_ dirtyRect: NSRect) {
-      let accent = app.palette.accent
-      let current = selected?()
+      let accent = self.accent
+      let current = self.current
       let emojiFont = NSFont.preferredFont(forTextStyle: .title1)
       for (rect, title) in headers where rect.intersects(dirtyRect) {
         (title as NSString).draw(in: rect, withAttributes: [.font: NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .subheadline).pointSize,
@@ -370,6 +500,8 @@ final class TwinIconCustomDrop: NSView {
   private let take: (URL) -> Void
   private let glyph = TwinStillLayer()
   private let label = TwinWrapLabel(wrappingLabelWithString: "Drop an image here or click to upload from files")
+  /// The accent, handed in by its picker (from the picker's observation): `layout()` reads only this.
+  var accent = NSColor.clear { didSet { if accent != oldValue { needsLayout = true } } }
 
   init(app: AppState, take: @escaping (URL) -> Void) {
     self.app = app
@@ -397,7 +529,7 @@ final class TwinIconCustomDrop: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let accent = app.palette.accent
+    let accent = self.accent
     layer?.backgroundColor = accent.opacity(0.1).cgColor(in: appearance)
     label.textColor = accent
     let image = TwinSymbols.image("photo.badge.plus.fill", pointSize: 55, color: accent, appearance: appearance, scale: window?.backingScaleFactor ?? 2)

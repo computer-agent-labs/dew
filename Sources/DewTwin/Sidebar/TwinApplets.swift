@@ -26,6 +26,10 @@ final class TwinApplets: NSView {
   private var wasDragging = false
   /// The tiles' order last laid out: a change moves them on fastSnap.
   private var lastOrder: [UUID] = []
+  /// `.e2eFrame("applets.dropZone")`: the outline's place while a page that this set can take is dragged and it has room.
+  private let dropZone = TwinClickThroughView()
+  /// The drop frame last handed to the drag controller (`dropFrames.applets`), so it's written only when it moves.
+  private var reportedDropFrame: CGRect?
 
   init(app: AppState) {
     self.app = app
@@ -36,6 +40,9 @@ final class TwinApplets: NSView {
     dropOutline.layer.zPosition = 5
     dropOutline.layer.opacity = 0
     layer?.addSublayer(dropOutline.layer)
+    dropZone.isHidden = true
+    addSubview(dropZone)
+    E2EViewFramesTwin.tag(dropZone, "applets.dropZone")
     slot.action = { [weak self] in self?.openPicker() }
     addBox.action = { [weak self] in self?.openPicker() }
     slotTip = TwinToolTip(on: slot, app: app, text: { "Add an applet" })
@@ -44,17 +51,101 @@ final class TwinApplets: NSView {
         : "Pin web apps above your pages, in every workspace"
     })
     E2EViewFramesTwin.tag(self, "applets")
-    observation = TwinObservation(read: { [weak self] in
-      guard let self, let ws = self.workspace else { return }
-      _ = self.app.library.applets(for: ws).map(\.id)
-      _ = self.app.sidebar.isDragging
-      _ = self.app.sidebar.appletDrag.map { $0.projected(self.app.library.applets(for: ws)).map(\.id) }
-      _ = self.app.sidebar.tabDrag?.hoveredTarget
-      _ = self.app.sidebar.tabDrag?.draggingTab.id
-      _ = self.app.activeApplet?.id
-      _ = self.app.palette.accent
-      _ = self.app.commandSystem?.env.keyboard.appletBadgePlaces
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+    observe()
+  }
+
+  /// What the set shows, read here and kept: `layout()` (and the tiles') read only `shown` and `applets`.
+  private func observe() {
+    observation?.cancel()
+    take()
+    observation = TwinObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
+      self?.take()
+      self?.needsLayout = true
+    })
+  }
+
+  private func take() {
+    shown = readShown()
+    guard let workspace else { applets = []; return }
+    // While a tile of this set is dragged, the set as it would be with the tile at its place.
+    applets = app.sidebar.appletDrag.map { $0.projected(app.library.applets(for: workspace)) } ?? app.library.applets(for: workspace)
+    // Their tiles made here, not in layout (a tile reads its page's title as it's made).
+    for tab in applets where tiles[tab.id] == nil {
+      let tile = Tile(app: app, tab: tab, workspace: workspace)
+      addSubview(tile, positioned: .below, relativeTo: dropZone)
+      tiles[tab.id] = tile
+    }
+  }
+
+  /// AppletsSectionView's inputs, worked out as it uses them.
+  private struct Shown: Equatable {
+    var workspace: UUID?
+    /// The set's tiles in order (the projected order while one of them is dragged).
+    var order: [UUID] = []
+    var placeholder: UUID?
+    var isDropTarget = false
+    /// A page being dragged that this set can take (none in a private workspace: it only opens the shared set).
+    var dragging = false
+    var sidebarDragging = false
+    var editsApplets = false
+    /// ⌥-hold's numbered places (the current workspace's set only).
+    var numbered: [Int] = []
+    /// The open applet's tile, when it's this window's current workspace's.
+    var activeApplet: UUID?
+    var accent = NSColor.clear
+  }
+
+  private var shown = Shown()
+  private var applets: [BrowserTab] = []
+
+  private func readShown() -> Shown {
+    var shown = Shown()
+    shown.accent = app.palette.accent
+    shown.sidebarDragging = app.sidebar.isDragging
+    guard let workspace else { return shown }
+    shown.workspace = workspace.id
+    let set = app.library.applets(for: workspace)
+    shown.order = (app.sidebar.appletDrag.map { $0.projected(set) } ?? set).map(\.id)
+    shown.placeholder = app.sidebar.appletDrag?.draggingApplet.id
+    shown.isDropTarget = app.sidebar.tabDrag?.hoveredTarget == .applets
+    shown.dragging = app.sidebar.tabDrag.map { session in
+      workspace.editableAppletScope.map { session.draggingTab.workspace?.editableAppletScope == $0 } == true
+        && app.actions.canPinAsApplet(session.draggingTab)
+    } ?? false
+    shown.editsApplets = app.actions.editsApplets(in: workspace)
+    let badged = app.commandSystem?.env.keyboard.appletBadgePlaces ?? []
+    shown.numbered = workspace.appletScope == app.currentWorkspace?.appletScope ? Array(badged).sorted() : []
+    shown.activeApplet = workspace === app.currentWorkspace ? app.activeApplet?.id : nil
+    return shown
+  }
+
+  /// The drag controller's target (`dropFrames.applets`): the section's frame in the window's top-left coordinates, while
+  /// it's shown in a window; nil once it's gone (`onDisappear`). Its column calls it as it moves (a slide or a scroll lays
+  /// nothing out).
+  func reportDropFrame() {
+    var frame: CGRect?
+    if let window, let content = window.contentView, !isHiddenOrHasHiddenAncestor {
+      let r = convert(bounds, to: nil)
+      frame = CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
+    }
+    guard frame != reportedDropFrame else { return }
+    reportedDropFrame = frame
+    app.sidebar.dropFrames.applets = frame
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    reportDropFrame()
+  }
+
+  override func viewDidHide() {
+    super.viewDidHide()
+    reportDropFrame()
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    reportDropFrame()
   }
 
   @available(*, unavailable)
@@ -65,15 +156,20 @@ final class TwinApplets: NSView {
   func show(_ workspace: Workspace) {
     guard workspace !== self.workspace else { return }
     self.workspace = workspace
+    observe()
     needsLayout = true
   }
 
   /// The grid's height at `width`.
   func height(width: CGFloat) -> CGFloat {
     guard let workspace else { return 0 }
-    let applets = app.library.applets(for: workspace)
-    if applets.isEmpty { return AppletGrid.tileHeight }
-    let places = AppletGrid.places(applets: applets.count, fitsFour: AppletGrid.fitsFourInARow(width: width))
+    return Self.height(width: width, count: app.library.applets(for: workspace).count)
+  }
+
+  /// The grid's height for `count` applets at `width` (the one "+" tile with none).
+  static func height(width: CGFloat, count: Int) -> CGFloat {
+    if count == 0 { return AppletGrid.tileHeight }
+    let places = AppletGrid.places(applets: count, fitsFour: AppletGrid.fitsFourInARow(width: width))
     return AppletGrid.height(places: places, width: width)
   }
 
@@ -86,27 +182,17 @@ final class TwinApplets: NSView {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("applets.layout", launchTally) }
     super.layout()
-    guard let workspace else { return }
-    // The drag controller's target: the section's frame in the window's top-left coordinates.
-    if let window, let content = window.contentView {
-      let r = convert(bounds, to: nil)
-      app.sidebar.dropFrames.applets = CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
-    }
-    // While a tile of this set is dragged, the set as it would be with the tile at its place.
-    let applets = app.sidebar.appletDrag.map { $0.projected(app.library.applets(for: workspace)) } ?? app.library.applets(for: workspace)
-    let isDropTarget = app.sidebar.tabDrag?.hoveredTarget == .applets
-    // A page being dragged that this set can take (none in a private workspace: it only opens the shared set).
-    let dragging = app.sidebar.tabDrag.map { session in
-      workspace.editableAppletScope.map { session.draggingTab.workspace?.editableAppletScope == $0 } == true
-        && app.actions.canPinAsApplet(session.draggingTab)
-    } ?? false
+    let shown = self.shown
+    guard workspace != nil, shown.workspace != nil else { return }
+    reportDropFrame()
+    let applets = self.applets
+    let isDropTarget = shown.isDropTarget
+    let dragging = shown.dragging
     let room = applets.count < BrowserLibrary.maxApplets
-    let order = applets.map(\.id)
+    let order = shown.order
     let reorder = order != lastOrder && !lastOrder.isEmpty ? AnimationPolicy.app(.fastSnap) : nil
     lastOrder = order
-    // ⌥-hold badges number the current workspace's set.
-    let badged = app.commandSystem?.env.keyboard.appletBadgePlaces ?? []
-    let numbered = workspace.appletScope == app.currentWorkspace?.appletScope ? badged : []
+    let numbered = shown.numbered
     let width = bounds.width
     addBox.isHidden = !applets.isEmpty
     // The drop outline fades in and out over 0.12 s.
@@ -115,6 +201,9 @@ final class TwinApplets: NSView {
       wasDragging = showsOutline
       TwinLayerMotion.set(dropOutline.layer, "opacity", to: showsOutline ? 1 : 0, animation: AnimationPolicy.app(.easeInOut(duration: 0.12)))
     }
+    // Today's `applets.dropZone` frame is the outline around a set with room (not the empty set's add box).
+    dropZone.isHidden = !(dragging && room && !applets.isEmpty)
+    dropZone.frame = bounds.insetBy(dx: -3, dy: -3)
     if applets.isEmpty {
       for tile in tiles.values { tile.removeFromSuperview() }
       tiles = [:]
@@ -123,32 +212,28 @@ final class TwinApplets: NSView {
       addBox.dragging = dragging
       addBox.isDropTarget = isDropTarget
       addBox.needsLayout = true
-      dropOutline.update(addBox.frame, in: bounds, color: app.palette.accent, lit: isDropTarget, appearance: effectiveAppearance)
+      dropOutline.update(addBox.frame, in: bounds, color: shown.accent, lit: isDropTarget, appearance: effectiveAppearance)
       return
     }
-    dropOutline.update(bounds.insetBy(dx: -3, dy: -3), in: bounds, color: app.palette.accent, lit: isDropTarget,
+    dropOutline.update(bounds.insetBy(dx: -3, dy: -3), in: bounds, color: shown.accent, lit: isDropTarget,
                        cornerRadius: Metrics.tabRowCornerRadius + 3, appearance: effectiveAppearance)
     let fitsFour = AppletGrid.fitsFourInARow(width: width)
     let places = AppletGrid.places(applets: applets.count, fitsFour: fitsFour)
-    let showPlus = places > applets.count && !app.sidebar.isDragging && app.actions.editsApplets(in: workspace)
+    let showPlus = places > applets.count && !shown.sidebarDragging && shown.editsApplets
     let shownColumns = AppletGrid.shownColumns(width: width)
     let frames = AppletGrid.frames(places: places, width: width, shownColumns: shownColumns)
     var seen = Set<UUID>()
     for (index, tab) in applets.enumerated() {
-      let tile = tiles[tab.id] ?? {
-        let tile = Tile(app: app, tab: tab, workspace: workspace)
-        addSubview(tile)
-        tiles[tab.id] = tile
-        return tile
-      }()
+      guard let tile = tiles[tab.id] else { continue }
       seen.insert(tab.id)
-      let shown = AppletGrid.isShown(place: index, places: places, shownColumns: shownColumns)
-      tile.isHidden = !shown
+      let placeShown = AppletGrid.isShown(place: index, places: places, shownColumns: shownColumns)
+      tile.isHidden = !placeShown
       if index < frames.count { TwinLayerMotion.set(tile, frame: frames[index], animation: reorder) }
-      tile.isPlaceholder = app.sidebar.appletDrag?.draggingApplet === tab
-      E2EViewFramesTwin.tag(tile, shown ? "applets.tile.\(index)" : "applets.tile.\(index).hidden")
+      tile.isPlaceholder = shown.placeholder == tab.id
+      E2EViewFramesTwin.tag(tile, placeShown ? "applets.tile.\(index)" : "applets.tile.\(index).hidden")
       // A hidden tile has no badge (nor its E2E frame).
-      tile.number = shown && numbered.contains(index) ? index + 1 : nil
+      tile.number = placeShown && numbered.contains(index) ? index + 1 : nil
+      tile.look = Tile.Look(active: shown.activeApplet == tab.id, dragging: shown.sidebarDragging, accent: shown.accent)
       tile.needsLayout = true
     }
     for (id, tile) in tiles where !seen.contains(id) { tile.removeFromSuperview(); tiles[id] = nil }
@@ -172,6 +257,13 @@ final class TwinApplets: NSView {
     private let badge = TwinNumberBadge()
     /// ⌥ held: the number ⌥ and it takes (1…6).
     var number: Int?
+    /// What its set kept for it: the open applet's, a drag going on (no hover), the tint's colour.
+    struct Look: Equatable {
+      var active = false
+      var dragging = false
+      var accent = NSColor.clear
+    }
+    var look = Look()
     /// This tile is being dragged: its place shows it faded.
     var isPlaceholder = false { didSet { if isPlaceholder != oldValue { alphaValue = isPlaceholder ? 0.35 : 1 } } }
     private var mouseDownPoint: CGPoint?
@@ -217,10 +309,9 @@ final class TwinApplets: NSView {
       chip.fillColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
       tint.frame = bounds
       tint.path = path
-      let active = app.activeApplet === tab && workspace === app.currentWorkspace
-      let lit: CGFloat = active ? 0.28 : (hovered && !app.sidebar.isDragging ? 0.14 : 0)
+      let lit: CGFloat = look.active ? 0.28 : (hovered && !look.dragging ? 0.14 : 0)
       // `appletTint`: the accent in Magic, else Main's colour (the accent).
-      TwinLayerMotion.replace(tint, "fillColor", to: app.palette.accent.opacity(lit).cgColor(in: appearance),
+      TwinLayerMotion.replace(tint, "fillColor", to: look.accent.opacity(lit).cgColor(in: appearance),
                               animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
       emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true)
       favicon.frame = CGRect(x: (bounds.width - 18) / 2, y: (bounds.height - 18) / 2, width: 18, height: 18)

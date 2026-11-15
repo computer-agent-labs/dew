@@ -37,6 +37,46 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   private var observation: TwinObservation?
   static let width: CGFloat = 310
 
+  /// What the settings show (WorkspaceSettingsPopover's inputs), read in its observation: `layout()` and the size read
+  /// only this.
+  private struct Shown: Equatable {
+    var isPrivate = false
+    var icon: WorkspaceIcon?
+    var title: String?
+    /// The icon's picture once it has loaded (a site icon, an image).
+    var loaded: NSImage?
+    var editing: WorkspaceLiveState.EditingAttribute?
+    var profile: BrowserProfile?
+    var hasPages = false
+    var accent = NSColor.clear
+    var background = NSColor.clear
+
+    init() {}
+
+    @MainActor init(_ view: TwinWorkspaceSettings) {
+      let workspace = view.workspace, app = view.app
+      isPrivate = workspace.isPrivate
+      icon = workspace.workspaceIcon
+      loaded = TwinWorkspaceIcon.loadedImage(workspace.workspaceIcon)
+      title = workspace.title
+      editing = workspace.liveState.editingAttribute
+      profile = app.library.profile(of: workspace)
+      hasPages = !workspace.tabs.isEmpty
+      accent = app.palette.accent
+      background = app.palette.background
+    }
+  }
+
+  private var shown = Shown()
+  /// The icon as last drawn, and what from: drawn again only when one of them changed.
+  private var drawnIcon: (key: IconKey, drawn: TwinWorkspaceIcon.Drawn)?
+  private struct IconKey: Equatable {
+    var icon: WorkspaceIcon
+    var loaded: NSImage?
+    var appearance: NSAppearance.Name
+    var scale: CGFloat
+  }
+
   init(app: AppState, workspace: Workspace) {
     self.app = app
     self.workspace = workspace
@@ -98,16 +138,17 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       }),
       TwinToolTip(on: incognitoHelp, app: app, text: { WorkspaceProfileTexts.incognitoHint }),
     ]
-    observation = TwinObservation(read: { [weak self] in
+    shown = Shown(self)
+    observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
-      _ = self.workspace.isPrivate
-      _ = self.workspace.workspaceIcon
-      _ = self.workspace.title
-      _ = self.workspace.liveState.editingAttribute
-      _ = self.app.library.profile(of: self.workspace).name
-      _ = self.app.palette.accent
-      _ = self.app.palette.background
-    }, changed: { [weak self] _ in self?.update() })
+      self.shown = Shown(self)
+      self.update()
+    })
+    update()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
     update()
   }
 
@@ -116,11 +157,11 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
 
   override var isFlipped: Bool { true }
 
-  private var editing: WorkspaceLiveState.EditingAttribute? { workspace.liveState.editingAttribute }
+  private var editing: WorkspaceLiveState.EditingAttribute? { shown.editing }
   private var showCancel: Bool { newTitle.trimmingCharacters(in: .whitespaces).isEmpty }
-  private var showSurpriseMe: Bool { showCancel && workspace.title?.trimmingCharacters(in: .whitespaces).isEmpty != false }
-  private var showDelete: Bool { showCancel && !showSurpriseMe && workspace.tabs.isEmpty }
-  private var showsAction: Bool { newTitle != (workspace.title ?? "") || showSurpriseMe }
+  private var showSurpriseMe: Bool { showCancel && shown.title?.trimmingCharacters(in: .whitespaces).isEmpty != false }
+  private var showDelete: Bool { showCancel && !showSurpriseMe && !shown.hasPages }
+  private var showsAction: Bool { newTitle != (shown.title ?? "") || showSurpriseMe }
 
   /// The workspace's extensions after Incognito (group 3's section; `ExtensionsSettingsSlot`), 12 pt below it.
   private lazy var extensionsSection: TwinPinnedExtensionsSection? = Group3Shell.settingsSection(app: app, workspace: workspace).map { section in
@@ -165,8 +206,13 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       picker = nil
     }
     _ = extensionsSection
-    incognito.state = workspace.isPrivate ? .on : .off
-    TwinAccent.apply(app.palette.accent, to: incognito)  // `.tint(palette.accent)`
+    incognito.state = shown.isPrivate ? .on : .off
+    TwinAccent.apply(shown.accent, to: incognito)  // `.tint(palette.accent)`
+    // The profile's button (its badge, name and ⇕), set here, not in layout.
+    if let profile = shown.profile {
+      profileButton.show(profile, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
+    }
+    profileButton.isEnabledButton = !shown.isPrivate
     field.focusOnDemand = editing != .title
     if editing == .title, window?.firstResponder !== field.currentEditor() { window?.makeFirstResponder(field) }
     needsLayout = true
@@ -261,19 +307,24 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     // The icon button and the name.
     iconButton.color = NSColor.labelColor.opacity(editing == .icon ? 0.08 : 0)
     iconButton.frame = CGRect(x: 15, y: y, width: h, height: h)
-    if let drawn = TwinWorkspaceIcon.draw(workspace.workspaceIcon, color: nil, fontSize: 20, weight: .regular, box: h - 10, imageCornerRadius: 5,
-                                          maxGlyphWidth: h - 2, appearance: appearance, scale: scale) {
-      iconLayer.contents = drawn.image
-      iconLayer.contentsScale = scale
-      iconLayer.frame = drawn.frame.offsetBy(dx: 5, dy: 5)
+    if let icon = shown.icon {
+      let key = IconKey(icon: icon, loaded: shown.loaded, appearance: appearance.name, scale: scale)
+      if drawnIcon?.key != key,
+         let drawn = TwinWorkspaceIcon.draw(icon, loaded: shown.loaded, color: nil, fontSize: 20, weight: .regular, box: h - 10, imageCornerRadius: 5,
+                                            maxGlyphWidth: h - 2, appearance: appearance, scale: scale) {
+        drawnIcon = (key, drawn)
+        iconLayer.contents = drawn.image
+        iconLayer.contentsScale = scale
+      }
+      if let drawn = drawnIcon?.drawn { iconLayer.frame = drawn.frame.offsetBy(dx: 5, dy: 5) }
     }
     let box = CGRect(x: iconButton.frame.maxX + 8, y: y, width: Self.width - 15 - iconButton.frame.maxX - 8, height: h)
     nameBox.frame = box
-    nameBox.backgroundColor = app.palette.background.highlighted(.low).cgColor(in: appearance)
+    nameBox.backgroundColor = shown.background.highlighted(.low).cgColor(in: appearance)
     action.isHidden = !showsAction
     var end = box.maxX - 5
     if showsAction {
-      action.show(surprise: showSurpriseMe, delete: showDelete, cancel: showCancel, palette: app.palette, appearance: appearance)
+      action.show(surprise: showSurpriseMe, delete: showDelete, cancel: showCancel, accent: shown.accent, appearance: appearance)
       let s = action.fittingSize
       end -= s.width
       action.frame = CGRect(x: end, y: box.midY - s.height / 2, width: s.width, height: s.height)
@@ -300,11 +351,8 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       y += height + 12
     }
     profileLabel.textColor = .labelColor
-    let profile = app.library.profile(of: workspace)
-    profileButton.show(profile, appearance: appearance, scale: scale)
-    profileButton.isEnabledButton = !workspace.isPrivate
-    row(profileLabel, profileHelp, dimmed: workspace.isPrivate, profileButton, profileButton.fittingSize, height: profileRowHeight)
-    incognitoLabel.textColor = workspace.isPrivate ? .labelColor : .secondaryLabelColor
+    row(profileLabel, profileHelp, dimmed: shown.isPrivate, profileButton, profileButton.fittingSize, height: profileRowHeight)
+    incognitoLabel.textColor = shown.isPrivate ? .labelColor : .secondaryLabelColor
     let ss = incognito.intrinsicContentSize
     row(incognitoLabel, incognitoHelp, dimmed: false, incognitoBox, ss, height: incognitoRowHeight)
     incognito.frame = CGRect(origin: .zero, size: ss)
@@ -444,6 +492,9 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
   private let app: AppState
   private var popover: NSPopover?
   private var settings: TwinWorkspaceSettings?
+  /// Closed by a click outside it while still editing (the binding's `set(false)`): the title keeps when, so that click,
+  /// on the title itself, doesn't open it again (`closedAt`).
+  var onClosedByClick: (() -> Void)?
 
   init(app: AppState) {
     self.app = app
@@ -503,6 +554,9 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
     popover = nil
     app.layout.showingLeftPanelPopover = false
     // Closed by a click outside: the attribute goes too.
-    if workspace?.liveState.editingAttribute != nil { workspace?.liveState.editingAttribute = nil }
+    if workspace?.liveState.editingAttribute != nil {
+      onClosedByClick?()
+      workspace?.liveState.editingAttribute = nil
+    }
   }
 }

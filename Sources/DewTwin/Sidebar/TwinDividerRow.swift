@@ -40,6 +40,10 @@ final class TwinDividerRow: NSView {
   private var renameField: SidebarNSTextField?
   private var renameText = ""
   private var observation: TwinObservation?
+  /// The card's colours (a divider on a folder's card), kept from its own observation.
+  private var cardColors = TwinCardSlice.CardColors()
+  private var cardWatch: TwinObservation?
+  private var shownName: String?
   /// The row's peek, beside it while the app shows it (`FolderPeekAnchor`).
   private let peek = TwinFolderPeekPresenter()
   /// Change Icon…'s picker, beside the row.
@@ -112,6 +116,12 @@ final class TwinDividerRow: NSView {
       guard let self else { return }
       self.app.actions.toggleCollapse(self.divider)
     }
+    cardColors = TwinCardSlice.CardColors(app.palette)
+    cardWatch = TwinObservation(value: { [weak self] in self.map { TwinCardSlice.CardColors($0.app.palette) } }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.cardColors = TwinCardSlice.CardColors(self.app.palette)
+      if self.card != nil { self.needsLayout = true }
+    })
     observe()
   }
 
@@ -128,25 +138,82 @@ final class TwinDividerRow: NSView {
       peek.close(animated: false)
       peek.forget()
     } else {
+      sync()
       needsLayout = true
     }
   }
 
   func show(_ divider: PageDivider, folder: PageFolder, card: SidebarRow.CardEdges?) {
     self.card = card
+    let otherFolder = folder !== self.folder
     self.folder = folder
     if divider !== self.divider {
       self.divider = divider
       wasCollapsed = nil
       wasHovered = nil
       observe()
+    } else if otherFolder {
+      observe()
     }
     needsLayout = true
   }
 
-  private var hovered: Bool { app.sidebar.hoveredFolderItemID == divider.id && !app.sidebar.isDragging }
+  private var hovered: Bool { shown.hovered }
+  /// Renaming now (for clicks and drags; layout reads `shown`).
   private var isRenaming: Bool { app.sidebar.renamingFolderItemID == divider.id }
-  private var isDragged: Bool { app.sidebar.tabDrag.map { $0.draggedDivider === divider } ?? false }
+
+  /// What the row shows (DividerRowView's inputs), read in its observation: `layout()` reads only this.
+  private struct Shown: Equatable {
+    var hovered = false
+    var renaming = false
+    var dragged = false
+    var dragLit = false
+    var collapsed = false
+    var name = ""
+    var icon: String?
+    var selectMode = false
+    var accent = NSColor.clear
+    var frameHighlight = NSColor.clear
+    var neutral = false
+    var landings = 0
+    /// The count it shows (`shownCount`: the one from before a page dropped in, until it's in).
+    var pages = 0
+    var peekShown = false
+
+    init() {}
+
+    @MainActor init(_ row: TwinDividerRow) {
+      let app = row.app, divider = row.divider
+      hovered = app.sidebar.hoveredFolderItemID == divider.id && !app.sidebar.isDragging
+      renaming = app.sidebar.renamingFolderItemID == divider.id
+      dragged = app.sidebar.tabDrag.map { $0.draggedDivider === divider } ?? false
+      dragLit = dragged && app.sidebar.tabDrag?.draggedPosition != nil
+      collapsed = divider.isCollapsed
+      name = divider.name
+      icon = divider.icon
+      selectMode = row.folder.workspace?.isSelectMode == true
+      accent = app.palette.accent
+      frameHighlight = app.palette.frameHighlight
+      neutral = app.palette.neutralSelection != nil
+      landings = FolderDropIn.landings(of: divider.id, app)
+      pages = FolderDropIn.shownCount(FolderLayout.pages(under: divider).count, of: divider.id, app)
+      peekShown = FolderPeek.isShown(divider.id, app: app)
+      _ = app.sidebar.iconPickerItemID
+    }
+  }
+
+  private var shown = Shown()
+
+  /// Outside layout, after each change: the peek and Change Icon…'s picker open or close; the rename's field comes or goes.
+  private func sync() {
+    peek.update(anchor: self, id: divider.id, isPresented: shown.peekShown, app: app)
+    let item = divider
+    iconPicker.update(anchor: self, id: item.id, app: app, selected: { [weak item] in item?.icon }, pick: { [weak self, weak item] icon in
+      guard let self, let item else { return }
+      self.app.actions.setIcon(icon, for: item)
+    })
+    syncRename()
+  }
 
   private func observe() {
     setAccessibilityIdentifier("dividerRow.\(divider.id.uuidString)")
@@ -155,46 +222,42 @@ final class TwinDividerRow: NSView {
     E2EViewFramesTwin.tag(caret, "dividerRow.caret.\(divider.id.uuidString)")
     dropIn.show(divider.id)
     observation?.cancel()
-    observation = TwinObservation(read: { [weak self] in
+    observation = nil
+    shown = Shown(self)
+    sync()
+    // The observation on the next turn: a reused cell gets its divider inside the table's layout (`TwinObserveLater`).
+    observeLater.start { [weak self] in
       guard let self else { return }
-      _ = self.divider.isCollapsed
-      _ = self.divider.name
-      _ = self.divider.icon
-      _ = FolderLayout.pages(under: self.divider).count
-      _ = FolderDropIn.shownCount(0, of: self.divider.id, self.app)
-      _ = FolderDropIn.landings(of: self.divider.id, self.app)
-      _ = self.hovered
-      _ = self.isRenaming
-      _ = self.isDragged
-      _ = self.app.sidebar.tabDrag?.draggedPosition
-      _ = self.folder.workspace?.isSelectMode
-      _ = self.app.palette.accent
-      _ = self.app.palette.frameHighlight
-      _ = self.app.palette.neutralSelection == nil
-      _ = self.app.preferences.colorScheme
-      _ = self.app.sidebar.peekItemID
-      _ = self.app.sidebar.iconPickerItemID
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+      self.observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.shown = Shown(self)
+        self.sync()
+        self.needsLayout = true
+      })
+      let now = Shown(self)
+      if now != self.shown {
+        self.shown = now
+        self.sync()
+        self.needsLayout = true
+      }
+    }
     needsLayout = true
   }
+
+  private let observeLater = TwinObserveLater()
 
   override func layout() {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("divider.layout", launchTally) }
     super.layout()
-    peek.update(anchor: self, id: divider.id, isPresented: FolderPeek.isShown(divider.id, app: app), app: app)
-    let item = divider
-    iconPicker.update(anchor: self, id: item.id, app: app, selected: { [weak item] in item?.icon }, pick: { [weak self, weak item] icon in
-      guard let self, let item else { return }
-      self.app.actions.setIcon(icon, for: item)
-    })
+    peek.follow()
+    let shown = self.shown
     let appearance = effectiveAppearance
-    let palette = app.palette
     let dark = ColorMath.isDark(appearance)
     slice.isHidden = card == nil
     if let card {
       slice.frame = bounds
-      slice.show(card, palette: palette)
+      slice.show(card, colors: cardColors)
     }
     let lead = card != nil ? FolderMetrics.indent : 0
     let trail = card != nil ? FolderMetrics.cardInset : 0
@@ -202,7 +265,7 @@ final class TwinDividerRow: NSView {
     let row = CGRect(x: lead, y: top, width: max(0, bounds.width - lead - trail),
                      height: max(0, bounds.height - top - (card?.paddingBottom ?? 0)))
     let hovered = self.hovered
-    let renaming = isRenaming
+    let renaming = shown.renaming
     let showsMore = hovered && !renaming
     let motion = wasHovered == nil || wasHovered == hovered ? nil : AnimationPolicy.app(.easeOut(duration: 0.15))
     wasHovered = hovered
@@ -210,12 +273,12 @@ final class TwinDividerRow: NSView {
     let pill = row.insetBy(dx: 0, dy: 2)
     fill.frame = bounds
     fill.path = TwinShapes.continuous(pill, radius: Metrics.tabActionCornerRadius)
-    let hoverTint = palette.neutralSelection == nil ? palette.accent.opacity(0.25 / 3) : palette.frameHighlight
+    let hoverTint = shown.neutral ? shown.frameHighlight : shown.accent.opacity(0.25 / 3)
     fill.fillColor = (hovered ? hoverTint : .clear).cgColor(in: appearance)
     emboss.update(rect: pill, cornerRadius: Metrics.tabActionCornerRadius, dark: dark, isOn: hovered)
     // Dragged: hidden, its place a dashed outline (`PageDropOutline`), lit where it lands.
-    let dragged = isDragged
-    let lit = dragged && app.sidebar.tabDrag?.draggedPosition != nil
+    let dragged = shown.dragged
+    let lit = shown.dragLit
     for view in [icon, title, count, more, caret] as [NSView] { view.alphaValue = dragged ? 0 : 1 }
     fill.opacity = dragged ? 0 : 1
     dashes.opacity = dragged ? 0 : 1
@@ -223,8 +286,8 @@ final class TwinDividerRow: NSView {
     if dragged {
       dropOutline.frame = bounds
       dropOutline.path = TwinShapes.continuous(pill.insetBy(dx: 1, dy: 1), radius: Metrics.tabRowCornerRadius - 1)
-      dropOutline.fillColor = palette.accent.opacity(lit ? 0.12 : 0).cgColor(in: appearance)
-      dropOutline.strokeColor = palette.accent.opacity(lit ? 1 : 0.5).cgColor(in: appearance)
+      dropOutline.fillColor = shown.accent.opacity(lit ? 0.12 : 0).cgColor(in: appearance)
+      dropOutline.strokeColor = shown.accent.opacity(lit ? 1 : 0.5).cgColor(in: appearance)
     }
     // The content: 5 pt in at the sides, a page caret's 26 pt box tall.
     let boxHeight = Metrics.tabPillHeight - 2 * Metrics.tabPadding
@@ -233,15 +296,15 @@ final class TwinDividerRow: NSView {
     // The icon in its 25 pt column.
     let side = Metrics.faviconSize
     icon.frame = CGRect(x: content.minX + (Metrics.leftIconWidth - side) / 2, y: content.midY - side / 2, width: side, height: side)
-    icon.show(icon: divider.icon, fallback: PageDivider.defaultSymbol, tint: nil, open: false)
-    icon.alphaValue = dragged ? 0 : (folder.workspace?.isSelectMode == true ? 0.35 : 1)
+    icon.show(icon: shown.icon, fallback: PageDivider.defaultSymbol, tint: nil, open: false)
+    icon.alphaValue = dragged ? 0 : (shown.selectMode ? 0.35 : 1)
     // A page in: the icon's bounce, the row's glow (r6, the hover's place).
-    dropIn.update(landings: FolderDropIn.landings(of: divider.id, app), bounce: icon.content, pill: fill.path ?? CGPath(rect: pill, transform: nil),
-                  in: bounds, color: palette.accent, appearance: appearance)
+    dropIn.update(landings: shown.landings, bounce: icon.content, pill: fill.path ?? CGPath(rect: pill, transform: nil),
+                  in: bounds, color: shown.accent, appearance: appearance)
     // The caret's box at the end, the ⋯ before it while hovered.
     let caretBox = CGRect(x: content.maxX - Metrics.leftIconWidth, y: content.minY, width: Metrics.leftIconWidth, height: content.height)
     TwinLayerMotion.set(caret, frame: caretBox, animation: motion)
-    let collapsed = divider.isCollapsed
+    let collapsed = shown.collapsed
     let turn = wasCollapsed == nil || wasCollapsed == collapsed ? nil : AnimationPolicy.app(.interactiveSpring())
     wasCollapsed = collapsed
     let transform = CATransform3DConcat(CATransform3DMakeScale(0.5, 1, 1), CATransform3DMakeRotation(collapsed ? 0 : .pi / 2, 0, 0, 1))
@@ -277,33 +340,36 @@ final class TwinDividerRow: NSView {
       title.isHidden = true
       count.isHidden = true
       textEnd = textX + 120
-    } else if !divider.name.isEmpty || collapsed {
+    } else if !shown.name.isEmpty || collapsed {
       let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
-      title.isHidden = divider.name.isEmpty
-      title.attributedStringValue = NSAttributedString(string: divider.name, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
+      title.isHidden = shown.name.isEmpty
+      if shown.name != shownName {
+        shownName = shown.name
+        title.attributedStringValue = NSAttributedString(string: shown.name, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])
+      }
       let ts = title.intrinsicContentSize
-      let nameWidth = divider.name.isEmpty ? 0 : ts.width - 4
+      let nameWidth = shown.name.isEmpty ? 0 : ts.width - 4
       var countWidth: CGFloat = 0
       count.isHidden = !collapsed
       if collapsed {
-        let pages = FolderDropIn.shownCount(FolderLayout.pages(under: divider).count, of: divider.id, app)
+        let pages = shown.pages
         countRoll.begin(pages, item: divider.id)
         let words = countText(pages, words: true, dark: dark)
-        let gap: CGFloat = divider.name.isEmpty ? 0 : 4
+        let gap: CGFloat = shown.name.isEmpty ? 0 : 4
         // `ViewThatFits`: "· N pages" when it fits beside the whole name, else "· N".
         count.attributedStringValue = words
         if nameWidth + gap + count.intrinsicContentSize.width - 4 > textRoom { count.attributedStringValue = countText(pages, words: false, dark: dark) }
         countWidth = gap + count.intrinsicContentSize.width - 4
       }
-      let shownName = min(nameWidth, max(0, textRoom - countWidth))
-      title.frame = CGRect(x: textX - 2, y: content.midY - ts.height / 2, width: shownName + 4, height: ts.height)
+      let nameShown = min(nameWidth, max(0, textRoom - countWidth))
+      title.frame = CGRect(x: textX - 2, y: content.midY - ts.height / 2, width: nameShown + 4, height: ts.height)
       if collapsed {
         let cs = count.intrinsicContentSize
-        let x = textX + shownName + (divider.name.isEmpty ? 0 : 4)
+        let x = textX + nameShown + (shown.name.isEmpty ? 0 : 4)
         count.frame = CGRect(x: x - 2, y: content.midY - cs.height / 2, width: min(cs.width, max(0, textX + textRoom - x + 4)), height: cs.height)
         countRoll.place(on: count, size: 11)
       }
-      textEnd = textX + shownName + countWidth
+      textEnd = textX + nameShown + countWidth
     } else {
       title.isHidden = true
       count.isHidden = true
@@ -312,7 +378,7 @@ final class TwinDividerRow: NSView {
     let dashesFrom = textEnd + Metrics.tabPadding
     let dashesTo = max(dashesFrom + dashesMin, trailingStart)
     dashes.frame = bounds
-    dashes.strokeColor = palette.accent.opacity(0.5).cgColor(in: appearance)
+    dashes.strokeColor = shown.accent.opacity(0.5).cgColor(in: appearance)
     let line = CGMutablePath()
     line.move(to: CGPoint(x: dashesFrom + 1, y: content.midY))
     line.addLine(to: CGPoint(x: dashesTo - 1, y: content.midY))
@@ -324,29 +390,31 @@ final class TwinDividerRow: NSView {
   }
 
   private func updateRename(_ renaming: Bool, at frame: CGRect) {
-    guard renaming else {
+    renameField?.frame = frame.offsetBy(dx: -2, dy: 0).insetBy(dx: -2, dy: 0)
+  }
+
+  /// The rename started or ended (`shown.renaming`): its field comes, from the divider's name, or goes.
+  private func syncRename() {
+    guard shown.renaming else {
       renameField?.removeFromSuperview()
       renameField = nil
       return
     }
-    let field = renameField ?? {
-      let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 12, weight: .semibold), autoFocus: true, accent: app.palette.accent)
-      field.endsOnClickAway = true
-      field.drawsBackground = false
-      field.isBezeled = false
-      field.isBordered = false
-      field.focusRingType = .none
-      field.usesSingleLineMode = true
-      field.cell?.isScrollable = true
-      field.placeholderString = "Divider name"
-      renameText = divider.name
-      field.stringValue = renameText
-      field.delegate = self
-      addSubview(field)
-      renameField = field
-      return field
-    }()
-    field.frame = frame.offsetBy(dx: -2, dy: 0).insetBy(dx: -2, dy: 0)
+    guard renameField == nil else { return }
+    let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 12, weight: .semibold), autoFocus: true, accent: app.palette.accent)
+    field.endsOnClickAway = true
+    field.drawsBackground = false
+    field.isBezeled = false
+    field.isBordered = false
+    field.focusRingType = .none
+    field.usesSingleLineMode = true
+    field.cell?.isScrollable = true
+    field.placeholderString = "Divider name"
+    renameText = divider.name
+    field.stringValue = renameText
+    field.delegate = self
+    addSubview(field)
+    renameField = field
   }
 
   private func commitRename() {

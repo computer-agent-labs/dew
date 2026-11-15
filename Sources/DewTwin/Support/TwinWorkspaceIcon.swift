@@ -24,13 +24,16 @@ enum TwinWorkspaceIcon {
     return url.flatMap { FaviconLoader.shared.entry(for: $0).image }
   }
 
-  static func draw(_ icon: WorkspaceIcon, color: NSColor?, fontSize: CGFloat, weight: NSFont.Weight, box: CGFloat,
+  /// The icon drawn, with `loaded` (`loadedImage(icon)` as its view's observation read it) for an image or site icon:
+  /// drawing reads no state of its own, so a view that draws it in `layout()` reads the loader only in its
+  /// observation, which also draws it again once the image loads.
+  static func draw(_ icon: WorkspaceIcon, loaded: NSImage?, color: NSColor?, fontSize: CGFloat, weight: NSFont.Weight, box: CGFloat,
                    imageCornerRadius: CGFloat?, maxGlyphWidth: CGFloat?, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
     switch icon {
     case .symbolOrEmoji(let s):
       return glyph(s, color: color, fontSize: fontSize, weight: weight, box: box, maxGlyphWidth: maxGlyphWidth, appearance: appearance, scale: scale)
     case .image(_, let fallback), .favicon(_, let fallback):
-      if let image = loadedImage(icon) {
+      if let image = loaded {
         return render(CGSize(width: box, height: box), box: CGSize(width: box, height: box), appearance: appearance, scale: scale) { rect in
           NSBezierPath(roundedRect: rect, xRadius: imageCornerRadius ?? 0, yRadius: imageCornerRadius ?? 0).addClip()
           let s = image.size
@@ -40,6 +43,13 @@ enum TwinWorkspaceIcon {
       }
       return glyph(fallback, color: color, fontSize: fontSize, weight: weight, box: box, maxGlyphWidth: maxGlyphWidth, appearance: appearance, scale: scale)
     }
+  }
+
+  /// For callers not yet handed the image (their files' owners move them to `draw(_:loaded:…)`): reads the loader here.
+  static func draw(_ icon: WorkspaceIcon, color: NSColor?, fontSize: CGFloat, weight: NSFont.Weight, box: CGFloat,
+                   imageCornerRadius: CGFloat?, maxGlyphWidth: CGFloat?, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
+    draw(icon, loaded: loadedImage(icon), color: color, fontSize: fontSize, weight: weight, box: box, imageCornerRadius: imageCornerRadius,
+         maxGlyphWidth: maxGlyphWidth, appearance: appearance, scale: scale)
   }
 
   private static func glyph(_ s: String, color: NSColor?, fontSize: CGFloat, weight: NSFont.Weight, box: CGFloat, maxGlyphWidth: CGFloat?,

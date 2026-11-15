@@ -50,13 +50,25 @@ final class TwinEmptyDropArea: NSView {
     text.alignment = .center
     text.isSelectable = false
     addSubview(text)
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.isTargeted
-      _ = self.app.palette.accent
-      _ = self.app.palette.accentAlt
-    }, changed: { [weak self] _ in self?.update() })
+    shown = Shown(self)
+    observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
+      self?.update()
+    })
   }
+
+  /// Whether a page is over it and its section's colour, kept from their observation: `layout()` reads only these.
+  private struct Shown: Equatable {
+    var targeted = false
+    var color = NSColor.clear
+    init() {}
+    @MainActor init(_ view: TwinEmptyDropArea) {
+      targeted = view.app.sidebar.tabDrag?.hoveredTarget == .emptyArea(view.section)
+      color = view.section == .side ? view.app.palette.accentAlt : view.app.palette.accent
+    }
+  }
+  private var shown = Shown()
+  /// The words and ink last set (set again only when either changed).
+  private var shownText: (section: TabListSection, ink: NSColor)?
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -66,13 +78,16 @@ final class TwinEmptyDropArea: NSView {
   func show(_ section: TabListSection) {
     guard section != self.section else { return }
     self.section = section
+    // What it watches is read for the new section now, and that's what it compares with next.
+    shown = Shown(self)
+    wasTargeted = shown.targeted
+    observation?.resync()
     needsLayout = true
   }
 
-  private var isTargeted: Bool { app.sidebar.tabDrag?.hoveredTarget == .emptyArea(section) }
-
   private func update() {
-    let targeted = isTargeted
+    shown = Shown(self)
+    let targeted = shown.targeted
     if targeted && !wasTargeted { E2EBackground.performHaptic(.alignment) }
     wasTargeted = targeted
     needsLayout = true
@@ -83,15 +98,18 @@ final class TwinEmptyDropArea: NSView {
     defer { TwinLaunchTally.end("emptyDrop.layout", launchTally) }
     super.layout()
     let appearance = effectiveAppearance
-    let color: NSColor = section == .side ? app.palette.accentAlt : app.palette.accent
+    let color = shown.color
     let inset = TabListRowMetrics.emptyDropAreaVerticalInset
     let area = CGRect(x: 0, y: inset, width: bounds.width, height: max(0, bounds.height - 2 * inset))
-    outline.update(area, in: bounds, color: color, lit: isTargeted, appearance: appearance)
+    outline.update(area, in: bounds, color: color, lit: shown.targeted, appearance: appearance)
     let ink = color.highlighted(.mild)
-    text.attributedStringValue = NSAttributedString(string: EmptyAreaCopy.text(for: section), attributes: [
-      .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: ink,
-      .paragraphStyle: { let p = NSMutableParagraphStyle(); p.alignment = .center; return p }(),
-    ])
+    if shownText?.section != section || shownText?.ink != ink {
+      shownText = (section, ink)
+      text.attributedStringValue = NSAttributedString(string: EmptyAreaCopy.text(for: section), attributes: [
+        .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: ink,
+        .paragraphStyle: { let p = NSMutableParagraphStyle(); p.alignment = .center; return p }(),
+      ])
+    }
     let inner = area.insetBy(dx: 18, dy: 18)
     text.preferredMaxLayoutWidth = max(0, inner.width)
     let ts = text.sizeThatFits(NSSize(width: max(0, inner.width), height: .greatestFiniteMagnitude))
@@ -163,13 +181,41 @@ final class TwinFolderDropArea: NSView {
     setAccessibilityIdentifier("folderDropArea.\(folder.id.uuidString)")
     E2EViewFramesTwin.tag(self, "folderDropArea.\(folder.id.uuidString)")
     observation?.cancel()
-    observation = TwinObservation(read: { [weak self] in
+    observation = nil
+    shown = Shown(self)
+    // The observation on the next turn: a reused cell gets its folder inside the table's layout (`TwinObserveLater`).
+    observeLater.start { [weak self] in
       guard let self else { return }
-      _ = self.app.sidebar.tabDrag?.hoveredTarget
-      _ = self.app.palette.accent
-      _ = self.app.palette.frameHighlight
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+      self.observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.shown = Shown(self)
+        self.needsLayout = true
+      })
+      let now = Shown(self)
+      if now != self.shown {
+        self.shown = now
+        self.needsLayout = true
+      }
+    }
   }
+
+  private let observeLater = TwinObserveLater()
+
+  /// Whether a page is over the folder, the accent and the card's colours, kept from their observation: `layout()` reads
+  /// only these.
+  private struct Shown: Equatable {
+    var lit = false
+    var accent = NSColor.clear
+    var card = TwinCardSlice.CardColors()
+    init() {}
+    @MainActor init(_ view: TwinFolderDropArea) {
+      lit = view.app.sidebar.tabDrag?.hoveredTarget == .folder(view.folder.id)
+      accent = view.app.palette.accent
+      card = TwinCardSlice.CardColors(view.app.palette)
+    }
+  }
+  private var shown = Shown()
+  private var shownInk: NSColor?
 
   override func layout() {
     let launchTally = TwinLaunchTally.begin()
@@ -177,16 +223,20 @@ final class TwinFolderDropArea: NSView {
     super.layout()
     let appearance = effectiveAppearance
     slice.frame = bounds
-    slice.show(card, palette: app.palette)
-    let lit = app.sidebar.tabDrag?.hoveredTarget == .folder(folder.id)
+    slice.show(card, colors: shown.card)
+    let lit = shown.lit
     let top = card.paddingTop
     let row = CGRect(x: FolderMetrics.indent, y: top, width: max(0, bounds.width - FolderMetrics.indent - FolderMetrics.cardInset),
                      height: max(0, bounds.height - top - card.paddingBottom))
     let area = row.insetBy(dx: 0, dy: 2)
-    outline.update(area, in: bounds, color: app.palette.accent, lit: lit, appearance: appearance)
-    text.attributedStringValue = NSAttributedString(string: "Drop pages here", attributes: [
-      .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: app.palette.accent.highlighted(.mild),
-    ])
+    outline.update(area, in: bounds, color: shown.accent, lit: lit, appearance: appearance)
+    let ink = shown.accent.highlighted(.mild)
+    if ink != shownInk {
+      shownInk = ink
+      text.attributedStringValue = NSAttributedString(string: "Drop pages here", attributes: [
+        .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: ink,
+      ])
+    }
     let ts = text.intrinsicContentSize
     text.frame = CGRect(x: area.midX - ts.width / 2, y: area.midY - ts.height / 2, width: min(ts.width, area.width), height: ts.height)
   }

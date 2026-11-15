@@ -16,7 +16,7 @@ final class TwinWorkspaceSwipeView: NSView {
   weak var swipe: WorkspaceSwipeState?
   private let app: AppState
   /// The real column: the sidebar adds the column's views here, in this view's coordinates.
-  let live = Flipped()
+  let live = LiveColumn()
   /// Clips the waiting neighbours away (they sit at ± one column and more).
   private let viewport = Viewport()
   /// Carries the neighbours across with the fingers.
@@ -40,6 +40,9 @@ final class TwinWorkspaceSwipeView: NSView {
   private var displayLink: CADisplayLink?
   private var observation: TwinObservation?
   private var scheme: ColorScheme?
+  /// The neighbours that should be waiting (`neighbours`), kept by `sync` from the observation: `layout()` places the
+  /// previews from these only.
+  private var wanted: [Int: Workspace] = [:]
   var isCompositing: Bool { layer?.masksToBounds == true }
   var liveIsHidden: Bool { live.isHidden }
   /// A landed workspace's preview standing in for the real column until its list shows that workspace (a quick next swipe,
@@ -67,6 +70,7 @@ final class TwinWorkspaceSwipeView: NSView {
     strip.clipsToBounds = false
     viewport.addSubview(strip)
     // The neighbours follow the current workspace and the list; the previews take a new look (light / dark) at once.
+    wanted = neighbours
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.app.workspaceRow.isOn
@@ -103,6 +107,7 @@ final class TwinWorkspaceSwipeView: NSView {
   }
 
   private func sync() {
+    wanted = neighbours
     let scheme = app.palette.resolvedColorScheme
     if self.scheme != scheme {
       self.scheme = scheme
@@ -132,7 +137,7 @@ final class TwinWorkspaceSwipeView: NSView {
   /// Each neighbour at its offset (at ± one column the swipe brings it in); the ones no longer needed go, the missing ones
   /// are built at idle.
   private func placePreviews() {
-    let wanted = neighbours
+    let wanted = self.wanted
     var next: [UUID: Int] = [:]
     for (k, workspace) in wanted { next[workspace.id] = k }
     if let cover { next[cover.id] = 0 }
@@ -188,6 +193,62 @@ final class TwinWorkspaceSwipeView: NSView {
     offsets[workspace.id] = k
     SwitchCost.add("layout.preview", ms: (CACurrentMediaTime() - started) * 1000)
     return preview
+  }
+
+  // MARK: Test hooks (WorkspaceSwipe.swift's, for UIWorkspaceRowTests)
+
+  /// Test only (renders both): how far the current workspace's parked preview differs from the real column, as the
+  /// share of compared pixels that differ visibly (any channel off by more than 40 of 255), over the column's top
+  /// `height` points; nil without a parked preview. Both images are written next to the E2E's temp files for a look.
+  func debugPreviewMismatch(height: CGFloat) -> Double? {
+    guard let id = offsets.first(where: { $0.value == 0 })?.key, let parked = previews[id] else { return nil }
+    let wasHidden = parked.isHidden
+    parked.isHidden = false
+    defer { parked.isHidden = wasHidden }
+    let rect = CGRect(x: 0, y: 0, width: bounds.width, height: min(height, bounds.height))
+    func render(_ view: NSView) -> CGImage? {
+      view.layoutSubtreeIfNeeded()
+      guard let rep = view.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
+      view.cacheDisplay(in: rect, to: rep)
+      return rep.cgImage
+    }
+    guard let a = render(live), let b = render(parked) else { return nil }
+    for (name, image) in [("live", a), ("preview", b)] {
+      let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("wsrow-preview-check-\(name).png")
+      try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
+    }
+    let w = Int(rect.width), h = Int(rect.height)
+    func pixels(_ image: CGImage) -> [UInt8] {
+      var data = [UInt8](repeating: 0, count: w * h * 4)
+      data.withUnsafeMutableBytes { bytes in
+        let context = CGContext(data: bytes.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        context?.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+      }
+      return data
+    }
+    let pa = pixels(a), pb = pixels(b)
+    var differing = 0
+    for i in stride(from: 0, to: pa.count, by: 4) {
+      if (0..<4).contains(where: { abs(Int(pa[i + $0]) - Int(pb[i + $0])) > 40 }) { differing += 1 }
+    }
+    return Double(differing) / Double(max(1, w * h))
+  }
+
+  /// The UI regression rejects a blank neighbour: the next one's preview has drawn something (test only: it renders it).
+  var nextPreviewHasInk: Bool {
+    guard let id = offsets.first(where: { $0.value == 1 })?.key, let previewHost = previews[id],
+          let rep = previewHost.bitmapImageRepForCachingDisplay(in: previewHost.bounds) else { return false }
+    previewHost.cacheDisplay(in: previewHost.bounds, to: rep)
+    guard let image = rep.cgImage else { return false }
+    var pixels = [UInt8](repeating: 0, count: 32 * 32 * 4)
+    return pixels.withUnsafeMutableBytes { bytes in
+      guard let context = CGContext(data: bytes.baseAddress, width: 32, height: 32, bitsPerComponent: 8,
+        bytesPerRow: 128, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+      context.draw(image, in: CGRect(x: 0, y: 0, width: 32, height: 32))
+      let values = bytes.bindMemory(to: UInt8.self)
+      return stride(from: 3, to: values.count, by: 4).filter { values[$0] > 16 }.count > 5
+    }
   }
 
   func begin(previous: Workspace?, next: Workspace?) {
@@ -330,6 +391,16 @@ final class TwinWorkspaceSwipeView: NSView {
     override var isFlipped: Bool { true }
   }
 
+  /// The real column's host (WorkspaceSwipe.swift's `LiveColumnHost`): its layout passes are timed (`SwitchCost`), so the swipe chain's perf run reports the column's part for the twin too.
+  final class LiveColumn: NSView {
+    override var isFlipped: Bool { true }
+    override func layout() {
+      let t0 = CACurrentMediaTime()
+      super.layout()
+      SwitchCost.add("layout.column", ms: (CACurrentMediaTime() - t0) * 1000)
+    }
+  }
+
   /// Clips the neighbours away and never takes the pointer.
   final class Viewport: NSView {
     override var isFlipped: Bool { true }
@@ -352,7 +423,10 @@ private final class TwinSwipeDisplayLink: NSObject {
 final class TwinWorkspaceColumnPreview: NSView {
   private let app: AppState
   weak var workspace: Workspace?
-  var size: CGSize { didSet { if size != oldValue { refresh() } } }
+  /// Another size shows another number of pages: the rows are built again just after the layout that set it, not inside it
+  /// (building reads the workspace and makes the rows' observations).
+  var size: CGSize { didSet { if size != oldValue { refreshSoon() } } }
+  private var refreshQueued = false
   private var applets: PreviewApplets?
   private let title = TitlePreview()
   private let actions = ActionsPreview()
@@ -372,18 +446,11 @@ final class TwinWorkspaceColumnPreview: NSView {
     setAccessibilityElement(false)
     addSubview(title)
     addSubview(actions)
-    observation = TwinObservation(read: { [weak self] in
-      guard let self, let ws = self.workspace else { return }
-      _ = ws.displayTitle
-      _ = ws.workspaceIcon
-      _ = ws.isPrivate
-      _ = ws.tabs.map(\.id)
-      _ = self.app.actions.showsApplets(in: ws)
-      _ = self.app.library.applets(for: ws).count
-      // Classic sidebar: the fixed line, or the list's own line and `titleToList` (what that reads).
-      if self.app.preferences.lockedSectionEnabled { _ = TwinSidebar.titleToList(of: ws) }
-    }, changed: { [weak self] _ in self?.refresh() })
     refresh()
+    observation = TwinObservation(value: { [weak self] in
+      guard let self, let ws = self.workspace else { return Shown() }
+      return Shown(self.app, ws)
+    }, changed: { [weak self] _ in self?.refresh() })
   }
 
   @available(*, unavailable)
@@ -397,39 +464,79 @@ final class TwinWorkspaceColumnPreview: NSView {
   /// `.accessibilityHidden(true)`: nothing of it (the live rows' elements and ids) in the tree.
   override func accessibilityChildren() -> [Any]? { [] }
 
+  private func refreshSoon() {
+    guard !refreshQueued else { return }
+    refreshQueued = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.refreshQueued else { return }
+      self.refresh()
+    }
+  }
+
+  /// What the preview's parts show, read in its observation (the rows are built from it again when it changes).
+  private struct Shown: Equatable {
+    var title = TitlePreview.Info()
+    var actions = ActionsPreview.Info()
+    var tabs: [UUID] = []
+    var showsApplets = false
+    var applets: [UUID] = []
+    var editsApplets = false
+    var lockedSection = false
+    var titleToList: CGFloat = 0
+
+    init() {}
+
+    @MainActor init(_ app: AppState, _ ws: Workspace) {
+      title = TitlePreview.Info(ws)
+      actions = ActionsPreview.Info(app, ws)
+      tabs = ws.tabs.map(\.id)
+      showsApplets = app.actions.showsApplets(in: ws)
+      applets = app.library.applets(for: ws).map(\.id)
+      editsApplets = app.actions.editsApplets(in: ws)
+      // Classic sidebar: the fixed line, or the list's own line and `titleToList` (what that reads).
+      lockedSection = app.preferences.lockedSectionEnabled
+      if lockedSection { titleToList = TwinSidebar.titleToList(of: ws) }
+    }
+  }
+
+  private var shown = Shown()
+
   /// The rows again (its pages changed, or its height).
   func refresh() {
+    refreshQueued = false
     guard let workspace else { return }
-    if app.actions.showsApplets(in: workspace) {
+    shown = Shown(app, workspace)
+    if shown.showsApplets {
       let view = applets ?? {
         let view = PreviewApplets(app: app)
         addSubview(view, positioned: .below, relativeTo: title)
         applets = view
         return view
       }()
-      view.show(workspace)
+      view.show(app.library.applets(for: workspace), edits: shown.editsApplets)
     } else {
       applets?.removeFromSuperview()
       applets = nil
     }
-    title.workspace = workspace
-    title.app = app
-    actions.workspace = workspace
-    actions.app = app
+    title.show(shown.title)
+    actions.show(shown.actions)
     for row in rows { row.removeFromSuperview() }
     rows = []
     let built = SidebarRowsBuilder.rows(for: workspace, drag: nil)
       .prefix(max(1, Int(size.height / Metrics.tabRowPitch) + 1))
-    actions.isHidden = app.preferences.lockedSectionEnabled
+    actions.isHidden = shown.lockedSection
     for (index, row) in built.enumerated() {
       // The line drawn only (`WorkspaceActionsPreview`); drop areas clear (`PreviewRow`: `Color.clear` at the row's pitch).
       let view: NSView
       if case .actions = row.kind {
-        view = ActionsPreviewRow(app: app, workspace: workspace, atTop: index == 0)
+        view = ActionsPreviewRow(info: shown.actions, atTop: index == 0)
       } else {
         view = Self.content(for: row, atTop: index == 0, app: app)?.view(reusing: nil) ?? NSView()
         // Its New Page button reads this workspace's sections, not the shown one's (`CreatePageButtonView.workspace`).
         (view as? TwinCreatePageRow)?.workspace = workspace
+        // A page row draws as it will once its workspace is current (`\.sidebarPreview`): no applet over it, its side
+        // page shown if it has one, nothing hovered.
+        (view as? TwinTabRow)?.isPreview = true
       }
       view.setAccessibilityElement(false)
       addSubview(view)
@@ -472,7 +579,7 @@ final class TwinWorkspaceColumnPreview: NSView {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("swipePreview.layout", launchTally) }
     super.layout()
-    guard let workspace else { return }
+    guard workspace != nil else { return }
     let width = bounds.width
     var y: CGFloat = 0
     // The applets, 16 pt above the title (the row on: no tile to centre on).
@@ -485,8 +592,8 @@ final class TwinWorkspaceColumnPreview: NSView {
     y += Metrics.tabPillHeight
     // With Classic sidebar on, as the column has it: 2 pt to the fixed line, in its row's height at the top (22 + 6);
     // otherwise the list draws its own line and the title keeps `titleToList` from the list.
-    if app.preferences.lockedSectionEnabled {
-      y += TwinSidebar.titleToList(of: workspace)
+    if shown.lockedSection {
+      y += shown.titleToList
     } else {
       y += TwinSidebar.titleToActions
       actions.frame = CGRect(x: 0, y: y, width: width, height: TabListRowMetrics.actionsHeight)
@@ -514,7 +621,10 @@ final class TwinWorkspaceColumnPreview: NSView {
   /// emboss; a free place's dashed "+"; no applet yet, the dashed "Add applets +" box.
   final class PreviewApplets: NSView {
     private let app: AppState
-    private var workspace: Workspace?
+    /// The workspace's applets and whether its set takes more, handed in by the preview (from its observation).
+    private var applets: [BrowserTab] = []
+    private var edits = false
+    private var shownOnce = false
     private var tiles: [(chip: CAShapeLayer, emboss: TwinEmboss, favicon: TwinFavicon)] = []
     private let dashes = TwinStillShapeLayer()
     private let plus = TwinStillLayer()
@@ -543,31 +653,11 @@ final class TwinWorkspaceColumnPreview: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func show(_ workspace: Workspace) {
-      self.workspace = workspace
-      needsLayout = true
-    }
-
-    /// `TwinApplets.height(width:)`.
-    func height(width: CGFloat) -> CGFloat {
-      guard let workspace else { return 0 }
-      let applets = app.library.applets(for: workspace)
-      if applets.isEmpty { return AppletGrid.tileHeight }
-      let places = AppletGrid.places(applets: applets.count, fitsFour: AppletGrid.fitsFourInARow(width: width))
-      return AppletGrid.height(places: places, width: width)
-    }
-
-    override func layout() {
-      super.layout()
-      guard let workspace else { return }
-      // Drawn only: nothing in it ever fades on its own.
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
-      defer { CATransaction.commit() }
-      let appearance = effectiveAppearance
-      let scale = window?.backingScaleFactor ?? 2
-      let dark = ColorMath.isDark(appearance)
-      let applets = app.library.applets(for: workspace)
+    func show(_ applets: [BrowserTab], edits: Bool) {
+      self.applets = applets
+      self.edits = edits
+      shownOnce = true
+      // A tile per applet, each favicon on its page (here, not in layout: a favicon's observation starts as it's given one).
       while tiles.count > applets.count {
         let gone = tiles.removeLast()
         gone.chip.removeFromSuperlayer(); gone.emboss.shadow.removeFromSuperlayer(); gone.emboss.light.removeFromSuperlayer()
@@ -586,6 +676,30 @@ final class TwinWorkspaceColumnPreview: NSView {
         addSubview(favicon)
         tiles.append((chip, emboss, favicon))
       }
+      for (tab, tile) in zip(applets, tiles) where tile.favicon.tab !== tab { tile.favicon.tab = tab }
+      needsLayout = true
+    }
+
+    /// `TwinApplets.height(width:)`.
+    func height(width: CGFloat) -> CGFloat {
+      guard shownOnce else { return 0 }
+      let applets = self.applets
+      if applets.isEmpty { return AppletGrid.tileHeight }
+      let places = AppletGrid.places(applets: applets.count, fitsFour: AppletGrid.fitsFourInARow(width: width))
+      return AppletGrid.height(places: places, width: width)
+    }
+
+    override func layout() {
+      super.layout()
+      guard shownOnce else { return }
+      // Drawn only: nothing in it ever fades on its own.
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      defer { CATransaction.commit() }
+      let appearance = effectiveAppearance
+      let scale = window?.backingScaleFactor ?? 2
+      let dark = ColorMath.isDark(appearance)
+      let applets = self.applets
       let ink = NSColor.labelColor
       if applets.isEmpty {
         // No applet yet: the dashed box, "Add applets +" over "or drag a page here to pin it" (11 pt), primary at 38 %.
@@ -635,7 +749,7 @@ final class TwinWorkspaceColumnPreview: NSView {
       let shownColumns = AppletGrid.shownColumns(width: width)
       let frames = AppletGrid.frames(places: places, width: width, shownColumns: shownColumns)
       let radius = Metrics.tabRowCornerRadius
-      for (index, (tab, tile)) in zip(applets, tiles).enumerated() {
+      for (index, (_, tile)) in zip(applets, tiles).enumerated() {
         let shown = index < frames.count && AppletGrid.isShown(place: index, places: places, shownColumns: shownColumns)
         tile.chip.isHidden = !shown
         tile.favicon.isHidden = !shown
@@ -645,11 +759,10 @@ final class TwinWorkspaceColumnPreview: NSView {
         tile.chip.frame = bounds
         tile.chip.path = TwinShapes.continuous(frame, radius: radius)
         tile.chip.fillColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
-        tile.favicon.tab = tab
         tile.favicon.frame = CGRect(x: frame.midX - 9, y: frame.midY - 9, width: 18, height: 18)
       }
       // A free place: the dashed "+" (13 pt, primary at 28 %), when this set can take more.
-      let showPlus = places > applets.count && app.actions.editsApplets(in: workspace)
+      let showPlus = places > applets.count && edits
         && AppletGrid.isShown(place: applets.count, places: places, shownColumns: shownColumns) && applets.count < frames.count
       dashes.isHidden = !showPlus
       plus.isHidden = !showPlus
@@ -671,8 +784,28 @@ final class TwinWorkspaceColumnPreview: NSView {
   /// The title as `TwinWorkspaceRowTitle` draws it at rest (the icon in the favicon column, then the name), without its
   /// controls.
   final class TitlePreview: NSView {
-    weak var app: AppState?
-    weak var workspace: Workspace? { didSet { needsLayout = true } }
+    /// What it draws, handed in by the preview (from its observation): `layout()` reads only this.
+    struct Info: Equatable {
+      var icon: WorkspaceIcon?
+      var loaded: NSImage?
+      var title = ""
+      var isPrivate = false
+      var incognitoIcon = false
+      init() {}
+      @MainActor init(_ ws: Workspace) {
+        icon = ws.workspaceIcon
+        loaded = TwinWorkspaceIcon.loadedImage(ws.workspaceIcon)
+        title = ws.displayTitle
+        isPrivate = ws.isPrivate
+        incognitoIcon = ws.icon == Workspace.incognitoIcon
+      }
+    }
+    private var info = Info()
+    func show(_ info: Info) {
+      guard info != self.info else { return }
+      self.info = info
+      needsLayout = true
+    }
     private let icon = TwinStillLayer()
     private let hat = TwinStillLayer()
     private let name = TwinLabel(labelWithString: "")
@@ -697,12 +830,13 @@ final class TwinWorkspaceColumnPreview: NSView {
 
     override func layout() {
       super.layout()
-      guard let ws = workspace else { return }
+      let ws = info
+      guard let workspaceIcon = ws.icon else { return }
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
       let box = Metrics.workspaceTitleIconSize
       let column = CGRect(x: Metrics.tabPadding, y: 0, width: Metrics.leftIconWidth, height: bounds.height)
-      if let drawn = TwinWorkspaceIcon.draw(ws.workspaceIcon, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
+      if let drawn = TwinWorkspaceIcon.draw(workspaceIcon, loaded: ws.loaded, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
                                             maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
         let w = max(box, drawn.frame.width)
         icon.contents = drawn.image
@@ -710,7 +844,7 @@ final class TwinWorkspaceColumnPreview: NSView {
         icon.frame = drawn.frame.offsetBy(dx: column.midX - w / 2 + (w - box) / 2, dy: (bounds.height - box) / 2)
       }
       var x = column.maxX + TwinWorkspaceRowTitle.nameGap
-      hat.isHidden = !(ws.isPrivate && ws.icon != Workspace.incognitoIcon)
+      hat.isHidden = !(ws.isPrivate && !ws.incognitoIcon)
       if !hat.isHidden, let image = DewImage.nsImage(named: DewSymbol.incognito.rawValue),
          let tinted = TwinWorkspaceRowTile.tint(image, NSColor.labelColor.opacity(0.8), pointSize: 14, appearance: appearance, scale: scale) {
         hat.contents = tinted.image
@@ -720,7 +854,7 @@ final class TwinWorkspaceColumnPreview: NSView {
       }
       let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
       let italic = false
-      name.attributedStringValue = NSAttributedString(string: ws.displayTitle, attributes: [
+      name.attributedStringValue = NSAttributedString(string: ws.title, attributes: [
         .font: italic ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font,
         .kern: 0.1,
         .foregroundColor: NSColor.labelColor.opacity(0.9),
@@ -739,11 +873,10 @@ final class TwinWorkspaceColumnPreview: NSView {
     private let line = ActionsPreview()
     private let atTop: Bool
 
-    init(app: AppState, workspace: Workspace, atTop: Bool) {
+    init(info: ActionsPreview.Info, atTop: Bool) {
       self.atTop = atTop
       super.init(frame: .zero)
-      line.app = app
-      line.workspace = workspace
+      line.show(info)
       addSubview(line)
     }
 
@@ -760,8 +893,27 @@ final class TwinWorkspaceColumnPreview: NSView {
   }
 
   final class ActionsPreview: NSView {
-    weak var app: AppState?
-    weak var workspace: Workspace? { didSet { needsLayout = true } }
+    /// What it draws, handed in by the preview (from its observation): `layout()` reads only this.
+    struct Info: Equatable {
+      var showsTidy = false
+      var canTidy = false
+      var canClear = false
+      init() {}
+      @MainActor init(_ app: AppState, _ workspace: Workspace) {
+        let tidy = AppExtras.sidebar?.tidy(workspace, app: app)
+        showsTidy = tidy != nil
+        canTidy = tidy?.canTidy ?? false
+        canClear = workspace.tabs.contains(where: LockedSection.isClearTarget)
+      }
+    }
+    private var info = Info()
+    private var hasInfo = false
+    func show(_ info: Info) {
+      guard !hasInfo || info != self.info else { return }
+      self.info = info
+      hasInfo = true
+      needsLayout = true
+    }
     private let hairline = TwinStillLayer()
     private let broom = TwinStillLayer()
     private let clear = TwinLabel(labelWithString: "Clear")
@@ -786,13 +938,12 @@ final class TwinWorkspaceColumnPreview: NSView {
 
     override func layout() {
       super.layout()
-      guard let app, let workspace else { return }
+      guard hasInfo else { return }
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      let tidy = AppExtras.sidebar?.tidy(workspace, app: app)
-      let showsTidy = tidy != nil
-      let canTidy = tidy?.canTidy ?? false
-      let canClear = workspace.tabs.contains(where: LockedSection.isClearTarget)
+      let showsTidy = info.showsTidy
+      let canTidy = info.canTidy
+      let canClear = info.canClear
       let ink = NSColor.labelColor.opacity(0.65)
       // From the right: Clear (12 pt medium, 7 pt each side), 4 pt, the broom in a 26 pt box; the hairline before them.
       let right = bounds.width - (Metrics.tabContentInset - 10)

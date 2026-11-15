@@ -10,7 +10,10 @@ import DewCore
 ///
 /// Incognito: the hat and glasses lead the name.
 ///
-/// The ⋯ says "Workspace settings" in a tooltip while its settings aren't open.
+/// The ⋯ says "Workspace settings" in a tooltip while its settings aren't open; it slides in from 6 pt as it fades.
+///
+/// To accessibility, as today's: the title a button ("Incognito" before the name in an incognito workspace) that opens the
+/// settings, the pinned extensions, then the ⋯ ("Workspace settings", `workspaceTitle.more`).
 ///
 /// It names the workspace the column lists.
 @MainActor
@@ -21,12 +24,20 @@ final class TwinWorkspaceTitle: NSView {
   private let icon = TwinStillLayer()
   /// Incognito's hat and glasses before the name (14 pt, primary at 80 %).
   private let hat = TwinStillLayer()
-  private var iconSize = CGSize.zero
+  private var hatSize = CGSize.zero
+  /// The icon as last drawn (`redraw`), from the top left of its box.
+  private var iconFrame: CGRect?
   private let more = TwinStillLayer()
-  /// The ⋯'s box, for its tooltip; clicks go to the title.
-  private let moreHost = TwinClickThroughView()
+  /// Holds the ⋯: its offset is the ⋯'s slide.
+  private let moreSlide = TwinStillLayer()
+  /// The ⋯'s box, for its tooltip, its frame and accessibility; clicks go to the title.
+  private let moreHost = TwinTitleAXButton()
+  /// The title's button to accessibility (today's `Button` around the hat, the name and the icon).
+  private let titleButton = TwinTitleAXButton()
   private var moreTip: TwinToolTip?
   private var hovering = false
+  /// Held (`PillPressButtonStyle`): the pill at 60 % of the highlight.
+  private var pressed = false
   private var tracking: NSTrackingArea?
   private var observation: TwinObservation?
   private let settings: TwinWorkspaceSettingsPresenter
@@ -35,6 +46,8 @@ final class TwinWorkspaceTitle: NSView {
   private var cluster: TwinExtensionTitleCluster?
   /// Closed by a click on this title (the popover's own outside click): that click doesn't open it again.
   private var closedAt: Date?
+  /// The ⋯ shown at the last layout (its slide and fade run on a change).
+  private var moreShown: Bool?
 
   init(app: AppState) {
     self.app = app
@@ -46,6 +59,8 @@ final class TwinWorkspaceTitle: NSView {
     layer?.addSublayer(fill)
     title.lineBreakMode = .byTruncatingTail
     title.maximumNumberOfLines = 1
+    // Read as the title's button, not as its own text.
+    title.setAccessibilityElement(false)
     addSubview(title)
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(icon)
@@ -53,64 +68,136 @@ final class TwinWorkspaceTitle: NSView {
     layer?.addSublayer(hat)
     more.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     more.opacity = 0
-    layer?.addSublayer(more)
+    moreSlide.actions = ["bounds": NSNull(), "position": NSNull()]
+    moreSlide.addSublayer(more)
+    layer?.addSublayer(moreSlide)
+    titleButton.setAccessibilityIdentifier("workspaceTitle.settings")
+    titleButton.press = { [weak self] in self?.toggleSettings() }
+    addSubview(titleButton)
+    moreHost.setAccessibilityLabel("Workspace settings")
+    moreHost.press = { [weak self] in self?.toggleSettings() }
+    moreHost.isHidden = true
     addSubview(moreHost)
+    E2EViewFramesTwin.tag(moreHost, "workspaceTitle.more")
     // Beside it, not below it over Tidy and Clear.
     moreTip = TwinToolTip(on: moreHost, app: app, side: .trailing) { [weak self] in
-      guard let self, let ws = self.shownWorkspace, ws.liveState.editingAttribute == nil, !self.moreHost.isHidden else { return [] }
+      guard let self, !self.shown.editing, !self.moreHost.isHidden else { return [] }
       return [DewToolTip("Workspace settings")]
     }
-    setAccessibilityIdentifier("workspaceTitle.settings")
     E2EViewFramesTwin.tag(self, "workspaceTitle.settings")
     E2EViewFramesTwin.tag(self, "sidebar.workspaceTitle")
-    observation = TwinObservation(read: { [weak self] in
-      guard let self, let ws = self.shownWorkspace else { return }
-      _ = ws.displayTitle
-      _ = ws.isPrivate
-      _ = ws.workspaceIcon
-      _ = ws.liveState.editingAttribute
-      _ = self.app.palette.frameHighlight
-      _ = self.app.layout.showLeftPanel
-      if let extensions = self.app.extensions {
-        _ = extensions.model.pinnedExtensions(in: ws.id).count
-        _ = extensions.model.newlyInstalledID
-        _ = extensions.openExtensionID(in: ws.id)
-      }
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+    settings.onClosedByClick = { [weak self] in self?.closedAt = Date() }
+    shown = readShown()
+    syncWorkspace()
+    observation = TwinObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
+      guard let self else { return }
+      let old = self.shown
+      self.shown = self.readShown()
+      self.syncWorkspace()
+      if self.shown.icon != old.icon || self.shown.loadedIcon !== old.loadedIcon || self.shown.isPrivate != old.isPrivate
+        || self.shown.incognitoIcon != old.incognitoIcon { self.redraw() }
+      self.needsLayout = true
+    })
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+  override func isAccessibilityElement() -> Bool { false }
 
   /// The column's workspace: the current one (`TwinSidebar.columnWorkspace`).
   private var shownWorkspace: Workspace? { TwinSidebar.columnWorkspace(app) }
 
-  override func layout() {
-    let launchTally = TwinLaunchTally.begin()
-    defer { TwinLaunchTally.end("workspaceTitle.layout", launchTally) }
-    super.layout()
-    // The column shows another workspace: the popover closes, the one it was open for no longer edited.
-    if shownWorkspaceID != shownWorkspace?.id {
-      if let old = shownWorkspaceID { app.library.workspace(withID: old)?.liveState.editingAttribute = nil }
-      shownWorkspaceID = shownWorkspace?.id
-      closedAt = nil
+  /// What the title shows, read in its observation and kept: `layout()` reads only this.
+  private struct Shown: Equatable {
+    var workspace: UUID?
+    var title = ""
+    var isPrivate = false
+    var icon: WorkspaceIcon?
+    /// The icon is the incognito hat (not drawn a second time).
+    var incognitoIcon = false
+    /// Its image once loaded (`TwinWorkspaceIcon.loadedImage`): drawn again then, and handed to the drawing.
+    var loadedIcon: NSImage?
+    var editing = false
+    var frameHighlight = NSColor.clear
+    var dragging = false
+    /// The sidebar on screen (`\.sidebarShown`): the settings open only then.
+    var sidebarShown = true
+    /// The extensions beside the title: the room a temporary or new one takes, and how many pinned ones show for each
+    /// number that fit (`titleInlineLimit(fit:)` for 0…3; more fit counts as 3).
+    var extraIconWidth: CGFloat = 0
+    var inlineLimits: [Int] = []
+  }
+
+  private var shown = Shown()
+
+  private func readShown() -> Shown {
+    var shown = Shown()
+    shown.frameHighlight = app.palette.frameHighlight
+    shown.dragging = app.sidebar.isDragging
+    shown.sidebarShown = app.layout.sidebarVisible
+    guard let ws = shownWorkspace else { return shown }
+    shown.workspace = ws.id
+    shown.title = ws.displayTitle
+    shown.isPrivate = ws.isPrivate
+    shown.icon = ws.workspaceIcon
+    shown.incognitoIcon = ws.icon == Workspace.incognitoIcon
+    shown.loadedIcon = TwinWorkspaceIcon.loadedImage(ws.workspaceIcon)
+    shown.editing = ws.liveState.editingAttribute != nil
+    if let extensions = app.extensions {
+      shown.extraIconWidth = extensions.titleExtraIconWidth(in: ws.id)
+      shown.inlineLimits = (0...3).map { extensions.titleInlineLimit(fit: $0, in: ws.id) }
+      _ = extensions.model.newlyInstalledID
     }
-    let wasOpen = app.layout.showingLeftPanelPopover
-    settings.update(anchor: self, workspace: shownWorkspace, sidebarShown: (superview as? TwinSidebar)?.isShownOnScreen ?? true)
-    if wasOpen, !app.layout.showingLeftPanelPopover { closedAt = Date() }
-    guard let ws = shownWorkspace else { return }
+    return shown
+  }
+
+  /// Outside layout, after each change: the column shows another workspace (the popover closes, the one it was open for
+  /// no longer edited; its extensions), and the settings popover opens or closes with the attribute.
+  private func syncWorkspace() {
+    if shownWorkspaceID != shown.workspace {
+      if let old = shownWorkspaceID { app.library.workspace(withID: old)?.liveState.editingAttribute = nil }
+      shownWorkspaceID = shown.workspace
+      closedAt = nil
+      cluster?.removeFromSuperview()
+      cluster = nil
+      if let ws = shownWorkspace {
+        cluster = Group3Shell.titleCluster(app: app, workspace: ws, overflowMenu: false)
+        if let cluster {
+          // Today's ghost follows `\.sidebarShown`: the layout's observable sidebarVisible (what the shell's geometry reads), not
+          // the sidebar's stored flag, which no observation sees change (the "New extension!" popover stayed up
+          // beside a hidden floating sidebar, and one installed while hidden never showed).
+          cluster.sidebarShown = { [weak app] in app?.layout.sidebarVisible ?? true }
+          addSubview(cluster, positioned: .below, relativeTo: moreHost)
+        }
+      }
+      redraw()
+    }
+    titleButton.setAccessibilityLabel((shown.isPrivate ? "Incognito, " : "") + shown.title)
+    settings.update(anchor: self, workspace: shownWorkspace, sidebarShown: shown.sidebarShown)
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    redraw()
+    // The popover shows only beside a title in a window.
+    if window != nil { settings.update(anchor: self, workspace: shownWorkspace, sidebarShown: shown.sidebarShown) }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    redraw()
+    needsLayout = true
+  }
+
+  /// The hat and the icon drawn for the workspace, its appearance and the screen's scale (not in each layout).
+  private func redraw() {
     let appearance = effectiveAppearance
-    let editing = ws.liveState.editingAttribute != nil
-    fill.frame = bounds
-    fill.path = TwinShapes.continuous(bounds, radius: Metrics.tabRowCornerRadius)
-    fill.fillColor = (editing || hovering && !app.sidebar.isDragging ? app.palette.frameHighlight : .clear).cgColor(in: appearance)
-    // Incognito: the hat and glasses first, 5 pt before the name.
-    var hatWidth: CGFloat = 0
-    hat.isHidden = !ws.isPrivate
-    if ws.isPrivate, let image = DewImage.nsImage(named: DewSymbol.incognito.rawValue) {
-      let scale = window?.backingScaleFactor ?? 2
+    let scale = window?.backingScaleFactor ?? 2
+    hat.isHidden = !shown.isPrivate
+    hatSize = .zero
+    if shown.isPrivate, let image = DewImage.nsImage(named: DewSymbol.incognito.rawValue) {
       let aspect = image.size.width / max(1, image.size.height)
       let size = CGSize(width: 14 * aspect, height: 14)
       if let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale), bitsPerSample: 8,
@@ -124,66 +211,79 @@ final class TwinWorkspaceTitle: NSView {
         NSGraphicsContext.restoreGraphicsState()
         hat.contents = rep.cgImage
         hat.contentsScale = scale
-        hat.frame = CGRect(x: Metrics.tabContentInset - 1, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
-        hatWidth = size.width + 5
+        hatSize = size
       }
     }
-    let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
-    let italic = false
-    title.attributedStringValue = NSAttributedString(string: ws.displayTitle, attributes: [
-      .font: italic ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font,
-      .kern: 0.1,
-      .foregroundColor: NSColor.labelColor.opacity(0.9),
-    ])
-    let alpha: CGFloat = italic ? 0.7 : 1
-    title.alphaValue = alpha
-    icon.opacity = Float(alpha)
     // The icon (SidebarIconView: 14 pt, glyphs at their own size, wider than the box + 6 fitted, images r4), not the
     // incognito hat a second time.
     let box = Metrics.workspaceTitleIconSize
-    let showsIcon = !(ws.isPrivate && ws.icon == Workspace.incognitoIcon)
-    _ = TwinWorkspaceIcon.loadedImage(ws.workspaceIcon)
-    let drawn = showsIcon ? TwinWorkspaceIcon.draw(ws.workspaceIcon, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
-                                                   maxGlyphWidth: box + 6, appearance: appearance, scale: window?.backingScaleFactor ?? 2) : nil
+    let drawn = shown.icon.flatMap { icon in
+      !(shown.isPrivate && shown.incognitoIcon)
+        ? TwinWorkspaceIcon.draw(icon, loaded: shown.loadedIcon, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
+                                 maxGlyphWidth: box + 6, appearance: appearance, scale: scale) : nil
+    }
     icon.isHidden = drawn == nil
     icon.contents = drawn?.image
-    icon.contentsScale = window?.backingScaleFactor ?? 2
-    iconSize = drawn == nil ? .zero : CGSize(width: box, height: box)
-    let moreWidth: CGFloat = hovering || editing ? Metrics.leftIconWidth : 0
+    icon.contentsScale = scale
+    iconFrame = drawn?.frame
+    needsLayout = true
+  }
+
+  override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("workspaceTitle.layout", launchTally) }
+    super.layout()
+    let shown = self.shown
+    guard shown.workspace != nil else { return }
+    let appearance = effectiveAppearance
+    let editing = shown.editing
+    fill.frame = bounds
+    fill.path = TwinShapes.continuous(bounds, radius: Metrics.tabRowCornerRadius)
+    let color: NSColor = pressed ? shown.frameHighlight.opacity(0.6)
+      : editing || hovering && !shown.dragging ? shown.frameHighlight : .clear
+    fill.fillColor = color.cgColor(in: appearance)
+    // Incognito: the hat and glasses first, 5 pt before the name.
+    var hatWidth: CGFloat = 0
+    if shown.isPrivate, hatSize != .zero {
+      hat.frame = CGRect(x: Metrics.tabContentInset - 1, y: (bounds.height - hatSize.height) / 2, width: hatSize.width, height: hatSize.height)
+      hatWidth = hatSize.width + 5
+    }
+    let italic = false
+    setTitle(shown.title, italic: italic)
+    let alpha: CGFloat = italic ? 0.7 : 1
+    if title.alphaValue != alpha { title.alphaValue = alpha }
+    icon.opacity = Float(alpha)
+    let box = Metrics.workspaceTitleIconSize
+    let iconWidth: CGFloat = iconFrame == nil ? 0 : box
+    let showsMore = hovering || editing
+    let moreWidth: CGFloat = showsMore ? Metrics.leftIconWidth : 0
     let leading = Metrics.tabContentInset - 1 + hatWidth
     let textSize = title.intrinsicContentSize
     // The pinned icons that fit beside the whole title, at most three (`inlineExtensions`); the ⋯'s room counts though it
     // only shows on hover.
-    if cluster?.workspaceID != ws.id {
-      cluster?.removeFromSuperview()
-      cluster = Group3Shell.titleCluster(app: app, workspace: ws, overflowMenu: false)
-      if let cluster { addSubview(cluster) }
-    }
     var clusterWidth: CGFloat = 0
-    if let cluster, let extensions = app.extensions {
-      let wholeTitle = hatWidth + ceil(textSize.width) + (iconSize.width > 0 ? 5 + iconSize.width : 0)
-      let used = Metrics.tabContentInset - 1 + wholeTitle + 4 + Metrics.tabPadding + Metrics.leftIconWidth
-        + extensions.titleExtraIconWidth(in: ws.id)
-      cluster.inlineLimit = extensions.titleInlineLimit(fit: Int(((bounds.width - used) / 29).rounded(.down)), in: ws.id)
+    if let cluster, !shown.inlineLimits.isEmpty {
+      let wholeTitle = hatWidth + ceil(textSize.width) + (iconWidth > 0 ? 5 + iconWidth : 0)
+      let used = Metrics.tabContentInset - 1 + wholeTitle + 4 + Metrics.tabPadding + Metrics.leftIconWidth + shown.extraIconWidth
+      let fit = Int(((bounds.width - used) / 29).rounded(.down))
+      cluster.inlineLimit = shown.inlineLimits[min(max(fit, 0), shown.inlineLimits.count - 1)]
       cluster.rowWidth = bounds.width
-      cluster.rowHovered = hovering || editing
-      // Today's ghost follows `\.sidebarShown`: the layout's observable sidebarVisible (what the shell's geometry reads), not
-      // the sidebar's stored flag, which no observation sees change (the "New extension!" popover stayed up
-      // beside a hidden floating sidebar, and one installed while hidden never showed).
-      cluster.sidebarShown = { [weak app] in app?.layout.sidebarVisible ?? true }
+      cluster.rowHovered = showsMore
       let size = cluster.fittingSize
       clusterWidth = size.width
       cluster.frame = CGRect(x: bounds.width - Metrics.tabPadding - moreWidth - size.width, y: (bounds.height - size.height) / 2,
                              width: size.width, height: size.height)
     }
-    let available = bounds.width - leading - Metrics.tabPadding - moreWidth - clusterWidth - (iconSize.width > 0 ? 5 + iconSize.width : 0)
+    let available = bounds.width - leading - Metrics.tabPadding - moreWidth - clusterWidth - (iconWidth > 0 ? 5 + iconWidth : 0)
     let textWidth = min(ceil(textSize.width), max(0, available))
     title.frame = CGRect(x: leading, y: (bounds.height - textSize.height) / 2, width: textWidth, height: ceil(textSize.height))
-    if let drawn {
+    if let iconFrame {
       let origin = CGPoint(x: title.frame.maxX + 5, y: (bounds.height - box) / 2)
-      icon.frame = drawn.frame.offsetBy(dx: origin.x, dy: origin.y)
+      icon.frame = iconFrame.offsetBy(dx: origin.x, dy: origin.y)
     }
-    // ⋯ turned upright, in the page rows' icon slot at the end.
+    // The title's button: the hat, the name and the icon, up to the extensions.
+    titleButton.frame = CGRect(x: 0, y: 0, width: max(0, bounds.width - Metrics.tabPadding - moreWidth - clusterWidth), height: bounds.height)
+    // ⋯ turned upright, in the page rows' icon slot at the end; it slides in from 6 pt as it fades in (0.12 s ease).
     if let image = TwinSymbols.image("ellipsis", pointSize: 13, weight: .regular, color: .secondaryLabelColor, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       more.contents = image.image
@@ -192,10 +292,29 @@ final class TwinWorkspaceTitle: NSView {
       more.position = CGPoint(x: bounds.width - Metrics.tabPadding - Metrics.leftIconWidth / 2, y: bounds.midY)
       more.setAffineTransform(CGAffineTransform(rotationAngle: .pi / 2))
     }
-    TwinLayerMotion.set(more, "opacity", to: hovering || editing ? 1 : 0, animation: AnimationPolicy.app(.easeInOut(duration: 0.12)))
-    moreHost.isHidden = !(hovering || editing)
+    let motion = moreShown == nil ? nil : AnimationPolicy.app(.easeInOut(duration: 0.12))
+    moreSlide.frame = bounds
+    // `.transition(.opacity.combined(with: .offset(x: 6)))`: in from 6 pt to the right, out to there.
+    TwinLayerMotion.set(moreSlide, "transform.translation.x", to: showsMore ? 0 : 6, animation: motion)
+    moreShown = showsMore
+    TwinLayerMotion.set(more, "opacity", to: showsMore ? 1 : 0, animation: motion)
+    moreHost.isHidden = !showsMore
     moreHost.frame = CGRect(x: bounds.width - Metrics.tabPadding - Metrics.leftIconWidth, y: 0, width: Metrics.leftIconWidth, height: bounds.height)
   }
+
+  /// The name, its face and colour, set only when one of them changed.
+  private func setTitle(_ text: String, italic: Bool) {
+    guard text != shownTitle?.text || italic != shownTitle?.italic else { return }
+    shownTitle = (text, italic)
+    let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+    title.attributedStringValue = NSAttributedString(string: text, attributes: [
+      .font: italic ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font,
+      .kern: 0.1,
+      .foregroundColor: NSColor.labelColor.opacity(0.9),
+    ])
+  }
+
+  private var shownTitle: (text: String, italic: Bool)?
 
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
@@ -207,10 +326,26 @@ final class TwinWorkspaceTitle: NSView {
 
   override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
-  override func mouseDown(with event: NSEvent) {}
+
+  // Held: the pill at 60 % while the pointer is down on it (`PillPressButtonStyle`).
+  override func mouseDown(with event: NSEvent) { setPressed(true) }
+  override func mouseDragged(with event: NSEvent) { setPressed(bounds.contains(convert(event.locationInWindow, from: nil))) }
+
+  private func setPressed(_ on: Bool) {
+    guard on != pressed else { return }
+    pressed = on
+    needsLayout = true
+  }
+
   override func mouseUp(with event: NSEvent) {
-    guard bounds.contains(convert(event.locationInWindow, from: nil)), let ws = shownWorkspace else { return }
-    // A click that just closed the popover (outside it, on this title) doesn't open it again.
+    setPressed(false)
+    guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    toggleSettings()
+  }
+
+  /// `toggleSettings`: a click that just closed the popover (outside it, on this title) doesn't open it again.
+  private func toggleSettings() {
+    guard let ws = shownWorkspace else { return }
     if let closedAt, Date().timeIntervalSince(closedAt) < 0.3 { self.closedAt = nil; return }
     ws.liveState.editingAttribute = ws.liveState.editingAttribute == nil ? .settings : nil
   }
@@ -223,5 +358,18 @@ final class TwinWorkspaceTitle: NSView {
   override func resetCursorRects() {
     super.resetCursorRects()
     addCursorRect(bounds, cursor: .pointingHand)
+  }
+}
+
+/// A button to accessibility over part of the title (its name, its ⋯): clicks go through to the title under it.
+@MainActor
+final class TwinTitleAXButton: NSView {
+  var press: (() -> Void)?
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func isAccessibilityElement() -> Bool { true }
+  override func accessibilityRole() -> NSAccessibility.Role? { .button }
+  override func accessibilityPerformPress() -> Bool {
+    press?()
+    return press != nil
   }
 }

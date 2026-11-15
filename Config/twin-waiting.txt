@@ -4,14 +4,4 @@
 Sources/DewApp/CommandBar/E2E/CommandBarDogfoodSuites.swift
 Sources/DewApp/Testing/Suites/UIAgentCursorTests.swift
 Sources/DewApp/Testing/Suites/UIAgentPointTests.swift
-Sources/DewApp/Testing/Suites/UIAppletsTests.swift
-Sources/DewApp/Testing/Suites/UINowPlayingTests.swift
-Sources/DewApp/Testing/Suites/UISidebarAnimationTests.swift
-Sources/DewApp/Testing/Suites/UISidebarBottomTests.swift
-Sources/DewApp/Testing/Suites/UISidebarDragScrollTests.swift
-Sources/DewApp/Testing/Suites/UISidebarSideSectionTests.swift
-Sources/DewApp/Testing/Suites/UIWorkspaceRowTests.swift
 Sources/DewApp/DevTools/SetupSnapshots.swift
-Sources/DewApp/Testing/Suites/UILeftoverPagesTests.swift
-Sources/DewApp/Testing/Suites/UISidebarNewPagePinTests.swift
-Sources/DewApp/Testing/Suites/UIWindowsTests.swift

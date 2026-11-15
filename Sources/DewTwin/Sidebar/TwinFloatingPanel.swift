@@ -27,7 +27,34 @@ final class TwinFloatingPanel: NSView {
       _ = self?.app.palette.background
       _ = self?.app.palette.frameGradient
       _ = self?.app.palette.frameGrain
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+    }, changed: { [weak self] _ in self?.sync() })
+    sync()
+  }
+
+  /// The glass (or not) and the frame colour, set from the palette here (from the observation), not in layout: `layout()`
+  /// lays out only frames.
+  private func sync() {
+    let appearance = effectiveAppearance
+    let palette = app.palette
+    if palette.glassFrame, #available(macOS 26, *) {
+      if !(glass is NSGlassEffectView) {
+        let view = NSGlassEffectView()
+        fill.removeFromSuperview()
+        view.contentView = fill
+        addSubview(view, positioned: .below, relativeTo: nil)
+        glass = view
+      }
+      fill.alphaValue = palette.frameGlassFillOpacity(dark: ColorMath.isDark(appearance))
+    } else {
+      glass?.removeFromSuperview()
+      glass = nil
+      if fill.superview !== self { addSubview(fill, positioned: .below, relativeTo: nil) }
+      fill.alphaValue = 1
+    }
+    fill.layer?.backgroundColor = palette.background.cgColor(in: appearance)
+    // The gradient and grain (they resize with the fill's layer).
+    TwinThemeFrameFill.apply(palette, to: fill.layer, appearance: appearance)
+    needsLayout = true
   }
 
   @available(*, unavailable)
@@ -38,33 +65,20 @@ final class TwinFloatingPanel: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let palette = app.palette
-    if palette.glassFrame, #available(macOS 26, *) {
-      let view = (glass as? NSGlassEffectView) ?? {
-        let view = NSGlassEffectView()
-        fill.removeFromSuperview()
-        view.contentView = fill
-        addSubview(view, positioned: .below, relativeTo: nil)
-        glass = view
-        return view
-      }()
+    if #available(macOS 26, *), let view = glass as? NSGlassEffectView {
       view.frame = bounds
       view.cornerRadius = cornerRadius
       fill.frame = view.bounds
-      fill.alphaValue = palette.frameGlassFillOpacity(dark: ColorMath.isDark(appearance))
     } else {
-      glass?.removeFromSuperview()
-      glass = nil
-      if fill.superview !== self { addSubview(fill, positioned: .below, relativeTo: nil) }
       fill.frame = bounds
-      fill.alphaValue = 1
     }
     fill.layer?.cornerRadius = cornerRadius
     fill.layer?.cornerCurve = WindowCorners.layerCurve
     fill.layer?.masksToBounds = true
-    fill.layer?.backgroundColor = palette.background.cgColor(in: appearance)
-    // Once `fill` is in its place and frame: the gradient and grain lay out in its bounds.
-    TwinThemeFrameFill.apply(palette, to: fill.layer, appearance: appearance)
+    // The theme's gradient and grain (set by `sync`) fill the fill's new bounds.
+    if let host = fill.layer {
+      for sub in host.sublayers ?? [] where sub.name?.hasPrefix("twin.themeFrame.") == true && sub.frame != host.bounds { sub.frame = host.bounds }
+    }
     if outline.superlayer == nil { layer?.addSublayer(outline) }
     outline.zPosition = 5
     outline.frame = bounds
@@ -74,7 +88,7 @@ final class TwinFloatingPanel: NSView {
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    needsLayout = true
+    sync()
   }
 
   // The panel takes its clicks (nothing falls through to the page under it).

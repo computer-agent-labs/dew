@@ -59,6 +59,38 @@ final class TwinSidebar: NSView {
   private var layoutMotion: Animation?
   /// On screen (not hidden past the window's edge).
   var isShownOnScreen: Bool { wasShown }
+  /// `.disabled(parked && !shown)`: 0.6 s after it slid away (`.fastSnap`, or `.slowSmooth` with focus mode) its controls
+  /// leave the keyboard loop (`TwinSidebar.isParked(_:)`), and the keyboard focus leaves them.
+  private(set) var isParked = false
+  private var parkWork: DispatchWorkItem?
+
+  /// Whether `view` is in a sidebar parked past the window's edge (no keyboard focus for it).
+  static func isParked(_ view: NSView) -> Bool {
+    var next = view.superview
+    while let ancestor = next {
+      if let sidebar = ancestor as? TwinSidebar { return sidebar.isParked }
+      next = ancestor.superview
+    }
+    return false
+  }
+
+  private func setParked(_ parked: Bool) {
+    parkWork?.cancel()
+    parkWork = nil
+    guard parked else {
+      isParked = false
+      return
+    }
+    let work = DispatchWorkItem { [weak self] in
+      guard let self, !self.wasShown else { return }
+      self.isParked = true
+      if let window = self.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: self) {
+        window.makeFirstResponder(nil)
+      }
+    }
+    parkWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+  }
   private var hoverArea: NSTrackingArea?
   /// How far a hidden panel goes past the window's edge (`FloatingSidebarShadow.reach`).
   static let shadowReach: CGFloat = 48
@@ -108,22 +140,17 @@ final class TwinSidebar: NSView {
     addSubview(list)
     addSubview(panelHeader)
     app.dragController.tabList = controller
-    observation = TwinObservation(read: { [weak self] in
+    observation = TwinObservation(value: { [weak self] in self?.readListed() ?? Listed() }, changed: { [weak self] _ in
+      self?.updateWorkspace()
+    })
+    // What the layout places (the row, the applets' room, the fixed Tidy and Clear row and the room under the title, which
+    // follow the Locked section's setting and what's in the list), read here and kept: `layout()` reads only `shown`.
+    shown = readShown()
+    lockedObservation = TwinObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
-      _ = self.app.currentWorkspace?.id
-      _ = Self.columnWorkspace(self.app)?.id
-      _ = self.app.workspaceRow.isOn
-      _ = self.app.workspaceRow.rowFrame
-      _ = self.app.actions.showsApplets(in: Self.columnWorkspace(self.app))
-      if let ws = Self.columnWorkspace(self.app) { _ = self.app.library.applets(for: ws).count }
-    }, changed: { [weak self] _ in self?.updateWorkspace() })
-    // The fixed Tidy and Clear row and the room under the title follow the Locked section's setting and what's in the list.
-    lockedObservation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.app.preferences.lockedSectionEnabled
-      // (What `titleToList` reads matters only with the Locked section, as today's body reads it only then.)
-      if self.app.preferences.lockedSectionEnabled, let ws = Self.columnWorkspace(self.app) { _ = Self.titleToList(of: ws) }
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+      self.shown = self.readShown()
+      self.needsLayout = true
+    })
     cardObservation = TwinObservation(read: { [weak self] in
       _ = self?.app.nowPlaying.cardID
       _ = self?.app.nowPlaying.tab?.id
@@ -140,6 +167,30 @@ final class TwinSidebar: NSView {
     updateUpdateCard(animated: false)
     updateWorkspace()
     E2EViewFramesTwin.tag(self, "sidebar")
+    // A link or a file dropped on the page list from another app (or a page) opens it as a page (`TabListTable`'s
+    // `.onDrop(of: [.url, .fileURL])`).
+    registerForDraggedTypes([.URL, .fileURL])
+  }
+
+  // MARK: Links and files dropped on the list
+
+  /// Over the page list: a copy (no lit target, as today's `isTargeted: nil`).
+  private func externalDrop(_ sender: NSDraggingInfo) -> NSDragOperation {
+    guard accessibilityShown, !list.isHiddenOrHasHiddenAncestor else { return [] }
+    let point = convert(sender.draggingLocation, from: nil)
+    return list.convert(list.bounds, to: self).contains(point) ? .copy : []
+  }
+
+  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { externalDrop(sender) }
+  override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { externalDrop(sender) }
+
+  /// Each link or file a page in the listed workspace, shown.
+  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    guard externalDrop(sender) != [] else { return false }
+    let workspace = Self.columnWorkspace(app)
+    let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] ?? []
+    for url in urls { app.actions.createTab(in: workspace, url: url, switchToTab: true) }
+    return true
   }
 
   @available(*, unavailable)
@@ -165,7 +216,49 @@ final class TwinSidebar: NSView {
   /// The workspace the page column lists: the current one.
   static func columnWorkspace(_ app: AppState) -> Workspace? { app.currentWorkspace }
 
+  /// Which workspaces the column lists and the row option (`updateWorkspace` hands them to the column's views).
+  private struct Listed: Equatable {
+    var current: UUID?
+    var column: UUID?
+    var rowOn = false
+  }
+
+  private func readListed() -> Listed {
+    Listed(current: app.currentWorkspace?.id, column: Self.columnWorkspace(app)?.id, rowOn: app.workspaceRow.isOn)
+  }
+
+  /// What `layout()` reads, read in its observation (`lockedObservation`) and kept.
+  private struct Shown: Equatable {
+    var rowOn = false
+    var rowFrame = CGRect.zero
+    /// The applets show, and how many there are (their grid's height).
+    var showsApplets = false
+    var appletCount = 0
+    /// The Locked section (Classic sidebar off), and then the room under the title to the list.
+    var lockedSection = false
+    var titleToList: CGFloat = 2  // `titleToActions`
+    /// Full screen (the floating panel's header has no stoplights' room to slide from).
+    var fullScreen = false
+  }
+
+  private var shown = Shown()
+
+  private func readShown() -> Shown {
+    let workspace = Self.columnWorkspace(app)
+    let locked = app.preferences.lockedSectionEnabled
+    var shown = Shown(rowOn: app.workspaceRow.isOn, rowFrame: app.workspaceRow.rowFrame, lockedSection: locked)
+    shown.fullScreen = app.isFullScreen
+    if let workspace, app.actions.showsApplets(in: workspace) {
+      shown.showsApplets = true
+      shown.appletCount = app.library.applets(for: workspace).count
+    }
+    // (What `titleToList` reads matters only with the Locked section, as today's body reads it only then.)
+    if locked { shown.titleToList = workspace.map { Self.titleToList(of: $0) } ?? Self.titleToActions }
+    return shown
+  }
+
   private func updateWorkspace() {
+    shown = readShown()
     hasWorkspace = app.currentWorkspace != nil
     if let workspace = Self.columnWorkspace(app) {
       controller.setWorkspace(workspace)
@@ -266,12 +359,19 @@ final class TwinSidebar: NSView {
     accessibilityShown = shown
     // `onChange(of: shown)`.
     if wasShown != shown {
+      setParked(!shown)
       if !shown {
-        if let window, frameContainsPointer(window) { DewToolTipCenter.shared.dismissAll() }
-        app.sidebar.renamingTabID = nil
-        app.sidebar.hoveringCleanUp = false
-        // No exit comes when the sidebar slides away from under a still pointer: it would come back grown.
-        nowPlaying?.setHovering(false)
+        // `place` runs in the window's layout: what hiding changes runs just after it (`onChange(of: shown)`), so nothing
+        // it reads joins that layout's tracking.
+        let pointerOn = window.map { frameContainsPointer($0) } ?? false
+        DispatchQueue.main.async { [weak self] in
+          guard let self, !self.wasShown else { return }
+          if pointerOn { DewToolTipCenter.shared.dismissAll() }
+          self.app.sidebar.renamingTabID = nil
+          self.app.sidebar.hoveringCleanUp = false
+          // No exit comes when the sidebar slides away from under a still pointer: it would come back grown.
+          self.nowPlaying?.setHovering(false)
+        }
       }
     }
     wasShown = shown
@@ -291,6 +391,8 @@ final class TwinSidebar: NSView {
       laidInside = inside
       relayout(motion)
     }
+    // A slide lays nothing out inside: the applets' drop frame follows the sidebar here.
+    applets.reportDropFrame()
   }
 
   /// What the sidebar's insides are laid out for: a change lays them out again, a slide alone doesn't.
@@ -317,7 +419,7 @@ final class TwinSidebar: NSView {
     let first = headerShown == nil
     headerShown = shows
     panelHeader.isHidden = false
-    let away = app.isFullScreen ? 0 : TwinTopBar.stoplightsInset - TwinTopBar.cardStoplightsInset
+    let away = shown.fullScreen ? 0 : TwinTopBar.stoplightsInset - TwinTopBar.cardStoplightsInset
     let animation = first ? nil : motion
     TwinLayerMotion.set(panelHeader.layer!, "opacity", to: shows ? 1 : 0, animation: animation)
     TwinLayerMotion.replace(panelHeader.layer!, "transform.translation.x", to: shows ? 0 : away, animation: animation)
@@ -406,8 +508,8 @@ final class TwinSidebar: NSView {
   /// no workspace row).
   private func updateCardFrame(below bottom: CGFloat) -> CGRect {
     let c = columnRect.width > 0 ? columnRect : bounds
-    let left: CGFloat = c.minX + 8 + (app.workspaceRow.isOn ? 0 : Metrics.workspaceTilePitch + 8)
-    let inset = app.workspaceRow.isOn || nowPlaying != nil ? 0 : Self.cardBottomInset
+    let left: CGFloat = c.minX + 8 + (shown.rowOn ? 0 : Metrics.workspaceTilePitch + 8)
+    let inset = shown.rowOn || nowPlaying != nil ? 0 : Self.cardBottomInset
     let width = max(0, c.maxX - left - 8)
     let height = (updateCard as? TwinCrashNoteCard)?.height(for: width) ?? TwinUpdateReadyCard.height
     return CGRect(x: left, y: bottom - inset - height, width: width, height: height)
@@ -419,9 +521,9 @@ final class TwinSidebar: NSView {
 
   private func cardFrame(_ card: TwinNowPlayingCard) -> CGRect {
     let c = columnRect.width > 0 ? columnRect : bounds
-    let left: CGFloat = c.minX + 8 + (app.workspaceRow.isOn ? 0 : Metrics.workspaceTilePitch + 8)
+    let left: CGFloat = c.minX + 8 + (shown.rowOn ? 0 : Metrics.workspaceTilePitch + 8)
     let width = max(0, c.maxX - left - 8)
-    let inset = app.workspaceRow.isOn ? 0 : Self.cardBottomInset
+    let inset = shown.rowOn ? 0 : Self.cardBottomInset
     let h = card.height
     return CGRect(x: left, y: slotBottom(c) - inset - h, width: width, height: h)
   }
@@ -453,6 +555,13 @@ final class TwinSidebar: NSView {
   override func mouseEntered(with event: NSEvent) { app.layout.hoveringLeftPanel = true }
   override func mouseExited(with event: NSEvent) { app.layout.hoveringLeftPanel = false }
 
+  /// `onDisappear`: the window's sidebar gone, it has no frame.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard window == nil else { return }
+    app.sidebar.frameInWindow = nil
+  }
+
   private func reportFrame() {
     guard window != nil else { return }
     var frame = convert(columnRect, to: nil)
@@ -469,7 +578,8 @@ final class TwinSidebar: NSView {
     super.layout()
     let c = columnRect.width > 0 ? columnRect : bounds
     // SidebarView: 8 pt in, 1 pt down; the workspace column 44 pt + 8 (no column with the workspace row on).
-    let row = app.workspaceRow.isOn
+    let shown = self.shown
+    let row = shown.rowOn
     let left: CGFloat = c.minX + 8 + (row ? 0 : Metrics.workspaceTilePitch + 8)
     workspaceColumn.isHidden = row
     // The column: 44 pt wide, from 1 pt below the top (its tiles start 3 pt above their padding) to the bottom.
@@ -487,16 +597,16 @@ final class TwinSidebar: NSView {
       if swipeView.frame.origin != frame.origin { rowTitle?.needsLayout = true }
       swipeView.frame = frame
       o = swipeView.frame.origin
-      rowView?.frame = app.workspaceRow.rowFrame
+      rowView?.frame = shown.rowFrame
     }
     // TabColumnView: the applets (when shown) and 16 pt, the title (36), then with Classic sidebar on 2 pt, the actions row
     // (22) and 8 − 2 pt to the list (its rows' pills are 2 pt inside them); with the Locked section, `titleToList` to the
     // list.
-    if let workspace = Self.columnWorkspace(app), app.actions.showsApplets(in: workspace) {
+    if shown.showsApplets {
       // Centred on the first workspace tile (42 pt to its 38: 2 pt above the tile's top), 16 pt above the title.
       applets.isHidden = false
       y += row ? 0 : (Metrics.workspaceTileSize - AppletGrid.tileHeight) / 2
-      let h = applets.height(width: columnWidth)
+      let h = TwinApplets.height(width: columnWidth, count: shown.appletCount)
       TwinLayerMotion.set(applets, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: h), animation: layoutMotion)
       y += h + 16
     } else {
@@ -509,10 +619,10 @@ final class TwinSidebar: NSView {
     y += Metrics.tabPillHeight
     // With the Locked section (Classic sidebar off) the line is the list's row (`.actions`), and the title keeps
     // `titleToList` from the list; with it on, as before: 2 pt to the fixed row above the list.
-    let lockedSection = app.preferences.lockedSectionEnabled
+    let lockedSection = shown.lockedSection
     actionsRow.isHidden = lockedSection
     if lockedSection {
-      y += Self.columnWorkspace(app).map { Self.titleToList(of: $0) } ?? Self.titleToActions
+      y += shown.titleToList
     } else {
       y += Self.titleToActions
       TwinLayerMotion.set(actionsRow, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: 22), animation: layoutMotion)

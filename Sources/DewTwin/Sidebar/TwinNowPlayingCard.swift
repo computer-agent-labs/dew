@@ -38,6 +38,13 @@ final class TwinNowPlayingCard: NSView {
   private var tracking: NSTrackingArea?
   /// The pointer on it: grown.
   private(set) var hovering = false
+  /// One of its controls has keyboard focus (Full Keyboard Access): grown too (`focus != nil`).
+  private var focused = false
+  /// `hovering || focus != nil`.
+  private var grown: Bool { hovering || focused }
+  private var lastGrown = false
+  /// The first place's E2E id while grown ("pip", "pipExit" or "page").
+  private var taggedFirst: String?
   /// The sidebar lays the column out again on `motion` (the card and the list above it, together).
   var onHeightChange: ((Animation?) -> Void)?
   /// The curve the next layout's moves run on (the card growing or shrinking), nil otherwise: its row stays put on the
@@ -52,6 +59,8 @@ final class TwinNowPlayingCard: NSView {
   static let controlWidth: CGFloat = 24
   static let sideInset: CGFloat = 7
   static let restHeight: CGFloat = 38
+  /// Grown, with its caption: 6 + 14 + 20 + 26 + 6 (today's `NowPlayingCard.height`).
+  static let height: CGFloat = 6 + captionHeight + titleRowHeight + controlsRowHeight + 6
 
   init(app: AppState, tab: BrowserTab, cardID: UUID) {
     let launchTally = TwinLaunchTally.begin()
@@ -85,15 +94,20 @@ final class TwinNowPlayingCard: NSView {
     }
     restIcon.setAccessibilityLabel("Go to the page")
     titleButton.setAccessibilityLabel("Go to the page")
-    E2EViewFramesTwin.tag(restIcon, "sidebar.nowPlaying.restIcon")
-    E2EViewFramesTwin.tag(titleButton, "sidebar.nowPlaying.open")
-    E2EViewFramesTwin.tag(close, "sidebar.nowPlaying.close")
+    titleButton.setAccessibilityIdentifier("sidebar.nowPlaying.open")
     close.setAccessibilityLabel("Stop and hide")
     close.setAccessibilityIdentifier("sidebar.nowPlaying.close")
     for (control, id) in [(previous, "previous"), (play, "play"), (next, "next"), (mute, "mute")] {
       control.setAccessibilityIdentifier("sidebar.nowPlaying.\(id)")
       E2EViewFramesTwin.tag(control, "sidebar.nowPlaying.\(id)")
     }
+    // Full Keyboard Access stops (the rest icon isn't one: focus on it would grow the card, which takes it away); the card
+    // stays grown while one of them has the focus.
+    for control in [firstControl, previous, play, next, mute, close] {
+      control.keyboardFocusable = true
+      control.onKeyboardFocus = { [weak self] _ in self?.keyboardFocusMoved() }
+    }
+    titleButton.onKeyboardFocus = { [weak self] _ in self?.keyboardFocusMoved() }
     for control in [firstControl, previous, play, next, mute, close] {
       let tip = TwinToolTip(on: control, app: app, text: { [weak self, weak control] in
         guard let self, let control, control.isEnabled else { return "" }
@@ -107,24 +121,93 @@ final class TwinNowPlayingCard: NSView {
     setAccessibilityRole(.group)
     setAccessibilityIdentifier("sidebar.nowPlaying")
     E2EViewFramesTwin.tag(self, "sidebar.nowPlaying")
-    observation = TwinObservation(read: { [weak self] in
+    shown = readShown()
+    // What the card shows, read here and kept: `layout()` and `height` (the sidebar's layout reads it) read only `shown`.
+    observation = TwinObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
-      let session = self.app.nowPlaying.card?.session
-      _ = session?.isPlaying
-      _ = session?.title
-      _ = session?.artist
-      _ = session?.canGoNext
-      _ = session?.canGoPrevious
-      _ = session?.hasVideo
-      _ = self.tab.liveState.isMuted
-      _ = self.tab.liveState.isInPictureInPicture
-      _ = self.tab.titleForTabRow
-      _ = self.tab.url
-      _ = self.app.layout.showLeftPanel
-      _ = self.app.palette.glassFrame
-      _ = self.app.palette.background
-      _ = self.app.palette.incognito
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+      self.shown = self.readShown()
+      self.syncTags()
+      self.needsLayout = true
+    })
+    // ✕ only shows on the grown card: VoiceOver always has it.
+    setAccessibilityCustomActions([NSAccessibilityCustomAction(name: "Stop and hide") { [weak app] in
+      app?.nowPlaying.dismiss()
+      return true
+    }])
+    syncTags()
+  }
+
+  /// Today's E2E frames are only on what's there: the rest icon at rest; the title's button and its parts, ✕ and the first
+  /// place's Picture in Picture or page button only on the grown card (a faded-out control's frame isn't reported).
+  private func syncTags() {
+    let grown = self.grown
+    if grown {
+      E2EViewFramesTwin.untag(restIcon)
+      E2EViewFramesTwin.tag(titleButton, "sidebar.nowPlaying.open")
+      E2EViewFramesTwin.tag(close, "sidebar.nowPlaying.close")
+    } else {
+      E2EViewFramesTwin.tag(restIcon, "sidebar.nowPlaying.restIcon")
+      E2EViewFramesTwin.untag(titleButton)
+      E2EViewFramesTwin.untag(close)
+    }
+    titleButton.setTagged(grown)
+    let first = grown ? (shown.hasVideo ? (shown.inPictureInPicture ? "pipExit" : "pip") : "page") : nil
+    if first != taggedFirst {
+      taggedFirst = first
+      E2EViewFramesTwin.untag(firstControl)
+      if let first { E2EViewFramesTwin.tag(firstControl, "sidebar.nowPlaying.\(first)") }
+    }
+  }
+
+  /// A control took or lost the keyboard focus: once the window's first responder has settled, the card is grown while
+  /// it's one of its own.
+  private func keyboardFocusMoved() {
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      let responder = self.window?.firstResponder as? NSView
+      let inside = responder.map { $0.isDescendant(of: self) } ?? false
+      guard inside != self.focused else { return }
+      self.focused = inside
+      self.grownChanged()
+    }
+  }
+
+  /// NowPlayingCard's inputs, worked out as it uses them.
+  private struct Shown: Equatable {
+    var hasSession = false
+    var isPlaying = false
+    var hasVideo = false
+    var canGoNext = false
+    var canGoPrevious = false
+    var muted = false
+    var inPictureInPicture = false
+    var title = ""
+    var subtitle = ""
+    var glassFrame = false
+    var background = NSColor.clear
+    var incognito = false
+  }
+
+  private var shown = Shown()
+
+  private func readShown() -> Shown {
+    var shown = Shown()
+    let palette = app.palette
+    shown.glassFrame = palette.glassFrame
+    shown.background = palette.background
+    shown.incognito = palette.incognito
+    shown.muted = tab.liveState.isMuted
+    shown.inPictureInPicture = tab.liveState.isInPictureInPicture
+    shown.title = title
+    shown.subtitle = subtitle
+    _ = app.layout.showLeftPanel
+    guard let session else { return shown }
+    shown.hasSession = true
+    shown.isPlaying = session.isPlaying
+    shown.hasVideo = session.hasVideo
+    shown.canGoNext = session.canGoNext
+    shown.canGoPrevious = session.canGoPrevious
+    return shown
   }
 
   @available(*, unavailable)
@@ -155,7 +238,7 @@ final class TwinNowPlayingCard: NSView {
 
   /// Its height: at rest, 6 + 26 + 6; grown, with who plays it and the title's line.
   var height: CGFloat {
-    hovering ? 6 + (subtitle.isEmpty ? 0 : Self.captionHeight) + Self.titleRowHeight + Self.controlsRowHeight + 6 : Self.restHeight
+    grown ? 6 + (shown.subtitle.isEmpty ? 0 : Self.captionHeight) + Self.titleRowHeight + Self.controlsRowHeight + 6 : Self.restHeight
   }
 
   override func layout() {
@@ -164,10 +247,10 @@ final class TwinNowPlayingCard: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
-    let palette = app.palette
+    let shown = self.shown
     let radius = Metrics.tabRowCornerRadius
     // `EmbossedCardBackground`: the frame's glass in the card's corners, else the applet tiles' light chip; embossed.
-    if palette.glassFrame, #available(macOS 26, *) {
+    if shown.glassFrame, #available(macOS 26, *) {
       let view = (glass as? NSGlassEffectView) ?? {
         let view = NSGlassEffectView()
         view.contentView = glassFill
@@ -178,8 +261,8 @@ final class TwinNowPlayingCard: NSView {
       put(view, bounds)
       view.cornerRadius = radius
       glassFill.frame = view.bounds
-      glassFill.layer?.backgroundColor = palette.background.cgColor(in: appearance)
-      glassFill.alphaValue = palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      glassFill.layer?.backgroundColor = shown.background.cgColor(in: appearance)
+      glassFill.alphaValue = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
       chip.isHidden = true
     } else {
       glass?.removeFromSuperview()
@@ -190,8 +273,9 @@ final class TwinNowPlayingCard: NSView {
       chip.fillColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
     }
     emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true)
-    guard let session else { return }
-    let grown = hovering
+    guard shown.hasSession else { return }
+    let grown = self.grown
+    let title = shown.title, subtitle = shown.subtitle
     let inner = bounds.insetBy(dx: Self.sideInset, dy: 0)
     // The row both sizes have, 6 pt over the card's bottom: five places, play / pause in the card's middle.
     let rowY = bounds.height - 6 - Self.controlsRowHeight
@@ -207,8 +291,8 @@ final class TwinNowPlayingCard: NSView {
     fade(firstControl, shown: grown, motion: swap)
     restIcon.isOff = grown
     firstControl.isEnabled = grown
-    if session.hasVideo {
-      let pip = tab.liveState.isInPictureInPicture
+    if shown.hasVideo {
+      let pip = shown.inPictureInPicture
       firstControl.shownSymbol = pip ? "pip.exit" : "pip.enter"
       labels[ObjectIdentifier(firstControl)] = pip ? "Back from Picture in Picture" : "Picture in Picture"
       firstControl.setAccessibilityIdentifier("sidebar.nowPlaying.\(pip ? "pipExit" : "pip")")
@@ -218,11 +302,11 @@ final class TwinNowPlayingCard: NSView {
       firstControl.setAccessibilityIdentifier("sidebar.nowPlaying.page")
     }
     firstControl.setAccessibilityLabel(labels[ObjectIdentifier(firstControl)])
-    let muted = tab.liveState.isMuted
+    let muted = shown.muted
     let controls: [(TwinTabActionButton, String, String, Bool)] = [
-      (previous, "backward.fill", "Previous track", session.canGoPrevious),
-      (play, session.isPlaying ? "pause.fill" : "play.fill", session.isPlaying ? "Pause" : "Play", true),
-      (next, "forward.fill", "Next track", session.canGoNext),
+      (previous, "backward.fill", "Previous track", shown.canGoPrevious),
+      (play, shown.isPlaying ? "pause.fill" : "play.fill", shown.isPlaying ? "Pause" : "Play", true),
+      (next, "forward.fill", "Next track", shown.canGoNext),
       (mute, muted ? "speaker.slash.fill" : "speaker.wave.2.fill", muted ? "Unmute page" : "Mute page", true),
     ]
     for (k, (control, symbol, label, enabled)) in controls.enumerated() {
@@ -250,7 +334,7 @@ final class TwinNowPlayingCard: NSView {
     let size = NowPlayingNotesView.size
     notes.frame = CGRect(x: Self.sideInset + Self.controlWidth / 2 - NowPlayingNotesView.origin.x, y: iconTop - NowPlayingNotesView.origin.y,
                          width: size.width, height: size.height)
-    let playsMusic = session.isPlaying && !session.hasVideo && !muted
+    let playsMusic = shown.isPlaying && !shown.hasVideo && !muted
     notes.update(rising: playsMusic && sidebarShown && AnimationPolicy.app.enabled && !reduceMotion,
                  ink: NSColor.labelColor.cgColor(in: appearance))
     setAccessibilityLabel(subtitle.isEmpty ? "Now playing, \(title)" : "Now playing, \(title), \(subtitle)")
@@ -273,17 +357,21 @@ final class TwinNowPlayingCard: NSView {
   func setHovering(_ on: Bool) {
     guard on != hovering else { return }
     hovering = on
+    grownChanged()
+  }
+
+  /// Grown or back at rest (the pointer, or the keyboard focus): with the list above it, one animation for both.
+  private func grownChanged() {
+    let now = grown
+    guard now != lastGrown else { return }
+    lastGrown = now
+    syncTags()
     let motion = reduceMotion ? nil : AnimationPolicy.app(.easeInOut(duration: 0.16))
     layoutMotion = motion
     onHeightChange?(motion)
     needsLayout = true
     layoutSubtreeIfNeeded()
     layoutMotion = nil
-  }
-
-  override func accessibilityPerformDelete() -> Bool {
-    app.nowPlaying.dismiss()
-    return true
   }
 
   /// The page's icon at rest, a button to the page.
@@ -310,6 +398,13 @@ final class TwinNowPlayingCard: NSView {
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { isOff ? nil : super.hitTest(point) }
+    /// Faded out (the card grown): out of the accessibility tree, as SwiftUI's removed view.
+    override func isAccessibilityElement() -> Bool { !isOff && super.isAccessibilityElement() }
+    override func accessibilityPerformPress() -> Bool {
+      guard !isOff, let action else { return false }
+      action()
+      return true
+    }
 
     override func layout() {
       super.layout()
@@ -359,9 +454,43 @@ final class TwinNowPlayingCard: NSView {
       for view in [caption, favicon, clip] as [NSView] { addSubview(view) }
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
-      E2EViewFramesTwin.tag(caption, "sidebar.nowPlaying.subtitle")
-      E2EViewFramesTwin.tag(favicon, "sidebar.nowPlaying.icon")
-      E2EViewFramesTwin.tag(clip, "sidebar.nowPlaying.title")
+    }
+
+    /// Its parts' E2E frames, only while the card is grown.
+    func setTagged(_ on: Bool) {
+      for (view, id) in [(caption as NSView, "subtitle"), (favicon, "icon"), (clip, "title")] {
+        if on { E2EViewFramesTwin.tag(view, "sidebar.nowPlaying.\(id)") } else { E2EViewFramesTwin.untag(view) }
+      }
+    }
+
+    /// It took or lost the keyboard focus (`.focused($focus, equals: "open")`).
+    var onKeyboardFocus: ((Bool) -> Void)?
+    override var acceptsFirstResponder: Bool { !isOff && NSApp.isFullKeyboardAccessEnabled && !TwinSidebar.isParked(self) }
+    override var canBecomeKeyView: Bool { acceptsFirstResponder }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill() }
+    override func becomeFirstResponder() -> Bool {
+      let took = super.becomeFirstResponder()
+      if took { onKeyboardFocus?(true) }
+      return took
+    }
+    override func resignFirstResponder() -> Bool {
+      let gave = super.resignFirstResponder()
+      if gave { onKeyboardFocus?(false) }
+      return gave
+    }
+    override func keyDown(with event: NSEvent) {
+      guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.charactersIgnoringModifiers == " " else {
+        return super.keyDown(with: event)
+      }
+      action?()
+    }
+    /// Faded out (the card at rest): out of the accessibility tree.
+    override func isAccessibilityElement() -> Bool { !isOff && super.isAccessibilityElement() }
+    override func accessibilityPerformPress() -> Bool {
+      guard !isOff, let action else { return false }
+      action()
+      return true
     }
 
     @available(*, unavailable)

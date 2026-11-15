@@ -34,7 +34,9 @@ final class TwinTabRow: NSView {
   private(set) var tab: BrowserTab
   private var section: TabListSection
   private var isSubTab: Bool
-  private let fill = TwinStillShapeLayer()
+  /// The pill's fill: a plain rounded layer (its continuous corners Core Animation's own), whose width grows with the
+  /// loading from its leading edge; no path is built or sprung per step.
+  private let fill = TwinStillLayer()
   private let emboss = TwinEmboss()
   private let favicon: TwinFavicon
   private let title = TwinLabel(labelWithString: "")
@@ -125,7 +127,10 @@ final class TwinTabRow: NSView {
     pointer = TwinPointer(on: self)
     wantsLayer = true
     layerUsesCoreImageFilters = true
-    fill.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    fill.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+    fill.anchorPoint = CGPoint(x: 0, y: 0.5)
+    fill.cornerRadius = Metrics.tabRowCornerRadius
+    fill.cornerCurve = .continuous
     layer?.addSublayer(emboss.shadow)
     layer?.addSublayer(fill)
     layer?.addSublayer(emboss.light)
@@ -193,6 +198,8 @@ final class TwinTabRow: NSView {
     for tip in slotTips { tip.rowHovered = { [weak self] in self?.hovered } }
     moreButton.setAccessibilityLabel("Page options")
     moreButton.setAccessibilityIdentifier("tabRow.options")
+    // A pop-up button: its whole box opens the menu on the press and on a right-click.
+    moreButton.opensMenuOnMouseDown = true
     moreButton.action = { [weak self] in
       guard let self else { return }
       TwinMenus.menu(TwinTabRowMenu.items(for: self.tab, app: self.app))
@@ -266,15 +273,15 @@ final class TwinTabRow: NSView {
     needsLayout = true
   }
 
-  private var showsDone: Bool { hovered && !tab.locked && !isRenaming }
+  private var showsDone: Bool { hovered && !shown.locked && !shown.renaming }
 
   /// The lock shows on a row hovered a moment (to lock it), and on a locked one: always where nothing else says it's
   /// locked (a page not yet in its place), but above a line (the Locked section, the Side section's
   /// locked pages) only with the pointer, at once: the place says they're locked (`TabRowView.showsLock`).
   private var showsLock: Bool {
     if isLongHovered && hovered { return true }
-    guard tab.locked else { return false }
-    return hovered || !LockedSection.contains(tab)
+    guard shown.locked else { return false }
+    return hovered || shown.lockAtRest
   }
 
   /// `LongHover`: ⋯ and the lock 0.3 s into the row's hover; its end (or another page in the cell) takes them away.
@@ -302,19 +309,20 @@ final class TwinTabRow: NSView {
   /// The actions at the pill's end (each a 25 pt box, sliding in 10 pt and fading on an interactive spring). Returns
   /// the room they take.
   private func layoutActions(pillRect: CGRect) -> CGFloat {
-    let renaming = isRenaming
+    let shown = self.shown
+    let renaming = shown.renaming
     let long = isLongHovered && hovered
-    lockButton.isOn = tab.locked
-    audioButton.shownSymbol = tab.liveState.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill"
-    audioButton.setAccessibilityLabel(tab.liveState.isMuted ? "Unmute page" : "Mute page")
+    lockButton.isOn = shown.locked
+    audioButton.shownSymbol = shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"
+    audioButton.setAccessibilityLabel(shown.muted ? "Unmute page" : "Mute page")
     miniButton.shownSymbol = miniHovered ? "pip.exit" : "pip"
-    lockButton.setAccessibilityLabel(tab.locked ? "Unlock page" : "Lock page")
+    lockButton.setAccessibilityLabel(shown.locked ? "Unlock page" : "Lock page")
     let items: [(TwinTabActionButton, Bool)] = [
       (moreButton, long && !renaming),
       (lockButton, showsLock && !renaming),
       (doneButton, showsDone),
-      (audioButton, (tab.liveState.isAudible || tab.liveState.isMuted) && !renaming),
-      (miniButton, tab.liveState.miniWindowID != nil && !renaming),
+      (audioButton, (shown.audible || shown.muted) && !renaming),
+      (miniButton, shown.inMiniWindow && !renaming),
     ]
     let width = CGFloat(items.filter(\.1).count) * Metrics.leftIconWidth
     var x = pillRect.maxX - Metrics.tabPadding - width
@@ -348,7 +356,7 @@ final class TwinTabRow: NSView {
       }
     }
     // The lock at half on a row that isn't active (`LockToggle`'s opacity), easing 0.1 s.
-    let lockOpacity: CGFloat = tab.isActiveInTabList(appletOpen: appletOpen) || hovered ? 1 : 0.5
+    let lockOpacity: CGFloat = shown.activeInList || hovered ? 1 : 0.5
     if shownActions[ObjectIdentifier(lockButton)] == true {
       TwinLayerMotion.set(lockButton.layer!, "opacity", to: lockOpacity, animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
     }
@@ -403,6 +411,9 @@ final class TwinTabRow: NSView {
   func show(_ tab: BrowserTab, section: TabListSection, isSubTab: Bool) {
     guard tab !== self.tab || section != self.section || isSubTab != self.isSubTab else { return }
     if tab !== self.tab, app.sidebar.pageButtonHoverID == self.tab.id { app.sidebar.pageButtonHoverID = nil }
+    // Another page in a reused cell takes its new row with animations off (`.transaction(value: row.id)`): nothing it shows
+    // may move from the last page's look (its actions, load fill, caret, title's brightness, press) to this one's.
+    if tab !== self.tab { forgetShownState() }
     self.tab = tab
     self.section = section
     self.isSubTab = isSubTab
@@ -423,6 +434,26 @@ final class TwinTabRow: NSView {
     observe()
   }
 
+  /// What the row last drew, which its next layout animates from: gone, so the next one is drawn as it is, at once.
+  private func forgetShownState() {
+    shownActions = [:]
+    for work in actionHides.values { work.cancel() }
+    actionHides = [:]
+    lastProgress = nil
+    lastPill = nil
+    caretOpen = nil
+    titleBrightness = nil
+    backAfterShown = nil
+    if titleShimmering, let mask = titleShimmer {
+      titleShimmering = false
+      mask.removeAllAnimations()
+      if title.layer?.mask === mask { title.layer?.mask = nil }
+    }
+    pressRelease?.cancel()
+    pressRelease = nil
+    if pressed { setPressed(false, animation: nil) }
+  }
+
   /// Today's E2E frames for the hover's actions (`e2eFrame("tabRow.<action>.<id>")`).
   private func tagActions() {
     for (view, name) in [(moreButton, "options"), (lockButton, "lock"), (doneButton, "done"), (gripProbe, "grip")] as [(NSView, String)] {
@@ -434,28 +465,62 @@ final class TwinTabRow: NSView {
   private func observe() {
     observation?.cancel()
     progressObservation?.cancel()
-    // Laid out again only when what it read changed: an observation fires on every write, the same value too, and while
+    // Laid out again only when what it shows changed: an observation fires on every write, the same value too, and while
     // a page runs the row's inputs are written over and over (a DEW_TWIN_COUNTS run: the rows' cells laid out
-    // about 23 times a second on Speedometer). SwiftUI's TabRowView re-renders only on a changed value.
-    var watched: RowWatch? = RowWatch(self)
-    observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in
+    // about 23 times a second on Speedometer). SwiftUI's TabRowView re-renders only on a changed value. What it shows is
+    // read here and kept (`shown`): `layout()` and what it calls read only that, so a write AppKit's own
+    // tracking would see in a layout (the loading's every step) never lays the row out.
+    shown = Shown(self)
+    fillProgress = loadFillProgress
+    syncRename()
+    // The observations themselves on the next turn: a reused cell gets its page inside the table's layout
+    // (`TwinObserveLater`).
+    observeLater.start { [weak self] in self?.startObserving() }
+    needsLayout = true
+  }
+
+  private let observeLater = TwinObserveLater()
+
+  private func startObserving() {
+    observation?.cancel()
+    progressObservation?.cancel()
+    observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } }, changed: { [weak self] _ in
       guard let self else { return }
-      let now = RowWatch(self)
-      guard now != watched else { return }
-      if TwinCounts.isOn, let watched { Self.countChanges(from: watched, to: now) }
-      watched = now
+      let now = Shown(self)
+      if TwinCounts.isOn { Self.countChanges(from: self.shown, to: now) }
+      // Only the title changed (a running page renames itself over and over): the title alone is set and measured again,
+      // the row's pill, emboss, slot and actions are left as they are.
+      var titleOnly = self.shown
+      titleOnly.title = now.title
+      let onlyTitle = titleOnly == now && now.title != self.shown.title
+      self.shown = now
+      self.syncRename()
+      if onlyTitle, !self.needsLayout, self.layoutTitleOnly() { return }
       self.needsLayout = true
     })
     // While a page runs its loading is written about 24 times a second (a DEW_TWIN_COUNTS run on Speedometer):
     // each step moves the fill on its spring, as the row's layout did, without laying the row out.
     progressObservation = TwinObservation(value: { [weak self] in self?.loadFillProgress }, changed: { [weak self] _ in
-      self?.moveLoadFill()
+      guard let self else { return }
+      self.fillProgress = self.loadFillProgress
+      self.moveLoadFill()
     })
-    needsLayout = true
+    // Anything that changed since the row read it (in the turn it was handed its page).
+    let now = Shown(self)
+    if now != shown {
+      shown = now
+      syncRename()
+      needsLayout = true
+    }
+    let progress = loadFillProgress
+    if progress != fillProgress {
+      fillProgress = progress
+      moveLoadFill()
+    }
   }
 
   /// `DEW_TWIN_COUNTS=1`: which of the row's values changed, counted with the fires (`TwinTabRow.watch.<value>`).
-  private static func countChanges(from old: RowWatch, to new: RowWatch) {
+  private static func countChanges(from old: Shown, to new: Shown) {
     for (a, b) in zip(Mirror(reflecting: old).children, Mirror(reflecting: new).children) {
       guard let label = a.label, String(describing: a.value) != String(describing: b.value) else { continue }
       TwinCounts.fires["TwinTabRow.watch.\(label)", default: 0] += 1
@@ -463,156 +528,185 @@ final class TwinTabRow: NSView {
   }
 
   /// How far the load fill reaches: the shown page's `displayedLoadProgress`, all the way for any other row or a dew://
-  /// page.
+  /// page. Read in its observation only; layout reads `fillProgress`.
   private var loadFillProgress: Double { isHighlighted && !tab.isNativePage ? tab.liveState.displayedLoadProgress : 1 }
+  /// `loadFillProgress` as last read (its observation keeps it).
+  private var fillProgress: Double = 1
 
-  /// The fill's path for `progress` in `pillRect` (`acceleratedGrowth`).
-  private static func loadFillPath(_ progress: Double, in pillRect: CGRect) -> CGPath {
-    let grown = CGRect(x: pillRect.minX, y: pillRect.minY, width: pillRect.width * (progress * progress + 0.3) / 1.3, height: pillRect.height)
-    return TwinShapes.continuous(grown, radius: Metrics.tabRowCornerRadius)
+  /// The fill's frame for `progress` in `pillRect` (`acceleratedGrowth`): from 23 % of the pill, always wider than its two
+  /// corners, so the rounded layer is the rounded rect today's `RoundedRectangle` draws.
+  private static func loadFillRect(_ progress: Double, in pillRect: CGRect) -> CGRect {
+    CGRect(x: pillRect.minX, y: pillRect.minY, width: pillRect.width * (progress * progress + 0.3) / 1.3, height: pillRect.height)
   }
 
   /// The loading moved: the fill grows to it on an interactive spring, in the pill it was last laid out in. A row not laid
   /// out yet, or with a layout to come (another change, a new size), takes it in that layout, by the same rule.
   private func moveLoadFill() {
     guard !needsLayout, let pillRect = lastPill, let last = lastProgress else { return }
-    let progress = loadFillProgress
+    let progress = fillProgress
     guard progress != last else { return }
-    TwinLayerMotion.set(fill, path: Self.loadFillPath(progress, in: pillRect), animation: AnimationPolicy.app(.interactiveSpring()))
+    // Its width alone springs (additively, anchored at the leading edge).
+    TwinLayerMotion.set(fill, frame: Self.loadFillRect(progress, in: pillRect), animation: AnimationPolicy.app(.interactiveSpring()))
     lastProgress = progress
     fillMovedSinceLayout = true
   }
 
-  /// Everything `readState` reads, as a value to compare.
-  private struct RowWatch: Equatable {
-    var pill: TabRowPill
-    var native: Bool
-    var title: String
-    var reportTitle: String?
+  /// What the row shows, read from the page and the app in the row's observation and kept: `layout()` and its parts
+  /// read only this (TabRowView's inputs, worked out as it uses them). The loading's progress is apart (`fillProgress`):
+  /// only whether it has loaded at all is here.
+  private struct Shown: Equatable {
+    var pill = TabRowPill(isActive: false, isPrimary: false, isSecondary: false, inCurrentWorkspace: false, appletOpen: false,
+                          sideShown: false, hovered: false, isDragPlaceholder: false)
+    /// The list has the row under the pointer and nothing is dragged (`hovered`).
+    var hovered = false
+    /// On the pill's left third (the grip).
+    var gripHovered = false
     /// The shown page (the title's dim, the hover's brightness, the icon's look); its pill doesn't always change with it.
-    var highlighted: Bool
-    /// Only whether it has loaded at all: `.loading` carries the progress, which moves the fill alone (`moveLoadFill`).
-    var notLoaded: Bool
-    var locked: Bool
-    var accent: NSColor
-    var accentAlt: NSColor
-    var frameHighlight: NSColor
-    var neutral: Bool
-    var colorScheme: ColorSchemeSetting
-    var renaming: UUID?
-    var onlyColorLoaded: Bool
-    var parent: UUID?
-    var dragged: Bool
-    var dragSlot: DropSlot?
-    var dragSub: Bool?
-    var audible: Bool
-    var muted: Bool
-    var collapsed: Bool
-    var children: Int
-    var hover: SidebarRowHover
-    var selectMode: Bool?
-    var selected: Int?
-    var backToLocked: Bool
+    var highlighted = false
+    /// The active one in this window's list (`isActiveInTabList`).
+    var activeInList = false
+    /// The palette's colours as read (a colour made from one, `opacity`, is a new colour each time and never equal).
+    var accent = NSColor.clear
+    var accentAlt = NSColor.clear
+    var frameHighlight = NSColor.clear
+    var neutralPage: NSColor?
+    var neutral = false
+    var magicScheme = false
+    /// The row is in the Side section (its colour is the alternate accent's, but in Magic).
+    var sideSection = false
+    /// Dragged in the list (never shown as a page, its place a dashed outline), and lit where it lands.
+    var dragged = false
+    var dragLit = false
+    /// The dragged row in a slot: the slot's depth (`draggedIsSubTab`), nil otherwise (the list's).
+    var slotSubTab: Bool?
+    /// `TabRowIcon.showActive`.
+    var faviconActive = true
+    var renaming = false
+    var selectMode = false
+    var selected = false
+    var parentSelected = false
+    var collapsed = false
+    /// Its sub-pages on its own side that aren't going away (the caret, "(N pages)").
+    var visibleChildren = 0
+    var hasReport = false
+    var blankPage = false
+    var backToLocked = false
     var emoji: String?
-    var miniWindow: UUID?
-    var parentDonePreview: Bool?
-    var cleanUp: Bool
-    /// Above its list's line (`LockedSection.contains`): its lock only with the pointer, and Clear leaves it.
-    var inLockedSection: Bool
+    /// The report's title, else `titleForTabRow`.
+    var title = ""
+    /// Loaded once (or a dew:// page): the title at full colour.
+    var loaded = false
+    /// A page that closes by itself or a new page, unlocked.
+    var italic = false
+    var locked = false
+    /// Locked, and its lock shows without the pointer: a page not above its list's line.
+    var lockAtRest = false
+    var audible = false
+    var muted = false
+    var inMiniWindow = false
+    var overriddenTitle: String?
+    var sideView = false
+    /// Its parent's ✓ hovered, or Clean up hovered over a page Clear closes (the title struck through).
+    var parentDonePreview = false
+    var cleanUpStrikes = false
+    /// Dew Agent just named the page (`renameMarks.shimmering`): the title shimmers once.
+    var dewAgentShimmer = false
+
+    /// `tabColor(opaqueAccent: false)` / `(opaqueAccent: true)`: Incognito's pill is neutral white (Ink glass), the
+    /// sub-page indicator keeps the accent; hovered, two thirds of the tint (Incognito's stays grey).
+    func tabColor(opaque: Bool) -> NSColor {
+      let base = magicScheme ? accent : (sideSection ? accentAlt : accent)
+      switch pill.fill {
+      case .tint: return opaque ? base : neutralPage ?? base.opacity(0.25)
+      case .hover: return neutral ? frameHighlight : base.opacity(0.25 * 2 / 3)
+      case .grey: return frameHighlight
+      case .none: return frameHighlight.opacity(0)
+      }
+    }
+
+    init() {}
 
     @MainActor init(_ row: TwinTabRow) {
       let tab = row.tab, app = row.app
-      pill = row.pill
-      native = tab.isNativePage
-      title = tab.titleForTabRow
-      reportTitle = (tab.liveState.pageReport?.title).map { "\($0)" }
-      notLoaded = tab.liveState.loadState == .notLoaded
+      let palette = app.palette
+      let hovered = tab.liveState.sidebarHover != .none && !app.sidebar.isDragging
+      let dragged = tab.liveState.isDraggedInSidebar && app.sidebar.tabDrag != nil
+      let appletOpen = row.appletOpen
+      self.hovered = hovered
+      gripHovered = hovered && tab.liveState.sidebarHover == .grip
+      // A swipe's preview shows its workspace as it will look once current (`shownCurrentWorkspace`, `sideShown`), without
+      // reading the window's switch state.
+      let preview = row.isPreview
+      pill = TabRowPill(tab: tab, currentWorkspace: preview ? tab.workspace : app.currentWorkspace,
+                        appletOpen: !preview && app.activeApplet != nil,
+                        sideShown: preview ? tab.workspace?.secondaryTab != nil : app.splitScreenShowsSideTab, hovered: hovered,
+                        isDragPlaceholder: dragged)
       highlighted = row.isHighlighted
+      activeInList = tab.isActiveInTabList(appletOpen: appletOpen)
+      accent = palette.accent
+      accentAlt = palette.accentAlt
+      frameHighlight = palette.frameHighlight
+      let selection = palette.neutralSelection
+      neutral = selection != nil
+      neutralPage = selection?.page
+      magicScheme = app.preferences.colorScheme == .magic
+      sideSection = row.section == .side
+      self.dragged = dragged
+      dragLit = dragged && app.sidebar.tabDrag?.draggedPosition != nil
+      slotSubTab = dragLit ? app.sidebar.tabDrag?.draggedIsSubTab : nil
+      let notLoaded = tab.liveState.loadState == .notLoaded
+      faviconActive = !app.preferences.onlyColorLoadedTabIcons || highlighted || (!notLoaded && !tab.isNativePage)
+      renaming = app.sidebar.renamingTabID == tab.id
+      let workspace = tab.workspace
+      selectMode = workspace?.isSelectMode == true
+      if selectMode, let chosen = workspace?.liveState.selection {
+        selected = chosen.contains(tab)
+        parentSelected = tab.parent.map { chosen.contains($0) } ?? false
+      }
+      collapsed = tab.collapseChildren
+      visibleChildren = tab.childTabs.filter { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }.count
+      let report = tab.liveState.pageReport
+      hasReport = report != nil
+      blankPage = tab.urlString == "about:blank"
+      backToLocked = tab.canGoBackToLockedURL
+      emoji = (report?.emoji).map { "\($0)" }
+      title = (report?.title).map { "\($0)" } ?? tab.titleForTabRow
+      loaded = tab.isNativePage || !notLoaded
       locked = tab.locked
-      accent = app.palette.accent
-      accentAlt = app.palette.accentAlt
-      frameHighlight = app.palette.frameHighlight
-      neutral = app.palette.neutralSelection == nil
-      colorScheme = app.preferences.colorScheme
-      renaming = app.sidebar.renamingTabID
-      onlyColorLoaded = app.preferences.onlyColorLoadedTabIcons
-      parent = tab.parent?.id
-      dragged = tab.liveState.isDraggedInSidebar
-      dragSlot = dragged ? app.sidebar.tabDrag?.draggedPosition : nil
-      dragSub = dragged ? app.sidebar.tabDrag?.draggedIsSubTab : nil
+      italic = !tab.locked && tab.isNewPage
+      lockAtRest = tab.locked && !LockedSection.contains(tab)
       audible = tab.liveState.isAudible
       muted = tab.liveState.isMuted
-      collapsed = tab.collapseChildren
-      children = tab.childTabs.count
-      hover = tab.liveState.sidebarHover
-      selectMode = tab.workspace?.isSelectMode
-      selected = tab.workspace?.liveState.selection.count
-      backToLocked = tab.canGoBackToLockedURL
-      emoji = (tab.liveState.pageReport?.emoji).map { "\($0)" }
-      miniWindow = tab.liveState.miniWindowID
-      parentDonePreview = tab.parent?.liveState.sidebarDonePreview
-      cleanUp = app.sidebar.hoveringCleanUp
-      inLockedSection = LockedSection.contains(tab)
+      inMiniWindow = tab.liveState.miniWindowID != nil
+      overriddenTitle = tab.overriddenTitle
+      sideView = tab.displayInSideView
+      parentDonePreview = tab.parent?.liveState.sidebarDonePreview == true
+      cleanUpStrikes = app.sidebar.hoveringCleanUp && LockedSection.isClearTarget(tab)
     }
   }
 
-  private func readState() {
-    _ = pill
-    _ = tab.isNativePage // the load fill, the icon's look and "loaded" (a page that turns into a dew:// page)
-    _ = tab.titleForTabRow
-    _ = tab.liveState.pageReport?.title
-    _ = tab.liveState.loadState
-    _ = tab.locked
-    _ = app.palette.accent
-    _ = app.palette.accentAlt
-    _ = app.palette.frameHighlight
-    _ = app.palette.neutralSelection == nil
-    _ = app.preferences.colorScheme
-    _ = app.sidebar.renamingTabID
-    _ = app.preferences.onlyColorLoadedTabIcons
-    _ = tab.parent?.id
-    _ = tab.liveState.isDraggedInSidebar
-    _ = isHighlighted
-    if tab.liveState.isDraggedInSidebar { _ = app.sidebar.tabDrag?.draggedPosition; _ = app.sidebar.tabDrag?.draggedIsSubTab }
-    _ = tab.liveState.isAudible
-    _ = tab.liveState.isMuted
-    _ = tab.collapseChildren
-    _ = tab.childTabs.count
-    _ = tab.liveState.sidebarHover
-    _ = tab.workspace?.isSelectMode
-    _ = tab.workspace?.liveState.selection.count
-    _ = tab.canGoBackToLockedURL
-    _ = tab.liveState.pageReport?.emoji
-    _ = tab.liveState.miniWindowID
-    _ = tab.parent?.liveState.sidebarDonePreview
-    _ = app.sidebar.hoveringCleanUp
-    _ = LockedSection.contains(tab) // its parent, its folder and their locks
-  }
+  private var shown = Shown()
+  /// The depth it draws at: a dragged row in a slot, the slot's (`TabRowCell`'s `isSub`); else the list's.
+  private var shownIsSubTab: Bool { shown.slotSubTab ?? isSubTab }
 
   // MARK: State (TabRowView's)
 
-  private var appletOpen: Bool { app.activeApplet != nil && tab.workspace === app.currentWorkspace }
-  private var isHighlighted: Bool { (tab.isPrimary && !appletOpen) || (tab.isSecondary && app.splitScreenShowsSideTab) }
-  private var hovered: Bool { tab.liveState.sidebarHover != .none && !app.sidebar.isDragging }
-
-  private var pill: TabRowPill {
-    TabRowPill(tab: tab, currentWorkspace: app.currentWorkspace, appletOpen: app.activeApplet != nil,
-               sideShown: app.splitScreenShowsSideTab, hovered: hovered, isDragPlaceholder: app.sidebar.tabDrag != nil && tab.liveState.isDraggedInSidebar)
+  private var appletOpen: Bool { !isPreview && app.activeApplet != nil && tab.workspace === app.currentWorkspace }
+  private var isHighlighted: Bool {
+    (tab.isPrimary && !appletOpen) || (tab.isSecondary && (isPreview ? tab.workspace?.secondaryTab != nil : app.splitScreenShowsSideTab))
   }
 
-  /// `tabColor(opaqueAccent: false)`.
-  private var fillColor: NSColor {
-    let palette = app.palette
-    let base = app.preferences.colorScheme == .magic ? palette.accent : (section == .side ? palette.accentAlt : palette.accent)
-    let colored = palette.neutralSelection?.page ?? base.opacity(0.25)
-    let grey = palette.frameHighlight
-    switch pill.fill {
-    case .tint: return colored
-    case .hover: return palette.neutralSelection == nil ? base.opacity(0.25 * 2 / 3) : grey
-    case .grey: return grey
-    case .none: return grey.opacity(0)
+  /// A swipe neighbour's preview row (`\.sidebarPreview`): drawn as it will look once its workspace is current.
+  var isPreview = false {
+    didSet {
+      guard isPreview != oldValue else { return }
+      shown = Shown(self)
+      observation?.resync()
+      needsLayout = true
     }
   }
+  /// The list has the row under the pointer (`shown`'s).
+  private var hovered: Bool { shown.hovered }
 
   // MARK: Layout
 
@@ -628,35 +722,43 @@ final class TwinTabRow: NSView {
     defer { TwinLaunchTally.end("tabRow.layout", launchTally) }
     super.layout()
     let appearance = effectiveAppearance
-    let leading: CGFloat = isSubTab ? Metrics.leftIconWidth + Metrics.tabPadding : 0
+    // A dragged row in a slot takes the slot's depth.
+    let subTab = shownIsSubTab
+    let leading: CGFloat = subTab ? Metrics.leftIconWidth + Metrics.tabPadding : 0
     // The pill: 2 pt inside the 40 pt row, 36 pt tall.
     let pillRect = CGRect(x: leading, y: 2, width: max(0, bounds.width - leading), height: Metrics.tabPillHeight)
-    fill.frame = bounds
     // The fill grows with the shown page's loading (`acceleratedGrowth(displayedLoadProgress)`), on an interactive spring.
     // (Its steps while the page loads move only the fill: `moveLoadFill`.)
-    let progress = loadFillProgress
-    let path = Self.loadFillPath(progress, in: pillRect)
+    let progress = fillProgress
+    let fillRect = Self.loadFillRect(progress, in: pillRect)
     if lastProgress != nil, lastProgress != progress, lastPill == pillRect {
-      TwinLayerMotion.set(fill, path: path, animation: AnimationPolicy.app(.interactiveSpring()))
-    } else {
-      // A step taken this turn in the pill before a new size (the row resized in the same pass) springs to no width the
-      // row has: the new size takes the fill at once, as a layout with that step and that size did.
-      if fillMovedSinceLayout, lastPill != pillRect { fill.removeAnimation(forKey: "twin.path") }
-      fill.path = path
+      TwinLayerMotion.set(fill, frame: fillRect, animation: AnimationPolicy.app(.interactiveSpring()))
+    } else if lastProgress == nil || (fillMovedSinceLayout && lastPill != pillRect) {
+      // Another page in the cell, or a step taken this turn in the pill before a new size (the row resized in the same
+      // pass), which springs to no width the row has: the fill takes its frame at once, as a layout with that step and
+      // that size did.
+      TwinLayerMotion.stop(fill, "bounds.size")
+      TwinLayerMotion.stop(fill, "position")
+      if fill.frame != fillRect { fill.frame = fillRect }
+    } else if fill.frame != fillRect {
+      // A new size: there at once; a step still springing goes on onto it.
+      fill.frame = fillRect
     }
     fillMovedSinceLayout = false
     lastProgress = progress
     lastPill = pillRect
-    fill.fillColor = (pressed && pill.fill == .none ? app.palette.frameHighlight : fillColor).cgColor(in: appearance)
-    emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: pill.isEmbossed && !pressed)
+    let shown = self.shown
+    let fillColor = (pressed && shown.pill.fill == .none ? shown.frameHighlight : shown.tabColor(opaque: false)).cgColor(in: appearance)
+    if fill.backgroundColor != fillColor { fill.backgroundColor = fillColor }
+    emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: shown.pill.isEmbossed && !pressed)
     // Dragged: never shown as a page in the list, its place a dashed outline (`PageDropOutline`), lit in its slot.
-    let dragged = tab.liveState.isDraggedInSidebar && app.sidebar.tabDrag != nil
-    let lit = dragged && app.sidebar.tabDrag?.draggedPosition != nil
+    let dragged = shown.dragged
+    let lit = shown.dragLit
     for view in [favicon, title] as [NSView] { view.isHidden = dragged }
-    fill.isHidden = dragged
+    if fill.isHidden != dragged { fill.isHidden = dragged }
     dropOutline.isHidden = !dragged
     if dragged {
-      let color = section == .side ? app.palette.accentAlt : app.palette.accent
+      let color = section == .side ? shown.accentAlt : shown.accent
       dropOutline.frame = bounds
       dropOutline.path = TwinShapes.continuous(pillRect.insetBy(dx: 1, dy: 1), radius: Metrics.tabRowCornerRadius - 1)
       dropOutline.fillColor = color.opacity(lit ? 0.12 : 0).cgColor(in: appearance)
@@ -672,6 +774,8 @@ final class TwinTabRow: NSView {
     gripProbe.isHidden = face != .grip
     gripProbe.frame = CGRect(x: slot.midX - 7.5, y: slot.minY, width: 15, height: slot.height)
     flipSlot(to: face)
+    // The caret holds the slot on a locked page with sub-pages: the way back to its locked page comes after it.
+    let afterWidth = layoutBackAfter(shows: !dragged && face == .caret && hovered && shown.backToLocked, slot: slot)
     layoutSubTabDots(appearance: appearance)
     lock.isHidden = true  // the lock is the hover's button now (`LockToggle`)
     trackLongHover()
@@ -680,45 +784,43 @@ final class TwinTabRow: NSView {
     // The title: 13 pt, 5 pt after the slot; dimmed to 70 % once loaded unless it's the shown page; italic for a page
     // that closes by itself or a new page.
     let textTally = TwinLaunchTally.begin()
-    let loaded = tab.isNativePage || tab.liveState.loadState != .notLoaded
-    let italic = !tab.locked && tab.isNewPage
-    title.font = italic ? NSFontManager.shared.convert(.systemFont(ofSize: 13), toHaveTrait: .italicFontMask) : .systemFont(ofSize: 13)
-    title.stringValue = tab.liveState.pageReport?.title ?? tab.titleForTabRow
-    title.textColor = loaded ? .labelColor : .secondaryLabelColor
-    let dim: CGFloat = loaded && !isHighlighted ? 0.7 : 1
+    let loaded = shown.loaded
+    setTitle(shown.title, italic: shown.italic, loaded: loaded)
+    let dim: CGFloat = loaded && !shown.highlighted ? 0.7 : 1
     let textHeight = ceil(title.intrinsicContentSize.height)
-    let textX = slot.maxX + Metrics.tabPadding
+    let textX = slot.maxX + Metrics.tabPadding + afterWidth
     title.frame = CGRect(x: textX, y: pillRect.midY - textHeight / 2,
                          width: max(0, pillRect.maxX - Metrics.tabPadding - lockWidth - 7 - textX), height: textHeight)
     TwinLaunchTally.end("tabRow.text", textTally)
     // Renaming: Save / Cancel at the end (`SaveFromTextFieldButton`), the field up to it.
     var renameWidth = max(0, pillRect.maxX - Metrics.tabPadding - textX)
-    save.isHidden = !isRenaming
-    if isRenaming {
+    let renaming = shown.renaming
+    save.isHidden = !renaming
+    if renaming {
       let trimmed = renameText.trimmingCharacters(in: .whitespaces)
-      save.show(cancel: (tab.overriddenTitle?.isEmpty != false && trimmed.isEmpty) || trimmed == tab.overriddenTitle, palette: app.palette, appearance: appearance)
+      save.show(cancel: (shown.overriddenTitle?.isEmpty != false && trimmed.isEmpty) || trimmed == shown.overriddenTitle,
+                accent: shown.accent, appearance: appearance)
       let ss = save.fittingSize
       save.frame = CGRect(x: pillRect.maxX - Metrics.tabPadding - ss.width, y: pillRect.midY - ss.height / 2, width: ss.width, height: ss.height)
       renameWidth = max(0, save.frame.minX - 5 - textX)
     }
     updateRename(frame: CGRect(x: textX, y: pillRect.midY - 8, width: renameWidth, height: 16))
+    layoutTitleShimmer(on: shown.dewAgentShimmer)
     layoutNudge(textX: textX, pillRect: pillRect, appearance: appearance)
-    // `animatedStrikethrough(previewsDone || parent's preview || Clean up hovered)` across the title's own text.
-    let struck = (hoveringDone && showsDone) || tab.parent?.liveState.sidebarDonePreview == true
-      || (app.sidebar.hoveringCleanUp && LockedSection.isClearTarget(tab))
     // A page whose sub-pages are hidden: "(N pages)" after its title (12 pt, grey, 3 pt closer), as dim as the title.
-    let children = tab.collapseChildren
-      ? tab.childTabs.filter { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }.count : 0
-    count.isHidden = !tab.collapseChildren || isRenaming || dragged
+    let children = shown.visibleChildren
+    count.isHidden = !shown.collapsed || renaming || dragged
     var countWidth: CGFloat = 0
     if !count.isHidden {
-      count.stringValue = "(\(children) page\(children == 1 ? "" : "s"))"
+      let words = "(\(children) page\(children == 1 ? "" : "s"))"
+      if count.stringValue != words { count.stringValue = words }
       count.alphaValue = dim
       countWidth = count.intrinsicContentSize.width - 4 + 8 - 3
       title.frame.size.width = max(0, title.frame.width - countWidth)
     }
     // The title's frame is its own text's width (at most the room), as the SwiftUI Text's: the line runs across it.
     let fitTally = TwinLaunchTally.begin()
+    titleRoom = title.frame.width
     title.frame.size.width = min(title.frame.width, title.intrinsicContentSize.width)
     TwinLaunchTally.end("tabRow.textFit", fitTally)
     if !count.isHidden {
@@ -726,13 +828,13 @@ final class TwinTabRow: NSView {
       count.frame = CGRect(x: title.frame.maxX - 2 + 8 - 3 - 2, y: pillRect.midY - cs.height / 2, width: cs.width, height: cs.height)
     }
     title.wantsLayer = true
-    strike.update(struck && !dragged && !isRenaming, over: title, color: .secondaryLabelColor, baseOpacity: dim, appearance: appearance)
+    updateStrike(appearance: appearance)
     // `.brightness(!isHighlighted && hovered ? ±0.2 : 0)` on the title, easing 0.1 s: a hovered row's title lightens in
     // dark, darkens in light.
     // The filter is on the title only while it's off zero (hovered, or easing back): a filter at rest still sent every
     // commit with the row in it through Core Image (a panel opening hitched 7 times with it, once without).
     if Self.rowFilters, let titleLayer = title.layer {
-      let bright: CGFloat = !isHighlighted && hovered ? (ColorMath.isDark(appearance) ? 0.2 : -0.2) : 0
+      let bright: CGFloat = !shown.highlighted && hovered ? (ColorMath.isDark(appearance) ? 0.2 : -0.2) : 0
       if bright != 0 || titleLayer.filters != nil {
         titleFilterOff?.cancel()
         if titleLayer.filters == nil, let filter = CIFilter(name: "CIColorControls") {
@@ -759,27 +861,41 @@ final class TwinTabRow: NSView {
     }
   }
 
+  /// The title's room as last laid out (before it's fitted to its text), for `layoutTitleOnly`.
+  private var titleRoom: CGFloat?
+
+  /// A change of the title alone, after a full layout: the text set, the title fitted to it in the room it had, and what
+  /// follows its width ("(N pages)", the strikethrough, the shimmer's mask) moved with it. False: lay the row out.
+  private func layoutTitleOnly() -> Bool {
+    guard let room = titleRoom, !shown.renaming, !shown.dragged else { return false }
+    let shown = self.shown
+    let height = title.frame.height
+    setTitle(shown.title, italic: shown.italic, loaded: shown.loaded)
+    guard ceil(title.intrinsicContentSize.height) == height else { return false }
+    title.frame.size.width = min(room, title.intrinsicContentSize.width)
+    if !count.isHidden { count.frame.origin.x = title.frame.maxX - 2 + 8 - 3 - 2 }
+    updateStrike(appearance: effectiveAppearance)
+    titleShimmer?.frame = title.bounds
+    return true
+  }
+
+  /// `animatedStrikethrough(previewsDone || parent's preview || Clean up hovered)` across the title's own text, as dim as
+  /// the title (70 % once loaded unless it's the shown page).
+  private func updateStrike(appearance: NSAppearance) {
+    let struck = (hoveringDone && showsDone) || shown.parentDonePreview || shown.cleanUpStrikes
+    let dim: CGFloat = shown.loaded && !shown.highlighted ? 0.7 : 1
+    strike.update(struck && !shown.dragged && !shown.renaming, over: title, color: .secondaryLabelColor, baseOpacity: dim,
+                  appearance: appearance)
+  }
+
   private var isRenaming: Bool { app.sidebar.renamingTabID == tab.id }
 
   static var rowFilters: Bool { TwinMeasure.coreImage }
 
-  /// `tabColor(opaqueAccent: true)`: the sub-page indicator's colour.
-  private var opaqueTint: NSColor {
-    let palette = app.palette
-    let base = app.preferences.colorScheme == .magic ? palette.accent : (section == .side ? palette.accentAlt : palette.accent)
-    switch pill.fill {
-    case .tint: return base
-    case .hover: return palette.neutralSelection == nil ? base.opacity(0.25 * 2 / 3) : palette.frameHighlight
-    case .grey: return palette.frameHighlight
-    case .none: return palette.frameHighlight.opacity(0)
-    }
-  }
-
   /// `TabRowIcon.showActive`: the Advanced setting fades the icons of pages that aren't loaded (and new pages), unless
   /// the row is the shown page. Faded: 35 % and saturation 0.2, else 1.1; the change eases over 0.5 s.
   private func layoutFaviconLook() {
-    let notLoaded = tab.liveState.loadState == .notLoaded
-    let active = !app.preferences.onlyColorLoadedTabIcons || isHighlighted || (!notLoaded && !tab.isNativePage)
+    let active = shown.faviconActive
     guard active != faviconActive, let layer = favicon.layer else { return }
     let first = faviconActive == nil
     faviconActive = active
@@ -793,9 +909,9 @@ final class TwinTabRow: NSView {
   /// the middle column, then the middle two of the row below and, while the row is the active one, a third; the accent
   /// (opaque) when active, else primary; 35 % unless active or hovered.
   private func layoutSubTabDots(appearance: NSAppearance) {
-    subTabDots.isHidden = !isSubTab
-    guard isSubTab else { return }
-    let active = tab.isActiveInTabList(appletOpen: appletOpen)
+    subTabDots.isHidden = !shownIsSubTab
+    guard shownIsSubTab else { return }
+    let active = shown.activeInList
     let origin = CGPoint(x: Metrics.tabPadding + (Metrics.leftIconWidth - 18) / 2, y: (bounds.height - 18) / 2)
     let path = CGMutablePath()
     var cells = [(1, 2), (2, 2), (2, 3)]
@@ -805,60 +921,79 @@ final class TwinTabRow: NSView {
     }
     subTabDots.frame = bounds
     subTabDots.path = path
-    subTabDots.fillColor = (active ? opaqueTint : NSColor.labelColor).cgColor(in: appearance)
+    subTabDots.fillColor = (active ? shown.tabColor(opaque: true) : NSColor.labelColor).cgColor(in: appearance)
     subTabDots.opacity = active || hovered ? 1 : 0.35
   }
 
-  /// `LockToggle` at rest on a locked page (the hover's ⋯, lock and ✓ aren't built yet): `lock.fill`, bold 13 pt, primary
-  /// at 60 %, in a 25 pt box 5 pt from the pill's end, at 85 % and half that on a row that isn't the active one.
-  /// Returns the room it takes.
-  private func layoutLock(pillRect: CGRect, appearance: NSAppearance) -> CGFloat {
-    guard tab.locked, !isRenaming,
-          let drawn = TwinSymbols.image("lock.fill", pointSize: 13, weight: .bold, color: NSColor.labelColor.withAlphaComponent(0.6),
-                                        appearance: appearance, scale: window?.backingScaleFactor ?? 2) else {
-      lock.isHidden = true
-      return 0
+  /// The ← after the slot (`BackToLockedURLButton` beside the caret), made the first time it shows.
+  private var backAfter: TwinTabActionButton?
+  private var backAfterTip: TwinToolTip?
+  private var backAfterShown: Bool?
+
+  /// Returns the room it takes after the slot (its 25 pt box and the row's 5 pt gap), sliding in 10 pt and fading on an
+  /// interactive spring (`.transition(.offset(x: -10).combined(with: .opacity))`).
+  private func layoutBackAfter(shows: Bool, slot: CGRect) -> CGFloat {
+    guard shows || backAfter != nil else { return 0 }
+    let button = backAfter ?? {
+      let button = TwinTabActionButton(symbol: "arrow.left")
+      button.action = { [weak self] in
+        guard let self else { return }
+        if let url = self.app.actions.resetToLockedURL(self.tab) { self.app.runtime.navigate(self.tab, to: url) }
+      }
+      button.setAccessibilityLabel("Go back to locked page")
+      button.onHover = { [weak self] on in self?.pageButtonHovered(on) }
+      button.layer?.opacity = 0
+      addSubview(button)
+      let tip = TwinToolTip(on: button, app: app, side: .trailing) { [weak self] in
+        guard let self else { return [] }
+        return [DewToolTip("Go back to locked page",
+                           shortcut: self.tab.displayInSideView ? self.app.keycaps(.goBackToSideLockedUrl) : self.app.keycaps(.goBackToMainLockedUrl))]
+      }
+      tip.rowHovered = { [weak self] in self?.hovered }
+      backAfterTip = tip
+      backAfter = button
+      return button
+    }()
+    button.frame = CGRect(x: slot.maxX + Metrics.tabPadding, y: slot.minY + Metrics.tabPadding, width: Metrics.leftIconWidth,
+                          height: slot.height - 2 * Metrics.tabPadding)
+    button.isEnabled = shows
+    if backAfterShown != shows {
+      let animation = backAfterShown == nil ? nil : AnimationPolicy.app(.interactiveSpring())
+      backAfterShown = shows
+      TwinLayerMotion.set(button.layer!, "opacity", to: shows ? 1 : 0, animation: animation)
+      TwinLayerMotion.replace(button.layer!, "transform.translation.x", to: shows ? 0 : -10, animation: animation)
     }
-    lock.isHidden = false
-    let box = CGRect(x: pillRect.maxX - Metrics.tabPadding - Metrics.leftIconWidth, y: pillRect.minY + Metrics.tabPadding,
-                     width: Metrics.leftIconWidth, height: pillRect.height - 2 * Metrics.tabPadding)
-    lock.contents = drawn.image
-    lock.contentsScale = drawn.scale
-    lock.frame = CGRect(x: box.midX - drawn.size.width / 2, y: box.midY - drawn.size.height / 2, width: drawn.size.width, height: drawn.size.height)
-    let active = tab.isActiveInTabList(appletOpen: appletOpen)
-    lock.opacity = Float(0.85 * (active || hovered ? 1 : 0.5))
-    return Metrics.leftIconWidth
+    return shows ? Metrics.leftIconWidth + Metrics.tabPadding : 0
   }
 
   /// The icon slot's face (`iconSlot`): the favicon gives way to select mode's box, the caret, the way back to the locked
   /// page, the grip's dots or a report's emoji. The rename's icon (`layoutRenameIcon`) wins over all of them.
   private func layoutSlot(_ slot: CGRect, appearance: NSAppearance) -> SlotFace {
     let box = CGRect(x: slot.minX, y: slot.minY + Metrics.tabPadding, width: slot.width, height: slot.height - 2 * Metrics.tabPadding)
-    let selectMode = tab.workspace?.isSelectMode == true
-    let visibleChildren = tab.childTabs.contains { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }
-    let showsCaret = (tab.collapseChildren && tab.liveState.pageReport == nil) || ((hovered || tab.urlString == "about:blank") && visibleChildren)
-    let renaming = isRenaming
-    let showsBack = !renaming && !selectMode && !showsCaret && hovered && tab.canGoBackToLockedURL
-    let grip = !renaming && !selectMode && !showsCaret && !showsBack && hovered && tab.liveState.sidebarHover == .grip
-    let emoji = !renaming && !selectMode && !showsCaret && !showsBack && !grip ? tab.liveState.pageReport?.emoji : nil
+    let shown = self.shown
+    let selectMode = shown.selectMode
+    let visibleChildren = shown.visibleChildren > 0
+    let showsCaret = (shown.collapsed && !shown.hasReport) || ((hovered || shown.blankPage) && visibleChildren)
+    let renaming = shown.renaming
+    let showsBack = !renaming && !selectMode && !showsCaret && hovered && shown.backToLocked
+    let grip = !renaming && !selectMode && !showsCaret && !showsBack && shown.gripHovered
+    let emoji = !renaming && !selectMode && !showsCaret && !showsBack && !grip ? shown.emoji : nil
     selectButton.isHidden = !selectMode || renaming
     caretButton.isHidden = selectMode || !showsCaret || renaming
     backButton.isHidden = !showsBack
     for button in [selectButton, caretButton, backButton] where !button.isHidden { button.frame = box }
     if selectMode, !renaming {
-      let selected = tab.workspace?.liveState.selection.contains(tab) == true
-      let parentSelected = tab.parent.map { tab.workspace?.liveState.selection.contains($0) == true } ?? false
-      selectButton.shownSymbol = selected ? "xmark.square.fill" : "square"
-      selectButton.alphaValue = parentSelected ? 0.4 / 0.7 : 1
+      selectButton.shownSymbol = shown.selected ? "xmark.square.fill" : "square"
+      selectButton.alphaValue = shown.parentSelected ? 0.4 / 0.7 : 1
     }
     if !caretButton.isHidden {
       // `arrowtriangle.right.fill` at half its width, turned down while the sub-pages show (interactive spring).
-      let open = !tab.collapseChildren
+      let open = !shown.collapsed
       let t = CATransform3DConcat(CATransform3DMakeScale(0.5, 1, 1), CATransform3DMakeRotation(open ? .pi / 2 : 0, 0, 0, 1))
       let animation = caretOpen != nil && caretOpen != open ? AnimationPolicy.app(.interactiveSpring()) : nil
       caretOpen = open
       TwinLayerMotion.replace(caretButton.glyphLayer, "transform", to: NSValue(caTransform3D: t), animation: animation)
-      caretButton.setAccessibilityLabel(tab.collapseChildren ? "Show sub-pages" : "Hide sub-pages")
+      caretButton.setAccessibilityLabel(shown.collapsed ? "Show sub-pages" : "Hide sub-pages")
     }
     // The grip's two ⋯ turned upright at 40 %, or the report's emoji (13 pt).
     let scale = window?.backingScaleFactor ?? 2
@@ -924,7 +1059,7 @@ final class TwinTabRow: NSView {
     shownFace = face
     endLeaving()
     guard let old, let face, AnimationPolicy.app.enabled else { return }
-    let iconReversed = isRenaming || (hovered && tab.liveState.sidebarHover == .grip)
+    let iconReversed = shown.renaming || shown.gripHovered
     func reversed(_ f: SlotFace) -> Bool { f == .select ? true : iconReversed }
     let sameLayer = [SlotFace.grip, .emoji].contains(old) && [SlotFace.grip, .emoji].contains(face)
     if !sameLayer, let layer = faceLayer(old) {
@@ -962,10 +1097,11 @@ final class TwinTabRow: NSView {
   /// `showRenameNudge`: hovered past 0.3 s on the active row, unlocked, not renaming, a page without its own name. The
   /// title moves up for it (spring, 0.2 s); it fades in.
   private func layoutNudge(textX: CGFloat, pillRect: CGRect, appearance: NSAppearance) {
-    let shows = hovered && isLongHovered && tab.isActiveInTabList(appletOpen: appletOpen) && !tab.locked && !isRenaming
-      && tab.overriddenTitle == nil && !(tab.liveState.isDraggedInSidebar && app.sidebar.tabDrag != nil)
-    let accent = tab.displayInSideView ? app.palette.accentAlt : app.palette.accent
-    nudge.textColor = accent.opacity(0.8)
+    let shown = self.shown
+    let shows = hovered && isLongHovered && shown.activeInList && !shown.locked && !shown.renaming
+      && shown.overriddenTitle == nil && !shown.dragged
+    let color = (shown.sideView ? shown.accentAlt : shown.accent).opacity(0.8)
+    if nudge.textColor != color { nudge.textColor = color }
     let ns = nudge.intrinsicContentSize
     let th = title.frame.height
     let block = th + ns.height
@@ -986,6 +1122,49 @@ final class TwinTabRow: NSView {
     nudge.frame = CGRect(x: textX - 2, y: titleY + th, width: min(ns.width, max(0, pillRect.maxX - Metrics.tabPadding - textX + 4)), height: ns.height)
     if !shows, nudge.layer?.opacity == 0 { nudge.isHidden = true }
     nudgeShimmer.frame = nudge.bounds
+  }
+
+  /// The title's shimmer after Dew Agent names the page, made the first time.
+  private var titleShimmer: CAGradientLayer?
+  private var titleShimmering = false
+
+  /// `shimmering(active:, .easeInOut(duration: 1).delay(0.1).repeatCount(1, autoreverses: false))` on the title: while
+  /// active its text is masked by a band at full strength over 30 %, which sweeps once from the top left to the bottom
+  /// right and rests there (the mask goes with the mark, 1.5 s after the rename).
+  private func layoutTitleShimmer(on: Bool) {
+    guard on || titleShimmer != nil else { return }
+    title.wantsLayer = true
+    guard let titleLayer = title.layer else { return }
+    let mask = titleShimmer ?? {
+      let mask = CAGradientLayer()
+      mask.actions = ["startPoint": NSNull(), "endPoint": NSNull(), "bounds": NSNull(), "position": NSNull(), "colors": NSNull()]
+      mask.colors = [NSColor.black.withAlphaComponent(0.3).cgColor, NSColor.black.cgColor, NSColor.black.withAlphaComponent(0.3).cgColor]
+      titleShimmer = mask
+      return mask
+    }()
+    mask.frame = title.bounds
+    guard on != titleShimmering else { return }
+    titleShimmering = on
+    guard on else {
+      mask.removeAllAnimations()
+      if titleLayer.mask === mask { titleLayer.mask = nil }
+      return
+    }
+    // Where the band rests once it has swept (`moved`).
+    mask.startPoint = CGPoint(x: 1, y: 1)
+    mask.endPoint = CGPoint(x: 1.3, y: 1.3)
+    titleLayer.mask = mask
+    guard AnimationPolicy.app.enabled else { return }
+    for (key, from, to) in [("startPoint", CGPoint(x: -0.3, y: -0.3), CGPoint(x: 1, y: 1)), ("endPoint", CGPoint(x: 0, y: 0), CGPoint(x: 1.3, y: 1.3))] {
+      let sweep = CABasicAnimation(keyPath: key)
+      sweep.fromValue = NSValue(point: from)
+      sweep.toValue = NSValue(point: to)
+      sweep.duration = 1
+      sweep.beginTime = CACurrentMediaTime() + 0.1
+      sweep.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      sweep.fillMode = .backwards
+      mask.add(sweep, forKey: key)
+    }
   }
 
   /// `shimmering(.linear(duration: 1.25).delay(0.25).repeatCount(4, autoreverses: true))`: a band at full strength over
@@ -1016,17 +1195,17 @@ final class TwinTabRow: NSView {
   }
 
   private func layoutRenameIcon(slot: CGRect, appearance: NSAppearance) {
-    let renaming = isRenaming
+    let renaming = shown.renaming
     if renameIcon.superlayer == nil {
       renameIcon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
       layer?.addSublayer(renameIcon)
     }
     renameIcon.isHidden = !renaming
-    favicon.isHidden = renaming || (tab.liveState.isDraggedInSidebar && app.sidebar.tabDrag != nil)
+    favicon.isHidden = renaming || shown.dragged
     guard renaming else { return }
     let scale = window?.backingScaleFactor ?? 2
     let image: TwinSymbols.Rendered? = renameWithDew
-      ? TwinSymbols.image(DewSymbol.dewAgentFilled.rawValue, pointSize: 13, color: app.palette.accent, appearance: appearance, scale: scale)
+      ? TwinSymbols.image(DewSymbol.dewAgentFilled.rawValue, pointSize: 13, color: shown.accent, appearance: appearance, scale: scale)
       : TwinSymbols.image("highlighter", pointSize: 13, weight: .bold, color: NSColor.labelColor.opacity(0.7), appearance: appearance, scale: scale)
     guard let image else { return }
     renameIcon.contents = image.image
@@ -1035,51 +1214,73 @@ final class TwinTabRow: NSView {
   }
 
   /// TabRowView's rename: the field in the title's place (13 pt, the accent's caret), from the page's own custom title
-  /// (empty: its title is the placeholder); Return or a click away renames, Esc cancels.
+  /// (empty: its title is the placeholder); Return or a click away renames, Esc cancels. Made or taken away when the
+  /// row's observation sees the rename start or end (`syncRename`); layout only places it.
   private func updateRename(frame: CGRect) {
-    guard isRenaming else {
-      renameField?.removeFromSuperview()
-      renameField = nil
-      title.isHidden = false
-      return
-    }
-    title.isHidden = true
-    let field = renameField ?? {
-      let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 13), autoFocus: true, accent: app.palette.accent)
-      field.endsOnClickAway = true
-      field.drawsBackground = false
-      field.backgroundColor = .clear
-      field.isBezeled = false
-      field.isBordered = false
-      field.focusRingType = .none
-      field.usesSingleLineMode = true
-      field.lineBreakMode = .byTruncatingTail
-      field.cell?.isScrollable = true
-      field.cell?.wraps = false
-      field.placeholderString = tab.renamePlaceholder
-      renameText = tab.overriddenTitle ?? ""
-      field.stringValue = renameText
-      field.delegate = self
-      addSubview(field)
-      renameField = field
-      // A page without a custom title gets Dew Agent's suggestion in the field.
-      renameWithDew = false
-      if tab.overriddenTitle == nil {
-        AppExtras.sidebar?.suggestTitle(for: tab, app: app) { [weak self, weak field] suggestion in
-          guard let self, let field, self.isRenaming, self.renameField === field, self.renameText.isEmpty else { return }
-          self.renameText = suggestion
-          self.dewAgentSuggestion = suggestion
-          self.renameWithDew = true
-          field.stringValue = suggestion
-          field.currentEditor()?.selectAll(nil)
-          self.needsLayout = true
-        }
-      }
-      return field
-    }()
-    field.frame = frame
+    title.isHidden = renameField != nil || shown.dragged
+    renameField?.frame = frame
   }
 
+  /// The rename started or ended (`shown.renaming`): the field comes, with what to start from, or goes.
+  private func syncRename() {
+    guard shown.renaming else {
+      renameField?.removeFromSuperview()
+      renameField = nil
+      return
+    }
+    guard renameField == nil else { return }
+    let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 13), autoFocus: true, accent: app.palette.accent)
+    field.endsOnClickAway = true
+    field.drawsBackground = false
+    field.backgroundColor = .clear
+    field.isBezeled = false
+    field.isBordered = false
+    field.focusRingType = .none
+    field.usesSingleLineMode = true
+    field.lineBreakMode = .byTruncatingTail
+    field.cell?.isScrollable = true
+    field.cell?.wraps = false
+    field.placeholderString = tab.renamePlaceholder
+    renameText = tab.overriddenTitle ?? ""
+    field.stringValue = renameText
+    field.delegate = self
+    addSubview(field)
+    renameField = field
+    // A page without a custom title gets Dew Agent's suggestion in the field.
+    renameWithDew = false
+    if tab.overriddenTitle == nil {
+      AppExtras.sidebar?.suggestTitle(for: tab, app: app) { [weak self, weak field] suggestion in
+        guard let self, let field, self.isRenaming, self.renameField === field, self.renameText.isEmpty else { return }
+        self.renameText = suggestion
+        self.dewAgentSuggestion = suggestion
+        self.renameWithDew = true
+        field.stringValue = suggestion
+        field.currentEditor()?.selectAll(nil)
+        self.needsLayout = true
+      }
+    }
+  }
+
+  /// The title's words, face and colour, set only when one of them changed (`setIfChanged`): setting a field's words,
+  /// the same ones too, lays the window out again.
+  private func setTitle(_ text: String, italic: Bool, loaded: Bool) {
+    let now = TitleLook(text: text, italic: italic, loaded: loaded)
+    guard now != titleLook else { return }
+    if now.italic != titleLook?.italic {
+      title.font = italic ? NSFontManager.shared.convert(.systemFont(ofSize: 13), toHaveTrait: .italicFontMask) : .systemFont(ofSize: 13)
+    }
+    if now.text != titleLook?.text { title.stringValue = text }
+    if now.loaded != titleLook?.loaded { title.textColor = loaded ? .labelColor : .secondaryLabelColor }
+    titleLook = now
+  }
+
+  private struct TitleLook: Equatable {
+    var text: String
+    var italic: Bool
+    var loaded: Bool
+  }
+
+  private var titleLook: TitleLook?
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
