@@ -121,7 +121,9 @@ final class TwinApplets: NSView {
 
   /// The drag controller's target (`dropFrames.applets`): the section's frame in the window's top-left coordinates, while
   /// it's shown in a window; nil once it's gone (`onDisappear`). Its column calls it as it moves (a slide or a scroll lays
-  /// nothing out).
+  /// nothing out). Written on the next main-queue turn, after the root's layout pass that moves the sidebar (a write
+  /// there reads the drop frames too, as `TwinSplitDropTarget.appear` says), as today's `onChange(of: frame)` comes after
+  /// its layout; only when the frame changed, and only the newest of several in one turn.
   func reportDropFrame() {
     var frame: CGRect?
     if let window, let content = window.contentView, !isHiddenOrHasHiddenAncestor {
@@ -130,7 +132,15 @@ final class TwinApplets: NSView {
     }
     guard frame != reportedDropFrame else { return }
     reportedDropFrame = frame
-    app.sidebar.dropFrames.applets = frame
+    // The app strongly: a section taken away still clears its frame after it's gone.
+    let app = self.app
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated {
+        // A newer frame is on its way.
+        if let self, self.reportedDropFrame != frame { return }
+        if app.sidebar.dropFrames.applets != frame { app.sidebar.dropFrames.applets = frame }
+      }
+    }
   }
 
   override func viewDidMoveToWindow() {
@@ -333,6 +343,9 @@ final class TwinApplets: NSView {
     override func mouseEntered(with event: NSEvent) { hovered = true; needsLayout = true }
     override func mouseExited(with event: NSEvent) { hovered = false; needsLayout = true }
     private let press = TwinPress(scale: 0.95)
+    /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
+    /// (`allowsWindowActivationEvents`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {
       mouseDownPoint = convert(event.locationInWindow, from: nil)
       press.down(self)
@@ -423,6 +436,9 @@ final class TwinApplets: NSView {
 
     /// `BouncyButtonStyle(scale: 0.95)`; the add box's 0.98.
     var press = TwinPress(scale: 0.95)
+    /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
+    /// (`allowsWindowActivationEvents`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) { press.down(self) }
     override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
     override func mouseUp(with event: NSEvent) {

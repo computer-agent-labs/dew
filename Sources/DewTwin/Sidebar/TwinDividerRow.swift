@@ -428,6 +428,9 @@ final class TwinDividerRow: NSView {
     needsLayout = true
   }
 
+  /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
+  /// (`allowsWindowActivationEvents`).
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func mouseDown(with event: NSEvent) {
     mouseDownPoint = convert(event.locationInWindow, from: nil)
     if event.clickCount >= 2 { app.sidebar.renamingFolderItemID = divider.id }

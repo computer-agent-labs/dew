@@ -376,7 +376,6 @@ final class TwinWorkspaceColumn: NSView {
       fill.actions = ["path": NSNull(), "fillColor": NSNull(), "opacity": NSNull()]
       layer?.addSublayer(fill)
       layer?.insertSublayer(glass, above: fill)
-      layerUsesCoreImageFilters = true
       icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
       iconBox.actions = ["bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(iconBox)

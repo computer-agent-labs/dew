@@ -11,33 +11,18 @@ import QuartzCore
 /// fading out just where the other starts. Masked to the shape. Never takes the pointer.
 ///
 /// A workspace open in another window shows this on its workspace row tile (the column's tile can take it too). A layer, so it sits between a
-/// tile's chip and its icon; its host view needs `layerUsesCoreImageFilters` for the blurs.
+/// tile's chip and its icon. Baked (port rule 3, no blur at rest): the whole look is drawn once into a picture, its
+/// contents, and drawn again only when the tile's size, corner, light or dark, or the screen's scale changes; tiles of
+/// the same look share one picture.
 final class TwinPressedInGlass: TwinStillLayer {
-  private let shadowLayer = TwinStillLayer()
-  private let shadowGradient = TwinStillGradientLayer()
-  private let shadowStroke = TwinStillShapeLayer()
-  private let lightLayer = TwinStillLayer()
-  private let lightGradient = TwinStillGradientLayer()
-  private let lightStroke = TwinStillShapeLayer()
-  private let shapeMask = TwinStillShapeLayer()
+  /// What the shown picture was drawn for.
+  private var drawn: Key?
 
   override init() {
     super.init()
-    for l in [self, shadowLayer, shadowGradient, shadowStroke, lightLayer, lightGradient, lightStroke, shapeMask] as [CALayer] {
-      l.actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "path": NSNull(), "colors": NSNull(), "locations": NSNull(),
-                   "startPoint": NSNull(), "endPoint": NSNull(), "hidden": NSNull(), "sublayers": NSNull()]
-    }
-    for (container, gradient, stroke, width, blur) in [(shadowLayer, shadowGradient, shadowStroke, CGFloat(5), 2.0),
-                                                       (lightLayer, lightGradient, lightStroke, CGFloat(4), 1.5)] {
-      stroke.fillColor = nil
-      stroke.strokeColor = NSColor.black.cgColor
-      stroke.lineWidth = width
-      gradient.mask = stroke
-      container.addSublayer(gradient)
-      container.filters = [CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: blur])].compactMap { $0 }
-      addSublayer(container)
-    }
-    mask = shapeMask
+    actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "contents": NSNull(), "hidden": NSNull(),
+               "contentsScale": NSNull()]
+    contentsGravity = .resize
   }
 
   override init(layer: Any) { super.init(layer: layer) }
@@ -48,40 +33,126 @@ final class TwinPressedInGlass: TwinStillLayer {
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  /// Lays it over `rect` (its superlayer's coordinates) with `cornerRadius`, dark or light. Add it to its superlayer first:
-  /// whether that layer's y runs down on screen (`contentsAreFlipped`, a flipped view's) decides which way is up.
+  /// Lays it over `rect` (its superlayer's coordinates) with `cornerRadius`, dark or light. Add it to its superlayer
+  /// first: its view's window gives the screen's scale. The picture is drawn top-down (a layer's picture shows upright
+  /// in a flipped view's layer and an unflipped one alike), so the shadow falls down on screen either way.
+  @MainActor
   func update(rect: CGRect, cornerRadius: CGFloat, dark: Bool) {
-    let flipped = superlayer?.contentsAreFlipped() ?? true
-    let axis = Axis(size: rect.size, cornerRadius: cornerRadius)
-    func unit(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x, y: flipped ? p.y : 1 - p.y) }
-    let local = CGRect(origin: .zero, size: rect.size)
-    let path = TwinShapes.continuous(local, radius: cornerRadius)
+    let scale = Picture.screenScale(of: self)
+    let key = Key(width: rect.width, height: rect.height, cornerRadius: cornerRadius, dark: dark, scale: scale)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     frame = rect
-    shapeMask.frame = local
-    shapeMask.path = path
-    for (container, gradient, stroke, dy, stops) in [
-      (shadowLayer, shadowGradient, shadowStroke, CGFloat(0.75), axis.shadowStops(peak: dark ? 0.5 : 0.14)),
-      (lightLayer, lightGradient, lightStroke, CGFloat(-0.5), axis.lightStops(peak: dark ? 0.16 : 0.9)),
-    ] {
-      // The shadow 0.75 pt down, the light 0.5 pt up. The whole stroke is drawn and blurred (half of it lies outside the
-      // tile, and its blur bleeds back in), so the surface is the tile grown by `pad`; the gradient keeps the tile's own
-      // unit points, and the shape mask cuts it back to the tile.
-      container.frame = local.insetBy(dx: -Self.pad, dy: -Self.pad).offsetBy(dx: 0, dy: flipped ? dy : -dy)
-      gradient.frame = container.bounds
-      stroke.frame = gradient.bounds
-      stroke.path = TwinShapes.continuous(local.offsetBy(dx: Self.pad, dy: Self.pad), radius: cornerRadius)
-      let size = gradient.bounds.size
-      func padded(_ u: CGPoint) -> CGPoint {
-        CGPoint(x: (u.x * local.width + Self.pad) / max(1, size.width), y: (u.y * local.height + Self.pad) / max(1, size.height))
-      }
-      gradient.startPoint = unit(padded(axis.start))
-      gradient.endPoint = unit(padded(axis.end))
-      gradient.colors = stops.map(\.color)
-      gradient.locations = stops.map { NSNumber(value: Double($0.location)) }
+    if drawn != key {
+      drawn = key
+      contentsScale = scale
+      contents = Picture.image(key)
     }
     CATransaction.commit()
+  }
+
+  // MARK: The picture
+
+  struct Key: Hashable {
+    let width: CGFloat
+    let height: CGFloat
+    let cornerRadius: CGFloat
+    let dark: Bool
+    let scale: CGFloat
+  }
+
+  /// The baked pictures: drawn on the main thread, kept by look.
+  @MainActor
+  enum Picture {
+    /// The scale of the screen the layer is on: its nearest view's window's, else the main screen's.
+    static func screenScale(of layer: CALayer) -> CGFloat {
+      var l: CALayer? = layer
+      while let current = l {
+        if let view = current.delegate as? NSView, let window = view.window { return window.backingScaleFactor }
+        l = current.superlayer
+      }
+      return NSScreen.main?.backingScaleFactor ?? 2
+    }
+
+    /// Baked pictures by look (tiles of one size and appearance share one; a handful at most in use).
+    private static var pictures: [Key: CGImage] = [:]
+
+    static func image(_ key: Key) -> CGImage? {
+      if let cached = pictures[key] { return cached }
+      guard let image = draw(key) else { return nil }
+      if pictures.count >= 32 { pictures.removeAll() }
+      pictures[key] = image
+      return image
+    }
+
+    /// Core Image in sRGB (as the layers composite), only while drawing a picture.
+    private static let blurContext: CIContext = {
+      let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+      return CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb])
+    }()
+
+    private static let pad = TwinPressedInGlass.pad
+    private static let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+
+    /// A bitmap `size` points at `scale`, drawn top-down in points.
+    private static func context(_ size: CGSize, scale: CGFloat) -> CGContext? {
+      let width = Int((size.width * scale).rounded()), height = Int((size.height * scale).rounded())
+      guard width > 0, height > 0,
+            let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: srgb,
+                                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+      context.scaleBy(x: scale, y: scale)
+      context.translateBy(x: 0, y: size.height)
+      context.scaleBy(x: 1, y: -1)
+      return context
+    }
+
+    /// The tile's look: each stroke shaded by its gradient and blurred (`PressedInGlass`'s `.stroke(gradient)` and
+    /// `.blur`), moved up or down, all cut to the tile's shape (`.mask(shape)`).
+    private static func draw(_ key: Key) -> CGImage? {
+      let size = CGSize(width: key.width, height: key.height)
+      guard size.width > 0, size.height > 0, let out = context(size, scale: key.scale) else { return nil }
+      let local = CGRect(origin: .zero, size: size)
+      let axis = Axis(size: size, cornerRadius: key.cornerRadius)
+      out.addPath(TwinShapes.continuous(local, radius: key.cornerRadius))
+      out.clip()
+      for (width, blur, dy, stops) in [
+        (CGFloat(5), CGFloat(2), CGFloat(0.75), axis.shadowStops(peak: key.dark ? 0.5 : 0.14)),
+        (CGFloat(4), CGFloat(1.5), CGFloat(-0.5), axis.lightStops(peak: key.dark ? 0.16 : 0.9)),
+      ] {
+        // The whole stroke is drawn and blurred (half of it lies outside the tile, and its blur bleeds back in), so its
+        // surface is the tile grown by `pad`; the gradient keeps the tile's own unit points.
+        let surface = CGSize(width: size.width + 2 * pad, height: size.height + 2 * pad)
+        guard let part = stroke(surface: surface, tile: local, width: width, cornerRadius: key.cornerRadius, axis: axis,
+                                stops: stops, scale: key.scale, blur: blur) else { continue }
+        // Upright in the top-down space: shown `dy` points down (the shadow) or up (the light).
+        let place = CGRect(x: -pad, y: -pad + dy, width: surface.width, height: surface.height)
+        out.saveGState()
+        out.translateBy(x: place.minX, y: place.maxY)
+        out.scaleBy(x: 1, y: -1)
+        out.draw(part, in: CGRect(origin: .zero, size: place.size))
+        out.restoreGState()
+      }
+      return out.makeImage()
+    }
+
+    /// One stroke on its padded surface: the gradient inside the stroke's outline, blurred `blur` points.
+    private static func stroke(surface: CGSize, tile: CGRect, width: CGFloat, cornerRadius: CGFloat, axis: Axis,
+                               stops: [(color: CGColor, location: CGFloat)], scale: CGFloat, blur: CGFloat) -> CGImage? {
+      guard let c = context(surface, scale: scale) else { return nil }
+      let path = TwinShapes.continuous(tile.offsetBy(dx: pad, dy: pad), radius: cornerRadius)
+      c.addPath(path.copy(strokingWithWidth: width, lineCap: .butt, lineJoin: .miter, miterLimit: 10))
+      c.clip()
+      func point(_ u: CGPoint) -> CGPoint { CGPoint(x: u.x * tile.width + pad, y: u.y * tile.height + pad) }
+      guard let gradient = CGGradient(colorsSpace: srgb, colors: stops.map(\.color) as CFArray,
+                                      locations: stops.map(\.location)) else { return nil }
+      // As a gradient layer: its end colours carry on past its ends.
+      c.drawLinearGradient(gradient, start: point(axis.start), end: point(axis.end),
+                           options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+      guard let sharp = c.makeImage() else { return nil }
+      let extent = CGRect(x: 0, y: 0, width: sharp.width, height: sharp.height)
+      let blurred = CIImage(cgImage: sharp).applyingGaussianBlur(sigma: Double(blur * scale))
+      return blurContext.createCGImage(blurred.cropped(to: extent), from: extent)
+    }
   }
 
   /// `PressedInLight`: where the shadow ends and the light starts, and the shading across the tile. One linear gradient at

@@ -319,7 +319,6 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     layer?.addSublayer(content)
     content.addSublayer(chip)
     content.addSublayer(glass)
-    layerUsesCoreImageFilters = true
     for l in [icon, corner, dot] {
       l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "hidden": NSNull(), "opacity": NSNull(),
                    "backgroundColor": NSNull()]

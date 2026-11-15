@@ -415,6 +415,9 @@ final class TwinNowPlayingCard: NSView {
       favicon.frame = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
     }
 
+    /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
+    /// (`allowsWindowActivationEvents`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
@@ -547,6 +550,9 @@ final class TwinNowPlayingCard: NSView {
       }
     }
 
+    /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
+    /// (`allowsWindowActivationEvents`).
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
