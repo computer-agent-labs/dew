@@ -51,6 +51,8 @@ public struct ThemePickerView: View {
     .frame(width: Self.width)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("themePicker")
+    // Put away mid-drag (Esc, the window closing): a step still waiting is saved, not lost with the picker.
+    .onDisappear { endDrag() }
   }
 
   private var dark: Bool { colorScheme == .dark }
