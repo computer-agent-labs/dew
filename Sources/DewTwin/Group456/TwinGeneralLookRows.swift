@@ -316,6 +316,28 @@ struct TwinSettingsChoiceColors: Equatable {
   }
 }
 
+/// The palette's colours for a view's layout while it's in a window (port rule 1: no `@Observable` read in layout): a
+/// value observation keeps `colors` and marks the view for layout when they change. Call `follow` from the view's
+/// `viewDidMoveToWindow`.
+@MainActor
+final class TwinPaletteFeed {
+  private(set) var colors = TwinSettingsChoiceColors()
+  private var observation: TwinObservation?
+
+  func follow(_ view: NSView, app: AppState?) {
+    observation?.cancel()
+    observation = nil
+    guard view.window != nil else { return }
+    let read: @MainActor @Sendable () -> TwinSettingsChoiceColors = { [weak app] in TwinSettingsChoiceColors(app: app) }
+    colors = read()
+    view.needsLayout = true
+    observation = TwinObservation(value: read, changed: { [weak self, weak view] _ in
+      self?.colors = read()
+      view?.needsLayout = true
+    })
+  }
+}
+
 /// One card to pick in a row of them (ThemePickerRow's and AppIconPickerRow's `Button { … } label: { tile(…) }`,
 /// `.buttonStyle(.plain)`, with `settingsChoiceTile(on:hovered:)`): 9 pt in, the picture (117 pt wide) at the top, 2 pt
 /// under it an 18 pt line 5 pt down with the name (13 pt semibold, one line) and, when picked, the check on the right,
