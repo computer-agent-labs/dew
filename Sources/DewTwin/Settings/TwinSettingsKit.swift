@@ -509,6 +509,7 @@ final class TwinSettingsRowView: NSView {
       if let id = row.controlFrameID { E2EViewFramesTwin.tag(control, id) }
     }
     if let frameID = row.frameID { E2EViewFramesTwin.tag(self, frameID) }
+    if let anchor = E2EViewFramesTwin.settingAnchor(forRowTitle: row.title) { E2EViewFramesTwin.anchor(self, anchor) }
     if let id = row.accessibilityID {
       setAccessibilityElement(true)
       setAccessibilityRole(.group)

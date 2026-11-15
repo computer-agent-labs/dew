@@ -342,7 +342,11 @@ final class TwinToolTip: NSResponder {
     if isNew {
       let animates = AnimationPolicy.app.enabled && !state.instant
       window.level = parent.level
-      window.alphaValue = animates ? 0 : 1
+      window.alphaValue = 1
+      // Today's 0.12 s fade-in, in Core Animation (no `.animator()`): the window is at full alpha and the bubble
+      // fades in on its layer, added before the window is ordered in so its first frame is clear; it fades out on that
+      // layer too (`TwinToolTipState.fadeOut`).
+      if animates { Self.fadeIn(bubble) }
       TwinToolTipState.flushFading()
       parent.addChildWindow(window, ordered: .above)
       self.window = window
@@ -359,16 +363,20 @@ final class TwinToolTip: NSResponder {
         window.parent?.removeChildWindow(window)
         if animated { TwinToolTipState.fadeOut(window) } else { window.orderOut(nil) }
       }
-      if animates {
-        // The window's own alpha (as `DewToolTipCenter.fadeOut` fades it out): a window has no layer to animate in Core
-        // Animation, and fading the bubble's layer instead would flatten the glass inside it (group opacity).
-        NSAnimationContext.runAnimationGroup { context in
-          context.duration = 0.12
-          window.animator().alphaValue = 1
-        }
-      }
     }
     window.displayIfNeeded()
+  }
+
+  /// The bubble's fade-in: its layer's opacity from 0 to 1 over 0.12 s, with `NSAnimationContext`'s default timing.
+  /// Unverified on a real screen: whether the glass in it reads the same while its layer is part clear.
+  private static func fadeIn(_ bubble: NSView) {
+    guard let layer = bubble.layer else { return }
+    let fade = CABasicAnimation(keyPath: "opacity")
+    fade.fromValue = 0
+    fade.toValue = 1
+    fade.duration = 0.12
+    fade.timingFunction = CAMediaTimingFunction(name: .default)
+    layer.add(fade, forKey: "twin.toolTip.fadeIn")
   }
 
   private func close(animated: Bool) {

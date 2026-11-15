@@ -374,7 +374,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     }
 
     private func syncProbes() {
-      guard E2EViewFrames.enabled else { return }
+      guard UIAnchors.underE2E else { return }
       while probes.count > cells.count { probes.removeLast().removeFromSuperview() }
       while probes.count < cells.count {
         let probe = CellProbe()

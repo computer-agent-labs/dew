@@ -1166,6 +1166,68 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertEqual(loaded, 6)
   }
 
+  /// The engine reports a page's state once per run-loop turn: a frame's load that starts and ends within one turn comes
+  /// as one report that isn't loading, on the same document and address. Its count of ended loads tells it apart from a
+  /// repeat: the "loaded" hooks run once for it, not again for the same report, and still once for a start and an end
+  /// reported apart.
+  func testALoadThatStartsAndEndsWithinOneEngineReportRunsTheLoadedHooksOnce() {
+    let tab = openTab("https://a.com/")
+    var loaded = 0
+    runtime.onDocumentLoaded = { _ in loaded += 1 }
+    let live = tab.liveState
+    var state = mock(tab).state
+    XCTAssertFalse(state.isLoading)
+    XCTAssertEqual(live.loadPhase, .loaded(nil))
+    let generation = live.documentGeneration
+
+    // A frame's load started and ended before the report: the same document and address, not loading, one more end.
+    state.loadEndCount += 1
+    runtime.apply(state, to: tab, changed: .loading)
+    XCTAssertEqual(loaded, 1, "the load that ended within the report runs them")
+    XCTAssertEqual(live.documentGeneration, generation)
+    XCTAssertEqual(live.loadPhase, .loaded(nil))
+
+    // The same report again (nothing ended since).
+    runtime.apply(state, to: tab, changed: .loading)
+    runtime.apply(state, to: tab, changed: [.loading, .url])
+    XCTAssertEqual(loaded, 1, "a repeat runs none")
+
+    // Two loads that ended within one report: one report, one run.
+    state.loadEndCount += 2
+    runtime.apply(state, to: tab, changed: .loading)
+    XCTAssertEqual(loaded, 2)
+
+    // A start and an end reported apart, the end counted as the engine does: once.
+    state.isLoading = true
+    state.progress = 0.4
+    runtime.apply(state, to: tab, changed: .loading)
+    XCTAssertEqual(loaded, 2, "still loading")
+    state.isLoading = false
+    state.progress = 1
+    state.loadEndCount += 1
+    runtime.apply(state, to: tab, changed: .loading)
+    XCTAssertEqual(loaded, 3, "the load that ended")
+    runtime.apply(state, to: tab, changed: .loading)
+    XCTAssertEqual(loaded, 3)
+  }
+
+  /// The mock engine counts its ended loads as the CEF engine does: a load that finishes and a stopped one each add one.
+  func testTheMockEngineCountsEachLoadThatEnds() {
+    let tab = openTab("https://a.com/")
+    let page = mock(tab)
+    let ends = page.state.loadEndCount
+    XCTAssertGreaterThan(ends, 0, "the first load ended")
+    page.load(URL(string: "https://b.com/")!)
+    XCTAssertEqual(page.state.loadEndCount, ends + 1)
+    page.stopLoading()
+    XCTAssertEqual(page.state.loadEndCount, ends + 1, "not loading: nothing stopped")
+    page.load(URL(string: "https://pending.test/")!)
+    XCTAssertTrue(page.state.isLoading)
+    XCTAssertEqual(page.state.loadEndCount, ends + 1, "still loading")
+    page.stopLoading()
+    XCTAssertEqual(page.state.loadEndCount, ends + 2, "the stopped load ended")
+  }
+
   /// `loadError` and `isNotLoaded` are stored on their own, only when they change: a load that starts or ends leaves
   /// their readers (the error page, the band's frame colour, the row's unloaded look) alone, and they always agree with
   /// `loadPhase`.

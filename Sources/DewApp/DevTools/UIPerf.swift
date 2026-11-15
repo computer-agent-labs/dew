@@ -28,6 +28,12 @@ enum UIPerf {
     #endif
     // The sidebar draws some things differently in a light and a dark window (the selected page's emboss).
     report["appearance"] = window.effectiveAppearance.isDark ? "dark" : "light"
+    // UI anchors' cost (on unless `--ui-anchors=off`): how many probe views, the footprint, and the time from launch to
+    // here (the window up with every row built), against a run with them off.
+    report["uiAnchors"] = UIAnchors.enabled
+    report["uiAnchorViewsAtStart"] = UIAnchors.registeredCount
+    report["footprintMBAtStart"] = footprintMB()
+    report["launchToPerfStartMs"] = launchToNowMs()
 
     // 1. Row build
     var build: [Double] = []
@@ -228,6 +234,8 @@ enum UIPerf {
 
     // 5. Drag correctness via synthetic events (real engine path)
     report["dragCorrectness"] = await dragCorrectness(app: app, window: window)
+    report["uiAnchorViewsAtEnd"] = UIAnchors.registeredCount
+    report["footprintMBAtEnd"] = footprintMB()
 
     write(report, to: out)
   }
@@ -278,6 +286,27 @@ enum UIPerf {
     result["ok"] = (result["reorderBelowTarget"] as? Bool ?? false) && (result["indentUnderRowAbove"] as? Bool ?? false)
       && (result["postedEventsReorder"] as? Bool ?? false)
     return result
+  }
+
+  /// This process's phys_footprint, as Activity Monitor's Memory column, in MB.
+  private static func footprintMB() -> Double {
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+    let result = withUnsafeMutablePointer(to: &info) {
+      $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+    }
+    return result == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : -1
+  }
+
+  /// Milliseconds since this process started.
+  private static func launchToNowMs() -> Double {
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.size
+    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+    guard sysctl(&mib, 4, &info, &size, nil, 0) == 0 else { return -1 }
+    let start = info.kp_proc.p_un.__p_starttime
+    let started = Double(start.tv_sec) + Double(start.tv_usec) / 1_000_000
+    return (Date().timeIntervalSince1970 - started) * 1000
   }
 
   static func stats(_ values: [Double]) -> [String: Double] {

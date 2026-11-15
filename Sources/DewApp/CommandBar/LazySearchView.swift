@@ -90,6 +90,8 @@ struct LazySearchView: View {
     }
     // Private browsing: icons only from this Mac (nothing typed or listed reaches a server).
     .environment(\.commandImagesOffline, model.isPrivate)
+    // The whole panel, field and results as tall as they are: a guide's card keeps clear of it.
+    .uiAnchor("commandBar.panel")
     .background(PanelGlass(rimInset: 1, reportsFrame: !drawsOwnShadow))
     // Light mode: a near-opaque fill under the glass, so the page behind doesn't show through as a seam.
     .background(colorScheme == .light ? Color(white: 0.957).opacity(0.94) : Color.clear)
@@ -340,6 +342,7 @@ struct LazySearchView: View {
             .allowsHitTesting(false)
         }
         .clipped()
+        .uiAnchor("commandBar.field")
 
         if isShown, model.isPickingHistory {
           HistoryPickBar(count: model.historyPicks.count, tint: theme.accent, remove: { model.removeHistoryPicks() },

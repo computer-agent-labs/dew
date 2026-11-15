@@ -252,7 +252,7 @@ struct TopBarLeftSegment: View {
       .buttonStyle(TopBarButtonStyle())
       .dewToolTip([DewToolTip(sidebarToggleTitle, shortcut: app.keycaps(.toggleLeftPanel))])
       .accessibilityIdentifier("topbar.sidebarToggle")
-      .e2eFrame("topbar.sidebarToggle")
+      .uiAnchor("topbar.sidebarToggle")
       // Left out when hidden: it would still take the spacing before it.
       if search {
         if sidebarVisible { Spacer(minLength: 0) }
@@ -262,7 +262,7 @@ struct TopBarLeftSegment: View {
         .buttonStyle(TopBarButtonStyle())
         .dewToolTip([DewToolTip("Lazy Search", shortcut: app.keycaps(.lazySearch))])
         .accessibilityIdentifier("topbar.lazySearch")
-        .e2eFrame("topbar.lazySearch")
+        .uiAnchor("topbar.lazySearch")
       }
     }
   }
@@ -342,7 +342,7 @@ struct TopBarRightButtons: View {
           .buttonStyle(TopBarButtonStyle())
           .dewToolTip([DewToolTip("Ask Dew", shortcut: app.keycaps(.toggleAssistant)), DewToolTip("Reword page/selection")])
           .accessibilityIdentifier("topbar.dewAgent")
-          .e2eFrame("topbar.dewAgent")
+          .uiAnchor("topbar.dewAgent")
         }
       }
       .fixedSize(horizontal: false, vertical: true)
@@ -358,7 +358,7 @@ struct TopBarRightButtons: View {
         .disabled(app.currentWorkspace == nil)
         .dewToolTip([DewToolTip("\(app.rightPanel.showing ? "Close" : "Open") side page", shortcut: app.keycaps(.toggleRightPanel))])
         .accessibilityIdentifier("topbar.splitScreen")
-        .e2eFrame("topbar.splitScreen")
+        .uiAnchor("topbar.splitScreen")
       }
       .fixedSize(horizontal: false, vertical: true)
     }

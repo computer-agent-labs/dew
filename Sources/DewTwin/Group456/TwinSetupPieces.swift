@@ -920,15 +920,27 @@ class TwinSetupColumn: TwinSetupBox, TwinSetupLeavable {
     super.layout()
     let x: CGFloat = 34
     let w = TwinSetupMetrics.columnWidth
-    header.frame = CGRect(x: x, y: 30 + 26, width: w, height: 26)
     let th = titleView.height(width: w)
+    let top0 = 30 + 26 + 26 + 22 + th + 16
+    let primaryY0 = bounds.height - 24 - TwinSetupMetrics.secondaryRoom - 40
+    // The spacer under the content keeps 10 pt; a stretching content takes the rest (as the stack gives it).
+    let room = max(0, primaryY0 - 10 - top0)
+    let h = contentHeight(width: w, room: room)
+    // A content taller than its room (a problem's callout under a long list) makes the stack taller than the card, which
+    // centres it: the column runs over the top and the bottom by half each, its parts still one under the other, so the
+    // main action never covers the content's last controls (SwiftUI's VStack in `SetupCard`'s frame).
+    let shift = max(0, h - room) / 2
+    header.frame = CGRect(x: x, y: 30 + 26 - shift, width: w, height: 26)
     titleView.frame = CGRect(x: x, y: header.frame.maxY + 22, width: w, height: th)
     let top = titleView.frame.maxY + 16
-    let primaryY = bounds.height - 24 - TwinSetupMetrics.secondaryRoom - 40
+    let primaryY = primaryY0 + shift
     primary.frame = CGRect(x: x, y: primaryY, width: w, height: 40)
     secondary?.frame = CGRect(x: x, y: primary.frame.maxY + 4, width: w, height: 30)
-    // The spacer under the content keeps 10 pt; a stretching content takes the rest (as the stack gives it).
-    let room = max(0, primaryY - 10 - top)
+    content.frame = CGRect(x: x, y: top, width: w, height: h)
+  }
+
+  /// The content's height in the stack: a stretching one takes the room it's given (within its range), others their own.
+  private func contentHeight(width w: CGFloat, room: CGFloat) -> CGFloat {
     let h: CGFloat
     if let flexible = content as? TwinSetupFlexible {
       let range = flexible.heightRange(width: w)
@@ -938,7 +950,7 @@ class TwinSetupColumn: TwinSetupBox, TwinSetupLeavable {
     } else {
       h = content.fittingSize.height
     }
-    content.frame = CGRect(x: x, y: top, width: w, height: h)
+    return h
   }
 }
 

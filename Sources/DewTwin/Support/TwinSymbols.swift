@@ -61,19 +61,70 @@ enum TwinSymbols {
   }
 }
 
-/// The twin's E2E click targets (E2EViewFrames.swift's registry, which the specs read): an AppKit view registers under
-/// the same id SwiftUI's `.e2eFrame(_:)` gives today's control.
+/// The twin's E2E click targets and UI anchors (UIAnchors.swift's registry, which the specs and Help's guides read): an
+/// AppKit view registers under the same id SwiftUI's `.e2eFrame(_:)` or `.uiAnchor(_:)` gives today's control.
 @MainActor
 enum E2EViewFramesTwin {
-  /// Tags `view` under `id` while it's in a window (under `--e2e` only).
+  /// Tags `view` under `id` while it's in a window, for E2E tests only (`.e2eFrame`: under `--e2e`, not a perf run's
+  /// `--e2e-frames=off`).
   ///
   /// A view tagged again from the same place with another id drops the id it had from there, as today's `.e2eFrame`
   /// unregisters a reused view's old id (`updateNSView`): a reused row (a divider shown for another one, a send button
   /// that became Stop) no longer reports its old id. Ids it got from other places stay (a view can carry two), and so do
   /// ids from the same place in the same run-loop turn (a loop giving one view several ids).
+  ///
+  /// An id Help's guides may point at (`UIAnchors.catalogue`) is a `.uiAnchor` in today's app (UIAnchorCatalogueTests
+  /// checks the two sets are the same): tagged under one, the view is tagged in every build, as `anchor` does.
   static func tag(_ view: NSView, _ id: String, fileID: StaticString = #fileID, line: UInt = #line) {
-    guard E2EViewFrames.enabled else { return }
+    guard isAnchor(id) ? UIAnchors.enabled : UIAnchors.underE2E else { return }
+    place(view, id, site: "\(fileID):\(line)")
+  }
+
+  /// The catalogue's ids and its patterns' fixed parts, read once.
+  private static let catalogued: (ids: Set<String>, prefixes: [String]) = {
+    let entries = UIAnchors.catalogue
+    return (Set(entries.filter { !$0.isPattern }.map(\.id)), entries.filter(\.isPattern).map(\.prefix))
+  }()
+
+  /// `settings.<key>` for a Settings row titled `title`: today's `.uiAnchor("settings.<key>")` on that row
+  /// (`UIAnchors.settingPlaces`' label, or an AI feature's switch that syncs, `when: feature.syncs`). "Search from any
+  /// app" carries its keys in its title ("… with ⌥Space").
+  static func settingAnchor(forRowTitle title: String) -> String? {
+    if let key = settingTitles[title] { return "settings.\(key)" }
+    return title.hasPrefix("Search from any app") ? "settings.search-from-any-app" : nil
+  }
+
+  private static let settingTitles: [String: String] = {
+    var byTitle: [String: String] = [:]
+    for (key, place) in UIAnchors.settingPlaces where place.category != nil { byTitle[place.label] = key }
+    for feature in AIFeature.synced { byTitle[feature.title] = feature.settingKey }
+    return byTitle
+  }()
+
+  /// `id` is one Help's guides may point at (`UIAnchors.Entry.matches`).
+  static func isAnchor(_ id: String) -> Bool {
+    catalogued.ids.contains(id) || catalogued.prefixes.contains { id.hasPrefix($0) && id.count > $0.count }
+  }
+
+  /// Tags `view` under `id` in every build (`.uiAnchor`: what Help's guides may point at, `UIAnchors.catalogue`); none with
+  /// `--ui-anchors=off`. Ids, reuse and places as `tag`'s.
+  static func anchor(_ view: NSView, _ id: String, fileID: StaticString = #fileID, line: UInt = #line) {
+    guard UIAnchors.enabled else { return }
+    place(view, id, site: "\(fileID):\(line)")
+  }
+
+  /// `anchor` only while `shown` (`.uiAnchor(_:when:)`: a row's buttons, on the row in front or under the pointer), so a
+  /// long list doesn't carry a probe per row; not shown, this place's probe goes.
+  static func anchor(_ view: NSView, _ id: String, when shown: Bool, fileID: StaticString = #fileID, line: UInt = #line) {
     let site = "\(fileID):\(line)"
+    guard UIAnchors.enabled, shown else {
+      for case let probe as Probe in view.subviews where probe.site == site { probe.removeFromSuperview() }
+      return
+    }
+    place(view, id, site: site)
+  }
+
+  private static func place(_ view: NSView, _ id: String, site: String) {
     let now = turn
     var has = false
     for case let probe as Probe in view.subviews {
@@ -132,7 +183,7 @@ enum E2EViewFramesTwin {
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
-      if window != nil { E2EViewFrames.register(self, id: id) } else { E2EViewFrames.unregister(self, id: id) }
+      if window != nil { UIAnchors.register(self, id: id) } else { UIAnchors.unregister(self, id: id) }
     }
 
     /// Its view's whole bounds, always: an NSScrollView tiles its own subviews and never resizes others by their

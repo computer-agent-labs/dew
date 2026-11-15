@@ -2,6 +2,7 @@
 # UI perf run: dev build + mock engine + 500 demo tabs (100 parents); UIPerf measures row build, drag frames over
 # 200 rows, scroll steps and tab switches through the real code paths and writes JSON. GUI-locked; kills only itself.
 # Usage: scripts/ui-perf.sh <out.json> [extra app args...]
+#   UI_PERF_TABS=N   demo tabs besides the 10 the demo always has (default 490: a 500-page workspace)
 set -u
 ROOT=${0:A:h:h}
 OUT=${1:-$ROOT/artifacts/perf/ui-sidebar-500.json}
@@ -12,7 +13,7 @@ PROFILE=/tmp/dew-ui-perf-$$
 mkdir -p "${OUT:h}"; rm -f "$OUT"
 cat > /tmp/dew-ui-perf-run-$$.sh <<INNER
 #!/bin/zsh
-open -n $BG_OPEN_STR '$APP' --args $BG_ARGS_STR --mock-engine --user-data-dir=$PROFILE --reset-state --ui-demo --ui-demo-tabs=490 --ui-perf=$OUT $*
+open -n $BG_OPEN_STR '$APP' --args $BG_ARGS_STR --mock-engine --user-data-dir=$PROFILE --reset-state --ui-demo --ui-demo-tabs=${UI_PERF_TABS:-490} --ui-perf=$OUT $*
 for i in {1..600}; do
   sleep 0.5
   pgrep -f 'Contents/MacOS/Dew --mock-engine --user-data-dir=$PROFILE' >/dev/null || break

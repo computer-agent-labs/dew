@@ -47,6 +47,7 @@ final class TwinCheatSheet: NSView {
     for label in [expertLabel, splitLabel] { label.font = .systemFont(ofSize: 13, weight: .medium) }
     // `Toggle(title, isOn:).labelsHidden()`: VoiceOver still names each switch by its title.
     expert.setAccessibilityLabel("Expert Mode")
+    E2EViewFramesTwin.anchor(expert, "settings.expert-mode")  // today's uiAnchor settings.expert-mode on its toggle
     split.setAccessibilityLabel("Side Page")
     expert.target = self
     expert.action = #selector(toggleExpert)
