@@ -15,6 +15,5 @@
       "already": "This page is already locked: it stays, keeps its address and comes back to it."
     }
   ],
-  "done": "Links from locked pages open in a Peek.",
-  "doItForMe": "Lock the page in front"
+  "done": "Links from locked pages open in a Peek."
 }
