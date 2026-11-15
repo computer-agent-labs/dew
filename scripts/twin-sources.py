@@ -11,7 +11,10 @@ imports SwiftUI (or Swift Charts, which is SwiftUI), plus its own Sources/DewTwi
               twin compiles and the twin declares no type of that name ("open" types: the twin can't link with any).
   --report    prints the open types and the files that name them.
   --ledger    prints the ledger's state (Config/twin-main-ledger.txt) and every line it lacks, ready to fill in.
-  --publishable  fails unless a twin-against-today's-app number may be published (no "pending", no "twin-ahead").
+  --publishable  fails unless a twin-against-today's-app number may be published (no "pending", no "twin-ahead";
+              no "main-ahead").
+  --merges    (on by default with --check; --no-merges skips it) the merge guard: every merge in <ledger main:>..HEAD
+              against git's own recomputed merge; each difference needs a "merge-note:" line (MergeGuard below).
 
 Config/twin-main-ledger.txt keeps the twin in step with main. Every main
 commit since the fork that touches a file the twin leaves out has a line: "ported in <twin sha>", "n/a: <why>" or
@@ -28,7 +31,9 @@ Runs on Linux and macOS: Python 3 only, no Xcode.
 from __future__ import annotations
 
 import argparse
+import json
 import re
+import time
 import subprocess
 import sys
 from pathlib import Path
@@ -175,6 +180,15 @@ LEDGER_LINE = re.compile(
 AHEAD_LINE = re.compile(r"^twin-ahead:\s+(?P<sha>[0-9a-f]{7,40})\s+(?P<path>\S+)\s*(?:#.*)?$")
 EXCLUDED_LINE = re.compile(r"^excluded:\s+(?P<path>\S+)\s+#\s*(?P<why>\S.*)$")
 HEADER_LINE = re.compile(r"^(?P<key>fork|main):\s+(?P<sha>[0-9a-f]{7,40})\s*(?:#.*)?$")
+# The merge guard's notes and the PR heads merged ahead of main (the ledger's header).
+NOTE_LINE = re.compile(r"^merge-note:\s+(?P<sha>[0-9a-f]{7,40})\s+(?P<path>\S+)\s+#\s*(?P<why>\S.*)$")
+MAIN_AHEAD_LINE = re.compile(
+    r"^main-ahead:\s+(?P<pr>#?\d+)\s+(?P<head>[0-9a-f]{7,40})\s+merged in\s+(?P<in>[0-9a-f]{7,40})\s*(?:#.*)?$")
+MAIN_AHEAD_REVERTED_LINE = re.compile(
+    r"^main-ahead-reverted:\s+(?P<pr>#?\d+)\s+(?P<old>[0-9a-f]{7,40})\s+reverted in\s+(?P<in>[0-9a-f]{7,40})"
+    r"\s*(?:#.*)?$")
+MAIN_AHEAD_RESTORED_LINE = re.compile(
+    r"^main-ahead-restored:\s+(?P<pr>#?\d+)\s+(?P<old>[0-9a-f]{7,40})\s+in\s+(?P<in>[0-9a-f]{7,40})\s*(?:#.*)?$")
 
 
 def git(*args: str, check: bool = True, stdin: str | None = None) -> str:
@@ -201,6 +215,10 @@ class Ledger:
         self.required: dict[str, tuple[str, list[str]]] = {}  # main sha -> (subject, left-out files)
         self.required_ahead: list[str] = []
         self.excluded: dict[str, str] = {}  # path -> why (a file the twin leaves out on purpose since a merge)
+        self.merge_notes: dict[tuple[str, str], tuple[int, str]] = {}  # (merge sha, path) -> (line, why)
+        self.main_ahead: list[tuple[int, str, str, str]] = []  # (line, PR, head sha, merge sha)
+        self.main_ahead_reverted: list[tuple[int, str, str, str]] = []  # (line, PR, old head sha, revert sha)
+        self.main_ahead_restored: list[tuple[int, str, str, str]] = []  # (line, PR, old head sha, restoring sha)
         self.plan = plan
         self.plan_waiting_paths = set()
         if WAITING.exists():
@@ -239,6 +257,7 @@ class Ledger:
         self._required(plan, fork, main)
         self._required_twin_ahead(main)
         self._compare(main)
+        self._check_main_ahead(main)
 
     def _read(self) -> None:
         for n, raw in enumerate(LEDGER.read_text().splitlines(), 1):
@@ -249,6 +268,17 @@ class Ledger:
                 self.header[m["key"]] = self._full(m["sha"], n)
             elif m := EXCLUDED_LINE.match(line):
                 self.excluded[m["path"]] = m["why"]
+            elif m := NOTE_LINE.match(line):
+                key = (self._full(m["sha"], n), m["path"])
+                if key in self.merge_notes:
+                    self.problems.append(f"ledger line {n}: second merge-note line for {m['sha']} {m['path']}")
+                self.merge_notes[key] = (n, m["why"])
+            elif m := MAIN_AHEAD_LINE.match(line):
+                self.main_ahead.append((n, m["pr"], self._full(m["head"], n), self._full(m["in"], n)))
+            elif m := MAIN_AHEAD_REVERTED_LINE.match(line):
+                self.main_ahead_reverted.append((n, m["pr"], self._full(m["old"], n), self._full(m["in"], n)))
+            elif m := MAIN_AHEAD_RESTORED_LINE.match(line):
+                self.main_ahead_restored.append((n, m["pr"], self._full(m["old"], n), self._full(m["in"], n)))
             elif m := AHEAD_LINE.match(line):
                 if m["path"] in self.ahead:
                     self.problems.append(f"ledger line {n}: second twin-ahead line for {m['path']}")
@@ -265,7 +295,9 @@ class Ledger:
                     self.lines[sha] = ("pending", "")
             else:
                 self.problems.append(f"ledger line {n} is not 'sha ported in sha', 'sha n/a: why', 'sha pending' or "
-                                     f"'twin-ahead: sha path': {raw!r}")
+                                     f"'twin-ahead: sha path', 'merge-note: merge path  # why', 'main-ahead: PR sha merged in sha', "
+                                     f"'main-ahead-reverted: PR sha reverted in sha' or 'main-ahead-restored: PR sha in sha': "
+                                     f"{raw!r}")
 
     def _full(self, sha: str, n: int) -> str:
         out = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", sha + "^{commit}"],
@@ -398,6 +430,51 @@ class Ledger:
             elif not is_ancestor(sha, "HEAD") or is_ancestor(sha, main):
                 self.problems.append(f"ledger: 'twin-ahead: {sha[:9]} {path}': that is not a twin commit in this tree")
 
+    def _check_main_ahead(self, main: str) -> None:
+        # A PR head merged ahead of main is a merge commit of that head; a reverted one stays reverted only while
+        # nothing it brought in comes back through a later merged head (or main), unless the revert itself was undone.
+        for n, pr, head, merge in self.main_ahead:
+            parents = git("rev-list", "--parents", "-n", "1", merge, check=False).split()[1:]
+            if head not in parents[1:] or not is_ancestor(merge, "HEAD"):
+                self.problems.append(f"ledger line {n}: 'main-ahead: {pr} {head[:9]} merged in {merge[:9]}': "
+                                     f"{merge[:9]} is not a merge of {head[:9]} in this tree")
+            elif is_ancestor(head, main):
+                self.notes.append(f"main-ahead {pr} {head[:9]} is in main: drop the line once its landing is verified "
+                                  f"(patch equivalence or the PR's landed commit)")
+        later_heads = [head for _, _, head, _ in self.main_ahead] + [main]
+        for n, pr, old, revert in self.main_ahead_reverted:
+            where = f"ledger line {n}: 'main-ahead-reverted: {pr} {old[:9]} reverted in {revert[:9]}'"
+            if not is_ancestor(revert, "HEAD"):
+                self.problems.append(f"{where}: {revert[:9]} is not in this tree")
+                continue
+            m = re.search(r"This reverts commit ([0-9a-f]{40})", git("log", "-1", "--format=%B", revert))
+            merge = m.group(1) if m else ""
+            parents = git("rev-list", "--parents", "-n", "1", merge, check=False).split()[1:] if merge else []
+            if len(parents) < 2 or not is_ancestor(old, merge) or is_ancestor(old, parents[0]):
+                self.problems.append(f"{where}: {revert[:9]} is not git's revert of the merge that brought "
+                                     f"{old[:9]} in (its message needs \"This reverts commit <that merge>\")")
+                continue
+            if self._revert_undone(revert, pr, old):
+                continue
+            brought = git("rev-list", old, f"^{parents[0]}").split()
+            for later in later_heads:
+                kept = git("rev-list", old, f"^{parents[0]}", f"^{later}").split()
+                if len(kept) < len(brought):
+                    back = next(c for c in brought if c not in set(kept))
+                    what = "main:" if later == main else f"the later merged head {later[:9]}"
+                    self.problems.append(
+                        f"{where}: {back[:9]}, which merge {merge[:9]} brought in, is also in {what}, so its change "
+                        f"stays reverted: revert the revert {revert[:9]} (or restore it by hand and add 'main-ahead-"
+                        f"restored: {pr} {old[:9]} in <sha>'), reconcile, audit, then merge the new head")
+                    break
+
+    def _revert_undone(self, revert: str, pr: str, old: str) -> bool:
+        for _, rpr, rold, sha in self.main_ahead_restored:
+            if rpr == pr and rold == old and is_ancestor(sha, "HEAD"):
+                return True
+        log = git("log", "--format=%B%x00", f"{revert}..HEAD")
+        return f"This reverts commit {revert}" in log
+
     @property
     def pending(self) -> list[str]:
         return [sha for sha, (status, _) in self.lines.items() if status == "pending"]
@@ -408,7 +485,7 @@ class Ledger:
         counts = {k: sum(1 for s, _ in self.lines.values() if s == k) for k in ("ported", "n/a", "pending")}
         return (f"ledger: main {self.header.get('main', '?')[:9]}; {len(self.required)} main commits need a line: "
                 f"{counts['ported']} ported, {counts['n/a']} n/a, {counts['pending']} pending; "
-                f"{len(self.ahead)} twin-ahead files")
+                f"{len(self.ahead)} twin-ahead files; {len(self.main_ahead)} main-ahead PR heads")
 
     def todo(self) -> list[str]:
         out = [f"{sha[:9]} pending  # {subject[:80]} ({', '.join(Path(f).name for f in files)[:120]})"
@@ -421,6 +498,233 @@ class Ledger:
         return out
 
 
+# The merge guard: every merge commit in `<ledger main:>..HEAD`, except the PRs' own history (an ancestor of a
+# `main-ahead:` head), is compared with git's own recomputed clean merge of its two parents (`git merge-tree
+# --write-tree`; criss-cross bases merged as git merges them), over every path the base(s), the parents, the merge and
+# the recomputed merge disagree on. A path whose merged copy is git's clean merge passes. Every other path is an item:
+# a conflict (its resolution read), a side's change dropped for the other side's copy, a hand edit inside the merge, a
+# merge-only addition or deletion, a deleted file back. Each item fails until the ledger has `merge-note: <merge> <path>
+#  # why`. A split file and its `+SwiftUI` / `+Twin` siblings are one item: a note on any of them covers it, and so does
+# a `twin-ahead: <same merge> <path>` line. twin.yml is left to the source checks. Results are cached per merge sha in
+# the clone's git dir (a merge's content never changes).
+
+MERGE_GUARD_VERSION = 2
+SPLIT_SUFFIX = re.compile(r"^(?P<stem>.+)\+(?:SwiftUI|Twin)\.swift$")
+KIND_TEXT = {
+    "conflict": "git's merge conflicts here; the resolution needs reading",
+    "conflict-took-1": "git's merge conflicts here; the merge took parent 1's copy",
+    "conflict-took-2": "git's merge conflicts here; the merge took parent 2's copy",
+    "dropped-2": "the merge kept parent 1's copy; parent 2's change is not in it",
+    "overwrite-1": "the merge took parent 2's copy; parent 1's change is not in it",
+    "deleted": "the merge deleted it; git's merge keeps it",
+    "resurrected": "a side deleted it; the merge brings it back",
+    "added": "only the merge adds it",
+    "merge-only-edit": "neither parent changed it; the merge did",
+    "edited": "the merge differs from git's clean merge (a hand edit inside the merge)",
+    "octopus": "more than two parents: not compared",
+}
+
+
+class MergeGuard:
+    def __init__(self, ledger: Ledger, use_cache: bool = True) -> None:
+        self.ledger = ledger
+        self.problems: list[str] = []
+        self.unread: list[tuple[str, dict]] = []  # (merge, item)
+        self.noted = 0
+        self.merges: list[str] = []
+        self.from_cache = 0
+        self.subjects: dict[str, str] = {}
+        if not self._history_ok():
+            return
+        main = ledger.header["main"]
+        skip_tips = [head for _, _, head, _ in ledger.main_ahead] + [old for _, _, old, _ in ledger.main_ahead_reverted]
+        skip = set(git("rev-list", "--merges", *skip_tips, f"^{main}").split()) if skip_tips else set()
+        listing = git("log", "--merges", "--format=%H %P%x01%s", f"{main}..HEAD").splitlines()
+        cache_path = Path(git("rev-parse", "--git-common-dir").strip())
+        if not cache_path.is_absolute():
+            cache_path = ROOT / cache_path
+        cache_path = cache_path / "twin-merge-guard.json"
+        cache: dict = {}
+        if use_cache and cache_path.exists():
+            try:
+                cache = json.loads(cache_path.read_text())
+            except (OSError, ValueError):
+                cache = {}
+        prefix = f"{MERGE_GUARD_VERSION}/{git('version').strip()}:"
+        fresh = False
+        audits: dict[str, list[dict]] = {}
+        for entry in listing:
+            shas, _, subject = entry.partition("\x01")
+            merge, *parents = shas.split()
+            if merge in skip:
+                continue
+            self.merges.append(merge)
+            self.subjects[merge] = subject
+            key = prefix + merge
+            if key in cache:
+                audits[merge] = cache[key]
+                self.from_cache += 1
+                continue
+            try:
+                audits[merge] = self._audit(merge, parents)
+            except RuntimeError as e:
+                self.problems.append(f"merge {merge[:9]}: {e}")
+                continue
+            cache[key] = audits[merge]
+            fresh = True
+        if use_cache and fresh:
+            try:
+                cache = {k: v for k, v in cache.items() if k.startswith(prefix)}  # older guard or git versions go
+                cache_path.write_text(json.dumps(cache, sort_keys=True))
+            except OSError:
+                pass
+        self._match(audits)
+
+    def _history_ok(self) -> bool:
+        led = self.ledger
+        why = None
+        try:
+            if git("rev-parse", "--is-shallow-repository").strip() == "true":
+                why = "this clone is shallow (`git fetch --unshallow`)"
+        except (RuntimeError, OSError) as e:
+            why = f"no git history ({e})"
+        if why is None and led.skipped == "no ledger in this checkout":
+            return False   # public history has no ledger: nothing to guard
+        if why is None and "main" not in led.header:
+            why = "the ledger has no 'main:' line"
+        if why is None and not Ledger._exists(led.header["main"]):
+            why = f"this clone's history lacks the ledger's main {led.header['main'][:9]}"
+        if why:
+            self.problems.append(f"the merge guard needs the full history and cannot run: {why}. It never skips "
+                                 f"silently; only for a local build that is not shared, pass --no-merges")
+            return False
+        return True
+
+    @staticmethod
+    def _tree(rev: str) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for rec in git("ls-tree", "-r", "-z", "--full-tree", rev).split("\0"):
+            if rec:
+                meta, _, path = rec.partition("\t")
+                mode, _, oid = meta.split(" ")
+                out[path] = f"{mode} {oid}"
+        return out
+
+    def _audit(self, merge: str, parents: list[str]) -> list[dict]:
+        if len(parents) != 2:
+            return [{"key": "*", "paths": ["*"], "kinds": ["octopus"], "split": False}]
+        p1, p2 = parents
+        proc = subprocess.run(["git", "-C", str(ROOT), "merge-tree", "--write-tree", "-z", "--name-only",
+                               "--no-messages", p1, p2], capture_output=True, text=True)
+        if proc.returncode not in (0, 1):
+            raise RuntimeError(f"git merge-tree {p1[:9]} {p2[:9]}: {proc.stderr.strip()}")
+        fields = proc.stdout.split("\0")
+        recomputed, conflicted = fields[0], {f for f in fields[1:] if f}
+        bases = git("merge-base", "--all", p1, p2, check=False).split()
+        trees = [self._tree(b) for b in bases] or [{}]
+        t1, t2, tm, tr = (self._tree(x) for x in (p1, p2, merge, recomputed))
+        paths = set(conflicted)
+        for tb in trees:
+            for other in (t1, t2, tm):
+                paths |= {k for k in tb.keys() | other.keys() if tb.get(k) != other.get(k)}
+        paths |= {k for k in tr.keys() | tm.keys() if tr.get(k) != tm.get(k)}
+        paths.discard("twin.yml")
+        items: dict[str, str] = {}
+        for f in paths:
+            b = [tb.get(f) for tb in trees]
+            o1, o2, r, c = t1.get(f), t2.get(f), tm.get(f), tr.get(f)
+            ch1, ch2 = any(o1 != x for x in b), any(o2 != x for x in b)
+            if f in conflicted:
+                items[f] = "conflict-took-1" if r == o1 else "conflict-took-2" if r == o2 else "conflict"
+            elif r == c:
+                continue
+            elif r == o1 and ch2 and o1 != o2:
+                items[f] = "dropped-2"
+            elif r == o2 and ch1 and o1 != o2:
+                items[f] = "overwrite-1"
+            elif r is None:
+                items[f] = "deleted"
+            elif c is None:
+                items[f] = "resurrected" if any(x is not None for x in b) and None in (o1, o2) else "added"
+            elif not ch1 and not ch2:
+                items[f] = "merge-only-edit"
+            else:
+                items[f] = "edited"
+        # A split's halves are one item: X.swift with X+SwiftUI.swift beside it, and X+Twin.swift wherever it lives
+        # (joined to today's X.swift or X+SwiftUI.swift when exactly one has its name).
+        def today_key(f: str) -> str:
+            d, _, name = f.rpartition("/")
+            m = SPLIT_SUFFIX.match(name)
+            if m and name.endswith("+SwiftUI.swift"):
+                return f"{d}/{m['stem']}.swift" if d else f"{m['stem']}.swift"
+            return f
+
+        def group_key(f: str) -> str:
+            m = SPLIT_SUFFIX.match(f.rpartition("/")[2])
+            if not m or not f.endswith("+Twin.swift"):
+                return today_key(f)
+            names = (f"{m['stem']}.swift", f"{m['stem']}+SwiftUI.swift")
+            keys = {today_key(p) for p in set(items) | set(tm) if p.rpartition("/")[2] in names
+                    and p.startswith(("Sources/DewApp/", "Sources/DewCore/", "Sources/DewShared/"))}
+            return keys.pop() if len(keys) == 1 else f
+        groups: dict[str, dict] = {}
+        for f in sorted(items):
+            g = groups.setdefault(group_key(f), {"paths": [], "kinds": []})
+            g["paths"].append(f)
+            g["kinds"].append(items[f])
+        out = []
+        for key, g in sorted(groups.items()):
+            sibling = key[:-len(".swift")] + "+SwiftUI.swift" if key.endswith(".swift") else ""
+            split = len(g["paths"]) > 1 or any(SPLIT_SUFFIX.match(p.rpartition("/")[2]) for p in g["paths"]) \
+                or sibling in tm
+            out.append({"key": key, "paths": g["paths"], "kinds": g["kinds"], "split": split})
+        return out
+
+    def _match(self, audits: dict[str, list[dict]]) -> None:
+        led = self.ledger
+        used: set[tuple[str, str]] = set()
+        for merge in self.merges:
+            for item in audits.get(merge, []):
+                covered = False
+                for p in item["paths"]:
+                    if (merge, p) in led.merge_notes:
+                        used.add((merge, p))
+                        covered = True
+                    if item["split"] and led.ahead.get(p) == merge:
+                        covered = True
+                if covered:
+                    self.noted += 1
+                else:
+                    self.unread.append((merge, item))
+        in_scope = set(self.merges)
+        for (merge, path), (n, _) in sorted(led.merge_notes.items(), key=lambda kv: kv[1][0]):
+            if (merge, path) in used:
+                continue
+            if merge not in in_scope:
+                self.problems.append(f"ledger line {n}: 'merge-note: {merge[:9]} {path}': {merge[:9]} is not a merge "
+                                     f"the guard reads (not in main:..HEAD, or inside a main-ahead PR)")
+            else:
+                self.problems.append(f"ledger line {n}: 'merge-note: {merge[:9]} {path}': the merge has no item at "
+                                     f"that path (drop the line)")
+
+    def summary(self) -> str:
+        items = self.noted + len(self.unread)
+        return (f"merges: {len(self.merges)} read ({self.from_cache} from the cache), {items} items: {self.noted} "
+                f"noted, {len(self.unread)} unread")
+
+    def describe(self, merge: str, item: dict) -> str:
+        parts = ", ".join(f"{p} ({KIND_TEXT.get(k, k)})" for p, k in zip(item["paths"], item["kinds"]))
+        split = " [split: one item]" if item["split"] and len(item["paths"]) > 1 else ""
+        return f"merge {merge[:9]} ({self.subjects.get(merge, '')[:60]}): {parts}{split}"
+
+    def todo(self) -> list[str]:
+        out = []
+        for merge, item in self.unread:
+            out.append(f"# {self.describe(merge, item)}")
+            out.append(f"merge-note: {merge[:9]} {item['paths'][0]}  #")
+        return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
@@ -429,6 +733,10 @@ def main() -> int:
     ap.add_argument("--ledger", action="store_true")
     ap.add_argument("--publishable", action="store_true")
     ap.add_argument("--main", help="main's ref in this clone, for the ledger (default: origin/main, else main)")
+    ap.add_argument("--merges", action=argparse.BooleanOptionalAction, default=True,
+                    help="--check also runs the merge guard over every merge in <ledger main:>..HEAD (default on; "
+                         "--no-merges only for a local build that is not shared)")
+    ap.add_argument("--no-merge-cache", action="store_true", help="recompute every merge (ignore the cache)")
     args = ap.parse_args()
     plan = Plan()
     text = plan.yaml()
@@ -443,11 +751,19 @@ def main() -> int:
         if args.ledger:
             for line in ledger.todo():
                 print(line)
+            if args.merges and not ledger.skipped:
+                guard = MergeGuard(ledger, use_cache=not args.no_merge_cache)
+                print(guard.summary())
+                for p in guard.problems:
+                    print(f"  problem: {p}")
+                for line in guard.todo():
+                    print(line)
         if args.publishable:
-            ok = not ledger.skipped and not ledger.problems and not ledger.pending and not ledger.ahead
+            ok = (not ledger.skipped and not ledger.problems and not ledger.pending and not ledger.ahead
+                  and not ledger.main_ahead)
             if not ok:
                 print("error: no twin-against-today number may be published: the ledger must have no problem, no "
-                      "'pending' and no 'twin-ahead' line", file=sys.stderr)
+                      "'pending', no 'twin-ahead' and no 'main-ahead' line ", file=sys.stderr)
             return 0 if ok else 1
         return 0
 
@@ -488,6 +804,17 @@ def main() -> int:
         if ledger.problems:
             print("error: the ledger is not current; `scripts/twin-sources.py --ledger` lists what it lacks",
                   file=sys.stderr)
+        if args.merges:
+            started = time.monotonic()
+            guard = MergeGuard(ledger, use_cache=not args.no_merge_cache)
+            print(f"{guard.summary()}; {time.monotonic() - started:.1f} s")
+            for p in guard.problems:
+                print(f"error: {p}", file=sys.stderr)
+                ok = False
+            for merge, item in guard.unread:
+                print(f"error: {guard.describe(merge, item)}: read it, then add 'merge-note: {merge[:9]} "
+                      f"{item['paths'][0]}  # why' (what was kept, or where it went)", file=sys.stderr)
+                ok = False
         if args.strict and ledger.pending:
             print(f"error: {len(ledger.pending)} main commits are 'pending' in the ledger (the parity gate)",
                   file=sys.stderr)
