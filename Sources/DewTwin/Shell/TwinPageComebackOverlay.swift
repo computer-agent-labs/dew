@@ -11,6 +11,11 @@ final class TwinPageComebackOverlay: NSView {
   let tab: BrowserTab
   private let picture = ComebackPictureNSView()
   private var observation: TwinObservation?
+  /// The page's picture while it fits the page (its address and cookie jar) and the page isn't stuck or crashed, its
+  /// phase, and the palette's background: read in its observation; `layout()` reads only these (port rule 1).
+  private var candidate: PageComeback?
+  private var phase: PageComeback.Phase?
+  private var background: NSColor = .windowBackgroundColor
 
   init(app: AppState, tab: BrowserTab) {
     self.app = app
@@ -20,13 +25,11 @@ final class TwinPageComebackOverlay: NSView {
     picture.touched = { [weak tab, weak app] in if let tab { app?.runtime.comebacks.pageTouched(tab) } }
     addSubview(picture)
     setAccessibilityElement(false)
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.tab.liveState.comeback?.phase
-      _ = self.tab.liveState.comeback.map { ObjectIdentifier($0) }
-      _ = self.tab.liveState.trouble
-      _ = self.app.palette.background
-    }, changed: { [weak self] _ in self?.refresh(animated: true) })
+    observation = TwinObservation(value: { [weak self] in self?.read() ?? TwinReads() }, changed: { [weak self] _ in
+      self?.take()
+      self?.refresh(animated: true)
+    })
+    take()
     refresh(animated: false)
   }
 
@@ -42,10 +45,27 @@ final class TwinPageComebackOverlay: NSView {
     super.removeFromSuperview()
   }
 
-  /// The picture that fits now, if any.
+  private func read() -> TwinReads {
+    var r = TwinReads()
+    let comeback = tab.liveState.comeback
+    r.same(comeback)
+    r.add(comeback?.phase)
+    r.add(tab.liveState.trouble)
+    r.add(comeback.map { app.runtime.comebacks.fits($0, tab) })
+    r.add(app.palette.background)
+    return r
+  }
+
+  private func take() {
+    let comeback = tab.liveState.comeback
+    candidate = comeback.flatMap { tab.liveState.trouble == nil && app.runtime.comebacks.fits($0, tab) ? $0 : nil }
+    phase = comeback?.phase
+    background = app.palette.background
+  }
+
+  /// The picture that fits now (also its width, within 2 pt), if any.
   private var fitting: PageComeback? {
-    guard let comeback = tab.liveState.comeback, tab.liveState.trouble == nil, app.runtime.comebacks.fits(comeback, tab),
-          abs(comeback.pointSize.width - bounds.width) <= 2 else { return nil }
+    guard let comeback = candidate, abs(comeback.pointSize.width - bounds.width) <= 2 else { return nil }
     return comeback
   }
 
@@ -56,9 +76,9 @@ final class TwinPageComebackOverlay: NSView {
       return
     }
     picture.isHidden = false
-    picture.show(comeback, backing: comeback.background?.nsColor ?? app.palette.background, sweeps: AnimationPolicy.app.enabled)
+    picture.show(comeback, backing: comeback.background?.nsColor ?? background, sweeps: AnimationPolicy.app.enabled)
     picture.wantsLayer = true
-    TwinLayerMotion.set(picture.layer!, "opacity", to: comeback.phase == .live ? 0 : 1,
+    TwinLayerMotion.set(picture.layer!, "opacity", to: phase == .live ? 0 : 1,
                         animation: animated ? AnimationPolicy.app(.easeOut(duration: 0.2)) : nil)
   }
 
