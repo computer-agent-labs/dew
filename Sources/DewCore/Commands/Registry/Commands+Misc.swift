@@ -3,7 +3,7 @@ import Foundation
 extension Commands {
   static var extensions: [CommandDefinition] {
     [
-      CommandDefinition(.favoriteExtensionsLauncher, row: { _ in
+      CommandDefinition(.favoriteExtensionsLauncher, fixedRow: {
         CommandRow(title: "Launch pinned extensions", icon: .symbol("puzzlepiece.extension.fill"), category: .extensions, keywords: "chrome plug-in", priority: .high)
       }) { inv in
         let active = inv.env.activeExtensions
@@ -16,14 +16,14 @@ extension Commands {
         }
       },
 
-      CommandDefinition(.toggleExtensionsManager, row: { _ in
+      CommandDefinition(.toggleExtensionsManager, fixedRow: {
         CommandRow(title: "Manage extensions", icon: .symbol("puzzlepiece.extension.fill"), category: .extensions, keywords: "chrome plug-in", priority: .medium)
       }) { inv in
         inv.context.toggleSideView(.extensions)
         if !inv.keyboardShortcut, inv.context.chrome.rightPanelShowing { inv.env.shortcutNudge(for: .toggleExtensionsManager) }
       },
 
-      CommandDefinition(.importUnpackedExtension, row: { _ in
+      CommandDefinition(.importUnpackedExtension, fixedRow: {
         CommandRow(title: "Install unpacked extensions", icon: .symbol("puzzlepiece.extension.fill"), category: .extensions,
                    keywords: "chrome plug-in custom unpackaged", priority: .high)
       }) { inv in inv.env.importUnpackedExtension() },
@@ -84,11 +84,11 @@ extension Commands {
         return CommandRow(title: "Toggle focus", icon: .symbol(icon), category: .advanced, priority: .low, fixedShortcut: Shortcut(";", .command))
       }) { inv in inv.env.toggleFocus() },
 
-      CommandDefinition(.clearTabs, row: { _ in
+      CommandDefinition(.clearTabs, fixedRow: {
         CommandRow(title: "Free active pages", icon: .symbol("bolt.fill"), category: .advanced, keywords: "clear RAM", priority: .low)
       }) { inv in inv.modals.present(.clearTabs, keyboardShortcut: inv.keyboardShortcut) },
 
-      CommandDefinition(.clearHistory, row: { _ in
+      CommandDefinition(.clearHistory, fixedRow: {
         CommandRow(title: "Clear history", icon: .symbol("trash.circle.fill"), category: .advanced, keywords: "reset", priority: .low)
       }) { inv in
         inv.modals.present(.sensitiveOperation(SensitiveOperation(
@@ -104,7 +104,7 @@ extension Commands {
                    category: .advanced, priority: .low)
       }) { inv in inv.context.toggleSideView(.downloadManager) },
 
-      CommandDefinition(.clearAllCookies, row: { _ in
+      CommandDefinition(.clearAllCookies, fixedRow: {
         CommandRow(title: "Clear all cookies", icon: .symbol("trash.circle.fill"), category: .advanced, keywords: "reset", priority: .low)
       }) { inv in
         inv.modals.present(.sensitiveOperation(SensitiveOperation(
@@ -113,11 +113,11 @@ extension Commands {
           keyboardShortcut: inv.keyboardShortcut)
       },
 
-      CommandDefinition(.checkForUpdates, row: { _ in
+      CommandDefinition(.checkForUpdates, fixedRow: {
         CommandRow(title: "Check for updates", icon: .symbol("icloud.and.arrow.down"), category: .advanced, priority: .low)
       }) { inv in inv.context.performBackendAction(.checkForUpdates) },
 
-      CommandDefinition(.mutePages, row: { _ in
+      CommandDefinition(.mutePages, fixedRow: {
         CommandRow(title: "Mute all pages currently playing audio", icon: .symbol("speaker.slash.fill"), category: .advanced,
                    keywords: "tab mute sound", priority: .low)
       }) { inv in
@@ -128,45 +128,45 @@ extension Commands {
 
   static var help: [CommandDefinition] {
     [
-      CommandDefinition(.openFeedbackForm, row: { _ in
+      CommandDefinition(.openFeedbackForm, fixedRow: {
         CommandRow(title: "Report a problem", subtitle: "tell the Dew team what went wrong", icon: .symbol("exclamationmark.bubble.fill"),
                    category: .help, keywords: "feedback send bug broken crash issue fix support customer", priority: .low)
       }) { inv in inv.modals.present(.report(ReportRequest(kind: .problem)), keyboardShortcut: inv.keyboardShortcut) },
 
-      CommandDefinition(.askHowTo, row: { _ in
+      CommandDefinition(.askHowTo, fixedRow: {
         CommandRow(title: "How do I…", subtitle: "ask Dew how to do anything in Dew", icon: .symbol("questionmark.bubble.fill"),
                    category: .help, keywords: "help how to where find setting shortcut ask dew question support", priority: .low)
       }) { inv in inv.context.performAIAction(.askHelp, tabID: inv.context.activeTabID) },
 
-      CommandDefinition(.suggestIdea, row: { _ in
+      CommandDefinition(.suggestIdea, fixedRow: {
         CommandRow(title: "Suggest an idea", subtitle: "tell the Dew team what you'd like", icon: .symbol("lightbulb.fill"),
                    category: .help, keywords: "feedback feature request wish idea", priority: .low)
       }) { inv in inv.modals.present(.report(ReportRequest(kind: .idea)), keyboardShortcut: inv.keyboardShortcut) },
 
-      CommandDefinition(.reportSlow, row: { _ in
+      CommandDefinition(.reportSlow, fixedRow: {
         CommandRow(title: "Dew is slow right now", subtitle: "catch what Dew is doing, and send it with a report", icon: .symbol("tortoise.fill"),
                    category: .help, keywords: "slow lag laggy hang hung freeze frozen beachball spinning sluggish report problem", priority: .low)
       }) { inv in inv.modals.present(.report(ReportRequest(kind: .problem, slow: true)), keyboardShortcut: inv.keyboardShortcut) },
 
-      CommandDefinition(.showReports, row: { _ in
+      CommandDefinition(.showReports, fixedRow: {
         CommandRow(title: "Your reports", subtitle: "what you've sent and the Dew team's answers", icon: .symbol("tray.full.fill"),
                    category: .help, keywords: "feedback problems ideas status answers tickets", priority: .low)
       }) { inv in inv.modals.present(.reports(code: nil), keyboardShortcut: inv.keyboardShortcut) },
 
-      CommandDefinition(.toggleCheatSheet, row: { _ in
+      CommandDefinition(.toggleCheatSheet, fixedRow: {
         CommandRow(title: "Shortcuts cheat sheet", icon: .symbol("keyboard"), category: .help, keywords: "keyboard", priority: .low)
       }) { inv in inv.context.toggleSideView(.cheatSheet) },
 
-      CommandDefinition(.restartWalkthrough, row: { _ in
+      CommandDefinition(.restartWalkthrough, fixedRow: {
         CommandRow(title: "Restart walkthrough", icon: .symbol("checklist"), category: .help,
                    keywords: "tutorial help getting started tour onboarding intro", priority: .low)
       }) { inv in inv.context.startWalkthrough() },
 
-      CommandDefinition(.endWalkthrough, row: { _ in
+      CommandDefinition(.endWalkthrough, fixedRow: {
         CommandRow(title: "End walkthrough", icon: .symbol("checklist"), category: .help, keywords: "tutorial help", priority: .low)
       }) { inv in inv.context.endWalkthrough() },
 
-      CommandDefinition(.showHelp, row: { _ in
+      CommandDefinition(.showHelp, fixedRow: {
         CommandRow(title: "Show help", icon: .symbol("questionmark"), category: .help, keywords: "problem how can’t", priority: .low)
       }) { inv in inv.modals.present(.help, keyboardShortcut: inv.keyboardShortcut) },
 
@@ -183,7 +183,7 @@ extension Commands {
 
   static var migration: [CommandDefinition] {
     func importCommand(_ id: CommandID, _ title: String, icon: String, keywords: String, modal: Modal, subtitle: String? = nil) -> CommandDefinition {
-      CommandDefinition(id, row: { _ in
+      CommandDefinition(id, fixedRow: {
         CommandRow(title: title, subtitle: subtitle, icon: .symbol(icon), category: .migration, keywords: keywords, priority: .low)
       }) { inv in inv.modals.present(modal, keyboardShortcut: inv.keyboardShortcut) }
     }
@@ -196,7 +196,7 @@ extension Commands {
       importCommand(.importHistory, "Import history", icon: "clock.arrow.circlepath", keywords: "\(migrationBrowsers) migrate", modal: .syncBrowserView(importTypes: [.history])),
       importCommand(.importExtensions, "Import extensions", icon: "puzzlepiece.extension.fill", keywords: "\(migrationBrowsers) migrate", modal: .syncBrowserView(importTypes: [.extensions])),
       importCommand(.importPages, "Import pages", icon: "macwindow", keywords: "\(migrationBrowsers) migrate tabs", modal: .syncBrowserView(importTypes: [.session])),
-      CommandDefinition(.resetAccount, persistedID: false, row: { _ in
+      CommandDefinition(.resetAccount, persistedID: false, fixedRow: {
         CommandRow(title: "Reset account", icon: .symbol("sun.and.horizon.fill"), category: .migration, keywords: "clear restart delete fresh", priority: .low)
       }) { inv in
         inv.modals.present(.sensitiveOperation(SensitiveOperation(
@@ -211,7 +211,7 @@ extension Commands {
 
   static var passwords: [CommandDefinition] {
     [
-      CommandDefinition(.openPasswordManager, row: { _ in
+      CommandDefinition(.openPasswordManager, fixedRow: {
         CommandRow(title: "Show password manager", icon: .symbol("key.fill"), category: .passwordsCredentials, keywords: "autofill", priority: .medium)
       }) { inv in
         if let id = inv.env.extensions?.defaultPasswordManagerExtensionID {
@@ -222,7 +222,7 @@ extension Commands {
         }
       },
 
-      CommandDefinition(.viewDewPasswords, row: { _ in
+      CommandDefinition(.viewDewPasswords, fixedRow: {
         CommandRow(title: "View Dew Keychain passwords", subtitle: "(Dew)", icon: .symbol("key.icloud.fill"), category: .passwordsCredentials,
                    keywords: "password manager autofill", priority: .medium)
       }) { inv in
@@ -230,7 +230,7 @@ extension Commands {
         inv.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: inv.keyboardShortcut)
       },
 
-      CommandDefinition(.viewSavedAddresses, row: { _ in
+      CommandDefinition(.viewSavedAddresses, fixedRow: {
         CommandRow(title: "Show saved addresses", icon: .symbol("house.fill"), category: .passwordsCredentials,
                    keywords: "autofill address contact shipping billing phone email", priority: .low)
       }) { inv in
@@ -238,12 +238,12 @@ extension Commands {
         inv.modals.present(.accountPreferences(.passwordManager), keyboardShortcut: inv.keyboardShortcut)
       },
 
-      CommandDefinition(.addNewCreditCard, row: { _ in
+      CommandDefinition(.addNewCreditCard, fixedRow: {
         CommandRow(title: "Add new card details", icon: .symbol("creditcard.fill"), category: .passwordsCredentials,
                    keywords: "credit debit payment autofill", priority: .low)
       }) { inv in inv.modals.present(.addNewCreditCard, keyboardShortcut: inv.keyboardShortcut) },
 
-      CommandDefinition(.viewCardCredentials, row: { _ in
+      CommandDefinition(.viewCardCredentials, fixedRow: {
         CommandRow(title: "View card details", icon: .symbol("creditcard.and.123"), category: .passwordsCredentials,
                    keywords: "credit debit payment modify autofill", priority: .low)
       }) { inv in inv.modals.present(.viewCardCredentials(action: .copy), keyboardShortcut: inv.keyboardShortcut) },
@@ -252,32 +252,32 @@ extension Commands {
 
   static var settings: [CommandDefinition] {
     [
-      CommandDefinition(.accountPreferences, row: { _ in
+      CommandDefinition(.accountPreferences, fixedRow: {
         CommandRow(title: "Dew Settings", icon: .symbol("gearshape.fill"), category: .settingsPrivacy,
                    keywords: "settings preferences customize shortcuts credits account", priority: .low)
       }) { inv in
         if case .accountPreferences = inv.modals.modal { inv.modals.dismiss() } else { inv.modals.present(.accountPreferences(nil), keyboardShortcut: inv.keyboardShortcut) }
       },
 
-      CommandDefinition(.setDefaultBrowser, row: { _ in
+      CommandDefinition(.setDefaultBrowser, fixedRow: {
         CommandRow(title: "Set Dew as default browser", icon: .symbol("star.fill"), category: .settingsPrivacy, keywords: "settings preferences", priority: .low)
       }) { inv in
         let context = inv.context
         Task { @MainActor in _ = await context.makeDefaultBrowser() }
       },
 
-      CommandDefinition(.showWebsiteSettings, row: { _ in
+      CommandDefinition(.showWebsiteSettings, fixedRow: {
         CommandRow(title: "Website settings", icon: .symbol("doc.badge.gearshape.fill"), category: .settingsPrivacy, keywords: "settings preferences", priority: .low)
       }) { inv in inv.modals.present(.preferencesList, keyboardShortcut: inv.keyboardShortcut) },
 
       // No priority, so the commands it's named like keep leading: the cheat sheet for "shortcuts", Dew Settings for
       // "settings".
-      CommandDefinition(.showShortcutsSettings, row: { _ in
+      CommandDefinition(.showShortcutsSettings, fixedRow: {
         CommandRow(title: "Shortcuts settings", subtitle: "change the keys of any command", icon: .symbol("keyboard"), category: .settingsPrivacy,
                    keywords: "preferences keyboard keys hotkeys remap change customize bindings")
       }) { inv in inv.modals.present(.accountPreferences(.shortcuts), keyboardShortcut: inv.keyboardShortcut) },
 
-      CommandDefinition(.showSiteSearchSettings, row: { _ in
+      CommandDefinition(.showSiteSearchSettings, fixedRow: {
         CommandRow(title: "Site Search settings", subtitle: "keywords that search one site", icon: .symbol("text.magnifyingglass"),
                    category: .settingsPrivacy, keywords: "preferences keyword keywords shortcuts engines custom tab", priority: .low)
       }) { inv in inv.modals.present(.accountPreferences(.siteSearch), keyboardShortcut: inv.keyboardShortcut) },
@@ -298,12 +298,12 @@ extension Commands {
         library.setAllTweaksOff(!library.tweaksAllOff)
       },
 
-      CommandDefinition(.changePasswordManager, row: { _ in
+      CommandDefinition(.changePasswordManager, fixedRow: {
         CommandRow(title: "Change password manager", icon: .symbol("key.fill"), category: .passwordsCredentials,
                    keywords: "set default icloud autofill", priority: .low)
       }) { inv in inv.modals.present(.chooseDefaultPasswordManager(source: .commandLine), keyboardShortcut: inv.keyboardShortcut) },
 
-      CommandDefinition(.changeAdBlocker, row: { _ in
+      CommandDefinition(.changeAdBlocker, fixedRow: {
         CommandRow(title: "Change ad blocker", icon: .symbol("shield.checkerboard"), category: .settingsPrivacy, keywords: "set default adblock ublock", priority: .low)
       }) { inv in inv.modals.present(.chooseDefaultAdBlocker(source: .commandLine), keyboardShortcut: inv.keyboardShortcut) },
 
@@ -323,7 +323,7 @@ extension Commands {
                           category: .settingsPrivacy, keywords: "settings preferences", priority: .low)
       }) { inv in inv.modals.present(.autoSyncPreferences, keyboardShortcut: inv.keyboardShortcut) },
 
-      CommandDefinition(.showAccountInformation, row: { _ in
+      CommandDefinition(.showAccountInformation, fixedRow: {
         CommandRow(title: "Account information", icon: .symbol("person.crop.square.filled.and.at.rectangle.fill"), category: .settingsPrivacy,
                    keywords: "settings preferences profile membership manage subscription plan payment card", priority: .low)
       }) { inv in inv.modals.present(.profileView, keyboardShortcut: inv.keyboardShortcut) },
@@ -350,7 +350,7 @@ extension Commands {
                    category: .settingsPrivacy, keywords: "settings preferences", priority: .low)
       }) { inv in inv.modals.present(.changeSearchEngine, keyboardShortcut: inv.keyboardShortcut) },
 
-      CommandDefinition(.manageWebsiteData, persistedID: false, row: { _ in
+      CommandDefinition(.manageWebsiteData, persistedID: false, fixedRow: {
         CommandRow(title: "Manage website data", icon: .symbol("magnifyingglass.circle.fill"), category: .settingsPrivacy,
                    keywords: "settings preferences cache cookies database clear storage", priority: .low)
       }) { inv in inv.modals.present(.accountPreferences(.websiteSettings(.manageWebsiteData)), keyboardShortcut: inv.keyboardShortcut) },
@@ -372,11 +372,11 @@ extension Commands {
       preferenceToggle(.toggleShowLinksOnHover, "Preview URL when hovering Links", icon: "link", pref: .showLinksOnHover, category: .advanced,
                        keywords: "cmd preferences"),
 
-      CommandDefinition(.openPrivacyPolicy, row: { _ in
+      CommandDefinition(.openPrivacyPolicy, fixedRow: {
         CommandRow(title: "Privacy policy", icon: .symbol("newspaper"), category: .settingsPrivacy, keywords: "settings", priority: .low)
       }) { inv in inv.context.createTab(url: DewURLs.privacyPolicy, options: TabOpenOptions()) },
 
-      CommandDefinition(.logOut, row: { _ in
+      CommandDefinition(.logOut, fixedRow: {
         CommandRow(title: "Log out", icon: .symbol("lock.circle.fill"), category: .settingsPrivacy, keywords: "settings preferences logout", priority: .low)
       }) { inv in inv.context.performBackendAction(.logOut) },
 
@@ -392,7 +392,7 @@ extension Commands {
                    keywords: "settings preferences nudges notifications hints tips", priority: .low)
       }) { inv in inv.context.setBoolPreference(.enableNudges, !inv.context.boolPreference(.enableNudges)) },
 
-      CommandDefinition(.resetNudges, row: { _ in
+      CommandDefinition(.resetNudges, fixedRow: {
         CommandRow(title: "Reset tips", icon: .symbol("note.text"), category: .settingsPrivacy,
                    keywords: "settings preferences nudges notifications hints tips", priority: .low)
       }) { inv in inv.context.performBackendAction(.resetNudges) },
@@ -414,13 +414,13 @@ extension Commands {
                    fixedShortcut: env.shortcuts.hintShortcut(for: .createWorkspace))
       }) { inv in inv.env.run(.createWorkspace, keyboardShortcut: inv.keyboardShortcut) },
 
-      CommandDefinition(.newDocsCreateEmptyPage, row: { _ in
+      CommandDefinition(.newDocsCreateEmptyPage, fixedRow: {
         CommandRow(title: "New empty page", icon: .symbol("doc"), category: .webAppActions, keywords: "new create document dew tab")
       }) { inv in inv.context.createTab(url: URL(string: "about:blank")!, options: TabOpenOptions()) },
     ]
     for inSide in [false, true] {
       for command in QuickCreateCommand.allCases {
-        list.append(CommandDefinition(.quickCreate(command, inSide: inSide), persistedID: false, row: { _ in
+        list.append(CommandDefinition(.quickCreate(command, inSide: inSide), persistedID: false, fixedRow: {
           CommandRow(title: command.commandTitle, subtitle: inSide ? "in a Side Page" : nil, icon: command.icon,
                      newFeature: inSide ? false : command.newFeature, shiftOption: inSide, category: .webAppActions,
                      keywords: (["new create document", command.category.rawValue] + [command.extraKeywords].compactMap { $0 })
@@ -428,7 +428,7 @@ extension Commands {
         }) { inv in inv.context.createTab(url: command.url, options: TabOpenOptions(inSide: inSide)) })
       }
     }
-    list.append(CommandDefinition(.lazySearchNewDocs, row: { _ in
+    list.append(CommandDefinition(.lazySearchNewDocs, fixedRow: {
       CommandRow(title: "Show quick actions", icon: .symbol("magnifyingglass"), category: .advanced, priority: .high)
     }) { inv in
       if inv.modals.modal?.isLazySearch == true {
