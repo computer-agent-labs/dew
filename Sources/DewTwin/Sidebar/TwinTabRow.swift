@@ -403,6 +403,9 @@ final class TwinTabRow: NSView {
   func show(_ tab: BrowserTab, section: TabListSection, isSubTab: Bool) {
     guard tab !== self.tab || section != self.section || isSubTab != self.isSubTab else { return }
     if tab !== self.tab, app.sidebar.pageButtonHoverID == self.tab.id { app.sidebar.pageButtonHoverID = nil }
+    // Another page in a reused cell takes its new row with animations off (`.transaction(value: row.id)`): nothing it shows
+    // may move from the last page's look (its actions, load fill, caret, title's brightness, press) to this one's.
+    if tab !== self.tab { forgetShownState() }
     self.tab = tab
     self.section = section
     self.isSubTab = isSubTab
@@ -421,6 +424,20 @@ final class TwinTabRow: NSView {
     shownFace = nil
     tagActions()
     observe()
+  }
+
+  /// What the row last drew, which its next layout animates from: gone, so the next one is drawn as it is, at once.
+  private func forgetShownState() {
+    shownActions = [:]
+    for work in actionHides.values { work.cancel() }
+    actionHides = [:]
+    lastProgress = nil
+    lastPill = nil
+    caretOpen = nil
+    titleBrightness = nil
+    pressRelease?.cancel()
+    pressRelease = nil
+    if pressed { setPressed(false, animation: nil) }
   }
 
   /// Today's E2E frames for the hover's actions (`e2eFrame("tabRow.<action>.<id>")`).
@@ -539,6 +556,8 @@ final class TwinTabRow: NSView {
     /// Dragged in the list (never shown as a page, its place a dashed outline), and lit where it lands.
     var dragged = false
     var dragLit = false
+    /// The dragged row in a slot: the slot's depth (`draggedIsSubTab`), nil otherwise (the list's).
+    var slotSubTab: Bool?
     /// `TabRowIcon.showActive`.
     var faviconActive = true
     var renaming = false
@@ -611,6 +630,7 @@ final class TwinTabRow: NSView {
       sideSection = row.section == .side
       self.dragged = dragged
       dragLit = dragged && app.sidebar.tabDrag?.draggedPosition != nil
+      slotSubTab = dragLit ? app.sidebar.tabDrag?.draggedIsSubTab : nil
       let notLoaded = tab.liveState.loadState == .notLoaded
       faviconActive = !app.preferences.onlyColorLoadedTabIcons || highlighted || (!notLoaded && !tab.isNativePage)
       renaming = app.sidebar.renamingTabID == tab.id
@@ -643,6 +663,8 @@ final class TwinTabRow: NSView {
   }
 
   private var shown = Shown()
+  /// The depth it draws at: a dragged row in a slot, the slot's (`TabRowCell`'s `isSub`); else the list's.
+  private var shownIsSubTab: Bool { shown.slotSubTab ?? isSubTab }
 
   // MARK: State (TabRowView's)
 
@@ -677,7 +699,9 @@ final class TwinTabRow: NSView {
     defer { TwinLaunchTally.end("tabRow.layout", launchTally) }
     super.layout()
     let appearance = effectiveAppearance
-    let leading: CGFloat = isSubTab ? Metrics.leftIconWidth + Metrics.tabPadding : 0
+    // A dragged row in a slot takes the slot's depth.
+    let subTab = shownIsSubTab
+    let leading: CGFloat = subTab ? Metrics.leftIconWidth + Metrics.tabPadding : 0
     // The pill: 2 pt inside the 40 pt row, 36 pt tall.
     let pillRect = CGRect(x: leading, y: 2, width: max(0, bounds.width - leading), height: Metrics.tabPillHeight)
     fill.frame = bounds
@@ -828,8 +852,8 @@ final class TwinTabRow: NSView {
   /// the middle column, then the middle two of the row below and, while the row is the active one, a third; the accent
   /// (opaque) when active, else primary; 35 % unless active or hovered.
   private func layoutSubTabDots(appearance: NSAppearance) {
-    subTabDots.isHidden = !isSubTab
-    guard isSubTab else { return }
+    subTabDots.isHidden = !shownIsSubTab
+    guard shownIsSubTab else { return }
     let active = shown.activeInList
     let origin = CGPoint(x: Metrics.tabPadding + (Metrics.leftIconWidth - 18) / 2, y: (bounds.height - 18) / 2)
     let path = CGMutablePath()
