@@ -337,10 +337,18 @@ struct WorkspaceListView: View {
   }
 }
 
+/// The two buttons in the sidebar's bottom corners with the workspace row on (All workspaces, the "+" with its create
+/// menu): a quarter bigger than the row's 28 pt cells (2026-11-15), their chips' corners with them.
+enum SidebarCornerButton {
+  static let scale: CGFloat = 1.25
+  static let cell: CGFloat = WorkspaceRowSlots.cell * scale
+  static let radius: CGFloat = WorkspaceRowSlots.cellRadius * scale
+}
+
 /// The workspace column's last tile: opens the Workspaces sheet (`WorkspaceOverviewModalView`). Quiet at rest as "+" is,
 /// on the frame's hover chip under the pointer and while the sheet is up.
 struct AllWorkspacesButton: View {
-  /// The workspace row's size (its tiles' 28 pt cell) in the sidebar's bottom-left corner; else a workspace tile's.
+  /// In the sidebar's bottom-left corner (`SidebarCornerButton`); else a workspace tile's size.
   var compact = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
@@ -354,16 +362,16 @@ struct AllWorkspacesButton: View {
       app.commandSystem?.env.run(.showAllWorkspaces)
     } label: {
       ZStack {
-        RoundedRectangle(cornerRadius: compact ? WorkspaceRowSlots.cellRadius : 10, style: .continuous)
+        RoundedRectangle(cornerRadius: compact ? SidebarCornerButton.radius : 10, style: .continuous)
           .foregroundColor(palette.frameHighlight)
           .opacity(lit ? 1 : 0)
         // A box stuffed with pages, its lid up on the pile (2026-11-14): lit, the lid lifts and the pages hop.
-        ClutterBoxGlyph(open: lit, size: compact ? 20 : 22)
+        ClutterBoxGlyph(open: lit, size: compact ? 20 * SidebarCornerButton.scale : 22)
           .foregroundStyle(.secondary)
           .opacity(lit ? 1 : 0.5)
       }
-      .frame(width: compact ? WorkspaceRowSlots.cell : Metrics.workspaceTileSize,
-             height: compact ? WorkspaceRowSlots.cell : Metrics.workspaceTileSize)
+      .frame(width: compact ? SidebarCornerButton.cell : Metrics.workspaceTileSize,
+             height: compact ? SidebarCornerButton.cell : Metrics.workspaceTileSize)
       // The whole tile takes the click (its chip is clear at rest), as a workspace's tile does.
       .contentShape(Rectangle())
     }

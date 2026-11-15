@@ -26,6 +26,12 @@ final class DewMenuEntryTests: XCTestCase {
     ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { all(type, in: $0) }
   }
 
+  /// The views under `view`, by class, for a failure's message.
+  private func tree(_ view: NSView, _ depth: Int = 0) -> String {
+    ([String(repeating: "  ", count: depth) + String(describing: type(of: view))] + view.subviews.map { tree($0, depth + 1) })
+      .joined(separator: "\n")
+  }
+
   private func found(_ match: DewMenuEntry.Match, file: StaticString = #filePath, line: UInt = #line) -> (DewMenuEntry, String)? {
     guard case .found(let entry, let path) = match else { XCTFail("not found: \(match)", file: file, line: line); return nil }
     return (entry, path.joined(separator: " › "))
@@ -110,7 +116,9 @@ final class DewMenuEntryTests: XCTestCase {
     XCTAssertFalse(DewMenuEntry.isSwiftUI(NSPopUpButton.self))
   }
 
-  /// SwiftUI fills a `.borderlessButton` menu only as it opens: read the way its click would, without opening it.
+  /// SwiftUI fills a `.borderlessButton` menu only as it opens: read the way its click would, without opening it. A
+  /// `DewPicker` is read through the window as `dew ui click` finds it: an AppKit pop-up button up to macOS 26, its mark
+  /// from 27, where SwiftUI draws a menu `Picker` itself.
   func testASwiftUIPullDownAndPickerAreReadAndPicked() async throws {
     var picked: [String] = []
     var selection = 1
@@ -123,16 +131,18 @@ final class DewMenuEntryTests: XCTestCase {
         Section("More") { Button("Duplicate") { picked.append("duplicate") } }
       } label: { Image(systemName: "ellipsis") }
         .menuStyle(.borderlessButton)
-      Picker("Size", selection: Binding(get: { selection }, set: { selection = $0 })) {
-        Text("Small").tag(0); Text("Medium").tag(1); Text("Large").tag(2)
-      }
+      DewPicker("Size", selection: Binding(get: { selection }, set: { selection = $0 }),
+                choices: [DewChoice("Small", 0), DewChoice("Medium", 1), DewChoice("Large", 2)])
     })
     let window = window(host)
     try await Task.sleep(for: .milliseconds(200))
     let buttons = all(NSPopUpButton.self, in: host)
-    let pullDown = try XCTUnwrap(buttons.first(where: \.pullsDown))
+    let drawn = tree(host)
+    let pullDown = try XCTUnwrap(buttons.first(where: \.pullsDown), "the Menu, in \(drawn)")
     XCTAssertNotNil(DewMenuEntry.swiftUIFiller(of: pullDown, menu: pullDown.menu!), "SwiftUI's coordinator, with the method it had")
-    XCTAssertNil(DewMenuEntry.swiftUIFiller(of: try XCTUnwrap(buttons.first { !$0.pullsDown }), menu: NSMenu()), "a Picker's isn't asked")
+    if let picker = buttons.first(where: { !$0.pullsDown }) {
+      XCTAssertNil(DewMenuEntry.swiftUIFiller(of: picker, menu: NSMenu()), "a Picker's isn't asked")
+    }
     let entries = DewMenuEntry.entries(of: pullDown)
     XCTAssertEqual(entries.map(\.title), ["Mark as done", "Free (unload)", "Move to…", "Duplicate"],
                    "its items, a section's in line, no title or divider")
@@ -148,12 +158,33 @@ final class DewMenuEntryTests: XCTestCase {
     let frame = pullDown.convert(pullDown.bounds, to: nil)
     XCTAssertEqual(DewBackgroundMenus.items(at: NSPoint(x: frame.midX, y: frame.midY), in: window)?.count, 4)
 
-    let picker = try XCTUnwrap(buttons.first { !$0.pullsDown })
-    let sizes = DewMenuEntry.entries(of: picker)
+    let mark = try XCTUnwrap(all(MenuControlProbeView.self, in: host).first, "the Picker's mark, in \(drawn)")
+    let picker = mark.convert(mark.bounds, to: nil)
+    let sizes = try XCTUnwrap(DewBackgroundMenus.items(at: NSPoint(x: picker.midX, y: picker.midY), in: window), "the Picker, in \(drawn)")
     XCTAssertEqual(sizes.map(\.title), ["Small", "Medium", "Large"])
     XCTAssertEqual(sizes.map(\.checked), [false, true, false])
     sizes[2].pick()
     XCTAssertEqual(selection, 2, "the Picker's selection")
+  }
+
+  /// A `DewPicker`'s list: its choices in their groups and dividers, the selected one checked; a pick sets the selection.
+  func testAPickersChoicesAreListedAsItsMenu() {
+    var selection = "b"
+    let binding = Binding(get: { selection }, set: { selection = $0 })
+    let items = DewChoice.items([
+      DewChoice("Ask", "ask"),
+      DewChoice("A", "a", section: "Open"), DewChoice("B", "b", section: "Open"),
+      DewChoice("C", "c", section: "Closed"),
+      DewChoice("Other…", "other", dividerBefore: true),
+    ], selection: binding)
+    let entries = DewMenuEntry.entries(items)
+    XCTAssertEqual(entries.map(\.title), ["Ask", "A", "B", "C", "Other…"], "a section's in line, no title or divider")
+    XCTAssertEqual(entries.map(\.checked), [false, false, true, false, false])
+    XCTAssertEqual(items.count, 5, "Ask, two sections, a divider and Other…")
+    guard let (c, path) = found(DewMenuEntry.find("C", in: entries)) else { return }
+    XCTAssertEqual(path, "C")
+    c.pick()
+    XCTAssertEqual(selection, "c")
   }
 
   /// A `.button`-style menu: its items come from the list it's drawn from, given to `.opensMenu(_:)`.
