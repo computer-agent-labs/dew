@@ -235,15 +235,18 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
       .init(google, 26), .init(apple, 9), .init(TwinSignInOrDivider(), 9 + 2), .init(field, 9 + 2),
     ]
     // What's under way, what went wrong, or why the account was signed out: 14 pt under the email (over the space below).
-    let status: TwinTextRow?
+    let status: NSView?
     if providers.isWorking {
-      status = TwinTextRow(providers.isWaitingForSafari ? "Finish signing in with Apple in Safari…" : providers.appleWebView != nil
-                             ? "Finish signing in with Apple…" : "Waiting for Google…", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
+      // `HStack(spacing: 10) { LoadingEllipsisText(…); Button("Cancel") }`: the dots tick, Cancel beside the words.
+      let cancel = TwinSignInLink(title: "Cancel") { [weak self] in self?.providers.cancel() }
+      cancel.tagE2E("signin.cancelProvider")
+      status = TwinSignInLoadingRow(providers.isWaitingForSafari ? "Finish signing in with Apple in Safari" : providers.appleWebView != nil
+                                      ? "Finish signing in with Apple" : "Waiting for Google", cancel: cancel)
     } else {
       switch account.signInStep {
-      case .working: status = TwinTextRow("Signing in…", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
+      case .working: status = TwinSignInLoadingRow("Signing in")
       case .failed(let message):
-        status = TwinTextRow("⚠︎ \(message)", font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }
+        status = TwinSignInModalLabel(message, font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }
       default:
         status = account.signedOutReason.map {
           TwinTextRow($0, font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor).with { E2EViewFramesTwin.tag($0, "signin.reason") }
@@ -251,11 +254,6 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
       }
     }
     if let status { rows.append(.init(status, 14, overlay: true)) }
-    if providers.isWorking {
-      let cancel = TwinSignInLink(title: "Cancel") { [weak self] in self?.providers.cancel() }
-      cancel.tagE2E("signin.cancelProvider")
-      rows.append(.init(cancel, 4, overlay: true))
-    }
     return TwinSignInColumn(rows: rows)
   }
 
@@ -277,9 +275,9 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     let complete = code.value.filter(\.isNumber).count == 6
     rows.append(.init(TwinSignInFieldRow(field: code, buttonID: "signin.codeSubmit", disabled: !complete) { [weak self] in self?.submitCode(account) }, 20))
     if account.isSubmittingCode {
-      rows.append(.init(TwinTextRow("Signing in…", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor), 8))
+      rows.append(.init(TwinSignInLoadingRow("Signing in"), 8))
     } else if let error = account.codeError {
-      rows.append(.init(TwinTextRow("⚠︎ \(error)", font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }, 8))
+      rows.append(.init(TwinSignInModalLabel(error, font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }, 8))
     } else if account.codeResent {
       rows.append(.init(TwinTextRow("We sent a new code.", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
         .with { E2EViewFramesTwin.tag($0, "signin.codeResent") }, 8))
@@ -340,9 +338,9 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
       self?.submitName(account)
     }, 20))
     if account.isSavingName {
-      rows.append(.init(TwinTextRow("Saving…", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor), 8))
+      rows.append(.init(TwinSignInLoadingRow("Saving"), 8))
     } else if let error = account.nameError {
-      rows.append(.init(TwinTextRow("⚠︎ \(error)", font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }, 8))
+      rows.append(.init(TwinSignInModalLabel(error, font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }, 8))
     }
     let skip = TwinSignInLink(title: "Skip") { [weak self] in
       account.skipName()
@@ -1270,6 +1268,49 @@ final class TwinSignInOrDivider: NSView, TwinListRow {
       line.frame = CGRect(x: k == 0 ? 0 : bounds.width - lw, y: bounds.height / 2, width: lw, height: 1)
       line.backgroundColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
     }
+  }
+}
+
+/// `Label(message, systemImage: "exclamationmark.triangle.fill")` in the alert colour: the card's error lines.
+extension TwinSignInModalLabel: TwinListRow {
+  func height(width: CGFloat) -> CGFloat { size(for: width).height }
+}
+
+/// `LoadingEllipsisText` at 12.5 pt in grey (a dot more every 0.4 s, up to three: the modal's `TwinSignInModalLoading`),
+/// and a link 10 pt after the words when given (`HStack(spacing: 10)`, centred on each other: it moves with the dots, as
+/// today's does). A new dot lays out only this row.
+@MainActor
+final class TwinSignInLoadingRow: NSView, TwinListRow {
+  private let loading: TwinSignInModalLoading
+  private let cancel: TwinSignInLink?
+  private static let gap: CGFloat = 10
+
+  init(_ text: String, cancel: TwinSignInLink? = nil) {
+    loading = TwinSignInModalLoading(text: text, font: .systemFont(ofSize: 12.5))
+    self.cancel = cancel
+    super.init(frame: .zero)
+    addSubview(loading)
+    if let cancel { addSubview(cancel) }
+    loading.relayoutsUpTo = { $0 is TwinSignInLoadingRow }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func height(width: CGFloat) -> CGFloat {
+    max(loading.size(for: width).height, cancel?.height(width: width) ?? 0)
+  }
+
+  override func layout() {
+    super.layout()
+    let l = loading.size(for: bounds.width)
+    loading.frame = CGRect(x: 0, y: (bounds.height - l.height) / 2, width: l.width, height: l.height)
+    guard let cancel else { return }
+    let c = cancel.fittingSize
+    let ch = cancel.height(width: c.width)
+    cancel.frame = CGRect(x: l.width + Self.gap, y: (bounds.height - ch) / 2, width: c.width, height: ch)
   }
 }
 

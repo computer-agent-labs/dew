@@ -18,7 +18,7 @@ import DewCore
 ///
 /// Nothing costly at rest: while cards move the shadows are cast from what's drawn, today's way (an
 /// offscreen pass each); once every motion has ended they're cast from `shadowPath`s, the cards' and Clear all's shapes
-/// (`rest`), and with no toasts the shadow views are hidden.
+/// split by how opaque the stack is there (`rest`), and with no toasts the shadow views are hidden.
 @MainActor
 final class TwinToasts: NSView {
   private let app: AppState
@@ -26,6 +26,9 @@ final class TwinToasts: NSView {
   /// `ToastStack`'s shadows, outside the clip: each wraps the one before (r20 innermost), as `.shadow` after `.shadow`.
   private let shadows = [FlippedView(), FlippedView(), FlippedView()]
   private static let shadowSpecs: [(opacity: Float, radius: CGFloat)] = [(0.05, 20), (0.06, 10), (0.18, 2)]
+  /// At rest, per shadow view: a layer for each part of the stack drawn less than fully opaque (an older card's strip,
+  /// 95 % or 90 %), casting that shadow at that part's opacity; hidden while things move and with none such.
+  private var partShadows: [[CALayer]] = [[], [], []]
   /// When the last motion started ends (media time): the shadows go onto paths then.
   private var restAt: CFTimeInterval = 0
   private var restWork: DispatchWorkItem?
@@ -302,7 +305,7 @@ final class TwinToasts: NSView {
   private func holdShadows(for duration: Double) {
     let now = CACurrentMediaTime()
     if duration > 0 {
-      setShadowPaths { _ in nil }
+      setShadowPaths { _ in [] }
       restAt = max(restAt, now + duration)
     }
     restWork?.cancel()
@@ -314,42 +317,68 @@ final class TwinToasts: NSView {
   }
 
   /// At rest. No toasts: the shadow views (and the clip, off the window by now) are hidden, so there's no shadow work. On a
-  /// solid frame each shadow is cast from a path, the cards' and Clear all's shapes as they rest, so there's no offscreen
-  /// pass; on glass there's none (the cards cast their own).
+  /// solid frame each shadow is cast from paths, so there's no offscreen pass: the parts of the stack drawn fully opaque
+  /// on the view's own layer, each part drawn less so (an older card's strip above the next, at 95 % or 90 %, over what's
+  /// behind it) on a layer of its own at that much of the shadow's opacity, as today's shadow of the drawn stack has it.
+  /// On glass there's none (the cards cast their own).
   ///
-  /// Off today's by a hair: a path shadow doesn't take an older card's 95 % / 90 % opacity (its shadow is that much
-  /// stronger above the stack), and an outer shadow no longer shadows the inner ones (under 1 % black).
+  /// Off today's by a hair: an outer shadow no longer shadows the inner ones (under 1 % black), and where two parts'
+  /// shadows meet they lay over each other instead of adding (under 1 %, and only within a shadow's radius of the seam).
   private func rest() {
     restWork = nil
     if toasts.isEmpty {
       for view in shadows { view.layer?.shadowOpacity = 0 }
-      setShadowPaths { _ in nil }
+      setShadowPaths { _ in [] }
       shadows.last?.isHidden = true
       return
     }
     guard !colors.glassFrame else {
-      setShadowPaths { _ in nil }
+      setShadowPaths { _ in [] }
       return
     }
-    setShadowPaths { [self] view in restingShapes(in: view) }
+    setShadowPaths { [self] view in restingParts(in: view) }
   }
 
-  private func setShadowPaths(_ path: (NSView) -> CGPath?) {
-    for view in shadows {
+  /// Each shadow view's paths: the fully opaque part on its own layer, the rest on its part layers (none: no shadow work).
+  private func setShadowPaths(_ parts: (NSView) -> [(path: CGPath, opacity: CGFloat)]) {
+    for (index, view) in shadows.enumerated() {
       guard let layer = view.layer else { continue }
-      let new = path(view)
-      guard layer.shadowPath != new else { continue }
+      let all = parts(view)
+      let solid = all.first(where: { $0.opacity >= 1 })?.path
+      let faint = all.filter { $0.opacity < 1 }
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      layer.shadowPath = new
+      if layer.shadowPath != solid { layer.shadowPath = solid }
+      while partShadows[index].count < faint.count {
+        let part = CALayer()
+        part.actions = ["shadowOpacity": NSNull(), "shadowPath": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+        part.shadowColor = NSColor.black.cgColor
+        part.shadowOffset = .zero
+        part.shadowRadius = Self.shadowSpecs[index].radius
+        // Under the stack (the view's subviews draw over its layer's sublayers anyway).
+        layer.insertSublayer(part, at: 0)
+        partShadows[index].append(part)
+      }
+      for (slot, part) in partShadows[index].enumerated() {
+        guard slot < faint.count else {
+          part.isHidden = true
+          part.shadowPath = nil
+          continue
+        }
+        part.frame = layer.bounds
+        part.shadowPath = faint[slot].path
+        part.shadowOpacity = layer.shadowOpacity * Float(faint[slot].opacity)
+        part.isHidden = false
+      }
       CATransaction.commit()
     }
   }
 
-  /// What the clip shows at rest, in `view`'s layer: each card still showing (scaled from its top edge, its corners with
-  /// it) and Clear all's capsule while it shows, cut by the clip. Added as subpaths, which fill as their union.
-  private func restingShapes(in view: NSView) -> CGPath {
-    let path = CGMutablePath()
+  /// What the clip shows at rest, in `view`'s layer, cut by the clip, split by how opaque it's drawn there: each card still
+  /// showing (scaled from its top edge, its corners with it) at its opacity over the cards behind it (newer cards over
+  /// older), and Clear all's capsule while it shows. One path per opacity, its parts not overlapping.
+  private func restingParts(in view: NSView) -> [(path: CGPath, opacity: CGFloat)] {
+    var shapes: [(path: CGPath, opacity: CGFloat)] = []
     let clipRect = clip.convert(clip.bounds, to: view)
     // A flipped view's layer may still be bottom-up: the path goes in the layer's own coordinates.
     let flip = !(view.layer?.contentsAreFlipped() ?? true)
@@ -358,23 +387,62 @@ final class TwinToasts: NSView {
       guard flip, !cut.isNull else { return cut }
       return CGRect(x: cut.minX, y: view.bounds.height - cut.maxY, width: cut.width, height: cut.height)
     }
-    for toast in toasts {
-      guard let card = cards[toast.id], (card.layer?.opacity ?? 0) > 0 else { continue }
+    // Front to back: the clip draws its later subviews over the earlier ones.
+    let front = clip.subviews.reversed().compactMap { sub in cards.values.first(where: { $0 === sub }) }
+    for card in front {
+      let opacity = CGFloat(card.layer?.opacity ?? 0)
+      guard opacity > 0 else { continue }
       let frame = clip.convert(card.frame, to: view)
       let s = card.scale
       let rect = inLayer(CGRect(x: frame.minX + frame.width * (1 - s) / 2, y: frame.minY, width: frame.width * s, height: frame.height * s))
       guard !rect.isNull, !rect.isEmpty else { continue }
-      path.addPath(TwinShapes.continuous(rect, radius: Metrics.tabRowCornerRadius * s))
+      shapes.append((TwinShapes.continuous(rect, radius: Metrics.tabRowCornerRadius * s), min(1, opacity)))
     }
     if showsClearAll, (clearAll.layer?.opacity ?? 0) > 0 {
       let frame = clip.convert(clearAll.frame, to: view)
       let s = clearAll.scale
       let rect = inLayer(frame.insetBy(dx: frame.width * (1 - s) / 2, dy: frame.height * (1 - s) / 2))
       if !rect.isNull, !rect.isEmpty {
-        path.addPath(CGPath(roundedRect: rect, cornerWidth: rect.height / 2, cornerHeight: rect.height / 2, transform: nil))
+        shapes.insert((CGPath(roundedRect: rect, cornerWidth: rect.height / 2, cornerHeight: rect.height / 2, transform: nil),
+                       min(1, CGFloat(clearAll.layer?.opacity ?? 1))), at: 0)
       }
     }
-    return path
+    return Self.parts(frontToBack: shapes)
+  }
+
+  /// Shapes drawn front to back, each at its opacity, as the parts that don't overlap: each shape's part no shape in front
+  /// of it covers, split by the shapes behind it (seen through it: `1 − (1 − a)(1 − b)`), one path per opacity.
+  static func parts(frontToBack shapes: [(path: CGPath, opacity: CGFloat)]) -> [(path: CGPath, opacity: CGFloat)] {
+    var pieces: [(path: CGPath, opacity: CGFloat)] = []
+    var inFront: CGPath?
+    for (index, shape) in shapes.enumerated() {
+      let shown = inFront.map { shape.path.subtracting($0) } ?? shape.path
+      var split = [(path: shown, opacity: shape.opacity)]
+      if shape.opacity < 1 {
+        for behind in shapes[(index + 1)...] {
+          split = split.flatMap { piece -> [(path: CGPath, opacity: CGFloat)] in
+            guard piece.opacity < 1 else { return [piece] }
+            return [(piece.path.intersection(behind.path), 1 - (1 - piece.opacity) * (1 - behind.opacity)),
+                    (piece.path.subtracting(behind.path), piece.opacity)]
+          }
+        }
+      }
+      pieces += split.filter { !$0.path.isEmpty && !$0.path.boundingBoxOfPath.isEmpty }
+      inFront = inFront.map { $0.union(shape.path) } ?? shape.path
+    }
+    // One path per opacity (to a thousandth): the parts don't overlap, so their subpaths fill as their union.
+    var byOpacity: [(path: CGMutablePath, opacity: CGFloat)] = []
+    for piece in pieces {
+      let opacity = (piece.opacity * 1000).rounded() / 1000
+      if let slot = byOpacity.firstIndex(where: { $0.opacity == opacity }) {
+        byOpacity[slot].path.addPath(piece.path)
+      } else {
+        let path = CGMutablePath()
+        path.addPath(piece.path)
+        byOpacity.append((path, opacity))
+      }
+    }
+    return byOpacity.map { ($0.path, $0.opacity) }
   }
 
   /// `ToastDepthStack.frames`: each card's top and the stack's height; a card's slot is its height plus

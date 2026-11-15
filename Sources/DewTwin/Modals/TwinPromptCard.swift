@@ -57,6 +57,9 @@ final class TwinPromptCard: NSView {
   /// Key caps under the title (`ModalDialogPageContent.keyboardShortcuts`), 8 pt down.
   private let titleKeys: [String]
   private var titleCaps: [CALayer] = []
+  /// The text as given when it has a link (`[words](url)`): written again in the new accent when the palette's changes,
+  /// as today's `Text`'s tint follows it while the card is up.
+  private let linkedText: String?
   /// The palette's colours as the card last read them (`layout()` reads this copy), and the icon drawn
   /// from them (placed by `layout()`).
   private var colors: TwinPaletteColors
@@ -93,6 +96,7 @@ final class TwinPromptCard: NSView {
     self.iconColor = iconColor
     self.titleKeys = titleKeys
     self.iconFlipped = iconFlipped
+    linkedText = text.flatMap { $0.contains("](") ? $0 : nil }
     colors = TwinPaletteColors(app.palette)
     // `modalKeyHandling(buttons + keysOnly)`: a key with no button of its own (Esc closing a sheet).
     specs = buttons + keysOnly
@@ -136,7 +140,11 @@ final class TwinPromptCard: NSView {
     setAccessibilityRole(.group)
     paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
       guard let self else { return }
+      let accentChanged = colors.accent != self.colors.accent
       self.colors = colors
+      if accentChanged, let linkedText = self.linkedText {
+        self.text.attributedStringValue = Self.markdown(linkedText, link: colors.accent)
+      }
       self.drawIcon()
       self.needsLayout = true
     }
