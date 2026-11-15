@@ -132,6 +132,28 @@ final class TwinDividerRow: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// As today's row (`DividerRowView`'s Button, `.accessibilityIdentifier("dividerRow.<id>")`): a button named by the
+  /// divider's name and its count while it shows (the texts inside today's button), whose press opens or closes it, and
+  /// whose value says which it is ("Collapsed" / "Expanded"). Its texts aren't elements of their own; the drawn ⋯ and caret
+  /// and the rename field are its children (as `TwinFolderRow`).
+  override func isAccessibilityElement() -> Bool { true }
+  override func accessibilityRole() -> NSAccessibility.Role? { .button }
+  override func accessibilityLabel() -> String? {
+    [title.isHidden ? "" : title.stringValue, count.isHidden ? "" : count.attributedStringValue.string]
+      .filter { !$0.isEmpty }.joined(separator: ", ")
+  }
+  override func accessibilityChildren() -> [Any]? {
+    let label: [NSView] = [title, count]
+    return (super.accessibilityChildren() ?? []).filter { child in !label.contains { $0 === child as AnyObject } }
+  }
+  override func accessibilityPerformPress() -> Bool {
+    app.actions.toggleCollapse(divider)
+    return true
+  }
+  override func accessibilityValue() -> Any? { shown.collapsed ? "Collapsed" : "Expanded" }
+  /// The value last told to accessibility (`sync`): a change is posted, as SwiftUI posts its value's.
+  private var toldCollapsed: Bool?
+
   override func viewDidMoveToWindow() {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("divider.moveToWindow", launchTally) }
@@ -208,6 +230,10 @@ final class TwinDividerRow: NSView {
 
   /// Outside layout, after each change: the peek and Change Icon…'s picker open or close; the rename's field comes or goes.
   private func sync() {
+    if toldCollapsed != shown.collapsed {
+      if toldCollapsed != nil { NSAccessibility.post(element: self, notification: .valueChanged) }
+      toldCollapsed = shown.collapsed
+    }
     peek.update(anchor: self, id: divider.id, isPresented: shown.peekShown, app: app)
     let item = divider
     iconPicker.update(anchor: self, id: item.id, app: app, selected: { [weak item] in item?.icon }, pick: { [weak self, weak item] icon in

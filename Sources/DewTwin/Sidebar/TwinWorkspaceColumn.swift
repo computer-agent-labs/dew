@@ -398,6 +398,8 @@ final class TwinWorkspaceColumn: NSView {
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
       setAccessibilityLabel(workspace.displayTitle)
+      // On the tile, the clickable element a client outside the app finds and presses (today's id on the tile's Button);
+      // the ⌘ switcher's copy has none (`isSidebarTile`).
       setAccessibilityIdentifier("workspaceTile.\(workspace.id.uuidString)")
       // Its name to accessibility follows a rename.
       labelWatch = TwinObservation(value: { [weak self] in
@@ -615,6 +617,11 @@ final class TwinWorkspaceColumn: NSView {
       guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       app.actions.goToWorkspace(workspace)
     }
+    /// A SwiftUI `Button` (the sidebar's and the switcher's): VoiceOver's press, or a client's, goes to the workspace.
+    override func accessibilityPerformPress() -> Bool {
+      app.actions.goToWorkspace(workspace)
+      return true
+    }
 
     override func resetCursorRects() {
       super.resetCursorRects()
@@ -626,7 +633,12 @@ final class TwinWorkspaceColumn: NSView {
     }
     /// The sidebar's tile (dragged to reorder, with its workspace menu); false: the workspace switcher's, which only goes
     /// to its workspace (`WorkspaceSwitcherHUD`'s plain button).
-    var isSidebarTile = true
+    var isSidebarTile = true {
+      didSet {
+        guard isSidebarTile != oldValue else { return }
+        setAccessibilityIdentifier(isSidebarTile ? "workspaceTile.\(workspace.id.uuidString)" : nil)
+      }
+    }
   }
 }
 

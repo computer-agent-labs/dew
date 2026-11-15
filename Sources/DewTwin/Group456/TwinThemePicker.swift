@@ -133,6 +133,8 @@ final class TwinThemePickerPanel: NSView {
       installMonitor()
     } else {
       removeMonitor()
+      // Put away mid-drag: its waiting step is saved (today's picker `onDisappear`).
+      picker.endDrag()
       // Out of sight once faded (its tooltips and tracking areas go with it), unless it was asked again since.
       let ticket = fades.take(stage)
       DispatchQueue.main.asyncAfter(deadline: .now() + (motion?.duration ?? 0)) { [weak self] in
@@ -233,10 +235,44 @@ final class TwinThemePickerView: NSView {
   /// no `@Observable` preferences (port rule 1).
   private let shown: Shown
 
+  /// What the picker shows (a drag's newest step, else the saved theme: today's `shown`, `draft ?? theme`) and how it
+  /// saves (today's `dragStep`, `endDrag`, `change`). A drag (a dot, the wave, the dial) saves the theme about once a
+  /// display frame, its last value as soon as it lets go (`FrameWriteCoalescer`): each save rebuilds the whole palette
+  /// and the window, and a trackpad sends more moves than the screen shows. The picker itself
+  /// follows every move. `DEW_THEME_WRITE_EVERY_EVENT=1` saves on every move again, as before.
+  @MainActor
   final class Shown {
     var theme: CustomTheme
-    init(_ theme: CustomTheme) { self.theme = theme }
+    private weak var app: AppState?
+    let writes = FrameWriteCoalescer<CustomTheme>()
+
+    init(_ theme: CustomTheme, app: AppState) {
+      self.theme = theme
+      self.app = app
+    }
+
+    /// A drag's step: shown at once, saved now or at the next frame (the newest step wins).
+    func step(_ next: CustomTheme) {
+      theme = next
+      guard !TwinThemePickerView.writeEveryEvent else {
+        app?.customTheme = next
+        return
+      }
+      writes.submit(next) { [weak self] value in self?.app?.customTheme = value }
+    }
+
+    /// The drag let go (or the picker was put away mid-drag): its last step is saved now.
+    func endDrag() { writes.flush() }
+
+    /// A one-off change (a click, a preset, + or −, the appearance): saved now, over any step still waiting.
+    func change(_ next: CustomTheme) {
+      theme = next
+      writes.cancel()
+      app?.customTheme = next
+    }
   }
+
+  static let writeEveryEvent = ProcessInfo.processInfo.environment["DEW_THEME_WRITE_EVERY_EVENT"] == "1"
 
   static let width: CGFloat = 300
   static let canvasSize = CGSize(width: 272, height: 272)
@@ -245,19 +281,19 @@ final class TwinThemePickerView: NSView {
 
   init(app: AppState) {
     self.app = app
-    let shown = Shown(app.preferences.customTheme)
+    let shown = Shown(app.preferences.customTheme, app: app)
     self.shown = shown
     let theme: () -> CustomTheme = { shown.theme }
-    // Taken at once (a part that sets and reads again in one event sees its own change), then as the app has it.
-    let set: (CustomTheme) -> Void = { [weak app] in
-      shown.theme = $0
-      app?.customTheme = $0
-    }
-    appearanceSwitch = TwinAppearanceSwitch(app: app, theme: theme, set: set)
-    canvas = Canvas(app: app, theme: theme, set: set)
-    presets = Presets(app: app, theme: theme, set: set)
-    wave = TwinIntensityWave(app: app, theme: theme, set: set)
-    knob = TwinGrainKnob(app: app, theme: theme, set: set)
+    // Taken at once (a part that sets and reads again in one event sees its own change), then as the app has it: a
+    // drag's steps about once a frame (`step`), the rest at once (`change`).
+    let step: (CustomTheme) -> Void = { shown.step($0) }
+    let change: (CustomTheme) -> Void = { shown.change($0) }
+    let ended: () -> Void = { shown.endDrag() }
+    appearanceSwitch = TwinAppearanceSwitch(app: app, theme: theme, set: change)
+    canvas = Canvas(app: app, theme: theme, set: step, change: change, ended: ended)
+    presets = Presets(app: app, theme: theme, set: change)
+    wave = TwinIntensityWave(app: app, theme: theme, set: step, ended: ended)
+    knob = TwinGrainKnob(app: app, theme: theme, set: step, ended: ended)
     super.init(frame: .zero)
     wantsLayer = true
     canvas.presetPage = { [weak self] page in self?.presets.page = page }
@@ -268,7 +304,8 @@ final class TwinThemePickerView: NSView {
     setAccessibilityIdentifier("themePicker")
     observation = TwinObservation(value: { [weak app] in app?.preferences.customTheme ?? .default }, changed: { [weak self] _ in
       guard let self else { return }
-      self.shown.theme = self.app.preferences.customTheme
+      // A drag's step still waiting for its frame is what it shows (today's `draft ?? theme`).
+      if !self.shown.writes.isWaiting { self.shown.theme = self.app.preferences.customTheme }
       self.refresh()
     })
     reset()
@@ -280,12 +317,18 @@ final class TwinThemePickerView: NSView {
   override var isFlipped: Bool { true }
 
   override func removeFromSuperview() {
+    // Put away mid-drag: a step still waiting is saved, not lost with the picker (today's `onDisappear { endDrag() }`).
+    shown.endDrag()
     observation?.cancel()
     super.removeFromSuperview()
   }
 
+  /// The picker is put away (`TwinThemePickerPanel`): a drag's step still waiting is saved now.
+  func endDrag() { shown.endDrag() }
+
   /// A fresh picker (today's is made each time it shows): the preset page the theme is on, nothing dragged.
   func reset() {
+    shown.endDrag()
     shown.theme = app.preferences.customTheme
     presets.page = CustomTheme.presetPage(for: shown.theme)
     canvas.endDrag()
@@ -408,6 +451,10 @@ final class TwinThemePickerView: NSView {
     private let app: AppState
     private let theme: () -> CustomTheme
     private let set: (CustomTheme) -> Void
+    /// A one-off change (− and +): saved at once (`set` is a drag's step, about once a frame).
+    private let change: (CustomTheme) -> Void
+    /// The drag let go: its last step saved now.
+    private let ended: () -> Void
     /// The preset row's page to show (+ shows the gradients; − back to one colour, the single colours).
     var presetPage: ((Int) -> Void)?
     private let ground = TwinStillShapeLayer()
@@ -422,10 +469,13 @@ final class TwinThemePickerView: NSView {
     private var dragging: Int?
     private var specksKey: (dark: Bool, scale: CGFloat)?
 
-    init(app: AppState, theme: @escaping () -> CustomTheme, set: @escaping (CustomTheme) -> Void) {
+    init(app: AppState, theme: @escaping () -> CustomTheme, set: @escaping (CustomTheme) -> Void,
+         change: @escaping (CustomTheme) -> Void, ended: @escaping () -> Void) {
       self.app = app
       self.theme = theme
       self.set = set
+      self.change = change
+      self.ended = ended
       super.init(frame: .zero)
       wantsLayer = true
       layer?.cornerRadius = 16
@@ -442,7 +492,7 @@ final class TwinThemePickerView: NSView {
         var next = self.theme()
         guard next.dots.count > 1 else { return }
         next.dots.removeLast()
-        self.set(next)
+        self.change(next)
         if !next.isGradient { self.presetPage?(0) }
       }
       add.action = { [weak self] in
@@ -450,7 +500,7 @@ final class TwinThemePickerView: NSView {
         var next = self.theme()
         guard next.dots.count < CustomTheme.maxDots else { return }
         next.dots.append(next.nextDot())
-        self.set(next)
+        self.change(next)
         self.presetPage?(1)
       }
       for (button, id, tip) in [(remove, "themePicker.remove", "Remove a colour"), (add, "themePicker.add", "Add a colour")] {
@@ -612,6 +662,7 @@ final class TwinThemePickerView: NSView {
     private static let dotSpring = Animation.spring(response: 0.25, dampingFraction: 0.7)
 
     override func mouseUp(with event: NSEvent) {
+      ended()
       guard let was = dragging else { return }
       dragging = nil
       springing = [was]
@@ -834,6 +885,8 @@ final class TwinThemePickerView: NSView {
   final class TwinIntensityWave: NSView {
     private let theme: () -> CustomTheme
     private let set: (CustomTheme) -> Void
+    /// The drag let go: its last step saved now (`set` is a drag's step, about once a frame).
+    private let ended: () -> Void
     var accent: NSColor = .labelColor
     private let track = TwinStillShapeLayer()
     private let line = TwinStillShapeLayer()
@@ -848,9 +901,10 @@ final class TwinThemePickerView: NSView {
     static let lineInset: CGFloat = 12
     static let inset: CGFloat = 9
 
-    init(app: AppState, theme: @escaping () -> CustomTheme, set: @escaping (CustomTheme) -> Void) {
+    init(app: AppState, theme: @escaping () -> CustomTheme, set: @escaping (CustomTheme) -> Void, ended: @escaping () -> Void) {
       self.theme = theme
       self.set = set
+      self.ended = ended
       super.init(frame: .zero)
       wantsLayer = true
       for l in [track, line, lit, litMask, pill] {
@@ -942,6 +996,7 @@ final class TwinThemePickerView: NSView {
 
     override func mouseDown(with event: NSEvent) { drag(event) }
     override func mouseDragged(with event: NSEvent) { drag(event) }
+    override func mouseUp(with event: NSEvent) { ended() }
 
     private func adjust(_ by: Double) -> Bool {
       var next = theme()
@@ -966,6 +1021,8 @@ final class TwinThemePickerView: NSView {
   final class TwinGrainKnob: NSView {
     private let theme: () -> CustomTheme
     private let set: (CustomTheme) -> Void
+    /// The drag let go: its last step saved now (`set` is a drag's step, about once a frame).
+    private let ended: () -> Void
     var accent: NSColor = .labelColor
     private var specks: [CALayer] = []
     private let face = TwinThemePickerPanel.Flipped()
@@ -985,9 +1042,10 @@ final class TwinThemePickerView: NSView {
     static let size: CGFloat = 62
     static let ringRadius: CGFloat = 25
 
-    init(app: AppState, theme: @escaping () -> CustomTheme, set: @escaping (CustomTheme) -> Void) {
+    init(app: AppState, theme: @escaping () -> CustomTheme, set: @escaping (CustomTheme) -> Void, ended: @escaping () -> Void) {
       self.theme = theme
       self.set = set
+      self.ended = ended
       super.init(frame: .zero)
       wantsLayer = true
       for _ in 0...Self.stops {
@@ -1135,6 +1193,7 @@ final class TwinThemePickerView: NSView {
     override func mouseUp(with event: NSEvent) {
       turn = nil
       lastAngle = nil
+      ended()
     }
 
     private func step(_ by: Int) -> Bool {

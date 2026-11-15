@@ -4,9 +4,9 @@ import DewCore
 // The speed suites (UISidebarEmbossTests, UISidebarHoverTests, UIToastLayerTests)
 // read switches and counters that live in SwiftUI files the twin leaves out (Rows/TabRowView.swift,
 // Content/Feedback/ToastLayerHost.swift). These are the same names, so the suites compile in the twin. The switches
-// read the same environment. Nothing in the twin feeds the row counters yet, so the checks that need them fail in the
-// twin (the selected fill) until its rows are ported. The stand-ins never fake a pass. The
-// toast layer is the twin's own now: `ToastHostingView` in Shell/TwinToasts.swift.
+// read the same environment, and the twin's rows honour them (`TwinTabRow`); `TabRowCounters` is fed by `TwinTabRow`.
+// The toast layer is the twin's own: `ToastHostingView` in Shell/TwinToasts.swift. The stand-ins never fake
+// a pass.
 
 /// `TabRowView`'s kill switches (Rows/TabRowView.swift), read from the same environment.
 enum TabRowView {
@@ -24,7 +24,8 @@ enum TabRowView {
 }
 
 /// `TabRowCounters` (Rows/TabRowView.swift): row bodies, pill closures and fills redrawn per page while a test counts
-/// (nil: not counting). The twin's rows don't count yet.
+/// (nil: not counting). The twin's row counts a layout of itself (or of its title alone) as a row body, a full layout as
+/// a pill closure too (it draws the pill), and each fill frame it sets (a layout, or a loading step on its own) as a fill.
 @MainActor enum TabRowCounters {
   static var rows: [UUID: Int]?
   static var backgrounds: [UUID: Int]?

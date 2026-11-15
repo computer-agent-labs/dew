@@ -265,6 +265,19 @@ extension TwinLazySearch {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }
     override func accessibilityPerformPress() -> Bool { action?(); return true }
+
+    /// The kept command bar opened again (`TwinLazySearch.reopen`): what the last opening left in the chip goes, as a new
+    /// chip (today's `.id(sessionID)` on the chips): no hover, its lock not yet shown (no shake for the first look), no
+    /// shake under way, not held.
+    func startOver() {
+      if hovered {
+        hovered = false
+        TwinLayerMotion.replace(hoverFill, "backgroundColor", to: NSColor.labelColor.opacity(0).cgColor(in: effectiveAppearance), animation: nil)
+      }
+      shownLocked = nil
+      keys.layer.removeAnimation(forKey: "twin.lockShake")
+      press.up(self)
+    }
   }
 
   /// A mode in the field (`ModeChip`: Site Search, Commands, History, Agents, Ask Dew, an agent, an app, an extension's

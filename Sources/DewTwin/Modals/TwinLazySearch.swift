@@ -28,8 +28,12 @@ final class TwinLazySearch: NSView {
 
   private let system: CommandSystem
   private let app: AppState
-  let model: LazySearchModel
-  private let sessionID: UUID?
+  /// This opening's model and presentation: a kept card (`TwinModalLayer`) gets new ones at each opening (`reopen`).
+  private(set) var model: LazySearchModel
+  private var sessionID: UUID?
+  /// False while the kept card waits, hidden, for the next opening (today's `LazySearchView.isShown`): hidden (no clicks,
+  /// VoiceOver or E2E frames), its field without the keyboard, and it follows nothing (`close`).
+  private(set) var isShown = true
   /// The warm-up layout's bar (`LazySearchView(isWarmUp:)`): its field isn't the command bar's (nor focused), no mode
   /// bounce.
   private let isWarmUp: Bool
@@ -117,20 +121,20 @@ final class TwinLazySearch: NSView {
     clip.addSubview(ghost)
     clip.addSubview(field.field)
     // A click does what Tab does.
-    tabChip.action = { [weak model] in _ = model?.handleTab() }
+    tabChip.action = { [weak self] in _ = self?.model.handleTab() }
     tabChip.setAccessibilityIdentifier("lazySearch.tabHint")
     clip.addSubview(tabChip)
     for (modifier, chip) in modifierChips {
-      chip.action = { [weak model] in model?.toggleLock(modifier) }
+      chip.action = { [weak self] in self?.model.toggleLock(modifier) }
       chip.setAccessibilityIdentifier("lazySearch.modifier.\(modifier.rawValue)")
       clip.addSubview(chip)
     }
     pickCount.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
     for view in [pickCount, removePicked, cancelPicks, viewMore, removeResults] as [NSView] { clip.addSubview(view) }
-    removePicked.action = { [weak model] in model?.removeHistoryPicks() }
-    cancelPicks.action = { [weak model] in model?.cancelHistoryPicks() }
-    viewMore.action = { [weak model] in model?.incrementHistoryOptions() }
-    removeResults.action = { [weak model] in model?.removeAllHistoryResults() }
+    removePicked.action = { [weak self] in self?.model.removeHistoryPicks() }
+    cancelPicks.action = { [weak self] in self?.model.cancelHistoryPicks() }
+    viewMore.action = { [weak self] in self?.model.incrementHistoryOptions() }
+    removeResults.action = { [weak self] in self?.model.removeAllHistoryResults() }
     // Their tooltips (and VoiceOver hints), made on first hover; Remove's hover eases on fastSnap.
     removePicked.tip(app: app, "Remove the picked pages from history", shortcut: ["command", "\u{7F}"], side: .above)
     removePicked.hoverMotion = .fastSnap
@@ -158,18 +162,103 @@ final class TwinLazySearch: NSView {
     layer?.shadowOpacity = 0.03
     layer?.shadowRadius = 3
     layer?.shadowOffset = CGSize(width: 0, height: 1)
-    if model.isPrivate {
+    syncModelParts()
+    setAccessibilityIdentifier("lazySearch")
+    observation = TwinObservation(value: { [weak self] in self?.readState() ?? TwinReads() }, changed: { [weak self] _ in self?.update() })
+    blockHoverBriefly()
+    update()
+  }
+
+  /// Incognito's banner and ⌥⌘N's ×, as the model asks (made for each model: a kept card's next one may differ).
+  private func syncModelParts() {
+    if model.isPrivate, banner == nil {
       let view = IncognitoBanner()
       clip.addSubview(view)
       banner = view
+    } else if !model.isPrivate, let view = banner {
+      view.removeFromSuperview()
+      banner = nil
     }
-    if model.opensInMiniWindow {
+    if model.opensInMiniWindow, closeButton == nil {
       let button = CloseButton()
       button.action = { [weak self] in self?.model.env.modals.clickOut(keyboardShortcut: true) }
       clip.addSubview(button)
       closeButton = button
+    } else if !model.opensInMiniWindow, let button = closeButton {
+      button.removeFromSuperview()
+      closeButton = nil
     }
-    setAccessibilityIdentifier("lazySearch")
+  }
+
+  // MARK: Kept between openings (today's `KeptCommandBar`, `LazySearchView.isShown`)
+
+  /// The kept card closes (`TwinModalLayer`): hidden (out of clicks, VoiceOver and the E2E frames), its field lets go of
+  /// the keyboard and belongs to no presentation, and it follows nothing (its observation goes: a closed card reads
+  /// nothing, a held ⌘ elsewhere in the window doesn't reach it). Its bounce and halo stop.
+  func close() {
+    guard isShown else { return }
+    isShown = false
+    observation?.cancel()
+    observation = nil
+    modeBounce?.cancel()
+    modeBounce = nil
+    removeHalo()
+    setModePressed(false, animation: nil)
+    field.leave()
+    isHidden = true
+  }
+
+  /// The kept card opened again, for a new presentation with its new model (`TwinModalLayer`): it opens as a new card
+  /// would. The model holds the query, the highlighted row, the mode, filters and tags, the ghost completion and the
+  /// modifier locks. What one opening leaves in the card itself goes here: the list's rows and their state (hover, a
+  /// shake) and its scroll position, the header's chips (made again; the key chips' hover and lock start over), the Tab
+  /// bounce and halo, the highlight's mouse state (hover held off briefly, as a new list's appearing does), the
+  /// onChange trackers (from the new model: its values differ from the last one's without anything having changed),
+  /// and the field (its text and completion state from the new model; it takes the keyboard once, as a new field does).
+  func reopen(model: LazySearchModel, sessionID: UUID?) {
+    observation?.cancel()
+    observation = nil
+    modeBounce?.cancel()
+    modeBounce = nil
+    removeHalo()
+    setModePressed(false, animation: nil)
+    self.model = model
+    self.sessionID = sessionID
+    lastLockGestures = model.env.keyboard.modifierLockGestureCount
+    lastOpenInSide = model.openInSide
+    lastOpenHere = model.openHere
+    lastWorkspaceID = model.env.context.currentWorkspaceID
+    lastModeEntries = model.modeEntryCount
+    lastInSiteSearch = model.siteSearch != nil
+    lastHighlight = 0
+    lastHistoryEdits = 0
+    lastLeavesFinished = 0
+    highlightByMouse = false
+    pendingHeaderMotion = nil
+    heightMotion = nil
+    // The list, made again: no rows or group names from the last opening, at its top.
+    for row in rows.values { row.removeFromSuperview() }
+    for row in historyRows.values { row.removeFromSuperview() }
+    for row in passageRows.values { row.removeFromSuperview() }
+    for row in answerRows.values { row.removeFromSuperview() }
+    for header in headers.values { header.removeFromSuperview() }
+    rows = [:]
+    historyRows = [:]
+    passageRows = [:]
+    answerRows = [:]
+    headers = [:]
+    scroll.contentView.scroll(to: .zero)
+    scroll.reflectScrolledClipView(scroll.contentView)
+    // The header's chips: the prefix chips made again, the key chips as new.
+    for chip in prefixChips { chip.removeFromSuperview() }
+    prefixChips = []
+    prefixKey = ""
+    tabChip.startOver()
+    for (_, chip) in modifierChips { chip.startOver() }
+    syncModelParts()
+    isShown = true
+    isHidden = false
+    field.startOver(Self.fieldConfig(model, sessionID: sessionID, insertion: nil, count: model.flatOptions.count, isWarmUp: isWarmUp))
     observation = TwinObservation(value: { [weak self] in self?.readState() ?? TwinReads() }, changed: { [weak self] _ in self?.update() })
     blockHoverBriefly()
     update()
@@ -476,15 +565,16 @@ final class TwinLazySearch: NSView {
     superview?.needsLayout = true
   }
 
+  // (A closed kept card follows nothing: its next opening draws afresh.)
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    update()
+    if isShown { update() }
   }
 
   /// The header's icon is drawn at the window's scale.
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
-    update()
+    if isShown { update() }
   }
 
   /// `onChange(of: highlightedIndex)`: a key moved it, so the row past it scrolls into view and hover waits briefly.
@@ -1770,7 +1860,7 @@ extension TwinLazySearch {
   /// 1.1 s after the release. A newer entry takes over: it presses and lets go itself, and its halo (or none) replaces
   /// this one's. Not with Reduce Motion; raw `withAnimation`s, so not gated by Allow Animations.
   fileprivate func bounceIntoMode(haloTint: NSColor?) {
-    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, !isWarmUp else { return }
+    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, !isWarmUp, isShown else { return }
     modeBounce?.cancel()
     modeBounce = Task { @MainActor [weak self] in
       await Task.yield()
@@ -1790,7 +1880,7 @@ extension TwinLazySearch {
 
   /// `.scaleEffect(modePressed ? 0.985 : 1)`: about the card's centre, whatever its layer's anchor; the halo behind it
   /// with it.
-  private func setModePressed(_ pressed: Bool, animation: Animation) {
+  private func setModePressed(_ pressed: Bool, animation: Animation?) {
     guard let layer else { return }
     var transform = CATransform3DIdentity
     if pressed {
