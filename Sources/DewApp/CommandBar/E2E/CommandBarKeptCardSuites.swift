@@ -2,15 +2,16 @@ import AppKit
 import DewCore
 
 /// The command bar's card is kept between openings (`CommandModalLayer`, `LazySearchView.isShown`) and must open as a new
-/// card would (part of the `cmd` suite). For ⌘K, ⌘T and Space over a page: open, type, arrow down past the list's
-/// first screen, close; open again: the field as at the first opening (empty), the first row highlighted, the list at
-/// its top, the field focused, and the first key typed lands in it, also typed with the opening key in one go. With
-/// `DEW_COMMAND_CARD_FRESH=1` (or `DEW_PALETTE_CACHE_OFF=1`) the card is made afresh and the same must hold.
+/// card would (part of the `cmd` suite). For ⌘K, ⌘T, Space over a page and ⌘L: open, type, arrow down past the list's
+/// first screen, close; open again: the field as at the first opening (empty; ⌘L's has the address, selected), the
+/// first row highlighted, the list at its top, the field focused, and the first key typed lands in it, also typed with
+/// the opening key in one go (not ⌘L). With `DEW_COMMAND_CARD_FRESH=1` (or `DEW_PALETTE_CACHE_OFF=1`) the card is made
+/// afresh and the same must hold.
 extension CommandTrackSuites {
   static func commandBarKeptCardTests(_ s: E2ESuite) {
     let web: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine]
 
-    s.test("command bar: kept between openings, it opens as a new one (⌘K, ⌘T, Space over a page)", timeout: 150,
+    s.test("command bar: kept between openings, it opens as a new one (⌘K, ⌘T, Space over a page, ⌘L)", timeout: 150,
            requires: web.union([.foreground])) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
@@ -63,8 +64,8 @@ extension CommandTrackSuites {
       @MainActor func open(_ opener: String, typing: Character? = nil) async throws {
         try await selectPage()
         switch opener {
-        case "⌘K", "⌘T":
-          let key: Character = opener == "⌘K" ? "k" : "t"
+        case "⌘K", "⌘T", "⌘L":
+          let key: Character = opener == "⌘K" ? "k" : opener == "⌘T" ? "t" : "l"
           if let typing {
             for event in Self.keyEvents(key, modifiers: .command, in: w) + Self.keyEvents(typing, in: w) { E2EInput.dispatch(event) }
           } else {
@@ -88,7 +89,8 @@ extension CommandTrackSuites {
         await ctx.sleep(0.3)
       }
 
-      for (opener, query) in [("⌘K", "a"), ("⌘T", "github"), ("Space", "github")] {
+      // ⌘L opens with the page's address in the field, selected: it must come back the same, and selected.
+      for (opener, query) in [("⌘K", "a"), ("⌘T", "github"), ("Space", "github"), ("⌘L", "github")] {
         var first = Opening(text: "", field: "", highlighted: 0, filter: "none")
         var firstField: NavigableNSTextField?
 
@@ -135,12 +137,13 @@ extension CommandTrackSuites {
           try await close(opener)
         }
 
-        try await ctx.step("\(opener): typed with the opening key, in one go: the key lands") {
+        // (Not ⌘L's: the key typed with it would replace the address.)
+        if opener != "⌘L" { try await ctx.step("\(opener): typed with the opening key, in one go: the key lands") {
           try await open(opener, typing: "w")
           try await ctx.waitUntil("\(opener): \"w\" in the bar", timeout: 3) { c.e2eCommandBarText == "w" }
           ctx.expectEqual(CommandBarFieldRegistry.field?.stringValue, "w", "the field shows it")
           try await close(opener)
-        }
+        } }
       }
 
       await d.e2eCloseTab(id: pageID)

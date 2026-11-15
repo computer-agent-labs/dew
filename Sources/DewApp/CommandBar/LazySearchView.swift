@@ -57,13 +57,15 @@ struct LazySearchView: View {
 
   var body: some View {
     let options = model.flatOptions
-    let selectedColor = highlightColor(for: model.selectedOption)
+    // A closed kept card reads nothing that changes outside its model (the keyboard's modifiers, a Magic accent): no
+    // list, chips or footer (each opening makes them again) and no highlight colour.
+    let selectedColor = isShown ? highlightColor(for: model.selectedOption) : .primary
     VStack(alignment: .leading, spacing: 0) {
       if model.isPrivate { IncognitoSearchBanner() }
       header(selectedColor: selectedColor, optionCount: options.count)
       // Made again at each opening: its rows' own state (hover, a shake) and its scroll position start over.
-      list.id(sessionID)
-      if model.filter == .history {
+      if isShown { list.id(sessionID) }
+      if isShown, model.filter == .history {
         let results = model.historyResultCount
         if !model.allMatchingHistoryFound || results > 0 {
           HStack(spacing: 12) {
@@ -153,8 +155,8 @@ struct LazySearchView: View {
   /// What one opening leaves in the card that its model doesn't hold: the Tab bounce and the site's halo, and the
   /// highlight's mouse state. (The model is new for each opening: the query, the highlighted row, the mode, filters
   /// and tags, the ghost completion and the modifier locks start over with it. The list and the header's chips are
-  /// made again by their `.id(sessionID)`: scroll position and rows' hover. The field resets itself:
-  /// `NavigableTextField.isShown`.)
+  /// made again at each opening (none while closed, then `.id(sessionID)`): scroll position and rows' hover. The field
+  /// resets itself: `NavigableTextField.isShown`.)
   private func startOver() {
     modeBounce?.cancel()
     modeBounce = nil
@@ -284,10 +286,10 @@ struct LazySearchView: View {
     let ghost = model.ghostText
     let hint = model.ghostHint(fullText: ghost.typed + ghost.completion)
     // What Tab does from the one row it acts on ("Search Bookface"), shown at the end of the field.
-    let tabHint = model.tabTarget.map { model.tabHint(for: $0.mode) }
+    let tabHint = isShown ? model.tabTarget.map { model.tabHint(for: $0.mode) } : nil
     return HStack(spacing: 12) {
       headerIcon
-      prefixChips.id(sessionID)
+      if isShown { prefixChips.id(sessionID) }
       HStack(spacing: 10) {
         NavigableTextField(
           isCommandBar: !isWarmUp,
@@ -323,12 +325,12 @@ struct LazySearchView: View {
         }
         .clipped()
 
-        if model.isPickingHistory {
+        if isShown, model.isPickingHistory {
           HistoryPickBar(count: model.historyPicks.count, tint: theme.accent, remove: { model.removeHistoryPicks() },
                          cancel: { model.cancelHistoryPicks() })
             .padding(.trailing, 20)
             .id(sessionID)
-        } else if !model.modifierChips.isEmpty || tabHint != nil {
+        } else if isShown, !model.modifierChips.isEmpty || tabHint != nil {
           // ⌥ Replace / ⇧ Side Page in the field, as the bar always had them (the climb's footer of
           // key hints was one strip too many).
           // A chip that doesn't apply here (Replace in ⌘K and History) keeps its place, hidden: Split Screen stays put
