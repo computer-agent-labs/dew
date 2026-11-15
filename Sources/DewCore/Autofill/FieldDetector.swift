@@ -34,10 +34,12 @@ import Foundation
 /// M4, measured 2026-11-14). The watch starts at DOMContentLoaded with its first subscriber. On a
 /// change it calls every subscriber's `tick(records)` at once, then lets go of the page for 100 ms (a disconnected
 /// observer makes the engine record nothing) and calls `tick(null)` when it looks again, so a page that keeps changing
-/// costs at most about ten ticks a second and a still page none. While a subscriber's `eager()` is true (the login
-/// script watching a field whose removal means the form was sent), every change is delivered at once with its records,
+/// costs at most about ten ticks a second and a still page none. While a subscriber's `eager()` is true, every change is delivered at once with its records,
 /// as before; a subscriber whose `eager()` may have turned true calls `wake()`. A page coming back into view gets the
-/// look it was waiting for straight away.
+/// look it was waiting for straight away. The login script is always eager (a sign-in that shows for a moment, or a
+/// form the page fills in and takes away, must be seen as it happens), so in a frame running it the watch never rests
+/// and both scripts get every change at once, as with their own observers: the saving is the one observer instead of
+/// two. The rest only applies to a frame running the address / card script alone.
 ///
 /// `type` is a `FieldType` raw value, `group` a `FieldGroup` raw value. `section` tells apart two addresses in one form
 /// (`"shipping"`, `"billing"`, an `autocomplete` `section-*` name, or `"1"`, `"2"`… when a type repeats); `format` is

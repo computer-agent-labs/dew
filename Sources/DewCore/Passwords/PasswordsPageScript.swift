@@ -92,7 +92,7 @@ public enum PasswordsPageScript {
   var USER = 'input[autocomplete~="username" i],input[autocomplete~="email" i],input[name="username" i],input[name="email" i],input[name="login" i],input[name="user" i],input[id="username" i],input[id="email" i],input[id="login" i],input[type="email"]';
   var TEXT_TYPES = { '': 1, text: 1, email: 1, tel: 1 };
   var watchedUser = null, watchedPass = null, watchedNew = null, announced = false;
-  var listShowing = false, highlighted = false, lastPosted = null, pageWatch = null;
+  var listShowing = false, highlighted = false, lastPosted = null;
 
   function visible(el) {
     return !!el && el.isConnected !== false && (el.offsetWidth > 0 || el.offsetHeight > 0 || el.getClientRects().length > 0);
@@ -168,7 +168,6 @@ public enum PasswordsPageScript {
     if (c.user) watchedUser = c.user;
     if (c.pass) watchedPass = c.pass;
     if (c.fresh) watchedNew = c.fresh;
-    if (pageWatch) pageWatch.wake();
     announce();
   }
   function capture(form) {
@@ -321,9 +320,10 @@ public enum PasswordsPageScript {
     }
     return null;
   }
-  // The page's changes come from the detector's shared watch (one for this script and the address / card one). A field
-  // being watched makes this script eager: its form being taken away counts as sent, so every change is looked at at
-  // once, as it happens.
+  // The page's changes come from the detector's shared watch (one for this script and the address / card one). This
+  // script is always eager: the watch hands it every change at once, with no rest, as its own observer did. A sign-in
+  // drawn late lights the key button as soon as it appears, even for a moment, and a form taken away counts as sent
+  // straight away, whether the person or the page filled it in.
   function changed() {
     var gone = (watchedPass && !watchedPass.isConnected) || (watchedNew && !watchedNew.isConnected) ||
                (watchedUser && !watchedUser.isConnected && !watchedPass && !watchedNew);
@@ -339,7 +339,7 @@ public enum PasswordsPageScript {
     }
   }
   if (typeof fields.watch === 'function') {
-    pageWatch = fields.watch({ tick: changed, eager: function () { return !!(watchedPass || watchedNew || watchedUser); } });
+    fields.watch({ tick: changed, eager: function () { return true; } });
   }
   var scanFirst = function () { var first = firstLoginPassword(); if (first) watch(first); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scanFirst, { once: true }); else scanFirst();

@@ -215,7 +215,8 @@ final class CommandTrackSuites: E2ESuiteProvider {
 
       s.test("passwords: a sign-in drawn late on a busy page lights the key button, also in a background page once shown",
              timeout: 60, requires: web) { ctx in
-        // The login and address scripts share one field watch that rests 100 ms after each change it sees (page speed): a page that keeps changing must still have its late sign-in found, in the engine.
+        // The login and address scripts share one field watch (page speed): a page that keeps
+        // changing must still have its late sign-in found, in the engine.
         let (d, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
         let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
