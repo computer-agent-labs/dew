@@ -5,7 +5,8 @@ import DewCore
 /// `ModalBackdropLayer`, in AppKit): the backdrop, fading in on slowSmooth and out on fastSnap, then the current modal
 /// centred at its width (`ModalLayout`), its top `topOffset` plus the top bar below the window's top, with the floating
 /// glass panel's shadow around it. Clicks and hover pass through while no command modal shows. Built afresh for each
-/// presentation (`modalID`), as today's `.id(modalID)`.
+/// presentation (`modalID`), as today's `.id(modalID)`, but the command bar: the main window's layer keeps its card
+/// between openings (today's `KeptCommandBar`), hidden while closed, opened again with each opening's new model.
 ///
 /// Every command modal today has, or today's backend-stub card where this build lacks its system; the "not built" card
 /// only for a case no route knows (logged). Not built yet: the blurred backdrop before macOS 26, the shadow before
@@ -17,6 +18,12 @@ final class TwinModalLayer: NSView {
   private let backdrop = Backdrop()
   private let panelShadow = TwinCardShadow(style: .glassPanel)
   private var content: NSView?
+  /// The last command bar this layer showed (Lazy Search, ⌘K's command list, ⌘T's and Space's bars: all `.lazySearch`):
+  /// its card stays in the layer, hidden (`TwinLazySearch.close`), and the next opening shows it again with that opening's
+  /// model (`reopen`). The main window's layer only: a mini-window's makes its bar afresh each time (a kept card there would
+  /// stay in every mini-window). `DEW_COMMAND_CARD_FRESH=1` (`CommandModalLayer.rebuildsCommandBar`): made afresh.
+  private var keptBar: TwinLazySearch?
+  private var keepsCommandBar: Bool { miniWindowTabID == nil && !CommandModalLayer.rebuildsCommandBar }
   /// The content last placed (the import panel's stage changes ease; a new one is placed at once).
   private weak var placedContent: NSView?
   /// What the content was built for: the presentation, and for the account's modal whether it's signed in (it's the
@@ -139,19 +146,38 @@ final class TwinModalLayer: NSView {
         self.backdrop.isHidden = true
       }
     }
-    // The modal, made afresh for each presentation.
+    // The modal, made afresh for each presentation (the kept command bar opened again).
     let key = shows ? ContentKey(id: modals.modalID, signedIn: profileSignedIn(modals.modal)) : nil
     if key != contentKey {
-      (content as? TwinLazySearch)?.dismantle()
-      Self.releaseKeyboard(leaving: content, in: window)
-      content?.removeFromSuperview()
+      if let kept = keptBar, content === kept {
+        // The kept command bar closes, or gives way to another modal: hidden, not taken out. Another command bar in its
+        // place (⌘T, then ⌘K) is the same card opened again at once: its field keeps the keyboard meanwhile, as today's.
+        var nextIsBar = false
+        if shows, keepsCommandBar, let next = modals.modal, case .lazySearch = next { nextIsBar = true }
+        if !nextIsBar {
+          // Closing (or another modal): its field editor lets go of the keys, as a removed bar's does.
+          Self.releaseKeyboard(leaving: content, in: window)
+          kept.close()
+        }
+      } else {
+        (content as? TwinLazySearch)?.dismantle()
+        Self.releaseKeyboard(leaving: content, in: window)
+        content?.removeFromSuperview()
+      }
       content = nil
       contentKey = key
       if shows, let modal = modals.modal {
         let view: NSView
         if case .lazySearch(let request) = modal {
-          view = TwinLazySearch(system: system, app: app, model: system.lazySearchModel(modalID: modals.modalID, request: request),
-                                sessionID: modals.modalID)
+          let model = system.lazySearchModel(modalID: modals.modalID, request: request)
+          if keepsCommandBar, let kept = keptBar {
+            kept.reopen(model: model, sessionID: modals.modalID)
+            view = kept
+          } else {
+            let bar = TwinLazySearch(system: system, app: app, model: model, sessionID: modals.modalID)
+            if keepsCommandBar { keptBar = bar }
+            view = bar
+          }
         } else if let dialog = TwinCommandDialogs.view(for: modal, env: system.env, app: app) {
           // `ModalDialogView`s: no `contentModal.title` frame.
           (dialog as? TwinPromptCard)?.untagTitle()
@@ -180,7 +206,7 @@ final class TwinModalLayer: NSView {
           view = TwinModalStub.card(app: app, title: modal.screenName) { [weak system] in system?.env.modals.dismiss() }
           TwinStub.notBuilt("command modal \(modal.screenName)")
         }
-        addSubview(view)
+        if view.superview !== self { addSubview(view) }
         content = view
       }
     }
@@ -200,6 +226,11 @@ final class TwinModalLayer: NSView {
   }
 
   override func layout() {
+    let t0 = CACurrentMediaTime()
+    defer {
+      CommandModalHostingView.layouts += 1
+      CommandModalHostingView.layoutMs += (CACurrentMediaTime() - t0) * 1000
+    }
     super.layout()
     backdrop.frame = bounds
     recentPages?.frame = bounds
@@ -252,6 +283,15 @@ final class TwinModalLayer: NSView {
     let placeMotion = stageMotion ?? searchMotion
     placedContent = content
     TwinLayerMotion.set(content, frame: frame, animation: placeMotion)
+    // Lazy Search's card draws its shadow round its own frame (`lazySearchDrawsOwnShadow`; not with
+    // `DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY=1`, nor before macOS 26): placed here, on the card's motion, and none of the layer's.
+    let search = content as? TwinLazySearch
+    search?.drawsOwnShadow = !LazySearchView.layoutEveryKey && LiquidGlass.isAvailable
+    if let search, search.drawsOwnShadow {
+      panelShadow.isHidden = true
+      search.placeOwnShadow(animation: placeMotion)
+      return
+    }
     // `glassPanelShadow`: around the panel's glass, 1 pt in (its rim inset), outside it only.
     if content.frame.width <= 0 || content.frame.height <= 0 {
       // Nothing drawn (an empty prompt): no shadow round nothing (today's shadow follows its content's shape).
@@ -598,4 +638,12 @@ enum TwinCommandDialogs {
       env.modals.dismiss()
     }
   }
+}
+
+/// `CommandModalHostingView`'s layout counters (Modals/CommandModalLayer.swift; CommandTrackSuites'
+/// `lazySearchLayoutTests`): the twin's modal layer (`TwinModalLayer`) is the window's modal host, and counts its layout
+/// passes and their main-thread time here.
+@MainActor enum CommandModalHostingView {
+  static var layouts = 0
+  static var layoutMs = 0.0
 }

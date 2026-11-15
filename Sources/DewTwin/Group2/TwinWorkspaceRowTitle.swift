@@ -74,6 +74,8 @@ final class TwinWorkspaceRowTitle: NSView {
     addSubview(name)
     more.app = app
     more.action = { [weak self] in self?.moreClicked() }
+    // It toggles the settings: a click on it that cancels a new workspace goes through (`NewWorkspaceClickCancel`).
+    NewWorkspaceClickCancel.markToggle(more)
     more.wantsLayer = true
     more.layer?.opacity = 0
     addSubview(more)
@@ -84,6 +86,9 @@ final class TwinWorkspaceRowTitle: NSView {
     setAccessibilityRole(.button)
     setAccessibilityIdentifier("workspaceRow.toggle")
     E2EViewFramesTwin.tag(self, "sidebar.workspaceTitle")
+    // Closed by AppKit (a click outside) while still editing: today's binding setter's `closedAt = Date()`, before that
+    // close cancels a new workspace, so a click on the ⋯ that closed it doesn't open the settings again.
+    settings.onClosedByClick = { [weak self] in self?.closedAt = Date() }
     shown = readShown()
     observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in
       guard let self else { return }
@@ -174,9 +179,18 @@ final class TwinWorkspaceRowTitle: NSView {
   private func sync() {
     guard let id = shown.workspace, let ws = app.currentWorkspace, ws.id == id else { return }
     if shownWorkspaceID != id {
-      if let old = shownWorkspaceID { app.library.workspace(withID: old)?.liveState.editingAttribute = nil }
+      // Another workspace shown here: its settings' close isn't this one's, unless the click that closed them cancelled
+      // the workspace (`closedByClickOutside`, the old one gone): its release on the ⋯ would open the previous
+      // workspace's settings.
+      if let old = shownWorkspaceID {
+        if let old = app.library.workspace(withID: old) {
+          old.liveState.editingAttribute = nil
+          closedAt = nil
+        }
+      } else {
+        closedAt = nil
+      }
       shownWorkspaceID = id
-      closedAt = nil
       cluster?.removeFromSuperview()
       cluster = Group3Shell.titleCluster(app: app, workspace: ws, overflowMenu: false)
       // A new workspace's icons come in place, not sliding from the corner.

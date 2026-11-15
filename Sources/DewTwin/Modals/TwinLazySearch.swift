@@ -28,8 +28,12 @@ final class TwinLazySearch: NSView {
 
   private let system: CommandSystem
   private let app: AppState
-  let model: LazySearchModel
-  private let sessionID: UUID?
+  /// This opening's model and presentation: a kept card (`TwinModalLayer`) gets new ones at each opening (`reopen`).
+  private(set) var model: LazySearchModel
+  private var sessionID: UUID?
+  /// False while the kept card waits, hidden, for the next opening (today's `LazySearchView.isShown`): hidden (no clicks,
+  /// VoiceOver or E2E frames), its field without the keyboard, and it follows nothing (`close`).
+  private(set) var isShown = true
   /// The warm-up layout's bar (`LazySearchView(isWarmUp:)`): its field isn't the command bar's (nor focused), no mode
   /// bounce.
   private let isWarmUp: Bool
@@ -81,6 +85,10 @@ final class TwinLazySearch: NSView {
   private var lastInSiteSearch: Bool
   /// The press into a mode and its halo (`bounceIntoMode`), and the halo showing, with its number.
   private var modeBounce: Task<Void, Never>?
+  /// The card's own glass shadow (`placeOwnShadow`), and whether it's wanted; the press's scale it follows.
+  fileprivate var ownShadow: TwinCardShadow?
+  fileprivate var ownShadowWanted = false
+  fileprivate var ownShadowScale: CGFloat = 1
   private var halo: CALayer?
   private var haloID = 0
 
@@ -117,20 +125,20 @@ final class TwinLazySearch: NSView {
     clip.addSubview(ghost)
     clip.addSubview(field.field)
     // A click does what Tab does.
-    tabChip.action = { [weak model] in _ = model?.handleTab() }
+    tabChip.action = { [weak self] in _ = self?.model.handleTab() }
     tabChip.setAccessibilityIdentifier("lazySearch.tabHint")
     clip.addSubview(tabChip)
     for (modifier, chip) in modifierChips {
-      chip.action = { [weak model] in model?.toggleLock(modifier) }
+      chip.action = { [weak self] in self?.model.toggleLock(modifier) }
       chip.setAccessibilityIdentifier("lazySearch.modifier.\(modifier.rawValue)")
       clip.addSubview(chip)
     }
     pickCount.font = .monospacedDigitSystemFont(ofSize: 13, weight: .medium)
     for view in [pickCount, removePicked, cancelPicks, viewMore, removeResults] as [NSView] { clip.addSubview(view) }
-    removePicked.action = { [weak model] in model?.removeHistoryPicks() }
-    cancelPicks.action = { [weak model] in model?.cancelHistoryPicks() }
-    viewMore.action = { [weak model] in model?.incrementHistoryOptions() }
-    removeResults.action = { [weak model] in model?.removeAllHistoryResults() }
+    removePicked.action = { [weak self] in self?.model.removeHistoryPicks() }
+    cancelPicks.action = { [weak self] in self?.model.cancelHistoryPicks() }
+    viewMore.action = { [weak self] in self?.model.incrementHistoryOptions() }
+    removeResults.action = { [weak self] in self?.model.removeAllHistoryResults() }
     // Their tooltips (and VoiceOver hints), made on first hover; Remove's hover eases on fastSnap.
     removePicked.tip(app: app, "Remove the picked pages from history", shortcut: ["command", "\u{7F}"], side: .above)
     removePicked.hoverMotion = .fastSnap
@@ -158,18 +166,106 @@ final class TwinLazySearch: NSView {
     layer?.shadowOpacity = 0.03
     layer?.shadowRadius = 3
     layer?.shadowOffset = CGSize(width: 0, height: 1)
-    if model.isPrivate {
+    syncModelParts()
+    setAccessibilityIdentifier("lazySearch")
+    // Today's `.e2eFrame("lazySearch.card")`: the card's frame as laid out, not its press.
+    E2EViewFramesTwin.tag(self, "lazySearch.card")
+    observation = TwinObservation(value: { [weak self] in self?.readState() ?? TwinReads() }, changed: { [weak self] _ in self?.update() })
+    blockHoverBriefly()
+    update()
+  }
+
+  /// Incognito's banner and ⌥⌘N's ×, as the model asks (made for each model: a kept card's next one may differ).
+  private func syncModelParts() {
+    if model.isPrivate, banner == nil {
       let view = IncognitoBanner()
       clip.addSubview(view)
       banner = view
+    } else if !model.isPrivate, let view = banner {
+      view.removeFromSuperview()
+      banner = nil
     }
-    if model.opensInMiniWindow {
+    if model.opensInMiniWindow, closeButton == nil {
       let button = CloseButton()
       button.action = { [weak self] in self?.model.env.modals.clickOut(keyboardShortcut: true) }
       clip.addSubview(button)
       closeButton = button
+    } else if !model.opensInMiniWindow, let button = closeButton {
+      button.removeFromSuperview()
+      closeButton = nil
     }
-    setAccessibilityIdentifier("lazySearch")
+  }
+
+  // MARK: Kept between openings (today's `KeptCommandBar`, `LazySearchView.isShown`)
+
+  /// The kept card closes (`TwinModalLayer`): hidden (out of clicks, VoiceOver and the E2E frames), its field lets go of
+  /// the keyboard and belongs to no presentation, and it follows nothing (its observation goes: a closed card reads
+  /// nothing, a held ⌘ elsewhere in the window doesn't reach it). Its bounce and halo stop.
+  func close() {
+    guard isShown else { return }
+    isShown = false
+    observation?.cancel()
+    observation = nil
+    modeBounce?.cancel()
+    modeBounce = nil
+    removeHalo()
+    setModePressed(false, animation: nil)
+    field.leave()
+    isHidden = true
+    removeOwnShadow()
+  }
+
+  /// The kept card opened again, for a new presentation with its new model (`TwinModalLayer`): it opens as a new card
+  /// would. The model holds the query, the highlighted row, the mode, filters and tags, the ghost completion and the
+  /// modifier locks. What one opening leaves in the card itself goes here: the list's rows and their state (hover, a
+  /// shake) and its scroll position, the header's chips (made again; the key chips' hover and lock start over), the Tab
+  /// bounce and halo, the highlight's mouse state (hover held off briefly, as a new list's appearing does), the
+  /// onChange trackers (from the new model: its values differ from the last one's without anything having changed),
+  /// and the field (its text and completion state from the new model; it takes the keyboard once, as a new field does).
+  func reopen(model: LazySearchModel, sessionID: UUID?) {
+    observation?.cancel()
+    observation = nil
+    modeBounce?.cancel()
+    modeBounce = nil
+    removeHalo()
+    setModePressed(false, animation: nil)
+    self.model = model
+    self.sessionID = sessionID
+    lastLockGestures = model.env.keyboard.modifierLockGestureCount
+    lastOpenInSide = model.openInSide
+    lastOpenHere = model.openHere
+    lastWorkspaceID = model.env.context.currentWorkspaceID
+    lastModeEntries = model.modeEntryCount
+    lastInSiteSearch = model.siteSearch != nil
+    lastHighlight = 0
+    lastHistoryEdits = 0
+    lastLeavesFinished = 0
+    highlightByMouse = false
+    pendingHeaderMotion = nil
+    heightMotion = nil
+    // The list, made again: no rows or group names from the last opening, at its top.
+    for row in rows.values { row.removeFromSuperview() }
+    for row in historyRows.values { row.removeFromSuperview() }
+    for row in passageRows.values { row.removeFromSuperview() }
+    for row in answerRows.values { row.removeFromSuperview() }
+    for header in headers.values { header.removeFromSuperview() }
+    rows = [:]
+    historyRows = [:]
+    passageRows = [:]
+    answerRows = [:]
+    headers = [:]
+    scroll.contentView.scroll(to: .zero)
+    scroll.reflectScrolledClipView(scroll.contentView)
+    // The header's chips: the prefix chips made again, the key chips as new.
+    for chip in prefixChips { chip.removeFromSuperview() }
+    prefixChips = []
+    prefixKey = ""
+    tabChip.startOver()
+    for (_, chip) in modifierChips { chip.startOver() }
+    syncModelParts()
+    isShown = true
+    isHidden = false
+    field.startOver(Self.fieldConfig(model, sessionID: sessionID, insertion: nil, count: model.flatOptions.count, isWarmUp: isWarmUp))
     observation = TwinObservation(value: { [weak self] in self?.readState() ?? TwinReads() }, changed: { [weak self] _ in self?.update() })
     blockHoverBriefly()
     update()
@@ -473,18 +569,28 @@ final class TwinLazySearch: NSView {
     layOutList(historyMotion: motion)
     if motion != nil, fittingHeight != before { heightMotion = motion }
     needsLayout = true
-    superview?.needsLayout = true
+    // The list's height is worked out from its rows' fixed heights (`layOutList`, today's `rowsHeight`): the modal
+    // layer places the card again only when that height changes. `DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY=1`
+    // (`LazySearchView.layoutEveryKey`): on every update, as before.
+    if LazySearchView.layoutEveryKey || fittingHeight != before { superview?.needsLayout = true }
   }
 
+  // (A closed kept card follows nothing: its next opening draws afresh.)
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    update()
+    if isShown { update() }
+  }
+
+  /// Leaving its layer, its own shadow goes too (`removeOwnShadow`).
+  override func viewWillMove(toSuperview newSuperview: NSView?) {
+    if newSuperview !== superview { removeOwnShadow() }
+    super.viewWillMove(toSuperview: newSuperview)
   }
 
   /// The header's icon is drawn at the window's scale.
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
-    update()
+    if isShown { update() }
   }
 
   /// `onChange(of: highlightedIndex)`: a key moved it, so the row past it scrolls into view and hover waits briefly.
@@ -1764,13 +1870,62 @@ extension TwinLazySearch {
 }
 
 extension TwinLazySearch {
+  /// Whether the card draws its own glass shadow, set by the modal layer showing it (`lazySearchDrawsOwnShadow`:
+  /// on unless `DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY=1`, from macOS 26). Off, the modal layer's `glassPanelShadow` draws it.
+  var drawsOwnShadow: Bool {
+    get { ownShadowWanted }
+    set {
+      ownShadowWanted = newValue
+      if !newValue { removeOwnShadow() }
+    }
+  }
+
+  /// The card's glass shadow round its own frame (`GlassPanelShadow(shape: PressedCardShadowShape)` in the card's
+  /// background): a view beside the card, under it and outside its press, framed on the glass (the card less its 1 pt
+  /// rim inset; `lazySearch.shadow`); r 13, its edge shrunk round its centre as the press shrinks the card, its blur, corner
+  /// and inset unchanged. Placed by the modal layer where it placed its own shadow, on the same motion.
+  func placeOwnShadow(animation: Animation?) {
+    guard ownShadowWanted, isShown, let superview, frame.width > 0, frame.height > 0 else {
+      removeOwnShadow()
+      return
+    }
+    let shadow = ownShadow ?? {
+      let shadow = TwinCardShadow(style: .glassPanel)
+      E2EViewFramesTwin.tag(shadow, "lazySearch.shadow")
+      ownShadow = shadow
+      return shadow
+    }()
+    if shadow.superview !== superview { superview.addSubview(shadow, positioned: .below, relativeTo: self) }
+    let glass = frame.insetBy(dx: 1, dy: 1)
+    // The shadow's frame at once (only its shape moves on `animation`: History's edits change the height, not the top).
+    if shadow.frame != glass { shadow.frame = glass }
+    showOwnShadow(animation: animation)
+  }
+
+  /// `PressedCardShadowShape(scale:)` in the shadow's frame: the card is 1 pt wider each side, and shrinks by (1 - scale)
+  /// of its own size.
+  fileprivate func showOwnShadow(animation: Animation?, gated: Bool = true) {
+    guard let shadow = ownShadow else { return }
+    let rect = shadow.bounds
+    let dx = (rect.width + 2) * (1 - ownShadowScale) / 2, dy = (rect.height + 2) * (1 - ownShadowScale) / 2
+    shadow.show([TwinCardShadow.Card(rect: rect.insetBy(dx: dx, dy: dy), cornerRadius: 13, coverRadius: 13)], animation: animation, gated: gated)
+  }
+
+  /// The card's own shadow goes (the card closed, left the layer, or the modal layer draws it).
+  fileprivate func removeOwnShadow() {
+    ownShadow?.removeFromSuperview()
+    ownShadow = nil
+  }
+}
+
+extension TwinLazySearch {
   /// Tab into a mode (`LazySearchView.bounceIntoMode`): once the list has its new length on screen (a yield, then 50 ms),
   /// the bar presses in to 98.5 % about its centre over 0.1 s (ease out) and 100 ms later springs back (response 0.2,
   /// damping 0.3), as a button does; into a site's search (still in it then) its halo starts with the press and goes
   /// 1.1 s after the release. A newer entry takes over: it presses and lets go itself, and its halo (or none) replaces
   /// this one's. Not with Reduce Motion; raw `withAnimation`s, so not gated by Allow Animations.
   fileprivate func bounceIntoMode(haloTint: NSColor?) {
-    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, !isWarmUp else { return }
+    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, !isWarmUp, isShown else { return }
     modeBounce?.cancel()
     modeBounce = Task { @MainActor [weak self] in
       await Task.yield()
@@ -1790,7 +1945,7 @@ extension TwinLazySearch {
 
   /// `.scaleEffect(modePressed ? 0.985 : 1)`: about the card's centre, whatever its layer's anchor; the halo behind it
   /// with it.
-  private func setModePressed(_ pressed: Bool, animation: Animation) {
+  private func setModePressed(_ pressed: Bool, animation: Animation?) {
     guard let layer else { return }
     var transform = CATransform3DIdentity
     if pressed {
@@ -1800,6 +1955,13 @@ extension TwinLazySearch {
       transform = CATransform3DTranslate(transform, -dx, -dy, 0)
     }
     TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: transform), animation: animation, gated: false)
+    // The card's own shadow sits outside the press: its edge follows the pressed card, on the press's curve.
+    let scale: CGFloat = pressed ? 0.985 : 1
+    if scale != ownShadowScale {
+      ownShadowScale = scale
+      // Ungated with the press (a raw `withAnimation`).
+      showOwnShadow(animation: animation, gated: false)
+    }
   }
 
   /// A halo of a site's colour round the bar (`SiteSearchHalo`), like its shadow taking the colour and rippling out: the
@@ -2300,4 +2462,39 @@ extension TwinLazySearch {
 /// next shown).
 enum LazySearchRow {
   @MainActor static var forceHover = false
+}
+
+/// `LazySearchView`'s switch (CommandBar/LazySearchView.swift), read from the same environment, and its height
+/// helpers by the same names (CommandTrackSuites' `lazySearchLayoutTests` reads them). `DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY=1`:
+/// the modal layer places the card on every update and draws its shadow itself, as before; the twin's list has no measuring
+/// pass to bring back (its height was always worked out from its rows, `TwinLazySearch.layOutList`).
+// Main actor, as today's SwiftUI view and the twin's list it reads.
+@MainActor
+enum LazySearchView {
+  static let layoutEveryKey = ProcessInfo.processInfo.environment["DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY"] == "1"
+  static let rowHeight = TwinLazySearch.rowHeight
+
+  static func showsHeaders(_ filter: LazySearchFilter?) -> Bool { TwinLazySearch.showsHeaders(filter) }
+
+  static func snappedMaxHeight(_ sections: [LazySearchSection], headers: Bool) -> (height: CGFloat, capped: Bool) {
+    TwinLazySearch.snappedMaxHeight(sections, headers: headers)
+  }
+
+  /// The list's content height without measuring it: each row's fixed height (`LazySearchRow` 45, `LazySearchPassageRow`
+  /// 56, `LazySearchAnswerRow` 52, `LazySearchHistoryRow` 45) and the 8 pt spacer under the last. Nil where a group's
+  /// name shows (its text sets its height; there the list is measured as before). Today's, word for word.
+  static func rowsHeight(_ sections: [LazySearchSection], headers: Bool) -> CGFloat? {
+    if headers, sections.contains(where: { !$0.title.isEmpty }) { return nil }
+    var height: CGFloat = 0
+    for section in sections {
+      for option in section.options {
+        switch option.style {
+        case .passage: height += 56
+        case .answer: height += 52
+        case .standard, .command, .history: height += rowHeight
+        }
+      }
+    }
+    return sections.isEmpty ? 0 : height + 8
+  }
 }

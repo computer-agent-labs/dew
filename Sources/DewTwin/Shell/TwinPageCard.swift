@@ -270,7 +270,7 @@ final class TwinPageCard: NSView {
     p.miniWindow = live.miniWindowID != nil
     p.fullscreenWindow = live.inFullscreenWindow
     p.pendingDeletion = live.pendingDeletion
-    p.error = live.loadPhase.error
+    p.error = live.loadError
     p.startedFirstLoad = live.startedFirstLoad
     p.hasTrouble = live.trouble != nil
     return p
@@ -387,9 +387,11 @@ final class TwinPageCard: NSView {
     band.cutBack(by: peekInset, cornerRadius: contentRadius, pane: bounds.size)
   }
 
-  /// The page has the keyboard in a text field (PaneCard's `typing`): not in Traditional with single keys off.
+  /// The page has the keyboard in a text field (PaneCard's `typing`): not in Traditional with single keys off. The
+  /// setting is read first: with the indicator off, the edges observation doesn't track the page's editable focus, so a
+  /// page moving focus in and out of its fields (TodoMVC, editors) fires nothing.
   private var isTyping: Bool {
-    guard let tab = liveTab, tab.liveState.isEditableFocused, app.showsTypingIndicator, let ws = tab.workspace else { return false }
+    guard app.showsTypingIndicator, let tab = liveTab, tab.liveState.isEditableFocused, let ws = tab.workspace else { return false }
     return (ws.liveState.focusedOn == .secondary) == tab.displayInSideView
   }
 
@@ -431,7 +433,7 @@ final class TwinPageCard: NSView {
     r.add(tab.liveState.isFinding)
     r.add(tab.liveState.miniWindowID)
     r.add(tab.liveState.inFullscreenWindow)
-    r.add(tab.liveState.loadPhase.error)
+    r.add(tab.liveState.loadError)
     r.add(tab.liveState.pendingDeletion)
     r.add(tab.liveState.browserGeneration)
     r.add(tab.liveState.trouble == nil)
@@ -762,7 +764,9 @@ final class TwinPageCard: NSView {
     // Stored state only (this runs in layout): the deferred creation checks the tab's own.
     let owned = !page.pendingDeletion && !page.miniWindow && !page.fullscreenWindow
     // `show` runs at once, inside this call (an optional closure counts as escaping, hence the explicit self).
-    attach.update(tab, runtime: app.runtime, owned: owned, frame: contentInClip, containerSize: bounds.size) { browser in
+    // `animated` reaches only a browser made a turn later (`inAnimatedUpdate`): `show` shows an existing one.
+    attach.update(tab, runtime: app.runtime, owned: owned, frame: contentInClip, containerSize: bounds.size,
+                  animated: animated) { browser in
       LaunchMarks.mark("page.firstEngineView")
       if let hold = self.shrinkHold {
         SwitchCost.measure("pane.show") { self.container.show(browser.view, frame: hold.frame, containerSize: hold.size, animated: true) }

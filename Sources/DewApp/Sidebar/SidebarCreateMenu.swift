@@ -50,6 +50,7 @@ struct SidebarCreateButton: View {
     .accessibilityLabel(open ? "Close create menu" : "Create")
     .accessibilityValue(open ? "Expanded" : "Collapsed")
     .accessibilityHint("New workspace, folder, page or applet")
+    .accessibilityIdentifier("sidebar.create")
     .e2eFrame("sidebar.create")
     .popover(isPresented: Binding(get: { open && sidebarShown }, set: { shown in
       // Closed by AppKit (a click outside, maybe on this "×"; the sidebar going): that click doesn't open it again.

@@ -350,9 +350,43 @@ public enum FocusedPane: Sendable, Hashable { case app, primary, secondary }
 public final class WorkspaceLiveState {
   public enum EditingAttribute: String, Sendable { case title, icon, settings }
   public var focusedOn: FocusedPane = .primary
+  /// Bumped each time one of the workspace's pages takes the keyboard focus (`pageTookFocus(in:)`, a click into it). The
+  /// sidebar keeps the active page in view at each (`TabListTable.trackActiveTab`), as it did when such a focus wrote
+  /// `focusedOn` every time; nothing else reads it, so a click into the focused pane leaves `focusedOn`'s readers alone.
+  public private(set) var pageFocusCount = 0
+
+  /// A page in `pane` took the keyboard focus: `focusedOn` is written only when it changes; `pageFocusCount` each time.
+  public func pageTookFocus(in pane: FocusedPane) {
+    if focusedOn != pane { focusedOn = pane }
+    pageFocusCount &+= 1
+  }
   /// Multi-select (ordered). Non-empty = select mode.
   public var selection: [BrowserTab] = []
-  public var editingAttribute: EditingAttribute?
+  public var editingAttribute: EditingAttribute? {
+    // Its settings closed: a click outside them later never cancels it.
+    didSet { if editingAttribute == nil { untouchedSinceCreated = nil } }
+  }
+  /// What a workspace created to be named (`BrowserActions.createWorkspace(editTitle:)`) started with, kept while the
+  /// settings that opened for it stay open: a click outside them cancels it as Esc does unless one of these changed
+  /// (`WorkspaceSettingsPopover.closedByClickOutside`). Nil for any other workspace, and once those settings close.
+  @ObservationIgnored public var untouchedSinceCreated: CreatedLook?
+  /// The name being typed in its settings popover, not saved yet: a click outside them reads it
+  /// (`WorkspaceSettingsPopover.closedByClickOutside`).
+  public var typedTitle = ""
+  /// The settings a new workspace's popover can change besides its name.
+  public struct CreatedLook: Equatable, Sendable {
+    public let icon: String?
+    public let iconURL: URL?
+    public let isPrivate: Bool
+    public let profileID: UUID?
+
+    @MainActor public init(_ workspace: Workspace) {
+      icon = workspace.icon
+      iconURL = workspace.iconURL
+      isPrivate = workspace.isPrivate
+      profileID = workspace.profileID
+    }
+  }
   public var hoveringTab: BrowserTab?
   public var lastAccessed: Date?
   /// A dragged page hovers this workspace's tile (drop target highlight). Per workspace, so a drag start / drop

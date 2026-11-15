@@ -41,7 +41,8 @@ final class TwinPageAttach {
 
   /// `updateBrowser`: `tab`'s page at `frame` in the container, when `owned` (`shows(tab)` as the host has it stored);
   /// otherwise nothing. `show` puts an existing browser's view in the container itself (default: at `frame` and
-  /// `containerSize`, moving with the container when `animated`).
+  /// `containerSize`, moving with the container when `animated`). A browser made a turn later is shown at `frame`, as
+  /// part of an animated update when `animated` (`inAnimatedUpdate`: its top may still move).
   func update(_ tab: BrowserTab, runtime: TabRuntime, owned: Bool, frame: CGRect, containerSize: CGSize? = nil,
               animated: Bool = false, show: ((any BrowserHandle) -> Void)? = nil) {
     generation &+= 1
@@ -66,7 +67,11 @@ final class TwinPageAttach {
           guard let self, self.generation == generation, self.shows(tab), self.stillShows?(tab) ?? true,
                 let browser = SwitchCost.measure("browser.create", { runtime.ensureBrowser(for: tab) }) else { return }
           LaunchMarks.mark("page.firstEngineView")
-          SwitchCost.measure("pane.show") { self.container.show(browser.view, frame: frame, containerSize: containerSize) }
+          // The probe may not have moved yet (as PaneCards' deferred show): an animated update's page still
+          // starts at its top.
+          SwitchCost.measure("pane.show") {
+            self.container.show(browser.view, frame: frame, containerSize: containerSize, inAnimatedUpdate: animated)
+          }
         }
       }
     }
@@ -178,14 +183,8 @@ final class TwinHTMLFullscreenRoot: NSView {
     layer?.backgroundColor = NSColor.black.cgColor
     addSubview(host)
     setAccessibilityIdentifier("htmlFullscreen")
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.state.isEnding
-      _ = self.tab.titleForWindow
-      _ = self.tab.liveState.trouble
-      // `.preferredColorScheme(palette.resolvedColorScheme)`: a theme change while it's up is followed.
-      _ = self.app.palette.resolvedColorScheme
-    }, changed: { [weak self] _ in self?.update() })
+    // Value-compared: a page rewriting the same title (or a load report its title is read through) updates nothing.
+    observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in self?.update() })
     update()
   }
 
@@ -193,6 +192,17 @@ final class TwinHTMLFullscreenRoot: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  /// What `update` (and the layout after it) follows, compared as a whole.
+  private func readShown() -> TwinReads {
+    var r = TwinReads()
+    r.add(state.isEnding)
+    r.add(tab.titleForWindow)
+    r.add(tab.liveState.trouble)
+    // `.preferredColorScheme(palette.resolvedColorScheme)`: a theme change while it's up is followed.
+    r.add(app.palette.resolvedColorScheme)
+    return r
+  }
 
   private func update() {
     hostWindow?.title = tab.titleForWindow

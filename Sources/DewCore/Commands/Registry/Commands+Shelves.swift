@@ -17,13 +17,13 @@ extension Commands {
                    keywords: "bookmark read later shelf star favorite keep", priority: .medium)
       }) { inv in save(inv, .secondaryTab) },
 
-      CommandDefinition(.showShelves, row: { _ in
+      CommandDefinition(.showShelves, fixedRow: {
         CommandRow(title: "Show shelves", icon: .symbol("books.vertical.fill"), category: .shelves,
                    keywords: "bookmarks library favorites unsorted read later", priority: .medium)
       }) { inv in inv.modals.present(.shelves, keyboardShortcut: inv.keyboardShortcut) },
 
       // ★ in Lazy Search (also `*` there, to pick a shelf or folder).
-      CommandDefinition(.searchShelves, row: { _ in
+      CommandDefinition(.searchShelves, fixedRow: {
         CommandRow(title: "Search bookmarks", icon: .symbol("star.fill"), category: .shelves,
                    keywords: "shelves find star unsorted read later", priority: .medium)
       }) { inv in inv.modals.present(.lazySearch(LazySearchRequest(filter: .bookmarks(scopeID: nil, path: nil))), keyboardShortcut: inv.keyboardShortcut) },

@@ -72,7 +72,8 @@ final class TwinTrafficLights: NSView {
         light.setHovered(inside && !self.app.sidebar.isDragging)
       }
     }
-    observation = TwinObservation(read: { [weak self] in _ = self?.isKey() }, changed: { [weak self] _ in
+    // Value-compared (port rule 2): a write that leaves the window's key state as it was doesn't restyle the lights.
+    observation = TwinObservation(value: { [weak self] in self?.isKey() ?? true }, changed: { [weak self] _ in
       self?.updateKey()
     })
     updateKey()

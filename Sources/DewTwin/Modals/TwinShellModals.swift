@@ -755,6 +755,12 @@ final class TwinPeekButtons: NSView {
 
     override var isFlipped: Bool { true }
 
+    /// Another display's scale: the pressed-in glass's picture and the glyph drawn again for its pixels; layout's `pressedIn.update` redraws only when the scale changed.
+    override func viewDidChangeBackingProperties() {
+      super.viewDidChangeBackingProperties()
+      needsLayout = true
+    }
+
     /// Out of the accessibility tree while not drawn (hidden, or faded to nothing), as today's buttons leave it.
     override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
 

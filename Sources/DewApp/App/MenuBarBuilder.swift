@@ -1,14 +1,22 @@
 import AppKit
 import DewCore
 
-/// Renders `MenuBarModel` into `NSApp.mainMenu`. Command items run through
+/// Renders the command system's `MenuBarModel` into `NSApp.mainMenu`. Command items run through
 /// `CommandEnvironment.performMenuCommand`; `system` placeholders expand to the standard AppKit items (text editing,
-/// Services, Window). Rebuilt whenever the shortcut mapping changes (`ShortcutStore.revision`).
+/// Services, Window). When the shortcut mapping changes (`ShortcutStore.revision`) the items already in the menu take
+/// their new titles and key equivalents in place; the whole tree is built again only when the items themselves change
+/// (`MenuBarModel.canPatch`). `DEW_MENU_REBUILD_ALWAYS=1` builds it again on every change, as before.
 @MainActor
 final class MenuBarBuilder: NSObject, NSMenuItemValidation {
   let env: CommandEnvironment
   /// Target for the app's own items (Find…, Import).
   weak var appTarget: AppDelegate?
+  /// The last build: its model, whether it had What's New, and the menu it made.
+  private var built: (model: MenuBarModel, hasWhatsNew: Bool, menu: NSMenu)?
+  /// The last build's command and standard-action items, by model item id.
+  private var modelItems: [String: NSMenuItem] = [:]
+
+  static let rebuildAlways = ProcessInfo.processInfo.environment["DEW_MENU_REBUILD_ALWAYS"] == "1"
 
   init(env: CommandEnvironment, appTarget: AppDelegate) {
     self.env = env
@@ -26,20 +34,43 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
           guard let self else { return }
-          NSApp.mainMenu = self.build()
+          self.refresh()
           self.observeRevision()
         }
       }
     }
   }
 
-  func build() -> NSMenu {
+  /// After a remap: patches the menu in place when it can, else builds it again.
+  private func refresh() {
+    let model = env.menuBarModel()
+    if !Self.rebuildAlways, let built, NSApp.mainMenu === built.menu, built.hasWhatsNew == (appTarget?.hasWhatsNew == true),
+       built.model.canPatch(to: model), patch(model) {
+      self.built = (model, built.hasWhatsNew, built.menu)
+      return
+    }
+    NSApp.mainMenu = build(model)
+  }
+
+  /// Writes the model's titles and key equivalents on the items the last build made; false when one is missing.
+  private func patch(_ model: MenuBarModel) -> Bool {
+    let entries = model.menus.flatMap(\.items).filter(\.takesTitleAndShortcut)
+    guard entries.allSatisfy({ modelItems[$0.id] != nil }) else { return false }
+    for entry in entries { entry.apply(to: modelItems[entry.id]!) }
+    return true
+  }
+
+  func build() -> NSMenu { build(env.menuBarModel()) }
+
+  private func build(_ model: MenuBarModel) -> NSMenu {
     let main = NSMenu()
-    for menu in env.menuBarModel().menus {
+    modelItems = [:]
+    let hasWhatsNew = appTarget?.hasWhatsNew == true
+    for menu in model.menus {
       let item = NSMenuItem()
       let submenu = NSMenu(title: menu.title)
       for entry in menu.items { add(entry, to: submenu) }
-      if menu.title == "Dew", appTarget?.hasWhatsNew == true {
+      if menu.title == "Dew", hasWhatsNew {
         // The notes of recent updates (published builds only).
         let index = submenu.items.firstIndex { $0.representedObject as? String == CommandID.checkForUpdates.rawValue }
         let whatsNew = NSMenuItem(title: "What's New…", action: #selector(AppDelegate.showWhatsNew(_:)), keyEquivalent: "")
@@ -62,6 +93,7 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
       default: break
       }
     }
+    built = (model, hasWhatsNew, main)
     return main
   }
 
@@ -73,30 +105,17 @@ final class MenuBarBuilder: NSObject, NSMenuItemValidation {
       let item = NSMenuItem(title: entry.title, action: #selector(runCommand(_:)), keyEquivalent: "")
       item.target = self
       item.representedObject = id.rawValue
-      apply(entry.shortcut, to: item, installKey: !entry.handledByPipeline)
+      entry.apply(to: item)
+      modelItems[entry.id] = item
       menu.addItem(item)
     case .standardAction(let selector):
       let item = NSMenuItem(title: entry.title, action: NSSelectorFromString(selector), keyEquivalent: "")
-      apply(entry.shortcut, to: item, installKey: !entry.handledByPipeline)
+      entry.apply(to: item)
+      modelItems[entry.id] = item
       menu.addItem(item)
     case .system(let name):
       addSystem(name, entry: entry, to: menu)
     }
-  }
-
-  private func apply(_ shortcut: Shortcut?, to item: NSMenuItem, installKey: Bool) {
-    guard installKey, let shortcut, !shortcut.isFake else { return }
-    item.keyEquivalent = String(shortcut.key.character).lowercased()
-    var mask: NSEvent.ModifierFlags = []
-    if shortcut.modifiers.contains(.command) { mask.insert(.command) }
-    if shortcut.modifiers.contains(.shift) { mask.insert(.shift) }
-    if shortcut.modifiers.contains(.option) { mask.insert(.option) }
-    if shortcut.modifiers.contains(.control) { mask.insert(.control) }
-    if shortcut.modifiers.contains(.function) { mask.insert(.function) }
-    item.keyEquivalentModifierMask = mask
-    // The shortcut is already the key pressed on the active layout (`ShortcutStore.keycap`), rebuilt when it changes:
-    // AppKit mustn't move it again (macOS 12's localization would, for some layouts).
-    item.allowsAutomaticKeyEquivalentLocalization = false
   }
 
   /// Command items follow their command-bar row's state (no page → Zoom In / Out / Actual Size and Print greyed).

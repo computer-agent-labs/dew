@@ -27,6 +27,9 @@ struct RowContent {
 
   let app: AppState
   let kind: Kind
+  /// A row with the same identity in every workspace (a section's title, the line, New Page, a drop area) starts afresh
+  /// in another workspace's list (TabListTable+SwiftUI.swift's `.id(switchKey)`): a different key, no view reused.
+  var switchKey = 0
 
   /// Applies itself to `current` when it's the right kind, else makes a view.
   @MainActor func view(reusing current: NSView?) -> NSView {
@@ -141,16 +144,21 @@ final class HostingCellView: NSTableCellView {
     defer { TwinLaunchTally.end("cell.init", launchTally) }
     super.init(frame: .zero)
     self.identifier = identifier
+    SidebarCellCounters.cellsMade += 1
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  /// The switch key of the row last shown (`RowContent.switchKey`).
+  private var shownKey = 0
+
   func set(_ row: RowContent) {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("cell.set", launchTally) }
     SidebarCellCounters.configures += 1
-    let view = row.view(reusing: content)
+    let view = row.view(reusing: row.switchKey == shownKey ? content : nil)
+    shownKey = row.switchKey
     if view !== content {
       content?.removeFromSuperview()
       content = view
@@ -170,6 +178,15 @@ final class HostingCellView: NSTableCellView {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("cell.trackingAreas", launchTally) }
     super.updateTrackingAreas()
+  }
+
+  /// What marked the cell as needing layout, by the call stack (today's RowHostingView; perf harness only, nil as
+  /// shipped: one check per invalidation).
+  override var needsLayout: Bool {
+    didSet {
+      guard needsLayout, !oldValue, SidebarCellCounters.invalidations != nil else { return }
+      SidebarCellCounters.invalidations?[SidebarCellCounters.stack(skipping: 2, depth: 16), default: 0] += 1
+    }
   }
 
   /// Counted as today's row host counts its passes, so the shell-perf trials read both the same.
@@ -199,7 +216,16 @@ extension TabListController {
     RowContent(app: app, kind: .sectionLabel(section, atTop: atTop))
   }
 
+  /// A cell's row. A row with the same identity in every workspace (a section's title, the line with Tidy and Clear, New
+  /// Page, a drop area) starts afresh in another workspace's list, as a new cell did: no state or hover carried over
+  /// from the last workspace's row in the cell it reuses (today's `.id(switchKey)`).
   func makeRowContent(for row: SidebarRow, atTop: Bool) -> RowContent {
+    var content = makeRowContentKind(for: row, atTop: atTop)
+    content.switchKey = row.id.tabID == nil ? generation : 0
+    return content
+  }
+
+  private func makeRowContentKind(for row: SidebarRow, atTop: Bool) -> RowContent {
     switch row.kind {
     case .tab(let tab, let section):
       return RowContent(app: app, kind: .page(tab, section, isSubTab: tab.isSubTab, card: row.card))

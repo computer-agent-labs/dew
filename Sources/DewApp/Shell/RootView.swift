@@ -15,7 +15,13 @@ struct RootView: View {
 
   var body: some View {
     GeometryReader { proxy in
+      let _ = Self.noteBody()
       let geo = ShellGeometry(input(size: proxy.size))
+      // The root's animated inputs (`ShellAnimations`). The key-window state isn't one of them unless the old whole-root
+      // animations are switched on (`AppState.rootAnimationsWhole`): the dim and the custom stoplights read it themselves
+      // (`keyWindowFade`), so a key change re-renders them and the toast layer, not the root.
+      let whole = AppState.rootAnimationsWhole
+      let motion = ShellMotionValues(geo: geo, app: app)
       // Not in incognito: Magic takes no colour from the page there.
       let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic && !palette.incognito
         && !geo.input.sidebarVisible && !geo.input.topBarVisible
@@ -67,30 +73,28 @@ struct RootView: View {
           // Modals sit below the top bar strip's laid-out height whether or not the URL row shows.
           commands.modalLayer(windowSize: proxy.size, topBarHeight: geo.topBar.maxY)
         }
-        ToastStackView()
-          .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
-          .opacity(app.isKeyWindow ? 1 : 0)
-          .allowsHitTesting(true)
-        if !app.isKeyWindow {
-          Color(white: 0.37).opacity(0.12).allowsHitTesting(false)
+        // The toast stack is drawn in a layer of its own, so a toast posted, dismissed or updated (a download's progress)
+        // doesn't lay out the whole shell (`ToastLayerHost`); it fades with the window's key state on the same curve.
+        if AppState.toastsInRoot {
+          ToastStackView()
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
+            .opacity(app.isKeyWindow ? 1 : 0)
+            .allowsHitTesting(true)
+        } else {
+          ToastLayerHost(app: app, windowSize: proxy.size)
+        }
+        if whole {
+          if !app.isKeyWindow {
+            Color(white: 0.37).opacity(0.12).allowsHitTesting(false)
+          }
+        } else {
+          KeyWindowDim()
         }
       }
+      // For the parts that fade with the key state themselves (`keyWindowFade`): the dim and the stoplights.
+      .environment(\.shellMotion, whole ? nil : motion)
       .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-      // A focus-mode toggle keeps its own curve (slowSmooth) for everything it moves, though it shows or hides the
-      // sidebar too: the two `.fastSnap` below used to take over whenever the sidebar was docked, so the toggle ran on
-      // fastSnap then (~0.2 s, the slide over before it read) and on slowSmooth otherwise.
-      .transaction { transaction in
-        if transaction.isFocusModeToggle { transaction.animation = AnimationPolicy.app(.slowSmooth) }
-      }
-      .animationWrapper(.fastSnap, value: geo.input.sidebarVisible)
-      // Docking a shown floating sidebar on its own too (a small window widened back: `LayoutState.isSmallWindow`): the
-      // page card makes room, and the stoplights move from the card's inset to the docked column's.
-      .animationWrapper(.fastSnap, value: geo.input.sidebarDocked)
-      // The split-screen width animates when the panel really opens/closes; in drag "hover mode" the panel only
-      // overlays the main card and the drop target fades in/out on its own (0.2 s).
-      .animationWrapper(.fastSnap, value: app.rightPanel.showHover ? 0 : geo.input.rightPanelWidth)
-      .animationWrapper(.easeInOut(duration: 0.2), value: app.isKeyWindow)
-      .animationWrapper(.fastSnap, value: app.showsThemePicker)
+      .modifier(ShellAnimations(values: whole ? motion.keyed(app.isKeyWindow) : motion))
       // The shell is about to move: the window holds its cursor rects until it has settled (`MainWindow.holdCursorRects`).
       // fastSnap ends 0.2 s in, focus mode's slowSmooth parts 0.6 s in (SwiftUI's own end, read from SwiftUICore): the
       // hold's first guess leaves room for slow frames, and each root layout of the motion keeps it on (`noteShellLayout`).
@@ -220,15 +224,108 @@ struct RootView: View {
     return [main, side]
   }
 
-  private func input(size: CGSize) -> ShellGeometry.Input {
-    ShellGeometry.Input(
-      layout: app.layout,
-      windowSize: size,
-      sidebarWidth: app.sidebar.liveResizeWidth,
-      rightPanelWidth: app.rightPanel.showing ? app.rightPanel.width : 0,
-      rightPanelOverlay: app.rightPanel.showHover,
-      edgeToEdge: app.isFullScreen && app.focus.focusMode,
-      hasNotch: NSScreen.main?.safeAreaInsets.top ?? 0 > 0)
+  private func input(size: CGSize) -> ShellGeometry.Input { .shell(of: app, windowSize: size) }
+}
+
+extension RootView {
+  /// Evaluations of the root's body (perf harness: a key-window change shouldn't re-render the root).
+  @MainActor static var bodies = 0
+
+  @MainActor static func noteBody() { bodies &+= 1 }
+}
+
+/// The root's animated inputs (`ShellAnimations`).
+struct ShellMotionValues: Equatable {
+  var sidebarVisible: Bool
+  var sidebarDocked: Bool
+  /// The split screen's width; 0 in drag "hover mode" (the panel only overlays the main card).
+  var rightWidth: CGFloat
+  /// Only where the key-window fade applies (`KeyWindowDim`, or the whole root with `AppState.rootAnimationsWhole`);
+  /// false everywhere else, so a key change animates nothing there.
+  var isKeyWindow = false
+  var showsThemePicker: Bool
+
+  @MainActor init(geo: ShellGeometry, app: AppState) {
+    sidebarVisible = geo.input.sidebarVisible
+    sidebarDocked = geo.input.sidebarDocked
+    rightWidth = app.rightPanel.showHover ? 0 : geo.input.rightPanelWidth
+    showsThemePicker = app.showsThemePicker
+  }
+
+  /// These values with the window's key state, for a part that fades with it.
+  func keyed(_ isKeyWindow: Bool) -> ShellMotionValues {
+    var values = self
+    values.isKeyWindow = isKeyWindow
+    return values
+  }
+}
+
+/// The shell's animations, in their order: a later one takes over from an earlier one when both values change at once,
+/// and a focus-mode toggle keeps its own curve. Applied to the whole root before; a part applies the same set so its
+/// motion keeps the same curve whichever values change together.
+struct ShellAnimations: ViewModifier {
+  /// nil: none (`keyWindowFade` outside the root, or with the whole-root animations).
+  let values: ShellMotionValues?
+
+  func body(content: Content) -> some View {
+    if let values { animated(content, values) } else { content }
+  }
+
+  private func animated(_ content: Content, _ values: ShellMotionValues) -> some View {
+    content
+      // A focus-mode toggle keeps its own curve (slowSmooth) for everything it moves, though it shows or hides the
+      // sidebar too: the two `.fastSnap` below used to take over whenever the sidebar was docked, so the toggle ran on
+      // fastSnap then (~0.2 s, the slide over before it read) and on slowSmooth otherwise.
+      .transaction { transaction in
+        if transaction.isFocusModeToggle { transaction.animation = AnimationPolicy.app(.slowSmooth) }
+      }
+      .animationWrapper(.fastSnap, value: values.sidebarVisible)
+      // Docking a shown floating sidebar on its own too (a small window widened back: `LayoutState.isSmallWindow`): the
+      // page card makes room, and the stoplights move from the card's inset to the docked column's.
+      .animationWrapper(.fastSnap, value: values.sidebarDocked)
+      // The split-screen width animates when the panel really opens/closes; in drag "hover mode" the panel only
+      // overlays the main card and the drop target fades in/out on its own (0.2 s).
+      .animationWrapper(.fastSnap, value: values.rightWidth)
+      .animationWrapper(.easeInOut(duration: 0.2), value: values.isKeyWindow)
+      .animationWrapper(.fastSnap, value: values.showsThemePicker)
+  }
+}
+
+/// The dim over a window that isn't key, fading in and out on the root's 0.2 s curve (`keyWindowFade`).
+private struct KeyWindowDim: View {
+  @Environment(AppState.self) private var app
+
+  var body: some View {
+    ZStack {
+      if !app.isKeyWindow {
+        Color(white: 0.37).opacity(0.12)
+      }
+    }
+    .allowsHitTesting(false)
+    .keyWindowFade()
+  }
+}
+
+extension EnvironmentValues {
+  /// The root's animated inputs (`ShellAnimations`) for the parts that fade with the window's key state themselves
+  /// (`keyWindowFade`); nil with the old whole-root animations (`AppState.rootAnimationsWhole`), where the root does it.
+  @Entry var shellMotion: ShellMotionValues? = nil
+}
+
+extension View {
+  /// A part that changes with the window's key state (the dim, the custom stoplights) fades on the root's 0.2 s curve
+  /// itself: the root no longer reads the key state, so its animations no longer carry that change. The shell's other
+  /// animations are applied here again in the root's order, so a key change together with another value (a sidebar peek
+  /// ending as the window loses the keyboard) still takes that value's curve, as on the root. Nothing outside the root.
+  func keyWindowFade() -> some View { modifier(KeyWindowFade()) }
+}
+
+private struct KeyWindowFade: ViewModifier {
+  @Environment(AppState.self) private var app
+  @Environment(\.shellMotion) private var motion
+
+  func body(content: Content) -> some View {
+    content.modifier(ShellAnimations(values: motion?.keyed(app.isKeyWindow)))
   }
 }
 
@@ -282,9 +379,10 @@ private struct DisplayedTabsTriggers: ViewModifier {
       // A page switch (`AppEffects.didActivate`) has usually shown its page by now: no second refresh 100 ms later.
       .onChange(of: app.currentWorkspace?.primaryTab?.id) { _, _ in refreshUnlessShown() }
       .onChange(of: app.activeApplet?.id) { _, _ in refreshUnlessShown() }
-      .onChange(of: app.currentWorkspace?.secondaryTab?.id) { _, _ in app.refreshDisplayedTabs() }
-      .onChange(of: app.rightPanel.showing) { _, _ in app.refreshDisplayedTabs() }
-      .onChange(of: app.rightPanel.sideViewType) { _, _ in app.refreshDisplayedTabs() }
+      // The side page or side view opening or changing: shown on the next turn; a close keeps the debounce (`refreshSidePane`).
+      .onChange(of: app.currentWorkspace?.secondaryTab?.id) { _, _ in app.refreshSidePane() }
+      .onChange(of: app.rightPanel.showing) { _, _ in app.refreshSidePane() }
+      .onChange(of: app.rightPanel.sideViewType) { _, _ in app.refreshSidePane() }
       .onChange(of: app.currentWorkspace?.id) { _, _ in app.refreshDisplayedTabs(immediately: true) }
   }
 

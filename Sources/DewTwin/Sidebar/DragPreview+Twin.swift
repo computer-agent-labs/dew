@@ -137,11 +137,23 @@ final class TwinTabDragPreview: NSView {
   private let session: TabDragSession
   private let rowWidth: CGFloat
   private let row = NSView()
+  /// The row card and the card behind it, together: `maskedScaleY(anchor: .top)` with `.opacity` reveals and hides them as
+  /// one (today's `row` view holds both).
+  private let rowGroup = TwinRowGroup()
+  /// The group's mask while it squashes or opens (40 pt past it all round, `MaskedScaleY.bleed`), off at rest.
+  private let rowMask = TwinStillLayer()
+  private var rowMaskOff: DispatchWorkItem?
   private let stackRow = TwinStillLayer()
-  private let badge = TwinLabel(labelWithString: "")
-  private let badgeView = NSView()
+  /// The row's count badge, in the row's group (today's `row` ZStack holds it, so it's masked and faded with the card).
+  private let rowBadge = TwinDragCountBadge()
   private let mini = NSView()
   private let stackMini = TwinStillLayer()
+  /// The mini-window's count badge, in the mini-window's group (today's `miniWindowStack` holds it, so it's scaled and
+  /// faded with the mock).
+  private let miniBadge = TwinDragCountBadge()
+  /// The mini-window mock and the card behind it, together: `.scale(scale: 0.3, anchor: .top)` with `.opacity` grows and
+  /// fades them as one (today's `miniWindowStack` holds both).
+  private let miniGroup = TwinRowGroup()
   private let favicon: TwinFavicon
   private let miniFavicon: TwinFavicon
   private let title = TwinLabel(labelWithString: "")
@@ -188,7 +200,11 @@ final class TwinTabDragPreview: NSView {
     miniTitle.font = .systemFont(ofSize: 10)
     miniTitle.alignment = .center
     miniTitle.maximumNumberOfLines = 2
-    for card in [stackRow, stackMini] { layer?.addSublayer(card) }
+    rowGroup.wantsLayer = true
+    rowGroup.layer?.addSublayer(stackRow)
+    miniGroup.wantsLayer = true
+    miniGroup.layer?.addSublayer(stackMini)
+    rowMask.backgroundColor = NSColor.black.cgColor
     row.wantsLayer = true
     mini.wantsLayer = true
     row.addSubview(favicon)
@@ -201,13 +217,12 @@ final class TwinTabDragPreview: NSView {
     row.addSubview(self.title)
     mini.addSubview(miniFavicon)
     mini.addSubview(miniTitle)
-    addSubview(row)
-    addSubview(mini)
-    badgeView.wantsLayer = true
-    badge.font = .systemFont(ofSize: 14)
-    badge.alignment = .center
-    badgeView.addSubview(badge)
-    addSubview(badgeView)
+    rowGroup.addSubview(row)
+    rowGroup.addSubview(rowBadge)
+    addSubview(rowGroup)
+    miniGroup.addSubview(mini)
+    miniGroup.addSubview(miniBadge)
+    addSubview(miniGroup)
     observation = TwinObservation(value: { [weak self] in self.map { Self.read(app: $0.app, session: $0.session) } }, changed: { [weak self] _ in
       guard let self else { return }
       self.shown = Self.read(app: self.app, session: self.session)
@@ -286,32 +301,68 @@ final class TwinTabDragPreview: NSView {
     stackMini.backgroundColor = background.cgColor(in: appearance)
     stackMini.cornerRadius = TabDragPreviewLayout.miniWindowCornerRadius
     shadow(stackMini, appearance: appearance, opacity: 0.3)
-    // The count badge.
-    badge.stringValue = String(count)
-    badge.textColor = background
-    badgeView.layer?.backgroundColor = accent.cgColor(in: appearance)
-    badgeView.layer?.cornerRadius = TabDragPreviewLayout.badgeDiameter / 2
+    // The count badges: one on the row card's right edge, one inside the mock's top-right corner, each in its own group.
     let d = TabDragPreviewLayout.badgeDiameter
-    let badgeFrame = isOutside
-      ? CGRect(x: miniFrame.maxX - TabDragPreviewLayout.miniWindowBadgeInset - d, y: miniFrame.minY + TabDragPreviewLayout.miniWindowBadgeInset,
-               width: d, height: d)
-      : TabDragPreviewLayout.rowBadgeFrame(rowWidth: rowWidth)
-    let bs = badge.intrinsicContentSize
-    badge.frame = CGRect(x: (d - bs.width) / 2, y: (d - bs.height) / 2, width: bs.width, height: bs.height)
+    rowBadge.frame = TabDragPreviewLayout.rowBadgeFrame(rowWidth: rowWidth)
+    miniBadge.frame = CGRect(x: miniFrame.maxX - TabDragPreviewLayout.miniWindowBadgeInset - d,
+                             y: miniFrame.minY + TabDragPreviewLayout.miniWindowBadgeInset, width: d, height: d)
+    for badge in [rowBadge, miniBadge] {
+      badge.show(count: count, background: background, accent: accent, appearance: appearance)
+    }
     // Shown: inside or outside, the stack sliding out once it's on screen (`showsStack`), the switch on a spring.
     let first = outside == nil
     let changed = outside != nil && outside != isOutside
     outside = isOutside
     let spring = changed ? AnimationPolicy.app(.spring(response: 0.5, dampingFraction: 0.825)) : nil
-    TwinLayerMotion.set(row.layer!, "opacity", to: isOutside ? 0 : 1, animation: spring)
-    TwinLayerMotion.set(mini.layer!, "opacity", to: isOutside ? 1 : 0, animation: spring)
-    TwinLayerMotion.replace(mini.layer!, "transform.scale", to: isOutside ? 1 : 0.3, animation: spring)
-    stackRow.isHidden = !multi || isOutside
-    stackMini.isHidden = !multi || !isOutside
-    badgeView.isHidden = !multi
-    badgeView.frame = badgeFrame
+    // The row's `.maskedScaleY(anchor: .top).combined(with: .opacity)`: a mask from 40 pt above the group, as wide as the
+    // panel and 40 pt past it, scales its height from 0.0001 to 1 (in) or back (out) on the switch's spring, its top
+    // fixed; the group fades with it. The mask is on only while it moves.
+    rowGroup.frame = bounds
+    if let spring, let group = rowGroup.layer {
+      let height = TabDragPreviewLayout.rowTopInset + TabDragPreviewLayout.rowHeight
+      let full = CGRect(x: -40, y: -40, width: bounds.width + 80, height: height + 80)
+      let none = CGRect(x: full.minX, y: full.minY, width: full.width, height: full.height * 0.0001)
+      rowMaskOff?.cancel()
+      if group.mask !== rowMask {
+        // From where it rests: open inside, squashed outside.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        rowMask.frame = isOutside ? full : none
+        group.mask = rowMask
+        CATransaction.commit()
+      }
+      TwinLayerMotion.set(rowMask, frame: isOutside ? none : full, animation: spring)
+      // Settled: open, or squashed with the group faded out (nothing of it draws).
+      let off = DispatchWorkItem { [weak self] in self?.rowGroup.layer?.mask = nil }
+      rowMaskOff = off
+      DispatchQueue.main.asyncAfter(deadline: .now() + spring.duration, execute: off)
+    }
+    TwinLayerMotion.set(rowGroup.layer!, "opacity", to: isOutside ? 0 : 1, animation: spring)
+    // The mini-window's `.scale(scale: 0.3, anchor: .top).combined(with: .opacity)`: its group (the mock and the card
+    // behind it) grows from 30 % about the top middle of its padded stack (the panel's top, the mock's middle) and fades
+    // in, or back, on the same spring.
+    miniGroup.frame = bounds
+    if let group = miniGroup.layer {
+      var small = CATransform3DIdentity
+      if !isOutside {
+        let dx = miniFrame.midX - miniGroup.bounds.width * group.anchorPoint.x
+        let dy = 0 - miniGroup.bounds.height * group.anchorPoint.y
+        small = CATransform3DMakeTranslation(dx, dy, 0)
+        small = CATransform3DScale(small, 0.3, 0.3, 1)
+        small = CATransform3DTranslate(small, -dx, -dy, 0)
+      }
+      TwinLayerMotion.set(group, "opacity", to: isOutside ? 1 : 0, animation: spring)
+      TwinLayerMotion.replace(group, "transform", to: NSValue(caTransform3D: small), animation: spring)
+    }
+    // (Outside, the group's opacity hides the card behind as it fades with the row.)
+    stackRow.isHidden = !multi
+    // (Inside, the mini group's opacity hides the card behind as it fades with the mock.)
+    stackMini.isHidden = !multi
+    rowBadge.isHidden = !multi
+    miniBadge.isHidden = !multi
     if multi, first {
-      // The stack slides out a frame after the preview shows (`interactiveSpring`), the badge fades in.
+      // The stack slides out a frame after the preview shows (`interactiveSpring`), the badges fade in (`showsStack`
+      // drives both; the one in the hidden group fades unseen, so it's shown when that group comes in, as today's is).
       let offset = TabDragPreviewLayout.rowStackOffset
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
@@ -319,12 +370,49 @@ final class TwinTabDragPreview: NSView {
         TwinLayerMotion.set(self.stackRow, frame: card.offsetBy(dx: offset, dy: offset), animation: motion)
         TwinLayerMotion.set(self.stackMini, frame: miniFrame.offsetBy(dx: TabDragPreviewLayout.miniWindowStackOffset,
                                                                       dy: TabDragPreviewLayout.miniWindowStackOffset), animation: motion)
-        TwinLayerMotion.set(self.badgeView.layer!, "opacity", to: 1, animation: AnimationPolicy.app(.spring(response: 0.1, dampingFraction: 0.825, blendDuration: 0.2)))
+        let fade = AnimationPolicy.app(.spring(response: 0.1, dampingFraction: 0.825, blendDuration: 0.2))
+        for badge in [self.rowBadge, self.miniBadge] {
+          TwinLayerMotion.set(badge.layer!, "opacity", to: 1, animation: fade)
+        }
       }
-      badgeView.layer?.opacity = 0
+      rowBadge.layer?.opacity = 0
+      miniBadge.layer?.opacity = 0
     } else if multi {
       stackRow.frame = card.offsetBy(dx: TabDragPreviewLayout.rowStackOffset, dy: TabDragPreviewLayout.rowStackOffset)
       stackMini.frame = miniFrame.offsetBy(dx: TabDragPreviewLayout.miniWindowStackOffset, dy: TabDragPreviewLayout.miniWindowStackOffset)
     }
+  }
+}
+
+/// `TwinTabDragPreview`'s groups (the row's, the mini-window's): flipped like the panel, so a card and its stack keep the
+/// panel's coordinates.
+@MainActor
+private final class TwinRowGroup: NSView {
+  override var isFlipped: Bool { true }
+}
+
+/// `DragCountBadge` in AppKit: a 20 pt accent circle with the number in 14 pt background colour.
+@MainActor
+private final class TwinDragCountBadge: NSView {
+  private let label = TwinLabel(labelWithString: "")
+
+  init() {
+    super.init(frame: .zero)
+    wantsLayer = true
+    label.font = .systemFont(ofSize: 14)
+    label.alignment = .center
+    addSubview(label)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  func show(count: Int, background: NSColor, accent: NSColor, appearance: NSAppearance) {
+    label.stringValue = String(count)
+    label.textColor = background
+    layer?.backgroundColor = accent.cgColor(in: appearance)
+    layer?.cornerRadius = bounds.width / 2
+    let size = label.intrinsicContentSize
+    label.frame = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
   }
 }

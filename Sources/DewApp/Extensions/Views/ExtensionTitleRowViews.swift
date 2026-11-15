@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import DewCore
 import SwiftUI
@@ -84,6 +85,7 @@ struct ExtensionIconButton: View {
     let isOpen = interactive && workspaceID.flatMap(system.openExtensionID(in:)) == info.id
     // The row's page's action state: the icon the extension set for it and its badge (Chrome's toolbar button).
     let action = interactive ? system.actionAppearance(info.id, in: workspaceID) : nil
+    let badgeText = action?.badgeText ?? ""
     let button = Button { if interactive { system.togglePopup(info.id) } else { onTap?() } } label: {
       ExtensionIconImage(system: system, id: info.id, size: 17, image: action?.icon)
         .overlay(alignment: .bottomTrailing) {
@@ -100,14 +102,19 @@ struct ExtensionIconButton: View {
     .background { if isOpen { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.1)) } }
     .frame(width: 29)
     .accessibilityLabel(info.name)
-    .accessibilityValue(action?.badgeText ?? "")
+    // For the speed runner outside the app, which reads only ids and a few set values: whether it runs here, in two
+    // words. The badge VoiceOver used to read as the value is still read, as the button's custom content.
+    .accessibilityValue(interactive ? (isActive ? "active" : "inactive") : "")
+    .accessibilityCustomContent(AccessibilityCustomContentKey("Badge"), badgeText.isEmpty ? nil : Text(badgeText), importance: .high)
     .dewToolTip([DewToolTip(Self.toolTip(name: info.name, title: action?.title), shortcut: app.keycaps(.favoriteExtensionsLauncher))],
                 side: .trailing)
     // The active window's icons only (more windows: the popup hangs from the window it opened in).
     .modifier(IconFrameReporter(system: system, id: info.id,
                                 enabled: interactive && app.isActiveWindow && workspaceID != nil && workspaceID == system.currentWorkspaceID))
     if interactive {
-      button.e2eFrame("extension.pinned.\(workspaceID?.uuidString ?? "global").\(info.id)").contextMenu {
+      // By the extension's id, never its name (the runner's check: how many are known, how many active).
+      button.accessibilityIdentifier("extension.\(info.id)")
+        .e2eFrame("extension.pinned.\(workspaceID?.uuidString ?? "global").\(info.id)").contextMenu {
         Button {} label: {
           if let icon = system.icon(info.id) { Image(nsImage: icon.resized(to: 16)) }
           Text(info.name)
@@ -128,6 +135,13 @@ struct ExtensionIconButton: View {
 }
 
 extension ExtensionIconButton {
+  /// Runs for this workspace's pages: Chrome has it on (`ExtensionInfo.isEnabled`, read live from the model, not
+  /// waiting on new permissions) and Dew's scope has it on here (`ExtensionsModel.isActive`, all workspaces or this one).
+  var isActive: Bool {
+    guard let live = system.model.info(info.id), live.isEnabled, !live.needsPermissionApproval else { return false }
+    return system.model.isActive(info.id, in: workspaceID)
+  }
+
   /// The extension's name, or the title it set for the page (setTitle) when that says more, as Chrome's tooltip does.
   static func toolTip(name: String, title: String?) -> String {
     guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty, title != name else { return name }

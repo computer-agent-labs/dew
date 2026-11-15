@@ -38,7 +38,7 @@ final class TwinAddressManager: NSView {
     search = TwinPrefSearchField(app: app, placeholder: "Search addresses by name, street, city…")
     super.init(frame: .zero)
     wantsLayer = true
-    newTip = TwinToolTip(on: newButton, app: app) { [DewToolTip("New address")] }
+    newTip = TwinToolTip(on: newButton, app: app, text: { "New address" })
     search.changed = { [weak self] in self?.rebuildList() }
     addSubview(search)
     newButton.content.wantsLayer = true
@@ -444,7 +444,7 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
           let host = NSView()
           column.addSubview(host)
           iconHosts[title] = host
-          fieldTips.append(TwinToolTip(on: host, app: app, side: .leading) { [DewToolTip(title)] })
+          fieldTips.append(TwinToolTip(on: host, app: app, text: { title }, side: .leading))
         } else {
           fieldTips.append(TwinToolTip(on: text, app: app, side: .leading) { [DewToolTip(title)] })
         }

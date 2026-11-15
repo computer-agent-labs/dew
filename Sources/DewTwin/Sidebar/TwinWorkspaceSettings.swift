@@ -8,7 +8,8 @@ import DewCore
 /// "Preferences": the profile (a menu of the profiles, New Profile…, Manage Profiles…) and Incognito. Return saves (or
 /// runs the button), Esc reverts and closes (deleting a workspace that was never named); closing it keeps a typed name.
 ///
-/// The icon button opens the emoji and icon picker over the settings (`TwinIconPicker`), the popover growing for it.
+/// The icon button opens the emoji and icon picker over the settings (`TwinIconPicker`), the popover growing for it at
+/// once while the two cross-fade (0.15 s ease).
 ///
 /// Not built yet: the extensions' settings (`TwinStub`).
 @MainActor
@@ -33,7 +34,9 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   private var tips: [TwinToolTip] = []
   /// The icon picker, laid over the settings while it's open.
   private var picker: TwinIconPicker?
-  private var newTitle: String
+  /// The name being typed, kept on the workspace too (`WorkspaceLiveState.typedTitle`): a click outside reads it
+  /// (`closedByClickOutside`). Layout reads this stored copy, never the observable one.
+  private var newTitle: String { didSet { workspace.liveState.typedTitle = newTitle } }
   private var observation: TwinObservation?
   static let width: CGFloat = 310
 
@@ -81,12 +84,18 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     self.app = app
     self.workspace = workspace
     newTitle = workspace.title ?? ""
+    // Today's `.onAppear { newTitle = workspace.title ?? "" }` (didSet doesn't run in init; the parameter, as self can't be
+    // read before super.init).
+    workspace.liveState.typedTitle = workspace.title ?? ""
     let titleSize = NSFont.preferredFont(forTextStyle: .title3).pointSize
     field = SidebarNSTextField(fieldFont: .systemFont(ofSize: titleSize, weight: .medium), autoFocus: workspace.liveState.editingAttribute == .title,
                                accent: app.palette.accent)
     super.init(frame: .zero)
     wantsLayer = true
     iconButton.radius = 10
+    // Today's `.standard(color:hoveredColor: .primary.opacity(0.08), pressedColor: .primary.opacity(0.05), …)`.
+    iconButton.hoveredColor = NSColor.labelColor.opacity(0.08)
+    iconButton.pressedColor = NSColor.labelColor.opacity(0.05)
     iconButton.scaleAmount = 0.97
     iconButton.content.layer?.addSublayer(iconLayer)
     iconButton.action = { [weak self] in
@@ -132,11 +141,11 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     incognito.target = self
     incognito.action = #selector(toggleIncognito)
     tips = [
-      TwinToolTip(on: iconButton, app: app, text: { "Change icon" }),
+      TwinToolTip(on: iconButton, app: app) { [DewToolTip("Change icon")] },  // rows: no VoiceOver help, as today
       TwinToolTip(on: profileHelp, app: app, text: { [weak workspace] in
         workspace?.isPrivate == true ? WorkspaceProfileTexts.profileWhileIncognitoHint : WorkspaceProfileTexts.profileHint
-      }),
-      TwinToolTip(on: incognitoHelp, app: app, text: { WorkspaceProfileTexts.incognitoHint }),
+      }, kind: .info),
+      TwinToolTip(on: incognitoHelp, app: app, text: { WorkspaceProfileTexts.incognitoHint }, kind: .info),
     ]
     shown = Shown(self)
     observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
@@ -186,6 +195,25 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     return NSSize(width: Self.width, height: 15 + Metrics.workspaceTitleHeight + 12 + (iconPicker ? max(settingsHeight, 220) : settingsHeight) + 15)
   }
 
+  /// The settings ↔ icon picker swap's curve: `.animationWrapper(.easeInOut(duration: 0.15), value: showsIconPicker)`, once
+  /// the popover is on screen (it opens with the picker already shown at once).
+  private var swapMotion: Animation? { window == nil ? nil : AnimationPolicy.app(.easeInOut(duration: 0.15)) }
+  /// Whether the picker was over the settings at the last layout (their fade runs when it changes).
+  private var laidOutPicker: Bool?
+
+  /// A view's alpha to `alpha`: the model at once, and on `motion` an additive fade of its layer from where it was
+  /// (`alphaValue` stays the view's truth for the dimmed rows and the disabled profile button).
+  private static func fade(_ view: NSView, to alpha: CGFloat, motion: Animation?) {
+    let old = view.alphaValue
+    guard old != alpha else { return }
+    view.alphaValue = alpha
+    guard let motion, let layer = view.layer, let fade = motion.caAnimation(keyPath: "opacity") as? CABasicAnimation else { return }
+    fade.fromValue = Float(old - alpha)
+    fade.toValue = Float(0)
+    fade.isAdditive = true
+    layer.add(fade, forKey: "twin.swap.opacity")
+  }
+
   private func update() {
     if editing == .icon, picker == nil {
       let view = TwinIconPicker(app: app, sections: true, hasDefault: false, width: Self.width - 30, selected: { [weak workspace] in workspace?.icon },
@@ -201,9 +229,24 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       }
       addSubview(view)
       picker = view
+      // The overlay's default insertion (`.opacity`) on the swap's 0.15 s ease; at once as the popover first shows with it.
+      if let motion = swapMotion, let layer = view.layer {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.opacity = 0
+        CATransaction.commit()
+        TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
+      }
     } else if editing != .icon, let view = picker {
-      view.removeFromSuperview()
       picker = nil
+      // Its removal (`.opacity`): it fades where it was, taking no clicks and gone to accessibility, then goes.
+      if let motion = swapMotion, let layer = view.layer {
+        view.leaving = true
+        TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
+        DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak view] in view?.removeFromSuperview() }
+      } else {
+        view.removeFromSuperview()
+      }
     }
     _ = extensionsSection
     incognito.state = shown.isPrivate ? .on : .off
@@ -292,11 +335,40 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     if workspace.title?.isEmpty != false { app.actions.deleteWorkspace(workspace, undoable: false) }
   }
 
+  /// A click outside the settings cancels the workspace: they're still open since it was created to be named, and nothing
+  /// was put in it (never named, no name typed, icon, Incognito and profile as created, nothing in it but a fresh New
+  /// Page). An unnamed workspace's settings opened later never do. Beyond Esc's rule (`exitAction`): a click can land
+  /// anywhere, so it never deletes a workspace in use. (`WorkspaceSettingsPopover.cancelsOnClickOutside`.)
+  static func cancelsOnClickOutside(_ workspace: Workspace) -> Bool {
+    let live = workspace.liveState
+    guard live.editingAttribute != nil, let created = live.untouchedSinceCreated else { return false }
+    return created == .init(workspace) && workspace.title?.isEmpty != false
+      && live.typedTitle.trimmingCharacters(in: .whitespaces).isEmpty && workspace.onlyContainsFreshNewPage
+  }
+
+  /// The popover closed for a click outside it: a new workspace nothing was put in (`cancelsOnClickOutside`) is cancelled
+  /// as Esc cancels it, deleted, and the previous workspace comes back; the click does nothing else
+  /// (`NewWorkspaceClickCancel`). Anything else just closes; a typed name is kept by `popoverClosed`. Called for a press
+  /// in its browser window before AppKit's close (`NewWorkspaceClickCancel`), else by that close
+  /// (`TwinWorkspaceSettingsPresenter.popoverWillClose`). True: cancelled. (`WorkspaceSettingsPopover.closedByClickOutside`.)
+  @discardableResult
+  static func closedByClickOutside(_ workspace: Workspace, app: AppState) -> Bool {
+    let cancels = cancelsOnClickOutside(workspace)
+    workspace.liveState.editingAttribute = nil
+    guard cancels else { return false }
+    app.actions.deleteWorkspace(workspace, undoable: false)
+    return true
+  }
+
   /// Closing the popover keeps a typed name (Esc reverts it first).
   func popoverClosed() {
     let title = newTitle.trimmingCharacters(in: .whitespaces)
     if !title.isEmpty, title != workspace.title { app.actions.editWorkspace(workspace, title: title, icon: workspace.icon ?? "") }
   }
+
+  /// Whether the icon button's fill was the picker's at the last layout (nil before the first: the popover opens with it
+  /// as it is).
+  private var iconFillForPicker: Bool?
 
   override func layout() {
     super.layout()
@@ -304,8 +376,12 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     let scale = window?.backingScaleFactor ?? 2
     let h = Metrics.workspaceTitleHeight
     var y: CGFloat = 15
-    // The icon button and the name.
-    iconButton.color = NSColor.labelColor.opacity(editing == .icon ? 0.08 : 0)
+    // The icon button and the name. The button's colour (`.primary` at 8 % while the picker shows) is under the popover's
+    // `.animationWrapper(.easeInOut(duration: 0.15), value: showsIconPicker)`: its fill eases with the swap.
+    let fillForPicker = editing == .icon
+    let fillMotion = iconFillForPicker != nil && iconFillForPicker != fillForPicker ? Animation.easeInOut(duration: 0.15) : nil
+    iconFillForPicker = fillForPicker
+    iconButton.setColor(NSColor.labelColor.opacity(fillForPicker ? 0.08 : 0), animation: fillMotion)
     iconButton.frame = CGRect(x: 15, y: y, width: h, height: h)
     if let icon = shown.icon {
       let key = IconKey(icon: icon, loaded: shown.loaded, appearance: appearance.name, scale: scale)
@@ -335,9 +411,15 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     y += h + 12
     // The settings (hidden under the icon picker).
     let showsPicker = editing == .icon
-    for view in ([preferences, profileLabel, profileHelp, profileButton, incognitoLabel, incognitoHelp, incognitoBox] as [NSView]) + [extensionsSection].compactMap({ $0 }) {
-      view.alphaValue = showsPicker ? 0 : 1
+    // `.opacity(showsIconPicker ? 0 : 1)` outside the section's `.transaction { $0.animation = nil }`: the settings fade on
+    // the swap's ease while the picker fades over them (the height snaps: `fittingSize` changes at once).
+    let fadeMotion = laidOutPicker != nil && laidOutPicker != showsPicker ? swapMotion : nil
+    laidOutPicker = showsPicker
+    for view in ([preferences, profileHelp, incognitoHelp, incognitoBox] as [NSView]) + [extensionsSection].compactMap({ $0 }) {
+      Self.fade(view, to: showsPicker ? 0 : 1, motion: fadeMotion)
     }
+    // The profile's button: under the picker 0, else its own (50 % while Incognito is on, `isEnabledButton`).
+    Self.fade(profileButton, to: showsPicker ? 0 : (profileButton.isEnabledButton ? 1 : 0.5), motion: fadeMotion)
     picker?.frame = CGRect(x: 15 - 12, y: y - 12, width: Self.width - 30 + 24, height: max(settingsHeight, 220) + 12)
     let ps = preferences.intrinsicContentSize
     preferences.frame = CGRect(x: 15 - 2, y: y, width: ps.width, height: ps.height)
@@ -345,7 +427,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     func row(_ label: NSTextField, _ help: HelpIcon, dimmed: Bool, _ trailing: NSView, _ size: CGSize, height: CGFloat) {
       let ls = label.intrinsicContentSize
       label.frame = CGRect(x: 15 - 2, y: y + (height - ls.height) / 2, width: ls.width, height: ls.height)
-      label.alphaValue = showsPicker ? 0 : (dimmed ? 0.5 : 1)
+      Self.fade(label, to: showsPicker ? 0 : (dimmed ? 0.5 : 1), motion: fadeMotion)
       help.frame = CGRect(x: label.frame.maxX - 2 + 8, y: y + (height - 16) / 2, width: 16, height: 16)
       trailing.frame = CGRect(x: Self.width - 15 - size.width, y: y + (height - size.height) / 2, width: size.width, height: size.height)
       y += height + 12
@@ -397,7 +479,8 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   /// semibold, secondary), 7 × 3 pt in.
   final class ProfileButton: NSView {
     var action: (() -> Void)?
-    var isEnabledButton = true { didSet { alphaValue = isEnabledButton ? 1 : 0.5; if isEnabledButton != oldValue { TwinPointer.refresh(self) } } }
+    // Its 50 % comes from the settings' layout (a fade with the rest as the icon picker closes).
+    var isEnabledButton = true { didSet { if isEnabledButton != oldValue { TwinPointer.refresh(self); superview?.needsLayout = true } } }
     private let badge = TwinStillLayer()
     private let initial = TwinLabel(labelWithString: "")
     private let name = TwinLabel(labelWithString: "")
@@ -493,7 +576,7 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
   private var popover: NSPopover?
   private var settings: TwinWorkspaceSettings?
   /// Closed by a click outside it while still editing (the binding's `set(false)`): the title keeps when, so that click,
-  /// on the title itself, doesn't open it again (`closedAt`).
+  /// on the title itself, doesn't open it again (`closedAt`). Told before the close cancels a new workspace.
   var onClosedByClick: (() -> Void)?
 
   init(app: AppState) {
@@ -586,17 +669,20 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
     app.layout.showingLeftPanelPopover = false
   }
 
-  func popoverDidClose(_ notification: Notification) {
+  /// AppKit closing it (a click outside, the transient close): as it starts, not once its fade ends, as today's binding
+  /// setter is told: during the press, before the window gets it, so the release on the title or ⋯ sees `closedAt`
+  /// (with the fade the release came first, and a new workspace's toggle cleared its attribute instead of cancelling it).
+  func popoverWillClose(_ notification: Notification) {
     guard popover != nil else { return }
     let workspace = settings?.workspace
     settings?.popoverClosed()
     settings = nil
     popover = nil
     app.layout.showingLeftPanelPopover = false
-    // Closed by a click outside: the attribute goes too.
-    if workspace?.liveState.editingAttribute != nil {
+    // Closed by a click outside: the attribute goes too, and a new workspace nothing was put in is cancelled.
+    if let workspace, workspace.liveState.editingAttribute != nil {
       onClosedByClick?()
-      workspace?.liveState.editingAttribute = nil
+      TwinWorkspaceSettings.closedByClickOutside(workspace, app: app)
     }
   }
 }

@@ -8,6 +8,13 @@ final class TopBarChromeNSView: TopBarTrackingNSView {
   var alwaysShowTopBar = true
   var setAlwaysShowTopBar: (@MainActor (Bool) -> Void)?
 
+  /// An accessibility element of its own (a group, with `TopBarWindowChrome.identifier`), so the strip a person drags
+  /// can be found from outside the app. Only what it reports changes: not its hit testing or how it moves the window.
+  override func isAccessibilityElement() -> Bool { true }
+  override func accessibilityRole() -> NSAccessibility.Role? { .group }
+  /// Named, so VoiceOver doesn't stop on a bare "group".
+  override func accessibilityLabel() -> String? { "Title bar" }
+
   override var mouseDownCanMoveWindow: Bool { false }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 

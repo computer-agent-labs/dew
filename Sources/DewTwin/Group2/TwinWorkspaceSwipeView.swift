@@ -391,7 +391,11 @@ final class TwinWorkspaceSwipeView: NSView {
     override var isFlipped: Bool { true }
   }
 
-  /// The real column's host (WorkspaceSwipe.swift's `LiveColumnHost`): its layout passes are timed (`SwitchCost`), so the swipe chain's perf run reports the column's part for the twin too.
+  /// The real column's host (WorkspaceSwipe.swift's `LiveColumnHost`): its layout passes are timed (`SwitchCost`), so the swipe chain's perf run reports the column's part for the twin too. Its rows are in the
+  /// accessibility tree whenever an assistive app first asks (today's carousel reads `accessibilityEnabled` so its
+  /// host's copied environment fills in): AppKit asks each view for its elements at that request, nothing is copied, so
+  /// the twin needs no read. Only the previews stay out (`TwinWorkspaceColumnPreview`), and the column while a landed
+  /// preview stands in for it (hidden, as today's).
   final class LiveColumn: NSView {
     override var isFlipped: Bool { true }
     override func layout() {

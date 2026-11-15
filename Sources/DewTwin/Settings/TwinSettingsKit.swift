@@ -73,21 +73,25 @@ enum TwinSettings {
   /// What a page shows apart from its values: its groups, rows, their kinds and words. The same shape after a change
   /// keeps the rows and refreshes their values (a clicked switch slides, as today's keeps its switch); another rebuilds.
   static func shape(_ groups: [Group]) -> String {
-    groups.map { g in
-      "\(g.title ?? "")#\(g.footer ?? "")#\(g.bottom)#" + g.rows.map { r in
-        let kind: String
-        switch r.control {
-        case .none: kind = "none"
-        case let .toggle(id, disabled, disabledValue, _, _): kind = "toggle:\(id ?? ""):\(disabled):\(disabledValue)"
-        case let .picker(id, titles, _, _): kind = "picker:\(id ?? ""):\(titles.joined(separator: ","))"
-        case let .button(title, prominent, id, _): kind = "button:\(title):\(prominent):\(id ?? "")"
-        case let .link(value, id, _): kind = "link:\(value ?? ""):\(id ?? "")"
-        case .spinner: kind = "spinner"
-        }
-        let menu = "\(r.pickerDividersBefore.sorted())\(r.pickerSymbols.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" })"
-        return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : r.customIsLive ? "live" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")|\(r.accessibilityID ?? "")|\(r.controlFrameID ?? "")|\(r.controlAccessibilityID ?? "")|\(menu)"
-      }.joined(separator: ";")
-    }.joined(separator: "\n")
+    groups.map { g in header(g) + g.rows.map(rowShape).joined(separator: ";") }.joined(separator: "\n")
+  }
+
+  /// A group's own words and spacing, apart from its rows.
+  static func header(_ g: Group) -> String { "\(g.title ?? "")#\(g.footer ?? "")#\(g.bottom)#" }
+
+  /// One row's kind and words, apart from its values: a row of the same shape keeps its view (`refresh`).
+  static func rowShape(_ r: Row) -> String {
+    let kind: String
+    switch r.control {
+    case .none: kind = "none"
+    case let .toggle(id, disabled, disabledValue, _, _): kind = "toggle:\(id ?? ""):\(disabled):\(disabledValue)"
+    case let .picker(id, titles, _, _): kind = "picker:\(id ?? ""):\(titles.joined(separator: ","))"
+    case let .button(title, prominent, id, _): kind = "button:\(title):\(prominent):\(id ?? "")"
+    case let .link(value, id, _): kind = "link:\(value ?? ""):\(id ?? "")"
+    case .spinner: kind = "spinner"
+    }
+    let menu = "\(r.pickerDividersBefore.sorted())\(r.pickerSymbols.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" })"
+    return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : r.customIsLive ? "live" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")|\(r.accessibilityID ?? "")|\(r.controlFrameID ?? "")|\(r.controlAccessibilityID ?? "")|\(menu)"
   }
 }
 
@@ -148,21 +152,40 @@ final class TwinSettingsPage: NSView {
     reload()
   }
 
-  private var shownShape: String?
+  /// Each group's shape as last shown, and the accent it was built in.
+  private var shownShapes: [String] = []
+  private var shownAccent: String?
 
   private func show() {
     // The accent is part of it: buttons and menus take it when made (a new accent rebuilds them).
-    let shape = TwinSettings.shape(built) + "\n" + String(describing: app.palette.accent)
-    if shape == shownShape, !shape.contains("|custom|"), groups.count == built.count {
-      for (view, group) in zip(groups, built) { view.refresh(group) }
+    let accent = String(describing: app.palette.accent)
+    let shapes = built.map { TwinSettings.shape([$0]) }
+    if accent == shownAccent, groups.count == built.count {
+      // Group by group: one whose rows came or went (a switch adding its nested rows: Use your files → Folders) keeps
+      // the rows it still has, that switch included, so it slides as today's; the other groups only refresh.
+      for k in groups.indices {
+        if shapes[k] == shownShapes[k], !shapes[k].contains("|custom|") {
+          groups[k].refresh(built[k])
+        } else if !groups[k].update(built[k]) {
+          let view = makeGroup(built[k])
+          column.replaceSubview(groups[k], with: view)
+          groups[k] = view
+        }
+      }
+      shownShapes = shapes
       needsLayout = true
       return
     }
-    shownShape = shape
+    shownAccent = accent
+    shownShapes = shapes
     for g in groups { g.removeFromSuperview() }
-    groups = built.map { TwinSettingsGroupView(app: app, group: $0) { [weak self] in self?.reload() } }
+    groups = built.map(makeGroup)
     for g in groups { column.addSubview(g) }
     needsLayout = true
+  }
+
+  private func makeGroup(_ group: TwinSettings.Group) -> TwinSettingsGroupView {
+    TwinSettingsGroupView(app: app, group: group) { [weak self] in self?.reload() }
   }
 
   override func layout() {
@@ -187,7 +210,8 @@ final class TwinSettingsPage: NSView {
 @MainActor
 final class TwinSettingsGroupView: NSView {
   private let app: AppState
-  private let group: TwinSettings.Group
+  private var group: TwinSettings.Group
+  private let changed: () -> Void
   private let label = TwinLabel(labelWithString: "")
   private let footer = TwinWrapLabel(wrappingLabelWithString: "")
   private let card = TwinStillLayer()
@@ -197,12 +221,49 @@ final class TwinSettingsGroupView: NSView {
 
   /// The same rows with new values (`TwinSettings.shape` unchanged).
   func refresh(_ group: TwinSettings.Group) {
+    self.group = group
     for (view, row) in zip(rows, group.rows) { view.refresh(row) }
+  }
+
+  /// Rows came, went or changed kind under the same title and footer: each row of the same shape as one shown keeps its
+  /// view (in order) with new values, the others are made, the gone ones leave. False: the title, footer or spacing
+  /// changed (the group is made again).
+  func update(_ new: TwinSettings.Group) -> Bool {
+    guard TwinSettings.header(new) == TwinSettings.header(group) else { return false }
+    let old = zip(rows, group.rows.map(TwinSettings.rowShape)).map { (view: $0, shape: $1) }
+    var next = 0
+    var kept: [TwinSettingsRowView] = []
+    for row in new.rows {
+      let shape = TwinSettings.rowShape(row)
+      // A hand-made row that isn't live is made again each time (as a whole page's rebuild did).
+      if !shape.contains("|custom|"), let found = old[next...].firstIndex(where: { $0.shape == shape }) {
+        for gone in old[next..<found] { gone.view.removeFromSuperview() }
+        old[found].view.refresh(row)
+        kept.append(old[found].view)
+        next = found + 1
+      } else {
+        let view = TwinSettingsRowView(app: app, row: row, changed: changed)
+        addSubview(view)
+        kept.append(view)
+      }
+    }
+    for gone in old[next...] { gone.view.removeFromSuperview() }
+    rows = kept
+    group = new
+    while hairlines.count < max(0, rows.count - 1) {
+      let line = TwinStillLayer()
+      layer?.addSublayer(line)
+      hairlines.append(line)
+    }
+    while hairlines.count > max(0, rows.count - 1) { hairlines.removeLast().removeFromSuperlayer() }
+    needsLayout = true
+    return true
   }
 
   init(app: AppState, group: TwinSettings.Group, changed: @escaping () -> Void) {
     self.app = app
     self.group = group
+    self.changed = changed
     super.init(frame: .zero)
     wantsLayer = true
     label.font = TwinSettings.groupLabelFont
@@ -295,7 +356,7 @@ final class TwinSettingsRowView: NSView {
     switch newRow.control {
     case let .toggle(_, disabled, disabledValue, get, set):
       guard let toggle = control as? NSSwitch else { return }
-      TwinAccent.apply(disabled ? .secondaryLabelColor : app.palette.accent, to: toggle)
+      TwinAccent.apply(disabled || newRow.unavailable ? .secondaryLabelColor : app.palette.accent, to: toggle)
       let on: NSControl.StateValue = (disabled ? disabledValue : get()) ? .on : .off
       if toggle.state != on { toggle.state = on }
       toggle.isEnabled = !disabled
@@ -367,8 +428,9 @@ final class TwinSettingsRowView: NSView {
     case let .toggle(id, disabled, disabledValue, get, set):
       let toggle = NSSwitch()
       toggle.controlSize = .small
-      // `SettingsToggle`'s `.tint(disabled || !isEnabled ? .secondary : CommandTheme(palette).accent)`.
-      TwinAccent.apply(disabled ? .secondaryLabelColor : app.palette.accent, to: toggle)
+      // `SettingsToggle`'s `.tint(disabled || !isEnabled ? .secondary : CommandTheme(palette).accent)`: a row that can't
+      // be used (`settingsUnavailable`'s `.disabled`) is `!isEnabled` too.
+      TwinAccent.apply(disabled || row.unavailable ? .secondaryLabelColor : app.palette.accent, to: toggle)
       toggle.state = (disabled ? disabledValue : get()) ? .on : .off
       toggle.isEnabled = !disabled
       let target = ActionTarget { [weak toggle] in

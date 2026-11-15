@@ -427,7 +427,7 @@ extension UISuites {
       let opened = await dew("open", try ctx.fixture("/dew/secrets.html").absoluteString, "--wait", "--timeout", "15")
       let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "the page's id")
       let secrets = ["pw-fixture-1", "pin-fixture-2", "note-fixture-3", "otp-fixture-4", "cc-fixture-5", "box-fixture-6", "acct-fixture-7",
-                     "btn-fixture-8", "acct-fixture-9", "fixture-10"]
+                     "btn-fixture-8", "acct-fixture-9", "fixture-10", "4242 4242 4242 4242", "4111111111111111"]
       // Shown uppercase too (text-transform): checked both ways.
       func leaks(_ text: String) -> [String] { secrets.filter { text.contains($0) || text.contains($0.uppercased()) } }
 
@@ -439,6 +439,9 @@ extension UISuites {
       for name in ["Password", "PIN", "Note", "Code", "Card", "Box"] { ctx.expectEqual(value(name), "••••", "\(name) shows as set, not what it holds") }
       ctx.expectEqual(value("Empty PIN"), "", "an empty masked field shows as empty")
       ctx.expectEqual(value("Username"), "ada-visible", "an ordinary field's value is still there")
+      ctx.expectEqual(value("Card number"), "••••", "a card number field without autocomplete, by its name")
+      ctx.expectEqual(value("Payment"), "••••", "a card number in a field named nothing like one, by its value (Luhn)")
+      ctx.expectEqual(value("Order number"), "ORD-2026-1110", "an order number isn't a card number")
       ctx.expect(items.contains { $0["name"] as? String == "Sign in" && $0["role"] as? String == "button" }, "a submit button keeps its value as its name")
       ctx.expect(items.contains { $0["kind"] as? String == "text" && $0["name"] as? String == "Account •••• •••• ends in 42" },
                  "text drawn masked outside a field shows as dots", "\(items.filter { $0["kind"] as? String == "text" })")
@@ -1047,6 +1050,145 @@ extension UISuites {
       try await ctx.waitUntil("and it's gone", timeout: 3) { (await state()["questions"] as? [String])?.isEmpty ?? true }
     }
 
+    // What the speed runner outside the app aims at and checks by (no titles): the shell's frames in ui state, a page's
+    // folder in dew tabs, and the accessibility ids of the create menu's "+", a folder row (with its open/closed value),
+    // the top strip a person drags the window by, an extension's button (by its id, "active" or "inactive"), and the
+    // page rows and workspace tiles in both sidebars (Classic sidebar on: the workspace column; off: the workspace row).
+    s.test("dew cli: ui state's layout, a page's folder and the runner's accessibility ids",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
+      let (d, w) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      @MainActor func layout() async -> [String: Any] { (await dew("ui", "state").json as? [String: Any])?["layout"] as? [String: Any] ?? [:] }
+      func rect(_ value: Any?) -> CGRect? {
+        guard let r = value as? [String: Any], let x = r["x"] as? Double, let y = r["y"] as? Double, let width = r["width"] as? Double,
+              let height = r["height"] as? Double else { return nil }
+        return CGRect(x: x, y: y, width: width, height: height)
+      }
+      let t = try await ctx.workspace(d, "Runner ids", tree: [("a", []), ("b", [])])
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: t.ws); env.modals.dismiss() }
+      // A docked, shown sidebar (the profile's own is put back).
+      let floating = app.layout.leftPanelFloatingEnabled, shown = app.layout.showLeftPanel
+      app.layout.leftPanelFloatingEnabled = false
+      app.layout.showLeftPanel = true
+      ctx.onCleanup { app.layout.showLeftPanel = shown; app.layout.leftPanelFloatingEnabled = floating }
+      try await ctx.waitUntil("the sidebar shows", timeout: 3) { app.layout.sidebarVisible && E2EViewFrames.frame("sidebar", in: w) != nil }
+
+      // The frames, in the window's points from its top-left corner.
+      var frames = await layout()
+      let size = try ctx.unwrap(w.contentView?.bounds.size, "the window's content size")
+      ctx.expectEqual(rect(frames["window"])?.size, size, "the window's size")
+      let topBar = try ctx.unwrap(rect(frames["topBar"]), "the top bar's frame")
+      let mainCard = try ctx.unwrap(rect(frames["mainCard"]), "the page card's frame")
+      let sidebar = try ctx.unwrap(rect(frames["sidebar"]), "the sidebar's frame while it shows")
+      ctx.expect(topBar.minY >= 0 && topBar.width == size.width, "the top bar spans the window", "\(topBar)")
+      ctx.expect(mainCard.minY >= topBar.minY && mainCard.maxX <= size.width && mainCard.maxY <= size.height + 1, "the page card is in the window",
+                 "\(mainCard)")
+      ctx.expect(frames["sidebarPanel"] == nil, "docked: no panel")
+      ctx.expectEqual(sidebar.maxX, mainCard.minX, "the docked sidebar's right edge is the page card's left one")
+      ctx.expectEqual(Double(sidebar.width), Double(app.layout.savedLeftPanelWidth), "the sidebar's width")
+      // The sidebar's own view (its e2e frame, bottom-left) lies in the column ui state gives.
+      let sidebarView = try ctx.unwrap(E2EViewFrames.frame("sidebar", in: w), "the sidebar's view")
+      ctx.expect(sidebar.insetBy(dx: -1, dy: -1).contains(CGPoint(x: sidebarView.midX, y: size.height - sidebarView.midY)),
+                 "the sidebar's view is in its frame", "\(sidebarView) in \(sidebar)")
+      ctx.expect(frames["modalCard"] == nil, "no modal")
+
+      // The command bar's card: centred, 26 % down, under the top bar.
+      ctx.expectEqual(await dew("run", "lazySearch").status, 0, "dew run lazySearch")
+      try await ctx.waitUntil("its card is in the layout", timeout: 3) { await layout()["modalCard"] != nil }
+      frames = await layout()
+      let card = try ctx.unwrap(frames["modalCard"] as? [String: Any], "the command bar's card")
+      let width = min(822, Double(size.width))
+      ctx.expectEqual(card["width"] as? Double, width, "its width")
+      ctx.expectEqual(card["x"] as? Double, (Double(size.width) - width) / 2, "centred")
+      ctx.expectEqual(card["y"] as? Double, Double(size.height) * 0.26 + Double(topBar.maxY), "26 % down, under the top bar")
+      ctx.expect(card["height"] == nil, "it sizes its own height")
+      env.modals.dismiss()
+      try await ctx.waitUntil("and it's gone", timeout: 3) { await layout()["modalCard"] == nil }
+
+      // A page's folder in dew tabs, by the id its row's accessibility id carries.
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
+      let folder = try ctx.unwrap(app.actions.createFolder(in: workspace), "a folder")
+      app.sidebar.renamingFolderItemID = nil
+      let pageA = try ctx.unwrap(app.library.tab(withID: try ctx.unwrap(UUID(uuidString: t["a"]), "a's id")), "page a")
+      app.actions.move([pageA], into: folder)
+      try await ctx.waitUntil("page a is in the folder", timeout: 3) { FolderLayout.folder(of: pageA) === folder }
+      let rows = await dew("tabs").json as? [[String: Any]] ?? []
+      ctx.expectEqual(rows.first { $0["id"] as? String == t["a"] }?["folder"] as? String, folder.id.uuidString, "dew tabs: a's folder")
+      ctx.expect(rows.first { $0["id"] as? String == t["b"] }?["folder"] is NSNull, "and b's is null", "\(rows.map { $0["folder"] ?? "" })")
+
+      // The accessibility ids, as a client outside the app reads them.
+      let folderRow = "folderRow.\(folder.id.uuidString)"
+      try await ctx.waitUntil("the folder row's element says it's open", timeout: 5) { Self.axElement(identifier: folderRow)?.value == "Expanded" }
+      app.actions.toggleCollapse(folder)
+      ctx.onCleanup { if folder.isCollapsed { app.actions.toggleCollapse(folder) } }
+      try await ctx.waitUntil("and closed", timeout: 5) { Self.axElement(identifier: folderRow)?.value == "Collapsed" }
+      let strip = try ctx.unwrap(Self.axElement(identifier: "topbar.dragStrip"), "the top strip's element")
+      let stripFrame = Self.windowFrame(strip.frame, in: w)
+      ctx.expect(topBar.insetBy(dx: -1, dy: -1).contains(CGPoint(x: stripFrame.midX, y: stripFrame.midY)), "it's in the top bar",
+                 "\(stripFrame) in \(topBar)")
+      ctx.expect(Self.axElement(identifier: "topbar.dragStrip.left") != nil, "the left segment's strip")
+      if E2EViewFrames.frame("sidebar.create", in: w) != nil {
+        let create = try ctx.unwrap(Self.axElement(identifier: "sidebar.create"), "the create menu's \"+\"")
+        let frame = Self.windowFrame(create.frame, in: w)
+        ctx.expect(sidebar.insetBy(dx: -1, dy: -1).contains(CGPoint(x: frame.midX, y: frame.midY)), "in the sidebar", "\(frame) in \(sidebar)")
+      }
+
+      // An extension's button: by the extension's id (never its name), its value "active" while it runs for the
+      // workspace's pages, "inactive" while Chrome has it off.
+      let extensions = try ctx.unwrap(app.extensions, "extensions")
+      let model = extensions.model
+      let probe = try await ctx.probeExtension()
+      try await ctx.waitUntil("the probe in the extensions model", timeout: 10) { model.info(probe.id) != nil }
+      let wsID = try ctx.unwrap(UUID(uuidString: t.ws), "the workspace's id")
+      try ctx.require(model.isActive(probe.id, in: wsID), "the probe on in this workspace at the start", "scope \(model.scope(of: probe.id, in: wsID))")
+      let wasPinned = model.isPinned(probe.id, in: wsID)
+      model.setPinned(probe.id, in: wsID, pinned: true)
+      ctx.onCleanup { model.setPinned(probe.id, in: wsID, pinned: wasPinned) }
+      let extensionID = "extension.\(probe.id)"
+      try await ctx.waitUntil("its button's element says active", timeout: 5) { Self.axElement(identifier: extensionID)?.value == "active" }
+      try await extensions.controller.setEnabled(probe.id, enabled: false)
+      ctx.onCleanup { try? await extensions.controller.setEnabled(probe.id, enabled: true) }
+      try await ctx.waitUntil("off in Chrome: inactive", timeout: 5) { Self.axElement(identifier: extensionID)?.value == "inactive" }
+      try await extensions.controller.setEnabled(probe.id, enabled: true)
+      try await ctx.waitUntil("on again: active", timeout: 5) { Self.axElement(identifier: extensionID)?.value == "active" }
+
+      // The page rows and the workspace's tile (or the row's) in both sidebars, and the extension's button in each (the
+      // folder open again: a closed one's pages have no rows).
+      if folder.isCollapsed { app.actions.toggleCollapse(folder) }
+      let wasClassic = app.preferences.classicSidebar
+      ctx.onCleanup { app.setBoolPreference(.classicSidebar, wasClassic) }
+      for safe in [true, false] {
+        let mode = safe ? "Classic sidebar on" : "Classic sidebar off"
+        app.setBoolPreference(.classicSidebar, safe)
+        try await ctx.waitUntil("\(mode): its sidebar", timeout: 3) {
+          app.workspaceRow.isOn == !safe && app.preferences.lockedSectionEnabled == !safe && app.layout.sidebarVisible
+        }
+        for page in t.order {
+          try await ctx.waitUntil("\(mode): a page row's element", timeout: 5) { Self.axElement(identifier: "tabRow.\(page)") != nil }
+        }
+        try await ctx.waitUntil("\(mode): the extension's button", timeout: 5) { Self.axElement(identifier: extensionID)?.value == "active" }
+        if safe {
+          try await ctx.waitUntil("\(mode): the workspace's tile in the column", timeout: 5) {
+            Self.axElement(identifier: "workspaceTile.\(t.ws)") != nil
+          }
+        } else {
+          // The row is in the tree while it's out: ⌘ held drops it.
+          let row = try ctx.unwrap(app.workspaceRow, "the workspace row")
+          row.commandHoldBegan()
+          ctx.onCleanup { row.commandHoldEnded(released: false) }
+          try await ctx.waitUntil("\(mode): ⌘ held drops the row", timeout: 3) { row.isInteractive }
+          try await ctx.waitUntil("\(mode): the workspace's tile in the row", timeout: 5) {
+            Self.axElement(identifier: "workspaceRow.tile.\(t.ws)") != nil
+          }
+          row.commandHoldEnded(released: false)
+        }
+      }
+    }
+
     // A Dew in the background must not take the keyboard from the app in front: a menu a `dew ui click` opens has the
     // keyboard whichever app is active (WindowServer's StealKeyFocus).
     s.test("dew cli: ui click and ui key open no menu with Dew in the background, so the app in front keeps the keyboard",
@@ -1570,6 +1712,38 @@ extension UISuites {
   }
 
   typealias DewOutput = (status: Int32, stdout: String, stderr: String)
+
+  /// The first element of this app's accessibility tree with accessibility identifier `identifier`, as a client outside
+  /// the app finds it (the speed runner does): its value and its frame (screen points, top-left, as AX gives them).
+  @MainActor static func axElement(identifier: String) -> (value: String?, frame: CGRect)? {
+    func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+      var v: CFTypeRef?
+      return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+    }
+    func find(_ e: AXUIElement, _ depth: Int) -> AXUIElement? {
+      guard depth < 80 else { return nil }
+      if attr(e, kAXIdentifierAttribute) as? String == identifier { return e }
+      for child in (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] {
+        if let hit = find(child, depth + 1) { return hit }
+      }
+      return nil
+    }
+    guard let element = find(AXUIElementCreateApplication(getpid()), 0) else { return nil }
+    var origin = CGPoint.zero, size = CGSize.zero
+    if let value = attr(element, kAXPositionAttribute), CFGetTypeID(value) == AXValueGetTypeID() {
+      AXValueGetValue(value as! AXValue, .cgPoint, &origin)
+    }
+    if let value = attr(element, kAXSizeAttribute), CFGetTypeID(value) == AXValueGetTypeID() {
+      AXValueGetValue(value as! AXValue, .cgSize, &size)
+    }
+    return (attr(element, kAXValueAttribute) as? String, CGRect(origin: origin, size: size))
+  }
+
+  /// `frame` (screen points from the main screen's top-left, as AX gives them) in `window`'s points from its top-left.
+  @MainActor static func windowFrame(_ frame: CGRect, in window: NSWindow) -> CGRect {
+    let screenTop = NSScreen.screens.first?.frame.maxY ?? 0
+    return frame.offsetBy(dx: -window.frame.minX, dy: -(screenTop - window.frame.maxY))
+  }
 
   /// Runs the tool with `args` in `folder`, `stdin` piped in when given (else nothing: an empty stdin). What it prints
   /// goes to files, not pipes, so a long answer can't fill a pipe and keep it from exiting.

@@ -41,6 +41,10 @@ final class TwinDividerRow: NSView {
   /// Its field going while the rename goes on (the row hidden): that end of editing renames nothing.
   private var droppingField = false
   private var renameText = ""
+  /// What was typed when the field went mid-rename (the row hidden), and for which divider: the field made when it shows
+  /// again starts from it, as today's `@State` text lives as long as the row.
+  private weak var keptRenameOf: PageDivider?
+  private var keptRenameText: String?
   private var observation: TwinObservation?
   /// The card's colours (a divider on a folder's card), kept from its own observation.
   private var cardColors = TwinCardSlice.CardColors()
@@ -132,6 +136,28 @@ final class TwinDividerRow: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// As today's row (`DividerRowView`'s Button, `.accessibilityIdentifier("dividerRow.<id>")`): a button named by the
+  /// divider's name and its count while it shows (the texts inside today's button), whose press opens or closes it, and
+  /// whose value says which it is ("Collapsed" / "Expanded"). Its texts aren't elements of their own; the drawn ⋯ and caret
+  /// and the rename field are its children (as `TwinFolderRow`).
+  override func isAccessibilityElement() -> Bool { true }
+  override func accessibilityRole() -> NSAccessibility.Role? { .button }
+  override func accessibilityLabel() -> String? {
+    [title.isHidden ? "" : title.stringValue, count.isHidden ? "" : count.attributedStringValue.string]
+      .filter { !$0.isEmpty }.joined(separator: ", ")
+  }
+  override func accessibilityChildren() -> [Any]? {
+    let label: [NSView] = [title, count]
+    return (super.accessibilityChildren() ?? []).filter { child in !label.contains { $0 === child as AnyObject } }
+  }
+  override func accessibilityPerformPress() -> Bool {
+    app.actions.toggleCollapse(divider)
+    return true
+  }
+  override func accessibilityValue() -> Any? { shown.collapsed ? "Collapsed" : "Expanded" }
+  /// The value last told to accessibility (`sync`): a change is posted, as SwiftUI posts its value's.
+  private var toldCollapsed: Bool?
+
   override func viewDidMoveToWindow() {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("divider.moveToWindow", launchTally) }
@@ -204,10 +230,17 @@ final class TwinDividerRow: NSView {
     }
   }
 
-  private var shown = Shown()
+  private var shown = Shown() {
+    // Its tooltips' `rowHovered` reads `shown.hovered`: told as it changes (today's onChange(of: rowHovered)), as TwinTabRow's.
+    didSet { if shown.hovered != oldValue.hovered { for tip in [nameTip].compactMap({ $0 }) { tip.rowHoveredChanged() } } }
+  }
 
   /// Outside layout, after each change: the peek and Change Icon…'s picker open or close; the rename's field comes or goes.
   private func sync() {
+    if toldCollapsed != shown.collapsed {
+      if toldCollapsed != nil { NSAccessibility.post(element: self, notification: .valueChanged) }
+      toldCollapsed = shown.collapsed
+    }
     peek.update(anchor: self, id: divider.id, isPresented: shown.peekShown, app: app)
     let item = divider
     iconPicker.update(anchor: self, id: item.id, app: app, selected: { [weak item] in item?.icon }, pick: { [weak self, weak item] icon in
@@ -395,15 +428,24 @@ final class TwinDividerRow: NSView {
     renameField?.frame = frame.offsetBy(dx: -2, dy: 0).insetBy(dx: -2, dy: 0)
   }
 
-  /// The rename started or ended (`shown.renaming`): its field comes, from the divider's name, or goes. Only on a row on
-  /// screen (`TwinFolderRow.syncRename`): hidden, its field goes without ending the rename.
+  /// The rename started or ended (`shown.renaming`): its field comes, from the divider's name (or what was typed when it
+  /// went mid-rename), or goes. Only on a row on screen (`TwinFolderRow.syncRename`): hidden, its field goes without
+  /// ending the rename.
   private func syncRename() {
     guard shown.renaming, window != nil, !isHiddenOrHasHiddenAncestor else {
       if let field = renameField {
         droppingField = shown.renaming
+        if shown.renaming {
+          keptRenameOf = divider
+          keptRenameText = renameText
+        }
         TwinRenameFocus.release(field)
         field.removeFromSuperview()
         droppingField = false
+      }
+      if !shown.renaming {
+        keptRenameOf = nil
+        keptRenameText = nil
       }
       renameField = nil
       return
@@ -419,7 +461,13 @@ final class TwinDividerRow: NSView {
     field.usesSingleLineMode = true
     field.cell?.isScrollable = true
     field.placeholderString = "Divider name"
-    renameText = divider.name
+    if keptRenameOf === divider, let kept = keptRenameText {
+      renameText = kept
+    } else {
+      renameText = divider.name
+    }
+    keptRenameOf = nil
+    keptRenameText = nil
     field.stringValue = renameText
     field.delegate = self
     addSubview(field)
@@ -477,7 +525,9 @@ final class TwinDividerRow: NSView {
 
   override func mouseUp(with event: NSEvent) {
     defer { mouseDownPoint = nil }
-    guard mouseDownPoint != nil, event.clickCount == 1, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    // Each click of a double-click too, as today's Button fires on both: a double-click leaves it open or closed as it
+    // was (and renames it). Toggled once, a divider renamed open was left closed over its pages.
+    guard mouseDownPoint != nil, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     app.actions.toggleCollapse(divider)
   }
 

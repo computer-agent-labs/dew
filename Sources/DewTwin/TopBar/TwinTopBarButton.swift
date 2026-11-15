@@ -21,6 +21,11 @@ final class TwinTopBarButton: NSView {
 
   private func updatePulse() { TwinPulse.set(pulsing, on: glyph, intensity: .strong) }
 
+  /// A button, not the title bar under it (today's top bar is a hosting view over `TopBarChromeNSView`, neither of which
+  /// moves the window). Two quick presses are the button's too (`TwinTitlebarClickClaim`), not the title bar's
+  /// double-click, which zoomed the window, so the second press's release fell outside the moved button.
+  override var mouseDownCanMoveWindow: Bool { false }
+
   /// A colour of its own instead of the band's ink (Dew Agent's while the chat shows); nil: the ink.
   var tint: NSColor? { didSet { if tint != oldValue { updateLook(animated: true) } } }
   /// The curve a new symbol or ink moves on (LayerSymbol's: the change's own animation); nil: at once.
@@ -43,6 +48,7 @@ final class TwinTopBarButton: NSView {
     self.action = action
     super.init(frame: NSRect(x: 0, y: 0, width: Metrics.topBarButtonMaxWidth, height: Metrics.topBarButtonHeight))
     wantsLayer = true
+    addGestureRecognizer(TwinTitlebarClickClaim(target: nil, action: nil))
     layer?.cornerRadius = Metrics.topBarButtonCornerRadius
     layer?.cornerCurve = .continuous
     layer?.masksToBounds = true
@@ -174,4 +180,23 @@ final class TwinTopBarButton: NSView {
 /// `StandardButtonStyle.disabledOpacity`, without SwiftUI.
 enum StandardButtonMetrics {
   static let disabledOpacity: CGFloat = 0.5
+}
+
+/// A press on a top-bar button is the button's, as on an NSButton or a SwiftUI button there: the title bar's own
+/// double-click recognizer (`NSTitledFrame`'s, which zooms the window on two quick presses anywhere in the title-bar
+/// strip, whatever view takes them) waits for this one to fail, which it doesn't. It takes no events from the view.
+@MainActor
+final class TwinTitlebarClickClaim: NSClickGestureRecognizer {
+  override init(target: Any?, action: Selector?) {
+    super.init(target: target, action: action)
+    delaysPrimaryMouseButtonEvents = false
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func shouldBeRequiredToFail(by other: NSGestureRecognizer) -> Bool {
+    guard let mine = view, let theirs = other.view else { return false }
+    return !theirs.isDescendant(of: mine)
+  }
 }

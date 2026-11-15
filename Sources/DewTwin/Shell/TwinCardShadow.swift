@@ -72,7 +72,10 @@ final class TwinCardShadow: NSView {
   /// corners: nothing is masked while one card shows, and the page's frames never reach a layer of this view. Only where
   /// a card's shadow can fall on another card (split screen: the gap is narrower than the shadow's reach) does one mask
   /// cut every card out, as it did for every window.
-  func show(_ newCards: [Card], animation: Animation?) {
+  ///
+  /// `gated`: whether "Enable animations" off makes the move instant (`TwinLayerMotion`'s rule). A shadow following a raw
+  /// `withAnimation` of today's (the command bar's Tab press) passes false, so it keeps moving with its card.
+  func show(_ newCards: [Card], animation: Animation?, gated: Bool = true) {
     let cards = newCards.filter { $0.cornerRadius > 0 }
     self.cards = cards
     guard let layer else { return }
@@ -100,7 +103,7 @@ final class TwinCardShadow: NSView {
         piece.isHidden = false
         piece.contents = slice.pieces[index]
         piece.contentsScale = scale
-        TwinLayerMotion.set(piece, frame: frames[index], animation: animation)
+        TwinLayerMotion.set(piece, frame: frames[index], animation: animation, gated: gated)
       }
     }
     // A card's shadow reaching another card: the one mask, cutting every card out.
@@ -119,7 +122,7 @@ final class TwinCardShadow: NSView {
     // Put on now: where the cards are going, at once (its last path is out of date).
     let attached = layer.mask === maskLayer
     if !attached { layer.mask = maskLayer }
-    TwinLayerMotion.set(maskLayer, path: path, animation: attached ? animation : nil)
+    TwinLayerMotion.set(maskLayer, path: path, animation: attached ? animation : nil, gated: gated)
   }
 
   /// The eight pieces' frames around `rect`, in the order of `Slice.pieces`: corners top left, top right, bottom left,

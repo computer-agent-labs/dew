@@ -48,6 +48,8 @@ final class DewApplication: DewEngineApplication {
        event.commandKeyCharacter == "q",
        MainActor.assumeIsolated({ quitKeyDownFallback?(event) }) == true { return }
     if MainActor.assumeIsolated({ interceptsEvent?(event) }) == true { return }
+    // The click that cancelled a new workspace from outside its settings does nothing else.
+    if MainActor.assumeIsolated({ NewWorkspaceClickCancel.drops(event) }) { return }
     // The person scrolling, typing, clicking or dragging: no page picture until a second after (`PageComebacks`).
     if let input = Self.pictureInput[event.type] {
       MainActor.assumeIsolated {
@@ -101,6 +103,7 @@ let app = DewApplication.shared
 
 MainActor.assumeIsolated {
   E2EBackground.install()  // background test runs: keep every window on the test desktop (before any window exists)
+  LaunchMarks.mark("main.start")
   let profile = launchOptions.resolvedUserDataDirectory
   try? FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
   // One Dew per profile (`ProfileLock`), before anything else touches it. A second copy (`open -n`, another copy of the
@@ -120,13 +123,16 @@ MainActor.assumeIsolated {
     }
   }
   // Recorded before the engine starts: a crash while it starts is this run's too (AppDelegate.lookForPreviousRunCrashes).
+  LaunchMarks.mark("main.lockTaken")
   if !launchOptions.engineHarness { AppDelegate.recordRun(options: launchOptions) }
+  LaunchMarks.mark("main.runRecorded")
   // Whose data this launch opens (each account has its own): before the engine, whose
   // profile is in that folder.
   var accountData: AccountData?
   if !launchOptions.engineHarness {
     do { accountData = try AccountDataWiring.open(options: &launchOptions) } catch { AccountDataWiring.failed(error) }
   }
+  LaunchMarks.mark("main.accountDataOpened")
   // A launch the intro will play in (as `SignInIntro.start` decides it): its glass starts compiling now, while the engine
   // loads (`GlassIntro.compileEarly`). Signed out (as a first launch is), the sign-in card's look plays.
   let arguments = CommandLine.arguments

@@ -75,6 +75,9 @@ public final class CommandEnvironment {
   public var modalPresented: ((Modal, UUID) -> Void)?
   /// Esc closes a small panel over the modal or page first (the import options); returns true when it closed one.
   public var escapeClosesTransientPanel: (() -> Bool)?
+  /// Command-bar openings reuse the rows that never change (`CommandRegistry.row(of:in:)`); off with
+  /// `DEW_PALETTE_CACHE_OFF=1` (tests turn it off to compare).
+  public var paletteCachesFixedRows = !CommandRegistry.fixedRowCacheOff
 
 
   public init(context: any CommandContext, settingsPersistence: any CommandSettingsPersistence, keyboardLayoutID: String? = nil) {
@@ -159,7 +162,9 @@ public final class CommandEnvironment {
   }
 
   /// Row for a command (nil when it has none or is inactive).
-  public func row(_ id: CommandID) -> CommandRow? { definition(id)?.row?(self) }
+  public func row(_ id: CommandID) -> CommandRow? {
+    definition(id).flatMap { registry.row(of: $0, in: self, cached: paletteCachesFixedRows) }
+  }
 
   /// The keycaps a row shows: its fixed shortcut or the command's current shortcut.
   public func rowShortcutStrings(_ id: CommandID, row: CommandRow) -> [String] {

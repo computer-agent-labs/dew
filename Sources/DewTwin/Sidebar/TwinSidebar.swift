@@ -139,8 +139,9 @@ final class TwinSidebar: NSView {
     controller.table = table
     controller.sideTable = sideTable
     controller.container = list
-    controller.trackPointer(in: table)
-    controller.trackPointer(in: sideTable)
+    // The list's pointer area is the container's, not its tables' (today's `trackPointer(in: container)`): while a switch
+    // holds a table's rows its `visibleRect` is empty (`TabListNSTableView.holdsContent`), which emptied a table's area.
+    controller.trackPointer(in: list)
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(panelShadow)
@@ -273,7 +274,7 @@ final class TwinSidebar: NSView {
     shown = readShown()
     hasWorkspace = app.currentWorkspace != nil
     if let workspace = Self.columnWorkspace(app) {
-      controller.setWorkspace(workspace)
+      SwitchCost.measure("sidebar.update") { controller.setWorkspace(workspace) }
       applets.show(workspace)
       // Its line: another workspace's while it's listed (nil is the current one's).
       actionsRow.workspace = workspace === app.currentWorkspace ? nil : workspace

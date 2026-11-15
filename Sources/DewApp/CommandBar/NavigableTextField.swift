@@ -35,7 +35,7 @@ final class NavigableNSTextField: NSTextField {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window == nil { stopWaitingForKeyWindow() }
-    guard autoFocus, !didAutoFocus, let window else { return }
+    guard autoFocus, !didAutoFocus, !isHidden, let window else { return }
     didAutoFocus = true
     // Usually a no-op for the command bar: the key that opened it focused the field already (`KeyboardMonitor`).
     DispatchQueue.main.async { [weak self] in
@@ -78,6 +78,31 @@ final class NavigableNSTextField: NSTextField {
               CommandBarFieldRegistry.field === self, CommandBarFieldRegistry.isCurrentSession(self.commandBarSession) else { return }
         CommandBarFieldRegistry.fieldTookKeyboard?(self.commandBarSession)
       }
+    }
+  }
+
+  /// A kept command bar's field shown for a new presentation (`NavigableTextField.isShown`): it takes the keyboard
+  /// again, once, as a new field does on appearing (sooner when the opening key lays it out: `KeyboardMonitor`).
+  func startOver(autoFocus: Bool) {
+    stopWaitingForKeyWindow()
+    tookKeyboard = false
+    didAutoFocus = false
+    self.autoFocus = autoFocus
+    guard autoFocus, let window else { return }
+    didAutoFocus = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.window === window, !self.isHidden else { return }
+      self.takeKeyboardFocus()
+    }
+  }
+
+  /// A kept command bar's field as its card closes: it lets go of the keyboard, as a field taken out of the window
+  /// does. Only while it still has it: whatever the close focused (the page) keeps the keyboard.
+  func leave() {
+    stopWaitingForKeyWindow()
+    tookKeyboard = false
+    if let window, let editor = currentEditor(), window.firstResponder === editor {
+      window.makeFirstResponder(nil)
     }
   }
 

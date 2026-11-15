@@ -406,11 +406,16 @@ extension UISuites {
         try await ctx.waitUntil("the row on screen", timeout: 3) { E2EViewFrames.frame(tag, in: w) != nil }
         await ctx.sleep(0.3)
         let row = try ctx.unwrap(E2EViewFrames.frame(tag, in: w), "the row")
+        @MainActor func collapsed() -> Bool { id == folder.id ? folder.isCollapsed : divider.isCollapsed }
+        let before = collapsed()
         await E2EInput.click(at: NSPoint(x: row.minX + 85, y: row.midY), in: w, clickCount: 2)
         try await ctx.waitUntil("the rename field has the keys", timeout: 3) { editing() }
         await E2EInput.press("a", modifiers: .command, in: w)
         await E2EInput.type(text, in: w)
         await ctx.sleep(0.2)
+        // The row's button opens or closes it on each click's release, so the double-click's two cancel out: it stays as
+        // open or closed as it was, and only the rename starts.
+        ctx.expectEqual(collapsed(), before, "a double-click on the name leaves it \(before ? "closed" : "open")")
       }
       for (id, name, old) in [(folder.id, "Reading list", "Work"), (divider.id, "Someday", "Later")] {
         try await rename(id, to: name)

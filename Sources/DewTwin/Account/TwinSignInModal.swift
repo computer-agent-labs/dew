@@ -673,7 +673,7 @@ final class TwinSignInModal: TwinG3Modal {
 
 /// A view of the modal's column that knows its size at a width (at most that width).
 @MainActor
-private protocol TwinSignInModalPiece: NSView {
+protocol TwinSignInModalPiece: NSView {
   func size(for width: CGFloat) -> CGSize
 }
 
@@ -753,9 +753,9 @@ private final class TwinSignInModalText: NSView, TwinSignInModalPiece {
 }
 
 /// `Label(message, systemImage: "exclamationmark.triangle.fill")` in one colour: the symbol at the font's size, 5 pt
-/// before the text, which wraps leading.
+/// before the text, which wraps leading. The sign-in card's error lines too.
 @MainActor
-private final class TwinSignInModalLabel: NSView, TwinSignInModalPiece {
+final class TwinSignInModalLabel: NSView, TwinSignInModalPiece {
   private static let gap: CGFloat = 5
   private let icon = TwinStillLayer()
   private let text = TwinWrapLabel(wrappingLabelWithString: "")
@@ -821,10 +821,12 @@ private final class TwinSignInModalLabel: NSView, TwinSignInModalPiece {
 /// `LoadingEllipsisText` in a font: the words in grey with one to three dots, a dot more every 0.4 s (its width follows
 /// the dots, as today's does).
 @MainActor
-private final class TwinSignInModalLoading: NSView, TwinSignInModalPiece {
+final class TwinSignInModalLoading: NSView, TwinSignInModalPiece {
   private let label = TwinLabel(labelWithString: "")
   private let text: String
   private var timer: Timer?
+  /// How far up a new dot lays the rows out again: to the modal by default; the card's loading line only itself.
+  var relayoutsUpTo: (NSView) -> Bool = { $0 is TwinSignInModal }
 
   init(text: String, font: NSFont) {
     self.text = text
@@ -863,7 +865,7 @@ private final class TwinSignInModalLoading: NSView, TwinSignInModalPiece {
     var view: NSView? = self
     while let v = view {
       v.needsLayout = true
-      if v is TwinSignInModal { break }
+      if relayoutsUpTo(v) { break }
       view = v.superview
     }
   }

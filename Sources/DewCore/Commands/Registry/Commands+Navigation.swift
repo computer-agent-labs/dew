@@ -170,21 +170,21 @@ extension Commands {
         inv.context.reload(tabID, ignoringCache: false)
       },
 
-      CommandDefinition(.goBack, row: { _ in
+      CommandDefinition(.goBack, fixedRow: {
         CommandRow(title: "Go back in page history", icon: .symbol("arrow.left.to.line.alt"), category: .webNavigation, keywords: "tab", priority: .low)
       }) { inv in
         guard let tabID = inv.tabID(.miniWindowAndPrimaryTab) else { return }
         inv.context.goBack(tabID)
       },
 
-      CommandDefinition(.goForward, row: { _ in
+      CommandDefinition(.goForward, fixedRow: {
         CommandRow(title: "Go forward in page history", icon: .symbol("arrow.right.to.line.alt"), category: .webNavigation, keywords: "tab", priority: .low)
       }) { inv in
         guard let tabID = inv.tabID(.miniWindowAndPrimaryTab) else { return }
         inv.context.goForward(tabID)
       },
 
-      CommandDefinition(.previousLastAccessedPage, row: { _ in
+      CommandDefinition(.previousLastAccessedPage, fixedRow: {
         CommandRow(title: "Go to last accessed page", icon: .symbol("arrow.left.to.line.alt"), category: .webNavigation,
                    keywords: "tab last previous visited", priority: .low)
       }) { inv in
@@ -192,7 +192,7 @@ extension Commands {
         inv.context.goToPreviousLastAccessedTab(from: tabID)
       },
 
-      CommandDefinition(.nextLastAccessedPage, row: { _ in
+      CommandDefinition(.nextLastAccessedPage, fixedRow: {
         CommandRow(title: "Go to next accessed page", icon: .symbol("arrow.right.to.line.alt"), category: .webNavigation,
                    keywords: "tab next visited", priority: .low)
       }) { inv in
@@ -237,7 +237,7 @@ extension Commands {
                    keywords: "zoom reset 100% default page", priority: .low)
       }) { inv in if let id = inv.tabID(.activeTab) { inv.context.zoom(id, .reset) } },
 
-      CommandDefinition(.goBackInSideView, row: { _ in
+      CommandDefinition(.goBackInSideView, fixedRow: {
         CommandRow(title: "Go back in side page history", icon: .symbol("arrow.left.to.line.alt"), shiftOption: true, category: .webNavigation,
                    keywords: "tab", priority: .low)
       }) { inv in
@@ -245,7 +245,7 @@ extension Commands {
         inv.context.goBack(tabID)
       },
 
-      CommandDefinition(.goForwardInSideView, row: { _ in
+      CommandDefinition(.goForwardInSideView, fixedRow: {
         CommandRow(title: "Go forward in side page history", icon: .symbol("arrow.right.to.line.alt"), shiftOption: true, category: .webNavigation,
                    keywords: "tab", priority: .low)
       }) { inv in
@@ -267,7 +267,7 @@ extension Commands {
   /// Disabled "documentation" rows (commands without id).
   static func documentationRow(_ id: CommandID, _ title: String, icon: String, shift: Bool = false, keywords: String? = nil,
                                fixed: Shortcut) -> CommandDefinition {
-    CommandDefinition(id, persistedID: false, row: { _ in
+    CommandDefinition(id, persistedID: false, fixedRow: {
       CommandRow(title: title, icon: .symbol(icon), disabled: true, shiftOption: shift, category: .webNavigation, keywords: keywords,
                  priority: .low, fixedShortcut: fixed)
     }) { _ in }
@@ -275,14 +275,14 @@ extension Commands {
 
   static var lazySearch: [CommandDefinition] {
     [
-      CommandDefinition(.newPage, persistedID: false, row: { _ in
+      CommandDefinition(.newPage, persistedID: false, fixedRow: {
         CommandRow(title: "New page", subtitle: "open a new page and mentally reset", icon: .symbol("magnifyingglass"), category: .lazySearch,
                    keywords: "new tab go to page", priority: .critical)
       }) { inv in
         inv.env.newPageCommand(inSide: false)
       },
 
-      CommandDefinition(.lazySearch, row: { _ in
+      CommandDefinition(.lazySearch, fixedRow: {
         CommandRow(title: "Lazy Search", subtitle: "search your pages or jump to an existing one", icon: .symbol("magnifyingglass"),
                    category: .lazySearch, keywords: "go to page", priority: .medium)
       }) { inv in
@@ -299,7 +299,7 @@ extension Commands {
         inv.env.editTabURL(tabID, keyboardShortcut: inv.keyboardShortcut)
       },
 
-      CommandDefinition(.lazySearchHistory, row: { _ in
+      CommandDefinition(.lazySearchHistory, fixedRow: {
         CommandRow(title: "Search history", icon: .symbol("clock"), category: .lazySearch, priority: .high)
       }) { inv in
         if inv.modals.modal?.isLazySearch == true {
@@ -309,7 +309,7 @@ extension Commands {
         }
       },
 
-      CommandDefinition(.lazySearchInSide, row: { _ in
+      CommandDefinition(.lazySearchInSide, fixedRow: {
         CommandRow(title: "Search in a new side page", subtitle: "to multi-task", icon: .symbol("magnifyingglass"), shiftOption: true,
                    category: .lazySearch, keywords: "go to page split screen", priority: .low)
       }) { inv in
@@ -320,7 +320,7 @@ extension Commands {
         }
       },
 
-      CommandDefinition(.editSidePageLink, row: { _ in
+      CommandDefinition(.editSidePageLink, fixedRow: {
         CommandRow(title: "Search in current side page", icon: .symbol("magnifyingglass"), shiftOption: true, category: .lazySearch,
                    keywords: "edit tab change url link", priority: .low)
       }) { inv in
@@ -328,7 +328,7 @@ extension Commands {
         inv.env.editTabURL(tabID, keyboardShortcut: inv.keyboardShortcut)
       },
 
-      CommandDefinition(.lazySearchCommands, row: { _ in
+      CommandDefinition(.lazySearchCommands, fixedRow: {
         CommandRow(title: "Command line", subtitle: "search all Dew commands", icon: .symbol("magnifyingglass"), category: .lazySearch,
                    keywords: "palette functions help tools", priority: .critical)
       }) { inv in
@@ -343,52 +343,52 @@ extension Commands {
 
   static var navigation: [CommandDefinition] {
     [
-      CommandDefinition(.recentPageNext, row: { _ in
+      CommandDefinition(.recentPageNext, fixedRow: {
         CommandRow(title: "Next recent page", icon: .symbol("clock"), category: .navigation, priority: .medium)
       }) { inv in inv.env.cycleRecentPages(backwards: false, keyboardShortcut: inv.keyboardShortcut) },
-      CommandDefinition(.recentPagePrevious, row: { _ in
+      CommandDefinition(.recentPagePrevious, fixedRow: {
         CommandRow(title: "Previous recent page", icon: .symbol("clock"), category: .navigation, priority: .medium)
       }) { inv in inv.env.cycleRecentPages(backwards: true, keyboardShortcut: inv.keyboardShortcut) },
-      CommandDefinition(.previousPage, row: { _ in
+      CommandDefinition(.previousPage, fixedRow: {
         CommandRow(title: "Go up a page", icon: .symbol("arrow.up.to.line.alt"), category: .navigation, keywords: "navigate tab", priority: .low)
       }) { inv in inv.context.goToPreviousTab(primary: true) },
 
-      CommandDefinition(.nextPage, row: { _ in
+      CommandDefinition(.nextPage, fixedRow: {
         CommandRow(title: "Go down a page", icon: .symbol("arrow.down.to.line.alt"), category: .navigation, keywords: "navigate tab", priority: .low)
       }) { inv in inv.context.goToNextTab(primary: true) },
 
-      CommandDefinition(.previousWorkspace, row: { _ in
+      CommandDefinition(.previousWorkspace, fixedRow: {
         CommandRow(title: "Go up a workspace", icon: .symbol("arrow.up.to.line.alt"), category: .navigation, keywords: "change navigate", priority: .high)
       }) { inv in inv.context.goToPreviousWorkspace() },
 
-      CommandDefinition(.nextWorkspace, row: { _ in
+      CommandDefinition(.nextWorkspace, fixedRow: {
         CommandRow(title: "Go down a workspace", icon: .symbol("arrow.down.to.line.alt"), category: .navigation, keywords: "change navigate", priority: .high)
       }) { inv in inv.context.goToNextWorkspace() },
 
       // More windows on one session: another monitor, or side by side.
-      CommandDefinition(.newWindow, global: true, row: { _ in
+      CommandDefinition(.newWindow, global: true, fixedRow: {
         CommandRow(title: "New window", subtitle: "your workspaces in another window, side by side or on another screen",
                    icon: .symbol("macwindow.badge.plus"), category: .navigation, keywords: "open second monitor screen display", priority: .medium)
       }) { inv in inv.context.openNewWindow() },
 
-      CommandDefinition(.closeWindow, global: true, row: { _ in
+      CommandDefinition(.closeWindow, global: true, fixedRow: {
         CommandRow(title: "Close window", subtitle: "its workspace keeps everything", icon: .symbol("macwindow"),
                    category: .navigation, keywords: "close window", priority: .low)
       }) { inv in inv.context.closeWindow() },
 
-      CommandDefinition(.moveMainPageUp, row: { _ in
+      CommandDefinition(.moveMainPageUp, fixedRow: {
         CommandRow(title: "Move page up", icon: .symbol("arrow.up.to.line.alt"), category: .navigation, keywords: "reorder tab", priority: .low)
       }) { inv in
         inv.withSelectionTarget(.primaryTab) { target in inv.env.moveTabs(target, up: true) }
       },
 
-      CommandDefinition(.moveMainPageDown, row: { _ in
+      CommandDefinition(.moveMainPageDown, fixedRow: {
         CommandRow(title: "Move page down", icon: .symbol("arrow.down.to.line.alt"), category: .navigation, keywords: "reorder tab", priority: .low)
       }) { inv in
         inv.withSelectionTarget(.primaryTab) { target in inv.env.moveTabs(target, up: false) }
       },
 
-      CommandDefinition(.undoLastAction, row: { _ in
+      CommandDefinition(.undoLastAction, fixedRow: {
         CommandRow(title: "Undo last action", icon: .symbol("arrow.uturn.backward"), category: .navigation, priority: .high)
       }) { inv in inv.context.undo() },
 
@@ -405,7 +405,7 @@ extension Commands {
                    icon: .symbol("✨"), newFeature: true, category: .navigation, keywords: "focus fullscreen", priority: .medium)
       }) { inv in inv.env.toggleFocusMode() },
 
-      CommandDefinition(.selectAllPages, row: { _ in
+      CommandDefinition(.selectAllPages, fixedRow: {
         CommandRow(title: "Select all in multi-select mode", icon: .symbol("checklist"), category: .navigation, priority: .low,
                    fixedShortcut: Shortcut("a", .command))
       }) { inv in inv.env.selectAllPages() },
@@ -506,7 +506,7 @@ extension Commands {
 
   static var miniWindow: [CommandDefinition] {
     [
-      CommandDefinition(.searchFromAnyApp, row: { _ in
+      CommandDefinition(.searchFromAnyApp, fixedRow: {
         CommandRow(title: "Search from any app", subtitle: "while another app is in front; what you pick opens in a mini-window",
                    icon: .symbol("magnifyingglass"), category: .miniWindow, keywords: "little arc quick search anywhere global hotkey mini window",
                    priority: .low)

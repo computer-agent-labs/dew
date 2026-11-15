@@ -265,6 +265,19 @@ extension TwinLazySearch {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }
     override func accessibilityPerformPress() -> Bool { action?(); return true }
+
+    /// The kept command bar opened again (`TwinLazySearch.reopen`): what the last opening left in the chip goes, as a new
+    /// chip (today's `.id(sessionID)` on the chips): no hover, its lock not yet shown (no shake for the first look), no
+    /// shake under way, not held.
+    func startOver() {
+      if hovered {
+        hovered = false
+        TwinLayerMotion.replace(hoverFill, "backgroundColor", to: NSColor.labelColor.opacity(0).cgColor(in: effectiveAppearance), animation: nil)
+      }
+      shownLocked = nil
+      keys.layer.removeAnimation(forKey: "twin.lockShake")
+      press.up(self)
+    }
   }
 
   /// A mode in the field (`ModeChip`: Site Search, Commands, History, Agents, Ask Dew, an agent, an app, an extension's
@@ -307,10 +320,10 @@ extension TwinLazySearch {
       xmark.opacity = 0
       layer?.addSublayer(xmark)
       pointer = TwinPointer(on: self)
-      tip = TwinToolTip(on: self, app: app, layer: .modal) { [weak self] in
-        guard let self, !self.name.isEmpty else { return [] }
-        return [DewToolTip("Leave \(self.name)", shortcut: ["\u{7F}"])]
-      }
+      tip = TwinToolTip(on: self, app: app, text: { [weak self] in
+        guard let self, !self.name.isEmpty else { return "" }
+        return "Leave \(self.name)"
+      }, shortcut: { ["\u{7F}"] }, layer: .modal)
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
       setAccessibilityIdentifier("lazySearch.modeChip")
@@ -588,10 +601,8 @@ extension TwinLazySearch {
       layer?.addSublayer(plate)
       layer?.addSublayer(glyph)
       pointer = TwinPointer(on: self)
-      tip = TwinToolTip(on: self, app: app, layer: .modal) { [weak self] in
-        guard let self, !self.help.isEmpty else { return [] }
-        return [DewToolTip(self.help, shortcut: self.shortcut)]
-      }
+      tip = TwinToolTip(on: self, app: app, text: { [weak self] in self?.help ?? "" }, shortcut: { [weak self] in self?.shortcut ?? [] },
+                        layer: .modal)
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
       setAccessibilityIdentifier("lazySearch.removeSuggestion")

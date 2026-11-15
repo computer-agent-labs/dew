@@ -46,6 +46,10 @@ final class TwinFolderRow: NSView {
   /// Its field going while the rename goes on (the row hidden): that end of editing renames nothing.
   private var droppingField = false
   private var renameText = ""
+  /// What was typed when the field went mid-rename (the row hidden), and for which folder: the field made when it shows
+  /// again starts from it, as today's `@State` text lives as long as the row.
+  private weak var keptRenameOf: PageFolder?
+  private var keptRenameText: String?
   private let save = TwinRenameButton()
   private var doneTip: TwinToolTip?
   private var nameTip: TwinToolTip?
@@ -137,6 +141,11 @@ final class TwinFolderRow: NSView {
     app.actions.toggleCollapse(folder)
     return true
   }
+  /// A click opens or closes it: VoiceOver says which it is, as the create menu's "+" does (today's
+  /// `.accessibilityValue(folder.isCollapsed ? "Collapsed" : "Expanded")`).
+  override func accessibilityValue() -> Any? { shown.collapsed ? "Collapsed" : "Expanded" }
+  /// The value last told to accessibility (`sync`): a change is posted, as SwiftUI posts its value's.
+  private var toldCollapsed: Bool?
 
   override func viewDidMoveToWindow() {
     let launchTally = TwinLaunchTally.begin()
@@ -272,11 +281,18 @@ final class TwinFolderRow: NSView {
     }
   }
 
-  private var shown = Shown()
+  private var shown = Shown() {
+    // Its tooltips' `rowHovered` reads `shown.hovered`: told as it changes (today's onChange(of: rowHovered)), as TwinTabRow's.
+    didSet { if shown.hovered != oldValue.hovered { for tip in [doneTip, nameTip].compactMap({ $0 }) { tip.rowHoveredChanged() } } }
+  }
 
   /// Outside layout, after each change: the peek and Change Icon…'s picker beside the row open or close; the rename's
   /// field comes or goes.
   private func sync() {
+    if toldCollapsed != shown.collapsed {
+      if toldCollapsed != nil { NSAccessibility.post(element: self, notification: .valueChanged) }
+      toldCollapsed = shown.collapsed
+    }
     peek.update(anchor: self, id: folder.id, isPresented: shown.peekShown, app: app)
     let item = folder
     iconPicker.update(anchor: self, id: item.id, app: app, selected: { [weak item] in item?.icon }, pick: { [weak self, weak item] icon in
@@ -332,7 +348,9 @@ final class TwinFolderRow: NSView {
     // A page in: the icon's bounce, the row's glow behind its fill.
     dropIn.update(landings: shown.landings, bounce: icon.content, pill: fill.path ?? CGPath(rect: pill, transform: nil),
                   in: bounds, color: shown.accent, appearance: appearance)
-    // ⋯ and ✓ while hovered (sliding in 10 pt and fading), in the pill's 5 pt padding at its end.
+    // ⋯ and ✓ while hovered, in the pill's 5 pt padding at its end. Their transition (sliding in 10 pt and fading) runs
+    // under no animation today: the hover and the rename set their state plainly and nothing animates the actions, so
+    // they come and go at once.
     let renaming = shown.renaming
     let showsActions = hovered && !renaming
     let actionsWidth: CGFloat = 2 * Metrics.leftIconWidth
@@ -343,12 +361,11 @@ final class TwinFolderRow: NSView {
       button.needsLayout = true
     }
     if showsActions != actionsShown {
-      let motion = actionsShown == nil ? nil : AnimationPolicy.app(.interactiveSpring())
       actionsShown = showsActions
       for button in [more, doneButton] {
         button.isHidden = false
-        TwinLayerMotion.set(button.layer!, "opacity", to: showsActions ? 1 : 0, animation: motion)
-        TwinLayerMotion.replace(button.layer!, "transform.translation.x", to: showsActions ? 0 : 10, animation: motion)
+        TwinLayerMotion.set(button.layer!, "opacity", to: showsActions ? 1 : 0, animation: nil)
+        TwinLayerMotion.replace(button.layer!, "transform.translation.x", to: showsActions ? 0 : 10, animation: nil)
       }
     }
     more.isEnabled = showsActions
@@ -435,7 +452,9 @@ final class TwinFolderRow: NSView {
   override func mouseUp(with event: NSEvent) {
     press.up(self)
     defer { mouseDownPoint = nil }
-    guard mouseDownPoint != nil, event.clickCount == 1, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    // Each click of a double-click too, as today's Button fires on both: a double-click leaves it open or closed as it
+    // was (and renames it). Toggled once, a folder renamed open was left closed over its pages.
+    guard mouseDownPoint != nil, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     app.actions.toggleCollapse(folder)
   }
 
@@ -454,16 +473,25 @@ final class TwinFolderRow: NSView {
     field.frame = CGRect(x: x - 2, y: midY - 8, width: max(0, width - saveSize.width - Metrics.tabPadding + 2), height: 16)
   }
 
-  /// The rename started or ended (`shown.renaming`): its field comes, from the folder's own name, or goes. Only on a row
-  /// on screen: a row the table keeps hidden for reuse, still showing this folder, made a second field, which could take
-  /// the keys (and was the first one a search of the window found); hidden, its field goes without ending the rename.
+  /// The rename started or ended (`shown.renaming`): its field comes, from the folder's own name (or what was typed when it
+  /// went mid-rename), or goes. Only on a row on screen: a row the table keeps hidden for reuse, still showing this
+  /// folder, made a second field, which could take the keys (and was the first one a search of the window found);
+  /// hidden, its field goes without ending the rename.
   private func syncRename() {
     guard shown.renaming, window != nil, !isHiddenOrHasHiddenAncestor else {
       if let field = renameField {
         droppingField = shown.renaming
+        if shown.renaming {
+          keptRenameOf = folder
+          keptRenameText = renameText
+        }
         TwinRenameFocus.release(field)
         field.removeFromSuperview()
         droppingField = false
+      }
+      if !shown.renaming {
+        keptRenameOf = nil
+        keptRenameText = nil
       }
       renameField = nil
       return
@@ -479,7 +507,13 @@ final class TwinFolderRow: NSView {
     field.usesSingleLineMode = true
     field.cell?.isScrollable = true
     field.placeholderString = PageFolder.defaultName
-    renameText = folder.name
+    if keptRenameOf === folder, let kept = keptRenameText {
+      renameText = kept
+    } else {
+      renameText = folder.name
+    }
+    keptRenameOf = nil
+    keptRenameText = nil
     field.stringValue = renameText
     field.delegate = self
     addSubview(field)
@@ -1120,12 +1154,15 @@ class TwinTabActionButton: NSView {
 
 /// Save / Cancel beside a rename field (Rows/SidebarRowSupport.swift's `SaveFromTextFieldButton` on `.tabRename`): the
 /// title on its colour at 30 % (50 % hovered), r5, 5 pt above and below; Save in the accent, Cancel in secondary at 50 %.
+/// Held, it presses in to 97 % (`setPressed`).
 @MainActor
 final class TwinRenameButton: NSView {
   var action: (() -> Void)?
   private let label = TwinLabel(labelWithString: "Save")
   private var color: NSColor = .labelColor
   private var hovering = false
+  /// Held (`StandardButtonStyle`'s `animatableIsPressed`): 97 % and the pressed fill.
+  private var pressed = false
   private var tracking: NSTrackingArea?
 
   override init(frame: NSRect) {
@@ -1169,7 +1206,7 @@ final class TwinRenameButton: NSView {
     let words = surprise ? "Surprise me" : cancel ? (delete ? "Delete" : "Cancel") : "Save"
     if label.stringValue != words { label.stringValue = words }
     color = surprise ? .dewAgent : cancel ? (delete ? .alertRed : NSColor.secondaryLabelColor.opacity(0.5)) : accent
-    layer?.backgroundColor = color.opacity(hovering ? 0.5 : 0.3).cgColor(in: appearance)
+    if let layer { TwinLayerMotion.replace(layer, "backgroundColor", to: fill.cgColor(in: appearance), animation: nil) }
     label.textColor = .labelColor
     setAccessibilityLabel(label.stringValue)
     needsLayout = true
@@ -1193,13 +1230,44 @@ final class TwinRenameButton: NSView {
     tracking = area
   }
 
-  override func mouseEntered(with event: NSEvent) { hovering = true; layer?.backgroundColor = color.opacity(0.5).cgColor(in: effectiveAppearance) }
-  override func mouseExited(with event: NSEvent) { hovering = false; layer?.backgroundColor = color.opacity(0.3).cgColor(in: effectiveAppearance) }
+  /// `.tabRename(color)`: the colour at 30 %, 50 % hovered, and held that a step lighter (`hoveredColor.highlighted(.low)`).
+  private var fill: NSColor {
+    if pressed { return color.opacity(0.5).highlighted(.low) }
+    return color.opacity(hovering ? 0.5 : 0.3)
+  }
+
+  /// The hover's fill on an interactive spring (`animateHover`).
+  override func mouseEntered(with event: NSEvent) { hovering = true; refill(AnimationPolicy.app(.interactiveSpring())) }
+  override func mouseExited(with event: NSEvent) { hovering = false; refill(AnimationPolicy.app(.interactiveSpring())) }
+
+  private func refill(_ animation: Animation?) {
+    guard let layer else { return }
+    TwinLayerMotion.replace(layer, "backgroundColor", to: fill.cgColor(in: effectiveAppearance), animation: animation)
+  }
+
+  /// `StandardButtonStyle`'s press (`scaleStyle: .button`, `scaleAmount: 0.97`): held, the whole button shrinks to 97 %
+  /// about its middle on an interactive spring and its fill turns the pressed one; let go, both spring back (response
+  /// 0.2, damping 0.3).
+  private func setPressed(_ on: Bool) {
+    guard on != pressed, let layer else { return }
+    pressed = on
+    let animation = AnimationPolicy.app(on ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3))
+    let s: CGFloat = on ? 0.97 : 1
+    let c = CGPoint(x: bounds.width * (0.5 - layer.anchorPoint.x), y: bounds.height * (0.5 - layer.anchorPoint.y))
+    var t = CATransform3DMakeTranslation(c.x, c.y, 0)
+    t = CATransform3DScale(t, s, s, 1)
+    t = CATransform3DTranslate(t, -c.x, -c.y, 0)
+    TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: on ? t : CATransform3DIdentity), animation: animation)
+    refill(animation)
+  }
+
   /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
   /// (`allowsWindowActivationEvents`).
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  override func mouseDown(with event: NSEvent) {}
+  override func mouseDown(with event: NSEvent) { setPressed(true) }
+  override func mouseDragged(with event: NSEvent) { setPressed(bounds.contains(convert(event.locationInWindow, from: nil))) }
   override func mouseUp(with event: NSEvent) {
+    setPressed(false)
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }
 }

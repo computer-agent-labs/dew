@@ -178,6 +178,12 @@ public final class TabRuntime {
   /// Shown pages' last pictures, and a freed page's comeback with its own (`PageComebacks`).
   public private(set) lazy var comebacks = PageComebacks(runtime: self)
   private var lastRecordedURL: [UUID: URL] = [:]
+  /// The document and address each page's "loaded" hooks (`onDocumentLoaded`) last ran for (`apply`).
+  private var loadedDocuments: [UUID: LoadedDocument] = [:]
+  struct LoadedDocument: Equatable {
+    var generation: Int
+    var url: URL?
+  }
   /// Same-site navigation: the band keeps the previous page's look until the next page's top has been sampled, for at most
   /// `toolbarHoldDuration` (its background, reported first, would otherwise flash the band on every link of a site whose
   /// header differs from its background, e.g. white under Slack's dark header).
@@ -483,7 +489,16 @@ public final class TabRuntime {
   }
 
   /// Declares which tabs are on screen. Visible browsers render; the rest are hidden (throttled).
-  public func setVisibleTabs(_ tabs: [BrowserTab]) {
+  ///
+  /// `hidingOthers: false` only shows `tabs` (a workspace switch's own turn): the pages on screen
+  /// before stay shown and counted on screen, and hidden ones aren't touched, until the full call (after the window's
+  /// commit, `AppState.syncEngineVisibility`) hides what's left behind. The full call sets every hidden page hidden again
+  /// each time; this one costs only the pages it shows.
+  public func setVisibleTabs(_ tabs: [BrowserTab], hidingOthers: Bool = true) {
+    guard hidingOthers else {
+      showTabs(tabs)
+      return
+    }
     let ids = Set(tabs.map(\.id))
     let now = Date()
     for (id, handle) in browsers {
@@ -492,15 +507,32 @@ public final class TabRuntime {
       if visible { hiddenSince[id] = nil } else if hiddenSince[id] == nil { hiddenSince[id] = now }
     }
     visibleTabIDs = ids
-    // A page whose renderer crashed while it was hidden reloads as it's shown (`renderProcessTerminated`), in place.
+    reloadCrashedWhileHidden(tabs)
+    comebacks.visibleTabsChanged(tabs)
+    errorRetry.refreshAll()  // a failed page's retries run only while it's on screen
+  }
+
+  /// `setVisibleTabs(_:hidingOthers: false)`: `tabs` go on screen besides those already there.
+  private func showTabs(_ tabs: [BrowserTab]) {
+    let kept = visibleTabIDs.subtracting(tabs.map(\.id)).compactMap(findTab)
+    for tab in tabs where !visibleTabIDs.contains(tab.id) {
+      browsers[tab.id]?.setVisible(true)
+      hiddenSince[tab.id] = nil
+      visibleTabIDs.insert(tab.id)
+    }
+    reloadCrashedWhileHidden(tabs)
+    comebacks.visibleTabsChanged(tabs + kept)
+    errorRetry.refreshAll()
+  }
+
+  /// A page whose renderer crashed while it was hidden reloads as it's shown (`renderProcessTerminated`), in place.
+  private func reloadCrashedWhileHidden(_ tabs: [BrowserTab]) {
     for tab in tabs where crashedWhileHidden.contains(tab.id) {
       reloadCrashed(tab, followed: endedWhileHidden.remove(tab.id) == nil)
       guard let handle = browsers[tab.id] else { continue }
       handle.setVisible(true)
       visibleTabIDs.insert(tab.id)
     }
-    comebacks.visibleTabsChanged(tabs)
-    errorRetry.refreshAll()  // a failed page's retries run only while it's on screen
   }
 
   /// When each loaded page was last hidden (memory pressure frees pages hidden for a while first).
@@ -1291,7 +1323,7 @@ public final class TabRuntime {
     if changed.contains(.loading), state.isDiscarded {
       live.setLoadState(.notLoaded)  // no document: no load ended, nothing recorded
     } else if changed.contains(.loading) {
-      let wasLoading = live.isLoading
+      let wasLoading = live.isLoading, phaseBefore = live.loadPhase
       if !state.isLoading, let reload = crashReloads[tab.id] { crashReloads[tab.id] = reload.afterLoad(failed: state.lastError != nil) }
       if wasLoading, !state.isLoading { endReloadingCover(of: tab, state: state) }
       // The one write of the report's load: its phase and progress, each stored only when it changed (a progress step
@@ -1304,7 +1336,14 @@ public final class TabRuntime {
         live.update(\.startedFirstLoad, to: true)
         recordHistory(for: tab, state: state)
         refreshSiteAccent(for: tab)
-        onDocumentLoaded?(tab.id)
+        // The "loaded" hooks (notification muting, page tweaks, Dew Agent's reword and language) run when a load ends (a
+        // frame's too), an error goes or the page is loaded at another document or address. A report that changes none
+        // of these (its MIME type, a progress step after the load) ran them all again for the same loaded document.
+        let document = LoadedDocument(generation: live.documentGeneration, url: state.url)
+        if phaseBefore != .loaded(nil) || loadedDocuments[tab.id] != document {
+          loadedDocuments[tab.id] = document
+          onDocumentLoaded?(tab.id)
+        }
       }
       // A link from another app that went to another URL before its first page loaded
       // goes where that URL's "open in" rule says (deferred: the move re-hosts the page view, not inside an engine
@@ -1479,7 +1518,9 @@ public final class TabRuntime {
   /// the load; any other site clears it.
   private func refreshSiteAccent(for tab: BrowserTab) {
     guard tab.url?.host()?.contains("slack.com") == true else {
-      tab.liveState.accentOverride = nil
+      // Every load end of every other site comes here: written only when there is one to clear (each write updates the
+      // palette's readers).
+      if tab.liveState.accentOverride != nil { tab.liveState.accentOverride = nil }
       return
     }
     guard let browser = browsers[tab.id] else { return }
@@ -1488,7 +1529,7 @@ public final class TabRuntime {
       try? await Task.sleep(for: .seconds(1))
       guard let tab, !tab.liveState.isLoading, let result = try? await browser.evaluateJavaScript(script),
             let color = RGBA(hex: result) else { return }
-      tab.liveState.accentOverride = color
+      if tab.liveState.accentOverride != color { tab.liveState.accentOverride = color }
     }
   }
 
@@ -1508,8 +1549,9 @@ public final class TabRuntime {
 
   fileprivate func faviconChanged(_ browser: any BrowserHandle, _ image: NSImage?) {
     guard let tab = tab(for: browser) else { return }
-    tab.liveState.faviconImage = image
-    tab.liveState.faviconAccentColor = nil
+    // Each written only when it changes (no icon reported again for a page without one; an accent cleared only once).
+    if tab.liveState.faviconImage !== image { tab.liveState.faviconImage = image }
+    if tab.liveState.faviconAccentColor != nil { tab.liveState.faviconAccentColor = nil }
     if let image, let url = browser.state.faviconURL { onFavicon?(tab, url, image) }
     // The favicon's key colour (low precision) feeds the Magic palette's accent: e.g. the tinted focus-mode frame
     // on a dark page without a theme colour. It was never computed.
@@ -1520,7 +1562,7 @@ public final class TabRuntime {
         KeyColorExtraction.colors(of: input, precision: .low, adjustAccent: true).accent
       }.value
       guard let tab, tab.liveState.faviconImage === image else { return }   // a newer favicon arrived meanwhile
-      tab.liveState.faviconAccentColor = accent
+      if tab.liveState.faviconAccentColor != accent { tab.liveState.faviconAccentColor = accent }
     }
   }
 
@@ -2044,10 +2086,11 @@ public final class TabRuntime {
   }
 
   fileprivate func findResult(_ browser: any BrowserHandle, _ result: FindResult) {
+    // Only a changed result is written (the engine reports a query several times): the find bar reads it.
     if let tab = tab(for: browser) {
-      tab.liveState.findResult = result
-    } else {
-      peekFinds[registeredID(of: browser)]?.findResult = result
+      if tab.liveState.findResult != result { tab.liveState.findResult = result }
+    } else if let peek = peekFinds[registeredID(of: browser)], peek.findResult != result {
+      peek.findResult = result
     }
   }
 
@@ -2074,11 +2117,11 @@ public final class TabRuntime {
     guard focused, let tab = tab(for: browser) else { return }
     if tab === library.activeApplet {
       // The open applet is the main pane's page.
-      library.currentWorkspace?.liveState.focusedOn = .primary
+      library.currentWorkspace?.liveState.pageTookFocus(in: .primary)
       return
     }
     guard let ws = tab.workspace else { return }
-    ws.liveState.focusedOn = tab.displayInSideView ? .secondary : .primary
+    ws.liveState.pageTookFocus(in: tab.displayInSideView ? .secondary : .primary)
   }
 
   fileprivate func unparented(_ browser: any BrowserHandle, disposition: OpenDisposition) {
@@ -2407,8 +2450,8 @@ public final class TabRuntime {
       runtime?.leavingPages.remove(id)
       guard let runtime, let tab = runtime.tab(for: browser) else { return }
       tab.liveState.documentGeneration &+= 1
-      tab.liveState.mediaDismissed = false  // another document: its media is something else
-      if tab.liveState.mediaSession == nil { tab.liveState.mediaPausedAt = nil }  // kept for the ✕ only
+      tab.liveState.update(\.mediaDismissed, to: false)  // another document: its media is something else
+      if tab.liveState.mediaSession == nil { tab.liveState.update(\.mediaPausedAt, to: nil) }  // kept for the ✕ only
       runtime.holdToolbar(of: tab)
       runtime.mainDocumentStarted(in: tab, url: browser.state.documentURL)
       runtime.onDocumentLoadStarted?(tab.id)

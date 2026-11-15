@@ -192,11 +192,11 @@ final class TwinWorkspaceSwitcherHUD: NSView {
     let tile = TwinWorkspaceColumn.Tile(app: app, workspace: ws)
     tile.isSidebarTile = false
     panel.documentView.addSubview(tile)
-    let tip = TwinToolTip(on: tile, app: app, side: .trailing) { [weak self, weak ws] in
+    let tip = TwinToolTip(on: tile, app: app, text: { [weak ws] in ws?.displayTitle ?? "" }, shortcut: { [weak self, weak ws] in
       guard let self, let ws else { return [] }
       let index = self.app.drawnWorkspaces.firstIndex { $0 === ws }
-      return [DewToolTip(ws.displayTitle, shortcut: index.map { $0 < 9 ? self.app.keycaps(.goToWorkspace($0)) : [] } ?? [])]
-    }
+      return index.map { $0 < 9 ? self.app.keycaps(.goToWorkspace($0)) : [] } ?? []
+    }, side: .trailing)
     return Entry(tile: tile, tip: tip)
   }
 

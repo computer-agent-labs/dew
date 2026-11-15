@@ -1124,7 +1124,7 @@ final class TwinImportDragRow: NSView, TwinGuidePiece {
     label.textColor = .secondaryLabelColor
     addSubview(icon)
     addSubview(label)
-    tip = TwinToolTip(on: icon, app: app) { [DewToolTip("Drag into the Full Disk Access list")] }
+    tip = TwinToolTip(on: icon, app: app, text: { "Drag into the Full Disk Access list" })
   }
 
   @available(*, unavailable)

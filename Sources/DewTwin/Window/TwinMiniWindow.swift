@@ -102,26 +102,37 @@ final class TwinMiniWindowRoot: NSView {
         TwinShellModalLayer.backdropTapped(modal, in: self.modals, app: self.app)
       }
     }
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.tab.liveState.isFullscreen
-      _ = self.tab.liveState.isFinding
-      _ = self.tab.liveState.trouble
-      _ = self.state.showsTip
-      _ = self.state.showWorkspaceList
-      _ = self.state.looksKey
-      _ = self.prompt.request != nil
-      _ = self.modals.current != nil
-      if let modals = self.app.commandSystem?.env.modals { _ = modals.modal; _ = modals.showingInMiniWindowTabID }
-      _ = self.app.layout.windowCornerRadius
-      _ = self.app.palette.resolvedColorScheme
-      _ = self.app.showsStandInDesktop
-    }, changed: { [weak self] _ in self?.update() })
+    // Value-compared: a page's load report rewriting the same state, or the same value written again, updates nothing.
+    observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in self?.update() })
     update()
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  /// What `update` (and the layout after it) acts on, compared as a whole. The page's question and the modals by what
+  /// `update` tells them apart by: the question's title, each modal's view key (which page, which request, which pop-up
+  /// and the page it came from), so another one in the same place is a change, as each write of them was.
+  private func readShown() -> TwinReads {
+    var r = TwinReads()
+    r.add(tab.liveState.isFullscreen)
+    r.add(tab.liveState.isFinding)
+    r.add(tab.liveState.trouble)
+    r.add(state.showsTip)
+    r.add(state.showWorkspaceList)
+    r.add(state.looksKey)
+    r.add(prompt.request?.title)
+    r.add(modals.stack.map { TwinPrompts.viewKey(for: $0) })
+    if case .popup(_, let sourceTabID)? = modals.current { r.add(sourceTabID) }
+    if let modals = app.commandSystem?.env.modals {
+      r.add(modals.modal)
+      r.add(modals.showingInMiniWindowTabID)
+    }
+    r.add(app.layout.windowCornerRadius)
+    r.add(app.palette.resolvedColorScheme)
+    r.add(app.showsStandInDesktop)
+    return r
+  }
 
   override var isFlipped: Bool { true }
 
@@ -509,6 +520,8 @@ final class TwinMiniWindowHeader: NSView {
     }
     wantsLayer = true
     chrome.alwaysShowTopBar = true
+    // The strip a runner drags the window by (MiniWindowHeaderView's `TopBarWindowChrome(identifier:)`).
+    chrome.setAccessibilityIdentifier("miniWindow.dragStrip")
     for view in [chrome, lights, pill, actions] as [NSView] { addSubview(view) }
     pill.miniWindow = true
     pill.showsWorkspace = !state.external

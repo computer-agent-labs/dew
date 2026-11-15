@@ -203,9 +203,15 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     }
   }
 
-  private func setColumn(key: String, _ view: NSView) {
+  /// The step's column, made only when what it shows changed (`key`): making it moves the step's field into it (out of the
+  /// window, which takes the keyboard from it), so a column made and then not used took the field off the card.
+  private func setColumn(key: String, _ make: @autoclosure () -> NSView) {
     guard key != columnKey else { return }
-    let firstResponder = window?.firstResponder
+    // Before the new column takes the field: who has the keyboard, and where the caret is in it.
+    let editor = window?.firstResponder as? NSText
+    let editing = editor?.delegate as? NSTextField
+    let selection = editor?.selectedRange
+    let view = make()
     columnKey = key
     column?.removeFromSuperview()
     column = view
@@ -213,9 +219,13 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     needsLayout = true
     layoutSubtreeIfNeeded()
     applyIntro()
-    // The field that had the keyboard keeps it.
-    if let fr = firstResponder as? NSText, let owner = fr.delegate as? NSTextField, owner.window == nil || owner.isDescendant(of: view) {
-      window?.makeFirstResponder(owner)
+    // The field that had the keyboard keeps it, its caret where it was (as today's TextField, which stays put): taking the
+    // keyboard again selects all of a field's text, and the next key typed replaced it.
+    if let editing, editing.isDescendant(of: view), editing.currentEditor() == nil, window?.makeFirstResponder(editing) == true,
+       let selection, let restored = editing.currentEditor() {
+      let length = (editing.stringValue as NSString).length
+      let location = min(selection.location, length)
+      restored.selectedRange = NSRange(location: location, length: min(selection.length, length - location))
     }
   }
 
@@ -235,15 +245,18 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
       .init(google, 26), .init(apple, 9), .init(TwinSignInOrDivider(), 9 + 2), .init(field, 9 + 2),
     ]
     // What's under way, what went wrong, or why the account was signed out: 14 pt under the email (over the space below).
-    let status: TwinTextRow?
+    let status: NSView?
     if providers.isWorking {
-      status = TwinTextRow(providers.isWaitingForSafari ? "Finish signing in with Apple in Safari…" : providers.appleWebView != nil
-                             ? "Finish signing in with Apple…" : "Waiting for Google…", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
+      // `HStack(spacing: 10) { LoadingEllipsisText(…); Button("Cancel") }`: the dots tick, Cancel beside the words.
+      let cancel = TwinSignInLink(title: "Cancel") { [weak self] in self?.providers.cancel() }
+      cancel.tagE2E("signin.cancelProvider")
+      status = TwinSignInLoadingRow(providers.isWaitingForSafari ? "Finish signing in with Apple in Safari" : providers.appleWebView != nil
+                                      ? "Finish signing in with Apple" : "Waiting for Google", cancel: cancel)
     } else {
       switch account.signInStep {
-      case .working: status = TwinTextRow("Signing in…", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
+      case .working: status = TwinSignInLoadingRow("Signing in")
       case .failed(let message):
-        status = TwinTextRow("⚠︎ \(message)", font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }
+        status = TwinSignInModalLabel(message, font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }
       default:
         status = account.signedOutReason.map {
           TwinTextRow($0, font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor).with { E2EViewFramesTwin.tag($0, "signin.reason") }
@@ -251,11 +264,6 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
       }
     }
     if let status { rows.append(.init(status, 14, overlay: true)) }
-    if providers.isWorking {
-      let cancel = TwinSignInLink(title: "Cancel") { [weak self] in self?.providers.cancel() }
-      cancel.tagE2E("signin.cancelProvider")
-      rows.append(.init(cancel, 4, overlay: true))
-    }
     return TwinSignInColumn(rows: rows)
   }
 
@@ -277,9 +285,9 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     let complete = code.value.filter(\.isNumber).count == 6
     rows.append(.init(TwinSignInFieldRow(field: code, buttonID: "signin.codeSubmit", disabled: !complete) { [weak self] in self?.submitCode(account) }, 20))
     if account.isSubmittingCode {
-      rows.append(.init(TwinTextRow("Signing in…", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor), 8))
+      rows.append(.init(TwinSignInLoadingRow("Signing in"), 8))
     } else if let error = account.codeError {
-      rows.append(.init(TwinTextRow("⚠︎ \(error)", font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }, 8))
+      rows.append(.init(TwinSignInModalLabel(error, font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }, 8))
     } else if account.codeResent {
       rows.append(.init(TwinTextRow("We sent a new code.", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
         .with { E2EViewFramesTwin.tag($0, "signin.codeResent") }, 8))
@@ -340,9 +348,9 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
       self?.submitName(account)
     }, 20))
     if account.isSavingName {
-      rows.append(.init(TwinTextRow("Saving…", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor), 8))
+      rows.append(.init(TwinSignInLoadingRow("Saving"), 8))
     } else if let error = account.nameError {
-      rows.append(.init(TwinTextRow("⚠︎ \(error)", font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }, 8))
+      rows.append(.init(TwinSignInModalLabel(error, font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }, 8))
     }
     let skip = TwinSignInLink(title: "Skip") { [weak self] in
       account.skipName()
@@ -363,15 +371,16 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
 
   func controlTextDidChange(_ obj: Notification) {
     guard let field = obj.object as? NSTextField else { return }
+    // Only the arrow's greying follows the typing (`.disabled(…)` on today's button): the column isn't made again, which
+    // took the keyboard from the field at each key (account/welcome "Name on screen": the code never reached six digits).
     if field === code.field {
       let digits = String(code.value.filter(\.isNumber).prefix(6))
       if digits != code.value { code.value = digits }
-      columnKey = ""
-      rebuild()
+      (code.superview as? TwinSignInFieldRow)?.disabled = digits.count != 6
       if digits.count == 6, let account { submitCode(account) }
-    } else if field === name.field {
-      columnKey = ""
-      rebuild()
+    } else if field === name.field, let account {
+      let hasName = !name.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      (name.superview as? TwinSignInFieldRow)?.disabled = !hasName || account.isSavingName
     }
   }
 
@@ -1172,7 +1181,14 @@ final class TwinSignInFieldRow: NSView, TwinListRow {
   private let fieldView: TwinSignInField
   private let arrow = TwinStillLayer()
   private let glyph = TwinStillLayer()
-  private let disabled: Bool
+  /// Greyed (50 %), with no pointing hand, and a click does nothing.
+  var disabled: Bool {
+    didSet {
+      guard disabled != oldValue else { return }
+      needsLayout = true
+      TwinPointer.refresh(arrowBox)
+    }
+  }
   private let submit: () -> Void
   private let arrowBox = NSView()
   private var pressed = false
@@ -1270,6 +1286,49 @@ final class TwinSignInOrDivider: NSView, TwinListRow {
       line.frame = CGRect(x: k == 0 ? 0 : bounds.width - lw, y: bounds.height / 2, width: lw, height: 1)
       line.backgroundColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
     }
+  }
+}
+
+/// `Label(message, systemImage: "exclamationmark.triangle.fill")` in the alert colour: the card's error lines.
+extension TwinSignInModalLabel: TwinListRow {
+  func height(width: CGFloat) -> CGFloat { size(for: width).height }
+}
+
+/// `LoadingEllipsisText` at 12.5 pt in grey (a dot more every 0.4 s, up to three: the modal's `TwinSignInModalLoading`),
+/// and a link 10 pt after the words when given (`HStack(spacing: 10)`, centred on each other: it moves with the dots, as
+/// today's does). A new dot lays out only this row.
+@MainActor
+final class TwinSignInLoadingRow: NSView, TwinListRow {
+  private let loading: TwinSignInModalLoading
+  private let cancel: TwinSignInLink?
+  private static let gap: CGFloat = 10
+
+  init(_ text: String, cancel: TwinSignInLink? = nil) {
+    loading = TwinSignInModalLoading(text: text, font: .systemFont(ofSize: 12.5))
+    self.cancel = cancel
+    super.init(frame: .zero)
+    addSubview(loading)
+    if let cancel { addSubview(cancel) }
+    loading.relayoutsUpTo = { $0 is TwinSignInLoadingRow }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  func height(width: CGFloat) -> CGFloat {
+    max(loading.size(for: width).height, cancel?.height(width: width) ?? 0)
+  }
+
+  override func layout() {
+    super.layout()
+    let l = loading.size(for: bounds.width)
+    loading.frame = CGRect(x: 0, y: (bounds.height - l.height) / 2, width: l.width, height: l.height)
+    guard let cancel else { return }
+    let c = cancel.fittingSize
+    let ch = cancel.height(width: c.width)
+    cancel.frame = CGRect(x: l.width + Self.gap, y: (bounds.height - ch) / 2, width: c.width, height: ch)
   }
 }
 
