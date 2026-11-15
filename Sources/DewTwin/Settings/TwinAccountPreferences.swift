@@ -415,6 +415,9 @@ final class TwinAutoSyncGrid: NSView {
     private let text = TwinWrapLabel(wrappingLabelWithString: "")
     private var hovering = false
     private var tracking: NSTrackingArea?
+    /// The background and accent, read while in a window (layout reads only these): the auto-sync modal's tiles had
+    /// nothing observing the palette.
+    private let palette = TwinPaletteFeed()
 
     init(app: AppState, icon: Icon, title: String, text: String, selected: Bool, action: (() -> Void)?) {
       self.app = app
@@ -441,7 +444,8 @@ final class TwinAutoSyncGrid: NSView {
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
       setAccessibilityLabel(title)
-      if selected { setAccessibilityValue("selected") }
+      // `.accessibilityAddTraits(.isSelected)`.
+      setAccessibilitySelected(selected)
       TwinPointer.button(self) { [weak self] in self?.action != nil }
     }
 
@@ -449,6 +453,11 @@ final class TwinAutoSyncGrid: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      palette.follow(self, app: app)
+    }
 
     func height(width: CGFloat) -> CGFloat {
       let inner = NSSize(width: width - 20 + 4, height: .greatestFiniteMagnitude)
@@ -461,9 +470,9 @@ final class TwinAutoSyncGrid: NSView {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      layer?.backgroundColor = app.palette.background.opacity(0.7).cgColor(in: appearance)
+      layer?.backgroundColor = palette.colors.background.opacity(0.7).cgColor(in: appearance)
       tint.frame = bounds
-      tint.backgroundColor = app.palette.accent.opacity(selected ? 0.4 : hovering ? 0.2 : 0).cgColor(in: appearance)
+      tint.backgroundColor = palette.colors.accent.opacity(selected ? 0.4 : hovering ? 0.2 : 0).cgColor(in: appearance)
       // The icon at its own size, centred in a 28 pt line.
       var image: CGImage?
       var size = CGSize.zero

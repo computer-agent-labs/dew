@@ -365,6 +365,8 @@ final class TwinProfileRow: NSView, TwinListRow {
   private let name = TwinLabel(labelWithString: "")
   private let chip = TwinLabel(labelWithString: "Default")
   private let chipFill = TwinStillLayer()
+  /// The chip's accent, read while in a window (the page's observation doesn't read the palette; layout reads this).
+  private let palette = TwinPaletteFeed()
   private let summary = TwinLabel(labelWithString: "")
   private var icons: [CALayer] = []
   /// Each icon's 22 pt box, for its tooltip (`.dewToolTip(ws.displayTitle)`).
@@ -433,6 +435,11 @@ final class TwinProfileRow: NSView, TwinListRow {
 
   override var isFlipped: Bool { true }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    palette.follow(self, app: app)
+  }
+
   /// Renaming: the field in the name's place.
   func showField(_ field: NSTextField) {
     self.field = field
@@ -490,8 +497,8 @@ final class TwinProfileRow: NSView, TwinListRow {
       let fill = CGRect(x: name.frame.maxX - 2 + 6, y: top + (ns.height - cs.height - 2) / 2, width: cs.width - 4 + 12, height: cs.height + 2)
       chipFill.frame = fill
       chipFill.cornerRadius = fill.height / 2
-      chipFill.backgroundColor = app.palette.accent.opacity(0.15).cgColor(in: appearance)
-      chip.textColor = app.palette.accent
+      chipFill.backgroundColor = palette.colors.accent.opacity(0.15).cgColor(in: appearance)
+      chip.textColor = palette.colors.accent
       chip.frame = CGRect(x: fill.minX + 6 - 2, y: fill.minY + 1, width: cs.width, height: cs.height)
     }
     if let field {
@@ -517,10 +524,13 @@ final class TwinProfileWorkspaceRow: NSView, TwinListRow {
   private let icon = TwinStillLayer()
   private let title = TwinLabel(labelWithString: "")
   private let picker = TwinWorkspaceSettings.ProfileButton()
+  /// The workspace's profile when the row was made (the page makes its rows again when it changes): layout shows this.
+  private let profile: BrowserProfile
 
   init(app: AppState, workspace: Workspace) {
     self.app = app
     self.workspace = workspace
+    profile = app.library.profile(of: workspace)
     super.init(frame: .zero)
     wantsLayer = true
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -573,7 +583,7 @@ final class TwinProfileWorkspaceRow: NSView, TwinListRow {
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: 14 + 1, dy: (bounds.height - 18) / 2)
     }
-    picker.show(app.library.profile(of: workspace), appearance: appearance, scale: scale)
+    picker.show(profile, appearance: appearance, scale: scale)
     let ps = picker.fittingSize
     picker.frame = CGRect(x: bounds.width - 14 - ps.width, y: (bounds.height - ps.height) / 2, width: ps.width, height: ps.height)
     title.textColor = .labelColor
