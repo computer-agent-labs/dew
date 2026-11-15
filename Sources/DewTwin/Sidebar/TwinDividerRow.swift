@@ -230,7 +230,10 @@ final class TwinDividerRow: NSView {
     }
   }
 
-  private var shown = Shown()
+  private var shown = Shown() {
+    // Its tooltips' `rowHovered` reads `shown.hovered`: told as it changes (today's onChange(of: rowHovered)), as TwinTabRow's.
+    didSet { if shown.hovered != oldValue.hovered { for tip in [nameTip].compactMap({ $0 }) { tip.rowHoveredChanged() } } }
+  }
 
   /// Outside layout, after each change: the peek and Change Icon…'s picker open or close; the rename's field comes or goes.
   private func sync() {
