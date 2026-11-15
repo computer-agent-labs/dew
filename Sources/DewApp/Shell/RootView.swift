@@ -9,7 +9,9 @@ struct RootView: View {
   @Environment(Palette.self) private var palette
 
   var body: some View {
+    let _ = ShellPerfCounters.noteRootBody()
     GeometryReader { proxy in
+      let _ = ShellPerfCounters.noteRootContent()
       let geo = ShellGeometry(input(size: proxy.size))
       // Not in incognito: Magic takes no colour from the page there.
       let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic && !palette.incognito
