@@ -1,0 +1,149 @@
+import AppKit
+import DewCore
+
+/// The command bar's card is kept between openings (`CommandModalLayer`, `LazySearchView.isShown`) and must open as a new
+/// card would (part of the `cmd` suite). For ⌘K, ⌘T and Space over a page: open, type, arrow down past the list's
+/// first screen, close; open again: the field as at the first opening (empty), the first row highlighted, the list at
+/// its top, the field focused, and the first key typed lands in it, also typed with the opening key in one go. With
+/// `DEW_COMMAND_CARD_FRESH=1` (or `DEW_PALETTE_CACHE_OFF=1`) the card is made afresh and the same must hold.
+extension CommandTrackSuites {
+  static func commandBarKeptCardTests(_ s: E2ESuite) {
+    let web: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine]
+
+    s.test("command bar: kept between openings, it opens as a new one (⌘K, ⌘T, Space over a page)", timeout: 150,
+           requires: web.union([.foreground])) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      await c.e2eSeedHistory(count: 300)
+      let pageID = await d.e2eCreateTab(url: try ctx.fixture("/passwords/login.html"), workspaceID: d.e2eCurrentWorkspaceID(), parentID: nil, select: true)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+      await ctx.sleep(0.5)
+      let keeps = !CommandModalLayer.rebuildsCommandBar
+      ctx.log(keeps ? "the card is kept between openings" : "the card is made afresh at each opening (switch on)")
+
+      /// What a new card shows as it opens.
+      struct Opening: Equatable {
+        var text: String
+        var field: String
+        var highlighted: Int
+        var filter: String
+      }
+
+      @MainActor func opening() throws -> Opening {
+        let model = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
+        let field = try ctx.unwrap(CommandBarFieldRegistry.field, "the bar's field")
+        return Opening(text: model.searchText, field: field.stringValue, highlighted: model.highlightedIndex,
+                       filter: model.filter.map { "\($0)" } ?? "none")
+      }
+
+      /// The list's scroll view in the command bar's layer: the visible one with the tallest content.
+      @MainActor func listScrollView() -> NSScrollView? {
+        guard let host = system.modalHostingView else { return nil }
+        var found: [NSScrollView] = []
+        func walk(_ view: NSView) {
+          if let scroll = view as? NSScrollView, !scroll.isHiddenOrHasHiddenAncestor { found.append(scroll) }
+          view.subviews.forEach(walk)
+        }
+        walk(host)
+        return found.max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
+      }
+
+      @MainActor func scrollOffset() -> CGFloat? { listScrollView()?.contentView.bounds.minY }
+
+      @MainActor func fieldFocused() -> Bool { w.firstResponder.map(CommandBarFieldRegistry.isCommandBarFieldEditor) == true }
+
+      @MainActor func selectPage() async throws {
+        await d.e2eSelectTab(id: pageID)
+        try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+        await ctx.sleep(0.3)
+      }
+
+      /// Opens the bar its way from the page; `typing` goes with the opening key, in one go.
+      @MainActor func open(_ opener: String, typing: Character? = nil) async throws {
+        try await selectPage()
+        switch opener {
+        case "⌘K", "⌘T":
+          let key: Character = opener == "⌘K" ? "k" : "t"
+          if let typing {
+            for event in Self.keyEvents(key, modifiers: .command, in: w) + Self.keyEvents(typing, in: w) { E2EInput.dispatch(event) }
+          } else {
+            await E2EInput.press(key, modifiers: .command, in: w)
+          }
+        default:
+          if let bounds = w.contentView?.bounds { await E2EInput.click(at: NSPoint(x: bounds.midX, y: bounds.height * 0.25), in: w) }
+          if let typing {
+            for event in Self.keyEvents(.space, in: w) + Self.keyEvents(typing, in: w) { E2EInput.dispatch(event) }
+          } else {
+            await E2EInput.press(.space, in: w)
+          }
+        }
+        try await ctx.waitUntil("\(opener) opens the command bar", timeout: 3) { c.e2eIsCommandBarOpen }
+        try await ctx.waitUntil("\(opener): the bar's field has the keyboard", timeout: 3) { fieldFocused() }
+      }
+
+      @MainActor func close(_ opener: String) async throws {
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("\(opener): Esc closes the bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+        await ctx.sleep(0.3)
+      }
+
+      for (opener, query) in [("⌘K", "a"), ("⌘T", "github"), ("Space", "github")] {
+        var first = Opening(text: "", field: "", highlighted: 0, filter: "none")
+        var firstField: NavigableNSTextField?
+
+        try await ctx.step("\(opener): open, type, arrow down past the first screen, close") {
+          try await open(opener)
+          first = try opening()
+          firstField = CommandBarFieldRegistry.field
+          ctx.log("\(opener) opens with \(first)")
+          ctx.expectEqual(first.highlighted, 0, "the first row highlighted at the first opening")
+          await E2EInput.type(query, in: w)
+          try await ctx.waitUntil("\(opener): the query typed", timeout: 3) { c.e2eCommandBarText == query }
+          try await ctx.waitUntil("\(opener): rows for \"\(query)\"", timeout: 5) { c.e2eCommandBarResults().count > 12 }
+          for _ in 0..<12 {
+            await E2EInput.press(.downArrow, in: w)
+            await ctx.sleep(0.05)
+          }
+          try await ctx.waitUntil("\(opener): the 13th row highlighted", timeout: 3) { system.currentLazySearchModel?.highlightedIndex == 12 }
+          try await ctx.waitUntil("\(opener): the list scrolled", timeout: 3) { (scrollOffset() ?? 0) > 1 }
+          ctx.capture(w, "kept-card-\(opener)-before-close")
+          try await close(opener)
+          let editor = w.firstResponder as? NSTextView
+          ctx.expect(editor.flatMap { $0.delegate as? NSTextField } !== firstField || firstField == nil,
+                     "the closed bar's field has let go of the keyboard", w.firstResponder.map { "\(type(of: $0))" } ?? "nil")
+          ctx.expect(CommandBarFieldRegistry.field == nil, "no command bar field while it's closed")
+          ctx.expect(E2EViewFrames.ids(prefix: "lazySearch.", in: w).isEmpty, "nothing of the closed bar is found on screen",
+                     E2EViewFrames.ids(prefix: "lazySearch.", in: w).joined(separator: ", "))
+        }
+
+        try await ctx.step("\(opener): opened again, as a new bar: empty, first row, top of the list, field focused") {
+          try await open(opener)
+          let again = try opening()
+          ctx.expectEqual(again, first, "the bar opens as it did the first time (text, field, highlighted row, mode)")
+          ctx.expect(again.text != query && !again.field.contains(query), "nothing of the last opening's query", "\(again)")
+          if keeps { ctx.expect(CommandBarFieldRegistry.field === firstField, "the card was kept: the same field") }
+          try await ctx.waitUntil("\(opener): the list at its top", timeout: 2) { (scrollOffset() ?? 0) <= 1 }
+          ctx.expect(fieldFocused(), "the field has the keyboard")
+          let editor = try ctx.unwrap(w.firstResponder as? NSTextView, "the field editor")
+          ctx.expectEqual(editor.selectedRange(), NSRange(location: 0, length: (editor.string as NSString).length),
+                          "the field's text selected, as a new bar's is")
+          ctx.capture(w, "kept-card-\(opener)-reopened")
+          await E2EInput.type("q", in: w)
+          try await ctx.waitUntil("\(opener): the first key typed lands", timeout: 3) { c.e2eCommandBarText == "q" }
+          ctx.expectEqual(system.currentLazySearchModel?.highlightedIndex, 0, "the first row highlighted after typing")
+          try await close(opener)
+        }
+
+        try await ctx.step("\(opener): typed with the opening key, in one go: the key lands") {
+          try await open(opener, typing: "w")
+          try await ctx.waitUntil("\(opener): \"w\" in the bar", timeout: 3) { c.e2eCommandBarText == "w" }
+          ctx.expectEqual(CommandBarFieldRegistry.field?.stringValue, "w", "the field shows it")
+          try await close(opener)
+        }
+      }
+
+      await d.e2eCloseTab(id: pageID)
+    }
+  }
+}

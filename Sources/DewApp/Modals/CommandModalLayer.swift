@@ -34,10 +34,27 @@ struct CommandModalLayer: View {
           .glassPanelShadow()
           .padding(.top, max(16, (windowSize.height - min(CGFloat(system.env.recentPages.pages.count * 45 + 44), windowSize.height - 32)) / 2))
       }
-      if let modal = modals.modal, shows {
+      // The command bar: one card, kept between openings (hidden while it's closed), with a fresh model each time.
+      let shownBar = shownCommandBar(modals, shows: shows)
+      if let bar = shownBar ?? keptBar.bar {
+        let shown = shownBar != nil
+        let dimensions = ModalLayout.dimensions(for: bar.modal)
+        LazySearchView(model: bar.model, sessionID: bar.id, isShown: shown)
+          .frame(width: dimensions.width.map { min($0, windowSize.width) }, height: dimensions.height)
+          .compositingGroup()
+          .glassPanelShadow()
+          .padding(.top, ModalLayout.topOffset(for: bar.modal, windowHeight: windowSize.height))
+          .padding(.top, ModalLayout.addsTopBarHeight(bar.modal) ? topBarHeight : 0)
+          .opacity(shown ? 1 : 0)
+          .allowsHitTesting(shown)
+          .accessibilityHidden(!shown)
+          .environment(\.e2eFramesHidden, !shown)
+      }
+      if let modal = modals.modal, shows, shownBar == nil {
 
         let dimensions = ModalLayout.dimensions(for: modal)
         CommandModalContent(system: system, modal: modal, modalID: modals.modalID, windowSize: windowSize, topBarHeight: topBarHeight)
+          // Each presentation starts afresh: every modal's own state (`@State`, a field's text and focus) goes with it.
           .id(modals.modalID)
           .frame(width: dimensions.width.map { min($0, windowSize.width) }, height: dimensions.height)
           .compositingGroup()
@@ -50,6 +67,42 @@ struct CommandModalLayer: View {
     .environment(\.commandEnvironment, system.env)
     .environment(\.commandImageCache, system.imageCache)
   }
+
+  // MARK: The kept command bar
+
+  /// `DEW_COMMAND_CARD_FRESH=1`, or the palette cache's own switch (`DEW_PALETTE_CACHE_OFF=1`, which this builds on):
+  /// the command bar's card is made afresh at every opening, as every other modal is (`.id(modalID)`).
+  static let rebuildsCommandBar = ProcessInfo.processInfo.environment["DEW_COMMAND_CARD_FRESH"] == "1"
+    || CommandRegistry.fixedRowCacheOff
+
+  /// The last command bar this layer showed: its card stays in the layer, hidden, and the next opening shows it again
+  /// with that opening's model (`LazySearchView.isShown`). Not observed: only the layer's own body sets it, as it shows
+  /// a bar, so the card's place in the tree is the same from its first frame on.
+  @State private var keptBar = KeptCommandBar()
+
+  /// The command bar being shown here: Lazy Search, ⌘K's command list, ⌘T's and Space's bars (all `.lazySearch`), in a
+  /// browser window. A mini-window's layer makes its bar afresh each time (it has its own layer, and a kept card there
+  /// would stay in every mini-window).
+  private func shownCommandBar(_ modals: ModalCenter, shows: Bool) -> KeptCommandBar.Bar? {
+    guard !Self.rebuildsCommandBar, miniWindowTabID == nil, shows, let modal = modals.modal,
+          case .lazySearch(let request) = modal else { return nil }
+    let bar = KeptCommandBar.Bar(id: modals.modalID, model: system.lazySearchModel(modalID: modals.modalID, request: request), modal: modal)
+    keptBar.bar = bar
+    return bar
+  }
+}
+
+/// `CommandModalLayer`'s last command bar (a box, so setting it doesn't redraw the layer).
+@MainActor
+final class KeptCommandBar {
+  struct Bar {
+    /// Its presentation (`ModalCenter.modalID`).
+    let id: UUID
+    let model: LazySearchModel
+    let modal: Modal
+  }
+
+  var bar: Bar?
 }
 
 /// Hosts `CommandModalLayer` in its own `NSHostingView`, placed where the layer sits in the window's root view.

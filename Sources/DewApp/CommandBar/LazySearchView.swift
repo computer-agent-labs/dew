@@ -15,6 +15,11 @@ struct LazySearchView: View {
   /// Off-screen warm-up layout (`CommandSystem.warmUpLazySearchViews`): the field neither registers as the command
   /// bar's nor takes focus.
   var isWarmUp = false
+  /// False while a kept card waits, hidden, for the next opening (`CommandModalLayer` keeps the browser window's bar
+  /// between openings): its field gives up the keyboard and is hidden, and it follows nothing. Each opening brings a
+  /// new `model` and `sessionID`; then everything else that belongs to one opening starts over (`startOver()`), so
+  /// it opens as a new card would.
+  var isShown = true
   @State private var highlight = HighlightState()
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   /// Entering a mode by Tab: the bar presses in and springs back, as a button does (`BouncyButtonStyle`); into a site's
@@ -56,7 +61,8 @@ struct LazySearchView: View {
     VStack(alignment: .leading, spacing: 0) {
       if model.isPrivate { IncognitoSearchBanner() }
       header(selectedColor: selectedColor, optionCount: options.count)
-      list
+      // Made again at each opening: its rows' own state (hover, a shake) and its scroll position start over.
+      list.id(sessionID)
       if model.filter == .history {
         let results = model.historyResultCount
         if !model.allMatchingHistoryFound || results > 0 {
@@ -73,6 +79,7 @@ struct LazySearchView: View {
           // At the titles' inset, under the fade rather than on it.
           .padding(.leading, 24)
           .padding(.bottom, 12)
+          .id(sessionID)
         }
       }
     }
@@ -96,24 +103,72 @@ struct LazySearchView: View {
     // Arc presses its bar in about 1.5 % and lets it spring back (its Site Search clip, a development Mac 2026-11).
     .scaleEffect(modePressed ? 0.985 : 1)
     // Every Tab into a mode bounces the bar; a site's search also gets its colour's halo.
-    .onChange(of: model.modeEntryCount) { _, _ in
+    .onChange(of: followed(model.modeEntryCount)) { old, new in
+      guard Followed.changed(old, new) else { return }
       // (Not in ⌥⌘N's floating bar: its panel has only a little room round the bar, and would cut the halo off.)
       bounceIntoMode(haloTint: model.opensInMiniWindow ? nil : model.siteSearch.map { iconTint(siteIcon($0)) })
     }
     // Out of a site's search (⌫, its chip's ✕): its halo goes with it.
-    .onChange(of: model.siteSearch == nil) { _, left in
-      if left { ripple = nil }
+    .onChange(of: followed(model.siteSearch == nil)) { old, new in
+      if Followed.changed(old, new), new.value == true { ripple = nil }
     }
-    .onChange(of: model.env.keyboard.modifierLockGestureCount) { _, _ in
+    .onChange(of: followed(model.env.keyboard.modifierLockGestureCount)) { old, new in
+      guard Followed.changed(old, new) else { return }
       model.applyLockGesture(model.env.keyboard.lastLockGestureModifiers)
     }
-    .onChange(of: model.openInSide) { _, _ in model.recompute() }
+    .onChange(of: followed(model.openInSide)) { old, new in
+      if Followed.changed(old, new) { model.recompute() }
+    }
     // Rows follow the app while the bar is open: switching workspace re-reads what's open (it stayed as it was when the
     // bar opened).
-    .onChange(of: model.env.context.currentWorkspaceID) { _, _ in model.refreshSnapshot() }
-    .onChange(of: model.openHere) { _, openHere in
+    .onChange(of: followed(model.env.context.currentWorkspaceID)) { old, new in
+      if Followed.changed(old, new) { model.refreshSnapshot() }
+    }
+    .onChange(of: followed(model.openHere)) { old, new in
+      guard Followed.changed(old, new), let openHere = new.value else { return }
       model.env.modals.blurBackground = !openHere && model.env.context.primaryTab?.isNewPage == false
     }
+    // A kept card opened again (or closed): what the last opening left in it goes.
+    .onChange(of: isShown ? sessionID : nil) { _, _ in startOver() }
+  }
+
+  // MARK: Kept between openings
+
+  /// A value the bar follows while it's shown, with the model it was read from. A kept card's next opening brings a new
+  /// model (`CommandModalLayer`), whose values differ from the last one's without anything having changed: only a
+  /// change within one model, while shown, counts. (Not read at all while hidden: a closed bar follows nothing.)
+  private struct Followed<Value: Equatable>: Equatable {
+    let model: ObjectIdentifier
+    let value: Value?
+
+    static func changed(_ old: Followed, _ new: Followed) -> Bool {
+      old.model == new.model && old.value != nil && new.value != nil
+    }
+  }
+
+  private func followed<Value: Equatable>(_ value: @autoclosure () -> Value) -> Followed<Value> {
+    Followed(model: ObjectIdentifier(model), value: isShown ? value() : nil)
+  }
+
+  /// What one opening leaves in the card that its model doesn't hold: the Tab bounce and the site's halo, and the
+  /// highlight's mouse state. (The model is new for each opening: the query, the highlighted row, the mode, filters
+  /// and tags, the ghost completion and the modifier locks start over with it. The list and the header's chips are
+  /// made again by their `.id(sessionID)`: scroll position and rows' hover. The field resets itself:
+  /// `NavigableTextField.isShown`.)
+  private func startOver() {
+    modeBounce?.cancel()
+    modeBounce = nil
+    var instant = Transaction()
+    instant.disablesAnimations = true
+    withTransaction(instant) {
+      if modePressed { modePressed = false }
+      if ripple != nil { ripple = nil }
+      if rippleProgress != 0 { rippleProgress = 0 }
+    }
+    if highlight.index != 0 { highlight.index = 0 }
+    highlight.byMouse = false
+    // As the list's appearing does for a new card: the rows under a resting pointer don't take the highlight at once.
+    highlight.blockHoverBriefly()
   }
 
   // MARK: Header
@@ -155,7 +210,7 @@ struct LazySearchView: View {
   /// Tab into a mode (the bar pressed in and back up; a site's search also gets its colour's halo, outside the bar).
   /// The press is the button's own: in quickly, out on its bouncy spring.
   private func bounceIntoMode(haloTint: Color?) {
-    guard !reduceMotion, !isWarmUp else { return }
+    guard !reduceMotion, !isWarmUp, isShown else { return }
     modeBounce?.cancel()
     modeBounce = Task { @MainActor in
       // Once the list has its new length on screen: "yt" lists many rows (your searches on YouTube) and Tab leaves
@@ -232,7 +287,7 @@ struct LazySearchView: View {
     let tabHint = model.tabTarget.map { model.tabHint(for: $0.mode) }
     return HStack(spacing: 12) {
       headerIcon
-      prefixChips
+      prefixChips.id(sessionID)
       HStack(spacing: 10) {
         NavigableTextField(
           isCommandBar: !isWarmUp,
@@ -257,7 +312,8 @@ struct LazySearchView: View {
           textRevision: model.textRevision,
           disabled: model.disabled,
           selectTextOnSubmit: true,
-          autoFocus: !isWarmUp)
+          autoFocus: !isWarmUp,
+          isShown: isShown)
         .background(alignment: .leading) {
           Text("\(Text(verbatim: ghost.typed).foregroundColor(.clear))\(Text(verbatim: ghost.completion + (hint ?? "")).foregroundColor(Color.secondary.opacity(0.5)))")
             .font(.system(size: 18))
@@ -271,6 +327,7 @@ struct LazySearchView: View {
           HistoryPickBar(count: model.historyPicks.count, tint: theme.accent, remove: { model.removeHistoryPicks() },
                          cancel: { model.cancelHistoryPicks() })
             .padding(.trailing, 20)
+            .id(sessionID)
         } else if !model.modifierChips.isEmpty || tabHint != nil {
           // ⌥ Replace / ⇧ Side Page in the field, as the bar always had them (the climb's footer of
           // key hints was one strip too many).
@@ -295,11 +352,14 @@ struct LazySearchView: View {
             }
           }
           .padding(.trailing, 20)
+          // The chips' own state (hover, a press) starts over at each opening.
+          .id(sessionID)
         }
         if model.opensInMiniWindow {
           // ⌥⌘N's bar floats alone over another app: an × to close it, as Arc's search has (2026-10-29).
           CloseBarButton { model.env.modals.clickOut(keyboardShortcut: true) }
             .padding(.trailing, 16)
+            .id(sessionID)
         }
       }
       .padding(.vertical, 3)
