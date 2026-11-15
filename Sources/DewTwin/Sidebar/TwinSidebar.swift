@@ -135,6 +135,30 @@ final class TwinSidebar: NSView {
     updateUpdateCard(animated: false)
     updateWorkspace()
     E2EViewFramesTwin.tag(self, "sidebar")
+    // A link or a file dropped on the page list from another app (or a page) opens it as a page (`TabListTable`'s
+    // `.onDrop(of: [.url, .fileURL])`).
+    registerForDraggedTypes([.URL, .fileURL])
+  }
+
+  // MARK: Links and files dropped on the list
+
+  /// Over the page list: a copy (no lit target, as today's `isTargeted: nil`).
+  private func externalDrop(_ sender: NSDraggingInfo) -> NSDragOperation {
+    guard accessibilityShown, !list.isHiddenOrHasHiddenAncestor else { return [] }
+    let point = convert(sender.draggingLocation, from: nil)
+    return list.convert(list.bounds, to: self).contains(point) ? .copy : []
+  }
+
+  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { externalDrop(sender) }
+  override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { externalDrop(sender) }
+
+  /// Each link or file a page in the listed workspace, shown.
+  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    guard externalDrop(sender) != [] else { return false }
+    let workspace = Self.columnWorkspace(app)
+    let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] ?? []
+    for url in urls { app.actions.createTab(in: workspace, url: url, switchToTab: true) }
+    return true
   }
 
   @available(*, unavailable)
