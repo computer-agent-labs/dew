@@ -67,7 +67,8 @@ double NowMs();
 // line as the app's LaunchMarks. Any thread. Off: one cached getenv check, nothing printed.
 void LaunchMark(const char* name);
 bool LaunchMarksOn();
-// Launch marks, on only: Chromium request contexts made (CreateContext calls) and the ms they took on the main thread.
+// Launch marks, on only: Chromium request contexts made (the account's and the profiles' CreateContext calls; not the
+// private-workspace one) and the ms they took on the main thread.
 void LaunchNoteContextMade(double ms);
 NSDictionary* LaunchEngineStats();
 // Chromium patch 0007's download exports (Safe Browsing verdicts) are in the loaded CEF framework.

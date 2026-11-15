@@ -44,7 +44,9 @@ enum LaunchMarks {
     write(LaunchMarkLines.mark(key, ms: sinceStart))
   }
 
-  /// The root view's first layout, and the end of that run-loop turn (its frame committed on the way to the screen).
+  /// The first root layout of any window (one restored before the first window shows can take it), and the next
+  /// main-queue turn after it (not a commit point: the main queue can be served before the turn's Core Animation commit;
+  /// `window.firstCommitDone` is the commit).
   static func rootLaidOut() {
     guard isOn else { return }
     lock.lock()
@@ -58,7 +60,7 @@ enum LaunchMarks {
     }
   }
 
-  /// One `dew launch step:` line with the root view's layout passes so far and the engine's main-thread pump time and
+  /// One `dew launch step:` line with the root views' layout passes so far (every window's, restored ones too) and the engine's main-thread pump time and
   /// request contexts since the process started.
   @MainActor static func stepTotals(_ label: String) {
     guard isOn else { return }
