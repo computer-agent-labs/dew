@@ -1288,6 +1288,47 @@ final class EngineSuites: E2ESuiteProvider {
         }
       }
 
+      // Scripts sharing a prelude (`UserScript.Prelude`), the way dew-passwords and dew-autofill share the field
+      // detector: the renderer evaluates it once per document, on its own, right before the first of them, and one
+      // script's error (a throw, a syntax error) stops neither the prelude nor the scripts after it. Probes count the
+      // prelude's runs on each Document object and note the order things ran in.
+      s.test("user scripts: a prelude shared by scripts runs once per document, before them; a failing script stops neither",
+             requires: web) { ctx in
+        let f = ctx.fixtures!
+        let prelude = UserScript.Prelude(name: "e2e-prelude", source: """
+          (function () { var d = document; d.__dewPrelude = (d.__dewPrelude || 0) + 1; d.__dewOrder = (d.__dewOrder || '') + 'p'; })();
+          """)
+        let throwing = UserScript(name: "e2e-prelude-throws", source: "document.__dewOrder += 'a'; throw new Error('e2e: a script failing');",
+                                  injectionTime: .documentStart, allFrames: true, prelude: prelude)
+        let broken = UserScript(name: "e2e-prelude-syntax", source: "document.__dewOrder += 'x'; (",
+                                injectionTime: .documentStart, allFrames: true, prelude: prelude)
+        let after = UserScript(name: "e2e-prelude-after", source: "document.__dewOrder += 'b' + (document.__dewPrelude || 0);",
+                               injectionTime: .documentStart, allFrames: true, prelude: prelude)
+        ctx.engine.setUserScripts(PageScripts.all + [throwing, broken, after, PasswordsPageScript.userScript, AutofillPageScript.userScript])
+        ctx.onCleanup {
+          let app = (NSApp.delegate as? AppDelegate)?.appState
+          if let passwords = app?.passwords { passwords.onUserScriptsChanged() } else { ctx.engine.setUserScripts(PageScripts.all) }
+        }
+        let br = try await ctx.openBrowser(nil)
+        let url = f.url("/cacheable/engine/same-site-frame.html")
+        br.handle.load(url)
+        try await ctx.waitForLoad(br, url: url)
+        let frame = "document.getElementById('login')"
+        try await ctx.waitForJS(br.handle, "(() => { const d = \(frame).contentDocument;"
+          + " return !!d && d.URL.endsWith('/frame-login.html') && d.readyState === 'complete'; })()", timeout: 10)
+        let state = """
+          (() => { const w = \(frame).contentWindow, d = w.document;
+            return [document.__dewPrelude || 0, document.__dewOrder || '-', d.__dewPrelude || 0, d.__dewOrder || '-',
+              typeof window.__dewFields, typeof window.__dewPasswords, typeof window.__dewAutofill,
+              typeof w.__dewFields, typeof w.__dewPasswords, typeof w.__dewAutofill].join(' '); })()
+          """
+        // p: the prelude, once; a: the throwing script; the syntax error runs nothing; b1: the script after them saw
+        // one prelude run. Then the login and the address / card scripts, both on their one shared detector.
+        ctx.expectEqual(try await ctx.js(br.handle, state).string ?? "?",
+                        "1 pab1 1 pab1 object object object object object object",
+                        "prelude runs and order (page, frame), then the detector and both hooks (page, frame)")
+      }
+
       s.test("extensions: probe installed, content script + messaging; extension tab maps to our browser", requires: web) { ctx in
         let ext = try? await ctx.probeExtension()   // management API optional here: --load-extension loads the probe
         let br = try await ctx.openBrowser(try ctx.fixture("/extension/page.html"))

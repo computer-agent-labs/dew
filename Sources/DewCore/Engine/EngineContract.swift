@@ -1016,8 +1016,30 @@ public struct UserScript: Sendable, Hashable {
   public var allFrames: Bool
   /// Chrome-style match patterns ("<all_urls>", "https://*.google.com/*"); empty = all http(s) pages.
   public var matches: [String]
-  public init(name: String, source: String, injectionTime: InjectionTime = .documentEnd, allFrames: Bool = false, matches: [String] = []) {
+  /// Code this script needs before its own, shared by `name` with other scripts that need it (the field detector
+  /// under the login and the address / card scripts). `source` is then the script's own code alone; `fullSource` is
+  /// both, as one script.
+  public var prelude: Prelude?
+  public init(name: String, source: String, injectionTime: InjectionTime = .documentEnd, allFrames: Bool = false, matches: [String] = [],
+              prelude: Prelude? = nil) {
     self.name = name; self.source = source; self.injectionTime = injectionTime; self.allFrames = allFrames; self.matches = matches
+    self.prelude = prelude
+  }
+
+  /// The prelude, then the script: what a frame runs for this script when no other script brought the prelude.
+  public var fullSource: String { prelude.map { $0.source + ";\n" + source } ?? source }
+
+  /// A prelude shared by several scripts. The CEF engine sends its source once per script list and, in each frame
+  /// (main world), evaluates it once, on its own, right before the first document-start script that names it, applies
+  /// to the frame and isn't skipped (`DEW_ENGINE_SKIP_SCRIPTS`): a frame running two such scripts parses it once, not
+  /// twice, and one script's error (a syntax error included) stops neither the prelude nor the other script. With no
+  /// such script in a frame it isn't evaluated there. A document-end script brings its prelude into its own
+  /// DOMContentLoaded run unless an earlier script brought it already. Scripts naming one prelude give the same source,
+  /// and a prelude stays harmless when run twice (another engine may run `fullSource` per script).
+  public struct Prelude: Sendable, Hashable {
+    public var name: String
+    public var source: String
+    public init(name: String, source: String) { self.name = name; self.source = source }
   }
 }
 
