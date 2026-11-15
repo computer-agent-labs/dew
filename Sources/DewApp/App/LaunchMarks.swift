@@ -46,12 +46,21 @@ enum LaunchMarks {
     FileHandle.standardError.write("dew launch: \(name) took \(String(format: "%.1f", ms)) ms\n".data(using: .utf8)!)
   }
 
-  /// The root view's first layout, and the end of that run-loop turn (its frame committed on the way to the screen).
-  static func rootLaidOut() {
-    lock.lock()
-    let done = taken.contains("root.firstLayout")
-    lock.unlock()
+  /// `mark` for a caller on the main thread that runs again and again after launch (a sidebar cell's configure): after
+  /// its first call it costs one Bool, not a lock and a string.
+  @MainActor static func markOnce(_ name: StaticString, _ done: inout Bool) {
     guard !done else { return }
+    done = true
+    mark(name)
+  }
+
+  @MainActor private static var rootDone = false
+
+  /// The root view's first layout, and the end of that run-loop turn (its frame committed on the way to the screen).
+  /// Called from every root layout (today's `RootHostingView`, the twin's `TwinRootView`): after the first, one Bool.
+  @MainActor static func rootLaidOut() {
+    guard !rootDone else { return }
+    rootDone = true
     // The twin printed its launch tally just before; today's app only stops it.
     TwinLaunchTally.stop()
     mark("root.firstLayout")
