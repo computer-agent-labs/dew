@@ -179,7 +179,9 @@ final class TwinUpdateCycle {
     flushedThisTurn = true
   }
 
-  /// Runs every pending update now (also those queued while flushing).
+  /// Runs every pending update now (also those queued while flushing), up to 8 rounds of them: what's queued past that
+  /// runs on the next turn, which is woken for it (it waited for the next event), so a chain of updates that each start
+  /// the next can't hold the turn.
   func flush() {
     var rounds = 0
     while !queue.isEmpty, rounds < 8 {
@@ -187,6 +189,10 @@ final class TwinUpdateCycle {
       queue.removeAll()
       for update in batch { update() }
       rounds += 1
+    }
+    if !queue.isEmpty {
+      if TwinCounts.isOn { TwinCounts.fires["TwinUpdateCycle.carriedOver", default: 0] += 1 }
+      wakeForNextTurn()
     }
   }
 }
