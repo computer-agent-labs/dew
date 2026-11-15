@@ -31,20 +31,78 @@ enum MaxGlassRecipe {
     var matrix: [[Double]]
     var curves: [[Double]]
   }
-  static let lightFace = Face(blurRadius: MaxGlassColour.lightBlur,
-                              matrix: [[0.7083, -0.29546, -0.03637, 0.5612],
-                                      [-0.118, 0.56239, -0.04294, 0.5404],
-                                      [-0.09397, -0.29148, 0.75687, 0.49343]],
-                              curves: [[0.3011, 0.04512, 0.72309, 1],
-                                      [0, 0.35136, 0.66719, 0.99011],
-                                      [0.34937, 0, 0.94606, 1]])
-  static let darkFace = Face(blurRadius: MaxGlassColour.darkBlur,
-                             matrix: [[0.80068, -0.42865, -0.04032, 0.24434],
-                                     [-0.08612, 0.45445, -0.02188, 0.22431],
-                                     [-0.12461, -0.42291, 0.85843, 0.26498]],
-                             curves: [[0.0843, 0.22779, 0.70802, 1],
-                                     [0, 0.23351, 1, 0.23482],
-                                     [0.09017, 0.17044, 0.7419, 1]])
+  /// The face for a look (`MaxGlassKeyLook`): run 4's (a colour rig, 15 Nov: fitted on Apple's glass over
+  /// flat colours, one colour behind the whole frame panel, key and non-key, `MaxGlassColour.Run4`), or the ones
+  /// before it with `--dew-glass-test=oldcolour` (one face per appearance, the same key or not).
+  static func face(dark: Bool, key: Bool, _ set: MaxGlassColour.Constants = MaxGlassColour.constants) -> Face {
+    switch (set, dark, key) {
+    case (.before, false, _): Before.lightFace
+    case (.before, true, _): Before.darkFace
+    case (.run4, false, true): Run4.lightKeyFace
+    case (.run4, false, false): Run4.lightNonKeyFace
+    case (.run4, true, true): Run4.darkKeyFace
+    case (.run4, true, false): Run4.darkNonKeyFace
+    }
+  }
+
+  enum Run4 {
+    static let lightKeyFace = Face(blurRadius: MaxGlassColour.lightBlur,
+                             matrix: [[0.57008, -0.6323, -0.00337, 0.56677],
+                                      [0.16039, 0.70855, -0.00471, 0.14017],
+                                      [-0.08195, -0.49574, 0.4929, 0.72499]],
+                             curves: [[0.00933, 0.36123, 0.64753, 0.95915],
+                                      [0.001, 0.36698, 0.74522, 0.96052],
+                                      [0.00002, 0.36564, 0.66244, 0.9675]])
+    /// The light key look's frame-size lift, refitted as a full matrix in its stage.
+    static let lightKeyAfter: [[Double]]? = [[1.4505, 0.6613, -0.08168, -0.3178],
+                                           [-0.36727, 0.54589, -0.07633, 0.71084],
+                                           [-0.13038, 0.7607, 2.07867, -1.00038]]
+    static let lightNonKeyFace = Face(blurRadius: MaxGlassColour.lightBlur,
+                             matrix: [[0.95274, -0.42525, -0.04188, 0.45898],
+                                      [-0.11412, 0.59534, -0.03905, 0.49654],
+                                      [-0.10626, -0.34548, 0.84618, 0.55273]],
+                             curves: [[0.00149, 0.48744, 0.68872, 0.99638],
+                                      [0.02903, 0.36636, 0.70316, 0.99913],
+                                      [0.00782, 0.26715, 0.66151, 0.99991]])
+    static let lightNonKeyAfter: [[Double]]? = nil
+    /// Dark, key: the face from before run 4. Matrix and curves alone can't follow Apple's dark glass over flat colours
+    /// better (30 of 255 at best, as before); a matrix after the curves would (9), but that is a stage more, every
+    /// frame.
+    static let darkKeyFace = Before.darkFace
+    static let darkKeyAfter: [[Double]]? = nil
+    static let darkNonKeyFace = Face(blurRadius: MaxGlassColour.darkBlur,
+                             matrix: [[0.62947, -0.61419, -0.02177, 0.42277],
+                                      [0.12318, 0.38359, 0.07891, 0.0821],
+                                      [-0.13525, -0.47158, 0.61181, 0.40855]],
+                             curves: [[0.06405, 0.09278, 0.63649, 0.97902],
+                                      [0.00652, 0.74947, 0.78707, 0.40883],
+                                      [0.09407, 0.11418, 0.5796, 0.99354]])
+    /// In the stage that held the non-key saturation step.
+    static let darkNonKeyAfter: [[Double]]? = [[1.14251, 0.777, -0.1372, -0.35177],
+                                           [-0.33344, 0.79341, -0.17439, 0.12761],
+                                           [-0.017, 0.73579, 1.51661, -0.48284]]
+  }
+
+  /// Before run 4: fitted against Apple's glass over a 136-colour test pattern (look-fit runs 2 and 4, a
+  /// test Mac, macOS 27.0): error after Dew's fill at most 3.4 (light) and 6.1 (dark, one saturated patch) of 255, mean
+  /// 0.5 and 1.3.
+  enum Before {
+    static let lightFace = Face(blurRadius: MaxGlassColour.lightBlur,
+                                matrix: [[0.7083, -0.29546, -0.03637, 0.5612],
+                                        [-0.118, 0.56239, -0.04294, 0.5404],
+                                        [-0.09397, -0.29148, 0.75687, 0.49343]],
+                                curves: [[0.3011, 0.04512, 0.72309, 1],
+                                        [0, 0.35136, 0.66719, 0.99011],
+                                        [0.34937, 0, 0.94606, 1]])
+    static let darkFace = Face(blurRadius: MaxGlassColour.darkBlur,
+                               matrix: [[0.80068, -0.42865, -0.04032, 0.24434],
+                                       [-0.08612, 0.45445, -0.02188, 0.22431],
+                                       [-0.12461, -0.42291, 0.85843, 0.26498]],
+                               curves: [[0.0843, 0.22779, 0.70802, 1],
+                                       [0, 0.23351, 1, 0.23482],
+                                       [0.09017, 0.17044, 0.7419, 1]])
+    static let nonKeyDarkSaturationLive = 1.055
+  }
   /// With Reduce Transparency: no backdrop, this solid colour in its place.
   static func reducedFill(dark: Bool) -> CGColor { dark ? CGColor(gray: 0.17, alpha: 1) : CGColor(gray: 0.93, alpha: 1) }
 
@@ -72,15 +130,18 @@ enum MaxGlassRecipe {
     backdrop.setValue(enabled, forKey: "enabled")
   }
 
-  /// The colour matrix after the curves, if any: the light frame-size lift in a key window, the dark saturation step in
-  /// a window that isn't key (`MaxGlassColour`'s non-key look), none otherwise (one stage fewer).
-  static func afterCurves(dark: Bool, key: Bool) -> [[Double]]? {
-    switch (dark, key) {
-    case (false, true):
-      let l = MaxGlassColour.lightLift
-      return [[1, 0, 0, l], [0, 1, 0, l], [0, 0, 1, l]]
-    case (true, false): return MaxGlassColour.saturationMatrix(MaxGlassColour.nonKeyDarkSaturationLive)
-    default: return nil
+  /// The colour matrix after the curves, if any (one stage fewer without). Before run 4: the light frame-size lift in a
+  /// key window, the dark saturation step in a window that isn't key. Run 4: the same stages, a full matrix in each (light key, dark non-key), none in the
+  /// others.
+  static func afterCurves(dark: Bool, key: Bool, _ set: MaxGlassColour.Constants = MaxGlassColour.constants) -> [[Double]]? {
+    switch (set, dark, key) {
+    case (.before, false, true): MaxGlassColour.liftMatrix(MaxGlassColour.Before.lightLift)
+    case (.before, true, false): MaxGlassColour.saturationMatrix(Before.nonKeyDarkSaturationLive)
+    case (.before, _, _): nil
+    case (.run4, false, true): Run4.lightKeyAfter
+    case (.run4, false, false): Run4.lightNonKeyAfter
+    case (.run4, true, true): Run4.darkKeyAfter
+    case (.run4, true, false): Run4.darkNonKeyAfter
     }
   }
 
@@ -94,7 +155,7 @@ enum MaxGlassRecipe {
       tone.backgroundColor = reducedFill(dark: dark)
       return
     }
-    let face = dark ? darkFace : lightFace
+    let face = Self.face(dark: dark, key: key)
     if MaxGlass.filter == .apple, let glass = filter("glassBackground") {
       // Calibration arm: Apple's own filter on our layer, its inputs as SwiftUI sets them (scored only if it
       // matches the system's key for key and passes the picture gate).
