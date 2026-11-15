@@ -347,6 +347,8 @@ final class TwinAgentPageOverlay: NSView {
 
 /// The marker's label on each page card's top edge (`AgentEdgeLabels`, in AppKit), over the top bar: in the empty part
 /// of the card's title row, short of room the dot and Stop, short of that at the edge's left end; none behind a Peek.
+/// A label comes and goes at once, as today's `.transition(.opacity)` with no animation of its own: it fades only under
+/// the change's animation (an animated write, a shell motion moving the cards).
 @MainActor
 final class TwinAgentEdgeLabels: NSView {
   private let app: AppState
@@ -376,10 +378,10 @@ final class TwinAgentEdgeLabels: NSView {
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
-    observation = TwinObservation(value: { [weak self] in self?.read() ?? Shown() }, changed: { [weak self] _ in
+    observation = TwinObservation(value: { [weak self] in self?.read() ?? Shown() }, changed: { [weak self] motion in
       guard let self else { return }
       self.take()
-      self.refresh()
+      self.refresh(motion: motion)
     })
     take()
   }
@@ -411,30 +413,31 @@ final class TwinAgentEdgeLabels: NSView {
     for page in [shown.main, shown.side].compactMap({ $0 }) { questions[page.tab] = presence.questions[page.tab] }
   }
 
-  /// The cards (the shell's geometry, window coordinates) and the toolbar band. In the root's layout pass: reads only
-  /// what's stored.
-  func place(main: CGRect, side: CGRect?, band: CGFloat) {
+  /// The cards (the shell's geometry, window coordinates) and the toolbar band, under the shell's motion. In the root's
+  /// layout pass: reads only what's stored.
+  func place(main: CGRect, side: CGRect?, band: CGFloat, motion: Animation? = nil) {
     guard cards.main != main || cards.side != side || cards.band != band else { return }
     cards = (main, side, band)
-    refresh()
+    refresh(motion: motion)
   }
 
-  private func refresh() {
+  private func refresh(motion: Animation?) {
     let old = parts
     parts = []
     appearance = shown.look.appearance
     if !shown.peek {
-      add(shown.main, card: cards.main, old: old)
-      if let side = cards.side { add(shown.side, card: side, old: old) }
+      add(shown.main, card: cards.main, old: old, motion: motion)
+      if let side = cards.side { add(shown.side, card: side, old: old, motion: motion) }
     }
-    // Gone ones fade out.
+    // Gone ones go (fading under an animation).
     let kept = Set(parts.flatMap { [$0.marker as NSView?, $0.notice as NSView?] }.compactMap { $0.map(ObjectIdentifier.init) })
     for view in old.flatMap({ [$0.marker as NSView?, $0.notice as NSView?] }).compactMap({ $0 }) where !kept.contains(ObjectIdentifier(view)) {
-      fade(view, in: false)
+      fade(view, in: false, motion: motion)
     }
   }
 
-  private func add(_ page: Page?, card: CGRect, old: [(tab: UUID, marker: TwinAgentMarkerLabel?, notice: (any AgentQuestionNoticeView)?, frame: CGRect)]) {
+  private func add(_ page: Page?, card: CGRect, old: [(tab: UUID, marker: TwinAgentMarkerLabel?, notice: (any AgentQuestionNoticeView)?, frame: CGRect)],
+                   motion: Animation?) {
     guard let page, shown.markersHidden == 0 else { return }
     let tabID = page.tab
     let marks = page.marks
@@ -452,7 +455,7 @@ final class TwinAgentEdgeLabels: NSView {
       let view = previous?.marker ?? {
         let view = TwinAgentMarkerLabel(app: app, tabID: tabID, mark: mark, colour: colour, paused: marks.paused, look: look, dense: true)
         addSubview(view)
-        fade(view, in: true)
+        fade(view, in: true, motion: motion)
         return view
       }()
       view.update(mark: mark, colour: colour, paused: marks.paused, look: look)
@@ -479,7 +482,7 @@ final class TwinAgentEdgeLabels: NSView {
         // Dew Agent's, made by Dew's own build (`ShellExtras.agentNotice`).
         view = made
         addSubview(view)
-        fade(view, in: true)
+        fade(view, in: true, motion: motion)
       } else {
         parts.append((tabID, marker, nil, card))
         return
@@ -491,10 +494,10 @@ final class TwinAgentEdgeLabels: NSView {
     parts.append((tabID, marker, notice, card))
   }
 
-  private func fade(_ view: NSView, in: Bool) {
+  /// `.transition(.opacity)` under `motion`; with none it shows or goes at once.
+  private func fade(_ view: NSView, in: Bool, motion: Animation?) {
     view.wantsLayer = true
-    guard let layer = view.layer else { return }
-    let motion = AnimationPolicy.app(.easeInOut(duration: 0.35))
+    guard let layer = view.layer else { if !`in` { view.removeFromSuperview() }; return }
     if `in` {
       guard motion != nil else { return }
       layer.opacity = 0
