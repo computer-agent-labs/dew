@@ -308,12 +308,20 @@ final class TwinModalLayer: NSView {
 
     /// A click out is a press and a release both on the backdrop (today's `.onTapGesture`): a mouse-up whose mouse-down
     /// went elsewhere, or was dropped (a first click into an inactive window), closes nothing.
-    private var pressed = false
-    override func mouseDown(with event: NSEvent) { pressed = true }
+    /// A release over the modal (or anything else over the backdrop), or after a drag, closes nothing either, as a tap
+    /// gesture doesn't.
+    private var pressedAt: NSPoint?
+    override func mouseDown(with event: NSEvent) { pressedAt = event.locationInWindow }
+    override func mouseDragged(with event: NSEvent) {
+      guard let start = pressedAt else { return }
+      if hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) > 10 { pressedAt = nil }
+    }
     override func mouseUp(with event: NSEvent) {
-      guard pressed else { return }
-      pressed = false
-      if bounds.contains(convert(event.locationInWindow, from: nil)) { tap?() }
+      guard pressedAt != nil else { return }
+      pressedAt = nil
+      // The window's content view takes a point in its superview's (the window's) coordinates.
+      guard let hit = window?.contentView?.hitTest(event.locationInWindow), hit === self || hit.isDescendant(of: self) else { return }
+      tap?()
     }
 
     // MARK: The peek (`ModalBackdrop`'s hover): the frost clears 0.1 s after the pointer rests on the backdrop itself (not
