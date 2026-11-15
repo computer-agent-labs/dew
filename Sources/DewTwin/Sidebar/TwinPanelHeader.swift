@@ -45,6 +45,9 @@ final class TwinPanelHeader: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     for view in [chrome, lights, sidebarToggle, lazySearch] as [NSView] { addSubview(view) }
+    // Today's floating header is the same left segment as the top bar's, its strip `topbar.dragStrip.left`; while
+    // the panel is out, `accessibilityChildren` above leaves it out of the tree.
+    chrome.setAccessibilityIdentifier("topbar.dragStrip.left")
     chrome.onHover = { [weak app] inside in
       guard let app else { return }
       app.layout.hoveringLeftPanel = inside && app.layout.showLeftPanel
