@@ -214,6 +214,11 @@ final class TwinModalLayer: NSView {
   }
 
   override func layout() {
+    let t0 = CACurrentMediaTime()
+    defer {
+      CommandModalHostingView.layouts += 1
+      CommandModalHostingView.layoutMs += (CACurrentMediaTime() - t0) * 1000
+    }
     super.layout()
     backdrop.frame = bounds
     recentPages?.frame = bounds
@@ -266,6 +271,15 @@ final class TwinModalLayer: NSView {
     let placeMotion = stageMotion ?? searchMotion
     placedContent = content
     TwinLayerMotion.set(content, frame: frame, animation: placeMotion)
+    // Lazy Search's card draws its shadow round its own frame (`lazySearchDrawsOwnShadow`; not with
+    // `DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY=1`, nor before macOS 26): placed here, on the card's motion, and none of the layer's.
+    let search = content as? TwinLazySearch
+    search?.drawsOwnShadow = !LazySearchView.layoutEveryKey && LiquidGlass.isAvailable
+    if let search, search.drawsOwnShadow {
+      panelShadow.isHidden = true
+      search.placeOwnShadow(animation: placeMotion)
+      return
+    }
     // `glassPanelShadow`: around the panel's glass, 1 pt in (its rim inset), outside it only.
     if content.frame.width <= 0 || content.frame.height <= 0 {
       // Nothing drawn (an empty prompt): no shadow round nothing (today's shadow follows its content's shape).
@@ -612,4 +626,12 @@ enum TwinCommandDialogs {
       env.modals.dismiss()
     }
   }
+}
+
+/// `CommandModalHostingView`'s layout counters (Modals/CommandModalLayer.swift; CommandTrackSuites'
+/// `lazySearchLayoutTests`): the twin's modal layer (`TwinModalLayer`) is the window's modal host, and counts its layout
+/// passes and their main-thread time here.
+@MainActor enum CommandModalHostingView {
+  static var layouts = 0
+  static var layoutMs = 0.0
 }
