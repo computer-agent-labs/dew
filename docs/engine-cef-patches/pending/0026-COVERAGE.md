@@ -130,7 +130,7 @@ are not part of the watch and stay as they are.
 | `testAStepFocusedWhileTheWatchRestsIsSavedAtOnceWhenTakenAway` | focused step taken away, < 50 ms | focus → watched → eager observer; `kRemove` too |
 | `testALateSignInRightAfterAChangeIsFoundAtOnce` | late login < 50 ms after drawing | `kAdd` (form); the wake is the next task |
 | `testASignInShownAndHiddenWithin100msStillLightsTheKeyButton` | login present for 30 ms, never focused | `kAdd` → wake runs before the 30 ms timer (assumes no long task in between). Accepted limit: the wake is a task, not B's microtask, so a sign-in drawn and taken away before it runs (a task queued ahead of it) is missed where B saw it |
-| `testASelfFilledFormTakenAwayWithin100msStillAsksToSave` | page fills and removes within 30 ms | `kAdd` → wake → `watch()` makes the script eager → observer attached before the removal |
+| `testASelfFilledFormTakenAwayWithin100msStillAsksToSave` | page fills and removes within 30 ms | `kAdd` → wake → `watch()` makes the script eager → observer attached before the removal; the `kRemove` wake is a second chance if it was attached after it (the watched fields keep their values) |
 
 ### `AutofillPageScriptDOMTests.swift`
 
@@ -199,10 +199,8 @@ are not part of the watch and stay as they are.
    with 0 once all such pages are gone (another password manager is the default). Expose a read-only
    `window.dew.nativeFormSignal = 1` in each main world before the user scripts, only when the call answered 1.
 2. **`FieldDetector`**: take `NATIVE = window.dew && window.dew.nativeFormSignal === 1` at document start. Add
-   `engineWake` to the frozen `__dewFields`. While the page-wide observer is attached it does nothing, because the
-   observer delivers (as built it ticks then too: the observer may have been attached after the change). Otherwise it
-   ticks every subscriber once with an "engine" marker (not `null`: it means a form, input
-   or select changed). With `NATIVE`, `watch()` attaches the `childList` observer only while some subscriber is eager,
+   `engineWake` to the frozen `__dewFields`. It ticks every subscriber once with an "engine" marker (not `null`: it
+   means a form, input or select changed), attached or not: the observer may have been attached after the change. With `NATIVE`, `watch()` attaches the `childList` observer only while some subscriber is eager,
    and drops it when none is. Today's rest logic stays on the old path.
 3. **Login script**: with `NATIVE`, `eager()` is true while a field is watched or while K2's condition holds. Call
    the handle's `wake()` after `watch(c)` so the observer attaches at once. Add K1.
