@@ -598,21 +598,9 @@ final class TwinRootView: NSView {
     }))
     // PaletteInputs: RootView's `.onChange(of:)`s, which act on a changed value only. An observation fires on every write
     // (a page re-measuring the same colours while it runs: Speedometer), and each palette update then laid the shell and
-    // its rows out again and committed them (a trace: 22 % more commits, each 3× as heavy).
-    var paletteInputs = PaletteWatch(app)
-    observations.append(TwinObservation(read: {
-      _ = app.displayedPageColors
-      _ = app.paletteIncludesFaviconColor
-      _ = app.preferences.colorScheme
-      _ = app.preferences.customTheme
-      _ = app.frameIsGlass
-      _ = app.showsIncognito
-    }, changed: { _ in
-      let now = PaletteWatch(app)
-      guard now != paletteInputs else { return }
-      paletteInputs = now
-      app.updatePalette()
-    }))
+    // its rows out again and committed them (a trace: 22 % more commits, each 3× as heavy). Value-compared: a
+    // write of the same inputs (a load end clearing a clear accent, a favicon or focus written again) does nothing.
+    observations.append(TwinObservation(value: { PaletteWatch(app) }, changed: { _ in app.updatePalette() }))
     // DisplayedTabsTriggers.
     observations.append(TwinObservation(read: {
       _ = app.currentWorkspace?.primaryTab?.id
