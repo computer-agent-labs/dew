@@ -255,7 +255,7 @@ struct LazySearchAnswerRow: View {
       if creditOpen, let credit = option.credit {
         // The credit as the source asks: names and days, and a licence's link where it asks for one (OGL's), in Dew's
         // accent so it reads as a link.
-        let text = Self.markdown(credit)
+        let text = LazySearchLocalAnswer.creditText(credit)
         Text(text)
           .font(.system(size: 12))
           .foregroundColor(.secondary)
@@ -277,11 +277,6 @@ struct LazySearchAnswerRow: View {
     .padding(.horizontal, 8)
     .contentShape(Rectangle())
     .e2eFrame("lazySearch.answer")
-  }
-
-  static func markdown(_ text: String) -> AttributedString {
-    (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-      ?? AttributedString(text)
   }
 
   private var line: some View {

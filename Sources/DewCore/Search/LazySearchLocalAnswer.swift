@@ -27,7 +27,7 @@ public struct LazySearchLocalAnswer: Equatable, Sendable {
   var creditMarkdown: String?
 
   /// Text from elsewhere (the rates server's names and notices) made literal for `AttributedString(markdown:)`, so only
-  /// the links the app adds are markdown.
+  /// the links the app adds are markdown. Bare addresses Foundation links anyway: `creditText` drops them.
   static func markdownEscaped(_ text: String) -> String {
     var escaped = ""
     for character in text {
@@ -35,6 +35,23 @@ public struct LazySearchLocalAnswer: Equatable, Sendable {
       escaped.append(character)
     }
     return escaped
+  }
+
+  /// A credit as the ⓘ shows it: the markdown parsed, keeping only the web links the app wrote as `[name](address)`.
+  /// Foundation turns a bare `https://…`, `www.…` or email address into a link even escaped; a link whose words are its
+  /// own address, or that isn't to the web, came from the server's words, so those are plain text.
+  public static func creditText(_ markdown: String) -> AttributedString {
+    guard var text = try? AttributedString(markdown: markdown, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+    else { return AttributedString(markdown) }
+    for run in text.runs {
+      guard let link = run.link else { continue }
+      let words = String(text[run.range].characters).lowercased()
+      let address = link.absoluteString.lowercased()
+      let web = ["http", "https"].contains(link.scheme?.lowercased() ?? "")
+      let ownAddress = [words, "http://" + words, "https://" + words].contains(address)
+      if !web || ownAddress { text[run.range].link = nil }
+    }
+    return text
   }
 
   public init(kind: Kind, value: String, question: String, copyText: String, measure: Measure? = nil, spoken: String? = nil,
