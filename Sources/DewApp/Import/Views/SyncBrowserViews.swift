@@ -486,7 +486,7 @@ struct ImportExtensionsListView: View {
       .smoothCornerRadius(8)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .padding(.horizontal, 2)
     .e2eFrame("import.extensions.folders")
   }

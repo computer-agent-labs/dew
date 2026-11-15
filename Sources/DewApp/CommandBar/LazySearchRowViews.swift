@@ -3,7 +3,7 @@ import DewCore
 import SwiftUI
 
 /// Command-bar row: 45 pt, glyph fitted in a 20 × 17 box (`CommandRowIcon`), 13 pt
-/// title/subtitle, tags, keycaps, and — when highlighted — the ⌘ secondary-action pill and the action text.
+/// title/subtitle, tags, keycaps, and — when highlighted — "Duplicate ⌘⏎" for an open page and the action text.
 struct LazySearchRow: View {
   let model: LazySearchModel
   let option: LazySearchOption
@@ -19,9 +19,6 @@ struct LazySearchRow: View {
   /// What kind of row it is ("Page", "Command", "Workspace"), on its right in place of a group name above
   /// (2026-11-11). Not on the highlighted row, which says what Enter does there instead.
   var label: String? = nil
-  /// What Tab does from this row, when it's the one row Tab acts on (`LazySearchModel.tabTarget`): only that row
-  /// shows the tab key.
-  var tabHint: String? = nil
 
   @State private var rowHovered = false
 
@@ -93,12 +90,6 @@ struct LazySearchRow: View {
           // Unselected rows' caps are quieter, not gone.
           BarKeys(tokens: ShortcutModifiers.menuOrdered(keycaps), emphasized: highlighted)
         }
-        // The one row Tab acts on: a mode, an app's places, a site's search, an agent's reply. Off the highlighted row,
-        // the key alone (quiet); on it, as the round's variant says.
-        if let tabHint, !(highlighted && option.style == .standard && !option.disabled) {
-          BarKeys(tokens: ["tab"], emphasized: highlighted)
-            .dewToolTip(tabHint, shortcut: ["tab"])
-        }
         if option.style == .standard, !option.disabled, highlighted {
           highlightedHints
         }
@@ -123,25 +114,18 @@ struct LazySearchRow: View {
 
   private var pointerOver: Bool { rowHovered || LazySearchRow.forceHover }
 
-  /// What Tab does and Enter's verb with its chevron ("Search Bookface tab · Jump ›"), the ✕ on the far right. ⌘ held,
-  /// Enter's verb is Duplicate; Duplicate itself is a chip in the field, beside ⌥ Replace and ⇧ Side Page.
-  @ViewBuilder private var highlightedHints: some View {
-    tabLabeled
-    actionChevron(secondarySelected ? option.secondaryAction.map(model.secondaryText) ?? actionText : actionText)
-    removeButton
-  }
+  /// An open page that ⌘⏎ duplicates: the row says so itself (it was a "⌘ Duplicate" chip in the field, where what Tab
+  /// does now shows).
+  private var duplicable: Bool { option.secondaryAction == .duplicate && !option.disabled && option.closableTabID != nil }
 
-  /// "Search Bookface tab": what Tab does, then its key.
-  @ViewBuilder private var tabLabeled: some View {
-    if let tabHint {
-      HStack(spacing: 8) {
-        Text(tabHint)
-          .font(.system(size: 12, weight: .regular))
-          .foregroundColor(.secondary)
-          .lineLimit(1)
-        BarKeys(tokens: ["tab"], emphasized: true)
-      }
+  /// "Duplicate ⌘⏎" on an open page's row, then Enter's verb with its chevron ("Switch to Page ›"), the ✕ on the far
+  /// right. ⌘ held, the hint's ⌘ is down; its other rows' secondary action takes Enter's verb ("Copy Link ›").
+  @ViewBuilder private var highlightedHints: some View {
+    if duplicable {
+      DuplicateHint(active: model.useSecondaryAction) { model.chooseSecondary(option) }
     }
+    actionChevron(secondarySelected && !duplicable ? option.secondaryAction.map(model.secondaryText) ?? actionText : actionText)
+    removeButton
   }
 
   /// The ✕ under the pointer only (⌘⌫ from the keyboard): one less thing on the row while typing.
@@ -318,7 +302,7 @@ extension LazySearchRow: Equatable {
     MainActor.assumeIsolated {
       lhs.model === rhs.model && lhs.highlight === rhs.highlight && lhs.option == rhs.option && lhs.highlighted == rhs.highlighted
         && lhs.highlightColor == rhs.highlightColor && lhs.actionText == rhs.actionText && lhs.wantsAccent == rhs.wantsAccent
-        && lhs.label == rhs.label && lhs.tabHint == rhs.tabHint
+        && lhs.label == rhs.label
     }
   }
 }
@@ -650,9 +634,9 @@ private struct AgentLogoRim: View {
   }
 }
 
-/// The field's "⌘ Duplicate" chip, beside ⌥ Replace and ⇧ Side Page: for a row whose open page can be duplicated, held ⌘
-/// presses its key in, tinted.
-struct DuplicateChip: View {
+/// "Duplicate ⌘⏎" on the highlighted row of an open page: the word, then its keys. Held ⌘ presses its key in, tinted,
+/// as ⌥ and ⇧ do in their chips; a click duplicates.
+struct DuplicateHint: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
   let active: Bool
@@ -661,7 +645,41 @@ struct DuplicateChip: View {
 
   var body: some View {
     Button(action: action) {
-      ChipKeyLabel(token: "command", word: "Duplicate", down: active, tint: active ? theme.accent : nil)
+      HStack(spacing: 8) {
+        Text("Duplicate")
+          .font(.system(size: 12, weight: .regular))
+          .foregroundColor(active || hovered ? .primary : .secondary)
+          .lineLimit(1)
+          .fixedSize()
+        BarKeys(tokens: ["command", "\r"], emphasized: true, pressed: active ? ["command"] : [], tint: active ? theme.accent : nil)
+      }
+      .padding(.vertical, 3)
+      .padding(.horizontal, 6)
+      .background {
+        RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(hovered ? 0.06 : 0))
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.modifier)
+    .cmdHover { hovered = $0 }
+    // The hover fill reaches past the word; the word itself lines up with the row's other hints.
+    .padding(.horizontal, -6)
+    .accessibilityLabel("Duplicate")
+    .accessibilityIdentifier("lazySearch.duplicate")
+  }
+}
+
+/// What Tab does, in the field before ⌥ Replace and ⇧ Side Page and in their style: "⇥ Search Bookface" (as Arc has
+/// "Search YouTube Tab" there). One hint for what Tab opens (`LazySearchModel.tabTarget`); a click does what Tab does.
+struct FieldTabHint: View {
+  let text: String
+  let action: () -> Void
+  @State private var hovered = false
+
+  var body: some View {
+    Button(action: action) {
+      // Its key, then the word, as ⌥ Replace and ⇧ Side Page beside it.
+      ChipKeyLabel(token: "tab", word: text, down: false, tint: nil)
         .padding(.vertical, 4)
         .padding(.horizontal, 8)
         .background {
@@ -671,7 +689,9 @@ struct DuplicateChip: View {
     }
     .buttonStyle(.modifier)
     .cmdHover { hovered = $0 }
-    .accessibilityIdentifier("lazySearch.modifier.duplicate")
+    .animationWrapper(.fastSnap, value: hovered)
+    .accessibilityLabel(text)
+    .accessibilityIdentifier("lazySearch.tabHint")
   }
 }
 

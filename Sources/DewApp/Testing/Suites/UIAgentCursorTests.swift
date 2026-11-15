@@ -50,6 +50,22 @@ extension UISuites {
       let picked = await dew(["select", "#size", "Medium", "--tab", id], env)
       ctx.expect(picked.status == 0, "dew select", picked.stderr)
       try expectBox(ctx, page, try await elementRect(dew, env, id, "#size"), "the list picked from")
+      // By ref, as Dew Agent picks (the box from where the ref lands): the list, and one in a frame Dew can see into, the box
+      // offset by the frame.
+      _ = await dew(["click", "#top", "--tab", id], env)
+      let items = (await dew(["snapshot", "--tab", id], env).json as? [String: Any])?["items"] as? [[String: Any]] ?? []
+      let lists = items.filter { $0["role"] as? String == "combobox" }
+      let sizeRef = try ctx.unwrap(lists.first { $0["value"] as? String == "Medium" }?["ref"] as? Int, "the list's ref")
+      let byRef = await dew(["select", "@\(sizeRef)", "Large", "--tab", id], env)
+      ctx.expect(byRef.status == 0, "dew select by ref", byRef.stderr)
+      try expectBox(ctx, page, try await elementRect(dew, env, id, "#size"), "the list picked from by ref")
+      let framedRef = try ctx.unwrap(lists.first { $0["value"] as? String == "Vanilla" }?["ref"] as? Int, "the framed list's ref")
+      let framed = await dew(["select", "@\(framedRef)", "Chocolate", "--tab", id], env)
+      ctx.expect(framed.status == 0, "dew select by ref in a frame", framed.stderr)
+      let flavour = try await rect(dew, env, id, "(() => { const f = document.querySelector('#same'), r = f.contentDocument.querySelector('#flavour').getBoundingClientRect(), o = f.getBoundingClientRect(); return [o.left + r.left, o.top + r.top, r.width, r.height]; })()")
+      try expectBox(ctx, page, flavour, "the list in a frame, by ref")
+      let flavourValue = await dew(["js", "document.querySelector('#same').contentDocument.querySelector('#flavour').value", "--tab", id], env).json as? String
+      ctx.expectEqual(flavourValue, "Chocolate", "picked in the frame")
 
       // Zoomed to 150 %: the box still sits on the button.
       let browser = try ctx.unwrap(page.app.runtime.browser(for: page.tab), "the page's browser")

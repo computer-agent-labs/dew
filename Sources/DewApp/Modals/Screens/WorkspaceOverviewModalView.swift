@@ -88,7 +88,8 @@ struct WorkspaceOverviewModalView: View {
 
   private var title: some View {
     HStack(alignment: .center, spacing: 7) {
-      Image(systemName: "square.grid.2x2.fill").font(.system(size: 15, weight: .bold)).foregroundColor(theme.accent)
+      // The box its button in the sidebar opens (`ClutterBoxGlyph`), standing still.
+      DewImage.symbol(.clutterBox).font(.system(size: 15, weight: .bold)).foregroundColor(theme.accent)
       Text("Workspaces").foregroundColor(.primary)
     }
     .font(.system(size: 19, weight: .bold))

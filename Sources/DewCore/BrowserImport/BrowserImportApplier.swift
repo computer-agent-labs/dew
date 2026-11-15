@@ -5,9 +5,9 @@ import GRDB
 /// database work:
 /// - history → history items + visits (score 100 per visit, like a real visit), de-duplicated on (URL, time) so a
 ///   re-import adds nothing;
-/// - bookmarks → history items: short titles
-///   (< 3 words) become the page's overridden title; a bookmarks bar with fewer than 30 pages also becomes a
-///   "Favorites" ⭐️ workspace;
+/// - bookmarks → Shelves (`shelveBookmarks`: a shelf per folder, "Bar" and "Other" for loose pages, the Reading List to
+///   Unsorted; no history items, no tags); a bookmarks bar with fewer than 30 pages also becomes a "Favorites" ⭐️
+///   workspace;
 /// - open tabs → one workspace per window / Arc or Zen space (pinned → locked pages, folders → folders, the folders in
 ///   them → dividers, split views → side pages);
 /// - Arc favorites / Zen essentials → applets (the shared set; what doesn't fit goes in a "Favorites" folder of the
@@ -17,15 +17,12 @@ import GRDB
 /// Where one source profile's import lands (several profiles of a browser imported at once): Personal (the browser's
 /// last-used profile, or the only one), or a Dew profile named after the source profile —
 /// found by name on a re-import, else made — whose cookies, applets and workspaces are its own. History, bookmarks and
-/// passwords are shared.
+/// passwords are shared (bookmarks on the same shelves).
 public struct BrowserImportTarget: Sendable, Equatable {
   /// The source profile's name; nil: Personal.
   public var profileName: String?
-  /// The tag its bookmarks get besides the browser's (several profiles imported at once).
-  public var profileTag: String?
-  public init(profileName: String? = nil, profileTag: String? = nil) {
+  public init(profileName: String? = nil) {
     self.profileName = profileName
-    self.profileTag = profileTag
   }
   public static let personal = BrowserImportTarget()
 }
@@ -61,18 +58,17 @@ public struct BrowserImportApplier {
 
     let history = payload.history
     let bookmarks = payload.bookmarks
-    let browserTag = payload.browser.displayName.lowercased()
-    if !history.isEmpty || bookmarks != nil {
-      let counts = try await database.writer.write { db in
-        let historyCounts = try Self.writeHistory(history, in: db)
-        let bookmarkCounts = try bookmarks.map { try Self.writeBookmarks($0, browserTag: browserTag, profileTag: target.profileTag, in: db) }
-          ?? (bookmarks: 0, tags: 0)
-        return (historyCounts.items, historyCounts.visits, bookmarkCounts.bookmarks, bookmarkCounts.tags)
-      }
-      summary.historyItems = counts.0
-      summary.visits = counts.1
-      summary.bookmarks = counts.2
-      summary.tags = counts.3
+    if !history.isEmpty {
+      let counts = try await database.writer.write { db in try Self.writeHistory(history, in: db) }
+      summary.historyItems = counts.items
+      summary.visits = counts.visits
+    }
+    // Bookmarks go on Shelves, not into history and tags: a several-profile import's
+    // bookmarks share the shelves (a folder of the same name, a page already there, adds nothing).
+    if let bookmarks {
+      let counts = shelveBookmarks(bookmarks, source: payload.browser.displayName.lowercased())
+      summary.bookmarks = counts.pages
+      summary.shelves = counts.shelves
     }
 
     var created: [Workspace] = []
@@ -298,21 +294,34 @@ public struct BrowserImportApplier {
     return trimmed
   }
 
-  nonisolated static func writeBookmarks(_ bookmarks: ImportedBookmarks, browserTag: String, profileTag: String? = nil,
-                                         in db: Database) throws -> (bookmarks: Int, tags: Int) {
-    var seen = Set<String>()
-    for entry in (bookmarks.bar + bookmarks.other).flatMap({ $0.flattened() }) {
-      let url = entry.bookmark.url
-      guard BrowserImporter.isImportableURL(url), URL(string: url) != nil else { continue }
-      var item = try HistoryItemRecord.filter(Column("url") == url).fetchOne(db)
-        ?? HistoryItemRecord(id: nil, url: url, title: nil, overriddenTitle: nil, faviconURL: nil, visitCountScore: 0, visitCount: 0, lastVisitAt: nil)
-      let title = entry.bookmark.title.trimmingCharacters(in: .whitespacesAndNewlines)
-      if item.title?.isEmpty ?? true, !title.isEmpty { item.title = title }
-      if item.overriddenTitle == nil { item.overriddenTitle = overriddenTitle(forBookmark: title) }
-      try item.save(db)
-      seen.insert(url)
+  /// Bookmarks onto Shelves (`ShelfItem`):
+  /// - each folder in the bookmarks bar, and each other top-level folder, becomes a shelf with its whole tree in order;
+  /// - the bar's loose pages make a "Bar" shelf (first), other loose pages an "Other" shelf (last);
+  /// - Safari's Reading List goes to Unsorted (`ImportedBookmarks.readingList`), newest first, with its dates;
+  /// - a page keeps when the browser says it was added (else now) and which browser it came from.
+  /// A re-import adds nothing twice: a shelf is matched by name (case aside), a folder by name within its folder, and a
+  /// page already in that folder (by `ShelfItem.addressKey`) is left out. Folders past `ShelfItem.maxFolderDepth` give
+  /// their pages to the deepest one kept. Everything goes in at once (`BrowserLibrary.addShelfItems`). Returns the pages
+  /// added and the shelves made.
+  @discardableResult
+  public func shelveBookmarks(_ bookmarks: ImportedBookmarks, source: String, now: Date = Date()) -> (pages: Int, shelves: Int) {
+    var plan = ShelfImportPlan(library: library, source: source, now: now)
+    /// A list's folders as shelves, and its loose pages as one more: first for the bar (they're what the person kept
+    /// closest), last for the rest (what's left over).
+    func topLevel(_ nodes: [ImportedBookmarkNode], looseName: String, icon: String, looseFirst: Bool) {
+      let loose = nodes.filter {
+        if case let .bookmark(_, url, _, _) = $0 { return BrowserImporter.isImportableURL(url) }
+        return false
+      }
+      if looseFirst, !loose.isEmpty { plan.shelf(named: looseName, icon: icon, children: loose) }
+      for case let .folder(title, children, id) in nodes { plan.shelf(named: title, icon: nil, children: children, sourceID: id) }
+      if !looseFirst, !loose.isEmpty { plan.shelf(named: looseName, icon: icon, children: loose) }
     }
-    return (seen.count, 0)
+    topLevel(bookmarks.bar, looseName: "Bar", icon: "⭐️", looseFirst: true)
+    topLevel(bookmarks.other, looseName: "Other", icon: "🗂️", looseFirst: false)
+    plan.unsorted(bookmarks.readingList.flatMap { $0.flattened() }.map(\.bookmark))
+    library.addShelfItems(plan.items)
+    return (plan.pages, plan.shelves)
   }
 
   /// The bookmarks bar as a "Favorites" ⭐️ workspace when it holds 1–29 pages (old behaviour).

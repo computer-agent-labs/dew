@@ -5,7 +5,7 @@ import SwiftUI
 
 /// The workspace row on screen (`WorkspaceRowController`): an AppKit view laid over the sidebar under the title, its
 /// tiles drawn by SwiftUI in two hosting views (the workspaces, which scroll past three rows; the anchored block: the
-/// special ones and "+"), placed by `WorkspaceGridPlan` (one line, or balanced rows beside the block's column), everything
+/// special ones), placed by `WorkspaceGridPlan` (one line, or balanced rows beside the block's column), everything
 /// that moves moved by Core Animation (the team's rule: AppKit owns where things are and how they move, SwiftUI draws
 /// what's inside). Nothing is laid out again while it moves: the hosting views sit at their final frames under a mask.
 ///
@@ -36,7 +36,7 @@ final class WorkspaceRowView: NSView {
   private var pinnedHost: NSHostingView<AnyView>?
   private var colors = Colors()
   private var edgeScrollTimer: Timer?
-  /// The hairline between the workspaces and the anchored block (Shared with me, "+").
+  /// The hairline between the workspaces and the anchored block (Shared with me).
   private let divider = CALayer()
   private var edgeScrollStep: CGFloat = 0
 
@@ -368,24 +368,20 @@ final class WorkspaceRowView: NSView {
     var frames = app.sidebar.dropFrames
     frames.workspaces = [:]
     frames.scrollingWorkspaceIDs = []
-    frames.newWorkspaceButton = nil
-    frames.newWorkspaceButtonPinned = true
+    // The "+" isn't the row's (it's the sidebar's bottom-right corner's, `SidebarCreateButton`): its frame is left alone.
     for placed in plan.flow {
       guard case .workspace(let id) = placed.item else { continue }
       frames.workspaces[id] = toWindow(cell(plan.flowSlot(placed, width: bounds.width)), from: regularHost)
       frames.scrollingWorkspaceIDs.insert(id)
     }
     for placed in plan.block {
-      let frame = toWindow(cell(plan.blockSlot(placed, width: bounds.width)), from: pinnedHost)
-      switch placed.item {
-      case .workspace(let id): frames.workspaces[id] = frame
-      case .create: frames.newWorkspaceButton = frame
-      }
+      guard case .workspace(let id) = placed.item else { continue }
+      frames.workspaces[id] = toWindow(cell(plan.blockSlot(placed, width: bounds.width)), from: pinnedHost)
     }
     frames.workspaceListViewport = toWindow(scroll.contentView.bounds, from: scroll.contentView)
     app.sidebar.dropFrames = frames
     // A drag held still over the row is tracked again against the new frames, once per change.
-    let snapshot = "\(frames.workspaces.sorted { $0.key.uuidString < $1.key.uuidString }.map { "\($0.key)\($0.value)" })\(String(describing: frames.workspaceListViewport))\(String(describing: frames.newWorkspaceButton))"
+    let snapshot = "\(frames.workspaces.sorted { $0.key.uuidString < $1.key.uuidString }.map { "\($0.key)\($0.value)" })\(String(describing: frames.workspaceListViewport))"
     if snapshot != lastFramesSnapshot {
       lastFramesSnapshot = snapshot
       if app.sidebar.isDragging { app.dragController.retrackAfterListMoved() }
@@ -399,24 +395,22 @@ final class WorkspaceRowView: NSView {
     CGRect(x: slot.midX - WorkspaceRowSlots.cell / 2, y: slot.minY + WorkspaceRowSlots.insetY, width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
   }
 
-  /// The tile whose cell is at `point` (the row's coordinates) as the row is on screen now ("+" is `createFocusID`): a
-  /// scrolling one only where it's in view (`WorkspaceRowController.hoveredTile`).
+  /// The tile whose cell is at `point` (the row's coordinates) as the row is on screen now: a scrolling one only where
+  /// it's in view (`WorkspaceRowController.hoveredTile`).
   func tile(at point: CGPoint) -> UUID? {
     guard bounds.contains(point) else { return nil }
     let plan = plan
-    func id(_ item: WorkspaceGridPlan.Item) -> UUID {
-      switch item {
-      case .workspace(let id): id
-      case .create: WorkspaceRowController.createFocusID
-      }
+    func id(_ item: WorkspaceGridPlan.Item) -> UUID? {
+      guard case .workspace(let id) = item else { return nil }
+      return id
     }
     if let block = plan.blockFrame(width: bounds.width), block.contains(point) {
       let local = CGPoint(x: point.x - block.minX, y: point.y - block.minY)
-      return plan.block.first { cell(plan.blockSlot($0, width: bounds.width)).contains(local) }.map { id($0.item) }
+      return plan.block.first { cell(plan.blockSlot($0, width: bounds.width)).contains(local) }.flatMap { id($0.item) }
     }
     guard scroll.frame.contains(point) else { return nil }
     let local = CGPoint(x: point.x - scroll.frame.minX, y: point.y - scroll.frame.minY + scroll.contentView.bounds.minY)
-    return plan.flow.first { cell(plan.flowSlot($0, width: bounds.width)).contains(local) }.map { id($0.item) }
+    return plan.flow.first { cell(plan.flowSlot($0, width: bounds.width)).contains(local) }.flatMap { id($0.item) }
   }
 
   // MARK: Hit testing

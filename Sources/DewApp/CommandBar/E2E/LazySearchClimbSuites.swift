@@ -207,7 +207,8 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
       }
 
       // The highlighted row's hints and the field's keycap chips (2026-11-12): typing, ⌘ held, ⌥ held, ⌥
-      // locked, the pointer on the row, and a Search row (no Duplicate chip), dark and light.
+      // locked, the pointer on the row, a Search row (no Duplicate), an open page's "Duplicate ⌘⏎", the field's
+      // "⇥ Search YouTube" and Tab's bounce into it, dark and light.
       s.test("lsclimb: hints (capture)", timeout: 600, requires: ui) { ctx in
         let (_, w, _) = try await ctx.commandTrackShell()
         let bar = try LazySearchClimbBar(ctx: ctx, window: w)
@@ -236,9 +237,32 @@ final class LazySearchClimbSuites: E2ESuiteProvider {
             bar.model?.toggleLock(.side); await ctx.sleep(0.5)
             ctx.capture(w, "\(tag)-locked")
             bar.model?.toggleLock(.side)
-            // A search: nothing to duplicate, so no Duplicate chip.
+            // A search: nothing to duplicate, so no "Duplicate ⌘⏎".
             try await bar.type("weather tomorrow"); await ctx.sleep(0.6)
             ctx.capture(w, "\(tag)-search")
+            // An open page of another workspace: "Duplicate ⌘⏎" on its row, ⌘ held presses its key in.
+            if let snapshot = bar.model?.snapshot, let word = LazySearchClimbBar.switchWord(snapshot) {
+              try await bar.type(word); await ctx.sleep(0.7)
+              ctx.capture(w, "\(tag)-duplicate")
+              bar.model?.manualUseSecondaryAction = true; await ctx.sleep(0.5)
+              ctx.capture(w, "\(tag)-duplicate-command")
+              bar.model?.manualUseSecondaryAction = false
+            }
+            // "yt": "⇥ Search YouTube" at the end of the field; Tab, and the bar presses in, springs back, and a halo of
+            // YouTube's colour ripples out round it.
+            try await bar.type("yt"); await ctx.sleep(0.7)
+            ctx.capture(w, "\(tag)-tab-hint")
+            // Frames of the bar off the main thread (it runs the animation), about 60 a second for 1.4 s.
+            let frames = LazySearchClimbBar.recordBar(window: w, seconds: 1.4)
+            _ = bar.model?.handleTab()
+            // (A private run keeps them only with --e2e-private-captures, as `ctx.capture` does.)
+            for (i, frame) in await frames.value.enumerated() where !E2EPrivacy.enabled || E2EPrivacy.keepsCaptures {
+              if let png = E2ECapture.pngData(frame.image) {
+                _ = ctx.attach(png, name: "\(tag)-site-f\(String(format: "%03d", i))-\(frame.ms)ms.png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
+              }
+            }
+            await ctx.sleep(0.3)
+            ctx.capture(w, "\(tag)-site-settled")
             bar.close(); await ctx.sleep(0.3)
             LazySearchRow.forceHover = true
             try await bar.open(); try await bar.type(site); await ctx.sleep(0.8)
@@ -520,6 +544,33 @@ final class LazySearchClimbBar {
   }
 
   var model: LazySearchModel? { system.currentLazySearchModel }
+
+  /// The bar's part of the window, captured by the window server on a background thread about 60 times a second from
+  /// now for `seconds` (the main thread stays free for the animation); each frame with its time in ms.
+  static func recordBar(window: NSWindow, seconds: Double) -> Task<[(image: CGImage, ms: Int)], Never> {
+    typealias CreateImage = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+    let number = UInt32(max(0, window.windowNumber))
+    let screenTop = NSScreen.screens.first?.frame.maxY ?? 0
+    let f = window.frame
+    // The bar sits in the middle of the window, its top about 300 pt down, with room round it for its halo (CG space:
+    // top-left origin).
+    let rect = CGRect(x: f.minX + f.width * 0.2, y: screenTop - f.maxY + 240, width: f.width * 0.6, height: 340)
+    return Task.detached {
+      guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return [] }
+      let create = unsafeBitCast(sym, to: CreateImage.self)
+      var frames: [(image: CGImage, ms: Int)] = []
+      let start = Date()
+      while Date().timeIntervalSince(start) < seconds {
+        let t = Date()
+        if let image = create(rect, 1 << 3, number, 1 << 0 | 1 << 3)?.takeRetainedValue() {
+          frames.append((image, Int(t.timeIntervalSince(start) * 1000)))
+        }
+        let spent = Date().timeIntervalSince(t)
+        if spent < 1.0 / 60 { usleep(useconds_t((1.0 / 60 - spent) * 1_000_000)) }
+      }
+      return frames
+    }
+  }
 
   func open() async throws {
     let start = e2eNowNs()

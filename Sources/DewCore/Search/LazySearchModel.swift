@@ -63,6 +63,9 @@ public final class LazySearchModel {
   public var highlightedIndex = 0
   /// Site Search: "yt" then Tab (or "yt ") searches YouTube directly.
   public private(set) var siteSearch: SiteSearch?
+  /// Counts each entry into a mode by Tab or its row (a site's search, an app's places, an agent's reply, every
+  /// command…): the bar bounces on each.
+  public private(set) var modeEntryCount = 0
   /// Bumped whenever the bar empties or rewrites the field itself (a mode entered, "/ ", an extension's keyword): the
   /// field shows `searchText` then, even when no render saw the typed text in between (keys typed faster than a frame
   /// could leave "cla" in the field after Tab opened Agents).
@@ -1391,6 +1394,7 @@ extension LazySearchModel {
     guard typed.isEmpty, omniboxExtension == nil, siteSearch == nil, filterValue == nil else { return false }
     filter = .command
     highlightedIndex = 0
+    modeEntryCount += 1
     return true
   }
 
@@ -1413,6 +1417,7 @@ extension LazySearchModel {
   /// Switches into a mode, the field emptied for what's searched there.
   public func enterMode(_ mode: LazySearchMode) {
     highlightedIndex = 0
+    modeEntryCount += 1
     switch mode {
     case .site(let site):
       siteSearch = site

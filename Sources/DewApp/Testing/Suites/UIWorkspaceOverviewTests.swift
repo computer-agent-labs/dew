@@ -104,9 +104,25 @@ extension UISuites {
 
       try await ctx.waitUntil("the column's last tile shows", timeout: 3) { E2EViewFrames.frame("sidebar.allWorkspaces", in: w) != nil }
       let tile = try ctx.unwrap(E2EViewFrames.frame("sidebar.allWorkspaces", in: w), "the All workspaces tile")
-      let shared = app.library.visibleWorkspaces.last(where: \.isSpecial).flatMap { d.e2eWorkspaceTileFrame(workspaceID: $0.id.uuidString) }
-      if let shared { ctx.expect(tile.maxY <= shared.minY + 0.5, "it is under the special workspaces' tiles", "tile \(tile) shared \(shared)") }
+      // Dew's own come last, Quick the first of them: the tile is under them, Quick's included.
+      ctx.expect(app.library.visibleWorkspaces.last?.isSpecial == true, "Dew's own are the last workspaces")
+      let special = app.library.visibleWorkspaces.last(where: \.isSpecial).flatMap { d.e2eWorkspaceTileFrame(workspaceID: $0.id.uuidString) }
+      if let special { ctx.expect(tile.maxY <= special.minY + 0.5, "it is under the special workspaces' tiles", "tile \(tile) last special \(special)") }
+      // Its box at rest, then hovered: the lid up and the clutter hopped (`ClutterBoxGlyph`).
+      ctx.log("All workspaces tile \(tile)")
+      _ = ctx.capture(w, "all-workspaces-tile-rest")
+      // A quick pass of the pointer: the box settles back as it was, no piece dipping into it.
       await E2EInput.hover(to: NSPoint(x: tile.midX, y: tile.midY), in: w)
+      await ctx.sleep(0.05)
+      await E2EInput.hover(to: NSPoint(x: tile.maxX + 60, y: tile.midY), in: w)
+      await ctx.sleep(0.3)
+      _ = ctx.capture(w, "all-workspaces-tile-quick-pass")
+      // Hovered: on its way out after 0.1 s (the lid part-way up), all out by 0.8 s.
+      await E2EInput.hover(to: NSPoint(x: tile.midX, y: tile.midY), in: w)
+      await ctx.sleep(0.1)
+      _ = ctx.capture(w, "all-workspaces-tile-opening")
+      await ctx.sleep(0.7)
+      _ = ctx.capture(w, "all-workspaces-tile-hovered")
       await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w)
       try await searchHasKeyboard(ctx, env, w)
       _ = try await shown(ctx, card(first.ws), in: w, "this workspace's card")
@@ -177,7 +193,11 @@ extension UISuites {
       let sidebar = try ctx.unwrap(E2EViewFrames.frame("sidebar", in: w), "sidebar")
       ctx.expect(corner.minX - sidebar.minX < 24 && corner.minY - sidebar.minY < 24, "in the sidebar's bottom-left corner",
                  "button \(corner) sidebar \(sidebar)")
+      ctx.log("bottom-left button \(corner)")
+      _ = ctx.capture(w, "all-workspaces-corner-rest")
       await E2EInput.hover(to: NSPoint(x: corner.midX, y: corner.midY), in: w)
+      await ctx.sleep(0.8)
+      _ = ctx.capture(w, "all-workspaces-corner-hovered")
       await E2EInput.click(at: NSPoint(x: corner.midX, y: corner.midY), in: w)
       try await searchHasKeyboard(ctx, env, w)
       app.preferences.enableWorkspaceRow = false

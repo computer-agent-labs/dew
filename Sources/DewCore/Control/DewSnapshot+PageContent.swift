@@ -218,6 +218,10 @@ public extension DewSnapshot {
           var item = Item(kind: .control, depth: c.depth, role: role, name: name(node, role: role), value: value(node),
                           states: states(node, focused: c.frame.focusedNode), onScreen: onScreen)
           if role == "link", let url = node.url, !url.isEmpty { item.url = shortURL(url, in: c.frame.url) }
+          // A drop-down list's choices, as the page script gives a <select>'s (the engine doesn't say which are disabled).
+          if let control = node.control, [12, 13].contains(control.type), !control.options.isEmpty {
+            (item.options, item.moreOptions) = Self.capped(control.options.map { Option(clip($0.text, 80)) })
+          }
           if let device = node.visibleBox, !device.isEmpty {
             let box = view.css(device)
             item.point = [box.x + box.width / 2, box.y + box.height / 2]

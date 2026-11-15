@@ -88,6 +88,8 @@ extension DewCommands {
         if (el.tagName === 'A' && el.href) item.href = el.href;
         const value = valueOf(el, role);
         if (value !== undefined) item.value = value;
+        const options = optionsOf(el, role);
+        if (options) { item.options = options.opts.map(o => o.t); if (options.more) item.moreOptions = options.more; }
         const states = statesOf(el, active);
         if (states.length) item.states = states;
         if (states.includes('disabled')) item.disabled = true;
@@ -451,7 +453,7 @@ extension DewCommands {
       } else if let list = try await dropDownList(at: point, in: browser) {
         guard progress.popupsInPage || list.drawnInPage else {
           // A native menu would wait for someone to pick from it, and isn't in the page's screenshots.
-          _ = try await evaluate(browser, "(() => { const s = document.elementFromPoint(\(point.x), \(point.y))?.closest('select'); s && s.focus(); return 1 })()")
+          _ = try await evaluate(browser, "(() => { \(Self.pageHelpers) const s = deepHit(\(point.x), \(point.y))?.closest('select'); s && s.focus(); return 1 })()")
           let options = list.options.prefix(30).map { Self.jsString($0) }.joined(separator: ", ")
           return Output("didn't click \(point.label): it's a drop-down list, and its menu would open outside the page"
                           + ((try? app.runtime.engine.canKeepPopupsInPage) == true ? " (Dew isn't in front, or the page isn't showing)" : "")
@@ -482,35 +484,44 @@ extension DewCommands {
   func pickOption(of target: String, option: String?, in browser: any BrowserHandle, page: TabSummary,
                   progress: InputProgress) async throws -> Output? {
     let want = option.map(Self.jsString) ?? "null"
-    // A ref is checked as a click's is, then found at its point.
+    // A ref is checked as a click's is, then found at its point: into frames Dew can see into (an embedded form
+    // builder's list, formsmarts.com's) and open shadow roots, as a click lands (`deepHit`).
     let find: String
+    var at: (x: Double, y: Double, label: String)?
     if target.hasPrefix("@") || DewArguments.coordinates(target) != .none {
       let point = try await point(of: target, in: browser, page: page)
-      find = "document.elementFromPoint(\(point.x), \(point.y))"
+      find = "deepHit(\(point.x), \(point.y))"
+      at = point
     } else {
       find = Self.finder(for: target)
     }
     let script = """
       (() => {
+        \(Self.pageHelpers)
         const el = \(find);
         const want = \(want);
         if (!el) return want === null ? null : { error: 'missing' };
-        \(Self.pageHelpers)
         const option = el.closest('option');
         const select = option ? option.closest('select') : el.closest('select');
+        // Where a point lands in another site's frame: the <iframe> itself, as far as Dew can see.
+        if (!select && (el.tagName === 'IFRAME' || el.tagName === 'FRAME')) return want === null ? null : { error: 'other site' };
         if (!select) return want === null ? null : { error: 'not a list' };
         if (want === null && (!option || select.multiple || select.size > 1)) return null;
         const options = [...select.options];
         let pick = option;
         if (want !== null) {
-          const text = o => o.text.replace(/\\s+/g, ' ').trim().toLowerCase(), w = want.trim().toLowerCase();
-          pick = options.find(o => o.value === want) || options.find(o => text(o) === w) || options.find(o => text(o).includes(w));
-          if (!pick) return { error: 'no option', options: options.map(o => o.text.trim()).slice(0, 50) };
+          // By value, then its text or its label (what dew snapshot shows), then part of either. A name dew snapshot cut
+          // short ("…") is matched by what's before the cut.
+          const norm = s => String(s).replace(/\\s+/g, ' ').trim().toLowerCase();
+          const names = o => [norm(o.text), norm(o.label)];
+          const w = norm(want).replace(/\\s*…$/, '');
+          pick = options.find(o => o.value === want) || options.find(o => names(o).includes(w)) || options.find(o => names(o).some(n => n.includes(w)));
+          if (!pick) return { error: 'no option', options: options.map(o => o.text.trim()).slice(0, 50), count: options.length };
         }
         if (select.matches(':disabled') || pick.matches(':disabled')) return { error: 'disabled', label: pick.text.trim() };
         if (pick.hidden || getComputedStyle(pick).display === 'none') return { error: 'hidden', label: pick.text.trim() };
         // Focus leaving closes the list if it's open, as a person's pick does.
-        if (document.activeElement === select) select.blur();
+        if (select.ownerDocument.activeElement === select) select.blur();
         select.focus();
         const changed = !pick.selected;
         if (changed) {
@@ -522,19 +533,26 @@ extension DewCommands {
                  list: Array.from(String(select.getAttribute('aria-label') || (select.labels && select.labels[0] && labelText(select.labels[0], select)) || select.name || select.id || 'the list').replace(/\\s+/g, ' ').trim()).slice(0, 60).join('') };
       })()
       """
-    // `dew select`: the list is shown before it's picked from. An option clicked is only known to be one after.
+    // `dew select`: the list is shown before it's picked from. An option clicked is only known to be one after. A ref or a
+    // point is shown from where it lands (into frames, the box offset by them); a selector or text= by what it finds.
     let list = "(() => { const el = \(find); return el && el.closest ? el.closest('select') || el : el; })()"
-    if option != nil { await showTarget(.select, find: list, in: browser, page: page) }
+    func show() async {
+      if let at { await showTarget(.select, at: at, in: browser, page: page) } else { await showTarget(.select, find: list, in: browser, page: page) }
+    }
+    if option != nil { await show() }
     try await startSettleWatch(progress)
     // Not counted as sent before: a page that doesn't answer still gets `answering`'s limit.
     guard let result = try await evaluate(browser, script) as? [String: Any] else { return nil }
     progress.started = true
-    if option == nil, result["error"] == nil { await showTarget(.select, find: list, in: browser, page: page) }
+    if option == nil, result["error"] == nil { await show() }
     switch result["error"] as? String {
     case "missing": throw Failure("nothing on the page matches \(target)")
     case "not a list": throw Failure("\(target) isn't a drop-down list (<select>)")
+    case "other site": throw Failure("\(target) is in another site's frame, where dew select can't reach")
     case "no option":
-      let options = (result["options"] as? [String] ?? []).map(Self.jsString).joined(separator: ", ")
+      let shown = result["options"] as? [String] ?? []
+      let more = ((result["count"] as? NSNumber)?.intValue ?? shown.count) - shown.count
+      let options = shown.map(Self.jsString).joined(separator: ", ") + (more > 0 ? ", and \(more) more" : "")
       throw Failure("\(target) has no option \(Self.jsString(option ?? "")); it has \(options)")
     case "disabled": throw Failure("\(Self.jsString(result["label"] as? String ?? "")) can't be picked: it's disabled")
     case "hidden": throw Failure("\(Self.jsString(result["label"] as? String ?? "")) can't be picked: the page hides it")
@@ -560,7 +578,8 @@ extension DewCommands {
   func dropDownList(at point: (x: Double, y: Double, label: String), in browser: any BrowserHandle) async throws -> DropDownList? {
     let script = """
       (() => {
-        const s = document.elementFromPoint(\(point.x), \(point.y))?.closest('select');
+        \(Self.pageHelpers)
+        const s = deepHit(\(point.x), \(point.y))?.closest('select');
         if (!s || s.multiple || s.size > 1) return null;
         return { label: s.selectedOptions[0] ? s.selectedOptions[0].text.trim() : '', options: [...s.options].map(o => o.text.trim()),
                  drawnInPage: getComputedStyle(s).appearance === 'base-select' };

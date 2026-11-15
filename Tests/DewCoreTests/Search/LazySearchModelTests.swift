@@ -180,8 +180,10 @@ final class LazySearchModelTests: XCTestCase {
   /// Tab on the empty bar lists every command; with text typed it moves the highlight or accepts the grey text.
   func testTabOnTheEmptyBarListsCommands() {
     let model = makeModel()
+    XCTAssertEqual(model.modeEntryCount, 0)
     XCTAssertTrue(model.handleTab())
     XCTAssertEqual(model.filter, .command)
+    XCTAssertEqual(model.modeEntryCount, 1, "the bar bounces on Tab into every command")
     model.stepBack()
     XCTAssertNil(model.filter, "⌫ on the empty field goes back")
 
@@ -197,11 +199,13 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(typing.tabTargetIndex, github)
     XCTAssertTrue(typing.handleTab())
     XCTAssertEqual(typing.filter, .app(id: "github", name: "GitHub"))
+    XCTAssertEqual(typing.modeEntryCount, 1, "and on Tab into an app's places")
     // Nothing to go to: Tab moves the highlight or accepts the grey text, as before.
     let plain = makeModel()
     plain.searchText = "zzqx"
     XCTAssertNil(plain.tabTargetIndex)
     XCTAssertFalse(plain.handleTab())
+    XCTAssertEqual(plain.modeEntryCount, 0, "a Tab that moves the highlight doesn't bounce")
   }
 
   /// A question or an instruction is offered to Dew Agent right under Search; two words, or a site, aren't.

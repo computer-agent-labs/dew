@@ -193,7 +193,8 @@ struct WorkspaceRowTitleView: View {
     .onHover { settingsHovered = $0 }
     // Gone from under the pointer (the settings closed with the title unhovered): no exit comes.
     .onDisappear { settingsHovered = false }
-    .dewToolTip(settingsHovered && editing == nil ? [DewToolTip("Workspace settings")] : [])
+    // Beside it, not below it over Tidy and Clear.
+    .dewToolTip(settingsHovered && editing == nil ? [DewToolTip("Workspace settings")] : [], side: .trailing)
     .accessibilityLabel("Workspace settings")
     .accessibilityIdentifier("workspaceTitle.settings")
     .e2eFrame("workspaceRow.settings")
