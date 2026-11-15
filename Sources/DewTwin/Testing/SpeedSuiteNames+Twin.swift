@@ -34,3 +34,12 @@ enum TabRowView {
   static func noteBackground(_ id: UUID) { if backgrounds != nil { backgrounds![id, default: 0] += 1 } }
   static func noteFill(_ id: UUID) { if fills != nil { fills![id, default: 0] += 1 } }
 }
+
+/// `RootView.bodies` (Shell/RootView.swift; UIRootAnimationScopeTests): how often the root re-read its state. The
+/// twin's root has no body; it counts each time it reads AppState for its shell again on a key-window change, which it
+/// does only with the old whole-root animations (`AppState.rootAnimationsWhole`, `TwinRootView.observeState`). Scoped
+/// (the default), a key change fades the dim, the stoplights and the toast layer in Core Animation and the count stays 0.
+@MainActor enum RootView {
+  static var bodies = 0
+  static func noteBody() { bodies &+= 1 }
+}
