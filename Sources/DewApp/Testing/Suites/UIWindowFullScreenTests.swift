@@ -715,7 +715,8 @@ extension UISuites {
           let element = queue.removeFirst()
           seen += 1
           if element === button { return true }
-          guard let frame = element.accessibilityFrame?(), NSPointInRect(centre, frame) else { continue }
+          // A container that reports no frame (SwiftUI overlays can) is still walked into.
+          if let frame = element.accessibilityFrame?(), !frame.isEmpty, !NSPointInRect(centre, frame) { continue }
           queue += ((element.accessibilityChildren?() ?? nil) ?? []).map { $0 as AnyObject }
         }
         return false
