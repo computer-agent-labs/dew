@@ -940,14 +940,6 @@ final class RealWorldSuites: E2ESuiteProvider {
 }
 
 
-extension E2EContext {
-  func attachJSON(_ object: Any, name: String, allowedWhenPrivate: Bool = false) {
-    if let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]) {
-      attach(data, name: name, allowedWhenPrivate: allowedWhenPrivate)
-    }
-  }
-}
-
 extension RealWorldSuites {
   /// `image` drawn `width` pixels wide (a frame strip's frames).
   static func scaled(_ image: CGImage, width: Int) -> CGImage? {
