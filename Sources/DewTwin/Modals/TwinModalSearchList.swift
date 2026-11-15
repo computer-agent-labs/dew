@@ -1098,7 +1098,7 @@ final class TwinSpinner: NSView {
     wantsLayer = true
     fill.wantsLayer = true
     if #available(macOS 26, *), LiquidGlass.isAvailable {
-      let view = NSGlassEffectView()
+      let view = TwinGlassView()
       view.contentView = fill
       addSubview(view)
       glass = view

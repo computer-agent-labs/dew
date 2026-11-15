@@ -798,8 +798,11 @@ final class TwinWorkspaceRowView: NSView {
       self.dark = dark
       let appearance = effectiveAppearance
       if let glassOpacity, #available(macOS 26, *) {
-        let view = (glass as? NSGlassEffectView) ?? {
-          let view = NSGlassEffectView()
+        let view = (glass as? TwinGlassView) ?? {
+          let view = TwinGlassView()
+          #if DEW_MAX_GLASS
+          view.overDesktop = true   // on the frame: clear over wallpaper glass
+          #endif
           view.contentView = glassFill
           addSubview(view)
           glass = view

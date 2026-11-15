@@ -71,6 +71,11 @@ final class TwinRootView: NSView {
   /// ~55-61 root layouts per 5 s "for TabLiveState.loadState.setter" while a page loads).
   private var state: ShellState
   private var presence: Presence
+  #if DEW_MAX_GLASS
+  /// The max glass twin's wallpaper glass (`--dew-glass=own`): the desktop picture under everything, the window opaque
+  /// over it (today's RootView: `MaxGlassWallpaperBackground`, first in its stack).
+  private var maxGlassWallpaper: MaxGlassWallpaperView?
+  #endif
 
   init(app: AppState) {
     self.app = app
@@ -100,6 +105,9 @@ final class TwinRootView: NSView {
     super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
     TwinRootView.announceOnce()
     wantsLayer = true
+    #if DEW_MAX_GLASS
+    installMaxGlassWallpaper()
+    #endif
     addSubview(frameBackground)
     addSubview(incognitoOutline)
     addSubview(cardShadow)
@@ -194,7 +202,12 @@ final class TwinRootView: NSView {
       if standInDesktop == nil {
         let view = TwinStandInDesktop()
         view.frame = bounds
+        #if DEW_MAX_GLASS
+        // Over the wallpaper glass's picture, as in today's stack (the picture first, the stand-in in the shell).
+        addSubview(view, positioned: maxGlassWallpaper == nil ? .below : .above, relativeTo: maxGlassWallpaper)
+        #else
         addSubview(view, positioned: .below, relativeTo: nil)
+        #endif
         standInDesktop = view
       }
     } else if let view = standInDesktop {
@@ -205,7 +218,12 @@ final class TwinRootView: NSView {
       if setupDesktop == nil {
         let view = TwinSetupStandInDesktop()
         view.frame = bounds
+        #if DEW_MAX_GLASS
+        // Over the wallpaper glass's picture, as in today's stack (the picture first, the stand-in in the shell).
+        addSubview(view, positioned: maxGlassWallpaper == nil ? .below : .above, relativeTo: maxGlassWallpaper)
+        #else
         addSubview(view, positioned: .below, relativeTo: nil)
+        #endif
         setupDesktop = view
       }
     } else if let view = setupDesktop {
@@ -265,10 +283,42 @@ final class TwinRootView: NSView {
     SidebarCellCounters.rootLayouts += 1
     SidebarCellCounters.rootLayoutMs += ms
     SwitchCost.add("layout.root", ms: ms)
+    #if DEW_MAX_GLASS
+    MaxGlassCloseTrace.layout(ms: ms)
+    #endif
     LaunchMarks.rootLaidOut()
     // RootHostingView.layout's: each pass up to the window's first frame, with its size (UILaunchFrameTests).
     (window as? MainWindow)?.noteRootLayoutToFirstFrame(size: bounds.size, ms: ms)
   }
+
+  #if DEW_MAX_GLASS
+  /// The max glass twin's `opaquecontent` measuring switch: the root says it covers the window, so AppKit paints no window
+  /// background behind it (`MaxGlassWallpaperView.contentOpaque`; today's `RootHostingView`).
+  override var isOpaque: Bool { MaxGlassWallpaperView.contentOpaque || super.isOpaque }
+
+  /// Today's RootView under `--dew-glass=own`: the desktop picture under everything (`MaxGlassWallpaperView`, which makes
+  /// the window opaque over it, or see-through with live glass when the desktop can't be drawn); the window's glass views
+  /// hear when that changes (`TwinMaxGlass.backingDidChange`, today's `maxGlassWallpaperWindow`); and the plain backdrop
+  /// (⌃⌥⌘G, `--dew-glass-backdrop=plain`) is Dew's own solid frame (`AppState.forcesSolidFrame`).
+  private func installMaxGlassWallpaper() {
+    guard MaxGlass.mode == .own else { return }
+    let wallpaper = MaxGlassWallpaperView(frame: bounds)
+    wallpaper.onBacked = { [weak self] _ in
+      guard let window = self?.window else { return }
+      NotificationCenter.default.post(name: TwinMaxGlass.backingDidChange, object: window)
+    }
+    addSubview(wallpaper)
+    maxGlassWallpaper = wallpaper
+    // A selector observer: the notification centre drops it when the view goes.
+    NotificationCenter.default.addObserver(self, selector: #selector(maxGlassBackdropChanged), name: MaxGlassBackdrop.didChange,
+                                           object: nil)
+    maxGlassBackdropChanged()
+  }
+
+  @objc private func maxGlassBackdropChanged() {
+    app.forcesSolidFrame = MaxGlassBackdrop.shared.backdrop == .plain
+  }
+  #endif
 
   /// While the first layout is timed (`DEW_LAUNCH_MARKS=1`): each step of `layoutShell` says what it took.
   private var timesSteps = false
@@ -294,6 +344,9 @@ final class TwinRootView: NSView {
     geometry = geo
     standInDesktop?.frame = bounds
     setupDesktop?.frame = bounds
+    #if DEW_MAX_GLASS
+    maxGlassWallpaper?.frame = bounds
+    #endif
     frameBackground.frame = bounds
     // RootView's `focusGlass`: Magic + focus mode, not incognito, the sidebar and the top bar hidden.
     let focusGlass = state.focusMode && state.colorScheme == .magic && !state.incognito

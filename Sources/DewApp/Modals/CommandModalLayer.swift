@@ -183,6 +183,15 @@ private struct ModalPanelShadow: ViewModifier {
 final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
   var receivesEvents: () -> Bool = { false }
 
+  #if DEW_MAX_GLASS
+  /// The max glass twin's `modalopaque` measuring switch: the bar's host reports itself opaque, so a close's redraw stops
+  /// at it instead of reaching the window frame. Its layer stays non-opaque, so nothing turns black.
+  override var isOpaque: Bool {
+    MaxGlass.tests.contains("modalopaque") || (MaxGlassWallpaperView.windowOpaque && !MaxGlass.tests.contains("nomodalopaque"))
+      || super.isOpaque
+  }
+  #endif
+
   /// Layout passes of the modal layer's host and their main-thread time (perf harness, E2E counters).
   static var layouts = 0
   static var layoutMs = 0.0

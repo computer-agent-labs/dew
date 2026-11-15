@@ -1240,7 +1240,7 @@ final class TwinExtensionPopoverCard: NSView {
     glassHost.wantsLayer = true
     glassHost.layer?.mask = glassMask
     if #available(macOS 26, *) {
-      let view = NSGlassEffectView()
+      let view = TwinGlassView()
       glassHost.addSubview(view)
       glass = view
     }
@@ -1333,7 +1333,7 @@ final class TwinExtensionPopoverCard: NSView {
     fill.path = path
     if let glass {
       glass.frame = bounds
-      if #available(macOS 26, *) { (glass as? NSGlassEffectView)?.cornerRadius = TwinExtensionPopoverLayout.cornerRadius }
+      if #available(macOS 26, *) { (glass as? TwinGlassView)?.cornerRadius = TwinExtensionPopoverLayout.cornerRadius }
       let opacity = look.colors.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
       fill.fillColor = look.colors.background.opacity(opacity).cgColor(in: appearance)
     } else {

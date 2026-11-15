@@ -110,10 +110,13 @@ final class TwinFrameBackground: NSView {
   /// (`TwinThemeFrameFill`, which reads the palette): on a change of the palette or the appearance, not in layout.
   private func arrange() {
     if look.glassFrame, !Self.bare, #available(macOS 26, *) {
-      if !(glass is NSGlassEffectView) {
+      if !(glass is TwinGlassView) {
         glass?.removeFromSuperview()
         fill.removeFromSuperview()
-        let glassView = NSGlassEffectView()
+        let glassView = TwinGlassView()
+        #if DEW_MAX_GLASS
+        glassView.overDesktop = true   // the frame sits right on the desktop (today's RootView)
+        #endif
         glassContent.addSubview(fill)
         glassView.contentView = glassContent
         addSubview(glassView, positioned: .above, relativeTo: focusGlassView)
@@ -138,7 +141,7 @@ final class TwinFrameBackground: NSView {
     laidSize = bounds.size
     let look = look
     let dark = ColorMath.isDark(effectiveAppearance)
-    if #available(macOS 26, *), let glassView = glass as? NSGlassEffectView {
+    if #available(macOS 26, *), let glassView = glass as? TwinGlassView {
       glassView.frame = bounds
       glassView.cornerRadius = cornerRadius
       glassContent.frame = glassView.bounds
@@ -181,11 +184,14 @@ final class TwinFrameBackground: NSView {
       if focusGlass { TwinStub.notBuilt("focus glass before macOS 26") }
       return
     }
-    let view: NSGlassEffectView
-    if let existing = focusGlassView as? NSGlassEffectView {
+    let view: TwinGlassView
+    if let existing = focusGlassView as? TwinGlassView {
       view = existing
     } else {
-      view = NSGlassEffectView()
+      view = TwinGlassView()
+      #if DEW_MAX_GLASS
+      view.overDesktop = true   // the frame's focus glass: right on the desktop too
+      #endif
       view.wantsLayer = true  // its layer is nil until it's in a layer tree; the fade below sets that layer's opacity
       view.contentView = focusAccent
       view.alphaValue = 0

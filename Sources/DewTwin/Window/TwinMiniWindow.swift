@@ -429,7 +429,7 @@ final class TwinMiniWindowBackground: NSView {
     wantsLayer = true
     fill.wantsLayer = true
     if #available(macOS 26, *), LiquidGlass.isAvailable {
-      let view = NSGlassEffectView()
+      let view = TwinGlassView()
       view.contentView = fill
       addSubview(view)
       glass = view
@@ -474,7 +474,7 @@ final class TwinMiniWindowBackground: NSView {
     let appearance = effectiveAppearance
     standIn?.frame = bounds
     glass?.frame = bounds
-    if #available(macOS 26, *), let view = glass as? NSGlassEffectView {
+    if #available(macOS 26, *), let view = glass as? TwinGlassView {
       view.cornerRadius = cornerRadius
       fill.frame = view.bounds
       fill.alphaValue = Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))

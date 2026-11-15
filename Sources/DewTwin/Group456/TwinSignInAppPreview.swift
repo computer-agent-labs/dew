@@ -1257,7 +1257,7 @@ final class TwinPreviewGlassPane: NSView {
     addSubview(shadowView)
     fill.wantsLayer = true
     if glass, #available(macOS 26, *) {
-      let view = NSGlassEffectView()
+      let view = TwinGlassView()
       view.contentView = fill
       addSubview(view)
       self.glass = view
@@ -1316,7 +1316,7 @@ final class TwinPreviewGlassPane: NSView {
     } else {
       shadowLayer.shadowOpacity = 0
     }
-    if #available(macOS 26, *), let glass = glass as? NSGlassEffectView {
+    if #available(macOS 26, *), let glass = glass as? TwinGlassView {
       glass.frame = bounds
       glass.cornerRadius = radius
     }

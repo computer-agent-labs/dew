@@ -280,7 +280,7 @@ final class TwinShellModalLayer: NSView {
 /// page, black 10 % over it, on the shrunk card, shrinking onto it from a gutter bigger on the Peek's spring.
 @MainActor
 final class TwinPeekBlur: NSView {
-  private let blur = NSVisualEffectView()
+  private let blur = TwinMaterialView()
   private let dim = NSView()
   private var shrunk = false
 

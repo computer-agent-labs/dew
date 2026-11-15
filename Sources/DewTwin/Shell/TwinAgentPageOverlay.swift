@@ -564,7 +564,7 @@ final class TwinAgentGlass: NSView {
     wantsLayer = true
     fill.wantsLayer = true
     if #available(macOS 26, *), LiquidGlass.isAvailable, !still {
-      let view = NSGlassEffectView()
+      let view = TwinGlassView()
       view.contentView = fill
       addSubview(view)
       glass = view
@@ -596,7 +596,7 @@ final class TwinAgentGlass: NSView {
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     let background = background.cgColor(in: appearance)
-    if #available(macOS 26, *), let glass = glass as? NSGlassEffectView {
+    if #available(macOS 26, *), let glass = glass as? TwinGlassView {
       glass.frame = bounds
       glass.cornerRadius = cornerRadius
       fill.layer?.backgroundColor = background

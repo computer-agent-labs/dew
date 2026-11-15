@@ -31,7 +31,10 @@ struct TwinPaletteColors: Equatable {
 
   /// `Palette.frameGlassFillOpacity(dark:)`.
   @MainActor func frameGlassFillOpacity(dark: Bool) -> Double {
-    incognito ? InkGlass.glassFillOpacity : min(1, Palette.glassFillOpacity(dark: dark) + frameGlassBoost)
+    #if DEW_MAX_GLASS
+    if !incognito, let fill = MaxGlass.fill { return fill.opacity(dark: dark) }
+    #endif
+    return incognito ? InkGlass.glassFillOpacity : min(1, Palette.glassFillOpacity(dark: dark) + frameGlassBoost)
   }
 
   /// Follows `palette()`'s colours: `apply` gets the new copy each time one of them changes (not at the start: the view

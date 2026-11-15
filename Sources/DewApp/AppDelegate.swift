@@ -67,6 +67,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     LaunchMarks.stepTotals("atDidFinish")
     PowerOffQuit.install()   // after AppKit's own quit handler, which it wraps
     LaunchMarks.mark("app.powerOffInstalled")
+    #if DEW_MAX_GLASS
+    MaxGlass.log(MaxGlass.arm)   // the "max glass" twin's arm, for every perf result (MaxGlass.swift)
+    if MaxGlass.strict, MaxGlass.fellBack {
+      MaxGlass.log("VOID: our glass was asked for, and this macOS draws Apple's (unsupported)")
+      fflush(stderr)
+      _exit(78)
+    }
+    if MaxGlass.mode == .own { installMaxGlassBackdropKey() }
+    // The desktop picture of each screen a window will open on, glazed off the main thread before the first window: the
+    // saved frames, read as `openAccountData` will (`MainWindowController.frameKey`, `BrowserWindows.savedWindowsKey`).
+    let early = accountData.map(AccountDataWiring.accountDefaults) ?? Self.profileDefaults(options)
+    let frames = ([early.string(forKey: MainWindowController.frameKey)].compactMap { $0 }
+      + BrowserWindows.savedWindows(in: early).map(\.frame)).map(NSRectFromString).filter { !$0.isEmpty }
+    // In the look the theme will give the window (`Palette.resolvedColorScheme`), not only the Mac's.
+    let systemIsDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    MaxGlassWallpaper.prewarm(windowFrames: frames, looks: MaxGlassWallpaper.launchLooks(defaults: early, systemIsDark: systemIsDark))
+    if MaxGlassCloseTrace.enabled {
+      // Every key's timestamp, so a close's line starts at the Esc that caused it (`MaxGlassCloseTrace`).
+      _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        nonisolated(unsafe) let e = event
+        MainActor.assumeIsolated { MaxGlassCloseTrace.key(e) }
+        return event
+      }
+    }
+    #endif
+    MaxGlassCensus.startIfAsked()
     _ = DewFont.registerBundledFonts()
     LaunchMarks.mark("app.fontsRegistered")
     do {
@@ -1050,3 +1076,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 private final class SidePanelWindowBox {
   weak var value: AppState?
 }
+
+#if DEW_MAX_GLASS
+extension AppDelegate {
+  /// The max glass lab: ⌃⌥⌘G cycles the frame's backdrop (wallpaper, live, plain) while Dew runs, to
+  /// compare them by eye; a toast names the one now showing and what it measured.
+  func installMaxGlassBackdropKey() {
+    _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      nonisolated(unsafe) let e = event
+      let handled = MainActor.assumeIsolated { () -> Bool in
+        guard e.modifierFlags.intersection([.control, .option, .command, .shift]) == [.control, .option, .command],
+              e.charactersIgnoringModifiers?.lowercased() == "g" else { return false }
+        if e.isARepeat { return true }
+        MaxGlassBackdrop.shared.next()
+        // What the active window really shows now: its proof line, written as it redrew for the switch.
+        // No line yet (no window, or it hasn't drawn): the backdrop asked for.
+        let shown = self?.appState?.activeApp.window.flatMap { MaxGlassWallpaperView.shown[$0.windowNumber] }
+        let shows = shown?.shows ?? MaxGlassBackdrop.shared.backdrop.rawValue
+        let (title, kind): (String, MaxGlass.Backdrop?) = switch shows {
+        case "apple": ("Glass: Apple's Liquid Glass", .apple)
+        case "wallpaper": ("Glass: desktop picture", .wallpaper)
+        case "plain": ("Glass: plain frame", .plain)
+        case "solid": ("Glass: solid", nil)
+        default: ("Glass: live", .live)
+        }
+        // Why, then speed, then the watts (speed matters most).
+        let measured = kind.map { [MaxGlassBackdrop.speed($0), "\(MaxGlassBackdrop.watts($0)) moving page (Apple 9.9 W)"] } ?? []
+        let detail = ([shown?.brief ?? ""] + measured).filter { !$0.isEmpty }.joined(separator: " · ")
+        _ = self?.appState?.activeApp.toasts.post(Toast(title: title, text: detail, icon: "square.on.square",
+                                                        keys: ["control", "option", "command", "g"], keysLabel: "Next"))
+        return true
+      }
+      return handled ? nil : event
+    }
+  }
+}
+#endif

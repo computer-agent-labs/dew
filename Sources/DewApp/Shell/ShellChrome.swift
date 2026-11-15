@@ -250,7 +250,22 @@ struct VisualEffectBackground: NSViewRepresentable {
   var blending: NSVisualEffectView.BlendingMode = .withinWindow
   /// Rounded corners (a mask image: SwiftUI's clip shapes don't clip a native view).
   var cornerRadius: CGFloat = 0
-  func makeNSView(context: Context) -> NSVisualEffectView {
+  #if DEW_MAX_GLASS
+  // The max glass twin (MaxGlass.swift): our material for the two Dew uses, unless the arm keeps Apple's.
+  func makeNSView(context: Context) -> NSView {
+    let own: MaxGlassMaterial? = switch material { case .fullScreenUI: .fullScreenUI; case .popover: .popover; default: nil }
+    guard MaxGlass.drawsOwnMaterials, let own else { return makeSystemView() }
+    let view = MaxGlassMaterialView(material: own, behindWindow: blending == .behindWindow)
+    view.outline = .rect(radius: cornerRadius, continuous: false)
+    return view
+  }
+  func updateNSView(_ nsView: NSView, context: Context) {}
+  #else
+  func makeNSView(context: Context) -> NSVisualEffectView { makeSystemView() }
+  func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+  #endif
+
+  private func makeSystemView() -> NSVisualEffectView {
     let v = NSVisualEffectView()
     v.material = material
     v.blendingMode = blending
@@ -258,7 +273,6 @@ struct VisualEffectBackground: NSViewRepresentable {
     if cornerRadius > 0 { v.maskImage = Self.roundedMask(cornerRadius) }
     return v
   }
-  func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 
   /// A stretchable rounded rectangle: only its corners keep their size.
   static func roundedMask(_ radius: CGFloat) -> NSImage {
@@ -834,11 +848,28 @@ struct PeekBlurView: NSViewRepresentable {
   func makeNSView(context: Context) -> NSView {
     let view = NSView()
     view.wantsLayer = true
+    #if DEW_MAX_GLASS
+    // The max glass twin (MaxGlass.swift): our material, rounded by its layer, unless the arm keeps Apple's.
+    let blur: NSView
+    if MaxGlass.drawsOwnMaterials {
+      let own = MaxGlassMaterialView(material: .fullScreenUI)
+      own.outline = .rect(radius: cornerRadius, continuous: false)
+      blur = own
+    } else {
+      let system = NSVisualEffectView()
+      system.material = .fullScreenUI
+      system.blendingMode = .withinWindow
+      system.state = .followsWindowActiveState
+      system.maskImage = VisualEffectBackground.roundedMask(cornerRadius)
+      blur = system
+    }
+    #else
     let blur = NSVisualEffectView()
     blur.material = .fullScreenUI
     blur.blendingMode = .withinWindow
     blur.state = .followsWindowActiveState
     blur.maskImage = VisualEffectBackground.roundedMask(cornerRadius)
+    #endif
     blur.alphaValue = Self.blurStrength
     blur.autoresizingMask = [.width, .height]
     let dim = NSView()

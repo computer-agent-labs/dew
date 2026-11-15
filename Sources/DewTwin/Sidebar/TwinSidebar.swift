@@ -79,12 +79,20 @@ final class TwinSidebar: NSView {
     parkWork?.cancel()
     parkWork = nil
     guard parked else {
+      #if DEW_MAX_GLASS
+      // Every glass in the sidebar turns its backdrop on now, before the slide in (today's `maxGlassParked`).
+      if isParked { isParked = false; NotificationCenter.default.post(name: TwinMaxGlass.parkingDidChange, object: self) }
+      #endif
       isParked = false
       return
     }
     let work = DispatchWorkItem { [weak self] in
       guard let self, !self.wasShown else { return }
       self.isParked = true
+      #if DEW_MAX_GLASS
+      // Every glass in the parked sidebar turns its backdrop off (`TwinMaxGlassView`, today's `maxGlassParked`).
+      NotificationCenter.default.post(name: TwinMaxGlass.parkingDidChange, object: self)
+      #endif
       if let window = self.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: self) {
         window.makeFirstResponder(nil)
       }

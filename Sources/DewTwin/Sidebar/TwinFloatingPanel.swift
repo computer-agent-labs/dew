@@ -37,8 +37,8 @@ final class TwinFloatingPanel: NSView {
     let appearance = effectiveAppearance
     let palette = app.palette
     if palette.glassFrame, #available(macOS 26, *) {
-      if !(glass is NSGlassEffectView) {
-        let view = NSGlassEffectView()
+      if !(glass is TwinGlassView) {
+        let view = TwinGlassView()
         fill.removeFromSuperview()
         view.contentView = fill
         addSubview(view, positioned: .below, relativeTo: nil)
@@ -65,7 +65,7 @@ final class TwinFloatingPanel: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    if #available(macOS 26, *), let view = glass as? NSGlassEffectView {
+    if #available(macOS 26, *), let view = glass as? TwinGlassView {
       view.frame = bounds
       view.cornerRadius = cornerRadius
       fill.frame = view.bounds

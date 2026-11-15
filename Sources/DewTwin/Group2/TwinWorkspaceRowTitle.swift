@@ -604,8 +604,11 @@ final class TwinWorkspaceRowTitle: NSView {
       let appearance = effectiveAppearance
       if self.dark != dark { self.dark = dark; needsLayout = true }
       if let glassOpacity, #available(macOS 26, *) {
-        let view = (glass as? NSGlassEffectView) ?? {
-          let view = NSGlassEffectView()
+        let view = (glass as? TwinGlassView) ?? {
+          let view = TwinGlassView()
+          #if DEW_MAX_GLASS
+          view.overDesktop = true   // on the frame: clear over wallpaper glass
+          #endif
           view.contentView = glassFill
           motion.addSubview(view)
           glass = view
