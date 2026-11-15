@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// A page's favicon (TabRowView.swift's `TabFaviconView`, on a layer): the engine's favicon, else the page's favicon URL's,
-/// else Google's S2 service for the site (`FaviconLoader.rowIcon`); a private page asks no server. While it's still looked
+/// else Google's S2 service for the site (`FaviconLoader.rowImage`); a private page asks no server. While it's still looked
 /// for, `app.fill` at 10 % (`FaviconPlaceholder`); with none (one of Dew's pages, or a site without one), the Dew mark of
 /// the picked app icon (`DewMarkImage`, `TwinDewMark`) in the surface's Light or Dark look. Clipped to a 3.2 pt continuous corner. A
 /// see-through black or white icon on a surface of its own lightness sits on a faint plate 1.5 pt bigger
@@ -62,9 +62,10 @@ final class TwinFavicon: NSView {
   private struct Shown: Equatable {
     /// The page's icon (the engine's, else the loader's), once there is one.
     var image: NSImage?
-    /// A Dew page (`BrowserTab.isInternal`): Dew's logo in the accent.
-    var isInternal = false
-    var accent = NSColor.clear
+    /// Still looked for: the quiet placeholder, not the Dew mark (this era's loader says only whether it has one).
+    var loading = false
+    /// The picked app icon, whose Dew mark shows when there's no icon (read only then).
+    var markPick: String?
 
     init() {}
 
@@ -72,10 +73,7 @@ final class TwinFavicon: NSView {
       guard let tab else { return }
       image = FaviconLoader.shared.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
                                             isPrivate: tab.isPrivatePage)
-      if image == nil {
-        isInternal = BrowserTab.isInternal(tab.url)
-        if isInternal { accent = app.palette.accent }
-      }
+      if image == nil { markPick = TwinDewMark.pick }
     }
   }
 
@@ -110,59 +108,67 @@ final class TwinFavicon: NSView {
     super.layout()
     let scale = window?.backingScaleFactor ?? 2
     let box = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
-    plate.isHidden = true
     let shown = self.shown
+    // Each layer property is set only when it's new: a layout with nothing new (the row laid out again around it) sends
+    // the commit no picture or colour of its.
+    var plateColor: CGColor?
     if let image = shown.image {
-      if let color = TwinFaviconInk.of(image)?.plate(onDark: ColorMath.isDark(effectiveAppearance)) {
-        plate.isHidden = false
-        plate.frame = box.insetBy(dx: -1.5, dy: -1.5)
-        plate.cornerRadius = cornerRadius + 1.5
-        plate.backgroundColor = color.cgColor
-      }
-      let contents: Any?
-      if saturation == 1 {
-        contents = image.layerContents(forContentsScale: scale)
-      } else {
-        contents = saturated(image, key: "image", scale: scale)
-      }
-      setContents(contents)
-      imageLayer.contentsScale = scale
-      imageLayer.frame = box
-      imageLayer.cornerRadius = cornerRadius
-      imageLayer.opacity = 1
-      imageLayer.contentsGravity = .resize
-    } else if shown.isInternal {
-      let logo = DewImage.nsImage(named: DewSymbol.dewLogoFill.rawValue)
-      let accent = shown.accent
-      var contents: CGImage?
-      if let logo {
-        if saturation == 1 {
-          contents = tinted(logo, accent)
-        } else {
-          let key = "logo \(accent) \(effectiveAppearance.name.rawValue)"
-          contents = saturated(nil, key: key, scale: scale, make: { self.tinted(logo, accent) })
-        }
-      }
-      setContents(contents)
-      imageLayer.frame = box.insetBy(dx: 0.5, dy: 0.5)
-      imageLayer.cornerRadius = 0
-      imageLayer.opacity = 1
-      imageLayer.contentsGravity = .resizeAspect
-    } else {
+      plateColor = TwinFaviconInk.of(image)?.plate(onDark: ColorMath.isDark(effectiveAppearance))?.cgColor
+      setContents(saturation == 1 ? layerContents(of: image, scale: scale) : saturated(image, key: "image", scale: scale))
+      if imageLayer.contentsScale != scale { imageLayer.contentsScale = scale }
+      placeImage(box, cornerRadius: cornerRadius, opacity: 1, gravity: .resize)
+    } else if shown.loading {
       let symbol = TwinSymbols.image("app.fill", pointSize: size, color: .labelColor, appearance: effectiveAppearance, scale: scale)
       // Grey: no saturation to change.
       setContents(symbol?.image)
-      imageLayer.frame = box
-      imageLayer.cornerRadius = 0
-      imageLayer.opacity = 0.1
-      imageLayer.contentsGravity = .resize
+      placeImage(box, cornerRadius: 0, opacity: 0.1, gravity: .resize)
+    } else {
+      // The Dew mark: its own art, no corner and no plate (`DewMarkImage(size:)`).
+      let appearance = effectiveAppearance
+      let pick = shown.markPick ?? TwinDewMark.pick
+      let mark = TwinDewMark.image(points: size, icon: pick, appearance: appearance, scale: scale)
+      if saturation == 1 {
+        setContents(mark)
+      } else {
+        let key = "mark \(pick) \(size) \(appearance.name.rawValue)"
+        setContents(saturated(nil, key: key, scale: scale, make: { mark }))
+      }
+      if imageLayer.contentsScale != scale { imageLayer.contentsScale = scale }
+      placeImage(box, cornerRadius: 0, opacity: 1, gravity: .resize)
     }
+    if let plateColor {
+      let frame = box.insetBy(dx: -1.5, dy: -1.5)
+      if plate.frame != frame { plate.frame = frame }
+      if plate.cornerRadius != cornerRadius + 1.5 { plate.cornerRadius = cornerRadius + 1.5 }
+      if plate.backgroundColor != plateColor { plate.backgroundColor = plateColor }
+    }
+    if plate.isHidden != (plateColor == nil) { plate.isHidden = plateColor == nil }
   }
 
-  /// The picture in, eased as a cross-fade when the saturation just changed on an animation.
+  private func placeImage(_ frame: CGRect, cornerRadius: CGFloat, opacity: Float, gravity: CALayerContentsGravity) {
+    if imageLayer.frame != frame { imageLayer.frame = frame }
+    if imageLayer.cornerRadius != cornerRadius { imageLayer.cornerRadius = cornerRadius }
+    if imageLayer.opacity != opacity { imageLayer.opacity = opacity }
+    if imageLayer.contentsGravity != gravity { imageLayer.contentsGravity = gravity }
+  }
+
+  /// The icon's layer contents at `scale`, kept for the same image: `layerContents(forContentsScale:)` may hand back a new
+  /// object each time, and new contents are prepared and copied again in the commit.
+  private var layerContentsCache: (image: NSImage, scale: CGFloat, contents: Any?)?
+
+  private func layerContents(of image: NSImage, scale: CGFloat) -> Any? {
+    if let cache = layerContentsCache, cache.image === image, cache.scale == scale { return cache.contents }
+    let contents = image.layerContents(forContentsScale: scale)
+    layerContentsCache = (image, scale, contents)
+    return contents
+  }
+
+  /// The picture in (only when it's a different one), eased as a cross-fade when the saturation just changed on an
+  /// animation.
   private func setContents(_ contents: Any?) {
     let motion = saturationMotion
     saturationMotion = nil
+    guard (imageLayer.contents as AnyObject?) !== (contents as AnyObject?) else { return }
     guard let motion, imageLayer.contents != nil, let contents else {
       imageLayer.contents = contents
       return
@@ -216,22 +222,6 @@ final class TwinFavicon: NSView {
 
   private static func linear(_ v: Float) -> Float { v > 0.04045 ? powf((v + 0.055) / 1.055, 2.4) : v / 12.92 }
   private static func encoded(_ v: Float) -> Float { v > 0.0031308 ? 1.055 * powf(v, 1 / 2.4) - 0.055 : v * 12.92 }
-
-  private func tinted(_ image: NSImage, _ color: NSColor) -> CGImage? {
-    let size = NSSize(width: self.size, height: self.size)
-    let scale = window?.backingScaleFactor ?? 2
-    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
-                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-                                     bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
-    rep.size = size
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    effectiveAppearance.performAsCurrentDrawingAppearance {
-      TwinTint.draw(image, in: NSRect(origin: .zero, size: size), color: color)
-    }
-    NSGraphicsContext.restoreGraphicsState()
-    return rep.cgImage
-  }
 }
 
 /// `FaviconLoader.RowIcon` and `rowIcon` (the Dew mark's API, which the AppKit app's rows call), over this era's
