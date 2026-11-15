@@ -172,7 +172,7 @@ extension UISuites {
       // Beyond the ECB's: a pegged currency, a central bank's and HMRC's month, each naming its source in the ⓘ's credit.
       for (text, name, cites) in [("100 usd in aed", "peg", "Central Bank of the UAE's peg of 3.6725 AED to the US dollar"),
                                   ("10000 kzt in usd", "central-bank", "the National Bank of Kazakhstan, "),
-                                  ("1000 twd in usd", "monthly", "Contains public sector information licensed under the [Open Government Licence v3.0](")] {
+                                  ("1000 twd in usd", "monthly", "Contains public sector information licensed under the Open Government Licence v3.0")] {
         system.env.modals.dismiss()
         try await ctx.waitUntil("closed", timeout: 3) { system.currentLazySearchModel == nil }
         for toast in app.toasts.toasts { app.toasts.dismiss(id: toast.id) }

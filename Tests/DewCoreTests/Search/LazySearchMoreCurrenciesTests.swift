@@ -45,21 +45,23 @@ final class LazySearchMoreCurrenciesTests: XCTestCase {
     }
   }
 
+  /// The credit's links as the ⓘ shows them: each one's words and address.
+  func shownLinks(_ answer: LazySearchLocalAnswer?) -> [String] {
+    let text = LazySearchLocalAnswer.creditText(answer?.credit ?? "", links: answer?.creditLinks ?? [])
+    return text.runs.compactMap { run in run.link.map { "\(String(text[run.range].characters)) → \($0.absoluteString)" } }
+  }
+
   func testTheServersWordsAreLiteralAndOnlyAWebLicenceIsLinked() throws {
     var odd = rates
-    odd.sources?["hmrc"]?.name = "HMRC's [rates](https://example.com) at www.example.com"
+    odd.sources?["hmrc"]?.name = "HMRC's [rates](https://example.com) at www.example.com and https://bücher.example/ü"
     odd.sources?["hmrc"]?.notice = "Contains *public* information licensed under the Open Government Licence v3.0."
-    let credit = try XCTUnwrap(answer("1000 twd in usd", rates: odd)?.credit)
-    let shown = LazySearchLocalAnswer.creditText(credit, links: answer("1000 twd in usd", rates: odd)?.creditLinks ?? [])
-    XCTAssertEqual(String(shown.characters), "Rates from HMRC's [rates](https://example.com) at www.example.com, November 1, "
-                   + "2026. Contains *public* information licensed under the Open Government Licence v3.0")
-    XCTAssertEqual(shown.runs.compactMap(\.link).map(\.absoluteString),
-                   ["https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"], "only the licence is a link")
+    let shown = answer("1000 twd in usd", rates: odd)
+    XCTAssertEqual(shown?.credit, "Rates from HMRC's [rates](https://example.com) at www.example.com and "
+                   + "https://bücher.example/ü, November 1, 2026. Contains *public* information licensed under the Open "
+                   + "Government Licence v3.0", "the words as they are")
+    XCTAssertEqual(shownLinks(shown), ["Open Government Licence v3.0 → https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"], "only the licence is a link")
     odd.sources?["hmrc"]?.licenseURL = "javascript:alert(1)"
-    let script = try XCTUnwrap(answer("1000 twd in usd", rates: odd)?.credit)
-    XCTAssertFalse(script.contains("javascript"), "a web address only")
-    let scriptLinks = answer("1000 twd in usd", rates: odd)?.creditLinks ?? []
-    XCTAssertTrue(LazySearchLocalAnswer.creditText(script, links: scriptLinks).runs.allSatisfy { $0.link == nil }, "no link at all")
+    XCTAssertEqual(shownLinks(answer("1000 twd in usd", rates: odd)), [], "a web address only")
   }
 
   func testAPegToTheDollarCitesItsPegAndTheECB() throws {
@@ -83,11 +85,11 @@ final class LazySearchMoreCurrenciesTests: XCTestCase {
     XCTAssertEqual(twd.question, "1,000 TWD · rates from Nov 1", "a month's rates, 11 days on: it says so")
     XCTAssertEqual(twd.note, "Rates from \(hmrc)\(ogl)", "all of it HMRC's month: no ECB credit; OGL's statement")
     XCTAssertEqual(twd.spoken, "$31.25, 1,000 TWD · rates from Nov 1. Rates from \(hmrc)\(ogl).")
-    XCTAssertEqual(twd.credit, "Rates from \(hmrc). Contains public sector information licensed under the "
-                   + "[Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/)",
-                   "the ⓘ's credit links the licence, as OGL asks")
-    XCTAssertEqual(answer("10000 kzt in usd")?.credit, "Rates from the National Bank of Kazakhstan, November 12, 2026",
-                   "no link where none is asked for")
+    XCTAssertEqual(twd.credit, "Rates from \(hmrc)\(ogl)", "the ⓘ's credit: the note's words")
+    XCTAssertEqual(shownLinks(twd), ["Open Government Licence v3.0 → https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"],
+                   "the licence linked on its name, as OGL asks: a link whose words are its address would read as the address")
+    XCTAssertEqual(answer("10000 kzt in usd")?.credit, "Rates from the National Bank of Kazakhstan, November 12, 2026")
+    XCTAssertEqual(shownLinks(answer("10000 kzt in usd")), [], "no link where none is asked for")
     XCTAssertEqual(answer("1000 twd in eur")?.note, "Rates from \(hmrc)\(ogl)", "HMRC's own euro too")
     XCTAssertEqual(answer("1000 twd in jpy")?.value, "¥4,712", "and its yen: 1000 / 41.6 × 196")
   }

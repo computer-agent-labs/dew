@@ -211,7 +211,7 @@ extension LazySearchLocalAnswer {
     let linked = cited.compactMap { side -> String? in
       guard let notice = side.source.notice else { return nil }
       let text = notice.hasSuffix(".") ? String(notice.dropLast()) : notice
-      guard let url = side.source.licenseURL.flatMap(Self.linkTarget).flatMap(URL.init(string:)) else { return text }
+      guard let url = side.source.licenseURL.flatMap(Self.licenceURL) else { return text }
       let licence = "Open Government Licence v3.0"
       links.append(LazySearchLocalAnswer.CreditLink(words: text.contains(licence) ? licence : "licence", url: url))
       return text.contains(licence) ? text : "\(text) (licence)"
@@ -224,12 +224,11 @@ extension LazySearchLocalAnswer {
     return answer
   }
 
-  /// A licence's address as a markdown link's target: http or https only, with nothing that ends the link early.
-  static func linkTarget(_ text: String) -> String? {
+  /// A licence's address for its link: http or https with a host only.
+  static func licenceURL(_ text: String) -> URL? {
     guard let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
           url.host?.isEmpty == false else { return nil }
-    return url.absoluteString.replacingOccurrences(of: "(", with: "%28").replacingOccurrences(of: ")", with: "%29")
-      .replacingOccurrences(of: " ", with: "%20")
+    return url
   }
 
   /// Older rates answer nothing: 30 days for a day's rates, 40 for a month's (HMRC's), whose day is its 1st.
