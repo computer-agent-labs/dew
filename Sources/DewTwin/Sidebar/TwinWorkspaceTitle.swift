@@ -3,7 +3,7 @@ import DewCore
 
 /// The workspace's title above its pages (Rows/WorkspaceViews.swift's `WorkspaceTitleView`, in AppKit): its name at 15 pt
 /// semibold, kerned 0.1, primary at 90 % (a quick workspace's italic at 70 %), its first letter on the page favicons'
-/// edge, its icon 5 pt after; a 36 pt pill that fills with the frame's highlight while hovered (60 % while held), and the
+/// edge, its icon 5 pt after; a 36 pt pill that fills with the frame's highlight while hovered (an interactive spring; 60 % while held), and the
 /// workspace settings' ⋯ at its end while hovered (0.12 s ease). A click opens the workspace's settings.
 ///
 /// The settings open in a popover beside it (`TwinWorkspaceSettings`).
@@ -48,6 +48,8 @@ final class TwinWorkspaceTitle: NSView {
   private var closedAt: Date?
   /// The ⋯ shown at the last layout (its slide and fade run on a change).
   private var moreShown: Bool?
+  /// The hover the pill's fill was last laid out for (its spring runs when it changes).
+  private var fillHovering: Bool?
 
   init(app: AppState) {
     self.app = app
@@ -245,7 +247,12 @@ final class TwinWorkspaceTitle: NSView {
     fill.path = TwinShapes.continuous(bounds, radius: Metrics.tabRowCornerRadius)
     let color: NSColor = pressed ? shown.frameHighlight.opacity(0.6)
       : editing || hovering && !shown.dragging ? shown.frameHighlight : .clear
-    fill.fillColor = color.cgColor(in: appearance)
+    // `.animationWrapper(.interactiveSpring(), value: hovering)` over the pill's fill: a change in the layout the pointer
+    // came or went in springs (whatever else changed with it); a press, the settings opening alone or a theme change is
+    // at once, as today's.
+    let hoverChanged = fillHovering != nil && fillHovering != hovering
+    fillHovering = hovering
+    TwinLayerMotion.replace(fill, "fillColor", to: color.cgColor(in: appearance), animation: hoverChanged ? .interactiveSpring() : nil)
     // Incognito: the hat and glasses first, 5 pt before the name.
     var hatWidth: CGFloat = 0
     if shown.isPrivate, hatSize != .zero {

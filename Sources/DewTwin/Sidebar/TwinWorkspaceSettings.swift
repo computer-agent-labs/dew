@@ -8,7 +8,8 @@ import DewCore
 /// "Preferences": the profile (a menu of the profiles, New Profile…, Manage Profiles…) and Incognito. Return saves (or
 /// runs the button), Esc reverts and closes (deleting a workspace that was never named); closing it keeps a typed name.
 ///
-/// The icon button opens the emoji and icon picker over the settings (`TwinIconPicker`), the popover growing for it.
+/// The icon button opens the emoji and icon picker over the settings (`TwinIconPicker`), the popover growing for it at
+/// once while the two cross-fade (0.15 s ease).
 ///
 /// Not built yet: the extensions' settings (`TwinStub`).
 @MainActor
@@ -186,6 +187,25 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     return NSSize(width: Self.width, height: 15 + Metrics.workspaceTitleHeight + 12 + (iconPicker ? max(settingsHeight, 220) : settingsHeight) + 15)
   }
 
+  /// The settings ↔ icon picker swap's curve: `.animationWrapper(.easeInOut(duration: 0.15), value: showsIconPicker)`, once
+  /// the popover is on screen (it opens with the picker already shown at once).
+  private var swapMotion: Animation? { window == nil ? nil : AnimationPolicy.app(.easeInOut(duration: 0.15)) }
+  /// Whether the picker was over the settings at the last layout (their fade runs when it changes).
+  private var laidOutPicker: Bool?
+
+  /// A view's alpha to `alpha`: the model at once, and on `motion` an additive fade of its layer from where it was
+  /// (`alphaValue` stays the view's truth for the dimmed rows and the disabled profile button).
+  private static func fade(_ view: NSView, to alpha: CGFloat, motion: Animation?) {
+    let old = view.alphaValue
+    guard old != alpha else { return }
+    view.alphaValue = alpha
+    guard let motion, let layer = view.layer, let fade = motion.caAnimation(keyPath: "opacity") as? CABasicAnimation else { return }
+    fade.fromValue = Float(old - alpha)
+    fade.toValue = Float(0)
+    fade.isAdditive = true
+    layer.add(fade, forKey: "twin.swap.opacity")
+  }
+
   private func update() {
     if editing == .icon, picker == nil {
       let view = TwinIconPicker(app: app, sections: true, hasDefault: false, width: Self.width - 30, selected: { [weak workspace] in workspace?.icon },
@@ -201,9 +221,24 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       }
       addSubview(view)
       picker = view
+      // The overlay's default insertion (`.opacity`) on the swap's 0.15 s ease; at once as the popover first shows with it.
+      if let motion = swapMotion, let layer = view.layer {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.opacity = 0
+        CATransaction.commit()
+        TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
+      }
     } else if editing != .icon, let view = picker {
-      view.removeFromSuperview()
       picker = nil
+      // Its removal (`.opacity`): it fades where it was, taking no clicks and gone to accessibility, then goes.
+      if let motion = swapMotion, let layer = view.layer {
+        view.leaving = true
+        TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
+        DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak view] in view?.removeFromSuperview() }
+      } else {
+        view.removeFromSuperview()
+      }
     }
     _ = extensionsSection
     incognito.state = shown.isPrivate ? .on : .off
@@ -335,9 +370,15 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     y += h + 12
     // The settings (hidden under the icon picker).
     let showsPicker = editing == .icon
-    for view in ([preferences, profileLabel, profileHelp, profileButton, incognitoLabel, incognitoHelp, incognitoBox] as [NSView]) + [extensionsSection].compactMap({ $0 }) {
-      view.alphaValue = showsPicker ? 0 : 1
+    // `.opacity(showsIconPicker ? 0 : 1)` outside the section's `.transaction { $0.animation = nil }`: the settings fade on
+    // the swap's ease while the picker fades over them (the height snaps: `fittingSize` changes at once).
+    let fadeMotion = laidOutPicker != nil && laidOutPicker != showsPicker ? swapMotion : nil
+    laidOutPicker = showsPicker
+    for view in ([preferences, profileHelp, incognitoHelp, incognitoBox] as [NSView]) + [extensionsSection].compactMap({ $0 }) {
+      Self.fade(view, to: showsPicker ? 0 : 1, motion: fadeMotion)
     }
+    // The profile's button: under the picker 0, else its own (50 % while Incognito is on, `isEnabledButton`).
+    Self.fade(profileButton, to: showsPicker ? 0 : (profileButton.isEnabledButton ? 1 : 0.5), motion: fadeMotion)
     picker?.frame = CGRect(x: 15 - 12, y: y - 12, width: Self.width - 30 + 24, height: max(settingsHeight, 220) + 12)
     let ps = preferences.intrinsicContentSize
     preferences.frame = CGRect(x: 15 - 2, y: y, width: ps.width, height: ps.height)
@@ -345,7 +386,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     func row(_ label: NSTextField, _ help: HelpIcon, dimmed: Bool, _ trailing: NSView, _ size: CGSize, height: CGFloat) {
       let ls = label.intrinsicContentSize
       label.frame = CGRect(x: 15 - 2, y: y + (height - ls.height) / 2, width: ls.width, height: ls.height)
-      label.alphaValue = showsPicker ? 0 : (dimmed ? 0.5 : 1)
+      Self.fade(label, to: showsPicker ? 0 : (dimmed ? 0.5 : 1), motion: fadeMotion)
       help.frame = CGRect(x: label.frame.maxX - 2 + 8, y: y + (height - 16) / 2, width: 16, height: 16)
       trailing.frame = CGRect(x: Self.width - 15 - size.width, y: y + (height - size.height) / 2, width: size.width, height: size.height)
       y += height + 12
