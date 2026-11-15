@@ -280,6 +280,10 @@ enum TwinSetupLogo {
     _ = AppIconController.shared.choice
     _ = AppIconController.shared.macDark
   }
+
+  /// What the logo shows, as one value (for a value-compared observation; the port rule: a view sets its picture
+  /// there, never in `layout()`).
+  static var shown: String { "\(AppIconController.shared.choice.rawValue)|\(AppIconController.shared.macDark)" }
 }
 
 /// An SF Symbol (`Image(systemName:)` with `.font(.system(size:weight:))`, a colour and an optional `.frame(width:)`),
@@ -1647,6 +1651,10 @@ final class TwinSetupFaviconView: TwinSetupDecor {
   private let plate = TwinSetupLayers.quiet(TwinStillLayer())
   private let picture = TwinSetupLayers.quiet(TwinStillLayer())
   private var observation: TwinObservation?
+  /// The page's favicon and Dew's logo as `observation` last read them (the port rule: layout draws these, never the
+  /// favicon cache or the icon pick).
+  private var shownSite: NSImage?
+  private var shownLogo: CGImage?
 
   /// Favicons that vanish on dark glass (a dark mark on no plate).
   private static let darkInk: Set<String> = ["verge", "perplexity", "x", "github", "notion"]
@@ -1685,12 +1693,19 @@ final class TwinSetupFaviconView: TwinSetupDecor {
   private func observe() {
     observation?.cancel()
     observation = nil
+    take()
     if case .site = icon {
-      observation = TwinObservation(read: { [weak self] in _ = self?.siteImage }, changed: { [weak self] _ in self?.needsLayout = true })
+      observation = TwinObservation(value: { [weak self] in self?.siteImage }, changed: { [weak self] _ in self?.take(); self?.needsLayout = true })
     } else if case .dew = icon {
-      observation = TwinObservation(read: { TwinSetupLogo.observe() }, changed: { [weak self] _ in self?.needsLayout = true })
+      observation = TwinObservation(value: { TwinSetupLogo.shown }, changed: { [weak self] _ in self?.take(); self?.needsLayout = true })
     }
     needsLayout = true
+  }
+
+  /// What the icon shows now: the page's favicon (`.site`), Dew's logo (`.dew`).
+  private func take() {
+    shownSite = siteImage
+    if case .dew = icon { shownLogo = TwinSetupLogo.image() } else { shownLogo = nil }
   }
 
   private var siteImage: NSImage? {
@@ -1721,9 +1736,9 @@ final class TwinSetupFaviconView: TwinSetupDecor {
     case .asset(let name):
       picture.contents = NSImage(named: "signin-fav-\(name)")?.layerContents(forContentsScale: scale)
     case .dew:
-      picture.contents = TwinSetupLogo.image()
+      picture.contents = shownLogo
     case .site:
-      if let image = siteImage {
+      if let image = shownSite {
         picture.contents = image.layerContents(forContentsScale: scale)
       } else {
         let appearance = forcesLight ? (NSAppearance(named: .aqua) ?? effectiveAppearance) : effectiveAppearance

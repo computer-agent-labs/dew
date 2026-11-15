@@ -53,8 +53,12 @@ perf:
 TWIN_DERIVED := build/TwinDerivedData
 TWIN_APP := $(TWIN_DERIVED)/Build/Products/$(CONFIG)/Dew.app
 
+# A build checks sources and the ledger; the merge guard (--merges) runs before each share or push of the twin branch,
+# not in a build, so a shallow build clone without the merges' history still builds (TWIN_CHECK_FLAGS= runs it all).
+TWIN_CHECK_FLAGS ?= --no-merges
+
 twin-gen:
-	python3 scripts/twin-sources.py --check
+	python3 scripts/twin-sources.py --check $(TWIN_CHECK_FLAGS)
 	xcodegen generate --quiet --spec twin.yml
 
 twin: twin-gen

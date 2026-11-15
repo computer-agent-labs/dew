@@ -53,14 +53,14 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
   }
   private var shown = Shown()
 
-  /// The sidebar it's in is on screen (`sidebarShown`): the menu waits for it, and goes with it.
-  var sidebarShown = true {
-    didSet {
-      guard sidebarShown != oldValue else { return }
-      if !sidebarShown { close() }
-      registerDropFrame()
-    }
-  }
+  /// The sidebar it's in is on screen (`sidebarShown`): the menu waits for it. Only stored when set (the sidebar sets it as
+  /// it's placed, inside the root's layout); the menu going with it and the "+" registering its new place come from the
+  /// button's own observation of what it mirrors (`sidebarObservation`), outside layout.
+  var sidebarShown = true
+  /// `onChange(of: sidebarShown)`: the layout's `sidebarVisible`, what the root's geometry reads for the sidebar's place.
+  private var sidebarObservation: TwinObservation?
+  /// A drop target registration waits for the next turn (`registerDropFrameSoon`).
+  private var dropFramePending = false
 
   init(app: AppState) {
     self.app = app
@@ -84,6 +84,10 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
       if wasActive, !self.shown.isActiveWindow { self.close() }
     })
     shown = read()
+    sidebarShown = app.layout.sidebarVisible
+    sidebarObservation = TwinObservation(value: { [weak app] in app?.layout.sidebarVisible ?? true }, changed: { [weak self] _ in
+      self?.sidebarChanged()
+    })
     updateAccessibility()
     E2EViewFramesTwin.tag(self, "sidebar.create")
   }
@@ -141,7 +145,8 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     // A quarter of a quarter turn, clockwise as on screen: "+" to "×".
     let clockwise: CGFloat = layer?.contentsAreFlipped() == false ? -1 : 1
     TwinLayerMotion.set(plus, "transform.rotation.z", to: open ? clockwise * .pi / 4 : 0, animation: turn)
-    registerDropFrame()
+    // Moved or resized: registered after the layout pass, not in it (it writes the sidebar's drop frames).
+    if dropFrameInWindow() != registeredFrame { registerDropFrameSoon() }
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -344,13 +349,41 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
 
   /// The "+" drop target is the one "+" on screen: pinned (it never scrolls away), in the window's top-left coordinates.
   private func registerDropFrame() {
-    guard let window, let content = window.contentView, !isHiddenOrHasHiddenAncestor else { return }
-    let r = convert(bounds, to: nil)
-    let frame = CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
+    guard let frame = dropFrameInWindow() else { return }
     // As it appears and whenever it moves (today's geometry reader).
     guard frame != registeredFrame else { return }
     registeredFrame = frame
     app.sidebar.dropFrames.registerNewWorkspaceButton(frame, pinned: true, owner: owner)
+  }
+
+  /// The drop target's frame now, in the window's content, top-left origin (nil: not in a window, or hidden). Reads only
+  /// the view tree.
+  private func dropFrameInWindow() -> CGRect? {
+    guard let window, let content = window.contentView, !isHiddenOrHasHiddenAncestor else { return nil }
+    let r = convert(bounds, to: nil)
+    return CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
+  }
+
+  /// `registerDropFrame` on the next turn, once: after the layout pass that moved the button (today's geometry reader
+  /// reports the frame after layout too), never inside it.
+  private func registerDropFrameSoon() {
+    guard !dropFramePending else { return }
+    dropFramePending = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.dropFramePending = false
+      self.registerDropFrame()
+    }
+  }
+
+  /// `onChange(of: sidebarShown)`, in the twin's update (ahead of the root's layout), never in it: hidden, the menu goes
+  /// at once; the "+" registers its new place once the sidebar has been placed there (its slide puts the frame at its end
+  /// in that layout, the layer animating).
+  private func sidebarChanged() {
+    let shown = app.layout.sidebarVisible
+    sidebarShown = shown
+    if !shown { close() }
+    registerDropFrameSoon()
   }
 
   /// Gone, it clears the frame only while it's still its own.

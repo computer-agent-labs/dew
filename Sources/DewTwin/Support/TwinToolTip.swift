@@ -18,9 +18,13 @@ import DewCore
 /// bar and the page cards), not another view over a list cell's control, the control not hidden. While its bubble is up
 /// it looks five times a second, so a missed exit doesn't keep it beside a control the pointer has left.
 ///
-/// `lane` (`dewToolTipLane`): the bubble keeps clear of that whole view (the player card), and always waits.
+/// Lanes (`dewToolTipLane`): a control inside a row marked with `TwinToolTipLane.mark(_:)` (a page, folder or divider row,
+/// the workspace's title, its actions line), or given its `lane` (the player card), keeps its bubble clear of that
+/// whole row (a page row's lock tip goes past the row, not over its ✓), and always waits its full delay.
 ///
-/// Not built yet: a lane on the list's rows (a row's controls keeping clear of the row), markdown titles (`TwinStub`).
+/// A one-text tooltip is also its control's VoiceOver help (`.accessibilityHint`). Freed with its control gone, its wait
+/// ends and its bubble goes (fading if its window is still up); a control taken out of its window loses its bubble at
+/// the pointer watch's next look.
 @MainActor
 final class TwinToolTip: NSResponder {
   private weak var host: NSView?
@@ -52,11 +56,22 @@ final class TwinToolTip: NSResponder {
   }
   private var lastShowWhen: Bool?
   /// The view its control sits in whose whole frame the bubble keeps clear of (`dewToolTipLane`: the player card): the
-  /// bubble goes past it, and its tooltip always waits (`DewToolTipSession.alwaysWaits`).
+  /// bubble goes past it, and its tooltip always waits (`DewToolTipSession.alwaysWaits`). Unset: the innermost row
+  /// marked with `TwinToolTipLane.mark(_:)` that the control is in, if any.
   weak var lane: NSView?
   /// While the bubble is up: whether the pointer is still on the control (`watchPointer`). Read once more in `deinit`
   /// (nonisolated), which only stops it.
   nonisolated(unsafe) private var pointerWatch: Timer?
+  /// What `deinit` (nonisolated) undoes when the control goes away (today's `onDisappear { session.end() }` and the
+  /// anchor's `dismantleNSView`): `endSession` stops the wait and leaves the shared centre, and takes the tracking area
+  /// off the control (it doesn't keep its owner); `takeDown`, set while the bubble is up, closes it, fading if its window
+  /// is still up, else at once.
+  nonisolated(unsafe) private var endSession: (@MainActor @Sendable () -> Void)?
+  nonisolated(unsafe) private var takeDown: (@MainActor @Sendable () -> Void)?
+  /// A one-text tooltip's text, which is also the control's VoiceOver help (`dewToolTip(_ text:)`'s `accessibilityHint`,
+  /// what `.help` gave), and the help last written: a help the control's owner set by hand stays theirs.
+  private var helpText: (() -> String)?
+  private var writtenHelp: String?
   /// In a page, folder or divider row: whether the list's hover tracking has the row (`dewToolTipRowHovered`); nil: not
   /// in one. Read under observation, so the row's hover state is followed: setting it takes the row's state now as where
   /// it starts (SwiftUI's `onChange` doesn't fire for the first value) and observes again with it.
@@ -100,6 +115,11 @@ final class TwinToolTip: NSResponder {
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     host.addTrackingArea(area)
     tracking = area
+    nonisolated(unsafe) let trackingArea = area
+    endSession = { [weak host, state] in
+      state.end()
+      host?.removeTrackingArea(trackingArea)
+    }
     observe()
     // Hidden under a still pointer (the applets' column no longer fits): no exit comes (`dewToolTipsHidden`). Only as it
     // becomes hidden (`onChange`): KVO tells every set, and a dismiss resets the shared timing.
@@ -109,21 +129,27 @@ final class TwinToolTip: NSResponder {
     }
   }
 
-  /// What it shows and when, followed: the hover's state, its rows, the row's hover, the frame's scheme.
+  /// What it shows and when, followed: the hover's state, its rows, the row's hover, its gates, the frame's scheme.
+  /// Compared as a whole: a write of the same value (a page re-measuring its colours or title while it runs, which
+  /// every tooltip whose rows or scheme read them heard) redoes nothing, so `update()` and the bubble's rebuild run
+  /// only when one of them really changed.
   private func observe() {
     observation?.cancel()
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.state.hovering
-      _ = self.state.ready
-      _ = self.state.expired
-      _ = self.state.retries
-      _ = self.rows()
-      _ = self.rowHovered?()
-      _ = self.hiddenWhen?()
-      _ = self.showWhen?()
-      _ = self.app?.palette.resolvedColorScheme
+    observation = TwinObservation(value: { [weak self] in
+      var r = TwinReads()
+      guard let self else { return r }
+      r.add(self.state.hovering)
+      r.add(self.state.ready)
+      r.add(self.state.expired)
+      r.add(self.state.retries)
+      r.add(self.rows())
+      r.add(self.rowHovered?())
+      r.add(self.hiddenWhen?())
+      r.add(self.showWhen?())
+      r.add(self.app?.palette.resolvedColorScheme)
+      return r
     }, changed: { [weak self] _ in
+      self?.syncHelp()
       self?.hiddenChanged()
       self?.rowChanged()
       self?.zoneChanged()
@@ -136,6 +162,13 @@ final class TwinToolTip: NSResponder {
 
   deinit {
     pointerWatch?.invalidate()
+    let down = takeDown, end = endSession
+    guard down != nil || end != nil else { return }
+    if Thread.isMainThread {
+      MainActor.assumeIsolated { down?(); end?() }
+    } else {
+      Task { @MainActor in down?(); end?() }
+    }
   }
 
   /// One row, or none for an empty text.
@@ -145,6 +178,20 @@ final class TwinToolTip: NSResponder {
       let title = text()
       return title.isEmpty ? [] : [DewToolTip(title, shortcut: shortcut())]
     }
+    helpText = text
+    syncHelp()
+  }
+
+  /// The control's VoiceOver help kept to the tooltip's text (a one-text tooltip): written when it changes, unless the
+  /// control's owner set another help by hand since the last write.
+  private func syncHelp() {
+    guard let helpText, let host else { return }
+    let text = helpText()
+    guard text != writtenHelp else { return }
+    let current = host.accessibilityHelp() ?? ""
+    if !current.isEmpty, current != writtenHelp, current != text { return }
+    host.setAccessibilityHelp(text.isEmpty ? nil : text)
+    writtenHelp = text
   }
 
   override func mouseEntered(with event: NSEvent) {
@@ -187,8 +234,19 @@ final class TwinToolTip: NSResponder {
   /// The control went away or was hidden under the pointer.
   func dismiss() { state.dismiss() }
 
-  /// Inside a lane (`dewToolTipLane`).
-  private var inLane: Bool { lane != nil }
+  /// A one-text tooltip\'s text reads something its observation can\'t see change (its owner\'s plain property, such as
+  /// the applets box\'s workspace): its owner calls this when it changed, and the help is written again and the text
+  /// observed again with what it reads now. Without it, the box\'s help kept the text it had before it had a workspace.
+  func textChanged() {
+    observe()
+    syncHelp()
+  }
+
+  /// The lane it's in (`dewToolTipLane`): its own `lane`, else the innermost marked row its control is in.
+  private var shownLane: NSView? { lane ?? TwinToolTipLane.around(host) }
+
+  /// Inside a lane (`dewToolTipLane`): it always waits its full delay (`DewToolTipSession.alwaysWaits`).
+  private var inLane: Bool { shownLane != nil }
 
   /// A control a panel can float over (`dewToolTipUnderPanel`): it, or a view it's in, is marked.
   private var underPanel: Bool {
@@ -230,7 +288,8 @@ final class TwinToolTip: NSResponder {
     let shows = state.shouldShow(rows: rows, hidden: host.isHiddenOrHasHiddenAncestor || hiddenWhen?() == true, showWhen: showWhen?(),
                                  rowHovered: rowHovered?())
     guard shows, let parent = host.window, layer == .standalone || NSApp.isActive, TwinToolTipState.gate(parent, shownLayer) else {
-      close(animated: AnimationPolicy.app.enabled)
+      // Today's `close(animated: animates)`: one that showed at once (straight after another) goes at once too.
+      close(animated: AnimationPolicy.app.enabled && !state.instant)
       return
     }
     let anchor = parent.convertToScreen(host.convert(host.bounds, to: nil))
@@ -240,7 +299,7 @@ final class TwinToolTip: NSResponder {
     let dark = app.map { $0.palette.resolvedColorScheme == .dark } ?? (parent.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
     let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
     let body = TwinToolTipBubble.bodySize(rows, lines: lines, palette: app?.palette, appearance: appearance)
-    let laneRect = lane.flatMap { lane -> CGRect? in
+    let laneRect = shownLane.flatMap { lane -> CGRect? in
       guard lane.window === parent, !lane.isHiddenOrHasHiddenAncestor else { return nil }
       return parent.convertToScreen(lane.convert(lane.bounds, to: nil))
     }
@@ -281,7 +340,17 @@ final class TwinToolTip: NSResponder {
       TwinToolTipState.refuse("")
       observe(parent)
       watchPointer()
+      nonisolated(unsafe) let observers = parentObservers
+      takeDown = { [state] in
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        state.presented = false
+        let animated = AnimationPolicy.app.enabled && !state.instant && window.parent?.isVisible == true
+        window.parent?.removeChildWindow(window)
+        if animated { TwinToolTipState.fadeOut(window) } else { window.orderOut(nil) }
+      }
       if animates {
+        // The window's own alpha (as `DewToolTipCenter.fadeOut` fades it out): a window has no layer to animate in Core
+        // Animation, and fading the bubble's layer instead would flatten the glass inside it (group opacity).
         NSAnimationContext.runAnimationGroup { context in
           context.duration = 0.12
           window.animator().alphaValue = 1
@@ -296,6 +365,7 @@ final class TwinToolTip: NSResponder {
     parentObservers = []
     pointerWatch?.invalidate()
     pointerWatch = nil
+    takeDown = nil
     shown = nil
     guard let window else { return }
     self.window = nil
@@ -389,6 +459,29 @@ final class TwinToolTip: NSResponder {
         }
       })
     }
+  }
+}
+
+/// `dewToolTipLane` on a row (`DewToolTipLaneMarker`): the tooltips of the controls inside a marked view keep clear of
+/// its whole frame and always wait. Today's marker is up only while its row has the pointer, and the lane is the
+/// smallest marked frame holding the control's centre; here a control finds its row by going up its own views (the
+/// innermost marked one, itself included), so a row it isn't in is never its lane and no hover is needed. Marked views
+/// are held weakly.
+@MainActor
+enum TwinToolTipLane {
+  private static let marked = NSHashTable<NSView>.weakObjects()
+
+  /// Marks `row` as a lane for the controls inside it. Once, at its creation.
+  static func mark(_ row: NSView) { marked.add(row) }
+
+  /// The innermost marked view `view` is in, `view` itself included.
+  static func around(_ view: NSView?) -> NSView? {
+    var current = view
+    while let candidate = current {
+      if marked.contains(candidate) { return candidate }
+      current = candidate.superview
+    }
+    return nil
   }
 }
 

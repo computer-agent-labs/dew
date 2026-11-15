@@ -30,12 +30,16 @@ final class TwinSyncBrowserModalView: NSView {
   private let outline = TwinSetupLayers.quiet(TwinStillShapeLayer())
   private let content: TwinMigrateBrowserView
   private var closed = false
+  /// The theme's colours (the port rule: read by `paletteObservation`, not in `layout()`).
+  private var colors: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
 
   init(app: AppState, importer: ImportSystem, flow: ImportFlow) {
     self.app = app
     self.importer = importer
     self.flow = flow
     content = TwinMigrateBrowserView(app: app, importer: importer, flow: flow)
+    colors = TwinPaletteColors(app.palette)
     super.init(frame: .zero)
     wantsLayer = true
     // `panelOverlay`'s resting shadow: grey 3 % (r3, 1 pt down).
@@ -61,6 +65,10 @@ final class TwinSyncBrowserModalView: NSView {
     outline.zPosition = 5
     layer?.addSublayer(outline)
     setAccessibilityIdentifier("import.modal")
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      self?.colors = colors
+      self?.needsLayout = true
+    }
   }
 
   @available(*, unavailable)
@@ -94,7 +102,7 @@ final class TwinSyncBrowserModalView: NSView {
     let appearance = effectiveAppearance
     glass?.frame = bounds
     solid.frame = bounds
-    solid.backgroundColor = app.palette.background.cgColor(in: appearance)
+    solid.backgroundColor = colors.background.cgColor(in: appearance)
     // `.smoothCornerRadius(18, insetBy: 1)` with the outline `RoundedRectangle(18).inset(by: 0.5).stroke(primary 5 %)`.
     outline.frame = bounds
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: Self.cornerRadius - 0.5)
@@ -108,9 +116,8 @@ final class TwinSyncBrowserModalView: NSView {
 /// then "Import from {Browser}" (with its options popover), then the extensions' offer. Also the setup's "Magic import"
 /// page (`onSkip` shows "Maybe later"). Says what macOS will ask before it asks, shows the progress, and when something
 /// was declined or stopped, says so with a way to retry or go on without it. The confirm stage is at most 385 pt wide,
-/// centred; a change of stage cross-fades (ease in-out, 0.2 s).
-///
-/// Not built yet: the progress bar in the accent (`.tint`; AppKit's bar takes the system accent) (`TwinStub`).
+/// centred; a change of stage cross-fades (ease in-out, 0.2 s). The progress bar is in the accent (`.tint`, drawn by the
+/// twin: `TwinAccentProgressBar`).
 @MainActor
 final class TwinMigrateBrowserView: NSView, TwinListRow {
   enum Shown: Equatable { case chooser, confirm, extensions }
@@ -382,6 +389,9 @@ final class TwinPrefGridTile: NSView {
   private let hasText: Bool
   private var hovering = false
   private var tracking: NSTrackingArea?
+  /// The theme's colours (the port rule: read by `paletteObservation`, not in `layout()`).
+  private var colors: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
 
   init(app: AppState, icon: IconSpec, title: String, text: String?, selected: Bool, cache: CommandImageCache?, action: @escaping () -> Void) {
     self.app = app
@@ -390,6 +400,7 @@ final class TwinPrefGridTile: NSView {
     self.cache = cache
     self.action = action
     hasText = !(text ?? "").isEmpty
+    colors = TwinPaletteColors(app.palette)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 10
@@ -417,6 +428,10 @@ final class TwinPrefGridTile: NSView {
     setAccessibilityLabel(title)
     if selected { setAccessibilitySelected(true) }
     TwinPointer.button(self)
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      self?.colors = colors
+      self?.needsLayout = true
+    }
   }
 
   @available(*, unavailable)
@@ -435,9 +450,9 @@ final class TwinPrefGridTile: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    layer?.backgroundColor = app.palette.background.opacity(0.7).cgColor(in: appearance)
+    layer?.backgroundColor = colors.background.opacity(0.7).cgColor(in: appearance)
     tint.frame = bounds
-    tint.backgroundColor = app.palette.accent.opacity(selected ? 0.4 : hovering ? 0.2 : 0).cgColor(in: appearance)
+    tint.backgroundColor = colors.accent.opacity(selected ? 0.4 : hovering ? 0.2 : 0).cgColor(in: appearance)
     let box = CGRect(x: (bounds.width - 28) / 2, y: 15, width: 28, height: 28)
     icon.setAffineTransform(.identity)
     if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: nil, fontSize: 28, size: 28, height: 28, imageCornerRadius: 3),
@@ -702,7 +717,7 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
   }
 
   private func progress() -> NSView & TwinGuidePiece {
-    let bar = TwinImportProgressBar(fraction: flow.progress?.fraction ?? 0)
+    let bar = TwinImportProgressBar(fraction: flow.progress?.fraction ?? 0, accent: app.palette.accent)
     let stopping = flow.progress?.cancelling == true
     let stop = TwinSimpleButton(title: stopping ? "Stopping…" : "Stop import", color: secondaryButtonColor) { [weak self] in
       guard let self else { return }
@@ -1163,20 +1178,15 @@ final class TwinImportIconDrag: NSView, NSDraggingSource {
   }
 }
 
-/// `ProgressView(value:).progressViewStyle(.linear)`.
+/// `ProgressView(value:).progressViewStyle(.linear).tint(theme.accent)`.
 @MainActor
 final class TwinImportProgressBar: NSView, TwinGuidePiece {
-  private let bar = NSProgressIndicator()
+  private let bar: TwinAccentProgressBar
 
-  init(fraction: Double) {
+  init(fraction: Double, accent: NSColor) {
+    bar = TwinAccentProgressBar(fraction: fraction, accent: accent)
     super.init(frame: .zero)
-    bar.style = .bar
-    bar.isIndeterminate = false
-    bar.minValue = 0
-    bar.maxValue = 1
-    bar.doubleValue = fraction
     addSubview(bar)
-    TwinStub.notBuilt("import progress bar in the accent")
   }
 
   @available(*, unavailable)
@@ -1184,7 +1194,7 @@ final class TwinImportProgressBar: NSView, TwinGuidePiece {
 
   override var isFlipped: Bool { true }
 
-  func height(width: CGFloat) -> CGFloat { max(1, ceil(bar.intrinsicContentSize.height)) }
+  func height(width: CGFloat) -> CGFloat { TwinAccentProgressBar.height }
 
   override func layout() {
     super.layout()
@@ -1350,6 +1360,8 @@ final class TwinImportOptionsView: NSView {
   private var rows: [NSView] = []
   private var builtKey = ""
   private var observation: TwinObservation?
+  /// The theme's colours as `rebuild` (from `observation`) last read them: layout draws these, never the palette.
+  private var colors = TwinPaletteColors()
   var sizeChanged: (() -> Void)?
 
   init(app: AppState, importer: ImportSystem, flow: ImportFlow) {
@@ -1402,6 +1414,7 @@ final class TwinImportOptionsView: NSView {
     // The rows are built again when what they are changes; a switch turned only changes its state, and a count its note,
     // so the switch the user clicked keeps sliding (today's `Toggle` is the same switch from frame to frame). A profile
     // turned recounts the kinds (`ImportFlow.recount`): their counts change in place.
+    colors = TwinPaletteColors(app.palette)
     let kinds = flow.kinds.map { "\($0.type)|\($0.title)|\($0.subtitle)|\($0.permissions)" }
     let key = "\(flow.profiles.map(\.id))|\(flow.showsProfiles)|\(kinds)|\(flow.keychainAllowed)"
     if key == builtKey {
@@ -1478,8 +1491,8 @@ final class TwinImportOptionsView: NSView {
     // `Color.clear.popoverFill(theme.background)`: 60 pt past the edges.
     fill.frame = bounds.insetBy(dx: -60, dy: -60)
     let opacity: Double
-    if #available(macOS 26, *) { opacity = app.palette.frameGlassFillOpacity(dark: dark) } else { opacity = 1 }
-    fill.backgroundColor = app.palette.background.opacity(opacity).cgColor(in: appearance)
+    if #available(macOS 26, *) { opacity = colors.frameGlassFillOpacity(dark: dark) } else { opacity = 1 }
+    fill.backgroundColor = colors.background.opacity(opacity).cgColor(in: appearance)
     let inner = bounds.width - 32
     // The rows centred in the popover (taller than they are: see `fittingSize`), on the pixel grid. Shorter than them, they
     // keep to the top 16 pt and run off the bottom, as before (SwiftUI would spill both ends; the popover is never that short).
@@ -1785,6 +1798,10 @@ final class TwinImportExtensionsListView: TwinImportStage {
   /// Each row's look by extension (`rowKey`): a row whose look is the same is kept (`ForEach` by id keeps its view, the
   /// spinner going on and the button keeping its hover).
   private var rowKeys: [String: String] = [:]
+  /// How many extensions are listed and how many wait in folders, as `update` (its stage's observation) last read them:
+  /// layout and measuring use these, never the flow (the port rule).
+  private var shownItemCount = 0
+  private var shownFolderCount = 0
   private let done: TwinGuideActionButton
   private var folders: TwinImportFoldersRow?
   private var monitor: Any?
@@ -1861,6 +1878,8 @@ final class TwinImportExtensionsListView: TwinImportStage {
 
   override func update(_ motion: Animation? = nil) {
     let items = self.items
+    shownItemCount = items.count
+    shownFolderCount = flow.folderCount
     // The page's text follows the run (adding, then added).
     let text = pageText(items)
     if text != pageKey {
@@ -1921,11 +1940,11 @@ final class TwinImportExtensionsListView: TwinImportStage {
 
   /// `.frame(maxHeight: max(0, min(count × 44 − 6, folders ? 218 : 262)))`: rows of 38 and 6 between, five whole (four above
   /// the folders' row), then it scrolls.
-  private var scrollHeight: CGFloat { max(0, min(CGFloat(items.count) * 44 - 6, flow.folderCount > 0 ? 218 : 262)) }
+  private var scrollHeight: CGFloat { max(0, min(CGFloat(shownItemCount) * 44 - 6, shownFolderCount > 0 ? 218 : 262)) }
 
   /// The VStack's parts after the page, each 18 pt after the one before: the list (if any), the folders' row (if any), Done.
   private var middleHeight: CGFloat {
-    (items.isEmpty ? 0 : scrollHeight + 18) + (folders == nil ? 0 : TwinImportFoldersRow.height + 18)
+    (shownItemCount == 0 ? 0 : scrollHeight + 18) + (folders == nil ? 0 : TwinImportFoldersRow.height + 18)
   }
 
   override func height(width: CGFloat) -> CGFloat {
@@ -1938,7 +1957,7 @@ final class TwinImportExtensionsListView: TwinImportStage {
     var y: CGFloat = 0
     page.frame = CGRect(x: (bounds.width - TwinImportDialogPage.width) / 2, y: y, width: TwinImportDialogPage.width, height: page.height)
     y += page.height + 18
-    if !items.isEmpty {
+    if shownItemCount > 0 {
       scroll.frame = CGRect(x: 10, y: y, width: inner, height: scrollHeight)
       list.frame = CGRect(x: 0, y: 0, width: inner, height: listContentHeight)
       var ry: CGFloat = 0
@@ -1974,6 +1993,9 @@ final class TwinImportFoldersRow: NSView {
   private let title = TwinLabel(labelWithString: "")
   private let review = TwinLabel(labelWithString: "Review")
   private let chevron: TwinSetupSymbol
+  /// The theme's colours (the port rule: read by `paletteObservation`, not in `layout()`).
+  private var colors: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
   var count = 0 {
     didSet {
       guard count != oldValue else { return }
@@ -1988,6 +2010,7 @@ final class TwinImportFoldersRow: NSView {
     self.app = app
     self.action = action
     chevron = TwinSetupSymbol("chevron.right", pointSize: 11, weight: .semibold, color: app.palette.accent)
+    colors = TwinPaletteColors(app.palette)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 8
@@ -2002,6 +2025,10 @@ final class TwinImportFoldersRow: NSView {
     // `.buttonStyle(.dewPlain)`: the pointing hand.
     TwinPointer.button(self)
     E2EViewFramesTwin.tag(self, "import.extensions.folders")
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      self?.colors = colors
+      self?.needsLayout = true
+    }
   }
 
   @available(*, unavailable)
@@ -2026,8 +2053,8 @@ final class TwinImportFoldersRow: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = app.palette.background.highlighted(.low).cgColor(in: appearance)
-    let accent = app.palette.accent
+    layer?.backgroundColor = colors.background.highlighted(.low).cgColor(in: appearance)
+    let accent = colors.accent
     review.textColor = accent
     chevron.color = accent
     let h = bounds.height
@@ -2060,11 +2087,15 @@ final class TwinImportExtensionRow: NSView {
   private let statusLabel = TwinLabel(labelWithString: "")
   private var spinner: NSProgressIndicator?
   private var webStore: TwinSimpleButton?
+  /// The theme's colours (the port rule: read by `paletteObservation`, not in `layout()`).
+  private var colors: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
 
   init(app: AppState, item: ImportExtensionInstaller.Item, cache: CommandImageCache?, openWebStore: @escaping () -> Void) {
     self.app = app
     self.item = item
     self.cache = cache
+    colors = TwinPaletteColors(app.palette)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 8
@@ -2107,6 +2138,10 @@ final class TwinImportExtensionRow: NSView {
       webStore = button
     }
     E2EViewFramesTwin.tag(self, "import.extensions.\(item.id)")
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      self?.colors = colors
+      self?.needsLayout = true
+    }
   }
 
   @available(*, unavailable)
@@ -2123,7 +2158,7 @@ final class TwinImportExtensionRow: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    layer?.backgroundColor = app.palette.background.highlighted(.low).cgColor(in: appearance)
+    layer?.backgroundColor = colors.background.highlighted(.low).cgColor(in: appearance)
     let spec: IconSpec = item.ext.iconFile.map { .image($0, fallback: "puzzlepiece.extension.fill") } ?? .symbol("puzzlepiece.extension.fill")
     let box = CGRect(x: 10, y: (bounds.height - 28) / 2, width: 28, height: 28)
     if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 18, size: 24, height: 24), cache: cache, offline: false,
@@ -2172,10 +2207,14 @@ final class TwinImportDialogPage: NSView {
   private let icon = TwinStillLayer()
   private let title = NSTextField(wrappingLabelWithString: "")
   private let text = NSTextField(wrappingLabelWithString: "")
+  /// The theme's colours (the port rule: read by `paletteObservation`, not in `layout()`).
+  private var colors: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
 
   init(app: AppState, icon: IconSpec, title: String, text: String) {
     self.app = app
     iconSpec = icon
+    colors = TwinPaletteColors(app.palette)
     super.init(frame: .zero)
     wantsLayer = true
     self.icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -2188,6 +2227,10 @@ final class TwinImportDialogPage: NSView {
     self.text.attributedStringValue = TwinPermissionGuideContent.markdown(text, size: 13, color: .secondaryLabelColor, alignment: .center)
     self.text.isSelectable = false
     addSubview(self.text)
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      self?.colors = colors
+      self?.needsLayout = true
+    }
   }
 
   @available(*, unavailable)
@@ -2204,7 +2247,7 @@ final class TwinImportDialogPage: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: app.palette.accent, fontSize: 30, weight: .semibold, size: 30, height: 30),
+    if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: colors.accent, fontSize: 30, weight: .semibold, size: 30, height: 30),
                                       cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
       icon.contents = drawn.image
       icon.contentsScale = scale
