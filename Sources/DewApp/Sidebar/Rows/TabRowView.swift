@@ -119,6 +119,7 @@ struct TabRowView: View {
   // MARK: Body
 
   var body: some View {
+    let _ = TabRowCounters.noteRow(tab.id)
     if preview { previewBody } else { interactiveBody }
   }
 
@@ -301,13 +302,24 @@ struct TabRowView: View {
   /// reaches past the pill's right edge, into the room the list leaves on its sides (`TabListContainerView.bleed`).
   /// The fill is full once the page's main content is in (`TabLiveState.displayedLoadProgress`).
   /// Pressed, the pill is flat (grey where it had no fill).
+  ///
+  /// The load's progress is read by the fill alone (`TabRowLoadFill`), and only while the fill shows it (the highlighted
+  /// row): a progress step redraws and springs that one shape, not the whole row, and a loading row that isn't
+  /// highlighted does nothing on a step. The row redraws when the fill starts or stops showing the load (its state), as
+  /// before. `DEW_LOADING_SPRING_EVERY_TICK=1`: the row reads the progress itself and springs on every step, as before.
   private var background: some View {
     GeometryReader { proxy in
-      RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
-        .fill(pressed && pill.fill == .none ? palette.frameHighlight : tabColor(opaqueAccent: false))
-        .frame(width: proxy.size.width * Self.acceleratedGrowth(isHighlighted && !tab.isNativePage ? tab.liveState.displayedLoadProgress : 1))
-        .animationWrapper(.interactiveSpring(), value: tab.liveState.displayedLoadProgress)
-        .allowsHitTesting(false)
+      let _ = TabRowCounters.noteBackground(tab.id)
+      let color = pressed && pill.fill == .none ? palette.frameHighlight : tabColor(opaqueAccent: false)
+      if Self.loadingSpringEveryTick {
+        RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
+          .fill(color)
+          .frame(width: proxy.size.width * Self.acceleratedGrowth(isHighlighted && !tab.isNativePage ? tab.liveState.displayedLoadProgress : 1))
+          .animationWrapper(.interactiveSpring(), value: tab.liveState.displayedLoadProgress)
+          .allowsHitTesting(false)
+      } else {
+        TabRowLoadFill(tab: tab, showsProgress: isHighlighted && !tab.isNativePage, color: color, width: proxy.size.width)
+      }
     }
     .clipShape(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous))
     .embossed(pill.isEmbossed && !pressed)
@@ -331,6 +343,8 @@ struct TabRowView: View {
 
   /// `acceleratedGrowth`: (x² + 0.3) / 1.3 — starts at 23 %, reaches 100 % when loaded.
   static func acceleratedGrowth(_ x: CGFloat) -> CGFloat { (x * x + 0.3) / 1.3 }
+
+  static let loadingSpringEveryTick = ProcessInfo.processInfo.environment["DEW_LOADING_SPRING_EVERY_TICK"] != nil
 
   // MARK: Icon slot (tabIconView)
 
@@ -525,6 +539,48 @@ struct SubTabIndicator: View {
   }
 
   private var dot: some View { Circle().frame(width: 2, height: 2) }
+}
+
+/// A row's pill fill (`TabRowView.background`): full, or the load's progress on the highlighted row, gliding to each new
+/// step with the same spring as before. It reads the progress only while it shows it, so the steps of a page loading in
+/// another row reach nothing.
+private struct TabRowLoadFill: View {
+  let tab: BrowserTab
+  let showsProgress: Bool
+  let color: Color
+  let width: CGFloat
+
+  var body: some View {
+    let _ = TabRowCounters.noteFill(tab.id)
+    let progress = showsProgress ? tab.liveState.displayedLoadProgress : nil
+    RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
+      .fill(color)
+      .frame(width: width * TabRowView.acceleratedGrowth(progress ?? 1))
+      .animationWrapper(.interactiveSpring(), value: LoadStep(progress: progress))
+      .allowsHitTesting(false)
+  }
+
+  /// A step of the load the fill shows. The fill starting or stopping to show the load (the row selected or not) is no
+  /// step: no spring of its own, as when the spring followed the progress whether shown or not.
+  struct LoadStep: Equatable {
+    var progress: Double?
+    static func == (a: LoadStep, b: LoadStep) -> Bool {
+      guard let x = a.progress, let y = b.progress else { return true }
+      return x == y
+    }
+  }
+}
+
+/// How many times each page's row, its pill (the `background` closure: colour, pill, fill) and its fill worked out their
+/// views (perf runs only, `UISidebarEmbossTests`). The closure counts apart: SwiftUI may redraw it without the row.
+/// Off (nil, one check each) unless a run sets them.
+@MainActor enum TabRowCounters {
+  static var rows: [UUID: Int]?
+  static var backgrounds: [UUID: Int]?
+  static var fills: [UUID: Int]?
+  static func noteRow(_ id: UUID) { if rows != nil { rows![id, default: 0] += 1 } }
+  static func noteBackground(_ id: UUID) { if backgrounds != nil { backgrounds![id, default: 0] += 1 } }
+  static func noteFill(_ id: UUID) { if fills != nil { fills![id, default: 0] += 1 } }
 }
 
 /// Favicon / grip / rename / back-to-locked icon (TabRowIcon.swift `Icon`).
