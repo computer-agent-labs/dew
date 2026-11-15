@@ -1932,9 +1932,12 @@ enum SidebarSwitchFixes {
 /// The drag's speed changes, each with a kill switch read at launch (the ladder: a switch on turns every later
 /// change of the lane off too). `DEW_DRAG_REBUILD_EVERY_SLOT=1`: the list makes its rows again for every slot a page
 /// drag crosses, as before (`DragFrameGate`), and the drop's rows come at the end of the turn as before.
+/// `DEW_EDGE_SCROLL_TRACK_EVERY_FRAME=1` (or the first): the edge scroll tracks the pointer again every frame, as
+/// before, not only when the list or the pointer moved (`DragController.edgeScrollTick`).
 enum SidebarDragFixes {
   private static func on(_ name: String) -> Bool { ProcessInfo.processInfo.environment[name] == "1" }
   static let rebuildsEverySlot = on("DEW_DRAG_REBUILD_EVERY_SLOT")
+  static let edgeScrollTracksEveryFrame = rebuildsEverySlot || on("DEW_EDGE_SCROLL_TRACK_EVERY_FRAME")
 }
 
 /// A page drag's row passes, one per display frame at most (`TabListController.scheduleRebuild`). After a pass, until

@@ -470,12 +470,20 @@ final class DragController {
   private var edgeScrollLink: CADisplayLink?
   private var edgeScrollTicker: EdgeScrollTicker?
   private var lastEdgeScrollTick: CFTimeInterval = 0
+  /// What the last tracking saw of the list's edge (`edgeScrollTick`): the pointer, and the list's parts there (nil
+  /// off the list's rows).
+  private var lastEdgeTrack: (point: CGPoint, parts: [DragEdgeScroll.Part]?)?
 
   /// The page at `point` over the list (`overList`, when the list takes it) or elsewhere: the list scrolls while it's
   /// held in a zone on its edge, and stops when it leaves the zone.
   private func updateEdgeScroll(at point: CGPoint, overList: Bool) {
     let parts = overList && tabList?.isInRowsColumn(point) == true ? tabList?.dragScrollParts() : nil
-    edgeScrollVelocity = edgeScroll.update(pointerY: point.y, parts: parts, now: CACurrentMediaTime())
+    lastEdgeTrack = (point, parts)
+    updateEdgeScroll(pointerY: point.y, parts: parts)
+  }
+
+  private func updateEdgeScroll(pointerY y: CGFloat, parts: [DragEdgeScroll.Part]?) {
+    edgeScrollVelocity = edgeScroll.update(pointerY: y, parts: parts, now: CACurrentMediaTime())
     // Ticking while the pointer is in a zone: its wait runs out under a still pointer too.
     if !edgeScroll.isInZone {
       stopEdgeScroll()
@@ -496,7 +504,9 @@ final class DragController {
   }
 
   /// One frame with the page in a zone: the list scrolls under it once the zone's wait is over, and the pointer is
-  /// tracked again, so the slot follows the rows going by and a still pointer's wait runs out.
+  /// tracked again when the list scrolled or moved under it (or the pointer moved), so the slot follows the rows going
+  /// by. With nothing moved, only the zone's wait goes on, on the same clock, so a still pointer's wait runs out when it
+  /// did: the hit-testing would find what the last tracking found (a pointer move is tracked by its own event).
   private func edgeScrollTick() {
     let now = CACurrentMediaTime()
     let dt = min(1.0 / 30, max(0, now - lastEdgeScrollTick))
@@ -505,11 +515,23 @@ final class DragController {
       stopEdgeScroll()
       return
     }
+    var scrolled = false
     if let scroll = edgeScrollVelocity, tabList.scrollDragPart(scroll.part, by: scroll.velocity * dt) {
       edgeScrolledDistance += abs(scroll.velocity * dt)
+      scrolled = true
+    }
+    if !SidebarDragFixes.edgeScrollTracksEveryFrame, !scrolled, let seen = lastEdgeTrack, seen.point == last.point,
+       let parts = seen.parts, tabList.isInRowsColumn(last.point), tabList.dragScrollParts() == parts {
+      edgeScrollUntrackedTicks += 1
+      updateEdgeScroll(pointerY: last.point.y, parts: parts)
+      if !edgeScroll.isInZone { stopEdgeScroll() }
+      return
     }
     track(at: last.point, outside: last.outside)
   }
+
+  /// Edge-scroll frames with nothing moved, so not tracked again (perf, E2E).
+  private(set) var edgeScrollUntrackedTicks = 0
 
   /// Points the list has scrolled under dragged pages so far (E2E).
   private(set) var edgeScrolledDistance: CGFloat = 0
