@@ -32,6 +32,26 @@ public final class TabLiveState {
     }
     public var error: LoadError? { if case .loaded(let e) = self { return e } else { return nil } }
     public var hasError: Bool { error != nil }
+    /// Where the load is, without how far along: `loadPhase`.
+    public var phase: LoadPhase {
+      switch self {
+      case .notLoaded: return .notLoaded
+      case .loading: return .loading
+      case .loaded(let e): return .loaded(e)
+      }
+    }
+  }
+
+  /// A page's load without its progress. Views that only show whether the page is loading, loaded or failed read this
+  /// (or `isLoading`, `loadError`): each progress step of a load leaves it alone, so they don't update ~60 times a load.
+  public enum LoadPhase: Equatable, Sendable {
+    case notLoaded
+    case loading
+    case loaded(LoadError?)
+
+    public var isLoading: Bool { self == .loading }
+    public var error: LoadError? { if case .loaded(let e) = self { return e } else { return nil } }
+    public var hasError: Bool { error != nil }
   }
 
   // Deletion (undo "limbo")
@@ -44,7 +64,23 @@ public final class TabLiveState {
   /// Bumped whenever the tab gets a new browser (`TabRuntime.attach`): a page recreated in the same run-loop turn (crash
   /// reload, profile change) makes its host views embed the new browser's view.
   public var browserGeneration = 0
-  public var loadState: LoadState = .notLoaded
+  /// Where the page's load is (`LoadPhase`), stored apart from its progress: a progress step doesn't touch it.
+  public private(set) var loadPhase: LoadPhase = .notLoaded
+  /// How far along the load is, 0…1: 0 not loaded, 1 loaded (`LoadState.progress`). Only progress readers read it.
+  public private(set) var loadProgress: Double = 0
+  /// The load with its progress, made of `loadPhase` and `loadProgress`: a reader reads the progress only while the page
+  /// loads, so it updates at each step then (and a view that needs only the phase reads `loadPhase` instead). Every write
+  /// goes through `setLoadState(_:)`, which stores each half only when it changes.
+  public var loadState: LoadState {
+    get {
+      switch loadPhase {
+      case .notLoaded: return .notLoaded
+      case .loading: return .loading(loadProgress)
+      case .loaded(let e): return .loaded(e)
+      }
+    }
+    set { setLoadState(newValue) }
+  }
   /// When the page's main content came in (`BrowserState.mainContentLoadedAt`: its document reached DOMContentLoaded);
   /// nil until then. Dew Agent reads a page once it's in (`DewAgentPageReadiness`); `loadState` is unchanged by it.
   public var mainContentLoadedAt: Date?
@@ -178,6 +214,22 @@ public final class TabLiveState {
 
   public init() {}
 
-  public var isLoading: Bool { loadState.isLoading }
+  /// The page is loading; reads only `loadPhase`.
+  public var isLoading: Bool { loadPhase.isLoading }
+  /// The load's error, if it failed; reads only `loadPhase`.
+  public var loadError: LoadError? { loadPhase.error }
+
+  /// The one place a load state is stored: its phase and its progress, each only when it differs.
+  public func setLoadState(_ state: LoadState) {
+    update(\.loadPhase, to: state.phase)
+    update(\.loadProgress, to: state.progress)
+  }
   public var isPlayingAudio: Bool { isAudible && !isMuted }
+
+  /// Stores `value` only when it differs from what's there. An `@Observable` property's setter tells every view that
+  /// reads it to update even when the value is the same, and the engine reports a page's loading, history buttons and
+  /// security over and over with nothing new (`TabRuntime.apply`): those repeats would lay out the shell each time.
+  func update<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<TabLiveState, Value>, to value: Value) {
+    if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
+  }
 }
