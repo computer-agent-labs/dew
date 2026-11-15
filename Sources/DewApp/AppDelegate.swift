@@ -208,8 +208,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // The `dew` tool's socket answers for the open data's services (stopped with them at a switch). `dew` waits for it
       // (45 s after starting Dew, `DewTarget`).
       later.add("commandLine") { [weak self, weak services] in if let services { self?.startCommandLineControl(services: services) } }
-      // After the passwords' and Dew Agent' load hooks, which it chains. Loads report back through the engine in later
-      // turns, and a page's tweaks are sent again once it has loaded (`PageTweakRuntime.documentLoaded`).
+      // After the passwords' and Dew Agent' load hooks, which it chains. A page that started or finished loading before it
+      // runs gets its tweaks when it does (`PageTweakRuntime.install` catches up the pages with a browser).
       later.add("pageTweaks") { [weak services] in services?.pageTweaks.install() }
       // In the turn: the person's own commands' shortcuts (command tweaks), for a first key that is one; the shortcut
       // pipeline's monitor sees a key before anything could run these.
