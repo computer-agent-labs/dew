@@ -499,6 +499,13 @@ enum AgentPointDrawing {
     let root = TwinSettingsPage.Flipped(frame: CGRect(origin: .zero, size: viewSize))
     root.wantsLayer = true
     root.appearance = NSAppearance(named: palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+    // In a window, never shown: off one, AppKit neither puts the views' layers under the root's nor draws the labels,
+    // so the root's layer rendered nothing (the twin's front run: no box, tag or note in the --cursor picture).
+    let host = NSWindow(contentRect: CGRect(origin: .zero, size: viewSize), styleMask: [.borderless], backing: .buffered, defer: true)
+    host.isReleasedWhenClosed = false
+    host.contentView = root
+    defer { host.contentView = nil }
+    root.frame = CGRect(origin: .zero, size: viewSize)
     let along = TwinAgentPointPlaces.edgeSigns(entries, viewSize: viewSize)
     let boxes = entries.compactMap { entry -> (id: String, box: CGRect)? in
       entry.item.rect.map { (entry.id, AgentPointingLayout.box(AgentCursorGeometry.viewRect($0, facts: entry.item.facts, viewWidth: viewSize.width))) }
@@ -523,7 +530,14 @@ enum AgentPointDrawing {
     // layer off a window isn't fixed), so the bitmap's bottom-up context is turned over only when they'd land bottom-up
     // (an even count). Turned over regardless, the box came out mirrored: none on the button (UIAgentPointTests).
     let scale = CGFloat(image.width) / viewSize.width
-    let topDown = root.subviews.first?.layer.map(TwinThemeFrameFill.laysOutTopDown) ?? false
+    // Counted from a pointing's layer up to the root's (what's rendered), not past it into the host window's frame.
+    var flips = 0
+    var next = root.subviews.first?.layer
+    while let current = next {
+      if current.isGeometryFlipped { flips += 1 }
+      next = current === layer ? nil : current.superlayer
+    }
+    let topDown = flips % 2 == 1
     if topDown {
       context.scaleBy(x: scale, y: scale)
     } else {
