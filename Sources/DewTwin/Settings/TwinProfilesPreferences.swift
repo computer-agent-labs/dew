@@ -95,7 +95,17 @@ final class TwinProfilesPage: NSView, NSTextFieldDelegate {
 
   // MARK: Rows
 
+  /// The name field is moving to a rebuilt row: its editing ending then isn't the person's (no rename).
+  private var movingField = false
+
   private func rebuild() {
+    // A rebuild while the new name is typed (the library changing under it: a new profile's later writes) moves the field
+    // to the new row, which ends its editing: that ended the rename at once, and the field went. Today's TextField keeps
+    // its focus across updates, so the field keeps its keys and its selection here.
+    let editor = nameField?.currentEditor() as? NSTextView
+    let selection = editor?.selectedRange()
+    movingField = editor != nil
+    defer { movingField = false }
     let profiles = library.profiles
     profilesCard.setRows(profiles.map { profile in
       let workspaces = library.profileListedWorkspaces(onProfile: profile.id)
@@ -107,6 +117,10 @@ final class TwinProfilesPage: NSView, NSTextFieldDelegate {
     })
     workspacesCard.setRows(library.profileListedWorkspaces.map { TwinProfileWorkspaceRow(app: app, workspace: $0) })
     needsLayout = true
+    if editor != nil, let field = nameField, let window = field.window, field.currentEditor() == nil {
+      window.makeFirstResponder(field)
+      if let selection, let again = field.currentEditor() as? NSTextView { again.setSelectedRange(selection) }
+    }
   }
 
   private func summary(_ workspaces: [Workspace], profile: BrowserProfile) -> String {
@@ -190,7 +204,7 @@ final class TwinProfilesPage: NSView, NSTextFieldDelegate {
 
   /// Leaving the field keeps what's typed.
   func controlTextDidEndEditing(_ obj: Notification) {
-    guard renaming != nil else { return }
+    guard renaming != nil, !movingField else { return }
     commitRename()
   }
 

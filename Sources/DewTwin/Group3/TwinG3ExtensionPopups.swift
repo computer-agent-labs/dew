@@ -238,6 +238,9 @@ final class TwinExtensionBrowserBox: NSView {
   var cornerRadius: CGFloat = 8 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   var roundsTopCorners = true { didSet { if roundsTopCorners != oldValue { needsLayout = true } } }
   private(set) var handle: (any BrowserHandle)?
+  /// The page view it shows: the only subview `show` and `clear` take away (an E2E frame's probe on the box, as
+  /// `extension.sidePanel.page`'s, stays; taking every subview away took the probe with it, so the frame was never found).
+  private weak var shown: NSView?
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -251,19 +254,22 @@ final class TwinExtensionBrowserBox: NSView {
   /// Shows `handle`'s view (another page this box showed goes); the page gets the keyboard when `focus`.
   func show(_ handle: any BrowserHandle, focus: Bool) {
     let view = handle.view
-    guard view.superview !== self else { self.handle = handle; return }
-    subviews.filter { $0 !== view }.forEach { $0.removeFromSuperview() }
+    guard view.superview !== self else { shown = view; self.handle = handle; return }
+    if let old = shown, old !== view, old.superview === self { old.removeFromSuperview() }
     view.removeFromSuperview()
     view.frame = bounds
     view.autoresizingMask = [.width, .height]
-    addSubview(view)
+    // Under any probe (which takes no clicks), as the first subview.
+    addSubview(view, positioned: .below, relativeTo: nil)
+    shown = view
     handle.setVisible(true)
     if focus { handle.focusContent() }
     self.handle = handle
   }
 
   func clear() {
-    subviews.forEach { $0.removeFromSuperview() }
+    if let old = shown, old.superview === self { old.removeFromSuperview() }
+    shown = nil
     handle = nil
   }
 
