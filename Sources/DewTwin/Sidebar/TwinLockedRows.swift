@@ -236,6 +236,7 @@ final class TwinSideLockLine: NSView {
     self.app = app
     mark = TwinLockLineMark(app: app, coverable: false)
     super.init(frame: .zero)
+    TwinToolTipLane.mark(self)  // `SideLockLine`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
     wantsLayer = true
     plate.cornerRadius = 7
     plate.cornerCurve = .continuous

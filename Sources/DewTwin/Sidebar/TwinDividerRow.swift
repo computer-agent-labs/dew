@@ -59,6 +59,7 @@ final class TwinDividerRow: NSView {
     self.folder = folder
     self.card = card
     super.init(frame: .zero)
+    TwinToolTipLane.mark(self)  // `DividerRowView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
     pointer = TwinPointer(on: self)
     wantsLayer = true
     nameTip = TwinToolTip(on: title, app: app, side: .trailing, kind: .reveal) { [weak self] in

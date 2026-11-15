@@ -23,8 +23,11 @@ final class TwinTopBar: NSView {
   private let mainPill: TwinTitlePill
   /// Split screen: the side page's back / forward and title pill, before the right-hand buttons over the side card.
   private let sidePill: TwinTitlePill
-  /// An extension's side panel's title in the side row (group 3's `TwinExtensionSidePanelTitle`), by extension.
-  private var extensionTitle: (id: String, view: NSView)?
+  /// An extension's side panel's title in the side row (group 3's `TwinExtensionSidePanelTitle`), by extension, with its
+  /// `.transition(.opacity)`.
+  private var extensionTitle: (id: String, view: NSView, fade: TwinOpacityTransition)?
+  /// Titles taken out of the side row, to fade out in the next layout (on its curve) and then go.
+  private var leavingTitles: [(view: NSView, fade: TwinOpacityTransition)] = []
   private var geometry: ShellGeometry?
   private var observation: TwinObservation?
   /// The buttons' tooltips (TopBarView's `dewToolTip`s).
@@ -68,6 +71,14 @@ final class TwinTopBar: NSView {
     addSubview(leftSegment)
     for view in [leftChrome, lights, sidebarToggle, lazySearch] as [NSView] { leftSegment.addSubview(view) }
     for view in [mainChrome, mainPill, sidePill, focusMode, dewAgent, downloads, splitScreen] as [NSView] { mainSegment.addSubview(view) }
+    // A card narrower than its row cuts the row off (`.frame(minWidth: 0, maxWidth: .infinity).clipped()`) rather than
+    // drawing past it, over the stoplights or the right-hand buttons.
+    for pill in [mainPill, sidePill] {
+      pill.clipsToBounds = true
+      pill.layer?.masksToBounds = true
+    }
+    // The side row comes in with split screen (`.transition(.opacity)`).
+    sidePill.isHidden = true
     leftSegment.isHidden = true
     mainSegment.isHidden = true
     downloadsDivider.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
@@ -289,13 +300,20 @@ final class TwinTopBar: NSView {
     let sideTab = split ? shown.sideTab.tab : nil
     if sidePill.tab !== sideTab { sidePill.tab = sideTab }
     // The side row: an extension's side panel's title over its side card (group 3's `TwinExtensionSidePanelTitle`).
+    // One that goes fades out in the next layout; a new one fades in there (`.transition(.opacity)`).
     if split, sideTab == nil, let id = shown.extensionSidePanelID {
       if extensionTitle?.id != id {
-        extensionTitle?.view.removeFromSuperview()
-        extensionTitle = Group3Shell.sidePanelTitle(app: app).map { view in mainSegment.addSubview(view); return (id, view) }
+        if let old = extensionTitle { leavingTitles.append((old.view, old.fade)) }
+        extensionTitle = Group3Shell.sidePanelTitle(app: app).map { view in
+          view.isHidden = true
+          view.clipsToBounds = true
+          view.layer?.masksToBounds = true
+          mainSegment.addSubview(view)
+          return (id, view, TwinOpacityTransition())
+        }
       }
     } else if let old = extensionTitle {
-      old.view.removeFromSuperview()
+      leavingTitles.append((old.view, old.fade))
       extensionTitle = nil
     }
     needsLayout = true
@@ -343,6 +361,29 @@ final class TwinTopBar: NSView {
     if docked { return .slide(slide) }
     return geometry.showsTopBarMainSegment
       ? .wipe(TwinTopBarSegment.wipeRange(fullScreen: shown.fullScreen, edgeToEdge: geometry.input.edgeToEdge)) : .moveLeading
+  }
+
+  /// Each segment's liveness as its tooltips last followed it (`tipsFollowSegments`).
+  private var tipsLeftLive = false
+  private var tipsMainLive = false
+
+  /// A tooltip already up goes when its segment is covered or starts leaving (its gate is only read as one opens; the
+  /// page row's buttons stay drawn under the wipe until it ends): `.onChange(of: hidden)`'s dismiss, once per change.
+  /// The dismiss reads and writes the tooltips' observable state, so it runs after the layout, not in it (port rule).
+  private func tipsFollowSegments() {
+    let left = leftSegment.isLive, main = mainSegment.isLive
+    let leftWent = tipsLeftLive && !left, mainWent = tipsMainLive && !main
+    tipsLeftLive = left
+    tipsMainLive = main
+    guard leftWent || mainWent else { return }
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        // Still gone (not back within the turn).
+        if leftWent, !self.leftSegment.isLive { self.toolTips.prefix(2).forEach { $0.dismiss() } }
+        if mainWent, !self.mainSegment.isLive { self.toolTips.dropFirst(2).forEach { $0.dismiss() } }
+      }
+    }
   }
 
   override func layout() {
@@ -424,10 +465,6 @@ final class TwinTopBar: NSView {
     // Under the panel or leaving, it stops asking for the system zoom button (`.nativeZoomButtonActive(!covered)`; a light
     // on its way out lets go at once), its tooltips, and accessibility: the panel's own header has them.
     lights.zoomActive = leftSegment.isLive
-    // A tooltip already up goes when the segment is covered or starts leaving (its gate is only read as one opens).
-    if !leftSegment.isLive { toolTips.prefix(2).forEach { $0.dismiss() } }
-    // The same for the page row's buttons as their row is wiped away (they stay drawn under the wipe until it ends).
-    if !mainSegment.isLive { toolTips.dropFirst(2).forEach { $0.dismiss() } }
     // A cut left by a wipe that outlasted the arrival that turned it back goes once nothing moves it.
     leftSegment.settle()
     mainSegment.settle()
@@ -435,6 +472,7 @@ final class TwinTopBar: NSView {
     // their last layout under the wipe.
     let wipe = TwinTopBarSegment.wipeRange(fullScreen: s.fullScreen, edgeToEdge: geometry.input.edgeToEdge)
     mainSegment.show(geometry.showsTopBarMainSegment, way: .wipe(wipe), width: bounds.width, motion: layoutMotion)
+    tipsFollowSegments()
     for chrome in [leftChrome, mainChrome] { chrome.alwaysShowTopBar = s.alwaysShowTopBar }
     guard geometry.showsTopBarMainSegment else { return }
     layoutMotion = mainArriving ? nil : motion
@@ -489,17 +527,35 @@ final class TwinTopBar: NSView {
     // the side page's pill, or an extension's side panel's title, or nothing over another side view. Their pages and
     // the title are set outside layout (`updateRows`).
     let sideTab = split ? sidePill.tab : nil
-    sidePill.isHidden = !(showsMain && split && sideTab != nil)
-    extensionTitle?.view.isHidden = !(showsMain && split)
+    // The side row's group comes and goes on `.transition(.opacity)` under the change's curve (split screen opening or
+    // closing); under a Peek at once. Leaving, it fades where it was, with what it last showed.
+    for leaving in leavingTitles {
+      // Hidden at once or once faded; taken out of the view tree after this layout, not during it.
+      leaving.fade.show(leaving.view, false, animation: leaving.view.isHidden ? nil : layoutMotion) { [weak view = leaving.view] in
+        DispatchQueue.main.async { MainActor.assumeIsolated { view?.removeFromSuperview() } }
+      }
+    }
+    leavingTitles.removeAll()
+    let sideArriving = showsMain && split && sideTab != nil && !sidePill.rowFade.isShown(sidePill)
+    sidePill.rowFade.show(sidePill, showsMain && split && sideTab != nil, animation: layoutMotion)
+    let titleArriving = extensionTitle.map { showsMain && split && !$0.fade.isShown($0.view) } ?? false
+    if let title = extensionTitle { title.fade.show(title.view, showsMain && split, animation: layoutMotion) }
     if showsMain && split {
       let start = geometry.mainCard.maxX - geometry.topBar.minX + ShellGeometry.handleColumn + Self.cardInset
+      let frame = CGRect(x: start, y: rowTop, width: max(0, right - 30 - start), height: rowHeight)
+      // Coming in, at its place at once (only its fade runs).
       if sideTab == nil, let view = extensionTitle?.view {
         Self.look(view, sideLook)
-        put(view, CGRect(x: start, y: rowTop, width: max(0, right - 30 - start), height: rowHeight))
+        if titleArriving { TwinLayerMotion.set(view, frame: frame, animation: nil) } else { put(view, frame) }
       }
       sidePill.ink = sideInk
       Self.look(sidePill, sideLook)
-      put(sidePill, CGRect(x: start, y: rowTop, width: max(0, right - 30 - start), height: rowHeight))
+      if sideArriving {
+        TwinLayerMotion.set(sidePill, frame: frame, animation: nil)
+        sidePill.needsLayout = true
+      } else {
+        put(sidePill, frame)
+      }
     }
     mainPill.isHidden = !showsMain || mainPill.tab == nil
     if showsMain {
@@ -725,3 +781,60 @@ final class TwinTopBarSegment: NSView {
 
 /// The floating sidebar shows over it: no tooltip of its buttons through the panel (RootView's `dewToolTipUnderPanel`).
 extension TwinTopBar: TwinToolTipUnderPanel {}
+
+/// SwiftUI's `.transition(.opacity)` for a view shown and hidden in a layout: coming in, it fades from clear where it's
+/// laid out; going, it fades out where it is, taking no clicks (its asks `leaving`), and is then hidden. At once
+/// without an animation (or with animations off).
+@MainActor
+final class TwinOpacityTransition {
+  /// Fading out: the view takes no clicks and is out of the accessibility tree.
+  private(set) var leaving = false
+  /// Each show / hide: a departure hides the view only if nothing came after it.
+  private var generation = 0
+
+  /// Shown, or on its way in (not gone, not leaving).
+  func isShown(_ view: NSView) -> Bool { !view.isHidden && !leaving }
+
+  /// Shows or hides `view` under `animation`; `gone` runs once it's hidden.
+  func show(_ view: NSView, _ on: Bool, animation: Animation?, gone: (() -> Void)? = nil) {
+    guard on != isShown(view) else { return }
+    generation += 1
+    guard let layer = view.layer else {
+      leaving = false
+      view.isHidden = !on
+      if !on { gone?() }
+      return
+    }
+    if on {
+      let wasHidden = view.isHidden
+      leaving = false
+      view.isHidden = false
+      // From clear when it comes in; from where it shows when it's turned back while leaving (the motions add).
+      if wasHidden, animation != nil { TwinLayerMotion.set(layer, "opacity", to: 0, animation: nil) }
+      TwinLayerMotion.set(layer, "opacity", to: 1, animation: animation)
+      return
+    }
+    guard animation != nil, view.window != nil else {
+      leaving = false
+      view.isHidden = true
+      TwinLayerMotion.set(layer, "opacity", to: 1, animation: nil)
+      gone?()
+      return
+    }
+    leaving = true
+    let current = generation
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak self, weak view] in
+      MainActor.assumeIsolated {
+        guard let self, let view, self.generation == current, self.leaving else { return }
+        self.leaving = false
+        view.isHidden = true
+        // Whole again for its next arrival (which fades it from clear itself).
+        if let layer = view.layer { TwinLayerMotion.set(layer, "opacity", to: 1, animation: nil) }
+        gone?()
+      }
+    }
+    TwinLayerMotion.set(layer, "opacity", to: 0, animation: animation)
+    CATransaction.commit()
+  }
+}

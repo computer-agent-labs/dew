@@ -9,7 +9,9 @@ import DewCore
 ///
 /// **Bold** and *italic* in the text; key caps under the title for a command dialog.
 ///
-/// Not built yet: links in the text, buttons side by side (a wide dialog), the key caps on the buttons (`TwinStub`).
+/// `fillsWidth` (`ContentModalCard(width: nil)`): as wide as it's given, the title and text across it; `buttonsSideBySide`:
+/// two buttons in one row at one width, the main one on the right, while both fit whole with their key caps, else one above
+/// another (without key caps where even that is too narrow).
 @MainActor
 final class TwinPromptCard: NSView {
   struct Button {
@@ -55,6 +57,11 @@ final class TwinPromptCard: NSView {
   static let width = Metrics.modalWidthSkinny
   /// `ContentModalCard(width:)`: skinny unless given (Set up with Dew's preview is 720 pt).
   let cardWidth: CGFloat
+  /// `ContentModalCard(width: nil)`: as wide as its frame (Dew Agent's Help card spans the chat); `cardWidth` is then only
+  /// what `fittingSize` measures at.
+  private let fillsWidth: Bool
+  /// `ContentModalCard.buttonsSideBySide` (with two buttons).
+  private let sideBySide: Bool
 
   convenience init(app: AppState, title: String?, icon: String?, iconFlipped: Bool = false, text: String?, buttons: [Button], content: NSView? = nil,
                    contentSpacing: CGFloat? = nil, width: CGFloat = TwinPromptCard.width, keysOnly: [Button] = [], identifier: String) {
@@ -66,9 +73,11 @@ final class TwinPromptCard: NSView {
   /// a symbol) in `iconColor` (the accent by default), key caps under the title.
   init(app: AppState, title: String?, iconSpec: IconSpec?, iconColor: NSColor? = nil, iconFlipped: Bool = false, titleKeys: [String] = [],
        text: String?, buttons: [Button], content: NSView? = nil, contentSpacing: CGFloat? = nil, width: CGFloat = TwinPromptCard.width,
-       keysOnly: [Button] = [], identifier: String) {
+       fillsWidth: Bool = false, buttonsSideBySide: Bool = false, keysOnly: [Button] = [], identifier: String) {
     self.app = app
     cardWidth = width
+    self.fillsWidth = fillsWidth
+    sideBySide = buttonsSideBySide && buttons.count == 2
     glass = TwinPanelGlass(app: app)
     self.content = content
     self.contentSpacing = contentSpacing
@@ -176,20 +185,38 @@ final class TwinPromptCard: NSView {
     return out
   }
 
-  private var inner: CGFloat { cardWidth - 40 }
   /// A row of 24 pt key caps.
   private var keysHeight: CGFloat { 24 }
+  /// The title's and text's width: 220 pt in a skinny card, the card's inside when it fills its width.
+  private func textWidth(_ inner: CGFloat) -> CGFloat { fillsWidth ? inner : 220 }
 
-  private func measure() -> (iconSize: CGSize?, title: CGFloat, text: CGFloat, content: CGFloat, buttons: CGFloat) {
-    title.preferredMaxLayoutWidth = 220
-    text.preferredMaxLayoutWidth = 220
+  private func measure(width: CGFloat) -> (iconSize: CGSize?, title: CGFloat, text: CGFloat, content: CGFloat, buttons: CGFloat) {
+    let inner = width - 40
+    title.preferredMaxLayoutWidth = textWidth(inner)
+    text.preferredMaxLayoutWidth = textWidth(inner)
     let iconSize: CGSize? = iconSpec == nil ? nil : CGSize(width: 30, height: 30)
+    // Filling its width, a stack's content is measured at that width (it has no fitting size of its own).
+    let contentHeight = fillsWidth ? ((content as? TwinListRow)?.height(width: inner) ?? content?.fittingSize.height ?? 0) : (content?.fittingSize.height ?? 0)
+    let h = ActionButton.height
+    let buttonsHeight: CGFloat = buttons.isEmpty ? 0 : buttonRow(inner).row ? h : CGFloat(buttons.count) * h + CGFloat(buttons.count - 1) * 8
     return (iconSize, title.isHidden ? 0 : ceil(title.intrinsicContentSize.height), text.isHidden ? 0 : ceil(text.intrinsicContentSize.height),
-            content?.fittingSize.height ?? 0, buttons.isEmpty ? 0 : CGFloat(buttons.count) * ActionButton.height + CGFloat(buttons.count - 1) * 8)
+            contentHeight, buttonsHeight)
   }
 
-  override var fittingSize: NSSize {
-    let m = measure()
+  /// The buttons' arrangement at a width (`ViewThatFits`): a row (with key caps) while both fit whole at one width, else
+  /// stacked, with key caps while the widest fits with them.
+  private func buttonRow(_ inner: CGFloat) -> (row: Bool, caps: Bool) {
+    guard sideBySide else { return (false, true) }
+    let widest = buttons.map(\.idealWidth).max() ?? 0
+    if widest * 2 + 8 <= inner { return (true, true) }
+    return (false, widest <= inner)
+  }
+
+  override var fittingSize: NSSize { NSSize(width: cardWidth, height: height(width: cardWidth)) }
+
+  /// Its height at a width (a card that fills its width is as tall as what it holds at that width).
+  func height(width: CGFloat) -> CGFloat {
+    let m = measure(width: width)
     var h: CGFloat = 20
     h += (m.iconSize != nil ? 10 + 30 : 0) + 12
     h += m.title
@@ -199,7 +226,7 @@ final class TwinPromptCard: NSView {
     if m.text > 0 { h += 18 + m.text + (contentSpacing == nil ? 18 : 0) }
     if content != nil { h += (contentSpacing ?? 20) + m.content }
     if m.buttons > 0 { h += 20 + m.buttons }
-    return NSSize(width: cardWidth, height: h + 20)
+    return h + 20
   }
 
   override func layout() {
@@ -210,7 +237,9 @@ final class TwinPromptCard: NSView {
     outline.frame = bounds
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
-    let m = measure()
+    let width = fillsWidth ? bounds.width : cardWidth
+    let inner = width - 40
+    let m = measure(width: width)
     var y: CGFloat = 20
     if let iconSpec {
       let box = CGRect(x: (bounds.width - 30) / 2, y: y + 10, width: 30, height: 30)
@@ -233,9 +262,10 @@ final class TwinPromptCard: NSView {
       y += 10 + 30
     }
     y += 12
-    let textX = (bounds.width - 220) / 2 - 2
+    let tw = textWidth(inner)
+    let textX = (bounds.width - tw) / 2 - 2
     if !title.isHidden {
-      title.frame = CGRect(x: textX, y: y, width: 224, height: m.title)
+      title.frame = CGRect(x: textX, y: y, width: tw + 4, height: m.title)
       y += m.title + 8
     }
     for cap in titleCaps { cap.removeFromSuperlayer() }
@@ -253,7 +283,7 @@ final class TwinPromptCard: NSView {
     }
     if !text.isHidden {
       y += 18
-      text.frame = CGRect(x: textX, y: y, width: 224, height: m.text)
+      text.frame = CGRect(x: textX, y: y, width: tw + 4, height: m.text)
       y += m.text + (contentSpacing == nil ? 18 : 0)
     }
     if let content {
@@ -263,6 +293,15 @@ final class TwinPromptCard: NSView {
     }
     if !buttons.isEmpty {
       y += 20
+      let arrangement = buttonRow(inner)
+      if sideBySide { for button in buttons { button.showsKeys = arrangement.caps } }
+      if arrangement.row {
+        // The main one on the right (macOS order), both at one width.
+        let ordered = zip(buttons, specs).sorted { ($0.1.role == .mainAction ? 1 : 0) < ($1.1.role == .mainAction ? 1 : 0) }.map(\.0)
+        let w = (inner - 8) / 2
+        for (k, button) in ordered.enumerated() { button.frame = CGRect(x: 20 + CGFloat(k) * (w + 8), y: y, width: w, height: ActionButton.height) }
+        return
+      }
       for (index, button) in buttons.enumerated() {
         button.frame = CGRect(x: 20, y: y, width: inner, height: ActionButton.height)
         y += ActionButton.height + 8

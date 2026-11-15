@@ -90,16 +90,6 @@ extension UISuites {
     }
   }
 
-  /// A crash report in macOS's format with the fields `CrashReports` reads.
-  static func crashReport(bundleID: String, appName: String, pid: Int32, launched: Date, boot: String) -> String {
-    let f = DateFormatter()
-    f.locale = Locale(identifier: "en_US_POSIX")
-    f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSSS Z"
-    let launch = f.string(from: launched), capture = f.string(from: launched.addingTimeInterval(600))
-    let header = #"{"app_name":"\#(appName)","timestamp":"\#(capture)","bundleID":"\#(bundleID)","bug_type":"309"}"#
-    return header + "\n{\n  \"uptime\" : 1000,\n  \"captureTime\" : \"\(capture)\",\n  \"pid\" : \(pid),\n  \"procLaunch\" : \"\(launch)\",\n  \"bootSessionUUID\" : \"\(boot)\",\n  \"threads\" : []\n}\n"
-  }
-
   func addComebackTests(_ s: E2ESuite) {
     s.test("comeback: a page freed to save memory shows its last picture at once with the light sweep until its live page has painted, then hands over; the band keeps its colour",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in

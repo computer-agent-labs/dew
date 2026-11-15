@@ -53,6 +53,7 @@ final class TwinWorkspaceRowTitle: NSView {
     self.app = app
     settings = TwinWorkspaceSettingsPresenter(app: app)
     super.init(frame: .zero)
+    TwinToolTipLane.mark(self)  // `WorkspaceRowTitleView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
     wantsLayer = true
     fill.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(fill)

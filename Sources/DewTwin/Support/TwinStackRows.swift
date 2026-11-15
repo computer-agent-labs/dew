@@ -20,8 +20,18 @@ final class TwinVStack: NSView, TwinListRow {
     }
   }
   var inset = NSEdgeInsets()
+  /// `.accessibilityElement(children: .combine)`: one element read as this, its rows not heard on their own.
+  var combinedLabel: String? {
+    didSet {
+      setAccessibilityElement(combinedLabel != nil)
+      setAccessibilityRole(combinedLabel == nil ? nil : .group)
+      setAccessibilityLabel(combinedLabel)
+    }
+  }
 
   override var isFlipped: Bool { true }
+
+  override func accessibilityChildren() -> [Any]? { combinedLabel == nil ? super.accessibilityChildren() : [] }
 
   func add(_ view: TwinListRow, spacing: CGFloat, fitsWidth: Bool = false) { items.append(Item(view: view, spacing: spacing, fitsWidth: fitsWidth)) }
 
