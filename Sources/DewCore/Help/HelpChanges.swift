@@ -92,6 +92,20 @@ public struct HelpChange: Codable, Equatable, Sendable, Identifiable {
     }
   }
 
+  /// A row that only offers Go to it (`workspaces go`): nothing was done, so it's no change (not in the changes Dew
+  /// Agent lists, no checkmark).
+  public var isOfferOnly: Bool {
+    if case .dew(let step) = what { return step.undo == nil && step.goTo != nil }
+    return false
+  }
+
+  /// A setting this version of Dew doesn't have (the research engine): kept in the list, but not a change Dew Agent can
+  /// undo.
+  @MainActor var settingIsGone: Bool {
+    if case .setting(let setting) = what { return DewSettings.setting(setting.key) == nil }
+    return false
+  }
+
   /// Its Undo can do something: a Dew step with no way back (Actual size, Tidy's own Undo) has none.
   public var canUndo: Bool {
     if case .dew(let step) = what { return step.undo != nil }
@@ -102,12 +116,6 @@ public struct HelpChange: Codable, Equatable, Sendable, Identifiable {
   public var fullLine: String {
     if case .setting(let change) = what { return change.fullLine }
     return line
-  }
-
-  /// A setting Dew no longer has (the research engine): kept in the list, but not a change Dew Agent can undo.
-  @MainActor var settingIsGone: Bool {
-    if case .setting(let setting) = what { return DewSettings.setting(setting.key) == nil }
-    return false
   }
 }
 
@@ -147,8 +155,8 @@ public final class HelpChangeLedger {
 
   /// What Dew Agent reads when asked to undo: the last changes not undone yet, newest first.
   public func recentText(limit: Int = 10) -> String {
-    // A setting that's gone isn't a switch Dew Agent can undo.
-    let open = changes.filter { !$0.undone && !$0.settingIsGone }.suffix(limit).reversed()
+    // An offer (Go to it) changed nothing: "undo that" mustn't read it as a switch Dew Agent made. Nor a setting that's gone.
+    let open = changes.filter { !$0.undone && !$0.isOfferOnly && !$0.settingIsGone }.suffix(limit).reversed()
     guard !open.isEmpty else { return "Help hasn't changed anything that could be undone." }
     let f = ISO8601DateFormatter()
     return open.map { "\(f.string(from: $0.at)): \($0.fullLine)" }.joined(separator: "\n")
