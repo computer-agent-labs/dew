@@ -390,10 +390,10 @@ final class TwinSidebar: NSView {
   /// The corner buttons show (the workspace row on, with a workspace).
   private var showsCorners: Bool { cornerAllWorkspaces != nil && hasWorkspace }
 
-  /// Where the column and the player card under it end: 6 pt above the workspace row's corner buttons (their 28 pt row
-  /// on the column's 8 pt bottom margin), else the margin.
+  /// Where the column and the player card under it end: 6 pt above the workspace row's corner buttons (their 35 pt row,
+  /// `SidebarCornerButton.cell`, on the column's 8 pt bottom margin), else the margin.
   private func slotBottom(_ c: CGRect) -> CGFloat {
-    showsCorners ? c.maxY - 8 - WorkspaceRowSlots.cell - 6 : c.maxY - 8
+    showsCorners ? c.maxY - 8 - SidebarCornerButton.cell - 6 : c.maxY - 8
   }
 
   /// The update card, at the column's bottom (2 pt over it, level with the last workspace tile, with no player card and
@@ -516,7 +516,7 @@ final class TwinSidebar: NSView {
     }
     let bleed = TabListContainerView.bleed
     // The workspace row's corners: All workspaces at the column's left, the "+" at its right, on the bottom margin.
-    let side = WorkspaceRowSlots.cell
+    let side = SidebarCornerButton.cell
     let cornerY = c.maxY - 8 - side
     if let all = cornerAllWorkspaces {
       all.isHidden = !showsCorners
