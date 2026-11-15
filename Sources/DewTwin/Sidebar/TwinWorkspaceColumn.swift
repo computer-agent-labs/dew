@@ -269,7 +269,7 @@ final class TwinWorkspaceColumn: NSView {
   }
 
   /// The scrolled column of tiles and the "+": read top to bottom, as today's VStack (the tiles, then "New workspace";
-  /// the "+", added first, was read first: axdump md at 16011266d).
+  /// the "+", added first, was read first: axdump md at 7689d3c99).
   final class Column: NSView {
     override var isFlipped: Bool { true }
 
@@ -830,4 +830,10 @@ final class NewWorkspaceTile: NSView {
     super.resetCursorRects()
     addCursorRect(bounds, cursor: .pointingHand)
   }
+}
+
+/// The drop frames' writes, as today's sidebar counts them (`SidebarDropFrameClosures.runs`, read by the drop frames
+/// E2E); the twin's column doesn't count them yet.
+enum SidebarDropFrameClosures {
+  @MainActor static var runs = 0
 }
