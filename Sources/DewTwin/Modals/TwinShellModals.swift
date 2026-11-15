@@ -29,6 +29,10 @@ final class TwinShellModalLayer: NSView {
     var cardRadius: CGFloat = 0
   }
   private var shown = Shown()
+  /// A modal going under the change's animation (`.transition(.opacity)`): what was shown, kept (drawn, no clicks: the
+  /// presenter has none) while the layer fades out.
+  private var leaving: Shown?
+  private var leaveGeneration = 0
 
   init(app: AppState) {
     self.app = app
@@ -56,12 +60,15 @@ final class TwinShellModalLayer: NSView {
       r.add(modal.map { self.app.modals.isPageQuestion($0) })
       r.add(self.app.layout.windowCornerRadius)
       return r
-    }, changed: { [weak self] _ in self?.takeShown() })
+    }, changed: { [weak self] motion in self?.takeShown(motion: motion) })
     takeShown()
   }
 
-  /// Reads what the layer shows now (outside layout).
-  private func takeShown() {
+  /// Reads what the layer shows now (outside layout). Coming or going (`if let modal` with `.transition(.opacity)`), the
+  /// layer fades on the change's animation (`motion`: the transaction's, none, as most changes come, at once); a modal
+  /// replacing another doesn't fade.
+  private func takeShown(motion: Animation? = nil) {
+    let was = shown.modal != nil
     var next = Shown()
     next.modal = app.modals.current
     if let modal = next.modal {
@@ -70,14 +77,49 @@ final class TwinShellModalLayer: NSView {
       next.isPageQuestion = app.modals.isPageQuestion(modal)
     }
     next.cardRadius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
+    let fade = motion.flatMap { AnimationPolicy.app.enabled ? $0 : nil }
+    if let layer {
+      if was, next.modal == nil, let fade {
+        // Going: the old content stays while the layer fades out, then goes.
+        leaving = shown
+        leaveGeneration += 1
+        let generation = leaveGeneration
+        TwinLayerMotion.set(layer, "opacity", to: 0, animation: fade)
+        DispatchQueue.main.asyncAfter(deadline: .now() + fade.duration) { [weak self] in
+          guard let self, self.leaveGeneration == generation else { return }
+          self.leaving = nil
+          self.syncViews()
+          self.needsLayout = true
+        }
+        shown = next
+        needsLayout = true
+        return
+      }
+      if next.modal != nil, !was {
+        // Coming: from nothing up to full on the change's animation, or, back while the last one was still going, from
+        // the opacity it shows now.
+        let wasLeaving = leaving != nil
+        leaving = nil
+        leaveGeneration += 1
+        if fade != nil, !wasLeaving { layer.opacity = 0 }
+        TwinLayerMotion.set(layer, "opacity", to: 1, animation: fade)
+      } else if was, next.modal == nil {
+        // Gone at once.
+        TwinLayerMotion.set(layer, "opacity", to: 1, animation: nil)
+      }
+    }
     shown = next
     syncViews()
     needsLayout = true
   }
 
+  /// What `layout()` and the views show: a going modal's until its fade ends.
+  private var drawn: Shown { shown.modal == nil ? leaving ?? shown : shown }
+
   /// The Peek or the modal's card for what `shown` holds: made here as it changes (a new one per view key, a Peek per
   /// page), not in `layout()`, which only places them.
   private func syncViews() {
+    let shown = drawn
     guard let modal = shown.modal else {
       peek?.removeFromSuperview(); peek = nil
       stub?.removeFromSuperview(); stub = nil
@@ -154,6 +196,7 @@ final class TwinShellModalLayer: NSView {
 
   override func layout() {
     super.layout()
+    let shown = drawn
     guard let geometry, let modal = shown.modal else {
       isHidden = true
       blurs.forEach { $0.removeFromSuperview() }; blurs = []
