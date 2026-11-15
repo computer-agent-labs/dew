@@ -73,6 +73,12 @@ enum TwinCounts {
     case is TwinRootView: "Root"
     case is TwinTopBar: "TopBar"
     case is TwinTitlePill: "Pill"
+    case is TwinModalLayer: "ModalLayer"
+    case is TwinLazySearch: "LazySearch"
+    case is TwinPromptCard: "PromptCard"
+    case is TwinModalSearchList: "ModalList"
+    case is TwinShelves: "Shelves"
+    case is TwinReportSheet: "Report"
     default: nil
     }
   }
