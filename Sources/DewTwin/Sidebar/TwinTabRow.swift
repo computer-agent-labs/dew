@@ -34,7 +34,9 @@ final class TwinTabRow: NSView {
   private(set) var tab: BrowserTab
   private var section: TabListSection
   private var isSubTab: Bool
-  private let fill = TwinStillShapeLayer()
+  /// The pill's fill: a plain rounded layer (its continuous corners Core Animation's own), whose width grows with the
+  /// loading from its leading edge; no path is built or sprung per step.
+  private let fill = TwinStillLayer()
   private let emboss = TwinEmboss()
   private let favicon: TwinFavicon
   private let title = TwinLabel(labelWithString: "")
@@ -124,7 +126,10 @@ final class TwinTabRow: NSView {
     pointer = TwinPointer(on: self)
     wantsLayer = true
     layerUsesCoreImageFilters = true
-    fill.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    fill.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+    fill.anchorPoint = CGPoint(x: 0, y: 0.5)
+    fill.cornerRadius = Metrics.tabRowCornerRadius
+    fill.cornerCurve = .continuous
     layer?.addSublayer(emboss.shadow)
     layer?.addSublayer(fill)
     layer?.addSublayer(emboss.light)
@@ -527,10 +532,10 @@ final class TwinTabRow: NSView {
   /// `loadFillProgress` as last read (its observation keeps it).
   private var fillProgress: Double = 1
 
-  /// The fill's path for `progress` in `pillRect` (`acceleratedGrowth`).
-  private static func loadFillPath(_ progress: Double, in pillRect: CGRect) -> CGPath {
-    let grown = CGRect(x: pillRect.minX, y: pillRect.minY, width: pillRect.width * (progress * progress + 0.3) / 1.3, height: pillRect.height)
-    return TwinShapes.continuous(grown, radius: Metrics.tabRowCornerRadius)
+  /// The fill's frame for `progress` in `pillRect` (`acceleratedGrowth`): from 23 % of the pill, always wider than its two
+  /// corners, so the rounded layer is the rounded rect today's `RoundedRectangle` draws.
+  private static func loadFillRect(_ progress: Double, in pillRect: CGRect) -> CGRect {
+    CGRect(x: pillRect.minX, y: pillRect.minY, width: pillRect.width * (progress * progress + 0.3) / 1.3, height: pillRect.height)
   }
 
   /// The loading moved: the fill grows to it on an interactive spring, in the pill it was last laid out in. A row not laid
@@ -539,7 +544,8 @@ final class TwinTabRow: NSView {
     guard !needsLayout, let pillRect = lastPill, let last = lastProgress else { return }
     let progress = fillProgress
     guard progress != last else { return }
-    TwinLayerMotion.set(fill, path: Self.loadFillPath(progress, in: pillRect), animation: AnimationPolicy.app(.interactiveSpring()))
+    // Its width alone springs (additively, anchored at the leading edge).
+    TwinLayerMotion.set(fill, frame: Self.loadFillRect(progress, in: pillRect), animation: AnimationPolicy.app(.interactiveSpring()))
     lastProgress = progress
     fillMovedSinceLayout = true
   }
@@ -720,30 +726,35 @@ final class TwinTabRow: NSView {
     let leading: CGFloat = subTab ? Metrics.leftIconWidth + Metrics.tabPadding : 0
     // The pill: 2 pt inside the 40 pt row, 36 pt tall.
     let pillRect = CGRect(x: leading, y: 2, width: max(0, bounds.width - leading), height: Metrics.tabPillHeight)
-    fill.frame = bounds
     // The fill grows with the shown page's loading (`acceleratedGrowth(displayedLoadProgress)`), on an interactive spring.
     // (Its steps while the page loads move only the fill: `moveLoadFill`.)
     let progress = fillProgress
-    let path = Self.loadFillPath(progress, in: pillRect)
+    let fillRect = Self.loadFillRect(progress, in: pillRect)
     if lastProgress != nil, lastProgress != progress, lastPill == pillRect {
-      TwinLayerMotion.set(fill, path: path, animation: AnimationPolicy.app(.interactiveSpring()))
-    } else {
-      // A step taken this turn in the pill before a new size (the row resized in the same pass) springs to no width the
-      // row has: the new size takes the fill at once, as a layout with that step and that size did.
-      if fillMovedSinceLayout, lastPill != pillRect { fill.removeAnimation(forKey: "twin.path") }
-      fill.path = path
+      TwinLayerMotion.set(fill, frame: fillRect, animation: AnimationPolicy.app(.interactiveSpring()))
+    } else if lastProgress == nil || (fillMovedSinceLayout && lastPill != pillRect) {
+      // Another page in the cell, or a step taken this turn in the pill before a new size (the row resized in the same
+      // pass), which springs to no width the row has: the fill takes its frame at once, as a layout with that step and
+      // that size did.
+      TwinLayerMotion.stop(fill, "bounds.size")
+      TwinLayerMotion.stop(fill, "position")
+      if fill.frame != fillRect { fill.frame = fillRect }
+    } else if fill.frame != fillRect {
+      // A new size: there at once; a step still springing goes on onto it.
+      fill.frame = fillRect
     }
     fillMovedSinceLayout = false
     lastProgress = progress
     lastPill = pillRect
     let shown = self.shown
-    fill.fillColor = (pressed && shown.pill.fill == .none ? shown.frameHighlight : shown.tabColor(opaque: false)).cgColor(in: appearance)
+    let fillColor = (pressed && shown.pill.fill == .none ? shown.frameHighlight : shown.tabColor(opaque: false)).cgColor(in: appearance)
+    if fill.backgroundColor != fillColor { fill.backgroundColor = fillColor }
     emboss.update(rect: pillRect, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: shown.pill.isEmbossed && !pressed)
     // Dragged: never shown as a page in the list, its place a dashed outline (`PageDropOutline`), lit in its slot.
     let dragged = shown.dragged
     let lit = shown.dragLit
     for view in [favicon, title] as [NSView] { view.isHidden = dragged }
-    fill.isHidden = dragged
+    if fill.isHidden != dragged { fill.isHidden = dragged }
     dropOutline.isHidden = !dragged
     if dragged {
       let color = section == .side ? shown.accentAlt : shown.accent
