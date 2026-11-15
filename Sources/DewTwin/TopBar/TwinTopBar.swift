@@ -123,11 +123,9 @@ final class TwinTopBar: NSView {
       self.layoutSubtreeIfNeeded()
       self.layoutMotion = nil
     })
-    split = Self.readSplit(app)
-    splitObservation = TwinObservation(value: { [weak app] in app.map(Self.readSplit) ?? false }, changed: { [weak self] _ in
-      guard let self else { return }
-      self.split = Self.readSplit(self.app)
-      self.updateRows()
+    split = readSplit()
+    splitObservation = TwinObservation(value: { [weak self] in self?.readSplit() ?? false }, changed: { [weak self] _ in
+      self?.resplit()
     })
     updateRows()
     toolTips = [
@@ -288,15 +286,45 @@ final class TwinTopBar: NSView {
     return s
   }
 
-  /// Split screen: the side card shows, not over the page (ShellGeometry's `sideCard != nil && !rightPanelOverlay`, from the
-  /// root's input: `rightPanel.showing ? width : 0`, `showHover`). Opening or closing it changes which page the main row
-  /// shows, and brings the side row. Read in its own observation (`splitObservation`), so the rows' pages change outside the
-  /// root's layout, and a divider drag's width ticks don't read the whole strip again.
+  /// Split screen: the side card shows, not over the page (ShellGeometry's `sideCard != nil && !rightPanelOverlay`). Opening
+  /// or closing it changes which page the main row shows, and brings the side row. Read in its own observation
+  /// (`splitObservation`), so the rows' pages change outside the root's layout, and a divider drag's width ticks don't read
+  /// the whole strip again; and again as the root's size changes (`rootFrameObserver`), which no observation sees.
   private var split = false
   private var splitObservation: TwinObservation?
+  /// The root's frame changing (the window resized), observed while the bar is in it.
+  private var rootFrameObserver: NSObjectProtocol?
 
-  private static func readSplit(_ app: AppState) -> Bool {
-    app.rightPanel.showing && app.rightPanel.width > 0 && !app.rightPanel.showHover
+  /// The root's own geometry, from its input at its size (`ShellGeometry.Input.twinShell`, the same function and the same
+  /// size the root lays the shell out with): the side card is clamped there to what the window leaves past the docked
+  /// sidebar and the handle, so a narrow window has no split screen in either.
+  private func readSplit() -> Bool {
+    let geometry = ShellGeometry(ShellGeometry.Input.twinShell(app, size: superview?.bounds.size ?? .zero))
+    return geometry.sideCard != nil && !geometry.input.rightPanelOverlay
+  }
+
+  /// The split as it is now: a change sets the rows' pages (never inside the root's layout: from the observation, the
+  /// root's frame change or the bar going into the root).
+  private func resplit() {
+    let now = readSplit()
+    // What the observation compares the next change with (a resize changed it with no fire).
+    splitObservation?.resync()
+    guard now != split else { return }
+    split = now
+    updateRows()
+  }
+
+  override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    rootFrameObserver.map(NotificationCenter.default.removeObserver)
+    rootFrameObserver = nil
+    if let root = superview {
+      rootFrameObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: root,
+                                                                 queue: nil) { [weak self] _ in
+        MainActor.assumeIsolated { self?.resplit() }
+      }
+    }
+    resplit()
   }
 
   /// The rows' pages and the side row's extension title, from what it shows: set here, in the observations or init, never
@@ -846,5 +874,21 @@ final class TwinOpacityTransition {
     }
     TwinLayerMotion.set(layer, "opacity", to: 0, animation: animation)
     CATransaction.commit()
+  }
+}
+
+extension ShellGeometry.Input {
+  /// The main window's shell input at `size` (RootView's `input(size:)`, the root's `TwinRootView.input(size:)`, line for
+  /// line): what both the root's geometry and the top bar's split screen are made from, so the two never disagree.
+  @MainActor
+  static func twinShell(_ app: AppState, size: CGSize) -> ShellGeometry.Input {
+    ShellGeometry.Input(
+      layout: app.layout,
+      windowSize: size,
+      sidebarWidth: app.sidebar.liveResizeWidth,
+      rightPanelWidth: app.rightPanel.showing ? app.rightPanel.width : 0,
+      rightPanelOverlay: app.rightPanel.showHover,
+      edgeToEdge: app.isFullScreen && app.focus.focusMode,
+      hasNotch: NSScreen.main?.safeAreaInsets.top ?? 0 > 0)
   }
 }
