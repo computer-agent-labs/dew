@@ -703,21 +703,17 @@ extension UISuites {
         if let root = w.contentView?.superview { walk(root) }
         return found
       }
-      // Whether VoiceOver can reach the button: the window's accessibility tree, walked only through elements over it
-      // (never into the page's).
+      // Whether VoiceOver can reach the button: what the window's accessibility hit test finds under the light's centre
+      // (as VoiceOver does), followed up its parents. The button's own AX element can be a child or cell of the view,
+      // so a walk down the tree comparing objects missed it on the test Mac.
       @MainActor func inAccessibilityTree(_ button: NSButton) -> Bool {
         let spot = w.convertToScreen(button.convert(button.bounds, to: nil))
-        let centre = NSPoint(x: spot.midX, y: spot.midY)
-        // The NSAccessibility protocol through dynamic lookup, as `axElements` does (SelfTestSuites).
-        var queue: [AnyObject] = ((w as AnyObject).accessibilityChildren?() ?? nil)?.map { $0 as AnyObject } ?? []
-        var seen = 0
-        while !queue.isEmpty, seen < 2000 {
-          let element = queue.removeFirst()
-          seen += 1
-          if element === button { return true }
-          // A container that reports no frame (SwiftUI overlays can) is still walked into.
-          if let frame = element.accessibilityFrame?(), !frame.isEmpty, !NSPointInRect(centre, frame) { continue }
-          queue += ((element.accessibilityChildren?() ?? nil) ?? []).map { $0 as AnyObject }
+        var element = w.accessibilityHitTest(NSPoint(x: spot.midX, y: spot.midY)) as AnyObject?
+        var steps = 0
+        while let current = element, steps < 50 {
+          if current === button || current === button.cell { return true }
+          element = current.accessibilityParent?() as AnyObject?
+          steps += 1
         }
         return false
       }
