@@ -374,6 +374,10 @@ final class TwinProfileRow: NSView, TwinListRow {
   private var tips: [TwinToolTip] = []
   private let more = TwinBasicButton(symbol: "ellipsis.circle.fill", pointSize: 17, color: .secondaryLabelColor, weight: .semibold)
   private var field: NSTextField?
+  /// The first four workspaces' icons and their loaded images (an image or site icon), read in `iconObservation`:
+  /// layout draws these (port rule 1), and again once an image loads.
+  private var shownIcons: [TwinShownWorkspaceIcon] = []
+  private var iconObservation: TwinObservation?
 
   init(app: AppState, profile: BrowserProfile, workspaces: [Workspace], summary: String, isDefault: Bool, menu: @escaping () -> [DewMenuItem],
        rename: @escaping () -> Void) {
@@ -428,7 +432,15 @@ final class TwinProfileRow: NSView, TwinListRow {
     E2EViewFramesTwin.tag(more, "preferences.profiles.menu.\(profile.name)")
     addSubview(more)
     E2EViewFramesTwin.tag(self, "preferences.profiles.row.\(profile.name)")
+    iconObservation = TwinObservation(value: { [weak self] in self?.readIcons() ?? [] }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.shownIcons = self.readIcons()
+      self.needsLayout = true
+    })
+    shownIcons = readIcons()
   }
+
+  private func readIcons() -> [TwinShownWorkspaceIcon] { workspaces.prefix(4).map { TwinShownWorkspaceIcon($0) } }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -472,9 +484,9 @@ final class TwinProfileRow: NSView, TwinListRow {
       let n = CGFloat(icons.count)
       let iconsWidth = n * 22 - (n - 1) * 4
       var x = end - iconsWidth
-      for (k, ws) in workspaces.prefix(4).enumerated() {
-        if let drawn = TwinWorkspaceIcon.draw(ws.workspaceIcon, color: nil, fontSize: 12, weight: .regular, box: 18, imageCornerRadius: 4, maxGlyphWidth: nil,
-                                              appearance: appearance, scale: scale) {
+      for (k, shown) in shownIcons.prefix(icons.count).enumerated() {
+        if let drawn = TwinWorkspaceIcon.draw(shown.icon, loaded: shown.loaded, color: nil, fontSize: 12, weight: .regular, box: 18,
+                                              imageCornerRadius: 4, maxGlyphWidth: nil, appearance: appearance, scale: scale) {
           icons[k].contents = drawn.image
           icons[k].contentsScale = scale
           icons[k].frame = drawn.frame.offsetBy(dx: x + 2, dy: (bounds.height - 18) / 2)
@@ -526,11 +538,15 @@ final class TwinProfileWorkspaceRow: NSView, TwinListRow {
   private let picker = TwinWorkspaceSettings.ProfileButton()
   /// The workspace's profile when the row was made (the page makes its rows again when it changes): layout shows this.
   private let profile: BrowserProfile
+  /// The workspace's icon and its loaded image, read in `iconObservation`: layout draws these (port rule 1).
+  private var shownIcon: TwinShownWorkspaceIcon
+  private var iconObservation: TwinObservation?
 
   init(app: AppState, workspace: Workspace) {
     self.app = app
     self.workspace = workspace
     profile = app.library.profile(of: workspace)
+    shownIcon = TwinShownWorkspaceIcon(workspace)
     super.init(frame: .zero)
     wantsLayer = true
     icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -545,6 +561,11 @@ final class TwinProfileWorkspaceRow: NSView, TwinListRow {
     E2EViewFramesTwin.tag(picker, "profilePicker.\(workspace.id.uuidString)")
     addSubview(picker)
     E2EViewFramesTwin.tag(self, "preferences.profiles.workspace.\(workspace.displayTitle)")
+    iconObservation = TwinObservation(value: { [weak workspace] in workspace.map { TwinShownWorkspaceIcon($0) } }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.shownIcon = TwinShownWorkspaceIcon(self.workspace)
+      self.needsLayout = true
+    })
   }
 
   @available(*, unavailable)
@@ -577,8 +598,8 @@ final class TwinProfileWorkspaceRow: NSView, TwinListRow {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    if let drawn = TwinWorkspaceIcon.draw(workspace.workspaceIcon, color: nil, fontSize: 13, weight: .regular, box: 18, imageCornerRadius: 4, maxGlyphWidth: nil,
-                                          appearance: appearance, scale: scale) {
+    if let drawn = TwinWorkspaceIcon.draw(shownIcon.icon, loaded: shownIcon.loaded, color: nil, fontSize: 13, weight: .regular, box: 18,
+                                          imageCornerRadius: 4, maxGlyphWidth: nil, appearance: appearance, scale: scale) {
       icon.contents = drawn.image
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: 14 + 1, dy: (bounds.height - 18) / 2)
@@ -590,5 +611,17 @@ final class TwinProfileWorkspaceRow: NSView, TwinListRow {
     let ts = title.intrinsicContentSize
     let x: CGFloat = 14 + 20 + 8
     title.frame = CGRect(x: x - 2, y: (bounds.height - ts.height) / 2, width: min(ts.width, max(0, picker.frame.minX - 8 - x + 4)), height: ts.height)
+  }
+}
+
+/// A workspace's icon as a row draws it: the icon and, for an image or site icon, its image once loaded
+/// (`TwinWorkspaceIcon.loadedImage`), read together in the row's observation (`TwinWorkspaceIcon.draw(_:loaded:…)`).
+struct TwinShownWorkspaceIcon: Equatable {
+  let icon: WorkspaceIcon
+  let loaded: NSImage?
+
+  @MainActor init(_ workspace: Workspace) {
+    icon = workspace.workspaceIcon
+    loaded = TwinWorkspaceIcon.loadedImage(icon)
   }
 }

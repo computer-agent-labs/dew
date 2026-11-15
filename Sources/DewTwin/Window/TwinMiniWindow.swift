@@ -648,7 +648,8 @@ final class TwinMiniWindowActions: NSView {
       _ = self.tab.locked
       _ = self.tab.workspace?.id
       _ = self.tab.workspace?.title
-      _ = self.tab.workspace?.workspaceIcon
+      // The Keep button's icon image, once it loads (it draws what's read here: `TwinWorkspaceIcon.draw(_:loaded:…)`).
+      if let icon = self.tab.workspace?.workspaceIcon { _ = TwinWorkspaceIcon.loadedImage(icon) }
       _ = self.state.showWorkspaceList
     }, changed: { [weak self] _ in
       guard let self else { return }
@@ -667,7 +668,7 @@ final class TwinMiniWindowActions: NSView {
     let shown = state.showWorkspaceList
     if shown, !listShown { tipDismissed = true }
     listShown = shown
-    if state.external, let workspace { keep.show(workspace) }
+    if state.external, let workspace { keep.show(workspace, loaded: TwinWorkspaceIcon.loadedImage(workspace.workspaceIcon)) }
   }
 
   @available(*, unavailable)
@@ -774,12 +775,16 @@ final class TwinMiniWindowActions: NSView {
     override var isFlipped: Bool { true }
 
     private var workspace: Workspace?
-    /// The workspace's icon, taken in `show` (layout reads only this: port rule 1).
+    /// The workspace's icon and its loaded image (an image or site icon), taken in `show` (layout reads only these: port
+    /// rule 1).
     private var shownIcon: WorkspaceIcon?
+    private var shownLoaded: NSImage?
 
-    func show(_ workspace: Workspace) {
+    /// `loaded`: `TwinWorkspaceIcon.loadedImage` of its icon, as the owner's observation read it.
+    func show(_ workspace: Workspace, loaded: NSImage?) {
       self.workspace = workspace
       shownIcon = workspace.workspaceIcon
+      shownLoaded = loaded
       name.stringValue = workspace.displayTitle
       setAccessibilityLabel("Keep in \(workspace.displayTitle)")
       needsLayout = true
@@ -803,7 +808,7 @@ final class TwinMiniWindowActions: NSView {
       if let shown = shownIcon {
         var box: CGFloat = 13
         if case .symbolOrEmoji = shown { box = 16 }
-        if let drawn = TwinWorkspaceIcon.draw(shown, color: nil, fontSize: 13, weight: .regular, box: box, imageCornerRadius: 3,
+        if let drawn = TwinWorkspaceIcon.draw(shown, loaded: shownLoaded, color: nil, fontSize: 13, weight: .regular, box: box, imageCornerRadius: 3,
                                               maxGlyphWidth: nil, appearance: appearance, scale: scale) {
           icon.contents = drawn.image
           icon.contentsScale = scale
