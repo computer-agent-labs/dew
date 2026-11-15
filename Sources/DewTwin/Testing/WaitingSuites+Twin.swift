@@ -28,7 +28,6 @@ extension UISuites {
   func addNowPlayingTests(_ s: E2ESuite) {}
   func addLazySearchKeysTests(_ s: E2ESuite) {}
   func addPeekTests(_ s: E2ESuite) {}
-  func addReportsTests(_ s: E2ESuite) {}
   func addSideSectionTests(_ s: E2ESuite) {}
   func addSidebarAnimationTests(_ s: E2ESuite) {}
   func addSidebarBottomTests(_ s: E2ESuite) {}
