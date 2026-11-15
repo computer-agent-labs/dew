@@ -710,8 +710,11 @@ final class TwinLazySearch: NSView {
         header.textColor = NSColor.secondaryLabelColor.opacity(0.7)
         seenHeaders.insert(section.id)
         let h = header.intrinsicContentSize.height
-        // 12 pt medium at 70 %, 24 pt in (the label's own 2 pt inset taken off), 10 above and 4 below its line.
-        header.frame = CGRect(x: 24 - 2, y: y + 10 + (Self.sectionLineHeight - h) / 2, width: max(0, width - 48 + 4), height: h)
+        // 12 pt medium at 70 %, 24 pt in (the label's own 2 pt inset taken off), 10 above and 4 below its line; up with the
+        // rows above it whose gap closed (`.offset(y: -slides[offset])`), on History's motion.
+        let slide = slides.isEmpty ? 0 : slides[offset]
+        TwinLayerMotion.set(header, frame: CGRect(x: 24 - 2, y: y - slide + 10 + (Self.sectionLineHeight - h) / 2, width: max(0, width - 48 + 4),
+                                                  height: h), animation: historyMotion)
         y += Self.sectionHeaderHeight
       }
       for (rowIndex, option) in section.options.enumerated() {
