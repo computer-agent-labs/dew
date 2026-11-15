@@ -106,10 +106,15 @@ public struct LiveProcessTable: ProcessTable {
   }
 
   static func signer(of pid: Int32) -> CodeSigner {
-    guard let code = guest(pid) else { return .unverified }
+    var found: SecCode?
+    let lookup = SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &found)
+    // macOS 26 reads the file at the process's path to find its code, and fails there when the file was replaced (what's
+    // there now isn't the running program: errSecCSBadObjectFormat) or deleted (ENOENT); macOS 27 finds the code and
+    // its check says changed. Either way it's an app updated on disk under it.
+    guard lookup == errSecSuccess, let code = found else { return Self.fileChanged(lookup) ? .changed : .unverified }
     switch SecCodeCheckValidity(code, [], nil) {
     case errSecSuccess: break
-    case OSStatus(errSecCSStaticCodeChanged), OSStatus(errSecCSStaticCodeNotFound): return .changed
+    case let status where fileChanged(status): return .changed
     default: return .unverified
     }
     var staticCode: SecStaticCode?
@@ -157,6 +162,13 @@ public struct LiveProcessTable: ProcessTable {
     var code: SecCode?
     guard SecCodeCopyGuestWithAttributes(nil, [kSecGuestAttributePid: pid] as CFDictionary, [], &code) == errSecSuccess else { return nil }
     return code
+  }
+
+  /// Whether a code signing status says the process's file isn't what runs any more: changed, gone, or something else
+  /// in its place. `ENOENT` comes as Security's POSIX range (100000 + errno).
+  static func fileChanged(_ status: OSStatus) -> Bool {
+    [OSStatus(errSecCSStaticCodeChanged), OSStatus(errSecCSStaticCodeNotFound), OSStatus(errSecCSBadObjectFormat),
+     OSStatus(100_000 + ENOENT)].contains(status)
   }
 
   /// Whether running code is valid now and meets a code requirement (`csreq` syntax).

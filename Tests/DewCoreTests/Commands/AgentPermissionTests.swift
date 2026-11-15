@@ -774,6 +774,9 @@ final class AgentPermissionTests: XCTestCase {
     XCTAssertEqual(table.signer(ofProcess: running.processIdentifier, started: runningStarted), .unverified)
     try adHocCopy(of: "/bin/cat", to: replaced)
     XCTAssertEqual(table.signer(ofProcess: running.processIdentifier, started: runningStarted), .changed)
+    // Gone from disk while it runs (moved to the Trash by an update): changed too.
+    try FileManager.default.removeItem(at: replaced)
+    XCTAssertEqual(table.signer(ofProcess: running.processIdentifier, started: runningStarted), .changed, "deleted under it")
   }
 
   func testACertificatesDeveloperIsReadFromItsName() {
