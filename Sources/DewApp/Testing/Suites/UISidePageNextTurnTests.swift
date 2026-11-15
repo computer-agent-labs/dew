@@ -32,7 +32,10 @@ extension UISuites {
       try await ctx.waitUntil("the split screen shows the side page", timeout: 10) {
         panel.showing && d.e2eBrowser(tabID: sideID)?.view.window === w
       }
-      let browser = try await ctx.readyBrowser(d, w, sideID)
+      // `readyBrowser` waits for the main pane's page, which a side page never is: wait on the side page's own browser.
+      let browser = try ctx.unwrap(d.e2eBrowser(tabID: sideID), "the side page's browser")
+      try await ctx.waitUntil("the side page loaded", timeout: 20) { !browser.state.isLoading && browser.state.url != nil }
+      if !ctx.runner.engineIsMock { try await ctx.waitForJS(browser, "window.__ready === true", timeout: 20) }
       // A field in the side page that keeps the page's focus (and takes it back when the page is focused again).
       _ = try await ctx.js(browser, """
         (() => { const i = document.createElement('input'); i.id = 'sidekey'; document.body.prepend(i); i.focus();
