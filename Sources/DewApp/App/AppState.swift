@@ -444,6 +444,30 @@ final class AppState {
     }
   }
 
+  /// `DEW_SIDE_PAGE_DEBOUNCE=1` (read once): the side pane's refreshes wait the 100 ms debounce as before (perf
+  /// comparison).
+  static let sidePaneDebounces = ProcessInfo.processInfo.environment["DEW_SIDE_PAGE_DEBOUNCE"] == "1"
+  /// A side-pane refresh was asked for in drag "hover mode" and none since it ended.
+  @ObservationIgnored private var sideHoverSeen = false
+  /// When the first side-pane refresh after a hover mode was asked for (system uptime).
+  @ObservationIgnored private var sideHoverEndedAt: TimeInterval = -1
+
+  /// The split screen's side page or side view opened, closed or changed (`DisplayedTabsTriggers`): shown on the next
+  /// main-loop turn, with the focus and the engine (the first key typed reaches the side page), not 100 ms later.
+  /// Requests under 0.1 s apart are still debounced (`refreshDisplayedTabs(nextTurn:)`), and drag "hover mode" keeps the
+  /// debounce: the drop target opening and closing during a drag, and the requests of its end (0.1 s), as before.
+  func refreshSidePane() {
+    let now = ProcessInfo.processInfo.systemUptime
+    if rightPanel.showHover {
+      sideHoverSeen = true
+    } else if sideHoverSeen {
+      sideHoverSeen = false
+      sideHoverEndedAt = now
+    }
+    let nearHover = rightPanel.showHover || now - sideHoverEndedAt < 0.1
+    refreshDisplayedTabs(nextTurn: !Self.sidePaneDebounces && !nearHover)
+  }
+
   /// Tab-change notifications follow the model at once (not the 100 ms display debounce): a key pressed right after
   /// switching (e.g. one opening an extension's popup) must not be undone by a late "active tab changed". The active
   /// window's only: the extensions are about its page.

@@ -1130,6 +1130,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The floating sidebar comes out as a panel over the page (UIFloatingSidebarPanelTests.swift)
       addFloatingSidebarPanelTests(s)
 
+      // MARK: ⌘→ shows the side page on the next turn, not after the 100 ms debounce (UISidePageNextTurnTests.swift)
+      addSidePageNextTurnTests(s)
+
       // MARK: The workspace row: workspaces under the title (UIWorkspaceRowTests.swift)
       addWorkspaceRowTests(s)
 

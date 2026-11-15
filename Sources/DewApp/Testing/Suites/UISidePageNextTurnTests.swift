@@ -1,0 +1,103 @@
+import AppKit
+import DewCore
+
+/// ⌘→ opening or closing the side page waited on the 100 ms debounced displayed-tabs
+/// refresh. It is now applied on the next main-loop turn (`AppState.refreshSidePane`): the side page is attached to the
+/// window, and takes the keyboard when it is the focused pane, well before the debounce would have run, and a key typed
+/// at once reaches it. `DEW_SIDE_PAGE_DEBOUNCE=1` restores the 100 ms path (the timing checks are skipped then).
+extension UISuites {
+  func addSidePageNextTurnTests(_ s: E2ESuite) {
+    s.test("split: ⌘→ shows the side page on the next turn, not after 100 ms, and a key typed at once reaches it; ⌘→ again closes it as fast",
+           timeout: 60, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let panel = app.rightPanel
+      let (wasType, wasShowing) = (panel.sideViewType, panel.showing)
+      let ids = try await ctx.workspace(d, "Side next turn", tree: [("main", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == ids.ws }, "workspace")
+      await d.e2eSelectWorkspace(id: ids.ws)
+      let mainID = try ctx.unwrap(ids["main"], "main page")
+      _ = try await ctx.readyBrowser(d, w, mainID)
+      let side = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.fixture("/nav/c.html"), switchToTab: true,
+                                                      displayInSideView: true), "side page")
+      let sideID = side.id.uuidString
+      ctx.onCleanup {
+        workspace.liveState.focusedOn = .primary
+        if panel.showing { app.toggleSplitScreen() }
+        panel.sideViewType = wasType
+        if wasShowing { panel.showing = true }
+      }
+      try await ctx.waitUntil("the split screen shows the side page", timeout: 10) {
+        panel.showing && d.e2eBrowser(tabID: sideID)?.view.window === w
+      }
+      let browser = try await ctx.readyBrowser(d, w, sideID)
+      // A field in the side page that keeps the page's focus (and takes it back when the page is focused again).
+      _ = try await ctx.js(browser, """
+        (() => { const i = document.createElement('input'); i.id = 'sidekey'; document.body.prepend(i); i.focus();
+          window.addEventListener('focus', () => i.focus()); return true })()
+        """)
+      workspace.liveState.focusedOn = .secondary
+      ctx.expect(app.focusedTab === side, "the side page is the focused pane")
+      try await ctx.waitUntil("the side page's field has the focus", timeout: 5) { side.liveState.isEditableFocused }
+
+      let debounces = AppState.sidePaneDebounces
+      if debounces { ctx.log("DEW_SIDE_PAGE_DEBOUNCE=1: the 100 ms path; timings logged, not checked") }
+      @MainActor func attached() -> Bool { app.displayedSecondaryTab === side && d.e2eBrowser(tabID: sideID)?.view.window === w }
+      @MainActor func detached() -> Bool { app.displayedSecondaryTab == nil && d.e2eBrowser(tabID: sideID)?.view.window !== w }
+      /// Seconds from the panel's model change to `condition`, polled every 2 ms (nil: not within 1 s).
+      @MainActor func secondsUntil(_ condition: () -> Bool) async -> Double? {
+        let t0 = CACurrentMediaTime()
+        while CACurrentMediaTime() - t0 < 1 {
+          if condition() { return CACurrentMediaTime() - t0 }
+          await ctx.sleep(0.002)
+        }
+        return nil
+      }
+      @MainActor func nextTurnAsks() -> Int { SwitchCost.stats["refresh.ask.nextTurn"]?.count ?? 0 }
+
+      for round in 1...3 {
+        // Close with ⌘→: the side page leaves the window on the next turn.
+        try await ctx.env.ensureForeground(w)
+        await ctx.sleep(0.3)   // past the 0.1 s burst window: a single press, not a burst
+        var asks = nextTurnAsks()
+        E2EInput.pressNow(.rightArrow, modifiers: .command, in: w)
+        try await ctx.waitUntil("round \(round): ⌘→ closes the panel", timeout: 2) { !panel.isShowingOrOpening }
+        let closeSeconds = await secondsUntil(detached)
+        ctx.metric("side_page.close_to_detached_ms", (closeSeconds ?? 1) * 1000, unit: "ms")
+        ctx.expect(closeSeconds != nil, "round \(round): the side page leaves the window")
+        if !debounces {
+          ctx.expect((closeSeconds ?? 1) < 0.06, "round \(round): closed on the next turn (\(Int((closeSeconds ?? 1) * 1000)) ms, the debounce is 100)")
+          ctx.expect(nextTurnAsks() > asks, "round \(round): the close asked for a next-turn refresh")
+        }
+
+        // Open with ⌘→: attached (and focused) on the next turn; a key typed at once lands in its field.
+        await ctx.sleep(0.3)
+        asks = nextTurnAsks()
+        let before = try await ctx.js(browser, "document.getElementById('sidekey').value").string ?? ""
+        E2EInput.pressNow(.rightArrow, modifiers: .command, in: w)
+        try await ctx.waitUntil("round \(round): ⌘→ opens the panel", timeout: 2) { panel.showing }
+        let openSeconds = await secondsUntil(attached)
+        ctx.metric("side_page.open_to_attached_ms", (openSeconds ?? 1) * 1000, unit: "ms")
+        try ctx.require(openSeconds != nil, "round \(round): the side page is attached again")
+        if !debounces {
+          ctx.expect((openSeconds ?? 1) < 0.06, "round \(round): attached on the next turn (\(Int((openSeconds ?? 1) * 1000)) ms, the debounce is 100)")
+          ctx.expect(nextTurnAsks() > asks, "round \(round): the open asked for a next-turn refresh")
+        }
+        ctx.expect(app.focusedTab === side, "round \(round): the side page is still the focused pane")
+        E2EInput.pressNow(.character("k")!, in: w)
+        let typed = await ctx.poll(timeout: 2) {
+          ((try? await ctx.js(browser, "document.getElementById('sidekey').value"))?.string ?? "") == before + "k"
+        }
+        ctx.expect(typed, "round \(round): the key typed right after opening reaches the side page's field")
+        if round == 1 { ctx.capture(w, "side-page-next-turn-open") }
+      }
+
+      // Two presses under 0.1 s apart are still a burst: debounced as before, and they leave the panel as it was.
+      await ctx.sleep(0.3)
+      E2EInput.pressNow(.rightArrow, modifiers: .command, in: w)
+      E2EInput.pressNow(.rightArrow, modifiers: .command, in: w)
+      await ctx.sleep(0.6)
+      ctx.expect(panel.showing && attached(), "two ⌘→ in a row leave the side page open and attached")
+    }
+  }
+}

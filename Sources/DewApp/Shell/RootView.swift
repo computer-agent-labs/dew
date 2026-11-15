@@ -260,9 +260,10 @@ private struct DisplayedTabsTriggers: ViewModifier {
       // A page switch (`AppEffects.didActivate`) has usually shown its page by now: no second refresh 100 ms later.
       .onChange(of: app.currentWorkspace?.primaryTab?.id) { _, _ in refreshUnlessShown() }
       .onChange(of: app.activeApplet?.id) { _, _ in refreshUnlessShown() }
-      .onChange(of: app.currentWorkspace?.secondaryTab?.id) { _, _ in app.refreshDisplayedTabs() }
-      .onChange(of: app.rightPanel.showing) { _, _ in app.refreshDisplayedTabs() }
-      .onChange(of: app.rightPanel.sideViewType) { _, _ in app.refreshDisplayedTabs() }
+      // The side page or side view opening, closing or changing: shown on the next turn (`refreshSidePane`).
+      .onChange(of: app.currentWorkspace?.secondaryTab?.id) { _, _ in app.refreshSidePane() }
+      .onChange(of: app.rightPanel.showing) { _, _ in app.refreshSidePane() }
+      .onChange(of: app.rightPanel.sideViewType) { _, _ in app.refreshSidePane() }
       .onChange(of: app.currentWorkspace?.id) { _, _ in app.refreshDisplayedTabs(immediately: true) }
   }
 
