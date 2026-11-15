@@ -99,6 +99,12 @@ enum TwinCounts {
     case is TwinSettingsPage: "SettingsPage"
     case is TwinSignInCard: "SignInCard"
     case is TwinSignInModal: "SignInModal"
+    case is TwinModalLayer: "ModalLayer"
+    case is TwinLazySearch: "LazySearch"
+    case is TwinPromptCard: "PromptCard"
+    case is TwinModalSearchList: "ModalList"
+    case is TwinShelves: "Shelves"
+    case is TwinReportSheet: "Report"
     default: nil
     }
   }

@@ -93,9 +93,33 @@ final class TwinModalSearchList: NSView {
   private var rows: [Row] = []
   private var hintView: HintPill?
   private var blockTimer: DispatchWorkItem?
+  /// The palette's colours as last read (layout reads this copy), and the header's icon drawn from what it
+  /// shows (placed by `layout()`, its frame from the icon box's leading edge and the row's middle).
+  private var colors: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
+  private var headerDrawn: (image: CGImage, scale: CGFloat, frame: CGRect)?
+  /// The rows' remote icons as they load (`CommandImageCache` entries are observable), made again with each set of rows.
+  private var iconObservation: TwinObservation?
 
   static let width: CGFloat = Metrics.modalWidthSkinny
+  /// A one-line row's height.
   static let rowHeight: CGFloat = 60
+
+  /// A row's height (`ModalOptionRow`: 15 pt above and below the taller of the 30 pt icon and the text, the 14 pt title and
+  /// its subtitle 2 pt under it): 60 for one line, 66 with a subtitle.
+  static func optionRowHeight(_ option: TwinModalOption) -> CGFloat {
+    let font = NSFont.systemFont(ofSize: 14)
+    let line = ceil(font.ascender - font.descender + font.leading)
+    let text = option.subtitle == nil ? line : line + 2 + line
+    return 15 + max(30, text) + 15
+  }
+
+  /// Each shown row's top, and the rows' end last (`rows.count + 1` values), from `rebuild()`.
+  private var rowTops: [CGFloat] = [0]
+  private func rowFrame(_ k: Int, width: CGFloat) -> CGRect {
+    guard k + 1 < rowTops.count else { return CGRect(x: 0, y: CGFloat(k) * Self.rowHeight, width: width, height: Self.rowHeight) }
+    return CGRect(x: 0, y: rowTops[k], width: width, height: rowTops[k + 1] - rowTops[k])
+  }
 
   init(env: CommandEnvironment, app: AppState, fixedPlaceholder: String? = nil, placeholder: String = "", initialText: String? = nil,
        style: Style = .standard, iconName: String? = nil, celebratingCompletion: Bool = false, primary: Bool = true, maxContentHeight: CGFloat = 250,
@@ -120,6 +144,7 @@ final class TwinModalSearchList: NSView {
     showSettings = showSettingsOnOpen
     text = initialText ?? ""
     glass = TwinPanelGlass(app: app)
+    colors = TwinPaletteColors(app.palette)
     super.init(frame: .zero)
     wantsLayer = true
     glass.cornerRadius = 14
@@ -163,7 +188,42 @@ final class TwinModalSearchList: NSView {
     setAccessibilityIdentifier("modal.list")
     blockHoverBriefly()
     if let forced = showSettingsOverride?(searched.first) { showSettings = forced }
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      guard let self else { return }
+      self.colors = colors
+      self.highlightKey = ""
+      self.rebuild()
+    }
     rebuild()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    rebuild()
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    rebuild()
+  }
+
+  /// The header's icon: the chosen option's once one is chosen, else the list's symbol in `iconColorOverride`'s colour
+  /// for the highlighted option (or primary). Drawn here, from `rebuild` and the highlight's moves, not in `layout()`.
+  private func drawHeader() {
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    if let option = taskComplete {
+      headerDrawn = TwinIconGlyph.draw(option.icon, .init(color: option.iconColor, fontSize: 20, weight: .medium, size: 20, height: 20),
+                                       cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale)
+        .map { ($0.image, scale, $0.frame.offsetBy(dx: 0, dy: -10)) }
+    } else if let iconName {
+      let options = searched
+      let color = iconColorOverride?(options.indices.contains(highlight) ? options[highlight] : nil) ?? .labelColor
+      headerDrawn = TwinSymbols.image(iconName, pointSize: 20, weight: .medium, color: color, appearance: appearance, scale: scale)
+        .map { ($0.image, $0.scale, CGRect(x: 0, y: -$0.size.height / 2, width: $0.size.width, height: $0.size.height)) }
+    } else {
+      headerDrawn = nil
+    }
   }
 
   @available(*, unavailable)
@@ -202,7 +262,7 @@ final class TwinModalSearchList: NSView {
       if self.showSettingsOverride?(first) == false { self.showSettings = false }
       if moved, let forced = self.showSettingsOverride?(first) { self.showSettings = forced }
       self.rebuild()
-    }, fontSize: 20, insertionColor: primary ? app.palette.accent : app.palette.accentAlt, numberOfOptions: searched.count,
+    }, fontSize: 20, insertionColor: primary ? colors.accent : colors.accentAlt, numberOfOptions: searched.count,
     highlightedIndex: { [weak self] in self?.highlight ?? 0 }, setHighlightedIndex: { [weak self] index in
       guard let self else { return }
       self.setHighlight(index, byMouse: false)
@@ -218,6 +278,7 @@ final class TwinModalSearchList: NSView {
     if showSettingsOverride != nil || iconColorOverride != nil {
       let options = searched
       if let forced = showSettingsOverride?(options.indices.contains(index) ? options[index] : nil) { showSettings = forced }
+      drawHeader()
       superview?.needsLayout = true
       needsLayout = true
     }
@@ -227,7 +288,7 @@ final class TwinModalSearchList: NSView {
     guard !options.isEmpty else { return }
     let target = index > previous ? min(index + 1, options.count - 1) : max(index - 1, 0)
     blockHoverBriefly()
-    list.scrollToVisible(CGRect(x: 0, y: CGFloat(target) * Self.rowHeight, width: list.bounds.width, height: Self.rowHeight))
+    list.scrollToVisible(rowFrame(target, width: list.bounds.width))
   }
 
   private func blockHoverBriefly() {
@@ -252,7 +313,26 @@ final class TwinModalSearchList: NSView {
     taskComplete = option
     text = option.title
     navigable.update(config())
+    // The header's icon swaps on fastSnap (`.animationWrapper(.fastSnap, value: taskComplete != nil)`: a cross-fade).
+    if let duration = AnimationPolicy.app(.fastSnap)?.duration, duration > 0 {
+      let fade = CATransition()
+      fade.type = .fade
+      fade.duration = duration
+      headerIcon.add(fade, forKey: "twin.headerSwap")
+    }
     rebuild()
+    // "Done 🎉" comes in from the trailing edge (`.transition(.move(edge: .trailing))` on easeOut 0.1).
+    if celebrating {
+      done.wantsLayer = true
+      if let layer = done.layer, AnimationPolicy.app.enabled {
+        let slide = CABasicAnimation(keyPath: "transform.translation.x")
+        slide.fromValue = done.intrinsicContentSize.width + 10
+        slide.toValue = 0
+        slide.duration = 0.1
+        slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(slide, forKey: "twin.done")
+      }
+    }
     let delay = celebrating ? env.timing.modalCelebrateDelay : env.timing.modalChooseDelay
     let modalID = env.modals.modalID
     let env = self.env
@@ -306,17 +386,29 @@ final class TwinModalSearchList: NSView {
       rows.append(row)
     }
     while rows.count > options.count { rows.removeLast().removeFromSuperview() }
+    var tops: [CGFloat] = [0]
+    for option in options { tops.append(tops[tops.count - 1] + Self.optionRowHeight(option)) }
+    rowTops = tops
+    let cache = app.commandSystem?.imageCache
     for (k, (row, option)) in zip(rows, options).enumerated() {
-      row.show(option, highlighted: k == highlight, primary: primary)
+      row.show(option, highlighted: k == highlight, primary: primary, colors: colors, cache: cache)
+      row.optionHeld = optionHeld
     }
+    // Follow the rows' remote icons as they load: draw the rows again when one comes.
+    let urls = options.compactMap(\.icon.imageURL)
+    iconObservation?.cancel()
+    iconObservation = urls.isEmpty || cache == nil ? nil : TwinObservation(value: { [weak cache] () -> [NSImage?] in
+      urls.map { cache?.image(for: $0, offline: false) }
+    }, changed: { [weak self] _ in self?.rebuild() })
+    drawHeader()
     navigable?.update(config())
     superview?.needsLayout = true
     needsLayout = true
   }
 
   private var listHeight: CGFloat {
-    let count = taskComplete == nil ? searched.count : 0
-    let content = count == 0 ? 0 : CGFloat(count) * Self.rowHeight + 8
+    let count = taskComplete == nil ? rows.count : 0
+    let content = count == 0 ? 0 : (rowTops.last ?? 0) + 8
     return min(content, maxContentHeight)
   }
 
@@ -335,7 +427,6 @@ final class TwinModalSearchList: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let scale = window?.backingScaleFactor ?? 2
     var top: CGFloat = 0
     if let hintView {
       let size = hintView.fittingSize
@@ -350,22 +441,11 @@ final class TwinModalSearchList: NSView {
     // The field row: 20.5 pt in; the icon in a 25 pt box (4 pt more in compact), 15 pt after it in standard.
     var x = card.minX + 20.5 + (style == .compact ? 4 : 0)
     let rowMid = card.minY + 30
-    headerIcon.isHidden = true
-    if let option = taskComplete {
-      if let drawn = TwinIconGlyph.draw(option.icon, .init(color: option.iconColor, fontSize: 20, weight: .medium, size: 20, height: 20),
-                                        cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
-        headerIcon.isHidden = false
-        headerIcon.contents = drawn.image
-        headerIcon.contentsScale = scale
-        headerIcon.frame = drawn.frame.offsetBy(dx: x, dy: rowMid - 10)
-      }
-    } else if let iconName, let image = TwinSymbols.image(iconName, pointSize: 20, weight: .medium,
-                                                         color: iconColorOverride?(searched.indices.contains(highlight) ? searched[highlight] : nil) ?? .labelColor,
-                                                         appearance: appearance, scale: scale) {
-      headerIcon.isHidden = false
-      headerIcon.contents = image.image
-      headerIcon.contentsScale = image.scale
-      headerIcon.frame = CGRect(x: x, y: rowMid - image.size.height / 2, width: image.size.width, height: image.size.height)
+    headerIcon.isHidden = headerDrawn == nil
+    if let drawn = headerDrawn {
+      headerIcon.contents = drawn.image
+      headerIcon.contentsScale = drawn.scale
+      headerIcon.frame = drawn.frame.offsetBy(dx: x, dy: rowMid)
     }
     x += 25 + (style == .standard ? 15 : 0) + 12 - 5
     let fieldEnd = card.maxX - (celebrating && taskComplete != nil ? done.intrinsicContentSize.width + 10 : 16)
@@ -403,10 +483,8 @@ final class TwinModalSearchList: NSView {
     scroll.isHidden = taskComplete != nil
     scroll.frame = CGRect(x: card.minX, y: card.minY + 60 + settingsHeight, width: card.width, height: listHeight)
     let count = rows.count
-    list.frame = CGRect(x: 0, y: 0, width: card.width, height: count == 0 ? 0 : CGFloat(count) * Self.rowHeight + 8)
-    for (k, row) in rows.enumerated() {
-      row.frame = CGRect(x: 0, y: CGFloat(k) * Self.rowHeight, width: card.width, height: Self.rowHeight)
-    }
+    list.frame = CGRect(x: 0, y: 0, width: card.width, height: count == 0 ? 0 : (rowTops.last ?? 0) + 8)
+    for (k, row) in rows.enumerated() { row.frame = rowFrame(k, width: card.width) }
     placeHighlight()
   }
 
@@ -417,7 +495,7 @@ final class TwinModalSearchList: NSView {
     let shows = !scroll.isHidden && rows.indices.contains(highlight) && taskComplete == nil
     highlightSurface.isHidden = !shows
     guard shows else { return }
-    let tint = primary ? app.palette.accent : app.palette.accentAlt
+    let tint = primary ? colors.accent : colors.accentAlt
     let key = "\(tint.rgba(for: appearance))|\(appearance.name.rawValue)"
     if key != highlightKey {
       highlightKey = key
@@ -425,7 +503,7 @@ final class TwinModalSearchList: NSView {
       for l in layers { l.cornerRadius = 6; l.cornerCurve = .continuous }
       highlightSurface.show(layers)
     }
-    let row = CGRect(x: 8, y: CGFloat(highlight) * Self.rowHeight, width: list.bounds.width - 16, height: Self.rowHeight)
+    let row = rowFrame(highlight, width: list.bounds.width).insetBy(dx: 8, dy: 0)
     let visible = list.convert(row, to: glass.contentView).intersection(scroll.contentView.convert(scroll.contentView.bounds, to: glass.contentView))
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -453,6 +531,9 @@ final class TwinModalSearchList: NSView {
     private var primary = true
     private var surfaceKey = ""
     private var tracking: NSTrackingArea?
+    /// The palette's colours and the option's icon as `show` last gave them (layout reads only these).
+    private var colors = TwinPaletteColors()
+    private var iconDrawn: (image: CGImage, scale: CGFloat, frame: CGRect)?
 
     init(app: AppState) {
       self.app = app
@@ -479,10 +560,17 @@ final class TwinModalSearchList: NSView {
 
     override var isFlipped: Bool { true }
 
-    func show(_ option: TwinModalOption, highlighted: Bool, primary: Bool) {
+    func show(_ option: TwinModalOption, highlighted: Bool, primary: Bool, colors: TwinPaletteColors, cache: CommandImageCache?) {
       self.option = option
       self.primary = primary
       self.highlighted = highlighted
+      self.colors = colors
+      let scale = window?.backingScaleFactor ?? 2
+      let size = iconSize(option)
+      iconDrawn = TwinIconGlyph.draw(option.icon, .init(color: option.iconColor, fontSize: size, size: 30, height: 30,
+                                                        imageCornerRadius: option.applyCircleMask ? 15 : nil),
+                                     cache: cache, offline: false, appearance: effectiveAppearance, scale: scale)
+        .map { ($0.image, scale, $0.frame) }
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
       setAccessibilityLabel(option.title)
@@ -529,22 +617,20 @@ final class TwinModalSearchList: NSView {
       let scale = window?.backingScaleFactor ?? 2
       surface.isHidden = true  // the list draws the highlighted row's ground on the glass (`placeHighlight`)
       surface.frame = CGRect(x: 8, y: 0, width: bounds.width - 16, height: bounds.height)
-      let tint = primary ? app.palette.accent : app.palette.accentAlt
+      let tint = primary ? colors.accent : colors.accentAlt
       let key = "\(tint.rgba(for: appearance))|\(appearance.name.rawValue)"
       if highlighted, key != surfaceKey {
         surfaceKey = key
         let flat = TwinStillLayer()
         flat.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull()]
-        flat.backgroundColor = TwinCommandSurfaces.hoveredColor(tint: tint, over: app.palette.background, appearance: appearance).cgColor
+        flat.backgroundColor = TwinCommandSurfaces.hoveredColor(tint: tint, over: colors.background, appearance: appearance).cgColor
         surface.show([flat])
       }
       var x: CGFloat = 20
-      let size = iconSize(option)
-      if let drawn = TwinIconGlyph.draw(option.icon, .init(color: option.iconColor, fontSize: size, size: 30, height: 30,
-                                                           imageCornerRadius: option.applyCircleMask ? 15 : nil),
-                                        cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
+      icon.isHidden = iconDrawn == nil
+      if let drawn = iconDrawn {
         icon.contents = drawn.image
-        icon.contentsScale = scale
+        icon.contentsScale = drawn.scale
         icon.frame = drawn.frame.offsetBy(dx: x, dy: (bounds.height - 30) / 2)
       }
       x += 30 + 10 + 10
@@ -554,7 +640,7 @@ final class TwinModalSearchList: NSView {
       if let labels = option.shortcutLabels, let host = layer {
         let style: TwinKeycap.Style = labels.contains("shift") || labels.contains("arrow.right") ? .secondary : .primary
         // In macOS's order (⌥⌘←).
-        let drawn = TwinKeycap.row(labels, style: style, palette: app.palette, appearance: appearance, scale: scale)
+        let drawn = TwinKeycap.row(labels, style: style, colors: colors, appearance: appearance, scale: scale)
         let w = drawn.reduce(0) { $0 + $1.layout.width }
         end -= w
         _ = TwinKeycap.place(drawn, in: &caps, parent: host, x: end, midY: bounds.height / 2, scale: scale)
@@ -585,13 +671,14 @@ final class TwinModalSearchList: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
-      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // The highlight follows the pointer onto a row only (`onHover`'s enter): after a key move, nudging the pointer on a row
+    // leaves the highlight where the keys put it.
     override func mouseEntered(with event: NSEvent) { onHover?() }
-    override func mouseMoved(with event: NSEvent) { onHover?() }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
@@ -745,10 +832,27 @@ enum TwinListModals {
     case .workspaceMoveView(let target):
       return workspaceMove(target, env: env, list: list)
     case .help:
+      // "Your reports" says how many have news, following answers that come while Help is open.
+      let view = list(nil, "What are you looking for?", "questionmark.circle.fill", true, true, 500, nil, .standard, helpOptions(env: env), nil, nil)
+      let observation = TwinObservation(value: { [weak env] in env?.backend?.reports.unread ?? 0 }, changed: { [weak view, weak env] _ in
+        guard let env else { return }
+        view?.replaceOptions(helpOptions(env: env))
+      })
+      objc_setAssociatedObject(view, &helpObservationKey, observation, .OBJC_ASSOCIATION_RETAIN)
+      return view
+    default:
+      return nil
+    }
+  }
+
+  private nonisolated(unsafe) static var helpObservationKey: UInt8 = 0
+
+  /// `HelpModalView`'s options.
+  private static func helpOptions(env: CommandEnvironment) -> [TwinModalOption] {
       let unread = env.backend?.reports.unread ?? 0
       let reports = unread == 0 ? "See what you've sent and the Dew team's answers."
         : unread == 1 ? "1 report has news. Open it to read." : "\(unread) reports have news. Open them to read."
-      let options = [
+      return [
         TwinModalOption(title: "Ask how to do anything", subtitle: "Dew Agent answers from Dew's own Help, and can change settings for you.",
                         icon: .symbol("questionmark.bubble.fill"), shortcutLabels: ["1"]) { env.run(.askHowTo) },
         TwinModalOption(title: "Report a problem", subtitle: "Tell the Dew team what went wrong.", icon: .symbol("exclamationmark.bubble.fill"),
@@ -763,10 +867,6 @@ enum TwinListModals {
         TwinModalOption(title: "Search all Dew functions", icon: .symbol("square.2.stack.3d"),
                         shortcutLabels: env.shortcuts.keycaps(for: .lazySearchCommands)) { env.run(.lazySearchCommands) },
       ]
-      return list(nil, "What are you looking for?", "questionmark.circle.fill", true, true, 500, nil, .standard, options, nil, nil)
-    default:
-      return nil
-    }
   }
 
   /// `WorkspaceMoveModalView`: the workspaces the pages can move to (private pages only to private workspaces), then
@@ -832,12 +932,18 @@ final class TwinRenameTabModal: NSView {
   private let outline = TwinStillShapeLayer()
   private let done = TwinLabel(labelWithString: "Done 🎉")
   private var navigable: TwinNavigableField!
+  /// The palette's colours and the page's icon as last read (`layout()` reads only these).
+  private var colors: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
+  private var iconObservation: TwinObservation?
+  private var iconDrawn: (image: CGImage, scale: CGFloat, frame: CGRect)?
 
   init(env: CommandEnvironment, app: AppState, tabID: UUID) {
     self.env = env
     self.app = app
     self.tabID = tabID
     text = env.context.tab(tabID)?.overriddenTitle ?? ""
+    colors = TwinPaletteColors(app.palette)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 14
@@ -859,6 +965,43 @@ final class TwinRenameTabModal: NSView {
     navigable = TwinNavigableField(config())
     addSubview(navigable.field)
     setAccessibilityIdentifier("modal.renameTab")
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      self?.colors = colors
+      self?.needsLayout = true
+    }
+    // The page's icon as it loads or changes (its favicon, the cache's image of it).
+    iconObservation = TwinObservation(value: { [weak self] () -> TwinReads in
+      var r = TwinReads()
+      guard let self else { return r }
+      let tab = self.env.context.tab(self.tabID)
+      r.add(tab?.faviconURL)
+      r.add(tab?.isPrivate)
+      if let url = tab?.faviconURL { r.add(self.app.commandSystem?.imageCache.image(for: url, offline: tab?.isPrivate == true)) }
+      return r
+    }, changed: { [weak self] _ in self?.drawIcon() })
+    drawIcon()
+  }
+
+  /// The page's icon (25 pt, secondary while the field is empty), drawn as it or the field's emptiness changes; placed by
+  /// `layout()`.
+  private func drawIcon() {
+    let tab = env.context.tab(tabID)
+    let spec: IconSpec = tab?.faviconURL.map { .image($0, fallback: "safari") } ?? .symbol("safari")
+    let scale = window?.backingScaleFactor ?? 2
+    iconDrawn = TwinIconGlyph.draw(spec, .init(color: text.isEmpty ? .secondaryLabelColor : .labelColor, fontSize: 25, size: 25, height: 25),
+                                   cache: app.commandSystem?.imageCache, offline: tab?.isPrivate == true, appearance: effectiveAppearance, scale: scale)
+      .map { ($0.image, scale, $0.frame) }
+    needsLayout = true
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    drawIcon()
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    drawIcon()
   }
 
   @available(*, unavailable)
@@ -872,8 +1015,8 @@ final class TwinRenameTabModal: NSView {
       guard let self, value != self.text else { return }
       let wasEmpty = self.text.isEmpty
       self.text = value
-      if wasEmpty != value.isEmpty { self.needsLayout = true }
-    }, fontSize: 20, fontWeight: .light, insertionColor: app.palette.accent, numberOfOptions: 1, wrapAround: false,
+      if wasEmpty != value.isEmpty { self.drawIcon() }
+    }, fontSize: 20, fontWeight: .light, insertionColor: colors.accent, numberOfOptions: 1, wrapAround: false,
     highlightedIndex: { 0 }, setHighlightedIndex: { _ in }, allowComplete: false, choose: { [weak self] _ in self?.commit() },
     cancel: { [weak self] in self?.env.modals.dismiss() }, disabled: taskComplete)
   }
@@ -904,8 +1047,7 @@ final class TwinRenameTabModal: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let scale = window?.backingScaleFactor ?? 2
-    let background = app.palette.background
+    let background = colors.background
     layer?.backgroundColor = background.cgColor(in: appearance)
     outline.frame = bounds
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
@@ -913,12 +1055,9 @@ final class TwinRenameTabModal: NSView {
     let mid = bounds.height / 2
     well.frame = CGRect(x: 20.5, y: mid - 15.5, width: 31, height: 31)
     well.backgroundColor = background.highlighted(.low).cgColor(in: appearance)
-    let tab = env.context.tab(tabID)
-    let spec: IconSpec = tab?.faviconURL.map { .image($0, fallback: "safari") } ?? .symbol("safari")
-    if let drawn = TwinIconGlyph.draw(spec, .init(color: text.isEmpty ? .secondaryLabelColor : .labelColor, fontSize: 25, size: 25, height: 25),
-                                      cache: app.commandSystem?.imageCache, offline: tab?.isPrivate == true, appearance: appearance, scale: scale) {
+    if let drawn = iconDrawn {
       icon.contents = drawn.image
-      icon.contentsScale = scale
+      icon.contentsScale = drawn.scale
       icon.frame = drawn.frame.offsetBy(dx: well.frame.midX - 12.5, dy: well.frame.midY - 12.5)
     }
     let x = well.frame.maxX + 12
@@ -946,10 +1085,15 @@ final class TwinSpinner: NSView {
   private var dots = 0
   private var timer: Timer?
   private let started = Date()
+  /// The palette's colours as last read.
+  private var colors: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
+  private var fadedIn = false
 
   init(app: AppState, reason: SpinnerReason) {
     self.app = app
     self.reason = reason
+    colors = TwinPaletteColors(app.palette)
     super.init(frame: .zero)
     wantsLayer = true
     fill.wantsLayer = true
@@ -973,12 +1117,9 @@ final class TwinSpinner: NSView {
     addSubview(note)
     note.wantsLayer = true
     note.layer?.setValue(0.01, forKeyPath: "transform.scale")
-    let background = glass ?? fill
-    background.alphaValue = 0
-    NSAnimationContext.runAnimationGroup { context in
-      context.duration = AnimationPolicy.app.enabled ? 0.3 : 0
-      context.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.58, 1)
-      background.animator().alphaValue = 1
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      self?.colors = colors
+      self?.needsLayout = true
     }
     timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.tick() }
@@ -994,6 +1135,23 @@ final class TwinSpinner: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window == nil { timer?.invalidate(); timer = nil }
+    if window != nil, !fadedIn { fadeIn() }
+  }
+
+  /// The frost fades in over 0.3 s (easeInOut) as the overlay first shows; at once with Allow Animations off. In Core
+  /// Animation, on the frost's own layer: the view's alpha stays 1, the motion runs from 0 on the render server.
+  private func fadeIn() {
+    fadedIn = true
+    let background = glass ?? fill
+    background.wantsLayer = true
+    guard AnimationPolicy.app.enabled, let layer = background.layer else { return }
+    let fade = CABasicAnimation(keyPath: "opacity")
+    fade.fromValue = 0
+    fade.toValue = 1
+    fade.duration = 0.3
+    fade.timingFunction = CAMediaTimingFunction(controlPoints: 0.42, 0, 0.58, 1)
+    fade.fillMode = .backwards
+    layer.add(fade, forKey: "twin.spinner.fadeIn")
   }
 
   private func tick() {
@@ -1010,8 +1168,8 @@ final class TwinSpinner: NSView {
     glass?.frame = bounds
     fill.frame = glass?.bounds ?? bounds
     if glass != nil {
-      fill.layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
-      fill.alphaValue = app.palette.frameGlassFillOpacity(dark: ColorMath.isDark(appearance))
+      fill.layer?.backgroundColor = colors.background.cgColor(in: appearance)
+      fill.alphaValue = colors.frameGlassFillOpacity(dark: ColorMath.isDark(appearance))
     } else {
       fill.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.2).cgColor
     }

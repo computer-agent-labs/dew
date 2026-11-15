@@ -2,8 +2,6 @@
 # surfaces the twin hasn't built yet. Each comes back when its surface is built; until then those tests count as not done.
 
 Sources/DewApp/CommandBar/E2E/CommandBarDogfoodSuites.swift
-Sources/DewApp/CommandBar/E2E/CommandBarFieldSuites.swift
-Sources/DewApp/CommandBar/E2E/KeyboardTypingSuites.swift
 Sources/DewApp/Testing/Suites/UIAgentCursorTests.swift
 Sources/DewApp/Testing/Suites/UIAgentPointTests.swift
 Sources/DewApp/Testing/Suites/UIAirTrafficTests.swift
@@ -23,9 +21,6 @@ Sources/DewApp/Testing/Suites/UISidebarSideSectionTests.swift
 Sources/DewApp/Testing/Suites/UIWindowFullScreenTests.swift
 Sources/DewApp/Testing/Suites/UIWorkspaceRowTests.swift
 Sources/DewApp/DevTools/SetupSnapshots.swift
-Sources/DewApp/CommandBar/E2E/InlineMenuSuites.swift
-Sources/DewApp/CommandBar/E2E/KeyboardLayoutSuites.swift
-Sources/DewApp/Testing/Suites/UILazySearchAnswerTests.swift
 Sources/DewApp/Testing/Suites/UILeftoverPagesTests.swift
 Sources/DewApp/Testing/Suites/UISidebarNewPagePinTests.swift
 Sources/DewApp/Testing/Suites/UIWindowsTests.swift

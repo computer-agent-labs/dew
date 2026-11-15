@@ -29,15 +29,25 @@ final class TwinCheatSheet: NSView {
   private let topEdge = TwinStillGradientLayer()
   static let softEdgeHeight: CGFloat = 24
   private var observation: TwinObservation?
+  /// What `layout()` shows, as `takeState()` last read it: the palette's colours, Expert Mode, the sections;
+  /// and the width the list was last laid out at (it's laid out again only when they or the width change).
+  private var colors: TwinPaletteColors
+  private var expertOn = false
+  private var shownSections: [(title: String, entries: [Entry])] = []
+  private var listWidth: CGFloat = -1
 
   private struct Entry { var title: String; var keycaps: [String] }
 
   init(env: CommandEnvironment, palette: Palette) {
     self.env = env
     self.palette = palette
+    colors = TwinPaletteColors(palette)
     super.init(frame: .zero)
     wantsLayer = true
     for label in [expertLabel, splitLabel] { label.font = .systemFont(ofSize: 13, weight: .medium) }
+    // `Toggle(title, isOn:).labelsHidden()`: VoiceOver still names each switch by its title.
+    expert.setAccessibilityLabel("Expert Mode")
+    split.setAccessibilityLabel("Side Page")
     expert.target = self
     expert.action = #selector(toggleExpert)
     split.target = self
@@ -69,11 +79,30 @@ final class TwinCheatSheet: NSView {
     topEdge.endPoint = CGPoint(x: 0.5, y: 1)
     topEdge.colors = [NSColor.black.withAlphaComponent(0).cgColor, NSColor.black.cgColor]
     for view in [expert, expertLabel, split, splitLabel, searchBox, scroll] as [NSView] { addSubview(view) }
-    observation = TwinObservation(read: { [weak self] in
-      _ = self?.env.shortcuts.revision
-      _ = self?.env.settings.settings.expertMode
-      _ = self?.palette.background
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+    observation = TwinObservation(value: { [weak self] () -> TwinReads in
+      var r = TwinReads()
+      guard let self else { return r }
+      r.add(self.env.shortcuts.revision)
+      r.add(self.env.settings.settings.expertMode)
+      r.add(TwinPaletteColors(self.palette))
+      return r
+    }, changed: { [weak self] _ in self?.takeState() })
+    takeState()
+  }
+
+  /// Reads what the sheet shows (outside layout): the colours, Expert Mode, the sections for what's typed and the switches.
+  private func takeState() {
+    colors = TwinPaletteColors(palette)
+    expertOn = env.settings.settings.expertMode
+    shownSections = sections
+    listWidth = -1
+    needsLayout = true
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    listWidth = -1
+    needsLayout = true
   }
 
   @available(*, unavailable)
@@ -82,8 +111,8 @@ final class TwinCheatSheet: NSView {
   override var isFlipped: Bool { true }
 
   @objc private func toggleExpert() { env.settings.settings.expertMode = expert.state == .on }
-  @objc private func toggleSplit() { includeSplitScreen = split.state == .on; needsLayout = true }
-  @objc private func searchChanged() { needsLayout = true }
+  @objc private func toggleSplit() { includeSplitScreen = split.state == .on; takeState() }
+  @objc private func searchChanged() { takeState() }
   @objc private func scrolled() { updateTopEdge() }
 
   /// The soft top edge while the list is scrolled (macOS 26, as today's); none at its top.
@@ -136,10 +165,10 @@ final class TwinCheatSheet: NSView {
     let appearance = effectiveAppearance
     let inset: CGFloat = 10
     let width = bounds.width - 2 * inset
-    expert.state = env.settings.settings.expertMode ? .on : .off
+    expert.state = expertOn ? .on : .off
     split.state = includeSplitScreen ? .on : .off
     // `CheatSheetToggle(tint:)`: Expert Mode in the theme's accent, Split Screen in the side accent.
-    TwinAccent.apply(palette.accent, to: expert)
+    TwinAccent.apply(colors.accent, to: expert)
     TwinAccent.apply(.accentSide, to: split)
     // Two toggles side by side, each half the width (5 pt apart): a regular switch drawn at 80 % in its full-size
     // slot (`scaleEffect` keeps the layout size), the title 10 pt after it, tops aligned.
@@ -156,7 +185,7 @@ final class TwinCheatSheet: NSView {
     y += max(expert.intrinsicContentSize.height, expertLabel.intrinsicContentSize.height) + 10
     // The search field: on the panel colour's highlight, 5 pt in (8 at its leading edge, 8 above and below), the glass
     // 8 pt before the text.
-    searchBox.layer?.backgroundColor = palette.background.highlighted(.low).cgColor(in: appearance)
+    searchBox.layer?.backgroundColor = colors.background.highlighted(.low).cgColor(in: appearance)
     let fieldHeight = ceil(search.intrinsicContentSize.height)
     let iconSize = searchIcon.image?.size ?? CGSize(width: 15, height: 15)
     let contentHeight = max(fieldHeight, iconSize.height)
@@ -166,8 +195,12 @@ final class TwinCheatSheet: NSView {
     search.frame = CGRect(x: textX, y: 8 + (contentHeight - fieldHeight) / 2, width: max(0, width - textX - 5), height: fieldHeight)
     y = searchBox.frame.maxY
     scroll.frame = CGRect(x: inset + 10, y: y, width: width - 10, height: max(0, bounds.height - y))
-    list.layout(sections: sections.map { ($0.title, $0.entries.map { ($0.title, $0.keycaps) }) }, includeSplit: includeSplitScreen,
-                width: scroll.bounds.width, palette: palette, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
+    // The rows again only when what they show or their width changed (today's list isn't rebuilt per layout pass).
+    if scroll.bounds.width != listWidth {
+      listWidth = scroll.bounds.width
+      list.layout(sections: shownSections.map { ($0.title, $0.entries.map { ($0.title, $0.keycaps) }) }, includeSplit: includeSplitScreen,
+                  width: scroll.bounds.width, colors: colors, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
+    }
     updateTopEdge()
   }
 
@@ -178,7 +211,8 @@ final class TwinCheatSheet: NSView {
     private var lines: [CALayer] = []
     private var caps: [CALayer] = []
 
-    func layout(sections: [(String, [(String, [String])])], includeSplit: Bool, width: CGFloat, palette: Palette, appearance: NSAppearance, scale: CGFloat) {
+    func layout(sections: [(String, [(String, [String])])], includeSplit: Bool, width: CGFloat, colors: TwinPaletteColors, appearance: NSAppearance,
+                scale: CGFloat) {
       labels.forEach { $0.removeFromSuperview() }
       lines.forEach { $0.removeFromSuperlayer() }
       caps.forEach { $0.removeFromSuperlayer() }
@@ -210,7 +244,7 @@ final class TwinCheatSheet: NSView {
           // In macOS's order (⌥⌘←).
           var drawn: [TwinKeycap.Drawn] = ShortcutModifiers.menuOrdered(keys).compactMap { key in
             TwinKeycap.image(key, poppedOut: true, size: 20, style: key == "shift" ? .secondary : .plain, filled: true,
-                             palette: palette, appearance: appearance, scale: scale)
+                             colors: colors, appearance: appearance, scale: scale)
           }
           // "Side Page Action": ⇧ then " + key" (body, secondary).
           var plusKey: TwinLabel?

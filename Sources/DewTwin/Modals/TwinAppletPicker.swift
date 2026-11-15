@@ -30,6 +30,9 @@ final class TwinAppletPicker: NSView {
   private var headers: [NSTextField] = []
   private let empty = TwinLabel(labelWithString: "")
   private var observation: TwinObservation?
+  /// What `layout()` shows, as `rebuild()` last read it: the sections, the places left, the accent.
+  private var shownSections: [AppletPickerSection] = []
+  private var accent: NSColor = .accentMain
 
   static let width: CGFloat = 740
   static let columns = 6
@@ -76,13 +79,36 @@ final class TwinAppletPicker: NSView {
     setAccessibilityIdentifier("appletPicker")
     restingPointer = NSEvent.mouseLocation
     highlight = firstPickable(sections.flatMap(\.choices))
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.env.context.appletPlacesLeft
-      _ = self.env.context.appletURLs
-      _ = self.app.palette.accent
+    observation = TwinObservation(value: { [weak self] () -> TwinReads in
+      var r = TwinReads()
+      guard let self else { return r }
+      r.add(self.env.context.appletPlacesLeft)
+      r.add(self.env.context.appletURLs)
+      r.add(self.app.palette.accent)
+      return r
     }, changed: { [weak self] _ in self?.rebuild() })
     rebuild()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    drawTitle()
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    drawTitle()
+  }
+
+  /// The title's grid glyph in the accent (placed by `layout()`).
+  private func drawTitle() {
+    if let image = TwinSymbols.image("square.grid.3x2.fill", pointSize: 22, weight: .bold, color: accent, appearance: effectiveAppearance,
+                                     scale: window?.backingScaleFactor ?? 2) {
+      titleIcon.contents = image.image
+      titleIcon.contentsScale = image.scale
+      titleIcon.bounds = CGRect(origin: .zero, size: image.size)
+    }
+    needsLayout = true
   }
 
   @available(*, unavailable)
@@ -103,7 +129,7 @@ final class TwinAppletPicker: NSView {
       self.restingPointer = NSEvent.mouseLocation
       self.highlight = self.firstPickable(self.sections.flatMap(\.choices))
       self.rebuild()
-    }, fontSize: 15, insertionColor: app.palette.accent, numberOfOptions: flatCount, wrapAround: false,
+    }, fontSize: 15, insertionColor: accent, numberOfOptions: flatCount, wrapAround: false,
     highlightedIndex: { [weak self] in self?.highlight ?? 0 }, setHighlightedIndex: { [weak self] index in self?.setHighlight(index, byMouse: false) },
     allowComplete: false, choose: { [weak self] index in self?.choose(index) },
     verticalMove: { [weak self] index, down in
@@ -142,11 +168,25 @@ final class TwinAppletPicker: NSView {
     var y = visible.minY
     if frame.minY < visible.minY { y = frame.minY - 20 } else if frame.maxY > visible.maxY { y = frame.maxY - visible.height + 22 }
     guard y != visible.minY else { return }
-    NSAnimationContext.runAnimationGroup { context in
-      context.duration = AnimationPolicy.app.enabled ? 0.12 : 0
-      context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-      scroll.contentView.animator().setBoundsOrigin(CGPoint(x: 0, y: max(0, y)))
-    }
+    Self.scroll(scroll, toY: max(0, y), animation: AnimationPolicy.app(.easeOut(duration: 0.12)))
+  }
+
+  /// Scrolls `scroll` to `y` (its clip view's bounds set at once: hit testing and tracking see the end), the content then
+  /// moving there on `animation` in Core Animation: an additive motion of the document's layer from where it showed.
+  static func scroll(_ scroll: NSScrollView, toY y: CGFloat, animation: Animation?) {
+    let clip = scroll.contentView
+    let old = clip.bounds.origin.y
+    clip.setBoundsOrigin(CGPoint(x: clip.bounds.origin.x, y: y))
+    scroll.reflectScrolledClipView(clip)
+    guard let animation, let document = scroll.documentView, let layer = document.layer,
+          let motion = animation.caAnimation(keyPath: "position") as? CABasicAnimation else { return }
+    // The content moved up by `y - old` (top-down); it starts that far down, where it showed.
+    var dy = y - old
+    if let superlayer = layer.superlayer, !superlayer.contentsAreFlipped() { dy = -dy }
+    motion.fromValue = NSValue(point: CGPoint(x: 0, y: dy))
+    motion.toValue = NSValue(point: .zero)
+    motion.isAdditive = true
+    layer.add(motion, forKey: "twin.scroll")
   }
 
   /// The tile above / below `index` (same column, clamped to the neighbouring section's last row).
@@ -170,7 +210,12 @@ final class TwinAppletPicker: NSView {
   }
 
   private func rebuild() {
+    accent = app.palette.accent
     let sections = self.sections
+    shownSections = sections
+    let left = env.context.appletPlacesLeft
+    subtitle.stringValue = "\(left) \(left == 1 ? "place" : "places") left. Pick an app, or type any address."
+    drawTitle()
     let flat = sections.flatMap(\.choices)
     for tile in tiles { tile.removeFromSuperview() }
     tiles = []
@@ -185,7 +230,7 @@ final class TwinAppletPicker: NSView {
       headers.append(header)
       for choice in section.choices {
         let index = k
-        let tile = Tile(app: app, choice: choice, address: section.kind == .address)
+        let tile = Tile(app: app, choice: choice, address: section.kind == .address, accent: accent)
         tile.onHover = { [weak self] in self?.hover(index) }
         tile.onClick = { [weak self] in self?.choose(index) }
         tile.setHighlighted(index == highlight)
@@ -215,18 +260,13 @@ final class TwinAppletPicker: NSView {
     // The title row, centred: the glyph 9 pt before the words.
     var y: CGFloat = 24
     let ts = title.intrinsicContentSize
-    var iconWidth: CGFloat = 0
-    if let image = TwinSymbols.image("square.grid.3x2.fill", pointSize: 22, weight: .bold, color: app.palette.accent, appearance: appearance, scale: scale) {
-      titleIcon.contents = image.image
-      titleIcon.contentsScale = image.scale
-      iconWidth = image.size.width
-      let x = (bounds.width - (iconWidth + 9 + ts.width - 4)) / 2
-      titleIcon.frame = CGRect(x: x, y: y + (ts.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
-      title.frame = CGRect(x: x + iconWidth + 9 - 2, y: y, width: ts.width, height: ts.height)
+    let iconSize = titleIcon.bounds.size
+    if iconSize.width > 0 {
+      let x = (bounds.width - (iconSize.width + 9 + ts.width - 4)) / 2
+      titleIcon.frame = CGRect(x: x, y: y + (ts.height - iconSize.height) / 2, width: iconSize.width, height: iconSize.height)
+      title.frame = CGRect(x: x + iconSize.width + 9 - 2, y: y, width: ts.width, height: ts.height)
     }
     y += ceil(ts.height) + 4
-    let left = env.context.appletPlacesLeft
-    subtitle.stringValue = "\(left) \(left == 1 ? "place" : "places") left. Pick an app, or type any address."
     let ss = subtitle.intrinsicContentSize
     subtitle.frame = CGRect(x: (bounds.width - ss.width) / 2, y: y, width: ss.width, height: ss.height)
     y += ceil(ss.height) + 10 + 4
@@ -252,7 +292,7 @@ final class TwinAppletPicker: NSView {
     let tileWidth = (inner - CGFloat(Self.columns - 1) * Self.gridSpacing) / CGFloat(Self.columns)
     var cy: CGFloat = 0
     var k = 0
-    let sections = self.sections
+    let sections = shownSections
     if sections.flatMap(\.choices).isEmpty {
       let es = empty.intrinsicContentSize
       empty.frame = CGRect(x: (bounds.width - es.width) / 2, y: 40, width: es.width, height: es.height)
@@ -301,11 +341,15 @@ final class TwinAppletPicker: NSView {
     private var tracking: NSTrackingArea?
     private var observation: TwinObservation?
     private var tip: TwinToolTip?
+    /// The accent as the picker last read it, and the favicon as it loaded (layout reads only these).
+    private let accent: NSColor
+    private var faviconImage: NSImage?
 
-    init(app: AppState, choice: AppletChoice, address: Bool) {
+    init(app: AppState, choice: AppletChoice, address: Bool, accent: NSColor) {
       self.app = app
       self.choice = choice
       self.address = address
+      self.accent = accent
       super.init(frame: .zero)
       wantsLayer = true
       for l in [shape, pinBox] as [CAShapeLayer] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull()]; layer?.addSublayer(l) }
@@ -323,10 +367,16 @@ final class TwinAppletPicker: NSView {
       if !address {
         tip = TwinToolTip(on: self, app: app, text: { [choice] in choice.isPinned ? "\(choice.name) is already an applet" : choice.url.host() ?? choice.name })
       }
-      observation = TwinObservation(read: { [weak self] in
-        guard let self else { return }
-        _ = FaviconLoader.shared.rowImage(engineImage: nil, faviconURL: self.choice.faviconURL, pageURL: self.choice.url, isPrivate: false)
-      }, changed: { [weak self] _ in self?.needsLayout = true })
+      // Only its URLs (Sendable) go into the closure.
+      let faviconURL = self.choice.faviconURL, pageURL = self.choice.url
+      let favicon: @MainActor @Sendable () -> NSImage? = {
+        FaviconLoader.shared.rowImage(engineImage: nil, faviconURL: faviconURL, pageURL: pageURL, isPrivate: false)
+      }
+      faviconImage = favicon()
+      observation = TwinObservation(value: favicon, changed: { [weak self] _ in
+        self?.faviconImage = favicon()
+        self?.needsLayout = true
+      })
     }
 
     @available(*, unavailable)
@@ -341,8 +391,7 @@ final class TwinAppletPicker: NSView {
     }
 
     private func drawFavicon(size: CGFloat, at origin: CGPoint, appearance: NSAppearance, scale: CGFloat) {
-      if let image = FaviconLoader.shared.rowImage(engineImage: nil, faviconURL: choice.faviconURL, pageURL: choice.url, isPrivate: false),
-         let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+      if let image = faviconImage, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
         favicon.contents = cg
         favicon.contentsGravity = .resizeAspect
         favicon.frame = CGRect(origin: origin, size: CGSize(width: size, height: size))
@@ -363,7 +412,6 @@ final class TwinAppletPicker: NSView {
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
       let dark = ColorMath.isDark(appearance)
-      let accent = app.palette.accent
       let lit = highlighted && !choice.isPinned
       shape.frame = bounds
       shape.path = TwinShapes.continuous(bounds.insetBy(dx: 0.25, dy: 0.25), radius: 12)
@@ -407,18 +455,17 @@ final class TwinAppletPicker: NSView {
       // A pinned app's check: 7.5 pt heavy, readable on the accent circle (14 pt), 7 pt in.
       check.isHidden = !choice.isPinned
       if choice.isPinned {
+        // The accent circle, the check (through `TwinSymbols`) centred on it.
         let size: CGFloat = 14
-        let renderer = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
-          accent.setFill()
-          NSBezierPath(ovalIn: rect).fill()
-          if let mark = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
-              .withSymbolConfiguration(.init(pointSize: 7.5, weight: .heavy).applying(.init(paletteColors: [NSColor.white.readable(on: accent, minimum: Contrast.icon)]))) {
-            mark.draw(in: CGRect(x: (size - mark.size.width) / 2, y: (size - mark.size.height) / 2, width: mark.size.width, height: mark.size.height))
-          }
-          return true
-        }
-        check.contents = renderer.cgImage(forProposedRect: nil, context: nil, hints: [.ctm: AffineTransform(scale: scale)])
         check.frame = CGRect(x: bounds.width - 7 - size, y: 7, width: size, height: size)
+        check.cornerRadius = size / 2
+        check.backgroundColor = accent.cgColor(in: appearance)
+        if let mark = TwinSymbols.image("checkmark", pointSize: 7.5, weight: .heavy, color: NSColor.white.readable(on: accent, minimum: Contrast.icon),
+                                        appearance: appearance, scale: scale) {
+          check.contents = mark.image
+          check.contentsScale = mark.scale
+          check.contentsGravity = .center
+        }
       }
     }
 

@@ -19,6 +19,20 @@ final class TwinShellModalLayer: NSView {
   private var shownModalID: String?
   private var observation: TwinObservation?
   private var geometry: ShellGeometry?
+  /// What `layout()` shows, as the observation last read it (the layer is laid out inside the root's
+  /// layout, so it reads no app state there).
+  private struct Shown {
+    var modal: ModalPresenter.Modal?
+    var isPeek = false
+    var peekFromSide = false
+    var isPageQuestion = false
+    var cardRadius: CGFloat = 0
+  }
+  private var shown = Shown()
+  /// A modal going under the change's animation (`.transition(.opacity)`): what was shown, kept (drawn, no clicks: the
+  /// presenter has none) while the layer fades out.
+  private var leaving: Shown?
+  private var leaveGeneration = 0
 
   init(app: AppState) {
     self.app = app
@@ -29,10 +43,114 @@ final class TwinShellModalLayer: NSView {
       guard let self, let modal = self.app.modals.current else { return }
       Self.backdropTapped(modal, in: self.app.modals, app: self.app)
     }
-    observation = TwinObservation(read: { [weak self] in
-      _ = self?.app.modals.current
-      _ = self?.app.modals.stack.count
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+    // Value-compared: the modal (by its view key and, for a pop-up, its page's id), the stack, and what the layout needs of
+    // the app for it.
+    observation = TwinObservation(value: { [weak self] () -> TwinReads in
+      var r = TwinReads()
+      guard let self else { return r }
+      let modal = self.app.modals.current
+      r.add(modal.map { TwinPrompts.viewKey(for: $0) })
+      r.add(self.app.modals.stack.count)
+      if case .popup(let handle, let sourceID) = modal {
+        r.add(handle.id)
+        r.add(sourceID)
+        r.add(self.app.runtime.isPeek(handle))
+        r.add(self.app.library.tab(withID: sourceID)?.displayInSideView == true)
+      }
+      r.add(modal.map { self.app.modals.isPageQuestion($0) })
+      r.add(self.app.layout.windowCornerRadius)
+      return r
+    }, changed: { [weak self] motion in self?.takeShown(motion: motion) })
+    takeShown()
+  }
+
+  /// Reads what the layer shows now (outside layout). Coming or going (`if let modal` with `.transition(.opacity)`), the
+  /// layer fades on the change's animation (`motion`: the transaction's, none, as most changes come, at once); a modal
+  /// replacing another doesn't fade.
+  private func takeShown(motion: Animation? = nil) {
+    let was = shown.modal != nil
+    var next = Shown()
+    next.modal = app.modals.current
+    if let modal = next.modal {
+      next.isPeek = Self.isPeek(modal, app: app)
+      if case .popup(_, let sourceID) = modal { next.peekFromSide = app.library.tab(withID: sourceID)?.displayInSideView == true }
+      next.isPageQuestion = app.modals.isPageQuestion(modal)
+    }
+    next.cardRadius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
+    let fade = motion.flatMap { AnimationPolicy.app.enabled ? $0 : nil }
+    if let layer {
+      if was, next.modal == nil, let fade {
+        // Going: the old content stays while the layer fades out, then goes.
+        leaving = shown
+        leaveGeneration += 1
+        let generation = leaveGeneration
+        TwinLayerMotion.set(layer, "opacity", to: 0, animation: fade)
+        DispatchQueue.main.asyncAfter(deadline: .now() + fade.duration) { [weak self] in
+          guard let self, self.leaveGeneration == generation else { return }
+          self.leaving = nil
+          self.syncViews()
+          self.needsLayout = true
+        }
+        shown = next
+        needsLayout = true
+        return
+      }
+      if next.modal != nil, !was {
+        // Coming: from nothing up to full on the change's animation, or, back while the last one was still going, from
+        // the opacity it shows now.
+        let wasLeaving = leaving != nil
+        leaving = nil
+        leaveGeneration += 1
+        if fade != nil, !wasLeaving { layer.opacity = 0 }
+        TwinLayerMotion.set(layer, "opacity", to: 1, animation: fade)
+      } else if was, next.modal == nil {
+        // Gone at once.
+        TwinLayerMotion.set(layer, "opacity", to: 1, animation: nil)
+      }
+    }
+    shown = next
+    syncViews()
+    needsLayout = true
+  }
+
+  /// What `layout()` and the views show: a going modal's until its fade ends.
+  private var drawn: Shown { shown.modal == nil ? leaving ?? shown : shown }
+
+  /// The Peek or the modal's card for what `shown` holds: made here as it changes (a new one per view key, a Peek per
+  /// page), not in `layout()`, which only places them.
+  private func syncViews() {
+    let shown = drawn
+    guard let modal = shown.modal else {
+      peek?.removeFromSuperview(); peek = nil
+      stub?.removeFromSuperview(); stub = nil
+      shownModalID = nil
+      return
+    }
+    let modalID = TwinPrompts.viewKey(for: modal)
+    if case .popup(let handle, let sourceID) = modal, shown.isPeek {
+      stub?.removeFromSuperview(); stub = nil
+      if peek?.handle.id != handle.id {
+        peek?.removeFromSuperview()
+        let view = TwinPeek(app: app, handle: handle, sourceTabID: sourceID, presenter: app.modals)
+        addSubview(view)
+        peek = view
+      }
+    } else {
+      peek?.removeFromSuperview(); peek = nil
+      let keepsPopups: Bool = { if case .popup = modal { return stub is TwinPopupStack } else { return false } }()
+      if !keepsPopups, shownModalID != modalID || stub == nil {
+        stub?.removeFromSuperview()
+        let view: NSView
+        if case .popup = modal {
+          view = TwinPopupStack(app: app, presenter: app.modals)
+        } else {
+          view = TwinPrompts.view(for: modal, presenter: app.modals, app: app)
+        }
+        addSubview(view)
+        stub = view
+      }
+    }
+    shownModalID = modalID
   }
 
   @available(*, unavailable)
@@ -78,58 +196,33 @@ final class TwinShellModalLayer: NSView {
 
   override func layout() {
     super.layout()
-    guard let geometry, let modal = app.modals.current else {
+    let shown = drawn
+    guard let geometry, let modal = shown.modal else {
       isHidden = true
-      peek?.removeFromSuperview(); peek = nil
-      stub?.removeFromSuperview(); stub = nil
       blurs.forEach { $0.removeFromSuperview() }; blurs = []
-      shownModalID = nil
       return
     }
     isHidden = false
     backdrop.frame = bounds
-    let isPeek = Self.isPeek(modal, app: app)
-    let modalID = TwinPrompts.viewKey(for: modal)
-    if case .popup(let handle, let sourceID) = modal, isPeek {
+    if case .popup = modal, shown.isPeek {
       backdrop.showTone(nil, hole: .zero)
       // The page cards, blurred and dimmed, shrinking onto the cut-back cards.
       let rects = geometry.peekBlurred
       while blurs.count < rects.count { let b = TwinPeekBlur(cornerRadius: geometry.cornerRadius); addSubview(b, positioned: .above, relativeTo: backdrop); blurs.append(b) }
       while blurs.count > rects.count { blurs.removeLast().removeFromSuperview() }
       for (blur, rect) in zip(blurs, rects) { blur.place(rect) }
-      stub?.removeFromSuperview(); stub = nil
-      let fromSide = app.library.tab(withID: sourceID)?.displayInSideView == true
+      let fromSide = shown.peekFromSide
       let frames = geometry.peek(over: fromSide ? geometry.sideCard ?? geometry.mainCard : geometry.mainCard)
-      if peek?.handle.id != handle.id {
-        peek?.removeFromSuperview()
-        let view = TwinPeek(app: app, handle: handle, sourceTabID: sourceID, presenter: app.modals)
-        addSubview(view)
-        peek = view
-      }
       peek?.frame = bounds
-      peek?.place(frames, cornerRadius: ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius))
+      peek?.place(frames, cornerRadius: shown.cardRadius)
     } else {
       blurs.forEach { $0.removeFromSuperview() }; blurs = []
-      peek?.removeFromSuperview(); peek = nil
       let sidebar = geometry.sidebarPanelShown ? geometry.sidebarPanel ?? geometry.sidebar : geometry.sidebar
-      let hole = app.modals.isPageQuestion(modal) && geometry.input.sidebarVisible ? sidebar : .zero
+      let hole = shown.isPageQuestion && geometry.input.sidebarVisible ? sidebar : .zero
       backdrop.showTone(effectiveAppearance, hole: hole)
-      let keepsPopups: Bool = { if case .popup = modal { return stub is TwinPopupStack } else { return false } }()
-      if !keepsPopups, shownModalID != modalID || stub == nil {
-        stub?.removeFromSuperview()
-        let view: NSView
-        if case .popup = modal {
-          view = TwinPopupStack(app: app, presenter: app.modals)
-        } else {
-          view = TwinPrompts.view(for: modal, presenter: app.modals, app: app)
-        }
-        addSubview(view)
-        stub = view
-      }
       if let popups = stub as? TwinPopupStack, case .popup(let handle, let sourceID) = modal {
         popups.frame = bounds
         popups.show(front: handle, sourceTabID: sourceID)
-        shownModalID = modalID
         return
       }
       let size = stub?.fittingSize ?? .zero
@@ -137,7 +230,6 @@ final class TwinShellModalLayer: NSView {
                            y: ((bounds.height - size.height) / 2 + (modal.isPopup ? Metrics.topBarHeight / 2 : 0)).rounded(),
                            width: size.width, height: size.height)
     }
-    shownModalID = modalID
   }
 
   /// The backdrop: clear for a Peek, else grey at 30 % in luminosity with its hole; a click on it (outside the hole) taps.
@@ -253,6 +345,9 @@ final class TwinPeek: NSView {
   private let sourceTabID: UUID
   private let presenter: ModalPresenter
   private let ground = TwinStillLayer()
+  /// The frame colour as last read (`place`, run from the layer's layout, reads this copy).
+  private var groundColor: NSColor = .staticBackground
+  private var paletteObservation: TwinObservation?
   private let wideGround = TwinStillLayer()
   private let outline = TwinStillShapeLayer()
   private let page = BrowserContainerView()
@@ -272,6 +367,12 @@ final class TwinPeek: NSView {
   }
   private var findBar: TwinFindBar?
   private var findObservation: TwinObservation?
+  /// The page's find state, whether it's finding, and whether the presenter still holds the Peek's page, as last read
+  /// (`place`, run from the layer's layout, reads these copies).
+  private let find: PeekFindState?
+  private var finding = false
+  private var held = false
+  private var heldObservation: TwinObservation?
 
   static let slitWidthShare: CGFloat = 0.94
   static let slitHeight: CGFloat = 2
@@ -282,7 +383,16 @@ final class TwinPeek: NSView {
     self.sourceTabID = sourceTabID
     self.presenter = presenter
     buttons = TwinPeekButtons(app: app)
+    groundColor = app.palette.background
+    find = app.runtime.peekFind(for: handle)
+    finding = find?.isFinding == true
+    held = presenter.holds(handle)
     super.init(frame: .zero)
+    paletteObservation = TwinObservation(value: { [weak app] in app?.palette.background }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.groundColor = self.app.palette.background
+      self.superview?.needsLayout = true
+    })
     wantsLayer = true
     ground.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "shadowPath": NSNull()]
     ground.cornerCurve = .continuous
@@ -314,9 +424,21 @@ final class TwinPeek: NSView {
     findClip.layer?.masksToBounds = true
     findClip.layer?.cornerCurve = .continuous
     addSubview(findClip, positioned: .above, relativeTo: page)
-    if let find = app.runtime.peekFind(for: handle) {
-      findObservation = TwinObservation(read: { _ = find.isFinding }, changed: { [weak self] _ in self?.updateFind(animated: true) })
+    if let find {
+      findObservation = TwinObservation(value: { [weak find] in find?.isFinding == true }, changed: { [weak self, weak find] _ in
+        guard let self else { return }
+        self.finding = find?.isFinding == true
+        self.updateFind(animated: true)
+      })
     }
+    // Already finding as it opens: the bar's in place (its width follows the card in `place`).
+    if finding { updateFind(animated: false) }
+    heldObservation = TwinObservation(value: { [weak self] in self.map { $0.presenter.holds($0.handle) } ?? false },
+                                      changed: { [weak self] _ in
+      guard let self else { return }
+      self.held = self.presenter.holds(self.handle)
+      self.superview?.needsLayout = true
+    })
   }
 
   @available(*, unavailable)
@@ -331,11 +453,11 @@ final class TwinPeek: NSView {
   }
 
   private func updateFind(animated: Bool) {
-    guard let find = app.runtime.peekFind(for: handle) else { return }
+    guard let find else { return }
     let motion = animated ? AnimationPolicy.app(.easeInOut(duration: 0.2)) : nil
     let shown = CGRect(x: 0, y: 0, width: findClip.bounds.width, height: TwinFindBar.height)
     let above = shown.offsetBy(dx: 0, dy: -TwinFindBar.height)
-    if find.isFinding {
+    if finding {
       let bar = findBar ?? {
         let bar = TwinFindBar(app: app, peek: handle, find: find)
         findClip.addSubview(bar)
@@ -355,15 +477,14 @@ final class TwinPeek: NSView {
     let card = frames.card
     findClip.frame = card
     findClip.layer?.cornerRadius = cornerRadius
-    if findBar == nil, app.runtime.peekFind(for: handle)?.isFinding == true { updateFind(animated: false) }
     findBar?.frame.size.width = card.width
     let appearance = effectiveAppearance
-    ground.backgroundColor = app.palette.background.cgColor(in: appearance)
+    ground.backgroundColor = groundColor.cgColor(in: appearance)
     ground.cornerRadius = cornerRadius
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     page.frame = card
     page.layer?.cornerRadius = cornerRadius
-    if presenter.holds(handle) {
+    if held {
       handle.setVisible(true)
       page.show(handle.view, frame: CGRect(origin: .zero, size: card.size))
     }
@@ -395,11 +516,11 @@ final class TwinPeek: NSView {
     TwinLayerMotion.set(outline, path: TwinShapes.continuous(card.insetBy(dx: 0.5, dy: 0.5), radius: cornerRadius - 0.5), animation: open)
     let overflow = TwinPeekButtons.overflow
     buttons.frame = frames.buttons.insetBy(dx: -overflow, dy: -overflow)
-    buttons.show(handle: handle, inMiniWindow: inMiniWindow)
+    buttons.place()
   }
 
   /// In a mini-window (`PeekModalContainer(inMiniWindow: true)`): its two buttons.
-  var inMiniWindow = false
+  var inMiniWindow = false { didSet { buttons.inMiniWindow = inMiniWindow } }
 
   /// PeekBrowserView's `openLikeAnEye`: a mask on the page's layer grows from the slit to the full card.
   private static func openLikeAnEye(_ layer: CALayer, size: CGSize, cornerRadius: CGFloat) {
@@ -442,7 +563,8 @@ final class TwinPeek: NSView {
   private func popOut() {
     let source = app.library.tab(withID: sourceTabID)
     presenter.dismissPopup(browserID: handle.id)
-    if let tab = app.runtime.adoptPopup(handle, inSide: false, asChildOf: source, select: true) {
+    // From a mini-window's Peek the page pops out without taking the main window's selection (`select: !inMiniWindow`).
+    if let tab = app.runtime.adoptPopup(handle, inSide: false, asChildOf: source, select: !inMiniWindow) {
       app.effects.openMiniWindows(for: [tab])
     }
     app.updateMouseShield()
@@ -471,6 +593,7 @@ final class TwinPeekButtons: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     layer?.allowsGroupOpacity = true
+    takeSpecs()
   }
 
   @available(*, unavailable)
@@ -490,30 +613,67 @@ final class TwinPeekButtons: NSView {
     return (shortcuts.first { $0 == preferred } ?? shortcuts.first).map(store.keycaps(for:)) ?? []
   }
 
-  func show(handle: any BrowserHandle, inMiniWindow: Bool) {
+  /// A button's symbol, label, E2E id and key caps (Equatable: its tooltip and label follow a remap).
+  private struct Spec: Equatable {
+    var symbol: String
+    var label: String
+    var id: String
+    var keys: [String]
+  }
+  private var specs: [Spec] = []
+  private var specObservation: TwinObservation?
+  /// In a mini-window only Close and Pop out (to a new mini-window), as today's `buttons`.
+  var inMiniWindow = false { didSet { if inMiniWindow != oldValue { takeSpecs() } } }
+
+  /// The buttons and their keys, from the shortcut store (outside layout; `place()` only frames them).
+  private func readSpecs() -> [Spec] {
     let traditional = store?.mappingMode == .traditional
-    let specs: [(String, String, String, [String], () -> Void)] = [
-      ("checkmark", "Close Peek", "peek.close", traditional ? keys(.closePeek) : keys(.closePopup), { [weak self] in self?.close?() }),
-      ("arrow.up.left.and.arrow.down.right", "Keep as a page", "peek.keep",
-       keys(.keepPopupAsPage, preferring: traditional ? Shortcut("o", .command) : nil), { [weak self] in self?.keep?() }),
-      ("rectangle.righthalf.inset.fill.arrow.right", "Open as side page", "peek.sendToSide", keys(.sendPopupToSideView),
-       { [weak self] in self?.sendToSide?() }),
-      ("pip.exit", "Pop out to mini-window", "peek.popOut", keys(.sendPopupToMiniWindow), { [weak self] in self?.popOut?() }),
-    ]
-    if buttons.count != specs.count {
-      buttons.forEach { $0.removeFromSuperview() }
-      buttons = specs.map { spec in
-        let button = Button(app: app, symbol: spec.0, action: spec.4)
-        button.setAccessibilityLabel(spec.1)
-        button.setAccessibilityIdentifier(spec.2)
-        E2EViewFramesTwin.tag(button, spec.2)
-        addSubview(button)
-        return button
-      }
-      toolTips = zip(buttons, specs).map { button, spec in
-        TwinToolTip(on: button, app: app, side: .leading, layer: .modal) { [DewToolTip(spec.1, shortcut: spec.3)] }
-      }
+    var specs = [Spec(symbol: "checkmark", label: "Close Peek", id: "peek.close", keys: traditional ? keys(.closePeek) : keys(.closePopup))]
+    if !inMiniWindow {
+      specs.append(Spec(symbol: "arrow.up.left.and.arrow.down.right", label: "Keep as a page", id: "peek.keep",
+                        keys: keys(.keepPopupAsPage, preferring: traditional ? Shortcut("o", .command) : nil)))
+      specs.append(Spec(symbol: "rectangle.righthalf.inset.fill.arrow.right", label: "Open as side page", id: "peek.sendToSide",
+                        keys: keys(.sendPopupToSideView)))
     }
+    specs.append(Spec(symbol: "pip.exit", label: inMiniWindow ? "Pop out to a new mini-window" : "Pop out to mini-window", id: "peek.popOut",
+                      keys: keys(.sendPopupToMiniWindow)))
+    return specs
+  }
+
+  private func takeSpecs() {
+    let next = readSpecs()
+    if specObservation == nil {
+      specObservation = TwinObservation(value: { [weak self] in self?.readSpecs() ?? [] }, changed: { [weak self] _ in self?.takeSpecs() })
+    }
+    guard next != specs else { return }
+    specs = next
+    buttons.forEach { $0.removeFromSuperview() }
+    buttons = next.map { spec in
+      let button = Button(app: app, symbol: spec.symbol, action: { [weak self] in self?.perform(spec.id) })
+      button.setAccessibilityLabel(spec.label)
+      button.setAccessibilityIdentifier(spec.id)
+      E2EViewFramesTwin.tag(button, spec.id)
+      addSubview(button)
+      return button
+    }
+    toolTips = zip(buttons, next).map { button, spec in
+      TwinToolTip(on: button, app: app, side: .leading, layer: .modal) { [DewToolTip(spec.label, shortcut: spec.keys)] }
+    }
+    needsLayout = true
+    place()
+  }
+
+  private func perform(_ id: String) {
+    switch id {
+    case "peek.close": close?()
+    case "peek.keep": keep?()
+    case "peek.sendToSide": sendToSide?()
+    default: popOut?()
+    }
+  }
+
+  /// The column, 8 pt in (the springs' overflow), one button per spec.
+  func place() {
     let size = ShellGeometry.peekButtonSize
     for (index, button) in buttons.enumerated() {
       button.frame = CGRect(x: Self.overflow, y: Self.overflow + CGFloat(index) * (size.height + ShellGeometry.peekButtonSpacing),
@@ -556,12 +716,24 @@ final class TwinPeekButtons: NSView {
     private var hovering = false
     private var pressed = false
     private var tracking: NSTrackingArea?
+    /// Its fill (the frame colour) and tint (the selected row's), as last read (layout reads these).
+    private var fillColor: NSColor = .staticBackground
+    private var tintColor: NSColor = .clear
+    private var colorObservation: TwinObservation?
 
     init(app: AppState, symbol: String, action: @escaping () -> Void) {
       self.app = app
       self.symbol = symbol
       self.action = action
       super.init(frame: .zero)
+      takeColors()
+      colorObservation = TwinObservation(value: { [weak app] () -> TwinReads in
+        var r = TwinReads()
+        r.add(app?.palette.background)
+        r.add(app?.palette.neutralSelection?.page)
+        r.add(app?.palette.accent)
+        return r
+      }, changed: { [weak self] _ in self?.takeColors() })
       wantsLayer = true
       for l in [fill, tint, hover] as [CALayer] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()] }
       layer?.addSublayer(emboss.shadow)
@@ -583,14 +755,23 @@ final class TwinPeekButtons: NSView {
 
     override var isFlipped: Bool { true }
 
+    /// Out of the accessibility tree while not drawn (hidden, or faded to nothing), as today's buttons leave it.
+    override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
+
+    private func takeColors() {
+      fillColor = app.palette.background
+      tintColor = app.palette.neutralSelection?.page ?? app.palette.accent.opacity(0.25)
+      needsLayout = true
+    }
+
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
       let radius = Metrics.tabRowCornerRadius
       let path = TwinShapes.continuous(bounds, radius: radius)
       for l in [fill, tint, hover] { l.frame = bounds; l.path = path }
-      fill.fillColor = app.palette.background.cgColor(in: appearance)
-      tint.fillColor = (app.palette.neutralSelection?.page ?? app.palette.accent.opacity(0.25)).cgColor(in: appearance)
+      fill.fillColor = fillColor.cgColor(in: appearance)
+      tint.fillColor = tintColor.cgColor(in: appearance)
       hover.fillColor = NSColor.labelColor.opacity(hovering && !pressed ? 0.06 : 0).cgColor(in: appearance)
       emboss.update(rect: bounds, cornerRadius: radius, dark: ColorMath.isDark(appearance), isOn: !pressed)
       pressedIn.isHidden = !pressed
@@ -654,6 +835,20 @@ final class TwinPopupStack: NSView {
   /// standard card fits it with its action bar (548 at most, 16 pt in), and it's centred on it (no top bar).
   var inMiniWindow = false
 
+  /// What `show` lays out, as the observation last read it (`show` runs from the layer's layout): the
+  /// front pop-up and its page, the one waiting under it, each one's asked-for size and whether the presenter still
+  /// holds it, and the cards' corner radius.
+  private struct Shown {
+    var frontID: BrowserID?
+    var sourceTabID: UUID?
+    var waiting: (any BrowserHandle)?
+    var sizes: [BrowserID: CGSize] = [:]
+    var held: Set<BrowserID> = []
+    var radius: CGFloat = 0
+  }
+  private var shown = Shown()
+  private var observation: TwinObservation?
+
   init(app: AppState, presenter: ModalPresenter) {
     self.app = app
     self.presenter = presenter
@@ -661,6 +856,41 @@ final class TwinPopupStack: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(bar)
+    // Value-compared: the stack's pop-ups (each one's page, whether it's a Peek, its asked-for size), and the window's
+    // corner radius. An extension's window asking for another size moves its card (`popupContentSize` is observable).
+    observation = TwinObservation(value: { [weak self] () -> TwinReads in
+      var r = TwinReads()
+      guard let self else { return r }
+      for modal in self.presenter.stack {
+        guard case .popup(let handle, let source) = modal else { r.add(modal.id); continue }
+        r.same(handle)
+        r.add(source)
+        r.add(self.app.runtime.isPeek(handle))
+        r.add(self.app.runtime.popupContentSize(of: handle))
+      }
+      r.add(self.app.layout.windowCornerRadius)
+      return r
+    }, changed: { [weak self] _ in self?.takeShown() })
+    takeShown()
+  }
+
+  private func takeShown() {
+    var next = Shown()
+    next.radius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
+    if case .popup(let front, let sourceTabID)? = presenter.current {
+      next.frontID = front.id
+      next.sourceTabID = sourceTabID
+      next.waiting = presenter.stack.dropLast().reversed().lazy.compactMap { modal -> (any BrowserHandle)? in
+        guard case .popup(let handle, let source) = modal, source == sourceTabID, !self.app.runtime.isPeek(handle) else { return nil }
+        return handle
+      }.first
+      for handle in [next.waiting, front].compactMap({ $0 }) {
+        if let size = app.runtime.popupContentSize(of: handle) { next.sizes[handle.id] = size }
+        if presenter.holds(handle) { next.held.insert(handle.id) }
+      }
+    }
+    shown = next
+    superview?.needsLayout = true
   }
 
   @available(*, unavailable)
@@ -681,21 +911,20 @@ final class TwinPopupStack: NSView {
     let standard = inMiniWindow
       ? CGSize(width: min(Metrics.popupModalSize.width, window.width - 32), height: min(Metrics.popupModalSize.height, window.height - 32 - 38))
       : Metrics.popupModalSize
-    guard let requested = app.runtime.popupContentSize(of: handle), requested.width > 0, requested.height > 0 else { return standard }
+    guard let requested = shown.sizes[handle.id], requested.width > 0, requested.height > 0 else { return standard }
     return CGSize(width: min(max(requested.width, Self.minimum.width), limit.width).rounded(),
                   height: min(max(requested.height, Self.minimum.height), limit.height).rounded())
   }
 
   /// Lays the front pop-up (and the one waiting under it) out in `bounds`, centred, 15 pt lower (half the top bar).
   func show(front: any BrowserHandle, sourceTabID: UUID) {
-    let waiting = presenter.stack.dropLast().reversed().lazy.compactMap { modal -> (any BrowserHandle)? in
-      guard case .popup(let handle, let source) = modal, source == sourceTabID, !self.app.runtime.isPeek(handle) else { return nil }
-      return handle
-    }.first
+    // The one waiting under it, as last read for this front pop-up.
+    let current = shown.frontID == front.id && shown.sourceTabID == sourceTabID
+    let waiting = current ? shown.waiting : nil
     let handles: [(any BrowserHandle, Bool)] = (waiting.map { [($0, true)] } ?? []) + [(front, false)]
     let ids = Set(handles.map(\.0.id))
     for (id, card) in cards where !ids.contains(id) { card.removeFromSuperview(); cards[id] = nil }
-    let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
+    let radius = shown.radius
     let frontSize = cardSize(for: front, in: bounds.size)
     // `ZStack(alignment: .top)`: as tall as the tallest card's container (the behind card's offset doesn't count).
     let tallest = handles.map { cardSize(for: $0.0, in: bounds.size).height }.max() ?? frontSize.height
@@ -713,7 +942,7 @@ final class TwinPopupStack: NSView {
       let x = ((bounds.width - size.width) / 2).rounded()
       let frame = CGRect(x: x, y: (top + ActionBar.height + 8 - (behind ? Self.behindOffset : 0)).rounded(), width: size.width, height: size.height)
       TwinLayerMotion.set(card, frame: frame, animation: AnimationPolicy.app(.easeInOut(duration: 0.2)))
-      card.show(behind: behind, cornerRadius: radius)
+      card.show(behind: behind, cornerRadius: radius, held: shown.held.contains(handle.id))
     }
     if let frontCard = cards[front.id] { addSubview(frontCard, positioned: .below, relativeTo: bar) }
     let barSize = bar.fittingSize
@@ -747,12 +976,21 @@ final class TwinPopupStack: NSView {
     private let ground = TwinStillLayer()
     private let outline = TwinStillShapeLayer()
     private let dim = TwinStillLayer()
+    /// The frame colour as last read (`show`, run from the layer's layout, reads this copy).
+    private var groundColor: NSColor
+    private var paletteObservation: TwinObservation?
 
     init(app: AppState, presenter: ModalPresenter, handle: any BrowserHandle) {
       self.app = app
       self.presenter = presenter
       self.handle = handle
+      groundColor = app.palette.background
       super.init(frame: .zero)
+      paletteObservation = TwinObservation(value: { [weak app] in app?.palette.background }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.groundColor = self.app.palette.background
+        self.ground.backgroundColor = self.groundColor.cgColor(in: self.effectiveAppearance)
+      })
       wantsLayer = true
       ground.shadowColor = NSColor.black.cgColor
       ground.shadowOpacity = 0.3
@@ -775,19 +1013,20 @@ final class TwinPopupStack: NSView {
 
     override var isFlipped: Bool { true }
 
-    func show(behind: Bool, cornerRadius: CGFloat) {
+    /// `held`: the presenter still holds its page (read outside layout by the stack).
+    func show(behind: Bool, cornerRadius: CGFloat, held: Bool) {
       let appearance = effectiveAppearance
       page.frame = bounds
       page.layer?.cornerRadius = cornerRadius
       page.layer?.cornerCurve = WindowCorners.layerCurve
       page.layer?.masksToBounds = true
-      if presenter.holds(handle) {
+      if held {
         handle.setVisible(true)
         page.show(handle.view, frame: CGRect(origin: .zero, size: bounds.size))
       }
       ground.frame = bounds
       ground.cornerRadius = cornerRadius
-      ground.backgroundColor = app.palette.background.cgColor(in: appearance)
+      ground.backgroundColor = groundColor.cgColor(in: appearance)
       ground.shadowPath = TwinShapes.continuous(bounds, radius: cornerRadius)
       outline.frame = bounds
       outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: cornerRadius - 0.5)

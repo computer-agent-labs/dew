@@ -31,15 +31,11 @@ extension UISuites {
   func addWindowsPersistVerifyTest(_ s: E2ESuite) {}
   func addNewPagePinTests(_ s: E2ESuite) {}
   func addLeftoverPagesTests(_ s: E2ESuite) {}
-  func addLazySearchAnswerTests(_ s: E2ESuite) {}
 }
 
-// The command-bar track's groups whose files wait (KeyboardTypingSuites, KeyboardLayoutSuites, InlineMenuSuites,
-// CommandBarFieldSuites, CommandBarDogfoodSuites): registered as nothing.
 extension CommandTrackSuites {
-  static func keyboardTests(_ s: E2ESuite) {}
-  static func keyboardLayoutTests(_ s: E2ESuite) {}
-  static func inlineMenuTests(_ s: E2ESuite) {}
-  static func commandBarFieldTests(_ s: E2ESuite) {}
   static func commandBarDogfoodTests(_ s: E2ESuite) {}
 }
+
+// The command-bar track's group whose file waits (CommandBarDogfoodSuites: it needs UIAppletsTests' applet fixtures):
+// registered as nothing.

@@ -19,7 +19,15 @@ final class TwinModalLayer: NSView {
   private var content: NSView?
   /// The content last placed (the import panel's stage changes ease; a new one is placed at once).
   private weak var placedContent: NSView?
-  private var contentID: UUID?
+  /// What the content was built for: the presentation, and for the account's modal whether it's signed in (it's the
+  /// sign-in modal signed out, following the account while it shows, as today's `ProfileModalView`).
+  private var contentKey: ContentKey?
+  private struct ContentKey: Equatable {
+    var id: UUID
+    var signedIn: Bool?
+  }
+  /// The modal shown, as `sync()` last read it (`layout()` reads this, not the modal centre).
+  private var shownModal: Modal?
   private var shown = false
   private var fade = 0
   private var topBarHeight: CGFloat = 0
@@ -50,14 +58,18 @@ final class TwinModalLayer: NSView {
       recentPages = switcher
     }
     if miniWindowTabID == nil { system.modalHostingView = self }
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
+    // Value-compared: `modal` changes only with a new `modalID` (`ModalCenter.present`).
+    observation = TwinObservation(value: { [weak self] () -> TwinReads in
+      var r = TwinReads()
+      guard let self else { return r }
       let modals = self.system.env.modals
-      _ = modals.modal
-      _ = modals.modalID
-      _ = modals.showingInMiniWindowTabID
-      _ = modals.blurBackground
-      _ = self.system.env.settings.settings.allowBlurBehindModals
+      r.add(modals.modal != nil)
+      r.add(modals.modalID)
+      r.add(modals.showingInMiniWindowTabID)
+      r.add(modals.blurBackground)
+      r.add(self.system.env.settings.settings.allowBlurBehindModals)
+      r.add(self.profileSignedIn(modals.modal))
+      return r
     }, changed: { [weak self] _ in self?.sync() })
   }
 
@@ -86,9 +98,17 @@ final class TwinModalLayer: NSView {
     needsLayout = true
   }
 
+  /// The account's modal: whether it's signed in (nil for another modal).
+  private func profileSignedIn(_ modal: Modal?) -> Bool? {
+    guard case .profileView = modal else { return nil }
+    guard let account = system.env.backend?.account else { return false }
+    return account.isSignedIn && account.profile != nil
+  }
+
   private func sync() {
     let modals = system.env.modals
     let shows = modals.modal != nil && CommandModalLayer.showsContent(modals, miniWindowTabID: miniWindowTabID)
+    shownModal = shows ? modals.modal : nil
     // The backdrop, faded by the render server.
     if shows != shown {
       shown = shows
@@ -108,18 +128,20 @@ final class TwinModalLayer: NSView {
       }
     }
     // The modal, made afresh for each presentation.
-    let id = shows ? modals.modalID : nil
-    if id != contentID {
+    let key = shows ? ContentKey(id: modals.modalID, signedIn: profileSignedIn(modals.modal)) : nil
+    if key != contentKey {
       (content as? TwinLazySearch)?.dismantle()
       content?.removeFromSuperview()
       content = nil
-      contentID = id
+      contentKey = key
       if shows, let modal = modals.modal {
         let view: NSView
         if case .lazySearch(let request) = modal {
           view = TwinLazySearch(system: system, app: app, model: system.lazySearchModel(modalID: modals.modalID, request: request),
                                 sessionID: modals.modalID)
         } else if let dialog = TwinCommandDialogs.view(for: modal, env: system.env, app: app) {
+          // `ModalDialogView`s: no `contentModal.title` frame.
+          (dialog as? TwinPromptCard)?.untagTitle()
           view = dialog
         } else if let list = TwinListModals.view(for: modal, env: system.env, app: app) {
           view = list
@@ -134,10 +156,15 @@ final class TwinModalLayer: NSView {
         } else if case .syncBrowserView(let importTypes) = modal, let importer = system.importer {
           view = TwinSyncBrowserModalView(app: app, importer: importer, flow: importer.flow(modalID: modals.modalID, importTypes: importTypes))
         } else if let stub = TwinCommandDialogs.missingSystemStub(for: modal, env: system.env, app: app) {
+          (stub as? TwinPromptCard)?.untagTitle()
           view = stub
+        } else if TwinCommandDialogs.showsNothing(modal) {
+          // An extension's prompt without the extension runtime, or its request already answered: nothing (today's
+          // `if let … { }` with no else).
+          view = TwinEmptyModal()
         } else {
           // Only a case no route above knows (today's `default: ModalStubView`).
-          view = TwinModalStub(app: app, title: modal.screenName) { [weak system] in system?.env.modals.dismiss() }
+          view = TwinModalStub.card(app: app, title: modal.screenName) { [weak system] in system?.env.modals.dismiss() }
           TwinStub.notBuilt("command modal \(modal.screenName)")
         }
         addSubview(view)
@@ -151,8 +178,7 @@ final class TwinModalLayer: NSView {
     super.layout()
     backdrop.frame = bounds
     recentPages?.frame = bounds
-    let modals = system.env.modals
-    guard let content, let modal = modals.modal else {
+    guard let content, let modal = shownModal, !(content is TwinEmptyModal) else {
       panelShadow.isHidden = true
       return
     }
@@ -194,17 +220,25 @@ final class TwinModalLayer: NSView {
     // value: stage)`); the window resizing or a new modal places it at once.
     let stageMotion: Animation? = content is TwinSyncBrowserModalView && placedContent === content && content.frame.width == frame.width
       && content.frame.minY == frame.minY && content.frame.height != frame.height ? .easeInOut(duration: 0.2) : nil
+    // Lazy Search's card follows History's edits on their motion (`TwinLazySearch.heightMotion`), only in place.
+    let searchMotion: Animation? = (content as? TwinLazySearch).flatMap { search in
+      placedContent === content && content.frame.width == frame.width && content.frame.minY == frame.minY ? search.heightMotion : nil
+    }
+    let placeMotion = stageMotion ?? searchMotion
     placedContent = content
-    TwinLayerMotion.set(content, frame: frame, animation: stageMotion)
+    TwinLayerMotion.set(content, frame: frame, animation: placeMotion)
     // `glassPanelShadow`: around the panel's glass, 1 pt in (its rim inset), outside it only.
-    if LiquidGlass.isAvailable {
+    if content.frame.width <= 0 || content.frame.height <= 0 {
+      // Nothing drawn (an empty prompt): no shadow round nothing (today's shadow follows its content's shape).
+      panelShadow.isHidden = true
+    } else if LiquidGlass.isAvailable {
       panelShadow.isHidden = false
       panelShadow.frame = bounds
       // The import panel's corners are r18 (its glass's rim 1 pt in).
       let radius: CGFloat = content is TwinSyncBrowserModalView ? TwinSyncBrowserModalView.cornerRadius - 1
         : content is TwinPreferencesListModal ? TwinPreferencesListModal.cornerRadius - 1
         : content is TwinWorkspaceOverview ? TwinWorkspaceOverview.cornerRadius - 1 : wide ? 17 : 13
-      panelShadow.show([TwinCardShadow.Card(rect: content.frame.insetBy(dx: 1, dy: 1), cornerRadius: radius, coverRadius: radius)], animation: stageMotion)
+      panelShadow.show([TwinCardShadow.Card(rect: content.frame.insetBy(dx: 1, dy: 1), cornerRadius: radius, coverRadius: radius)], animation: placeMotion)
     } else {
       panelShadow.isHidden = true
       TwinStub.notBuilt("modal elevation before macOS 26")
@@ -329,49 +363,23 @@ final class TwinModalLayer: NSView {
   }
 }
 
-/// `ModalStubView`'s card, for the modals the twin doesn't have yet: the screen's name, "This screen isn't in this build."
-/// and Got it!, on the panel colour.
+/// What a command modal shows when today's shows nothing (an `if let` with no else): no card, no shadow.
 @MainActor
-final class TwinModalStub: NSView {
-  private let title = TwinLabel(labelWithString: "")
-  private let text = TwinLabel(labelWithString: "This screen isn't in this build.")
-  private let button: NSButton
+final class TwinEmptyModal: NSView {
+  override var fittingSize: NSSize { .zero }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
 
-  init(app: AppState, title: String, dismiss: @escaping () -> Void) {
-    button = NSButton(title: "Got it!", target: nil, action: nil)
-    super.init(frame: .zero)
-    wantsLayer = true
-    layer?.cornerRadius = 14
-    layer?.cornerCurve = .continuous
-    layer?.backgroundColor = app.palette.background.cgColor(in: effectiveAppearance)
-    self.title.stringValue = title
-    self.title.font = .systemFont(ofSize: 17, weight: .semibold)
-    text.textColor = .secondaryLabelColor
-    let action = ActionTarget(dismiss)
-    button.target = action
-    button.action = #selector(ActionTarget.run)
-    objc_setAssociatedObject(button, "twin.action", action, .OBJC_ASSOCIATION_RETAIN)
-    TwinPointer.button(button)
-    for view in [self.title, text, button] as [NSView] { addSubview(view) }
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override var isFlipped: Bool { true }
-  override var fittingSize: NSSize { NSSize(width: 360, height: 150) }
-
-  override func layout() {
-    super.layout()
-    title.frame = CGRect(x: 24, y: 24, width: bounds.width - 48, height: 24)
-    text.frame = CGRect(x: 24, y: 56, width: bounds.width - 48, height: 20)
-    button.frame = CGRect(x: 24, y: bounds.height - 24 - 28, width: bounds.width - 48, height: 28)
-  }
-
-  private final class ActionTarget: NSObject {
-    let body: () -> Void
-    init(_ body: @escaping () -> Void) { self.body = body }
-    @objc func run() { body() }
+/// A modal not ported yet (Modals/CommandModalLayer.swift's `ModalStubView`): the skinny dialog card with the hammer, its
+/// name, "This screen isn't in this build." and a "Got it!" main button that closes it.
+@MainActor
+enum TwinModalStub {
+  static func card(app: AppState, title: String, dismiss: @escaping () -> Void) -> NSView {
+    let card = TwinPromptCard(app: app, title: title, iconSpec: .symbol("hammer.fill"), text: "This screen isn't in this build.",
+                              buttons: [TwinPromptCard.Button(title: "Got it!", role: .mainAction, action: dismiss)], identifier: "modal.dialog")
+    // A `ModalDialogView`: no content card title frame.
+    card.untagTitle()
+    return card
   }
 }
 
@@ -382,7 +390,16 @@ enum TwinCommandDialogs {
   static func buttons(_ buttons: [ModalButton]) -> [TwinPromptCard.Button] {
     buttons.map { button in
       TwinPromptCard.Button(title: button.title, role: button.style, keys: button.keyboardShortcuts, shortcutEnabled: button.shortcutEnabled,
-                            action: button.action)
+                            icon: button.icon, action: button.action)
+    }
+  }
+
+  /// The extension modals today draws nothing for when the routes above gave nothing: no extension runtime, or a request
+  /// prompt whose request is gone.
+  static func showsNothing(_ modal: Modal) -> Bool {
+    switch modal {
+    case .extensionRequestPrompt, .extensionPermissionsPrompt, .extensionPopup: return true
+    default: return false
     }
   }
 
@@ -466,8 +483,8 @@ enum TwinCommandDialogs {
                             buttons: buttons(operation.presentedButtons { [env] in env.modals.dismiss() }), identifier: "modal.dialog")
     case .modalAlert(let content, let large):
       if large {
-        return TwinWideDialog(app: app, title: content.title, iconSpec: content.icon, text: content.text, buttons: buttons(content.buttons),
-                              identifier: "modal.dialog")
+        return TwinWideDialog(app: app, title: content.title, iconSpec: content.icon, iconFlipped: content.horizontalFlipIcon, text: content.text,
+                              buttons: buttons(content.buttons), identifier: "modal.dialog")
       }
       return TwinPromptCard(app: app, title: content.title, iconSpec: content.icon, iconFlipped: content.horizontalFlipIcon, text: content.text,
                             buttons: buttons(content.buttons), identifier: "modal.dialog")
