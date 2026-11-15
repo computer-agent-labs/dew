@@ -258,6 +258,13 @@ public final class MaxGlassWallpaperView: NSView {
         MainActor.assumeIsolated { self?.place() }
       })
     }
+    // What can rebuild AppKit's titlebar (`matchTitlebar`); a live resize only at its end, never per frame.
+    for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification,
+                 NSWindow.didEndLiveResizeNotification] {
+      observers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.matchTitlebar() }
+      })
+    }
     observers.append(center.addObserver(forName: Self.panelWillClose, object: nil, queue: nil) { [weak self] _ in
       MainActor.assumeIsolated { self?.panelClosing() }   // posted on the main thread, before the panel's removal commits
     })
@@ -411,7 +418,55 @@ public final class MaxGlassWallpaperView: NSView {
       let tell = onBacked
       DispatchQueue.main.async { tell?(nowBacked) }   // a SwiftUI state write, after this update
     }
+    matchTitlebar()
     place()
+  }
+
+  /// AppKit's titlebar backdrops turned off by `matchTitlebar`, to turn back on when the window goes see-through.
+  private let titlebarOff = NSHashTable<CALayer>.weakObjects()
+
+  /// AppKit puts a backdrop layer in the window's titlebar (`NSTitlebarView`, the window's full width, 32 pt, sampled at
+  /// full scale) with no filter: it shows exactly what lies under it. Over the desktop picture, in the opaque window, it's
+  /// a copy of Dew's own top bar, redone whenever anything under it changes (a census, 2026-11-15: the one
+  /// backdrop always on in that window). It's turned off there and back on when the window goes see-through
+  /// (`keeptitlebar` keeps it, for the A/B). Checked on what can rebuild the titlebar (this refresh: opacity, key,
+  /// Space, screen, appearance; full screen; a live resize's end), never per frame. A titlebar backdrop with a filter
+  /// of its own is left alone.
+  private func matchTitlebar() {
+    guard let window, let frameView = window.contentView?.superview else { return }
+    let off = backed == true && window.isOpaque && !MaxGlass.tests.contains("keeptitlebar")
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    if off {
+      for view in Self.titlebarViews(in: frameView) {
+        guard let layer = view.layer else { continue }
+        for backdrop in Self.ownBackdrops(of: layer, view: view) where (backdrop.filters ?? []).isEmpty
+          && (backdrop.value(forKey: "enabled") as? Bool) != false {
+          backdrop.setValue(false, forKey: "enabled")
+          titlebarOff.add(backdrop)
+        }
+      }
+    } else {
+      for backdrop in titlebarOff.allObjects { backdrop.setValue(true, forKey: "enabled") }
+      titlebarOff.removeAllObjects()
+    }
+  }
+
+  private static func titlebarViews(in view: NSView) -> [NSView] {
+    if NSStringFromClass(type(of: view)) == "NSTitlebarView" { return [view] }
+    return view.subviews.flatMap { titlebarViews(in: $0) }
+  }
+
+  /// The backdrop layers in `layer`'s tree that `view` draws itself (not its subviews').
+  private static func ownBackdrops(of layer: CALayer, view: NSView) -> [CALayer] {
+    var found: [CALayer] = []
+    for sublayer in layer.sublayers ?? [] {
+      if let other = sublayer.delegate as? NSView, other !== view { continue }
+      if sublayer.responds(to: NSSelectorFromString("setWindowServerAware:")) { found.append(sublayer) }
+      found += ownBackdrops(of: sublayer, view: view)
+    }
+    return found
   }
 
   /// Puts the picture where the screen is, relative to the window.
