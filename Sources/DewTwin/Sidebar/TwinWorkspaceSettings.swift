@@ -333,14 +333,22 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     if !title.isEmpty, title != workspace.title { app.actions.editWorkspace(workspace, title: title, icon: workspace.icon ?? "") }
   }
 
+  /// Whether the icon button's fill was the picker's at the last layout (nil before the first: the popover opens with it
+  /// as it is).
+  private var iconFillForPicker: Bool?
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     let h = Metrics.workspaceTitleHeight
     var y: CGFloat = 15
-    // The icon button and the name.
-    iconButton.color = NSColor.labelColor.opacity(editing == .icon ? 0.08 : 0)
+    // The icon button and the name. The button's colour (`.primary` at 8 % while the picker shows) is under the popover's
+    // `.animationWrapper(.easeInOut(duration: 0.15), value: showsIconPicker)`: its fill eases with the swap.
+    let fillForPicker = editing == .icon
+    let fillMotion = iconFillForPicker != nil && iconFillForPicker != fillForPicker ? Animation.easeInOut(duration: 0.15) : nil
+    iconFillForPicker = fillForPicker
+    iconButton.setColor(NSColor.labelColor.opacity(fillForPicker ? 0.08 : 0), animation: fillMotion)
     iconButton.frame = CGRect(x: 15, y: y, width: h, height: h)
     if let icon = shown.icon {
       let key = IconKey(icon: icon, loaded: shown.loaded, appearance: appearance.name, scale: scale)

@@ -348,7 +348,9 @@ final class TwinFolderRow: NSView {
     // A page in: the icon's bounce, the row's glow behind its fill.
     dropIn.update(landings: shown.landings, bounce: icon.content, pill: fill.path ?? CGPath(rect: pill, transform: nil),
                   in: bounds, color: shown.accent, appearance: appearance)
-    // ⋯ and ✓ while hovered (sliding in 10 pt and fading), in the pill's 5 pt padding at its end.
+    // ⋯ and ✓ while hovered, in the pill's 5 pt padding at its end. Their transition (sliding in 10 pt and fading) runs
+    // under no animation today: the hover and the rename set their state plainly and nothing animates the actions, so
+    // they come and go at once.
     let renaming = shown.renaming
     let showsActions = hovered && !renaming
     let actionsWidth: CGFloat = 2 * Metrics.leftIconWidth
@@ -359,12 +361,11 @@ final class TwinFolderRow: NSView {
       button.needsLayout = true
     }
     if showsActions != actionsShown {
-      let motion = actionsShown == nil ? nil : AnimationPolicy.app(.interactiveSpring())
       actionsShown = showsActions
       for button in [more, doneButton] {
         button.isHidden = false
-        TwinLayerMotion.set(button.layer!, "opacity", to: showsActions ? 1 : 0, animation: motion)
-        TwinLayerMotion.replace(button.layer!, "transform.translation.x", to: showsActions ? 0 : 10, animation: motion)
+        TwinLayerMotion.set(button.layer!, "opacity", to: showsActions ? 1 : 0, animation: nil)
+        TwinLayerMotion.replace(button.layer!, "transform.translation.x", to: showsActions ? 0 : 10, animation: nil)
       }
     }
     more.isEnabled = showsActions

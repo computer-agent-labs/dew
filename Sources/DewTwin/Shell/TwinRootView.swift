@@ -418,6 +418,17 @@ final class TwinRootView: NSView {
 
   /// The not-key dim: grey 0.37 at 12 %, not hit.
   final class KeyDim: NSView {
+    /// Its key changes and the ones that ran an opacity animation, every window's (UIRootAnimationScopeTests+Twin.swift:
+    /// the twin's "the dim still fades", where today counts the root host's layouts).
+    struct Counts { var changes = 0, fades = 0 }
+    static var counts = Counts()
+
+    /// After a key change set its opacity: counted, and as a fade if an opacity animation is on its layer now.
+    func noteChange() {
+      Self.counts.changes &+= 1
+      if layer?.animationKeys()?.contains(where: { $0.hasPrefix("twin.opacity") }) == true { Self.counts.fades &+= 1 }
+    }
+
     override init(frame: NSRect) {
       super.init(frame: frame)
       wantsLayer = true
@@ -591,6 +602,7 @@ final class TwinRootView: NSView {
       guard let self else { return }
       TwinLayerMotion.set(self.keyDim.layer!, "opacity", to: app.isKeyWindow ? 0 : 1,
                           animation: AnimationPolicy.app(.easeInOut(duration: 0.2)))
+      self.keyDim.noteChange()
       if AppState.rootAnimationsWhole {
         RootView.noteBody()
         self.state = ShellState(app)

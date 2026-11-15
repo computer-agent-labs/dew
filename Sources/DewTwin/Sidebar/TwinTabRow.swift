@@ -337,9 +337,10 @@ final class TwinTabRow: NSView {
     let width = CGFloat(items.filter(\.1).count) * Metrics.leftIconWidth
     var x = pillRect.maxX - Metrics.tabPadding - width
     let motion = AnimationPolicy.app(.interactiveSpring())
-    // The actions' `.animationWrapper(.interactiveSpring(), value: showsLock)`: the speaker's and the mini-window
-    // button's `.transition(.scale)` runs only when it changes with the lock coming or going; their own changes (the page
-    // starts or stops sound, pops out or back) are at once, as nothing animates them today.
+    // The actions' `.animationWrapper(.interactiveSpring(), value: showsLock)`: an action's transition runs only when it
+    // changes with the lock coming or going; on its own (✓ on the hover's start, ✓ gone after a short hover, a rename,
+    // the page starting or stopping sound, popping out or back) it's at once, as nothing else animates
+    // them today.
     let lockShows = showsLock
     let lockChanged = laidOutShowsLock != nil && laidOutShowsLock != lockShows
     laidOutShowsLock = lockShows
@@ -356,9 +357,8 @@ final class TwinTabRow: NSView {
         actionHides[id]?.cancel()
         actionHides[id] = nil
         button.isHidden = false
-        var animation = was == nil ? nil : motion
+        let animation = was == nil || !lockChanged ? nil : motion
         if button === audioButton || button === miniButton {
-          if !lockChanged { animation = nil }
           scale(button, in: shown, animation: animation)
         } else {
           TwinLayerMotion.set(button.layer!, "opacity", to: shown ? 1 : 0, animation: animation)

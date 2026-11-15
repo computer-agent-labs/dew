@@ -34,6 +34,7 @@ extension UISuites {
       for (name, key) in [("resign", false), ("become", true)] {
         let (bodies, layouts, layoutMs, toastLayouts) =
           (RootView.bodies, SidebarCellCounters.rootLayouts, SidebarCellCounters.rootLayoutMs, ToastHostingView.layouts)
+        let dimMark = Self.keyDimFadeMark()
         if key { other.orderOut(nil); w.makeKeyAndOrderFront(nil) } else { other.makeKeyAndOrderFront(nil) }
         try await ctx.waitUntil("the window is \(key ? "key" : "not key") (\(name))", timeout: 3) { app.isKeyWindow == key }
         await ctx.sleep(0.5)   // the 0.2 s fade and its last frames
@@ -51,8 +52,9 @@ extension UISuites {
                      "\(rootBodies) root bodies")
         } else {
           ctx.expect(rootBodies <= 1, "a key change doesn't re-render the root (\(name))", "\(rootBodies) root bodies")
-          // The dim still changes in the root's hosting view: it lays out, on the dim's frames only.
-          ctx.expect(rootLayouts >= 1, "the dim still fades in the window's root host (\(name))", "\(rootLayouts) root layouts")
+          // The dim still fades: today in the root's hosting view (it lays out, on the dim's frames only), the twin's on
+          // its own layer (UIRootAnimationScopeTests+SwiftUI.swift / +Twin.swift).
+          Self.expectKeyDimFaded(ctx, since: dimMark, rootLayouts: rootLayouts, name: name)
         }
         if !AppState.toastsInRoot {
           ctx.expect(toastLayerLayouts >= 1, "the toast layer fades with the key change (\(name))",
