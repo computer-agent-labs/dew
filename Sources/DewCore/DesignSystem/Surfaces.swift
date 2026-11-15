@@ -17,7 +17,16 @@ public extension View {
   @ViewBuilder
   func liquidGlass(in shape: some Shape) -> some View {
     if #available(macOS 26, *) {
+      #if DEW_MAX_GLASS
+      // The twin's glass (MaxGlass.swift): the arm is fixed at launch, so this never switches on a live view.
+      switch MaxGlass.mode {
+      case .system: glassEffect(.regular, in: shape)
+      case .own: modifier(MaxGlassModifier(shape: shape))
+      case .off, .offAll: self
+      }
+      #else
       glassEffect(.regular, in: shape)
+      #endif
     } else {
       self
     }

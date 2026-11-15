@@ -71,12 +71,23 @@ public final class Palette {
   /// 65 % light, fixed rather than a Clear ↔ Tinted slider. The views pass the appearance they render
   /// in (the theme's, Magic's from the page, or the system's, live). The rest is the desktop through the glass, frosted
   /// as much as System Settings › Appearance › Liquid Glass says (`NSGlassTintAmount`, which AppKit reads at launch).
-  public static func glassFillOpacity(dark: Bool) -> Double { dark ? 0.85 : 0.65 }
+  /// With max glass, `--dew-glass-fill=` (`MaxGlass.fill`) replaces both, for every glass style alike.
+  public static func glassFillOpacity(dark: Bool) -> Double {
+    #if DEW_MAX_GLASS
+    if let fill = MaxGlass.fill { return fill.opacity(dark: dark) }
+    #endif
+    return dark ? 0.85 : 0.65
+  }
 
   /// How much of `background` fills the frame's glass here: almost opaque in incognito (`InkGlass.glassFillOpacity`),
   /// else by appearance (`glassFillOpacity(dark:)`), a touch more for a bold Custom theme (`frameGlassBoost`).
+  /// With max glass, `--dew-glass-fill=` is exact here (no Custom boost), so glass is compared at one fill;
+  /// incognito keeps its own.
   public func frameGlassFillOpacity(dark: Bool) -> Double {
-    incognito ? InkGlass.glassFillOpacity : min(1, Self.glassFillOpacity(dark: dark) + frameGlassBoost)
+    #if DEW_MAX_GLASS
+    if !incognito, let fill = MaxGlass.fill { return fill.opacity(dark: dark) }
+    #endif
+    return incognito ? InkGlass.glassFillOpacity : min(1, Self.glassFillOpacity(dark: dark) + frameGlassBoost)
   }
 
   /// Fill for views drawn on the frame or the floating sidebar's panel that hide what's under them (the tab list's

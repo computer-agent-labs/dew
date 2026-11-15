@@ -29,12 +29,21 @@ extension MainWindowController {
 /// The window's root SwiftUI host; counts its layout passes for the perf harness (`SidebarCellCounters`).
 final class RootHostingView<Content: View>: NSHostingView<Content> {
 
+  #if DEW_MAX_GLASS
+  /// The max glass twin's `opaquecontent` measuring switch: the root says it covers the window, so AppKit paints no window
+  /// background behind it (`MaxGlassWallpaperView.contentOpaque`).
+  override var isOpaque: Bool { MaxGlassWallpaperView.contentOpaque || super.isOpaque }
+  #endif
+
   override func layout() {
     let t0 = CACurrentMediaTime()
     super.layout()
     SidebarCellCounters.rootLayouts += 1
     SidebarCellCounters.rootLayoutMs += (CACurrentMediaTime() - t0) * 1000
     SwitchCost.add("layout.root", ms: (CACurrentMediaTime() - t0) * 1000)
+    #if DEW_MAX_GLASS
+    MaxGlassCloseTrace.layout(ms: (CACurrentMediaTime() - t0) * 1000)
+    #endif
     LaunchMarks.rootLaidOut()
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
     (window as? MainWindow)?.noteShellLayout()

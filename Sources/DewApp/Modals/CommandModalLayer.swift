@@ -115,6 +115,15 @@ struct CommandModalLayerRoot: View {
 final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
   var receivesEvents: () -> Bool = { false }
 
+  #if DEW_MAX_GLASS
+  /// The max glass twin's `modalopaque` measuring switch: the bar's host reports itself opaque, so a close's redraw stops
+  /// at it instead of reaching the window frame. Its layer stays non-opaque, so nothing turns black.
+  override var isOpaque: Bool {
+    MaxGlass.tests.contains("modalopaque") || (MaxGlassWallpaperView.windowOpaque && !MaxGlass.tests.contains("nomodalopaque"))
+      || super.isOpaque
+  }
+  #endif
+
   override func hitTest(_ point: NSPoint) -> NSView? {
     receivesEvents() ? super.hitTest(point) : nil
   }

@@ -79,6 +79,9 @@ struct IncognitoNewPageView: View {
     ZStack {
       if LiquidGlass.isAvailable {
         FrameGlass(fill: InkGlass.newPage, shape: Rectangle(), fillOpacity: InkGlass.glassFillOpacity)
+          #if DEW_MAX_GLASS
+          .environment(\.maxGlassOverDesktop, true)   // the page card's glass shows the desktop
+          #endif
       } else {
         InkGlass.newPage
       }
