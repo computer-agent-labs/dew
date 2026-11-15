@@ -17,7 +17,13 @@ import DewCore
 final class TwinMiniWindowRoot: NSView {
   private let app: AppState
   private let tab: BrowserTab
-  private let controller: MiniWindowController
+  /// Weak: the controller holds the window and the window this view, so a strong one kept every closed mini-window
+  /// alive, its controller still the window's delegate and this view still observing. Today's root holds only what it
+  /// reads: the page's questions and the window's state.
+  private weak var controller: MiniWindowController?
+  private let prompt: MiniWindowPrompt
+  private let modals: ModalPresenter
+  private let state: MiniWindowState
   private let background: TwinMiniWindowBackground
   private let header: TwinMiniWindowHeader
   private let host: TwinBrowserHost
@@ -50,6 +56,9 @@ final class TwinMiniWindowRoot: NSView {
     self.app = app
     self.tab = tab
     self.controller = controller
+    prompt = controller.prompt
+    modals = controller.modals
+    state = controller.state
     background = TwinMiniWindowBackground(app: app)
     header = TwinMiniWindowHeader(app: app, tab: tab, state: controller.state, workspaceList: controller.workspaceList)
     host = TwinBrowserHost(app: app, tab: tab, role: .miniWindow)
@@ -87,10 +96,10 @@ final class TwinMiniWindowRoot: NSView {
     addSubview(toasts)
     questionLayer.tap = { [weak self] in
       guard let self else { return }
-      if self.controller.prompt.request != nil {
-        self.controller.prompt.answer(false)
-      } else if let modal = self.controller.modals.current {
-        TwinShellModalLayer.backdropTapped(modal, in: self.controller.modals, app: self.app)
+      if self.prompt.request != nil {
+        self.prompt.answer(false)
+      } else if let modal = self.modals.current {
+        TwinShellModalLayer.backdropTapped(modal, in: self.modals, app: self.app)
       }
     }
     observation = TwinObservation(read: { [weak self] in
@@ -98,11 +107,11 @@ final class TwinMiniWindowRoot: NSView {
       _ = self.tab.liveState.isFullscreen
       _ = self.tab.liveState.isFinding
       _ = self.tab.liveState.trouble
-      _ = self.controller.state.showsTip
-      _ = self.controller.state.showWorkspaceList
-      _ = self.controller.state.looksKey
-      _ = self.controller.prompt.request != nil
-      _ = self.controller.modals.current != nil
+      _ = self.state.showsTip
+      _ = self.state.showWorkspaceList
+      _ = self.state.looksKey
+      _ = self.prompt.request != nil
+      _ = self.modals.current != nil
       if let modals = self.app.commandSystem?.env.modals { _ = modals.modal; _ = modals.showingInMiniWindowTabID }
       _ = self.app.layout.windowCornerRadius
       _ = self.app.palette.resolvedColorScheme
@@ -122,14 +131,15 @@ final class TwinMiniWindowRoot: NSView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    applyThemeAppearance()
     if window != nil {
       app.refreshDisplayedTabs(immediately: true)
-      if pageQuestionShowing || commandModalShowing { controller.questionDidChange(showing: true) }
+      if pageQuestionShowing || commandModalShowing { controller?.questionDidChange(showing: true) }
     }
   }
 
   /// "Open subpage?" or a question of the page.
-  private var pageQuestionShowing: Bool { controller.prompt.request != nil || controller.modals.current != nil }
+  private var pageQuestionShowing: Bool { prompt.request != nil || modals.current != nil }
 
   /// A command modal presented while this was the key mini-window shows over its page.
   private var commandModalShowing: Bool {
@@ -137,26 +147,34 @@ final class TwinMiniWindowRoot: NSView {
   }
 
   private func update() {
-    // The chrome, toasts and lists follow the theme like the main window.
-    appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+    applyThemeAppearance()
     let fullscreen = tab.liveState.isFullscreen
     self.fullscreen = fullscreen
     windowRadius = app.layout.windowCornerRadius
-    if case .popup(let handle, let sourceID)? = controller.modals.current { popupFront = (handle, sourceID) } else { popupFront = nil }
-    if wasFullscreen != nil, wasFullscreen != fullscreen, let window = controller.window, window.styleMask.contains(.fullScreen) != fullscreen {
+    if case .popup(let handle, let sourceID)? = modals.current { popupFront = (handle, sourceID) } else { popupFront = nil }
+    if wasFullscreen != nil, wasFullscreen != fullscreen, let window = controller?.window, window.styleMask.contains(.fullScreen) != fullscreen {
       window.toggleFullScreen(nil)
     }
     wasFullscreen = fullscreen
     let question = pageQuestionShowing || commandModalShowing
     if question != wasQuestion {
       wasQuestion = question
-      controller.questionDidChange(showing: question)
+      controller?.questionDidChange(showing: question)
     }
     updateFindBar(fullscreen: fullscreen)
     updateQuestion()
     updateSlowPage()
     updateTip(question: question)
     needsLayout = true
+  }
+
+  /// The chrome, toasts and lists follow the theme like the main window. On the window too, as SwiftUI's
+  /// `.preferredColorScheme` sets its hosting window's: the ⌄ list's popover (and the tooltips' windows) take the
+  /// mini-window's appearance, not the view's.
+  private func applyThemeAppearance() {
+    let theme = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+    if appearance?.name != theme?.name { appearance = theme }
+    if let window, window.appearance?.name != theme?.name { window.appearance = theme }
   }
 
   /// "Still waiting…" while the page isn't stuck or crashed (made here, never in a layout pass).
@@ -179,7 +197,7 @@ final class TwinMiniWindowRoot: NSView {
 
   /// The first link from another app: under the header's right end, pointing at its ways out.
   private func updateTip(question: Bool) {
-    let state = controller.state
+    let state = self.state
     let showsTip = state.showsTip && !fullscreen && !question && !state.showWorkspaceList
     if showsTip, tip == nil {
       let view = TwinMiniWindowTip(app: app, tab: tab) { [weak state] in state?.showsTip = false }
@@ -218,8 +236,8 @@ final class TwinMiniWindowRoot: NSView {
   /// What the page asks (open another app, JS dialogs, permissions, sign-in pop-ups…) shows here, where the page is; it
   /// covers the find bar too, not the header. A tap on the scrim answers no (or does what the main window's would).
   private func updateQuestion() {
-    let request = controller.prompt.request
-    let modal = request == nil ? controller.modals.current : nil
+    let request = prompt.request
+    let modal = request == nil ? modals.current : nil
     let key: String? = request.map { "prompt:\($0.title)" } ?? modal.map { "modal:" + TwinPrompts.viewKey(for: $0) }
     let motion = AnimationPolicy.app(.easeInOut(duration: 0.2))
     if key != questionKey {
@@ -227,7 +245,7 @@ final class TwinMiniWindowRoot: NSView {
       question?.removeFromSuperview()
       question = nil
       if let request {
-        let view = TwinPrompts.view(for: .confirmation(request), presenter: controller.modals, app: app)
+        let view = TwinPrompts.view(for: .confirmation(request), presenter: modals, app: app)
         questionLayer.addSubview(view)
         question = view
       } else if let modal {
@@ -235,12 +253,12 @@ final class TwinMiniWindowRoot: NSView {
           // The Peek isn't in the question layer: its card, blur and buttons go over the card (`showPeek`).
         } else if modal.isPopup {
           // A page's pop-up over the page, at the page card's size, with its action bar (`PresentedModalView`).
-          let view = TwinPopupStack(app: app, presenter: controller.modals)
+          let view = TwinPopupStack(app: app, presenter: modals)
           view.inMiniWindow = true
           questionLayer.addSubview(view)
           question = view
         } else {
-          let view = TwinPrompts.view(for: modal, presenter: controller.modals, app: app)
+          let view = TwinPrompts.view(for: modal, presenter: modals, app: app)
           questionLayer.addSubview(view)
           question = view
         }
@@ -260,8 +278,8 @@ final class TwinMiniWindowRoot: NSView {
 
   /// The Peek showing over this page, unless a prompt is up or the page is full screen.
   private var peekHandle: (handle: any BrowserHandle, sourceID: UUID)? {
-    guard !tab.liveState.isFullscreen, controller.prompt.request == nil,
-          case .popup(let handle, let sourceID)? = controller.modals.current, app.runtime.isPeek(handle) else { return nil }
+    guard !tab.liveState.isFullscreen, prompt.request == nil,
+          case .popup(let handle, let sourceID)? = modals.current, app.runtime.isPeek(handle) else { return nil }
     return (handle, sourceID)
   }
 
@@ -277,7 +295,7 @@ final class TwinMiniWindowRoot: NSView {
     }
     if peekView?.handle.id != peek.handle.id {
       peekView?.removeFromSuperview()
-      let view = TwinPeek(app: app, handle: peek.handle, sourceTabID: peek.sourceID, presenter: controller.modals)
+      let view = TwinPeek(app: app, handle: peek.handle, sourceTabID: peek.sourceID, presenter: modals)
       view.inMiniWindow = true
       if peekBlur == nil {
         let blur = TwinPeekBlur(cornerRadius: cardRadius)
@@ -287,8 +305,8 @@ final class TwinMiniWindowRoot: NSView {
       if peekCatcher.superview == nil {
         addSubview(peekCatcher, positioned: .below, relativeTo: peekBlur)
         peekCatcher.tap = { [weak self] in
-          guard let self, let modal = self.controller.modals.current else { return }
-          TwinShellModalLayer.backdropTapped(modal, in: self.controller.modals, app: self.app)
+          guard let self, let modal = self.modals.current else { return }
+          TwinShellModalLayer.backdropTapped(modal, in: self.modals, app: self.app)
         }
       }
       addSubview(view, positioned: .above, relativeTo: peekBlur)

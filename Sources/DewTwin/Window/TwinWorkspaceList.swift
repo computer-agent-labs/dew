@@ -119,11 +119,26 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     r.add(app.palette.frameGlassFillOpacity(dark: false))
     r.add(app.palette.frameGlassFillOpacity(dark: true))
     r.add(app.palette.accent)
+    r.add(app.palette.resolvedColorScheme == .dark)
     return r
+  }
+
+  /// `OpenInWorkspaceListRoot.preferredColorScheme(palette.resolvedColorScheme)`: the popover's window takes the theme's
+  /// light or dark, live, not the system's.
+  private func applyThemeAppearance() {
+    let theme = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+    if appearance?.name != theme?.name { appearance = theme }
+    if let window, window.appearance?.name != theme?.name { window.appearance = theme }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    applyThemeAppearance()
   }
 
   private func update() {
     defer { observation?.resync() }
+    applyThemeAppearance()
     var m = Listed()
     m.list = shown.map { ($0, $0.displayTitle, $0.workspaceIcon, TwinWorkspaceIcon.loadedImage($0.workspaceIcon)) }
     m.current = tab.workspace
