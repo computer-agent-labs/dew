@@ -14,6 +14,16 @@ final class TwinAgentEdgeGlows: NSView {
   private let side = TwinAgentEdgeGlow()
   private var observation: TwinObservation?
   private var cards: (main: CGRect, side: CGRect?, radius: CGFloat) = (.zero, nil, 0)
+  /// Each card's glow colour (nil: none) and its page, read outside layout (`place` runs in the root's layout pass and
+  /// reads only this: port rule 1).
+  private var glows = Glows()
+
+  struct Glows: Equatable {
+    var main: NSColor?
+    var mainTab: UUID?
+    var side: NSColor?
+    var sideTab: UUID?
+  }
 
   init(app: AppState) {
     self.app = app
@@ -21,7 +31,12 @@ final class TwinAgentEdgeGlows: NSView {
     wantsLayer = true
     addSubview(main)
     addSubview(side)
-    observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in self?.refresh() })
+    observation = TwinObservation(value: { [weak self] in self?.readGlows() ?? Glows() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.glows = self.readGlows()
+      self.refresh()
+    })
+    glows = readGlows()
   }
 
   @available(*, unavailable)
@@ -30,18 +45,10 @@ final class TwinAgentEdgeGlows: NSView {
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-  private func readState() {
-    let presence = AgentPresence.shared
-    for tab in [app.displayedPrimaryTab, app.displayedSecondaryTab].compactMap({ $0 }) {
-      _ = presence.marks[tab.id]
-      _ = presence.questions[tab.id] != nil
-      _ = presence.pauses[tab.id]
-      _ = tab.liveState.miniWindowID
-      _ = tab.liveState.inFullscreenWindow
-    }
-    _ = presence.markersHidden
-    _ = ModalLayerTwin.peekShown(app)
-    _ = app.palette.accent
+  /// What the glows show (it reads the agents' marks and questions, the pages' places, a Peek, the accent).
+  private func readGlows() -> Glows {
+    let main = app.displayedPrimaryTab, side = app.displayedSecondaryTab
+    return Glows(main: colour(for: main), mainTab: main?.id, side: colour(for: side), sideTab: side?.id)
   }
 
   /// Where the cards are (the shell's geometry), in this view's coordinates.
@@ -60,10 +67,10 @@ final class TwinAgentEdgeGlows: NSView {
   }
 
   private func refresh() {
-    main.show(colour: colour(for: app.displayedPrimaryTab), card: cards.main, cornerRadius: cards.radius)
-    if let tab = app.displayedPrimaryTab { E2EViewFramesTwin.tag(main, "agent.glow.\(tab.id.uuidString)") }
-    side.show(colour: cards.side == nil ? nil : colour(for: app.displayedSecondaryTab), card: cards.side ?? .zero, cornerRadius: cards.radius)
-    if let tab = app.displayedSecondaryTab { E2EViewFramesTwin.tag(side, "agent.glow.\(tab.id.uuidString)") }
+    main.show(colour: glows.main, card: cards.main, cornerRadius: cards.radius)
+    if let tab = glows.mainTab { E2EViewFramesTwin.tag(main, "agent.glow.\(tab.uuidString)") }
+    side.show(colour: cards.side == nil ? nil : glows.side, card: cards.side ?? .zero, cornerRadius: cards.radius)
+    if let tab = glows.sideTab { E2EViewFramesTwin.tag(side, "agent.glow.\(tab.uuidString)") }
   }
 }
 

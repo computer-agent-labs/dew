@@ -15,6 +15,8 @@ final class TwinOverrideDim: NSView {
   /// The root's say: the active window and the command system are there (RootView's `if app.isActiveWindow, let env`).
   var active = false { didSet { if active != oldValue { refresh(motion: nil) } } }
   private var dimmed = false
+  /// The override key dims this area (read outside layout: the root sets `active` in its layout pass, port rule 1).
+  private var wantsDim = false
   private var observation: TwinObservation?
 
   init(app: AppState, area: OverrideDim.Area) {
@@ -26,10 +28,17 @@ final class TwinOverrideDim: NSView {
     layer?.cornerCurve = WindowCorners.layerCurve
     layer?.opacity = 0
     setAccessibilityElement(false)
-    observation = TwinObservation(value: { [weak self] () -> Bool in
-      guard let self, let env = self.app.commandSystem?.env else { return false }
-      return OverrideDim.dimmed(self.area, env: env)
-    }, changed: { [weak self] motion in self?.refresh(motion: motion) })
+    observation = TwinObservation(value: { [weak self] () -> Bool in self?.readDim() ?? false }, changed: { [weak self] motion in
+      guard let self else { return }
+      self.wantsDim = self.readDim()
+      self.refresh(motion: motion)
+    })
+    wantsDim = readDim()
+  }
+
+  private func readDim() -> Bool {
+    guard let env = app.commandSystem?.env else { return false }
+    return OverrideDim.dimmed(area, env: env)
   }
 
   @available(*, unavailable)
@@ -45,7 +54,7 @@ final class TwinOverrideDim: NSView {
   }
 
   private func refresh(motion: Animation?) {
-    let now = active && (app.commandSystem?.env).map { OverrideDim.dimmed(area, env: $0) } == true
+    let now = active && wantsDim
     guard now != dimmed, let layer else { return }
     dimmed = now
     if now {

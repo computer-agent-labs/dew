@@ -62,8 +62,11 @@ final class TwinRootView: NSView {
   private var nextMotion: Animation?
   /// The Peek's state the cards' shadow was last laid out for (its own `.animation(openSpring, value: peekShown)`).
   private var shadowPeek = false
-  /// What the shell's geometry reads (`observeState`): a layout pass takes its pending change first (`fireNow`).
-  private var geometryWatch: TwinObservation?
+  /// What the shell lays out from, and what's in its place (`observeState`): a layout pass reads only these and its own
+  /// size (port rule 1). A read inside `layout()` made every write of it lay the whole shell out again (measured:
+  /// ~55-61 root layouts per 5 s "for TabLiveState.loadState.setter" while a page loads).
+  private var state: ShellState
+  private var presence: Presence
 
   init(app: AppState) {
     self.app = app
@@ -86,6 +89,8 @@ final class TwinRootView: NSView {
     shellModals = TwinShellModalLayer(app: app)
     extensionPopups = Group3Shell.anchoredPopupLayer(app: app)
     themePicker = TwinThemePickerPanel(app: app)
+    state = ShellState(app)
+    presence = Presence(app)
     super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
     TwinRootView.announceOnce()
     wantsLayer = true
@@ -112,6 +117,16 @@ final class TwinRootView: NSView {
     addSubview(toasts)
     addSubview(keyDim)
     observeState()
+    // What's in the shell's place, made here and on each change, never in a layout pass (a view made there starts its
+    // observations inside it, and their reads join the root's).
+    updateStandInDesktops()
+    updatePresence()
+    prepareSideView()
+  }
+
+  /// The split's side view, made for its type while the panel shows one (`TwinSideViews.prepare`), outside layout.
+  private func prepareSideView() {
+    if state.input.rightPanelWidth > 0, !state.sideShowsPage, !state.showHover { sideViews.prepare() }
   }
 
   @available(*, unavailable)
@@ -146,28 +161,26 @@ final class TwinRootView: NSView {
     }
   }
 
-  /// Under everything, made when one shows and gone when it doesn't (`standInDesktop`).
-  private func placeStandInDesktops() {
-    if app.showsStandInDesktop && !app.showsWelcomeCard {
-      let view = standInDesktop ?? {
+  /// Under everything, made when one shows and gone when it doesn't (`standInDesktop`); laid out in `layoutShell`.
+  private func updateStandInDesktops() {
+    if state.showsStandInDesktop && !presence.showsWelcomeCard {
+      if standInDesktop == nil {
         let view = TwinStandInDesktop()
+        view.frame = bounds
         addSubview(view, positioned: .below, relativeTo: nil)
         standInDesktop = view
-        return view
-      }()
-      view.frame = bounds
+      }
     } else if let view = standInDesktop {
       view.removeFromSuperview()
       standInDesktop = nil
     }
-    if app.showsStandInDesktop && app.showsWelcomeCard {
-      let view = setupDesktop ?? {
+    if state.showsStandInDesktop && presence.showsWelcomeCard {
+      if setupDesktop == nil {
         let view = TwinSetupStandInDesktop()
+        view.frame = bounds
         addSubview(view, positioned: .below, relativeTo: nil)
         setupDesktop = view
-        return view
-      }()
-      view.frame = bounds
+      }
     } else if let view = setupDesktop {
       view.removeFromSuperview()
       setupDesktop = nil
@@ -236,32 +249,35 @@ final class TwinRootView: NSView {
 
   private func layoutShell() {
     step("super") { super.layout() }
-    // A layout pass forced earlier in the turn than the geometry's own update (another view's update laying the window
-    // out) took the frames to their end with no animation, and the update then found nothing to move: the shell's
-    // slides snapped. The pending change and its animation are taken here first.
-    step("fireNow") { geometryWatch?.fireNow() }
+    // Only stored state from here (`state`, `presence`; port rule 1). A layout forced earlier in the turn than the
+    // state's own update (another view's update laying the window out) lays out what was shown; the update then moves
+    // the shell under its change's animation (the old `fireNow` here took the pending change in this pass, and its
+    // reads joined the root's layout).
+    let state = self.state, presence = self.presence
     var geoMade: ShellGeometry!
-    step("geometry") { geoMade = ShellGeometry(input(size: bounds.size)) }
+    step("geometry") { geoMade = ShellGeometry(state.input(size: bounds.size)) }
     let geo: ShellGeometry = geoMade
     let motion = nextMotion
     nextMotion = nil
     geometry = geo
-    step("standIn") { placeStandInDesktops() }
+    standInDesktop?.frame = bounds
+    setupDesktop?.frame = bounds
     frameBackground.frame = bounds
     // RootView's `focusGlass`: Magic + focus mode, not incognito, the sidebar and the top bar hidden.
-    let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic && !app.palette.incognito
+    let focusGlass = state.focusMode && state.colorScheme == .magic && !state.incognito
       && !geo.input.sidebarVisible && !geo.input.topBarVisible
-    step("frameBackground") { frameBackground.update(windowCornerRadius: app.layout.windowCornerRadius, focusGlass: focusGlass, motion: motion) }
+    let windowCornerRadius = state.input.windowCornerRadius
+    step("frameBackground") { frameBackground.update(windowCornerRadius: windowCornerRadius, focusGlass: focusGlass, motion: motion) }
     incognitoOutline.frame = bounds
-    incognitoOutline.cornerRadius = app.layout.windowCornerRadius
-    incognitoOutline.isHidden = !app.palette.incognito
+    incognitoOutline.cornerRadius = windowCornerRadius
+    incognitoOutline.isHidden = !state.incognito
     cardShadow.frame = bounds
     // SidePaneCard: the side page's card, or a side view on the panel glass; hover mode (a page dragged over) not built.
-    let sideShowsPage = PaneToolbarTint.sideShowsPage(app)
+    let sideShowsPage = state.sideShowsPage
     // RootView's `shadowCards`: behind a Peek the cards' shadow shrinks onto the cut-back cards.
-    let peek = ModalLayerTwin.peekShown(app)
+    let peek = state.peek
     var shadows = [Self.shadowCard(card: peek ? ShellGeometry.peekShrunk(geo.mainCard) : geo.mainCard, cornerRadius: geo.cornerRadius)]
-    if let card = geo.sideCard, let content = geo.sideContent, !app.rightPanel.showHover {
+    if let card = geo.sideCard, let content = geo.sideContent, !state.showHover {
       // `if let sideCard { SidePaneCard(…) }`: coming in, SwiftUI's default insertion: at its place, fading in on the
       // change's curve (it was shown at once: the first frame of a side panel or split opening already showed half the
       // move, the 120 Hz check).
@@ -271,7 +287,8 @@ final class TwinRootView: NSView {
       sidePanel.isHidden = sideShowsPage
       sideViews.isHidden = sideShowsPage
       if sideShowsPage {
-        sideCard.place(card: card, content: content, cornerRadius: geo.cornerRadius, band: geo.toolbarBand, motion: cardComes ? nil : motion)
+        sideCard.place(card: card, content: content, cornerRadius: geo.cornerRadius, band: geo.toolbarBand, peek: peek,
+                       motion: cardComes ? nil : motion)
         if cardComes { Self.fadeIn(sideCard, motion: motion) }
         shadows.append(Self.shadowCard(card: peek ? ShellGeometry.peekShrunk(card) : card, cornerRadius: geo.cornerRadius))
       } else {
@@ -290,7 +307,7 @@ final class TwinRootView: NSView {
       sideViews.isHidden = true
     }
     // SidePaneCard's hover mode: the drop target over the side card's place, fading in and out.
-    step("splitDropTarget") { splitDropTarget.show(app.rightPanel.showHover ? geo.sideCard : nil, cornerRadius: geo.cornerRadius) }
+    step("splitDropTarget") { splitDropTarget.show(state.showHover ? geo.sideCard : nil, cornerRadius: geo.cornerRadius) }
     // SplitHandleView: always laid out (off the window's edge while the panel is shut), between the cards and the bars.
     step("splitHandle") { splitHandle.place(handle: geo.handle, gutterWidth: ShellGeometry.handleColumn, motion: motion) }
     // RootView's `.animation(openSpring, value: peekShown)` is on the shadow alone: the rest of the shell keeps its curve.
@@ -300,11 +317,11 @@ final class TwinRootView: NSView {
     step("cardShadow") { cardShadow.show(shadows, animation: shadowMotion) }
     step("mainCard") {
       mainCard.place(card: geo.mainCard, content: geo.mainContent, cornerRadius: geo.cornerRadius, band: geo.toolbarBand,
-                     motion: motion)
+                     peek: peek, motion: motion)
     }
     // RootView's override dims: only in the active window with the command system, over each hole, clipped to the cards'
     // radius, on the shell's motion.
-    let dims = app.isActiveWindow && app.commandSystem != nil
+    let dims = presence.isActiveWindow && presence.commandSystem != nil
     mainDim.active = dims
     mainDim.place(geo.mainHole, cornerRadius: geo.cornerRadius, motion: motion)
     sideDim.active = dims && geo.sideHole != nil
@@ -326,17 +343,17 @@ final class TwinRootView: NSView {
     step("workspaceSwitcher") { workspaceSwitcher.layoutSubtreeIfNeeded() }
     workspaceSwitcher.shellMotion = nil
     step("welcomeCard") { placeWelcomeCard() }
-    themePicker.isHidden = app.showsWelcomeCard
+    themePicker.isHidden = presence.showsWelcomeCard
     themePicker.frame = bounds
     // ModalLayer: not while signed out.
     if let layer = extensionPopups as? TwinExtensionAnchoredPopupLayer {
-      layer.isHidden = app.requiresSignIn
+      layer.isHidden = presence.requiresSignIn
       layer.frame = bounds
       layer.topBarBottom = geo.topBar.maxY
     }
-    shellModals.isHidden = app.requiresSignIn
-    if !app.requiresSignIn { step("shellModals") { shellModals.place(geo) } }
-    step("modalLayer") { placeModalLayer(geo) }
+    shellModals.isHidden = presence.requiresSignIn
+    if !presence.requiresSignIn { step("shellModals") { shellModals.place(geo) } }
+    step("modalLayer") { modalLayer?.place(size: bounds.size, topBarHeight: geo.topBar.maxY) }
     // ToastStackView, over the modal layer, under the not-key dim.
     step("toasts") { toasts.place(size: bounds.size) }
     keyDim.frame = bounds
@@ -344,17 +361,16 @@ final class TwinRootView: NSView {
     step("noteShellLayout") { (window as? MainWindow)?.noteShellLayout() }
   }
 
-  /// RootView's command modal layer: not while signed out, only in the active window, below the top bar's bottom.
-  private func placeModalLayer(_ geo: ShellGeometry) {
-    let wanted = !app.requiresSignIn && app.isActiveWindow ? app.commandSystem : nil
+  /// RootView's command modal layer: not while signed out, only in the active window (laid out below the top bar's
+  /// bottom in `layoutShell`). Made on a change, never in a layout pass.
+  private func updateModalLayer() {
+    let wanted = !presence.requiresSignIn && presence.isActiveWindow ? app.commandSystem : nil
     if let system = wanted {
-      let layer = modalLayer ?? {
+      if modalLayer == nil {
         let layer = TwinModalLayer(app: app, system: system)
         addSubview(layer, positioned: .below, relativeTo: toasts)
         modalLayer = layer
-        return layer
-      }()
-      layer.place(size: bounds.size, topBarHeight: geo.topBar.maxY)
+      }
     } else if let layer = modalLayer {
       layer.removeFromSuperview()
       modalLayer = nil
@@ -383,16 +399,69 @@ final class TwinRootView: NSView {
                                coverRadius: max(0, cornerRadius - inset))
   }
 
-  /// RootView's `input(size:)`.
-  private func input(size: CGSize) -> ShellGeometry.Input {
-    ShellGeometry.Input(
-      layout: app.layout,
-      windowSize: size,
-      sidebarWidth: app.sidebar.liveResizeWidth,
-      rightPanelWidth: app.rightPanel.showing ? app.rightPanel.width : 0,
-      rightPanelOverlay: app.rightPanel.showHover,
-      edgeToEdge: app.isFullScreen && app.focus.focusMode,
-      hasNotch: NSScreen.main?.safeAreaInsets.top ?? 0 > 0)
+  /// What the shell lays out from (RootView's `input(size:)` and what its body reads), read outside layout and compared as
+  /// a whole: a write of the same value (a page running) lays the shell out no more.
+  struct ShellState: Equatable {
+    /// RootView's `input(size:)` with no window size and no notch: the layout pass puts in its own size and screen.
+    var input: ShellGeometry.Input
+    /// The top bar's shift on a screen with a notch (`input` has the one without).
+    var topBarShiftWithNotch: CGFloat
+    /// The side card shows a page (else a side view: home, downloads, extensions…).
+    var sideShowsPage: Bool
+    /// Another side view in the same place (Home to Downloads): the same geometry, other content to place.
+    var sideViewType: SideViewType
+    var showHover: Bool
+    var focusMode: Bool
+    var colorScheme: ColorSchemeSetting
+    var incognito: Bool
+    var peek: Bool
+    var showsStandInDesktop: Bool
+
+    @MainActor init(_ app: AppState) {
+      input = ShellGeometry.Input(
+        layout: app.layout,
+        windowSize: .zero,
+        sidebarWidth: app.sidebar.liveResizeWidth,
+        rightPanelWidth: app.rightPanel.showing ? app.rightPanel.width : 0,
+        rightPanelOverlay: app.rightPanel.showHover,
+        edgeToEdge: app.isFullScreen && app.focus.focusMode,
+        hasNotch: false)
+      topBarShiftWithNotch = app.layout.shiftTopBarAmount(hasNotch: true)
+      sideShowsPage = PaneToolbarTint.sideShowsPage(app)
+      sideViewType = app.rightPanel.sideViewType
+      showHover = app.rightPanel.showHover
+      focusMode = app.focus.focusMode
+      colorScheme = app.preferences.colorScheme
+      incognito = app.palette.incognito
+      peek = ModalLayerTwin.peekShown(app)
+      showsStandInDesktop = app.showsStandInDesktop
+    }
+
+    /// RootView's `input(size:)` for a window of `size` on the main screen (not observed: a layout pass may ask).
+    @MainActor func input(size: CGSize) -> ShellGeometry.Input {
+      var input = self.input
+      input.windowSize = size
+      if NSScreen.main?.safeAreaInsets.top ?? 0 > 0 { input.topBarShift = topBarShiftWithNotch }
+      return input
+    }
+  }
+
+  /// What's in the shell's place or over it (RootView's account gate and its command modals), read the same way.
+  struct Presence: Equatable {
+    var requiresSignIn: Bool
+    var showsWelcomeCard: Bool
+    var isActiveWindow: Bool
+    var commandSystem: ObjectIdentifier?
+    var onboarding: ObjectIdentifier?
+
+    @MainActor init(_ app: AppState) {
+      // No server (`app.backend` nil): no account, so no sign-in card.
+      requiresSignIn = app.backend != nil && app.requiresSignIn
+      showsWelcomeCard = requiresSignIn || app.onboarding != nil
+      isActiveWindow = app.isActiveWindow
+      commandSystem = app.commandSystem.map { ObjectIdentifier($0) }
+      onboarding = app.onboarding.map { ObjectIdentifier($0) }
+    }
   }
 
   /// What RootView's `animationWrapper(_:value:)`s watch, for the shell's geometry.
@@ -402,11 +471,11 @@ final class TwinRootView: NSView {
     var rightPanelWidth: CGFloat
     var peek: Bool
 
-    @MainActor init(_ input: ShellGeometry.Input, _ app: AppState) {
-      sidebarVisible = input.sidebarVisible
-      sidebarDocked = input.sidebarDocked
-      rightPanelWidth = app.rightPanel.showHover ? 0 : input.rightPanelWidth
-      peek = ModalLayerTwin.peekShown(app)
+    init(_ state: ShellState) {
+      sidebarVisible = state.input.sidebarVisible
+      sidebarDocked = state.input.sidebarDocked
+      rightPanelWidth = state.showHover ? 0 : state.input.rightPanelWidth
+      peek = state.peek
     }
   }
 
@@ -432,12 +501,12 @@ final class TwinRootView: NSView {
     var topBarVisible: Bool
     var focus: Bool
 
-    @MainActor init(_ input: ShellGeometry.Input, _ app: AppState) {
-      sidebarVisible = input.sidebarVisible
-      sidebarDocked = input.sidebarDocked
-      rightWidth = app.rightPanel.showHover ? 0 : input.rightPanelWidth
-      topBarVisible = input.topBarVisible
-      focus = app.focus.focusMode
+    init(_ state: ShellState) {
+      sidebarVisible = state.input.sidebarVisible
+      sidebarDocked = state.input.sidebarDocked
+      rightWidth = state.showHover ? 0 : state.input.rightPanelWidth
+      topBarVisible = state.input.topBarVisible
+      focus = state.focusMode
     }
   }
 
@@ -447,34 +516,16 @@ final class TwinRootView: NSView {
     let app = self.app
     // What the geometry reads: a change lays the shell out again, under the change's animation, or RootView's implicit
     // ones (`implicitMotion`).
-    var implicit = ImplicitKeys(self.input(size: bounds.size), app)
-    var shellMotion = MotionKey(self.input(size: bounds.size), app)
-    var geometryObservation: TwinObservation?
-    // The shell's geometry and what lays it out, compared as a whole: a write of the same value (a page running) lays the
-    // shell out no more.
-    geometryObservation = TwinObservation(value: { [weak self] in
-      var r = TwinReads()
-      guard let self else { return r }
-      r.add(ShellGeometry(self.input(size: self.bounds.size)))
-      r.add(app.layout.windowCornerRadius)
-      r.add(PaneToolbarTint.sideShowsPage(app))
-      // Another side view in the same place (Home to Downloads): the same geometry, other content to place.
-      r.add(app.rightPanel.sideViewType)
-      r.add(app.rightPanel.showHover)
-      r.add(app.focus.focusMode)
-      r.add(app.preferences.colorScheme)
-      r.add(app.palette.incognito)
-      r.add(ModalLayerTwin.peekShown(app))
-      r.add(app.showsStandInDesktop)
-      return r
-    }, changed: { [weak self] motion in
+    var stateObservation: TwinObservation?
+    stateObservation = TwinObservation(value: { ShellState(app) }, changed: { [weak self] motion in
       guard let self else { return }
-      let keys = ImplicitKeys(self.input(size: self.bounds.size), app)
-      self.nextMotion = Self.implicitMotion(motion, flags: geometryObservation?.flags ?? [], old: implicit, new: keys)
-      implicit = keys
+      let old = self.state
+      let new = ShellState(app)
+      self.state = new
+      self.nextMotion = Self.implicitMotion(motion, flags: stateObservation?.flags ?? [], old: ImplicitKeys(old), new: ImplicitKeys(new))
       // RootView's `onChange(of: ShellMotionKey)`: the shell is about to move, so the window holds its cursor rects and
       // the pages' engine windows until it has settled (`MainWindow.holdCursorRects`); not for the divider dragged.
-      let moved = MotionKey(self.input(size: self.bounds.size), app)
+      let shellMotion = MotionKey(old), moved = MotionKey(new)
       if moved != shellMotion, AnimationPolicy.app.enabled {
         var widthOnly = moved
         widthOnly.rightWidth = shellMotion.rightWidth
@@ -482,11 +533,11 @@ final class TwinRootView: NSView {
           (self.window as? MainWindow)?.holdCursorRects(for: shellMotion.focus != moved.focus ? 1.4 : 0.6)
         }
       }
-      shellMotion = moved
+      if old.showsStandInDesktop != new.showsStandInDesktop { self.updateStandInDesktops() }
+      self.prepareSideView()
       self.needsLayout = true
     })
-    observations.append(geometryObservation!)
-    geometryWatch = geometryObservation
+    observations.append(stateObservation!)
     // The not-key dim, faded in and out (RootView's `animationWrapper(.easeInOut(duration: 0.2), value: isKeyWindow)`);
     // the command modal layer's presence.
     keyDim.layer?.opacity = app.isKeyWindow ? 0 : 1
@@ -495,11 +546,14 @@ final class TwinRootView: NSView {
       TwinLayerMotion.set(self.keyDim.layer!, "opacity", to: app.isKeyWindow ? 0 : 1,
                           animation: AnimationPolicy.app(.easeInOut(duration: 0.2)))
     }))
-    observations.append(TwinObservation(read: {
-      _ = app.requiresSignIn
-      _ = app.isActiveWindow
-      _ = app.commandSystem
-    }, changed: { [weak self] _ in self?.needsLayout = true }))
+    // Signed in or out, setting up, the active window, the command system: what's in the shell's place and over it.
+    observations.append(TwinObservation(value: { Presence(app) }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.presence = Presence(app)
+      self.updateStandInDesktops()
+      self.updatePresence()
+      self.needsLayout = true
+    }))
     // PaletteInputs: RootView's `.onChange(of:)`s, which act on a changed value only. An observation fires on every write
     // (a page re-measuring the same colours while it runs: Speedometer), and each palette update then laid the shell and
     // its rows out again and committed them (a trace: 22 % more commits, each 3× as heavy).
@@ -554,41 +608,46 @@ final class TwinRootView: NSView {
     observations.append(TwinObservation(read: { [weak self] in _ = self?.colorScheme }, changed: { [weak self] _ in
       self?.applyAppearance()
     }))
-    observations.append(TwinObservation(read: { _ = app.showsWelcomeCard; _ = app.requiresSignIn; _ = app.onboarding }, changed: { [weak self] _ in
-      self?.needsLayout = true
-    }))
   }
 
-  /// The sign-in card (then the setup card) over the stand-in desktop, the shell out of sight under it; the shell back once
-  /// signed in and set up.
-  private func placeWelcomeCard() {
-    let shows = app.showsWelcomeCard
-    if app.requiresSignIn {
+  /// What's in the shell's place and over it, made and gone on a change (never in a layout pass): the sign-in card (then
+  /// the setup card) and the command modal layer.
+  private func updatePresence() {
+    if presence.requiresSignIn {
       if signInCard == nil {
         let card = TwinSignInCard(app: app)
+        card.frame = bounds
         addSubview(card, positioned: .below, relativeTo: toasts)
         signInCard = card
       }
-      signInCard?.frame = bounds
     } else if let card = signInCard {
       card.removeFromSuperview()
       signInCard = nil
     }
-    if shows, !app.requiresSignIn, let onboarding = app.onboarding {
+    if presence.showsWelcomeCard, !presence.requiresSignIn, let onboarding = app.onboarding {
       if setupCard?.system !== onboarding {
         setupCard?.removeFromSuperview()
-        let card = onboarding.twinView(app: app, cornerRadius: app.layout.windowCornerRadius)
+        let card = onboarding.twinView(app: app, cornerRadius: state.input.windowCornerRadius)
+        card.frame = bounds
         // Under the command modals (they show over the setup).
         let above: NSView = modalLayer ?? toasts
         addSubview(card, positioned: .below, relativeTo: above)
         setupCard = card
       }
-      setupCard?.cornerRadius = app.layout.windowCornerRadius
-      setupCard?.frame = bounds
     } else if let card = setupCard {
       card.removeFromSuperview()
       setupCard = nil
     }
+    updateModalLayer()
+  }
+
+  /// The sign-in card (then the setup card) over the stand-in desktop, the shell out of sight under it; the shell back once
+  /// signed in and set up.
+  private func placeWelcomeCard() {
+    let shows = presence.showsWelcomeCard
+    signInCard?.frame = bounds
+    setupCard?.cornerRadius = state.input.windowCornerRadius
+    setupCard?.frame = bounds
     // The command modals stay over the setup (RootView shows them whenever signed in).
     for view in subviews where view !== signInCard && view !== setupCard && view !== toasts && view !== keyDim && view !== standInDesktop
       && view !== setupDesktop && view !== modalLayer {
@@ -597,7 +656,7 @@ final class TwinRootView: NSView {
         || view === splitHandle || view === agentGlows || view === agentLabels || view === mainDim || view === sideDim {
         view.isHidden = false
       }
-      if !shows, view === incognitoOutline { view.isHidden = !app.palette.incognito }
+      if !shows, view === incognitoOutline { view.isHidden = !state.incognito }
     }
   }
 

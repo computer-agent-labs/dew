@@ -14,6 +14,13 @@ final class TwinSplitDropTarget: NSView {
   private let arrow = TwinStillLayer()
   private var observation: TwinObservation?
   private var shownTarget: Bool?
+  /// The page is over it, and the tint's colour: read outside layout (port rule 1).
+  private var shown = Shown(hovered: false, accentAlt: .clear)
+
+  struct Shown: Equatable {
+    var hovered: Bool
+    var accentAlt: NSColor
+  }
 
   init(app: AppState) {
     self.app = app
@@ -30,14 +37,20 @@ final class TwinSplitDropTarget: NSView {
     arrow.actions = ["bounds": NSNull(), "position": NSNull(), "contents": NSNull()]
     layer?.addSublayer(arrow)
     arrow.zPosition = 10
-    observation = TwinObservation(read: { [weak self] in
-      _ = self?.app.sidebar.tabDrag?.hoveredTarget
-      _ = self?.app.palette.accentAlt
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+    observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.shown = self.readShown()
+      self.needsLayout = true
+    })
+    shown = readShown()
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  private func readShown() -> Shown {
+    Shown(hovered: app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: true), accentAlt: app.palette.accentAlt)
+  }
 
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -53,11 +66,11 @@ final class TwinSplitDropTarget: NSView {
       if isHidden || layer?.opacity == 0 { isHidden = false; TwinLayerMotion.set(layer!, "opacity", to: 1, animation: fade, gated: false) }
       if let window, let content = window.contentView {
         let r = convert(bounds, to: nil)
-        app.sidebar.dropFrames.splitScreen = CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
+        registerDropFrame(CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height))
       }
       needsLayout = true
     } else if !isHidden {
-      app.sidebar.dropFrames.splitScreen = nil
+      registerDropFrame(nil)
       TwinLayerMotion.set(layer!, "opacity", to: 0, animation: fade, gated: false)
       DispatchQueue.main.asyncAfter(deadline: .now() + (fade?.duration ?? 0)) { [weak self] in
         guard let self, self.layer?.opacity == 0 else { return }
@@ -66,15 +79,27 @@ final class TwinSplitDropTarget: NSView {
     }
   }
 
+  /// The drag engine's frame for the split's drop, set just after the root's layout pass that calls `show` (a write
+  /// there reads the drop frames too, and the root's layout would then follow every drop frame a drag registers).
+  private func registerDropFrame(_ frame: CGRect?) {
+    let app = self.app
+    DispatchQueue.main.async { [weak app] in
+      MainActor.assumeIsolated {
+        guard let app, app.sidebar.dropFrames.splitScreen != frame else { return }
+        app.sidebar.dropFrames.splitScreen = frame
+      }
+    }
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let hovered = app.sidebar.tabDrag?.hoveredTarget == .splitScreen(toSide: true)
+    let hovered = shown.hovered
     glass.frame = bounds
     tint.frame = bounds
     let ease = shownTarget == nil || shownTarget == hovered ? nil : AnimationPolicy.app(.easeInOut(duration: 0.1))
     shownTarget = hovered
-    TwinLayerMotion.replace(tint, "backgroundColor", to: app.palette.accentAlt.opacity(hovered ? 0.3 : 0.1).cgColor(in: appearance), animation: ease)
+    TwinLayerMotion.replace(tint, "backgroundColor", to: shown.accentAlt.opacity(hovered ? 0.3 : 0.1).cgColor(in: appearance), animation: ease)
     let ink: NSColor = hovered ? .accentSide : NSColor.secondaryLabelColor.opacity(0.4)
     if let image = TwinSymbols.image("rectangle.righthalf.inset.fill.arrow.right", pointSize: 30, weight: .medium, color: ink,
                                      appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
