@@ -41,6 +41,10 @@ final class TwinDividerRow: NSView {
   /// Its field going while the rename goes on (the row hidden): that end of editing renames nothing.
   private var droppingField = false
   private var renameText = ""
+  /// What was typed when the field went mid-rename (the row hidden), and for which divider: the field made when it shows
+  /// again starts from it, as today's `@State` text lives as long as the row.
+  private weak var keptRenameOf: PageDivider?
+  private var keptRenameText: String?
   private var observation: TwinObservation?
   /// The card's colours (a divider on a folder's card), kept from its own observation.
   private var cardColors = TwinCardSlice.CardColors()
@@ -421,15 +425,24 @@ final class TwinDividerRow: NSView {
     renameField?.frame = frame.offsetBy(dx: -2, dy: 0).insetBy(dx: -2, dy: 0)
   }
 
-  /// The rename started or ended (`shown.renaming`): its field comes, from the divider's name, or goes. Only on a row on
-  /// screen (`TwinFolderRow.syncRename`): hidden, its field goes without ending the rename.
+  /// The rename started or ended (`shown.renaming`): its field comes, from the divider's name (or what was typed when it
+  /// went mid-rename), or goes. Only on a row on screen (`TwinFolderRow.syncRename`): hidden, its field goes without
+  /// ending the rename.
   private func syncRename() {
     guard shown.renaming, window != nil, !isHiddenOrHasHiddenAncestor else {
       if let field = renameField {
         droppingField = shown.renaming
+        if shown.renaming {
+          keptRenameOf = divider
+          keptRenameText = renameText
+        }
         TwinRenameFocus.release(field)
         field.removeFromSuperview()
         droppingField = false
+      }
+      if !shown.renaming {
+        keptRenameOf = nil
+        keptRenameText = nil
       }
       renameField = nil
       return
@@ -445,7 +458,13 @@ final class TwinDividerRow: NSView {
     field.usesSingleLineMode = true
     field.cell?.isScrollable = true
     field.placeholderString = "Divider name"
-    renameText = divider.name
+    if keptRenameOf === divider, let kept = keptRenameText {
+      renameText = kept
+    } else {
+      renameText = divider.name
+    }
+    keptRenameOf = nil
+    keptRenameText = nil
     field.stringValue = renameText
     field.delegate = self
     addSubview(field)
