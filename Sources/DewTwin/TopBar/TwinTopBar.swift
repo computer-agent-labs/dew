@@ -722,3 +722,6 @@ final class TwinTopBarSegment: NSView {
     }
   }
 }
+
+/// The floating sidebar shows over it: no tooltip of its buttons through the panel (RootView's `dewToolTipUnderPanel`).
+extension TwinTopBar: TwinToolTipUnderPanel {}

@@ -95,10 +95,13 @@ final class TwinNowPlayingCard: NSView {
       E2EViewFramesTwin.tag(control, "sidebar.nowPlaying.\(id)")
     }
     for control in [firstControl, previous, play, next, mute, close] {
-      tips.append(TwinToolTip(on: control, app: app, text: { [weak self, weak control] in
+      let tip = TwinToolTip(on: control, app: app, text: { [weak self, weak control] in
         guard let self, let control, control.isEnabled else { return "" }
         return self.labels[ObjectIdentifier(control)] ?? ""
-      }, side: .above))
+      }, side: .above)
+      // `.dewToolTipLane()`: above the whole card, not over its own title row or ✕ (as the Update card's).
+      tip.lane = self
+      tips.append(tip)
     }
     setAccessibilityElement(true)
     setAccessibilityRole(.group)

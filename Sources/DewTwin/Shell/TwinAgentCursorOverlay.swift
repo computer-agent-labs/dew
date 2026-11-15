@@ -62,7 +62,7 @@ final class TwinAgentCursorOverlay: NSView {
     }
     E2EViewFramesTwin.tag(self, "agent.cursor.\(tab.id.uuidString)")
     let key = presence.marks[tab.id]?.key
-    let colour: NSColor = key == .agent(DewCaller.processKey(.dewAgent)) ? .dewAgent : cursor.colour.map(\.color) ?? app.palette.accent
+    let colour: NSColor = key.map(DewCaller.isDewAgent) == true ? .dewAgent : cursor.colour.map(\.color) ?? app.palette.accent
     let fresh = shownSerial != cursor.serial
     shownSerial = cursor.serial
     if let target = cursor.target {

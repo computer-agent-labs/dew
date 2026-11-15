@@ -13,7 +13,14 @@ import DewCore
 /// the pointer, uncovered, stays. Inside a sidebar list row, `rowHovered` (`dewToolTipRowHovered`) keeps it to while the
 /// list's own hover has the row. Its host hidden (`dewToolTipsHidden`), it goes.
 ///
-/// Not built yet: a lane (a row's controls keeping clear of the row), markdown titles (`TwinStub`).
+/// It shows and stays only while the pointer is on its control with nothing over it (`DewToolTipAnchor`'s pointer check):
+/// no other window, not the floating sidebar over a control marked `TwinToolTipUnderPanel` (`dewToolTipUnderPanel`: the top
+/// bar and the page cards), not another view over a list cell's control, the control not hidden. While its bubble is up
+/// it looks five times a second, so a missed exit doesn't keep it beside a control the pointer has left.
+///
+/// `lane` (`dewToolTipLane`): the bubble keeps clear of that whole view (the player card), and always waits.
+///
+/// Not built yet: a lane on the list's rows (a row's controls keeping clear of the row), markdown titles (`TwinStub`).
 @MainActor
 final class TwinToolTip: NSResponder {
   private weak var host: NSView?
@@ -22,9 +29,34 @@ final class TwinToolTip: NSResponder {
   var side: DewToolTipSide
   var kind: DewToolTipKind
   var layer: DewToolTipLayer
+  /// The layer it shows on: a `.base` one whose control sits in a modal layer (the command modals', the shell's) is on
+  /// `.modal`, as today's layers give everything they hold `.dewToolTipLayer(.modal)`. Otherwise the shared
+  /// `ToolTipGate` hides it as a window control covered by that modal (the applet picker's, the import options', ...).
+  private var shownLayer: DewToolTipLayer {
+    guard layer == .base else { return layer }
+    var view = host?.superview
+    while let v = view {
+      if v is TwinModalLayer || v is TwinShellModalLayer { return .modal }
+      view = v.superview
+    }
+    return .base
+  }
   var lines = 8
-  /// Extra gate replacing the hover for showing (`showWhen`).
-  var showWhen: (() -> Bool)?
+  /// Extra gate replacing the hover for showing (`showWhen`). Read under observation; setting it observes again with it.
+  /// One that reads no observable state tells its changes with `showWhenChanged()`.
+  var showWhen: (() -> Bool)? {
+    didSet {
+      lastShowWhen = showWhen?()
+      observe()
+    }
+  }
+  private var lastShowWhen: Bool?
+  /// The view its control sits in whose whole frame the bubble keeps clear of (`dewToolTipLane`: the player card): the
+  /// bubble goes past it, and its tooltip always waits (`DewToolTipSession.alwaysWaits`).
+  weak var lane: NSView?
+  /// While the bubble is up: whether the pointer is still on the control (`watchPointer`). Read once more in `deinit`
+  /// (nonisolated), which only stops it.
+  nonisolated(unsafe) private var pointerWatch: Timer?
   /// In a page, folder or divider row: whether the list's hover tracking has the row (`dewToolTipRowHovered`); nil: not
   /// in one. Read under observation, so the row's hover state is followed: setting it takes the row's state now as where
   /// it starts (SwiftUI's `onChange` doesn't fire for the first value) and observes again with it.
@@ -89,16 +121,22 @@ final class TwinToolTip: NSResponder {
       _ = self.rows()
       _ = self.rowHovered?()
       _ = self.hiddenWhen?()
+      _ = self.showWhen?()
       _ = self.app?.palette.resolvedColorScheme
     }, changed: { [weak self] _ in
       self?.hiddenChanged()
       self?.rowChanged()
+      self?.zoneChanged()
       self?.update()
     })
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  deinit {
+    pointerWatch?.invalidate()
+  }
 
   /// One row, or none for an empty text.
   convenience init(on host: NSView, app: AppState?, text: @escaping () -> String, shortcut: @escaping () -> [String] = { [] },
@@ -111,12 +149,12 @@ final class TwinToolTip: NSResponder {
 
   override func mouseEntered(with event: NSEvent) {
     droppedByRow = false
-    state.hover(true, kind: kind, layer: layer, inLane: false, hidden: hiddenWhen?() == true)
+    state.hover(true, kind: kind, layer: shownLayer, inLane: inLane, hidden: hiddenWhen?() == true)
   }
 
   override func mouseExited(with event: NSEvent) {
     droppedByRow = false
-    state.hover(false, kind: kind, layer: layer, inLane: false, hidden: false)
+    state.hover(false, kind: kind, layer: shownLayer, inLane: inLane, hidden: false)
   }
 
   /// `DewToolTipModifier`'s `onChange(of: hidden)`: hidden under a still pointer, no exit comes, and it would be back as
@@ -138,16 +176,47 @@ final class TwinToolTip: NSResponder {
     lastRowHovered = .some(now)
     guard !first else { return }
     if now == false, state.hovering {
-      state.hover(false, kind: kind, layer: layer, inLane: false, hidden: false)
+      state.hover(false, kind: kind, layer: shownLayer, inLane: inLane, hidden: false)
       droppedByRow = true
     } else if now == true, droppedByRow {
       droppedByRow = false
-      state.hover(true, kind: kind, layer: layer, inLane: false, hidden: hiddenWhen?() == true)
+      state.hover(true, kind: kind, layer: shownLayer, inLane: inLane, hidden: hiddenWhen?() == true)
     }
   }
 
   /// The control went away or was hidden under the pointer.
   func dismiss() { state.dismiss() }
+
+  /// Inside a lane (`dewToolTipLane`).
+  private var inLane: Bool { lane != nil }
+
+  /// A control a panel can float over (`dewToolTipUnderPanel`): it, or a view it's in, is marked.
+  private var underPanel: Bool {
+    var view = host
+    while let current = view {
+      if current is TwinToolTipUnderPanel { return true }
+      view = current.superview
+    }
+    return false
+  }
+
+  /// `showWhen` changed (for one that reads no observable state, its calls this): its zone came under the pointer.
+  func showWhenChanged() {
+    zoneChanged()
+    update()
+  }
+
+  /// `DewToolTipModifier`'s `onChange(of: showWhen)`: its zone came under the pointer (the title pill's title) while the
+  /// control has it and nothing shows: the wait starts there, not where the pointer first came onto the control (the
+  /// tooltip showed at once on reaching the zone).
+  private func zoneChanged() {
+    let now = showWhen?()
+    let old = lastShowWhen
+    lastShowWhen = now
+    if now == true, old != true, state.hovering, !state.presented {
+      state.hover(true, kind: kind, layer: shownLayer, inLane: inLane, hidden: hiddenWhen?() == true)
+    }
+  }
 
   private func update() {
     guard let host else { return }
@@ -160,7 +229,7 @@ final class TwinToolTip: NSResponder {
     let rows = self.rows()
     let shows = state.shouldShow(rows: rows, hidden: host.isHiddenOrHasHiddenAncestor || hiddenWhen?() == true, showWhen: showWhen?(),
                                  rowHovered: rowHovered?())
-    guard shows, let parent = host.window, layer == .standalone || NSApp.isActive, TwinToolTipState.gate(parent, layer) else {
+    guard shows, let parent = host.window, layer == .standalone || NSApp.isActive, TwinToolTipState.gate(parent, shownLayer) else {
       close(animated: AnimationPolicy.app.enabled)
       return
     }
@@ -171,13 +240,20 @@ final class TwinToolTip: NSResponder {
     let dark = app.map { $0.palette.resolvedColorScheme == .dark } ?? (parent.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
     let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
     let body = TwinToolTipBubble.bodySize(rows, lines: lines, palette: app?.palette, appearance: appearance)
-    guard let layout = DewToolTipLayout.place(body: body, anchor: anchor, lane: nil, screen: screen, side: side) else {
+    let laneRect = lane.flatMap { lane -> CGRect? in
+      guard lane.window === parent, !lane.isHiddenOrHasHiddenAncestor else { return nil }
+      return parent.convertToScreen(lane.convert(lane.bounds, to: nil))
+    }
+    guard let layout = DewToolTipLayout.place(body: body, anchor: anchor, lane: laneRect, screen: screen, side: side) else {
       close(animated: false)
       return
     }
     if let shown, shown.rows == rows, shown.layout == layout, shown.dark == dark, window != nil { return }
-    // One bubble at a time: another up whose control the pointer is on keeps it, and this one doesn't show.
-    if window == nil, !state.mayPresent() {
+    // Not unless the pointer is on the control, with nothing over it: the hover can still say it is after the pointer
+    // left (a control that moved or was hidden under a still pointer), or see it through what covers the control (a
+    // mini-window, the floating sidebar over the top bar). One bubble at a time: another up whose control the pointer is
+    // on keeps it, and this one doesn't show.
+    if window == nil, !pointerIsOnControl(slack: 2, hitTest: false) || !state.mayPresent() {
       Task { @MainActor [weak self] in self?.state.dismiss() }
       return
     }
@@ -202,7 +278,9 @@ final class TwinToolTip: NSResponder {
       self.window = window
       state.closeNow = { [weak self] in self?.close(animated: false) }
       state.presented = true
+      TwinToolTipState.refuse("")
       observe(parent)
+      watchPointer()
       if animates {
         NSAnimationContext.runAnimationGroup { context in
           context.duration = 0.12
@@ -216,12 +294,72 @@ final class TwinToolTip: NSResponder {
   private func close(animated: Bool) {
     for observer in parentObservers { NotificationCenter.default.removeObserver(observer) }
     parentObservers = []
+    pointerWatch?.invalidate()
+    pointerWatch = nil
     shown = nil
     guard let window else { return }
     self.window = nil
     state.presented = false
     window.parent?.removeChildWindow(window)
     if animated { TwinToolTipState.fadeOut(window) } else { window.orderOut(nil) }
+  }
+
+  /// While the bubble is up, five times a second: the pointer is still on the control (give or take a tracking area's
+  /// reach past it), else the bubble goes. A missed exit kept a bubble up beside a control the pointer had left. The
+  /// first check comes right after the bubble shows: one covered then goes before it's seen.
+  private func watchPointer() {
+    pointerWatch?.invalidate()
+    pointerWatch = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated { self?.checkPointer(slack: 8) }
+    }
+    DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.checkPointer(slack: 2) } }
+  }
+
+  private func checkPointer(slack: CGFloat) {
+    guard window != nil else { return }
+    if !pointerIsOnControl(slack: slack, hitTest: true) { state.dismiss() }
+  }
+
+  /// The pointer is on the control, within `slack` points, and nothing is over the control there: no other window (a
+  /// mini-window over the sidebar), not the floating sidebar over the top bar or a page (`TwinToolTipUnderPanel`), nothing
+  /// else of this window's over a list cell's control (a card laid over the list), and the control isn't hidden. In
+  /// hidden-desktop test runs the pointer is the tests' (`mouseLocationOutsideOfEventStream`), and other windows aren't
+  /// asked (theirs are on another desktop); the window's own hit test is, as on a real screen.
+  private func pointerIsOnControl(slack: CGFloat, hitTest: Bool) -> Bool {
+    func refuse(_ why: @autoclosure () -> String) -> Bool {
+      TwinToolTipState.refuse(why())
+      return false
+    }
+    guard let host, let window = host.window, window.isVisible, !host.isHiddenOrHasHiddenAncestor else {
+      return refuse("no visible anchor")
+    }
+    let point = window.mouseLocationOutsideOfEventStream
+    let rect = host.convert(host.bounds, to: nil)
+    guard rect.insetBy(dx: -slack, dy: -slack).contains(point) else { return refuse("pointer \(point) off the control \(rect)") }
+    let top = NSWindow.windowNumber(at: window.convertPoint(toScreen: point), belowWindowWithWindowNumber: 0)
+    if !TwinToolTipState.hiddenDesktopTest, !window.ignoresMouseEvents, top != window.windowNumber {
+      let over = NSApp.windows.first { $0.windowNumber == top }.map { "\(type(of: $0))" } ?? "another app's"
+      return refuse("window \(top) (\(over)) over the control's \(window.windowNumber)")
+    }
+    // The floating sidebar over the top bar and the page: their tracking areas still hear the pointer through it.
+    if underPanel, DewToolTipCenter.shared.coveredByPanel(window, point) { return refuse("under the floating sidebar") }
+    guard hitTest else { return true }
+    // A list cell's control (SwiftUI's check is per hosting view, and each list cell is one): what the window hits there
+    // is in that cell, not a card laid over the list. Elsewhere the twin's controls are a few views each with their own
+    // hit routing (a sibling takes the clicks), so a finer check would refuse controls nothing covers.
+    guard let cell = Self.listCell(around: host), let content = window.contentView,
+          let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point) else { return true }
+    return hit === cell || hit.isDescendant(of: cell) || cell.isDescendant(of: hit) ? true : refuse("hit \(type(of: hit)), the control's cell \(type(of: cell))")
+  }
+
+  /// The list cell `view` is in (the sidebar's rows, `HostingCellView`), if any.
+  private static func listCell(around view: NSView) -> NSView? {
+    var current: NSView? = view
+    while let candidate = current {
+      if candidate is NSTableCellView { return candidate }
+      current = candidate.superview
+    }
+    return nil
   }
 
   /// The pointer is on the control itself, nothing over it there (which of two bubbles stays, `mayPresent`): no slack, or
@@ -253,6 +391,11 @@ final class TwinToolTip: NSResponder {
     }
   }
 }
+
+/// Marks a view whose controls a panel can float over in the same window (`dewToolTipUnderPanel`: the floating sidebar
+/// over the top bar and the page cards): no tooltip of theirs while the pointer is on the panel
+/// (`DewToolTipCenter.coveredByPanel`). Their tracking areas are geometric, so they hear the pointer through the panel.
+protocol TwinToolTipUnderPanel: AnyObject {}
 
 extension TwinToolTip {
   /// A cut-off text's reveal (DewToolTip.swift's `dewToolTipReveal(_:shown:font:lines:side:)`): the whole of `text` in a
