@@ -255,6 +255,8 @@ final class TwinCopyField: NSView {
   private let icon = TwinStillLayer()
   private let fill = TwinStillLayer()
   private var hovering = false
+  /// The hover as last laid out: only a change of it eases, as today's `.animationWrapper(.fastSnap, value: hovered)`.
+  private var shownHovering: Bool?
   private var copied = false
   private var tracking: NSTrackingArea?
   private var tip: TwinToolTip?
@@ -297,7 +299,11 @@ final class TwinCopyField: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let motion = AnimationPolicy.app(.fastSnap)
+    // Only when the hover changed: a theme switch or any other layout gives the new colour at once (today's ease is
+    // tied to the hover alone), as does the first layout.
+    let hoverChanged = shownHovering.map { $0 != hovering } ?? false
+    shownHovering = hovering
+    let motion = hoverChanged ? AnimationPolicy.app(.fastSnap) : nil
     TwinLayerMotion.replace(fill, "backgroundColor", to: NSColor.secondaryLabelColor.opacity(hovering ? 0.1 : 0).cgColor(in: appearance), animation: motion)
     fill.frame = bounds
     label.textColor = TwinSettings.secondaryText
