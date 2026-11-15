@@ -541,7 +541,9 @@ struct PaneToolbarTint: Equatable {
 
 /// A card's band fill. A new look fades in over the previous one (0.2 s), which stays opaque underneath, so the page never
 /// shows through midway; Reduce Motion switches at once. Only the fill fades, and only within one appearance: the
-/// controls' appearance switches at once, so a band turning from light to dark (or back) switches at once too.
+/// controls' appearance switches at once, so a band turning from light to dark (or back) switches at once too. A change
+/// no one can see (`ToolbarBandFade`: within ΔE76 2, as a busy page's resampled top mostly is) takes the new colour at
+/// once on the layer shown, or is left as drawn under one 8-bit step: no crossfade layer for it.
 /// Core Animation layers: the fade runs in the render server (a SwiftUI animation re-rendered the window's SwiftUI tree
 /// every frame on the main thread, about 5 points of main-thread CPU in the Magic perf churn phases).
 struct ToolbarBandFill: NSViewRepresentable {
@@ -585,6 +587,11 @@ final class ToolbarBandFillView: NSView {
   }
 
   static let fadeDuration: CFTimeInterval = 0.2
+  /// `DEW_BAND_FADE_EVERY_SAMPLE=1` (read once at launch): every new colour fades, however small (the old way). Kill
+  /// switch for `ToolbarBandFade`'s small-change step. Also on with `DEW_PANE_TOP_SEED_ALWAYS=1` (and so with
+  /// `DEW_PANE_ATTACH_OLD=1`): the page-host lane's ladder, this change is only run on top of those.
+  static let fadesEverySample = ProcessInfo.processInfo.environment["DEW_BAND_FADE_EVERY_SAMPLE"] == "1"
+    || BrowserContainerView.seedsTopAlways
   private var look: Look?
   /// `ToolbarBandFill.pageID` as of the last update.
   var pageID: UUID?
@@ -665,6 +672,21 @@ final class ToolbarBandFillView: NSView {
     }
     guard new != look, let host = layer else { return }
     let previous = look
+    // A colour change on the same page that no one can see, its controls unchanged: no crossfade (`ToolbarBandFade`).
+    // Measured against the colour shown, so small changes in a row still fade once they add up to a visible one.
+    if fade, let previous, let top, previous.tint != new.tint, keepsControls(previous.tint, new.tint) {
+      let distance = ToolbarBandFade.distance(colors(previous.tint), colors(new.tint))
+      let step = ToolbarBandFade.step(distance: distance, everySample: Self.fadesEverySample)
+      if step != .fade {
+        ShellPerfCounters.band(step, page: pageID)
+        // Left as drawn only while the band's span is the same (else the span moves at once, as before).
+        if step == .snap || previous.start != new.start || previous.end != new.end {
+          look = new
+          configure(top, new)
+        }
+        return
+      }
+    }
     look = new
     let fill = CAGradientLayer()
     CATransaction.begin()
@@ -677,11 +699,11 @@ final class ToolbarBandFillView: NSView {
     // A new page in the pane, or only the gradient's span moved (a resize): at once. Also when the band turns from light to
     // dark or back, or its ink changes (`ToolbarInk.strong`): the controls on it change at once, and over the old fill
     // they'd be light on light (or dark on dark, or faint) for the whole fade.
-    guard fade, let previous, previous.tint != new.tint, resolvedScheme(previous.tint) == resolvedScheme(new.tint),
-          previous.tint.ink?.strong == new.tint.ink?.strong else {
+    guard fade, let previous, previous.tint != new.tint, keepsControls(previous.tint, new.tint) else {
       removeLayers(under: fill)
       return
     }
+    ShellPerfCounters.band(.fade, page: pageID)
     CATransaction.begin()
     CATransaction.setCompletionBlock { [weak self, weak fill] in
       guard let self, let fill, fill.superlayer != nil else { return }
@@ -694,6 +716,19 @@ final class ToolbarBandFillView: NSView {
     animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     fill.add(animation, forKey: "fadeIn")
     CATransaction.commit()
+  }
+
+  /// The controls on the band look the same on both: the same appearance and ink (a fade keeps them over both fills).
+  private func keepsControls(_ a: PaneToolbarTint, _ b: PaneToolbarTint) -> Bool {
+    resolvedScheme(a) == resolvedScheme(b) && a.ink?.strong == b.ink?.strong
+  }
+
+  /// The band's colours as `configure` draws them, across it (one for a flat band); none when it's clear (New Page).
+  private func colors(_ tint: PaneToolbarTint) -> [RGBA] {
+    if tint.overBackdrop { return [] }
+    if let appearance = tint.appearance { return ToolbarBandFade.samples(appearance) }
+    if tint.gradient != nil { return [] }
+    return [tint.color.srgbRGBA(for: effectiveAppearance)]
   }
 
   /// The appearance the band's controls take (the window's when the tint sets none).

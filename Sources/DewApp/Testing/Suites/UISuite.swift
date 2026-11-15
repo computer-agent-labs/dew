@@ -1115,6 +1115,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: A page shown on a switch is framed before it joins its pane (UIPaneAttachTests.swift)
       addPaneAttachTests(s)
 
+      // MARK: The band crossfades only a colour change that can be seen (UIBandFadeTests.swift)
+      addBandFadeTests(s)
+
       // MARK: ⌃⌘F pressed again while the window leaves full screen (UIWindowFullScreenTests.swift)
       addWindowFullScreenTests(s)
 
