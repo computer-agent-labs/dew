@@ -71,9 +71,13 @@ final class TwinApplets: NSView {
   /// The grid's height at `width`.
   func height(width: CGFloat) -> CGFloat {
     guard let workspace else { return 0 }
-    let applets = app.library.applets(for: workspace)
-    if applets.isEmpty { return AppletGrid.tileHeight }
-    let places = AppletGrid.places(applets: applets.count, fitsFour: AppletGrid.fitsFourInARow(width: width))
+    return Self.height(width: width, count: app.library.applets(for: workspace).count)
+  }
+
+  /// The grid's height for `count` applets at `width` (the one "+" tile with none).
+  static func height(width: CGFloat, count: Int) -> CGFloat {
+    if count == 0 { return AppletGrid.tileHeight }
+    let places = AppletGrid.places(applets: count, fitsFour: AppletGrid.fitsFourInARow(width: width))
     return AppletGrid.height(places: places, width: width)
   }
 
