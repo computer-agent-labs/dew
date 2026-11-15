@@ -23,25 +23,30 @@ struct SidebarCreateButton: View {
     let lit = open || targeted || (hovering && !app.sidebar.isDragging)
     Button { toggle() } label: {
       ZStack {
-        RoundedRectangle(cornerRadius: WorkspaceRowSlots.cellRadius, style: .continuous)
+        RoundedRectangle(cornerRadius: SidebarCornerButton.radius, style: .continuous)
           .foregroundColor(palette.frameHighlight)
           .opacity(lit ? 1 : 0)
+          .animationWrapper(.easeOut(duration: 0.12), value: lit)
         Image(systemName: "plus")
-          .font(.system(size: 14, weight: open || targeted ? .semibold : .medium))
+          .font(.system(size: 14 * SidebarCornerButton.scale, weight: open || targeted ? .semibold : .medium))
           .foregroundStyle(targeted ? palette.accentComplement : open ? Color.primary : Color.secondary)
           .opacity(lit ? 1 : 0.5)
-          // A quarter of a quarter turn: "+" to "×".
+          .animationWrapper(.easeOut(duration: 0.12), value: lit)
+          // A quarter of a quarter turn: "+" to "×", with a small overshoot. Its springs sit on the parts themselves:
+          // the button's style drops the animations of changes made above its label (`BouncyButtonStyle`), so one on
+          // the button snapped the "+" to "×" with no turn at all (2026-11-15).
           .rotationEffect(.degrees(open ? 45 : 0))
+          .animationWrapper(.spring(response: 0.42, dampingFraction: 0.62), value: open)
       }
-      .frame(width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
+      .frame(width: SidebarCornerButton.cell, height: SidebarCornerButton.cell)
       // The whole cell takes the click (its chip is clear at rest), as the All workspaces tile beside it does.
       .contentShape(Rectangle())
     }
     .buttonStyle(BouncyButtonStyle.workspace)
     .dewPointerStyle(.link)
+    // The hand stays while the menu's popover has the keyboard (`HeldPointingHand`).
+    .background(HeldPointingHand(trigger: open).allowsHitTesting(false))
     .onHover { hovering = $0 }
-    .animationWrapper(.spring(response: 0.3, dampingFraction: 0.72), value: open)
-    .animationWrapper(.easeOut(duration: 0.12), value: lit)
     .accessibilityLabel(open ? "Close create menu" : "Create")
     .accessibilityValue(open ? "Expanded" : "Collapsed")
     .accessibilityHint("New workspace, folder, page or applet")
@@ -134,6 +139,85 @@ struct SidebarCreateButton: View {
 
   private func unregisterDropFrame() {
     app.sidebar.dropFrames.unregisterNewWorkspaceButton(owner: menu.id)
+  }
+}
+
+/// The pointing hand over the "+" while its menu is open. As the menu's popover comes up, the arrow came back under a
+/// pointer still on the "×", and SwiftUI's pointer style didn't put the hand back (2026-11-15). Its own tracking
+/// area works in any window: it sets the hand as the pointer comes onto or moves over the button, and again as the menu
+/// opens or closes under it (`trigger`) and as a window takes the keyboard, a few beats on (the popover's window shows
+/// and takes it late); with the menu open, the arrow as the pointer goes. Never in hidden-desktop test runs, which don't
+/// own the pointer (`dewPointerStyle`).
+private struct HeldPointingHand: NSViewRepresentable {
+  let trigger: Bool
+
+  func makeNSView(context: Context) -> HeldPointingHandView {
+    let view = HeldPointingHandView()
+    view.trigger = trigger
+    return view
+  }
+
+  func updateNSView(_ view: HeldPointingHandView, context: Context) {
+    guard view.trigger != trigger else { return }
+    view.trigger = trigger
+    view.reassert()
+  }
+}
+
+final class HeldPointingHandView: NSView {
+  var trigger = false
+  private var area: NSTrackingArea?
+  /// Any window taking the keyboard (the popover's as it shows, this one's back as it goes) resets the pointer.
+  /// Added while the view is in a window, removed as it leaves it.
+  private var keyObserver: NSObjectProtocol?
+
+  /// Clicks go to the button over it.
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let area { removeTrackingArea(area) }
+    let new = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                             owner: self)
+    addTrackingArea(new)
+    area = new
+  }
+
+  override func mouseEntered(with event: NSEvent) { setHand() }
+
+  override func mouseMoved(with event: NSEvent) { setHand() }
+
+  /// The hand set here would stay over the sidebar while the menu is open; closed, the button's pointer style has it.
+  override func mouseExited(with event: NSEvent) {
+    if trigger, !E2EBackground.enabled { NSCursor.arrow.set() }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    keyObserver.map(NotificationCenter.default.removeObserver)
+    keyObserver = nil
+    guard window != nil else { return }
+    keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil,
+                                                         queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.reassert() }
+    }
+  }
+
+  /// Now and a few beats later: the popover's window taking the keyboard (or the browser window taking it back) sets
+  /// the arrow after this view hears the change, and its fade-in can take a moment.
+  func reassert() {
+    for delay in [0.0, 0.05, 0.2, 0.4] {
+      DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.setHand() }
+    }
+  }
+
+  /// Only while the pointer is on the button and nothing (another window, Dew's or not) covers it there.
+  private func setHand() {
+    guard !E2EBackground.enabled, let window, window.isVisible,
+          bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)),
+          NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber
+    else { return }
+    NSCursor.pointingHand.set()
   }
 }
 
