@@ -151,6 +151,9 @@ final class TwinSplitHome: NSView {
   private let newTitle = TwinLabel(labelWithString: "")
   private var newCaps: [CALayer] = []
   private var rows: [Row] = []
+  /// The palette's colours, stored by its observation (the port rule: `layout()` reads no @Observable state).
+  private var colors = TwinPaletteColors()
+  private var observation: TwinObservation?
 
   init(app: AppState) {
     self.app = app
@@ -178,6 +181,24 @@ final class TwinSplitHome: NSView {
       },
     ]
     for row in rows { addSubview(row) }
+    take()
+    observation = TwinObservation(value: { [weak self] in self?.reads() ?? TwinReads() }, changed: { [weak self] _ in
+      self?.take()
+      self?.needsLayout = true
+    })
+  }
+
+  /// What it shows: the palette's colours and each row's keys (a shortcut changed in Settings).
+  private func reads() -> TwinReads {
+    var reads = TwinReads()
+    reads.add(TwinPaletteColors(app.palette))
+    for row in rows { reads.add(row.currentKeys()) }
+    return reads
+  }
+
+  private func take() {
+    colors = TwinPaletteColors(app.palette)
+    for row in rows { row.take(colors: colors) }
   }
 
   @available(*, unavailable)
@@ -205,11 +226,11 @@ final class TwinSplitHome: NSView {
     let ts = newTitle.intrinsicContentSize
     for cap in newCaps { cap.removeFromSuperlayer() }
     newCaps = []
-    let caps = ["shift", "space"].compactMap { TwinKeycap.image($0, style: .secondary, palette: app.palette, appearance: appearance, scale: scale) }
+    let caps = ["shift", "space"].compactMap { TwinKeycap.image($0, style: .secondary, colors: colors, appearance: appearance, scale: scale) }
     let capsWidth = caps.reduce(0) { $0 + $1.layout.width } + CGFloat(max(0, caps.count - 1)) * 5
     let capsHeight = caps.map(\.layout.height).max() ?? 24
     let buttonHeight = 30 + ts.height + 10 + capsHeight + 30
-    newSide.color = app.palette.background
+    newSide.color = colors.background
     newSide.frame = CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: buttonHeight)
     newTitle.frame = CGRect(x: max(0, (inner.width - ts.width) / 2), y: 30, width: min(ts.width, inner.width), height: ts.height)
     if let host = newSide.content.layer {
@@ -223,7 +244,7 @@ final class TwinSplitHome: NSView {
     }
     var y = newSide.frame.maxY + 10
     for row in rows {
-      row.color = app.palette.background
+      row.color = colors.background
       row.frame = CGRect(x: inner.minX, y: y, width: inner.width, height: 50)
       row.needsLayout = true
       y += 50 + 10
@@ -238,6 +259,17 @@ final class TwinSplitHome: NSView {
     private let glyph = TwinStillLayer()
     private let keys: () -> [String]?
     private var caps: [CALayer] = []
+    /// Its keys and the palette's colours as its home's observation last stored them.
+    private var shownKeys: [String]?
+    private var colors = TwinPaletteColors()
+
+    func currentKeys() -> [String]? { keys() }
+
+    func take(colors: TwinPaletteColors) {
+      self.colors = colors
+      shownKeys = keys()
+      needsLayout = true
+    }
 
     init(app: AppState, icon: String, title: String, keys: @escaping () -> [String]?, id: String, action: @escaping () -> Void) {
       self.app = app
@@ -274,12 +306,12 @@ final class TwinSplitHome: NSView {
       var end = bounds.width - 10
       // VoiceOver: the title, then its keys as `KeycapText` says them ("New Side Page, shift space").
       // (nil: no keys at all; [] an unbound command, today's empty `KeycapText` that still takes the 5 pt.)
-      let shownKeys = keys()
+      let shownKeys = self.shownKeys
       let spoken = shownKeys.map(TwinKeycap.spokenKeys) ?? ""
       setAccessibilityLabel(spoken.isEmpty ? title.stringValue : "\(title.stringValue), \(spoken)")
       if let shownKeys, let host = content.layer {
         // `ContentKeyCapRow(style: .text)`: one tight line of text, "⌘Z" (`KeycapText`).
-        let drawn = TwinKeycap.row(shownKeys, size: 18, style: .text, palette: app.palette, appearance: appearance, scale: scale)
+        let drawn = TwinKeycap.row(shownKeys, size: 18, style: .text, colors: colors, appearance: appearance, scale: scale)
         let w = drawn.reduce(0) { $0 + $1.layout.width }
         end -= w
         TwinKeycap.place(drawn, in: &caps, parent: host, x: end, midY: bounds.midY, scale: scale)
@@ -309,6 +341,33 @@ final class TwinDownloadsSide: NSView {
   private let empty = TwinLabel(labelWithString: "No downloads yet")
   private var rows: [Int: Row] = [:]
   private var observation: TwinObservation?
+  /// What it shows, stored by its observation (the port rule): the downloads, each as its row shows it, and the
+  /// palette's colours. `layout()` and the rows read only these.
+  private var entries: [(entry: DownloadEntry, shown: EntryShown)] = []
+  private var colors = TwinPaletteColors()
+
+  /// A download as its row shows it.
+  struct EntryShown: Equatable {
+    var filename: String
+    var destination: URL?
+    var state: DownloadState
+    var danger: DownloadDanger
+    var tidied: DownloadRename?
+    var progress: Double
+
+    @MainActor init(_ entry: DownloadEntry) {
+      filename = entry.filename
+      destination = entry.destination
+      state = entry.state
+      danger = entry.danger
+      tidied = entry.tidied
+      progress = entry.progress
+    }
+
+    var isActive: Bool { state == .inProgress || state == .paused }
+    var isPDF: Bool { destination?.pathExtension.lowercased() == "pdf" }
+    var showsBar: Bool { state == .inProgress && danger == .none }
+  }
 
   init(app: AppState) {
     self.app = app
@@ -338,19 +397,29 @@ final class TwinDownloadsSide: NSView {
     // `.dewPlain`: the pointing hand.
     for button in [back, clear] { TwinPointer.button(button) { [weak button] in button?.isEnabled ?? false } }
     list.addSubview(empty)
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      for entry in self.app.downloads.entries {
-        _ = entry.state
-        _ = entry.filename
-        _ = entry.danger
-        _ = entry.tidied
-        _ = entry.received
-        _ = entry.destination
-      }
-      _ = self.app.palette.background
-      _ = self.app.palette.accent
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+    take()
+    observation = TwinObservation(value: { [weak self] in self?.reads() ?? TwinReads() }, changed: { [weak self] _ in
+      self?.take()
+      self?.needsLayout = true
+    })
+  }
+
+  /// Each download (by identity) as its row shows it, and the palette's colours: a progress tick that moves no bar
+  /// pixel still changes `progress`, but a write of the same values lays nothing out.
+  private func reads() -> TwinReads {
+    var reads = TwinReads()
+    for entry in app.downloads.entries {
+      reads.same(entry)
+      reads.add(EntryShown(entry))
+    }
+    reads.add(TwinPaletteColors(app.palette))
+    return reads
+  }
+
+  private func take() {
+    entries = app.downloads.entries.map { ($0, EntryShown($0)) }
+    colors = TwinPaletteColors(app.palette)
+    for (entry, shown) in entries { rows[entry.id]?.take(shown, colors: colors) }
   }
 
   @available(*, unavailable)
@@ -370,16 +439,16 @@ final class TwinDownloadsSide: NSView {
     let header = max(bs.height, ts.height)
     back.frame = CGRect(x: inner.minX, y: inner.minY + (header - bs.height) / 2, width: bs.width, height: bs.height)
     title.frame = CGRect(x: back.frame.maxX + 8 - 2, y: inner.minY + (header - ts.height) / 2, width: ts.width, height: ts.height)
-    clear.isHidden = !app.downloads.hasDownloads
+    clear.isHidden = entries.isEmpty
     clear.frame = CGRect(x: inner.maxX - cs.width, y: inner.minY + (header - cs.height) / 2, width: cs.width, height: cs.height)
     let top = inner.minY + header + 5
     scroll.frame = CGRect(x: inner.minX, y: top, width: inner.width, height: max(0, inner.maxY - top))
-    let entries = app.downloads.entries
     var seen = Set<Int>()
     var y: CGFloat = 0
-    for entry in entries {
+    for (entry, shown) in entries {
       let row = rows[entry.id] ?? {
         let row = Row(app: app, entry: entry)
+        row.take(shown, colors: colors)
         list.addSubview(row)
         rows[entry.id] = row
         return row
@@ -419,10 +488,21 @@ final class TwinDownloadsSide: NSView {
     private var undoTip: TwinToolTip?
     private var cancelTip: TwinToolTip?
     private var detailTip: TwinToolTip?
+    /// The download as its side view's observation last stored it, and the palette's colours.
+    private var shown: EntryShown
+    private var colors = TwinPaletteColors()
+
+    func take(_ shown: EntryShown, colors: TwinPaletteColors) {
+      guard shown != self.shown || colors != self.colors else { return }
+      self.shown = shown
+      self.colors = colors
+      needsLayout = true
+    }
 
     init(app: AppState, entry: DownloadEntry) {
       self.app = app
       self.entry = entry
+      shown = EntryShown(entry)
       super.init(frame: .zero)
       wantsLayer = true
       layer?.cornerRadius = 5
@@ -462,8 +542,8 @@ final class TwinDownloadsSide: NSView {
 
     override var isFlipped: Bool { true }
 
-    private var isPDF: Bool { entry.destination?.pathExtension.lowercased() == "pdf" }
-    private var showsBar: Bool { entry.state == .inProgress && entry.danger == .none }
+    private var isPDF: Bool { shown.isPDF }
+    private var showsBar: Bool { shown.showsBar }
 
     func height(width: CGFloat) -> CGFloat {
       layoutRow(width: width, apply: false)
@@ -483,21 +563,21 @@ final class TwinDownloadsSide: NSView {
     @discardableResult
     private func layoutRow(width: CGFloat, apply: Bool) -> CGFloat {
       let appearance = effectiveAppearance
-      let accent = app.palette.accent
-      if apply { layer?.backgroundColor = app.palette.background.highlighted(.low).cgColor(in: appearance) }
+      let accent = colors.accent
+      if apply { layer?.backgroundColor = colors.background.highlighted(.low).cgColor(in: appearance) }
       // The trailing buttons.
       var trailing: [NSButton] = []
       openButton.isHidden = true; undo.isHidden = true; keep.isHidden = true; cancel.isHidden = true
-      if entry.state == .completed {
-        if entry.tidied != nil { undo.isHidden = false; button(undo, "Undo", color: .secondaryLabelColor); trailing.append(undo) }
+      if shown.state == .completed {
+        if shown.tidied != nil { undo.isHidden = false; button(undo, "Undo", color: .secondaryLabelColor); trailing.append(undo) }
         openButton.isHidden = false
         button(openButton, isPDF ? "Open" : "Show", color: hovering ? accent : .secondaryLabelColor)
         trailing.append(openButton)
-      } else if entry.isActive {
-        if entry.danger != .none { keep.isHidden = false; button(keep, "Keep", color: hovering ? accent : .secondaryLabelColor); trailing.append(keep) }
+      } else if shown.isActive {
+        if shown.danger != .none { keep.isHidden = false; button(keep, "Keep", color: hovering ? accent : .secondaryLabelColor); trailing.append(keep) }
         cancel.isHidden = false
-        cancel.alphaValue = hovering || entry.danger != .none ? 1 : 0
-        cancel.setAccessibilityLabel(entry.danger != .none ? "Delete" : "Cancel download")
+        cancel.alphaValue = hovering || shown.danger != .none ? 1 : 0
+        cancel.setAccessibilityLabel(shown.danger != .none ? "Delete" : "Cancel download")
         trailing.append(cancel)
       }
       let inner = CGRect(x: 10, y: 10, width: max(0, width - 20), height: 0)
@@ -512,24 +592,24 @@ final class TwinDownloadsSide: NSView {
       // The icon and the two lines.
       let textX = inner.minX + 40 + 10
       let textWidth = max(0, end - textX)
-      let nameText = NSMutableAttributedString(string: entry.filename, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium),
+      let nameText = NSMutableAttributedString(string: shown.filename, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium),
                                                                                  .foregroundColor: NSColor.labelColor])
-      if entry.state == .cancelled {
+      if shown.state == .cancelled {
         nameText.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: NSRange(location: 0, length: nameText.length))
       }
       name.setIfChanged(nameText)
       let ns = name.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude))
       var detailText: NSAttributedString
-      if entry.danger != .none, entry.isActive {
-        detailText = NSAttributedString(string: entry.danger == .uncommon ? "Not commonly downloaded" : "May be harmful",
+      if shown.danger != .none, shown.isActive {
+        detailText = NSAttributedString(string: shown.danger == .uncommon ? "Not commonly downloaded" : "May be harmful",
                                         attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.alert])
-      } else if let tidied = entry.tidied {
+      } else if let tidied = shown.tidied {
         detailText = NSAttributedString(string: tidied.original.lastPathComponent, attributes: [
           .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor,
           .strikethroughStyle: NSUnderlineStyle.single.rawValue,
         ])
       } else {
-        detailText = NSAttributedString(string: RelativeTimeCopy.string(for: entry.startedAt),
+        detailText = NSAttributedString(string: RelativeTimeCopy.string(for: startedAt),
                                         attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor])
       }
       detail.setIfChanged(detailText)
@@ -541,7 +621,7 @@ final class TwinDownloadsSide: NSView {
       height += 10
       guard apply else { return height }
       let rowMid = inner.minY + rowHeight / 2
-      if let path = entry.destination?.path {
+      if let path = shown.destination?.path {
         icon.image = NSWorkspace.shared.icon(forFile: path)
         icon.contentTintColor = nil
       } else {
@@ -559,12 +639,15 @@ final class TwinDownloadsSide: NSView {
       if showsBar {
         let y = inner.minY + rowHeight + 8
         track.frame = CGRect(x: inner.minX, y: y, width: inner.width, height: 3)
-        track.backgroundColor = app.palette.background.cgColor(in: appearance)
-        bar.frame = CGRect(x: inner.minX, y: y, width: inner.width * max(0, min(1, entry.progress)), height: 3)
+        track.backgroundColor = colors.background.cgColor(in: appearance)
+        bar.frame = CGRect(x: inner.minX, y: y, width: inner.width * max(0, min(1, shown.progress)), height: 3)
         bar.backgroundColor = accent.cgColor(in: appearance)
       }
       return height
     }
+
+    /// When it started (a `let`: nothing to observe).
+    private var startedAt: Date { entry.startedAt }
 
     @objc private func openOrShow() {
       guard entry.state == .completed else { return }
