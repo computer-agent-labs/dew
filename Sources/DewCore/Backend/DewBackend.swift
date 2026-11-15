@@ -56,7 +56,11 @@ public final class DewBackend {
                            defaults: self.accountDefaults)
   }
 
+  /// `start` ran (E2E: at a launch, after the window's first frame).
+  @ObservationIgnored public private(set) var isStarted = false
+
   public func start() {
+    isStarted = true
     account.start()
     // Signed out: the list was the account's.
     let signedOut = account.onSignedOut

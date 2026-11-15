@@ -32,12 +32,15 @@ final class RootHostingView<Content: View>: NSHostingView<Content> {
   override func layout() {
     let t0 = CACurrentMediaTime()
     super.layout()
+    let ms = (CACurrentMediaTime() - t0) * 1000
     SidebarCellCounters.rootLayouts += 1
-    SidebarCellCounters.rootLayoutMs += (CACurrentMediaTime() - t0) * 1000
-    SwitchCost.add("layout.root", ms: (CACurrentMediaTime() - t0) * 1000)
+    SidebarCellCounters.rootLayoutMs += ms
+    SwitchCost.add("layout.root", ms: ms)
     LaunchMarks.rootLaidOut()
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
-    (window as? MainWindow)?.noteShellLayout()
+    let main = window as? MainWindow
+    main?.noteRootLayoutToFirstFrame(size: bounds.size, ms: ms)
+    main?.noteShellLayout()
   }
 
   /// While the shell moves, the answer SwiftUI last gave: AppKit asks on every frame (rebuilding the window's drag regions,

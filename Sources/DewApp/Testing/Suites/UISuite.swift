@@ -955,6 +955,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: First click into the page after a reload / command bar / modal (UIFirstClickTests.swift)
       addFirstClickTests(s)
 
+      // MARK: The window's drag regions at rest (UIDragRegionTests.swift)
+      addDragRegionTests(s)
+
       // MARK: Sidebar row animations (UISidebarAnimationTests.swift)
       addSidebarAnimationTests(s)
 
@@ -1167,6 +1170,12 @@ final class UISuites: E2ESuiteProvider {
       addAppletsTests(s)
       // MARK: More windows on one session (UIWindowsTests.swift)
       addWindowsTests(s)
+      // MARK: A window takes its frame before its content is laid out (UILaunchFrameTests.swift)
+      addLaunchFrameTests(s)
+      // MARK: Launch work the first picture doesn't need waits until it's drawn (UILaunchAfterShowTests.swift)
+      addLaunchAfterShowTests(s)
+      // MARK: Background services start after the window's first frame (UILaunchServicesTests.swift)
+      addLaunchServicesTests(s)
       // MARK: A Dock click keeps the window that was in front (UIDockReopenTests.swift)
       addDockReopenTests(s)
       // MARK: A closed window's pages are freed, with their processes (UIClosedWindowMemoryTests.swift)

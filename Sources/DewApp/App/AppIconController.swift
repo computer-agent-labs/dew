@@ -54,18 +54,28 @@ final class AppIconController {
 
   private init() { macDark = Self.macIsDark }
 
-  /// At launch: the Mac's stored pick on the Dock, and from then on follows the Mac's Light or Dark mode.
-  func start(defaults: UserDefaults) {
+  /// At launch: the Mac's stored pick on the Dock, and from then on follows the Mac's Light or Dark mode. The in-app logo
+  /// takes the pick at once (it can be in the window's first picture); the Dock's picture and the mode watch go through
+  /// `dockLater` (at a launch, after the first frame: `LaunchAfterShow.service`).
+  func start(defaults: UserDefaults, dockLater: @MainActor (@escaping () -> Void) -> Void = { $0() }) {
     self.defaults = defaults
     choice = defaults.string(forKey: Self.defaultsKey).flatMap(Choice.init) ?? .dew
-    if appearanceObserver == nil {
-      appearanceObserver = DistributedNotificationCenter.default().addObserver(forName: Notification.Name("AppleInterfaceThemeChangedNotification"),
-                                                                               object: nil, queue: .main) { [weak self] _ in
-        MainActor.assumeIsolated { self?.apply() }
+    macDark = Self.macIsDark
+    DewImage.logoChoice = choice.rawValue
+    dockLater { [weak self] in
+      guard let self else { return }
+      if appearanceObserver == nil {
+        appearanceObserver = DistributedNotificationCenter.default().addObserver(forName: Notification.Name("AppleInterfaceThemeChangedNotification"),
+                                                                                 object: nil, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated { self?.apply() }
+        }
       }
+      apply()
     }
-    apply()
   }
+
+  /// Whether the Dock has the pick and follows the Mac's mode (E2E: after the launch's first frame).
+  var followsMacMode: Bool { appearanceObserver != nil }
 
   func select(_ choice: Choice) {
     self.choice = choice
