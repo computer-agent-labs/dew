@@ -730,11 +730,13 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     switch item.state {
     case .inProgress, .paused:
       if entry.danger != .none {
+        endDownloadProgress(toastID: id)
         if !wasFlagged { downloadFlagged(entry, toastID: id) }
       } else {
-        app.toasts.update(id: id) { $0.progress = entry.progress }
+        showDownloadProgress(entry, toastID: id)
       }
     case .completed:
+      endDownloadProgress(toastID: id)
       app.toasts.dismiss(id: id)
       let isPDF = item.mimeType == "application/pdf" || item.suggestedFilename.lowercased().hasSuffix(".pdf")
       app.toasts.post(Toast(id: id + ".done", title: "Download complete!", text: entry.filename, icon: "arrow.down.circle.fill",
@@ -747,12 +749,72 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
         AppExtras.downloadRename?.downloadFinished(entry, in: app)
       }
     case .failed, .cancelled:
+      endDownloadProgress(toastID: id)
       app.toasts.dismiss(id: id)
       app.toasts.dismiss(id: id + ".danger")
       if case .failed = item.state {
         app.toasts.post(Toast(id: id + ".failed", title: "Can’t download file…", text: item.suggestedFilename, icon: "rays", iconColorRole: .failure))
       }
     }
+  }
+
+  // MARK: Download toast progress
+
+  /// A download's toast takes at most 4 progress updates a second: the engine
+  /// reports every received chunk, many a frame on a fast link, and each write changed the toast stack. A tick within
+  /// 250 ms of the last write waits for one trailing write at the end of that interval, which shows the progress as it is
+  /// then, so a paused or stalled download shows its last progress. Completion, failure and a Safe Browsing flag go
+  /// through at once (`endDownloadProgress`). `DEW_TOASTS_IN_ROOT=1` writes every tick, as before.
+  static let downloadToastInterval: Duration = .milliseconds(250)
+  /// Progress writes to download toasts (perf harness).
+  static var downloadToastWrites = 0
+
+  private struct DownloadToastThrottle {
+    var lastWrite: ContinuousClock.Instant?
+    var trailing: ScheduledWork?
+  }
+
+  private var downloadToastThrottles: [Toast.ID: DownloadToastThrottle] = [:]
+
+  private func showDownloadProgress(_ entry: DownloadEntry, toastID id: Toast.ID) {
+    if AppState.toastsInRoot {
+      writeDownloadProgress(entry, toastID: id)
+      return
+    }
+    let now = ContinuousClock.now
+    var throttle = downloadToastThrottles[id] ?? DownloadToastThrottle()
+    if let last = throttle.lastWrite, now - last < Self.downloadToastInterval {
+      // The trailing write reads the entry's progress when it runs: later ticks in the interval have nothing to add.
+      guard throttle.trailing == nil else { return }
+      throttle.trailing = app.scheduler.schedule(after: Self.downloadToastInterval - (now - last)) { [weak self, weak entry] in
+        guard let self else { return }
+        self.downloadToastThrottles[id]?.trailing = nil
+        self.downloadToastThrottles[id]?.lastWrite = ContinuousClock.now
+        guard let entry, entry.isActive, entry.danger == .none else { return }
+        self.writeDownloadProgress(entry, toastID: id)
+      }
+      downloadToastThrottles[id] = throttle
+      return
+    }
+    // A trailing write the main actor ran late is overtaken by this one: it would write again within the interval.
+    throttle.trailing?.cancel()
+    throttle.trailing = nil
+    throttle.lastWrite = now
+    downloadToastThrottles[id] = throttle
+    writeDownloadProgress(entry, toastID: id)
+  }
+
+  private func writeDownloadProgress(_ entry: DownloadEntry, toastID id: Toast.ID) {
+    let progress = entry.progress
+    // An unchanged progress (a paused download's ticks) leaves the stack alone.
+    guard app.toasts.toasts.first(where: { $0.id == id }).map({ $0.progress != progress }) == true else { return }
+    Self.downloadToastWrites += 1
+    app.toasts.update(id: id) { $0.progress = progress }
+  }
+
+  /// The download's toast is done with progress (finished, failed, cancelled or flagged): no trailing write is left.
+  private func endDownloadProgress(toastID id: Toast.ID) {
+    downloadToastThrottles.removeValue(forKey: id)?.trailing?.cancel()
   }
 
   /// A finished download's file, where it is now: a PDF opens in a page of the current workspace (and keeps its name from
