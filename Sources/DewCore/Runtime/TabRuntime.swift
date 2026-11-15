@@ -178,11 +178,13 @@ public final class TabRuntime {
   /// Shown pages' last pictures, and a freed page's comeback with its own (`PageComebacks`).
   public private(set) lazy var comebacks = PageComebacks(runtime: self)
   private var lastRecordedURL: [UUID: URL] = [:]
-  /// The document and address each page's "loaded" hooks (`onDocumentLoaded`) last ran for (`apply`).
+  /// The document, address and engine load end each page's "loaded" hooks (`onDocumentLoaded`) last ran for (`apply`).
   private var loadedDocuments: [UUID: LoadedDocument] = [:]
   struct LoadedDocument: Equatable {
     var generation: Int
     var url: URL?
+    /// `BrowserState.loadEndCount`: a load that started and ended inside one coalesced engine report is still new.
+    var loadEnds: Int
   }
   /// Same-site navigation: the band keeps the previous page's look until the next page's top has been sampled, for at most
   /// `toolbarHoldDuration` (its background, reported first, would otherwise flash the band on every link of a site whose
@@ -1311,9 +1313,10 @@ public final class TabRuntime {
         recordHistory(for: tab, state: state)
         refreshSiteAccent(for: tab)
         // The "loaded" hooks (notification muting, page tweaks, Dew Agent's reword and language) run when a load ends (a
-        // frame's too), an error goes or the page is loaded at another document or address. A report that changes none
-        // of these (its MIME type, a progress step after the load) ran them all again for the same loaded document.
-        let document = LoadedDocument(generation: live.documentGeneration, url: state.url)
+        // frame's too, even one that started and ended within one engine report: the engine's count of ended loads), an
+        // error goes or the page is loaded at another document or address. A report that changes none of these (its MIME
+        // type, a progress step after the load) ran them all again for the same loaded document.
+        let document = LoadedDocument(generation: live.documentGeneration, url: state.url, loadEnds: state.loadEndCount)
         if phaseBefore != .loaded(nil) || loadedDocuments[tab.id] != document {
           loadedDocuments[tab.id] = document
           onDocumentLoaded?(tab.id)
