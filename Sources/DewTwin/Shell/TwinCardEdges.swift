@@ -12,7 +12,10 @@ import QuartzCore
 ///
 /// No glow, no shadow: its opacity goes to 0 at once, or once a fading glow is out, as today's (the outline sits over the
 /// whole page, and a shadow there is drawn again on every page frame). The glow's shape is given as a path (the ring the
-/// border draws), so the render server never works it out from the layer's pixels in a pass of its own.
+/// border draws), so the render server never works it out from the layer's pixels in a pass of its own: at rest. While
+/// the card's size springs, the path is off and the glow comes from the border's own pixels, so it stays on the border on
+/// every frame (a path can't add onto a running motion as the frame's size does, so a sprung ring sat a fraction of a
+/// point off it mid-spring); the ring is back once the last size motion is over.
 @MainActor
 final class TwinCardEdges {
   let layer = TwinStillLayer()
@@ -21,6 +24,10 @@ final class TwinCardEdges {
   private var glowGeneration = 0
   /// The typing look's own springs.
   private static let lookKeys = ["borderColor", "borderWidth", "shadowColor", "shadowPath"].map { "twin.edges.\($0)" }
+  /// When the last size motion of the layer ends (`systemUptime`), while one runs: the glow has no path till then.
+  private var sizeMotionEnds: TimeInterval?
+  /// Bumped on every size motion: only the last one's end puts the ring back.
+  private var sizeGeneration = 0
 
   init() {
     layer.cornerCurve = WindowCorners.layerCurve
@@ -33,11 +40,39 @@ final class TwinCardEdges {
   }
 
   func place(_ frame: CGRect, animation: Animation?) {
+    let resized = layer.bounds.size != frame.size
     TwinLayerMotion.set(layer, frame: frame, animation: animation)
-    // The glow's ring follows the size on the same curve (an outline only: the fill casts none).
-    guard let look, !look.filled else { return }
-    TwinLayerMotion.replace(layer, "shadowPath", to: Self.ring(in: layer.bounds, lineWidth: look.lineWidth, radius: look.cornerRadius),
-                            animation: layer.shadowOpacity > 0 ? animation : nil)
+    // The glow follows the size (an outline only: the fill casts none).
+    guard resized, let look, !look.filled else { return }
+    sizeGeneration &+= 1
+    guard let animation, AnimationPolicy.app.enabled else {
+      // At once (any size motion stopped with it): the ring at the new size.
+      sizeMotionEnds = nil
+      setRing(look)
+      return
+    }
+    // Moving: no path till the motion (and any still running under it, which it adds onto) is over.
+    let now = ProcessInfo.processInfo.systemUptime
+    let ends = max(sizeMotionEnds ?? now, now + animation.duration)
+    sizeMotionEnds = ends
+    layer.removeAnimation(forKey: "twin.edges.shadowPath")
+    layer.shadowPath = nil
+    let generation = sizeGeneration
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(ends - now))
+      guard let self, self.sizeGeneration == generation, let look = self.look, !look.filled else { return }
+      self.sizeMotionEnds = nil
+      self.setRing(look)
+    }
+  }
+
+  /// Whether a size motion runs (the glow draws from the border's pixels till it ends).
+  private var sizeMoves: Bool { sizeMotionEnds.map { ProcessInfo.processInfo.systemUptime < $0 } ?? false }
+
+  /// The glow's ring at the layer's size, at once.
+  private func setRing(_ look: PeekCardEdgesView.Look) {
+    layer.removeAnimation(forKey: "twin.edges.shadowPath")
+    layer.shadowPath = Self.ring(in: layer.bounds, lineWidth: look.lineWidth, radius: look.cornerRadius)
   }
 
   func show(_ new: PeekCardEdgesView.Look) {
@@ -69,8 +104,8 @@ final class TwinCardEdges {
       if old.color != new.color { ease("borderColor", from: shown.borderColor, to: new.color) }
       if old.lineWidth != new.lineWidth {
         ease("borderWidth", from: shown.borderWidth, to: new.lineWidth)
-        // The glow's ring widens or narrows with the border.
-        if let from = shown.shadowPath { ease("shadowPath", from: from, to: ring) }
+        // The glow's ring widens or narrows with the border (while the size moves it has none: the border's pixels are it).
+        if !sizeMoves, let from = shown.shadowPath { ease("shadowPath", from: from, to: ring) }
       }
       if old.glow != new.glow {
         ease("shadowColor", from: shown.shadowColor, to: new.glow)
@@ -82,7 +117,7 @@ final class TwinCardEdges {
     layer.borderWidth = new.lineWidth
     PeekCardEdgesView.lastOutlineWidth = new.lineWidth
     layer.shadowColor = new.glow
-    layer.shadowPath = ring
+    layer.shadowPath = sizeMoves ? nil : ring
     // No glow: no shadow pass at all, once a fading one is out.
     layer.shadowOpacity = new.glow.alpha > 0 || glowFades ? 1 : 0
     if glowFades, new.glow.alpha == 0 {
