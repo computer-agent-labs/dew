@@ -30,6 +30,7 @@ final class TwinTopBar: NSView {
   private var leavingTitles: [(view: NSView, fade: TwinOpacityTransition)] = []
   private var geometry: ShellGeometry?
   private var observation: TwinObservation?
+  private var tintObservation: TwinObservation?
   /// The buttons' tooltips (TopBarView's `dewToolTip`s).
   private var toolTips: [TwinToolTip] = []
   /// The window's drag surface, double-click zoom and "Always show top bar" menu (`TopBarWindowChrome`), under each
@@ -75,10 +76,10 @@ final class TwinTopBar: NSView {
     for view in [leftChrome, lights, sidebarToggle, lazySearch] as [NSView] { leftSegment.addSubview(view) }
     for view in [mainChrome, rightChrome, mainPill, sidePill, focusMode, dewAgent, downloads, splitScreen] as [NSView] { mainSegment.addSubview(view) }
     // A card narrower than its row cuts the row off (`.frame(minWidth: 0, maxWidth: .infinity).clipped()`) rather than
-    // drawing past it, over the stoplights or the right-hand buttons.
+    // drawing past it, over the stoplights or the right-hand buttons: each pill lays out at least its minimum wide and is
+    // cut at its row's edge (`rowClip`, set in layout). Its minimum changing (reload on hover) lays the row out again.
     for pill in [mainPill, sidePill] {
-      pill.clipsToBounds = true
-      pill.layer?.masksToBounds = true
+      pill.onMinimumWidthChange = { [weak self] in self?.needsLayout = true }
     }
     // The side row comes in with split screen (`.transition(.opacity)`).
     sidePill.isHidden = true
@@ -115,10 +116,15 @@ final class TwinTopBar: NSView {
     dewAgent.action = { [weak app] in app?.commandSystem?.env.run(.toggleAssistant) }
     splitScreen.action = { [weak app] in app?.toggleSplitScreen() }
     shown = readShown()
+    tints = readTints()
     laidFullScreen = shown.fullScreen
     observation = TwinObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
       self.shown = self.readShown()
+      // The bands' tints as they are now too, so this layout (full screen's glide) has them as one pass did before
+      // they had their own observation; that one then finds nothing new.
+      self.tints = self.readTints()
+      self.tintObservation?.resync()
       self.updateRows()
       // `.animationWrapper(.fastSnap, value: app.isFullScreen)` (the strip's and the left segment's): full screen taking the
       // stoplights away or bringing them back, the buttons after them and the page's row glide (TwinPanelHeader's too).
@@ -128,6 +134,14 @@ final class TwinTopBar: NSView {
       self.needsLayout = true
       self.layoutSubtreeIfNeeded()
       self.layoutMotion = nil
+    })
+    // The bands' tints in their own observation: a page's load phase (read for its error) flips loading <-> loaded at
+    // every load start and end, iframes' too, and each read the whole strip again; now it re-reads only the tints, and
+    // those from `tintMemo` while the page's look is the same.
+    tintObservation = TwinObservation(value: { [weak self] in self?.readTints() ?? Tints() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.tints = self.readTints()
+      self.needsLayout = true
     })
     split = readSplit()
     splitObservation = TwinObservation(value: { [weak self] in self?.readSplit() ?? false }, changed: { [weak self] _ in
@@ -232,11 +246,6 @@ final class TwinTopBar: NSView {
   private struct Shown: Equatable {
     var fullScreen = false
     var focusMode = false
-    /// The bands' ink and colour scheme (`PaneToolbarTint`; a page's load state only as its error).
-    var mainInk: ToolbarInk?
-    var mainScheme: ColorScheme?
-    var sideInk: ToolbarInk?
-    var sideScheme: ColorScheme?
     var alwaysShowTopBar = true
     /// A Peek shows: the page's row and the right-hand buttons hide at once and take no clicks.
     var peek = false
@@ -260,17 +269,60 @@ final class TwinTopBar: NSView {
 
   private var shown = Shown()
 
+  /// The bands' ink and colour scheme (`PaneToolbarTint`; a page's load state only as its error), read by
+  /// `tintObservation` apart from `Shown`. `layout()` reads only this and `shown`.
+  private struct Tints: Equatable {
+    var mainInk: ToolbarInk?
+    var mainScheme: ColorScheme?
+    var sideInk: ToolbarInk?
+    var sideScheme: ColorScheme?
+  }
+
+  private var tints = Tints()
+
+  /// A band's tint made from a page's look (`PaneToolbarTint(tab:palette:)`'s `toolbarAppearance` branch), and that look.
+  private struct TintMemo {
+    var appearance: ToolbarAppearance
+    var tint: PaneToolbarTint
+  }
+
+  private var mainTintMemo: TintMemo?
+  private var sideTintMemo: TintMemo?
+
+  /// The bands' tints, read (and so observed by `tintObservation`). Equal to `PaneToolbarTint.main` / `.side`.
+  private func readTints() -> Tints {
+    let palette = app.palette
+    let band = TwinMeasure.split == "band"
+    let main = Self.tint(page: band ? nil : app.displayedPrimaryTab, palette: palette, memo: &mainTintMemo) {
+      PaneToolbarTint.main(app, palette: palette)
+    }
+    let sidePage = !band && PaneToolbarTint.sideShowsPage(app) ? app.displayedSecondaryTab : nil
+    let side = Self.tint(page: sidePage, palette: palette, memo: &sideTintMemo) {
+      PaneToolbarTint.side(app, palette: palette)
+    }
+    return Tints(mainInk: main.ink, mainScheme: main.colorScheme, sideInk: side.ink, sideScheme: side.colorScheme)
+  }
+
+  /// `build()`, or the tint it last made for the same look: a page's band whose tint comes from its look
+  /// (`PaneToolbarTint(tab:palette:)`: not private, not a native page, not in a mini-window, no error, colours in) is made
+  /// from that look alone, so the same look makes the same tint, and its `ToolbarInk` (9 samples along a gradient) isn't
+  /// worked out again at each load start and end. It reads what `PaneToolbarTint(tab:palette:)` reads to get there, so the
+  /// observation is told of the same changes. Every other band (or `page` nil: none, or the frame's) is built each time.
+  private static func tint(page: BrowserTab?, palette: Palette, memo: inout TintMemo?, build: () -> PaneToolbarTint) -> PaneToolbarTint {
+    guard !palette.incognito, let page, !page.isNativePage else { return build() }
+    let live = page.liveState
+    guard live.miniWindowID == nil, live.loadPhase.error == nil, let appearance = live.toolbarAppearance else { return build() }
+    if let memo, memo.appearance == appearance { return memo.tint }
+    let tint = build()
+    memo = TintMemo(appearance: appearance, tint: tint)
+    return tint
+  }
+
   /// What the strip shows, read (and so observed by `observation`).
   private func readShown() -> Shown {
     var s = Shown()
     s.fullScreen = app.isFullScreen
     s.focusMode = app.focus.focusMode
-    let mainTint = PaneToolbarTint.main(app, palette: app.palette)
-    s.mainInk = mainTint.ink
-    s.mainScheme = mainTint.colorScheme
-    let sideTint = PaneToolbarTint.side(app, palette: app.palette)
-    s.sideInk = sideTint.ink
-    s.sideScheme = sideTint.colorScheme
     s.alwaysShowTopBar = !app.preferences.enableAutoHideTopBar
     s.peek = ModalLayerTwin.peekShown(app)
     s.dewAgentActive = app.rightPanel.showing && app.rightPanel.sideViewType == .assistant
@@ -441,12 +493,13 @@ final class TwinTopBar: NSView {
     super.layout()
     guard let geometry else { return }
     let s = shown
+    let t = tints
     let rowTop = Self.rowTop(geometry)
     let rowHeight = Metrics.topBarRowHeight
-    let mainInk = s.mainInk
+    let mainInk = t.mainInk
     // `.toolbarBand(tint)`: the controls on a card's band take its colour scheme (nil: the window's), so a light page's
     // band in the Dark theme has dark ink, as today's (drawn in the window's appearance it was white on white).
-    let mainLook = s.mainScheme?.appearance
+    let mainLook = t.mainScheme?.appearance
     let sidebarVisible = geometry.topBarLeftSegmentWidth != nil
 
     leftSegment.frame = bounds
@@ -535,8 +588,8 @@ final class TwinTopBar: NSView {
     let showsMain = !s.peek
     mainChrome.isHidden = !showsMain
     rightChrome.isHidden = !showsMain
-    let sideInk = s.sideInk
-    let sideLook = s.sideScheme?.appearance
+    let sideInk = t.sideInk
+    let sideLook = t.sideScheme?.appearance
     let onSide = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
     let rightInk = onSide ? sideInk : mainInk
     let rightLook = onSide ? sideLook : mainLook
@@ -602,6 +655,10 @@ final class TwinTopBar: NSView {
     if showsMain && split {
       let start = geometry.mainCard.maxX - geometry.topBar.minX + ShellGeometry.handleColumn + Self.cardInset
       let frame = CGRect(x: start, y: rowTop, width: max(0, right - 30 - start), height: rowHeight)
+      // The side row's group: its frame is its clip; the pill in it lays out at least its minimum wide from the leading
+      // edge (cut at the row's height: the group's frame is the row's).
+      let pillFrame = CGRect(x: start, y: rowTop, width: max(frame.width, sidePill.minimumWidth), height: rowHeight)
+      sidePill.rowClip = CGRect(x: 0, y: 0, width: frame.width, height: rowHeight)
       // Coming in, at its place at once (only its fade runs).
       if sideTab == nil, let view = extensionTitle?.view {
         Self.look(view, sideLook)
@@ -610,10 +667,10 @@ final class TwinTopBar: NSView {
       sidePill.ink = sideInk
       Self.look(sidePill, sideLook)
       if sideArriving {
-        TwinLayerMotion.set(sidePill, frame: frame, animation: nil)
+        TwinLayerMotion.set(sidePill, frame: pillFrame, animation: nil)
         sidePill.needsLayout = true
       } else {
-        put(sidePill, frame)
+        put(sidePill, pillFrame)
       }
     }
     mainPill.isHidden = !showsMain || mainPill.tab == nil
@@ -622,7 +679,15 @@ final class TwinTopBar: NSView {
       let end = split ? geometry.mainCard.maxX - geometry.topBar.minX - Self.cardInset : right - 30
       mainPill.ink = mainInk
       Self.look(mainPill, mainLook)
-      put(mainPill, CGRect(x: start, y: rowTop, width: max(0, end - start), height: rowHeight))
+      // Today's row frame, padding included: from the left segment's end to the right-hand buttons (`HStack(spacing: 0)`),
+      // or in split screen to the main card's edge. A pill that needs more lays out from its leading edge and the row cuts
+      // it there. Up and down, past the row by the smaller of its top and bottom padding (kept symmetric: the pill's
+      // layer may be flipped); nothing in it draws that far.
+      let rowStart = showsLeft ? leftWidth : 0
+      let rowEnd = split ? geometry.mainCard.maxX - geometry.topBar.minX : right
+      let vertical = max(0, min(rowTop, bounds.height - rowTop - rowHeight))
+      mainPill.rowClip = CGRect(x: rowStart - start, y: -vertical, width: max(0, rowEnd - rowStart), height: rowHeight + 2 * vertical)
+      put(mainPill, CGRect(x: start, y: rowTop, width: max(end - start, mainPill.minimumWidth), height: rowHeight))
     }
   }
 }
@@ -911,13 +976,5 @@ extension ShellGeometry.Input {
       rightPanelOverlay: app.rightPanel.showHover,
       edgeToEdge: app.isFullScreen && app.focus.focusMode,
       hasNotch: NSScreen.main?.safeAreaInsets.top ?? 0 > 0)
-  }
-
-  /// `dew ui state`'s shell input (RootView's `shell(of:windowSize:)`, which the twin doesn't compile while it's in
-  /// RootView.swift): the root's own, `twinShell`. Where the twin compiles today's factory, that one wins: it takes no
-  /// defaulted argument.
-  @MainActor
-  static func shell(of app: AppState, windowSize: CGSize, twinRoot: Void = ()) -> ShellGeometry.Input {
-    twinShell(app, size: windowSize)
   }
 }

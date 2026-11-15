@@ -759,7 +759,14 @@ final class TwinTabRow: NSView {
     }
   }
 
-  private var shown = Shown()
+  private var shown = Shown() {
+    // Its tooltips' `rowHovered` reads `shown.hovered`, which their own observations can't follow: told here as it
+    // changes, the title's whole-title reveal and the controls' hints go with the row's hover and come back with it.
+    didSet {
+      guard shown.hovered != oldValue.hovered else { return }
+      for tip in slotTips + actionTips + [titleTip, backAfterTip].compactMap({ $0 }) { tip.rowHoveredChanged() }
+    }
+  }
   /// The depth it draws at: a dragged row in a slot, the slot's (`TabRowCell`'s `isSub`); else the list's.
   private var shownIsSubTab: Bool { shown.slotSubTab ?? isSubTab }
 

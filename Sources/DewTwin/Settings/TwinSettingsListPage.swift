@@ -867,7 +867,7 @@ final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
       versions.contents = g.image
       versions.contentsScale = g.scale
       versions.frame = CGRect(x: r.midX - g.size.width / 2, y: r.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
-      if versionsTip == nil { versionsTip = TwinToolTip(on: versionsHost, app: app) { [DewToolTip("Versions")] } }
+      if versionsTip == nil { versionsTip = TwinToolTip(on: versionsHost, app: app, text: { "Versions" }) }
       versionsHost.frame = r
       end = r.minX - 8
     }

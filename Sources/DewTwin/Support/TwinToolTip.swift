@@ -171,10 +171,12 @@ final class TwinToolTip: NSResponder {
     }
   }
 
-  /// One row, or none for an empty text.
+  /// One row, or none for an empty text (`dewToolTip(_ text:shortcut:side:kind:)`): the only form whose text is also the
+  /// control's VoiceOver help, as today's only text form adds `accessibilityHint`. A rows tooltip (`dewToolTip([…])`) sets
+  /// none, even with one row.
   convenience init(on host: NSView, app: AppState?, text: @escaping () -> String, shortcut: @escaping () -> [String] = { [] },
-                   side: DewToolTipSide = .below) {
-    self.init(on: host, app: app, side: side) {
+                   side: DewToolTipSide = .below, kind: DewToolTipKind = .hint, layer: DewToolTipLayer = .base) {
+    self.init(on: host, app: app, side: side, kind: kind, layer: layer) {
       let title = text()
       return title.isEmpty ? [] : [DewToolTip(title, shortcut: shortcut())]
     }
@@ -229,6 +231,15 @@ final class TwinToolTip: NSResponder {
       droppedByRow = false
       state.hover(true, kind: kind, layer: shownLayer, inLane: inLane, hidden: hiddenWhen?() == true)
     }
+  }
+
+  /// The row's hover changed, for a `rowHovered` that reads what its row kept (the page, folder and divider rows'
+  /// `shown.hovered`), not observable state, so this tooltip's observation can't see it change: the row tells it here
+  /// (`onChange(of: rowHovered)`). The list taking the hover off the row under a still pointer (`SidebarHover.clear()`)
+  /// takes its tooltip away, and the hover coming back to it (`reconcileHover()`) starts its wait again.
+  func rowHoveredChanged() {
+    rowChanged()
+    update()
   }
 
   /// The control went away or was hidden under the pointer.
