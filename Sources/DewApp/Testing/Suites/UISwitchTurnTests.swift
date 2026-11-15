@@ -43,9 +43,11 @@ extension UISuites {
       @MainActor func value(_ browser: any BrowserHandle) async -> String {
         (try? await ctx.js(browser, "document.getElementById('switchkey').value"))?.string ?? ""
       }
-      /// Every key the page got so far.
+      /// Every key the page got so far, but the modifiers pressed alone: ⌘'s own key-down of ⌘↓ reaches the page before
+      /// the switch starts, as it does for a person; a character or an arrow must not.
       @MainActor func keys(_ browser: any BrowserHandle) async -> String {
-        (try? await ctx.js(browser, "JSON.stringify(window.__switchKeys)"))?.string ?? ""
+        let js = "JSON.stringify(window.__switchKeys.filter(k => !['Meta', 'Shift', 'Alt', 'Control'].includes(k)))"
+        return (try? await ctx.js(browser, js))?.string ?? ""
       }
       /// A field being typed in takes ⌘↓ and ⌘↑ (to its end and start): Esc leaves it first, as a person would, so the
       /// switch reaches Dew (Dew moves the page's focus off the field; the page keeps the keyboard).
