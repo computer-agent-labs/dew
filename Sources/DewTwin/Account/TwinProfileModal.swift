@@ -3,11 +3,13 @@ import DewCore
 
 /// `.profileView` ("Account information", Account/AccountModals.swift's `ProfileModalView`, in AppKit): the dialog card with
 /// the name (or the email) as its title, "Signed up on …", the Email row (copyable, how you last signed in), and "Account
-/// settings". Signed out it's today's sign-in modal (not built yet: nil, the stub).
+/// settings". Signed out it's the sign-in modal (`SignInModalView`: `TwinSignInModal`).
 @MainActor
 enum TwinProfileModal {
-  static func view(env: CommandEnvironment, app: AppState) -> NSView? {
-    guard let backend = env.backend, let profile = backend.account.profile, backend.account.isSignedIn else { return nil }
+  static func view(env: CommandEnvironment, app: AppState) -> NSView {
+    guard let backend = env.backend, let profile = backend.account.profile, backend.account.isSignedIn else {
+      return TwinSignInModal(app: app, env: env)
+    }
     let row = TwinAccountInfoRow(app: app, title: "Email", text: profile.email,
                                  subText: profile.signInMethod.map { "last signed in with " + $0.displayName })
     return TwinPromptCard(app: app, title: profile.name.isEmpty ? profile.email : profile.name,
