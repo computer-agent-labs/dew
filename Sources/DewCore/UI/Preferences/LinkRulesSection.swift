@@ -159,9 +159,7 @@ private struct LinkRuleMatchPicker: View {
   @Binding var match: LinkRule.Match
 
   var body: some View {
-    Picker("", selection: $match) {
-      ForEach(LinkRule.Match.allCases, id: \.self) { Text($0.title).tag($0) }
-    }
+    DewPicker(selection: $match, choices: LinkRule.Match.allCases.map { DewChoice($0.title, $0) })
     .labelsHidden()
     .pickerStyle(.menu)
     .frame(width: 105)
@@ -175,14 +173,8 @@ private struct LinkRuleWorkspacePicker: View {
   let paused: WorkspaceSummary?
 
   var body: some View {
-    Picker("", selection: $selection) {
-      ForEach(choices) { workspace in
-        Text(IconText.titleWithIcon(workspace)).tag(Optional(workspace.id))
-      }
-      if let paused {
-        Text("\(IconText.titleWithIcon(paused)) (archived)").tag(Optional(paused.id))
-      }
-    }
+    DewPicker(selection: $selection, choices: choices.map { DewChoice(IconText.titleWithIcon($0), Optional($0.id)) }
+                + [paused].compactMap { $0 }.map { DewChoice("\(IconText.titleWithIcon($0)) (archived)", Optional($0.id)) })
     .labelsHidden()
     .pickerStyle(.menu)
     .frame(width: 170)

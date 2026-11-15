@@ -83,7 +83,13 @@ public final class RightPanelState {
       if !changingExtensionSidePanel, case .modal(.extensionSidePanel(let id)) = oldValue, sideViewType != oldValue {
         extensionSidePanelLeft(id)
       }
-      if sideViewType != oldValue { leftSideView = (oldValue, Date()) }
+      if sideViewType != oldValue {
+        let left = oldValue
+        leftSideView = (left, Date())
+        Task { @MainActor [weak self] in
+          if let self, self.leftSideView?.type == left { self.leftSideView = (left, Date()) }
+        }
+      }
       if persists { ShellDefaults.set(persistedSideViewType.rawValue, defaults, DefaultsKey.sideViewType) }
       fitToWindow()
     }
@@ -198,12 +204,19 @@ public final class RightPanelState {
   public var isShowingOrOpening: Bool { showing || pendingOpen != nil }
 
   /// When the panel last closed (or an open was called off): its content still draws while the card shrinks, so what
-  /// it showed is held a moment longer (`DewAgentChatController.quotesReading`).
+  /// it showed is held a moment longer (`DewAgentChatController.quotesReading`). Stamped again once the main thread is
+  /// free: after a stall, the card only starts shrinking then, so the hold counts from when it's drawn.
   @ObservationIgnored public private(set) var closedAt: Date?
 
   /// The side view the panel last switched away from, and when: the old one fades out under the new one, so what it
-  /// showed is held a moment longer too.
+  /// showed is held a moment longer too. Stamped again once the main thread is free, as `closedAt`.
   @ObservationIgnored public private(set) var leftSideView: (type: SideViewType, at: Date)?
+
+  /// The panel closed: now, and again once the main thread is free (when the close starts drawing).
+  private func noteClosed() {
+    closedAt = Date()
+    Task { @MainActor [weak self] in self?.closedAt = Date() }
+  }
 
   /// Toggles the requested state, including an open whose delayed width step has not run yet.
   /// Two inputs delivered in one run-loop pass cancel rather than scheduling another open.
@@ -268,7 +281,7 @@ public final class RightPanelState {
     guard showing != newValue else {
       if wasOpening && !newValue {
         contentWidth = storedWidth
-        closedAt = Date()
+        noteClosed()
       }
       return
     }
@@ -283,7 +296,7 @@ public final class RightPanelState {
     } else {
       applyWidth(0, updatesContent: false)
       contentCollapsePending = true
-      closedAt = Date()
+      noteClosed()
     }
   }
 

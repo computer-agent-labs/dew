@@ -2,10 +2,10 @@ import AppKit
 import DewCore
 
 /// The All workspaces tile (Sidebar/SidebarView.swift's `AllWorkspacesButton`, in AppKit): the workspace column's last
-/// tile, or (`compact`, the workspace row's size: its tiles' 28 pt cell) the sidebar's bottom-left corner with the workspace
-/// row on. A click opens the Workspaces sheet (`showAllWorkspaces`). Quiet at rest as "+" is (the box at 50 %); on the
+/// tile, or (`compact`, a quarter bigger than the workspace row's 28 pt cells: `SidebarCornerButton`) the sidebar's
+/// bottom-left corner with the workspace row on. A click opens the Workspaces sheet (`showAllWorkspaces`). Quiet at rest as "+" is (the box at 50 %); on the
 /// frame's hover chip under the pointer (not during a drag) and while the sheet is up in this window (the key one), the
-/// box at full ink with its lid up (`TwinClutterBoxGlyph`, 20 pt compact, else 22). The press bounce of a workspace tile,
+/// box at full ink with its lid up (`TwinClutterBoxGlyph`, 25 pt compact, else 22). The press bounce of a workspace tile,
 /// the pointing hand, "All workspaces" with its keys in a tooltip on its right.
 @MainActor
 final class TwinAllWorkspacesButton: NSView {
@@ -28,8 +28,8 @@ final class TwinAllWorkspacesButton: NSView {
   }
   private var shown = Shown()
 
-  /// Its square: the row's 28 pt cell (`compact`), else a workspace tile's 38 pt.
-  var side: CGFloat { compact ? WorkspaceRowSlots.cell : Metrics.workspaceTileSize }
+  /// Its square: the corner's 35 pt (`compact`, `SidebarCornerButton.cell`), else a workspace tile's 38 pt.
+  var side: CGFloat { compact ? SidebarCornerButton.cell : Metrics.workspaceTileSize }
 
   init(app: AppState, compact: Bool) {
     self.app = app
@@ -73,11 +73,11 @@ final class TwinAllWorkspacesButton: NSView {
     let appearance = effectiveAppearance
     let lit = (hovering && !shown.dragging) || shown.isOpen
     chip.frame = bounds
-    chip.path = TwinShapes.continuous(bounds, radius: compact ? WorkspaceRowSlots.cellRadius : 10)
+    chip.path = TwinShapes.continuous(bounds, radius: compact ? SidebarCornerButton.radius : 10)
     chip.fillColor = shown.frameHighlight.cgColor(in: appearance)
     chip.opacity = lit ? 1 : 0
     // A box stuffed with pages, its lid up on the pile: lit, the lid lifts and the pages hop.
-    let size: CGFloat = compact ? 20 : 22
+    let size: CGFloat = compact ? 20 * SidebarCornerButton.scale : 22
     glyph.place(CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size),
                 color: .secondaryLabelColor, appearance: appearance)
     glyph.layer.opacity = lit ? 1 : 0.5

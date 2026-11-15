@@ -11,7 +11,9 @@ import DewCore
 /// workspace with that page, as the row's "+" did (`TabDropResolver.dropOnNewWorkspaceButton`). The column (Classic sidebar
 /// on) keeps its own "+" and has no corner button.
 ///
-/// Shown in every row-mode window with a workspace, a window on a fresh quick workspace too.
+/// Shown in every row-mode window with a workspace, a window on a fresh quick workspace too. A quarter bigger than the
+/// row's cells (`SidebarCornerButton`, 2026-11-15); the pointing hand stays over it while its menu is open (today's
+/// `HeldPointingHand`: the popover's window taking the keyboard put the arrow back under a pointer still on the "×").
 @MainActor
 final class SidebarCreateButton: NSView, NSPopoverDelegate {
   private let app: AppState
@@ -22,8 +24,12 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
   private var observation: TwinObservation?
   private var popover: NSPopover?
   private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
-  /// The menu is out (`SidebarCreateMenuModel.isOpen`).
-  private(set) var isOpen = false
+  /// The menu is out (`SidebarCreateMenuModel.isOpen`). Opening or closing under the pointer puts the hand back
+  /// (`HeldPointingHand`'s `trigger`).
+  private(set) var isOpen = false { didSet { if isOpen != oldValue { reassertHand() } } }
+  /// Any window taking the keyboard (the popover's as it shows, this one's back as it goes) resets the pointer: the hand
+  /// goes back on. Added while the view is in a window, removed as it leaves it.
+  private var keyObserver: NSObjectProtocol?
   /// When AppKit last closed it from outside (a click maybe on this "×"): that click doesn't open it again.
   private var closedAt: Date?
   /// What was picked and waits for the popover to go.
@@ -110,19 +116,21 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     let targeted = shown.targeted
     let lit = open || targeted || (hovering && !shown.dragging)
     let fade = shownLit == nil || shownLit == lit ? nil : AnimationPolicy.app(.easeOut(duration: 0.12))
-    let turn = shownOpen == nil || shownOpen == open ? nil : AnimationPolicy.app(.spring(response: 0.3, dampingFraction: 0.72))
+    // "+" to "×" with a small overshoot (2026-11-15).
+    let turn = shownOpen == nil || shownOpen == open ? nil : AnimationPolicy.app(.spring(response: 0.42, dampingFraction: 0.62))
     shownLit = lit
     shownOpen = open
-    let cell = CGRect(x: (bounds.width - WorkspaceRowSlots.cell) / 2, y: (bounds.height - WorkspaceRowSlots.cell) / 2,
-                      width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
+    let side = SidebarCornerButton.cell
+    let cell = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
     chip.frame = bounds
-    chip.path = TwinShapes.continuous(cell, radius: WorkspaceRowSlots.cellRadius)
+    chip.path = TwinShapes.continuous(cell, radius: SidebarCornerButton.radius)
     chip.fillColor = shown.frameHighlight.cgColor(in: appearance)
     TwinLayerMotion.set(chip, "opacity", to: lit ? 1 : 0, animation: fade)
-    // "+" at 14 pt: semibold while open or a page is over it, else medium; the accent's complement under a page, primary
-    // open, else secondary; half ink at rest.
+    // "+" at 14 pt a quarter up (17.5): semibold while open or a page is over it, else medium; the accent's complement
+    // under a page, primary open, else secondary; half ink at rest.
     let ink: NSColor = targeted ? shown.accentComplement : open ? .labelColor : .secondaryLabelColor
-    if let image = TwinSymbols.image("plus", pointSize: 14, weight: open || targeted ? .semibold : .medium, color: ink,
+    if let image = TwinSymbols.image("plus", pointSize: 14 * SidebarCornerButton.scale,
+                                     weight: open || targeted ? .semibold : .medium, color: ink,
                                      appearance: appearance, scale: scale) {
       plus.contents = image.image
       plus.contentsScale = image.scale
@@ -156,11 +164,17 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    keyObserver.map(NotificationCenter.default.removeObserver)
+    keyObserver = nil
     if window == nil {
       close()
       unregisterDropFrame()
     } else {
       needsLayout = true
+      keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil,
+                                                           queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.reassertHand() }
+      }
     }
   }
 
@@ -169,13 +183,44 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
-    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                              owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
-  override func mouseEntered(with event: NSEvent) { hovering = true }
-  override func mouseExited(with event: NSEvent) { hovering = false }
+  // The hand in any window, the popover's key or not (`HeldPointingHand`): set as the pointer comes onto or moves over
+  // the button; with the menu open, the arrow as it goes (the hand set here would stay over the sidebar; closed, the
+  // button's own pointer, `TwinPointer.button`, has it).
+  override func mouseEntered(with event: NSEvent) {
+    hovering = true
+    setHand()
+  }
+
+  override func mouseMoved(with event: NSEvent) { setHand() }
+
+  override func mouseExited(with event: NSEvent) {
+    hovering = false
+    if isOpen, !E2EBackground.enabled { NSCursor.arrow.set() }
+  }
+
+  /// Now and a few beats later: the popover's window taking the keyboard (or the browser window taking it back) sets
+  /// the arrow after this view hears the change, and its fade-in can take a moment.
+  private func reassertHand() {
+    for delay in [0.0, 0.05, 0.2, 0.4] {
+      DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.setHand() }
+    }
+  }
+
+  /// Only while the pointer is on the button and nothing (another window, Dew's or not) covers it there. Never in
+  /// hidden-desktop test runs, which don't own the pointer.
+  private func setHand() {
+    guard !E2EBackground.enabled, let window, window.isVisible, !isHiddenOrHasHiddenAncestor,
+          bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)),
+          NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber
+    else { return }
+    NSCursor.pointingHand.set()
+  }
 
   /// Not hovered any more (its sidebar hid under the pointer: a hidden view's area gets no exit).
   func resetHover() { hovering = false }
