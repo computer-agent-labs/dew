@@ -34,7 +34,6 @@ Sources/DewApp/Testing/Suites/UIReportsTests.swift
 Sources/DewApp/Testing/Suites/UISidebarAnimationTests.swift
 Sources/DewApp/Testing/Suites/UISidebarBottomTests.swift
 Sources/DewApp/Testing/Suites/UISidebarDragScrollTests.swift
-Sources/DewApp/Testing/Suites/UISidebarHoverTests.swift
 Sources/DewApp/Testing/Suites/UISidebarSideSectionTests.swift
 Sources/DewApp/Testing/Suites/UISiteDeviceTests.swift
 Sources/DewApp/Testing/Suites/UIToolTipTests.swift
