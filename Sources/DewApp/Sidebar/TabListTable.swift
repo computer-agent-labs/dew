@@ -1163,7 +1163,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private func scrollPart(_ scroll: NSScrollView, of table: NSTableView, by dy: CGFloat) -> CGFloat? {
     let clip = scroll.contentView
     let from = clip.bounds.minY
-    let to = min(max(0, table.frame.height - scroll.frame.height), max(0, from + dy))
+    // The rows' height, not the frame (as `dragScrollParts`): a frame left stale by a tile mid-fade would let a drag
+    // scroll into the fading rows' room. Equal wherever the frame is right.
+    let to = min(max(0, Self.contentHeight(of: table) - scroll.frame.height), max(0, from + dy))
     guard abs(to - from) > 0.01 else { return nil }
     clip.scroll(to: NSPoint(x: clip.bounds.minX, y: to))
     scroll.reflectScrolledClipView(clip)
