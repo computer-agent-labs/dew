@@ -307,6 +307,32 @@ def test_main_ahead_dropped(tmp: Path) -> None:
     expect("a main-ahead-dropped line naming no such drop fails", r, False, "is not a merge the guard reads")
 
 
+def test_main_ahead_dropped_stale_branch(tmp: Path) -> None:
+    # PR 7's line dropped on purpose in m2; a branch that forked before m2 (it still has the line) merges later and
+    # keeps the drop: m2's main-ahead-dropped line covers it. A branch that put the line back after m2 is a new drop.
+    r, head, m2, line = dropped_setup(tmp, "ahead-stale")
+    r.add_ledger(f"main-ahead-dropped: 7 {head[:9]} in {m2[:9]}  # PR 7 closed; its change is kept as the twin's own")
+    branch_from(r, "stale", f"{m2}^1")
+    r.edit_line("lib/b.txt", "b\n", "b stale\n")
+    r.commit_all("stale: b")
+    r.git("checkout", "-q", "twin")
+    r.merge("stale")  # git's clean merge takes the twin's ledger: the drop is kept
+    expect("stale branch: m2's main-ahead-dropped line covers a later merge of a branch forked before m2", r, True,
+           "2 accounted for, 0 not")
+    branch_from(r, "readd", "twin")
+    r.ledger_extra.append(line)
+    r.write_ledger()
+    r.commit_all("readd: PR 7's line back")
+    r.git("checkout", "-q", "twin")
+    r.git("merge", "-q", "--no-ff", "--no-commit", "readd")
+    r.git("checkout", "HEAD", "--", "Config/twin-main-ledger.txt")
+    r.ledger_extra.pop()
+    m4 = r.commit_all("merge readd (the twin's ledger side taken)")
+    r.add_ledger(f"merge-note: {m4[:9]} Config/twin-main-ledger.txt  # the twin's side")
+    expect("stale branch: a branch that put the line back after m2 and loses it again fails", r, False,
+           f"merge {m4[:9]} (merge readd (the twin's ledger side taken)): its Config/twin-main-ledger.txt lacks")
+
+
 def test_main_ahead_dropped_landed(tmp: Path) -> None:
     r, head, _, _ = dropped_setup(tmp, "ahead-landed")
     expect("landed: fails while PR 7 is not in main:", r, False, f"lacks 'main-ahead: 7 {head[:9]}")
@@ -417,7 +443,7 @@ def main() -> int:
         tmp = Path(d)
         for t in (test_clean, test_overwrite, test_conflict_and_note, test_merge_only_edit, test_criss_cross,
                   test_t1_rebase, test_shallow, test_dropped_second_parent, test_main_ahead_dropped,
-                  test_main_ahead_dropped_landed, test_main_ahead_dropped_rebased,
+                  test_main_ahead_dropped_stale_branch, test_main_ahead_dropped_landed, test_main_ahead_dropped_rebased,
                   test_main_ahead_landed_rebased_share, test_main_ahead_dropped_cache):
             t(tmp)
     print(f"{'FAILED: ' + ', '.join(FAILED) if FAILED else 'all passed'}")

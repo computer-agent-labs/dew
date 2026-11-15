@@ -551,7 +551,9 @@ class Ledger:
 # not cover that: it fails until today's ledger has the PR's line back (that head or a newer one holding it), it landed
 # in today's `main:` (its head, or every commit of it by patch: a rebased landing), a `main-ahead-reverted: <PR> <that
 # head> …` line names it, or `main-ahead-dropped: <PR> <head> in <merge>  # why` says it went on purpose (a squashed
-# landing: "# landed as <sha>"). Results (a merge's items and its dropped lines) are cached per merge sha in the clone's
+# landing: "# landed as <sha>"). That line also covers a later merge that drops the same PR head again from a branch
+# that forked before <merge> (it still carries the line; its merge keeps the drop), but not one from a branch that put
+# the line back after <merge>. Results (a merge's items and its dropped lines) are cached per merge sha in the clone's
 # git dir (a merge's content never changes, and neither does whether a head landed in that merge's own `main:`); the
 # cache key carries MERGE_GUARD_VERSION, so a merge cached by an older guard is read again (v4: a rebased landing in
 # the merge's own `main:` is no drop).
@@ -785,6 +787,9 @@ class MergeGuard:
         led = self.ledger
         main = led.header["main"]
         on_purpose = {(pr.lstrip("#"), head, merge): n for n, pr, head, merge in led.main_ahead_dropped}
+        dropped_in: dict[tuple[str, str], list[str]] = {}
+        for pr, head, merge in on_purpose:
+            dropped_in.setdefault((pr, head), []).append(merge)
         used: set[tuple[str, str, str]] = set()
         back = [(pr.lstrip("#"), head) for _, pr, head, _ in led.main_ahead]
         reverted = {(pr.lstrip("#"), old) for _, pr, old, _ in led.main_ahead_reverted}
@@ -794,6 +799,11 @@ class MergeGuard:
                 key = (d["pr"], d["head"], merge)
                 if key in on_purpose:
                     used.add(key)
+                    continue
+                # Dropped on purpose in an earlier merge this one holds; the side that still had the line forked
+                # before that merge (a stale branch, not one that put the line back).
+                if any(m != merge and is_ancestor(m, merge) and not is_ancestor(m, d["parent"])
+                       for m in dropped_in.get((d["pr"], d["head"]), [])):
                     continue
                 if any(p == d["pr"] and self._holds(h, d["head"]) for p, h in back):
                     continue
