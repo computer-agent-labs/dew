@@ -171,6 +171,11 @@ final class TwinExtensionIconButton: NSView {
   private var isTemporary = false
   /// A click on a non-interactive icon (the ghost's).
   var onTap: (() -> Void)?
+  /// `.grayscale(_:)` on the icon (the ghost's 0.8), baked into its picture.
+  var grayscale: CGFloat {
+    get { icon.grayscale }
+    set { icon.grayscale = newValue }
+  }
   private let hover = TwinStillLayer()
   private let icon: TwinExtensionIcon
   private var badge: TwinExtensionBadge?
@@ -605,12 +610,9 @@ final class TwinExtensionGhost: NSView, NSPopoverDelegate {
     button.show(info, isTemporary: false)
     button.onTap = { [weak self] in self?.pinAndOpen() }
     addSubview(button)
-    // `.grayscale(0.8).opacity(0.5)`.
-    layerUsesCoreImageFilters = true
-    if let filter = CIFilter(name: "CIColorControls") {
-      filter.setValue(0.2, forKey: kCIInputSaturationKey)
-      layer?.filters = [filter]
-    }
+    // `.grayscale(0.8).opacity(0.5)`: the grey baked into its icon (the port rule: no Core Image filter at rest); the rest of
+    // the ghost is grey already (its hover fill is primary at 8 %, it has no badge).
+    button.grayscale = 0.8
     alphaValue = 0.5
     E2EViewFramesTwin.tag(self, "extension.newGhost.\(workspaceID.uuidString).\(info.id)")
   }

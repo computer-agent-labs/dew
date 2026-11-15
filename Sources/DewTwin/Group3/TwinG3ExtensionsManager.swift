@@ -954,20 +954,12 @@ final class TwinExtensionsManager: NSView {
   }
 
   /// `LazyVGrid(columns: [.adaptive(minimum: 150, alignment: .top)], spacing: 10)` with 1 pt around it: columns of equal
-  /// width, 8 pt apart, rows 10 pt apart, each row as tall as its tallest tile. Desaturated (20 %) for the disabled zone.
+  /// width, 8 pt apart, rows 10 pt apart, each row as tall as its tallest tile. Desaturated (20 %) for the disabled zone:
+  /// `.grayscale(0.8)` baked into each tile's colours (the port rule: no Core Image filter on a layer at rest).
   final class TileGrid: NSView {
     let tiles: [TwinExtensionManagerTile]
     var desaturated = false {
-      didSet {
-        if desaturated, let filter = CIFilter(name: "CIColorControls") {
-          filter.setValue(0.2, forKey: kCIInputSaturationKey)
-          wantsLayer = true
-          layerUsesCoreImageFilters = true
-          layer?.filters = [filter]
-        } else {
-          layer?.filters = nil
-        }
-      }
+      didSet { for tile in tiles { tile.grayscale = desaturated ? 0.8 : 0 } }
     }
 
     init(_ tiles: [TwinExtensionManagerTile]) {
@@ -1282,6 +1274,14 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
   private var observation: TwinObservation?
   /// Whether it's pinned and the theme's colours, read by `observation` (the port rule: not in `layout()`).
   private var look = Look()
+  /// The Disabled zone's `.grayscale(0.8)`: its icon, its hover fill and "Needs your OK" drawn greyed.
+  var grayscale: CGFloat = 0 {
+    didSet {
+      guard grayscale != oldValue else { return }
+      icon.grayscale = grayscale
+      needsLayout = true
+    }
+  }
 
   private struct Look: Equatable {
     var pinned = false
@@ -1347,7 +1347,9 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = look.background.highlighted(.low).opacity(hovered ? 0.5 : 0).cgColor(in: appearance)
+    let fill = look.background.highlighted(.low).opacity(hovered ? 0.5 : 0)
+    layer?.backgroundColor = TwinG3Grayscale.color(fill, amount: grayscale, appearance: appearance).cgColor(in: appearance)
+    needs.textColor = TwinG3Grayscale.color(.systemOrange, amount: grayscale, appearance: appearance)
     var y: CGFloat = 20
     icon.frame = CGRect(x: (bounds.width - 35) / 2, y: y, width: 35, height: 35)
     // `Spacer(minLength: 0)` between the icon and the name: the name sits at the tile's bottom.
@@ -1395,10 +1397,15 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
     // `.onDrag { NSItemProvider(object: info.id as NSString) }`.
     let item = NSDraggingItem(pasteboardWriter: info.id as NSString)
     let image = NSImage(size: bounds.size)
+    // The dragged picture is the tile in its colours (today's drag preview draws the tile without the zone's grey).
+    let grey = grayscale
+    grayscale = 0
+    layoutSubtreeIfNeeded()
     if let rep = bitmapImageRepForCachingDisplay(in: bounds) {
       cacheDisplay(in: bounds, to: rep)
       image.addRepresentation(rep)
     }
+    grayscale = grey
     item.setDraggingFrame(bounds, contents: image)
     dragBegan?()
     beginDraggingSession(with: [item], event: event, source: self)

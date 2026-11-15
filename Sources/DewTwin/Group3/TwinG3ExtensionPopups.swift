@@ -1,5 +1,4 @@
 import AppKit
-import CoreImage
 import DewCore
 
 /// The extensions' command modals (Modals/CommandModalLayer.swift's cases): the install prompt, an extension's request,
@@ -84,7 +83,18 @@ final class TwinExtensionIcon: NSView {
   /// The icon the extension set for the page (setIcon).
   var image: NSImage? { didSet { needsLayout = true } }
   /// The puzzle piece's colour (`ExtensionPopupIcon`: the accent; else the ink it's drawn in).
-  var fallbackColor: NSColor?
+  var fallbackColor: NSColor? { didSet { if fallbackColor != oldValue { needsLayout = true } } }
+  /// SwiftUI's `.grayscale(_:)` from around it (the new-extension ghost's 0.8, the Disabled zone's 0.8), on top of its own
+  /// approval look; baked into its picture (the port rule: no Core Image filter on a layer at rest).
+  var grayscale: CGFloat = 0 { didSet { if grayscale != oldValue { needsLayout = true } } }
+  /// The last picture greyed for it, and what it was made from.
+  private var baked: (key: Baked, image: CGImage)?
+
+  private struct Baked: Equatable {
+    var source: ObjectIdentifier
+    var amount: CGFloat
+    var pixels: CGSize
+  }
   /// `ExtensionIconImage`: greyed while it needs the person's OK, the puzzle piece at 85 %; off: `ExtensionPopupIcon` (the
   /// piece at the full size, never greyed).
   var showsApproval = true
@@ -99,7 +109,6 @@ final class TwinExtensionIcon: NSView {
     self.size = size
     super.init(frame: .zero)
     wantsLayer = true
-    layerUsesCoreImageFilters = true
     observeAgain()
     for layer in [icon, badge] { layer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()] }
     layer?.addSublayer(icon)
@@ -119,41 +128,91 @@ final class TwinExtensionIcon: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let box = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
     let needsYou = showsApproval && needsApproval
+    // `.grayscale(0.9)` while it needs the person's OK (10 % of the colour left), under what's around it.
+    let amount = 1 - (1 - (needsYou ? 0.9 : 0)) * (1 - min(max(grayscale, 0), 1))
     if let picture = image ?? self.picture {
       // `.resizable().aspectRatio(contentMode: .fit)`, high interpolation.
       let s = picture.size
       let k = min(size / max(s.width, 1), size / max(s.height, 1))
       let fit = CGSize(width: s.width * k, height: s.height * k)
-      icon.contents = picture.layerContents(forContentsScale: scale)
+      var rect = CGRect(origin: .zero, size: CGSize(width: fit.width * scale, height: fit.height * scale))
+      if amount > 0, let source = picture.cgImage(forProposedRect: &rect, context: nil, hints: nil) {
+        icon.contents = greyed(source, id: ObjectIdentifier(picture), amount: amount)
+      } else {
+        icon.contents = picture.layerContents(forContentsScale: scale)
+      }
       icon.contentsScale = scale
       icon.contentsGravity = .resizeAspect
       icon.minificationFilter = .trilinear
       icon.frame = CGRect(x: box.midX - fit.width / 2, y: box.midY - fit.height / 2, width: fit.width, height: fit.height)
     } else if let glyph = TwinSymbols.image("puzzlepiece.extension.fill", pointSize: size * (showsApproval ? 0.85 : 1), weight: .semibold,
                                             color: fallbackColor ?? .labelColor, appearance: appearance, scale: scale) {
-      icon.contents = glyph.image
+      icon.contents = amount > 0 ? greyed(glyph.image, id: ObjectIdentifier(glyph.image), amount: amount) : glyph.image
       icon.contentsScale = glyph.scale
+      icon.contentsGravity = .resize
       icon.frame = CGRect(x: box.midX - glyph.size.width / 2, y: box.midY - glyph.size.height / 2, width: glyph.size.width, height: glyph.size.height)
-    }
-    // `.grayscale(0.9)`: 10 % of the colour left.
-    if needsYou, let filter = CIFilter(name: "CIColorControls") {
-      filter.setValue(0.1, forKey: kCIInputSaturationKey)
-      icon.filters = [filter]
-    } else {
-      icon.filters = nil
     }
     icon.opacity = needsYou ? 0.6 : 1
     badge.isHidden = !needsYou
     if needsYou {
       let side = max(8, (size * 0.5).rounded())
-      if let symbol = NSImage(systemSymbolName: "exclamationmark.circle.fill", accessibilityDescription: nil)?
-        .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.white, .systemOrange])) {
+      if badgeScale != scale, let symbol = Self.approvalBadge {
         badge.contents = symbol.layerContents(forContentsScale: scale)
         badge.contentsScale = scale
         badge.contentsGravity = .resize
+        badgeScale = scale
       }
       badge.frame = CGRect(x: box.maxX - side + side * 0.3, y: box.maxY - side + side * 0.3, width: side, height: side)
     }
+  }
+
+  /// The orange "!" (white on orange), made once (two colours: TwinSymbols draws one).
+  private static let approvalBadge: NSImage? = NSImage(systemSymbolName: "exclamationmark.circle.fill", accessibilityDescription: nil)?
+    .withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [.white, .systemOrange]))
+  private var badgeScale: CGFloat?
+
+  /// `source` greyed by `amount`, made again only when the picture, the amount or its pixels change.
+  private func greyed(_ source: CGImage, id: ObjectIdentifier, amount: CGFloat) -> CGImage {
+    let key = Baked(source: id, amount: amount, pixels: CGSize(width: source.width, height: source.height))
+    if let baked, baked.key == key { return baked.image }
+    let image = TwinG3Grayscale.image(source, amount: amount) ?? source
+    baked = (key, image)
+    return image
+  }
+}
+
+/// SwiftUI's `.grayscale(_:)` baked once instead of a Core Image filter left on a layer (the port rule): each pixel or
+/// colour `amount` of the way to its luminance (Rec. 709 weights, as Core Image's colour controls), alpha kept.
+enum TwinG3Grayscale {
+  static func image(_ source: CGImage, amount: CGFloat) -> CGImage? {
+    let width = source.width, height = source.height
+    guard amount > 0, width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+    guard let data = context.data else { return nil }
+    let count = width * height * 4
+    let pixels = data.bindMemory(to: UInt8.self, capacity: count)
+    let k = Float(min(amount, 1))
+    // Premultiplied channels mix as the straight ones do (the same factor on each).
+    for i in stride(from: 0, to: count, by: 4) {
+      let r = Float(pixels[i]), g = Float(pixels[i + 1]), b = Float(pixels[i + 2])
+      let y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+      pixels[i] = UInt8(min(255, max(0, (r + (y - r) * k).rounded())))
+      pixels[i + 1] = UInt8(min(255, max(0, (g + (y - g) * k).rounded())))
+      pixels[i + 2] = UInt8(min(255, max(0, (b + (y - b) * k).rounded())))
+    }
+    return context.makeImage()
+  }
+
+  static func color(_ color: NSColor, amount: CGFloat, appearance: NSAppearance) -> NSColor {
+    guard amount > 0 else { return color }
+    var resolved = color
+    appearance.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.extendedSRGB) ?? color }
+    let r = resolved.redComponent, g = resolved.greenComponent, b = resolved.blueComponent
+    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    let k = min(amount, 1)
+    return NSColor(red: r + (y - r) * k, green: g + (y - g) * k, blue: b + (y - b) * k, alpha: resolved.alphaComponent)
   }
 }
 
@@ -509,6 +568,17 @@ final class TwinExtensionPopupCard: TwinG3Modal {
   private let side = TwinG3GlyphButton(symbol: "rectangle.rightthird.inset.fill", pointSize: 17)
   private let box = TwinExtensionBrowserBox()
   private var observation: TwinObservation?
+  /// Its session's page and the name and accent it shows, as `sync` read them (the port rule: `layout()` and
+  /// `fittingSize`, which the modal layer's layout asks, read only this).
+  private var shown = Shown()
+
+  private struct Shown: Equatable {
+    /// nil: no live session for it.
+    var contentSize: CGSize?
+    var handleID: BrowserID?
+    var name = ""
+    var accent: NSColor = .accentMain
+  }
 
   init(app: AppState, system: ExtensionsSystem, extensionID: String) {
     self.app = app
@@ -516,7 +586,6 @@ final class TwinExtensionPopupCard: TwinG3Modal {
     self.extensionID = extensionID
     glass = TwinPanelGlass(app: app)
     icon = TwinExtensionIcon(system: system, id: extensionID, size: 30)
-    icon.fallbackColor = app.palette.accent
     icon.showsApproval = false
     super.init(frame: .zero)
     wantsLayer = true
@@ -534,12 +603,7 @@ final class TwinExtensionPopupCard: TwinG3Modal {
     outline.lineWidth = 1
     outline.zPosition = 5
     layer?.addSublayer(outline)
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.system.popup?.contentSize
-      _ = self.system.popup?.handle?.id
-      _ = self.system.model.info(extensionID)?.name
-    }, changed: { [weak self] _ in self?.sync() })
+    observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in self?.sync() })
     sync()
   }
 
@@ -551,15 +615,23 @@ final class TwinExtensionPopupCard: TwinG3Modal {
     return session
   }
 
+  private func readShown() -> Shown {
+    let session = self.session
+    return Shown(contentSize: session?.contentSize, handleID: session?.handle?.id, name: system.model.info(extensionID)?.name ?? "",
+                 accent: app.palette.accent)
+  }
+
   private func sync() {
-    name.stringValue = system.model.info(extensionID)?.name ?? ""
+    shown = readShown()
+    name.stringValue = shown.name
+    icon.fallbackColor = shown.accent
     side.isHidden = system.setSidePopupVisible == nil
     if let handle = session?.handle { box.show(handle, focus: true) } else { box.clear() }
-    isHidden = session == nil
+    isHidden = shown.contentSize == nil
     sizeChanged()
   }
 
-  private var pageSize: CGSize { session?.contentSize ?? .zero }
+  private var pageSize: CGSize { shown.contentSize ?? .zero }
 
   private var headerHeight: CGFloat {
     name.preferredMaxLayoutWidth = 220
@@ -567,7 +639,7 @@ final class TwinExtensionPopupCard: TwinG3Modal {
   }
 
   override var fittingSize: NSSize {
-    guard session != nil else { return .zero }
+    guard shown.contentSize != nil else { return .zero }
     return NSSize(width: pageSize.width + 40, height: 20 + headerHeight + 20 + pageSize.height + 20)
   }
 
@@ -616,11 +688,20 @@ final class TwinExtensionSidePopup: NSView {
   private var shownContentSize: CGSize?
   private var background: NSColor = .staticBackground
 
+  /// What it shows, value-compared: a write of the same size, page or colour lays nothing out.
+  private struct Shown: Equatable {
+    var extensionID: String?
+    var contentSize: CGSize?
+    var handleID: BrowserID?
+    var name = ""
+    var background: NSColor = .staticBackground
+    var accent: NSColor = .accentMain
+  }
+
   init(app: AppState, system: ExtensionsSystem) {
     self.app = app
     self.system = system
     icon = TwinExtensionIcon(system: system, id: "", size: 20)
-    icon.fallbackColor = app.palette.accent
     icon.showsApproval = false
     super.init(frame: .zero)
     wantsLayer = true
@@ -633,15 +714,15 @@ final class TwinExtensionSidePopup: NSView {
     E2EViewFramesTwin.tag(toIcon, "extension.side.backToIcon")
     box.cornerRadius = 8
     for view in [back, name, icon, toIcon, box] as [NSView] { addSubview(view) }
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.system.popup?.placement
-      _ = self.system.popup?.contentSize
-      _ = self.system.popup?.handle?.id
-      _ = self.system.popup.flatMap { self.system.model.info($0.extensionID)?.name }
-      _ = self.app.palette.background
-    }, changed: { [weak self] _ in self?.sync() })
+    observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in self?.sync() })
     sync()
+  }
+
+  private func readShown() -> Shown {
+    let session = self.session
+    return Shown(extensionID: session?.extensionID, contentSize: session?.contentSize, handleID: session?.handle?.id,
+                 name: session.flatMap { system.model.info($0.extensionID)?.name } ?? "", background: app.palette.background,
+                 accent: app.palette.accent)
   }
 
   @available(*, unavailable)
@@ -655,7 +736,9 @@ final class TwinExtensionSidePopup: NSView {
   }
 
   private func sync() {
-    background = app.palette.background
+    let now = readShown()
+    background = now.background
+    icon.fallbackColor = now.accent
     needsLayout = true
     guard let session, let handle = session.handle else {
       shownContentSize = nil
@@ -663,9 +746,9 @@ final class TwinExtensionSidePopup: NSView {
       for view in subviews { view.isHidden = true }
       return
     }
-    shownContentSize = session.contentSize
+    shownContentSize = now.contentSize
     for view in subviews { view.isHidden = false }
-    name.stringValue = system.model.info(session.extensionID)?.name ?? ""
+    name.stringValue = now.name
     icon.id = session.extensionID
     box.show(handle, focus: true)
     needsLayout = true
@@ -762,11 +845,18 @@ final class TwinExtensionSidePanelTitle: NSView {
   private let icon: TwinExtensionIcon
   private let name = twinG3Label("", font: .systemFont(ofSize: 13, weight: .semibold), lines: 1)
   private var observation: TwinObservation?
+  private weak var app: AppState?
+
+  /// The name and the puzzle piece's accent, value-compared.
+  private struct Shown: Equatable {
+    var name = ""
+    var accent: NSColor = .accentMain
+  }
 
   init(app: AppState, system: ExtensionsSystem, extensionID: String) {
     self.system = system
+    self.app = app
     icon = TwinExtensionIcon(system: system, id: extensionID, size: 16)
-    icon.fallbackColor = app.palette.accent
     icon.showsApproval = false
     super.init(frame: .zero)
     addSubview(icon)
@@ -775,10 +865,12 @@ final class TwinExtensionSidePanelTitle: NSView {
     setAccessibilityRole(.group)
     setAccessibilityIdentifier("extension.sidePanel.title")
     E2EViewFramesTwin.tag(self, "extension.sidePanel.title")
-    observation = TwinObservation(read: { [weak self] in _ = self?.system.model.info(extensionID)?.name }, changed: { [weak self] _ in
-      self?.update(extensionID)
-    })
+    observation = TwinObservation(value: { [weak self] in self?.read(extensionID) }, changed: { [weak self] _ in self?.update(extensionID) })
     update(extensionID)
+  }
+
+  private func read(_ id: String) -> Shown {
+    Shown(name: system.model.info(id)?.name ?? "", accent: app?.palette.accent ?? .accentMain)
   }
 
   @available(*, unavailable)
@@ -788,7 +880,9 @@ final class TwinExtensionSidePanelTitle: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
   private func update(_ id: String) {
-    name.stringValue = system.model.info(id)?.name ?? ""
+    let shown = read(id)
+    name.stringValue = shown.name
+    icon.fallbackColor = shown.accent
     setAccessibilityLabel(name.stringValue)
     needsLayout = true
   }
@@ -1121,7 +1215,6 @@ final class TwinExtensionPopoverCard: NSView {
     self.system = system
     self.extensionID = extensionID
     icon = TwinExtensionIcon(system: system, id: extensionID, size: 16)
-    icon.fallbackColor = app.palette.accent
     icon.showsApproval = false
     super.init(frame: .zero)
     wantsLayer = true
@@ -1181,6 +1274,7 @@ final class TwinExtensionPopoverCard: NSView {
   private func takeLook() {
     look = readLook()
     name.stringValue = look.name
+    icon.fallbackColor = look.colors.accent
     toSide.isHidden = !look.canDock
     needsLayout = true
   }
