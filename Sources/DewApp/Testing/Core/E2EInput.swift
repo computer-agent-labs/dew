@@ -175,12 +175,33 @@ final class E2EDragGesture {
 
   private init(window: NSWindow, position: NSPoint) { self.window = window; self.position = position }
 
+  /// Gestures whose button is down: a test that fails, times out or is cancelled between `begin` and `release` never
+  /// lets go, so the runner does after every test (`releaseLeftovers`), and the next test's clicks aren't drags.
+  private static var down: [E2EDragGesture] = []
+
   /// Mouse-down at `point` (after a move there) and a short human hold.
   static func begin(at point: NSPoint, in window: NSWindow, hold: TimeInterval = 0.12, modifiers: NSEvent.ModifierFlags = []) async -> E2EDragGesture {
     await E2EInput.move(to: point, in: window, modifiers: modifiers)
+    let gesture = E2EDragGesture(window: window, position: point)
     if let e = E2EInput.mouseEvent(.leftMouseDown, at: point, in: window, modifiers: modifiers) { E2EInput.dispatch(e) }
+    down.append(gesture)
     await E2EInput.settle(hold)
-    return E2EDragGesture(window: window, position: point)
+    return gesture
+  }
+
+  /// Lets go of every gesture still down (mouse-up where it is, at once). Returns how many there were.
+  @discardableResult
+  static func releaseLeftovers() -> Int {
+    let left = down
+    down = []
+    for g in left where !g.released { g.releaseNow() }
+    return left.count
+  }
+
+  private func releaseNow() {
+    if let e = E2EInput.mouseEvent(.leftMouseUp, at: position, in: window, pressure: 0) { E2EInput.dispatch(e) }
+    released = true
+    Self.down.removeAll { $0 === self }
   }
 
   /// Drags to `target` over `duration` at `hz` (ease-in-out, real-time paced). `onStep` runs after each event.
@@ -210,8 +231,8 @@ final class E2EDragGesture {
   func release(hold: TimeInterval = 0.08) async {
     guard !released else { return }
     await E2EInput.settle(hold)
-    if let e = E2EInput.mouseEvent(.leftMouseUp, at: position, in: window, pressure: 0) { E2EInput.dispatch(e) }
-    released = true
+    guard !released else { return }
+    releaseNow()
     await E2EInput.settle(0.08)
   }
 }
