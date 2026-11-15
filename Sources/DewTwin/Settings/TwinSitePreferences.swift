@@ -297,6 +297,7 @@ final class TwinSitePreferenceRow: NSView {
   private let label = TwinLabel(labelWithString: "")
   private var hovering = false
   private var tracking: NSTrackingArea?
+  private var nameTip: TwinToolTip?
 
   init(app: AppState, host: String, selected: Bool, select: @escaping () -> Void) {
     self.app = app
@@ -317,6 +318,7 @@ final class TwinSitePreferenceRow: NSView {
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
     setAccessibilityLabel(label.stringValue)
+    nameTip = TwinToolTip.reveal(on: label, app: app, text: { [name = label.stringValue] in name }, font: { TwinSettings.titleFont }, side: .trailing)
   }
 
   @available(*, unavailable)
