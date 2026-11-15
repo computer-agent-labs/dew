@@ -654,7 +654,7 @@ final class TwinTabRow: NSView {
       self.dragged = dragged
       dragLit = dragged && app.sidebar.tabDrag?.draggedPosition != nil
       slotSubTab = dragLit ? app.sidebar.tabDrag?.draggedIsSubTab : nil
-      let notLoaded = tab.liveState.loadState == .notLoaded
+      let notLoaded = tab.liveState.loadPhase == .notLoaded
       faviconActive = !app.preferences.onlyColorLoadedTabIcons || highlighted || (!notLoaded && !tab.isNativePage)
       renaming = app.sidebar.renamingTabID == tab.id
       let workspace = tab.workspace

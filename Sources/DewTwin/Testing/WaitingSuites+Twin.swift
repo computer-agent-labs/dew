@@ -10,12 +10,6 @@ extension UISuites {
   func addQuickWorkspaceTests(_ s: E2ESuite) {}
 }
 
-extension CommandTrackSuites {
-  static func commandBarDogfoodTests(_ s: E2ESuite) {}
-}
-
-// The command-bar track's group whose file waits (CommandBarDogfoodSuites: it needs UIAppletsTests' applet fixtures):
-// registered as nothing.
   // Waiting on others' files: UIAgentCursorTests calls UIAgentTests' `settledFrame` and `dewAs` (a SwiftUI file until its
   // agents panel window is split out); UIWindowsTests and UILeftoverPagesTests call UIAppletsTests'
   // `isolatePrivateAppletFixtures` (waiting).

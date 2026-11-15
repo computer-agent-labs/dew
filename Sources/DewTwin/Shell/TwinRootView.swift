@@ -343,11 +343,8 @@ final class TwinRootView: NSView {
     if !sidebarDivider.isHidden {
       sidebarDivider.place(x: geo.sidebar.maxX, top: geo.topBar.maxY, height: bounds.height - geo.topBar.maxY)
     }
-    workspaceSwitcher.frame = bounds
-    workspaceSwitcher.shellMotion = motion
-    workspaceSwitcher.sidebarVisible = geo.input.sidebarVisible
-    step("workspaceSwitcher") { workspaceSwitcher.layoutSubtreeIfNeeded() }
-    workspaceSwitcher.shellMotion = nil
+    // The HUD lays itself out in its own layout(): no nested layout inside Root's.
+    step("workspaceSwitcher") { workspaceSwitcher.place(frame: bounds, sidebarVisible: geo.input.sidebarVisible, motion: motion) }
     step("welcomeCard") { placeWelcomeCard() }
     themePicker.isHidden = presence.showsWelcomeCard
     themePicker.frame = bounds
