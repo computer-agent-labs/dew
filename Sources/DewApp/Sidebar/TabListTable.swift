@@ -1082,7 +1082,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       guard !part.scroll.isHidden, part.scroll.frame.height > 0 else { return nil }
       let top = content.bounds.height - container.convert(NSPoint(x: 0, y: part.scroll.frame.minY), to: nil).y
       let offset = part.scroll.contentView.bounds.minY
-      let end = table.frame.height - part.scroll.frame.height
+      // The rows' height, not the table's frame: a table re-tiled during its rows' fade keeps the fading rows' room until
+      // its next tile (seen in the AppKit twin: Main 38 pt taller than its rows, so it could scroll and the bottom zone
+      // took a page held still on the Side section's New Page button). Where the frame is right (its rows, or the part's
+      // height when shorter) both read the same.
+      let end = Self.contentHeight(of: table) - part.scroll.frame.height
       // The part's top edge is its section's label: its title ("Main", "Side") stuck there or as its first row, else the
       // unit stuck there (the line and the New Page button). Rows that take a page (the Locked
       // section's, the unit under a stuck title) aren't: the zone stays on the title, as it was before the titles stuck.

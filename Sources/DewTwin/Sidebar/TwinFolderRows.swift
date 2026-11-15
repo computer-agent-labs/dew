@@ -452,7 +452,9 @@ final class TwinFolderRow: NSView {
   override func mouseUp(with event: NSEvent) {
     press.up(self)
     defer { mouseDownPoint = nil }
-    guard mouseDownPoint != nil, event.clickCount == 1, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    // Each click of a double-click too, as today's Button fires on both: a double-click leaves it open or closed as it
+    // was (and renames it). Toggled once, a folder renamed open was left closed over its pages.
+    guard mouseDownPoint != nil, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     app.actions.toggleCollapse(folder)
   }
 
