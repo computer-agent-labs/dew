@@ -126,7 +126,7 @@ extension UISuites {
       // 5. An assistive app (VoiceOver) reads the Peek's buttons and its page.
       let read = try await open("VoiceOver")
       let card = w.convertToScreen(read.view.convert(read.view.bounds, to: nil))
-      try await ctx.waitUntil("an assistive app finds the Peek's close button", timeout: 5) { Self.axHasIdentifier("peek.close") }
+      try await ctx.waitUntil("an assistive app finds the Peek's close button", timeout: 5) { Self.axFindsIdentifier("peek.close") }
       try await ctx.waitUntil("an assistive app reads the Peek's page", timeout: 8) {
         Self.axWebAreaReads("Child page", inScreenRect: card)
       }
@@ -147,9 +147,9 @@ extension UISuites {
     }
   }
 
-  /// Whether this app's accessibility tree, as an assistive app reads it (`AXUIElementCreateApplication`), holds an
-  /// element with accessibility identifier `identifier`.
-  @MainActor static func axHasIdentifier(_ identifier: String) -> Bool {
+  /// Whether an assistive app finds an element with this identifier in this app's tree (`AXUIElementCreateApplication`;
+  /// `UISuites` has its own `axHasIdentifier`).
+  @MainActor static func axFindsIdentifier(_ identifier: String) -> Bool {
     func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
       var v: CFTypeRef?
       return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
