@@ -6,8 +6,8 @@ import SwiftUI
 ///
 /// 1. Cost: opens Settings › General 1 + 6 times and logs, per opening, the main-thread time of the opening turn (present,
 ///    lay out the modal host, draw the window) and the root and modal-host layout passes in the 0.5 s after. The first
-///    opening (pictures not drawn yet) is reported apart. Run it with and without `DEW_SETTINGS_LIVE_PREVIEWS=1` and
-///    compare the two runs' `settings_open.*` metrics.
+///    opening (pictures not drawn yet) is reported apart. Run it with and without `DEW_SETTINGS_STILL_PREVIEWS=1` (the
+///    stills are off by default) and compare the two runs' `settings_open.*` metrics.
 /// 2. Look: in Light and in Dark, the five cards are on screen, each picture is drawn for that appearance, and each
 ///    card's pixels match the live copy's (the same Settings, opened again with the live copy) within a small tolerance.
 ///    Captures `settings-theme-{light,dark}-{still,live}`.
@@ -22,7 +22,7 @@ extension UISuites {
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let system = try ctx.unwrap(app.commandSystem, "command system")
       defer { env.modals.dismiss() }
-      ctx.log(SettingsLookPictures.live ? "live pictures (DEW_SETTINGS_LIVE_PREVIEWS=1)" : "still pictures")
+      ctx.log(SettingsLookPictures.live ? "live pictures (the default)" : "still pictures (DEW_SETTINGS_STILL_PREVIEWS=1)")
       SettingsLookPictures.reset()
       if let content = w.contentView { await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 6, y: 6), in: w) }
 
@@ -76,14 +76,13 @@ extension UISuites {
     s.test("settings: theme pictures match the live copy in Light and Dark", timeout: 90,
            requires: shell.union([.foreground, .captures])) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
-      if SettingsLookPictures.liveFromEnvironment { try ctx.skip("DEW_SETTINGS_LIVE_PREVIEWS=1: no stills to compare") }
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let previous = app.preferences.colorScheme
       defer {
         env.modals.dismiss()
-        SettingsLookPictures.liveForTests = false
+        SettingsLookPictures.liveForTests = nil
         app.preferences.colorScheme = previous
         app.updatePalette()
       }

@@ -14,7 +14,11 @@ import SwiftUI
 /// fell on every part inside the window (each tile, icon and word), 8–34 % of the picture's pixels off.
 ///
 /// A picture not drawn yet shows the live copy for that pass and is drawn just after, so the first opening looks as
-/// today. `DEW_SETTINGS_LIVE_PREVIEWS=1` keeps the live copy always (today's path).
+/// today.
+///
+/// Off by default: the cards draw the live copy (today's path), because the still doesn't look the same. Its words,
+/// emoji and favicons are softer than live, 5.6–8.4 % of each picture's pixels off on the front E2E (limit 1 %), and the
+/// look must not change. `DEW_SETTINGS_STILL_PREVIEWS=1` turns the stills on.
 struct SettingsLookPicture: View {
   let look: ColorSchemeSetting
   let width: CGFloat
@@ -47,10 +51,11 @@ struct SettingsLookPicture: View {
 
 /// The drawn pictures of Settings' theme cards (`SettingsLookPicture`).
 @MainActor enum SettingsLookPictures {
-  /// `DEW_SETTINGS_LIVE_PREVIEWS=1`: the live copy, as before. Tests flip `liveForTests` to compare both in one run.
-  static let liveFromEnvironment = ProcessInfo.processInfo.environment["DEW_SETTINGS_LIVE_PREVIEWS"] == "1"
-  static var liveForTests = false
-  static var live: Bool { liveFromEnvironment || liveForTests }
+  /// `DEW_SETTINGS_STILL_PREVIEWS=1`: the stills; without it, the live copy (the default). Tests set `liveForTests` to
+  /// compare both in one run; nil follows the environment.
+  static let stillsFromEnvironment = ProcessInfo.processInfo.environment["DEW_SETTINGS_STILL_PREVIEWS"] == "1"
+  static var liveForTests: Bool?
+  static var live: Bool { liveForTests ?? !stillsFromEnvironment }
 
   struct Key: Hashable {
     var look: ColorSchemeSetting
