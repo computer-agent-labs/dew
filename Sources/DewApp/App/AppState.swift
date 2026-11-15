@@ -585,6 +585,8 @@ final class AppState {
       }
     }
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    // Added inside a `beforeWaiting` callout, it would miss this pass and wait for the next event: wake the loop.
+    CFRunLoopWakeUp(CFRunLoopGetMain())
   }
 
   /// The pages this window has on screen: its panes' (not those popped out or in their fullscreen window), and those
