@@ -18,6 +18,8 @@ final class TwinRootView: NSView {
   private var standInDesktop: TwinStandInDesktop?
   /// Under the sign-in and setup card instead (RootView's `SetupStandInDesktop`).
   private var setupDesktop: TwinSetupStandInDesktop?
+  /// Incognito's fig line round the window, on the frame under the cards (RootView's `IncognitoWindowOutline`).
+  private let incognitoOutline = TwinIncognitoWindowOutline()
   private let cardShadow = TwinCardShadow()
   private let mainCard: TwinPageCard
   private let topBar: TwinTopBar
@@ -32,6 +34,9 @@ final class TwinRootView: NSView {
   /// Hover mode: where a dragged main page opens the split screen.
   private let splitDropTarget: TwinSplitDropTarget
   private let splitHandle: TwinSplitHandle
+  /// The override key's dim over the main and side holes, over the cards, under the top bar (RootView's `OverrideDimView`s).
+  private let mainDim: TwinOverrideDim
+  private let sideDim: TwinOverrideDim
   /// The command modals (⌘T), over the shell, in the active window (made when the command system is there).
   private var modalLayer: TwinModalLayer?
   /// The window not key: grey 0.37 at 12 % over everything (RootView's last layer).
@@ -73,6 +78,8 @@ final class TwinRootView: NSView {
     sideViews = TwinSideViews(app: app)
     splitDropTarget = TwinSplitDropTarget(app: app)
     splitHandle = TwinSplitHandle(app: app)
+    mainDim = TwinOverrideDim(app: app, area: .main)
+    sideDim = TwinOverrideDim(app: app, area: .side)
     sidebarDivider = TwinSidebarDivider(app: app)
     workspaceSwitcher = TwinWorkspaceSwitcherHUD(app: app)
     toasts = TwinToasts(app: app)
@@ -83,12 +90,15 @@ final class TwinRootView: NSView {
     TwinRootView.announceOnce()
     wantsLayer = true
     addSubview(frameBackground)
+    addSubview(incognitoOutline)
     addSubview(cardShadow)
     addSubview(mainCard)
     addSubview(sideCard)
     addSubview(sidePanel)
     addSubview(sideViews)
     addSubview(splitDropTarget)
+    addSubview(mainDim)
+    addSubview(sideDim)
     addSubview(topBar)
     addSubview(agentGlows)
     addSubview(agentLabels)
@@ -242,6 +252,9 @@ final class TwinRootView: NSView {
     let focusGlass = app.focus.focusMode && app.preferences.colorScheme == .magic && !app.palette.incognito
       && !geo.input.sidebarVisible && !geo.input.topBarVisible
     step("frameBackground") { frameBackground.update(windowCornerRadius: app.layout.windowCornerRadius, focusGlass: focusGlass, motion: motion) }
+    incognitoOutline.frame = bounds
+    incognitoOutline.cornerRadius = app.layout.windowCornerRadius
+    incognitoOutline.isHidden = !app.palette.incognito
     cardShadow.frame = bounds
     // SidePaneCard: the side page's card, or a side view on the panel glass; hover mode (a page dragged over) not built.
     let sideShowsPage = PaneToolbarTint.sideShowsPage(app)
@@ -289,6 +302,13 @@ final class TwinRootView: NSView {
       mainCard.place(card: geo.mainCard, content: geo.mainContent, cornerRadius: geo.cornerRadius, band: geo.toolbarBand,
                      motion: motion)
     }
+    // RootView's override dims: only in the active window with the command system, over each hole, clipped to the cards'
+    // radius, on the shell's motion.
+    let dims = app.isActiveWindow && app.commandSystem != nil
+    mainDim.active = dims
+    mainDim.place(geo.mainHole, cornerRadius: geo.cornerRadius, motion: motion)
+    sideDim.active = dims && geo.sideHole != nil
+    if let hole = geo.sideHole { sideDim.place(hole, cornerRadius: geo.cornerRadius, motion: motion) }
     step("topBar") { topBar.place(geo, motion: motion) }
     agentGlows.frame = bounds
     step("agentGlows") { agentGlows.place(main: geo.mainCard, side: sideShowsPage ? geo.sideCard : nil, cornerRadius: geo.cornerRadius) }
@@ -574,7 +594,10 @@ final class TwinRootView: NSView {
       && view !== setupDesktop && view !== modalLayer {
       view.isHidden = view.isHidden || shows
       if !shows, view === frameBackground || view === cardShadow || view === mainCard || view === topBar || view === sidebar
-        || view === splitHandle || view === agentGlows || view === agentLabels { view.isHidden = false }
+        || view === splitHandle || view === agentGlows || view === agentLabels || view === mainDim || view === sideDim {
+        view.isHidden = false
+      }
+      if !shows, view === incognitoOutline { view.isHidden = !app.palette.incognito }
     }
   }
 

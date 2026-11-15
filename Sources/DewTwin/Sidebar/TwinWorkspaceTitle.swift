@@ -59,6 +59,7 @@ final class TwinWorkspaceTitle: NSView {
     }
     setAccessibilityIdentifier("workspaceTitle.settings")
     E2EViewFramesTwin.tag(self, "workspaceTitle.settings")
+    E2EViewFramesTwin.tag(self, "sidebar.workspaceTitle")
     observation = TwinObservation(read: { [weak self] in
       guard let self, let ws = self.app.currentWorkspace else { return }
       _ = ws.displayTitle

@@ -52,7 +52,6 @@ Sources/DewApp/Testing/Suites/RealWorldSuite.swift
 Sources/DewApp/Testing/Suites/HindsightSuite.swift
 Sources/DewApp/Testing/Suites/LagWalkthroughSuite.swift
 Sources/DewApp/Testing/Suites/MagicPerformanceSuite.swift
-Sources/DewApp/Testing/Suites/UIFloatingSidebarPanelTests.swift
 Sources/DewApp/Testing/Suites/UILazySearchAnswerTests.swift
 Sources/DewApp/Testing/Suites/UILeftoverPagesTests.swift
 Sources/DewApp/Testing/Suites/UISidebarNewPagePinTests.swift
