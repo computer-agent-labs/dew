@@ -4,6 +4,10 @@ import AppKit
 /// labels out from that (framed 2 pt left of the text, its glyphs `width − 4` wide), as `TwinLabel(labelWithString:)`
 /// measured up to macOS 26; from macOS 27 its intrinsic width is the bare text's, which cut the last letter to "…".
 final class TwinLabel: NSTextField {
+  /// Out of the accessibility tree while it isn't drawn (faded to 0, itself or with what it's in), as SwiftUI leaves a
+  /// `Text` at opacity 0 out.
+  override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
+
   /// In a popover, vibrant, as SwiftUI's `.primary` and `.secondary` are there (measured: 57 grey against 29 on the
   /// light popover).
   override var allowsVibrancy: Bool {
@@ -24,6 +28,9 @@ final class TwinLabel: NSTextField {
 /// A wrapping label that breaks lines as SwiftUI's `Text` does: `lineBreakStrategy` `.standard` (it includes `.pushOut`,
 /// which keeps a lone word off a last line). An `NSTextField`'s default is none, which broke a word later than today's.
 final class TwinWrapLabel: NSTextField {
+  /// Out of the accessibility tree while it isn't drawn (`TwinLabel`'s).
+  override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
+
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     lineBreakStrategy = .standard

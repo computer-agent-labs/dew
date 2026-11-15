@@ -263,6 +263,15 @@ final class TwinCreatePageRow: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// Its words are the button's name (today's Button combines its label): no text element of their own.
+  override func accessibilityChildren() -> [Any]? { [] }
+  /// VoiceOver's press: the click's New Page.
+  override func accessibilityPerformPress() -> Bool {
+    guard !isHiddenForFreshPage else { return false }
+    app.actions.newPage(inSide: inSide)
+    return true
+  }
+
   func show(_ section: TabListSection?) {
     // Another section: what it watches is that section's (its fresh New Page).
     if section != self.section {
