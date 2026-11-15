@@ -711,7 +711,12 @@ final class TwinTabRow: NSView {
       overriddenTitle = tab.overriddenTitle
       sideView = tab.displayInSideView
       parentDonePreview = tab.parent?.liveState.sidebarDonePreview == true
-      cleanUpStrikes = app.sidebar.hoveringCleanUp && LockedSection.isClearTarget(tab)
+      // Only a row Clear would close reads Clean up's hover (today's `struckByCleanUp`): its lock and place first, so
+      // hovering Clear leaves the locked rows' observations alone. A row that becomes a target is read again
+      // from those, and then reads the hover. `DEW_CLEANUP_HOVER_ALL_ROWS=1`: every row reads the hover first, as before.
+      cleanUpStrikes = TabRowView.cleanUpHoverAllRows
+        ? app.sidebar.hoveringCleanUp && LockedSection.isClearTarget(tab)
+        : LockedSection.isClearTarget(tab) && app.sidebar.hoveringCleanUp
     }
   }
 
