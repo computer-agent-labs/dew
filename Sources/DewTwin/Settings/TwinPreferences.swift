@@ -515,8 +515,8 @@ enum TwinGeneralPreferences {
       }
       // `LinkRulesSection` (greyed while links from other apps skip Dew) and `AppsOpenedWithoutAskingRows`.
       // Each made again only when what it shows changed (what it reads as it's made).
-      let rulesKey = LinkRulesKey(workspaces: ctx.workspaces, archived: ctx.archivedWorkspaces, rules: ctx.linkRules,
-                                  current: ctx.currentWorkspaceID)
+      let rulesKey = LinkRulesKey(workspaces: ctx.workspaces.map(LinkRulesKey.Place.init), archived: ctx.archivedWorkspaces.map(LinkRulesKey.Place.init),
+                                  rules: ctx.linkRules, current: ctx.currentWorkspaceID)
       let rules = rulesRow.show(rulesKey) { TwinLinkRulesView(app: app, context: ctx, state: ruleState) } height: { $0.height(width: $1) }
       links.append(TwinSettings.Row(title: "Always open in", custom: { width in (rules, rules.height(width: width)) }, customIsLive: true,
                                     unavailable: !routes))
@@ -566,10 +566,26 @@ enum TwinGeneralPreferences {
 }
 
 /// What Pages & Links' "Always open in" reads as it's made (`TwinLinkRulesView`): its rules, the workspaces they can name,
-/// the archived ones (a paused rule), the current one (the add row's pick).
+/// the archived ones (a paused rule), the current one (the add row's pick). Of a workspace only what the rows show (its
+/// name with its icon, and whether it's Dew's own or incognito): a page loading, opening or being visited changes
+/// its summary's count and time, and the list made again for that took the keys from the field being typed in.
 private struct LinkRulesKey: Equatable {
-  var workspaces: [WorkspaceSummary]
-  var archived: [WorkspaceSummary]
+  struct Place: Equatable {
+    var id: UUID
+    var title: String
+    var isSpecial: Bool
+    var isPrivate: Bool
+
+    init(_ workspace: WorkspaceSummary) {
+      id = workspace.id
+      title = IconText.titleWithIcon(workspace)
+      isSpecial = workspace.isSpecial
+      isPrivate = workspace.isPrivate
+    }
+  }
+
+  var workspaces: [Place]
+  var archived: [Place]
   var rules: [LinkRule]
   var current: UUID?
 }
@@ -584,19 +600,49 @@ final class TwinKeptSettingsRow: NSView {
   private var sameKey: (Any) -> Bool = { _ in false }
   private var measure: (CGFloat) -> CGFloat = { _ in 0 }
 
-  /// The row with its view for `key`: the one it holds while `key` is the same, else a new one from `make`.
+  /// The row with its view for `key`: the one it holds while `key` is the same, else a new one from `make`. A field of the
+  /// old view that had the keys hands them to the new view's field of the same accessibility id, with what was typed in
+  /// it and where the caret was (SwiftUI keeps a field's view, and its focus, while the row's body runs again).
   func show<Key: Equatable, Content: NSView>(_ key: Key, make: () -> Content,
                                              height: @escaping (Content, CGFloat) -> CGFloat) -> TwinKeptSettingsRow {
     if content == nil || !sameKey(key) {
       sameKey = { ($0 as? Key) == key }
+      let typing = content.flatMap(Self.typing(in:))
       content?.removeFromSuperview()
       let made = make()
       addSubview(made)
       content = made
       measure = { [weak made] width in made.map { height($0, width) } ?? 0 }
       needsLayout = true
+      if let typing { Self.resume(typing, in: made) }
     }
     return self
+  }
+
+  /// A field in `view` with the keys: its accessibility id, its words and the selection in it.
+  private static func typing(in view: NSView) -> (id: String, text: String, selection: NSRange)? {
+    guard let editor = view.window?.firstResponder as? NSTextView, editor.isFieldEditor,
+          let field = editor.delegate as? NSTextField, field.isDescendant(of: view) else { return nil }
+    let id = field.accessibilityIdentifier()
+    guard !id.isEmpty else { return nil }
+    return (id, field.stringValue, editor.selectedRange())
+  }
+
+  /// The keys back in the field of `view` with that id (none: they stay where they went).
+  private static func resume(_ typing: (id: String, text: String, selection: NSRange), in view: NSView) {
+    guard let window = view.window, let field = field(typing.id, in: view) else { return }
+    if field.stringValue != typing.text { field.stringValue = typing.text }
+    if window.firstResponder !== field.currentEditor() { window.makeFirstResponder(field) }
+    guard let editor = field.currentEditor() else { return }
+    let length = (field.stringValue as NSString).length
+    let start = min(typing.selection.location, length)
+    editor.selectedRange = NSRange(location: start, length: min(typing.selection.length, length - start))
+  }
+
+  private static func field(_ id: String, in view: NSView) -> NSTextField? {
+    if let field = view as? NSTextField, field.isEditable, field.accessibilityIdentifier() == id { return field }
+    for sub in view.subviews { if let found = field(id, in: sub) { return found } }
+    return nil
   }
 
   func height(width: CGFloat) -> CGFloat { measure(width) }
