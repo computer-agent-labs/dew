@@ -474,6 +474,7 @@ final class TwinTabRow: NSView {
 
   /// What the row last drew, which its next layout animates from: gone, so the next one is drawn as it is, at once.
   private func forgetShownState() {
+    stopSlides()
     laidOutDepth = nil
     laidOutShowsLock = nil
     dotsHide?.cancel()
@@ -1119,13 +1120,18 @@ final class TwinTabRow: NSView {
         slide.fromValue = NSValue(point: delta)
         slide.toValue = NSValue(point: .zero)
         slide.isAdditive = true
-        part.add(slide, forKey: key)
+        // A key of its own each time: a slide turned back before it settles adds to the one under way instead of
+        // replacing it, so the part goes back from where it shows (as `TwinLayerMotion`'s frames sum).
+        slideSerial &+= 1
+        part.add(slide, forKey: "\(key).\(slideSerial)")
+        noteSlid(part)
       } else {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         part.frame = old
         CATransaction.commit()
         TwinLayerMotion.set(part, frame: new, animation: motion)
+        noteSlid(part)
       }
     }
     if let old = before.outline, let new = dropOutline.path, !dropOutline.isHidden, old != new {
@@ -1134,7 +1140,26 @@ final class TwinTabRow: NSView {
       dropOutline.path = old
       CATransaction.commit()
       TwinLayerMotion.set(dropOutline, path: new, animation: motion)
+      noteSlid(dropOutline)
     }
+  }
+  private var slideSerial = 0
+  /// The parts a depth or ← slide moved since the row last showed another page.
+  private var slidLayers: [CALayer] = []
+  private func noteSlid(_ part: CALayer) { if !slidLayers.contains(where: { $0 === part }) { slidLayers.append(part) } }
+
+  /// Another page in the row: the last one's slides end where they were going, so the new page is drawn as it is.
+  private func stopSlides() {
+    for part in slidLayers {
+      for key in part.animationKeys() ?? [] where key.hasPrefix("twin.depth.position.") || key.hasPrefix("twin.back.position.") {
+        part.removeAnimation(forKey: key)
+      }
+      if part.delegate is NSView { continue }
+      TwinLayerMotion.stop(part, "bounds.size")
+      TwinLayerMotion.stop(part, "position")
+      if part === dropOutline { part.removeAnimation(forKey: "twin.path") }
+    }
+    slidLayers = []
   }
 
   /// The ← after the slot (`BackToLockedURLButton` beside the caret), made the first time it shows.
