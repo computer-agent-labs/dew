@@ -93,13 +93,19 @@ extension UISuites {
       // list leaves the next page to that wait.
       await ctx.sleep(0.3)
       let showsBurst = SidebarCellCounters.closeShowsFirst
+      let asked = ProcessInfo.processInfo.systemUptime
       app.refreshDisplayedTabs(nextTurn: true)   // what a switch asks for
       await ctx.sleep(0.02)                      // its refresh ran, on the next turn
+      let inBurst = ProcessInfo.processInfo.systemUptime - asked < 0.08
       LagInput.pressNow(done, in: w)
       try await ctx.waitUntil("after the wait, the next page shown", timeout: 3) {
         shown.liveState.pendingDeletion && app.displayedPrimaryTab != nil && app.displayedPrimaryTab === app.mainPaneTab
       }
-      ctx.expectEqual(SidebarCellCounters.closeShowsFirst - showsBurst, 0, "within 0.1 s of a switch, the list doesn't show it sooner")
+      if inBurst {
+        ctx.expectEqual(SidebarCellCounters.closeShowsFirst - showsBurst, 0, "within 0.1 s of a switch, the list doesn't show it sooner")
+      } else {
+        ctx.log("D came 0.08 s or more after the switch (a slow run): the burst isn't checked")
+      }
     }
   }
 
