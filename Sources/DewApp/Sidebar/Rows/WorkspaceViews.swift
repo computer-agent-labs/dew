@@ -663,7 +663,7 @@ struct IconCell: View {
   }
 }
 
-/// Emoji data (bundled `SidebarEmojis.tsv`: emoji, Unicode group index, keywords) + the old Favorites row./// Tile preview while dragging a workspace (selected look).
+/// Tile preview while dragging a workspace (selected look).
 struct WorkspaceDragPreviewView: View {
   let workspace: Workspace
   var body: some View {
