@@ -120,6 +120,13 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
 
   override var isFlipped: Bool { true }
 
+  /// Fading out after its overlay went (`TwinWorkspaceSettings`'s swap): as SwiftUI's removed view, it takes no clicks and
+  /// is gone to accessibility while it fades.
+  var leaving = false
+
+  override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
+  override func accessibilityChildren() -> [Any]? { leaving ? [] : super.accessibilityChildren() }
+
   @objc private func pickDefault() { onPick(nil) }
 
   /// Return in the link field: an http(s) link to an image is the icon; any other page's site gives its icon.
