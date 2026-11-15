@@ -72,7 +72,7 @@ extension CommandTrackSuites {
                      && abs(shadow.width - glass.width) <= 0.5 && abs(shadow.height - glass.height) <= 0.5,
                    "the shadow sits round the card's glass", "shadow \(shadow), glass \(glass)")
       } else {
-        ctx.expect(E2EViewFrames.frame("lazySearch.shadow", in: w) == nil, "only the layer's shadow is drawn (switch on)")
+        ctx.expect(E2EViewFrames.frame("lazySearch.shadow", in: w) == nil, "only the layer's shadow is drawn (switch on, or macOS before 26)")
       }
       // A capture to compare both runs by eye: the shadow's band under the card.
       if let image = ctx.capture(w, "lazysearch-typing-final") {
