@@ -37,8 +37,9 @@ extension UISuites {
 
       // Just before each commit of the window (order 1,999,999, before Core Animation's): whether the next page is
       // selected, displayed and attached, and how many closes had run. Just after the runtime's own observer
-      // (2,000,002): how many had run by then.
-      final class Passes { var count = 0; var shownAt: Int?; var closesBefore: [Int] = []; var closesAfter: [Int] = [] }
+      // (2,000,002): how many had run by then. Counted from D on: the wait before D has run-loop passes of its own,
+      // which would use up the eight.
+      final class Passes { var armed = false; var count = 0; var shownAt: Int?; var closesBefore: [Int] = []; var closesAfter: [Int] = [] }
       let passes = Passes()
       @MainActor func nextAttached() -> Bool {
         guard app.mainPaneTab === next, app.displayedPrimaryTab === next, let view = runtime.browser(for: next)?.view else { return false }
@@ -47,7 +48,7 @@ extension UISuites {
       let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
       let before = CFRunLoopObserverCreateWithHandler(nil, activities, true, 1_999_999) { _, _ in
         MainActor.assumeIsolated {
-          guard passes.count < 8 else { return }
+          guard passes.armed, passes.count < 8 else { return }
           passes.count += 1
           passes.closesBefore.append(runtime.closesRunAfterCommit)
           if passes.shownAt == nil, nextAttached() { passes.shownAt = passes.count }
@@ -62,9 +63,10 @@ extension UISuites {
       let observers = [before, after]
       for o in observers { CFRunLoopAddObserver(CFRunLoopGetMain(), o, .commonModes) }
       ctx.onCleanup { for o in observers { CFRunLoopRemoveObserver(CFRunLoopGetMain(), o, .commonModes) } }
-      let closesAtStart = runtime.closesRunAfterCommit
 
       await ctx.sleep(0.15)   // past the selection's 0.1 s: D's refresh is a next-turn one
+      let closesAtStart = runtime.closesRunAfterCommit
+      passes.armed = true
       LagInput.pressNow(done, in: w)
       try await ctx.waitUntil("the next page shown", timeout: 3, poll: 0.002) { passes.shownAt != nil }
       try await ctx.waitUntil("the closed page's browser closed in the engine", timeout: 5) {
