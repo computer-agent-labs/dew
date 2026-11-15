@@ -1,4 +1,5 @@
 import AppKit
+import DewCore
 
 /// What SwiftUI leaves out of the accessibility tree that an AppKit view keeps: a control that isn't drawn. SwiftUI
 /// drops a view at opacity 0 (the page rows' hover buttons, a faded-out top bar button); AppKit only drops hidden ones,
@@ -53,5 +54,38 @@ enum TwinAccessibility {
       if let field = sub as? NSTextField, !field.isEditable { return field.stringValue.isEmpty ? [] : [field.stringValue] }
       return texts(in: sub)
     }
+  }
+
+  /// An icon as today's `IconGlyph` is to VoiceOver, for a view that draws it in a layer: an SF Symbol an image named as
+  /// the symbol, its id the symbol's name (SwiftUI's `Image(systemName:)`: `magnifyingglass`, "Search"); an emoji or a
+  /// letter a text; one of Dew's own symbols an image with its name as id; a favicon or a picture an unnamed image;
+  /// keycaps none. `frame` is in `parent`'s coordinates; the element is made once per icon (`reuse` when it's the same).
+  static func iconElement(_ icon: IconSpec, parent: NSView, frame: CGRect, reuse: NSAccessibilityElement?) -> NSAccessibilityElement? {
+    let element: NSAccessibilityElement
+    if let reuse { element = reuse } else {
+      element = NSAccessibilityElement()
+      switch icon {
+      case .symbol(let name):
+        let symbol = TwinSymbols.spokenName(name)
+        if symbol.isSymbol {
+          element.setAccessibilityRole(.image)
+          element.setAccessibilityLabel(symbol.name)
+          element.setAccessibilityIdentifier(name)
+        } else {
+          element.setAccessibilityRole(.staticText)
+          element.setAccessibilityValue(name)
+        }
+      case .custom(let name):
+        element.setAccessibilityRole(.image)
+        element.setAccessibilityIdentifier(name)
+      case .asset, .favicon, .image:
+        element.setAccessibilityRole(.image)
+      case .shortcuts:
+        return nil
+      }
+    }
+    element.setAccessibilityParent(parent)
+    element.setAccessibilityFrameInParentSpace(frame)
+    return element
   }
 }
