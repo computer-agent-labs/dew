@@ -294,3 +294,25 @@ final class TwinCountRoll {
     roll = nil
   }
 }
+
+/// When a row's observations start: the page list hands a reused cell its new page inside
+/// NSTableView's own layout, and an observation made there tracks its first reads inside AppKit's layout tracking, so
+/// the table joined the row's read set and laid out again on the row's changes. The row reads what it shows at once (it
+/// draws the new page in this frame, never the last one's), and makes its observations on the next turn, out of that
+/// layout. Only the last request runs.
+@MainActor
+final class TwinObserveLater {
+  private var token = 0
+
+  /// Runs `start` on the next turn of the main queue, unless asked again or cancelled first.
+  func start(_ start: @escaping @MainActor () -> Void) {
+    token &+= 1
+    let mine = token
+    DispatchQueue.main.async { [weak self] in
+      guard let self, self.token == mine else { return }
+      start()
+    }
+  }
+
+  func cancel() { token &+= 1 }
+}

@@ -181,13 +181,25 @@ final class TwinFolderDropArea: NSView {
     setAccessibilityIdentifier("folderDropArea.\(folder.id.uuidString)")
     E2EViewFramesTwin.tag(self, "folderDropArea.\(folder.id.uuidString)")
     observation?.cancel()
+    observation = nil
     shown = Shown(self)
-    observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
+    // The observation on the next turn: a reused cell gets its folder inside the table's layout (`TwinObserveLater`).
+    observeLater.start { [weak self] in
       guard let self else { return }
-      self.shown = Shown(self)
-      self.needsLayout = true
-    })
+      self.observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.shown = Shown(self)
+        self.needsLayout = true
+      })
+      let now = Shown(self)
+      if now != self.shown {
+        self.shown = now
+        self.needsLayout = true
+      }
+    }
   }
+
+  private let observeLater = TwinObserveLater()
 
   /// Whether a page is over the folder, the accent and the card's colours, kept from their observation: `layout()` reads
   /// only these.

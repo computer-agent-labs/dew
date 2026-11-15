@@ -86,15 +86,28 @@ final class TwinWorkspaceActions: NSView {
   /// Watches what the line shows, for its workspace now, and keeps it: `layout()` reads only `shown`.
   private func observe() {
     observation?.cancel()
+    observation = nil
     shown = readShown()
     syncLabels()
-    observation = TwinObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
+    // The observation on the next turn: the list's line gets its workspace inside the table's layout (`TwinObserveLater`).
+    observeLater.start { [weak self] in
       guard let self else { return }
-      self.shown = self.readShown()
-      self.syncLabels()
-      self.needsLayout = true
-    })
+      self.observation = TwinObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.shown = self.readShown()
+        self.syncLabels()
+        self.needsLayout = true
+      })
+      let now = self.readShown()
+      if now != self.shown {
+        self.shown = now
+        self.syncLabels()
+        self.needsLayout = true
+      }
+    }
   }
+
+  private let observeLater = TwinObserveLater()
 
   /// What the line shows (WorkspaceActionsRow's inputs), worked out as it uses them.
   private struct Shown: Equatable {

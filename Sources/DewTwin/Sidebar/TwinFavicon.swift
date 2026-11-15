@@ -83,14 +83,26 @@ final class TwinFavicon: NSView {
 
   private func observe() {
     observation?.cancel()
+    observation = nil
     shown = Shown(tab, app)
-    observation = TwinObservation(value: { [weak self] in self.map { Shown($0.tab, $0.app) } ?? Shown() }, changed: { [weak self] _ in
+    // Its observation on the next turn: a reused row hands it its page inside the table's layout (`TwinObserveLater`).
+    observeLater.start { [weak self] in
       guard let self else { return }
-      self.shown = Shown(self.tab, self.app)
-      self.needsLayout = true
-    })
+      self.observation = TwinObservation(value: { [weak self] in self.map { Shown($0.tab, $0.app) } ?? Shown() }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.shown = Shown(self.tab, self.app)
+        self.needsLayout = true
+      })
+      let now = Shown(self.tab, self.app)
+      if now != self.shown {
+        self.shown = now
+        self.needsLayout = true
+      }
+    }
     needsLayout = true
   }
+
+  private let observeLater = TwinObserveLater()
 
   override func layout() {
     let launchTally = TwinLaunchTally.begin()

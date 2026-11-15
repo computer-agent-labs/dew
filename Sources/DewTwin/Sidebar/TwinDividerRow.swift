@@ -221,16 +221,29 @@ final class TwinDividerRow: NSView {
     E2EViewFramesTwin.tag(caret, "dividerRow.caret.\(divider.id.uuidString)")
     dropIn.show(divider.id)
     observation?.cancel()
+    observation = nil
     shown = Shown(self)
     sync()
-    observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } }, changed: { [weak self] _ in
+    // The observation on the next turn: a reused cell gets its divider inside the table's layout (`TwinObserveLater`).
+    observeLater.start { [weak self] in
       guard let self else { return }
-      self.shown = Shown(self)
-      self.sync()
-      self.needsLayout = true
-    })
+      self.observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.shown = Shown(self)
+        self.sync()
+        self.needsLayout = true
+      })
+      let now = Shown(self)
+      if now != self.shown {
+        self.shown = now
+        self.sync()
+        self.needsLayout = true
+      }
+    }
     needsLayout = true
   }
+
+  private let observeLater = TwinObserveLater()
 
   override func layout() {
     let launchTally = TwinLaunchTally.begin()

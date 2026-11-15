@@ -442,6 +442,17 @@ final class TwinTabRow: NSView {
     shown = Shown(self)
     fillProgress = loadFillProgress
     syncRename()
+    // The observations themselves on the next turn: a reused cell gets its page inside the table's layout
+    // (`TwinObserveLater`).
+    observeLater.start { [weak self] in self?.startObserving() }
+    needsLayout = true
+  }
+
+  private let observeLater = TwinObserveLater()
+
+  private func startObserving() {
+    observation?.cancel()
+    progressObservation?.cancel()
     observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } }, changed: { [weak self] _ in
       guard let self else { return }
       let now = Shown(self)
@@ -457,7 +468,18 @@ final class TwinTabRow: NSView {
       self.fillProgress = self.loadFillProgress
       self.moveLoadFill()
     })
-    needsLayout = true
+    // Anything that changed since the row read it (in the turn it was handed its page).
+    let now = Shown(self)
+    if now != shown {
+      shown = now
+      syncRename()
+      needsLayout = true
+    }
+    let progress = loadFillProgress
+    if progress != fillProgress {
+      fillProgress = progress
+      moveLoadFill()
+    }
   }
 
   /// `DEW_TWIN_COUNTS=1`: which of the row's values changed, counted with the fires (`TwinTabRow.watch.<value>`).

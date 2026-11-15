@@ -168,17 +168,30 @@ final class TwinFolderRow: NSView {
     }
     dropIn.show(folder.id)
     observation?.cancel()
+    observation = nil
     shown = Shown(self)
     sync()
-    // What the row shows, read here and kept: `layout()` reads only `shown`.
-    observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } }, changed: { [weak self] _ in
+    // What the row shows, read here and kept: `layout()` reads only `shown`. The observation on the next
+    // turn: a reused cell gets its folder inside the table's layout (`TwinObserveLater`).
+    observeLater.start { [weak self] in
       guard let self else { return }
-      self.shown = Shown(self)
-      self.sync()
-      self.needsLayout = true
-    })
+      self.observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.shown = Shown(self)
+        self.sync()
+        self.needsLayout = true
+      })
+      let now = Shown(self)
+      if now != self.shown {
+        self.shown = now
+        self.sync()
+        self.needsLayout = true
+      }
+    }
     needsLayout = true
   }
+
+  private let observeLater = TwinObserveLater()
 
   private var hovered: Bool { shown.hovered }
 

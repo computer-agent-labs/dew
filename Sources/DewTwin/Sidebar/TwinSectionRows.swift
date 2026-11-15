@@ -225,8 +225,21 @@ final class TwinCreatePageRow: NSView {
     readState()
   }
 
+  private let observeLater = TwinObserveLater()
+
+  /// Watches what the button shows, for its workspace now; made on the next turn: a swipe's preview and a reused cell set
+  /// its workspace inside a layout (`TwinObserveLater`). `readState` reads it at once meanwhile.
   private func observeState() {
     observation?.cancel()
+    observation = nil
+    observeLater.start { [weak self] in
+      self?.startObserving()
+      self?.readState()
+      self?.needsLayout = true
+    }
+  }
+
+  private func startObserving() {
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.hasFreshNewPage
@@ -250,7 +263,11 @@ final class TwinCreatePageRow: NSView {
   override var isFlipped: Bool { true }
 
   func show(_ section: TabListSection?) {
-    self.section = section
+    // Another section: what it watches is that section's (its fresh New Page).
+    if section != self.section {
+      self.section = section
+      observeState()
+    }
     readState()
     needsLayout = true
   }
