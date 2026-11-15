@@ -630,20 +630,40 @@ final class MainWindow: NSWindow {
   }
   override var canBecomeKey: Bool { true }
 
-  /// The root's layout passes before the window first came on screen, with the size each ran at and its time (E2E: one
-  /// pass, at the frame it opens at; `MainWindowController.init`). Nothing is added once it has been ordered in.
-  private(set) var rootLayoutsBeforeShow: [(size: CGSize, ms: Double)] = []
-  private var orderedIn = false
+  /// The root's layout passes up to the window's first frame, with the size each ran at and its time (E2E: one pass, at
+  /// the frame it opens at; `MainWindowController.init`). The frame comes first and the content after, so nothing lays
+  /// the root out before the window is ordered in: its first pass is in the display of the turn it is ordered in. Passes
+  /// are counted until that turn's Core Animation commit (2,000,000) is done; ordered in inside a pass's waiting callouts,
+  /// the next pass's commit ends the count (one pass more, never one fewer).
+  private(set) var rootLayoutsToFirstFrame: [(size: CGSize, ms: Double)] = []
+  /// The turn the window was first ordered in has committed its frame (E2E waits for it).
+  private(set) var firstFrameCommitted = false
+  private var firstFrameObserver: CFRunLoopObserver?
 
-  func noteRootLayoutBeforeShow(size: CGSize, ms: Double) {
-    guard !orderedIn else { return }
-    if isVisible { orderedIn = true; return }
-    rootLayoutsBeforeShow.append((size, ms))
+  func noteRootLayoutToFirstFrame(size: CGSize, ms: Double) {
+    guard !firstFrameCommitted else { return }
+    rootLayoutsToFirstFrame.append((size, ms))
+    if isVisible { armFirstFrameEnd() }
   }
 
   override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
-    if place != .out { orderedIn = true }
     super.order(place, relativeTo: otherWin)
+    if place != .out { armFirstFrameEnd() }
+  }
+
+  private func armFirstFrameEnd() {
+    guard !firstFrameCommitted, firstFrameObserver == nil else { return }
+    let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 2_000_100) {
+      [weak self] _, _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.firstFrameCommitted = true
+        self.firstFrameObserver = nil
+      }
+    }
+    guard let observer else { return }
+    firstFrameObserver = observer
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
   }
 
   /// Held back while a mini-window from ⌥⌘N's bar comes forward (`MiniWindowRegistry.requestActivation(on:)`).
@@ -678,7 +698,7 @@ final class RootHostingView<Content: View>: NSHostingView<Content> {
     SwitchCost.add("layout.root", ms: ms)
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
     let main = window as? MainWindow
-    main?.noteRootLayoutBeforeShow(size: bounds.size, ms: ms)
+    main?.noteRootLayoutToFirstFrame(size: bounds.size, ms: ms)
     main?.noteShellLayout()
   }
 
