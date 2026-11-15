@@ -305,8 +305,8 @@ private struct DewToolTipModifier: ViewModifier {
   }
 
   /// Its anchor is made only while the pointer is over the control: a cut-off text's (`anchorsOnHover`), and every one
-  /// inside a row (`dewToolTipLane`: the page list's pages, folders and dividers, the workspace title, Lazy Search's
-  /// history), where the same few controls repeat on every row: most of the app's always-there anchors (about 120). A
+  /// inside a row (`dewToolTipLane`, e.g. the page list's pages, folders and dividers, the workspace title, Lazy
+  /// Search's history, the workspace actions, the Update and player cards), where the same few controls repeat on every row: most of the app's always-there anchors (about 120). A
   /// row's tooltip always waits its delay (`DewToolTipTiming.delay`, `inRow`), so its anchor is in its window before
   /// the bubble may show, and never shows at once after another one, so it fades on the pointer's exit as before
   /// (`DewToolTipAnchor.dismantleNSView` fades with its last update's `animates`). Controls outside rows keep theirs:
