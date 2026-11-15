@@ -310,8 +310,9 @@ final class TwinUnpackedRow: NSView {
       summary.isHidden = false
       failed.isHidden = true
     }
-    add.update(item: item, offer: offer)
-    details.update(item: item, accent: app.palette.accent)
+    let accent = app.palette.accent
+    add.update(item: item, offer: offer, accent: accent)
+    details.update(item: item, accent: accent)
     if open != isOpen { setOpen(open, animation: nil) }
     needsLayout = true
   }
@@ -431,8 +432,8 @@ final class TwinUnpackedRow: NSView {
   }
 }
 
-/// The chevron (`chevron.down`, 11 pt semibold, grey) in 22 pt, turned over when open on the change's animation; a `.dewPlain`
-/// button (the pointing hand), "Show details" / "Hide details" to VoiceOver.
+/// The chevron (`chevron.down`, 11 pt semibold, grey) in 22 pt, turned over when open on the change's animation; a
+/// `.dewPlain` button (the pointing hand), "Show details" / "Hide details" to VoiceOver.
 @MainActor
 final class TwinUnpackedChevron: NSView {
   override func viewDidChangeEffectiveAppearance() {
@@ -452,7 +453,6 @@ final class TwinUnpackedChevron: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityLabel("Show details")
-    // `.buttonStyle(.dewPlain)`: the pointing hand.
     TwinPointer.button(self)
   }
 
@@ -490,7 +490,8 @@ final class TwinUnpackedChevron: NSView {
 
 /// Add (the accent capsule, "Add" 13 pt semibold white), a small spinner while it adds or takes it out, then "✓ Added" /
 /// "✓ Added, off" in green on green at 12 % (hovered, for one Dew added from here: "Remove" in red on red at 12 %, which
-/// takes it out of Dew; one Dew didn't add can't be turned off here), 92 × 28. A `.dewPlain` button (the pointing hand while it takes clicks); the
+/// takes it out of Dew; one Dew didn't add can't be turned off here), 92 × 28. A `.dewPlain` button: the pointing hand
+/// while it takes clicks (Add, and an added one Dew can take out), the arrow while busy or added by someone else; the
 /// added one says in Dew's tooltip what a click does.
 @MainActor
 final class TwinUnpackedAddButton: NSView {
@@ -507,6 +508,8 @@ final class TwinUnpackedAddButton: NSView {
   private weak var offer: ImportFolderExtensions?
   private var hovering = false
   private var removable = false
+  /// Add's capsule (`theme.accent`), read by the page's observation (`update`), not in `layout()`.
+  private var accent: NSColor = .controlAccentColor
   private var tip: TwinToolTip?
   private var tracking: NSTrackingArea?
 
@@ -523,12 +526,11 @@ final class TwinUnpackedAddButton: NSView {
     addSubview(spinner)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
-    // `.buttonStyle(.dewPlain)`: the pointing hand while it takes clicks (`.disabled(!removable)`).
-    TwinPointer.button(self) { [weak self] in self?.takesClicks ?? false }
     tip = TwinToolTip(on: self, app: app, text: { [weak self] in
       guard let self, self.item?.state == .added else { return "" }
       return self.removable ? "Remove it from Dew" : "It's already in Dew"
     })
+    TwinPointer.button(self) { [weak self] in self?.takesClicks ?? false }
   }
 
   @available(*, unavailable)
@@ -554,12 +556,17 @@ final class TwinUnpackedAddButton: NSView {
   }
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
 
-  func update(item: ImportFolderExtensions.Item, offer: ImportFolderExtensions) {
+  func update(item: ImportFolderExtensions.Item, offer: ImportFolderExtensions, accent: NSColor) {
     // The added button is a new one today (its `.onHover` starts with it): no "Remove" until the pointer moves on it.
     if item.state == .added, self.item?.state != .added { hovering = false }
+    let took = takesClicks
     self.item = item
     self.offer = offer
+    self.accent = accent
     removable = item.state == .added && offer.canTurnOff(item.id)
+    // The hand comes and goes under a still pointer as it turns busy, added or removable (a cursor update comes only on
+    // entry).
+    if takesClicks != took { TwinPointer.refresh(self) }
     needsLayout = true
   }
 
@@ -614,7 +621,7 @@ final class TwinUnpackedAddButton: NSView {
       } else {
         label.stringValue = "Add"
         label.textColor = .white
-        capsule.fillColor = app.palette.accent.cgColor(in: appearance)
+        capsule.fillColor = accent.cgColor(in: appearance)
       }
       let s = TwinUnpackedText.size(label)
       TwinUnpackedText.place(label, x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width)
@@ -734,7 +741,6 @@ final class TwinUnpackedLink: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityLabel(title)
-    // `.buttonStyle(.dewPlain)`: the pointing hand.
     TwinPointer.button(self)
   }
 

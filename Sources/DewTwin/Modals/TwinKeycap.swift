@@ -71,8 +71,20 @@ enum TwinKeycap {
 
   static func image(_ token: String, highlighted: Bool = false, poppedOut: Bool = false, size: CGFloat = 24, style: Style = .primary,
                     filled: Bool = true, palette: Palette?, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
-    let theme = (background: palette?.background ?? .staticBackground, accent: palette?.accent ?? .accentMain,
-                 accentAlt: palette?.accentAlt ?? .accentSide)
+    var colors = TwinPaletteColors()
+    if let palette {
+      colors.background = palette.background
+      colors.accent = palette.accent
+      colors.accentAlt = palette.accentAlt
+    }
+    return image(token, highlighted: highlighted, poppedOut: poppedOut, size: size, style: style, filled: filled, colors: colors,
+                 appearance: appearance, scale: scale)
+  }
+
+  /// `image(…palette:…)` from a stored copy of the palette's colours (for a view's `layout()`: the port rule).
+  static func image(_ token: String, highlighted: Bool = false, poppedOut: Bool = false, size: CGFloat = 24, style: Style = .primary,
+                    filled: Bool = true, colors: TwinPaletteColors, appearance: NSAppearance, scale: CGFloat) -> Drawn? {
+    let theme = (background: colors.background, accent: colors.accent, accentAlt: colors.accentAlt)
     // The colours, resolved in the appearance.
     let background: NSColor
     if poppedOut {
@@ -343,6 +355,18 @@ enum TwinKeycap {
     }
     return ShortcutModifiers.menuOrdered(tokens).compactMap {
       image($0, highlighted: highlighted, poppedOut: poppedOut, size: size, style: style, filled: filled, palette: palette,
+            appearance: appearance, scale: scale)
+    }
+  }
+
+  /// `row(…palette:…)` from a stored copy of the palette's colours (for a view's `layout()`: the port rule).
+  static func row(_ tokens: [String], highlighted: Bool = false, poppedOut: Bool = false, size: CGFloat = 24, style: Style,
+                  filled: Bool = true, colors: TwinPaletteColors, appearance: NSAppearance, scale: CGFloat) -> [Drawn] {
+    if style == .text {
+      return textLine(tokens, size: size, highlighted: highlighted, appearance: appearance, scale: scale).map { [$0] } ?? []
+    }
+    return ShortcutModifiers.menuOrdered(tokens).compactMap {
+      image($0, highlighted: highlighted, poppedOut: poppedOut, size: size, style: style, filled: filled, colors: colors,
             appearance: appearance, scale: scale)
     }
   }

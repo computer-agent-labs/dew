@@ -184,10 +184,14 @@ final class TwinPasswordManager: NSView {
   private var creating = false
   private var detail: TwinCredentialDetail?
   private var observation: TwinObservation?
+  /// The theme's background, read by `paletteObservation` (the port rule: not in `layout()`).
+  private var background: NSColor
+  private var paletteObservation: TwinObservation?
 
   init(app: AppState, system: PasswordsSystem) {
     self.app = app
     self.system = system
+    background = app.palette.background
     lockView = TwinPasswordsLock(app: app)
     search = TwinPrefSearchField(app: app, placeholder: "Search credentials by website, username, label…")
     super.init(frame: .zero)
@@ -235,6 +239,11 @@ final class TwinPasswordManager: NSView {
       // A login that's gone closes its card.
       if let s = self.selection, !self.all.contains(where: { $0.id == s.id }) { self.close(animated: true) }
       self.rebuildList()
+    })
+    paletteObservation = TwinObservation(value: { [weak app] in app?.palette.background }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.background = self.app.palette.background
+      self.needsLayout = true
     })
     rebuildList()
     showLocked()
@@ -369,7 +378,7 @@ final class TwinPasswordManager: NSView {
     for button in toolbar.reversed() {
       x -= 32
       button.frame = CGRect(x: x, y: (bar - 32) / 2, width: 32, height: 32)
-      button.color = app.palette.background.highlighted(.low)
+      button.color = background.highlighted(.low)
       button.radius = 5
       x -= 6
       if let glyph = button.content.layer?.sublayers?.first, let name = glyph.name,
@@ -381,7 +390,7 @@ final class TwinPasswordManager: NSView {
     }
     search.frame = CGRect(x: 0, y: (bar - fs.height) / 2, width: max(0, x), height: fs.height)
     card.frame = CGRect(x: 0, y: bar + 6, width: bounds.width, height: max(0, bounds.height - bar - 6))
-    card.layer?.backgroundColor = app.palette.background.highlighted(.low).opacity(0.5).cgColor(in: appearance)
+    card.layer?.backgroundColor = background.highlighted(.low).opacity(0.5).cgColor(in: appearance)
     layoutCard()
   }
 
@@ -399,7 +408,7 @@ final class TwinPasswordManager: NSView {
     let hs = header.intrinsicContentSize
     let headerRect = CGRect(x: listRect.minX, y: 10, width: listRect.width, height: hs.height + 20)
     TwinLayerMotion.set(headerFill, frame: headerRect, animation: animation)
-    headerFill.backgroundColor = app.palette.background.highlighted(.low).cgColor(in: appearance)
+    headerFill.backgroundColor = background.highlighted(.low).cgColor(in: appearance)
     header.frame = CGRect(x: headerRect.minX + 10 - 2, y: headerRect.minY + 10, width: hs.width, height: hs.height)
     // The rows under it, 3 pt apart.
     var y = headerRect.maxY + 3

@@ -276,9 +276,13 @@ final class TwinExtensionsManager: NSView {
     private var rows: [(NSTextField, NSTextField)] = []
     private let button = NSTextField(labelWithString: "Got it!")
     private let buttonPlate = NSView()
+    /// The theme's background (the port rule: read by `paletteObservation`, not in `layout()`).
+    private var background: NSColor
+    private var paletteObservation: TwinObservation?
 
     init(app: AppState) {
       self.app = app
+      background = app.palette.background
       super.init(frame: .zero)
       wantsLayer = true
       layer?.cornerRadius = 8
@@ -311,6 +315,11 @@ final class TwinExtensionsManager: NSView {
       TwinPointer.button(buttonPlate) { [weak self] in self?.acceptsClicks ?? false }
       E2EViewFramesTwin.tag(buttonPlate, "extensions.info.gotIt")
       E2EViewFramesTwin.tag(self, "extensions.info")
+      paletteObservation = TwinObservation(value: { [weak app] in app?.palette.background }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.background = self.app.palette.background
+        self.needsLayout = true
+      })
     }
 
     @available(*, unavailable)
@@ -338,7 +347,7 @@ final class TwinExtensionsManager: NSView {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      let base = LiquidGlass.isAvailable ? NSColor.clear : app.palette.background
+      let base = LiquidGlass.isAvailable ? NSColor.clear : background
       let tint = NSColor.information.opacity(0.1)
       layer?.backgroundColor = LiquidGlass.isAvailable ? tint.cgColor(in: appearance)
         : base.blended(withFraction: 0.1, of: .information)?.cgColor(in: appearance) ?? tint.cgColor(in: appearance)
@@ -367,7 +376,7 @@ final class TwinExtensionsManager: NSView {
       let bh = ceil(b.height) + 14
       buttonPlate.layer?.backgroundColor = NSColor.information.cgColor(in: appearance)
       buttonPlate.frame = CGRect(x: bounds.width - 25 + 10 - w, y: y + (15 - bh) / 2, width: w, height: bh)
-      button.textColor = app.palette.background
+      button.textColor = background
       button.frame = CGRect(x: 0, y: (bh - ceil(b.height)) / 2, width: w, height: ceil(b.height))
     }
 
@@ -603,7 +612,7 @@ final class TwinExtensionsManager: NSView {
     }
   }
 
-  /// "From folders on your Mac · 2" (`unpackedRow`): a plain button (no pressed look, the arrow), 34 pt tall, on the
+  /// "From folders on your Mac · 2" (`unpackedRow`): a `.dewPlain` button (no pressed look, the pointing hand), 34 pt tall, on the
   /// background highlighted (low) with 8 pt smooth corners, 12 pt in: the folder (body, secondary), 8 pt, the words
   /// (medium, taking the rest, on two lines in a narrow panel), how many aren't in Dew yet (semibold, secondary, while
   /// any), 8 pt, the chevron (caption bold, secondary). It opens the page.
@@ -617,11 +626,14 @@ final class TwinExtensionsManager: NSView {
     private let count = twinG3Label("", font: .systemFont(ofSize: 13, weight: .semibold), color: .secondaryLabelColor, lines: 1)
     private let toAdd: Int
     private var observation: TwinObservation?
+    /// The theme's background, read by `observation` (the port rule: not in `layout()`).
+    private var background: NSColor
 
     init(app: AppState, system: ExtensionsSystem) {
       self.app = app
       self.system = system
       toAdd = system.unpackedToAdd
+      background = app.palette.background
       super.init(frame: .zero)
       wantsLayer = true
       layer?.cornerRadius = 8
@@ -633,13 +645,16 @@ final class TwinExtensionsManager: NSView {
       title.lineBreakMode = .byWordWrapping
       title.cell?.truncatesLastVisibleLine = true
       // Its fill follows the theme (a palette change doesn't lay the row out again by itself).
-      observation = TwinObservation(value: { [weak self] in self?.app.palette.background }, changed: { [weak self] _ in self?.needsLayout = true })
+      observation = TwinObservation(value: { [weak self] in self?.app.palette.background }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.background = self.app.palette.background
+        self.needsLayout = true
+      })
       for view in [title, count] { addSubview(view) }
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
       setAccessibilityLabel(toAdd > 0 ? "From folders on your Mac, \(toAdd) to add" : "From folders on your Mac")
       E2EViewFramesTwin.tag(self, "extensions.unpacked")
-      // `.buttonStyle(.dewPlain)`: the pointing hand.
       TwinPointer.button(self)
     }
 
@@ -664,7 +679,7 @@ final class TwinExtensionsManager: NSView {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      layer?.backgroundColor = app.palette.background.highlighted(.low).cgColor(in: appearance)
+      layer?.backgroundColor = background.highlighted(.low).cgColor(in: appearance)
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       var x: CGFloat = 12
@@ -765,9 +780,13 @@ final class TwinExtensionsManager: NSView {
     private let label: NSTextField
     var keys: [String] = [] { didSet { if keys != oldValue { needsLayout = true } } }
     private var caps: [CALayer] = []
+    /// The theme's colours for the key caps (the port rule: read by `paletteObservation`, not in `layout()`).
+    private var colors: TwinPaletteColors
+    private var paletteObservation: TwinObservation?
 
     init(app: AppState, title: String, icon: String? = nil, scale: CGFloat = 1) {
       self.app = app
+      colors = TwinPaletteColors(app.palette)
       self.icon = icon
       self.scale = scale
       label = twinG3Label(title, font: .systemFont(ofSize: 13, weight: .medium), color: .secondaryLabelColor, lines: 1)
@@ -776,6 +795,11 @@ final class TwinExtensionsManager: NSView {
       glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()]
       layer?.addSublayer(glyph)
       addSubview(label)
+      paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+        guard let self else { return }
+        self.colors = colors
+        if !self.keys.isEmpty { self.needsLayout = true }
+      }
     }
 
     @available(*, unavailable)
@@ -811,7 +835,7 @@ final class TwinExtensionsManager: NSView {
       caps = []
       if !keys.isEmpty, let host = layer {
         // In macOS's order (⌥⌘←).
-        let drawn = TwinKeycap.row(keys, size: 16, style: .primary, palette: app.palette, appearance: appearance, scale: scale)
+        let drawn = TwinKeycap.row(keys, size: 16, style: .primary, colors: colors, appearance: appearance, scale: scale)
         _ = TwinKeycap.place(drawn, in: &caps, parent: host, x: x, midY: rowTop + rowHeight / 2, scale: scale)
       }
     }
@@ -1108,11 +1132,19 @@ final class TwinExtensionsManager: NSView {
     private var hovered = false
     private var tracking: NSTrackingArea?
     private var observation: TwinObservation?
+    /// Whether it's installed and the theme's background, read by `observation` (the port rule: not in `layout()`).
+    private var look: Look
+
+    private struct Look: Equatable {
+      var installed: Bool
+      var background: NSColor
+    }
 
     init(app: AppState, system: ExtensionsSystem, entry: StoreGrid.Entry) {
       self.app = app
       self.system = system
       self.entry = entry
+      look = Look(installed: system.model.info(entry.id) != nil, background: app.palette.background)
       icon = TwinExtensionIcon(system: system, id: entry.id, size: 35)
       name = twinG3Label(entry.name, font: .systemFont(ofSize: 13, weight: .medium), alignment: .center)
       super.init(frame: .zero)
@@ -1124,9 +1156,14 @@ final class TwinExtensionsManager: NSView {
       info.setTip(app, "Open in the Web Store")
       info.setAccessibilityLabel("Open \(entry.name) in the Web Store")
       info.action = { [weak self] in self?.openDetail() }
-      observation = TwinObservation(read: { [weak self] in _ = self.flatMap { $0.system.model.info($0.entry.id) != nil } },
-                                    changed: { [weak self] _ in self?.needsLayout = true })
+      observation = TwinObservation(value: { [weak self] in self?.readLook() }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.look = self.readLook()
+        self.needsLayout = true
+      })
     }
+
+    private func readLook() -> Look { Look(installed: system.model.info(entry.id) != nil, background: app.palette.background) }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -1143,9 +1180,9 @@ final class TwinExtensionsManager: NSView {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      layer?.backgroundColor = app.palette.background.highlighted(.low).opacity(hovered ? 0.5 : 0).cgColor(in: appearance)
-      state.stringValue = installed ? "Installed" : "Download now"
-      state.alphaValue = installed || hovered ? 1 : 0
+      layer?.backgroundColor = look.background.highlighted(.low).opacity(hovered ? 0.5 : 0).cgColor(in: appearance)
+      state.stringValue = look.installed ? "Installed" : "Download now"
+      state.alphaValue = look.installed || hovered ? 1 : 0
       var y: CGFloat = 20
       icon.frame = CGRect(x: (bounds.width - 35) / 2, y: y, width: 35, height: 35)
       y += 35 + 5
@@ -1243,6 +1280,14 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
   private var tracking: NSTrackingArea?
   private var mouseDownAt: NSPoint?
   private var observation: TwinObservation?
+  /// Whether it's pinned and the theme's colours, read by `observation` (the port rule: not in `layout()`).
+  private var look = Look()
+
+  private struct Look: Equatable {
+    var pinned = false
+    var background: NSColor = .staticBackground
+    var accent: NSColor = .accentMain
+  }
 
   init(app: AppState, system: ExtensionsSystem, info: ExtensionInfo, scope: ExtensionScope, workspaceID: UUID?, draggable: Bool) {
     self.app = app
@@ -1273,7 +1318,16 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityLabel(info.name)
-    observation = TwinObservation(read: { [weak self] in _ = self?.isPinned }, changed: { [weak self] _ in self?.needsLayout = true })
+    observation = TwinObservation(value: { [weak self] in self?.readLook() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.look = self.readLook()
+      self.needsLayout = true
+    })
+    look = readLook()
+  }
+
+  private func readLook() -> Look {
+    Look(pinned: system.model.isPinned(info.id, in: workspaceID), background: app.palette.background, accent: app.palette.accent)
   }
 
   @available(*, unavailable)
@@ -1293,7 +1347,7 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = app.palette.background.highlighted(.low).opacity(hovered ? 0.5 : 0).cgColor(in: appearance)
+    layer?.backgroundColor = look.background.highlighted(.low).opacity(hovered ? 0.5 : 0).cgColor(in: appearance)
     var y: CGFloat = 20
     icon.frame = CGRect(x: (bounds.width - 35) / 2, y: y, width: 35, height: 35)
     // `Spacer(minLength: 0)` between the icon and the name: the name sits at the tile's bottom.
@@ -1306,8 +1360,8 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
       needs.frame = CGRect(x: 10 - 2, y: y + n + 5, width: bounds.width - 20 + 4, height: k - 5)
     }
     if pin.superview != nil {
-      let pinned = isPinned
-      pin.show(symbol: "pin.fill", color: pinned ? app.palette.accent.opacity(pinHovered ? 0.7 : 1) : NSColor.secondaryLabelColor.opacity(pinHovered ? 0.5 : 0.1))
+      let pinned = look.pinned
+      pin.show(symbol: "pin.fill", color: pinned ? look.accent.opacity(pinHovered ? 0.7 : 1) : NSColor.secondaryLabelColor.opacity(pinHovered ? 0.5 : 0.1))
       pin.alphaValue = pinHovered ? 0.7 : 1
       if pinTip == nil { pinTip = TwinToolTip(on: pin, app: app, text: { [weak self] in self?.isPinned == true ? "Unpin" : "Pin to left panel" }) }
       pin.setAccessibilityLabel(pinned ? "Unpin \(info.name)" : "Pin \(info.name)")

@@ -52,15 +52,34 @@ enum TwinExtensionDefaultChooser {
 @MainActor
 final class TwinExtensionIcon: NSView {
   private let system: ExtensionsSystem
-  var id: String { didSet { if id != oldValue { needsLayout = true; observation?.cancel(); observation = nil; observeAgain() } } }
+  var id: String { didSet { if id != oldValue { observation?.cancel(); observation = nil; observeAgain() } } }
 
+  /// An icon that arrives later, or the approval look, redraw it: read here into `picture` and `needsApproval` (the port
+  /// rule: `layout()` reads neither the model nor the icons, nor the disk `system.icon` falls back to).
   private func observeAgain() {
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.system.model.info(self.id)?.iconPNG
-      _ = self.system.model.info(self.id)?.needsPermissionApproval
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+    observation = TwinObservation(value: { [weak self] in self?.readSource() }, changed: { [weak self] _ in self?.takeSource() })
+    takeSource()
   }
+
+  private struct Source: Equatable {
+    var png: Data?
+    var needsApproval: Bool
+  }
+
+  private func readSource() -> Source {
+    let info = system.model.info(id)
+    return Source(png: info?.iconPNG, needsApproval: info?.needsPermissionApproval == true)
+  }
+
+  private func takeSource() {
+    picture = system.icon(id)
+    needsApproval = system.model.info(id)?.needsPermissionApproval == true
+    needsLayout = true
+  }
+
+  /// The extension's own icon (`system.icon`), as last read.
+  private var picture: NSImage?
+  private var needsApproval = false
   var size: CGFloat { didSet { needsLayout = true } }
   /// The icon the extension set for the page (setIcon).
   var image: NSImage? { didSet { needsLayout = true } }
@@ -81,12 +100,7 @@ final class TwinExtensionIcon: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     layerUsesCoreImageFilters = true
-    // An icon that arrives later, or the approval look, redraw it.
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.system.model.info(self.id)?.iconPNG
-      _ = self.system.model.info(self.id)?.needsPermissionApproval
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+    observeAgain()
     for layer in [icon, badge] { layer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()] }
     layer?.addSublayer(icon)
     layer?.addSublayer(badge)
@@ -104,8 +118,8 @@ final class TwinExtensionIcon: NSView {
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     let box = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
-    let needsYou = showsApproval && system.model.info(id)?.needsPermissionApproval == true
-    if let picture = image ?? system.icon(id) {
+    let needsYou = showsApproval && needsApproval
+    if let picture = image ?? self.picture {
       // `.resizable().aspectRatio(contentMode: .fit)`, high interpolation.
       let s = picture.size
       let k = min(size / max(s.width, 1), size / max(s.height, 1))
@@ -598,6 +612,9 @@ final class TwinExtensionSidePopup: NSView {
   private let toIcon = TwinG3GlyphButton(symbol: "rectangle.inset.topleft.filled", pointSize: 17)
   private let box = TwinExtensionBrowserBox()
   private var observation: TwinObservation?
+  /// The docked session's page size (nil: none docked) and the panel colour, as `sync` read them (the port rule).
+  private var shownContentSize: CGSize?
+  private var background: NSColor = .staticBackground
 
   init(app: AppState, system: ExtensionsSystem) {
     self.app = app
@@ -638,11 +655,15 @@ final class TwinExtensionSidePopup: NSView {
   }
 
   private func sync() {
+    background = app.palette.background
+    needsLayout = true
     guard let session, let handle = session.handle else {
+      shownContentSize = nil
       box.clear()
       for view in subviews { view.isHidden = true }
       return
     }
+    shownContentSize = session.contentSize
     for view in subviews { view.isHidden = false }
     name.stringValue = system.model.info(session.extensionID)?.name ?? ""
     icon.id = session.extensionID
@@ -652,8 +673,8 @@ final class TwinExtensionSidePopup: NSView {
 
   override func layout() {
     super.layout()
-    layer?.backgroundColor = LiquidGlass.isAvailable ? nil : app.palette.background.cgColor(in: effectiveAppearance)
-    guard let session else { return }
+    layer?.backgroundColor = LiquidGlass.isAvailable ? nil : background.cgColor(in: effectiveAppearance)
+    guard let contentSize = shownContentSize else { return }
     let inner = bounds.insetBy(dx: 20, dy: 15)
     let b = back.fittingSize
     let t = toIcon.glyphSize
@@ -668,7 +689,7 @@ final class TwinExtensionSidePopup: NSView {
     icon.frame = CGRect(x: tx + titleWidth - 20, y: inner.minY + 10 + (rowHeight - 20) / 2, width: 20, height: 20)
     let top = inner.minY + 10 + rowHeight + 10
     let room = CGSize(width: inner.width, height: max(0, inner.maxY - top))
-    let page = CGSize(width: min(room.width, session.contentSize.width), height: min(room.height, session.contentSize.height))
+    let page = CGSize(width: min(room.width, contentSize.width), height: min(room.height, contentSize.height))
     box.frame = CGRect(x: (inner.midX - page.width / 2).rounded(), y: top, width: page.width, height: page.height)
   }
 }
@@ -697,8 +718,18 @@ final class TwinExtensionSidePanel: NSView {
       guard let self else { return }
       _ = self.system.sidePanels.shownSession(extensionID)?.handle.id
     }, changed: { [weak self] _ in self?.sync() })
+    background = app.palette.background
+    paletteObservation = TwinObservation(value: { [weak app] in app?.palette.background }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.background = self.app.palette.background
+      self.needsLayout = true
+    })
     sync()
   }
+
+  /// The panel colour (before macOS 26), read by `paletteObservation` (the port rule).
+  private var background: NSColor = .staticBackground
+  private var paletteObservation: TwinObservation?
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -718,7 +749,7 @@ final class TwinExtensionSidePanel: NSView {
 
   override func layout() {
     super.layout()
-    layer?.backgroundColor = LiquidGlass.isAvailable ? nil : app.palette.background.cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = LiquidGlass.isAvailable ? nil : background.cgColor(in: effectiveAppearance)
     box.frame = bounds.insetBy(dx: 6, dy: 6)
   }
 }
@@ -927,6 +958,17 @@ final class TwinExtensionAnchoredPopupLayer: NSView {
   private var monitor: Any?
   private var observation: TwinObservation?
   private var maxPage: CGSize?
+  /// The popup hanging from its icon in this window, as `observation` read it (the port rule: `layout()` reads only this).
+  private var shown = Shown()
+  /// Its page (`Shown` compares its id).
+  private var shownHandle: (any BrowserHandle)?
+
+  private struct Shown: Equatable {
+    var extensionID: String?
+    var handleID: BrowserID?
+    var contentSize: CGSize = .zero
+    var anchor: CGRect?
+  }
 
   init(app: AppState, system: ExtensionsSystem) {
     self.app = app
@@ -934,15 +976,19 @@ final class TwinExtensionAnchoredPopupLayer: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(cardShadow)
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.system.popup?.placement
-      _ = self.system.popup?.handle?.id
-      _ = self.system.popup?.contentSize
-      _ = self.system.popupAnchor
-      _ = self.app.requiresSignIn
-      _ = self.app.isActiveWindow
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+    observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in self?.takeShown() })
+    takeShown()
+  }
+
+  private func readShown() -> Shown {
+    guard let session, let handle = session.handle else { return Shown() }
+    return Shown(extensionID: session.extensionID, handleID: handle.id, contentSize: session.contentSize, anchor: system.popupAnchor)
+  }
+
+  private func takeShown() {
+    shown = readShown()
+    shownHandle = session?.handle
+    needsLayout = true
   }
 
   @available(*, unavailable)
@@ -970,7 +1016,7 @@ final class TwinExtensionAnchoredPopupLayer: NSView {
 
   override func layout() {
     super.layout()
-    guard let session, let handle = session.handle else {
+    guard let extensionID = shown.extensionID, let handle = shownHandle else {
       card?.removeFromSuperview()
       card = nil
       layoutNow = nil
@@ -978,15 +1024,20 @@ final class TwinExtensionAnchoredPopupLayer: NSView {
       stopMonitor()
       return
     }
-    let layout = TwinExtensionPopoverLayout.make(anchor: system.popupAnchor, content: session.contentSize, window: bounds.size, topBarBottom: topBarBottom)
+    let layout = TwinExtensionPopoverLayout.make(anchor: shown.anchor, content: shown.contentSize, window: bounds.size, topBarBottom: topBarBottom)
     layoutNow = layout
     if maxPage != layout.maxPage {
       maxPage = layout.maxPage
-      system.updatePopupMaxSize(layout.maxPage)
+      // `.onChange(of: layout.maxPage)`: after the update, not from inside the layout pass (the port rule).
+      let size = layout.maxPage
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.maxPage == size else { return }
+        self.system.updatePopupMaxSize(size)
+      }
     }
-    if card == nil || card?.extensionID != session.extensionID {
+    if card == nil || card?.extensionID != extensionID {
       card?.removeFromSuperview()
-      let view = TwinExtensionPopoverCard(app: app, system: system, extensionID: session.extensionID)
+      let view = TwinExtensionPopoverCard(app: app, system: system, extensionID: extensionID)
       addSubview(view)
       card = view
     }
@@ -1107,9 +1158,32 @@ final class TwinExtensionPopoverCard: NSView {
     cardProbe.isHidden = false
     addSubview(cardProbe)
     E2EViewFramesTwin.tag(cardProbe, "extension.popover")
+    observation = TwinObservation(value: { [weak self] in self?.readLook() }, changed: { [weak self] _ in self?.takeLook() })
+    takeLook()
   }
 
   private let cardProbe = PassThrough()
+  /// The name, whether it can dock and the theme's colours, read by `observation` (the port rule: not in `layout()`, nor
+  /// in `show`, which the layer's layout calls).
+  private var look = Look()
+  private var observation: TwinObservation?
+
+  private struct Look: Equatable {
+    var name = ""
+    var canDock = false
+    var colors = TwinPaletteColors()
+  }
+
+  private func readLook() -> Look {
+    Look(name: system.model.info(extensionID)?.name ?? "", canDock: system.canDockPopup, colors: TwinPaletteColors(app.palette))
+  }
+
+  private func takeLook() {
+    look = readLook()
+    name.stringValue = look.name
+    toSide.isHidden = !look.canDock
+    needsLayout = true
+  }
 
   final class PassThrough: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -1124,8 +1198,6 @@ final class TwinExtensionPopoverCard: NSView {
 
   func show(_ handle: any BrowserHandle, layout: TwinExtensionPopoverLayout) {
     shown = layout
-    name.stringValue = system.model.info(extensionID)?.name ?? ""
-    toSide.isHidden = !system.canDockPopup
     box.show(handle, focus: true)
     needsLayout = true
   }
@@ -1149,10 +1221,10 @@ final class TwinExtensionPopoverCard: NSView {
     if let glass {
       glass.frame = bounds
       if #available(macOS 26, *) { (glass as? NSGlassEffectView)?.cornerRadius = TwinExtensionPopoverLayout.cornerRadius }
-      let opacity = app.palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
-      fill.fillColor = app.palette.background.opacity(opacity).cgColor(in: appearance)
+      let opacity = look.colors.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      fill.fillColor = look.colors.background.opacity(opacity).cgColor(in: appearance)
     } else {
-      fill.fillColor = app.palette.background.cgColor(in: appearance)
+      fill.fillColor = look.colors.background.cgColor(in: appearance)
     }
     edge.frame = bounds
     edge.path = path
