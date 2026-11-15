@@ -73,6 +73,10 @@ enum TwinCounts {
     case is TwinRootView: "Root"
     case is TwinTopBar: "TopBar"
     case is TwinTitlePill: "Pill"
+    case is TwinPreferences: "Settings"
+    case is TwinSettingsPage: "SettingsPage"
+    case is TwinSignInCard: "SignInCard"
+    case is TwinSignInModal: "SignInModal"
     default: nil
     }
   }
