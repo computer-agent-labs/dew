@@ -12,11 +12,6 @@ extension UISuites {
   func addComebackTests(_ s: E2ESuite) {}
   func addCrashNoteTests(_ s: E2ESuite) {}
   func addDewAgentPageTests(_ s: E2ESuite) {}
-  func addDewAgentPermissionTests(_ s: E2ESuite) {}
-  func addDewAgentSwitchTests(_ s: E2ESuite) {}
-  func addDewCDPTests(_ s: E2ESuite) {}
-  func addDewConnectTests(_ s: E2ESuite) {}
-  func addDewMCPTests(_ s: E2ESuite) {}
   func addDragScrollTests(_ s: E2ESuite) {}
   func addEmptyWorkspaceTests(_ s: E2ESuite) {}
   func addLagTests(_ s: E2ESuite) {}

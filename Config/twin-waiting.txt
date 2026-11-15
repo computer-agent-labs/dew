@@ -14,9 +14,6 @@ Sources/DewApp/Testing/Suites/UIAirTrafficTests.swift
 Sources/DewApp/Testing/Suites/UIAppletsTests.swift
 Sources/DewApp/Testing/Suites/UICrashNoteComebackTests.swift
 Sources/DewApp/Testing/Suites/UIDewAgentPageTests.swift
-Sources/DewApp/Testing/Suites/UIDewAgentPermissionTests.swift
-Sources/DewApp/Testing/Suites/UIDewAgentSwitchTests.swift
-Sources/DewApp/Testing/Suites/UIDewConnectTests.swift
 Sources/DewApp/Testing/Suites/UIDragPerfSuite.swift
 Sources/DewApp/Testing/Suites/UIEmptyWorkspaceTests.swift
 Sources/DewApp/Testing/Suites/UILagTests.swift
