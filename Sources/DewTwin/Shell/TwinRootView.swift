@@ -238,10 +238,13 @@ final class TwinRootView: NSView {
     } else {
       layoutShell()
     }
+    let ms = (CACurrentMediaTime() - t0) * 1000
     SidebarCellCounters.rootLayouts += 1
-    SidebarCellCounters.rootLayoutMs += (CACurrentMediaTime() - t0) * 1000
-    SwitchCost.add("layout.root", ms: (CACurrentMediaTime() - t0) * 1000)
+    SidebarCellCounters.rootLayoutMs += ms
+    SwitchCost.add("layout.root", ms: ms)
     LaunchMarks.rootLaidOut()
+    // RootHostingView.layout's: each pass up to the window's first frame, with its size (UILaunchFrameTests).
+    (window as? MainWindow)?.noteRootLayoutToFirstFrame(size: bounds.size, ms: ms)
   }
 
   /// While the first layout is timed (`DEW_LAUNCH_MARKS=1`): each step of `layoutShell` says what it took.
