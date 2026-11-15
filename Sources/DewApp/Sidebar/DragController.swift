@@ -504,9 +504,10 @@ final class DragController {
   }
 
   /// One frame with the page in a zone: the list scrolls under it once the zone's wait is over, and the pointer is
-  /// tracked again when the list scrolled or moved under it (or the pointer moved), so the slot follows the rows going
-  /// by. With nothing moved, only the zone's wait goes on, on the same clock, so a still pointer's wait runs out when it
-  /// did: the hit-testing would find what the last tracking found (a pointer move is tracked by its own event).
+  /// tracked again when the list scrolled or its parts moved under it (or the pointer moved), so the slot follows the
+  /// rows going by. Otherwise only the zone's wait goes on, on the same clock, so a still pointer's wait runs out when it
+  /// did. Rows remade in place under a still pointer are tracked at the next move or the release, as outside a zone
+  /// (`handleMouseUp` always tracks again; a pointer move is tracked by its own event).
   private func edgeScrollTick() {
     let now = CACurrentMediaTime()
     let dt = min(1.0 / 30, max(0, now - lastEdgeScrollTick))
@@ -524,7 +525,6 @@ final class DragController {
        let parts = seen.parts, tabList.isInRowsColumn(last.point), tabList.dragScrollParts() == parts {
       edgeScrollUntrackedTicks += 1
       updateEdgeScroll(pointerY: last.point.y, parts: parts)
-      if !edgeScroll.isInZone { stopEdgeScroll() }
       return
     }
     track(at: last.point, outside: last.outside)
