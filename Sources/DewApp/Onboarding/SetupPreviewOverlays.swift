@@ -171,40 +171,71 @@ struct SetupLookThumbnail: View {
   let magicTint: Color
   /// The picture's width (the setup's tiles: 130 pt); the height and the app's scale follow.
   var width: CGFloat = 130
+  /// Each window's face drawn once, in `faces` order (Settings' stills, `SettingsLookPicture`); nil draws them live. The
+  /// shadow round each window stays live either way: drawn into a still, it fell on every part of the window.
+  var stills: [NSImage]?
   @Environment(\.colorScheme) private var colorScheme
   @Environment(Palette.self) private var palette: Palette?
 
   /// Magic's tint when there's no page colour to take (the setup, Settings): a violet.
   static let defaultMagicTint = Color(red: 0.36, green: 0.13, blue: 1.0)
 
-  var body: some View {
+  /// One window of the picture, without its shadow: its appearance, Magic's tint, Custom's theme (its frame).
+  struct Face: Hashable {
+    var dark: Bool
+    var tint: Color?
+    var custom: CustomTheme?
+  }
+
+  /// The windows `look` shows, back to front: one, or two for System (light, then dark over the sidebar's right half).
+  static func faces(_ look: ColorSchemeSetting, dark: Bool, customTheme: CustomTheme, magicTint: Color) -> [Face] {
     switch look {
-    case .magic: window(dark: colorScheme == .dark, tint: magicTint.opacity(colorScheme == .dark ? 0.3 : 0.26))
+    case .magic: return [Face(dark: dark, tint: magicTint.opacity(dark ? 0.3 : 0.26))]
     case .custom:
       // The Custom theme's own frame (its gradient and grain) round the little app, in its appearance.
-      let theme = palette?.customTheme ?? .default
-      let dark = theme.appearance == .auto ? colorScheme == .dark : theme.appearance == .dark
-      window(dark: dark, tint: nil, fill: AnyView(CustomThemeSwatch(theme: theme).environment(\.colorScheme, dark ? .dark : .light)))
-    case .light: window(dark: false, tint: nil)
-    case .dark: window(dark: true, tint: nil)
-    case .system:
+      let customDark = customTheme.appearance == .auto ? dark : customTheme.appearance == .dark
+      return [Face(dark: customDark, custom: customTheme)]
+    case .light: return [Face(dark: false)]
+    case .dark: return [Face(dark: true)]
+    // Split down the sidebar's middle, so each half shows a real half sidebar.
+    case .system: return [Face(dark: false), Face(dark: true)]
+    }
+  }
+
+  var body: some View {
+    let faces = Self.faces(look, dark: colorScheme == .dark, customTheme: palette?.customTheme ?? .default, magicTint: magicTint)
+    if faces.count == 2 {
       ZStack {
-        window(dark: false, tint: nil)
-        // Split down the sidebar's middle, so each half shows a real half sidebar.
-        window(dark: true, tint: nil)
+        window(faces[0], at: 0)
+        window(faces[1], at: 1)
           .mask {
             LinearGradient(stops: [.init(color: .clear, location: 0.35), .init(color: .black, location: 0.35)],
                            startPoint: .leading, endPoint: .trailing)
           }
       }
+    } else {
+      window(faces[0], at: 0)
     }
   }
 
-  private func window(dark: Bool, tint: Color?, fill: AnyView? = nil) -> some View {
+  private func window(_ face: Face, at index: Int) -> some View {
+    Group {
+      if let stills, stills.indices.contains(index) {
+        Image(nsImage: stills[index]).resizable().frame(width: width, height: width * 69 / 130)
+      } else {
+        Self.face(face, spec: spec, width: width)
+      }
+    }
+    .shadow(color: .black.opacity(0.1), radius: 3, y: 1)
+  }
+
+  /// One window at `width`, clipped to its corners with its edge, and no shadow (`window` adds it).
+  static func face(_ face: Face, spec: SetupPreviewSpec, width: CGFloat) -> some View {
     let scale: CGFloat = 0.29 * width / 130
     let shape = RoundedRectangle(cornerRadius: 6 * width / 130, style: .continuous)
+    let dark = face.dark
     var spec = spec
-    spec.frameTint = tint
+    spec.frameTint = face.tint
     spec.highlights = []
     spec.overlay = nil
     spec.toast = nil
@@ -217,12 +248,15 @@ struct SetupLookThumbnail: View {
       .clipped()
       .background {
         ZStack {
-          if let fill { fill } else { dark ? Color(white: 0.15) : Color(white: 0.965) }
-          if let tint { tint }
+          if let theme = face.custom {
+            CustomThemeSwatch(theme: theme).environment(\.colorScheme, dark ? .dark : .light)
+          } else {
+            dark ? Color(white: 0.15) : Color(white: 0.965)
+          }
+          if let tint = face.tint { tint }
         }
       }
       .clipShape(shape)
       .overlay { shape.strokeBorder(dark ? Color.white.opacity(0.14) : Color.black.opacity(0.1), lineWidth: 1) }
-      .shadow(color: .black.opacity(0.1), radius: 3, y: 1)
   }
 }

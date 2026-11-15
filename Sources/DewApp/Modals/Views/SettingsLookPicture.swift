@@ -6,10 +6,12 @@ import SwiftUI
 ///
 /// Each card's picture is the setup's small live copy of the app (`SetupLookThumbnail`): a whole `PreviewWindow` (title
 /// bar, workspaces, applets, title, page) laid out at full size and scaled down, two of them for System. Five cards drew
-/// six of those on every opening of Settings, and laid them out again on each pass of the page. Here each picture is
-/// drawn once into an image (per look, appearance, width, screen scale, the Custom theme and the Locked section, which
-/// changes the example's list) and shown as that image; a change of any of those draws it again. Nothing in the picture
-/// moves or follows the pointer (the card's hover is its background, outside the picture), so the still looks the same.
+/// six of those on every opening of Settings, and laid them out again on each pass of the page. Here each window of a
+/// picture is drawn once into an image (per look, appearance, width, screen scale, the Custom theme and the Locked
+/// section, which changes the example's list) and shown as that image; a change of any of those draws it again. Nothing
+/// in the picture moves or follows the pointer (the card's hover is its background, outside the picture), so the still
+/// looks the same. The window's shadow stays live, round the image, as the live copy draws it: drawn into the image, it
+/// fell on every part inside the window (each tile, icon and word), 8–34 % of the picture's pixels off.
 ///
 /// A picture not drawn yet shows the live copy for that pass and is drawn just after, so the first opening looks as
 /// today. `DEW_SETTINGS_LIVE_PREVIEWS=1` keeps the live copy always (today's path).
@@ -30,8 +32,8 @@ struct SettingsLookPicture: View {
                                          custom: look == .custom ? (palette?.customTheme ?? .default) : nil,
                                          lockedSection: LockedSection.isEnabled)
       let _ = drawn
-      if let image = SettingsLookPictures.image(for: key) {
-        SettingsLookPictures.still(image, width: width)
+      if let stills = SettingsLookPictures.stills(for: key) {
+        SettingsLookPictures.liveThumbnail(look, width: width, stills: stills)
       } else {
         SettingsLookPictures.liveThumbnail(look, width: width)
           .task(id: key) {
@@ -50,9 +52,6 @@ struct SettingsLookPicture: View {
   static var liveForTests = false
   static var live: Bool { liveFromEnvironment || liveForTests }
 
-  /// Room round the picture for its shadow (`SetupLookThumbnail`'s 3 pt blur, 1 pt down), drawn into the image too.
-  static let shadowRoom: CGFloat = 8
-
   struct Key: Hashable {
     var look: ColorSchemeSetting
     var width: CGFloat
@@ -64,49 +63,47 @@ struct SettingsLookPicture: View {
     var lockedSection: Bool
   }
 
-  private static var cache: [Key: NSImage] = [:]
+  /// Each look's windows (`SetupLookThumbnail.faces`), drawn without their shadow.
+  private static var cache: [Key: [NSImage]] = [:]
   /// Pictures drawn, and their main-thread time (tests, the perf harness).
   static private(set) var draws = 0
   static private(set) var drawMs = 0.0
 
-  static func image(for key: Key) -> NSImage? { cache[key] }
+  static func stills(for key: Key) -> [NSImage]? { cache[key] }
 
   /// How many pictures are drawn for this appearance (tests).
   static func drawnCount(dark: Bool) -> Int { cache.keys.filter { $0.dark == dark }.count }
 
-  static func liveThumbnail(_ look: ColorSchemeSetting, width: CGFloat) -> some View {
-    SetupLookThumbnail(look: look, spec: .example, magicTint: SetupLookThumbnail.defaultMagicTint, width: width)
+  /// The card's picture: live, or from its windows' stills (their shadows live).
+  static func liveThumbnail(_ look: ColorSchemeSetting, width: CGFloat, stills: [NSImage]? = nil) -> some View {
+    SetupLookThumbnail(look: look, spec: .example, magicTint: SetupLookThumbnail.defaultMagicTint, width: width, stills: stills)
+      .accessibilityHidden(stills != nil)
   }
 
-  /// The image at the picture's place: its own size plus the shadow's room, laid out at the picture's size (the shadow
-  /// overhangs, as the live copy's does).
-  static func still(_ image: NSImage, width: CGFloat) -> some View {
-    let height = width * 69 / 130
-    return Image(nsImage: image)
-      .resizable()
-      .frame(width: width + 2 * shadowRoom, height: height + 2 * shadowRoom)
-      .frame(width: width, height: height)
-      .accessibilityHidden(true)
-  }
-
-  /// Draws `key`'s picture into the cache. The live copy reads the window's colour scheme and the palette (Custom's
-  /// theme); the image renderer has neither of its own, so both are passed.
+  /// Draws `key`'s windows into the cache, each without its shadow (the card draws that). The live copy reads the
+  /// window's colour scheme and the palette (Custom's theme); the image renderer has neither of its own, so both are
+  /// passed.
   static func draw(_ key: Key, palette: Palette?) {
     guard cache[key] == nil else { return }
     // The Custom theme changed between the key and this draw: the card's next pass makes the new key and draws that.
     if let custom = key.custom, custom != (palette?.customTheme ?? .default) { return }
     let t0 = CACurrentMediaTime()
-    let content = liveThumbnail(key.look, width: key.width)
-      .padding(shadowRoom)
-      .environment(\.colorScheme, key.dark ? .dark : .light)
-      .environment(palette)
-    let renderer = ImageRenderer(content: content)
-    renderer.scale = key.scale
-    renderer.isOpaque = false
-    guard let image = renderer.nsImage else { return }
+    let faces = SetupLookThumbnail.faces(key.look, dark: key.dark, customTheme: key.custom ?? .default,
+                                         magicTint: SetupLookThumbnail.defaultMagicTint)
+    var images: [NSImage] = []
+    for face in faces {
+      let content = SetupLookThumbnail.face(face, spec: .example, width: key.width)
+        .environment(\.colorScheme, key.dark ? .dark : .light)
+        .environment(palette)
+      let renderer = ImageRenderer(content: content)
+      renderer.scale = key.scale
+      renderer.isOpaque = false
+      guard let image = renderer.nsImage else { return }
+      images.append(image)
+    }
     // A Custom theme being edited makes a new key on each change: keep the latest picture of each card only.
     cache = cache.filter { $0.key.look != key.look || $0.key.dark != key.dark || $0.key.width != key.width || $0.key.scale != key.scale }
-    cache[key] = image
+    cache[key] = images
     draws += 1
     drawMs += (CACurrentMediaTime() - t0) * 1000
   }
