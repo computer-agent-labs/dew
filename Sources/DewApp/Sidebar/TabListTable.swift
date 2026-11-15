@@ -488,8 +488,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     self.palette = palette
     super.init()
     pointer.onEvent = { [weak self] moved in self?.reconcileHover(pointerMoved: moved) }
-    // The pointer went onto or off a row's button, which the list's own samples don't see.
-    app.sidebar.onPageButtonHoverChange = { [weak self] in self?.scheduleHoverReconcile() }
+    // The pointer went onto or off a row's button, which the list's own samples don't see. The same pointer move as the
+    // list's own sample: it reuses that sample's answer for the row (one window-server answer per move).
+    app.sidebar.onPageButtonHoverChange = { [weak self] in self?.scheduleHoverReconcile(reusingCover: true) }
     for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification] {
       NotificationCenter.default.addObserver(self, selector: #selector(windowChanged), name: name, object: nil)
     }
@@ -1351,10 +1352,15 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private let pointer = PointerTracker()
   private var stopped = false
   private var hoverReconcileScheduled = false
+  /// Whether the scheduled sample may reuse a row's cover check (`scheduleHoverReconcile(reusingCover:)`).
+  private var hoverReconcileReusesCover = false
   private var hoverSettle = 0
   /// The page whose row the last full sample found uncovered (`isFrontmost`): pointer moves inside it reuse that answer,
   /// asked again 0.1 s later (the window server can take milliseconds to answer, and the pointer moves at 120 Hz).
   private weak var uncoveredTab: BrowserTab?
+  /// The same for a folder's or divider's row (`folderItemHover`): one answer for the row, not one per pointer move
+  /// (`SidebarDragFixes.hoverQueriesEachMove` asks on every move, as before).
+  private var uncoveredFolderItem: UUID?
   private var coverRecheckScheduled = false
 
   /// Pointer moves over a table (in its visible part, whatever window is key) sample the hover.
@@ -1375,6 +1381,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let t0 = CACurrentMediaTime()
     defer {
       SidebarCellCounters.hoverSamples += 1
+      if pointerMoved { SidebarCellCounters.hoverMoveSamples += 1 }
       SidebarCellCounters.hoverMs += (CACurrentMediaTime() - t0) * 1000
     }
     let window = table?.window
@@ -1383,7 +1390,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     if let target, target.tab === reused { scheduleCoverRecheck() } else { uncoveredTab = target?.tab }
     app.sidebar.hover.set(target?.tab, zone: target?.zone ?? .none)
     hoverCard.hoverChanged(target.map { ($0.tab, $0.pill) }, in: window, sidebar: sidebarColumnInWindow)
-    let folderItem = target == nil ? window.flatMap { folderItemHover(at: $0.mouseLocationOutsideOfEventStream, in: $0) } : nil
+    let reusedItem = pointerMoved && !SidebarDragFixes.hoverQueriesEachMove ? uncoveredFolderItem : nil
+    let folderItem = target == nil
+      ? window.flatMap { folderItemHover(at: $0.mouseLocationOutsideOfEventStream, in: $0, uncovered: reusedItem) } : nil
+    if let folderItem, folderItem == reusedItem { scheduleCoverRecheck() } else { uncoveredFolderItem = folderItem }
     if app.sidebar.hoveredFolderItemID != folderItem {
       app.sidebar.hoveredFolderItemID = folderItem
       FolderPeek.hoverChanged(app)
@@ -1408,7 +1418,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private(set) lazy var hoverCard = PageHoverCardController(app: app)
 
   /// The folder or divider whose row is under the pointer at `point` (window coordinates), in view and not covered.
-  func folderItemHover(at point: NSPoint, in window: NSWindow) -> UUID? {
+  /// `uncovered`: a folder or divider whose row is known to be uncovered (`isFrontmost` isn't asked again for it).
+  func folderItemHover(at point: NSPoint, in window: NSWindow, uncovered: UUID? = nil) -> UUID? {
     guard !stopped, workspace != nil, !app.sidebar.isDragging, app.layout.sidebarVisible, window.isVisible,
           !window.isMiniaturized, window.occlusionState.contains(.visible) else { return nil }
     for table in tables where table.window === window && !table.isHiddenOrHasHiddenAncestor {
@@ -1423,7 +1434,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         id = divider.id
       default: return nil
       }
-      return isFrontmost(table, at: point, in: window) ? id : nil
+      return id == uncovered || isFrontmost(table, at: point, in: window) ? id : nil
     }
     return nil
   }
@@ -1460,6 +1471,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// Nothing over the list at `point` (window coordinates): no other window, and nothing of this window's own that
   /// takes the pointer there (a modal's backdrop, an extension popup). Tracking areas see the pointer through both.
   private func isFrontmost(_ table: NSTableView, at point: NSPoint, in window: NSWindow) -> Bool {
+    SidebarCellCounters.hoverWindowQueries += 1
     guard NSWindow.windowNumber(at: window.convertPoint(toScreen: point), belowWindowWithWindowNumber: 0) == window.windowNumber,
           let content = window.contentView else { return false }
     return content.hitTest(content.superview?.convert(point, from: nil) ?? point)?.isDescendant(of: table) == true
@@ -1480,15 +1492,23 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   }
 
   /// Samples the hover once the current runloop turn is done (never inside an update flush: `setWorkspace` runs in
-  /// one), however many changes asked for it.
-  func scheduleHoverReconcile() {
-    guard !hoverReconcileScheduled else { return }
+  /// one), however many changes asked for it. `reusingCover`: asked for by a pointer move (onto or off a row's button),
+  /// so the sample reuses the cover check of a row found uncovered, as a move's own sample does; a full one if anything
+  /// else asked too.
+  func scheduleHoverReconcile(reusingCover: Bool = false) {
+    guard !hoverReconcileScheduled else {
+      hoverReconcileReusesCover = hoverReconcileReusesCover && reusingCover
+      return
+    }
     hoverReconcileScheduled = true
+    hoverReconcileReusesCover = reusingCover && !SidebarDragFixes.hoverQueriesEachMove
     DispatchQueue.main.async { [weak self] in
       MainActor.assumeIsolated {
         guard let self else { return }
         self.hoverReconcileScheduled = false
-        self.reconcileHover()
+        let reuse = self.hoverReconcileReusesCover
+        self.hoverReconcileReusesCover = false
+        self.reconcileHover(pointerMoved: reuse)
       }
     }
   }
@@ -1930,15 +1950,19 @@ enum SidebarSwitchFixes {
   static var scrollsFirst: Bool { !off.contains("scroll") }
 }
 
-/// The drag's speed changes, each with a kill switch read at launch (the ladder: a switch on turns every later
-/// change of the lane off too). `DEW_DRAG_REBUILD_EVERY_SLOT=1`: the list makes its rows again for every slot a page
-/// drag crosses, as before (`DragFrameGate`), and the drop's rows come at the end of the turn as before.
+/// The list's speed changes (the drag's first), each with a kill switch read at launch (a ladder: a switch on turns
+/// every later change in this list off too). `DEW_DRAG_REBUILD_EVERY_SLOT=1`: the list makes its rows again for
+/// every slot a page drag crosses, as before (`DragFrameGate`), and the drop's rows come at the end of the turn as before.
 /// `DEW_EDGE_SCROLL_TRACK_EVERY_FRAME=1` (or the first): the edge scroll tracks the pointer again every frame, as
 /// before, not only when the list or the pointer moved (`DragController.edgeScrollTick`).
+/// `DEW_HOVER_QUERY_EACH=1` (or an earlier one): a pointer move over a folder's or divider's row asks the window server
+/// for the window under the pointer again, as before, instead of reusing the row's answer for 0.1 s as page rows do;
+/// and the sample after the pointer went onto or off a page row's button asks again too (`reconcileHover`).
 enum SidebarDragFixes {
   private static func on(_ name: String) -> Bool { ProcessInfo.processInfo.environment[name] == "1" }
   static let rebuildsEverySlot = on("DEW_DRAG_REBUILD_EVERY_SLOT")
   static let edgeScrollTracksEveryFrame = rebuildsEverySlot || on("DEW_EDGE_SCROLL_TRACK_EVERY_FRAME")
+  static let hoverQueriesEachMove = edgeScrollTracksEveryFrame || on("DEW_HOVER_QUERY_EACH")
 }
 
 /// A page drag's row passes, one per display frame at most (`TabListController.scheduleRebuild`). After a pass, until
@@ -2003,6 +2027,10 @@ final class DragFrameGate: NSObject {
   /// Row hover samples (`TabListController.reconcileHover`) and their main-thread time (ms).
   static var hoverSamples = 0
   static var hoverMs = 0.0
+  /// Of those, the samples for a pointer move over the list, and the window server's answers the samples asked for (the
+  /// window under the pointer, `TabListController.isFrontmost`; a move inside a row found uncovered reuses its answer).
+  static var hoverMoveSamples = 0
+  static var hoverWindowQueries = 0
   static var layouts = 0
   static var configures = 0
   /// Row cells made (`HostingCellView`s).
