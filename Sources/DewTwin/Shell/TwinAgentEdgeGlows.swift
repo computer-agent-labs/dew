@@ -55,7 +55,7 @@ final class TwinAgentEdgeGlows: NSView {
     guard !ModalLayerTwin.peekShown(app), let tab, let mark = presence.marks[tab.id], presence.questions[tab.id] == nil,
           presence.pauses[tab.id] == nil, presence.markersHidden == 0, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow
     else { return nil }
-    if mark.key == .agent(DewCaller.processKey(.dewAgent)) { return .dewAgent }
+    if DewCaller.isDewAgent(mark.key) { return .dewAgent }
     return mark.colour.map(\.color) ?? app.palette.accent
   }
 
