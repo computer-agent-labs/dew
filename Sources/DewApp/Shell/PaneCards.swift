@@ -585,7 +585,8 @@ struct BrowserHostView: NSViewRepresentable {
                 !tab.liveState.pendingDeletion, Self.owns(tab, isMiniWindow: isMiniWindow, isFullscreenWindow: isFullscreenWindow),
                 let b = SwitchCost.measure("browser.create", { runtime.ensureBrowser(for: tab) }) else { return }
           LaunchMarks.mark("page.firstEngineView")
-          SwitchCost.measure("pane.show") { view.show(b.view, frame: frame, containerSize: containerSize) }
+          // The probe may not have moved yet (an animated update's page still starts at its top.
+          SwitchCost.measure("pane.show") { view.show(b.view, frame: frame, containerSize: containerSize, inAnimatedUpdate: animated) }
         }
       }
     }

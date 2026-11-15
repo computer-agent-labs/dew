@@ -111,6 +111,20 @@ struct TabRowView: View {
       && tab.childTabs.contains { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }
   }
 
+  /// Clean up (Clear) is hovered and closes this page: its title strikes through. Only a row Clear would close reads the
+  /// hover: the page's own lock and place first, so hovering Clear redraws those rows and leaves the locked ones alone
+  /// (every row read it first, and all of them redrew on each hover in and out). A row that becomes a target (unlocked,
+  /// moved under the line) redraws from those reads and then reads the hover.
+  /// `DEW_CLEANUP_HOVER_ALL_ROWS=1` (or `true`, `yes`): every row reads it first, as before.
+  private var struckByCleanUp: Bool {
+    if Self.cleanUpHoverAllRows { return app.sidebar.hoveringCleanUp && LockedSection.isClearTarget(tab) }
+    return LockedSection.isClearTarget(tab) && app.sidebar.hoveringCleanUp
+  }
+  static let cleanUpHoverAllRows: Bool = {
+    let env = ProcessInfo.processInfo.environment["DEW_CLEANUP_HOVER_ALL_ROWS"]?.lowercased()
+    return env == "1" || env == "true" || env == "yes"
+  }()
+
   private var showGoBackToLockedURL: Bool { hovered && tab.canGoBackToLockedURL }
   private var showRenameNudge: Bool {
     hovered && longHoverTitle && isActiveRow && !tab.locked && !isRenaming && tab.overriddenTitle == nil
@@ -119,6 +133,7 @@ struct TabRowView: View {
   // MARK: Body
 
   var body: some View {
+    let _ = TabRowCounters.noteRow(tab.id)
     if preview { previewBody } else { interactiveBody }
   }
 
@@ -250,7 +265,7 @@ struct TabRowView: View {
             } else {
               TabRowTitle(tab: tab, isHighlighted: isHighlighted, hovered: hovered,
                           strikethrough: previewsDone || tab.parent?.liveState.sidebarDonePreview == true
-                            || (app.sidebar.hoveringCleanUp && LockedSection.isClearTarget(tab)),
+                            || struckByCleanUp,
                           // The page's card shows its whole title (`PageHoverCardController`): no tooltip as well. A page on
                           // screen has no card, so it keeps its tooltip.
                           revealsTitle: !showRenameNudge
@@ -301,13 +316,25 @@ struct TabRowView: View {
   /// reaches past the pill's right edge, into the room the list leaves on its sides (`TabListContainerView.bleed`).
   /// The fill is full once the page's main content is in (`TabLiveState.displayedLoadProgress`).
   /// Pressed, the pill is flat (grey where it had no fill).
+  ///
+  /// The load's progress is read by the fill alone (`TabRowLoadFill`): a progress step redraws and springs that one
+  /// shape, not the whole row or this closure. The row redraws when the fill starts or stops showing the load (the row
+  /// highlighted or not), as before.
+  /// `DEW_LOADING_SPRING_EVERY_TICK=1` (or `true`, `yes`): the row reads the progress itself and springs on every step,
+  /// as before.
   private var background: some View {
     GeometryReader { proxy in
-      RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
-        .fill(pressed && pill.fill == .none ? palette.frameHighlight : tabColor(opaqueAccent: false))
-        .frame(width: proxy.size.width * Self.acceleratedGrowth(isHighlighted && !tab.isNativePage ? tab.liveState.displayedLoadProgress : 1))
-        .animationWrapper(.interactiveSpring(), value: tab.liveState.displayedLoadProgress)
-        .allowsHitTesting(false)
+      let _ = TabRowCounters.noteBackground(tab.id)
+      let color = pressed && pill.fill == .none ? palette.frameHighlight : tabColor(opaqueAccent: false)
+      if Self.loadingSpringEveryTick {
+        RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
+          .fill(color)
+          .frame(width: proxy.size.width * Self.acceleratedGrowth(isHighlighted && !tab.isNativePage ? tab.liveState.displayedLoadProgress : 1))
+          .animationWrapper(.interactiveSpring(), value: tab.liveState.displayedLoadProgress)
+          .allowsHitTesting(false)
+      } else {
+        TabRowLoadFill(tab: tab, showsProgress: isHighlighted && !tab.isNativePage, color: color, width: proxy.size.width)
+      }
     }
     .clipShape(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous))
     .embossed(pill.isEmbossed && !pressed)
@@ -331,6 +358,11 @@ struct TabRowView: View {
 
   /// `acceleratedGrowth`: (x² + 0.3) / 1.3 — starts at 23 %, reaches 100 % when loaded.
   static func acceleratedGrowth(_ x: CGFloat) -> CGFloat { (x * x + 0.3) / 1.3 }
+
+  static let loadingSpringEveryTick: Bool = {
+    let env = ProcessInfo.processInfo.environment["DEW_LOADING_SPRING_EVERY_TICK"]?.lowercased()
+    return env == "1" || env == "true" || env == "yes"
+  }()
 
   // MARK: Icon slot (tabIconView)
 
@@ -486,6 +518,39 @@ struct SubTabIndicator: View {
   }
 
   private var dot: some View { Circle().frame(width: 2, height: 2) }
+}
+
+/// A row's pill fill (`TabRowView.background`): full, or the load's progress on the highlighted row, gliding to each new
+/// step with the same spring as before. The spring is keyed on the progress itself, shown or not, exactly as the row
+/// keyed it: so selecting or leaving a loading page gets no spring of its own, as before. A step of a page loading in a
+/// row that isn't highlighted redraws this one shape (full, so the spring has nothing to move), not its row.
+private struct TabRowLoadFill: View {
+  let tab: BrowserTab
+  let showsProgress: Bool
+  let color: Color
+  let width: CGFloat
+
+  var body: some View {
+    let _ = TabRowCounters.noteFill(tab.id)
+    let progress = tab.liveState.displayedLoadProgress
+    RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
+      .fill(color)
+      .frame(width: width * TabRowView.acceleratedGrowth(showsProgress ? progress : 1))
+      .animationWrapper(.interactiveSpring(), value: progress)
+      .allowsHitTesting(false)
+  }
+}
+
+/// How many times each page's row, its pill (the `background` closure: colour, pill, fill) and its fill worked out their
+/// views (perf runs only, `UISidebarEmbossTests`). The closure counts apart: SwiftUI may redraw it without the row.
+/// Off (nil, one check each) unless a run sets them.
+@MainActor enum TabRowCounters {
+  static var rows: [UUID: Int]?
+  static var backgrounds: [UUID: Int]?
+  static var fills: [UUID: Int]?
+  static func noteRow(_ id: UUID) { if rows != nil { rows![id, default: 0] += 1 } }
+  static func noteBackground(_ id: UUID) { if backgrounds != nil { backgrounds![id, default: 0] += 1 } }
+  static func noteFill(_ id: UUID) { if fills != nil { fills![id, default: 0] += 1 } }
 }
 
 /// Favicon / grip / rename / back-to-locked icon (TabRowIcon.swift `Icon`).

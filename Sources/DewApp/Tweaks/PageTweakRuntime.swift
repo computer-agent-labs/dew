@@ -65,6 +65,9 @@ final class PageTweakRuntime {
       self?.tabCrashed(id, url: url, reason: reason)
     }
     follow()
+    // Installed after the launch's first frame (`LaunchAfterShow`): a page that started or finished loading before then
+    // missed the hooks, so each page with a browser gets its plan now (nothing for a page with no tweaks for its site).
+    updateAll()
     if library?.tweaksHeldThisLaunch == true, library?.tweaks.isEmpty == false { showHeldToast() }
   }
 

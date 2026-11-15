@@ -279,6 +279,8 @@ struct FolderRowView: View {
                          palette: palette)
       }
       .onChange(of: isRenaming, initial: true) { _, renaming in if renaming { renameText = folder.name } }
+      // A click opens or closes it: VoiceOver says which it is, as the create menu's "+" does.
+      .accessibilityValue(folder.isCollapsed ? "Collapsed" : "Expanded")
       .accessibilityIdentifier("folderRow.\(folder.id.uuidString)")
       .e2eFrame("folderRow.\(folder.id.uuidString)")
   }
@@ -447,6 +449,7 @@ struct DividerRowView: View {
                          palette: palette)
       }
       .onChange(of: isRenaming, initial: true) { _, renaming in if renaming { renameText = divider.name } }
+      .accessibilityValue(divider.isCollapsed ? "Collapsed" : "Expanded")
       .accessibilityIdentifier("dividerRow.\(divider.id.uuidString)")
       .e2eFrame("dividerRow.\(divider.id.uuidString)")
   }

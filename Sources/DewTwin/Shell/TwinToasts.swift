@@ -85,9 +85,45 @@ final class TwinToasts: NSView {
     setAccessibilityIdentifier("content.toastStack")
     take()
     observation = TwinObservation(value: { [weak self] in self?.reads() ?? TwinReads() }, changed: { [weak self] _ in
-      self?.take()
-      self?.update(animated: true)
+      guard let self else { return }
+      self.take()
+      if let asksForLayout = self.asksForLayout {
+        self.pendingUpdate = true
+        asksForLayout()
+      } else {
+        self.update(animated: true)
+      }
     })
+  }
+
+  /// Who lays a change out: nil, the stack at once, from its observation (a mini-window's); set, the view that lays the
+  /// stack out is asked for a layout and calls `layOutPending` from it: the main window's toast layer
+  /// (`ToastHostingView`), or the root with `AppState.toastsInRoot` (`DEW_TOASTS_IN_ROOT=1`: laid out with the shell, as
+  /// earlier).
+  var asksForLayout: (() -> Void)?
+  private var pendingUpdate = false
+
+  /// A change taken since the last layout: shown now, moving as it would have from its observation. Only stored state
+  /// (`take` stored it), so it runs in a layout pass.
+  func layOutPending() {
+    guard pendingUpdate else { return }
+    pendingUpdate = false
+    update(animated: true)
+  }
+
+  /// Where the stack takes clicks (today's `ToastHitArea`): each card's frame (scaled from its top edge, as drawn) and
+  /// Clear all's while it shows, in `view`'s coordinates.
+  func hitRects(in view: NSView) -> [CGRect] {
+    var rects: [CGRect] = []
+    for toast in toasts {
+      guard let card = cards[toast.id] else { continue }
+      let s = card.scale
+      let scaled = CGRect(x: card.frame.minX + card.frame.width * (1 - s) / 2, y: card.frame.minY,
+                          width: card.frame.width * s, height: card.frame.height * s)
+      rects.append(clip.convert(scaled, to: view))
+    }
+    if showsClearAll { rects.append(clip.convert(clearAll.frame, to: view)) }
+    return rects
   }
 
   /// Everything a card, the stack or Clear all shows, compared as a whole: a write of the same values (a toast set again
@@ -376,7 +412,14 @@ final class TwinToasts: NSView {
     var grew: ((Double) -> Void)?
     /// Its hover scale, about its middle.
     private(set) var scale: CGFloat = 1
-    var isEnabled = false { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
+    /// Shown: it takes clicks and has its e2e frame (today's capsule is there only while it shows; `.e2eFrame`).
+    var isEnabled = false {
+      didSet {
+        guard isEnabled != oldValue else { return }
+        TwinPointer.refresh(self)
+        if isEnabled { E2EViewFramesTwin.tag(self, "toastStack.clearAll") } else { E2EViewFramesTwin.untag(self) }
+      }
+    }
     private let label = TwinLabel(labelWithString: "Clear all")
     private var hovering = false
     private var tracking: NSTrackingArea?
@@ -839,5 +882,70 @@ private extension NSView {
       view = current.superview
     }
     return true
+  }
+}
+
+/// The main window's toast layer (Content/Feedback/ToastLayerHost.swift's `ToastHostingView`, in AppKit): the stack in a
+/// view of its own over the root's layers, laid out by itself, so a toast posted, dismissed or updated (a download's
+/// progress) doesn't lay out the shell. The root only gives it the window's
+/// size. It takes clicks and the pointer only on a card or Clear all (the stack's own hit test); beside them they reach
+/// what's under it. Not made with `AppState.toastsInRoot` (`DEW_TOASTS_IN_ROOT=1`): the root holds the stack then.
+@MainActor
+final class ToastHostingView: NSView {
+  /// Where the layer takes clicks (today's `ToastHitBox`): the stack's cards' and Clear all's frames, in the layer's
+  /// coordinates (top-left origin).
+  @MainActor final class HitArea {
+    fileprivate weak var host: ToastHostingView?
+    var rects: [CGRect] {
+      guard let host else { return [] }
+      return host.stack.hitRects(in: host)
+    }
+  }
+
+  let hitArea = HitArea()
+  let stack: TwinToasts
+  /// Layout passes of the toast layer (perf harness: what the root's `SidebarCellCounters.rootLayouts` no longer counts).
+  static var layouts = 0
+
+  init(stack: TwinToasts) {
+    self.stack = stack
+    super.init(frame: .zero)
+    wantsLayer = true
+    addSubview(stack)
+    hitArea.host = self
+    stack.asksForLayout = { [weak self] in self?.needsLayout = true }
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// The window's size, from the root's layout: a resize moves the stack at once (`TwinToasts.place`).
+  func place(size: CGSize) {
+    let frame = CGRect(origin: .zero, size: size)
+    if self.frame != frame { self.frame = frame }
+    stack.place(size: size)
+  }
+
+  override func layout() {
+    super.layout()
+    Self.layouts += 1
+    stack.layOutPending()
+  }
+
+  /// Only what the stack takes (a card, Clear all); never the layer itself.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    return hit === self ? nil : hit
+  }
+
+  /// The toast layer in `view`'s tree (the window's content view), if it has one (tests).
+  static func find(in view: NSView) -> ToastHostingView? {
+    if let host = view as? ToastHostingView { return host }
+    for subview in view.subviews {
+      if let host = find(in: subview) { return host }
+    }
+    return nil
   }
 }

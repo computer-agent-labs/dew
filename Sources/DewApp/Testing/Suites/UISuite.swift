@@ -955,6 +955,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: First click into the page after a reload / command bar / modal (UIFirstClickTests.swift)
       addFirstClickTests(s)
 
+      // MARK: The window's drag regions at rest (UIDragRegionTests.swift)
+      addDragRegionTests(s)
+
       // MARK: Sidebar row animations (UISidebarAnimationTests.swift)
       addSidebarAnimationTests(s)
 
@@ -1103,6 +1106,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Row hover over the favicon / title / buttons (UISidebarHoverTests.swift)
       addSidebarHoverTests(s)
 
+      // MARK: An assistive app asking late reads the column's pages (UISidebarAccessibilityTests.swift)
+      addSidebarAccessibilityTests(s)
+
       // MARK: Folders and dividers of Main pages (UISidebarFolderTests.swift)
       addSidebarFolderTests(s)
 
@@ -1111,6 +1117,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Leaving focus mode resizes the page with its card (UIFocusModeResizeTests.swift)
       addFocusModeResizeTests(s)
+
+      // MARK: A page shown on a switch is framed before it joins its pane (UIPaneAttachTests.swift)
+      addPaneAttachTests(s)
 
       // MARK: ⌃⌘F pressed again while the window leaves full screen (UIWindowFullScreenTests.swift)
       addWindowFullScreenTests(s)
@@ -1124,11 +1133,20 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The Undo pill takes a click anywhere (UIToastUndoTests.swift)
       addToastUndoTests(s)
 
+      // MARK: Toasts drawn in their own layer; a download's toast at most 4 updates a second (UIToastLayerTests.swift)
+      addToastLayerTests(s)
+
       // MARK: macOS puts the one-time code bubble under the caret (UIAutofillAnchorTests.swift)
       addAutofillAnchorTests(s)
 
       // MARK: The floating sidebar comes out as a panel over the page (UIFloatingSidebarPanelTests.swift)
       addFloatingSidebarPanelTests(s)
+
+      // MARK: ⌘→ shows the side page on the next turn, not after the 100 ms debounce (UISidePageNextTurnTests.swift)
+      addSidePageNextTurnTests(s)
+
+      // MARK: A workspace switch hides the page left behind after the window's commit (UISwitchTurnTests.swift)
+      addSwitchTurnTests(s)
 
       // MARK: The workspace row: workspaces under the title (UIWorkspaceRowTests.swift)
       addWorkspaceRowTests(s)
@@ -1164,6 +1182,12 @@ final class UISuites: E2ESuiteProvider {
       addAppletsTests(s)
       // MARK: More windows on one session (UIWindowsTests.swift)
       addWindowsTests(s)
+      // MARK: A window takes its frame before its content is laid out (UILaunchFrameTests.swift)
+      addLaunchFrameTests(s)
+      // MARK: Launch work the first picture doesn't need waits until it's drawn (UILaunchAfterShowTests.swift)
+      addLaunchAfterShowTests(s)
+      // MARK: Background services start after the window's first frame (UILaunchServicesTests.swift)
+      addLaunchServicesTests(s)
       // MARK: A Dock click keeps the window that was in front (UIDockReopenTests.swift)
       addDockReopenTests(s)
       // MARK: A closed window's pages are freed, with their processes (UIClosedWindowMemoryTests.swift)

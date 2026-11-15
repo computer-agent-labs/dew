@@ -55,10 +55,16 @@ struct RootView: View {
           // Modals sit below the top bar strip's laid-out height whether or not the URL row shows.
           commands.modalLayer(windowSize: proxy.size, topBarHeight: geo.topBar.maxY)
         }
-        ToastStackView()
-          .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
-          .opacity(app.isKeyWindow ? 1 : 0)
-          .allowsHitTesting(true)
+        // The toast stack is drawn in a layer of its own, so a toast posted, dismissed or updated (a download's progress)
+        // doesn't lay out the whole shell (`ToastLayerHost`); it fades with the window's key state on the same curve.
+        if AppState.toastsInRoot {
+          ToastStackView()
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
+            .opacity(app.isKeyWindow ? 1 : 0)
+            .allowsHitTesting(true)
+        } else {
+          ToastLayerHost(app: app, windowSize: proxy.size)
+        }
         if !app.isKeyWindow {
           Color(white: 0.37).opacity(0.12).allowsHitTesting(false)
         }
@@ -198,10 +204,17 @@ struct RootView: View {
     return [main, side]
   }
 
-  private func input(size: CGSize) -> ShellGeometry.Input {
+  private func input(size: CGSize) -> ShellGeometry.Input { .shell(of: app, windowSize: size) }
+}
+
+extension ShellGeometry.Input {
+  /// What `RootView` lays the shell out with in a window `windowSize` big; `dew ui state` reads its frames from the
+  /// same (`DewUIState.Layout`).
+  @MainActor
+  static func shell(of app: AppState, windowSize: CGSize) -> ShellGeometry.Input {
     ShellGeometry.Input(
       layout: app.layout,
-      windowSize: size,
+      windowSize: windowSize,
       sidebarWidth: app.sidebar.liveResizeWidth,
       rightPanelWidth: app.rightPanel.showing ? app.rightPanel.width : 0,
       rightPanelOverlay: app.rightPanel.showHover,
@@ -260,9 +273,10 @@ private struct DisplayedTabsTriggers: ViewModifier {
       // A page switch (`AppEffects.didActivate`) has usually shown its page by now: no second refresh 100 ms later.
       .onChange(of: app.currentWorkspace?.primaryTab?.id) { _, _ in refreshUnlessShown() }
       .onChange(of: app.activeApplet?.id) { _, _ in refreshUnlessShown() }
-      .onChange(of: app.currentWorkspace?.secondaryTab?.id) { _, _ in app.refreshDisplayedTabs() }
-      .onChange(of: app.rightPanel.showing) { _, _ in app.refreshDisplayedTabs() }
-      .onChange(of: app.rightPanel.sideViewType) { _, _ in app.refreshDisplayedTabs() }
+      // The side page or side view opening or changing: shown on the next turn; a close keeps the debounce (`refreshSidePane`).
+      .onChange(of: app.currentWorkspace?.secondaryTab?.id) { _, _ in app.refreshSidePane() }
+      .onChange(of: app.rightPanel.showing) { _, _ in app.refreshSidePane() }
+      .onChange(of: app.rightPanel.sideViewType) { _, _ in app.refreshSidePane() }
       .onChange(of: app.currentWorkspace?.id) { _, _ in app.refreshDisplayedTabs(immediately: true) }
   }
 

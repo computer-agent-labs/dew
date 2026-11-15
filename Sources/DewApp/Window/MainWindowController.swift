@@ -36,6 +36,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   init(app: AppState, frame: NSRect? = nil) {
     self.app = app
     MainWindow.installDragRegionHold()
+    LaunchMarks.mark("controller.windowStart")
     let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                             backing: .buffered, defer: false)
@@ -45,6 +46,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.isOpaque = false
     window.backgroundColor = .clear
     window.contentMinSize = NSSize(width: Metrics.windowMinSize.width, height: Metrics.windowMinSize.height)
+    LaunchMarks.mark("controller.windowMade")
     app.layout.windowCornerRadius = WindowCorners.radius(of: window)
     app.engine.setPictureInPictureCorners(radius: ShellGeometry.pageCornerRadius(windowCornerRadius: app.layout.windowCornerRadius),
                                           continuous: WindowCorners.layerCurve == .continuous)
@@ -66,14 +68,36 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     LaunchMarks.mark("root.viewStart")
-    window.contentView = MainWindowController.makeRootView(app: app)
+    let rootView = MainWindowController.makeRootView(app: app)
     LaunchMarks.mark("root.viewMade")
+    // The window takes its frame first and its content after, so the root's first layout is at the frame it opens at
+    // (launch split 2026-11-15: set first, the content was laid out at 1440×900 and again at the saved frame).
+    let contentFirst = MainWindowController.launchFrameOld
+    if contentFirst { window.contentView = rootView }
     super.init(window: window)
+    LaunchMarks.mark("controller.superInit")
     window.delegate = self
     app.window = window
-    restoreFrame(frame ?? app.defaults.string(forKey: Self.frameKey).map(NSRectFromString))
+    LaunchMarks.mark("controller.windowSet")
+    let saved = frame ?? app.defaults.string(forKey: Self.frameKey).map(NSRectFromString)
+    restoreFrame(saved)
+    launchFrame = (saved, window.frame)
+    if !contentFirst { window.contentView = rootView }
+    LaunchMarks.mark("controller.frameRestored")
     followSignInGate()
+    LaunchMarks.mark("controller.gateFollowed")
   }
+
+  /// The content view first, then the saved frame, as before (`DEW_LAUNCH_FRAME_OLD=1`, read once; measuring arms and
+  /// the E2E A/B).
+  static let launchFrameOld: Bool = {
+    let env = ProcessInfo.processInfo.environment["DEW_LAUNCH_FRAME_OLD"]?.lowercased()
+    return env == "1" || env == "true" || env == "yes"
+  }()
+
+  /// The frame `init` was given or read from `frameKey` (nil: none, the main screen's), and the one the window took
+  /// (fitted to a screen) (E2E).
+  private(set) var launchFrame: (saved: NSRect?, frame: NSRect) = (nil, .zero)
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -103,6 +127,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   func showAndRestoreFullScreen(_ fullScreen: Bool? = nil) {
     guard let window else { return }
     LaunchMarks.mark("window.show")
+    LaunchMarks.beforeFirstShow(window)
     window.makeKeyAndOrderFront(nil)
     LaunchMarks.mark("window.shown")
     restoreFullScreen(fullScreen)

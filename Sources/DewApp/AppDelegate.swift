@@ -39,6 +39,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var reopensAfterQuit = false
   /// Automatic updates (published builds only), kept across account switches.
   var updater: AppUpdater?
+  /// The launch's steps that wait for the window's first frame (`LaunchAfterShow`), until they've run.
+  var afterShow: LaunchAfterShow?
+  /// The look for the previous run's crashes started (`lookForPreviousRunCrashes`; E2E: after the first frame).
+  private(set) var crashLookStarted = false
   /// Another account's data is being opened in place (`switchAccountData`): windows closing don't quit the app, and
   /// links from other apps wait.
   var isSwitchingAccountData = false
@@ -60,8 +64,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     LaunchMarks.mark("app.didFinishLaunching")
+    LaunchMarks.stepTotals("atDidFinish")
     PowerOffQuit.install()   // after AppKit's own quit handler, which it wraps
+    LaunchMarks.mark("app.powerOffInstalled")
     _ = DewFont.registerBundledFonts()
+    LaunchMarks.mark("app.fontsRegistered")
     do {
       try openAccountData(firstLaunch: true)
     } catch {
@@ -75,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     Task.detached(priority: .utility) { SessionBackup.removeSnapshotSyncBackups(root: root) }
     // The private side's files in the Mac's data root (agents' chats with no project, its logs).
     AppExtras.core?.dataRootReady(options.resolvedUserDataDirectory)
+    LaunchMarks.mark("app.didFinishLaunchingEnd")
   }
 
   /// Everything the open account's data is shown with: its database and library, the windows, commands, extensions,
@@ -88,28 +96,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if options.isDevOrTestLaunch { defaults.register(defaults: [Preferences.Keys.allowCommandLineControl: true]) }
       // The engine as this account's data sees it: closed with the data (`closeAccountData`), so work it started can't
       // reach the next account's profiles.
+      LaunchMarks.mark("account.defaultsReady")
       let services = try AppServices(engine: accountData == nil ? engine : AccountScopedEngine(engine), userDataDirectory: options.dataDirectory, defaults: defaults,
                                      machineDefaults: machineDefaults, accountData: accountData)
       self.services = services
       LaunchMarks.mark("services.made")
       // The first window's state, active from the start: the systems below and the first side effects act on it.
       let app = AppState(services: services, workspace: services.library.currentWorkspace)
+      LaunchMarks.mark("appState.made")
       firstApp = app
       services.windows.add(app)
       services.windows.configureWindow = { [weak self] app, controller in self?.configure(app, controller) }
       let commands = installCommandSystem(app: app)
+      LaunchMarks.mark("commands.made")
       // Before the backend: history's link to Hindsight's store is set before live sync can bring a clear.
       services.hindsight = HindsightService(services: services, defaults: defaults, dataDirectory: options.dataDirectory,
                                             keyStore: HindsightService.keyStore(options: options, dataDirectory: options.dataDirectory))
       services.hindsight?.postToast = { [weak app] toast in _ = app?.activeApp.toasts.post(toast) }
       services.hindsight?.dismissToast = { [weak app] id in app?.activeApp.toasts.dismiss(id: id) }
-      installBackend(app: app, commands: commands)
-      services.start()
+      LaunchMarks.mark("hindsight.made")
+      // What the first picture and the first key don't need waits until the window's first frame is committed
+      // (`LaunchAfterShow`; at a launch only). Background services (`later.service`: sync's and the backend's start,
+      // Hindsight's watch, the services' timers, the crash look, the Dock icon) are queued first, here, in their old
+      // order (not with `DEW_SERVICES_SAME_TURN=1`: then they start in place); the window's steps after the show (not
+      // with `DEW_AFTER_SHOW_SAME_TURN=1`). The PRs have the tables of what moved and why the rest stays.
+      let later = LaunchAfterShow(deferred: firstLaunch)
+      afterShow = later
+      installBackend(app: app, commands: commands, later: later)
+      LaunchMarks.mark("backend.installed")
+      services.start(later: later.service)
+      LaunchMarks.mark("services.started")
       app.start()
-      if firstLaunch { lookForPreviousRunCrashes(app: app, defaults: machineDefaults) }
+      LaunchMarks.mark("appState.started")
+      if firstLaunch {
+        later.service("services.crashLook") { [weak self, weak app] in
+          if let self, let app { lookForPreviousRunCrashes(app: app, defaults: machineDefaults) }
+        }
+      }
+      // In place: a note not acted on yet is the card under the pages, in the first picture; a page crashing from now on counts.
       noteRunCrashes(app: app, defaults: machineDefaults)
-      // The Mac's pick of Dew's icon on the Dock (Settings › General › Look).
-      if firstLaunch { AppIconController.shared.start(defaults: machineDefaults) }
+      LaunchMarks.mark("crashes.looked")
+      // The Mac's pick of Dew's icon: the in-app logo now (it can be in the first picture: the sign-in and setup cards), the
+      // Dock's after the first frame.
+      if firstLaunch { AppIconController.shared.start(defaults: machineDefaults) { later.service("services.dockIcon", $0) } }
+      LaunchMarks.mark("appIcon.started")
       // First launch: the glass intro plays where the setup card is about to open, once: it counts once it has played to
       // the end (a relaunch later in setup, such as the import's Quit & Reopen, doesn't play it again; one cut short, by a
       // Space change say, plays then). Decided before the window's content is built. Signed out, the sign-in card's intro
@@ -119,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                       background: AppActivation.suppressedAtLaunch,
                                                       arguments: ProcessInfo.processInfo.arguments)
       let playsGlassIntro = firstLaunch && !introHeldBack && app.onboarding != nil && !app.requiresSignIn && !introStore.hasPlayed && GlassIntro.canPlay
+      LaunchMarks.stepTotals("atControllerStart")
       LaunchMarks.mark("window.controllerStart")
       let controller = MainWindowController(app: app)
       LaunchMarks.mark("window.controllerMade")
@@ -199,48 +230,90 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         signInIntro = SignInIntro.start(app: app, window: controller.window, userDataDirectory: options.dataDirectory,
                                         heldBack: introHeldBack || !firstLaunch)
         signInIntro?.onFinished = { [weak self] in self?.signInIntro = nil }
+        LaunchMarks.mark("signInIntro.decided")
         controller.showAndRestoreFullScreen()
+        LaunchMarks.mark("window.fullScreenRestored")
       }
+      // The window's own later steps (`later`, made above; not with `DEW_AFTER_SHOW_SAME_TURN=1`).
       if firstLaunch {
-        startUpdates(app: app)
+        later.add("updates") { [weak self, weak app] in
+          if let app { self?.startUpdates(app: app) }
+          LaunchMarks.mark("after.updatesStarted")
+        }
       } else {
         attachUpdater(to: app)
       }
-      // The `dew` tool's socket answers for the open data's services (stopped with them at a switch).
-      startCommandLineControl(services: services)
-      // After the passwords' and Dew Agent' load hooks, which it chains.
-      services.pageTweaks.install()
-      // The person's own commands' shortcuts (command tweaks).
-      UserCommands.follow(services.library, env: commands.env)
+      // The `dew` tool's socket answers for the open data's services (stopped with them at a switch). `dew` waits for it
+      // (45 s after starting Dew, `DewTarget`).
+      later.add("commandLine") { [weak self, weak services] in
+        if let services { self?.startCommandLineControl(services: services) }
+        LaunchMarks.mark("after.commandLineStarted")
+      }
+      // After the passwords' and Dew Agent' load hooks, which it chains. A page that started or finished loading before it
+      // runs gets its tweaks when it does (`PageTweakRuntime.install` catches up the pages with a browser).
+      later.add("pageTweaks") { [weak services] in
+        services?.pageTweaks.install()
+        LaunchMarks.mark("after.pageTweaksInstalled")
+      }
+      // In the turn: the person's own commands' shortcuts (command tweaks), for a first key that is one; the shortcut
+      // pipeline's monitor sees a key before anything could run these.
+      later.inTurn("userCommands") { [weak services, weak commands] in
+        if let services, let commands { UserCommands.follow(services.library, env: commands.env) }
+        LaunchMarks.mark("after.userCommandsFollowed")
+      }
       guard firstLaunch else {
+        later.schedule()
         for url in pendingURLs { open(url) }
         pendingURLs = []
         if app.onboarding == nil { importer?.resumePendingImport() }
         importer?.resumeExtensionInstalls()
         return
       }
-      if !AppActivation.startedInBackground { AppActivation.activate() }
-      if let window = controller.window { UIScenarios.run(app: app, window: window, options: options) }
-      if let path = options.passthroughSwitches["ui-import-legacy"].flatMap({ $0 }) {
-        LegacyImportFlow.run(app: app, storeURL: URL(fileURLWithPath: path))
-      } else if let spec = options.passthroughSwitches["ui-import-browser"].flatMap({ $0 }), let importer {
-        ImportScriptedRun.run(spec: spec, importer: importer, app: app, reportDirectory: options.dataDirectory,
-                              noPrompt: options.passthroughSwitches.keys.contains("ui-import-browser-no-prompt"),
-                              openOnly: options.passthroughSwitches.keys.contains("ui-import-browser-open-only"),
-                              profileFolder: options.passthroughSwitches["ui-import-browser-profile"].flatMap { $0 },
-                              home: options.passthroughSwitches["ui-import-browser-home"].flatMap { $0 },
-                              allowMore: options.passthroughSwitches.keys.contains("ui-import-browser-allow-more"),
-                              quitWhenDone: options.passthroughSwitches.keys.contains("ui-import-browser-quit"))
-      } else if let path = options.passthroughSwitches["ui-import-legacy-cookies"].flatMap({ $0 }) {
-        LegacyImportFlow.runCookiesOnly(containerDataDirectory: URL(fileURLWithPath: (path as NSString).expandingTildeInPath),
-                                        app: app, userDataDirectory: options.dataDirectory,
-                                        quitWhenDone: options.passthroughSwitches.keys.contains("ui-import-legacy-cookies-quit"))
+      // In the turn (`inTurn`; with the kill switch, in the old order with the rest): the window is in front and key for
+      // the first typed key.
+      later.inTurn("activate") {
+        if !AppActivation.startedInBackground { AppActivation.activate() }
+        LaunchMarks.mark("after.activated")
       }
-      for url in pendingURLs { open(url) }
-      pendingURLs = []
-      if app.onboarding == nil { importer?.resumePendingImport() }
-      importer?.resumeExtensionInstalls()
-      PermissionGuide.shared.noteAfterRelaunch { [weak app] in app?.showToast($0) }
+      // Scripted runs (test and dev switches only).
+      later.add("scenarios") { [weak self, weak app, weak controller] in
+        guard let self, let app else { return }
+        if let window = controller?.window { UIScenarios.run(app: app, window: window, options: options) }
+        runScriptedImports(app: app)
+      }
+      // In the turn: a link opened from another app during the launch is the page the first picture shows.
+      later.inTurn("pendingURLs") { [weak self] in
+        guard let self else { return }
+        for url in pendingURLs { open(url) }
+        pendingURLs = []
+      }
+      later.add("resumeImports") { [weak self, weak app] in
+        guard let self, let app else { return }
+        if app.onboarding == nil { importer?.resumePendingImport() }
+        importer?.resumeExtensionInstalls()
+      }
+      later.add("permissionGuide") { [weak app] in PermissionGuide.shared.noteAfterRelaunch { [weak app] in app?.showToast($0) } }
+      later.schedule()
+      LaunchMarks.mark("account.opened")
+    }
+  }
+
+  /// The launch's scripted imports (`ui-import-*` switches, test and dev runs only).
+  private func runScriptedImports(app: AppState) {
+    if let path = options.passthroughSwitches["ui-import-legacy"].flatMap({ $0 }) {
+      LegacyImportFlow.run(app: app, storeURL: URL(fileURLWithPath: path))
+    } else if let spec = options.passthroughSwitches["ui-import-browser"].flatMap({ $0 }), let importer {
+      ImportScriptedRun.run(spec: spec, importer: importer, app: app, reportDirectory: options.dataDirectory,
+                            noPrompt: options.passthroughSwitches.keys.contains("ui-import-browser-no-prompt"),
+                            openOnly: options.passthroughSwitches.keys.contains("ui-import-browser-open-only"),
+                            profileFolder: options.passthroughSwitches["ui-import-browser-profile"].flatMap { $0 },
+                            home: options.passthroughSwitches["ui-import-browser-home"].flatMap { $0 },
+                            allowMore: options.passthroughSwitches.keys.contains("ui-import-browser-allow-more"),
+                            quitWhenDone: options.passthroughSwitches.keys.contains("ui-import-browser-quit"))
+    } else if let path = options.passthroughSwitches["ui-import-legacy-cookies"].flatMap({ $0 }) {
+      LegacyImportFlow.runCookiesOnly(containerDataDirectory: URL(fileURLWithPath: (path as NSString).expandingTildeInPath),
+                                      app: app, userDataDirectory: options.dataDirectory,
+                                      quitWhenDone: options.passthroughSwitches.keys.contains("ui-import-legacy-cookies-quit"))
     }
   }
 
@@ -623,6 +696,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// and the page crashes that run counted. This run counts its own as they happen. A note not acted on yet shows at once;
   /// the look's note, if any, when it's done (`CrashNote`, the card under the pages).
   private func lookForPreviousRunCrashes(app: AppState, defaults: UserDefaults) {
+    crashLookStarted = true
     guard let launch = Self.launchRun, let previous = launch.previous, let bundleID = Bundle.main.bundleIdentifier else { return }
     let appName = Bundle.main.executableURL?.lastPathComponent ?? "Dew"
     Task { @MainActor in

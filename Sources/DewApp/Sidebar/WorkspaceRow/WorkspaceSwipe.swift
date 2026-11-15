@@ -16,6 +16,12 @@ struct WorkspaceSwipeCarousel<Content: View>: NSViewRepresentable {
 
   func updateNSView(_ view: WorkspaceSwipeView, context: Context) {
     let environment = context.environment
+    // The column's own host takes this copy of the environment whole, SwiftUI's accessibility state with it: copied
+    // while no assistive app had asked yet (VoiceOver, Accessibility Inspector, a runner reading ids), it keeps that
+    // host's tree empty (no title, applets, folder or page rows) until something else updates the carousel. Reading
+    // it here makes SwiftUI update the carousel when it turns on, at an assistive app's first request, so the copy is
+    // taken again in time for that request.
+    _ = environment.accessibilityEnabled
     view.canWarm = { !app.workspaceRow.pointerPressed && !app.sidebar.isDragging && !app.workspaceRow.swipe.isActive
       && (app.workspaceRow.state.phase == .hidden || app.workspaceRow.state.phase == .open) }
     view.neighbours = {

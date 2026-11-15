@@ -86,6 +86,7 @@ enum TwinCounts {
     // Dew Agent and Group 4-6
     // Shared kit
     case is TwinToasts: "Toasts"
+    case is ToastHostingView: "ToastLayer"
     case is TwinSplitHome: "SideHome"
     case is TwinDownloadsSide: "Downloads"
     case is TwinTabDragPreview: "DragPreview"

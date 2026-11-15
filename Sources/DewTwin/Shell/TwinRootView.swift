@@ -42,6 +42,10 @@ final class TwinRootView: NSView {
   /// The window not key: grey 0.37 at 12 % over everything (RootView's last layer).
   private let keyDim = KeyDim()
   private let toasts: TwinToasts
+  /// The toast stack's own layer (`ToastHostingView`), nil with `AppState.toastsInRoot` (the root holds it then).
+  private let toastLayer: ToastHostingView?
+  /// What the root holds for the toasts: their layer, or the stack itself.
+  private var toastsView: NSView { toastLayer ?? toasts }
   /// While signed out the window is the sign-in card, in the shell's place (RootView's `showsWelcomeCard`).
   private var signInCard: TwinSignInCard?
   /// Signed in and setting up: the setup card, in the shell's place (RootView's `onboarding.view`).
@@ -85,7 +89,9 @@ final class TwinRootView: NSView {
     sideDim = TwinOverrideDim(app: app, area: .side)
     sidebarDivider = TwinSidebarDivider(app: app)
     workspaceSwitcher = TwinWorkspaceSwitcherHUD(app: app)
-    toasts = TwinToasts(app: app)
+    let toastStack = TwinToasts(app: app)
+    toasts = toastStack
+    toastLayer = AppState.toastsInRoot ? nil : ToastHostingView(stack: toastStack)
     shellModals = TwinShellModalLayer(app: app)
     extensionPopups = Group3Shell.anchoredPopupLayer(app: app)
     themePicker = TwinThemePickerPanel(app: app)
@@ -114,8 +120,10 @@ final class TwinRootView: NSView {
     if let extensionPopups { addSubview(extensionPopups) }
     addSubview(themePicker)
     addSubview(shellModals)
-    addSubview(toasts)
+    addSubview(toastsView)
     addSubview(keyDim)
+    // `DEW_TOASTS_IN_ROOT=1` (and the ladder): a toast's change lays out the whole root, as before the toast layer.
+    if toastLayer == nil { toasts.asksForLayout = { [weak self] in self?.needsLayout = true } }
     observeState()
     // What's in the shell's place, made here and on each change, never in a layout pass (a view made there starts its
     // observations inside it, and their reads join the root's).
@@ -149,6 +157,19 @@ final class TwinRootView: NSView {
   }
 
   /// What RootView's palette `.onChange(of:)`s compare.
+  /// What DisplayedTabsTriggers' side-pane `onChange`s watch.
+  private struct SidePaneWatch: Equatable {
+    var sideTab: BrowserTab.ID?
+    var showing: Bool
+    var sideViewType: SideViewType
+
+    @MainActor init(_ app: AppState) {
+      sideTab = app.currentWorkspace?.secondaryTab?.id
+      showing = app.rightPanel.showing
+      sideViewType = app.rightPanel.sideViewType
+    }
+  }
+
   private struct PaletteWatch: Equatable {
     var pageColors: PageColors?
     var includesFavicon: Bool
@@ -215,6 +236,8 @@ final class TwinRootView: NSView {
   private var timedFirstLayout = false
 
   override func layout() {
+    // RootHostingView.layout's (only with DEW_LAUNCH_MARKS=1; the first call prints).
+    LaunchMarks.mark("root.firstLayoutStart")
     let t0 = CACurrentMediaTime()
     if !timedFirstLayout, LaunchMarks.printing {
       timedFirstLayout = true
@@ -226,7 +249,7 @@ final class TwinRootView: NSView {
                                          ("sidePanel", sidePanel), ("sideViews", sideViews), ("topBar", topBar), ("sidebar", sidebar),
                                          ("sidebarDivider", sidebarDivider), ("workspaceSwitcher", workspaceSwitcher),
                                          ("extensionPopups", extensionPopups), ("themePicker", themePicker), ("shellModals", shellModals),
-                                         ("toasts", toasts), ("agentGlows", agentGlows), ("agentLabels", agentLabels),
+                                         ("toasts", toastsView), ("agentGlows", agentGlows), ("agentLabels", agentLabels),
                                          ("splitHandle", splitHandle), ("splitDropTarget", splitDropTarget)]
       for (name, view) in parts {
         guard let view else { continue }
@@ -238,10 +261,13 @@ final class TwinRootView: NSView {
     } else {
       layoutShell()
     }
+    let ms = (CACurrentMediaTime() - t0) * 1000
     SidebarCellCounters.rootLayouts += 1
-    SidebarCellCounters.rootLayoutMs += (CACurrentMediaTime() - t0) * 1000
-    SwitchCost.add("layout.root", ms: (CACurrentMediaTime() - t0) * 1000)
+    SidebarCellCounters.rootLayoutMs += ms
+    SwitchCost.add("layout.root", ms: ms)
     LaunchMarks.rootLaidOut()
+    // RootHostingView.layout's: each pass up to the window's first frame, with its size (UILaunchFrameTests).
+    (window as? MainWindow)?.noteRootLayoutToFirstFrame(size: bounds.size, ms: ms)
   }
 
   /// While the first layout is timed (`DEW_LAUNCH_MARKS=1`): each step of `layoutShell` says what it took.
@@ -359,8 +385,16 @@ final class TwinRootView: NSView {
     shellModals.isHidden = presence.requiresSignIn
     if !presence.requiresSignIn { step("shellModals") { shellModals.place(geo) } }
     step("modalLayer") { modalLayer?.place(size: bounds.size, topBarHeight: geo.topBar.maxY) }
-    // ToastStackView, over the modal layer, under the not-key dim.
-    step("toasts") { toasts.place(size: bounds.size) }
+    // ToastStackView, over the modal layer, under the not-key dim: in its own layer, which lays its changes out itself
+    // (`ToastLayerHost`); with `AppState.toastsInRoot` here, with the shell.
+    step("toasts") {
+      if let toastLayer {
+        toastLayer.place(size: bounds.size)
+      } else {
+        toasts.place(size: bounds.size)
+        toasts.layOutPending()
+      }
+    }
     keyDim.frame = bounds
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
     step("noteShellLayout") { (window as? MainWindow)?.noteShellLayout() }
@@ -373,7 +407,7 @@ final class TwinRootView: NSView {
     if let system = wanted {
       if modalLayer == nil {
         let layer = TwinModalLayer(app: app, system: system)
-        addSubview(layer, positioned: .below, relativeTo: toasts)
+        addSubview(layer, positioned: .below, relativeTo: toastsView)
         modalLayer = layer
       }
     } else if let layer = modalLayer {
@@ -586,11 +620,10 @@ final class TwinRootView: NSView {
     }, changed: { _ in
       if app.displayedPrimaryTab !== app.mainPaneTab { app.refreshDisplayedTabs() }
     }))
-    observations.append(TwinObservation(read: {
-      _ = app.currentWorkspace?.secondaryTab?.id
-      _ = app.rightPanel.showing
-      _ = app.rightPanel.sideViewType
-    }, changed: { _ in app.refreshDisplayedTabs() }))
+    // The side page or side view opening or changing: shown on the next turn; a close keeps the debounce
+    // (`refreshSidePane`; DEW_SIDE_PAGE_DEBOUNCE=1 = the 100 ms path, inside it). One call for changes in one turn,
+    // as today's three `onChange`s: a second within 0.1 s finds the first's next-turn refresh pending.
+    observations.append(TwinObservation(value: { SidePaneWatch(app) }, changed: { _ in app.refreshSidePane() }))
     var workspaceID = app.currentWorkspace?.id
     observations.append(TwinObservation(read: { _ = app.currentWorkspace?.id }, changed: { _ in
       guard app.currentWorkspace?.id != workspaceID else { return }
@@ -625,7 +658,7 @@ final class TwinRootView: NSView {
       if signInCard == nil {
         let card = TwinSignInCard(app: app)
         card.frame = bounds
-        addSubview(card, positioned: .below, relativeTo: toasts)
+        addSubview(card, positioned: .below, relativeTo: toastsView)
         signInCard = card
       }
     } else if let card = signInCard {
@@ -638,7 +671,7 @@ final class TwinRootView: NSView {
         let card = onboarding.twinView(app: app, cornerRadius: state.input.windowCornerRadius)
         card.frame = bounds
         // Under the command modals (they show over the setup).
-        let above: NSView = modalLayer ?? toasts
+        let above: NSView = modalLayer ?? toastsView
         addSubview(card, positioned: .below, relativeTo: above)
         setupCard = card
       }
@@ -657,7 +690,7 @@ final class TwinRootView: NSView {
     setupCard?.cornerRadius = state.input.windowCornerRadius
     setupCard?.frame = bounds
     // The command modals stay over the setup (RootView shows them whenever signed in).
-    for view in subviews where view !== signInCard && view !== setupCard && view !== toasts && view !== keyDim && view !== standInDesktop
+    for view in subviews where view !== signInCard && view !== setupCard && view !== toastsView && view !== keyDim && view !== standInDesktop
       && view !== setupDesktop && view !== modalLayer {
       view.isHidden = view.isHidden || shows
       if !shows, view === frameBackground || view === cardShadow || view === mainCard || view === topBar || view === sidebar
