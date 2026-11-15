@@ -363,6 +363,11 @@ final class TwinToasts: NSView {
       dismiss.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.dismiss(id: id) } }
       primary.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.performAction(id: id) } }
       secondary.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.performSecondaryAction(id: id) } }
+      // ToastStackView's action pills: their ids and E2E frames (UIToastUndoTests, the Workspaces sheet's Undo).
+      primary.setAccessibilityIdentifier("toast.action")
+      secondary.setAccessibilityIdentifier("toast.secondaryAction")
+      E2EViewFramesTwin.tag(primary, "toast.action")
+      E2EViewFramesTwin.tag(secondary, "toast.secondaryAction")
     }
 
     @available(*, unavailable)
