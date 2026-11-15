@@ -5,8 +5,9 @@ import DewCore
 /// (Passwords/Views/CredentialsSuggestionsView.swift's `CredentialsSuggestionsOverlay`), or the saved addresses and cards
 /// under an address or card field (Autofill/Views/AutofillSuggestionsView.swift's `AutofillSuggestionsOverlay`). The list
 /// hangs 2 pt under the field, its left at the field's (kept inside the page), the script's CSS pixels turned into points
-/// (× devicePixelRatio / backing scale, so page zoom counts). It comes and goes at once, as today's (no transaction).
-/// Clicks reach it only while it shows.
+/// (× devicePixelRatio / backing scale, so page zoom counts). It fades in and out on the change's animation
+/// (`.transition(.opacity)`): at once when there's none, as the controllers' changes are today. Clicks reach it only while
+/// it shows.
 @MainActor
 final class TwinSuggestionsOverlay: NSView {
   enum Source {
@@ -21,6 +22,8 @@ final class TwinSuggestionsOverlay: NSView {
   private let elevation = TwinG3Elevation(high: false)
   private var list: TwinSuggestionList?
   private var observation: TwinObservation?
+  /// What the list shows, as `sync` read it (the port rule: `layout()` reads only this).
+  private var shown: Model?
 
   init(app: AppState, source: Source, tabID: UUID) {
     self.app = app
@@ -30,7 +33,7 @@ final class TwinSuggestionsOverlay: NSView {
     wantsLayer = true
     addSubview(cardShadow)
     if let host = layer { elevation.install(in: host) }
-    observation = TwinObservation(read: { [weak self] in _ = self?.model() }, changed: { [weak self] _ in self?.sync() })
+    observation = TwinObservation(value: { [weak self] in self?.model() }, changed: { [weak self] motion in self?.sync(motion: motion) })
     sync()
   }
 
@@ -40,7 +43,7 @@ final class TwinSuggestionsOverlay: NSView {
   override var isFlipped: Bool { true }
 
   /// What the list shows now: its rows, the highlighted one, where the field is (points, in the page), and its actions.
-  struct Model {
+  struct Model: Equatable {
     var rows: [TwinSuggestionList.Row]
     var trailing: TwinSuggestionList.Row?
     var selected: Int
@@ -79,9 +82,10 @@ final class TwinSuggestionsOverlay: NSView {
     }
   }
 
-  private func sync() {
-    guard let model = model() else {
-      list?.removeFromSuperview()
+  private func sync(motion: Animation? = nil) {
+    shown = model()
+    guard let model = shown else {
+      if let list { Self.fadeOut(list, motion: motion) }
       list = nil
       cardShadow.isHidden = true
       elevation.show(nil, in: bounds)
@@ -89,6 +93,7 @@ final class TwinSuggestionsOverlay: NSView {
     }
     if list == nil {
       let view = TwinSuggestionList(app: app)
+      defer { Self.fadeIn(view, motion: motion) }
       let tabID = tabID
       switch source {
       case .passwords(let system):
@@ -111,6 +116,26 @@ final class TwinSuggestionsOverlay: NSView {
     needsLayout = true
   }
 
+  /// SwiftUI's `.opacity` insertion on `motion`: from clear to full; at once without one.
+  private static func fadeIn(_ view: NSView, motion: Animation?) {
+    guard let motion, let layer = view.layer else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.opacity = 0
+    CATransaction.commit()
+    TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
+  }
+
+  /// `.opacity` removal on `motion`: it stays where it was, taking no clicks (it's no longer `list`), until it has faded.
+  private static func fadeOut(_ view: NSView, motion: Animation?) {
+    guard let motion, let layer = view.layer, view.window != nil else {
+      view.removeFromSuperview()
+      return
+    }
+    TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
+    DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak view] in view?.removeFromSuperview() }
+  }
+
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard let list, !list.isHidden else { return nil }
     let local = convert(point, from: superview)
@@ -120,7 +145,7 @@ final class TwinSuggestionsOverlay: NSView {
   override func layout() {
     super.layout()
     cardShadow.frame = bounds
-    guard let list, let model = model() else { cardShadow.isHidden = true; elevation.show(nil, in: bounds); return }
+    guard let list, let model = shown else { cardShadow.isHidden = true; elevation.show(nil, in: bounds); return }
     let size = list.fittingSize
     // `.position(x: left + 150, y: bottom + min(height, 300) / 2 + 2)` for a 300 pt list.
     let left = min(max(model.field.minX, 0), max(bounds.width - 300, 0))
@@ -172,9 +197,12 @@ final class TwinSuggestionList: NSView {
   private var selected = -1
   private var tracking: NSTrackingArea?
   private var observation: TwinObservation?
+  /// The accent the panel is filled with, read by `observation` (the port rule: not in `layout()`).
+  private var accent: NSColor
 
   init(app: AppState) {
     self.app = app
+    accent = app.palette.accent
     glass = TwinPanelGlass(app: app)
     super.init(frame: .zero)
     wantsLayer = true
@@ -206,10 +234,11 @@ final class TwinSuggestionList: NSView {
     scroll.documentView = document
     clip.addSubview(scroll)
     clip.layer?.addSublayer(divider)
-    observation = TwinObservation(read: { [weak self] in
-      _ = self?.app.palette.accent
-      _ = self?.app.palette.resolvedColorScheme
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+    observation = TwinObservation(value: { [weak app] in app.map { TwinPaletteColors($0.palette) } }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.accent = self.app.palette.accent
+      self.needsLayout = true
+    })
   }
 
   @available(*, unavailable)
@@ -220,7 +249,7 @@ final class TwinSuggestionList: NSView {
   /// `inkScheme`.
   private var ink: NSAppearance {
     guard LiquidGlass.isAvailable, let dark = NSAppearance(named: .darkAqua) else { return NSAppearance(named: .darkAqua)! }
-    return app.palette.accent.preferredColorScheme(for: dark) == .dark ? dark : NSAppearance(named: .aqua)!
+    return accent.preferredColorScheme(for: dark) == .dark ? dark : NSAppearance(named: .aqua)!
   }
 
   func show(_ rows: [Row], trailing: Row?, selected: Int) {
@@ -274,9 +303,9 @@ final class TwinSuggestionList: NSView {
     let appearance = ink
     glass.frame = bounds
     // `PanelGlass(fill: theme.accent)`; before macOS 26 the old frosted panel in the accent.
-    glass.fillColor = app.palette.accent
+    glass.fillColor = accent
     oldPanel?.frame = bounds
-    oldPanel?.background = app.palette.accent
+    oldPanel?.background = accent
     clip.frame = bounds
     let shown = min(rowsHeight, 200)
     scroll.frame = CGRect(x: 8, y: 8, width: bounds.width - 16, height: shown)
@@ -389,8 +418,9 @@ final class TwinSuggestionList: NSView {
       for cap in caps { cap.removeFromSuperlayer() }
       caps = []
       var right = bounds.width - 12
-      if picked, let host = layer, let drawn = TwinKeycap.image("return", highlighted: true, size: 20, style: .text, palette: app.palette,
-                                                                appearance: appearance, scale: scale) {
+      if picked, let host = layer, let drawn = TwinKeycap.image("return", highlighted: true, size: 20, style: .text,
+                                                                // `.text` caps take no theme colour (the port rule: no palette read here).
+                                                                colors: TwinPaletteColors(), appearance: appearance, scale: scale) {
         right -= drawn.layout.width
         _ = TwinKeycap.place([drawn], in: &caps, parent: host, x: right, midY: bounds.midY, scale: scale)
       }

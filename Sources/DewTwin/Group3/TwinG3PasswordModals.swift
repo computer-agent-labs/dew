@@ -392,9 +392,13 @@ final class TwinCardFace: NSView {
   private let symbol = TwinStillLayer()
   private let name = twinG3Label("", lines: 1)
   private let details = twinG3Label("", font: .systemFont(ofSize: 10), color: .secondaryLabelColor, lines: 1)
+  /// The theme's colours, read by `paletteObservation` (the port rule: not in `layout()`).
+  private var colors: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
 
   init(app: AppState, card: SavedCard, nameOnCard: String) {
     self.app = app
+    colors = TwinPaletteColors(app.palette)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 8
@@ -406,6 +410,10 @@ final class TwinCardFace: NSView {
     details.isHidden = details.stringValue.isEmpty
     addSubview(name)
     addSubview(details)
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      self?.colors = colors
+      self?.needsLayout = true
+    }
   }
 
   @available(*, unavailable)
@@ -422,9 +430,9 @@ final class TwinCardFace: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = app.palette.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
+    layer?.backgroundColor = colors.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
     var x: CGFloat = 10
-    if let image = TwinSymbols.image("creditcard.fill", pointSize: 20, color: app.palette.accent, appearance: appearance,
+    if let image = TwinSymbols.image("creditcard.fill", pointSize: 20, color: colors.accent, appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       symbol.contents = image.image
       symbol.contentsScale = image.scale

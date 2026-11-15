@@ -49,7 +49,7 @@ final class TwinExtensionTitleCluster: NSView {
       _ = model.installed
       _ = self.system.openExtensionID(in: workspaceID)
       _ = self.system.currentWorkspaceID
-    }, changed: { [weak self] _ in self?.sync() })
+    }, changed: { [weak self] motion in self?.sync(motion: motion) })
     sync()
   }
 
@@ -58,7 +58,9 @@ final class TwinExtensionTitleCluster: NSView {
 
   override var isFlipped: Bool { true }
 
-  private func sync() {
+  /// The icons as the model has them now; with `motion` (the change's animation), the ones that come and go fade in and
+  /// out on it (`.transition(.opacity)`).
+  private func sync(motion: Animation? = nil) {
     let model = system.model
     let pinned = model.pinnedExtensions(in: workspaceID)
     let layout = ExtensionTitleRowLayout.make(rowWidth: Double(rowWidth), pinnedCount: pinned.count)
@@ -82,6 +84,7 @@ final class TwinExtensionTitleCluster: NSView {
         let view = TwinExtensionIconButton(app: app, system: system, workspaceID: workspaceID)
         addSubview(view)
         icons[info.id] = view
+        Self.fadeIn(view, motion: motion)
         return view
       }()
       view.show(info, isTemporary: temporary)
@@ -90,8 +93,8 @@ final class TwinExtensionTitleCluster: NSView {
     if let temporary { shown.append(button(temporary, temporary: !model.isPinned(temporary.id, in: workspaceID))) }
     for info in inline.reversed() { shown.append(button(info, temporary: false)) }
     for (id, view) in icons where !keep.contains(id) {
-      view.removeFromSuperview()
       icons[id] = nil
+      Self.fadeOut(view, motion: motion)
     }
     if showGhost, let newID, let info = model.info(newID) {
       if ghost?.info.id != newID {
@@ -110,6 +113,27 @@ final class TwinExtensionTitleCluster: NSView {
     invalidateIntrinsicContentSize()
     needsLayout = true
     superview?.needsLayout = true
+  }
+
+  /// SwiftUI's `.opacity` insertion on `motion`: from clear to full; at once without one.
+  private static func fadeIn(_ view: NSView, motion: Animation?) {
+    guard let motion, let layer = view.layer else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.opacity = 0
+    CATransaction.commit()
+    TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
+  }
+
+  /// `.opacity` removal on `motion`: it stays where it was, taking no clicks, until it has faded; at once without one.
+  private static func fadeOut(_ view: TwinExtensionIconButton, motion: Animation?) {
+    guard let motion, let layer = view.layer, view.window != nil else {
+      view.removeFromSuperview()
+      return
+    }
+    view.leave()
+    TwinLayerMotion.set(layer, "opacity", to: 0, animation: motion)
+    DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak view] in view?.removeFromSuperview() }
   }
 
   /// `.padding(.vertical, 3)` around 29 pt buttons; the ⋮ menu at its own width.
@@ -156,6 +180,16 @@ final class TwinExtensionIconButton: NSView {
   private var tip: TwinToolTip?
   private var observation: TwinObservation?
   private var reported = false
+  /// What it shows, read by `observation` (the port rule: `layout()` reads only this).
+  private var state = State()
+
+  /// The page's action state, whether its popup is open, and whether it reports its frame (`reportsFrame`).
+  private struct State: Equatable {
+    var action: ExtensionsSystem.ActionAppearance?
+    var isOpen = false
+    var needsApproval = false
+    var reportsFrame = false
+  }
 
   init(app: AppState, system: ExtensionsSystem, workspaceID: UUID?, interactive: Bool = true) {
     self.app = app
@@ -181,17 +215,30 @@ final class TwinExtensionIconButton: NSView {
   }
 
   /// What the button shows follows the page's action state, the open popup, the approval look and which window and
-  /// workspace are active; tracked once it knows its extension.
+  /// workspace are active; tracked once it knows its extension, laid out again only when one of them changed.
   private func observe() {
-    guard observation == nil else { return }
-    observation = TwinObservation(read: { [weak self] in
-      guard let self, let info = self.info else { return }
-      _ = self.interactive ? self.system.actionAppearance(info.id, in: self.workspaceID) : nil
-      _ = self.workspaceID.flatMap(self.system.openExtensionID(in:))
-      _ = self.system.model.info(info.id)?.needsPermissionApproval
-      _ = self.app.isActiveWindow
-      _ = self.system.currentWorkspaceID
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+    if let observation {
+      takeState()
+      observation.resync()
+      return
+    }
+    observation = TwinObservation(value: { [weak self] in self?.readState() }, changed: { [weak self] _ in self?.takeState() })
+    takeState()
+  }
+
+  private func readState() -> State {
+    guard let info else { return State() }
+    var state = State()
+    state.action = interactive ? system.actionAppearance(info.id, in: workspaceID) : nil
+    state.isOpen = interactive && workspaceID.flatMap(system.openExtensionID(in:)) == info.id
+    state.needsApproval = system.model.info(info.id)?.needsPermissionApproval == true
+    state.reportsFrame = interactive && app.isActiveWindow && workspaceID != nil && workspaceID == system.currentWorkspaceID
+    return state
+  }
+
+  private func takeState() {
+    state = readState()
+    needsLayout = true
   }
 
   @available(*, unavailable)
@@ -219,16 +266,36 @@ final class TwinExtensionIconButton: NSView {
     needsLayout = true
   }
 
-  private var isOpen: Bool { interactive && workspaceID.flatMap(system.openExtensionID(in:)) == info?.id }
+  /// Fading out of the cluster (`TwinExtensionTitleCluster.fadeOut`): it's gone for clicks, VoiceOver, the popup's
+  /// anchor and the E2E frames, and draws as it last did.
+  private var leaving = false
+
+  func leave() {
+    leaving = true
+    observation?.cancel()
+    ancestorObservers.removeAll()
+    E2EViewFramesTwin.untag(self)
+    if let badge { E2EViewFramesTwin.untag(badge) }
+    setAccessibilityElement(false)
+    if reported, let info {
+      system.reportIconFrame(info.id, frame: nil)
+      reported = false
+      lastReported = nil
+    }
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
+
+  private var isOpen: Bool { state.isOpen }
 
   /// The active window's icons only (more windows: the popup hangs from the window it opened in).
-  private var reportsFrame: Bool { interactive && app.isActiveWindow && workspaceID != nil && workspaceID == system.currentWorkspaceID }
+  private var reportsFrame: Bool { state.reportsFrame }
 
   override func layout() {
     super.layout()
-    guard let info else { return }
+    guard let info, !leaving else { return }
     let appearance = effectiveAppearance
-    let action = interactive ? system.actionAppearance(info.id, in: workspaceID) : nil
+    let action = state.action
     setAccessibilityValue(action?.badgeText ?? "")
     icon.image = action?.icon
     icon.frame = CGRect(x: (bounds.width - 17) / 2, y: (bounds.height - 17) / 2, width: 17, height: 17)
@@ -265,7 +332,7 @@ final class TwinExtensionIconButton: NSView {
 
   /// `onGeometryChange(.global)`: the frame in the window's content (top left), again whenever it changes.
   private func report() {
-    guard let info else { return }
+    guard let info, !leaving else { return }
     if reportsFrame, let window, let content = window.contentView {
       let inWindow = convert(bounds, to: nil)
       let frame = CGRect(x: inWindow.minX, y: content.bounds.height - inWindow.maxY, width: inWindow.width, height: inWindow.height)
@@ -284,7 +351,7 @@ final class TwinExtensionIconButton: NSView {
   /// from its next layout, once every view has its place.
   private func watchAncestors() {
     ancestorObservers.removeAll()
-    guard window != nil else { return }
+    guard window != nil, !leaving else { return }
     var view = superview
     while let ancestor = view {
       for name in [NSView.frameDidChangeNotification, NSView.boundsDidChangeNotification] {
@@ -353,7 +420,7 @@ final class TwinExtensionIconButton: NSView {
   override func accessibilityPerformPress() -> Bool { click(); return true }
 
   private func click() {
-    guard let info else { return }
+    guard let info, !leaving else { return }
     if interactive {
       report()
       system.togglePopup(info.id)
@@ -656,9 +723,13 @@ final class TwinNewExtensionPopover: NSView {
   private let pin: TwinExtensionNavButton
   private var oldSurface: TwinG3GlassPanelSurface?
   private var tip: TwinToolTip?
+  /// The theme's colours (the port rule: read by `paletteObservation`, not in `layout()`).
+  private var colors: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
 
   init(app: AppState, system: ExtensionsSystem, info: ExtensionInfo, workspaceID: UUID, dismiss: @escaping () -> Void) {
     self.app = app
+    colors = TwinPaletteColors(app.palette)
     icon = TwinExtensionIcon(system: system, id: info.id, size: 28)
     pin = TwinExtensionNavButton(app: app, title: "Pin to left panel", icon: "pin.fill", style: .mainAlt)
     super.init(frame: CGRect(x: 0, y: 0, width: 220, height: 100))
@@ -681,6 +752,10 @@ final class TwinNewExtensionPopover: NSView {
       dismiss()
     }
     for view in [title, name, icon, pin] as [NSView] { addSubview(view) }
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      self?.colors = colors
+      self?.needsLayout = true
+    }
   }
 
   @available(*, unavailable)
@@ -697,7 +772,7 @@ final class TwinNewExtensionPopover: NSView {
   override func layout() {
     super.layout()
     layer?.backgroundColor = LiquidGlass.isAvailable
-      ? app.palette.background.opacity(app.palette.frameGlassFillOpacity(dark: ColorMath.isDark(effectiveAppearance))).cgColor(in: effectiveAppearance) : nil
+      ? colors.background.opacity(colors.frameGlassFillOpacity(dark: ColorMath.isDark(effectiveAppearance))).cgColor(in: effectiveAppearance) : nil
     oldSurface?.frame = bounds
     oldSurface?.needsLayout = true
     let inner = bounds.insetBy(dx: 15, dy: 17)
@@ -727,9 +802,13 @@ final class TwinExtensionNavButton: NSView {
   private let edge = TwinStillShapeLayer()
   private var hovered = false
   private var tracking: NSTrackingArea?
+  /// The theme's colours (the port rule: read by `paletteObservation`, not in `layout()`).
+  private var palette: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
 
   init(app: AppState, title: String, icon: String?, style: Style, bloated: Bool = false) {
     self.app = app
+    palette = TwinPaletteColors(app.palette)
     self.style = style
     self.bloated = bloated
     self.icon = icon
@@ -751,6 +830,10 @@ final class TwinExtensionNavButton: NSView {
     setAccessibilityRole(.button)
     setAccessibilityLabel(title)
     TwinPointer.button(self)
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      self?.palette = colors
+      self?.needsLayout = true
+    }
   }
 
   @available(*, unavailable)
@@ -765,7 +848,6 @@ final class TwinExtensionNavButton: NSView {
   }
 
   private var colors: (background: NSColor, foreground: NSColor) {
-    let palette = app.palette
     switch style {
     case .main: return (palette.accent.highlighted(hovered ? .low : nil), palette.background)
     case .mainAlt: return (palette.accentAlt.highlighted(hovered ? .low : nil), palette.background)
@@ -961,6 +1043,14 @@ final class TwinExtensionSettingsTile: NSView {
   private var hovered = false
   private var tracking: NSTrackingArea?
   private var tip: TwinToolTip?
+  /// Whether it's pinned here and the theme's colours, read by `observation` (the port rule: not in `layout()`).
+  private var look = Look()
+  private var observation: TwinObservation?
+
+  private struct Look: Equatable {
+    var pinned = false
+    var colors = TwinPaletteColors()
+  }
 
   init(app: AppState, system: ExtensionsSystem, workspaceID: UUID) {
     self.app = app
@@ -983,6 +1073,17 @@ final class TwinExtensionSettingsTile: NSView {
     setAccessibilityRole(.button)
     setAccessibilityHelp("Opens the extension")
     tip = TwinToolTip(on: self, app: app) { [weak self] in self?.info.map { [DewToolTip($0.name)] } ?? [] }
+    observation = TwinObservation(value: { [weak self] in self?.readLook() }, changed: { [weak self] _ in self?.takeLook() })
+    look = readLook()
+  }
+
+  private func readLook() -> Look {
+    Look(pinned: info.map { system.model.isPinned($0.id, in: workspaceID) } ?? false, colors: TwinPaletteColors(app.palette))
+  }
+
+  private func takeLook() {
+    look = readLook()
+    needsLayout = true
   }
 
   @available(*, unavailable)
@@ -999,6 +1100,8 @@ final class TwinExtensionSettingsTile: NSView {
       E2EViewFramesTwin.tag(self, "workspaceSettings.extension.\(info.id)")
       E2EViewFramesTwin.tag(pin, "workspaceSettings.extensionPin.\(info.id)")
     }
+    look = readLook()
+    observation?.resync()
     needsLayout = true
   }
 
@@ -1011,8 +1114,7 @@ final class TwinExtensionSettingsTile: NSView {
     TwinLayerMotion.replace(plate, "backgroundColor", to: NSColor.labelColor.opacity(hovered ? 0.1 : 0.06).cgColor(in: appearance),
                             animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
     icon.frame = CGRect(x: (tile.width - 18) / 2, y: (tile.height - 18) / 2, width: 18, height: 18)
-    let pinned = system.model.isPinned(info.id, in: workspaceID)
-    pin.show(pinned: pinned, accent: app.palette.accent, background: app.palette.background, name: info.name)
+    pin.show(pinned: look.pinned, accent: look.colors.accent, background: look.colors.background, name: info.name)
     pin.frame = CGRect(x: tile.maxX - 15 + 5, y: tile.maxY - 15 + 5, width: 15, height: 15)
   }
 
