@@ -607,8 +607,10 @@ final class TwinUpdateReadyIcon: NSView {
     return from * exp(-zeta * w0 * t) * (cos(wd * t) + zeta * w0 / wd * sin(wd * t))
   }
 
-  /// Through `points` (time, value): held flat before the first move, Catmull-Rom between the moving ones (SwiftUI's
-  /// cubic keyframes pass through each value smoothly).
+  /// Through `points` (time, value): held flat before the first move, Catmull-Rom between the moving ones. That is
+  /// SwiftUI's own rule (`CubicKeyframe`'s documentation): adjacent cubic keyframes make a Catmull-Rom spline, and one after
+  /// a linear keyframe starts at that segment's end velocity (0 here, a hold); each key's velocity is its neighbours'
+  /// difference over their time apart. The last key's end velocity, which SwiftUI doesn't document, is 0 here.
   private static func cubic(_ t: Double, _ points: [(Double, Double)]) -> Double {
     guard let first = points.first, let last = points.last else { return 0 }
     if t <= points[1].0 { return first.1 }

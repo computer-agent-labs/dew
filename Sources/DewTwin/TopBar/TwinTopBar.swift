@@ -72,10 +72,10 @@ final class TwinTopBar: NSView {
     for view in [leftChrome, lights, sidebarToggle, lazySearch] as [NSView] { leftSegment.addSubview(view) }
     for view in [mainChrome, mainPill, sidePill, focusMode, dewAgent, downloads, splitScreen] as [NSView] { mainSegment.addSubview(view) }
     // A card narrower than its row cuts the row off (`.frame(minWidth: 0, maxWidth: .infinity).clipped()`) rather than
-    // drawing past it, over the stoplights or the right-hand buttons.
+    // drawing past it, over the stoplights or the right-hand buttons: each pill lays out at least its minimum wide and is
+    // cut at its row's edge (`rowClip`, set in layout). Its minimum changing (reload on hover) lays the row out again.
     for pill in [mainPill, sidePill] {
-      pill.clipsToBounds = true
-      pill.layer?.masksToBounds = true
+      pill.onMinimumWidthChange = { [weak self] in self?.needsLayout = true }
     }
     // The side row comes in with split screen (`.transition(.opacity)`).
     sidePill.isHidden = true
@@ -590,6 +590,10 @@ final class TwinTopBar: NSView {
     if showsMain && split {
       let start = geometry.mainCard.maxX - geometry.topBar.minX + ShellGeometry.handleColumn + Self.cardInset
       let frame = CGRect(x: start, y: rowTop, width: max(0, right - 30 - start), height: rowHeight)
+      // The side row's group: its frame is its clip; the pill in it lays out at least its minimum wide from the leading
+      // edge (cut at the row's height: the group's frame is the row's).
+      let pillFrame = CGRect(x: start, y: rowTop, width: max(frame.width, sidePill.minimumWidth), height: rowHeight)
+      sidePill.rowClip = CGRect(x: 0, y: 0, width: frame.width, height: rowHeight)
       // Coming in, at its place at once (only its fade runs).
       if sideTab == nil, let view = extensionTitle?.view {
         Self.look(view, sideLook)
@@ -598,10 +602,10 @@ final class TwinTopBar: NSView {
       sidePill.ink = sideInk
       Self.look(sidePill, sideLook)
       if sideArriving {
-        TwinLayerMotion.set(sidePill, frame: frame, animation: nil)
+        TwinLayerMotion.set(sidePill, frame: pillFrame, animation: nil)
         sidePill.needsLayout = true
       } else {
-        put(sidePill, frame)
+        put(sidePill, pillFrame)
       }
     }
     mainPill.isHidden = !showsMain || mainPill.tab == nil
@@ -610,7 +614,15 @@ final class TwinTopBar: NSView {
       let end = split ? geometry.mainCard.maxX - geometry.topBar.minX - Self.cardInset : right - 30
       mainPill.ink = mainInk
       Self.look(mainPill, mainLook)
-      put(mainPill, CGRect(x: start, y: rowTop, width: max(0, end - start), height: rowHeight))
+      // Today's row frame, padding included: from the left segment's end to the right-hand buttons (`HStack(spacing: 0)`),
+      // or in split screen to the main card's edge. A pill that needs more lays out from its leading edge and the row cuts
+      // it there. Up and down, past the row by the smaller of its top and bottom padding (kept symmetric: the pill's
+      // layer may be flipped); nothing in it draws that far.
+      let rowStart = showsLeft ? leftWidth : 0
+      let rowEnd = split ? geometry.mainCard.maxX - geometry.topBar.minX : right
+      let vertical = max(0, min(rowTop, bounds.height - rowTop - rowHeight))
+      mainPill.rowClip = CGRect(x: rowStart - start, y: -vertical, width: max(0, rowEnd - rowStart), height: rowHeight + 2 * vertical)
+      put(mainPill, CGRect(x: start, y: rowTop, width: max(end - start, mainPill.minimumWidth), height: rowHeight))
     }
   }
 }
@@ -899,13 +911,5 @@ extension ShellGeometry.Input {
       rightPanelOverlay: app.rightPanel.showHover,
       edgeToEdge: app.isFullScreen && app.focus.focusMode,
       hasNotch: NSScreen.main?.safeAreaInsets.top ?? 0 > 0)
-  }
-
-  /// `dew ui state`'s shell input (RootView's `shell(of:windowSize:)`, which the twin doesn't compile while it's in
-  /// RootView.swift): the root's own, `twinShell`. Where the twin compiles today's factory, that one wins: it takes no
-  /// defaulted argument.
-  @MainActor
-  static func shell(of app: AppState, windowSize: CGSize, twinRoot: Void = ()) -> ShellGeometry.Input {
-    twinShell(app, size: windowSize)
   }
 }

@@ -72,7 +72,7 @@ final class TwinTitlePill: NSView {
   var strikethrough = false { didSet { if strikethrough != oldValue { needsLayout = true } } }
   private let strike = TwinStrikethrough()
   /// The pointer is on the pill (reload shows).
-  private var hoveringPill = false
+  private var hoveringPill = false { didSet { if hoveringPill != oldValue { minimumMayHaveChanged() } } }
   /// TitleBarPill's `hoveringTitle`: which of its zones has the pointer.
   private var hoverZone: HoverZone?
   /// The zones as last laid out (pill points).
@@ -83,7 +83,7 @@ final class TwinTitlePill: NSView {
   private var agentObservation: TwinObservation?
   private var toolTips: [TwinToolTip] = []
   /// What it shows, as last read (`readShown`).
-  private var shown = Shown()
+  private var shown = Shown() { didSet { if shown != oldValue { minimumMayHaveChanged() } } }
   /// The side row's `.transition(.opacity)` (the top bar shows and hides the side page's pill with it).
   let rowFade = TwinOpacityTransition()
 
@@ -174,7 +174,10 @@ final class TwinTitlePill: NSView {
     titleArea.press = { [weak self] in self?.editAddress() }
     // Today's `.accessibilityIdentifier("topbar.titleBar")`, in every pill.
     setAccessibilityIdentifier("topbar.titleBar")
-    TwinPointer.region(self) { [weak self] point in self?.zones.center.contains(point) ?? false }
+    TwinPointer.region(self) { [weak self] point in
+      guard let self else { return false }
+      return self.zones.center.contains(point) && self.rowClip?.contains(point) != false
+    }
     makeToolTips()
     retag()
   }
@@ -184,7 +187,12 @@ final class TwinTitlePill: NSView {
 
   override var isFlipped: Bool { true }
   // Fading out with its row: nothing in it takes the pointer, and it's out of the accessibility tree.
-  override func hitTest(_ point: NSPoint) -> NSView? { rowFade.leaving ? nil : super.hitTest(point) }
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    if rowFade.leaving { return nil }
+    // Cut off by its row: nothing there takes the pointer.
+    if let clip = rowClip, let superview, !clip.contains(convert(point, from: superview)) { return nil }
+    return super.hitTest(point)
+  }
   override func accessibilityChildren() -> [Any]? { rowFade.leaving ? [] : super.accessibilityChildren() }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -371,6 +379,37 @@ final class TwinTitlePill: NSView {
 
   /// The curve the next layout's moves run on (the top bar's, while it moves the pill with a shell change).
   var layoutMotion: Animation?
+  /// Where today's row cuts the pill off, in pill points (TopBarView's `.frame(minWidth: 0, maxWidth: .infinity,
+  /// alignment: .leading).clipped()` around the row and its padding): set by the top bar before it lays the pill out.
+  /// Nothing outside it draws or takes the pointer. Nil: not cut (a mini-window's pill).
+  var rowClip: CGRect? { didSet { if rowClip != oldValue { needsLayout = true } } }
+  private let rowClipMask = CALayer()
+  /// The top bar lays the row out again when `minimumWidth` changes (a hover bringing reload, back coming in).
+  var onMinimumWidthChange: (() -> Void)?
+  private var reportedMinimum: CGFloat?
+
+  /// The narrowest today's pill lays out at, its title row's minimum (TitleBarPill's `HStack(spacing: 5)`: the
+  /// `Spacer(minLength: leftControlsWidth)`, the breadcrumb's and favicon's fixed parts with their 4 and 5 pt gaps,
+  /// the `Spacer(minLength: rightButtons.count * iconWidth)`). A row narrower than this lays the pill out this wide from
+  /// its leading edge, and the row's clip cuts its end off, as today's overflowing `HStack` is. The texts count as
+  /// nothing here: how narrow SwiftUI truncates a `Text` (its ellipsis) only a picture can tell.
+  var minimumWidth: CGFloat {
+    let s = shown
+    let controls = CGFloat(1 + (s.focusSymbol != nil ? 1 : 0) + (s.showsSummary ? 1 : 0)) * Self.iconWidth
+      + CGFloat([s.canBack, s.canForward].filter { $0 }.count) * 28
+      + (s.isPrivate ? TwinIncognitoTag.width + TwinIncognitoTag.leading : 0)
+    let rightCount = 1 + [s.showsTranslator, s.showsPasswords, s.hasVideo, hoveringPill].filter { $0 }.count
+    let crumb = s.crumb.map { TwinBreadcrumb.fixedWidth(icon: $0.icon) + 5 } ?? 0
+    return controls + 5 + crumb + 15 + 4 + 5 + CGFloat(rightCount) * Self.iconWidth
+  }
+
+  private func minimumMayHaveChanged() {
+    guard onMinimumWidthChange != nil else { return }
+    let minimum = minimumWidth
+    guard minimum != reportedMinimum else { return }
+    reportedMinimum = minimum
+    onMinimumWidthChange?()
+  }
   /// The page's `canGoBack` as last laid out (its change animates, `observe`).
   private var laidCanGoBack: Bool?
   /// The row between the left-hand controls and the title, as last published for an agent's marker label.
@@ -386,6 +425,7 @@ final class TwinTitlePill: NSView {
 
   override func layout() {
     super.layout()
+    layoutRowClip()
     let s = shown
     guard s.tabID != nil else { return }
     let height = bounds.height
@@ -535,6 +575,23 @@ final class TwinTitlePill: NSView {
     }
   }
 
+  /// The row's cut (`rowClip`), moving with the pill on the same curve; none without one.
+  private func layoutRowClip() {
+    guard let layer else { return }
+    guard let clip = rowClip else {
+      if layer.mask === rowClipMask { layer.mask = nil }
+      return
+    }
+    if layer.mask !== rowClipMask {
+      rowClipMask.backgroundColor = NSColor.black.cgColor
+      rowClipMask.actions = ["bounds": NSNull(), "position": NSNull()]
+      TwinLayerMotion.set(rowClipMask, frame: clip, animation: nil)
+      layer.mask = rowClipMask
+    } else {
+      TwinLayerMotion.set(rowClipMask, frame: clip, animation: layoutMotion)
+    }
+  }
+
   /// Where `AgentEdgeLabel.room` reads the title's gap: PaneCards' `agentLabelOnEdge` and the edge labels, only while
   /// the page has an agent's mark or Dew Agent's notice (PaneCards.swift's gate).
   private func agentLabelsShown() -> Bool {
@@ -606,7 +663,7 @@ final class TwinTitlePill: NSView {
 
   private func setHover(_ event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
-    let inside = bounds.contains(point)
+    let inside = bounds.contains(point) && rowClip?.contains(point) != false
     let zone = inside ? zone(at: point) : nil
     guard inside != hoveringPill || zone != hoverZone else { return }
     let zoneChanged = zone != hoverZone
@@ -1113,6 +1170,19 @@ final class TwinBreadcrumb: NSView {
   private let press = TwinPress(scale: 0.95)
   private var iconBox: CGFloat = 16
   private(set) var naturalWidth: CGFloat = 0
+  /// "/" as the breadcrumb draws it (15 pt medium), measured once.
+  private static let slashWidth: CGFloat = {
+    let label = TwinLabel(labelWithString: "/")
+    label.font = .systemFont(ofSize: 15, weight: .medium)
+    return label.intrinsicContentSize.width
+  }()
+
+  /// Its width with no room for the name: the icon's box, the 4 pt gaps, and "/" with 1 pt each side (as `naturalWidth`).
+  static func fixedWidth(icon: WorkspaceIcon) -> CGFloat {
+    let box: CGFloat
+    if case .symbolOrEmoji = icon { box = 20 } else { box = 16 }
+    return box + 4 + 4 + 1 + (slashWidth - 4) + 1
+  }
 
   override init(frame: NSRect) {
     super.init(frame: frame)
