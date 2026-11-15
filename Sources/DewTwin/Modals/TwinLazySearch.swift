@@ -1880,6 +1880,7 @@ extension TwinLazySearch {
       action.font = .systemFont(ofSize: 13, weight: .medium)
       pickBox.isHidden = true
       pickBox.app = owner.app
+      pickBox.lane = lane
       pickBox.toggle = { [weak self] in
         guard let self, let option = self.option, case .historyVisit(let url) = option.action else { return }
         self.owner?.model.toggleHistoryPick(url)
@@ -2038,6 +2039,9 @@ extension TwinLazySearch {
     let glyph = TwinStillLayer()
     var toggle: (() -> Void)?
     weak var app: AppState?
+    /// The row's pill (`.dewToolTipLane()`): the bubble keeps clear of it, and always waits, so moving down the boxes each
+    /// tooltip waits its turn.
+    weak var lane: NSView?
     var picked = false { didSet { setAccessibilityHelp(tipText) } }
     private var hovering = false
     private var tip: TwinToolTip?
@@ -2088,6 +2092,7 @@ extension TwinLazySearch {
           guard let self else { return [] }
           return [DewToolTip(self.tipText)]
         }
+        made.lane = lane
         tip = made
         made.mouseEntered(with: event)
       }
