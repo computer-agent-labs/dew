@@ -504,12 +504,13 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
   }
 
-  /// Keeps the active page scrolled into view when it changes.
+  /// Keeps the active page scrolled into view when it changes (old TabList `scrollTo(activeTab.id)`), and each time a
+  /// page takes the keyboard focus (`pageFocusCount`: a click into the page brings its row back into view).
   private func trackActiveTab() {
     guard let workspace else { return }
     let gen = generation
     _ = withObservationTracking {
-      (workspace.primaryTab, workspace.secondaryTab, workspace.liveState.focusedOn)
+      (workspace.primaryTab, workspace.secondaryTab, workspace.liveState.focusedOn, workspace.liveState.pageFocusCount)
     } onChange: { [weak self] in
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
