@@ -155,8 +155,9 @@ final class AppState {
   private(set) var displayedPrimaryTab: BrowserTab?
   private(set) var displayedSecondaryTab: BrowserTab?
   @ObservationIgnored private var displayDebounce: Task<Void, Never>?
-  /// `displayDebounce` is a next-turn refresh (`refreshDisplayedTabs(nextTurn:)`).
-  @ObservationIgnored private var nextTurnRefreshPending = false
+  /// `displayDebounce` is a next-turn refresh (`refreshDisplayedTabs(nextTurn:)`). The sidebar's list runs it sooner
+  /// when the shown page closed (`TabListController.showNextIfShownClosed`).
+  @ObservationIgnored private(set) var nextTurnRefreshPending = false
   /// When a next-turn refresh was last asked for: switches closer together than the debounce are a burst (a held j).
   @ObservationIgnored private var lastNextTurnRequest: TimeInterval = 0
   @ObservationIgnored private var focusTask: Task<Void, Never>?

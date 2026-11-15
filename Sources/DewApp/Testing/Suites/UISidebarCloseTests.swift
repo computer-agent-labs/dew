@@ -63,6 +63,7 @@ extension UISuites {
       ctx.onCleanup { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
       let showsBefore = SidebarCellCounters.closeShowsFirst, lateBefore = SidebarCellCounters.rowPassesBeforeNextShown
 
+      await ctx.sleep(0.15)   // past the click's 0.1 s: D's refresh is a next-turn one, not the app's wait
       LagInput.pressNow(done, in: w)   // D, handled before anything else of the app runs
       try await ctx.waitUntil("the row pass ran", timeout: 3, poll: 0.002) { list.rowIndex(ofTab: shown.id) == nil }
       ctx.expect(shown.liveState.pendingDeletion, "D marked the shown page as done")
@@ -88,6 +89,24 @@ extension UISuites {
         !shown.liveState.pendingDeletion && (app.currentWorkspace?.tabs.contains(shown) ?? false) && list.rowIndex(ofTab: shown.id) == closedIndex
       }
       try await ctx.waitUntil("and shows it", timeout: 3) { app.mainPaneTab === shown && app.displayedPrimaryTab === shown }
+
+      // D within 0.1 s of another page's refresh (a side page switched, ↓): the app waits for the burst to stop, and the
+      // list leaves the next page to that wait.
+      await ctx.sleep(0.3)
+      let showsBurst = SidebarCellCounters.closeShowsFirst
+      let asked = ProcessInfo.processInfo.systemUptime
+      app.refreshDisplayedTabs(nextTurn: true)   // what a switch asks for
+      await ctx.sleep(0.02)                      // its refresh ran, on the next turn
+      let inBurst = ProcessInfo.processInfo.systemUptime - asked < 0.08
+      LagInput.pressNow(done, in: w)
+      try await ctx.waitUntil("after the wait, the next page shown", timeout: 3) {
+        shown.liveState.pendingDeletion && app.displayedPrimaryTab != nil && app.displayedPrimaryTab === app.mainPaneTab
+      }
+      if inBurst {
+        ctx.expectEqual(SidebarCellCounters.closeShowsFirst - showsBurst, 0, "within 0.1 s of a switch, the list doesn't show it sooner")
+      } else {
+        ctx.log("D came 0.08 s or more after the switch (a slow run): the burst isn't checked")
+      }
     }
   }
 
