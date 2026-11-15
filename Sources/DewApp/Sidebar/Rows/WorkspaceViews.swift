@@ -273,7 +273,8 @@ struct WorkspaceTitleView: View {
           .padding(.vertical, Metrics.tabPadding)
           .onHover { moreHovered = $0 }
           .onDisappear { moreHovered = false }
-          .dewToolTip(moreHovered && editing == nil ? [DewToolTip("Workspace settings")] : [])
+          // Beside it, not below it over Tidy and Clear.
+          .dewToolTip(moreHovered && editing == nil ? [DewToolTip("Workspace settings")] : [], side: .trailing)
           .accessibilityLabel("Workspace settings")
           .e2eFrame("workspaceTitle.more")
           .transition(.opacity.combined(with: .offset(x: 6)))

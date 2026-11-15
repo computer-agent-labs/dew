@@ -128,11 +128,19 @@ public struct LazySearchSnapshot: Sendable {
     /// A shelved page's place by address ("Recipes › Baking"): the ★ chip on its rows.
     public private(set) var pathByKey: [String: String] = [:]
     /// One ranking candidate per address, the first place it's on (`s<i>` = `pages[i]`), open ones included: Top Hits
-    /// leaves those out per presentation (`candidateKeys`).
+    /// leaves those out per presentation (`candidateKeys`). Newest saved first: the typed list stops at 40 matches and
+    /// matches inside words only in the first 3,000, so with 20k imported the ones kept lately are the ones looked at.
     public private(set) var candidates: [LazySearchRanking.SearchCandidate] = []
     public private(set) var candidateKeys: [String] = []
-    /// Tokens by page id, for the next build (a ⌘S doesn't tokenise 20k titles again).
-    var tokensByID: [String: TabTokens] = [:]
+    /// Tokens and address key by page id, for the next build (a ⌘S doesn't tokenise or parse 20k addresses again).
+    var tokensByID: [String: PageTokens] = [:]
+
+    struct PageTokens: Sendable {
+      let title: String
+      let url: URL
+      let key: String
+      let tokens: LazySearchRanking.CandidateTokens
+    }
 
     init() {}
 
@@ -144,27 +152,30 @@ public struct LazySearchSnapshot: Sendable {
       let known = previous?.libraryID == libraryID ? previous?.tokensByID ?? [:] : [:]
       tokens.reserveCapacity(pages.count)
       tokensByID.reserveCapacity(pages.count)
+      var firsts: [(index: Int, key: String, candidate: LazySearchRanking.SearchCandidate)] = []
       for (index, shelved) in pages.enumerated() {
         let url = shelved.page.url!
         let title = shelved.page.displayTitle
-        let pageTokens: LazySearchRanking.CandidateTokens
-        if let cached = known[shelved.page.id], cached.title == title, cached.url == url {
-          pageTokens = cached.tokens
+        let cached: PageTokens
+        if let known = known[shelved.page.id], known.title == title, known.url == url {
+          cached = known
         } else {
-          pageTokens = LazySearchRanking.CandidateTokens(title: title, url: url)
+          cached = PageTokens(title: title, url: url, key: ShelfItem.addressKey(url), tokens: LazySearchRanking.CandidateTokens(title: title, url: url))
         }
-        tokensByID[shelved.page.id] = TabTokens(title: title, url: url, tokens: pageTokens)
-        tokens.append(pageTokens)
+        tokensByID[shelved.page.id] = cached
+        tokens.append(cached.tokens)
         for id in shelved.placeIDs { counts[id, default: 0] += 1 }
-        let key = ShelfItem.addressKey(url)
-        guard pathByKey[key] == nil else { continue }
-        pathByKey[key] = shelved.pathText
-        // Kept on purpose, as a tagged page had: the same small lift in the typed scoring (`LazySearchScoring.pageScore`).
-        candidates.append(LazySearchRanking.SearchCandidate(
-          url: url, title: title, visitCountScore: 0, hasOverriddenTitle: false, isInCurrentWorkspace: false, isOpenTab: false,
-          key: "s\(index)", tokens: pageTokens))
-        candidateKeys.append(key)
+        guard pathByKey[cached.key] == nil else { continue }
+        pathByKey[cached.key] = shelved.pathText
+        // Kept on purpose: a small lift in the typed scoring (`LazySearchScoring.pageScore`), as a tagged page had.
+        firsts.append((index, cached.key, LazySearchRanking.SearchCandidate(
+          url: url, title: title, visitCountScore: 0, isSaved: true, hasOverriddenTitle: false, isInCurrentWorkspace: false, isOpenTab: false,
+          key: "s\(index)", tokens: cached.tokens)))
       }
+      // Newest saved first; the cards' order among pages saved at the same moment.
+      firsts.sort { (pages[$0.index].page.addedAt, $1.index) > (pages[$1.index].page.addedAt, $0.index) }
+      candidates = firsts.map(\.candidate)
+      candidateKeys = firsts.map(\.key)
     }
   }
 
@@ -264,6 +275,14 @@ public struct LazySearchSnapshot: Sendable {
     await env.lazySearchCache.prewarmIndexes(history: history, pendingTabIDs: pending, now: env.now())
   }
 
+  /// Builds ★'s index (`ShelfIndex`) for Shelves as they are now, off the main actor, so the next presentation finds it
+  /// built. Call after Shelves load and after each change to them (`BrowserLibrary.onShelvesChange`).
+  @MainActor
+  public static func prewarmShelves(_ env: CommandEnvironment) async {
+    guard let library = env.context.shelfLibrary else { return }
+    await env.lazySearchCache.prewarmShelves(library)
+  }
+
   /// Captures the app state for a new Lazy Search presentation. What only depends on history (tokens, ranked domains,
   /// positions, candidates) and the tokens of unchanged tabs / command rows come from `env.lazySearchCache`.
   @MainActor
@@ -315,6 +334,7 @@ public struct LazySearchSnapshot: Sendable {
     snapshot.commandLineKeycaps = env.shortcuts.keycaps(for: .lazySearchCommands)
     if let library = ctx.shelfLibrary {
       let id = ObjectIdentifier(library)
+      // Usually built already, off the main actor, right after the change (`prewarmShelves`).
       if cache.shelfIndex?.libraryID != id || cache.shelfIndex?.version != library.shelvesVersion {
         cache.shelfIndex = ShelfIndex(pages: library.shelvedPagesInOrder, places: library.shelfPlaces, libraryID: id,
                                       version: library.shelvesVersion, previous: cache.shelfIndex)

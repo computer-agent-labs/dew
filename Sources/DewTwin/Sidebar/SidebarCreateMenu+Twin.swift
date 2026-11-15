@@ -1,0 +1,637 @@
+import AppKit
+import DewCore
+
+// The sidebar's corner "+" and its create menu (Sidebar/SidebarCreateMenu.swift's `SidebarCreateButton`,
+// `SidebarCreateMenuModel` and `SidebarCreateMenu`, in AppKit), under today's names: the E2E suite
+// (UISidebarCreateMenuTests.swift) drives them by these names.
+
+/// The sidebar's "+" in its bottom-right corner, with the workspace row on (Classic sidebar off; 2026-11-14, after
+/// Arc's): a click opens the create menu above it (new workspaces, a folder, a page, an applet) and the "+" tilts into a
+/// "×" while it's open; a click on the "×", Esc or a click elsewhere closes it. A page dragged onto it starts a new
+/// workspace with that page, as the row's "+" did (`TabDropResolver.dropOnNewWorkspaceButton`). The column (Classic sidebar
+/// on) keeps its own "+" and has no corner button.
+///
+/// Shown in every row-mode window with a workspace, a window on a fresh quick workspace too.
+@MainActor
+final class SidebarCreateButton: NSView, NSPopoverDelegate {
+  private let app: AppState
+  private let chip = TwinStillShapeLayer()
+  private let plus = TwinStillLayer()
+  private let press = TwinPress.workspace
+  private var tracking: NSTrackingArea?
+  private var observation: TwinObservation?
+  private var popover: NSPopover?
+  private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
+  /// The menu is out (`SidebarCreateMenuModel.isOpen`).
+  private(set) var isOpen = false
+  /// When AppKit last closed it from outside (a click maybe on this "×"): that click doesn't open it again.
+  private var closedAt: Date?
+  /// What was picked and waits for the popover to go.
+  private var picks = DeferredPicks<SidebarCreateMenu.Item>()
+  /// This button's own, as the "+" drop target's owner (`registerNewWorkspaceButton`).
+  private let owner = UUID()
+  /// The drop target's frame as last registered (compared here, so layout never reads the app's state).
+  private var registeredFrame: CGRect?
+  /// The look last laid out, to animate only its changes.
+  private var shownLit: Bool?
+  private var shownOpen: Bool?
+
+  /// What it shows, read under observation (never in `layout`).
+  private struct Shown: Equatable {
+    /// A page dragged over it.
+    var targeted = false
+    var dragging = false
+    var isActiveWindow = false
+    var frameHighlight: NSColor = .clear
+    var accentComplement: NSColor = .clear
+  }
+  private var shown = Shown()
+
+  /// The sidebar it's in is on screen (`sidebarShown`): the menu waits for it, and goes with it.
+  var sidebarShown = true {
+    didSet {
+      guard sidebarShown != oldValue else { return }
+      if !sidebarShown { close() }
+      registerDropFrame()
+    }
+  }
+
+  init(app: AppState) {
+    self.app = app
+    super.init(frame: .zero)
+    wantsLayer = true
+    chip.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(chip)
+    plus.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+    layer?.addSublayer(plus)
+    setAccessibilityRole(.button)
+    setAccessibilityElement(true)
+    setAccessibilityHelp("New workspace, folder, page or applet")
+    TwinPointer.button(self)
+    observation = TwinObservation(value: { [weak self] in self?.read() ?? Shown() }, changed: { [weak self] _ in
+      guard let self else { return }
+      let wasActive = self.shown.isActiveWindow
+      self.shown = self.read()
+      self.needsLayout = true
+      // Another browser window brought forward: the menu is this window's, it goes (the popover's own window taking the
+      // keyboard doesn't count: it's no browser window).
+      if wasActive, !self.shown.isActiveWindow { self.close() }
+    })
+    shown = read()
+    updateAccessibility()
+    E2EViewFramesTwin.tag(self, "sidebar.create")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private func read() -> Shown {
+    Shown(targeted: app.sidebar.tabDrag?.hoveredTarget == .newWorkspaceButton,
+          dragging: app.sidebar.isDragging,
+          isActiveWindow: app.isActiveWindow,
+          frameHighlight: app.palette.frameHighlight,
+          accentComplement: app.palette.accentComplement)
+  }
+
+  private func updateAccessibility() {
+    setAccessibilityLabel(isOpen ? "Close create menu" : "Create")
+    setAccessibilityValue(isOpen ? "Expanded" : "Collapsed")
+  }
+
+  // MARK: Look
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    let open = isOpen
+    let targeted = shown.targeted
+    let lit = open || targeted || (hovering && !shown.dragging)
+    let fade = shownLit == nil || shownLit == lit ? nil : AnimationPolicy.app(.easeOut(duration: 0.12))
+    let turn = shownOpen == nil || shownOpen == open ? nil : AnimationPolicy.app(.spring(response: 0.3, dampingFraction: 0.72))
+    shownLit = lit
+    shownOpen = open
+    let cell = CGRect(x: (bounds.width - WorkspaceRowSlots.cell) / 2, y: (bounds.height - WorkspaceRowSlots.cell) / 2,
+                      width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
+    chip.frame = bounds
+    chip.path = TwinShapes.continuous(cell, radius: WorkspaceRowSlots.cellRadius)
+    chip.fillColor = shown.frameHighlight.cgColor(in: appearance)
+    TwinLayerMotion.set(chip, "opacity", to: lit ? 1 : 0, animation: fade)
+    // "+" at 14 pt: semibold while open or a page is over it, else medium; the accent's complement under a page, primary
+    // open, else secondary; half ink at rest.
+    let ink: NSColor = targeted ? shown.accentComplement : open ? .labelColor : .secondaryLabelColor
+    if let image = TwinSymbols.image("plus", pointSize: 14, weight: open || targeted ? .semibold : .medium, color: ink,
+                                     appearance: appearance, scale: scale) {
+      plus.contents = image.image
+      plus.contentsScale = image.scale
+      plus.bounds = CGRect(origin: .zero, size: image.size)
+      plus.position = CGPoint(x: cell.midX, y: cell.midY)
+    }
+    TwinLayerMotion.set(plus, "opacity", to: lit ? 1 : 0.5, animation: fade)
+    // A quarter of a quarter turn, clockwise as on screen: "+" to "×".
+    let clockwise: CGFloat = layer?.contentsAreFlipped() == false ? -1 : 1
+    TwinLayerMotion.set(plus, "transform.rotation.z", to: open ? clockwise * .pi / 4 : 0, animation: turn)
+    registerDropFrame()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  override var isHidden: Bool {
+    didSet {
+      guard isHidden != oldValue else { return }
+      // `onDisappear`: out of the sidebar (no workspace), the menu goes and the drop target is let go.
+      if isHidden {
+        close()
+        unregisterDropFrame()
+      } else {
+        needsLayout = true
+      }
+    }
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil {
+      close()
+      unregisterDropFrame()
+    } else {
+      needsLayout = true
+    }
+  }
+
+  // MARK: Pointer
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { hovering = true }
+  override func mouseExited(with event: NSEvent) { hovering = false }
+
+  /// Not hovered any more (its sidebar hid under the pointer: a hidden view's area gets no exit).
+  func resetHover() { hovering = false }
+
+  override func mouseDown(with event: NSEvent) { press.down(self) }
+  override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
+  override func mouseUp(with event: NSEvent) {
+    press.up(self)
+    guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    toggle()
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    toggle()
+    return true
+  }
+
+  // MARK: Open, close, pick
+
+  private func toggle() {
+    if isOpen {
+      close()
+      return
+    }
+    // The click that just closed it from outside (on this "×"): its own close comes first.
+    if let closedAt, Date().timeIntervalSince(closedAt) < 0.3 { return }
+    guard sidebarShown, window != nil, !isHiddenOrHasHiddenAncestor else { return }
+    // One thing out at a time: the workspace row closes under the menu.
+    if app.workspaceRow.isVisible { app.workspaceRow.dismiss() }
+    DewToolTipCenter.shared.dismissAll()
+    app.layout.showingSidebarCreateMenu = true
+    isOpen = true
+    updateAccessibility()
+    needsLayout = true
+    present()
+  }
+
+  /// The menu in a popover above the "+" (`arrowEdge: .top`), on the theme's background at the frame's glass fill.
+  private func present() {
+    let menu = SidebarCreateMenu(app: app, pick: { [weak self] in self?.pick($0) }, dismiss: { [weak self] in self?.close() })
+    let controller = NSViewController()
+    controller.view = menu
+    menu.frame = CGRect(origin: .zero, size: menu.fittingSize)
+    let popover = NSPopover()
+    popover.contentViewController = controller
+    popover.contentSize = menu.fittingSize
+    popover.behavior = .transient
+    popover.animates = app.preferences.enableAnimations
+    popover.delegate = self
+    popover.appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+    self.popover = popover
+    popover.show(relativeTo: bounds, of: self, preferredEdge: isFlipped ? .minY : .maxY)
+    // `popoverFill(palette.background)`: the theme's background at the frame's glass fill, over the popover's arrow too.
+    if let frameView = controller.view.superview {
+      frameView.wantsLayer = true
+      let dark = ColorMath.isDark(frameView.effectiveAppearance)
+      let opacity: Double
+      if #available(macOS 26, *) { opacity = app.palette.frameGlassFillOpacity(dark: dark) } else { opacity = 1 }
+      frameView.layer?.backgroundColor = app.palette.background.opacity(opacity).cgColor(in: frameView.effectiveAppearance)
+    }
+    // The keyboard: the popover's window takes it as it shows (on the next turn, as Folder Peek's does).
+    DispatchQueue.main.async { [weak menu] in
+      guard let menu, let window = menu.window else { return }
+      window.makeKey()
+      window.makeFirstResponder(menu)
+    }
+  }
+
+  private func close() {
+    let wasOpen = isOpen
+    isOpen = false
+    if app.layout.showingSidebarCreateMenu { app.layout.showingSidebarCreateMenu = false }
+    if wasOpen {
+      updateAccessibility()
+      needsLayout = true
+    }
+    // Gone: its `popoverDidClose` runs whatever was picked from it.
+    popover?.performClose(nil)
+  }
+
+  func popoverDidClose(_ notification: Notification) {
+    guard let closing = notification.object as? NSPopover, closing === popover else { return }
+    popover = nil
+    closing.delegate = nil
+    if isOpen {
+      // Closed by AppKit (a click outside, maybe on this "×"; the sidebar going): that click doesn't open it again.
+      closedAt = Date()
+      close()
+    }
+    // Gone: whatever was picked from it runs now, with the popover's window out of the way.
+    runPicked(nil)
+  }
+
+  /// Closes the menu, then runs the item once the popover has gone (`popoverDidClose`), so a new workspace's title, a
+  /// folder's name or Lazy Search take the keyboard in the window, not in the closing popover; a moment later its own
+  /// fallback runs it, should the popover go without saying so (`DeferredPicks`).
+  private func pick(_ item: SidebarCreateMenu.Item) {
+    // One pick per opening: a second click or Return while the popover fades out is ignored.
+    guard isOpen else { return }
+    let (number, earlier) = picks.pick(item)
+    if let earlier { Self.run(earlier, in: app) }
+    close()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.runPicked(number) }
+  }
+
+  /// Runs what waits (only pick `number`, when given), on the next turn, with the popover's window gone.
+  private func runPicked(_ number: Int?) {
+    guard let item = picks.take(number) else { return }
+    let app = self.app
+    DispatchQueue.main.async { Self.run(item, in: app) }
+  }
+
+  /// Runs `item` in the window the menu was opened in (`app`): only while it's still the active one (the command system
+  /// acts on the active window; another window brought forward meanwhile never gets it), and only if it can run there.
+  static func run(_ item: SidebarCreateMenu.Item, in app: AppState) {
+    guard !app.isClosed, app.isActiveWindow, item.isEnabled(in: app) else { return }
+    app.commandSystem?.env.run(item.command)
+  }
+
+  // MARK: Drop target
+
+  /// The "+" drop target is the one "+" on screen: pinned (it never scrolls away), in the window's top-left coordinates.
+  private func registerDropFrame() {
+    guard let window, let content = window.contentView, !isHiddenOrHasHiddenAncestor else { return }
+    let r = convert(bounds, to: nil)
+    let frame = CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
+    // As it appears and whenever it moves (today's geometry reader).
+    guard frame != registeredFrame else { return }
+    registeredFrame = frame
+    app.sidebar.dropFrames.registerNewWorkspaceButton(frame, pinned: true, owner: owner)
+  }
+
+  /// Gone, it clears the frame only while it's still its own.
+  private func unregisterDropFrame() {
+    registeredFrame = nil
+    guard app.sidebar.dropFrames.newWorkspaceButtonOwner == owner else { return }
+    app.sidebar.dropFrames.unregisterNewWorkspaceButton(owner: owner)
+  }
+}
+
+/// The create menu: Arc's rows (an icon, the name, the shortcut at the end), in groups split by hairlines, on the
+/// popover's fill, 300 pt wide, its rows 6 pt in. The pointer or ↑ ↓ pick a row (on primary at 8 %, easing over 0.1 s),
+/// a click or Return / Space run it, Esc closes. Disabled rows (no folder in Shared with me, no applet place left) are at
+/// 40 %, skipped and never run.
+@MainActor
+final class SidebarCreateMenu: NSView {
+  enum Item: CaseIterable, Hashable, Sendable {
+    case workspace, incognitoWorkspace, folder, page, applet
+
+    var command: CommandID {
+      switch self {
+      case .workspace: .createWorkspace
+      case .incognitoWorkspace: .createPrivateWorkspace
+      case .folder: .newFolder
+      case .page: .newPage
+      case .applet: .addApplet
+      }
+    }
+
+    /// Where a hairline goes before it: workspaces, then the sidebar's own things, then pages.
+    var startsGroup: Bool { self == .folder || self == .page }
+
+    @MainActor func title(in app: AppState) -> String {
+      switch self {
+      case .workspace: "New Workspace"
+      case .incognitoWorkspace: "New Incognito Workspace"
+      // With pages selected, a new folder takes them (`AppState.newFolder`): it says so.
+      case .folder: app.currentWorkspace?.isSelectMode == true ? "New Folder with Selected Pages" : "New Folder"
+      case .page: "New Page"
+      case .applet: "Add Applet…"
+      }
+    }
+
+    /// The quiet line under a row's name, where the name alone doesn't say it.
+    var subtitle: String? {
+      switch self {
+      case .incognitoWorkspace: "No history, its own cookies"
+      default: nil
+      }
+    }
+
+    /// Mirrors the commands' own checks (`CommandEnvironment.run` doesn't look at a row's disabled flag).
+    @MainActor func isEnabled(in app: AppState) -> Bool {
+      switch self {
+      case .folder: app.currentWorkspace.map { !$0.isSpecial } ?? false
+      case .applet: app.editsApplets && app.appletPlacesLeft > 0
+      default: true
+      }
+    }
+
+    /// The row's icon: an SF Symbol, or Dew's own (the incognito hat and glasses).
+    var symbol: String {
+      switch self {
+      case .incognitoWorkspace: DewSymbol.incognito.rawValue
+      case .workspace: "plus.square.on.square"
+      case .folder: "folder.badge.plus"
+      case .page: "plus.square"
+      case .applet: "square.grid.3x2"
+      }
+    }
+  }
+
+  /// Wide enough for "New Incognito Workspace" with its shortcut.
+  static let width: CGFloat = 300
+  static let rowHeight: CGFloat = 32
+  /// The sidebar's pill corners, less the 6 pt the rows sit in from the popover's edge.
+  static let rowRadius: CGFloat = Metrics.tabRowCornerRadius - 2
+  /// The rows' 6 pt inset, the 2 pt between children, a hairline's 4 pt above and below it.
+  private static let padding: CGFloat = 6, spacing: CGFloat = 2, hairlineGap: CGFloat = 4
+
+  private let app: AppState
+  private let pick: (Item) -> Void
+  private let dismiss: () -> Void
+  /// The rows that can run (read as it opens, as today's body reads them).
+  private let enabled: [Item]
+  private var rows: [Item: Row] = [:]
+  private var hairlines: [TwinStillLayer] = []
+  private(set) var selected: Item? { didSet { if selected != oldValue { for row in rows.values { row.isSelected = row.item == selected } } } }
+
+  init(app: AppState, pick: @escaping (Item) -> Void, dismiss: @escaping () -> Void) {
+    self.app = app
+    self.pick = pick
+    self.dismiss = dismiss
+    enabled = Item.allCases.filter { $0.isEnabled(in: app) }
+    super.init(frame: .zero)
+    wantsLayer = true
+    let keys = app.commandSystem?.env.shortcuts
+    for item in Item.allCases {
+      if item.startsGroup {
+        let line = TwinStillLayer()
+        layer?.addSublayer(line)
+        hairlines.append(line)
+      }
+      let isEnabled = enabled.contains(item)
+      let row = Row(item: item, title: item.title(in: app), keys: keys?.glyphs(for: item.command), enabled: isEnabled)
+      row.onHover = { [weak self] inside in
+        guard let self, isEnabled else { return }
+        if inside { self.selected = item } else if self.selected == item { self.selected = nil }
+      }
+      row.onClick = { [weak self] in
+        guard let self, isEnabled else { return }
+        self.pick(item)
+      }
+      addSubview(row)
+      rows[item] = row
+    }
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityLabel("Create")
+    setAccessibilityIdentifier("sidebar.createMenu")
+    E2EViewFramesTwin.tag(self, "sidebar.createMenu")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private static func height(_ item: Item) -> CGFloat { item.subtitle == nil ? rowHeight : rowHeight + 8 }
+
+  override var fittingSize: NSSize {
+    var h = Self.padding * 2
+    var children = 0
+    for item in Item.allCases {
+      if item.startsGroup {
+        h += 1 + Self.hairlineGap * 2
+        children += 1
+      }
+      h += Self.height(item)
+      children += 1
+    }
+    h += CGFloat(children - 1) * Self.spacing
+    return NSSize(width: Self.width, height: h)
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    var y = Self.padding
+    var line = 0
+    for item in Item.allCases {
+      if item.startsGroup {
+        // `Divider().opacity(0.6).padding(.horizontal, 8).padding(.vertical, 4)`.
+        y += Self.hairlineGap
+        let hairline = hairlines[line]
+        line += 1
+        hairline.frame = CGRect(x: Self.padding + 8, y: y, width: bounds.width - 2 * (Self.padding + 8), height: 1)
+        hairline.backgroundColor = NSColor.separatorColor.cgColor(in: appearance)
+        hairline.opacity = 0.6
+        y += 1 + Self.hairlineGap + Self.spacing
+      }
+      let h = Self.height(item)
+      rows[item]?.frame = CGRect(x: Self.padding, y: y, width: bounds.width - 2 * Self.padding, height: h)
+      y += h + Self.spacing
+    }
+  }
+
+  // MARK: Keys
+
+  override var acceptsFirstResponder: Bool { true }
+
+  override func keyDown(with event: NSEvent) {
+    switch event.keyCode {
+    case 125: move(1)  // ↓
+    case 126: move(-1)  // ↑
+    case 36, 76, 49: runSelected()  // Return, Enter, Space
+    case 53: dismiss()  // Esc
+    default: super.keyDown(with: event)
+    }
+  }
+
+  override func cancelOperation(_ sender: Any?) { dismiss() }
+
+  /// ↑ ↓: the next enabled row, from the selected one (from the ends when none is).
+  private func move(_ step: Int) {
+    guard !enabled.isEmpty else { return }
+    guard let current = selected.flatMap({ enabled.firstIndex(of: $0) }) else {
+      selected = step > 0 ? enabled.first : enabled.last
+      return
+    }
+    selected = enabled[min(max(0, current + step), enabled.count - 1)]
+  }
+
+  private func runSelected() {
+    guard let selected, enabled.contains(selected) else { return }
+    pick(selected)
+  }
+
+  /// One row: the icon in a 20 pt frame, the name (13 pt medium) over its quiet line (11 pt, secondary), the shortcut
+  /// (12 pt medium, secondary) at the end, 8 pt in, 10 pt apart; one button to VoiceOver, its name.
+  final class Row: NSView {
+    let item: Item
+    let enabled: Bool
+    var onHover: ((Bool) -> Void)?
+    var onClick: (() -> Void)?
+    var isSelected = false { didSet { if isSelected != oldValue { needsLayout = true } } }
+    private let fill = TwinStillShapeLayer()
+    private let icon = TwinStillLayer()
+    private let title: NSTextField
+    private let subtitle: NSTextField?
+    private let keys: NSTextField?
+    private var tracking: NSTrackingArea?
+    private var shownSelected: Bool?
+
+    init(item: Item, title: String, keys: String?, enabled: Bool) {
+      self.item = item
+      self.enabled = enabled
+      self.title = Self.label(title, font: .systemFont(ofSize: 13, weight: .medium), color: .labelColor)
+      subtitle = item.subtitle.map { Self.label($0, font: .systemFont(ofSize: 11), color: .secondaryLabelColor) }
+      self.keys = keys.map { Self.label($0, font: .systemFont(ofSize: 12, weight: .medium), color: .secondaryLabelColor) }
+      super.init(frame: .zero)
+      wantsLayer = true
+      fill.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      layer?.addSublayer(fill)
+      icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      layer?.addSublayer(icon)
+      for label in [self.title, subtitle, self.keys].compactMap({ $0 }) { addSubview(label) }
+      alphaValue = enabled ? 1 : 0.4
+      setAccessibilityElement(true)
+      setAccessibilityRole(.button)
+      setAccessibilityLabel(title)
+      setAccessibilityHelp(item.subtitle ?? "")
+      setAccessibilityEnabled(enabled)
+      setAccessibilityIdentifier("sidebar.createMenu.\(item)")
+      E2EViewFramesTwin.tag(self, "sidebar.createMenu.\(item)")
+      if enabled { TwinPointer.button(self) }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    private static func label(_ text: String, font: NSFont, color: NSColor) -> NSTextField {
+      let label = NSTextField(labelWithString: text)
+      label.font = font
+      label.textColor = color
+      label.lineBreakMode = .byTruncatingTail
+      label.maximumNumberOfLines = 1
+      label.setAccessibilityElement(false)
+      return label
+    }
+
+    override func layout() {
+      super.layout()
+      let appearance = effectiveAppearance
+      let scale = window?.backingScaleFactor ?? 2
+      let fade = shownSelected == nil || shownSelected == isSelected ? nil : AnimationPolicy.app(.easeOut(duration: 0.1))
+      shownSelected = isSelected
+      fill.frame = bounds
+      fill.path = TwinShapes.continuous(bounds, radius: SidebarCreateMenu.rowRadius)
+      fill.fillColor = NSColor.labelColor.opacity(0.08).cgColor(in: appearance)
+      TwinLayerMotion.set(fill, "opacity", to: isSelected ? 1 : 0, animation: fade)
+      // The icon at 15 pt regular, primary, centred in its 20 pt frame, 8 pt in.
+      let iconBox = CGRect(x: 8, y: (bounds.height - 20) / 2, width: 20, height: 20)
+      if let image = TwinSymbols.image(item.symbol, pointSize: 15, weight: .regular, color: .labelColor, appearance: appearance, scale: scale) {
+        icon.contents = image.image
+        icon.contentsScale = image.scale
+        icon.bounds = CGRect(origin: .zero, size: image.size)
+        icon.position = CGPoint(x: iconBox.midX, y: iconBox.midY)
+      }
+      // The shortcut at the end, then the names in what's left (a spacer of at least 8 pt between).
+      var right = bounds.width - 8
+      if let keys {
+        let s = keys.intrinsicContentSize
+        keys.frame = CGRect(x: right - s.width + 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+        right -= s.width - 4 + 8
+      }
+      let x = iconBox.maxX + 10
+      let width = max(0, right - x)
+      let ts = title.intrinsicContentSize
+      let ss = subtitle?.intrinsicContentSize ?? .zero
+      var y = (bounds.height - ts.height - ss.height) / 2
+      title.frame = CGRect(x: x - 2, y: y, width: min(ts.width, width + 4), height: ts.height)
+      y += ts.height
+      subtitle?.frame = CGRect(x: x - 2, y: y, width: min(ss.width, width + 4), height: ss.height)
+    }
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { onHover?(true) }
+    override func mouseExited(with event: NSEvent) { onHover?(false) }
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {
+      guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      onClick?()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+      onClick?()
+      return enabled
+    }
+  }
+}
+
+extension SidebarDropFrames {
+  /// The "+" on screen (the column's, or the sidebar's bottom-right corner's) owns the "+" drop target: `pinned` when it
+  /// never scrolls (the corner's), not when it scrolls with the column's tiles.
+  mutating func registerNewWorkspaceButton(_ frame: CGRect, pinned: Bool, owner: UUID) {
+    newWorkspaceButton = frame
+    newWorkspaceButtonPinned = pinned
+    newWorkspaceButtonOwner = owner
+  }
+
+  /// A "+" going away clears the drop target only while it's still its own: the old sidebar's "+" going away late, after a
+  /// switch of the setting, never erases the new one's.
+  mutating func unregisterNewWorkspaceButton(owner: UUID) {
+    guard newWorkspaceButtonOwner == owner else { return }
+    newWorkspaceButton = nil
+    newWorkspaceButtonPinned = false
+    newWorkspaceButtonOwner = nil
+  }
+}

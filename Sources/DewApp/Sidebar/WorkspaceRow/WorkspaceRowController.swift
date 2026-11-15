@@ -54,11 +54,10 @@ final class WorkspaceRowController {
   /// The scrolling part's tiles wholly in view, by their place in its order (`WorkspaceRowView`): only they show ⌘
   /// numbers.
   var fullyVisibleSlots: Range<Int> = 0..<0
-  /// The tile under the pointer ("+" is `createFocusID`), worked out from where the pointer really is and where the
-  /// tiles are on screen now: it lights the tile and shows its tooltip. Not SwiftUI's hover (tooltips
-  /// of tiles the pointer wasn't on, some scrolled out of view, came up and stayed): a tile that scrolled away under a
-  /// still pointer, or was hidden as the row closed, never heard the pointer leave, so its tooltip stayed up, or came
-  /// back with the row.
+  /// The tile under the pointer, worked out from where the pointer really is and where the tiles are on screen now: it
+  /// lights the tile and shows its tooltip. Deliberately not each tile's own hover tracking: a tile that scrolled away
+  /// under a still pointer, or was hidden as the row closed, would never hear the pointer leave, so its tooltip would
+  /// stay up, or come back with the row.
   private(set) var hoveredTile: UUID?
   /// The tiles moved (a scroll, a new plan, the row's frame): no tile is hovered until they have been still this long,
   /// so a tooltip closes and its wait starts again, at the tile's new place.
@@ -622,30 +621,21 @@ final class WorkspaceRowController {
       return true
     case 36, 76, 49:
       guard let id = keyboardFocus else { return false }
-      if id == Self.createFocusID {
-        dismiss()
-        app.actions.createWorkspace(title: "", icon: "", editTitle: true)
-      } else if let workspace = app.library.workspace(withID: id) {
-        picked(workspace)
-      }
+      if let workspace = app.library.workspace(withID: id) { picked(workspace) }
       return true
     default:
       return false
     }
   }
 
-  /// The ring on the "+" (its id in `keyboardFocus`).
-  static let createFocusID = UUID(uuidString: "00000000-0000-0000-0000-00000000C0DE")!
   /// The icon was pressed from the keyboard (Full Keyboard Access, VoiceOver): ← → Return work on the row.
   @ObservationIgnored private var keyboardMode = false
 
-  /// The ring's order, as the tiles read: the workspaces, then the block (the special ones, "+").
+  /// The ring's order, as the tiles read: the workspaces, then the block (the special ones).
   private var keyboardOrder: [UUID] {
-    WorkspaceRowSlots.plan(app, width: rowFrame.width).order.map { item in
-      switch item {
-      case .workspace(let id): return id
-      case .create: return Self.createFocusID
-      }
+    WorkspaceRowSlots.plan(app, width: rowFrame.width).order.compactMap { item in
+      guard case .workspace(let id) = item else { return nil }
+      return id
     }
   }
 
@@ -1313,16 +1303,14 @@ final class WorkspaceRowController {
   // MARK: Drop frames
 
   /// The row's tiles stop being drop targets (it closes). Not with the setting off: the frames are the column's then
-  /// (the row's view going away after the switch cleared them, the E2E run of 2026-11-08).
+  /// (the row's view going away after the switch would clear them). The "+" is never the row's
+  /// (the sidebar's bottom-right corner, `SidebarCreateButton`, or the column's): its frame is left to its owner.
   func clearDropFrames() {
-    // The column's "+" scrolls with its tiles.
-    app.sidebar.dropFrames.newWorkspaceButtonPinned = false
     guard isOn else { return }
     var frames = app.sidebar.dropFrames
     frames.workspaces = [:]
     frames.scrollingWorkspaceIDs = []
     frames.workspaceListViewport = nil
-    frames.newWorkspaceButton = nil
     app.sidebar.dropFrames = frames
   }
 

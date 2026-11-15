@@ -18,7 +18,7 @@ struct AgentAccessView: View {
 
   typealias Row = AgentAccessText.Row
 
-  static func rows(_ grants: [AgentGrant]) -> [Row] { AgentAccessText.rows(grants) }
+  static func rows(_ grants: [AgentGrant], names: [String: String] = [:]) -> [Row] { AgentAccessText.rows(grants, names: names) }
   static func title(_ grant: AgentGrant) -> String { AgentAccessText.title(grant) }
   static func describe(_ grant: AgentGrant) -> String? { AgentAccessText.describe(grant) }
   static func covers(_ grants: [AgentGrant]) -> String { AgentAccessText.covers(grants) }
@@ -31,11 +31,15 @@ struct AgentAccessView: View {
   }
 
   static func picked(_ ids: Set<String>, in store: AgentGrantStore?) -> [Row] { AgentAccessText.picked(ids, in: store) }
+  static func names(_ groups: [(agentKey: String, agentName: String, grants: [AgentGrant])]) -> [String: String] {
+    AgentAccessText.names(groups)
+  }
 
   /// The rows shown: the chosen agent's (or every agent's, agent by agent), whose site matches the search ("every site"
   /// finds the every-site ones).
   private func shown(_ store: AgentGrantStore) -> [Row] {
-    let rows = Self.rows(chosen(store)?.grants ?? store.byAgent.flatMap(\.grants))
+    let groups = store.byAgent
+    let rows = Self.rows(chosen(store)?.grants ?? groups.flatMap(\.grants), names: Self.names(groups))
     let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     return query.isEmpty ? rows : rows.filter { $0.title.lowercased().contains(query) }
   }

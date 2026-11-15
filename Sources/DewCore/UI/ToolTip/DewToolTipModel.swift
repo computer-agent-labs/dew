@@ -57,6 +57,8 @@ final class DewToolTipSession {
   @ObservationIgnored var layer = DewToolTipLayer.base
   /// Its control is inside a row (`dewToolTipLane`).
   @ObservationIgnored var inLane = false
+  /// A panel can float over its control (`dewToolTipUnderPanel`).
+  @ObservationIgnored var underPanel = false
   /// Takes its bubble off the screen now (`DewToolTipAnchor.Coordinator`).
   @ObservationIgnored var closeNow: (() -> Void)?
   /// This window moved or changed size: whether that took the control from under the pointer

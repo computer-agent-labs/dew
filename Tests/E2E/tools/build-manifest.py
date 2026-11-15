@@ -14,8 +14,13 @@ import sys
 app, root, output = map(Path, sys.argv[1:])
 
 def sha(path):
+    # Read in pieces: hashlib's one-call form needs Python 3.11; macOS 15's own python3 (the macOS 15
+    # VM runs) and the test Macs have Python 3.9.
+    digest = hashlib.sha256()
     with path.open('rb') as f:
-        return hashlib.file_digest(f, 'sha256').hexdigest()
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 def command(*args):
     return subprocess.check_output(args).decode().strip()

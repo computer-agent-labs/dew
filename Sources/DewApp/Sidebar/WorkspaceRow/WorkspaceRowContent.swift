@@ -29,7 +29,7 @@ struct WorkspaceRowStrip: View {
   }
 }
 
-/// The anchored block: the special workspaces (Shared with me), then "+"; the row's right end in one line, a column
+/// The anchored block: the special workspaces (the agent's, Shared with me); the row's right end in one line, a column
 /// beside the workspaces' rows otherwise.
 struct WorkspaceRowPinned: View {
   let controller: WorkspaceRowController
@@ -42,17 +42,12 @@ struct WorkspaceRowPinned: View {
     let numbers = WorkspaceRowSlots.numbers(app)
     ZStack(alignment: .topLeading) {
       ForEach(plan.block, id: \.item) { cell in
-        let slot = plan.blockSlot(cell, width: width)
-        Group {
-          switch cell.item {
-          case .workspace(let id):
-            if let workspace = byID[id] { WorkspaceRowTile(controller: controller, workspace: workspace, slot: nil, number: numbers[id]) }
-          case .create:
-            WorkspaceRowCreateTile(controller: controller)
-          }
+        if case .workspace(let id) = cell.item, let workspace = byID[id] {
+          let slot = plan.blockSlot(cell, width: width)
+          WorkspaceRowTile(controller: controller, workspace: workspace, slot: nil, number: numbers[id])
+            .frame(width: slot.width, height: slot.height)
+            .offset(x: slot.minX, y: slot.minY)
         }
-        .frame(width: slot.width, height: slot.height)
-        .offset(x: slot.minX, y: slot.minY)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -130,41 +125,6 @@ struct WorkspaceRowTile: View {
   }
 }
 
-/// "+": a new workspace (a page dropped on it starts one with that page).
-struct WorkspaceRowCreateTile: View {
-  let controller: WorkspaceRowController
-  @Environment(AppState.self) private var app
-
-  var body: some View {
-    let highlighted = app.sidebar.tabDrag?.hoveredTarget == .newWorkspaceButton
-    Button {
-      guard controller.isInteractive else { return }
-      controller.dismiss()
-      app.actions.createWorkspace(title: "", icon: "", editTitle: true)
-    } label: {
-      WorkspaceRowCreateIcon(isHighlighted: highlighted, isHovered: controller.hoveredTile == WorkspaceRowController.createFocusID)
-        .frame(width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
-        // Its whole chip, clear at rest, takes the click (not only the "+").
-        .contentShape(Rectangle())
-        .overlay {
-          if controller.keyboardFocus == WorkspaceRowController.createFocusID {
-            RoundedRectangle(cornerRadius: WorkspaceRowSlots.cellRadius + 2, style: .continuous)
-              .strokeBorder(Color.accentColor.opacity(0.8), lineWidth: 2)
-              .padding(-2)
-              .allowsHitTesting(false)
-          }
-        }
-    }
-    .buttonStyle(WorkspaceRowPressStyle())
-    .dewPointerStyle(.link)
-    .dewToolTip(controller.isSettledIdle ? [DewToolTip("New workspace", shortcut: app.keycaps(.createWorkspace))] : [],
-                side: .below, externalHover: controller.hoveredTile == WorkspaceRowController.createFocusID)
-    .frame(width: WorkspaceRowSlots.pitch, height: WorkspaceRowSlots.height)
-    .accessibilityLabel("New workspace")
-    .accessibilityIdentifier("workspaceRow.create")
-  }
-}
-
 /// A workspace in the row: its icon in a 28 pt cell; the current one on a chip of the workspace tiles' selected colour,
 /// a hovered one on the frame's hover chip, a page's drop target lit, a dot when it has something new, the bolt or hat
 /// and glasses in its corner, pressed in when another window shows it.
@@ -213,26 +173,6 @@ struct WorkspaceRowIcon: View {
     }
     .opacity(isDragPlaceholder ? 0.4 : 1)
     .animationWrapper(.easeOut(duration: 0.12), value: isHovered)
-  }
-}
-
-/// The row's "+": a new workspace (or, dragged onto, one with that page).
-struct WorkspaceRowCreateIcon: View {
-  let isHighlighted: Bool
-  /// The pointer is on it (`WorkspaceRowController.hoveredTile`).
-  var isHovered = false
-  @Environment(AppState.self) private var app
-  @Environment(Palette.self) private var palette
-
-  var body: some View {
-    let on = isHighlighted || isHovered && !app.sidebar.isDragging
-    ZStack {
-      RoundedRectangle(cornerRadius: WorkspaceRowSlots.cellRadius, style: .continuous)
-        .fill(palette.frameHighlight).opacity(on ? 1 : 0)
-      Image(systemName: "plus").font(.system(size: 13, weight: on ? .semibold : .medium))
-        .foregroundStyle(on ? palette.accentComplement : Color.secondary)
-    }
-    .animationWrapper(.easeOut(duration: 0.12), value: on)
   }
 }
 

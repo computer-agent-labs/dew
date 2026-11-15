@@ -70,6 +70,14 @@ final class BrowserImportReaderTests: XCTestCase {
     XCTAssertEqual(bookmarks.bar.count, 4)
     let paper = bookmarks.bar.flatMap { $0.flattened() }.first { $0.bookmark.url == "https://papers.example.com/1" }
     XCTAssertEqual(paper?.folders, ["Work", "Research"])
+    XCTAssertEqual(try XCTUnwrap(paper?.bookmark.added).timeIntervalSince1970, now.timeIntervalSince1970 - 86_400, accuracy: 0.001)
+    XCTAssertNil(bookmarks.bar.flatMap { $0.flattened() }.first?.bookmark.added, "no date_added: none")
+    // The lasting `guid`s, for re-imports.
+    XCTAssertEqual(paper?.bookmark.id, "00000000-0000-4000-8000-00000000000b")
+    guard case let .folder(_, _, workID)? = bookmarks.bar.first(where: { if case .folder = $0 { return true } else { return false } }) else {
+      return XCTFail("the Work folder")
+    }
+    XCTAssertEqual(workID, "00000000-0000-4000-8000-00000000000a")
     XCTAssertEqual(bookmarks.other.flatMap { $0.flattened() }.map(\.bookmark.title), ["Recipes", "Bookmarklet"])
 
     XCTAssertEqual(payload.extensions.map(\.id), [BrowserImportFixtureHome.extensionID])
@@ -383,6 +391,7 @@ final class BrowserImportReaderTests: XCTestCase {
     let bookmarks = try XCTUnwrap(payload.bookmarks)
     XCTAssertEqual(bookmarks.bar.flatMap { $0.flattened() }.map(\.bookmark.url), ["https://kagi.example.com/"])
     XCTAssertEqual(bookmarks.other.flatMap { $0.flattened() }.map(\.folders), [["Reading"]])
+    XCTAssertNil(bookmarks.bar.flatMap { $0.flattened() }.first?.bookmark.id, "Orion's short ids aren't kept: they may come back")
     XCTAssertEqual(payload.session.map { $0.tabs.map(\.url.host) }, [["kagi.example.com", "news.example.com"]], "private windows skipped")
     XCTAssertEqual(payload.session.first?.tabs.map(\.locked), [true, false])
   }
@@ -400,8 +409,16 @@ final class BrowserImportReaderTests: XCTestCase {
     let bookmarks = try XCTUnwrap(payload.bookmarks)
     XCTAssertEqual(bookmarks.bar.flatMap { $0.flattened() }.map(\.bookmark.url), ["https://bar.example.com/"])
     let other = bookmarks.other.flatMap { $0.flattened() }
-    XCTAssertEqual(other.map(\.bookmark.title), ["Maps", "Read later"])
-    XCTAssertEqual(other.map(\.folders), [["Travel"], ["Reading List"]])
+    XCTAssertEqual(other.map(\.bookmark.title), ["Maps"])
+    XCTAssertEqual(other.map(\.folders), [["Travel"]])
+    XCTAssertEqual(other.first?.bookmark.id, "22222222-2222-4222-8222-222222222222", "its WebBookmarkUUID")
+    guard case let .folder(_, _, travelID)? = bookmarks.other.first else { return XCTFail("Travel") }
+    XCTAssertEqual(travelID, "11111111-1111-4111-8111-111111111111")
+    // The Reading List is its own list (to Unsorted), each with when it was added.
+    let reading = bookmarks.readingList.flatMap { $0.flattened() }
+    XCTAssertEqual(reading.map(\.bookmark.title), ["Read later", "Read soon"])
+    XCTAssertEqual(reading.map { $0.bookmark.added?.timeIntervalSince1970 ?? 0 },
+                   [now.addingTimeInterval(-40 * 86_400).timeIntervalSince1970, now.addingTimeInterval(-3_600).timeIntervalSince1970])
 
     XCTAssertEqual(payload.cookies.map(\.name), ["session"])
     XCTAssertEqual(payload.cookies.first?.isSecure, true)
@@ -756,7 +773,10 @@ final class BrowserImportReaderTests: XCTestCase {
     let bookmarks = try XCTUnwrap(payload.bookmarks)
     XCTAssertEqual(bookmarks.bar.flatMap { $0.flattened() }.map(\.bookmark.title), ["Mozilla"])
     let other = bookmarks.other.flatMap { $0.flattened() }
-    XCTAssertEqual(other.map(\.folders), [["Dev"], ["reading"]])
+    XCTAssertEqual(other.map(\.folders), [["Dev"]], "Firefox's tags root isn't read: it repeats bookmarks in the tree")
+    let mozilla = bookmarks.bar.flatMap { $0.flattened() }.first
+    XCTAssertEqual(mozilla?.bookmark.id, "b1", "its guid")
+    XCTAssertEqual(try XCTUnwrap(mozilla?.bookmark.added).timeIntervalSince1970, now.timeIntervalSince1970 - 86_400, accuracy: 0.001)
 
     let cookies = Dictionary(uniqueKeysWithValues: payload.cookies.map { ($0.name, $0) })
     XCTAssertEqual(Set(cookies.keys), ["seconds", "millis"])
@@ -777,7 +797,9 @@ final class BrowserImportReaderTests: XCTestCase {
     let places = fixture.home.appendingPathComponent("Library/Application Support/Firefox/Profiles/abc.default-release/places.sqlite")
     let queue = try DatabaseQueue(path: places.path)
     try queue.write { db in
-      try db.execute(sql: "INSERT INTO moz_bookmarks VALUES (20, NULL, 1, 3, 2, 'No type', 'n1'), (21, 1, 1, NULL, 0, 'No parent', 'n2')")
+      try db.execute(sql: """
+        INSERT INTO moz_bookmarks(id, type, fk, parent, position, title, guid) VALUES (20, NULL, 1, 3, 2, 'No type', 'n1'), (21, 1, 1, NULL, 0, 'No parent', 'n2')
+        """)
     }
     try queue.close()
     let payload = importer().read(browser: .firefox, profile: nil, types: [.bookmarks], now: now)

@@ -186,7 +186,7 @@ private struct ShelfCardView: View {
           .frame(width: 28, height: 28)
           .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.accentComplement.opacity(0.15)))
       }
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .disabled(isUnsorted)
       .accessibilityLabel(isUnsorted ? "Unsorted" : "Change icon")
       .popover(isPresented: $pickingIcon, arrowEdge: .bottom) {
@@ -248,7 +248,7 @@ private struct ShelfCardView: View {
               .frame(width: 22, height: 22)
               .contentShape(Rectangle())
           }
-          .buttonStyle(.plain)
+          .buttonStyle(.dewPlain)
           .accessibilityLabel(isUnsorted ? "Clear \(page.displayTitle)" : "Remove \(page.displayTitle)")
         }
       }
@@ -325,7 +325,7 @@ private struct ShelfCardView: View {
           .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.secondary.opacity(0.3)))
       }
       .menuStyle(.button)
-      .buttonStyle(.plain)
+      .buttonStyle(.dewPlain)
       .menuIndicator(.hidden)
       .fixedSize()
       .accessibilityLabel("More for \(title)")

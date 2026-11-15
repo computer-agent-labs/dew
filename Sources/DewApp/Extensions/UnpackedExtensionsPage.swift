@@ -105,7 +105,7 @@ struct UnpackedExtensionsPageView: View {
           Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
             .rotationEffect(.degrees(open ? 180 : 0)).frame(width: 22, height: 22).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .accessibilityLabel(open ? "Hide details" : "Show details")
         .e2eFrame("unpacked.expand.\(item.id)")
         addButton(item, offer: offer)
@@ -149,7 +149,7 @@ struct UnpackedExtensionsPageView: View {
           Text(verbatim: (folder.path as NSString).abbreviatingWithTildeInPath).font(.system(size: 12)).foregroundStyle(.secondary)
             .lineLimit(1).truncationMode(.middle)
           Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
-            .buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundStyle(theme.accent)
+            .buttonStyle(.dewPlain).font(.system(size: 12, weight: .medium)).foregroundStyle(theme.accent)
         }
         .padding(.top, 2)
       }
@@ -176,7 +176,7 @@ struct UnpackedExtensionsPageView: View {
             .frame(width: 92, height: 28)
             .background(Capsule().fill((removing ? Color.red : Color.green).opacity(0.12)))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .disabled(!removable)
         .onHover { hovered = $0 ? item.id : (hovered == item.id ? nil : hovered) }
         .dewToolTip(removable ? "Remove it from Dew" : "It's already in Dew")
@@ -186,7 +186,7 @@ struct UnpackedExtensionsPageView: View {
             .frame(width: 92, height: 28)
             .background(Capsule().fill(theme.accent))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
       }
     }
     .e2eFrame("unpacked.add.\(item.id)")

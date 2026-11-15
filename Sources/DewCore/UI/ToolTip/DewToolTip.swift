@@ -27,6 +27,8 @@ public extension EnvironmentValues {
   @Entry var dewToolTipsHidden = false
   /// The views inside are a row's (`dewToolTipLane`).
   @Entry var dewToolTipInLane = false
+  /// The views are under a panel that can float over them in the same hosting view (`dewToolTipUnderPanel`).
+  @Entry var dewToolTipUnderPanel = false
   /// The list row the views are in has the list's hover (`dewToolTipRowHovered`); nil: not in one.
   @Entry var dewToolTipRowHovered: Bool? = nil
 }
@@ -70,6 +72,11 @@ public extension View {
   /// inside show only while the row has the hover too, and go when it loses it.
   func dewToolTipRowHovered(_ hovered: Bool) -> some View { environment(\.dewToolTipRowHovered, hovered) }
 
+  /// Marks controls a panel can float over in the same hosting view (the floating sidebar over the top bar and the
+  /// page): no tooltip of theirs while the pointer is on the panel (`DewToolTipCenter.coveredByPanel`). A window's hit
+  /// test can't tell them apart from the panel's own controls.
+  func dewToolTipUnderPanel() -> some View { environment(\.dewToolTipUnderPanel, true) }
+
   /// Which layer the tooltips inside are on (default: the window's own controls).
   func dewToolTipLayer(_ layer: DewToolTipLayer) -> some View { environment(\.dewToolTipLayer, layer) }
 
@@ -94,6 +101,7 @@ private struct DewToolTipModifier: ViewModifier {
   @Environment(\.dewToolTipLayer) private var layer
   @Environment(\.dewToolTipsHidden) private var hidden
   @Environment(\.dewToolTipInLane) private var inLane
+  @Environment(\.dewToolTipUnderPanel) private var underPanel
   @Environment(\.dewToolTipRowHovered) private var rowHovered
   @State private var session = DewToolTipSession()
   /// The row's hover went while SwiftUI still had the pointer on the control (`rowHovered`).
@@ -109,6 +117,11 @@ private struct DewToolTipModifier: ViewModifier {
       }
       .onChange(of: externalHover) { _, inside in
         if let inside { hoverChanged(inside) }
+      }
+      // Its zone came under the pointer (the title pill's title): the wait starts there, not where the pointer first came
+      // onto the control (the tooltip showed at once on reaching the zone).
+      .onChange(of: showWhen) { old, new in
+        if new == true, old != true, session.hovering, !session.presented { hoverChanged(true) }
       }
       .overlay {
         if !anchorsOnHover || session.hovering {
@@ -143,6 +156,7 @@ private struct DewToolTipModifier: ViewModifier {
     session.kind = kind
     session.layer = layer
     session.inLane = inLane
+    session.underPanel = underPanel
     // Hidden: nothing to wait for (and no key monitor kept for it).
     session.hover(inside && !hidden)
   }

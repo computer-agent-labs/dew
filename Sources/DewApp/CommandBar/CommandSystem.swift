@@ -79,6 +79,10 @@ final class CommandSystem {
     resolver.isBrowserWindow = { $0 is MainWindow }
     monitor.install()
     prewarmLazySearch(after: 1)
+    // ★'s index follows Shelves: rebuilt off the main actor after each change, not by the next ⌘K.
+    env.context.shelfLibrary?.onShelvesChange = { [weak self] in
+      self?.shelvesRewarm.schedule(after: 0.3) { [weak self] in self?.prewarmShelves() }
+    }
     registerE2EDriverIfNeeded()
   }
 
@@ -91,6 +95,8 @@ final class CommandSystem {
     CommandBarFieldRegistry.isCurrentSession = { _ in true }
     viewWarmUp.cancel()
     historyRewarm.cancel()
+    shelvesRewarm.cancel()
+    env.context.shelfLibrary?.onShelvesChange = nil
   }
 
   /// Tokenise / index history off the main actor so the first Lazy Search opens fast (call again after large history
@@ -99,6 +105,7 @@ final class CommandSystem {
     Task { @MainActor [weak self, env] in
       try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
       await LazySearchSnapshot.prewarm(env)
+      await LazySearchSnapshot.prewarmShelves(env)
       // Views once, a little later (launch / restore work first).
       self?.viewWarmUp.schedule(after: 3) { [weak self] in self?.warmUpLazySearchViews() }
     }
@@ -118,6 +125,11 @@ final class CommandSystem {
   }
 
   private let historyRewarm = DelayedAction()
+  private let shelvesRewarm = DelayedAction()
+
+  private func prewarmShelves() {
+    Task { @MainActor [env] in await LazySearchSnapshot.prewarmShelves(env) }
+  }
 
   /// History changed (visit recorded, reload): re-index it for Lazy Search once browsing settles, off the main actor, so
   /// the next presentation doesn't rebuild the history-derived lists itself.

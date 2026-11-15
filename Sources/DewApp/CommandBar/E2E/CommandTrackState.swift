@@ -65,6 +65,21 @@ struct CommandTrackState {
     return result
   }
 
+  /// `settings` with only the extensions in `ids` in its lists, as the model keeps them once Chrome's list is current
+  /// (`ExtensionsModel.reloadInstalled`).
+  static func listed(_ settings: ExtensionSettings, _ ids: Set<String>) -> ExtensionSettings {
+    var result = settings
+    result.knownIDs.removeAll { !ids.contains($0) }
+    result.globalActiveIDs.removeAll { !ids.contains($0) }
+    result.globalPinnedIDs.removeAll { !ids.contains($0) }
+    for key in result.workspaceActiveIDs.keys { result.workspaceActiveIDs[key]?.removeAll { !ids.contains($0) } }
+    for key in result.workspacePinnedIDs.keys { result.workspacePinnedIDs[key]?.removeAll { !ids.contains($0) } }
+    // A workspace whose list that empties is the same as one without a list.
+    result.workspaceActiveIDs = result.workspaceActiveIDs.filter { !$0.value.isEmpty }
+    result.workspacePinnedIDs = result.workspacePinnedIDs.filter { !$0.value.isEmpty }
+    return result
+  }
+
   func restore(_ ctx: E2EContext, shell d: any E2EShellDriving) async {
     var restored: [String] = []
 
@@ -104,14 +119,35 @@ struct CommandTrackState {
       }
       extensionsRestored = model.settings == target
       await model.syncChromeEnabledState(for: extensions.currentWorkspaceID)
-      let wanted = model.chromeEnabledIDs(for: extensions.currentWorkspaceID)
+      // What Chrome should have enabled is asked again on every look, and Chrome synced to it when it changes: a refresh
+      // that brings a change Dew hadn't heard of reloads the model (onChange), and an extension it meets there for the
+      // first time can become active (one installed outside Dew is active everywhere). Right after launch, before the
+      // engine's first listing (1.5 s in), that is the probe `run-e2e.sh` loads: compared with the list from before the
+      // refresh, a test that ended that early failed its cleanup on every bare launch.
+      var wanted = model.chromeEnabledIDs(for: extensions.currentWorkspaceID)
       let synced = await ctx.poll(timeout: 10, interval: 0.1) {
         await extensions.controller.refresh()
+        let now = model.chromeEnabledIDs(for: extensions.currentWorkspaceID)
+        if now != wanted {
+          wanted = now
+          await model.syncChromeEnabledState(for: extensions.currentWorkspaceID)
+        }
         return extensions.controller.installed.allSatisfy { $0.isEnabled == wanted.contains($0.id) }
       }
+      // Scopes a test changed late (a leftover task) for an extension the snapshot knew still fail, whatever Chrome now
+      // matches. Extensions Chrome no longer lists are left out of both sides once its list is current: the model drops
+      // them from its lists then (a saved profile's uninstalled ones, which the snapshot still names), and that is no
+      // leak.
+      var expected = Self.restoring(extensionSettings, onto: model.settings), actual = model.settings
+      if extensions.controller.isInstalledListCurrent {
+        let ids = Set(extensions.controller.installed.map(\.id))
+        (expected, actual) = (Self.listed(expected, ids), Self.listed(actual, ids))
+      }
+      extensionsRestored = extensionsRestored && actual == expected
       model.reloadInstalled()
       ctx.expect(synced, "cleanup: Chrome's extension enable state matches the restored scopes",
-                 extensions.controller.installed.map { "\($0.name)=\($0.isEnabled)" }.joined(separator: ", "))
+                 extensions.controller.installed.map { "\($0.name)=\($0.isEnabled)" }.joined(separator: ", ")
+                   + "; wanted: \(wanted.sorted().joined(separator: ", "))")
     }
 
     // Settings, saved logins, synthetic history.

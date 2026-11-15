@@ -61,6 +61,9 @@ public enum DewSymbol: String, CaseIterable, Sendable {
   /// stays put (2026-11-08). Both in the broom's own 24 pt box, so they lay over each other exactly.
   case tidyBroomBody = "tidy.broom.body"
   case tidyBroomSwoosh = "tidy.broom.swoosh"
+  /// The All workspaces box standing still (`ClutterBoxGlyph` at rest, its gaps cut out), where it can't move: the
+  /// command bar's "Show all workspaces" (one action, one icon).
+  case clutterBox = "clutter.box"
 }
 
 /// Images from the DewCore asset catalog.

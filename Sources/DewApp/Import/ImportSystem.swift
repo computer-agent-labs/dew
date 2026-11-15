@@ -656,10 +656,7 @@ final class ImportSystem {
     // Every ticked profile (all of them by default; a browser with one, or none listed, reads its only one). The
     // browser's default profile goes into Personal (unticked: nothing does); each other into a Dew profile of its name.
     let profiles: [ImportProfile?] = flow.includedProfiles.isEmpty ? [flow.profile] : flow.includedProfiles
-    let several = profiles.count > 1
-    let targets = profiles.map { profile in
-      BrowserImportTarget(profileName: flow.goesToPersonal(profile) ? nil : profile?.name, profileTag: several ? profile?.name : nil)
-    }
+    let targets = profiles.map { profile in BrowserImportTarget(profileName: flow.goesToPersonal(profile) ? nil : profile?.name) }
     flow.progress = ImportProgress(total: types.count * profiles.count)
     let cancel = flow.cancelFlag!
     let importer = BrowserImporter(locator: locator, keyProvider: keys)
@@ -1305,7 +1302,7 @@ extension BrowserImportSummary {
     result.historyItems += other.historyItems
     result.visits += other.visits
     result.bookmarks += other.bookmarks
-    result.tags += other.tags
+    result.shelves += other.shelves
     result.workspaces += other.workspaces
     result.tabs += other.tabs
     result.lockedPages += other.lockedPages

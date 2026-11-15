@@ -18,10 +18,12 @@ public enum AgentAccessText {
   }
 
   /// Answers, in `AgentGrantStore.byAgent`'s order, as rows: an agent's access and tools answers about a site together.
-  public static func rows(_ grants: [AgentGrant]) -> [Row] {
+  /// `names`: what each agent is called (`byAgent`'s, which say who signed agents of the same name), by key.
+  public static func rows(_ grants: [AgentGrant], names: [String: String] = [:]) -> [Row] {
     var rows: [Row] = []
     for grant in grants {
-      let row = Row(agentKey: grant.agentKey, agentName: grant.agentName, title: title(grant), everySite: grant.everySite, grants: [grant])
+      let row = Row(agentKey: grant.agentKey, agentName: names[grant.agentKey] ?? grant.agentName, title: title(grant),
+                    everySite: grant.everySite, grants: [grant])
       if let index = rows.firstIndex(where: { $0.id == row.id }) { rows[index].grants.append(grant) } else { rows.append(row) }
     }
     return rows
@@ -73,7 +75,12 @@ public enum AgentAccessText {
 
   /// The picked rows that still have answers, shown or not: a search that hides one doesn't drop it.
   public static func picked(_ ids: Set<String>, in store: AgentGrantStore?) -> [Row] {
-    rows((store?.byAgent ?? []).flatMap(\.grants)).filter { ids.contains($0.id) }
+    let groups = store?.byAgent ?? []
+    return rows(groups.flatMap(\.grants), names: names(groups)).filter { ids.contains($0.id) }
+  }
+
+  public static func names(_ groups: [(agentKey: String, agentName: String, grants: [AgentGrant])]) -> [String: String] {
+    Dictionary(groups.map { ($0.agentKey, $0.agentName) }, uniquingKeysWith: { first, _ in first })
   }
 
   /// The site's icon, as Data's rows have; a globe for every site.

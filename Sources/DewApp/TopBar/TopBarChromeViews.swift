@@ -85,9 +85,15 @@ class TopBarTrackingNSView: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     guard window != nil else {
-      // Gone (the window closed, the button removed) while held or hovered: no mouse-up or exit will come.
+      // Gone (the window closed, the button removed) while held or hovered: no mouse-up or exit will come. The hover's
+      // end is reported (deferred, never inside a view update): Back taken away under the pointer on the first page
+      // stayed hovered, and came back grown with no tooltip.
       setPressed(false, report: false)
-      isHovering = false
+      if isHovering {
+        isHovering = false
+        let report = onHover
+        Task { @MainActor in report?(false) }
+      }
       return
     }
     // Deferred: never mutate SwiftUI state from inside a view update.

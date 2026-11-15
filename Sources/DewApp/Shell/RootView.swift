@@ -136,9 +136,11 @@ struct RootView: View {
     CardLevitationShadow(cards: shadowCards(geo), style: WindowCorners.style)
       .animation(AnimationPolicy.app(PeekModalContainer.openSpring), value: ModalLayer.peekShown(app))
     PaneCard(pane: .main, card: geo.mainCard, band: geo.toolbarBand, content: geo.mainContent, cornerRadius: geo.cornerRadius)
+      .dewToolTipUnderPanel()
     if let sideCard = geo.sideCard, let sideContent = geo.sideContent {
       SidePaneCard(card: sideCard, band: geo.toolbarBand, content: sideContent, cornerRadius: geo.cornerRadius,
                    isOverlay: app.rightPanel.showHover)
+        .dewToolTipUnderPanel()
     }
     // Override key dim over each web area; like the modal layers, the fading dim
     // must not take clicks once the override key is released.
@@ -161,6 +163,8 @@ struct RootView: View {
     TopBarView(geometry: geo)
       .frame(width: geo.topBar.width, height: geo.topBar.height)
       .offset(y: geo.topBar.minY)
+      // The floating sidebar shows over it: no tooltip of its buttons through the panel.
+      .dewToolTipUnderPanel()
     // An agent's glow round each card it acts on, top bar included, and its marker label on the card's top edge, over the
     // row it sits in.
     AgentEdgeGlows(geometry: geo)

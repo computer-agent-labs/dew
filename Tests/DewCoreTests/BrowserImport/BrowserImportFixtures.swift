@@ -75,10 +75,12 @@ struct BrowserImportFixtureHome {
           ["type": "url", "name": "Mail", "url": "https://mail.example.com/"],
           ["type": "url", "name": "A long bookmark title here", "url": "https://news.example.com/"],
           ["type": "url", "name": "Settings", "url": "chrome://settings/"],
-          ["type": "folder", "name": "Work", "children": [
+          ["type": "folder", "name": "Work", "guid": "00000000-0000-4000-8000-00000000000a", "children": [
             ["type": "url", "name": "Tracker", "url": "https://tracker.example.com/"],
             ["type": "folder", "name": "Research", "children": [
-              ["type": "url", "name": "Paper", "url": "https://papers.example.com/1"],
+              // Added a day before `now` (WebKit microseconds since 1601).
+              ["type": "url", "name": "Paper", "url": "https://papers.example.com/1", "guid": "00000000-0000-4000-8000-00000000000b",
+               "date_added": String(Int64((Self.now.timeIntervalSince1970 - 86_400 + 11_644_473_600) * 1_000_000))],
             ]],
           ]],
         ]],
@@ -372,12 +374,16 @@ struct BrowserImportFixtureHome {
           ["WebBookmarkType": "WebBookmarkTypeLeaf", "URLString": "https://bar.example.com/", "URIDictionary": ["title": "Bar page"]],
         ]],
         ["WebBookmarkType": "WebBookmarkTypeList", "Title": "BookmarksMenu", "Children": [
-          ["WebBookmarkType": "WebBookmarkTypeList", "Title": "Travel", "Children": [
-            ["WebBookmarkType": "WebBookmarkTypeLeaf", "URLString": "https://maps.example.com/", "URIDictionary": ["title": "Maps"]],
+          ["WebBookmarkType": "WebBookmarkTypeList", "Title": "Travel", "WebBookmarkUUID": "11111111-1111-4111-8111-111111111111", "Children": [
+            ["WebBookmarkType": "WebBookmarkTypeLeaf", "URLString": "https://maps.example.com/", "URIDictionary": ["title": "Maps"],
+             "WebBookmarkUUID": "22222222-2222-4222-8222-222222222222"],
           ]],
         ]],
         ["WebBookmarkType": "WebBookmarkTypeList", "Title": "com.apple.ReadingList", "Children": [
-          ["WebBookmarkType": "WebBookmarkTypeLeaf", "URLString": "https://read.example.com/later", "URIDictionary": ["title": "Read later"]],
+          ["WebBookmarkType": "WebBookmarkTypeLeaf", "URLString": "https://read.example.com/later", "URIDictionary": ["title": "Read later"],
+           "ReadingList": ["DateAdded": Self.now.addingTimeInterval(-40 * 86_400)]],
+          ["WebBookmarkType": "WebBookmarkTypeLeaf", "URLString": "https://read.example.com/new", "URIDictionary": ["title": "Read soon"],
+           "ReadingList": ["DateAdded": Self.now.addingTimeInterval(-3_600)]],
         ]],
       ],
     ]
@@ -438,7 +444,11 @@ struct BrowserImportFixtureHome {
           (3, 2, NULL, 1, 1, 'toolbar', 'toolbar_____'), (4, 2, NULL, 1, 2, 'tags', 'tags________'), (5, 2, NULL, 1, 3, 'unfiled', 'unfiled_____'),
           (6, 2, NULL, 1, 4, 'mobile', 'mobile______'), (10, 1, 1, 3, 0, 'Mozilla', 'b1'), (11, 3, NULL, 3, 1, NULL, 'sep'),
           (12, 2, NULL, 4, 0, 'reading', 't1'), (13, 1, 3, 12, 0, NULL, 't2'), (14, 2, NULL, 2, 0, 'Dev', 'm1'), (15, 1, 3, 14, 0, 'Tagged page', 'm2');
+        ALTER TABLE moz_bookmarks ADD COLUMN dateAdded INTEGER;
         """)
+      // PRTime (microseconds since 1970): Mozilla's bookmark was added a day before `now`.
+      try db.execute(sql: "UPDATE moz_bookmarks SET dateAdded = ? WHERE id = 10",
+                     arguments: [Int64(Self.now.addingTimeInterval(-86_400).timeIntervalSince1970 * 1_000_000)])
       let micro = Int64(Self.now.addingTimeInterval(-600).timeIntervalSince1970 * 1_000_000)
       try db.execute(sql: "INSERT INTO moz_historyvisits(place_id, visit_date, visit_type) VALUES (1, ?, 1), (1, ?, 2), (2, ?, 8)",
                      arguments: [micro, micro + 1_000_000, micro + 2_000_000])

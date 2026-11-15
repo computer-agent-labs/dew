@@ -60,6 +60,8 @@ struct DewAgentRows: View {
           }
         }
       }
+      // For E2E: once Dew has looked for agents, the rows here are in place (until then, rows below them move down).
+      .e2eFrame(model.machine == nil ? "preferences.agents.notLooked" : "preferences.agents.found")
       if model.rows.isEmpty {
         SettingsRow("No AI agents found", subtitle: "Dew looks for Claude Code, Codex, Cursor and others.")
       }

@@ -241,7 +241,7 @@ private struct ImportWhatColumn: View {
         if !last { Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 0.5).padding(.leading, 37) }
       }
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .accessibilityValue(Text(on ? "On" : "Off"))
     .allowsHitTesting(stage == .what)
     .e2eFrame("setup.importProfile.\(profile.name)")
@@ -853,7 +853,7 @@ private struct WelcomeColumn: View {
           }
           .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .accessibilityValue(Text(system.setUpWithDew ? "On" : "Off"))
         .padding(.bottom, 20)
         .e2eFrame("setup.setUpWithDew")

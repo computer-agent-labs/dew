@@ -146,6 +146,29 @@ public final class LazySearchIndexCache {
   var tabTokens: [UUID: LazySearchSnapshot.TabTokens] = [:]
   /// Shelves for ★ (`LazySearchSnapshot.ShelfIndex`), as of their last change.
   var shelfIndex: LazySearchSnapshot.ShelfIndex?
+
+  /// The version a `prewarmShelves` is building, while it is (tests wait on it).
+  private(set) var shelvesPrewarming: Int?
+
+  /// `shelfIndex` for `library` as it is now, all off the main actor: the walk over a copy of its rows (with its folder
+  /// index when it has one), the tokens and the address keys. One built meanwhile for a later change (a capture,
+  /// another prewarm) is kept.
+  public func prewarmShelves(_ library: BrowserLibrary) async {
+    let id = ObjectIdentifier(library)
+    let version = library.shelvesVersion
+    if shelfIndex?.libraryID == id, shelfIndex?.version == version { return }
+    let items = library.shelfItems
+    let children = library.shelfIndexCache
+    let previous = shelfIndex
+    shelvesPrewarming = version
+    defer { if shelvesPrewarming == version { shelvesPrewarming = nil } }
+    let built = await Task.detached(priority: .utility) {
+      let tree = ShelfTree(items: items, children: children)
+      return LazySearchSnapshot.ShelfIndex(pages: tree.pagesInOrder, places: tree.places, libraryID: id, version: version, previous: previous)
+    }.value
+    guard shelfIndex?.libraryID != id || (shelfIndex?.version ?? -1) < version else { return }
+    shelfIndex = built
+  }
   var commandRows: [CommandID: LazySearchSnapshot.CommandRowSnapshot] = [:]
 
   private var positionsHistory = ArrayIdentity<HistoryEntry>()

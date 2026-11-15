@@ -248,7 +248,7 @@ struct ExtensionsManagerView: View {
       .smoothCornerRadius(8)
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
+    .buttonStyle(.dewPlain)
     .accessibilityLabel(toAdd > 0 ? "From folders on your Mac, \(toAdd) to add" : "From folders on your Mac")
     .e2eFrame("extensions.unpacked")
   }
