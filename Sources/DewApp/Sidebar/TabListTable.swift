@@ -693,10 +693,6 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   /// A `showNextIfShownClosed` waits for the end of the event that changed the rows (`queueCloseShow`).
   private var closeShowQueued = false
-  /// When the list last found the shown page closed: within 0.1 s of the last one (a held D), the next page is left to
-  /// the app's own refresh, which then waits for the closes to stop (`AppState.refreshDisplayedTabs`, its 0.1 s rule),
-  /// so the pages closed past aren't each shown on the way.
-  private var lastShownClosed: TimeInterval = -.infinity
 
   /// The rows changed in the model (a page closed, among others): right after the event that did it, ahead of the run
   /// loop's dispatch queue (the row pass, the app's next-turn refresh), its timers and the window's commit.
@@ -717,12 +713,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// visibility with it (`refreshDisplayedTabs(immediately:)`, the refresh the close asked for on the next turn), not
   /// after the row pass that fades the closed row out and redraws the folder cards. Nothing else changes: no next page
   /// (the workspace's last page closed), the side page closed (its panel's own close), a swipe chain's hold (the
-  /// refresh keeps it), another workspace in the list. `DEW_CLOSE_ROW_FIRST=1` turns it off.
+  /// refresh keeps it), another workspace in the list. Only the next-turn refresh the app already has waiting
+  /// (`AppState.nextTurnRefreshPending`) runs sooner: within 0.1 s of the last switch or close (a held D), the app waits
+  /// for them to stop (`AppState.refreshDisplayedTabs`, its 0.1 s rule), and so does the list, so the pages closed past
+  /// aren't each shown on the way. `DEW_CLOSE_ROW_FIRST=1` turns it off.
   private func showNextIfShownClosed() {
-    guard !SidebarDragFixes.closeRowFirst, !stopped, let closed = shownClosed() else { return }
-    let now = ProcessInfo.processInfo.systemUptime
-    defer { lastShownClosed = now }
-    guard now - lastShownClosed >= 0.1 else { return }
+    guard !SidebarDragFixes.closeRowFirst, !stopped, app.nextTurnRefreshPending, let closed = shownClosed() else { return }
     app.refreshDisplayedTabs(immediately: true)
     if app.displayedPrimaryTab === closed.next { SidebarCellCounters.closeShowsFirst += 1 }
   }
@@ -2214,7 +2210,7 @@ final class DragFrameGate: NSObject {
   /// Closes of the shown page whose next page the list showed before its row pass (`showNextIfShownClosed`).
   static var closeShowsFirst = 0
   /// Row passes that started with the main pane still showing a closed page while the workspace had its next one (none
-  /// with the change on, but within 0.1 s of the last close).
+  /// with the change on, but within 0.1 s of the last switch or close).
   static var rowPassesBeforeNextShown = 0
   static var layouts = 0
   static var configures = 0

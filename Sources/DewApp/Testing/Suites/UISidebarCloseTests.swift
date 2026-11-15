@@ -88,6 +88,18 @@ extension UISuites {
         !shown.liveState.pendingDeletion && (app.currentWorkspace?.tabs.contains(shown) ?? false) && list.rowIndex(ofTab: shown.id) == closedIndex
       }
       try await ctx.waitUntil("and shows it", timeout: 3) { app.mainPaneTab === shown && app.displayedPrimaryTab === shown }
+
+      // D within 0.1 s of another page's refresh (a side page switched, ↓): the app waits for the burst to stop, and the
+      // list leaves the next page to that wait.
+      await ctx.sleep(0.3)
+      let showsBurst = SidebarCellCounters.closeShowsFirst
+      app.refreshDisplayedTabs(nextTurn: true)   // what a switch asks for
+      await ctx.sleep(0.02)                      // its refresh ran, on the next turn
+      LagInput.pressNow(done, in: w)
+      try await ctx.waitUntil("after the wait, the next page shown", timeout: 3) {
+        shown.liveState.pendingDeletion && app.displayedPrimaryTab != nil && app.displayedPrimaryTab === app.mainPaneTab
+      }
+      ctx.expectEqual(SidebarCellCounters.closeShowsFirst - showsBurst, 0, "within 0.1 s of a switch, the list doesn't show it sooner")
     }
   }
 
