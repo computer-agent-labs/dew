@@ -183,6 +183,7 @@ final class AppState {
   init(services: AppServices, workspace: Workspace?, activeApplet: BrowserTab? = nil) {
     self.services = services
     let preferences = services.preferences
+    Palette.writesEqualUpdates = Self.paletteWritesAlways
     palette = Palette(setting: preferences.colorScheme, systemIsDark: NSApp.effectiveAppearance.isDark)
     layout = LayoutState(defaults: services.defaults, autoHideTopBar: preferences.enableAutoHideTopBar)
     focus = AppFocusState(layout: layout, scheduler: services.scheduler)
@@ -578,6 +579,11 @@ final class AppState {
   /// the switches below it, and with `DEW_COMMAND_LAYER_IN_ROOT=1`: the command layer must stay above this one.
   static let peekInRoot = ProcessInfo.processInfo.environment["DEW_PEEK_IN_ROOT"] == "1" || dropFramesAlways || commandLayerInRoot
 
+  /// `DEW_PALETTE_WRITE_ALWAYS=1` (read once): every palette update writes its inputs and outputs as before, even when
+  /// they come out the same as the current ones (`Palette.writesEqualUpdates`; perf comparison). Also on with
+  /// `DEW_PEEK_IN_ROOT=1` and the switches below it.
+  static let paletteWritesAlways = ProcessInfo.processInfo.environment["DEW_PALETTE_WRITE_ALWAYS"] == "1" || peekInRoot
+
   /// A workspace switch showed its pages in its turn; hiding the pages left behind waits for the window's commit
   /// (`finishSwitchAfterCommit`). Every engine sync until then only shows.
   @ObservationIgnored private var switchFinishPending = false
@@ -757,9 +763,12 @@ final class AppState {
 
   func updatePalette() {
     enginePreferences.applyColorScheme()
-    palette.setting = preferences.colorScheme
-    palette.customTheme = preferences.customTheme
-    palette.includeFaviconColor = paletteIncludesFaviconColor
+    // Only on a change: an observed write re-renders its readers even when the value is the same, and this runs at
+    // every page switch and colour change (`DEW_PALETTE_WRITE_ALWAYS=1`: every input written, as before).
+    let always = Self.paletteWritesAlways
+    if always || palette.setting != preferences.colorScheme { palette.setting = preferences.colorScheme }
+    if always || palette.customTheme != preferences.customTheme { palette.customTheme = preferences.customTheme }
+    if always || palette.includeFaviconColor != paletteIncludesFaviconColor { palette.includeFaviconColor = paletteIncludesFaviconColor }
     // Only on a change: every sidebar row reads it, and this runs at every page switch.
     if palette.glassFrame != frameIsGlass { palette.glassFrame = frameIsGlass }
     if palette.incognito != showsIncognito { palette.incognito = showsIncognito }

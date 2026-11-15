@@ -1184,6 +1184,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Peek, the pages' questions and pop-ups drawn in their own layer (UIModalLayerHostTests.swift)
       addModalLayerHostTests(s)
 
+      // MARK: A palette update with the same outputs writes nothing (UIPaletteEqualUpdatesTests.swift)
+      addPaletteEqualUpdatesTests(s)
+
       // MARK: ⌘K, Lazy Search and the ⌘T card drawn in a layer beside the root (UICommandLayerTests.swift)
       addCommandLayerTests(s)
 
