@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import DewCore
 import QuartzCore
 
@@ -28,6 +29,8 @@ final class TwinSetupLookThumbnail: TwinSetupDecor {
   private var windows: [TwinSetupThumbWindow] = []
   private let splitMask = TwinSetupLayers.quiet(TwinStillLayer())
   private var observation: TwinObservation?
+  /// The Custom theme as `observation` last read it (the port rule: layout draws this, never the palette).
+  private var customTheme: CustomTheme
 
   init(app: AppState, look: ColorSchemeSetting, spec: SetupPreviewSpec, magicTint: NSColor, width: CGFloat = 130) {
     self.app = app
@@ -35,6 +38,7 @@ final class TwinSetupLookThumbnail: TwinSetupDecor {
     self.spec = spec
     self.magicTint = magicTint
     self.width = width
+    customTheme = app.palette.customTheme
     super.init(frame: .zero)
     for _ in 0..<(look == .system ? 2 : 1) {
       let window = TwinSetupThumbWindow(app: app, width: width)
@@ -44,7 +48,11 @@ final class TwinSetupLookThumbnail: TwinSetupDecor {
     splitMask.backgroundColor = NSColor.black.cgColor
     if look == .system { windows[1].layer?.mask = splitMask }
     if look == .custom {
-      observation = TwinObservation(read: { [weak app] in _ = app?.palette.customTheme }, changed: { [weak self] _ in self?.needsLayout = true })
+      observation = TwinObservation(value: { [weak app] in app?.palette.customTheme }, changed: { [weak self, weak app] _ in
+        guard let self, let app else { return }
+        self.customTheme = app.palette.customTheme
+        self.needsLayout = true
+      })
     }
   }
 
@@ -62,7 +70,7 @@ final class TwinSetupLookThumbnail: TwinSetupDecor {
       windows[0].show(spec: spec, dark: dark, tint: magicTint.opacity(dark ? 0.3 : 0.26), fill: .plain)
     case .custom:
       // The Custom theme's own frame (its gradient and grain) round the little app, in its appearance.
-      let theme = app.palette.customTheme
+      let theme = customTheme
       let themeDark = theme.appearance == .auto ? dark : theme.appearance == .dark
       windows[0].show(spec: spec, dark: themeDark, tint: nil, fill: .custom(theme))
     case .light:
@@ -198,7 +206,8 @@ private final class TwinSetupThumbWindow: TwinSetupDecor {
 
 /// The member card (SetupPreviewOverlays.swift's `SetupMemberCard`, in AppKit; Welcome's right side), 450 × 284, r22.
 /// Upright, so it's real Liquid Glass: the brand's colours glow under the glass (three discs blurred 50 pt on a cream base;
-/// dark: a deep violet base, the coral drawn additively so it glows amber instead of going brown), a thin veil of paper
+/// dark: a deep violet base, the coral drawn additively so it glows amber instead of going brown; drawn once per look and
+/// screen scale into a picture, `bakeGlows`, so no Core Image filter runs at rest), a thin veil of paper
 /// (12 %) or ink (8 %) in the glass, a rim catching the light (white, top left to bottom right) and a black 10 % hairline
 /// just outside; a soft shadow in the card's grape (30 % / 45 %, r34, 22 down) and a tight dark one (12 % / 35 %, r6,
 /// 4 down). SwiftUI draws the second `.shadow` under the first, and gives the card's glows and its glass each their own
@@ -219,10 +228,9 @@ final class TwinSetupMemberCard: TwinSetupDecor {
   private let shadowGrapeGlass = TwinSetupLayers.quiet(TwinStillLayer())
   private let shadowDark = TwinSetupLayers.quiet(TwinStillLayer())
   private let glows = TwinSetupDecor()
-  private let glowBase = TwinSetupLayers.quiet(TwinStillLayer())
-  private let glowCoral = TwinSetupLayers.quiet(TwinStillShapeLayer())
-  private let glowRose = TwinSetupLayers.quiet(TwinStillShapeLayer())
-  private let glowViolet = TwinSetupLayers.quiet(TwinStillShapeLayer())
+  /// The glows' picture (`bakeGlows`), and the look and scale it was drawn for.
+  private let glowPicture = TwinSetupLayers.quiet(TwinStillLayer())
+  private var glowKey: String?
   private let glass: NSView
   private let veil = NSView()
   private let logo = TwinSetupMiniLogo(tile: 22, nameSize: 18, spacing: 7)
@@ -255,17 +263,11 @@ final class TwinSetupMemberCard: TwinSetupDecor {
     layer?.addSublayer(shadowGrape)
     layer?.addSublayer(shadowGrapeGlass)
     for l in [shadowGrape, shadowGrapeGlass, shadowDark] { l.shadowOpacity = 1 }
-    glows.layerUsesCoreImageFilters = true
     glows.layer?.masksToBounds = true
     glows.layer?.cornerCurve = .continuous
     glows.layer?.cornerRadius = 22
-    glows.layer?.addSublayer(glowBase)
-    for (glow, blur) in [(glowCoral, 50), (glowRose, 50), (glowViolet, 50)] as [(CAShapeLayer, CGFloat)] {
-      let filter = CIFilter(name: "CIGaussianBlur")
-      filter?.setValue(blur, forKey: kCIInputRadiusKey)
-      glow.filters = [filter].compactMap { $0 }
-      glows.layer?.addSublayer(glow)
-    }
+    glowPicture.contentsGravity = .resize
+    glows.layer?.addSublayer(glowPicture)
     addSubview(glows)
     veil.wantsLayer = true
     veil.layer?.cornerCurve = .continuous
@@ -303,6 +305,66 @@ final class TwinSetupMemberCard: TwinSetupDecor {
   required init?(coder: NSCoder) { fatalError() }
 
   override var intrinsicContentSize: NSSize { Self.size }
+
+  /// Another screen's scale: the glows are drawn again for it.
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true
+  }
+
+  /// A glow: `Circle().fill(color).frame(width:)` offset by `dx, dy` (y down) from the card's middle, blurred 50 pt, at
+  /// `opacity`, added (`.plusLighter`) or laid over.
+  private struct Disc {
+    var width: CGFloat
+    var dx: CGFloat
+    var dy: CGFloat
+    var color: NSColor
+    var opacity: CGFloat
+    var additive = false
+  }
+
+  private static func base(dark: Bool) -> NSColor {
+    dark ? NSColor(srgbRed: 0.165, green: 0.137, blue: 0.314, alpha: 1) : NSColor(srgbRed: 1, green: 0.97, blue: 0.96, alpha: 1)
+  }
+
+  private static func discs(dark: Bool) -> [Disc] {
+    let rose = Disc(width: 310, dx: 145, dy: 90, color: NSColor(srgbRed: 0.91, green: 0.34, blue: 0.44, alpha: 1), opacity: 0.85)
+    let violet = Disc(width: 270, dx: dark ? 145 : 185, dy: -110, color: NSColor(srgbRed: 0.48, green: 0.36, blue: 0.88, alpha: 1),
+                      opacity: dark ? 0.85 : 0.7)
+    // Dark: drawn additively in a bright coral, so it glows amber over the dark glass instead of going brown.
+    let coral = dark
+      ? Disc(width: 380, dx: -145, dy: -80, color: NSColor(srgbRed: 1, green: 0.48, blue: 0.31, alpha: 1), opacity: 0.7, additive: true)
+      : Disc(width: 340, dx: -165, dy: -80, color: NSColor(srgbRed: 0.96, green: 0.6, blue: 0.31, alpha: 1), opacity: 0.95)
+    return [coral, rose, violet]
+  }
+
+  /// Core Image in the colours' own space (sRGB, as the layers composite), for `bakeGlows`.
+  private static let glowContext: CIContext = {
+    let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    return CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb])
+  }()
+
+  /// The glows as one picture of `size` at `scale`: the base, then each disc blurred 50 pt, at its opacity, the dark
+  /// coral added; drawn once per look and scale (no Core Image filter on a layer at rest). Each disc is the circle inside
+  /// its `frame(width:)` and the card's 284 pt height, as SwiftUI draws a `Circle` in a box that isn't square.
+  private static func bakeGlows(size: CGSize, scale: CGFloat, dark: Bool) -> CGImage? {
+    let extent = CGRect(x: 0, y: 0, width: ceil(size.width * scale), height: ceil(size.height * scale))
+    guard extent.width > 0, extent.height > 0 else { return nil }
+    var image = CIImage(color: CIColor(cgColor: base(dark: dark).cgColor))
+    for disc in discs(dark: dark) {
+      let radius = min(disc.width, size.height) / 2 * scale
+      // Core Image's y runs up: the middle less `dy`.
+      let centre = CIVector(x: (size.width / 2 + disc.dx) * scale, y: (size.height / 2 - disc.dy) * scale)
+      guard let circle = CIFilter(name: "CIRadialGradient", parameters: [
+        "inputCenter": centre, "inputRadius0": max(0, radius - 0.5), "inputRadius1": radius + 0.5,
+        "inputColor0": CIColor(cgColor: disc.color.withAlphaComponent(disc.opacity).cgColor), "inputColor1": CIColor(red: 0, green: 0, blue: 0, alpha: 0),
+      ])?.outputImage else { continue }
+      let glow = circle.applyingGaussianBlur(sigma: Double(50 * scale))
+      image = disc.additive ? glow.applyingFilter("CIAdditionCompositing", parameters: [kCIInputBackgroundImageKey: image])
+        : glow.composited(over: image)
+    }
+    return glowContext.createCGImage(image.cropped(to: extent), from: extent)
+  }
 
   func update(name: String, memberSince: Date?, number: String? = nil) {
     guard name != self.name || memberSince != self.memberSince || number != self.number else { return }
@@ -345,31 +407,15 @@ final class TwinSetupMemberCard: TwinSetupDecor {
     shadowDark.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.35 : 0.12).cgColor
     shadowDark.shadowRadius = 6
     shadowDark.shadowOffset = CGSize(width: 0, height: 4)
-    // The glows, clipped to the card.
+    // The glows, clipped to the card: their picture, drawn again only for another look or screen scale.
     glows.frame = card
-    glowBase.frame = glows.bounds
-    glowBase.backgroundColor = (dark ? NSColor(srgbRed: 0.165, green: 0.137, blue: 0.314, alpha: 1) : NSColor(srgbRed: 1, green: 0.97, blue: 0.96, alpha: 1)).cgColor
-    let middle = CGPoint(x: card.width / 2, y: card.height / 2)
-    func disc(_ glow: CAShapeLayer, diameter: CGFloat, dx: CGFloat, dy: CGFloat, color: NSColor, opacity: Float) {
-      // Room round the disc for the blur to spread.
-      let room: CGFloat = 160
-      glow.frame = CGRect(x: middle.x + dx - diameter / 2 - room, y: middle.y + dy - diameter / 2 - room, width: diameter + 2 * room,
-                          height: diameter + 2 * room)
-      glow.path = CGPath(ellipseIn: CGRect(x: room, y: room, width: diameter, height: diameter), transform: nil)
-      glow.fillColor = color.cgColor
-      glow.opacity = opacity
+    glowPicture.frame = glows.bounds
+    let key = "\(dark)|\(scale)"
+    if key != glowKey {
+      glowKey = key
+      glowPicture.contents = Self.bakeGlows(size: card.size, scale: scale, dark: dark)
+      glowPicture.contentsScale = scale
     }
-    if dark {
-      // Drawn additively in a bright coral, so it glows amber over the dark glass instead of going brown.
-      disc(glowCoral, diameter: 380, dx: -145, dy: -80, color: NSColor(srgbRed: 1, green: 0.48, blue: 0.31, alpha: 1), opacity: 0.7)
-      glowCoral.compositingFilter = CIFilter(name: "CIAdditionCompositing")
-    } else {
-      disc(glowCoral, diameter: 340, dx: -165, dy: -80, color: NSColor(srgbRed: 0.96, green: 0.6, blue: 0.31, alpha: 1), opacity: 0.95)
-      glowCoral.compositingFilter = nil
-    }
-    disc(glowRose, diameter: 310, dx: 145, dy: 90, color: NSColor(srgbRed: 0.91, green: 0.34, blue: 0.44, alpha: 1), opacity: 0.85)
-    disc(glowViolet, diameter: 270, dx: dark ? 145 : 185, dy: -110, color: NSColor(srgbRed: 0.48, green: 0.36, blue: 0.88, alpha: 1),
-         opacity: dark ? 0.85 : 0.7)
     // A thin veil under the glass: the glows show through at full strength.
     glass.frame = card
     veil.frame = glass.bounds
@@ -448,7 +494,12 @@ final class TwinSetupMiniLogo: TwinSetupDecor {
     addSubview(label)
     setAccessibilityElement(true)
     setAccessibilityLabel("Dew")
-    observation = TwinObservation(read: { TwinSetupLogo.observe() }, changed: { [weak self] _ in self?.needsLayout = true })
+    // The picked icon's tile, set here (the port rule: not in `layout()`).
+    picture.contents = TwinSetupLogo.image()
+    observation = TwinObservation(value: { TwinSetupLogo.shown }, changed: { [weak self] _ in
+      self?.picture.contents = TwinSetupLogo.image()
+      self?.needsLayout = true
+    })
   }
 
   @available(*, unavailable)
@@ -459,7 +510,6 @@ final class TwinSetupMiniLogo: TwinSetupDecor {
   override func layout() {
     super.layout()
     let dark = isDark
-    picture.contents = TwinSetupLogo.image()
     picture.frame = CGRect(x: 0, y: 0, width: tile, height: tile)
     picture.shadowColor = NSColor.black.cgColor
     picture.shadowOpacity = dark ? 0.3 : 0.12
