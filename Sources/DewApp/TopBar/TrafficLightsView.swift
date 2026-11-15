@@ -202,7 +202,7 @@ struct NativeZoomButtonSurface: NSViewRepresentable {
 
   func updateNSView(_ view: NativeZoomButtonNSView, context: Context) {
     view.onHover = onHover
-    if view.isHidden == shown { view.isHidden = !shown }
+    view.setShown(shown)
   }
 }
 
@@ -225,6 +225,30 @@ final class NativeZoomButtonNSView: TopBarTrackingNSView {
     super.layout()
     veil.frame = bounds
     button?.frame = veil.bounds
+  }
+
+  /// The system's button inside, for tests.
+  var systemButton: NSButton? { button }
+
+  /// Set while hidden if the button was enabled: it's disabled then, and enabled again when shown.
+  private var disabledWhileHidden = false
+
+  /// Hidden behind a modal (`nativeZoomButtonShown`), and disabled too: the button tracks the pointer itself
+  /// (`ThemeWidgetView`), and a disabled one opens no window menu even if that tracking still fires. Shown again, it's
+  /// enabled again if it was before.
+  func setShown(_ shown: Bool) {
+    guard isHidden == shown else { return }
+    if shown {
+      if disabledWhileHidden { button?.isEnabled = true }
+      disabledWhileHidden = false
+      isHidden = false
+    } else {
+      if let button, button.isEnabled {
+        button.isEnabled = false
+        disabledWhileHidden = true
+      }
+      isHidden = true
+    }
   }
 
   // Hidden behind a modal (`nativeZoomButtonShown`): the hover ends, and shown again under a still pointer it's reported,
