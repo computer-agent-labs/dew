@@ -64,6 +64,40 @@ final class MaxGlassPictureBookTests: XCTestCase {
     XCTAssertEqual(b.value("a"), 1)
   }
 
+  func testACancelledGlazeCanBeAskedAgain() {
+    var b = book()
+    b.want("a", by: "window")
+    XCTAssertTrue(b.begin("a"))
+    b.cancel("a")   // a background glaze that failed once: not stored, tried again
+    XCTAssertFalse(b.contains("a"))
+    XCTAssertTrue(b.begin("a"))
+  }
+
+  /// The looks a launch prewarms follow the saved theme as `Palette` resolves it, not only the Mac's appearance.
+  @MainActor func testLaunchLooksFollowTheTheme() throws {
+    let suite = "MaxGlassPictureBookTests.\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    func looks(_ systemIsDark: Bool) -> [Bool] { MaxGlassWallpaper.launchLooks(defaults: defaults, systemIsDark: systemIsDark) }
+    XCTAssertEqual(looks(false), [false, true], "nothing saved: Magic, the Mac's look first, then the other")
+    defaults.set("dark", forKey: Preferences.Keys.colorScheme)
+    XCTAssertEqual(looks(false), [true], "the Dark theme on a light Mac")
+    defaults.set("light", forKey: Preferences.Keys.colorScheme)
+    XCTAssertEqual(looks(true), [false])
+    defaults.set("system", forKey: Preferences.Keys.colorScheme)
+    XCTAssertEqual(looks(true), [true])
+    defaults.set("magic", forKey: Preferences.Keys.colorScheme)
+    XCTAssertEqual(looks(true), [true, false])
+    defaults.set("custom", forKey: Preferences.Keys.colorScheme)
+    var theme = CustomTheme.default
+    theme.appearance = .dark
+    defaults.set(try JSONEncoder().encode(theme), forKey: Preferences.Keys.customTheme)
+    XCTAssertEqual(looks(false), [true], "a Custom theme fixed dark")
+    theme.appearance = .auto
+    defaults.set(try JSONEncoder().encode(theme), forKey: Preferences.Keys.customTheme)
+    XCTAssertEqual(looks(false), [false])
+  }
+
   func testAWindowThatLeftWantsNothing() {
     var b = book()
     b.want("a", by: "window")

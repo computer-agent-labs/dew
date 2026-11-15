@@ -73,7 +73,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let early = accountData.map(AccountDataWiring.accountDefaults) ?? Self.profileDefaults(options)
     let frames = ([early.string(forKey: MainWindowController.frameKey)].compactMap { $0 }
       + BrowserWindows.savedWindows(in: early).map(\.frame)).map(NSRectFromString).filter { !$0.isEmpty }
-    MaxGlassWallpaper.prewarm(windowFrames: frames)
+    // In the look the theme will give the window (`Palette.resolvedColorScheme`), not only the Mac's.
+    let systemIsDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    MaxGlassWallpaper.prewarm(windowFrames: frames, looks: MaxGlassWallpaper.launchLooks(defaults: early, systemIsDark: systemIsDark))
     if MaxGlassCloseTrace.enabled {
       // Every key's timestamp, so a close's line starts at the Esc that caused it (`MaxGlassCloseTrace`).
       _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
