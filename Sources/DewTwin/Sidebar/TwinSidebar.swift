@@ -14,8 +14,7 @@ import DewCore
 ///
 /// Built so far: the docked column and the floating panel, the workspace column's tiles, the applets, the workspace's
 /// title and actions row, the page list, the floating panel's header, the player card, the update card and the crash
-/// note. Not yet: the workspace row option, the swipe between workspaces
-/// (`TwinStub`; their room is kept).
+/// note. The page column lists the current workspace.
 @MainActor
 final class TwinSidebar: NSView {
   /// Its controls are in the accessibility tree only while it shows (`place`).
@@ -110,18 +109,20 @@ final class TwinSidebar: NSView {
     addSubview(panelHeader)
     app.dragController.tabList = controller
     observation = TwinObservation(read: { [weak self] in
-      _ = self?.app.currentWorkspace?.id
-      _ = self?.app.workspaceRow.isOn
-      _ = self?.app.workspaceRow.rowFrame
-      _ = self?.app.actions.showsApplets(in: self?.app.currentWorkspace)
-      if let ws = self?.app.currentWorkspace { _ = self?.app.library.applets(for: ws).count }
+      guard let self else { return }
+      _ = self.app.currentWorkspace?.id
+      _ = Self.columnWorkspace(self.app)?.id
+      _ = self.app.workspaceRow.isOn
+      _ = self.app.workspaceRow.rowFrame
+      _ = self.app.actions.showsApplets(in: Self.columnWorkspace(self.app))
+      if let ws = Self.columnWorkspace(self.app) { _ = self.app.library.applets(for: ws).count }
     }, changed: { [weak self] _ in self?.updateWorkspace() })
     // The fixed Tidy and Clear row and the room under the title follow the Locked section's setting and what's in the list.
     lockedObservation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.app.preferences.lockedSectionEnabled
       // (What `titleToList` reads matters only with the Locked section, as today's body reads it only then.)
-      if self.app.preferences.lockedSectionEnabled, let ws = self.app.currentWorkspace { _ = Self.titleToList(of: ws) }
+      if self.app.preferences.lockedSectionEnabled, let ws = Self.columnWorkspace(self.app) { _ = Self.titleToList(of: ws) }
     }, changed: { [weak self] _ in self?.needsLayout = true })
     cardObservation = TwinObservation(read: { [weak self] in
       _ = self?.app.nowPlaying.cardID
@@ -161,11 +162,16 @@ final class TwinSidebar: NSView {
     return LockedSection.isShown(in: workspace) ? toRow : titleToActions
   }
 
+  /// The workspace the page column lists: the current one.
+  static func columnWorkspace(_ app: AppState) -> Workspace? { app.currentWorkspace }
+
   private func updateWorkspace() {
     hasWorkspace = app.currentWorkspace != nil
-    if let workspace = app.currentWorkspace {
+    if let workspace = Self.columnWorkspace(app) {
       controller.setWorkspace(workspace)
       applets.show(workspace)
+      // Its line: another workspace's while it's listed (nil is the current one's).
+      actionsRow.workspace = workspace === app.currentWorkspace ? nil : workspace
     }
     syncRow()
     needsLayout = true
@@ -486,7 +492,7 @@ final class TwinSidebar: NSView {
     // TabColumnView: the applets (when shown) and 16 pt, the title (36), then with Classic sidebar on 2 pt, the actions row
     // (22) and 8 − 2 pt to the list (its rows' pills are 2 pt inside them); with the Locked section, `titleToList` to the
     // list.
-    if let workspace = app.currentWorkspace, app.actions.showsApplets(in: workspace) {
+    if let workspace = Self.columnWorkspace(app), app.actions.showsApplets(in: workspace) {
       // Centred on the first workspace tile (42 pt to its 38: 2 pt above the tile's top), 16 pt above the title.
       applets.isHidden = false
       y += row ? 0 : (Metrics.workspaceTileSize - AppletGrid.tileHeight) / 2
@@ -506,7 +512,7 @@ final class TwinSidebar: NSView {
     let lockedSection = app.preferences.lockedSectionEnabled
     actionsRow.isHidden = lockedSection
     if lockedSection {
-      y += app.currentWorkspace.map { Self.titleToList(of: $0) } ?? Self.titleToActions
+      y += Self.columnWorkspace(app).map { Self.titleToList(of: $0) } ?? Self.titleToActions
     } else {
       y += Self.titleToActions
       TwinLayerMotion.set(actionsRow, frame: CGRect(x: left - o.x, y: y - o.y, width: columnWidth, height: 22), animation: layoutMotion)

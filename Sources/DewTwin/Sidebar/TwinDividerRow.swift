@@ -13,7 +13,8 @@ import DewCore
 ///
 /// A name cut short shows whole in a tooltip on its right (`dewToolTipReveal`), not while it's closed over pages.
 ///
-/// Not built yet: the icon picker, the drop-in bounce and glow, the count's roll (`TwinStub`).
+/// Closed, a page dropped on it goes into its icon (`TwinDropIn`): the icon bounces, the row glows once and its count
+/// rolls up a step once the page is in (`TwinCountRoll`). The caret's box takes its own hover.
 @MainActor
 final class TwinDividerRow: NSView {
   /// The pointing hand (`TwinPointer`).
@@ -28,6 +29,9 @@ final class TwinDividerRow: NSView {
   private let dropOutline = TwinStillShapeLayer()
   private let dashes = TwinStillShapeLayer()
   private let icon = TwinFolderIcon()
+  /// The closed divider's drop-in: its icon's anchor, bounce and the row's glow; and its count's roll.
+  private let dropIn = TwinDropIn()
+  private let countRoll = TwinCountRoll()
   private let title = TwinLabel(labelWithString: "")
   private var nameTip: TwinToolTip?
   private let count = TwinLabel(labelWithString: "")
@@ -42,6 +46,9 @@ final class TwinDividerRow: NSView {
   private let iconPicker = TwinIconPickerPresenter()
   private var wasCollapsed: Bool?
   private var wasHovered: Bool?
+  /// Whether the ⋯ shows, and its hiding once it has faded out.
+  private var moreShown: Bool?
+  private var moreHide: DispatchWorkItem?
   private var mouseDownPoint: CGPoint?
 
   init(app: AppState, divider: PageDivider, folder: PageFolder, card: SidebarRow.CardEdges?) {
@@ -83,6 +90,8 @@ final class TwinDividerRow: NSView {
     dashes.lineDashPattern = [4, 6]
     layer?.addSublayer(dashes)
     addSubview(icon)
+    dropIn.install(icon: icon, glowBelow: emboss.shadow, in: layer!)
+    countRoll.finished = { [weak self] in self?.needsLayout = true }
     for label in [title, count] {
       label.lineBreakMode = .byTruncatingTail
       label.maximumNumberOfLines = 1
@@ -143,6 +152,7 @@ final class TwinDividerRow: NSView {
     E2EViewFramesTwin.tag(self, "dividerRow.\(divider.id.uuidString)")
     E2EViewFramesTwin.tag(more, "dividerRow.options.\(divider.id.uuidString)")
     E2EViewFramesTwin.tag(caret, "dividerRow.caret.\(divider.id.uuidString)")
+    dropIn.show(divider.id)
     observation?.cancel()
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
@@ -150,6 +160,8 @@ final class TwinDividerRow: NSView {
       _ = self.divider.name
       _ = self.divider.icon
       _ = FolderLayout.pages(under: self.divider).count
+      _ = FolderDropIn.shownCount(0, of: self.divider.id, self.app)
+      _ = FolderDropIn.landings(of: self.divider.id, self.app)
       _ = self.hovered
       _ = self.isRenaming
       _ = self.isDragged
@@ -222,6 +234,9 @@ final class TwinDividerRow: NSView {
     icon.frame = CGRect(x: content.minX + (Metrics.leftIconWidth - side) / 2, y: content.midY - side / 2, width: side, height: side)
     icon.show(icon: divider.icon, fallback: PageDivider.defaultSymbol, tint: nil, open: false)
     icon.alphaValue = dragged ? 0 : (folder.workspace?.isSelectMode == true ? 0.35 : 1)
+    // A page in: the icon's bounce, the row's glow (r6, the hover's place).
+    dropIn.update(landings: FolderDropIn.landings(of: divider.id, app), bounce: icon.content, pill: fill.path ?? CGPath(rect: pill, transform: nil),
+                  in: bounds, color: palette.accent, appearance: appearance)
     // The caret's box at the end, the ⋯ before it while hovered.
     let caretBox = CGRect(x: content.maxX - Metrics.leftIconWidth, y: content.minY, width: Metrics.leftIconWidth, height: content.height)
     TwinLayerMotion.set(caret, frame: caretBox, animation: motion)
@@ -232,6 +247,21 @@ final class TwinDividerRow: NSView {
     TwinLayerMotion.replace(caret.glyphLayer, "transform", to: NSValue(caTransform3D: transform), animation: turn)
     let moreBox = caretBox.offsetBy(dx: -Metrics.leftIconWidth, dy: 0)
     more.frame = moreBox
+    if showsMore != moreShown {
+      moreShown = showsMore
+      moreHide?.cancel()
+      moreHide = nil
+      more.isHidden = false
+      if !showsMore {
+        // Gone once faded, as SwiftUI removes it after its transition (out of E2E's frames and the accessibility tree).
+        let hide = DispatchWorkItem { [weak self] in
+          guard let self, self.moreShown == false else { return }
+          self.more.isHidden = true
+        }
+        moreHide = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + (AnimationPolicy.app(motion)?.duration ?? 0), execute: hide)
+      }
+    }
     TwinLayerMotion.set(more.layer!, "opacity", to: showsMore ? 1 : 0, animation: motion)
     TwinLayerMotion.replace(more.layer!, "transform.translation.x", to: showsMore ? 0 : 10, animation: motion)
     more.isEnabled = showsMore
@@ -256,6 +286,7 @@ final class TwinDividerRow: NSView {
       count.isHidden = !collapsed
       if collapsed {
         let pages = FolderDropIn.shownCount(FolderLayout.pages(under: divider).count, of: divider.id, app)
+        countRoll.begin(pages, item: divider.id)
         let words = countText(pages, words: true, dark: dark)
         let gap: CGFloat = divider.name.isEmpty ? 0 : 4
         // `ViewThatFits`: "· N pages" when it fits beside the whole name, else "· N".
@@ -269,6 +300,7 @@ final class TwinDividerRow: NSView {
         let cs = count.intrinsicContentSize
         let x = textX + shownName + (divider.name.isEmpty ? 0 : 4)
         count.frame = CGRect(x: x - 2, y: content.midY - cs.height / 2, width: min(cs.width, max(0, textX + textRoom - x + 4)), height: cs.height)
+        countRoll.place(on: count, size: 11)
       }
       textEnd = textX + shownName + countWidth
     } else {
@@ -287,11 +319,7 @@ final class TwinDividerRow: NSView {
   }
 
   private func countText(_ pages: Int, words: Bool, dark: Bool) -> NSAttributedString {
-    let font = NSFont.systemFont(ofSize: 11)
-    let text = NSMutableAttributedString(string: "· ", attributes: [.font: font, .foregroundColor: NSColor.labelColor.opacity(dark ? 0.45 : 0.35)])
-    text.append(NSAttributedString(string: words ? "\(pages) page\(pages == 1 ? "" : "s")" : "\(pages)",
-                                   attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor]))
-    return text
+    countRoll.text(pages, words: words, size: 11, dark: dark)
   }
 
   private func updateRename(_ renaming: Bool, at frame: CGRect) {

@@ -13,8 +13,11 @@ import DewCore
 ///
 /// The ✓ hovered strikes the name through.
 ///
-/// Not built yet: the drop-in glow and
-/// bounce, the count's roll, the caret's own hover, a folder on another folder's card (`TwinStub`).
+/// The caret takes its own hover (`tabActionStyle(.icon, hovering:)`: primary 8 % behind it, the glyph at full), the
+/// clicks staying the row's. Closed, a page dropped on it goes into its icon (`TwinDropIn`): the icon bounces, the row
+/// glows once and "· N pages" rolls up a step once the page is in (`TwinCountRoll`).
+///
+/// Not built yet: a folder on another folder's card (`TwinStub`).
 @MainActor
 final class TwinFolderRow: NSView {
   /// The pointing hand (`TwinPointer`).
@@ -23,8 +26,11 @@ final class TwinFolderRow: NSView {
   private(set) var folder: PageFolder
   private let fill = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
-  private let caret = TwinStillLayer()
+  private let caret = TwinTabActionButton(symbol: "arrowtriangle.right.fill", managesTransform: false)
   private let icon = TwinFolderIcon()
+  /// The closed folder's drop-in: its icon's anchor, bounce and the row's glow; and its count's roll.
+  private let dropIn = TwinDropIn()
+  private let countRoll = TwinCountRoll()
   private let title = TwinLabel(labelWithString: "")
   private let count = TwinLabel(labelWithString: "")
   private var observation: TwinObservation?
@@ -60,13 +66,16 @@ final class TwinFolderRow: NSView {
     pointer = TwinPointer(on: self)
     wantsLayer = true
     fill.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
-    caret.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(emboss.shadow)
     layer?.addSublayer(fill)
     layer?.addSublayer(emboss.light)
-    layer?.addSublayer(caret)
     layer?.addSublayer(dropOutline.layer)
+    // The caret's box shows its hover; a click on it is the row's (it opens or closes the folder), as is a drag.
+    caret.passesClicks = true
+    addSubview(caret)
     addSubview(icon)
+    dropIn.install(icon: icon, glowBelow: emboss.shadow, in: layer!)
+    countRoll.finished = { [weak self] in self?.needsLayout = true }
     for label in [title, count] {
       label.lineBreakMode = .byTruncatingTail
       label.maximumNumberOfLines = 1
@@ -135,6 +144,11 @@ final class TwinFolderRow: NSView {
   private func observe() {
     setAccessibilityIdentifier("folderRow.\(folder.id.uuidString)")
     E2EViewFramesTwin.tag(self, "folderRow.\(folder.id.uuidString)")
+    for (view, name) in [(caret, "caret"), (icon, "icon")] as [(NSView, String)] {
+      E2EViewFramesTwin.untag(view)
+      E2EViewFramesTwin.tag(view, "folderRow.\(name).\(folder.id.uuidString)")
+    }
+    dropIn.show(folder.id)
     observation?.cancel()
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
@@ -142,6 +156,8 @@ final class TwinFolderRow: NSView {
       _ = self.folder.displayName
       _ = self.folder.icon
       _ = FolderLayout.pages(in: self.folder).count
+      _ = FolderDropIn.shownCount(0, of: self.folder.id, self.app)
+      _ = FolderDropIn.landings(of: self.folder.id, self.app)
       _ = self.hovered
       _ = self.app.palette.accent
       _ = self.app.palette.frameHighlight
@@ -171,7 +187,6 @@ final class TwinFolderRow: NSView {
       self.app.actions.setIcon(icon, for: item)
     })
     let appearance = effectiveAppearance
-    let scale = window?.backingScaleFactor ?? 2
     let palette = app.palette
     let pill = CGRect(x: 0, y: 2, width: bounds.width, height: Metrics.tabPillHeight)
     fill.frame = bounds
@@ -194,25 +209,24 @@ final class TwinFolderRow: NSView {
     // The caret: in the 25 pt column after 5 pt of padding, the inner box 5 pt in from the pill's top and bottom.
     let column = CGRect(x: Metrics.tabPadding, y: pill.minY + Metrics.tabPadding, width: Metrics.leftIconWidth,
                         height: pill.height - 2 * Metrics.tabPadding)
-    if let glyph = TwinSymbols.image("arrowtriangle.right.fill", pointSize: 13, weight: .bold, color: NSColor.labelColor.opacity(0.6),
-                                     appearance: appearance, scale: scale) {
-      caret.contents = glyph.image
-      caret.contentsScale = glyph.scale
-      caret.bounds = CGRect(origin: .zero, size: glyph.size)
-      caret.position = CGPoint(x: column.midX, y: column.midY)
-      caret.opacity = 0.85
+    // Its box (a page caret's 25 × 26 pt) takes the hover: primary 8 % behind it, the glyph from 85 % to full.
+    caret.frame = column
+    do {
       let collapsed = folder.isCollapsed
       let animation = wasCollapsed == nil || wasCollapsed == collapsed ? nil : AnimationPolicy.app(.interactiveSpring())
       wasCollapsed = collapsed
       // Squashed to half its width, then turned (SwiftUI applies the scale inside the rotation).
       let transform = CATransform3DConcat(CATransform3DMakeScale(0.5, 1, 1), CATransform3DMakeRotation(collapsed ? 0 : .pi / 2, 0, 0, 1))
-      TwinLayerMotion.replace(caret, "transform", to: NSValue(caTransform3D: transform), animation: animation)
+      TwinLayerMotion.replace(caret.glyphLayer, "transform", to: NSValue(caTransform3D: transform), animation: animation)
     }
     // The icon, one column right, at the favicons' size + 2.
     let iconColumn = column.offsetBy(dx: Metrics.leftIconWidth + Metrics.tabPadding, dy: 0)
     let side = Metrics.faviconSize + 2
     icon.frame = CGRect(x: iconColumn.midX - side / 2, y: iconColumn.midY - side / 2, width: side, height: side)
     icon.show(icon: folder.icon, fallback: PageFolder.defaultSymbol, tint: palette.accent, open: !folder.isCollapsed)
+    // A page in: the icon's bounce, the row's glow behind its fill.
+    dropIn.update(landings: FolderDropIn.landings(of: folder.id, app), bounce: icon.content, pill: fill.path ?? CGPath(rect: pill, transform: nil),
+                  in: bounds, color: palette.accent, appearance: appearance)
     // ⋯ and ✓ while hovered (sliding in 10 pt and fading), in the pill's 5 pt padding at its end.
     let renaming = app.sidebar.renamingFolderItemID == folder.id
     let showsActions = hovered && !renaming
@@ -253,12 +267,10 @@ final class TwinFolderRow: NSView {
     var countWidth: CGFloat = 0
     if folder.isCollapsed {
       count.isHidden = false
-      let pages = FolderLayout.pages(in: folder).count
-      let dot = NSColor.labelColor.opacity(ColorMath.isDark(appearance) ? 0.45 : 0.35)
-      let text = NSMutableAttributedString(string: "· ", attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: dot])
-      text.append(NSAttributedString(string: "\(pages) page\(pages == 1 ? "" : "s")",
-                                     attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor]))
-      count.attributedStringValue = text
+      // The count from before a page dropped in, until it's in (`FolderDropIn.shownCount`); then it rolls up.
+      let pages = FolderDropIn.shownCount(FolderLayout.pages(in: folder).count, of: folder.id, app)
+      countRoll.begin(pages, item: folder.id)
+      count.attributedStringValue = countRoll.text(pages, words: true, size: 12, dark: ColorMath.isDark(appearance))
       countWidth = count.intrinsicContentSize.width
     } else {
       count.isHidden = true
@@ -273,6 +285,7 @@ final class TwinFolderRow: NSView {
       let cs = count.intrinsicContentSize
       count.frame = CGRect(x: title.frame.maxX - 4 + 5, y: pill.midY - cs.height / 2, width: min(cs.width, max(0, pill.maxX - title.frame.maxX)),
                            height: cs.height)
+      countRoll.place(on: count, size: 12)
     }
   }
 
@@ -359,6 +372,8 @@ final class TwinFolderRow: NSView {
 final class TwinFolderIcon: NSView {
   private let outline = TwinStillShapeLayer()
   private let glyph = TwinStillLayer()
+  /// The drawing, scaled about the icon's middle by a drop-in's bounce (`TwinDropIn`).
+  let content = TwinStillLayer()
 
   override init(frame: NSRect) {
     let launchTally = TwinLaunchTally.begin()
@@ -369,7 +384,8 @@ final class TwinFolderIcon: NSView {
     outline.lineWidth = 1.3
     outline.lineCap = .round
     outline.lineJoin = .round
-    for l in [outline, glyph] as [CALayer] { l.actions = ["path": NSNull(), "contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull()]; layer?.addSublayer(l) }
+    layer?.addSublayer(content)
+    for l in [outline, glyph] as [CALayer] { l.actions = ["path": NSNull(), "contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "strokeColor": NSNull()]; content.addSublayer(l) }
   }
 
   @available(*, unavailable)
@@ -382,6 +398,7 @@ final class TwinFolderIcon: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let size = bounds.width
     let ink = tint ?? .secondaryLabelColor
+    content.frame = bounds
     if let icon, IconTextKind.isSingleEmoji(icon) {
       outline.isHidden = true
       if let drawn = TwinIconGlyph.draw(.symbol(icon), .init(color: nil, fontSize: size - 1, size: size, height: size),
@@ -684,14 +701,17 @@ extension TwinFolderRow: NSTextFieldDelegate {
 /// A row's icon button (DesignSystem/ButtonStyles.swift's `tabActionStyle(.icon)`): 13 pt bold, primary at 60 %, at 85 %
 /// until hovered; hovered, on primary 8 % (r6), easing over 0.1 s.
 @MainActor
-final class TwinTabActionButton: NSView {
+class TwinTabActionButton: NSView {
   var action: (() -> Void)?
   var onHover: ((Bool) -> Void)?
   /// Off: the arrow instead of the pointing hand (`TwinPointer.button`).
   var isEnabled = true { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
 
   /// Out of the accessibility tree while it isn't drawn, as SwiftUI leaves a view at opacity 0 out.
-  override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
+  override func isAccessibilityElement() -> Bool { !passesClicks && super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
+  /// Only its look (`tabActionStyle` on a row's own image, as a folder's caret): it shows the hover, the row under it
+  /// takes the clicks, the drags and the pointer.
+  var passesClicks = false
   /// Shown hovered whatever the pointer does (a list it opened is up).
   var forcedHover = false { didSet { if forcedHover != oldValue { setHover(hovering) } } }
   /// A mini-window header button's press (`MiniWindowActionButtonStyle`): the glyph shrinks to this while held and
@@ -701,10 +721,10 @@ final class TwinTabActionButton: NSView {
   private let symbol: String
   private let rotation: CGFloat
   private let managesTransform: Bool
-  private let glyph = TwinStillLayer()
+  let glyph = TwinStillLayer()
   /// The glyph, for a row that turns it itself (a caret).
   var glyphLayer: TwinStillLayer { glyph }
-  private var hovering = false
+  private(set) var hovering = false
   private var tracking: NSTrackingArea?
 
   /// The glyph's size (`.font(.system(size:, weight: .bold))` on the label; 13 pt by the style).
@@ -733,7 +753,7 @@ final class TwinTabActionButton: NSView {
   }
 
   /// Holds the glyph: its press scale, apart from the glyph's own turn or mirror.
-  private let pressLayer = TwinStillLayer()
+  let pressLayer = TwinStillLayer()
   /// The glyph mirrored left to right (`scaleEffect(x: -1)`: the pop-in icon).
   var mirrored = false { didSet { if mirrored != oldValue { needsLayout = true } } }
 
@@ -741,7 +761,7 @@ final class TwinTabActionButton: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
-  override func hitTest(_ point: NSPoint) -> NSView? { isEnabled ? super.hitTest(point) : nil }
+  override func hitTest(_ point: NSPoint) -> NSView? { isEnabled && !passesClicks ? super.hitTest(point) : nil }
 
   /// Its glyph and hover fill are resolved for the appearance: drawn again when it changes (a row used to lay all its
   /// buttons out on every layout of its own for this, five buttons a row many times a second while a page runs, in a
@@ -772,18 +792,26 @@ final class TwinTabActionButton: NSView {
     // box, the caret and the way back are hidden): their glyphs were most of the 231 symbol renders in the window's first
     // layout (launch tally, 21 ms). A size, or being shown, lays it out again.
     guard bounds.width > 0, bounds.height > 0, !isHiddenOrHasHiddenAncestor else { return }
+    pressLayer.bounds = bounds
+    pressLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+    drawGlyph(lit: lit, appearance: appearance, hoverMotion: hoverMotion)
+  }
+
+  /// The glyph, at 85 % until hovered (a button with a face of its own draws it itself: the lock).
+  func drawGlyph(lit: Bool, appearance: NSAppearance, hoverMotion: Animation?) {
     if let image = TwinSymbols.image(shownSymbol, pointSize: pointSize, weight: .bold, color: NSColor.labelColor.opacity(0.6), appearance: appearance,
                                      scale: window?.backingScaleFactor ?? 2) {
       glyph.contents = image.image
       glyph.contentsScale = image.scale
       glyph.bounds = CGRect(origin: .zero, size: image.size)
-      pressLayer.bounds = bounds
-      pressLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
       glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
       if managesTransform { glyph.setAffineTransform(CGAffineTransform(rotationAngle: rotation).scaledBy(x: mirrored ? -1 : 1, y: 1)) }
       TwinLayerMotion.set(glyph, "opacity", to: lit ? 1 : 0.85, animation: hoverMotion)
     }
   }
+
+  /// Shown unhovered with the pointer still on it (`hovered = false` in a button's action), until it leaves and comes back.
+  func resetHover() { setHover(false) }
 
   override func updateTrackingAreas() {
     let launchTally = TwinLaunchTally.begin()

@@ -22,6 +22,10 @@ import DewCore
 ///
 /// Renaming, Save (or Cancel while nothing changed) at the end. On the active row, resting on a page without its own
 /// name: "double-click to rename" under the title (caption, the accent), shimmering four times.
+///
+/// The slot's faces change as a card turning (`simplePivotY`, `TwinPivotY`): the face before turns away about its vertical
+/// middle, then the next turns in (select mode's box the other way, as the rename's and the grip's faces); the caret just
+/// comes and goes. The lock flips between its outline and filled faces (`TwinLockToggle`).
 @MainActor
 final class TwinTabRow: NSView {
   /// The pointing hand (`TwinPointer`).
@@ -57,7 +61,7 @@ final class TwinTabRow: NSView {
   private let lock = TwinStillLayer()
   // MARK: The hover's actions (`TabRowView.actions`): ⋯, the lock, ✓, the speaker, the way back from a mini-window.
   private let moreButton = TwinTabActionButton(symbol: "ellipsis", rotation: -.pi / 2)
-  private let lockButton = TwinTabActionButton(symbol: "lock.fill")
+  private let lockButton = TwinLockToggle()
   private let doneButton = TwinTabActionButton(symbol: "checkmark")
   private let audioButton = TwinTabActionButton(symbol: "speaker.wave.2.fill")
   private let miniButton = TwinTabActionButton(symbol: "pip")
@@ -81,6 +85,14 @@ final class TwinTabRow: NSView {
   private let count = TwinLabel(labelWithString: "")
   private var slotTips: [TwinToolTip] = []
   private var caretOpen: Bool?
+  /// The face the slot shows, and the one turning away from it (`flipSlot`).
+  private var shownFace: SlotFace?
+  private var leavingFace: SlotFace?
+  private var leavingWork: DispatchWorkItem?
+  /// The grip's place (`e2eFrame("tabRow.grip.<id>")`): its dots are a layer.
+  private let gripProbe = TwinClickThroughView()
+  /// Gone actions hide once faded (they're out of E2E's frames and the accessibility tree then).
+  private var actionHides: [ObjectIdentifier: DispatchWorkItem] = [:]
   // MARK: Rename's Save / Cancel and the nudge
   private let save = TwinRenameButton()
   private let nudge = TwinLabel(labelWithString: "double-click to rename")
@@ -133,6 +145,7 @@ final class TwinTabRow: NSView {
     favicon.tab = tab
     setAccessibilityIdentifier("tabRow.\(tab.id.uuidString)")
     setUpActions()
+    tagActions()
     observe()
   }
 
@@ -150,6 +163,8 @@ final class TwinTabRow: NSView {
     slotGlyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
     slotGlyph.isHidden = true
     layer?.addSublayer(slotGlyph)
+    gripProbe.isHidden = true
+    addSubview(gripProbe)
     count.font = .systemFont(ofSize: 12)
     count.textColor = .secondaryLabelColor
     count.isHidden = true
@@ -187,6 +202,8 @@ final class TwinTabRow: NSView {
     lockButton.setAccessibilityIdentifier("tabRow.lock")
     lockButton.action = { [weak self] in
       guard let self else { return }
+      // `hovered = false`: the lock shows its rest until the pointer leaves it and comes back.
+      self.lockButton.resetHover()
       self.lockHovered = false
       self.app.actions.toggleLock(self.tab)
     }
@@ -286,7 +303,7 @@ final class TwinTabRow: NSView {
   private func layoutActions(pillRect: CGRect) -> CGFloat {
     let renaming = isRenaming
     let long = isLongHovered && hovered
-    lockButton.shownSymbol = tab.locked ? "lock.fill" : lockHovered ? "lock" : "lock.open"
+    lockButton.isOn = tab.locked
     audioButton.shownSymbol = tab.liveState.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill"
     audioButton.setAccessibilityLabel(tab.liveState.isMuted ? "Unmute page" : "Mute page")
     miniButton.shownSymbol = miniHovered ? "pip.exit" : "pip"
@@ -311,10 +328,22 @@ final class TwinTabRow: NSView {
       button.isEnabled = shown
       if was != shown {
         shownActions[id] = shown
+        actionHides[id]?.cancel()
+        actionHides[id] = nil
         button.isHidden = false
         let animation = was == nil ? nil : motion
         TwinLayerMotion.set(button.layer!, "opacity", to: shown ? 1 : 0, animation: animation)
         TwinLayerMotion.replace(button.layer!, "transform.translation.x", to: shown ? 0 : 10, animation: animation)
+        if !shown {
+          // Gone once faded, as SwiftUI removes it after its transition.
+          let hide = DispatchWorkItem { [weak self, weak button] in
+            guard let self, let button, self.shownActions[id] == false else { return }
+            button.isHidden = true
+            self.actionHides[id] = nil
+          }
+          actionHides[id] = hide
+          DispatchQueue.main.asyncAfter(deadline: .now() + (AnimationPolicy.app(animation)?.duration ?? 0), execute: hide)
+        }
       }
     }
     // The lock at half on a row that isn't active (`LockToggle`'s opacity), easing 0.1 s.
@@ -386,7 +415,19 @@ final class TwinTabRow: NSView {
     hoveringDone = false
     lockHovered = false
     miniHovered = false
+    // Another page: its slot shows its face at once.
+    endLeaving()
+    shownFace = nil
+    tagActions()
     observe()
+  }
+
+  /// Today's E2E frames for the hover's actions (`e2eFrame("tabRow.<action>.<id>")`).
+  private func tagActions() {
+    for (view, name) in [(moreButton, "options"), (lockButton, "lock"), (doneButton, "done"), (gripProbe, "grip")] as [(NSView, String)] {
+      E2EViewFramesTwin.untag(view)
+      E2EViewFramesTwin.tag(view, "tabRow.\(name).\(tab.id.uuidString)")
+    }
   }
 
   private func observe() {
@@ -625,7 +666,11 @@ final class TwinTabRow: NSView {
     favicon.frame = CGRect(x: slot.midX - 7.5, y: slot.midY - 7.5, width: 15, height: 15)
     layoutFaviconLook()
     layoutRenameIcon(slot: slot, appearance: appearance)
-    if !dragged { layoutSlot(slot, appearance: appearance) } else { [caretButton, backButton, selectButton].forEach { $0.isHidden = true }; slotGlyph.isHidden = true }
+    var face: SlotFace?
+    if !dragged { face = layoutSlot(slot, appearance: appearance) } else { [caretButton, backButton, selectButton].forEach { $0.isHidden = true }; slotGlyph.isHidden = true }
+    gripProbe.isHidden = face != .grip
+    gripProbe.frame = CGRect(x: slot.midX - 7.5, y: slot.minY, width: 15, height: slot.height)
+    flipSlot(to: face)
     layoutSubTabDots(appearance: appearance)
     lock.isHidden = true  // the lock is the hover's button now (`LockToggle`)
     trackLongHover()
@@ -786,7 +831,7 @@ final class TwinTabRow: NSView {
 
   /// The icon slot's face (`iconSlot`): the favicon gives way to select mode's box, the caret, the way back to the locked
   /// page, the grip's dots or a report's emoji. The rename's icon (`layoutRenameIcon`) wins over all of them.
-  private func layoutSlot(_ slot: CGRect, appearance: NSAppearance) {
+  private func layoutSlot(_ slot: CGRect, appearance: NSAppearance) -> SlotFace {
     let box = CGRect(x: slot.minX, y: slot.minY + Metrics.tabPadding, width: slot.width, height: slot.height - 2 * Metrics.tabPadding)
     let selectMode = tab.workspace?.isSelectMode == true
     let visibleChildren = tab.childTabs.contains { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }
@@ -844,6 +889,73 @@ final class TwinTabRow: NSView {
     }
     let faceShown = !selectButton.isHidden || !caretButton.isHidden || showsBack || grip || emoji != nil
     if !renaming { favicon.isHidden = faceShown }
+    if renaming { return .rename }
+    if selectMode { return .select }
+    if showsCaret { return .caret }
+    if showsBack { return .back }
+    if grip { return .grip }
+    return emoji != nil ? .emoji : .favicon
+  }
+
+  // MARK: The slot's flip (`simplePivotY`)
+
+  /// What the icon slot shows (`iconSlot`, `TabRowIcon`).
+  private enum SlotFace: Equatable { case select, caret, rename, back, grip, emoji, favicon }
+
+  private func faceLayer(_ face: SlotFace) -> CALayer? {
+    switch face {
+    case .select: return selectButton.layer
+    case .caret: return nil
+    case .rename: return renameIcon
+    case .back: return backButton.layer
+    case .grip, .emoji: return slotGlyph
+    case .favicon: return favicon.layer
+    }
+  }
+
+  /// The slot's new face: the one before turns away (0.1 s) while still shown, then this one turns in. TabRowIcon's
+  /// faces turn the other way while renaming or on the grip (`reversed: isRenaming || hoveringLeftHalf`), select mode's box
+  /// always; the caret doesn't turn. None on a row's first face, a page handed to the cell, or with animations off.
+  private func flipSlot(to face: SlotFace?) {
+    defer { showLeavingFace() }
+    guard face != shownFace else { return }
+    let old = shownFace
+    shownFace = face
+    endLeaving()
+    guard let old, let face, AnimationPolicy.app.enabled else { return }
+    let iconReversed = isRenaming || (hovered && tab.liveState.sidebarHover == .grip)
+    func reversed(_ f: SlotFace) -> Bool { f == .select ? true : iconReversed }
+    let sameLayer = [SlotFace.grip, .emoji].contains(old) && [SlotFace.grip, .emoji].contains(face)
+    if !sameLayer, let layer = faceLayer(old) {
+      leavingFace = old
+      TwinPivotY.goOut(layer, reversed: reversed(old))
+      let work = DispatchWorkItem { [weak self] in
+        self?.endLeaving()
+        self?.needsLayout = true
+      }
+      leavingWork = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + TwinPivotY.time, execute: work)
+    }
+    if let layer = faceLayer(face) { TwinPivotY.comeIn(layer, reversed: reversed(face)) }
+  }
+
+  /// The face turning away stays drawn until it's edge-on.
+  private func showLeavingFace() {
+    switch leavingFace {
+    case .select?: selectButton.isHidden = false
+    case .back?: backButton.isHidden = false
+    case .rename?: renameIcon.isHidden = false
+    case .grip?, .emoji?: slotGlyph.isHidden = false
+    case .favicon?: favicon.isHidden = false
+    case .caret?, nil: break
+    }
+  }
+
+  private func endLeaving() {
+    leavingWork?.cancel()
+    leavingWork = nil
+    if let leavingFace, let layer = faceLayer(leavingFace) { TwinPivotY.stop(layer) }
+    leavingFace = nil
   }
 
   /// `showRenameNudge`: hovered past 0.3 s on the active row, unlocked, not renaming, a page without its own name. The

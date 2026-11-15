@@ -7,7 +7,6 @@ extension UISuites {
   func addTweaksTests(_ s: E2ESuite) {}
   func addAgentTests(_ s: E2ESuite) {}
   func addMiniWindowReturnTests(_ s: E2ESuite) {}
-  func addSidebarFolderTests(_ s: E2ESuite) {}
   func addAgentCursorTests(_ s: E2ESuite) {}
   func addAgentPointTests(_ s: E2ESuite) {}
   func addAirTrafficTests(_ s: E2ESuite) {}
@@ -36,7 +35,6 @@ extension UISuites {
   func addSideSectionTests(_ s: E2ESuite) {}
   func addSidebarAnimationTests(_ s: E2ESuite) {}
   func addSidebarBottomTests(_ s: E2ESuite) {}
-  func addSidebarHoverTests(_ s: E2ESuite) {}
   func addSiteDeviceMoveTests(_ s: E2ESuite) {}
   func addSiteDeviceTests(_ s: E2ESuite) {}
   func addQuickWorkspaceTests(_ s: E2ESuite) {}
