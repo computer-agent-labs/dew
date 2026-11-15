@@ -172,7 +172,8 @@ extension UISuites {
       }
       await ctx.sleep(0.5)
       try ctx.require(page.liveState.displayedLoadProgress < 1, "the selected pill shows the load",
-                      "\(page.liveState.displayedLoadProgress): \(page.liveState.loadState), main content in \(page.liveState.mainContentLoadedAt != nil)")
+                      "\(page.liveState.displayedLoadProgress): loading \(page.liveState.loadState.isLoading) at \(page.liveState.loadState.progress), "
+                      + "main content in \(page.liveState.mainContentLoadedAt != nil)")
 
       TabRowCounters.rows = [:]
       TabRowCounters.backgrounds = [:]
