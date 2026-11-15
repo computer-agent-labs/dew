@@ -627,8 +627,12 @@ final class DragController {
 
   // MARK: Drop
 
+  /// When the last drag was released (E2E: the drop's rows come in the release's turn, `TabListController.dragEnded`).
+  private(set) var releaseTime: CFTimeInterval = 0
+
   func handleMouseUp(_ event: NSEvent) {
     FolderDropIn.mark("mouse up")
+    releaseTime = CACurrentMediaTime()
     if event.window != nil { handleDragged(event) }
     let state = signposter.beginInterval("dropCommit")
     defer { signposter.endInterval("dropCommit", state) }
@@ -767,6 +771,8 @@ final class DragController {
     if app.sidebar.appletDrag != nil { app.sidebar.appletDrag = nil }
     if app.layout.isDraggingSidebarItem { app.layout.isDraggingSidebarItem = false }
     app.refreshDisplayedTabs()
+    // The list's rows for the drop (or the cancel) don't wait for a frame: they come before the run loop goes on.
+    tabList?.dragEnded()
   }
 
   // MARK: Preview panel

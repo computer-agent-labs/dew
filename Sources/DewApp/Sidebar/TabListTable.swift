@@ -475,6 +475,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private var generation = 0
   private var rebuildScheduled = false
   private var builtDuringDrag = false
+  /// A page drag's row passes, one per display frame at most (`DragFrameGate`).
+  let dragFrames = DragFrameGate()
   private let signposter = OSSignposter(subsystem: "com.dewbrowser.macos", category: "sidebar")
   /// Perf instrumentation: durations (ms) of row rebuild+apply passes.
   var recordTimings = false
@@ -579,6 +581,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     base = nil
     container = nil
     stopped = true
+    dragFrames.stop()
     // Not during the update that takes the list down.
     DispatchQueue.main.async { [app] in MainActor.assumeIsolated { app.sidebar.hover.clear() } }
   }
@@ -652,11 +655,14 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // Drop: the projection already showed the final order, so the drag-only rows (section headers, empty drop areas)
     // go away without a fade (a fading drop area overlapped the rows sliding up into its place).
     let dragging = app.sidebar.tabDrag != nil
+    // Until the display's next frame, a drag's later passes wait (`scheduleRebuild`); once the drag is over, none does.
+    if dragging { dragFrames.didPass(on: container) } else { dragFrames.stop() }
     let dragJustEnded = builtDuringDrag && !dragging
     let dragStarted = dragging && !builtDuringDrag
     let pickedUp = dragStarted ? pickedUpRow() : nil
     let dropTops = dragJustEnded && animated && app.preferences.enableAnimations ? mainRowTops() : nil
     builtDuringDrag = dragging
+    if dragJustEnded { dropPassAfterRelease = CACurrentMediaTime() - app.dragController.releaseTime }
     let update: RowUpdate = !animated ? .reload : dragJustEnded ? .snap : .animated
     let pinnedRowTops = container?.pinnedRowTops
     apply(newRows, update: update)
@@ -681,9 +687,31 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     rebuild(animated: true)
   }
 
+  /// A row pass is waiting to run.
+  var hasPendingRebuild: Bool { rebuildScheduled }
+  /// Seconds from the last drag's release to the pass that made its rows (E2E: within the release's frame).
+  private(set) var dropPassAfterRelease: CFTimeInterval?
+
+  /// The drag is over (a drop, or a cancel): a row pass waiting for the display's next frame doesn't wait any longer.
+  /// It runs right after the release's event is handled, ahead of the run loop's next timers, display ticks and commit,
+  /// so no frame shows the drag's rows after the release. Not inside the event: the row
+  /// the drag started on still gets its mouse-up as it was (the old pass ran after it too).
+  func dragEnded() {
+    guard !SidebarDragFixes.rebuildsEverySlot else { return }
+    dragFrames.stop()
+    guard rebuildScheduled else { return }
+    RunLoop.main.perform(inModes: [.common]) { [weak self] in
+      MainActor.assumeIsolated { self?.flushPendingRebuild() }
+    }
+  }
+
   private func scheduleRebuild() {
     guard !rebuildScheduled else { return }
     rebuildScheduled = true
+    // During a page drag, one pass per display frame: a pointer faster than the display (and the edge scroll's ticks on
+    // top) crossed several slots a frame, and every slot made the rows again though only the last was seen. The first
+    // pass of a frame runs at the end of the turn as before; a later one runs on the next frame's tick.
+    if app.sidebar.tabDrag != nil, dragFrames.holds({ [weak self] in self?.flushPendingRebuild() }) { return }
     DispatchQueue.main.async { [weak self] in
       MainActor.assumeIsolated {
         guard let self, self.rebuildScheduled else { return }
@@ -1899,6 +1927,70 @@ enum SidebarSwitchFixes {
   }()
   static var reusesCells: Bool { !off.contains("reuse") }
   static var scrollsFirst: Bool { !off.contains("scroll") }
+}
+
+/// The drag's speed changes, each with a kill switch read at launch (the ladder: a switch on turns every later
+/// change of the lane off too). `DEW_DRAG_REBUILD_EVERY_SLOT=1`: the list makes its rows again for every slot a page
+/// drag crosses, as before (`DragFrameGate`), and the drop's rows come at the end of the turn as before.
+enum SidebarDragFixes {
+  private static func on(_ name: String) -> Bool { ProcessInfo.processInfo.environment[name] == "1" }
+  static let rebuildsEverySlot = on("DEW_DRAG_REBUILD_EVERY_SLOT")
+}
+
+/// A page drag's row passes, one per display frame at most (`TabListController.scheduleRebuild`). After a pass, until
+/// the display's next frame begins, a pass waits for that frame's tick and runs there; the first pass of a frame isn't
+/// held. The link ticks only while passes come: after a quiet frame it rests, and the next pass, a frame having begun,
+/// runs at once. Rows that only moved still take the `.moves` path, not `NSTableView.moveRow`: it keeps the table's size
+/// and gives the changed row views their new rows, where `moveRow` resized the table three times per move (`plan`).
+@MainActor
+final class DragFrameGate: NSObject {
+  private var link: CADisplayLink?
+  /// A frame began since the last pass: the next one runs at once.
+  private var frameBegan = true
+  private var waiting: (@MainActor () -> Void)?
+  /// Passes that waited for the next frame (perf, E2E).
+  private(set) var heldPasses = 0
+
+  /// Whether `pass` waits for the display's next frame; it then runs on that frame's tick.
+  func holds(_ pass: @escaping @MainActor () -> Void) -> Bool {
+    guard !SidebarDragFixes.rebuildsEverySlot, !frameBegan, let link else { return false }
+    waiting = pass
+    heldPasses += 1
+    link.isPaused = false
+    return true
+  }
+
+  /// A pass ran during a drag: until the display's next frame begins, a later one waits. No window, no link: none waits.
+  func didPass(on view: NSView?) {
+    guard !SidebarDragFixes.rebuildsEverySlot else { return }
+    if link == nil {
+      guard let view, view.window != nil else { return }
+      // On the display's frames, in every run loop mode (the button is held: AppKit may be tracking the mouse).
+      let link = view.displayLink(target: self, selector: #selector(tick(_:)))
+      link.add(to: .main, forMode: .common)
+      self.link = link
+    }
+    frameBegan = false
+    link?.isPaused = false
+  }
+
+  /// The drag is over: nothing waits any longer (the caller runs what did), and the link goes.
+  func stop() {
+    waiting = nil
+    frameBegan = true
+    link?.invalidate()
+    link = nil
+  }
+
+  @objc private func tick(_ link: CADisplayLink) {
+    frameBegan = true
+    if let pass = waiting {
+      waiting = nil
+      pass()
+    } else {
+      link.isPaused = true
+    }
+  }
 }
 
 /// Perf counters (read by `UIPerf`): row layouts and row-view configurations.
