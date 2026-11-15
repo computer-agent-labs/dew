@@ -633,8 +633,9 @@ final class MainWindow: NSWindow {
   /// The root's layout passes up to the window's first frame, with the size each ran at and its time (E2E: one pass, at
   /// the frame it opens at; `MainWindowController.init`). The frame comes first and the content after, so nothing lays
   /// the root out before the window is ordered in: its first pass is in the display of the turn it is ordered in. Passes
-  /// are counted until that turn's Core Animation commit (2,000,000) is done; ordered in inside a pass's waiting callouts,
-  /// the next pass's commit ends the count (one pass more, never one fewer).
+  /// are counted until that turn's Core Animation commit (2,000,000) is done. Ordered in inside a pass's waiting callouts
+  /// (no caller does: the first window shows in `didFinishLaunching`, others from events or tasks), the next pass's commit
+  /// would end the count, taking in that frame too.
   private(set) var rootLayoutsToFirstFrame: [(size: CGSize, ms: Double)] = []
   /// The turn the window was first ordered in has committed its frame (E2E waits for it).
   private(set) var firstFrameCommitted = false
@@ -648,7 +649,7 @@ final class MainWindow: NSWindow {
 
   override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
     super.order(place, relativeTo: otherWin)
-    if place != .out { armFirstFrameEnd() }
+    if place != .out, isVisible { armFirstFrameEnd() }
   }
 
   private func armFirstFrameEnd() {
