@@ -255,6 +255,10 @@ public struct AppDatabase: Sendable {
       }
       try db.create(index: "bookmark_on_parentId_sortKey", on: "bookmark", columns: ["parentId", "sortKey"], options: [.ifNotExists])
     }
+    // An imported bookmark's or folder's id in its browser (`ShelfItem.sourceID`): re-imports match on it first.
+    m.registerMigration("v13-bookmark-source-id", foreignKeyChecks: .immediate) { db in
+      try db.alter(table: "bookmark") { t in t.add(column: "sourceId", .text) }
+    }
     return m
   }
 

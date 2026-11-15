@@ -68,10 +68,15 @@ public final class BrowserLibrary {
   /// `shelfItems` by folder, in order (`BrowserLibrary+Shelves.swift`): built when first asked for, then kept up to date
   /// item by item (`storeShelfItem`).
   @ObservationIgnored var shelfIndexCache: [String: [ShelfItem]]?
-  /// Bumped by every change to Shelves: what's derived from them (`shelvedPagesInOrder`, Lazy Search's ★ candidates)
-  /// is rebuilt only when it moved.
+  /// Shelves' page ids by address (`ShelfItem.addressKey`), built when first asked for and then kept up to date like
+  /// `shelfIndexCache`, so placing a page doesn't read all 20k.
+  @ObservationIgnored var shelfAddressCache: [String: [String]]?
+  /// Bumped by every change to Shelves: what's derived from them (Lazy Search's ★ index) is rebuilt only when it moved.
   @ObservationIgnored public internal(set) var shelvesVersion = 0
-  @ObservationIgnored var shelvedPagesCache: (version: Int, pages: [ShelvedPage])?
+  /// Called after Shelves change (an edit, an import, a restore), at most once a run loop turn: the app rebuilds Lazy
+  /// Search's ★ index off the main thread then (`LazySearchSnapshot.prewarmShelves`).
+  @ObservationIgnored public var onShelvesChange: (() -> Void)?
+  @ObservationIgnored var shelvesChangePending = false
   /// "Turn off all tweaks": none runs, whatever its own switch. Kept with the library's settings, so it reaches every Mac
   /// (a tweak that breaks a page there breaks it on the others too).
   public var tweaksOff = false {

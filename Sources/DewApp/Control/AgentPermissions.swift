@@ -45,8 +45,9 @@ final class AgentQuestion: AgentAsk {
   }
 
   /// Whether an answer may outlive the question ("For this session", "Always", a remembered "Don't allow"): not for a
-  /// caller with no lasting process (`AgentIdentity.SessionKind.none`), nor a page whose site can't be told.
-  var allowsLastingAnswers: Bool { agent.sessionKind != .none && site != AgentSite.unloadedPage }
+  /// caller with no lasting process (`AgentIdentity.SessionKind.none`), nor an app updated on disk since it opened, whose
+  /// signature can't be checked (`CodeSigner.changed`), nor a page whose site can't be told.
+  var allowsLastingAnswers: Bool { agent.sessionKind != .none && !agent.isUpdatedApp && site != AgentSite.unloadedPage }
 
   /// Whether the person may allow the agent on every site from this question: where an answer may last, and only for
   /// "For this session" and "Always" (`AgentPermissionModalView`). Never for a site's tools.
@@ -165,7 +166,7 @@ final class AgentPermissions {
     let everySite = everySite && question.allowsEverySite && (answer == .session || answer == .always)
     func grant(_ scope: AgentGrant.Scope, allowed: Bool = true) {
       store.record(AgentGrant(agentKey: agent.key, agentName: agent.name, site: question.site, scope: scope, allowed: allowed,
-                              kind: question.kind, everySite: everySite, title: question.title),
+                              kind: question.kind, everySite: everySite, title: question.title, signer: agent.signer),
                    session: agent.session)
     }
     // A caller with no lasting process (`AgentIdentity.SessionKind.none`) gets no answer that outlives this question.

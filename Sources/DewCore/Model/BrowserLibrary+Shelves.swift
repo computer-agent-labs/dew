@@ -3,7 +3,7 @@ import Foundation
 /// Shelves in the library (`ShelfItem`). Every change goes through these, so each is logged
 /// (`ModelChangeLog.touchBookmark`) and written with the next flush.
 extension BrowserLibrary {
-  private static let topLevel = ""
+  private static let topLevel = ShelfTree.topLevel
 
   /// Children by parent id (`topLevel` for the shelves), in order. Built when first asked for; changes keep it up to date
   /// (`storeShelfItem`), so a save among 20k bookmarks doesn't sort them all again.
@@ -11,14 +11,12 @@ extension BrowserLibrary {
     // Read through `shelfItems` every time: a view showing the index then follows its changes (the cache isn't observed).
     _ = shelfItems.isEmpty
     if let shelfIndexCache { return shelfIndexCache }
-    var index: [String: [ShelfItem]] = [:]
-    for item in shelfItems.values { index[item.parentID ?? Self.topLevel, default: []].append(item) }
-    for key in index.keys { index[key]?.sort(by: Self.shelfOrder) }
+    let index = ShelfTree.index(shelfItems)
     shelfIndexCache = index
     return index
   }
 
-  nonisolated static func shelfOrder(_ a: ShelfItem, _ b: ShelfItem) -> Bool { (a.sortKey, a.id) < (b.sortKey, b.id) }
+  nonisolated static func shelfOrder(_ a: ShelfItem, _ b: ShelfItem) -> Bool { ShelfTree.order(a, b) }
 
   // MARK: Reading
 
@@ -31,10 +29,13 @@ extension BrowserLibrary {
   public var unsortedShelf: ShelfItem? { shelfItems[ShelfItem.unsortedID] }
 
   /// The shelves after Unsorted, in order.
-  public var shelves: [ShelfItem] { shelfChildren(of: nil).filter { $0.isShelf && !$0.isUnsorted } }
+  public var shelves: [ShelfItem] { shelfTree.shelves }
 
   /// Unsorted's pages, newest first.
-  public var unsortedPages: [ShelfItem] { shelfChildren(of: ShelfItem.unsortedID).filter(\.isPage) }
+  public var unsortedPages: [ShelfItem] { shelfTree.unsortedPages }
+
+  /// Shelves as one value, for the walks over the tree (`ShelfTree`).
+  var shelfTree: ShelfTree { ShelfTree(items: shelfItems, children: shelfIndex) }
 
   /// The shelf `id` is on (itself for a shelf).
   public func shelf(containing id: String) -> ShelfItem? {
@@ -47,10 +48,19 @@ extension BrowserLibrary {
     return current?.isShelf == true ? current : nil
   }
 
+  /// Page ids by address. Like `shelfIndex`, read through `shelfItems` so views follow it.
+  private var shelfAddressIndex: [String: [String]] {
+    _ = shelfItems.isEmpty
+    if let shelfAddressCache { return shelfAddressCache }
+    var index: [String: [String]] = [:]
+    for item in shelfItems.values where item.isPage { if let url = item.url { index[ShelfItem.addressKey(url), default: []].append(item.id) } }
+    shelfAddressCache = index
+    return index
+  }
+
   /// The pages anywhere on Shelves with `url`'s address (`ShelfItem.addressKey`), Unsorted's first.
   public func shelvedPages(for url: URL) -> [ShelfItem] {
-    let key = ShelfItem.addressKey(url)
-    return shelfItems.values.filter { $0.isPage && $0.url.map(ShelfItem.addressKey) == key }
+    (shelfAddressIndex[ShelfItem.addressKey(url)] ?? []).compactMap { shelfItems[$0] }
       .sorted { ($0.parentID == ShelfItem.unsortedID ? 0 : 1, $0.sortKey, $0.id) < ($1.parentID == ShelfItem.unsortedID ? 0 : 1, $1.sortKey, $1.id) }
   }
 
@@ -63,70 +73,17 @@ extension BrowserLibrary {
 
   /// A shelf card's rows: its loose pages, then each folder with pages of its own under a divider, in tree order
   /// (`ShelfSection`).
-  public func shelfSections(_ shelfID: String) -> [ShelfSection] {
-    var sections: [ShelfSection] = []
-    let loose = shelfChildren(of: shelfID).filter(\.isPage)
-    if !loose.isEmpty { sections.append(ShelfSection(id: shelfID, path: [], pages: loose)) }
-    func walk(_ folder: ShelfItem, path: [String], depth: Int) {
-      guard depth < ShelfItem.maxDepth else { return }
-      let path = path + [Self.folderName(folder)]
-      let children = shelfChildren(of: folder.id)
-      let pages = children.filter(\.isPage)
-      if !pages.isEmpty { sections.append(ShelfSection(id: folder.id, path: path, pages: pages)) }
-      for sub in children where sub.kind == .folder { walk(sub, path: path, depth: depth + 1) }
-    }
-    for folder in shelfChildren(of: shelfID) where folder.kind == .folder { walk(folder, path: [], depth: 0) }
-    return sections
-  }
+  public func shelfSections(_ shelfID: String) -> [ShelfSection] { shelfTree.sections(shelfID) }
 
-  nonisolated static func folderName(_ folder: ShelfItem) -> String {
-    let name = folder.title.trimmingCharacters(in: .whitespacesAndNewlines)
-    return name.isEmpty ? "Untitled" : name
-  }
+  nonisolated static func folderName(_ folder: ShelfItem) -> String { ShelfTree.folderName(folder) }
 
-  /// Every page on Shelves in the cards' order: Unsorted's (newest first), then each shelf's sections. Kept until
-  /// Shelves change (`shelvesVersion`), so Lazy Search reads 20k bookmarks once, not at every ⌘K.
-  public var shelvedPagesInOrder: [ShelvedPage] {
-    _ = shelfItems.isEmpty
-    if let cached = shelvedPagesCache, cached.version == shelvesVersion { return cached.pages }
-    var pages: [ShelvedPage] = []
-    let unsorted = [ShelfItem.unsortedTitle]
-    for page in unsortedPages { pages.append(ShelvedPage(page: page, path: unsorted, placeIDs: [ShelfItem.unsortedID])) }
-    for shelf in shelves {
-      let shelfName = Self.folderName(shelf)
-      for section in shelfSections(shelf.id) {
-        var ids: [String] = []
-        var current = shelfItems[section.id]
-        while let item = current, ids.count < 64 {
-          ids.insert(item.id, at: 0)
-          current = item.parentID.flatMap { shelfItems[$0] }
-        }
-        for page in section.pages { pages.append(ShelvedPage(page: page, path: [shelfName] + section.path, placeIDs: ids)) }
-      }
-    }
-    shelvedPagesCache = (shelvesVersion, pages)
-    return pages
-  }
+  /// Every page on Shelves in the cards' order: Unsorted's (newest first), then each shelf's sections. A walk over the
+  /// tree each time: Lazy Search keeps what it builds from it by `shelvesVersion`, and walks a copy off the main actor
+  /// (`LazySearchIndexCache.prewarmShelves`).
+  public var shelvedPagesInOrder: [ShelvedPage] { shelfTree.pagesInOrder }
 
   /// Where the shelf picker can put a page: Unsorted, then each shelf followed by its folders, as paths.
-  public var shelfPlaces: [ShelfPlace] {
-    var places = [ShelfPlace(id: ShelfItem.unsortedID, path: ShelfItem.unsortedTitle, icon: ShelfItem.unsortedIcon, isShelf: true)]
-    for shelf in shelves {
-      let icon = shelf.icon ?? ShelfItem.defaultShelfIcon
-      places.append(ShelfPlace(id: shelf.id, path: Self.folderName(shelf), icon: icon, isShelf: true))
-      func walk(_ folderID: String, path: [String], depth: Int) {
-        guard depth < ShelfItem.maxDepth else { return }
-        for folder in shelfChildren(of: folderID) where folder.kind == .folder {
-          let path = path + [Self.folderName(folder)]
-          places.append(ShelfPlace(id: folder.id, path: path.joined(separator: ShelfSection.pathSeparator), icon: icon, isShelf: false,
-                                   name: Self.folderName(folder), parentID: folderID))
-          walk(folder.id, path: path, depth: depth + 1)
-        }
-      }
-      walk(shelf.id, path: [Self.folderName(shelf)], depth: 0)
-    }
-    return places
-  }
+  public var shelfPlaces: [ShelfPlace] { shelfTree.places }
 
   /// A shelf's pages for "Open" (`BrowserActions.openShelf`): its name and icon, and each page with the folders it's in
   /// below the shelf (its loose pages none).
@@ -149,11 +106,17 @@ extension BrowserLibrary {
     changeLog.touchBookmark(item.id)
   }
 
-  /// Sets (or, for nil, takes out) one item, and moves it in the index if there is one.
+  /// Sets (or, for nil, takes out) one item, and moves it in the indexes there are.
   private func storeShelfItem(_ item: ShelfItem?, id: String) {
     let old = shelfItems[id]
     shelfItems[id] = item
-    shelvesVersion &+= 1
+    shelvesChanged()
+    if var addresses = shelfAddressCache {
+      shelfAddressCache = nil  // the one copy, mutated in place
+      if let url = old?.url, old?.isPage == true { addresses[ShelfItem.addressKey(url)]?.removeAll { $0 == id } }
+      if let item, item.isPage, let url = item.url { addresses[ShelfItem.addressKey(url), default: []].append(id) }
+      shelfAddressCache = addresses
+    }
     guard var index = shelfIndexCache else { return }
     shelfIndexCache = nil  // the one copy, mutated in place
     if let old { index[old.parentID ?? Self.topLevel]?.removeAll { $0.id == id } }
@@ -164,6 +127,59 @@ extension BrowserLibrary {
       index[key] = siblings
     }
     shelfIndexCache = index
+  }
+
+  /// One more change to Shelves: a new version, and `onShelvesChange` once this run loop turn is done.
+  private func shelvesChanged() {
+    shelvesVersion &+= 1
+    guard onShelvesChange != nil, !shelvesChangePending else { return }
+    shelvesChangePending = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.shelvesChangePending = false
+      self.onShelvesChange?()
+    }
+  }
+
+  /// Many rows at once (an import, `ShelfImportPlan`; Undo of a delete): set where they say, each logged to be saved.
+  public func addShelfItems(_ items: [ShelfItem]) {
+    guard !items.isEmpty else { return }
+    storeShelfItems(removing: [], setting: items)
+    for item in items { changeLog.touchBookmark(item.id) }
+  }
+
+  /// Many changes in one: the rows change in one assignment (one observation, one version), and the indexes, when
+  /// built, are updated once per folder and address touched rather than row by row (deleting a 5,000-page shelf one
+  /// row at a time would cost O(n²)). Logs nothing: callers do.
+  private func storeShelfItems(removing removed: Set<String>, setting added: [ShelfItem]) {
+    var all = shelfItems
+    var olds: [ShelfItem] = []
+    for id in removed { if let old = all.removeValue(forKey: id) { olds.append(old) } }
+    for item in added { if let old = all.updateValue(item, forKey: item.id) { olds.append(old) } }
+    shelfItems = all
+    shelvesChanged()
+    let moved = Set(olds.map(\.id))
+    if var index = shelfIndexCache {
+      shelfIndexCache = nil  // the one copy, mutated in place
+      for parent in Set(olds.map { $0.parentID ?? Self.topLevel }) { index[parent]?.removeAll { moved.contains($0.id) } }
+      for (parent, items) in Dictionary(grouping: added, by: { $0.parentID ?? Self.topLevel }) {
+        var siblings = index.removeValue(forKey: parent) ?? []
+        if items.count == 1, let item = items.first {
+          siblings.insert(item, at: siblings.firstIndex { Self.shelfOrder(item, $0) } ?? siblings.count)
+        } else {
+          siblings += items
+          siblings.sort(by: Self.shelfOrder)
+        }
+        index[parent] = siblings
+      }
+      shelfIndexCache = index
+    }
+    if var addresses = shelfAddressCache {
+      shelfAddressCache = nil
+      for old in olds where old.isPage { if let url = old.url { addresses[ShelfItem.addressKey(url)]?.removeAll { $0 == old.id } } }
+      for item in added where item.isPage { if let url = item.url { addresses[ShelfItem.addressKey(url), default: []].append(item.id) } }
+      shelfAddressCache = addresses
+    }
   }
 
   @discardableResult
@@ -205,10 +221,10 @@ extension BrowserLibrary {
   }
 
   /// A new folder at the end of `parentID` (a shelf or a folder); nil when that isn't one, is Unsorted (it keeps no
-  /// folders), or is already `ShelfItem.maxDepth` deep.
+  /// folders), or the new one would be deeper than `ShelfItem.maxFolderDepth`.
   @discardableResult
   public func addShelfFolder(title: String, in parentID: String, at date: Date = Date()) -> ShelfItem? {
-    guard let parent = shelfItems[parentID], parent.kind == .folder, !parent.isUnsorted, shelfDepth(of: parentID) < ShelfItem.maxDepth
+    guard let parent = shelfItems[parentID], parent.kind == .folder, !parent.isUnsorted, shelfDepth(of: parentID) < ShelfItem.maxFolderDepth
     else { return nil }
     let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
     let folder = ShelfItem(parentID: parentID, sortKey: SortKey.between(shelfChildren(of: parentID).last?.sortKey, nil) ?? 0, kind: .folder,
@@ -250,22 +266,22 @@ extension BrowserLibrary {
     return page
   }
 
-  /// Takes items off Shelves, the folders with everything in them. Unsorted itself stays (its pages go). Returns what
-  /// went, for Undo (`restoreRemovedShelfItems`).
+  /// Takes items off Shelves, the folders with everything in them, in one change (`storeShelfItems`). Unsorted itself
+  /// stays (its pages go). Returns what went, for Undo (`restoreRemovedShelfItems`).
   @discardableResult
   public func removeShelfItems(_ ids: [String]) -> [ShelfItem] {
     var removed: [ShelfItem] = []
     var seen = Set<String>()
     // Every row under them, however deep (the tree has no loops: `restoreShelves`), children before their folder.
-    func remove(_ id: String) {
+    func collect(_ id: String) {
       guard seen.insert(id).inserted, let item = shelfItems[id] else { return }
-      for child in shelfChildren(of: id) { remove(child.id) }
-      guard !item.isUnsorted else { return }
-      storeShelfItem(nil, id: id)
-      changeLog.touchBookmark(id)
-      removed.append(item)
+      for child in shelfChildren(of: id) { collect(child.id) }
+      if !item.isUnsorted { removed.append(item) }
     }
-    for id in ids { remove(id) }
+    for id in ids { collect(id) }
+    guard !removed.isEmpty else { return [] }
+    storeShelfItems(removing: Set(removed.map(\.id)), setting: [])
+    for item in removed { changeLog.touchBookmark(item.id) }
     return removed
   }
 
@@ -283,10 +299,8 @@ extension BrowserLibrary {
   @discardableResult
   public func clearUnsorted() -> [ShelfItem] { removeShelfItems(unsortedPages.map(\.id)) }
 
-  /// Undo: what `removeShelfItems` took, back where it was.
-  public func restoreRemovedShelfItems(_ items: [ShelfItem]) {
-    for item in items { put(item) }
-  }
+  /// Undo: what `removeShelfItems` took, back where it was, in one change.
+  public func restoreRemovedShelfItems(_ items: [ShelfItem]) { addShelfItems(items) }
 
   /// How deep `id` sits: 0 for a shelf.
   func shelfDepth(of id: String) -> Int {
@@ -304,8 +318,8 @@ extension BrowserLibrary {
   /// Shelves as saved (session restore). Nothing is deleted: a row is either loaded where it is,
   /// moved where it can sit, or held.
   /// - **Moved** (and logged, so the move is saved): a page with no folder, under a page, or whose folder is gone goes
-  ///   to Unsorted (keeping when it was added); such a folder, one under Unsorted, one in a loop or deeper than
-  ///   `ShelfItem.maxDepth` becomes a shelf, with what's in it.
+  ///   to Unsorted (keeping when it was added), as does one deeper than `ShelfItem.maxDepth`; such a folder, one under
+  ///   Unsorted, one in a loop or deeper than `ShelfItem.maxFolderDepth` becomes a shelf, with what's in it.
   /// - **Held** (`held`: rows on disk this build can't read, such as a kind a newer Dew added): they stay on disk as they
   ///   are, and so does everything inside them, for a build that reads them.
   public func restoreShelves(_ restored: [ShelfItem], held: Set<String> = []) {
@@ -332,7 +346,7 @@ extension BrowserLibrary {
       moved.append(id)
     }
     /// Places `start` at `startDepth`, then everything under it that isn't placed yet; past `maxDepth` a page goes to
-    /// Unsorted and a folder becomes a shelf (and its rows go on from there).
+    /// Unsorted, past `maxFolderDepth` a folder becomes a shelf (and its rows go on from there).
     func place(_ start: String, at startDepth: Int) {
       var queue = [(start, startDepth)]
       var next = 0
@@ -347,7 +361,7 @@ extension BrowserLibrary {
           if row.kind == .folder && item.isUnsorted {
             rehome(child)
             queue.append((child, 0))
-          } else if d + 1 > ShelfItem.maxDepth {
+          } else if d + 1 > (row.kind == .page ? ShelfItem.maxDepth : ShelfItem.maxFolderDepth) {
             rehome(child)
             queue.append((child, row.kind == .page ? 1 : 0))
           } else {
@@ -399,7 +413,8 @@ extension BrowserLibrary {
     changeLog.withoutRecording {
       shelfItems = items
       shelfIndexCache = nil
-      shelvesVersion &+= 1
+      shelfAddressCache = nil
+      shelvesChanged()
     }
     // A moved row is saved where it now is (it keeps its sort key and when it was added).
     for id in moved where items[id] != nil { changeLog.touchBookmark(id) }

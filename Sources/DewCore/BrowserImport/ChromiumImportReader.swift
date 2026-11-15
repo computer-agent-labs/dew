@@ -60,14 +60,27 @@ public enum ChromiumImportReader {
     return ImportedBookmarks(bar: barItems.compactMap(node), other: otherItems.compactMap(node))
   }
 
+  /// Chrome's time: microseconds since 1601-01-01, as a string; nil when absent or implausible.
+  static func webKitDate(_ value: Any?) -> Date? {
+    guard let text = value as? String, let micro = Double(text), micro > 0 else { return nil }
+    let date = Date(timeIntervalSince1970: micro / 1_000_000 - 11_644_473_600)
+    return BrowserImportApplier.isPlausibleVisitDate(date) ? date : nil
+  }
+
+  /// A bookmark's `guid`: kept across edits, moves and syncs, unlike its `id`.
+  static func lastingID(_ value: Any?) -> String? {
+    guard let text = value as? String, !text.isEmpty else { return nil }
+    return text
+  }
+
   static func node(_ object: [String: Any]) -> ImportedBookmarkNode? {
     switch object["type"] as? String {
     case "url":
       guard let url = object["url"] as? String else { return nil }
-      return .bookmark(title: object["name"] as? String ?? "", url: url)
+      return .bookmark(title: object["name"] as? String ?? "", url: url, added: webKitDate(object["date_added"]), id: lastingID(object["guid"]))
     case "folder":
       let children = (object["children"] as? [[String: Any]] ?? []).compactMap(node)
-      return .folder(title: object["name"] as? String ?? "", children: children)
+      return .folder(title: object["name"] as? String ?? "", children: children, id: lastingID(object["guid"]))
     default:
       return nil
     }

@@ -16,6 +16,13 @@ public final class DewToolTipCenter {
   /// when a change only lets tooltips show again).
   public var gate: @MainActor (NSWindow, DewToolTipLayer) -> Bool = { _, _ in true }
 
+  /// Whether the pointer at `point` (window coordinates) is on a panel floating over `window`'s controls marked
+  /// `dewToolTipUnderPanel` (the floating sidebar shown over the top bar and the page). The app module sets it.
+  public var coveredByPanel: @MainActor (NSWindow, NSPoint) -> Bool = { _, _ in false }
+
+  /// Why the last tooltip refused to show or went (`DewToolTipAnchor`'s pointer check), for tests to say.
+  public internal(set) var lastRefusal = ""
+
   var timing = DewToolTipTiming()
 
   /// The controls under the pointer whose tooltip waits or shows.
@@ -85,7 +92,7 @@ public final class DewToolTipCenter {
     return true
   }
 
-  private static let hiddenDesktopTest = ProcessInfo.processInfo.arguments.contains("--e2e-background")
+  static let hiddenDesktopTest = ProcessInfo.processInfo.arguments.contains("--e2e-background")
 
   /// A hint other than `session`'s is up: `session`'s shows at once.
   func anotherShown(than session: DewToolTipSession) -> Bool {
