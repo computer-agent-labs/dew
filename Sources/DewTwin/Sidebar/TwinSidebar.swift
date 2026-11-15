@@ -349,6 +349,8 @@ final class TwinSidebar: NSView {
       laidInside = inside
       relayout(motion)
     }
+    // A slide lays nothing out inside: the applets' drop frame follows the sidebar here.
+    applets.reportDropFrame()
   }
 
   /// What the sidebar's insides are laid out for: a change lays them out again, a slide alone doesn't.
