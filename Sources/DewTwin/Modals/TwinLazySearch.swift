@@ -30,6 +30,9 @@ final class TwinLazySearch: NSView {
   private let app: AppState
   let model: LazySearchModel
   private let sessionID: UUID?
+  /// The warm-up layout's bar (`LazySearchView(isWarmUp:)`): its field isn't the command bar's (nor focused), no mode
+  /// bounce.
+  private let isWarmUp: Bool
   private let clip = TwinSettingsPage.Flipped()  // top-down: its children are framed from the top
   /// Light mode: a near-opaque fill under the glass (white 0.957 at 94 %), so the page behind doesn't show through.
   private let lightFill = NSView()
@@ -81,11 +84,12 @@ final class TwinLazySearch: NSView {
   private var halo: CALayer?
   private var haloID = 0
 
-  init(system: CommandSystem, app: AppState, model: LazySearchModel, sessionID: UUID?) {
+  init(system: CommandSystem, app: AppState, model: LazySearchModel, sessionID: UUID?, isWarmUp: Bool = false) {
     self.system = system
     self.app = app
     self.model = model
     self.sessionID = sessionID
+    self.isWarmUp = isWarmUp
     glass = TwinPanelGlass(app: app)
     lastLockGestures = model.env.keyboard.modifierLockGestureCount
     lastOpenInSide = model.openInSide
@@ -94,7 +98,7 @@ final class TwinLazySearch: NSView {
     lastModeEntries = model.modeEntryCount
     lastInSiteSearch = model.siteSearch != nil
     modifierChips = LazySearchModifiers.allCases.map { (modifier: $0, chip: FieldKeyChip(animatesHover: true)) }
-    field = TwinNavigableField(Self.fieldConfig(model, sessionID: sessionID, insertion: nil, count: model.flatOptions.count))
+    field = TwinNavigableField(Self.fieldConfig(model, sessionID: sessionID, insertion: nil, count: model.flatOptions.count, isWarmUp: isWarmUp))
     super.init(frame: .zero)
     wantsLayer = true
     clip.wantsLayer = true
@@ -176,10 +180,11 @@ final class TwinLazySearch: NSView {
     field.dismantle()
   }
 
-  private static func fieldConfig(_ model: LazySearchModel, sessionID: UUID?, insertion: NSColor?, count: Int) -> TwinNavigableField.Config {
+  private static func fieldConfig(_ model: LazySearchModel, sessionID: UUID?, insertion: NSColor?, count: Int, isWarmUp: Bool)
+    -> TwinNavigableField.Config {
     let ghost = model.ghostText
     return TwinNavigableField.Config(
-      isCommandBar: true, commandBarSession: sessionID, placeholder: model.placeholder,
+      isCommandBar: !isWarmUp, commandBarSession: sessionID, placeholder: model.placeholder,
       text: { model.searchText }, setText: { model.searchText = $0 }, fontSize: 18, fontWeight: .regular, insertionColor: insertion,
       numberOfOptions: count, highlightedIndex: { model.highlightedIndex }, setHighlightedIndex: { model.highlightedIndex = $0 },
       allowComplete: model.isGoToHighlighted, autoCompleteSuggestions: model.autoCompleteSuggestions,
@@ -191,7 +196,7 @@ final class TwinLazySearch: NSView {
       onCommandDelete: { model.removeHighlightedHistory() },
       onTab: { model.handleTab(backward: $0) },
       textRevision: model.textRevision,
-      disabled: model.disabled, selectTextOnSubmit: true, autoFocus: true)
+      disabled: model.disabled, selectTextOnSubmit: true, autoFocus: !isWarmUp)
   }
 
   // MARK: State
@@ -306,7 +311,7 @@ final class TwinLazySearch: NSView {
       lastHighlight = model.highlightedIndex
       keyboardMoved(from: previous, to: model.highlightedIndex, options: options)
     }
-    field.update(Self.fieldConfig(model, sessionID: sessionID, insertion: highlightColor(for: model.selectedOption), count: options.count))
+    field.update(Self.fieldConfig(model, sessionID: sessionID, insertion: highlightColor(for: model.selectedOption), count: options.count, isWarmUp: isWarmUp))
     updatePrefixChips()
     layOutList()
     needsLayout = true
@@ -805,8 +810,6 @@ final class TwinLazySearch: NSView {
   /// caps; and on the highlighted row "Duplicate ⌘⏎" for an open page, Enter's verb and chevron (secondary), and under the
   /// pointer the ✕. The highlight is one neutral pill (r8, black 7 % / white 9 % dark), 8 pt in.
   final class Row: NSView {
-    /// The climb suite's captures of a row under the pointer (`LazySearchRow.forceHover`).
-    static var forceHover = false
 
     private weak var owner: TwinLazySearch?
     private var option: LazySearchOption?
@@ -930,7 +933,7 @@ final class TwinLazySearch: NSView {
       }
       let showsHints = option.style == .standard && !option.disabled && highlighted
       // The ✕ under the pointer only (⌘⌫ from the keyboard).
-      let pointerOver = rowHovered || Self.forceHover
+      let pointerOver = rowHovered || LazySearchRow.forceHover
       if showsHints, pointerOver, option.shelfItemID != nil || option.isRemovablePage || option.isClosablePage {
         let button = removeButton ?? {
           let button = PageRemoveButton(app: owner?.app)
@@ -1548,7 +1551,7 @@ extension TwinLazySearch {
   /// 1.1 s after the release. A newer entry takes over: it presses and lets go itself, and its halo (or none) replaces
   /// this one's. Not with Reduce Motion; raw `withAnimation`s, so not gated by Allow Animations.
   fileprivate func bounceIntoMode(haloTint: NSColor?) {
-    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+    guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, !isWarmUp else { return }
     modeBounce?.cancel()
     modeBounce = Task { @MainActor [weak self] in
       await Task.yield()
@@ -1940,4 +1943,11 @@ extension TwinLazySearch {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }
   }
+}
+
+/// The climb suite's captures of a row under the pointer (LazySearchRowViews.swift's `LazySearchRow.forceHover`, by that
+/// name, for CommandBar/E2E/LazySearchClimbSuites.swift): every row draws as hovered while it's set (read when a row is
+/// next shown).
+enum LazySearchRow {
+  @MainActor static var forceHover = false
 }

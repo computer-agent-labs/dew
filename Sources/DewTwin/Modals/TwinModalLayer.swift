@@ -7,8 +7,9 @@ import DewCore
 /// glass panel's shadow around it. Clicks and hover pass through while no command modal shows. Built afresh for each
 /// presentation (`modalID`), as today's `.id(modalID)`.
 ///
-/// Built so far: Lazy Search. Not built yet: every other command modal (a placeholder card says so), the blurred
-/// backdrop and its peek, the shadow before macOS 26 (`TwinStub`).
+/// Every command modal today has, or today's backend-stub card where this build lacks its system; the "not built" card
+/// only for a case no route knows (logged). Not built yet: the blurred backdrop before macOS 26, the shadow before
+/// macOS 26 (`TwinStub`).
 @MainActor
 final class TwinModalLayer: NSView {
   private let app: AppState
@@ -132,7 +133,10 @@ final class TwinModalLayer: NSView {
           view = shelves
         } else if case .syncBrowserView(let importTypes) = modal, let importer = system.importer {
           view = TwinSyncBrowserModalView(app: app, importer: importer, flow: importer.flow(modalID: modals.modalID, importTypes: importTypes))
+        } else if let stub = TwinCommandDialogs.missingSystemStub(for: modal, env: system.env, app: app) {
+          view = stub
         } else {
+          // Only a case no route above knows (today's `default: ModalStubView`).
           view = TwinModalStub(app: app, title: modal.screenName) { [weak system] in system?.env.modals.dismiss() }
           TwinStub.notBuilt("command modal \(modal.screenName)")
         }
@@ -385,6 +389,32 @@ enum TwinCommandDialogs {
   static func backendStub(title: String, icon: IconSpec, text: String, env: CommandEnvironment, app: AppState) -> NSView {
     TwinPromptCard(app: app, title: title, iconSpec: icon, text: text,
                    buttons: buttons([ModalButton(title: "Got it!", style: .mainAction) { [env] in env.modals.dismiss() }]), identifier: "modal.dialog")
+  }
+
+  static let backendReason = "This needs the Dew backend and isn't in this build."
+  static let extensionRuntimeReason = "This needs the extension runtime and isn't in this build."
+
+  /// Today's `BackendStubModalView` fallbacks for the modals whose system this build hasn't got (CommandModalLayer's
+  /// `if let … else BackendStubModalView`): the routes above return nil for them.
+  static func missingSystemStub(for modal: Modal, env: CommandEnvironment, app: AppState) -> NSView? {
+    switch modal {
+    case .syncBrowserView:
+      return backendStub(title: "Migrate browser", icon: .symbol("arrow.triangle.2.circlepath.circle.fill"), text: backendReason, env: env, app: app)
+    case .importView(.passwords):
+      return backendStub(title: "Import your passwords into Dew!", icon: .symbol("key.fill"), text: backendReason, env: env, app: app)
+    case .viewCredentials:
+      return backendStub(title: "Search credentials", icon: .symbol("key.fill"), text: backendReason, env: env, app: app)
+    case .viewCardCredentials:
+      return backendStub(title: "View cards", icon: .symbol("creditcard.fill"), text: backendReason, env: env, app: app)
+    case .chooseDefaultAdBlocker:
+      return backendStub(title: "Choose an ad blocker", icon: .symbol("shield.checkerboard"), text: extensionRuntimeReason, env: env, app: app)
+    case .chooseDefaultPasswordManager:
+      return backendStub(title: "Choose a password manager", icon: .symbol("key.fill"), text: extensionRuntimeReason, env: env, app: app)
+    case .installExtensionPrompt(let name, let icon, _):
+      return backendStub(title: "Install \(name)", icon: icon, text: extensionRuntimeReason, env: env, app: app)
+    default:
+      return nil
+    }
   }
 
   /// `AskForNameModalView`: the dialog with the name's field and, under it, why it couldn't be saved (callout, alert).

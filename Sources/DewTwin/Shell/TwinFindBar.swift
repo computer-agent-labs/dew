@@ -3,14 +3,15 @@ import DewCore
 
 /// The find-in-page bar (Content/Feedback/FindBarView.swift's `FindBarView`, in AppKit) over the top of a page, under its
 /// band: at its right, the count (10 pt light, secondary, 20 pt before the field), the rounded field (up to 200 pt),
-/// previous and next (25 × 30, a hairline between, greyed when there's nothing to step to) and Done (60 pt, 12 pt
-/// medium on the band's colour a step lighter, r7), 10 pt in; on the frame's glass in the bar's colour (the band's in
+/// previous and next (25 × 30, a hairline between, greyed when there's nothing to step to) and Done (60 pt, the content
+/// button's cancel in a bar: on the band's colour a step lighter in Magic, else the background's; it presses in and
+/// bounces back), 10 pt in; on the frame's glass in the bar's colour (the band's in
 /// Magic, else the title bar's). Typing searches 0.2 s later from the top (the Find pasteboard gets the query, not from
 /// a private page); Return steps forward (⇧Return back), Esc or Done ends the search.
 ///
-/// In a mini-window it sits on the frame's colour.
-///
-/// Not built yet: Peek's bar, Done's bouncy press, the slide in from the top (`TwinStub`).
+/// In a mini-window and over a Peek it sits on the frame's colour, and slides in from the top and back (their hosts move
+/// it, 0.2 s easing in and out, as today's `.transition(.move(edge: .top))` under `.easeInOut(duration: 0.2)`). Over a
+/// page in a pane it comes and goes at once: today's transition there runs under no animation.
 @MainActor
 final class TwinFindBar: NSView, NSTextFieldDelegate {
   private let app: AppState
@@ -26,7 +27,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   private let previous = TwinTopBarButton(symbol: "chevron.left", identifier: "findBar.previous")
   private let next = TwinTopBarButton(symbol: "chevron.right", identifier: "findBar.next")
   private let divider = TwinStillLayer()
-  private let done = DoneButton()
+  private let done: TwinContentNavigationButton
   private var pendingFind: DispatchWorkItem?
   private var observation: TwinObservation?
   private var lastFocusRequests: Int
@@ -52,6 +53,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     self.onFrame = onFrame
     lastFocusRequests = find.findFocusRequests
     if #available(macOS 26, *) { glass = NSGlassEffectView() } else { glass = NSView() }
+    done = TwinContentNavigationButton(app: app, title: "Done", style: .cancel, inModal: true)
     super.init(frame: .zero)
     wantsLayer = true
     fill.wantsLayer = true
@@ -147,10 +149,10 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     }
     var x = bounds.width - 10
     // Done.
-    done.style(color: followsBand ? tint.color : app.palette.background.highlighted(.low),
-               appearance: appearance)
+    done.style = followsBand ? .cancelOn(tint.color) : .cancel
+    let doneHeight = done.fittingSize.height
     x -= 60
-    done.frame = CGRect(x: x, y: (bounds.height - 26) / 2, width: 60, height: 26)
+    done.frame = CGRect(x: x, y: ((bounds.height - doneHeight) / 2).rounded(), width: 60, height: doneHeight)
     x -= 5
     // Previous and next, while there's a result.
     let result = hasQuery ? find.findResult : nil
@@ -251,60 +253,5 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
       pasteboard.setString(query, forType: .string)
     }
     browser?.find(query, forward: true, matchCase: false, findNext: false)
-  }
-
-  /// Done (`ContentNavigationButton(style: .cancel / .cancelOn, inModal: true)`).
-  final class DoneButton: NSView {
-    var action: (() -> Void)?
-    private let label = TwinLabel(labelWithString: "Done")
-    private var hovering = false
-    private var base: NSColor = .clear
-    private var tracking: NSTrackingArea?
-
-    override init(frame: NSRect) {
-      super.init(frame: frame)
-      wantsLayer = true
-      layer?.cornerRadius = 7
-      layer?.cornerCurve = .continuous
-      label.font = .systemFont(ofSize: 12, weight: .medium)
-      label.textColor = .secondaryLabelColor
-      addSubview(label)
-      setAccessibilityRole(.button)
-      setAccessibilityElement(true)
-      setAccessibilityLabel("Done")
-      TwinPointer.button(self)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var isFlipped: Bool { true }
-
-    func style(color: NSColor, appearance: NSAppearance) {
-      base = color
-      layer?.backgroundColor = color.highlighted(.low).highlighted(hovering ? .low : nil).cgColor(in: appearance)
-      needsLayout = true
-    }
-
-    override func layout() {
-      super.layout()
-      let s = label.intrinsicContentSize
-      label.frame = CGRect(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
-    }
-
-    override func updateTrackingAreas() {
-      super.updateTrackingAreas()
-      if let tracking { removeTrackingArea(tracking) }
-      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-      addTrackingArea(area)
-      tracking = area
-    }
-
-    override func mouseEntered(with event: NSEvent) { hovering = true; style(color: base, appearance: effectiveAppearance) }
-    override func mouseExited(with event: NSEvent) { hovering = false; style(color: base, appearance: effectiveAppearance) }
-    override func mouseDown(with event: NSEvent) {}
-    override func mouseUp(with event: NSEvent) {
-      if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
-    }
   }
 }

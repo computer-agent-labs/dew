@@ -9,7 +9,8 @@ import DewCore
 ///
 /// The switches take their tint (`TwinAccent`); Esc in the search field leaves it (`.onExitCommand`), as today's.
 ///
-/// Not built yet: the soft top edge of the scroll (`TwinStub`).
+/// From macOS 26 the list fades out under the search field once it's scrolled (`.softTopScrollEdge()`): a plain gradient
+/// mask on the scroll, the top `softEdgeHeight` clear to opaque, set only while it's scrolled (no blur, no filter).
 @MainActor
 final class TwinCheatSheet: NSView {
   private let env: CommandEnvironment
@@ -24,6 +25,9 @@ final class TwinCheatSheet: NSView {
   private let search = NSTextField()
   private let scroll = NSScrollView()
   private let list = FlippedList()
+  /// The soft top edge (`scrollEdgeEffectStyle(.soft, for: .top)`), as a mask.
+  private let topEdge = TwinStillGradientLayer()
+  static let softEdgeHeight: CGFloat = 24
   private var observation: TwinObservation?
 
   private struct Entry { var title: String; var keycaps: [String] }
@@ -58,16 +62,18 @@ final class TwinCheatSheet: NSView {
     scroll.drawsBackground = false
     scroll.hasVerticalScroller = false
     scroll.documentView = list
+    scroll.contentView.postsBoundsChangedNotifications = true
+    NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+    // (Top-down, as the reports sheet's edges: `TwinReportSheet.SentScroll`.)
+    topEdge.startPoint = CGPoint(x: 0.5, y: 0)
+    topEdge.endPoint = CGPoint(x: 0.5, y: 1)
+    topEdge.colors = [NSColor.black.withAlphaComponent(0).cgColor, NSColor.black.cgColor]
     for view in [expert, expertLabel, split, splitLabel, searchBox, scroll] as [NSView] { addSubview(view) }
     observation = TwinObservation(read: { [weak self] in
       _ = self?.env.shortcuts.revision
       _ = self?.env.settings.settings.expertMode
       _ = self?.palette.background
     }, changed: { [weak self] _ in self?.needsLayout = true })
-    // `.softTopScrollEdge()` (`scrollEdgeEffectStyle(.soft, for: .top)` from macOS 26): AppKit sets a scroll edge
-    // effect only through a title bar's or split view's accessory (`preferredScrollEdgeEffectStyle`, macOS 26.1), not on
-    // a plain NSScrollView, and SwiftUI's own is private; drawing one needs today's measured (the `cheatsheetscrolled` scene).
-    TwinStub.notBuilt("cheat sheet soft scroll edge")
   }
 
   @available(*, unavailable)
@@ -78,6 +84,25 @@ final class TwinCheatSheet: NSView {
   @objc private func toggleExpert() { env.settings.settings.expertMode = expert.state == .on }
   @objc private func toggleSplit() { includeSplitScreen = split.state == .on; needsLayout = true }
   @objc private func searchChanged() { needsLayout = true }
+  @objc private func scrolled() { updateTopEdge() }
+
+  /// The soft top edge while the list is scrolled (macOS 26, as today's); none at its top.
+  private func updateTopEdge() {
+    guard #available(macOS 26, *), let layer = scroll.layer else { return }
+    let scrolled = scroll.contentView.bounds.minY > 0.5 && scroll.bounds.height > 0
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if scrolled {
+      if topEdge.frame != scroll.bounds {
+        topEdge.frame = scroll.bounds
+        topEdge.locations = [0, NSNumber(value: Double(min(1, Self.softEdgeHeight / scroll.bounds.height)))]
+      }
+      if layer.mask !== topEdge { layer.mask = topEdge }
+    } else if layer.mask != nil {
+      layer.mask = nil
+    }
+    CATransaction.commit()
+  }
 
   /// Today's sections, filtered and ordered the same way.
   private var sections: [(title: String, entries: [Entry])] {
@@ -143,6 +168,7 @@ final class TwinCheatSheet: NSView {
     scroll.frame = CGRect(x: inset + 10, y: y, width: width - 10, height: max(0, bounds.height - y))
     list.layout(sections: sections.map { ($0.title, $0.entries.map { ($0.title, $0.keycaps) }) }, includeSplit: includeSplitScreen,
                 width: scroll.bounds.width, palette: palette, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
+    updateTopEdge()
   }
 
   /// The scrolling list: titles and rows, laid out by hand.
