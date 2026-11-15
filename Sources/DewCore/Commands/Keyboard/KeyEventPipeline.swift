@@ -711,7 +711,6 @@ public final class KeyEventPipeline {
     }
   }
 
-  /// Old step 16: strip the override flag (fn: PageUp/PageDown/Home/End → arrows).
   /// Step 16: the plain key the page gets while the override key is held in prefer-website mode (nil: the key as typed).
   /// The override key is checked first: without it nothing is replaced, so the shortcut mode (a fresh focus lookup) is
   /// read only while it is held. Fast paths off: the mode first, as before (the tests compare the two).
@@ -723,6 +722,7 @@ public final class KeyEventPipeline {
     return replacement
   }
 
+  /// Old step 16: strip the override flag (fn: PageUp/PageDown/Home/End → arrows).
   private func overridePassThrough(_ event: KeyEvent) -> KeyEvent? {
     guard var characters = event.characters, var ignoring = event.charactersIgnoringModifiers else { return nil }
     var modifiers = event.modifiers
