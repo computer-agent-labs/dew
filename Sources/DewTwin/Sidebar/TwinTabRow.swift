@@ -501,17 +501,26 @@ final class TwinTabRow: NSView {
   /// Today's E2E frame for the grip (`e2eFrame("tabRow.grip.<id>")`) and anchors for the hover's actions.
   private func tagActions() {
     for view in [moreButton, lockButton, doneButton, gripProbe] as [NSView] { E2EViewFramesTwin.untag(view) }
+    actionsAnchored = false
     E2EViewFramesTwin.tag(gripProbe, "tabRow.grip.\(tab.id.uuidString)")
     anchorActions()
   }
 
+  /// The hover's actions carry their anchors (`anchorActions`): set when it placed them, cleared when it took them off
+  /// or `tagActions` untagged the buttons.
+  private var actionsAnchored = false
+
   /// `.uiAnchor("tabRow.<action>.<id>", when: isActiveRow || hovered)` on ⋯, the lock and Done: only on the row in front
-  /// or under the pointer, in every build.
+  /// or under the pointer, in every build. A row neither in front nor hovered that carries none (every other row, on
+  /// init and on reuse) makes no ids: there's nothing to place or take off.
   private func anchorActions() {
     let shows = shown.activeInList || shown.hovered
+    guard shows || actionsAnchored else { return }
+    let id = tab.id.uuidString
     for (view, name) in [(moreButton, "options"), (lockButton, "lock"), (doneButton, "done")] as [(NSView, String)] {
-      E2EViewFramesTwin.anchor(view, "tabRow.\(name).\(tab.id.uuidString)", when: shows)
+      E2EViewFramesTwin.anchor(view, "tabRow.\(name).\(id)", when: shows)
     }
+    actionsAnchored = shows && UIAnchors.enabled
   }
 
   private func observe() {
