@@ -47,11 +47,11 @@ final class LazySearchMoreCurrenciesTests: XCTestCase {
 
   func testTheServersWordsAreLiteralAndOnlyAWebLicenceIsLinked() throws {
     var odd = rates
-    odd.sources?["hmrc"]?.name = "HMRC's [rates](https://example.com)"
+    odd.sources?["hmrc"]?.name = "HMRC's [rates](https://example.com) at www.example.com"
     odd.sources?["hmrc"]?.notice = "Contains *public* information licensed under the Open Government Licence v3.0."
     let credit = try XCTUnwrap(answer("1000 twd in usd", rates: odd)?.credit)
-    let shown = try AttributedString(markdown: credit, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-    XCTAssertEqual(String(shown.characters), "Rates from HMRC's [rates](https://example.com), November 1, 2026. Contains *public* "
+    let shown = LazySearchLocalAnswer.creditText(credit, links: answer("1000 twd in usd", rates: odd)?.creditLinks ?? [])
+    XCTAssertEqual(String(shown.characters), "Rates from HMRC's [rates](https://example.com) at www.example.com, November 1, 2026. Contains *public* "
                    + "information licensed under the Open Government Licence v3.0")
     XCTAssertEqual(shown.runs.compactMap(\.link).map(\.absoluteString),
                    ["https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"], "only the licence is a link")
