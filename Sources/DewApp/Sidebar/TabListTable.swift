@@ -698,6 +698,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       // rows take them, as rows scrolled into view do.
       let newStart = SidebarRowsBuilder.sideSectionStart(in: newRows) ?? newRows.count
       rows = newRows
+      // The launch's first fill comes this way with cells reused (the default): its tally as `reloadData`'s above.
+      let launchTally = TwinLaunchTally.begin()
+      defer { TwinLaunchTally.end("tabList.reload", launchTally) }
       for (part, after) in [(table, newStart), (sideTable, newRows.count - newStart)] {
         let before = part.numberOfRows
         NSAnimationContext.runAnimationGroup { ctx in
