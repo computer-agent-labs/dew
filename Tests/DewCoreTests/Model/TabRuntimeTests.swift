@@ -907,17 +907,16 @@ final class TabRuntimeTests: XCTestCase {
   }
 
   /// Leaving out the repeated stores keeps every effect of a report: a load that ends still ends the reloading cover and
-  /// tells `onDocumentLoaded`, each time the engine says so, as before.
+  /// tells `onDocumentLoaded` once; a repeat of the loaded page (already told) changes nothing and tells nothing.
   func testARepeatedLoadReportKeepsItsEffects() {
-    let tab = openTab("https://a.com/")
+    let tab = openTab("https://a.com/")   // loaded at once: the mock's load takes no time
     var loaded: [UUID] = []
     runtime.onDocumentLoaded = { loaded.append($0) }
     var state = mock(tab).state
 
     XCTAssertFalse(observesLiveState(of: tab) { runtime.apply(state, to: tab, changed: .loading) })
-    XCTAssertEqual(loaded, [tab.id], "an ended load tells it even when nothing on screen changes")
     runtime.apply(state, to: tab, changed: .loading)
-    XCTAssertEqual(loaded, [tab.id, tab.id])
+    XCTAssertEqual(loaded, [], "the loaded page reported again: its load was told already")
 
     tab.liveState.trouble = .reloading
     state.isLoading = true
@@ -930,7 +929,7 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNil(tab.liveState.trouble, "the load ended: the cover goes")
     XCTAssertEqual(tab.liveState.loadState, .loaded(nil))
     XCTAssertTrue(tab.liveState.startedFirstLoad)
-    XCTAssertEqual(loaded, [tab.id, tab.id, tab.id])
+    XCTAssertEqual(loaded, [tab.id], "the load that ended tells it")
   }
 
   /// A link from another app still clears its "opening" mark once its page has loaded, and a mini-window click's address
