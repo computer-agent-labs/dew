@@ -68,6 +68,13 @@ public final class TabLiveState {
   public private(set) var loadPhase: LoadPhase = .notLoaded
   /// How far along the load is, 0…1: 0 not loaded, 1 loaded (`LoadState.progress`). Only progress readers read it.
   public private(set) var loadProgress: Double = 0
+  /// The load's error, if it failed (`loadPhase.error`), stored on its own and only when it changes: a load that starts
+  /// or ends leaves it alone, so the views that show only the error page, the band's frame colour or an agent's
+  /// "can't see this page" don't update at each loading↔loaded flip (a page's iframes flip it a few times a second).
+  public private(set) var loadError: LoadError?
+  /// The page has no load at all (`loadPhase == .notLoaded`: never loaded, freed, no browser), stored on its own and
+  /// only when it changes: the sidebar row's dimmed "unloaded" look reads it, and a loading↔loaded flip leaves it alone.
+  public private(set) var isNotLoaded = true
   /// The load with its progress, made of `loadPhase` and `loadProgress`: a reader reads the progress only while the page
   /// loads, so it updates at each step then (and a view that needs only the phase reads `loadPhase` instead). Every write
   /// goes through `setLoadState(_:)`, which stores each half only when it changes.
@@ -216,13 +223,15 @@ public final class TabLiveState {
 
   /// The page is loading; reads only `loadPhase`.
   public var isLoading: Bool { loadPhase.isLoading }
-  /// The load's error, if it failed; reads only `loadPhase`.
-  public var loadError: LoadError? { loadPhase.error }
 
-  /// The one place a load state is stored: its phase and its progress, each only when it differs.
+  /// The one place a load state is stored: its phase, its progress, its error and whether it has a load at all, each
+  /// only when it differs (`loadError` and `isNotLoaded` always agree with `loadPhase`).
   public func setLoadState(_ state: LoadState) {
-    update(\.loadPhase, to: state.phase)
+    let phase = state.phase
+    update(\.loadPhase, to: phase)
     update(\.loadProgress, to: state.progress)
+    update(\.loadError, to: phase.error)
+    update(\.isNotLoaded, to: phase == .notLoaded)
   }
   public var isPlayingAudio: Bool { isAudible && !isMuted }
 

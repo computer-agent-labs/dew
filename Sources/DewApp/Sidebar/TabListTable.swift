@@ -499,12 +499,13 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
   }
 
-  /// Keeps the active page scrolled into view when it changes.
+  /// Keeps the active page scrolled into view when it changes (old TabList `scrollTo(activeTab.id)`), and each time a
+  /// page takes the keyboard focus (`pageFocusCount`: a click into the page brings its row back into view).
   private func trackActiveTab() {
     guard let workspace else { return }
     let gen = generation
     _ = withObservationTracking {
-      (workspace.primaryTab, workspace.secondaryTab, workspace.liveState.focusedOn)
+      (workspace.primaryTab, workspace.secondaryTab, workspace.liveState.focusedOn, workspace.liveState.pageFocusCount)
     } onChange: { [weak self] in
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
@@ -1781,17 +1782,12 @@ struct EmptyAreaCell: View {
   let section: TabListSection
   @Environment(AppState.self) private var app
   var body: some View {
-    EmptyTabsDropAreaView(section: section, isTargeted: app.sidebar.tabDrag?.hoveredTarget == .emptyArea(section),
-                          quick: app.sidebar.tabDrag == nil && app.currentWorkspace?.isQuick == true && app.currentWorkspace?.tabs.isEmpty == true)
+    EmptyTabsDropAreaView(section: section, isTargeted: app.sidebar.tabDrag?.hoveredTarget == .emptyArea(section))
   }
 }
 
 enum EmptyAreaCopy {
-  /// Empty Quick's line.
-  static let quick = "Pages that don't have a home yet. Press Q, or drop one here."
-
-  static func text(for section: TabListSection, quick: Bool = false) -> String {
-    if quick && section == .main { return Self.quick }
+  static func text(for section: TabListSection) -> String {
     switch section {
     case .main: return "Drop a page here to show it in the main area"
     case .side: return "Drop a page here to open it as a side page"

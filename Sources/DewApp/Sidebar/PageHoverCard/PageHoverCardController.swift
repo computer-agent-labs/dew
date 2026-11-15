@@ -435,7 +435,7 @@ struct PageHoverCardInfo {
     }
     let onScreen = app.runtime.visibleTabIDs.contains(tab.id)
     when = onScreen ? nil : tab.lastAccessed.map { RelativeTime.full($0) }
-    state = PageHoverCardState.of(troubled: live.isCrashed || live.trouble != nil, loadFailed: live.loadPhase.hasError,
+    state = PageHoverCardState.of(troubled: live.isCrashed || live.trouble != nil, loadFailed: live.loadError != nil,
                                   audible: live.isAudible, muted: live.isMuted, inMiniWindow: live.miniWindowID != nil)
     pictureHeight = picture.flatMap { PageHoverCardMetrics.pictureHeight(for: $0.pointSize) }
     pictureBackground = picture?.background
