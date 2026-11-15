@@ -656,7 +656,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // go away without a fade (a fading drop area overlapped the rows sliding up into its place).
     let dragging = app.sidebar.tabDrag != nil
     // Until the display's next frame, a drag's later passes wait (`scheduleRebuild`); once the drag is over, none does.
-    if dragging { dragFrames.didPass(on: container) } else { dragFrames.stop() }
+    // A held pass this one makes needless (a drag ended without `dragEnded`) isn't pending any more, or none ran again.
+    if dragging { dragFrames.didPass(on: container) } else if dragFrames.stop() { rebuildScheduled = false }
     let dragJustEnded = builtDuringDrag && !dragging
     let dragStarted = dragging && !builtDuringDrag
     let pickedUp = dragStarted ? pickedUpRow() : nil
@@ -1974,12 +1975,13 @@ final class DragFrameGate: NSObject {
     link?.isPaused = false
   }
 
-  /// The drag is over: nothing waits any longer (the caller runs what did), and the link goes.
-  func stop() {
-    waiting = nil
+  /// The drag is over: nothing waits any longer (the caller runs what did), and the link goes. Whether a pass waited.
+  @discardableResult func stop() -> Bool {
+    defer { waiting = nil }
     frameBegan = true
     link?.invalidate()
     link = nil
+    return waiting != nil
   }
 
   @objc private func tick(_ link: CADisplayLink) {
