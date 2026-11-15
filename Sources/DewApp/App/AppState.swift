@@ -517,6 +517,12 @@ final class AppState {
   /// it.
   static let rootAnimationsWhole = ProcessInfo.processInfo.environment["DEW_ROOT_ANIMATIONS_WHOLE"] == "1" || toastsInRoot
 
+  /// `DEW_RESIZE_WRITE_EVERY_EVENT=1` (read once): dragging the sidebar's divider writes its live width on every drag
+  /// event as before, not at most once per display frame (`SidebarLiveResizeWriter`; perf comparison).
+  /// Also on with `DEW_ROOT_ANIMATIONS_WHOLE=1` and the switches below it.
+  static let resizeWritesEveryEvent = ProcessInfo.processInfo.environment["DEW_RESIZE_WRITE_EVERY_EVENT"] == "1"
+    || rootAnimationsWhole
+
   /// A workspace switch showed its pages in its turn; hiding the pages left behind waits for the window's commit
   /// (`finishSwitchAfterCommit`). Every engine sync until then only shows.
   @ObservationIgnored private var switchFinishPending = false
@@ -845,7 +851,8 @@ final class SidebarUIState {
   /// Workspace switched while the sidebar is hidden → the switcher HUD flashes.
   var flashWorkspaceSwitcher = false
   @ObservationIgnored var flashTask: Task<Void, Never>?
-  /// Live width while the resize divider is dragged (nil otherwise).
+  /// Live width while the resize divider is dragged (nil otherwise): the pointer's latest, written at most once per
+  /// display frame (`SidebarLiveResizeWriter`).
   var liveResizeWidth: CGFloat?
   var isDragging: Bool { tabDrag != nil || workspaceDrag != nil || appletDrag != nil }
   /// Frames (window top-left coordinates) of non-list drop targets, registered by their views.

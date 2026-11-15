@@ -1130,6 +1130,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The shell's animations on the parts they move, not the whole root (UIRootAnimationScopeTests.swift)
       addRootAnimationScopeTests(s)
 
+      // MARK: The sidebar's divider writes its live width at most once a frame (UISidebarResizePerFrameTests.swift)
+      addSidebarResizePerFrameTests(s)
+
       // MARK: macOS puts the one-time code bubble under the caret (UIAutofillAnchorTests.swift)
       addAutofillAnchorTests(s)
 
