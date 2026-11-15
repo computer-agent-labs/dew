@@ -969,6 +969,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       setAccessibilityIdentifier("shelves.row.\(page.id)")
       show()
       observeIcon()
+      drawIcon()
     }
 
     /// The page as it is now (renamed, its address changed) at its age's opacity; nothing redone when it's the same.
@@ -979,7 +980,22 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       self.page = page
       show()
       if iconChanged { observeIcon() }
+      drawIcon()
+    }
+
+    /// The icon drawn (its page's, as the cache has it now) for `layout()` to place.
+    private var iconDrawn: (image: CGImage, scale: CGFloat, frame: CGRect)?
+    private func drawIcon() {
+      let scale = window?.backingScaleFactor ?? 2
+      iconDrawn = TwinIconGlyph.draw(page.rowIcon, .init(color: nil, fontSize: 13, size: 15, height: 15, imageCornerRadius: 3.2),
+                                     cache: app.commandSystem?.imageCache, offline: false, appearance: effectiveAppearance, scale: scale)
+        .map { ($0.image, scale, $0.frame) }
       needsLayout = true
+    }
+
+    override func viewDidChangeBackingProperties() {
+      super.viewDidChangeBackingProperties()
+      drawIcon()
     }
 
     private func show() {
@@ -993,7 +1009,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       observation?.cancel()
       observation = nil
       if let url = page.rowIcon.imageURL, let cache = app.commandSystem?.imageCache {
-        observation = TwinObservation(read: { _ = cache.image(for: url) }, changed: { [weak self] _ in self?.needsLayout = true })
+        observation = TwinObservation(value: { [weak cache] in cache?.image(for: url) }, changed: { [weak self] _ in self?.drawIcon() })
       }
     }
 
@@ -1004,17 +1020,14 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
 
     override func viewDidChangeEffectiveAppearance() {
       super.viewDidChangeEffectiveAppearance()
-      needsLayout = true
+      drawIcon()
     }
 
     override func layout() {
       super.layout()
-      let appearance = effectiveAppearance
-      let scale = window?.backingScaleFactor ?? 2
-      if let drawn = TwinIconGlyph.draw(page.rowIcon, .init(color: nil, fontSize: 13, size: 15, height: 15, imageCornerRadius: 3.2),
-                                        cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
+      if let drawn = iconDrawn {
         icon.contents = drawn.image
-        icon.contentsScale = scale
+        icon.contentsScale = drawn.scale
         icon.frame = drawn.frame.offsetBy(dx: 0, dy: (bounds.height - 15) / 2)
       }
       var right = bounds.width
