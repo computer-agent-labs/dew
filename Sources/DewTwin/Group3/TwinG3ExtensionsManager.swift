@@ -55,11 +55,7 @@ final class TwinExtensionsManager: NSView {
       self.setInfo(false)
     }
     storeButton.action = { [weak system] in system?.openWebStore() }
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.app.palette.background
-      _ = self.app.palette.accent
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+    observation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] _ in self?.needsLayout = true }
     rebuildBody()
   }
 

@@ -41,20 +41,27 @@ final class TwinExtensionTitleCluster: NSView {
     moreMenu = TwinExtensionOverflowButton(app: app, system: system, workspaceID: workspaceID)
     super.init(frame: .zero)
     addSubview(moreMenu)
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      let model = self.system.model
-      _ = model.pinnedExtensions(in: workspaceID).map(\.id)
-      _ = model.newlyInstalledID
-      _ = model.installed
-      _ = self.system.openExtensionID(in: workspaceID)
-      _ = self.system.currentWorkspaceID
-    }, changed: { [weak self] motion in self?.sync(motion: motion) })
+    observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] motion in self?.sync(motion: motion) })
     sync()
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  /// What `sync` builds from, value-compared: a refresh that writes the same extensions back lays nothing out.
+  private struct Shown: Equatable {
+    var pinned: [String]
+    var newID: String?
+    var installed: [ExtensionInfo]
+    var openID: String?
+    var currentWorkspaceID: UUID?
+  }
+
+  private func readShown() -> Shown {
+    let model = system.model
+    return Shown(pinned: model.pinnedExtensions(in: workspaceID).map(\.id), newID: model.newlyInstalledID, installed: model.installed,
+                 openID: system.openExtensionID(in: workspaceID), currentWorkspaceID: system.currentWorkspaceID)
+  }
 
   override var isFlipped: Bool { true }
 
@@ -638,7 +645,7 @@ final class TwinExtensionGhost: NSView, NSPopoverDelegate {
   }
 
   private func watchSidebar() {
-    sidebarWatch = TwinObservation(read: { [weak self] in _ = self?.sidebarShown() }, changed: { [weak self] _ in self?.sidebarChanged() })
+    sidebarWatch = TwinObservation(value: { [weak self] in self?.sidebarShown() }, changed: { [weak self] _ in self?.sidebarChanged() })
   }
 
   /// The row's check changed under it: watch what it reads now (a show already wanted or scheduled goes on as it was).
@@ -943,17 +950,24 @@ final class TwinPinnedExtensionsSection: NSView {
     addSubview(empty)
     addSubview(scroll)
     grid.addSubview(add)
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.system.model.activeExtensions(in: workspaceID).map(\.id)
-      _ = self.system.model.installed.isEmpty
-      _ = self.system.model.pinnedExtensions(in: workspaceID).map(\.id)
-    }, changed: { [weak self] _ in self?.sync() })
+    observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in self?.sync() })
     sync()
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  /// What `sync` builds from, value-compared (the tiles show `ExtensionInfo`s: a renamed one rebuilds).
+  private struct Shown: Equatable {
+    var active: [ExtensionInfo]
+    var noneInstalled: Bool
+    var pinned: [String]
+  }
+
+  private func readShown() -> Shown {
+    Shown(active: system.model.activeExtensions(in: workspaceID), noneInstalled: system.model.installed.isEmpty,
+          pinned: system.model.pinnedExtensions(in: workspaceID).map(\.id))
+  }
 
   override var isFlipped: Bool { true }
 

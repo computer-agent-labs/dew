@@ -797,10 +797,8 @@ final class TwinExtensionSidePanel: NSView {
     addSubview(box)
     E2EViewFramesTwin.tag(box, "extension.sidePanel.page")
     setAccessibilityIdentifier("extension.sidePanel")
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.system.sidePanels.shownSession(extensionID)?.handle.id
-    }, changed: { [weak self] _ in self?.sync() })
+    observation = TwinObservation(value: { [weak self] in self?.system.sidePanels.shownSession(extensionID)?.handle.id },
+                                  changed: { [weak self] _ in self?.sync() })
     background = app.palette.background
     paletteObservation = TwinObservation(value: { [weak app] in app?.palette.background }, changed: { [weak self] _ in
       guard let self else { return }

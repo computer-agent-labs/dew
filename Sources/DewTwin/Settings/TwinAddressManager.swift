@@ -63,7 +63,7 @@ final class TwinAddressManager: NSView {
     card.layer?.addSublayer(headerFill)
     header.font = .systemFont(ofSize: 15, weight: .semibold)
     card.addSubview(header)
-    observation = TwinObservation(read: { [weak self] in _ = self?.system.controller.revision }, changed: { [weak self] _ in
+    observation = TwinObservation(value: { [weak self] in self?.system.controller.revision }, changed: { [weak self] _ in
       guard let self else { return }
       if let s = self.selection, !self.all.contains(where: { $0.id == s }) {
         self.selection = nil
