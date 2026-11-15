@@ -239,6 +239,7 @@ extension LazySearchPassageRow: Equatable {
 /// An answer worked out on the Mac, as Spotlight and Raycast show a sum: 52 pt,
 /// its kind's glyph, what it answers small and muted, then the answer large and bold at the end, before Copy.
 struct LazySearchAnswerRow: View {
+  @Environment(Palette.self) private var palette: Palette?
   let option: LazySearchOption
   let highlighted: Bool
   let actionText: String
@@ -252,11 +253,12 @@ struct LazySearchAnswerRow: View {
     VStack(alignment: .leading, spacing: 0) {
       line
       if creditOpen, let credit = option.credit {
-        // The credit as the source asks: names and days, and a licence's link where it asks for one (OGL's).
+        // The credit as the source asks: names and days, and a licence's link where it asks for one (OGL's), in Dew's
+        // accent so it reads as a link.
         Text(Self.markdown(credit))
           .font(.system(size: 12))
           .foregroundColor(.secondary)
-          .tint(.secondary)
+          .tint(CommandTheme(palette).accent)
           .fixedSize(horizontal: false, vertical: true)
           .frame(maxWidth: .infinity, alignment: .leading)
           .padding(.leading, 32)
