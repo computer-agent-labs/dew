@@ -876,11 +876,16 @@ final class TwinTabRow: NSView {
     if !dragged { face = layoutSlot(slot, appearance: appearance) } else { [caretButton, backButton, selectButton].forEach { $0.isHidden = true }; slotGlyph.isHidden = true }
     gripProbe.isHidden = face != .grip
     gripProbe.frame = CGRect(x: slot.midX - 7.5, y: slot.minY, width: 15, height: slot.height)
+    let handWas = openHandRect
     switch face {
     case .grip?: openHandRect = CGRect(x: slot.midX - 7.5, y: slot.minY + Metrics.tabPadding, width: 15, height: slot.height - 2 * Metrics.tabPadding)
     case .favicon?, .emoji?, .rename?: openHandRect = CGRect(x: slot.midX - 7.5, y: slot.midY - 7.5, width: 15, height: 15)
     default: openHandRect = nil
     }
+    // The slot's face changed under a still pointer (a hover's grip, select mode, a rename): the cursor follows now, not
+    // at the next move, once the rest of the row is laid out (its buttons keep their own). Hovered rows only.
+    let refreshesHand = openHandRect != handWas && hovered
+    defer { if refreshesHand { refreshPointer() } }
     flipSlot(to: face)
     // The caret holds the slot on a locked page with sub-pages: the way back to its locked page comes after it.
     let backWas = backAfterShown
@@ -1183,6 +1188,15 @@ final class TwinTabRow: NSView {
     guard next === self else { return }
     let point = convert(windowPoint, from: nil)
     (openHandRect?.contains(point) == true ? NSCursor.openHand : NSCursor.pointingHand).set()
+  }
+
+  /// `movedPointer` where the pointer is now, without a move (the open hand's rect changed in layout under it). Nothing
+  /// while the app isn't active (the slot's tracking area, `.activeInActiveApp`, wouldn't set it either) or another
+  /// window is over the pointer.
+  private func refreshPointer() {
+    guard NSApp.isActive, let window, window.isVisible,
+          NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber else { return }
+    movedPointer(at: window.mouseLocationOutsideOfEventStream)
   }
   private var backAfterTip: TwinToolTip?
   private var backAfterShown: Bool?
