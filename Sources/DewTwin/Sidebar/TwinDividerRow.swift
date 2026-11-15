@@ -38,6 +38,8 @@ final class TwinDividerRow: NSView {
   private let more = TwinTabActionButton(symbol: "ellipsis", rotation: -.pi / 2)
   private let caret = TwinTabActionButton(symbol: "arrowtriangle.right.fill", managesTransform: false)
   private var renameField: SidebarNSTextField?
+  /// Its field going while the rename goes on (the row hidden): that end of editing renames nothing.
+  private var droppingField = false
   private var renameText = ""
   private var observation: TwinObservation?
   /// The card's colours (a divider on a folder's card), kept from its own observation.
@@ -393,14 +395,21 @@ final class TwinDividerRow: NSView {
     renameField?.frame = frame.offsetBy(dx: -2, dy: 0).insetBy(dx: -2, dy: 0)
   }
 
-  /// The rename started or ended (`shown.renaming`): its field comes, from the divider's name, or goes.
+  /// The rename started or ended (`shown.renaming`): its field comes, from the divider's name, or goes. Only on a row on
+  /// screen (`TwinFolderRow.syncRename`): hidden, its field goes without ending the rename.
   private func syncRename() {
-    guard shown.renaming else {
-      renameField?.removeFromSuperview()
+    guard shown.renaming, window != nil, !isHiddenOrHasHiddenAncestor else {
+      if let field = renameField {
+        droppingField = shown.renaming
+        TwinRenameFocus.release(field)
+        field.removeFromSuperview()
+        droppingField = false
+      }
       renameField = nil
       return
     }
     guard renameField == nil else { return }
+    TwinRenameFocus.dropLeftoverEditor(in: window)
     let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 12, weight: .semibold), autoFocus: true, accent: app.palette.accent)
     field.endsOnClickAway = true
     field.drawsBackground = false
@@ -425,6 +434,18 @@ final class TwinDividerRow: NSView {
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  /// Hidden (kept for reuse) or shown again: the rename's field goes or comes (`syncRename`).
+  override func viewDidHide() {
+    super.viewDidHide()
+    syncRename()
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    syncRename()
     needsLayout = true
   }
 
@@ -469,7 +490,7 @@ extension TwinDividerRow: NSTextFieldDelegate {
 
   /// A click away keeps what was typed, as Return does.
   func controlTextDidEndEditing(_ notification: Notification) {
-    guard isRenaming else { return }
+    guard isRenaming, !droppingField, (notification.object as AnyObject?) === renameField else { return }
     app.actions.renameDivider(divider, as: renameText)
     app.sidebar.renamingFolderItemID = nil
   }
@@ -486,5 +507,28 @@ extension TwinDividerRow: NSTextFieldDelegate {
     default:
       return false
     }
+  }
+}
+
+/// The keys around a folder's or divider's rename field. A field taken out of the window while its editor has the keys
+/// leaves that editor first responder (as found for the modals, `TwinModalLayer.releaseKeyboard`): typed keys then
+/// go nowhere, and a check for "an editor has the keys" passes on the old one.
+@MainActor
+enum TwinRenameFocus {
+  /// `field` (or its editor) has the keys: the window's first responder goes before the field does.
+  static func release(_ field: NSTextField) {
+    guard let window = field.window else { return }
+    if window.firstResponder === field || (field.currentEditor().map { window.firstResponder === $0 } ?? false) {
+      window.makeFirstResponder(nil)
+    }
+  }
+
+  /// A field editor left with the keys by a field no longer in the window, or hidden, lets go of them, so the new field
+  /// takes them.
+  static func dropLeftoverEditor(in window: NSWindow?) {
+    guard let window, let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else { return }
+    guard let delegate = editor.delegate else { window.makeFirstResponder(nil); return }
+    guard let owner = delegate as? NSView else { return }
+    if owner.window !== window || owner.isHiddenOrHasHiddenAncestor { window.makeFirstResponder(nil) }
   }
 }
