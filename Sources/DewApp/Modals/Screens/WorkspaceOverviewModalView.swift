@@ -29,6 +29,9 @@ struct WorkspaceOverviewModalView: View {
 
   static let cornerRadius: CGFloat = 18
   static let horizontalInset: CGFloat = 28
+  /// The strip's fade at a side with more cards past it: a card cut there fades out over a little more than the inset
+  /// the strip's ends have.
+  static let stripFadeLength: CGFloat = 40
 
   var body: some View {
     let app = state.app
@@ -154,7 +157,8 @@ struct WorkspaceOverviewModalView: View {
     let currentIndex = workspaces.firstIndex { $0.id == state.current?.id } ?? 0
     let opening = max(0, min(currentIndex - 2, workspaces.count - 5))
     return ScrollViewReader { proxy in
-      ScrollView(.horizontal, showsIndicators: false) {
+      // Faded left and right only: the raised card's shadow room above and below stays whole.
+      WorkspaceOverviewFadingScroll(axis: .horizontal, leading: Self.stripFadeLength, trailing: Self.stripFadeLength) {
         HStack(alignment: .top, spacing: WorkspaceOverviewLayout.cardSpacing) {
           ForEach(Array(workspaces.enumerated()), id: \.element.id) { index, workspace in
             WorkspaceOverviewCardSlot(state: state, workspace: workspace, searching: found != nil, found: found?[workspace.id],
@@ -180,12 +184,39 @@ struct WorkspaceOverviewModalView: View {
       }
       .onChange(of: state.highlight) { _, card in
         guard let card else { return }
-        withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(card) }
+        reveal(card, proxy: proxy)
       }
       .onChange(of: state.scrollStep) { _, step in
         guard let step else { return }
-        withAnimation(.easeInOut(duration: 0.22)) { proxy.scrollTo(step.card, anchor: step.towardEnd ? .trailing : .leading) }
+        let fraction = cardAnchor(toEnd: step.towardEnd)
+        withAnimation(.easeInOut(duration: 0.22)) {
+          proxy.scrollTo(step.card, anchor: fraction.map { UnitPoint(x: $0, y: 0.5) } ?? (step.towardEnd ? .trailing : .leading))
+        }
       }
+    }
+  }
+
+  /// The anchor that brings a card in just inside the strip's fade at that side.
+  private func cardAnchor(toEnd: Bool) -> CGFloat? {
+    WorkspaceOverviewEdgeFade.anchor(item: WorkspaceOverviewLayout.cardWidth, viewport: state.stripFrame.width,
+                                     inset: Self.stripFadeLength, toEnd: toEnd)
+  }
+
+  /// Scrolls the card the keys moved to in clear of the strip's fades: wholly in view between them, it stays put;
+  /// otherwise it comes in at the side it was past, just inside that side's fade. Near the strip's own end the scroll
+  /// stops at the end, where there's no fade (the end card's inset is less than a fade, and the scroll doesn't move).
+  private func reveal(_ card: UUID, proxy: ScrollViewProxy) {
+    let strip = state.stripFrame
+    guard let frame = state.cardFrames[card], strip.width > 0 else {
+      withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(card) }
+      return
+    }
+    let left = strip.minX + Self.stripFadeLength, right = strip.maxX - Self.stripFadeLength
+    if frame.minX >= left - 0.5 && frame.maxX <= right + 0.5 { return }
+    let toEnd = frame.maxX > right
+    let fraction = cardAnchor(toEnd: toEnd)
+    withAnimation(.easeOut(duration: 0.15)) {
+      proxy.scrollTo(card, anchor: fraction.map { UnitPoint(x: $0, y: 0.5) })
     }
   }
 }

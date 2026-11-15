@@ -21,6 +21,11 @@ struct WorkspaceOverviewCardView: View {
   @State private var listHeight: CGFloat = 0
   private var workspace: Workspace { card.workspace }
 
+  /// The list's fades: about two thirds of a row at the top, a row at the bottom (the sidebar's 12 and 16 pt, at the
+  /// cards' size).
+  static let fadeTop: CGFloat = 20
+  static let fadeBottom: CGFloat = 32
+
   var body: some View {
     let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: state.app.layout.windowCornerRadius)
     let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -184,7 +189,7 @@ struct WorkspaceOverviewCardView: View {
     } else if card.rows.isEmpty {
       placeholder(title: "No pages yet", text: nil, custom: nil)
     } else {
-      ScrollView(.vertical, showsIndicators: false) {
+      WorkspaceOverviewFadingScroll(axis: .vertical, leading: Self.fadeTop, trailing: Self.fadeBottom) {
         LazyVStack(alignment: .leading, spacing: 2) {
           ForEach(card.rows) { row in
             rowView(row)

@@ -54,6 +54,8 @@ enum UIScenarios {
   static var pinnedByScenario: [String] = []
   /// The incognito workspace the `wsoverview…` scenarios add.
   static var overviewIncognito: Workspace?
+  /// The workspaces `wsoverviewlong…` adds, so the strip runs past the sheet (their reset deletes them).
+  static var overviewExtra: [Workspace] = []
   /// Expert Mode before `keycapscheatsheet*` turned it on (their reset puts it back).
   static var expertModeBefore: Bool?
   /// The sidebar's width before `appletsfournarrow` narrowed it (its reset puts it back).
@@ -242,7 +244,7 @@ enum UIScenarios {
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
-      wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag,
+      wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewlong, wsoverviewlongkeys,
       shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported
 
     @MainActor
@@ -1251,6 +1253,29 @@ enum UIScenarios {
           state.beginDrag(page, at: CGPoint(x: frame.midX, y: frame.midY))
         }
         try? await Task.sleep(for: .milliseconds(600))
+      case .wsoverviewlong, .wsoverviewlongkeys:
+        // The Workspaces sheet with long lists and more cards than fit (light): `…long` as it opens (the lists fade at
+        // their bottoms, the strip at its right); `…longkeys` after → walked five cards on from this one, past the
+        // sheet's right edge (the strip scrolled, fading at both sides, the raised card clear of the fade).
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        guard let ws else { return }
+        DemoContent.seedLongList(app: app, in: ws, sidePages: 0)
+        for (index, (title, icon)) in [("Books", "📖"), ("Travel", "✈️"), ("Music", "🎧"), ("Errands", "🛒")].enumerated() {
+          let extra = app.actions.createWorkspace(title: title, icon: icon, goTo: false)
+          for i in 0..<(index.isMultiple(of: 2) ? 28 : 6) {
+            let tab = BrowserTab(url: URL(string: "https://example\(i % 23).com/\(title.lowercased())\(i)")!, title: "\(title) page \(i + 1)")
+            extra.addToTabs(tab)
+          }
+          UIScenarios.overviewExtra.append(extra)
+        }
+        app.refreshDisplayedTabs(immediately: true)
+        app.commandSystem?.env.modals.present(.workspaceOverview)
+        try? await Task.sleep(for: .milliseconds(700))
+        if self == .wsoverviewlongkeys, let state = WorkspaceOverviewState.shown {
+          for _ in 0..<6 { _ = state.moveCard(right: true); try? await Task.sleep(for: .milliseconds(300)) }
+        }
+        try? await Task.sleep(for: .milliseconds(600))
       case .appletpicker, .appletpickertyped:
         DemoContent.seedApplets(app: app, count: 4)
         app.commandSystem?.env.modals.present(.appletPicker)
@@ -1649,6 +1674,13 @@ enum UIScenarios {
         if let incognito = UIScenarios.overviewIncognito { app.actions.deleteWorkspace(incognito, undoable: false, userInitiated: false) }
         UIScenarios.overviewIncognito = nil
         if let ws = app.currentWorkspace { DemoContent.clearFolderScene(app: app, in: ws) }
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
+      case .wsoverviewlong, .wsoverviewlongkeys:
+        app.commandSystem?.env.modals.dismiss()
+        for extra in UIScenarios.overviewExtra { app.actions.deleteWorkspace(extra, undoable: false, userInitiated: false) }
+        UIScenarios.overviewExtra = []
+        DemoContent.clearLongList(app: app)
         app.preferences.colorScheme = .magic
         app.updatePalette()
       case .appletpicker, .appletpickertyped:
