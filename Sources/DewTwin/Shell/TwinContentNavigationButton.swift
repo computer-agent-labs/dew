@@ -33,6 +33,16 @@ final class TwinContentNavigationButton: NSView {
   private var tracking: NSTrackingArea?
   private let press = TwinPress(scale: 0.98)
   private var pending: DispatchWorkItem?
+  /// The palette's colours it's drawn in, read outside layout (port rule 1); a change lays it out again (it followed the
+  /// palette only when something else laid it out).
+  private var colours = Colours(accent: .clear, accentAlt: .clear, background: .clear)
+  private var observation: TwinObservation?
+
+  private struct Colours: Equatable {
+    var accent: NSColor
+    var accentAlt: NSColor
+    var background: NSColor
+  }
 
   init(app: AppState, title: String, icon: String? = nil, style: Style, inModal: Bool = false, bloated: Bool = false) {
     self.app = app
@@ -54,6 +64,16 @@ final class TwinContentNavigationButton: NSView {
     setAccessibilityRole(.button)
     setAccessibilityLabel(title)
     TwinPointer.button(self)
+    observation = TwinObservation(value: { [weak self] in self?.readColours() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.colours = self.readColours()
+      self.needsLayout = true
+    })
+    colours = readColours()
+  }
+
+  private func readColours() -> Colours {
+    Colours(accent: app.palette.accent, accentAlt: app.palette.accentAlt, background: app.palette.background)
   }
 
   @available(*, unavailable)
@@ -72,7 +92,7 @@ final class TwinContentNavigationButton: NSView {
   }
 
   private func colors(appearance: NSAppearance) -> (background: NSColor, text: NSColor) {
-    let palette = app.palette
+    let palette = colours
     let hover: HighlightAmount? = hovering ? .low : nil
     switch style {
     case .main: return (palette.accent.highlighted(hover), palette.background)

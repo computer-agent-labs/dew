@@ -35,6 +35,18 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   static let height: CGFloat = 50
   /// In a mini-window: on the frame's colour (`PaneToolbarTint.frame`), never the band's.
   private let onFrame: Bool
+  /// What `layout` draws, read outside layout and compared as a whole (port rule 1): the band's tint followed the page's
+  /// load progress (`PaneToolbarTint(tab:)` reads its load state), and every progress step laid the bar out again.
+  private var shown: Shown
+
+  struct Shown: Equatable {
+    var tint: PaneToolbarTint
+    var followsBand: Bool
+    var incognito: Bool
+    var query: String
+    var result: FindResult?
+    var focusRequests: Int
+  }
 
   convenience init(app: AppState, tab: BrowserTab, inMiniWindow: Bool = false) {
     self.init(app: app, tab: tab, peek: nil, find: tab.liveState, onFrame: inMiniWindow)
@@ -52,6 +64,8 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     self.find = find
     self.onFrame = onFrame
     lastFocusRequests = find.findFocusRequests
+    shown = Shown(tint: PaneToolbarTint(color: .clear, colorScheme: nil), followsBand: false, incognito: false, query: "", result: nil,
+                  focusRequests: 0)
     if #available(macOS 26, *) { glass = NSGlassEffectView() } else { glass = NSView() }
     done = TwinContentNavigationButton(app: app, title: "Done", style: .cancel, inModal: true)
     super.init(frame: .zero)
@@ -75,15 +89,13 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     layer?.addSublayer(divider)
     divider.zPosition = 10
     tips = [TwinToolTip(on: previous, app: app, text: { "Previous match" }), TwinToolTip(on: next, app: app, text: { "Next match" })]
+    // FindBarView's `.accessibilityLabel`s (the buttons otherwise speak their chevrons' names).
+    previous.setAccessibilityLabel("Previous match")
+    next.setAccessibilityLabel("Next match")
     setAccessibilityIdentifier("findBar")
     E2EViewFramesTwin.tag(self, "findBar")
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.find.findResult
-      _ = self.find.findQuery
-      _ = self.find.findFocusRequests
-      _ = self.tint.color
-    }, changed: { [weak self] _ in self?.update() })
+    observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in self?.update() })
+    shown = readShown()
     // No slide: today's `.transition(.move(edge: .top))` runs under no animation (⌘F sets isFinding outside one), so the
     // bar comes and goes at once there too.
   }
@@ -96,6 +108,11 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   private var browser: (any BrowserHandle)? { peek ?? tab.flatMap { app.runtime.browser(for: $0) } }
   private var isPrivate: Bool { tab.map { app.runtime.isPrivate($0) } ?? peek?.profile.isIncognito ?? false }
   private var hasQuery: Bool { !find.findQuery.isEmpty }
+
+  private func readShown() -> Shown {
+    Shown(tint: tint, followsBand: followsBand, incognito: app.palette.incognito, query: find.findQuery, result: find.findResult,
+          focusRequests: find.findFocusRequests)
+  }
 
   /// In Magic the bar is the page's (the band's look), never on the frame.
   private var followsBand: Bool { !onFrame && app.palette.setting == .magic && !app.palette.incognito }
@@ -120,6 +137,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   }
 
   private func update() {
+    shown = readShown()
     // Find Previous opened it: one back from where its search lands.
     if find.findOpensBackward, let result = find.findResult, result.isFinal {
       find.findOpensBackward = false
@@ -136,26 +154,27 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
 
   override func layout() {
     super.layout()
-    let tint = self.tint
+    // Stored state only (`shown`).
+    let tint = shown.tint
     let appearance = tint.colorScheme?.appearance ?? effectiveAppearance
     self.appearance = tint.colorScheme?.appearance
     glass.frame = bounds
     fill.frame = glass.bounds
     fill.layer?.backgroundColor = tint.color.cgColor(in: appearance)
     if #available(macOS 26, *), glass is NSGlassEffectView {
-      fill.alphaValue = app.palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
+      fill.alphaValue = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
     } else {
       fill.alphaValue = 1
     }
     var x = bounds.width - 10
     // Done.
-    done.style = followsBand ? .cancelOn(tint.color) : .cancel
+    done.style = shown.followsBand ? .cancelOn(tint.color) : .cancel
     let doneHeight = done.fittingSize.height
     x -= 60
     done.frame = CGRect(x: x, y: ((bounds.height - doneHeight) / 2).rounded(), width: 60, height: doneHeight)
     x -= 5
     // Previous and next, while there's a result.
-    let result = hasQuery ? find.findResult : nil
+    let result = shown.query.isEmpty ? nil : shown.result
     previous.isHidden = result == nil
     next.isHidden = result == nil
     divider.isHidden = result == nil
@@ -177,9 +196,9 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     let fieldWidth = min(200, max(0, x - 10))
     x -= fieldWidth
     field.frame = CGRect(x: x, y: (bounds.height - fieldHeight) / 2, width: fieldWidth, height: fieldHeight)
-    if hasQuery, let label = FindInPageCopy.matchLabel(for: find.findResult) {
+    if !shown.query.isEmpty, let label = FindInPageCopy.matchLabel(for: shown.result) {
       count.isHidden = false
-      count.stringValue = label
+      if count.stringValue != label { count.stringValue = label }
       let s = count.intrinsicContentSize
       count.frame = CGRect(x: x - 5 - 20 - s.width + 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
     } else {
