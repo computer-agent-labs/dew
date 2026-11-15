@@ -93,6 +93,8 @@ struct SettingsLookPicture: View {
   /// theme); the image renderer has neither of its own, so both are passed.
   static func draw(_ key: Key, palette: Palette?) {
     guard cache[key] == nil else { return }
+    // The Custom theme changed between the key and this draw: the card's next pass makes the new key and draws that.
+    if let custom = key.custom, custom != (palette?.customTheme ?? .default) { return }
     let t0 = CACurrentMediaTime()
     let content = liveThumbnail(key.look, width: key.width)
       .padding(shadowRoom)
