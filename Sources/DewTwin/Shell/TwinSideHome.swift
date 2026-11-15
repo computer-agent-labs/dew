@@ -7,9 +7,18 @@ import DewCore
 @MainActor
 class TwinStandardButton: NSView {
   var action: (() -> Void)? { didSet { if (action == nil) != (oldValue == nil) { TwinPointer.refresh(self) } } }
-  /// Whether it shows as one that takes clicks, for its pointer only (the pointing hand, the arrow while it's disabled);
-  /// without an action it's disabled too.
-  var isEnabled = true { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
+  /// `.disabled(_:)`: no hover look, no press, no click and no VoiceOver press; the arrow, not the pointing hand. (Its half
+  /// opacity, `StandardButtonStyle.disabledOpacity`, stays with the caller: several fade it on their own spring or
+  /// combine it with their own dimming.) Without an action it shows the arrow too.
+  var isEnabled = true {
+    didSet {
+      guard isEnabled != oldValue else { return }
+      TwinPointer.refresh(self)
+      setAccessibilityEnabled(isEnabled)
+      if !isEnabled, pressed { pressed = false; scale(false) }
+      hoverUpdated()
+    }
+  }
 
   /// Out of the accessibility tree while it isn't drawn, as SwiftUI leaves a view at opacity 0 out.
   override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
@@ -29,7 +38,10 @@ class TwinStandardButton: NSView {
   var animatesHover = true
   /// What's drawn in it (its own layout).
   let content = NSView()
+  /// The hover look shows: the pointer's on it and it's enabled (today's `pointerInside && isEnabled`).
   private(set) var hovering = false
+  /// The pointer's on it, kept while it's disabled, so the hover shows again once it's enabled.
+  private var pointerInside = false
   private var pressed = false
   private var tracking: NSTrackingArea?
 
@@ -88,12 +100,23 @@ class TwinStandardButton: NSView {
     tracking = area
   }
 
-  override func mouseEntered(with event: NSEvent) { hovering = true; refill(animated: animatesHover); hoverChanged() }
-  override func mouseExited(with event: NSEvent) { hovering = false; refill(animated: animatesHover); hoverChanged() }
+  override func mouseEntered(with event: NSEvent) { pointerInside = true; hoverUpdated() }
+  override func mouseExited(with event: NSEvent) { pointerInside = false; hoverUpdated() }
+  private func hoverUpdated() {
+    let shown = pointerInside && isEnabled
+    guard shown != hovering else { return }
+    hovering = shown
+    refill(animated: animatesHover)
+    hoverChanged()
+  }
   /// A subclass's hover look.
   func hoverChanged() {}
-  override func mouseDown(with event: NSEvent) { pressed = true; refill(animated: true); scale(true) }
+  override func mouseDown(with event: NSEvent) {
+    guard isEnabled else { return }
+    pressed = true; refill(animated: true); scale(true)
+  }
   override func mouseDragged(with event: NSEvent) {
+    guard isEnabled else { return }
     let inside = bounds.contains(convert(event.locationInWindow, from: nil))
     guard inside != pressed else { return }
     pressed = inside
@@ -101,11 +124,19 @@ class TwinStandardButton: NSView {
     scale(inside)
   }
   override func mouseUp(with event: NSEvent) {
+    guard isEnabled else { return }
     let inside = bounds.contains(convert(event.locationInWindow, from: nil))
     pressed = false
     refill(animated: true)
     scale(false)
     if inside { action?() }
+  }
+
+  /// VoiceOver's press runs it as a click does (a SwiftUI `Button`'s AXPress); refused while disabled.
+  override func accessibilityPerformPress() -> Bool {
+    guard isEnabled, let action else { return false }
+    action()
+    return true
   }
 }
 
