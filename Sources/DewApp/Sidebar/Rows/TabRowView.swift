@@ -127,7 +127,6 @@ struct TabRowView: View {
   // MARK: Body
 
   var body: some View {
-    let _ = SidebarRowRenderCounters.note(.row, tab.id)
     if preview { previewBody } else { interactiveBody }
   }
 
@@ -147,7 +146,8 @@ struct TabRowView: View {
   }
 
   private var interactiveBody: some View {
-    ZStack(alignment: .leading) {
+    let _ = SidebarRowRenderCounters.note(.row, tab.id)
+    return ZStack(alignment: .leading) {
       HStack(spacing: 0) {
         if isSubTab {
           SubTabIndicator(highlighted: isActiveRow || (isDragPlaceholder && isDragPlaceholderLit), isHovered: hovered,
@@ -314,7 +314,7 @@ struct TabRowView: View {
     GeometryReader { proxy in
       RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
         .fill(pressed && pill.fill == .none ? palette.frameHighlight : tabColor(opaqueAccent: false))
-        .frame(width: proxy.size.width * Self.acceleratedGrowth(isHighlighted && !(shown?.isNativePage ?? tab.isNativePage) ? tab.liveState.displayedLoadProgress : 1))
+        .frame(width: proxy.size.width * Self.acceleratedGrowth(isHighlighted && !tab.isNativePage ? tab.liveState.displayedLoadProgress : 1))
         .animationWrapper(.interactiveSpring(), value: tab.liveState.displayedLoadProgress)
         .allowsHitTesting(false)
     }

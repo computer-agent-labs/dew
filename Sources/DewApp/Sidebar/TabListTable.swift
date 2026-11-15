@@ -2047,8 +2047,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   /// Recycled row views must not carry a slide / fade that belonged to their previous row.
   func tableView(_ tableView: NSTableView, didRemove rowView: NSTableRowView, forRow row: Int) {
-    // Out of the table: its page's fields aren't read again until it's shown.
-    if let rowFeed, rowView.numberOfColumns > 0 { rowFeed.cellLeft(rowView.view(atColumn: 0) as? HostingCellView) }
+    // Out of the table: its page's fields aren't read again until it's shown. Not when its cell is in the table again by
+    // now (reused for another row before this call came): it shows that row, and stays read.
+    if let rowFeed, rowView.numberOfColumns > 0, let cell = rowView.view(atColumn: 0) as? HostingCellView,
+       tableView.row(for: cell) < 0 {
+      rowFeed.cellLeft(cell)
+    }
     guard let layer = rowView.layer else { return }
     for key in layer.animationKeys() ?? [] where key.hasPrefix("dew.") { layer.removeAnimation(forKey: key) }
   }
@@ -2389,15 +2393,21 @@ final class SidebarRowFeed {
   /// given it before the one it left is reused).
   private var cellPage: [ObjectIdentifier: UUID] = [:]
   private var cells: [UUID: Int] = [:]
-  /// Each page's latest observation: an earlier one's change, once it comes, is ignored.
-  private var token: [UUID: Int] = [:]
+  /// The page each page's one live observation watches (`withObservationTracking` holds it on the page until a field
+  /// changes): a page is observed again only once its observation's change came, so a row shown again and again adds
+  /// none. One of a page that's gone, or of an earlier page object, is ignored.
+  private var armed: [UUID: Armed] = [:]
+  private struct Armed { weak var page: BrowserTab? }
   private var pending: Set<UUID> = []
   private let gate = RowFieldsFrameGate()
+  /// The list is gone (`stop`): its rows read their pages.
+  private var stopped = false
   /// A view in the list's window, for the display's frames.
   var linkView: () -> NSView? = { nil }
 
   /// `cell` shows `page`'s row now (nil: no page's): the page's fields, read now, and observed from now on.
   func cell(_ cell: HostingCellView, shows page: BrowserTab?) -> RowShownFields? {
+    guard !stopped else { return nil }
     let key = ObjectIdentifier(cell)
     let previous = cellPage[key]
     if previous != page?.id {
@@ -2406,7 +2416,7 @@ final class SidebarRowFeed {
       if let page { cells[page.id, default: 0] += 1 }
     }
     guard let page else { return nil }
-    let values = observe(page)
+    let values = read(page)
     if let shown = fields[page.id], shown.tab === page {
       shown.take(values)
       return shown
@@ -2431,12 +2441,13 @@ final class SidebarRowFeed {
 
   /// The list is gone: nothing is read any more.
   func stop() {
+    stopped = true
     gate.stop()
     pending = []
     fields = [:]
     cells = [:]
     cellPage = [:]
-    token = [:]
+    armed = [:]
   }
 
   private func left(_ id: UUID) {
@@ -2445,27 +2456,29 @@ final class SidebarRowFeed {
     cells[id] = nil
     fields[id] = nil
     pending.remove(id)
-    token[id, default: 0] &+= 1
   }
 
-  /// The page's fields now, observed: the first change after this asks for a reading.
-  private func observe(_ page: BrowserTab) -> RowShownFields.Values {
+  /// The page's fields now, observed unless its live observation still waits for a change: the first change after this
+  /// asks for a reading (if the page's row is still shown by then).
+  private func read(_ page: BrowserTab) -> RowShownFields.Values {
     let id = page.id
-    let mine = (token[id] ?? 0) &+ 1
-    token[id] = mine
+    if let watched = armed[id]?.page, watched === page { return RowShownFields.Values(page) }
+    armed[id] = Armed(page: page)
     return withObservationTracking {
       RowShownFields.Values(page)
-    } onChange: { [weak self] in
+    } onChange: { [weak self, weak page] in
       if Thread.isMainThread {
-        MainActor.assumeIsolated { self?.changed(id, mine) }
+        MainActor.assumeIsolated { self?.changed(id, page) }
       } else {
-        Task { @MainActor [weak self] in self?.changed(id, mine) }
+        Task { @MainActor [weak self, weak page] in self?.changed(id, page) }
       }
     }
   }
 
-  private func changed(_ id: UUID, _ observation: Int) {
-    guard token[id] == observation, cells[id] != nil else { return }
+  private func changed(_ id: UUID, _ page: BrowserTab?) {
+    guard !stopped, let page, let watched = armed[id]?.page, watched === page else { return }
+    armed[id] = nil
+    guard cells[id] != nil else { return }
     SidebarCellCounters.rowFieldChanges += 1
     pending.insert(id)
     gate.request(on: linkView()) { [weak self] in self?.flush() }
@@ -2478,7 +2491,7 @@ final class SidebarRowFeed {
     SidebarCellCounters.rowFieldFlushes += 1
     for id in ids {
       guard cells[id] != nil, let shown = fields[id], let page = shown.tab else { continue }
-      if shown.take(observe(page)) { SidebarCellCounters.rowFieldsTaken += 1 }
+      if shown.take(read(page)) { SidebarCellCounters.rowFieldsTaken += 1 }
     }
   }
 }
@@ -2527,6 +2540,9 @@ final class RowFieldsFrameGate: NSObject {
         self.run(read)
       }
     }
+    // Asked from a run loop observer (an update flush, a CA commit), the block alone doesn't wake the loop before it
+    // sleeps.
+    CFRunLoopWakeUp(CFRunLoopGetMain())
   }
 
   /// Nothing waits any more, and the link goes.
