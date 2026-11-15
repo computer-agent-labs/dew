@@ -29,8 +29,7 @@ struct SettingsLookPicture: View {
       SettingsLookPictures.liveThumbnail(look, width: width)
     } else {
       let key = SettingsLookPictures.Key(look: look, width: width, dark: colorScheme == .dark, scale: displayScale,
-                                         custom: look == .custom ? (palette?.customTheme ?? .default) : nil,
-                                         lockedSection: LockedSection.isEnabled)
+                                         custom: look == .custom ? (palette?.customTheme ?? .default) : nil)
       let _ = drawn
       if let stills = SettingsLookPictures.stills(for: key) {
         SettingsLookPictures.liveThumbnail(look, width: width, stills: stills)
@@ -59,8 +58,6 @@ struct SettingsLookPicture: View {
     var scale: CGFloat
     /// Custom's theme (its colours, gradient, grain, appearance); nil for the other looks.
     var custom: CustomTheme?
-    /// `SetupPreviewSpec.example` lists New Page in another place with the Locked section on.
-    var lockedSection: Bool
   }
 
   /// Each look's windows' app (`SetupLookThumbnail.faces`, `.app`); their frame, edge and shadow are drawn live.
