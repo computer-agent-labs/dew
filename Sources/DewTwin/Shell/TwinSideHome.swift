@@ -24,6 +24,15 @@ class TwinStandardButton: NSView {
   override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
   var color: NSColor = .clear { didSet { if color != oldValue { needsLayout = true } } }
 
+  /// `color` changed under an animation around today's button (an outer `animationWrapper`: the workspace settings' icon
+  /// button on the icon picker's 0.15 s ease): its fill moves there on `animation` (gated by Allow Animations), not at
+  /// once at the next layout. Unchanged, a fill under way goes on.
+  func setColor(_ new: NSColor, animation: Animation?) {
+    guard new != color else { return }
+    color = new
+    refill(animation)
+  }
+
   /// A colour equal across appearances (a dynamic one) resolves again in the new one: its setter compares first.
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
@@ -88,8 +97,11 @@ class TwinStandardButton: NSView {
   }
 
   private func refill(animated: Bool) {
-    TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: effectiveAppearance),
-                            animation: animated ? AnimationPolicy.app(.interactiveSpring()) : nil)
+    refill(animated ? AnimationPolicy.app(.interactiveSpring()) : nil)
+  }
+
+  private func refill(_ animation: Animation?) {
+    TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: effectiveAppearance), animation: animation)
   }
 
   override func updateTrackingAreas() {
