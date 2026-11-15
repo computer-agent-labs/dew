@@ -7,7 +7,7 @@ import DewCore
 @MainActor
 final class TwinEmbossedCard: NSView {
   private let app: AppState
-  private let fill = NSView()
+  private let fill = TwinGlassFillView()
   private var glass: NSView?
   private let chip = TwinStillShapeLayer()
   private let emboss = TwinEmboss()

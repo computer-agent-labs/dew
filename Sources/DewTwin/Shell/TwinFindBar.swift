@@ -21,7 +21,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   /// What it searches with: the page's live state, or the Peek's own find.
   private let find: any FindInPageState
   private let glass: NSView
-  private let fill = NSView()
+  private let fill = TwinGlassFillView()
   private let count = TwinLabel(labelWithString: "")
   private let field = NSTextField()
   private let previous = TwinTopBarButton(symbol: "chevron.left", identifier: "findBar.previous")

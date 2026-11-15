@@ -773,7 +773,7 @@ final class TwinWorkspaceRowView: NSView {
     private let fill = TwinStillShapeLayer()
     private let emboss = TwinEmboss()
     private var glass: NSView?
-    private let glassFill = NSView()
+    private let glassFill = TwinGlassFillView()
     private var dark = false
 
     override init(frame: NSRect) {

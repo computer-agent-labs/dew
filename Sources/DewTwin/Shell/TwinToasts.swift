@@ -398,7 +398,7 @@ final class TwinToasts: NSView {
 
     /// On the glass frame: Liquid Glass in the capsule, the frame's colour at its glass fill inside it.
     private var glass: NSView?
-    private let glassFill = NSView()
+    private let glassFill = TwinGlassFillView()
 
     func restyle(palette: TwinPaletteColors, appearance: NSAppearance) {
       let radius = fittingSize.height / 2
@@ -626,7 +626,7 @@ final class TwinToasts: NSView {
       if onGlass, #available(macOS 26, *) {
         let view = (self.glass as? NSGlassEffectView) ?? {
           let view = NSGlassEffectView()
-          let fillView = NSView()
+          let fillView = TwinGlassFillView()
           fillView.wantsLayer = true
           view.contentView = fillView
           content.addSubview(view, positioned: .below, relativeTo: nil)

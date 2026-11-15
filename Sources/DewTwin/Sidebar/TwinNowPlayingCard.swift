@@ -19,7 +19,7 @@ final class TwinNowPlayingCard: NSView {
   private let app: AppState
   let tab: BrowserTab
   let cardID: UUID
-  private let glassFill = NSView()
+  private let glassFill = TwinGlassFillView()
   private var glass: NSView?
   private let chip = TwinStillShapeLayer()
   private let emboss = TwinEmboss()

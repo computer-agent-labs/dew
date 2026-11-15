@@ -219,7 +219,7 @@ final class TwinPageHoverCardBackground: NSView {
     if palette.glassFrame, #available(macOS 26, *) {
       let glassView = (glass as? NSGlassEffectView) ?? {
         let view = NSGlassEffectView()
-        let fillView = NSView()
+        let fillView = TwinGlassFillView()
         fillView.wantsLayer = true
         fillView.autoresizingMask = [.width, .height]
         view.contentView = fillView

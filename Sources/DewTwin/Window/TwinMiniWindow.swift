@@ -389,7 +389,7 @@ final class TwinMiniWindowRoot: NSView {
 final class TwinMiniWindowBackground: NSView {
   private let app: AppState
   private var standIn: TwinStandInDesktop?
-  private let fill = NSView()
+  private let fill = TwinGlassFillView()
   private var glass: NSView?
   var cornerRadius: CGFloat = 16 { didSet { needsLayout = true } }
   private var observation: TwinObservation?

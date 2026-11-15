@@ -1077,7 +1077,7 @@ final class TwinRenameTabModal: NSView {
 final class TwinSpinner: NSView {
   private let app: AppState
   private let reason: SpinnerReason
-  private let fill = NSView()
+  private let fill = TwinGlassFillView()
   private var glass: NSView?
   private let emoji = TwinStillLayer()
   private let label = TwinLabel(labelWithString: "")

@@ -232,7 +232,7 @@ final class TwinSetupMemberCard: TwinSetupDecor {
   private let glowPicture = TwinSetupLayers.quiet(TwinStillLayer())
   private var glowKey: String?
   private let glass: NSView
-  private let veil = NSView()
+  private let veil = TwinGlassFillView()
   private let logo = TwinSetupMiniLogo(tile: 22, nameSize: 18, spacing: 7)
   private let nameLabel = TwinSetupText.line("", font: TwinSignInFonts.display(42, bold: true))
   private let sinceCaption = TwinSetupText.line("", font: .systemFont(ofSize: 10, weight: .bold))
