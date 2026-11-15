@@ -414,6 +414,26 @@ final class LiveColumnHost: NSHostingView<AnyView> {
     super.layout()
     SwitchCost.add("layout.column", ms: (CACurrentMediaTime() - t0) * 1000)
   }
+
+  /// After a run of panel presses, workspace switches and page changes, SwiftUI can come to answer a point over the
+  /// page list itself, with the list laid out and drawn under it and AppKit's frames holding the point: neither hover
+  /// nor a click then reaches the rows, and it lasts (`sidebar-abuse`, about one run in three on a busy Mac). Nothing
+  /// of SwiftUI's own sits over the list, so such a point goes to the list's view.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    guard hit === self, let list = Self.list(in: self), !list.isHiddenOrHasHiddenAncestor,
+          let listSuperview = list.superview else { return hit }
+    return list.hitTest(listSuperview.convert(point, from: superview)) ?? hit
+  }
+
+  /// The column's page list (`TabListTable`'s view), under SwiftUI's platform view host.
+  private static func list(in view: NSView) -> TabListContainerView? {
+    for sub in view.subviews {
+      if let list = sub as? TabListContainerView { return list }
+      if let found = list(in: sub) { return found }
+    }
+    return nil
+  }
 }
 
 final class WorkspacePreviewHost: NSHostingView<AnyView> {
