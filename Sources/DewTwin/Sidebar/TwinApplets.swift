@@ -345,14 +345,23 @@ final class TwinApplets: NSView {
     private let press = TwinPress(scale: 0.95)
     /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
     /// (`allowsWindowActivationEvents`).
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    /// The press that makes the window key clicks but never starts a drag: today's drag is a separate `DragGesture`,
+    /// which doesn't take the activating click.
+    private var activatingPress = false
+    private var dragBlocked = false
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+      activatingPress = !(window?.isKeyWindow ?? true) || !NSApp.isActive
+      return true
+    }
     override func mouseDown(with event: NSEvent) {
       mouseDownPoint = convert(event.locationInWindow, from: nil)
+      dragBlocked = activatingPress
+      activatingPress = false
       press.down(self)
     }
     override func mouseDragged(with event: NSEvent) {
       press.dragged(event, in: self)
-      guard let start = mouseDownPoint, !app.sidebar.isDragging else { return }
+      guard !dragBlocked, let start = mouseDownPoint, !app.sidebar.isDragging else { return }
       let at = convert(event.locationInWindow, from: nil)
       if hypot(at.x - start.x, at.y - start.y) >= 10 {
         mouseDownPoint = nil

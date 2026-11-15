@@ -1313,7 +1313,7 @@ final class TwinTabRow: NSView {
 
   override func mouseDragged(with event: NSEvent) {
     // 10 pt from where it went down: the page is picked up (`tabDragSource`); the drag controller takes it from there.
-    guard let start = mouseDownPoint, !app.sidebar.isDragging, renameField == nil else { return }
+    guard !dragBlocked, let start = mouseDownPoint, !app.sidebar.isDragging, renameField == nil else { return }
     let point = convert(event.locationInWindow, from: nil)
     if hypot(point.x - start.x, point.y - start.y) >= 10 {
       mouseDownPoint = nil
@@ -1324,9 +1324,18 @@ final class TwinTabRow: NSView {
 
   /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
   /// (`allowsWindowActivationEvents`).
-  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  /// The press that makes the window key clicks but never starts a drag: today's drag is a separate `DragGesture`,
+  /// which doesn't take the activating click.
+  private var activatingPress = false
+  private var dragBlocked = false
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+    activatingPress = !(window?.isKeyWindow ?? true) || !NSApp.isActive
+    return true
+  }
   override func mouseDown(with event: NSEvent) {
     mouseDownPoint = convert(event.locationInWindow, from: nil)
+    dragBlocked = activatingPress
+    activatingPress = false
     press(true)
     // A double click renames (TabRowView's `startRename`), not in select mode.
     if event.clickCount == 2, tab.workspace?.isSelectMode != true { app.sidebar.renamingTabID = tab.id }
