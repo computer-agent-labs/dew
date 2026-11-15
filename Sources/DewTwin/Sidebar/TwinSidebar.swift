@@ -544,9 +544,12 @@ final class TwinSidebar: NSView {
   }
 
   // SidebarView's `onHover` and its frame (2 pt taller at the top: the applets reach above it).
+  // One area for the sidebar's life (`.inVisibleRect` follows its size by itself): an area made again on a resize was
+  // never entered (the pointer was already on it), so the pointer leaving sent no exit and `hoveringLeftPanel` stayed
+  // on (as the player card's, 867e962dc).
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
-    if let hoverArea { removeTrackingArea(hoverArea) }
+    guard hoverArea == nil else { return }
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     hoverArea = area
