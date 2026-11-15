@@ -86,6 +86,16 @@ enum E2EBackground {
   }
 
   private typealias MainConnection = @convention(c) () -> Int32
+  private static let skyLightPath = "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight"
+
+  /// This process's main WindowServer connection (SkyLight's SLSMainConnectionID, CGSMainConnectionID), looked up by
+  /// name at run time; nil when it can't be had. Also how macOS 15's key-focus log lines name the app (the ui click
+  /// specs' keyboard check, KeyFocusLog).
+  nonisolated static func mainConnection() -> Int32? {
+    guard let sky = dlopen(skyLightPath, RTLD_NOW), let symbol = dlsym(sky, "SLSMainConnectionID") else { return nil }
+    let id = unsafeBitCast(symbol, to: MainConnection.self)()
+    return id > 0 ? id : nil
+  }
   private typealias MoveWindowsToSpace = @convention(c) (Int32, CFArray, UInt64) -> Void
   private typealias ActiveSpace = @convention(c) (Int32) -> UInt64
   private typealias CopySpacesForWindows = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
@@ -111,13 +121,12 @@ enum E2EBackground {
     }
     installPrivatePasteboards()
     guard let space = spaceID else { return }
-    guard let sky = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW),
-          let connSym = dlsym(sky, "SLSMainConnectionID"), let moveSym = dlsym(sky, "SLSMoveWindowsToManagedSpace") else {
+    guard let sky = dlopen(skyLightPath, RTLD_NOW), let connection = mainConnection(),
+          let moveSym = dlsym(sky, "SLSMoveWindowsToManagedSpace") else {
       // No way to keep windows off the user's desktop: refuse to show any (the run reports it).
       NSLog("E2EBackground: SkyLight symbols unavailable; windows can't be moved to space %llu", space)
       return
     }
-    let connection = unsafeBitCast(connSym, to: MainConnection.self)()
     let moveFn = unsafeBitCast(moveSym, to: MoveWindowsToSpace.self)
     if let activeSym = dlsym(sky, "SLSGetActiveSpace") {
       let active = unsafeBitCast(activeSym, to: ActiveSpace.self)
