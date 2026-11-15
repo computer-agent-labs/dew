@@ -753,7 +753,7 @@ final class ToolbarBandFillView: NSView {
     fill.endPoint = CGPoint(x: look.end, y: 0.5)
     if let appearance = look.tint.appearance, case .gradient = appearance {
       // Sampled densely from the encoded-sRGB interpolation (the page's CSS one), whatever space Core Animation mixes in.
-      let count = 33
+      let count = ToolbarBandFade.samplePoints
       fill.colors = (0..<count).map { appearance.color(at: Double($0) / Double(count - 1)).cgColor }
       fill.locations = (0..<count).map { NSNumber(value: Double($0) / Double(count - 1)) }
     } else {

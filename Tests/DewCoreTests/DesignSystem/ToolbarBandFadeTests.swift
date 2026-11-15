@@ -72,17 +72,27 @@ final class ToolbarBandFadeTests: XCTestCase {
     XCTAssertGreaterThan(ToolbarBandFade.distance([rgba("732201")], samples), ToolbarBandFade.fadeDistance)
   }
 
-  func testAGradientsChangeAtAStopBetweenTheEvenPointsIsSeen() {
-    // A stop at a column's centre (1/16 with 8 columns) is between the even points (0 and 1/8): only it changes.
+  func testGradientsAreComparedWhereTheBandIsDrawnNotAt9Points() {
+    // Two dark ramps: within ΔE76 2 at 9 even points, 2.43 apart at 30/32, a point the band is drawn from.
+    let a = ToolbarAppearance.gradient([.init(location: 0, color: rgba("5216F3")), .init(location: 1, color: rgba("270D0C"))])
+    let b = ToolbarAppearance.gradient([.init(location: 0, color: rgba("5619F2")), .init(location: 1, color: rgba("260E10"))])
+    let nine = { (g: ToolbarAppearance) in (0..<9).map { g.color(at: Double($0) / 8) } }
+    XCTAssertLessThanOrEqual(ToolbarBandFade.distance(nine(a), nine(b)), ToolbarBandFade.fadeDistance)
+    XCTAssertEqual(ToolbarBandFade.distance(a, b), 2.43, accuracy: 0.01)
+    XCTAssertEqual(ToolbarBandFade.step(distance: ToolbarBandFade.distance(a, b)), .fade)
+  }
+
+  func testAGradientsChangeAtAStopBetweenTheDrawnPointsIsSeen() {
+    // A stop at a column's centre (5/128 with 64 columns) is between two drawn points (1/32 and 2/32): only it changes.
     let a = rgba("202020"), b = rgba("E0E0E0")
     let ramp = ToolbarAppearance.gradient([.init(location: 0, color: a), .init(location: 1, color: b)])
     func on(_ x: Double) -> ToolbarAppearance.Stop { .init(location: x, color: a.mixed(with: b, fraction: x)) }
-    var bump = on(0.0625)
+    var bump = on(5.0 / 128)
     bump.color = RGBA(r: bump.color.r + 16.0 / 255, g: bump.color.g + 16.0 / 255, b: bump.color.b + 16.0 / 255)
-    let bumped = ToolbarAppearance.gradient([on(0), on(0.05), bump, on(0.075), on(1)])
-    // The even points alone see no change; the band draws one.
+    let bumped = ToolbarAppearance.gradient([on(0), on(9.0 / 256), bump, on(11.0 / 256), on(1)])
+    // The drawn points alone see no change; the stop does.
     XCTAssertEqual(ToolbarBandFade.distance(ToolbarBandFade.samples(ramp), ToolbarBandFade.samples(bumped)), 0, accuracy: 1e-9)
-    XCTAssertTrue(ToolbarBandFade.locations(ramp, bumped).contains(0.0625))
+    XCTAssertTrue(ToolbarBandFade.locations(ramp, bumped).contains(5.0 / 128))
     XCTAssertEqual(ToolbarBandFade.step(distance: ToolbarBandFade.distance(ramp, bumped)), .fade)
     XCTAssertEqual(ToolbarBandFade.distance(ramp, ramp), 0, accuracy: 1e-12)
     // A flat band against a ramp: the same as its colour against every point.

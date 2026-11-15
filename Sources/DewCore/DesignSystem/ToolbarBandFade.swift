@@ -13,9 +13,10 @@ public enum ToolbarBandFade {
   /// CIE76 ΔE under which the band isn't redrawn at all: less than one 8-bit step of any grey (≈0.27 at black, ≈0.35 at
   /// white), i.e. jitter in the measured column means, not a colour the page changed to.
   public static let skipDistance = 0.25
-  /// Even points across the band at which two looks are compared (a gradient's colour can change in its middle only), with
-  /// every stop of either (`locations(_:_:)`).
-  public static let samplePoints = 9
+  /// The points across the band its gradient is drawn from (`ToolbarBandFillView.configure`), and so where two looks are
+  /// compared, with every stop of either (`locations(_:_:)`). Not fewer: CIELAB distance between two straight sRGB ramps can
+  /// peak between their ends (two dark ramps 1.92 apart at 9 points are 2.43 apart at 30/32).
+  public static let samplePoints = 33
 
   public enum Step: Hashable, Sendable {
     /// Left as drawn.
@@ -37,9 +38,8 @@ public enum ToolbarBandFade {
     (0..<samplePoints).map { appearance.color(at: Double($0) / Double(samplePoints - 1)) }
   }
 
-  /// Where two bands are compared, left to right: `samplePoints` points across, and every stop of either. Two gradients
-  /// are each straight between their stops, so they differ most at a stop; a stop sits at a measured column's centre,
-  /// which with 8, 16, 32 or 64 columns is never one of the even points.
+  /// Where two bands are compared, left to right: the `samplePoints` points the band is drawn from, and every stop of either
+  /// (a stop sits at a measured column's centre, which with 64 columns is never one of those points).
   public static func locations(_ a: ToolbarAppearance, _ b: ToolbarAppearance) -> [Double] {
     var at = Set((0..<samplePoints).map { Double($0) / Double(samplePoints - 1) })
     for appearance in [a, b] {
