@@ -76,9 +76,11 @@ struct RootView: View {
             Color(white: 0.37).opacity(0.12).allowsHitTesting(false)
           }
         } else {
-          KeyWindowDim(motion: motion)
+          KeyWindowDim()
         }
       }
+      // For the parts that fade with the key state themselves (`keyWindowFade`): the dim and the stoplights.
+      .environment(\.shellMotion, whole ? nil : motion)
       .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
       .modifier(ShellAnimations(values: whole ? motion.keyed(app.isKeyWindow) : motion))
       // The shell is about to move: the window holds its cursor rects until it has settled (`MainWindow.holdCursorRects`).
@@ -249,9 +251,14 @@ struct ShellMotionValues: Equatable {
 /// and a focus-mode toggle keeps its own curve. Applied to the whole root before; a part applies the same set so its
 /// motion keeps the same curve whichever values change together.
 struct ShellAnimations: ViewModifier {
-  let values: ShellMotionValues
+  /// nil: none (`keyWindowFade` outside the root, or with the whole-root animations).
+  let values: ShellMotionValues?
 
   func body(content: Content) -> some View {
+    if let values { animated(content, values) } else { content }
+  }
+
+  private func animated(_ content: Content, _ values: ShellMotionValues) -> some View {
     content
       // A focus-mode toggle keeps its own curve (slowSmooth) for everything it moves, though it shows or hides the
       // sidebar too: the two `.fastSnap` below used to take over whenever the sidebar was docked, so the toggle ran on
@@ -271,12 +278,8 @@ struct ShellAnimations: ViewModifier {
   }
 }
 
-/// The dim over a window that isn't key, fading in and out on the root's 0.2 s curve. It reads the key state itself, so
-/// a key change re-renders it, not the root; the toast layer fades on the same curve (`ToastLayerRoot`). The shell's
-/// other animations are applied here again after the fade, in the root's order, so a key change together with another
-/// value (a sidebar peek ending as the window loses the keyboard) still takes that value's curve, as on the root.
+/// The dim over a window that isn't key, fading in and out on the root's 0.2 s curve (`keyWindowFade`).
 private struct KeyWindowDim: View {
-  let motion: ShellMotionValues
   @Environment(AppState.self) private var app
 
   var body: some View {
@@ -286,7 +289,30 @@ private struct KeyWindowDim: View {
       }
     }
     .allowsHitTesting(false)
-    .modifier(ShellAnimations(values: motion.keyed(app.isKeyWindow)))
+    .keyWindowFade()
+  }
+}
+
+extension EnvironmentValues {
+  /// The root's animated inputs (`ShellAnimations`) for the parts that fade with the window's key state themselves
+  /// (`keyWindowFade`); nil with the old whole-root animations (`AppState.rootAnimationsWhole`), where the root does it.
+  @Entry var shellMotion: ShellMotionValues? = nil
+}
+
+extension View {
+  /// A part that changes with the window's key state (the dim, the custom stoplights) fades on the root's 0.2 s curve
+  /// itself: the root no longer reads the key state, so its animations no longer carry that change. The shell's other
+  /// animations are applied here again in the root's order, so a key change together with another value (a sidebar peek
+  /// ending as the window loses the keyboard) still takes that value's curve, as on the root. Nothing outside the root.
+  func keyWindowFade() -> some View { modifier(KeyWindowFade()) }
+}
+
+private struct KeyWindowFade: ViewModifier {
+  @Environment(AppState.self) private var app
+  @Environment(\.shellMotion) private var motion
+
+  func body(content: Content) -> some View {
+    content.modifier(ShellAnimations(values: motion?.keyed(app.isKeyWindow)))
   }
 }
 
