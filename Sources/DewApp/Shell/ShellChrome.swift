@@ -44,7 +44,7 @@ struct SidebarResizeDivider: View {
         .onChanged { value in
           let start = dragStartWidth ?? app.layout.savedLeftPanelWidth
           if dragStartWidth == nil { dragStartWidth = start }
-          // The root lays out the whole shell for each write: at most one a display frame, the pointer's latest.
+          // The root lays out the whole shell for each write: at most one a display frame, each frame's first event.
           let writer = liveWidth ?? SidebarLiveResizeWriter()
           if liveWidth == nil { liveWidth = writer }
           writer.moved(to: LayoutState.rubberBandedWidth(start + value.translation.width), app: app)
@@ -63,6 +63,7 @@ struct SidebarResizeDivider: View {
     .simultaneousGesture(TapGesture(count: 2).onEnded {
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel.toggle() }
     })
+    .e2eFrame("sidebar.resizeDivider")
     // Gone mid-drag (the sidebar hidden by a key): its display link stops with it.
     .onDisappear { liveWidth?.ended() }
     .offset(x: x - 4, y: top)
@@ -71,20 +72,25 @@ struct SidebarResizeDivider: View {
 
 /// The sidebar divider's live width, written at most once per display frame: the
 /// root reads it (`ShellGeometry`), so each write lays out the whole shell, and a mouse or trackpad sends drag events
-/// faster than the display draws. The first event of a frame is written at once; later ones in the same frame wait, and
-/// the display's next frame writes the latest. So the sidebar's edge, the divider and the page card still follow the
-/// pointer on every frame that is drawn, rubber band included, and the release writes its own width
+/// faster than the display draws. The first event of each frame is written at once, so a moving pointer adds no wait;
+/// later ones in the same frame wait, and the next event replaces them. A width still waiting a whole frame later (the
+/// pointer stopped) is written then. So the sidebar's edge, the divider and the page card still follow the pointer on
+/// every frame that is drawn, rubber band included, and the release writes its own width
 /// (`SidebarResizeDivider`). `DEW_RESIZE_WRITE_EVERY_EVENT=1` (`AppState.resizeWritesEveryEvent`): every event, as before.
 @MainActor
 final class SidebarLiveResizeWriter: NSObject {
   /// Drag events and writes of the live width since launch (perf harness: writes ≤ frames drawn).
   static var events = 0
   static var writes = 0
+  /// Writes made as their event came in (the first of a frame), not at a display frame.
+  static var writesAtOnce = 0
   /// Frames with nothing to write before the display link stops (a still pointer; the next event starts it again).
   private static let idleFramesBeforeStop = 4
 
   private weak var app: AppState?
   private var pending: CGFloat?
+  /// `pending` was already waiting at the last display frame: no event came since, so the next frame writes it.
+  private var pendingSawFrame = false
   /// The width was written in the current display frame: later events wait for the next one.
   private var wroteThisFrame = false
   private var idleFrames = 0
@@ -106,31 +112,40 @@ final class SidebarLiveResizeWriter: NSObject {
     }
     if wroteThisFrame {
       pending = width
+      pendingSawFrame = false
     } else {
       pending = nil
-      wroteThisFrame = true
-      write(width)
+      pendingSawFrame = false
+      // An unchanged width (a vertical-only move) isn't written, and leaves this frame's write to the next event.
+      wroteThisFrame = write(width)
+      if wroteThisFrame { Self.writesAtOnce &+= 1 }
     }
   }
 
   /// The drag ended (or the divider went): nothing more is written, and the display link stops.
   func ended() {
     pending = nil
+    pendingSawFrame = false
     wroteThisFrame = false
     idleFrames = 0
     link?.invalidate()
     link = nil
   }
 
+  /// A new display frame: its first event is written at once. A width that waited through a whole frame with no event
+  /// after it (the pointer stopped) is this frame's write.
   @objc private func tick(_ link: CADisplayLink) {
-    if let width = pending {
-      // This frame's write: an event later in it waits for the next one.
+    if let width = pending, pendingSawFrame {
       pending = nil
-      wroteThisFrame = true
-      write(width)
+      pendingSawFrame = false
+      wroteThisFrame = write(width)
       return
     }
     wroteThisFrame = false
+    if pending != nil {
+      pendingSawFrame = true
+      return
+    }
     idleFrames += 1
     if idleFrames >= Self.idleFramesBeforeStop {
       link.invalidate()
@@ -139,12 +154,14 @@ final class SidebarLiveResizeWriter: NSObject {
     }
   }
 
-  private func write(_ width: CGFloat) {
+  /// Whether it wrote.
+  @discardableResult private func write(_ width: CGFloat) -> Bool {
     // Observation notifies on every set, even of an unchanged width (a still pointer's events): those are left out,
     // except in the every-event arm, which writes as before.
-    guard let app, AppState.resizeWritesEveryEvent || app.sidebar.liveResizeWidth != width else { return }
+    guard let app, AppState.resizeWritesEveryEvent || app.sidebar.liveResizeWidth != width else { return false }
     Self.writes &+= 1
     app.sidebar.liveResizeWidth = width
+    return true
   }
 }
 
