@@ -31,7 +31,10 @@ extension UISuites {
       try await ctx.waitUntil("the closed folder's row", timeout: 3) {
         folder.isCollapsed && E2EViewFrames.frame(rowTag, in: w) != nil
       }
-      @MainActor func panel() -> DragPreviewPanel? { NSApp.windows.lazy.compactMap { $0 as? DragPreviewPanel }.first }
+      @MainActor func panel() -> DragPreviewPanel? {
+        let panels = NSApp.windows.compactMap { $0 as? DragPreviewPanel }
+        return panels.first { $0.isVisible } ?? panels.first
+      }
       @MainActor func previewShown() -> Bool { panel()?.isVisible == true }
       let content = try ctx.unwrap(w.contentView, "content view")
       let duration = FolderDropIn.gulpDuration
@@ -84,11 +87,16 @@ extension UISuites {
         let intervals = timer.intervals(from: began, to: ended)
         let threshold = timer.refreshMs * 1.5
         // The path: in the Core Animation arm, what's shown against `FolderGulpPath` with the icon's latest place.
-        var pathError: CGFloat = 0, scaleError: CGFloat = 0, opacityError = 0.0
+        var pathError: CGFloat = 0, scaleError: CGFloat = 0, opacityError = 0.0, sampled = 0
         for tick in inside {
           guard let sample = tick.sample, sample.t.isFinite, sample.t > 0, sample.t < 1 else { continue }
-          let want = FolderGulpPath.pivot(from: sample.cursor, to: sample.end, at: sample.t)
-          pathError = max(pathError, hypot(sample.pivot.x - want.x, sample.pivot.y - want.y))
+          sampled += 1
+          // Against the icon's latest place, or the one before when this frame doesn't show the latest move yet.
+          let off = [sample.end, sample.previousEnd].map { end -> CGFloat in
+            let want = FolderGulpPath.pivot(from: sample.cursor, to: end, at: sample.t)
+            return hypot(sample.pivot.x - want.x, sample.pivot.y - want.y)
+          }.min() ?? 0
+          pathError = max(pathError, off)
           scaleError = max(scaleError, abs(sample.scale - FolderGulpPath.scale(at: sample.t)))
           opacityError = max(opacityError, abs(sample.opacity - FolderGulpPath.opacity(at: sample.t)))
         }
@@ -114,6 +122,7 @@ extension UISuites {
           ctx.expect(gulp.landing <= duration * FolderDropIn.landsAt + 0.05, "drop \(i + 1): lands on time",
                      String(format: "%.3f s", gulp.landing))
           ctx.expectEqual(gulp.steps, 0, "drop \(i + 1): no main-thread step")
+          ctx.expect(sampled >= 3, "drop \(i + 1): the gulp sampled on screen", "\(sampled) frames")
           ctx.expect(gulp.pathError <= 1, "drop \(i + 1): on the path to the icon's latest place", String(format: "%.2f pt", gulp.pathError))
           ctx.expect(gulp.scaleError <= 0.01 && gulp.opacityError <= 0.01, "drop \(i + 1): the shrink and the fade on their curves",
                      String(format: "scale %.3f, opacity %.3f", gulp.scaleError, gulp.opacityError))
@@ -147,29 +156,25 @@ extension UISuites {
         if E2EViewFrames.frame(rowTag, in: w) == row { break }
       }
       await g.release(hold: 0.02)
-      let next = try ctx.unwrap(await ctx.rowFrame(d, pages[9].id.uuidString), "g's row")
-      let g2 = await E2EDragGesture.begin(at: NSPoint(x: next.minX + next.width * 0.3, y: next.midY), in: w, hold: 0)
-      await g2.move(to: NSPoint(x: g2.position.x + 12, y: g2.position.y + 14), duration: 0.02)
-      try await ctx.waitUntil("g's drag", timeout: 1) { d.e2eDragProjection() != nil }
+      // g's drag begins as soon as f's gulp has begun, well before its landing time (the drag's start, as its row's
+      // gesture calls it), so it always cuts the gulp short.
+      try await ctx.waitUntil("f's gulp began", timeout: 1) { FolderGulpCounters.began > 0 }
+      app.dragController.beginTabDrag(pages[9])
       let cutAt = CACurrentMediaTime()
+      let began = FolderGulpCounters.began
+      ctx.expect(cutAt - began < duration * FolderDropIn.landsAt, "before its landing time",
+                 String(format: "%.3f s into the gulp", cutAt - began))
       try await ctx.waitUntil("f landed as g's drag began", timeout: 0.5) {
         FolderDropIn.landings(of: folder.id, app) == landings + 1 && app.sidebar.dropIn == nil
       }
+      ctx.expectEqual(FolderGulpCounters.cancels, 1, "g's drag cut f's gulp short")
+      ctx.expect(FolderGulpCounters.landed - began < duration * FolderDropIn.landsAt, "f went in when g's drag began")
       ctx.expectEqual(FolderLayout.pages(in: folder).last?.id, pages[8].id, "f in the folder")
-      let began = FolderGulpCounters.began
-      let cut = FolderGulpCounters.cancels == 1
-      ctx.log(cut ? String(format: "cut short %.3f s into the gulp", cutAt - began)
-                  : "g's drag began after f's gulp had landed: nothing to cut short (\(FolderGulpCounters.cancels) cut)")
-      if cut {
-        ctx.expect(FolderGulpCounters.landed - began < duration * FolderDropIn.landsAt, "f went in when g's drag began, before its landing time")
-      }
       let preview = try ctx.unwrap(panel(), "the drag's preview")
       ctx.expect(preview.isVisible && preview.alphaValue == 1, "g's preview shows")
       if !swiftUI { ctx.expect(preview.e2eGulpCleared, "no gulp left on g's preview") }
-      // Back to its own place: nothing changes.
-      await g2.move(to: NSPoint(x: next.minX + next.width * 0.3, y: next.midY), duration: 0.15)
-      await g2.hover(0.08)
-      await g2.release()
+      // Ended with no drop (as a mouse-down elsewhere ends one): nothing changes.
+      app.dragController.finish()
       _ = await ctx.poll(timeout: 1.5, interval: 0.01) { d.e2eDragProjection() == nil }
       ctx.expect(FolderLayout.folder(of: pages[9]) == nil, "g stays out of the folder")
     }

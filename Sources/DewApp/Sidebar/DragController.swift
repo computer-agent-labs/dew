@@ -906,9 +906,11 @@ class DragPreviewPanelBase: NSPanel {
     /// The cursor point at the drop and the preview's rect then, on screen.
     let cursor: CGPoint
     let content: CGRect
-    /// The icon's place the move first headed for, and its latest.
+    /// The icon's place the move first headed for, its latest, and the one before (E2E: a frame may not show the
+    /// latest move yet).
     let firstEnd: CGPoint
     var end: CGPoint
+    var previousEnd: CGPoint
     let target: @MainActor @Sendable () -> CGPoint?
     let landed: @MainActor @Sendable () -> Void
     var hasLanded = false
@@ -1019,7 +1021,10 @@ class DragPreviewPanelBase: NSPanel {
                                       duration: duration, on: moverLayer), forKey: "gulp.move")
     // The shrink, about the cursor point (in the mover's space, which is the panel's).
     let pivot = CGPoint(x: cursor.x - frame.minX, y: cursor.y - frame.minY)
-    let shift = FolderGulpPath.pivotTranslation(scale: FolderGulpPath.endScale, pivot: pivot, position: scalerLayer.position)
+    // The layer's anchor, from the view's frame (just placed by `stage`).
+    let anchor = CGPoint(x: scaler.frame.minX + scalerLayer.anchorPoint.x * scaler.frame.width,
+                         y: scaler.frame.minY + scalerLayer.anchorPoint.y * scaler.frame.height)
+    let shift = FolderGulpPath.pivotTranslation(scale: FolderGulpPath.endScale, pivot: pivot, position: anchor)
     var shrink = CATransform3DMakeScale(FolderGulpPath.endScale, FolderGulpPath.endScale, 1)
     shrink.m41 = shift.dx
     shrink.m42 = shift.dy
@@ -1048,7 +1053,7 @@ class DragPreviewPanelBase: NSPanel {
       return timer
     }
     let timers = [timer(duration * landsAt) { $0.land(current) }, timer(duration) { $0.endGulp(current) }]
-    running = RunningGulp(generation: current, cursor: cursor, content: content, firstEnd: end, end: end, target: target,
+    running = RunningGulp(generation: current, cursor: cursor, content: content, firstEnd: end, end: end, previousEnd: end, target: target,
                           landed: landed, begin: begin, duration: duration, link: link, timers: timers)
     FolderGulpCounters.began = begin
     FolderDropIn.mark("gulp began")
@@ -1079,6 +1084,7 @@ class DragPreviewPanelBase: NSPanel {
     guard var gulp = running, gulp.generation == current else { return }
     FolderGulpCounters.ticks += 1
     guard let point = gulp.target(), point != gulp.end, let moverLayer = mover.layer else { return }
+    gulp.previousEnd = gulp.end
     gulp.end = point
     running = gulp
     FolderGulpCounters.retargets += 1
@@ -1201,10 +1207,10 @@ class DragPreviewPanelBase: NSPanel {
     }
   }
 
-  /// E2E: where the running gulp has the preview now (its cursor point on screen, its scale and opacity), how far
-  /// through it is, where its cursor point started and the icon's latest place; nil when none runs. Read from what
-  /// Core Animation shows (its presentation layers), or in the SwiftUI arm from the panel and its preview (no time,
-  /// start or icon there: `t` is nan).
+  /// E2E: where the running gulp shows the preview now (its cursor point on screen, carried through the shrink's and
+  /// the move's presentation layers, its scale and opacity), how far through it is, where its cursor point started and
+  /// the icon's latest place and the one before; nil when none runs. In the SwiftUI arm, from the panel and its
+  /// preview (no time, start or icon there: `t` is nan).
   struct E2EGulpSample {
     var pivot: CGPoint
     var scale: CGFloat
@@ -1212,18 +1218,23 @@ class DragPreviewPanelBase: NSPanel {
     var t: Double
     var cursor: CGPoint
     var end: CGPoint
+    var previousEnd: CGPoint
   }
 
   final func e2eGulpSample() -> E2EGulpSample? {
     if let gulp = running {
-      guard let move = mover.layer?.presentation(), let shrink = scaler.layer?.presentation() else { return nil }
+      guard let rootLayer = contentView?.layer?.presentation(), let move = mover.layer?.presentation(),
+            let shrink = scaler.layer?.presentation() else { return nil }
+      // The cursor point in the preview's own space (unflipped, as at the drop), then out through both layers.
+      let local = CGPoint(x: gulp.cursor.x - gulp.content.minX, y: gulp.cursor.y - gulp.content.minY)
+      let inRoot = rootLayer.convert(move.convert(local, from: shrink), from: move)
       let t = min(1, max(0, (CACurrentMediaTime() - gulp.begin) / gulp.duration))
-      return E2EGulpSample(pivot: CGPoint(x: gulp.cursor.x + move.transform.m41, y: gulp.cursor.y + move.transform.m42),
-                           scale: shrink.transform.m11, opacity: Double(move.opacity), t: t, cursor: gulp.cursor, end: gulp.end)
+      return E2EGulpSample(pivot: CGPoint(x: frame.minX + inRoot.x, y: frame.minY + inRoot.y), scale: shrink.transform.m11,
+                           opacity: Double(move.opacity), t: t, cursor: gulp.cursor, end: gulp.end, previousEnd: gulp.previousEnd)
     }
     guard gulpTask != nil, isVisible, SidebarDragFixes.gulpSwiftUI else { return nil }
     return E2EGulpSample(pivot: CGPoint(x: frame.midX, y: frame.maxY - cursorOffsetFromTop), scale: stepScale,
-                         opacity: Double(alphaValue), t: .nan, cursor: .zero, end: .zero)
+                         opacity: Double(alphaValue), t: .nan, cursor: .zero, end: .zero, previousEnd: .zero)
   }
 
   /// E2E: the preview has no gulp left on it (none of its animations, its views filling the panel).
