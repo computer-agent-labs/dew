@@ -126,7 +126,7 @@ extension UISuites {
       // 5. An assistive app (VoiceOver) reads the Peek's buttons and its page.
       let read = try await open("VoiceOver")
       let card = w.convertToScreen(read.view.convert(read.view.bounds, to: nil))
-      try await ctx.waitUntil("an assistive app finds the Peek's close button", timeout: 5) { Self.axHasIdentifier("peek.close") }
+      try await ctx.waitUntil("an assistive app finds the Peek's close button", timeout: 5) { Self.axFindsIdentifier("peek.close") }
       try await ctx.waitUntil("an assistive app reads the Peek's page", timeout: 8) {
         Self.axWebAreaReads("Child page", inScreenRect: card)
       }
@@ -145,6 +145,21 @@ extension UISuites {
       await E2EInput.type("dew\n", in: w)
       try await ctx.waitUntil("the page got the answer", timeout: 10) { tab.title == "Answered dew" }
     }
+  }
+
+  /// Whether an assistive app finds an element with this identifier in this app's tree (`AXUIElementCreateApplication`;
+  /// `UISuites` has its own `axHasIdentifier`).
+  @MainActor static func axFindsIdentifier(_ identifier: String) -> Bool {
+    func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+      var v: CFTypeRef?
+      return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+    }
+    func find(_ e: AXUIElement, _ depth: Int) -> Bool {
+      guard depth < 80 else { return false }
+      if attr(e, kAXIdentifierAttribute) as? String == identifier { return true }
+      return ((attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? []).contains { find($0, depth + 1) }
+    }
+    return find(AXUIElementCreateApplication(getpid()), 0)
   }
 
   /// Whether an `AXWebArea` centred in `rect` (screen coordinates, AppKit's bottom-left origin) holds a text reading
