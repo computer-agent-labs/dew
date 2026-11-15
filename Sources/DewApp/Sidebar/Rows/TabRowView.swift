@@ -305,8 +305,9 @@ struct TabRowView: View {
   ///
   /// The load's progress is read by the fill alone (`TabRowLoadFill`): a progress step redraws and springs that one
   /// shape, not the whole row or this closure. The row redraws when the fill starts or stops showing the load (the row
-  /// highlighted or not), as before. `DEW_LOADING_SPRING_EVERY_TICK=1` (or `true`, `yes`): the row reads the progress itself and springs on every
-  /// step, as before.
+  /// highlighted or not), as before.
+  /// `DEW_LOADING_SPRING_EVERY_TICK=1` (or `true`, `yes`): the row reads the progress itself and springs on every step,
+  /// as before.
   private var background: some View {
     GeometryReader { proxy in
       let _ = TabRowCounters.noteBackground(tab.id)
