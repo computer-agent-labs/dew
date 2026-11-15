@@ -549,11 +549,17 @@ class App : public CefApp, public CefBrowserProcessHandler {
     }
     jsFlags.insert(jsFlags.end(), extraJSFlags.begin(), extraJSFlags.end());
     if (!no157 && !getenv("DEW_ENGINE_NO_157_FEATURES")) {
-      // The zstd pair goes on or off together (see above).
-      const bool zstdOff = listed(disabled, "HttpCacheZstdDecompression") || listed(disabled, "HttpCacheZstdCompression");
+      // The zstd pair goes on or off together (see above): either one disabled disables both, also one an extra switch
+      // turned on.
+      for (const char* zstd : {"HttpCacheZstdDecompression", "HttpCacheZstdCompression"}) {
+        if ((listed(disabled, "HttpCacheZstdDecompression") || listed(disabled, "HttpCacheZstdCompression")) &&
+            !listed(disabled, zstd)) {
+          disabled += std::string(disabled.empty() ? "" : ",") + zstd;
+        }
+      }
       for (const char* feature : k157Features) {
         const std::string name = std::string(feature).substr(0, std::string(feature).find(':'));
-        if (listed(disabled, name) || (zstdOff && name.rfind("HttpCacheZstd", 0) == 0)) {
+        if (listed(disabled, name)) {
           Log("engine: Chrome 157 default %s kept off (on Dew's disabled list)", name.c_str());
           continue;
         }
