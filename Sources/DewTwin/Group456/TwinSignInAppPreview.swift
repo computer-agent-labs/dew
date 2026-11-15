@@ -278,6 +278,8 @@ final class TwinPreviewWindow: NSView {
   private var targets: [(part: IntroPart, layer: CALayer)] = []
   private var applied: [ObjectIdentifier: IntroRevealState] = [:]
   private var observation: TwinObservation?
+  /// What the icons show (the favicon cache's, Dew's logo pick), read in `observation` and kept: `build` draws from it.
+  private var icons = TwinPreviewIcons()
   private var needsBuild = true
   private var builtInk: CGFloat = 0
 
@@ -323,16 +325,20 @@ final class TwinPreviewWindow: NSView {
     needsLayout = true
   }
 
-  /// What the picture reads besides the spec: a site's favicon as the cache loads it, and Dew's logo pick (`DewLogoImage`).
+  /// What the picture reads besides the spec: a site's favicon as the cache loads it, and Dew's logo pick (`DewLogoImage`),
+  /// read here into `icons` (`layout` and `build` read only what's kept). Compared by value: the picture is
+  /// built again only when an icon it shows changed, not on every write to the cache.
   private func observe() {
     observation?.cancel()
+    observation = nil
     guard window != nil else { return }
-    observation = TwinObservation(read: { [weak self] in
+    icons = TwinPreviewIcons.read(spec.allIcons)
+    observation = TwinObservation(value: { [weak self] in self.map { TwinPreviewIcons.read($0.spec.allIcons) } ?? TwinPreviewIcons() },
+                                  changed: { [weak self] animation in
       guard let self else { return }
-      for icon in self.spec.allIcons { TwinPreviewFavicon.track(icon) }
-      _ = AppIconController.shared.choice
-      _ = AppIconController.shared.macDark
-    }, changed: { [weak self] animation in self?.build(animation) })
+      self.icons = TwinPreviewIcons.read(self.spec.allIcons)
+      self.build(animation)
+    })
   }
 
   /// Pixels per window point: the screen's scale times the picture's, a little over (so it's never soft).
@@ -377,6 +383,10 @@ final class TwinPreviewWindow: NSView {
     let dark = ColorMath.isDark(appearance)
     let t = TwinPreviewTheme(dark: dark)
     let d = TwinPreviewDraw(layers: layers, appearance: appearance, dark: dark, ink: inkScale)
+    // The icons it draws are the kept ones, for the parts drawn here and the panes that draw themselves (Lazy Search's).
+    let outerIcons = TwinPreviewFavicon.building
+    TwinPreviewFavicon.building = icons
+    defer { TwinPreviewFavicon.building = outerIcons }
     layers.begin(inner)
     targets = []
     titleBar(d, t)
@@ -928,10 +938,14 @@ enum TwinPreviewFavicon {
     }
   }
 
-  /// Reads what a site's icon shows now, inside an observation (the cache is observable): it follows the icon loading.
-  static func track(_ icon: SetupPreviewSpec.Icon) {
-    guard case let .site(page, favicon) = icon else { return }
-    _ = FaviconLoader.shared.rowImage(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: false)
+  /// The icons a `TwinPreviewWindow` build draws from (`TwinPreviewIcons`, read in its observation), set for the build's
+  /// length: its parts and the panes it updates (Lazy Search's) never read the cache or the logo pick themselves.
+  static var building: TwinPreviewIcons?
+
+  /// What a site's icon shows now: its picture, still looked for, or none (the cache is observable: read in an observation,
+  /// it follows the icon loading).
+  static func siteIcon(page: URL?, favicon: URL?) -> FaviconLoader.RowIcon {
+    FaviconLoader.shared.rowIcon(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: false)
   }
 
   @discardableResult
@@ -954,11 +968,14 @@ enum TwinPreviewFavicon {
     case .dew:
       contents = dewMark(points: inner, d: d)
     case let .site(page, favicon):
-      if let image = FaviconLoader.shared.rowImage(engineImage: nil, faviconURL: favicon, pageURL: page, isPrivate: false) {
+      switch building.map({ $0.sites[icon] ?? .loading }) ?? siteIcon(page: page, favicon: favicon) {
+      case .image(let image):
         contents = TwinPreviewInk.picture(image, points: points, appearance: d.appearance, scale: d.ink)
-      } else {
+      case .loading:
         opacity = 0.1
         contents = TwinSymbols.image("app.fill", pointSize: inner, color: .labelColor, appearance: d.appearance, scale: d.ink)?.image
+      case .none:
+        contents = dewMark(points: inner, d: d)
       }
     }
     let picture = d.layers.layer("\(key).image", in: box, frame: CGRect(x: (size - inner) / 2, y: (size - inner) / 2, width: inner, height: inner),
@@ -969,9 +986,38 @@ enum TwinPreviewFavicon {
     return box
   }
 
-  /// The Dew mark of the app icon pick (`DewMarkImage`), in the preview's Light or Dark (`TwinDewMark`).
+  /// The Dew mark of the app icon pick (`DewMarkImage`), in the preview's own Light or Dark.
   static func dewMark(points: CGFloat, d: TwinPreviewDraw) -> CGImage? {
-    TwinDewMark.image(points: points, appearance: d.appearance, scale: d.ink)
+    let logo = building?.logo ?? TwinPreviewIcons.Logo.now
+    return TwinDewMark.image(points: points, icon: logo.choice, appearance: d.appearance, scale: d.ink)
+  }
+}
+
+/// What the preview's icons show, read in `TwinPreviewWindow`'s observation and kept: each site icon's
+/// state from the favicon cache (its picture, still looked for: the `app.fill` stand-in, or none: the Dew mark) and the app
+/// icon pick, whose Dew mark stands for Dew.
+struct TwinPreviewIcons: Equatable {
+  var sites: [SetupPreviewSpec.Icon: FaviconLoader.RowIcon] = [:]
+  var logo = Logo()
+
+  struct Logo: Equatable {
+    var choice = "dew"
+    var macDark = false
+
+    @MainActor static var now: Logo {
+      let icons = AppIconController.shared
+      return Logo(choice: icons.choice.rawValue, macDark: icons.macDark)
+    }
+  }
+
+  /// Reads them now (inside an observation, it follows the cache and the pick).
+  @MainActor static func read(_ shown: [SetupPreviewSpec.Icon]) -> TwinPreviewIcons {
+    var icons = TwinPreviewIcons(logo: .now)
+    for icon in shown {
+      guard case let .site(page, favicon) = icon else { continue }
+      icons.sites[icon] = TwinPreviewFavicon.siteIcon(page: page, favicon: favicon)
+    }
+    return icons
   }
 }
 
