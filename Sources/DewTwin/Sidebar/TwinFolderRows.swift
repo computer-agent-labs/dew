@@ -887,13 +887,23 @@ final class TwinRenameButton: NSView {
   }
 
   func show(cancel: Bool, palette: Palette, appearance: NSAppearance) {
-    show(surprise: false, delete: false, cancel: cancel, palette: palette, appearance: appearance)
+    show(surprise: false, delete: false, cancel: cancel, accent: palette.accent, appearance: appearance)
+  }
+
+  /// With the accent already read (a row's layout reads only what its observation kept).
+  func show(cancel: Bool, accent: NSColor, appearance: NSAppearance) {
+    show(surprise: false, delete: false, cancel: cancel, accent: accent, appearance: appearance)
+  }
+
+  func show(surprise: Bool, delete: Bool, cancel: Bool, palette: Palette, appearance: NSAppearance) {
+    show(surprise: surprise, delete: delete, cancel: cancel, accent: palette.accent, appearance: appearance)
   }
 
   /// `SaveFromTextFieldButton.info`: Surprise me (Dew Agent's colour), Delete (alert red), Cancel, or Save (the accent).
-  func show(surprise: Bool, delete: Bool, cancel: Bool, palette: Palette, appearance: NSAppearance) {
-    label.stringValue = surprise ? "Surprise me" : cancel ? (delete ? "Delete" : "Cancel") : "Save"
-    color = surprise ? .dewAgent : cancel ? (delete ? .alertRed : NSColor.secondaryLabelColor.opacity(0.5)) : palette.accent
+  func show(surprise: Bool, delete: Bool, cancel: Bool, accent: NSColor, appearance: NSAppearance) {
+    let words = surprise ? "Surprise me" : cancel ? (delete ? "Delete" : "Cancel") : "Save"
+    if label.stringValue != words { label.stringValue = words }
+    color = surprise ? .dewAgent : cancel ? (delete ? .alertRed : NSColor.secondaryLabelColor.opacity(0.5)) : accent
     layer?.backgroundColor = color.opacity(hovering ? 0.5 : 0.3).cgColor(in: appearance)
     label.textColor = .labelColor
     setAccessibilityLabel(label.stringValue)
