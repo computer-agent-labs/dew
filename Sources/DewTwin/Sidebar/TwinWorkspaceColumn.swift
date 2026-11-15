@@ -37,6 +37,42 @@ final class TwinWorkspaceColumn: NSView {
   private let column = TwinSettingsPage.Flipped()
   private var observation: TwinObservation?
 
+  /// What the column shows (WorkspaceListView's inputs), read in its observation: `layout()` reads only this and the
+  /// tiles made from it.
+  private struct Shown: Equatable {
+    /// The regular tiles in their order (while a tile is dragged, as it would be with the tile at its place).
+    var regular: [UUID] = []
+    /// The regular tiles before the drag projects them.
+    var unprojected: [UUID] = []
+    var special: [UUID] = []
+    var numbers = false
+    var dragging: UUID?
+    var sidebarVisible = false
+    /// WorkspaceCreateButtonView's `isHighlighted`: a dragged page over the "+" (`hoveredTarget == .newWorkspaceButton`).
+    var plusLit = false
+    var sidebarDragging = false
+    var plusColors = NewWorkspaceTile.Colors()
+
+    init() {}
+
+    @MainActor init(_ app: AppState) {
+      // The workspaces this window's sidebar draws (`app.drawnWorkspaces`: all but a "+" placeholder another window shows).
+      let visible = app.drawnWorkspaces
+      let unprojected = visible.filter { !$0.isSpecial }
+      self.unprojected = unprojected.map(\.id)
+      regular = (app.sidebar.workspaceDrag?.projected(unprojected) ?? unprojected).map(\.id)
+      special = visible.filter(\.isSpecial).map(\.id)
+      numbers = app.sidebar.showWorkspaceNumbers
+      dragging = app.sidebar.workspaceDrag?.draggingWorkspace.id
+      sidebarVisible = app.layout.sidebarVisible
+      plusLit = app.sidebar.tabDrag?.hoveredTarget == .newWorkspaceButton
+      sidebarDragging = app.sidebar.isDragging
+      plusColors = NewWorkspaceTile.Colors(app.palette)
+    }
+  }
+
+  private var shown = Shown()
+
   init(app: AppState) {
     self.app = app
     allWorkspaces = TwinAllWorkspacesButton(app: app, compact: false)
@@ -56,16 +92,33 @@ final class TwinWorkspaceColumn: NSView {
       let has = self.app.drawnWorkspaces.contains { !$0.isSpecial }
       return [DewToolTip("\(has ? "New" : "Create your first") workspace", shortcut: self.app.keycaps(.createWorkspace))]
     }
-    observation = TwinObservation(read: { [weak self] in
+    shown = Shown(app)
+    sync()
+    observation = TwinObservation(value: { [weak self] in self.map { Shown($0.app) } ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
-      // `app.drawnWorkspaces`: all but a "+" placeholder another window shows.
-      _ = self.app.drawnWorkspaces.map(\.id)
-      _ = self.app.currentWorkspace?.id
-      _ = self.app.sidebar.showWorkspaceNumbers
-      _ = self.app.sidebar.workspaceDrag.map { $0.projected(self.app.drawnWorkspaces.filter { !$0.isSpecial }).map(\.id) }
-      _ = self.app.sidebar.workspaceDrag?.draggingWorkspace.id
-      _ = self.app.layout.sidebarVisible
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+      self.shown = Shown(self.app)
+      self.sync()
+      self.needsLayout = true
+    })
+  }
+
+  /// Outside layout, after each change: a tile made for each new workspace (its observations start here, not inside
+  /// AppKit's layout, whose own tracking would take their first reads), a gone one's tile and drop frame dropped.
+  private func sync() {
+    let wanted = Set(shown.regular + shown.special)
+    let byID = Dictionary(app.drawnWorkspaces.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    for id in wanted where tiles[id] == nil {
+      guard let ws = byID[id] else { continue }
+      let tile = Tile(app: app, workspace: ws)
+      tile.isNew = true
+      tiles[id] = tile
+    }
+    for (id, tile) in tiles where !wanted.contains(id) {
+      tile.removeFromSuperview()
+      tiles[id] = nil
+      app.sidebar.dropFrames.workspaces[id] = nil
+      app.sidebar.dropFrames.scrollingWorkspaceIDs.remove(id)
+    }
   }
 
   /// The tiles' order last laid out: a change (a dragged tile making room) moves them over 0.1 s.
@@ -93,27 +146,17 @@ final class TwinWorkspaceColumn: NSView {
     super.layout()
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("workspaceColumn.layout", launchTally) }
-    // The workspaces this window's sidebar draws (`app.drawnWorkspaces`, today's `WorkspaceListView`).
-    let visible = app.drawnWorkspaces
-    // While a tile is dragged, the column as it would be with the tile at its place.
-    let unprojected = visible.filter { !$0.isSpecial }
-    let regular = app.sidebar.workspaceDrag?.projected(unprojected) ?? unprojected
-    let order = regular.map(\.id)
+    let shown = self.shown
+    let order = shown.regular
     let motion = order != lastOrder && !lastOrder.isEmpty ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil
     lastOrder = order
-    let special = visible.filter(\.isSpecial)
-    var seen = Set<UUID>()
-    func place(_ ws: Workspace, y: CGFloat, number: Int? = nil) {
-      let isNew = tiles[ws.id] == nil
-      let tile = tiles[ws.id] ?? {
-        let tile = Tile(app: app, workspace: ws)
-        tiles[ws.id] = tile
-        return tile
-      }()
+    func place(_ id: UUID, special: Bool, y: CGFloat, number: Int? = nil) {
+      guard let tile = tiles[id] else { return }
+      let isNew = tile.isNew
+      tile.isNew = false
       // A regular tile scrolls with the column; a special one is pinned under it.
-      let container: NSView = ws.isSpecial ? self : column
+      let container: NSView = special ? self : column
       if tile.superview !== container { container.addSubview(tile) }
-      seen.insert(ws.id)
       // A new tile comes in at its place, fading in (ForEach's insertion under the column's 0.1 s), not grown from its zero
       // frame.
       TwinLayerMotion.set(tile, frame: CGRect(x: 3, y: y, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize),
@@ -122,15 +165,14 @@ final class TwinWorkspaceColumn: NSView {
         layer.opacity = 0
         TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
       }
-      tile.number = number
-      tile.isPlaceholder = app.sidebar.workspaceDrag?.draggingWorkspace === ws
-      tile.needsLayout = true
+      if tile.number != number { tile.number = number; tile.needsLayout = true }
+      tile.isPlaceholder = shown.dragging == id
     }
     // Each tile has 3 pt of padding around its 38 pt (the 44 pt pitch); the column starts 3 pt up, so the first tile is 3 pt
     // into it (at 0 every tile and the "+" sat 3 pt above today's).
     var y: CGFloat = 0
-    for (index, ws) in regular.enumerated() {
-      place(ws, y: y + 3, number: app.sidebar.showWorkspaceNumbers && index < 9 ? index + 1 : nil)
+    for (index, id) in order.enumerated() {
+      place(id, special: false, y: y + 3, number: shown.numbers && index < 9 ? index + 1 : nil)
       y += Metrics.workspaceTilePitch
     }
     // NewWorkspaceButton: 1 pt above and below its 3 pt padding; always there (no quick workspace
@@ -139,51 +181,72 @@ final class TwinWorkspaceColumn: NSView {
       plus.isHidden = false
       TwinLayerMotion.set(plus, frame: CGRect(x: 3, y: y + 3 + 1, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize),
                           animation: motion)
-      plus.palette = app.palette
-      plus.pulse = unprojected.isEmpty // `hasWorkspaces: !regular.isEmpty`, before the drag projects it
-      // `.pulsing(pulse && sidebarShown)`: only while the sidebar shows.
-      plus.pulsing = unprojected.isEmpty && app.layout.sidebarVisible
-      plus.needsLayout = true
+      // `hasWorkspaces: !regular.isEmpty`, before the drag projects it; `.pulsing(pulse && sidebarShown)`: only while the
+      // sidebar shows.
+      plus.show(NewWorkspaceTile.Shown(colors: shown.plusColors, pulse: shown.unprojected.isEmpty,
+                                       pulsing: shown.unprojected.isEmpty && shown.sidebarVisible,
+                                       highlighted: shown.plusLit, sidebarDragging: shown.sidebarDragging))
     }
     // The scrolling part: from the top to the special tiles (7 pt over the bottom), as tall as its tiles or the room.
     let contentHeight = plus.isHidden ? y : y + 3 + 1 + Metrics.workspaceTileSize + 3 + 1
     // The pinned part: the special tiles, then All workspaces, each in the 44 pt pitch.
-    let room = max(0, bounds.height - 7 - CGFloat(special.count + 1) * Metrics.workspaceTilePitch)
+    let room = max(0, bounds.height - 7 - CGFloat(shown.special.count + 1) * Metrics.workspaceTilePitch)
     scroll.frame = CGRect(x: 0, y: 0, width: bounds.width, height: room)
     column.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(contentHeight, room))
     var bottom = bounds.height - 7 - Metrics.workspaceTilePitch
     allWorkspaces.frame = CGRect(x: 3, y: bottom + 3, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)
-    for ws in special.reversed() {
+    for id in shown.special.reversed() {
       bottom -= Metrics.workspaceTilePitch
-      place(ws, y: bottom + 3)
+      place(id, special: true, y: bottom + 3)
     }
-    for (id, tile) in tiles where !seen.contains(id) {
-      tile.removeFromSuperview()
-      tiles[id] = nil
-      app.sidebar.dropFrames.workspaces[id] = nil
-      app.sidebar.dropFrames.scrollingWorkspaceIDs.remove(id)
-    }
-    registerDropFrames(regular: regular)
+    scheduleDropFrames()
   }
+
+  private var dropFramesPending = false
+
+  /// The drop frames go to the drag controller just after this layout, not inside it (`dropFrames` is app state:
+  /// reading it to write it would join AppKit's layout tracking), as today's geometry readers' `onChange` write them.
+  private func scheduleDropFrames() {
+    guard !dropFramesPending else { return }
+    dropFramesPending = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.dropFramesPending = false
+      self.registerDropFrames()
+    }
+  }
+
+  /// What was last handed to the drag controller: written again only when it moved.
+  private var reported: (workspaces: [UUID: CGRect], scrolling: Set<UUID>, viewport: CGRect, plus: CGRect?)?
 
   /// The drag controller's targets (WorkspaceTileButton's, WorkspaceListView's and NewWorkspaceButton's geometry
   /// readers): each tile's frame, the "+" tile's, the column's visible part, in the window's top-left coordinates.
-  private func registerDropFrames(regular: [Workspace]) {
+  private func registerDropFrames() {
     // Hidden (the workspace row on), its tiles are no targets: the row's are (`WorkspaceRowView.registerDropFrames`).
-    guard !isHidden, let window, let content = window.contentView else { return }
+    guard !isHidden, let window, let content = window.contentView else { reported = nil; return }
     func global(_ view: NSView, _ rect: CGRect) -> CGRect {
       let r = view.convert(rect, to: nil)
       return CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
     }
+    var workspaces: [UUID: CGRect] = [:]
+    for (id, tile) in tiles where tile.superview != nil { workspaces[id] = global(tile, tile.bounds) }
+    let scrolling = Set(shown.regular)
+    let viewport = global(scroll, scroll.bounds)
+    let plusFrame = plus.isHidden ? nil : global(plus, plus.bounds)
+    if let last = reported, last.workspaces == workspaces, last.scrolling == scrolling, last.viewport == viewport,
+       last.plus == plusFrame, plusFrame == nil || app.sidebar.dropFrames.newWorkspaceButtonOwner == plusOwner {
+      return
+    }
+    reported = (workspaces, scrolling, viewport, plusFrame)
     var frames = app.sidebar.dropFrames
-    for (id, tile) in tiles { frames.workspaces[id] = global(tile, tile.bounds) }
-    frames.scrollingWorkspaceIDs = Set(regular.map(\.id))
-    frames.workspaceListViewport = global(scroll, scroll.bounds)
+    for (id, frame) in workspaces { frames.workspaces[id] = frame }
+    frames.scrollingWorkspaceIDs = scrolling
+    frames.workspaceListViewport = viewport
     // The column's "+" scrolls with its tiles; hidden, it lets go of the target only while it's its own.
-    if plus.isHidden {
-      frames.unregisterNewWorkspaceButton(owner: plusOwner)
+    if let plusFrame {
+      frames.registerNewWorkspaceButton(plusFrame, pinned: false, owner: plusOwner)
     } else {
-      frames.registerNewWorkspaceButton(global(plus, plus.bounds), pinned: false, owner: plusOwner)
+      frames.unregisterNewWorkspaceButton(owner: plusOwner)
     }
     app.sidebar.dropFrames = frames
   }
@@ -204,6 +267,8 @@ final class TwinWorkspaceColumn: NSView {
     var number: Int?
     /// This tile is being dragged: its place an empty tile in the selection's colour at 40 %.
     var isPlaceholder = false { didSet { if isPlaceholder != oldValue { needsLayout = true } } }
+    /// Made since the column last laid out (it fades in at its place).
+    var isNew = false
     private var mouseDownPoint: CGPoint?
     /// The top-right corner's badge (an incognito workspace's hat and glasses, a quick workspace's bolt), its glow, the
     /// unread dot, and the icon's box (scaled with the badge's hover).
@@ -236,6 +301,52 @@ final class TwinWorkspaceColumn: NSView {
 
     private var tip: TwinToolTip?
     private var labelWatch: TwinObservation?
+
+    /// What the tile shows (WorkspaceTileButton's and WorkspaceTileView's inputs), read in its observation: `layout()`
+    /// reads only this.
+    struct Shown: Equatable {
+      var selected = false
+      var dropTarget = false
+      var sidebarDragging = false
+      var showBadge = false
+      var isPrivate = false
+      var incognitoIcon = false
+      var onlyFresh = false
+      var placeholder = false
+      var workspaceIcon: WorkspaceIcon?
+      /// The loaded image or site icon, once it has loaded.
+      var loaded: NSImage?
+      var elsewhere = false
+      /// The selected (and dragged-over, and placeholder) tile's colour.
+      var tile = NSColor.clear
+      var frameHighlight = NSColor.clear
+      var accent = NSColor.clear
+      var background = NSColor.clear
+
+      init() {}
+
+      @MainActor init(_ tile: Tile) {
+        let app = tile.app, workspace = tile.workspace
+        selected = workspace === app.currentWorkspace
+        dropTarget = workspace.liveState.isTabDropTarget
+        sidebarDragging = app.sidebar.isDragging
+        showBadge = workspace.showBadge
+        isPrivate = workspace.isPrivate
+        incognitoIcon = workspace.icon == Workspace.incognitoIcon
+        onlyFresh = workspace.onlyContainsFreshNewPage
+        let icon: WorkspaceIcon = placeholder ? .symbolOrEmoji("plus") : workspace.workspaceIcon
+        workspaceIcon = icon
+        loaded = TwinWorkspaceIcon.loadedImage(icon)
+        elsewhere = app.isShownInAnotherWindow(workspace)
+        let palette = app.palette
+        self.tile = palette.neutralSelection?.tile ?? palette.accentComplement.opacity(0.25)
+        frameHighlight = palette.frameHighlight
+        accent = palette.accent
+        background = palette.background
+      }
+    }
+
+    private var shown = Shown()
 
     init(app: AppState, workspace: Workspace) {
       let launchTally = TwinLaunchTally.begin()
@@ -279,19 +390,12 @@ final class TwinWorkspaceColumn: NSView {
         guard let self else { return }
         self.setAccessibilityLabel(self.workspace.displayTitle)
       })
-      observation = TwinObservation(read: { [weak self] in
+      shown = Shown(self)
+      observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
         guard let self else { return }
-        _ = self.workspace.workspaceIcon
-        _ = TwinWorkspaceIcon.loadedImage(self.workspace.workspaceIcon)
-        _ = self.workspace.liveState.isTabDropTarget
-        _ = self.workspace.showBadge
-        _ = self.workspace.isPrivate
-        _ = self.workspace.onlyContainsFreshNewPage
-        _ = self.app.isShownInAnotherWindow(self.workspace)
-        _ = self.app.palette.accentComplement
-        _ = self.app.palette.frameHighlight
-        _ = self.app.palette.neutralSelection == nil
-      }, changed: { [weak self] _ in self?.needsLayout = true })
+        self.shown = Shown(self)
+        self.needsLayout = true
+      })
     }
 
     @available(*, unavailable)
@@ -304,42 +408,42 @@ final class TwinWorkspaceColumn: NSView {
       defer { TwinLaunchTally.end("workspaceTile.layout", launchTally) }
       super.layout()
       let appearance = effectiveAppearance
-      let selected = workspace === app.currentWorkspace
-      let dropTarget = workspace.liveState.isTabDropTarget
-      let hovered = hovering && !app.sidebar.isDragging
-      let color = selected || dropTarget || isPlaceholder ? (app.palette.neutralSelection?.tile ?? app.palette.accentComplement.opacity(0.25))
-        : app.palette.frameHighlight
+      let shown = self.shown
+      let selected = shown.selected
+      let dropTarget = shown.dropTarget
+      let hovered = hovering && !shown.sidebarDragging
+      let color = selected || dropTarget || isPlaceholder ? shown.tile : shown.frameHighlight
       fill.frame = bounds
       fill.path = TwinShapes.continuous(bounds, radius: 10)
       fill.fillColor = (isPlaceholder ? color.opacity(0.4) : color).cgColor(in: appearance)
       fill.opacity = selected || dropTarget || hovered || isPlaceholder ? 1 : 0
       // An unread workspace's tile glows in the accent (50 %, r4).
-      fill.shadowColor = app.palette.accent.cgColor(in: appearance)
-      fill.shadowOpacity = workspace.showBadge ? 0.5 : 0
+      fill.shadowColor = shown.accent.cgColor(in: appearance)
+      fill.shadowOpacity = shown.showBadge ? 0.5 : 0
       fill.shadowRadius = 4
       fill.shadowOffset = .zero
       iconBox.opacity = isPlaceholder ? 0 : 1
       badge.alphaValue = isPlaceholder ? 0 : 1
       // The unread dot, 2 pt out of the top-right corner (8 pt, the accent, a soft shadow).
-      dot.isHidden = !(workspace.showBadge && !selected) || isPlaceholder
+      dot.isHidden = !(shown.showBadge && !selected) || isPlaceholder
       dot.frame = CGRect(x: bounds.maxX - 8 + 2, y: -2, width: 8, height: 8)
-      dot.backgroundColor = app.palette.accent.cgColor(in: appearance)
+      dot.backgroundColor = shown.accent.cgColor(in: appearance)
       dot.shadowColor = NSColor.secondaryLabelColor.opacity(0.5).cgColor(in: appearance)
       // The icon (SidebarIconView: 18 pt medium, semibold accent "+" for a placeholder, in a 24 pt box, glyphs at their
       // own size, wider than 38 pt fitted, images r5), centred on the tile.
-      let placeholder = false
-      let shown: WorkspaceIcon = placeholder ? .symbolOrEmoji("plus") : workspace.workspaceIcon
-      let loaded = TwinWorkspaceIcon.loadedImage(shown)
+      let placeholder = shown.placeholder
+      let iconShown: WorkspaceIcon = shown.workspaceIcon ?? .symbolOrEmoji("plus")
+      let loaded = shown.loaded
       let scale = window?.backingScaleFactor ?? 2
-      let accent = placeholder ? app.palette.accent : nil
-      let key = IconKey(icon: shown, placeholder: placeholder, accent: accent, appearance: appearance.name, scale: scale,
+      let accent = placeholder ? shown.accent : nil
+      let key = IconKey(icon: iconShown, placeholder: placeholder, accent: accent, appearance: appearance.name, scale: scale,
                         image: loaded)
       let drawn: TwinWorkspaceIcon.Drawn?
       if let last = drawnIcon, last.key == key {
         drawn = last.drawn
       } else {
         // A failed draw isn't kept: the next layout tries again, as every layout did.
-        drawn = TwinWorkspaceIcon.draw(shown, color: accent, fontSize: 18, weight: placeholder ? .semibold : .medium,
+        drawn = TwinWorkspaceIcon.draw(iconShown, color: accent, fontSize: 18, weight: placeholder ? .semibold : .medium,
                                        box: 24, imageCornerRadius: 5, maxGlyphWidth: 38, appearance: appearance, scale: scale)
         if let drawn {
           drawnIcon = (key, drawn)
@@ -358,7 +462,7 @@ final class TwinWorkspaceColumn: NSView {
     /// `WorkspaceTileView.cornerBadge`: the hat and glasses on an incognito workspace (none when its icon is them), else
     /// the bolt on a quick workspace once it has a page.
     private var cornerBadge: CornerBadge? {
-      if workspace.isPrivate { return workspace.icon == Workspace.incognitoIcon ? nil : .incognito }
+      if shown.isPrivate { return shown.incognitoIcon ? nil : .incognito }
       return nil
     }
 
@@ -371,7 +475,7 @@ final class TwinWorkspaceColumn: NSView {
       iconBox.bounds = bounds
       iconBox.position = CGPoint(x: bounds.midX, y: bounds.midY)
       let badge = cornerBadge
-      let elsewhere = !selected && app.isShownInAnotherWindow(workspace)
+      let elsewhere = !selected && shown.elsewhere
       glass.isHidden = !elsewhere
       if elsewhere { glass.update(rect: bounds, cornerRadius: 10, dark: ColorMath.isDark(appearance)) }
       for l in [corner, cornerGlow, cornerHalo] { l.isHidden = badge == nil }
@@ -386,7 +490,7 @@ final class TwinWorkspaceColumn: NSView {
       t = CATransform3DTranslate(t, -(pivot.x - bounds.midX), -(pivot.y - bounds.midY), 0)
       TwinLayerMotion.replace(icon, "transform", to: NSValue(caTransform3D: t), animation: motion)
       guard let badge else { return }
-      let ink: NSColor = hovered && !selected ? app.palette.accent : NSColor.labelColor.opacity(selected ? 1 : 0.5)
+      let ink: NSColor = hovered && !selected ? shown.accent : NSColor.labelColor.opacity(selected ? 1 : 0.5)
       let image: CGImage?
       let size: CGSize
       switch badge {
@@ -406,14 +510,14 @@ final class TwinWorkspaceColumn: NSView {
         l.bounds = CGRect(origin: .zero, size: size)
         l.position = CGPoint(x: box.midX, y: box.midY)
       }
-      corner.shadowColor = app.palette.background.cgColor(in: appearance)
+      corner.shadowColor = shown.background.cgColor(in: appearance)
       corner.shadowOpacity = 1
       corner.shadowRadius = 1
       corner.shadowOffset = .zero
       let glows = badge == .bolt
       for (l, radius, amount) in [(cornerGlow, CGFloat(2), glows ? (selected ? 0.8 : hovered ? 0.4 : 0) : 0),
                                   (cornerHalo, CGFloat(5), glows && lit ? 0.3 : 0)] {
-        l.shadowColor = app.palette.accent.cgColor(in: appearance)
+        l.shadowColor = shown.accent.cgColor(in: appearance)
         l.shadowRadius = radius
         l.shadowOffset = .zero
         TwinLayerMotion.set(l, "shadowOpacity", to: CGFloat(amount), animation: motion)
@@ -514,17 +618,56 @@ final class TwinWorkspaceColumn: NSView {
 @MainActor
 final class NewWorkspaceTile: NSView {
   var action: (() -> Void)?
-  var palette: Palette?
-  var pulse = false
+
+  /// The palette's colours it draws in.
+  struct Colors: Equatable {
+    var frameHighlight = NSColor.clear
+    var accentComplement = NSColor.accentComplement
+    init() {}
+    @MainActor init(_ palette: Palette) {
+      frameHighlight = palette.frameHighlight
+      accentComplement = palette.accentComplement
+    }
+  }
+
+  /// What it shows, handed in by its column (which keeps it from its observation): `layout()` reads only this.
+  struct Shown: Equatable {
+    var colors = Colors()
+    /// No workspace yet: "Create your first workspace", the chip at half and the accent "+".
+    var pulse = false
+    /// `.pulsing(pulse && sidebarShown)`.
+    var pulsing = false
+    /// `isHighlighted`: a dragged page over it.
+    var highlighted = false
+    /// `app.sidebar.isDragging`: hovering doesn't light it then.
+    var sidebarDragging = false
+  }
+
+  private var shown = Shown()
+
+  func show(_ shown: Shown) {
+    guard shown != self.shown else { return }
+    self.shown = shown
+    pulsing = shown.pulsing
+    needsLayout = true
+  }
+
   /// WorkspaceCreateButtonView's `.pulsing(pulse && sidebarShown)` (regular): the chip and the "+" together swing
   /// between 1 and 1.1× once a second about their centre.
-  var pulsing = false { didSet { if pulsing != oldValue { TwinPulse.set(pulsing, on: content) } } }
+  private var pulsing = false { didSet { if pulsing != oldValue { TwinPulse.set(pulsing, on: content) } } }
   /// The chip and the glyph, the layer the pulse scales.
   private let content = TwinStillLayer()
   private let chip = TwinStillShapeLayer()
   private let glyph = TwinStillLayer()
   private var hovering = false
   private var tracking: NSTrackingArea?
+  /// The "+" as last drawn (at title size, small scale), and what it was drawn from.
+  private var drawnGlyph: (key: GlyphKey, image: NSImage)?
+
+  private struct GlyphKey: Equatable {
+    var pulse: Bool
+    var color: NSColor
+  }
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -543,30 +686,42 @@ final class NewWorkspaceTile: NSView {
 
   override var isFlipped: Bool { true }
 
+  private var shownLabel: String?
+
   override func layout() {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("workspaceTile.plusLayout", launchTally) }
     super.layout()
     let appearance = effectiveAppearance
-    setAccessibilityLabel(pulse ? "Create your first workspace" : "New workspace")
+    let shown = self.shown
+    let label = shown.pulse ? "Create your first workspace" : "New workspace"
+    if label != shownLabel { shownLabel = label; setAccessibilityLabel(label) }
     if content.frame != bounds {
       content.frame = bounds
       if pulsing { TwinPulse.set(true, on: content) }  // about the new centre
     }
+    // `showHover`: hovered while nothing is dragged, or a dragged page over it.
+    let showHover = (hovering && !shown.sidebarDragging) || shown.highlighted
     chip.frame = bounds
     chip.path = TwinShapes.continuous(bounds, radius: 10)
-    chip.fillColor = (palette?.frameHighlight ?? .clear).cgColor(in: appearance)
-    chip.opacity = hovering ? 1 : (pulse ? 0.5 : 0)
-    let color = pulse ? (palette?.accentComplement ?? .accentComplement) : .secondaryLabelColor
-    let config = NSImage.SymbolConfiguration(pointSize: 22, weight: pulse ? .semibold : .medium, scale: .small)
-      .applying(.init(paletteColors: [color]))
-    if let image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)?.withSymbolConfiguration(config) {
+    chip.fillColor = shown.colors.frameHighlight.cgColor(in: appearance)
+    chip.opacity = showHover ? 1 : (shown.pulse ? 0.5 : 0)
+    let color = shown.pulse ? shown.colors.accentComplement : .secondaryLabelColor
+    let key = GlyphKey(pulse: shown.pulse, color: color)
+    var image = drawnGlyph?.key == key ? drawnGlyph?.image : nil
+    if image == nil {
+      let config = NSImage.SymbolConfiguration(pointSize: 22, weight: shown.pulse ? .semibold : .medium, scale: .small)
+        .applying(.init(paletteColors: [color]))
+      image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)?.withSymbolConfiguration(config)
+      if let image { drawnGlyph = (key, image) }
+    }
+    if let image {
       let scale = window?.backingScaleFactor ?? 2
       glyph.contents = image.layerContents(forContentsScale: scale)
       glyph.contentsScale = scale
       glyph.bounds = CGRect(origin: .zero, size: image.size)
       glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
-      glyph.opacity = hovering || pulse ? 1 : 0.5
+      glyph.opacity = showHover || shown.pulse ? 1 : 0.5
     }
   }
 
