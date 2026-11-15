@@ -428,7 +428,7 @@ extension UISuites {
       let opened = await dew("open", try ctx.fixture("/dew/secrets.html").absoluteString, "--wait", "--timeout", "15")
       let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "the page's id")
       let secrets = ["pw-fixture-1", "pin-fixture-2", "note-fixture-3", "otp-fixture-4", "cc-fixture-5", "box-fixture-6", "acct-fixture-7",
-                     "btn-fixture-8", "acct-fixture-9", "fixture-10"]
+                     "btn-fixture-8", "acct-fixture-9", "fixture-10", "4242 4242 4242 4242", "4111111111111111"]
       // Shown uppercase too (text-transform): checked both ways.
       func leaks(_ text: String) -> [String] { secrets.filter { text.contains($0) || text.contains($0.uppercased()) } }
 
@@ -440,6 +440,9 @@ extension UISuites {
       for name in ["Password", "PIN", "Note", "Code", "Card", "Box"] { ctx.expectEqual(value(name), "••••", "\(name) shows as set, not what it holds") }
       ctx.expectEqual(value("Empty PIN"), "", "an empty masked field shows as empty")
       ctx.expectEqual(value("Username"), "ada-visible", "an ordinary field's value is still there")
+      ctx.expectEqual(value("Card number"), "••••", "a card number field without autocomplete, by its name")
+      ctx.expectEqual(value("Payment"), "••••", "a card number in a field named nothing like one, by its value (Luhn)")
+      ctx.expectEqual(value("Order number"), "ORD-2026-1110", "an order number isn't a card number")
       ctx.expect(items.contains { $0["name"] as? String == "Sign in" && $0["role"] as? String == "button" }, "a submit button keeps its value as its name")
       ctx.expect(items.contains { $0["kind"] as? String == "text" && $0["name"] as? String == "Account •••• •••• ends in 42" },
                  "text drawn masked outside a field shows as dots", "\(items.filter { $0["kind"] as? String == "text" })")
@@ -1064,20 +1067,14 @@ extension UISuites {
       ctx.onCleanup {
         added.forEach { $0.removeFromSuperview() }
         env.modals.dismiss()
-        if wasActive { NSApp.activate() }
+        if wasActive { await ActivationWatch.bringForward() }
       }
-      if wasActive { NSApp.deactivate() }
+      if wasActive { await ActivationWatch.putBehind(waiting: 5) }
       try await ctx.waitUntil("Dew is in the background", timeout: 5) { !NSApp.isActive }
 
       // The check itself: a menu Dew opens in the background shows up as Dew taking the keyboard.
+      try await Self.expectKeyboardCheckWorks(ctx, in: content)
       var start = Date()
-      let control = NSMenu()
-      control.addItem(withTitle: "dew-fixture", action: nil, keyEquivalent: "")
-      RunLoop.main.add(Timer(timeInterval: 0.4, repeats: false) { _ in control.cancelTracking() }, forMode: .common)
-      control.popUp(positioning: nil, at: NSPoint(x: 40, y: 40), in: content)
-      let seen = try ctx.unwrap(await Self.keyboard(since: start), "WindowServer's log")
-      ctx.expect(seen.taken > 0, "a menu Dew opens in the background takes the keyboard (the check works)", "\(seen)")
-      ctx.expect(seen.back, "and gives it back when closed", "\(seen)")
       try await ctx.waitUntil("Dew is still in the background", timeout: 3) { !NSApp.isActive }
 
       // A control marked as opening a menu whose items Dew can't read: refused before anything is sent. (Dew's own
@@ -1148,10 +1145,12 @@ extension UISuites {
       ctx.onCleanup {
         field.removeFromSuperview()
         slider.removeFromSuperview()
-        if wasActive { NSApp.activate() }
+        if wasActive { await ActivationWatch.bringForward() }
       }
-      if wasActive { NSApp.deactivate() }
+      if wasActive { await ActivationWatch.putBehind(waiting: 5) }
       try await ctx.waitUntil("Dew is in the background", timeout: 5) { !NSApp.isActive }
+      try await Self.expectKeyboardCheckWorks(ctx, in: frameView)
+      try await ctx.waitUntil("Dew is still in the background", timeout: 3) { !NSApp.isActive }
       await ctx.sleep(0.2)
 
       let start = Date()
@@ -1223,10 +1222,12 @@ extension UISuites {
       ctx.onCleanup {
         added.forEach { $0.removeFromSuperview() }
         env.modals.dismiss()
-        if wasActive { NSApp.activate() }
+        if wasActive { await ActivationWatch.bringForward() }
       }
-      if wasActive { NSApp.deactivate() }
+      if wasActive { await ActivationWatch.putBehind(waiting: 5) }
       try await ctx.waitUntil("Dew is in the background", timeout: 5) { !NSApp.isActive }
+      try await Self.expectKeyboardCheckWorks(ctx, in: frameView)
+      try await ctx.waitUntil("Dew is still in the background", timeout: 3) { !NSApp.isActive }
 
       // An AppKit pop-up button: picked as a choice, its action sent and its binding following.
       let popUp = NSPopUpButton(frame: NSRect(x: 20, y: 20, width: 160, height: 26), pullsDown: false)
@@ -1324,20 +1325,18 @@ extension UISuites {
   /// How many times WindowServer gave this Dew the keyboard since `start` (its `StealKeyFocus…` "key thief updated
   /// <connection> <ASN> (Dew)" lines: the ASN, as other runs' Dews may be up too), and whether it went back after (a later "key thief updated 0" or another app's); nil when its log can't be
   /// read.
-  nonisolated static func keyboard(since start: Date) async -> (taken: Int, back: Bool)? {
+  nonisolated static func keyboard(since start: Date) async -> (taken: Int, back: Bool, format: String)? {
     // The log takes a moment to have it.
     try? await Task.sleep(for: .seconds(1))
     guard let asn = await asn() else { return nil }
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-    let stamp = DateFormatter()
-    stamp.locale = formatter.locale
-    stamp.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
     let log = Process()
     log.executableURL = URL(fileURLWithPath: "/usr/bin/log")
-    log.arguments = ["show", "--style", "compact", "--start", formatter.string(from: start.addingTimeInterval(-2)),
-                     "--predicate", "process == \"WindowServer\" AND eventMessage CONTAINS \"key thief updated\""]
+    // --info: macOS 15 logs it at the info level only (KeyFocusLog).
+    log.arguments = ["show", "--info", "--style", "compact", "--start", formatter.string(from: start.addingTimeInterval(-2)),
+                     "--predicate", KeyFocusLog.predicate]
     let out = FileManager.default.temporaryDirectory.appendingPathComponent("dew-keythief-\(UUID().uuidString)")
     FileManager.default.createFile(atPath: out.path, contents: nil)
     defer { try? FileManager.default.removeItem(at: out) }
@@ -1350,18 +1349,38 @@ extension UISuites {
     }
     try? handle.close()
     guard status == 0, let text = try? String(contentsOf: out, encoding: .utf8) else { return nil }
-    // The thief is on a line of its own, after the message's first line, which has the time.
-    var at: Date?
-    var taken = 0
-    var back = true
-    for line in text.split(separator: "\n") {
-      if let time = stamp.date(from: String(line.prefix(23))) { at = time }
-      guard let at, at >= start, line.hasPrefix("} for reason: key thief updated") else { continue }
-      let ours = line.contains(" \(asn) (")
-      if ours { taken += 1 }
-      back = !ours
-    }
-    return (taken, back)
+    // The log's times are cut to the millisecond, and a menu takes the keyboard within the millisecond `start` was taken
+    // in: compared in whole milliseconds, `start` rounded down (LogLineTime), or that line reads as before it (taken: 0
+    // on a test Mac, 2026-11-13, with WindowServer's line there).
+    let tally = KeyFocusLog.tally(text, asn: asn, connection: windowServerConnection(),
+                                  from: LogLineTime.milliseconds(start, rounding: .down))
+    return (tally.taken, tally.back, tally.format)
+  }
+
+  /// What a run's "the check works" saw (KeyFocusLog's format), once a menu Dew opened in the background showed up as
+  /// taken and given back. nil until then.
+  @MainActor static var keyboardCheckWorked: String?
+
+  /// That `keyboard(since:)` sees Dew take the keyboard here, before a spec counts on it seeing nothing ("nothing took
+  /// the keyboard" passes seeing no lines at all: no connection on 15, menus on another connection).
+  /// Once per app run: a menu Dew opens in the background, closed after 0.4 s, must show up as taken and given back.
+  @MainActor static func expectKeyboardCheckWorks(_ ctx: E2EContext, in view: NSView) async throws {
+    if let seen = keyboardCheckWorked { ctx.log("the keyboard check works here (\(seen))"); return }
+    let start = Date()
+    let control = NSMenu()
+    control.addItem(withTitle: "dew-fixture", action: nil, keyEquivalent: "")
+    RunLoop.main.add(Timer(timeInterval: 0.4, repeats: false) { _ in control.cancelTracking() }, forMode: .common)
+    control.popUp(positioning: nil, at: NSPoint(x: 40, y: 40), in: view)
+    let seen = try ctx.unwrap(await keyboard(since: start), "WindowServer's log")
+    ctx.expect(seen.taken > 0, "a menu Dew opens in the background takes the keyboard (the check works)", "\(seen)")
+    ctx.expect(seen.back, "and gives it back when closed", "\(seen)")
+    if seen.taken > 0, seen.back { keyboardCheckWorked = seen.format }
+  }
+
+  /// This process's main WindowServer connection, in hex as WindowServer's log writes it ("3c707"): how macOS 15's
+  /// key-focus lines name the app (KeyFocusLog).
+  nonisolated static func windowServerConnection() -> String? {
+    E2EBackground.mainConnection().map { String($0, radix: 16) }
   }
 
   /// This process's ASN as WindowServer's log writes it ("0x0-0x676676"), from `lsappinfo`.

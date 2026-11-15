@@ -85,7 +85,7 @@ struct WorkspaceRowTitleView: View {
       guard !shown, editing != nil else { return }
       workspaceRowLog.info("settings popover closed by AppKit")
       closedAt = Date()
-      workspace.liveState.editingAttribute = nil
+      WorkspaceSettingsPopover.closedByClickOutside(workspace, app: app)
     }), arrowEdge: .trailing) {
       WorkspaceSettingsPopover(workspace: workspace)
         .environment(\.dewToolTipInLane, false)
@@ -97,8 +97,11 @@ struct WorkspaceRowTitleView: View {
     // it stayed counted as open, and the sidebar's swipes stopped (E2E, 2026-11-10).
     .onChange(of: editing == nil) { _, closed in if closed { app.layout.showingLeftPanelPopover = false } }
     .e2eFrame("sidebar.workspaceTitle")
+    // Another workspace shown here: its settings' close isn't this one's, unless the click that closed them cancelled
+    // the workspace (`closedByClickOutside`): its release on the ⋯ would open the previous workspace's settings.
     .onChange(of: workspace.id) { old, _ in
-      app.library.workspace(withID: old)?.liveState.editingAttribute = nil
+      guard let old = app.library.workspace(withID: old) else { return }
+      old.liveState.editingAttribute = nil
       closedAt = nil
     }
   }
@@ -190,6 +193,8 @@ struct WorkspaceRowTitleView: View {
     .buttonStyle(.tabIcon)
     .frame(width: Self.moreWidth)
     .padding(.vertical, Metrics.tabPadding)
+    // It toggles the settings: a click on it that cancels a new workspace goes through.
+    .background(NewWorkspaceClickCancel.SettingsToggleArea())
     .onHover { settingsHovered = $0 }
     // Gone from under the pointer (the settings closed with the title unhovered): no exit comes.
     .onDisappear { settingsHovered = false }

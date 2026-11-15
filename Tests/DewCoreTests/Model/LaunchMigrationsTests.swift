@@ -37,6 +37,10 @@ final class LaunchMigrationsTests: XCTestCase {
         ("folder/\(folderA)", #"{"fields":{"name":"a","locked":true}}"#),
         ("folder/\(folderB)", #"{"fields":{"name":"b","locked":false}}"#),
         ("folder/\(folderC)", #"{"fields":{"name":"c","locked":true},"deletedAt":1}"#),
+        // Just outside v10's key range on either side ('.' before "/", '0' after it), each naming folder b once its first
+        // seven characters are dropped: a range that let them in would lock b.
+        ("folder.\(folderB)", #"{"fields":{"name":"b","locked":true}}"#),
+        ("folder0\(folderB)", #"{"fields":{"name":"b","locked":true}}"#),
       ]
       for (key, base) in records {
         try db.execute(sql: "INSERT INTO liveRecord (key, base) VALUES (?, ?)", arguments: [key, base])
@@ -86,7 +90,10 @@ final class LaunchMigrationsTests: XCTestCase {
       XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT count(*) FROM tab WHERE dewAgentReport IS NOT NULL"), 0)
       XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT count(*) FROM applet WHERE dewAgentReport IS NOT NULL"), 0)
       XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT count(*) FROM historyVisit"), 1)
-      XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT count(*) FROM liveRecord"), 3, "live records are left as they were")
+      XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT count(*) FROM liveRecord"), 5, "live records are left as they were")
+      // v10 reads the folder records through the key's index, not every live record.
+      let plan = try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + AppDatabase.lockedSectionRecordsSQL).map { $0["detail"] as String }
+      XCTAssertTrue(plan.contains { $0.hasPrefix("SEARCH liveRecord USING INDEX") }, "\(plan)")
     }
     // The library loads from it as at every launch.
     let library = try SessionStore.loadLibrary(from: database)

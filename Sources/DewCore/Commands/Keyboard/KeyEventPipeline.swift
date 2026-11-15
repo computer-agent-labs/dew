@@ -69,6 +69,10 @@ public final class KeyEventPipeline {
     return formatter.string(from: Date())
   }
 
+  /// The shortcut checks skip what can't match before walking every shortcut (a key typed into a page's field, a key no
+  /// reserved shortcut has): same results, less work per key. Off: every walk as before (the tests compare the two).
+  var usesKeyFastPaths = true
+
   public init(env: CommandEnvironment, translator: any KeyTranslating) {
     self.env = env
     self.translator = translator
@@ -308,6 +312,11 @@ public final class KeyEventPipeline {
     // from the shortcuts too. A popup there takes its own commands (`guaranteedMappingState`).
     if let tabID = snapshot.miniWindowTabID, context.isMiniWindowPrompting(tabID), context.popupModalTabID == nil { return nil }
     let flags = event.relevantModifiers
+    // Typed into a field without ⌘ (and no override key): only a ⌘ shortcut may run after the page (the field rule
+    // below), and a ⌘ shortcut matches only an event with ⌘ (`MatchKey`: its own modifiers, or none of ⌘ for a key typed
+    // with ⇧). So no shortcut does, and the walk over every shortcut is skipped: it ran for each key typed into a page,
+    // before the page had it and again after.
+    if usesKeyFastPaths, snapshot.editableFocused, !keyboard.overrideMode, !flags.contains(.command) { return nil }
     let state = env.guaranteedMappingState(snapshot)
     let mapping = env.shortcuts.mapping(for: state)
     let pairs = mapping.pairs
@@ -419,23 +428,37 @@ public final class KeyEventPipeline {
   // MARK: - Chrome's reserved shortcuts (step 13)
 
   private func reservedDispatch(_ event: KeyEvent, keys: ShortcutKeyCharacters, snapshot: KeyboardFocusSnapshot) -> KeyDispatch? {
+    guard let id = reservedCommand(event, keys: keys, snapshot: snapshot) else { return nil }
+    // A held ⌘T / ⌘N / ⌘⇧N opens one page or workspace: Chrome drops its repeats.
+    if !(event.isARepeat && DefaultShortcuts.chromeUnrepeated.contains(id)) {
+      env.run(id, keyboardShortcut: true, eventCharacters: event.characters)
+    }
+    return consumed(event)
+  }
+
+  /// The reserved shortcut's command `event` runs before the page (step 13), if any, without running it.
+  func reservedCommand(_ event: KeyEvent, keys: ShortcutKeyCharacters, snapshot: KeyboardFocusSnapshot) -> CommandID? {
     guard let state = env.strictMappingState(snapshot, overPageTyping: true) else { return nil }
     let flags = event.relevantModifiers
-    let pairs = env.shortcuts.mapping(for: state).pairs
+    let overrideFlag = env.overrideFlag
+    let tiers = matchTiers(event, keys: keys)
+    func hits(_ tier: [MatchKey], _ shortcut: Shortcut) -> Bool {
+      let shortcutFlags = shortcut.matchingModifiers(overrideFlag: overrideFlag)
+      return tier.matches(shortcut, shortcutFlags: shortcutFlags, eventFlags: flags)
+        || tier.matches(shortcut, shortcutFlags: shortcutFlags, eventFlags: flags.subtracting(overrideFlag))
+    }
+    let entries = env.shortcuts.mapping(for: state).entries
+    // Only a reserved shortcut runs here: when none matches the key in any tier, nothing does, and the pass below is
+    // skipped (it ran for every key typed into a page).
+    guard !usesKeyFastPaths || entries.contains(where: { entry in
+      entry.shortcuts.contains { shortcut in shortcut.reserved && tiers.contains { hits($0, shortcut) } }
+    }) else { return nil }
+    let pairs = entries.flatMap { entry in entry.shortcuts.map { (id: entry.id, shortcut: $0) } }
     // Tier by tier, as in main dispatch. A reserved shortcut runs only when the first shortcut the key matches is it.
-    for tier in matchTiers(event, keys: keys) {
-      let matches = pairs.filter { pair in
-        let shortcutFlags = pair.shortcut.matchingModifiers(overrideFlag: env.overrideFlag)
-        return tier.matches(pair.shortcut, shortcutFlags: shortcutFlags, eventFlags: flags)
-          || tier.matches(pair.shortcut, shortcutFlags: shortcutFlags, eventFlags: flags.subtracting(env.overrideFlag))
-      }
+    for tier in tiers {
+      let matches = pairs.filter { hits(tier, $0.shortcut) }
       if matches.isEmpty { continue }
-      guard let pair = matches.first(where: { $0.shortcut.reserved }) else { return nil }
-      // A held ⌘T / ⌘N / ⌘⇧N opens one page or workspace: Chrome drops its repeats.
-      if !(event.isARepeat && DefaultShortcuts.chromeUnrepeated.contains(pair.id)) {
-        env.run(pair.id, keyboardShortcut: true, eventCharacters: event.characters)
-      }
-      return consumed(event)
+      return matches.first(where: { $0.shortcut.reserved })?.id
     }
     return nil
   }

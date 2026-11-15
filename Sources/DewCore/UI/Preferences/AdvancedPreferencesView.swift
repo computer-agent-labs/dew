@@ -87,16 +87,11 @@ struct DownloadLocationRow: View {
 
   var body: some View {
     SettingsRow("Save downloads to") {
-      Picker("", selection: Binding<Choice>(get: { folder != nil ? .folder : .ask }, set: choose)) {
-        HStack {
-          Image(systemName: "folder")
-          Text((folder ?? Preferences.defaultDownloadsFolder).lastPathComponent)
-        }
-        .tag(Choice.folder)
-        Text("Other…").tag(Choice.other)
-        Divider()
-        Text("Ask each time").tag(Choice.ask)
-      }
+      DewPicker(selection: Binding<Choice>(get: { folder != nil ? .folder : .ask }, set: choose), choices: [
+        DewChoice((folder ?? Preferences.defaultDownloadsFolder).lastPathComponent, .folder, systemImage: "folder"),
+        DewChoice("Other…", .other),
+        DewChoice("Ask each time", .ask, dividerBefore: true),
+      ])
       .pickerStyle(.menu)
       .labelsHidden()
       .fixedSize()

@@ -1019,7 +1019,10 @@ public final class BrowserActions {
     // On a profile whose sites from before rules waited for a workspace: they're its rules now.
     library.adoptLegacyLinkRules()
     if goTo { goToWorkspace(ws) }
-    if editTitle { ws.liveState.editingAttribute = .title }
+    if editTitle {
+      ws.liveState.editingAttribute = .title
+      ws.liveState.untouchedSinceCreated = .init(ws)
+    }
     return ws
   }
 

@@ -7,7 +7,7 @@ import SwiftUI
 /// leaves full screen. One per `AppState`; more of them share the session (`BrowserWindows`).
 @MainActor
 final class MainWindowController: NSWindowController, NSWindowDelegate {
-  private let app: AppState
+  let app: AppState
   /// The active window's frame and full screen: where the next launch's first window opens (the other windows are in
   /// `BrowserWindows.savedWindowsKey`).
   static let frameKey = "mainWindowFrame"

@@ -52,9 +52,8 @@ struct HindsightPreferencesGroup: View {
         .e2eFrame("preferences.hindsight.switch")
       if settings.isOn {
         SettingsPicker("Keep pages for", subtitle: "Older text is deleted. A shorter time deletes it now.", id: "Hindsight keep",
-                       selection: Binding(get: { settings.keepMonths ?? -1 }, set: { choose($0 < 0 ? nil : $0) })) {
-          ForEach(Self.keepChoices, id: \.title) { choice in Text(choice.title).tag(choice.months ?? -1) }
-        }
+                       selection: Binding(get: { settings.keepMonths ?? -1 }, set: { choose($0 < 0 ? nil : $0) }),
+                       choices: Self.keepChoices.map { DewChoice($0.title, $0.months ?? -1) })
         ForEach(Self.kinds, id: \.kind) { item in
           SettingsToggle("Also keep \(item.title.lowercased())", subtitle: item.subtitle + " When you ask Dew about one, the passages it uses go to Dew Agent.", id: "Hindsight \(item.kind.rawValue)",
                          isOn: Binding(get: { settings.alsoKeep.contains(item.kind) },

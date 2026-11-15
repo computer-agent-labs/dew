@@ -10,6 +10,11 @@ import Foundation
 /// right-click for its menu): it runs first (a capture listener on the window, added at document start), before the
 /// page's own handlers and the link's default action, which read the repaired `href`.
 ///
+/// A person's click (`event.isTrusted`) is looked for along its whole path, into shadow roots. A click a script dispatches
+/// (a page clicking its own link from a card's handler, a keyboard-link extension) is repaired only when it lands on the
+/// link itself: two property reads, so a page that clicks by script thousands of times pays almost nothing (measured: the
+/// path search on every click cost 1.1 Speedometer points on the M4, an empty listener in its place nothing).
+///
 /// Only a written-out `http(s)://` address that the browser can't parse is touched, and only when what follows the
 /// site's name in its host is junk: escapes and characters a host can't have, no letters or digits (`%5C`, `%22`, a
 /// space, `")`). The site's name must have a dot, and the repaired address must parse. Any other link is left as the
@@ -43,7 +48,13 @@ public enum BrokenLinkRepair {
     try { Object.defineProperty(window, '__dewBrokenLinkRepair', { value: true }); } catch (e) { return; }
     const repair = \(repairFunction);
     const fix = (event) => {
-      const path = event.composedPath ? event.composedPath() : [event.target];
+      // A script's click: only the link it was dispatched on, without building the event's path (Speedometer's suites
+      // click thousands of times).
+      if (!event.isTrusted) {
+        const t = event.target;
+        if (!t || (t.localName !== 'a' && t.localName !== 'area')) return;
+      }
+      const path = event.isTrusted && event.composedPath ? event.composedPath() : [event.target];
       for (const node of path) {
         if (!node || (node.localName !== 'a' && node.localName !== 'area') || !node.getAttribute) continue;
         const href = node.getAttribute('href');

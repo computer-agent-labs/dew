@@ -67,6 +67,22 @@ extension DewCommands {
     """#
   }
 
+  /// A card number in a field the page doesn't mark with `autocomplete`: by the field's name or id (card / cc number,
+  /// credit card), or by its value (13 to 19 digits that pass the Luhn check). Shared by the snapshot's and `dew picked`'s
+  /// scripts. A long number that happens to pass Luhn (an IMEI, some order or library-card numbers) is masked too: the
+  /// trade-off is a hidden number now and then, never a card number shown.
+  static let cardFieldRule = #"""
+    const cardNumber = v => {
+      const d = (v || '').replace(/[ -]/g, '');
+      if (!/^\d{13,19}$/.test(d)) return false;
+      let sum = 0;
+      for (let i = d.length - 1, alt = false; i >= 0; i--, alt = !alt) { let n = +d[i]; if (alt) { n *= 2; if (n > 9) n -= 9; } sum += n; }
+      return sum % 10 === 0;
+    };
+    const cardField = el => el.tagName === 'INPUT'
+      && (/card.?num|cc.?num|credit.?card/i.test((el.name || '') + ' ' + (el.id || '')) || cardNumber(el.value));
+    """#
+
   /// Text drawn masked, as dots: `masked(el)` and `textOf(el, limit)`, innerText with masked runs as ••••. Shared by the
   /// page scripts below and `dew picked`'s (`AgentPickScripts`), so a secret shown as dots is one everywhere.
   static let maskedText = #"""
@@ -298,8 +314,10 @@ extension DewCommands {
     // A field whose value is a secret: a password, one masked like one with CSS (-webkit-text-security, which Chromium's
     // own page model redacts too; an editable box's too), or one the page marks as a password, a one-time code or card
     // details (the autocomplete rule `dew picked` uses).
+    \#(cardFieldRule)
     const secretField = el => (el.tagName === 'INPUT' && (el.type || '').toLowerCase() === 'password')
       || /(^|\s)(current-password|new-password|one-time-code|cc-[a-z-]+)(\s|$)/i.test(el.getAttribute('autocomplete') || '')
+      || cardField(el)
       || masked(el);
     const valueOf = (el, role) => {
       const tag = el.tagName;
@@ -783,7 +801,7 @@ extension DewCommands {
       }
       maxChars = Int(number)
     }
-    let previous = lastSnapshots[page.id]
+    let previous = lastSnapshots[Self.snapshotKey(page.id)]
     let asked = previous.map { $0.items.compactMap(\.ref) } ?? []
     return try await answering(page) { [self] in
       let answer = try await givingRefs { [self] start in
@@ -793,10 +811,10 @@ extension DewCommands {
       let snapshot = await fillingEngineFrames(scripted, page.id, browser)
       // What's kept for closed pages goes (a big page's snapshot isn't small).
       if let app = try? app {
-        lastSnapshots = lastSnapshots.filter { app.tab($0.key) != nil }
+        lastSnapshots = lastSnapshots.filter { UUID(uuidString: String($0.key.prefix(36))).flatMap { app.tab($0) } != nil }
         engineFramesQuietUntil = engineFramesQuietUntil.filter { app.tab($0.key) != nil && $0.value.until > Date() }
       }
-      lastSnapshots[page.id] = snapshot
+      lastSnapshots[Self.snapshotKey(page.id)] = snapshot
       if args.has("diff") {
         let (text, diff) = snapshot.diffText(against: previous, maxChars: maxChars)
         if let diff {

@@ -157,9 +157,8 @@ struct PasswordsPreferencesView<Manager: View>: View {
           if let provider {
             SettingsPicker("Password manager", subtitle: "Fills in and saves your logins, addresses and cards.",
                            selection: Binding(get: { _ = revision; return provider.currentPasswordManager },
-                                              set: { provider.setDefaultPasswordManager($0); revision += 1 })) {
-              ForEach(provider.passwordManagerChoices.filter { $0.id != ExtensionDefaults.off }, id: \.id) { Text($0.title).tag($0.id) }
-            }
+                                              set: { provider.setDefaultPasswordManager($0); revision += 1 }),
+                           choices: provider.passwordManagerChoices.filter { $0.id != ExtensionDefaults.off }.map { DewChoice($0.title, $0.id) })
           }
         }
       }
@@ -348,20 +347,16 @@ struct PagesAndLinksPreferencesView: View {
         }
         SettingsPicker("Preview in the mini-window first", subtitle: "A link that skips it opens in its workspace, with a toast to move it.",
                        id: "Preview links in the mini-window first",
-                       selection: Binding(get: { ctx.linkPreviewMode }, set: { ctx.linkPreviewMode = $0 })) {
-          ForEach(LinkPreviewMode.allCases, id: \.self) { Text($0.title).tag($0) }
-        }
+                       selection: Binding(get: { ctx.linkPreviewMode }, set: { ctx.linkPreviewMode = $0 }),
+                       choices: LinkPreviewMode.allCases.map { DewChoice($0.title, $0) })
         .settingsUnavailable(!routes)
         SettingsPicker("Preferred workspace", subtitle: "Where links without a rule go.",
-                       selection: Binding(get: { editor?.openIn ?? .sharedWithMe }, set: { editor?.setOpenIn($0) })) {
-          // Not an incognito workspace, as for link rules (`LinkRulesSection.choices`): every link from other apps would land there.
-          ForEach(ctx.workspaces.filter { !$0.isSpecial && !$0.isPrivate }) { workspace in
-            Text(IconText.titleWithIcon(workspace)).tag(PagePreference.OpenInWorkspace.workspace(workspaceId: workspace.id.uuidString))
-          }
-          if let sharedWithMe = ctx.workspaces.first(where: \.isSpecial) {
-            Text(IconText.titleWithIcon(sharedWithMe)).tag(PagePreference.OpenInWorkspace.sharedWithMe)
-          }
-        }
+                       selection: Binding(get: { editor?.openIn ?? .sharedWithMe }, set: { editor?.setOpenIn($0) }),
+                       // Not an incognito workspace, as for link rules (`LinkRulesSection.choices`): every link from other apps would land there.
+                       // Quick too (pages without a home yet), as a workspace like the person's.
+                       choices: ctx.workspaces.filter { (!$0.isSpecial || $0.isQuick) && !$0.isPrivate }.map {
+                         DewChoice(IconText.titleWithIcon($0), PagePreference.OpenInWorkspace.workspace(workspaceId: $0.id.uuidString))
+                       } + ctx.workspaces.filter { $0.isSpecial && !$0.isQuick }.prefix(1).map { DewChoice(IconText.titleWithIcon($0), .sharedWithMe) })
         .settingsUnavailable(!routes)
         LinkRulesSection(env: env)
           .settingsRowPadding()
