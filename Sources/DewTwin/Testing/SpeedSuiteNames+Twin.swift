@@ -4,9 +4,9 @@ import DewCore
 // The speed suites (UISidebarEmbossTests, UISidebarHoverTests, UIToastLayerTests)
 // read switches and counters that live in SwiftUI files the twin leaves out (Rows/TabRowView.swift,
 // Content/Feedback/ToastLayerHost.swift). These are the same names, so the suites compile in the twin. The switches
-// read the same environment. Nothing in the twin feeds the counters or the toast layer yet, so the checks that need them
-// fail in the twin (the selected fill, the toast layer) until its rows and TwinToasts are ported.
-// The stand-ins never fake a pass.
+// read the same environment. Nothing in the twin feeds the row counters yet, so the checks that need them fail in the
+// twin (the selected fill) until its rows are ported. The stand-ins never fake a pass. The
+// toast layer is the twin's own now: `ToastHostingView` in Shell/TwinToasts.swift.
 
 /// `TabRowView`'s kill switches (Rows/TabRowView.swift), read from the same environment.
 enum TabRowView {
@@ -32,26 +32,4 @@ enum TabRowView {
   static func noteRow(_ id: UUID) { if rows != nil { rows![id, default: 0] += 1 } }
   static func noteBackground(_ id: UUID) { if backgrounds != nil { backgrounds![id, default: 0] += 1 } }
   static func noteFill(_ id: UUID) { if fills != nil { fills![id, default: 0] += 1 } }
-}
-
-/// `ToastHostingView` (Content/Feedback/ToastLayerHost.swift): today's toast layer. The twin draws its toasts in
-/// `TwinToasts`, which this doesn't find yet: `find` gives nil and `layouts` stays 0.
-@MainActor final class ToastHostingView: NSView {
-  /// The frames the layer takes clicks in (today's `ToastHitBox.rects`).
-  final class HitArea {
-    var rects: [CGRect] = []
-  }
-
-  let hitArea = HitArea()
-  /// Layout passes of the toast layer.
-  static var layouts = 0
-
-  /// The toast layer in `view`'s tree, if it has one (tests).
-  static func find(in view: NSView) -> ToastHostingView? {
-    if let host = view as? ToastHostingView { return host }
-    for subview in view.subviews {
-      if let host = find(in: subview) { return host }
-    }
-    return nil
-  }
 }
