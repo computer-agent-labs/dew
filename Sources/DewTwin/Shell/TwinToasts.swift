@@ -290,6 +290,9 @@ final class TwinToasts: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+    /// Out of the accessibility tree while it isn't drawn (faded out until the stack's been hovered a moment, or the whole
+    /// stack faded with its window), as SwiftUI leaves a view at opacity 0 out.
+    override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) && isDrawnUp() }
     override var fittingSize: NSSize {
       let s = label.intrinsicContentSize
       return NSSize(width: s.width - 4 + 16, height: s.height + 8)
@@ -644,6 +647,8 @@ final class TwinToasts: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+    /// Out of the accessibility tree while the stack is faded out with its window, as SwiftUI leaves a view at opacity 0 out.
+    override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) && isDrawnUp() }
 
     private var glyphSize = CGSize.zero
     private var hasTitle = false
@@ -712,5 +717,18 @@ final class TwinToasts: NSView {
       guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       action?()
     }
+  }
+}
+
+private extension NSView {
+  /// None of its ancestors is faded out (a layer's opacity, which `TwinAccessibility.isDrawn` reads for the view alone):
+  /// the stack at 0 while its window isn't key, a card sliding away.
+  func isDrawnUp() -> Bool {
+    var view = superview
+    while let current = view {
+      if current.alphaValue <= 0.01 || (current.layer?.opacity ?? 1) <= 0.01 { return false }
+      view = current.superview
+    }
+    return true
   }
 }
