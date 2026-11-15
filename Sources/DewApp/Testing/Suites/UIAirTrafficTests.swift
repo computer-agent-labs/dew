@@ -24,6 +24,9 @@ extension UISuites {
       try await ctx.clickRow(d, w, here["a"])
 
       // Preferences › External links: "localhost" typed in the new rule's field and Return: a rule for the workspace shown.
+      // As the default browser: a test copy never is, and the rules are greyed and take no clicks then.
+      DefaultBrowser.statusOverride = .dew
+      ctx.onCleanup { DefaultBrowser.statusOverride = nil }
       env.modals.present(.accountPreferences(.pagesAndLinks))
       ctx.onCleanup { env.modals.dismiss() }
       let field = try await ctx.visibleControl("preferences.linkRules.new.text", in: w, "the new rule's field")

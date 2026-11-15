@@ -26,7 +26,12 @@ enum DefaultBrowser {
   static let browserPrompters = ["OpenIn", "Choosy", "Browserosaurus", "Bumpr", "Switchbar", "Finicky", "Browserism", "Browser Ninja",
                                  "BrowserFairy", "Overbrowsered", "Velja", "Redirector", "OLW", "OpenWith"]
 
+  /// Tests: what `status` says instead of macOS. A test copy is never the default browser, so Settings' "Links from
+  /// other apps" rows (link rules too) are greyed and take no clicks without it.
+  static var statusOverride: DefaultBrowserStatus?
+
   static var status: DefaultBrowserStatus {
+    if let statusOverride { return statusOverride }
     if isDew { return .dew }
     let executable = systemDefaultBrowser().flatMap { Bundle(url: $0)?.infoDictionary?["CFBundleExecutable"] as? String }
     return executable.map(browserPrompters.contains) == true ? .linkRouter : .other
