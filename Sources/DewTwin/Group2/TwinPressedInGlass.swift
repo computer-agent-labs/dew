@@ -35,7 +35,9 @@ final class TwinPressedInGlass: TwinStillLayer {
 
   /// Lays it over `rect` (its superlayer's coordinates) with `cornerRadius`, dark or light. Add it to its superlayer
   /// first: its view's window gives the screen's scale. The picture is drawn top-down (a layer's picture shows upright
-  /// in a flipped view's layer and an unflipped one alike), so the shadow falls down on screen either way.
+  /// in a flipped view's layer and an unflipped one alike), so the shadow falls down on screen either way. The scale is
+  /// read here only: every view showing one lays out again from `viewDidChangeBackingProperties` (a window moved to a
+  /// screen of another scale), so this runs again and redraws when the scale changed.
   @MainActor
   func update(rect: CGRect, cornerRadius: CGFloat, dark: Bool) {
     let scale = Picture.screenScale(of: self)
