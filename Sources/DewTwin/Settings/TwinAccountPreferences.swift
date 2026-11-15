@@ -20,7 +20,8 @@ enum TwinAccountPreferences {
         groups.append(TwinSettings.Group(title: nil, footer: account.signedOutReason, rows: [
           TwinSettings.Row(title: "Sign in to Dew",
                            subtitle: "Sync your workspaces and pages across your Macs, and use Dew Agent. Your pages on this Mac stay as they are.",
-                           control: .button(title: "Sign in", prominent: true, id: "account.signIn") { env.modals.present(.signIn) }),
+                           control: .button(title: "Sign in", prominent: true, id: "account.signIn") { env.modals.present(.signIn) },
+                           controlFrameID: "account.signIn"),
         ]))
         if let sync = backend.sync { groups.append(syncGroup(sync, signedIn: account.isSignedIn, app: app)) }
       }
@@ -45,7 +46,7 @@ enum TwinAccountPreferences {
         TwinSettings.Row(title: "Bring over your SigmaOS data", subtitle: SigmaOSOffer.message(backend),
                          control: .button(title: "Bring over", prominent: false, id: "account.importSigmaOS") {
                            Task { await backend.bringOverSigmaOS() }
-                         }),
+                         }, controlFrameID: "account.importSigmaOS"),
       ]))
     }
     // Only after an error, so an hourly check-in doesn't resize the tab; a retry shows its progress in the same row.
@@ -510,32 +511,14 @@ final class TwinAutoSyncGrid: NSView {
 }
 
 extension TwinSettings.Row {
-  /// This row as `TwinSettingsRowView` draws it, made here so its view carries the id today's row has: `.e2eFrame(frame)`
-  /// on the row, `.accessibilityIdentifier(accessibility)` on it, and `controlFrame` on its button (`Sync now`'s
-  /// `.e2eFrame`). The same row, the same height; it's a hand-made row to the page, so the page builds it again on a
-  /// change (as it does already for its other hand-made rows).
-  @MainActor
+  /// This row with the ids today's row has: `.e2eFrame(frame)` on the row, `.accessibilityIdentifier(accessibility)` on
+  /// it, and `controlFrame` on its button (`Sync now`'s `.e2eFrame`). The kit's own row carries them, so the row stays
+  /// the group's: a value change refreshes it in place (its switch slides) instead of building the page again.
   func tagged(app: AppState, frame: String? = nil, accessibility: String? = nil, controlFrame: String? = nil) -> TwinSettings.Row {
-    var inner = self
-    inner.indent = 0
-    weak var made: TwinSettingsRowView?
-    let view = TwinSettingsRowView(app: app, row: inner) {
-      // A click in it builds the page again, as a row the group made does.
-      var up: NSView? = made
-      while let v = up, !(v is TwinSettingsPage) { up = v.superview }
-      (up as? TwinSettingsPage)?.reload()
-    }
-    made = view
-    if let frame { E2EViewFramesTwin.tag(view, frame) }
-    if let accessibility {
-      view.setAccessibilityElement(true)
-      view.setAccessibilityRole(.group)
-      view.setAccessibilityLabel(title)
-      view.setAccessibilityIdentifier(accessibility)
-    }
-    if let controlFrame, let button = view.subviews.first(where: { $0 is TwinStandardButton }) {
-      E2EViewFramesTwin.tag(button, controlFrame)
-    }
-    return TwinSettings.Row(title: title, subtitle: subtitle, custom: { width in (view, view.height(width: width)) }, indent: indent)
+    var row = self
+    if let frame { row.frameID = frame }
+    if let accessibility { row.accessibilityID = accessibility }
+    if let controlFrame { row.controlFrameID = controlFrame }
+    return row
   }
 }

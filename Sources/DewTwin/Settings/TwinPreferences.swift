@@ -237,6 +237,12 @@ final class TwinPreferences: NSView {
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }
+
+    /// VoiceOver's press, as a click.
+    override func accessibilityPerformPress() -> Bool {
+      action?()
+      return action != nil
+    }
   }
 
   /// `PrefCloseButton`: a 12 pt mild-danger light, its × (8 pt bold, black at 50 % multiplied) on hover.
@@ -294,6 +300,12 @@ final class TwinPreferences: NSView {
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }
+
+    /// VoiceOver's press, as a click.
+    override func accessibilityPerformPress() -> Bool {
+      action?()
+      return action != nil
+    }
   }
 }
 
@@ -335,7 +347,7 @@ enum TwinGeneralPreferences {
                   }
                 }
               }
-            }), pickerDividersBefore: [2], pickerSymbols: [0: "folder"]),
+            }), controlAccessibilityID: "preferences.advanced.downloadLocation", pickerDividersBefore: [2], pickerSymbols: [0: "folder"]),
           TwinSettings.Row(title: "Ask before quitting", subtitle: "⌘Q asks first, so you don't quit by accident.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { !settings.settings.blockAccidentalQuitProtection },
                                             set: { settings.settings.blockAccidentalQuitProtection = !$0 })),
@@ -465,7 +477,9 @@ enum TwinGeneralPreferences {
       return [
         TwinSettings.Group(title: "Links from other apps", footer: nil, rows: links),
         TwinSettings.Group(title: "Hover and peek", footer: nil, rows: [
-          TwinSettings.Row(title: "Show a link's address on hover", subtitle: "The address shows at the bottom of the page.", control: pref(.showLinksOnHover)),
+          TwinSettings.Row(title: "Show a link's address on hover", subtitle: "The address shows at the bottom of the page.",
+                           control: .toggle(id: "Preview URL", disabled: false, disabledValue: false, get: { ctx.boolPreference(.showLinksOnHover) },
+                                            set: { ctx.setBoolPreference(.showLinksOnHover, $0) })),
           TwinSettings.Row(title: "Peek links from applets", subtitle: "Links to other sites show over the applet. ⌘-click opens them as a page.",
                            control: pref(.peekAppletLinks)),
           TwinSettings.Row(title: "Peek links from locked pages", subtitle: "Links to other sites show over the locked page. ⌘-click opens them as a page.",

@@ -43,6 +43,15 @@ enum TwinSettings {
     var unavailable = false
     /// The row's frame for E2E (`.e2eFrame(_:)` on today's row), when it has one.
     var frameID: String?
+    /// The row's own accessibility id (`.accessibilityIdentifier(_:)` on today's row: Sync's `preferences.sync.status`):
+    /// the row is then one AX element named by its title, its control inside it.
+    var accessibilityID: String?
+    /// A second E2E frame on the row's control (`.e2eFrame(_:)` on today's button, beside the kit's own
+    /// `preferences.button.<id>`: `account.signIn`, `preferences.sync.syncNow`).
+    var controlFrameID: String?
+    /// The control's accessibility id in place of the kit's (`preferences.picker.<id>`, …): today's hand-made controls
+    /// name themselves (`preferences.advanced.downloadLocation`).
+    var controlAccessibilityID: String?
     /// A picker's dividers: a divider above each of these choices (`DewChoice.dividerBefore`).
     var pickerDividersBefore: Set<Int> = []
     /// A picker's SF Symbols, by choice (`DewChoice.systemImage`).
@@ -72,7 +81,7 @@ enum TwinSettings {
         case .spinner: kind = "spinner"
         }
         let menu = "\(r.pickerDividersBefore.sorted())\(r.pickerSymbols.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" })"
-        return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")|\(menu)"
+        return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")|\(r.accessibilityID ?? "")|\(r.controlFrameID ?? "")|\(r.controlAccessibilityID ?? "")|\(menu)"
       }.joined(separator: ";")
     }.joined(separator: "\n")
   }
@@ -184,6 +193,8 @@ final class TwinSettingsGroupView: NSView {
     label.font = TwinSettings.groupLabelFont
     label.stringValue = group.title ?? ""
     label.isHidden = group.title == nil
+    // `.accessibilityAddTraits(.isHeader)`: VoiceOver reads it as the group's heading.
+    label.setAccessibilityRole(NSAccessibility.Role(rawValue: "AXHeading"))
     addSubview(label)
     card.cornerRadius = 10
     card.cornerCurve = .continuous
@@ -406,8 +417,18 @@ final class TwinSettingsRowView: NSView {
       E2EViewFramesTwin.tag(self, "preferences.link.\(id ?? row.title)")
       TwinPointer.button(self) { [weak self] in self.map { !$0.row.unavailable } ?? false }
     }
-    if let control { addSubview(control) }
+    if let control {
+      addSubview(control)
+      if let id = row.controlAccessibilityID { control.setAccessibilityIdentifier(id) }
+      if let id = row.controlFrameID { E2EViewFramesTwin.tag(control, id) }
+    }
     if let frameID = row.frameID { E2EViewFramesTwin.tag(self, frameID) }
+    if let id = row.accessibilityID {
+      setAccessibilityElement(true)
+      setAccessibilityRole(.group)
+      setAccessibilityLabel(row.title)
+      setAccessibilityIdentifier(id)
+    }
     if let make = row.custom {
       let made = make(600)
       custom = made.view
@@ -433,8 +454,19 @@ final class TwinSettingsRowView: NSView {
       popup.addItem(withTitle: title)
       guard let item = popup.lastItem else { continue }
       item.tag = index
-      if let symbol = symbols[index] { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+      if let symbol = symbols[index] { item.image = menuImage(symbol) }
     }
+  }
+
+  /// A menu item's SF Symbol (`DewChoice.systemImage`) from `TwinSymbols`' cache: a template, so the menu draws it in
+  /// its own colours (highlighted too), at the menu font's size.
+  static func menuImage(_ symbol: String) -> NSImage? {
+    guard let drawn = TwinSymbols.image(symbol, pointSize: NSFont.menuFont(ofSize: 0).pointSize, color: .black,
+                                        appearance: NSAppearance(named: .aqua) ?? NSAppearance.currentDrawing(),
+                                        scale: NSScreen.main?.backingScaleFactor ?? 2) else { return nil }
+    let image = NSImage(cgImage: drawn.image, size: drawn.size)
+    image.isTemplate = true
+    return image
   }
 
   /// `.disabled(true)`: every control in the row greyed.
@@ -531,6 +563,13 @@ final class TwinSettingsRowView: NSView {
   override func mouseUp(with event: NSEvent) {
     guard case let .link(_, _, action) = row.control, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     action()
+  }
+
+  /// VoiceOver's press on a link row, as a click.
+  override func accessibilityPerformPress() -> Bool {
+    guard case let .link(_, _, action) = row.control, !row.unavailable else { return false }
+    action()
+    return true
   }
 
   /// A control's action as a closure.
