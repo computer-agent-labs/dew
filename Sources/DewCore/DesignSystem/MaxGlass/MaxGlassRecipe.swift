@@ -52,9 +52,12 @@ enum MaxGlassRecipe {
 
   /// A backdrop layer: WindowServer-aware (it sees what's behind the window) unless `windowServerAware` is false, when
   /// it samples only the window's own layers under it, in Dew's process.
+  static let noBackdrop = MaxGlass.tests.contains("nobackdrop")
+
   static func makeBackdrop(windowServerAware: Bool = true) -> CALayer {
     guard isSupported, let type = NSClassFromString("CABackdropLayer") as? CALayer.Type else { return CALayer() }
     let layer = type.init()
+    if noBackdrop { layer.setValue(false, forKey: "enabled") }
     layer.setValue(windowServerAware, forKey: "windowServerAware")
     layer.setValue(MaxGlass.scale, forKey: "scale")
     layer.setValue("DewMaxGlass.\(UUID().uuidString)", forKey: "groupName")
@@ -62,6 +65,9 @@ enum MaxGlassRecipe {
   }
 
   static func setEnabled(_ backdrop: CALayer, _ enabled: Bool) {
+    // Measuring switch `nobackdrop`: every one of our backdrops off (fills and tones kept), the matched control that says
+    // what the backdrops themselves cost in a move (a filter-off control for attribution).
+    let enabled = enabled && !noBackdrop
     guard isSupported, (backdrop.value(forKey: "enabled") as? Bool) != enabled else { return }
     backdrop.setValue(enabled, forKey: "enabled")
   }

@@ -117,6 +117,7 @@ public enum MaxGlass {
   /// picture, to find what makes its ⌘T/⌘K close a frame or two later:
   /// - `seethrough`: the desktop picture drawn, the window left see-through (not opaque);
   /// - `nopicture`: the window opaque, its desktop layer empty (the plain window colour under the clear glass);
+  /// - `nobackdrop`: every one of our backdrop layers off, fills and tones kept (what the backdrops cost in a move);
   /// - `noaware`: no AppKit material samples behind the window (its backdrop sees only Dew's own layers);
   /// - `opaquebg`: the system's window colour (the default again since 2026-11-14; kept so older arm lists still read);
   /// - `clearbg`: a clear window colour (the default 2026-11-13 to 14: closes on time, loses the WindowServer saving);
