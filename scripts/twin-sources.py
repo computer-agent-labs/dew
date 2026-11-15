@@ -15,6 +15,10 @@ imports SwiftUI (or Swift Charts, which is SwiftUI), plus its own Sources/DewTwi
               no "main-ahead").
   --merges    (on by default with --check; --no-merges skips it) the merge guard: every merge in <ledger main:>..HEAD
               against git's own recomputed merge; each difference needs a "merge-note:" line (MergeGuard below).
+              It also fails when a merge's ledger lacks a "main-ahead: <PR> ..." line one of its parents' ledgers had,
+              unless that PR's line is back in today's ledger (the same head or a newer one holding it), its head is
+              in the ledger's "main:" (landed), a "main-ahead-reverted:" line names it, or the ledger says it went on
+              purpose: "main-ahead-dropped: <PR> <head sha> in <merge sha>  # why".
 
 Config/twin-main-ledger.txt keeps the twin in step with main. Every main
 commit since the fork that touches a file the twin leaves out has a line: "ported in <twin sha>", "n/a: <why>" or
@@ -189,6 +193,9 @@ MAIN_AHEAD_REVERTED_LINE = re.compile(
     r"\s*(?:#.*)?$")
 MAIN_AHEAD_RESTORED_LINE = re.compile(
     r"^main-ahead-restored:\s+(?P<pr>#?\d+)\s+(?P<old>[0-9a-f]{7,40})\s+in\s+(?P<in>[0-9a-f]{7,40})\s*(?:#.*)?$")
+# A main-ahead line a merge dropped on purpose (the merge guard fails on a silent drop; MergeGuard below).
+MAIN_AHEAD_DROPPED_LINE = re.compile(
+    r"^main-ahead-dropped:\s+(?P<pr>#?\d+)\s+(?P<head>[0-9a-f]{7,40})\s+in\s+(?P<in>[0-9a-f]{7,40})\s+#\s*(?P<why>\S.*)$")
 
 
 def git(*args: str, check: bool = True, stdin: str | None = None) -> str:
@@ -219,6 +226,7 @@ class Ledger:
         self.main_ahead: list[tuple[int, str, str, str]] = []  # (line, PR, head sha, merge sha)
         self.main_ahead_reverted: list[tuple[int, str, str, str]] = []  # (line, PR, old head sha, revert sha)
         self.main_ahead_restored: list[tuple[int, str, str, str]] = []  # (line, PR, old head sha, restoring sha)
+        self.main_ahead_dropped: list[tuple[int, str, str, str]] = []  # (line, PR, head sha, merge sha that dropped it)
         self.plan = plan
         self.plan_waiting_paths = set()
         if WAITING.exists():
@@ -279,6 +287,8 @@ class Ledger:
                 self.main_ahead_reverted.append((n, m["pr"], self._full(m["old"], n), self._full(m["in"], n)))
             elif m := MAIN_AHEAD_RESTORED_LINE.match(line):
                 self.main_ahead_restored.append((n, m["pr"], self._full(m["old"], n), self._full(m["in"], n)))
+            elif m := MAIN_AHEAD_DROPPED_LINE.match(line):
+                self.main_ahead_dropped.append((n, m["pr"], self._full(m["head"], n), self._full(m["in"], n)))
             elif m := AHEAD_LINE.match(line):
                 if m["path"] in self.ahead:
                     self.problems.append(f"ledger line {n}: second twin-ahead line for {m['path']}")
@@ -296,8 +306,8 @@ class Ledger:
             else:
                 self.problems.append(f"ledger line {n} is not 'sha ported in sha', 'sha n/a: why', 'sha pending' or "
                                      f"'twin-ahead: sha path', 'merge-note: merge path  # why', 'main-ahead: PR sha merged in sha', "
-                                     f"'main-ahead-reverted: PR sha reverted in sha' or 'main-ahead-restored: PR sha in sha': "
-                                     f"{raw!r}")
+                                     f"'main-ahead-reverted: PR sha reverted in sha', 'main-ahead-restored: PR sha in sha' or "
+                                     f"'main-ahead-dropped: PR sha in merge  # why': {raw!r}")
 
     def _full(self, sha: str, n: int) -> str:
         out = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", sha + "^{commit}"],
@@ -513,10 +523,18 @@ class Ledger:
 # a conflict (its resolution read), a side's change dropped for the other side's copy, a hand edit inside the merge, a
 # merge-only addition or deletion, a deleted file back. Each item fails until the ledger has `merge-note: <merge> <path>
 #  # why`. A split file and its `+SwiftUI` / `+Twin` siblings are one item: a note on any of them covers it, and so does
-# a `twin-ahead: <same merge> <path>` line. twin.yml is left to the source checks. Results are cached per merge sha in
-# the clone's git dir (a merge's content never changes).
+# a `twin-ahead: <same merge> <path>` line. twin.yml is left to the source checks.
+#
+# The ledger's own lines, read two-sided: a merge whose ledger lacks a `main-ahead: <PR> …` line one of its parents'
+# ledgers had (no line for that PR whose head is that head or holds it, no `main-ahead-reverted:` for it, its head not
+# in that ledger's `main:`) has dropped it. A merge-note on the ledger file does not cover that: it fails until today's
+# ledger has the PR's line back (that head or a newer one holding it), its head is in today's `main:` (landed), a
+# `main-ahead-reverted: <PR> <that head> …` line names it, or `main-ahead-dropped: <PR> <head> in <merge>  # why` says
+# it went on purpose. Results (a merge's items and its dropped lines) are cached per merge sha in the clone's git dir
+# (a merge's content never changes); the cache key carries MERGE_GUARD_VERSION, so a merge cached by an older guard is
+# read again.
 
-MERGE_GUARD_VERSION = 2
+MERGE_GUARD_VERSION = 3
 SPLIT_SUFFIX = re.compile(r"^(?P<stem>.+)\+(?:SwiftUI|Twin)\.swift$")
 KIND_TEXT = {
     "conflict": "git's merge conflicts here; the resolution needs reading",
@@ -542,6 +560,9 @@ class MergeGuard:
         self.merges: list[str] = []
         self.from_cache = 0
         self.subjects: dict[str, str] = {}
+        self.lines_dropped = 0  # main-ahead lines merges dropped (accounted for or not)
+        self.unaccounted: list[tuple[str, dict]] = []  # (merge, dropped main-ahead line) with nothing saying why
+        self._resolved: dict[str, str | None] = {}
         if not self._history_ok():
             return
         main = ledger.header["main"]
@@ -561,6 +582,7 @@ class MergeGuard:
         prefix = f"{MERGE_GUARD_VERSION}/{git('version').strip()}:"
         fresh = False
         audits: dict[str, list[dict]] = {}
+        drops: dict[str, list[dict]] = {}
         for entry in listing:
             shas, _, subject = entry.partition("\x01")
             merge, *parents = shas.split()
@@ -569,16 +591,18 @@ class MergeGuard:
             self.merges.append(merge)
             self.subjects[merge] = subject
             key = prefix + merge
-            if key in cache:
-                audits[merge] = cache[key]
+            cached = cache.get(key)
+            if isinstance(cached, dict) and "items" in cached and "dropped" in cached:
+                audits[merge], drops[merge] = cached["items"], cached["dropped"]
                 self.from_cache += 1
                 continue
             try:
                 audits[merge] = self._audit(merge, parents)
+                drops[merge] = self._dropped_lines(merge, parents)
             except RuntimeError as e:
                 self.problems.append(f"merge {merge[:9]}: {e}")
                 continue
-            cache[key] = audits[merge]
+            cache[key] = {"items": audits[merge], "dropped": drops[merge]}
             fresh = True
         if use_cache and fresh:
             try:
@@ -587,6 +611,7 @@ class MergeGuard:
             except OSError:
                 pass
         self._match(audits)
+        self._match_dropped(drops)
 
     def _history_ok(self) -> bool:
         led = self.ledger
@@ -688,6 +713,89 @@ class MergeGuard:
             out.append({"key": key, "paths": g["paths"], "kinds": g["kinds"], "split": split})
         return out
 
+    def _resolve(self, sha: str) -> str | None:
+        if sha not in self._resolved:
+            out = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", sha + "^{commit}"],
+                                 capture_output=True, text=True)
+            self._resolved[sha] = out.stdout.strip() if out.returncode == 0 else None
+        return self._resolved[sha]
+
+    def _ledger_at(self, text: str) -> tuple[str | None, list[tuple[str, str]], set[tuple[str, str]]]:
+        # A ledger as one commit had it: its "main:", its main-ahead (PR, head) lines and its main-ahead-reverted
+        # (PR, old head) lines, shas made full (a sha this clone lacks stays as written: it then matches nothing).
+        main, ahead, reverted = None, [], set()
+        for raw in text.splitlines():
+            line = raw.strip()
+            if m := HEADER_LINE.match(line):
+                if m["key"] == "main":
+                    main = self._resolve(m["sha"])
+            elif m := MAIN_AHEAD_LINE.match(line):
+                ahead.append((m["pr"].lstrip("#"), self._resolve(m["head"]) or m["head"]))
+            elif m := MAIN_AHEAD_REVERTED_LINE.match(line):
+                reverted.add((m["pr"].lstrip("#"), self._resolve(m["old"]) or m["old"]))
+        return main, ahead, reverted
+
+    @staticmethod
+    def _holds(new: str, old: str) -> bool:
+        return new == old or is_ancestor(old, new)
+
+    def _dropped_lines(self, merge: str, parents: list[str]) -> list[dict]:
+        # Every main-ahead line a parent's ledger had that the merge's ledger lost (no line for that PR whose head is
+        # that head or holds it, not reverted there, not landed in that ledger's main:).
+        path = rel(LEDGER)
+        texts = self.ledger._blobs([f"{c}:{path}" for c in (merge, *parents)])
+        main, ahead, reverted = self._ledger_at(texts.get(f"{merge}:{path}", ""))
+        out: list[dict] = []
+        seen: set[tuple[str, str]] = set()
+        for parent in parents:
+            for pr, head in self._ledger_at(texts.get(f"{parent}:{path}", ""))[1]:
+                if (pr, head) in seen:
+                    continue
+                seen.add((pr, head))
+                if any(p == pr and self._holds(h, head) for p, h in ahead) or (pr, head) in reverted:
+                    continue
+                if main and is_ancestor(head, main):
+                    continue
+                out.append({"pr": pr, "head": head, "parent": parent})
+        return out
+
+    def _match_dropped(self, drops: dict[str, list[dict]]) -> None:
+        led = self.ledger
+        main = led.header["main"]
+        on_purpose = {(pr.lstrip("#"), head, merge): n for n, pr, head, merge in led.main_ahead_dropped}
+        used: set[tuple[str, str, str]] = set()
+        back = [(pr.lstrip("#"), head) for _, pr, head, _ in led.main_ahead]
+        reverted = {(pr.lstrip("#"), old) for _, pr, old, _ in led.main_ahead_reverted}
+        for merge in self.merges:
+            for d in drops.get(merge, []):
+                self.lines_dropped += 1
+                key = (d["pr"], d["head"], merge)
+                if key in on_purpose:
+                    used.add(key)
+                    continue
+                if any(p == d["pr"] and self._holds(h, d["head"]) for p, h in back):
+                    continue
+                if (d["pr"], d["head"]) in reverted or is_ancestor(d["head"], main):
+                    continue
+                self.unaccounted.append((merge, d))
+        in_scope = set(self.merges)
+        for key, n in sorted(on_purpose.items(), key=lambda kv: kv[1]):
+            if key in used:
+                continue
+            pr, head, merge = key
+            where = f"ledger line {n}: 'main-ahead-dropped: {pr} {head[:9]} in {merge[:9]}'"
+            if merge not in in_scope:
+                self.problems.append(f"{where}: {merge[:9]} is not a merge the guard reads (not in main:..HEAD, or "
+                                     f"inside a main-ahead PR)")
+            else:
+                self.problems.append(f"{where}: that merge dropped no main-ahead line for {pr} {head[:9]} (drop the "
+                                     f"line)")
+
+    def describe_dropped(self, merge: str, d: dict) -> str:
+        return (f"merge {merge[:9]} ({self.subjects.get(merge, '')[:60]}): its {rel(LEDGER)} lacks 'main-ahead: "
+                f"{d['pr']} {d['head'][:9]} …', which its parent {d['parent'][:9]} had (a merge-note on the ledger "
+                f"does not cover it)")
+
     def _match(self, audits: dict[str, list[dict]]) -> None:
         led = self.ledger
         used: set[tuple[str, str]] = set()
@@ -718,7 +826,8 @@ class MergeGuard:
     def summary(self) -> str:
         items = self.noted + len(self.unread)
         return (f"merges: {len(self.merges)} read ({self.from_cache} from the cache), {items} items: {self.noted} "
-                f"noted, {len(self.unread)} unread")
+                f"noted, {len(self.unread)} unread; {self.lines_dropped} main-ahead lines dropped by merges: "
+                f"{self.lines_dropped - len(self.unaccounted)} accounted for, {len(self.unaccounted)} not")
 
     def describe(self, merge: str, item: dict) -> str:
         parts = ", ".join(f"{p} ({KIND_TEXT.get(k, k)})" for p, k in zip(item["paths"], item["kinds"]))
@@ -730,6 +839,9 @@ class MergeGuard:
         for merge, item in self.unread:
             out.append(f"# {self.describe(merge, item)}")
             out.append(f"merge-note: {merge[:9]} {item['paths'][0]}  #")
+        for merge, d in self.unaccounted:
+            out.append(f"# {self.describe_dropped(merge, d)}: put the line back, or say why it went")
+            out.append(f"main-ahead-dropped: {d['pr']} {d['head'][:9]} in {merge[:9]}  #")
         return out
 
 
@@ -822,6 +934,11 @@ def main() -> int:
             for merge, item in guard.unread:
                 print(f"error: {guard.describe(merge, item)}: read it, then add 'merge-note: {merge[:9]} "
                       f"{item['paths'][0]}  # why' (what was kept, or where it went)", file=sys.stderr)
+                ok = False
+            for merge, d in guard.unaccounted:
+                print(f"error: {guard.describe_dropped(merge, d)}: put the line back in the ledger, or, if it was "
+                      f"reverted or dropped on purpose, add 'main-ahead-dropped: {d['pr']} {d['head'][:9]} in "
+                      f"{merge[:9]}  # why'", file=sys.stderr)
                 ok = False
         if args.strict and ledger.pending:
             print(f"error: {len(ledger.pending)} main commits are 'pending' in the ledger (the parity gate)",
