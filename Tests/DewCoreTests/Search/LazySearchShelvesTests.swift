@@ -242,4 +242,100 @@ final class LazySearchShelvesTests: XCTestCase {
     XCTAssertEqual(library.shelvedPagesInOrder.first?.page.title, "New")
     XCTAssertEqual(library.shelvedPagesInOrder.count, 7)
   }
+
+  // MARK: Import scale
+
+  /// Saved pages are offered newest saved first, so the typed list's 40-match cap and 3,000 inside-word limit keep the
+  /// ones kept lately.
+  func testSavedCandidatesAreNewestSavedFirst() {
+    let snapshot = LazySearchSnapshot.capture(env)
+    let titles = snapshot.shelf.candidates.map(\.title)
+    XCTAssertEqual(titles.first, "Swift.org – Documentation", "placed last")
+    XCTAssertEqual(titles.last, "Quanta Magazine", "saved 3 days ago")
+  }
+
+  func testPrewarmBuildsTheIndexOffTheMainActorForTheNextOpen() async {
+    await LazySearchSnapshot.prewarmShelves(env)
+    XCTAssertEqual(env.lazySearchCache.shelfIndex?.version, library.shelvesVersion)
+    library.saveToUnsorted(url: URL(string: "https://example.org/new")!, title: "New")
+    XCTAssertNotEqual(env.lazySearchCache.shelfIndex?.version, library.shelvesVersion)
+    await LazySearchSnapshot.prewarmShelves(env)
+    XCTAssertEqual(env.lazySearchCache.shelfIndex?.version, library.shelvesVersion, "built for the change")
+    XCTAssertEqual(LazySearchSnapshot.capture(env).shelvedPages.first?.page.title, "New")
+  }
+
+  /// A prewarm still building when a newer index exists (a capture built it for a later change)
+  /// doesn't put its older one back.
+  func testASlowPrewarmDoesntReplaceANewerIndex() async {
+    let cache = env.lazySearchCache
+    let older = library.shelvesVersion
+    let slow = Task { @MainActor in await cache.prewarmShelves(library) }
+    while cache.shelvesPrewarming != older { await Task.yield() }
+    // The slow one has its copy and is off the main actor; it can only finish after this test next suspends.
+    library.saveToUnsorted(url: URL(string: "https://example.org/newer")!, title: "Newer")
+    XCTAssertEqual(LazySearchSnapshot.capture(env).shelvedPages.first?.page.title, "Newer")
+    let newer = library.shelvesVersion
+    await slow.value
+    XCTAssertEqual(cache.shelfIndex?.version, newer, "the older build is dropped")
+    XCTAssertEqual(LazySearchSnapshot.capture(env).shelvedPages.first?.page.title, "Newer")
+    XCTAssertNil(cache.shelvesPrewarming)
+  }
+
+  func testShelvesChangeCallsBackOnceATurn() async {
+    var calls = 0
+    library.onShelvesChange = { calls += 1 }
+    library.saveToUnsorted(url: URL(string: "https://example.org/a")!, title: "A")
+    library.saveToUnsorted(url: URL(string: "https://example.org/b")!, title: "B")
+    XCTAssertEqual(calls, 0, "after the change is done")
+    await Task.yield()
+    try? await Task.sleep(nanoseconds: 50_000_000)
+    XCTAssertEqual(calls, 1)
+  }
+
+  /// 20,000 imported, then ⌘S: the first open after it, with the index prewarmed as the app does after a change, and
+  /// without (the capture builds it, reusing the tokens and address keys).
+  func testFirstOpenAfterSavingAmongTwentyThousandImported() async throws {
+    let shelves = (0..<20).map { s in
+      ImportedBookmarkNode.folder(title: "Shelf \(s)", children: (0..<10).map { f in
+        .folder(title: "Folder \(f)", children: (0..<100).map { p in
+          .bookmark(title: "Page \(s) \(f) \(p) notes", url: "https://s\(s).example.com/\(f)/\(p)", added: now - Double(s * 1000 + f * 100 + p))
+        })
+      })
+    }
+    let big = BrowserLibrary()
+    context.shelfLibrary = big
+    var start = Date()
+    BrowserImportApplier(library: big, database: try AppDatabase.inMemory()).shelveBookmarks(ImportedBookmarks(bar: [], other: shelves), source: "chrome")
+    let imported = Date().timeIntervalSince(start)
+    start = Date()
+    await LazySearchSnapshot.prewarmShelves(env)
+    let prewarm = Date().timeIntervalSince(start)
+
+    big.saveToUnsorted(url: URL(string: "https://example.org/kept")!, title: "Kept just now")
+    start = Date()
+    await LazySearchSnapshot.prewarmShelves(env)
+    let rewarm = Date().timeIntervalSince(start)
+    start = Date()
+    var snapshot = LazySearchSnapshot.capture(env)
+    let openPrewarmed = Date().timeIntervalSince(start)
+    XCTAssertEqual(snapshot.shelvedPages.count, 20_001)
+    XCTAssertEqual(snapshot.shelf.candidates.first?.title, "Kept just now")
+
+    big.saveToUnsorted(url: URL(string: "https://example.org/kept2")!, title: "Kept again")
+    start = Date()
+    snapshot = LazySearchSnapshot.capture(env)
+    let openUnwarmed = Date().timeIntervalSince(start)
+    XCTAssertEqual(snapshot.shelvedPages.first?.page.title, "Kept again")
+
+    let plain = makeModel()
+    start = Date()
+    plain.searchText = "notes"
+    let typed = Date().timeIntervalSince(start)
+    XCTAssertTrue(plain.flatOptions.contains { $0.title == "Page 0 0 0 notes" }, "the newest imported among the 40 kept")
+    print("LazySearchShelvesTests 20k imported: import \(Int(imported * 1000)) ms, prewarm \(Int(prewarm * 1000)) ms, "
+          + "after ⌘S: prewarm \(Int(rewarm * 1000)) ms, open prewarmed \(Int(openPrewarmed * 1000)) ms, "
+          + "open unwarmed \(Int(openUnwarmed * 1000)) ms, keystroke \(Int(typed * 1000)) ms")
+    XCTAssertLessThan(openPrewarmed, 0.5, "the open finds the index built")
+    XCTAssertLessThan(openUnwarmed, 2)
+  }
 }

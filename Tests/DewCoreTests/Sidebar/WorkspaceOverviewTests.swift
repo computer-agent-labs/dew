@@ -432,52 +432,24 @@ final class WorkspaceOverviewTests: XCTestCase {
     XCTAssertEqual(env.modals.modal, .workspaceOverview, "over another sheet it opens")
   }
 
-  func testTheKeysStartOnThePageThisWorkspaceShows() {
-    let a = UUID(), b = UUID()
-    let pages = (0..<5).map { _ in UUID() }
-    let cards = [a, a, b, b, b]
-    XCTAssertEqual(WorkspaceOverview.keyStart(cards: cards, pages: pages, current: b, shown: pages[3]), 3, "the shown page")
-    XCTAssertEqual(WorkspaceOverview.keyStart(cards: cards, pages: pages, current: b, shown: UUID()), 2,
-                   "its card's first page when the shown one isn't listed (a fresh New Page)")
-    XCTAssertEqual(WorkspaceOverview.keyStart(cards: cards, pages: pages, current: b, shown: nil), 2)
-    XCTAssertEqual(WorkspaceOverview.keyStart(cards: cards, pages: pages, current: UUID(), shown: pages[3]), 0,
-                   "the sheet's first page when this workspace has no card (a search left it out)")
-    XCTAssertEqual(WorkspaceOverview.keyStart(cards: cards, pages: pages, current: nil, shown: nil), 0)
-    XCTAssertNil(WorkspaceOverview.keyStart(cards: [], pages: [], current: a, shown: nil))
-  }
-
-  func testLeftAndRightGoToTheCardBesideOnTheNearestLineAndTabToItsFirstPage() {
+  func testTheKeysStartOnThisWorkspacesCardAndStepACardAtATime() {
     let a = UUID(), b = UUID(), c = UUID()
-    //            0  1  2  3  4  5  6
-    let cards = [a, a, a, b, c, c, c]
-    // Plain lists: each page's line is its place in its card.
-    let rows = [0, 1, 2, 0, 0, 1, 2]
-    func step(_ at: Int, _ forward: Bool, level: Bool = true, cards: [UUID]? = nil, rows r: [Int]? = nil) -> Int? {
-      WorkspaceOverview.cardStep(from: at, cards: cards ?? [a, a, a, b, c, c, c], rows: r ?? rows, forward: forward, level: level)
+    let cards = [a, b, c]
+    func key(_ at: Int?, _ forward: Bool, current: UUID? = b, cards list: [UUID]? = nil) -> Int? {
+      WorkspaceOverview.cardKey(from: at, cards: list ?? cards, current: current, forward: forward)
     }
-    // → / ←: level with the highlighted page, the card's last page when it has fewer.
-    XCTAssertEqual(step(1, true), 3, "b has one page")
-    XCTAssertEqual(step(3, true), 4)
-    XCTAssertEqual(step(6, false), 3)
-    XCTAssertEqual(step(3, false), 0)
-    XCTAssertEqual(step(2, true, cards: [a, a, a, c, c, c], rows: [0, 1, 2, 0, 1, 2]), 5, "the same line")
-    XCTAssertEqual(step(4, false, cards: [a, a, a, c, c, c], rows: [0, 1, 2, 0, 1, 2]), 1)
-    // Folder names and dividers have lines: a page under a folder's name (line 1) is level with the second page of
-    // the card beside, and a page on line 4 goes to the nearest line, the upper of two as near.
-    let folders = [a, a, a, c, c, c], lines = [1, 2, 4, 0, 1, 2]
-    XCTAssertEqual(step(0, true, cards: folders, rows: lines), 4, "line 1 → line 1")
-    XCTAssertEqual(step(2, true, cards: folders, rows: lines), 5, "line 4 → the last, line 2")
-    XCTAssertEqual(step(3, false, cards: folders, rows: lines), 0, "line 0 → the nearest, line 1")
-    XCTAssertEqual(step(0, true, cards: [a, c, c], rows: [3, 2, 4]), 1, "as near above as below: the upper one")
-    // ⇥ / ⇧⇥: the card's first page.
-    XCTAssertEqual(step(1, true, level: false), 3)
-    XCTAssertEqual(step(6, false, level: false), 3)
-    XCTAssertEqual(step(3, false, level: false), 0)
-    // The strip's ends, a place that isn't one, lines that don't go with the pages.
-    XCTAssertNil(step(5, true))
-    XCTAssertNil(step(2, false, level: false))
-    XCTAssertNil(step(9, true))
-    XCTAssertNil(WorkspaceOverview.cardStep(from: 0, cards: cards, rows: [0], forward: true, level: true))
+    // Nothing highlighted: either way starts on this workspace's card, else the first.
+    XCTAssertEqual(key(nil, true), 1, "this workspace's card")
+    XCTAssertEqual(key(nil, false), 1)
+    XCTAssertEqual(key(nil, true, current: UUID()), 0, "the first card when this workspace has none (a search left it out)")
+    XCTAssertEqual(key(nil, true, current: nil), 0)
+    XCTAssertEqual(key(7, true), 1, "a place that isn't one starts over")
+    // A card at a time, stopping at the strip's ends.
+    XCTAssertEqual(key(1, true), 2)
+    XCTAssertEqual(key(1, false), 0)
+    XCTAssertEqual(key(2, true), 2)
+    XCTAssertEqual(key(0, false), 0)
+    XCTAssertNil(key(nil, true, cards: []))
   }
 
   func testShiftCommandAOpensTheSheetInBothMappings() {

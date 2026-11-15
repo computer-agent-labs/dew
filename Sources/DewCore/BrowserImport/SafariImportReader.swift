@@ -28,8 +28,8 @@ public enum SafariImportReader {
 
   // MARK: Bookmarks
 
-  /// `Bookmarks.plist`: `BookmarksBar` → bar; `BookmarksMenu` and other folders → other; the Reading List becomes a
-  /// "Reading List" folder (tag). History / proxy entries are skipped.
+  /// `Bookmarks.plist`: `BookmarksBar` → bar; `BookmarksMenu` and other folders → other; the Reading List → the reading
+  /// list (to Unsorted), each with when it was added. History / proxy entries are skipped.
   ///
   /// Safari's profiles share this one file; a profile other than the default can have its own Favorites, a folder in it
   /// (`SafariProfile.favoritesFolderID`). `favoritesFolder`: read only that folder, as the bar (a profile's own
@@ -46,6 +46,7 @@ public enum SafariImportReader {
     }
     var bar: [ImportedBookmarkNode] = []
     var other: [ImportedBookmarkNode] = []
+    var readingList: [ImportedBookmarkNode] = []
     // The bar itself stays, even when another profile shows it as its Favorites too.
     for child in root["Children"] as? [[String: Any]] ?? [] where child["Title"] as? String == "BookmarksBar" || !isFolder(child, in: excludingFolders) {
       let title = child["Title"] as? String ?? ""
@@ -55,13 +56,13 @@ public enum SafariImportReader {
       case ("WebBookmarkTypeList", "BookmarksMenu"):
         other += (child["Children"] as? [[String: Any]] ?? []).compactMap { node($0, excluding: excludingFolders) }
       case ("WebBookmarkTypeList", "com.apple.ReadingList"):
-        let items = (child["Children"] as? [[String: Any]] ?? []).compactMap { node($0, excluding: excludingFolders) }
-        if !items.isEmpty { other.append(.folder(title: "Reading List", children: items)) }
+        // To Unsorted, each with when it was added.
+        readingList += (child["Children"] as? [[String: Any]] ?? []).compactMap { node($0, excluding: excludingFolders) }
       default:
         if let node = node(child, excluding: excludingFolders) { other.append(node) }
       }
     }
-    return ImportedBookmarks(bar: bar, other: other)
+    return ImportedBookmarks(bar: bar, other: other, readingList: readingList)
   }
 
   static func node(_ object: [String: Any]) -> ImportedBookmarkNode? { node(object, excluding: []) }
@@ -71,11 +72,15 @@ public enum SafariImportReader {
     case "WebBookmarkTypeLeaf":
       guard let url = object["URLString"] as? String else { return nil }
       let title = (object["URIDictionary"] as? [String: Any])?["title"] as? String ?? ""
-      return .bookmark(title: title, url: url)
+      // A Reading List item's: `ReadingList.DateAdded`.
+      let added = ((object["ReadingList"] as? [String: Any])?["DateAdded"] as? Date).flatMap {
+        BrowserImportApplier.isPlausibleVisitDate($0) ? $0 : nil
+      }
+      return .bookmark(title: title, url: url, added: added, id: object["WebBookmarkUUID"] as? String)
     case "WebBookmarkTypeList":
       guard !isFolder(object, in: excluding) else { return nil }
       let children = (object["Children"] as? [[String: Any]] ?? []).compactMap { node($0, excluding: excluding) }
-      return .folder(title: object["Title"] as? String ?? "", children: children)
+      return .folder(title: object["Title"] as? String ?? "", children: children, id: object["WebBookmarkUUID"] as? String)
     default:
       return nil
     }

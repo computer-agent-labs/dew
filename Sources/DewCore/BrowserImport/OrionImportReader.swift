@@ -54,6 +54,10 @@ public enum OrionImportReader {
 
   // MARK: Bookmarks
 
+  /// An entry's id as a lasting one for re-imports (`ImportedBookmarkNode`) only when it's a UUID: short numbers may be
+  /// handed out again.
+  static func lastingID(_ id: String) -> String? { UUID(uuidString: id) != nil ? id : nil }
+
   /// `favourites.plist`: `{id: {id, parentId, title, type: "folder" | "bookmark", url, index}}` under managed roots.
   /// The "Favorites" / "Bookmarks Bar" root → bar; the rest → other.
   public static func bookmarks(profile: URL) throws -> ImportedBookmarks {
@@ -72,10 +76,10 @@ public enum OrionImportReader {
     func node(_ entry: Entry, depth: Int) -> ImportedBookmarkNode? {
       if entry.type == "folder" {
         guard depth < 64 else { return nil }
-        return .folder(title: entry.title, children: (children[entry.id] ?? []).compactMap { node($0, depth: depth + 1) })
+        return .folder(title: entry.title, children: (children[entry.id] ?? []).compactMap { node($0, depth: depth + 1) }, id: lastingID(entry.id))
       }
       guard let url = entry.url else { return nil }
-      return .bookmark(title: entry.title, url: url)
+      return .bookmark(title: entry.title, url: url, id: lastingID(entry.id))
     }
     var bar: [ImportedBookmarkNode] = []
     var other: [ImportedBookmarkNode] = []
