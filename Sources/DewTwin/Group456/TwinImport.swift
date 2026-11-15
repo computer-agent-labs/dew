@@ -108,9 +108,8 @@ final class TwinSyncBrowserModalView: NSView {
 /// then "Import from {Browser}" (with its options popover), then the extensions' offer. Also the setup's "Magic import"
 /// page (`onSkip` shows "Maybe later"). Says what macOS will ask before it asks, shows the progress, and when something
 /// was declined or stopped, says so with a way to retry or go on without it. The confirm stage is at most 385 pt wide,
-/// centred; a change of stage cross-fades (ease in-out, 0.2 s).
-///
-/// Not built yet: the progress bar in the accent (`.tint`; AppKit's bar takes the system accent) (`TwinStub`).
+/// centred; a change of stage cross-fades (ease in-out, 0.2 s). The progress bar is in the accent (`.tint`, drawn by the
+/// twin: `TwinAccentProgressBar`).
 @MainActor
 final class TwinMigrateBrowserView: NSView, TwinListRow {
   enum Shown: Equatable { case chooser, confirm, extensions }
@@ -702,7 +701,7 @@ final class TwinImportConfirm: TwinImportStage, NSPopoverDelegate {
   }
 
   private func progress() -> NSView & TwinGuidePiece {
-    let bar = TwinImportProgressBar(fraction: flow.progress?.fraction ?? 0)
+    let bar = TwinImportProgressBar(fraction: flow.progress?.fraction ?? 0, accent: app.palette.accent)
     let stopping = flow.progress?.cancelling == true
     let stop = TwinSimpleButton(title: stopping ? "Stopping…" : "Stop import", color: secondaryButtonColor) { [weak self] in
       guard let self else { return }
@@ -1163,20 +1162,15 @@ final class TwinImportIconDrag: NSView, NSDraggingSource {
   }
 }
 
-/// `ProgressView(value:).progressViewStyle(.linear)`.
+/// `ProgressView(value:).progressViewStyle(.linear).tint(theme.accent)`.
 @MainActor
 final class TwinImportProgressBar: NSView, TwinGuidePiece {
-  private let bar = NSProgressIndicator()
+  private let bar: TwinAccentProgressBar
 
-  init(fraction: Double) {
+  init(fraction: Double, accent: NSColor) {
+    bar = TwinAccentProgressBar(fraction: fraction, accent: accent)
     super.init(frame: .zero)
-    bar.style = .bar
-    bar.isIndeterminate = false
-    bar.minValue = 0
-    bar.maxValue = 1
-    bar.doubleValue = fraction
     addSubview(bar)
-    TwinStub.notBuilt("import progress bar in the accent")
   }
 
   @available(*, unavailable)
@@ -1184,7 +1178,7 @@ final class TwinImportProgressBar: NSView, TwinGuidePiece {
 
   override var isFlipped: Bool { true }
 
-  func height(width: CGFloat) -> CGFloat { max(1, ceil(bar.intrinsicContentSize.height)) }
+  func height(width: CGFloat) -> CGFloat { TwinAccentProgressBar.height }
 
   override func layout() {
     super.layout()
