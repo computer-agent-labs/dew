@@ -373,18 +373,49 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
       syncProbes()
     }
 
+    /// Only the cells in sight carry a probe, as today's `LazyVGrid` makes only those: an emoji in two groups (🚀 in
+    /// Favorites and in Travel & Places) is then found where it shows, not at the newest probe, off-screen far below.
     private func syncProbes() {
       guard UIAnchors.underE2E else { return }
-      while probes.count > cells.count { probes.removeLast().removeFromSuperview() }
-      while probes.count < cells.count {
+      let seen = visibleRect
+      let shown = seen.isEmpty ? [] : cells.filter { $0.rect.intersects(seen) }
+      while probes.count > shown.count { probes.removeLast().removeFromSuperview() }
+      while probes.count < shown.count {
         let probe = CellProbe()
         addSubview(probe)
         probes.append(probe)
       }
-      for (probe, cell) in zip(probes, cells) {
+      for (probe, cell) in zip(probes, shown) {
         probe.frame = cell.rect
         probe.id = "workspaceSettings.iconCell.\(cell.value)"
       }
+    }
+
+    /// The probes follow the scroll and the grid's size (under `--e2e` only).
+    override func viewDidMoveToSuperview() {
+      super.viewDidMoveToSuperview()
+      NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: nil)
+      guard UIAnchors.underE2E, let clip = superview as? NSClipView else { return }
+      clip.postsBoundsChangedNotifications = true
+      NotificationCenter.default.addObserver(self, selector: #selector(clipScrolled), name: NSView.boundsDidChangeNotification, object: clip)
+    }
+
+    @objc private func clipScrolled() { syncProbes() }
+
+    override func setFrameSize(_ newSize: NSSize) {
+      super.setFrameSize(newSize)
+      syncProbes()
+    }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      syncProbes()
+    }
+
+    /// Before a first draw too: the clip view may have taken its size after the grid's frame was set.
+    override func viewWillDraw() {
+      super.viewWillDraw()
+      syncProbes()
     }
 
     /// A drawn cell's E2E frame: takes no clicks, registered under its id while in a window.
