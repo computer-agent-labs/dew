@@ -596,10 +596,16 @@ final class TwinTitlePill: NSView {
       hoverFill.frame = bounds
       hoverFill.path = TwinShapes.continuous(bounds, radius: Metrics.tabActionCornerRadius)
       let fill: CGFloat = hoverZone == .center ? (pressingTitle ? 0.1 : 0.06) : 0
+      // Eases only when the hover or press changed it (today's `MiniWindowPillHover`); a theme switch changes it at once.
+      let eases = shownHoverFill.map { $0 != fill } ?? false
+      shownHoverFill = fill
       TwinLayerMotion.replace(hoverFill, "fillColor", to: NSColor.labelColor.opacity(fill).cgColor(in: appearance),
-                              animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
+                              animation: eases ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
     }
   }
+
+  /// The mini-window hover fill the last layout showed: it eases only when that changes.
+  private var shownHoverFill: CGFloat?
 
   /// `view.isHidden = hidden`, only when that changes it.
   private static func setHidden(_ view: NSView, _ hidden: Bool) {
