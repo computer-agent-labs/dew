@@ -11,11 +11,15 @@
 //   renderer's pid).
 // - "dew.ping" after a person's input to the page, answered at once on this (main) thread: a page stuck in its script
 //   answers only once it gets going again (Dew's "not responding" watch, DewBrowser).
+// - Chromium patch 0026's native form signal, on while a page here runs Dew's field scripts → window.dew.nativeFormSignal
 #include "helper_app.h"
 
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
 #include <unistd.h>
 
 #include <cstdlib>
+#include <cstring>
 
 #include <algorithm>
 #include <functional>
@@ -63,6 +67,37 @@ const std::string kSkipScripts =
     getenv("DEW_ENGINE_SKIP_SCRIPTS") ? "," + std::string(getenv("DEW_ENGINE_SKIP_SCRIPTS")) + "," : "";
 bool SkipScript(const std::string& name) {
   return kNoPageScripts || (!kSkipScripts.empty() && kSkipScripts.find("," + name + ",") != std::string::npos);
+}
+
+// Chromium patch 0026 (docs/engine-cef-patches/pending/0026-COVERAGE.md): Blink's form signal (a form, an
+// <input> or a <select> added, moved, re-associated or taken away) posts one task per frame that calls
+// `__dewFields.engineWake()`, so the field detector's watch needs no page-wide childList observer while nothing on the
+// page is being watched. The engine's renderer keeps it off until this process calls the export with 1. Found weakly
+// (an engine without 0026 has no such symbol, and the scripts keep design B's observer). Measurement only:
+// DEW_ENGINE_NO_NATIVE_FORM_SIGNAL=1 never looks it up, so the scripts run design B on a 0026 engine.
+const bool kNoNativeFormSignal = getenv("DEW_ENGINE_NO_NATIVE_FORM_SIGNAL") != nullptr;
+// The prelude Dew's login and address / card scripts share (`FieldDetector.prelude`): a page running a script that
+// names it runs the watch the signal wakes.
+constexpr char kFieldsPrelude[] = "dew-fields";
+
+using NativeFormSignalFn = int (*)(int enable);
+NativeFormSignalFn NativeFormSignalExport() {
+  static const NativeFormSignalFn fn = []() -> NativeFormSignalFn {
+    if (kNoNativeFormSignal) {
+      return nullptr;
+    }
+    // CefScopedLibraryLoader loaded the framework (RTLD_LOCAL): reopen that image under the name dyld knows it by, as
+    // the engine does for the other dew_* exports (DewRequests.mm's FrameworkHandle).
+    for (uint32_t i = 0, n = _dyld_image_count(); i < n; i++) {
+      const char* name = _dyld_get_image_name(i);
+      if (name && strstr(name, "/Chromium Embedded Framework.framework/")) {
+        void* handle = dlopen(name, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD);
+        return handle ? reinterpret_cast<NativeFormSignalFn>(dlsym(handle, "dew_native_form_signal_v1")) : nullptr;
+      }
+    }
+    return nullptr;
+  }();
+  return fn;
 }
 
 struct UserScript {
@@ -1582,6 +1617,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
         d.popup_target_title = extra_info->GetString("popupTargetTitle").ToString();
       }
     }
+    UpdateNativeFormSignal();
   }
 
   void OnContextReleased(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) override {
@@ -1605,6 +1641,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     }
     browser_objects_.erase(id);
     browsers_.erase(id);
+    UpdateNativeFormSignal();
     auto frame = main_frames_.find(id);
     if (frame != main_frames_.end()) {
       content_.erase(frame->second);
@@ -1630,6 +1667,15 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
     CefRefPtr<CefV8Value> dew = CefV8Value::CreateObject(nullptr, nullptr);
     dew->SetValue("postMessage", CefV8Value::CreateFunction("postMessage", bridge),
                       static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTDELETE));
+    // Patch 0026: read by the field detector at document start (before the user scripts below), so its watch drops the
+    // page-wide observer while nothing is watched. Only where the engine's wakes reach the page's scripts.
+    {
+      auto data = browsers_.find(browser->GetIdentifier());
+      if (data != browsers_.end() && NativeFormSignalActive(data->second)) {
+        dew->SetValue("nativeFormSignal", CefV8Value::CreateInt(1),
+                      static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTDELETE));
+      }
+    }
     global->SetValue("dew", dew,
                      static_cast<cef_v8_propertyattribute_t>(V8_PROPERTY_ATTRIBUTE_READONLY | V8_PROPERTY_ATTRIBUTE_DONTENUM |
                                                              V8_PROPERTY_ATTRIBUTE_DONTDELETE));
@@ -1758,6 +1804,7 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
       if (version > d.version) {
         d.version = version;
         d.scripts = ParseScripts(args->GetList(1));
+        UpdateNativeFormSignal();
       }
       return true;
     }
@@ -1821,6 +1868,45 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   }
 
  private:
+  // Patch 0026: a page whose scripts use the field detector's watch (a script naming its prelude, not skipped).
+  static bool UsesFieldWatch(const BrowserData& d) {
+    for (const auto& s : d.scripts) {
+      if (s.prelude == kFieldsPrelude && !SkipScript(s.name)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // The signal is process-wide in the engine: on while a page in this renderer runs the field scripts (Dew Keychain is
+  // the password manager), off once none does, so a renderer with only other pages posts no wakes.
+  void UpdateNativeFormSignal() {
+    NativeFormSignalFn fn = NativeFormSignalExport();
+    if (!fn || native_form_signal_ == kSignalUnknownVersion) {
+      return;
+    }
+    bool wanted = false;
+    for (const auto& entry : browsers_) {
+      if (UsesFieldWatch(entry.second)) {
+        wanted = true;
+        break;
+      }
+    }
+    const int state = wanted ? 1 : 0;
+    if (state == native_form_signal_) {
+      return;
+    }
+    // Version 1 answers 1. Any other answer is an engine this app doesn't know: off, and the scripts keep observing.
+    if (fn(state) != 1) {
+      fn(0);
+      native_form_signal_ = kSignalUnknownVersion;
+      return;
+    }
+    native_form_signal_ = state;
+  }
+
+  bool NativeFormSignalActive(const BrowserData& d) const { return native_form_signal_ == 1 && UsesFieldWatch(d); }
+
   // CefFrame::GetV8Context() is the frame's main-world context (blink MainWorldScriptContext); CEF exposes no world
   // id, so a context is the main world iff it is that context. During the main world's own creation the context is
   // already registered, so the comparison holds there too.
@@ -1950,6 +2036,9 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   std::map<int, std::string> main_frames_;  // browser id → its main frame here
   std::map<int, int> browser_objects_;      // browser id → its live browser objects here (data goes with the last)
   std::map<std::string, bool> focus_;
+  // Patch 0026's signal in this renderer: -1 never set (off in the engine), 0 off, 1 on, or kSignalUnknownVersion.
+  static constexpr int kSignalUnknownVersion = -2;
+  int native_form_signal_ = -1;
   IMPLEMENT_REFCOUNTING(HelperApp);
 };
 

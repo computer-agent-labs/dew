@@ -24,6 +24,42 @@ enum PageScriptInjection {
     }
     return out
   }
+
+  /// Stands in for Chromium patch 0026 in a WKWebView (docs/engine-cef-patches/pending/0026-COVERAGE.md): injected after
+  /// the bridge shim and before the scripts, it sets `window.dew.nativeFormSignal = 1` as the CEF renderer does, and
+  /// calls `__dewFields.engineWake()` as the engine would: one posted wake per frame for every batch of changes that
+  /// adds or takes away a form, input or select (Blink's kAdd / kReassociate / kRemove), only once parsing has
+  /// finished, and one after the page's own DOMContentLoaded handlers. Built on the browser's own MutationObserver
+  /// (a test shim's counting wrapper keeps the native one as its prototype's constructor), so it isn't counted as the
+  /// page's. Nothing reports a type change or a box shown: Blink doesn't either. `__engineWakesPosted` counts its wakes.
+  static let nativeFormSignalStandIn = """
+    (function () {
+      var Native = window.MutationObserver.prototype.constructor, pending = false, parsed = false;
+      window.dew.nativeFormSignal = 1;
+      window.__engineWakesPosted = 0;
+      function post() {
+        if (pending) return;
+        pending = true; window.__engineWakesPosted++;
+        setTimeout(function () {
+          pending = false;
+          var f = window.__dewFields;
+          if (f && typeof f.engineWake === 'function') f.engineWake();
+        }, 0);
+      }
+      function formRelated(n) {
+        return n.nodeType === 1 && (/^(FORM|INPUT|SELECT)$/.test(n.tagName) || !!(n.querySelector && n.querySelector('form,input,select')));
+      }
+      new Native(function (records) {
+        if (!parsed) return;
+        for (var i = 0; i < records.length; i++) {
+          var r = records[i], k;
+          for (k = 0; k < r.addedNodes.length; k++) if (formRelated(r.addedNodes[k])) return post();
+          for (k = 0; k < r.removedNodes.length; k++) if (formRelated(r.removedNodes[k])) return post();
+        }
+      }).observe(document, { childList: true, subtree: true });
+      document.addEventListener('DOMContentLoaded', function () { parsed = true; post(); });
+    })();
+    """
 }
 
 /// The two page scripts share the field detector as one prelude, which the engine evaluates once per frame for both

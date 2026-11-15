@@ -21,6 +21,13 @@ and no includers. `0026-COVERAGE.md` has the map of what Blink's signal covers, 
 (type flip, login shown later), and the script-side changes it needs. Checked with `git apply --check` (and `-R`)
 against the 156.0.8078.80 file. No top-level or pending patch touches that file.
 
+Dew's side: the helper looks the export up in
+the renderer and turns the signal on while a page there runs the field scripts, sets `window.dew.nativeFormSignal = 1`
+in those pages' main worlds, and `debugInfo` reports `nativeFormSignal` (the export is there) and `nativeFormSignalOff`
+(`DEW_ENGINE_NO_NATIVE_FORM_SIGNAL=1`). The detector's watch then drops the page-wide observer while no subscriber is
+eager, and the login script keeps K1 and K2. The `passwords (0026 native signal)` E2Es in the `cmd` suite are its gate;
+they are ENV-blocked on an engine without 0026.
+
 Before that: 0011, 0012, 0013, 0014, 0016, 0017, 0018, 0019, 0020 and 0021 waited here (from 2026-11-04 on) and moved
 to the top level together on 2026-11-11, with the official 156 engine that holds them (see `../README.md`). 0015
 (top-strip copy) never landed here. `0009-page-discard-in-place.patch` waited here from 2026-10-30

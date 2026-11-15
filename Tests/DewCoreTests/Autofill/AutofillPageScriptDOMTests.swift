@@ -39,8 +39,9 @@ final class AutofillPageScriptDOMTests: XCTestCase {
   enum Scripts { case autofill, passwordsThenAutofill, autofillThenPasswords, autofillAsOneScript }
 
   /// `broken`: these scripts' own sources are replaced by a syntax error (`PageScriptInjection`). Each evaluation also
-  /// notes its name in `window.__evaluated` first.
-  private func load(_ body: String, scripts: Scripts = .autofill, broken: Set<String> = []) async throws {
+  /// notes its name in `window.__evaluated` first. `native`: patch 0026's native path, its engine played by
+  /// `PageScriptInjection.nativeFormSignalStandIn`.
+  private func load(_ body: String, scripts: Scripts = .autofill, broken: Set<String> = [], native: Bool = false) async throws {
     let configuration = WKWebViewConfiguration()
     recorder = Recorder()
     configuration.userContentController.add(recorder, name: "dew")
@@ -54,6 +55,10 @@ final class AutofillPageScriptDOMTests: XCTestCase {
       window.dew = { postMessage: function (n, b) { window.webkit.messageHandlers.dew.postMessage({ name: n, body: b }); } };
       """
     configuration.userContentController.addUserScript(WKUserScript(source: shim, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    if native {
+      configuration.userContentController.addUserScript(WKUserScript(source: PageScriptInjection.nativeFormSignalStandIn,
+                                                                     injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    }
     let passwords = PasswordsPageScript.userScript, autofill = AutofillPageScript.userScript
     let userScripts: [UserScript] = switch scripts {
     case .autofill, .autofillAsOneScript: [autofill]
@@ -470,6 +475,37 @@ final class AutofillPageScriptDOMTests: XCTestCase {
       """)
     try await until(timeout: 3) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
     try await js("clearInterval(window.__noise); 0")
+  }
+
+  /// Patch 0026's native path: card fields drawn late in a frame during churn are announced from the engine's wake
+  /// (Blink's kAdd per input), the address / card script alone and beside the login one, with no page-wide observer.
+  func testTheNativePathAnnouncesCardFieldsDrawnLateInAFrame() async throws {
+    for order in [Scripts.autofill, .passwordsThenAutofill, .autofillThenPasswords] {
+      try await load("""
+        <iframe id="fr" style="width:400px;height:120px;border:0" srcdoc="<div id='m'></div><div id='noise'></div>"></iframe>
+        """, scripts: order, native: true)
+      for _ in 0..<100 {
+        if (try? await js("document.getElementById('fr').contentDocument && document.getElementById('fr').contentDocument.getElementById('m') ? 1 : 0") as? Int) == 1 { break }
+        try await Task.sleep(for: .milliseconds(20))
+      }
+      try await Task.sleep(for: .milliseconds(150))
+      let stats = try await js("JSON.stringify(document.getElementById('fr').contentWindow.__dewFields.stats())") as? String
+      XCTAssertEqual(stats?.contains("\"native\":true"), true, "\(order): \(stats ?? "nil")")
+      XCTAssertEqual(stats?.contains("\"built\":false"), true, "no page-wide observer (\(order)): \(stats ?? "nil")")
+      XCTAssertFalse(recorder.all("cardFrame").contains { !(($0["types"] as? [String]) ?? []).isEmpty }, "no card fields yet (\(order))")
+      try await js("""
+        var d = document.getElementById('fr').contentDocument;
+        window.__noise = setInterval(function () {
+          var n = d.getElementById('noise'); n.appendChild(d.createElement('span'));
+          if (n.childNodes.length > 20) n.textContent = '';
+        }, 5);
+        setTimeout(function () {
+          d.getElementById('m').innerHTML = "<input autocomplete='cc-number' style='width:150px;height:20px'><input autocomplete='cc-exp' style='width:80px;height:20px'>";
+        }, 12); 0
+        """)
+      try await until(timeout: 3) { self.recorder.all("cardFrame").contains { ($0["types"] as? [String]) == ["cc-exp", "cc-number"] } }
+      try await js("clearInterval(window.__noise); 0")
+    }
   }
 
   /// Card fields that were there but hidden are announced once shown, when the page next adds a field of any kind (here a
