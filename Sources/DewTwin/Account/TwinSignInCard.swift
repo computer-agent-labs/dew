@@ -246,7 +246,7 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
       switch account.signInStep {
       case .working: status = TwinSignInLoadingRow("Signing in")
       case .failed(let message):
-        status = TwinTextRow("⚠︎ \(message)", font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }
+        status = TwinSignInModalLabel(message, font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }
       default:
         status = account.signedOutReason.map {
           TwinTextRow($0, font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor).with { E2EViewFramesTwin.tag($0, "signin.reason") }
@@ -277,7 +277,7 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     if account.isSubmittingCode {
       rows.append(.init(TwinSignInLoadingRow("Signing in"), 8))
     } else if let error = account.codeError {
-      rows.append(.init(TwinTextRow("⚠︎ \(error)", font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }, 8))
+      rows.append(.init(TwinSignInModalLabel(error, font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }, 8))
     } else if account.codeResent {
       rows.append(.init(TwinTextRow("We sent a new code.", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
         .with { E2EViewFramesTwin.tag($0, "signin.codeResent") }, 8))
@@ -340,7 +340,7 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     if account.isSavingName {
       rows.append(.init(TwinSignInLoadingRow("Saving"), 8))
     } else if let error = account.nameError {
-      rows.append(.init(TwinTextRow("⚠︎ \(error)", font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }, 8))
+      rows.append(.init(TwinSignInModalLabel(error, font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }, 8))
     }
     let skip = TwinSignInLink(title: "Skip") { [weak self] in
       account.skipName()
@@ -1269,6 +1269,11 @@ final class TwinSignInOrDivider: NSView, TwinListRow {
       line.backgroundColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
     }
   }
+}
+
+/// `Label(message, systemImage: "exclamationmark.triangle.fill")` in the alert colour: the card's error lines.
+extension TwinSignInModalLabel: TwinListRow {
+  func height(width: CGFloat) -> CGFloat { size(for: width).height }
 }
 
 /// `LoadingEllipsisText` at 12.5 pt in grey (a dot more every 0.4 s, up to three: the modal's `TwinSignInModalLoading`),
