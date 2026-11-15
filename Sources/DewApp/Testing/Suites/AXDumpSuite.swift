@@ -273,7 +273,9 @@ struct AXDumpNode {
     if let help { parts.append("help=\"\(help)\"") }
     if enabled == false { parts.append("disabled") }
     if !actions.isEmpty { parts.append("actions=\(actions.joined(separator: ","))") }
-    if let f = frame { parts.append("[\(Int(f.minX.rounded())),\(Int(f.minY.rounded())) \(Int(f.width.rounded()))x\(Int(f.height.rounded()))]") }
+    // A null or infinite frame (CGRect.null's +inf origin) is printed as such: `Int(_:)` traps on it.
+    func n(_ v: CGFloat) -> String { v.isFinite && abs(v) < 1e15 ? String(Int(v.rounded())) : "\(v)" }
+    if let f = frame { parts.append("[\(n(f.minX)),\(n(f.minY)) \(n(f.width))x\(n(f.height))]") }
     if let skipped { parts.append("(children skipped: \(skipped))") }
     if let partial { parts.append("(partial: \(partial))") }
     return parts.joined(separator: " ")
