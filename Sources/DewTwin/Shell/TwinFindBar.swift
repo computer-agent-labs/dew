@@ -137,7 +137,9 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   private static weak var replacedIn: NSView?
 
   override func viewWillMove(toSuperview newSuperview: NSView?) {
-    if newSuperview == nil, tab != nil, let pane = superview {
+    // Only a pane still on screen: one being freed takes its subviews off in its dealloc, and a weak reference to it then
+    // aborts the app (objc_initWeak on a deallocating object; crashed the twin's ui run at be6e8bc21).
+    if newSuperview == nil, tab != nil, let pane = superview, pane.window != nil {
       Self.replacedIn = pane
       DispatchQueue.main.async { [weak pane] in if Self.replacedIn === pane { Self.replacedIn = nil } }
     }
