@@ -27,6 +27,7 @@ struct ToastLayerHost: NSViewRepresentable {
     view.sizingOptions = []
     view.safeAreaRegions = []
     view.hitArea = context.coordinator
+    view.isShown = { [weak app] in app?.isKeyWindow == true }
     return view
   }
 
@@ -76,6 +77,9 @@ final class ToastHitBox {
 /// top-left origin); elsewhere it's transparent, so the page, the sidebar and the shell's controls under it get them.
 final class ToastHostingView: NSHostingView<ToastLayerRoot> {
   var hitArea = ToastHitBox()
+  /// The stack is drawn (the window is key): hidden at opacity 0 in a window behind, it takes no click there, as in the
+  /// root, where SwiftUI hit-tests no fully transparent view.
+  var isShown: () -> Bool = { true }
   /// Layout passes of the toast layer (perf harness: what the root's `SidebarCellCounters.rootLayouts` no longer counts).
   static var layouts = 0
 
@@ -86,7 +90,7 @@ final class ToastHostingView: NSHostingView<ToastLayerRoot> {
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     let rects = hitArea.rects
-    guard !rects.isEmpty else { return nil }
+    guard !rects.isEmpty, isShown() else { return nil }
     var local = convert(point, from: superview)
     if !isFlipped { local.y = bounds.height - local.y }
     guard rects.contains(where: { $0.contains(local) }) else { return nil }
