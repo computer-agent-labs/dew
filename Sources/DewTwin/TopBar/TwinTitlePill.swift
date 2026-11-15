@@ -82,6 +82,8 @@ final class TwinTitlePill: NSView {
   private var toolTips: [TwinToolTip] = []
   /// What it shows, as last read (`readShown`).
   private var shown = Shown()
+  /// The side row's `.transition(.opacity)` (the top bar shows and hides the side page's pill with it).
+  let rowFade = TwinOpacityTransition()
 
   enum HoverZone { case left, center, right }
 
@@ -178,6 +180,9 @@ final class TwinTitlePill: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+  // Fading out with its row: nothing in it takes the pointer, and it's out of the accessibility tree.
+  override func hitTest(_ point: NSPoint) -> NSView? { rowFade.leaving ? nil : super.hitTest(point) }
+  override func accessibilityChildren() -> [Any]? { rowFade.leaving ? [] : super.accessibilityChildren() }
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
@@ -419,14 +424,19 @@ final class TwinTitlePill: NSView {
     var right = bounds.width - 5
     zones.right = CGRect(x: right, y: 0, width: 5, height: height)
     // From the right: copy link, the translator, the key, Picture in Picture, reload (`rightButtons`' order, reversed).
+    // Each comes and goes on `.transition(.opacity)`, under the layout's curve (at once without one); one coming in is at
+    // its place at once, the others move over for it.
     for (button, shownNow) in [(copyLink, true), (translator, s.showsTranslator), (passwords, s.showsPasswords), (pip, s.hasVideo),
                                (reload, hoveringPill)] {
-      button.isHidden = !shownNow
       button.ink = ink
       button.accent = s.accent
+      let arriving = shownNow && !button.isShown
+      // Never laid out yet: it has no place to fade in or out at.
+      button.show(shownNow, animation: button.frame.isEmpty ? nil : layoutMotion)
       guard shownNow else { continue }
       right -= Self.iconWidth
-      put(button, CGRect(x: right, y: 0, width: Self.iconWidth, height: height))
+      let frame = CGRect(x: right, y: 0, width: Self.iconWidth, height: height)
+      if arriving { TwinLayerMotion.set(button, frame: frame, animation: nil) } else { put(button, frame) }
     }
     // The title's zone (`titleClickArea`): between the left-hand controls and the right-hand buttons.
     let center = CGRect(x: left, y: 0, width: max(0, right - left), height: height)
@@ -534,9 +544,10 @@ final class TwinTitlePill: NSView {
   override func mouseMoved(with event: NSEvent) { setHover(event) }
   override func mouseExited(with event: NSEvent) {
     guard hoveringPill || hoverZone != nil else { return }
+    let zoneChanged = hoverZone != nil
     hoveringPill = false
     hoverZone = nil
-    hoverLaidOut()
+    hoverLaidOut(animated: zoneChanged)
   }
 
   private func zone(at point: NSPoint) -> HoverZone? {
@@ -551,16 +562,18 @@ final class TwinTitlePill: NSView {
     let inside = bounds.contains(point)
     let zone = inside ? zone(at: point) : nil
     guard inside != hoveringPill || zone != hoverZone else { return }
+    let zoneChanged = zone != hoverZone
     hoveringPill = inside
     hoverZone = zone
-    hoverLaidOut()
+    hoverLaidOut(animated: zoneChanged)
   }
 
   /// A hover change lays the title out on `.animationWrapper(showURLInTitleBar ? .slowSmooth : .fastSnap, value: hoveringTitle)`:
-  /// the scheme coming in re-centres the address slowly; the title's 80 → 100 % quickly.
-  private func hoverLaidOut() {
+  /// the scheme coming in re-centres the address slowly; the title's 80 → 100 % quickly. Only a change of its zone runs
+  /// on that curve: the pointer coming onto the pill over a button brings reload (and moves the title for it) at once.
+  private func hoverLaidOut(animated: Bool) {
     let previous = layoutMotion
-    layoutMotion = AnimationPolicy.app(shown.showsURL ? .slowSmooth : .fastSnap)
+    layoutMotion = animated ? AnimationPolicy.app(shown.showsURL ? .slowSmooth : .fastSnap) : nil
     needsLayout = true
     layoutSubtreeIfNeeded()
     layoutMotion = previous
@@ -949,6 +962,21 @@ final class TwinPillIconButton: NSView {
   private var hovering = false
   /// `PressShrinkButtonStyle()`: held, the glyph shrinks to 85 % and springs back.
   private let press = TwinPress(scale: 0.85)
+  /// `.transition(.opacity)`: it fades in and out with its pill's layout.
+  private let fade = TwinOpacityTransition()
+
+  /// Shown, or on its way in (not gone, not fading out).
+  var isShown: Bool { fade.isShown(self) }
+
+  /// Shown or hidden under `animation` (`.transition(.opacity)`). Gone, it's no longer hovered (today's removed button
+  /// comes back fresh).
+  func show(_ on: Bool, animation: Animation?) {
+    fade.show(self, on, animation: animation) { [weak self] in
+      guard let self, self.hovering else { return }
+      self.hovering = false
+      self.needsLayout = true
+    }
+  }
 
   init(symbol: String) {
     self.symbol = symbol
@@ -966,6 +994,8 @@ final class TwinPillIconButton: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+  override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && !fade.leaving }
+  override func hitTest(_ point: NSPoint) -> NSView? { fade.leaving ? nil : super.hitTest(point) }
 
   private func symbolChanged() {
     setAccessibilityLabel(NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.accessibilityDescription ?? symbol)
