@@ -707,7 +707,7 @@ final class NewWorkspaceTile: NSView {
 
   override init(frame: NSRect) {
     super.init(frame: frame)
-    E2EViewFramesTwin.anchor(self, "sidebar.newWorkspace")  // `.uiAnchor("sidebar.newWorkspace")` on NewWorkspaceButton
+    E2EViewFramesTwin.anchor(self, "sidebar.newWorkspace")  // today's uiAnchor sidebar.newWorkspace on NewWorkspaceButton
     wantsLayer = true
     chip.actions = ["path": NSNull(), "fillColor": NSNull(), "opacity": NSNull()]
     layer?.addSublayer(content)

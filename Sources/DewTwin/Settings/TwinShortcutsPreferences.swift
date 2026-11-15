@@ -43,7 +43,7 @@ final class TwinShortcutsPage: NSView {
     scroll.wantsLayer = true
     scroll.layer?.mask = fade
     search.changed = { [weak self] in self?.rebuild() }
-    E2EViewFramesTwin.anchor(search, "preferences.shortcuts.search")  // `.uiAnchor("preferences.shortcuts.search")`
+    E2EViewFramesTwin.anchor(search, "preferences.shortcuts.search")  // today's uiAnchor preferences.shortcuts.search
     resetLabel.font = .systemFont(ofSize: NSFont.systemFontSize)
     reset.content.addSubview(resetLabel)
     reset.action = { [weak self] in self?.confirmReset() }

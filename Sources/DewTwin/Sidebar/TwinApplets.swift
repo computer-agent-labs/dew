@@ -43,7 +43,7 @@ final class TwinApplets: NSView {
     dropZone.isHidden = true
     addSubview(dropZone)
     E2EViewFramesTwin.tag(dropZone, "applets.dropZone")
-    E2EViewFramesTwin.anchor(self, "applets")  // `.uiAnchor("applets")` on AppletsSectionView
+    E2EViewFramesTwin.anchor(self, "applets")  // today's uiAnchor applets on AppletsSectionView
     slot.action = { [weak self] in self?.openPicker() }
     addBox.action = { [weak self] in self?.openPicker() }
     slotTip = TwinToolTip(on: slot, app: app, text: { "Add an applet" })

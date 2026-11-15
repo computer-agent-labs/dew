@@ -146,7 +146,7 @@ final class TwinSidebar: NSView {
     addSubview(panelHeader)
     app.dragController.tabList = controller
     TabListController.listen(controller)  // `tabRow.row.<page>` from this window's list (UIAnchors.resolvers)
-    E2EViewFramesTwin.anchor(self, "sidebar")  // `.uiAnchor("sidebar")` on SidebarContainer
+    E2EViewFramesTwin.anchor(self, "sidebar")  // today's uiAnchor sidebar on SidebarContainer
     observation = TwinObservation(value: { [weak self] in self?.readListed() ?? Listed() }, changed: { [weak self] _ in
       self?.updateWorkspace()
     })
