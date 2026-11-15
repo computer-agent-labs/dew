@@ -68,7 +68,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       _exit(78)
     }
     if MaxGlass.mode == .own { installMaxGlassBackdropKey() }
-    MaxGlassWallpaper.prewarm()   // each screen's desktop picture glazed off the main thread before the first window
+    // The desktop picture of each screen a window will open on, glazed off the main thread before the first window: the
+    // saved frames, read as `openAccountData` will (`MainWindowController.frameKey`, `BrowserWindows.savedWindowsKey`).
+    let early = accountData.map(AccountDataWiring.accountDefaults) ?? Self.profileDefaults(options)
+    let frames = ([early.string(forKey: MainWindowController.frameKey)].compactMap { $0 }
+      + BrowserWindows.savedWindows(in: early).map(\.frame)).map(NSRectFromString).filter { !$0.isEmpty }
+    MaxGlassWallpaper.prewarm(windowFrames: frames)
     if MaxGlassCloseTrace.enabled {
       // Every key's timestamp, so a close's line starts at the Esc that caused it (`MaxGlassCloseTrace`).
       _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in

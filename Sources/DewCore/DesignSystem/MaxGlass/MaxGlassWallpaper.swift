@@ -58,10 +58,10 @@ public enum MaxGlassWallpaper {
     let modified = url.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
     let options = NSWorkspace.shared.desktopImageOptions(for: screen) ?? [:]
     let placement = options.map { "\($0.key.rawValue)=\($0.value)" }.sorted()
-    let wanted = Key(screen: screen.displayID, source: "\(source) \(placement)", modified: modified, size: screen.frame.size,
-                     dark: dark, key: key)
-    book.want(wanted, by: viewer)
     let space = screen.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+    let wanted = Key(base: Base(screen: screen.displayID, source: "\(source) \(placement)", modified: modified,
+                                size: screen.frame.size, space: spaceID(space)), dark: dark, key: key)
+    book.want(wanted, by: viewer)
     let hit = book.value(wanted)
     // Glaze what isn't made or being made: the asked look first, then the other one from the same laid-out desktop.
     let missing = [wanted, wanted.otherLook].filter { !book.contains($0) && !book.inFlight.contains($0) }
@@ -96,7 +96,7 @@ public enum MaxGlassWallpaper {
       return book.value(key)
     }
     let waited = milliseconds(since: start)
-    let laid = canvas.laidOut()
+    let laid = laidOut(key.base, canvas)
     let layOutMs = milliseconds(since: start) - waited
     let began = DispatchTime.now()
     let made = laid.flatMap { glaze($0, dark: key.dark, key: key.key, space: canvas.space) }
@@ -105,16 +105,23 @@ public enum MaxGlassWallpaper {
     return book.value(key)
   }
 
-  /// Starts glazing every screen's picture for the app's appearance in a key window (and then the other key look) off
-  /// the main thread, at launch before the first window is made, so its first show finds it made or nearly made. Kept
-  /// for the launch's first 10 s whether a window wants it yet or not.
-  public static func prewarm() {
+  /// Starts glazing the picture of each screen a window is about to open on (`windowFrames`: the saved frames; none, the
+  /// main screen, as `MainWindowController` places them) for the app's appearance off the main thread, at launch before
+  /// the first window is made, so its first show finds it made or nearly made. The non-key look first: a window's first
+  /// show comes before the app is active (5 of 5 launches on a test Mac, 2026-11-15), then the key look. Kept for the
+  /// launch's first 10 s whether a window wants it yet or not. A screen with no window gets none.
+  public static func prewarm(windowFrames: [NSRect]) {
     guard MaxGlass.mode == .own, MaxGlassBackdrop.shared.backdrop == .wallpaper,
           !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency else { return }
     let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-    let viewers = NSScreen.screens.map { screen -> AnyHashable in
+    var screens: [NSScreen] = []
+    for frame in windowFrames.isEmpty ? [nil] : windowFrames.map(Optional.some) {
+      let screen = frame.flatMap { f in NSScreen.screens.first { $0.visibleFrame.intersects(f) } } ?? NSScreen.main
+      if let screen, !screens.contains(where: { $0.displayID == screen.displayID }) { screens.append(screen) }
+    }
+    let viewers = screens.map { screen -> AnyHashable in
       let viewer = AnyHashable("launch \(screen.displayID)")
-      _ = picture(for: screen, dark: dark, key: true, viewer: viewer)
+      _ = picture(for: screen, dark: dark, key: false, viewer: viewer)
       return viewer
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
@@ -125,15 +132,56 @@ public enum MaxGlassWallpaper {
   /// A window stopped wanting a picture (it shows another backdrop, or left its window): its pictures may be evicted.
   static func unwant(_ viewer: AnyHashable) { book.unwant(viewer) }
 
-  struct Key: Hashable, Sendable, CustomStringConvertible {
+  /// What a picture is made from: the screen, its desktop (source, placement, file date), size and colour space. Every
+  /// look of one base comes from the same laid-out desktop.
+  struct Base: Hashable, Sendable {
     let screen: UInt32
     let source: String
     let modified: Date?
     let size: CGSize
+    let space: String
+  }
+
+  struct Key: Hashable, Sendable, CustomStringConvertible {
+    let base: Base
     let dark: Bool
     let key: Bool
-    var otherLook: Key { Key(screen: screen, source: source, modified: modified, size: size, dark: dark, key: !key) }
-    var description: String { "screen \(screen) \(Int(size.width))×\(Int(size.height)) pt \(dark ? "dark" : "light") \(key ? "key" : "non-key")" }
+    var otherLook: Key { Key(base: base, dark: dark, key: !key) }
+    var description: String {
+      "screen \(base.screen) \(Int(base.size.width))×\(Int(base.size.height)) pt \(dark ? "dark" : "light") \(key ? "key" : "non-key")"
+    }
+  }
+
+  /// A colour space, for `Base`: its name, or its profile's hash (a display's own profile has no name).
+  private static func spaceID(_ space: CGColorSpace) -> String {
+    if let name = space.name { return name as String }
+    return "icc \(space.copyICCData().map { ($0 as Data).hashValue } ?? 0)"
+  }
+
+  /// The last laid-out desktop per screen (one half-resolution bitmap each, the size of one picture): a change of
+  /// appearance or key look then only glazes (2-90 ms off the main thread), without decoding the file again (260-400 ms
+  /// for a 6K HEIC on a test Mac, 2026-11-15).
+  nonisolated private static let laid = LaidStore()
+
+  private final class LaidStore: @unchecked Sendable {
+    private let lock = NSLock()
+    private var latest: [UInt32: (base: Base, image: CGImage)] = [:]
+    func get(_ base: Base) -> CGImage? {
+      lock.lock(); defer { lock.unlock() }
+      return latest[base.screen].flatMap { $0.base == base ? $0.image : nil }
+    }
+    func put(_ base: Base, _ image: CGImage) {
+      lock.lock(); defer { lock.unlock() }
+      latest[base.screen] = (base, image)
+    }
+  }
+
+  /// `base`'s desktop laid out: the one kept, or made now (and kept). Any thread.
+  nonisolated private static func laidOut(_ base: Base, _ canvas: Canvas) -> CGImage? {
+    if let kept = laid.get(base) { return kept }
+    let made = canvas.laidOut()
+    if let made { laid.put(base, made) }
+    return made
   }
 
   enum Entry {
@@ -144,7 +192,7 @@ public enum MaxGlassWallpaper {
 
   /// The pictures made, kept per screen, source, appearance and key look: the ones a window shows (and their other key
   /// look) always, the rest least recently used first beyond 16.
-  private static var book = MaxGlassPictureBook<Key, Entry>(cap: 16, sibling: \.otherLook)
+  private static var book = MaxGlassPictureBook<Key, Entry>(cap: 16, sibling: \.otherLook, family: { AnyHashable($0.base) })
 
   /// What a glaze is made from, read on the main thread (the screen, the desktop's placement), used off it.
   private struct Canvas: @unchecked Sendable {
@@ -201,7 +249,7 @@ public enum MaxGlassWallpaper {
     let failed = "unreadable file: \(source)"
     DispatchQueue.global(qos: urgent ? .userInitiated : .utility).async {
       let start = DispatchTime.now()
-      let laid = canvas.laidOut()
+      let laid = laidOut(keys[0].base, canvas)
       let layOutMs = milliseconds(since: start)
       for key in keys {
         let began = DispatchTime.now()
@@ -254,8 +302,8 @@ public enum MaxGlassWallpaper {
     Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e6
   }
 
-  /// A glaze is done: kept while a window still wants it (or its other key look), dropped when stale (the window moved
-  /// to another screen, desktop or appearance meanwhile) or made already (a first show that stopped waiting glazed it
+  /// A glaze is done: kept while a window still wants its screen and desktop (any look), dropped when stale (the window
+  /// moved to another screen or desktop meanwhile) or made already (a first show that stopped waiting glazed it
   /// itself), and logged either way; `waited` is how long a first show waited on the main thread.
   private static func landed(_ key: Key, _ entry: Entry, _ timing: Timing, waited: Double? = nil) {
     let dropped = book.contains(key) ? ", dropped (made already)" : ", dropped (stale)"
@@ -391,21 +439,25 @@ public enum MaxGlassWallpaper {
 }
 
 /// The wallpaper pictures' bookkeeping, apart from Core Image and the screens (tests): what's made, what's being made,
-/// and what each window wants. One glaze per key at a time (`begin`); a result no window wants any more is dropped, not
-/// stored (`land`); beyond `cap`, the least recently used go first, never one a window wants or its `sibling` (its other
-/// key look), so the pair a window shows survives any number of other screens and appearances.
+/// and what each window wants. One glaze per key at a time (`begin`); a result is stored while its `family` (screen,
+/// desktop, size, colour space) is one a window wants, whatever the look, and dropped once none does (`land`): a window
+/// whose appearance flickers (dark → light → dark as SwiftUI applies it) keeps the glaze it started. Beyond `cap`, the
+/// least recently used go first, never one a window wants or its `sibling` (its other key look), so the pair a window
+/// shows survives any number of other screens and appearances.
 struct MaxGlassPictureBook<Key: Hashable, Value> {
   let cap: Int
   let sibling: (Key) -> Key
+  let family: (Key) -> AnyHashable
   private var entries: [Key: Value] = [:]
   private var lastUse: [Key: UInt64] = [:]
   private var clock: UInt64 = 0
   private(set) var inFlight: Set<Key> = []
   private var wants: [AnyHashable: Key] = [:]
 
-  init(cap: Int, sibling: @escaping (Key) -> Key) {
+  init(cap: Int, sibling: @escaping (Key) -> Key, family: @escaping (Key) -> AnyHashable) {
     self.cap = cap
     self.sibling = sibling
+    self.family = family
   }
 
   var count: Int { entries.count }
@@ -415,8 +467,11 @@ struct MaxGlassPictureBook<Key: Hashable, Value> {
   mutating func want(_ key: Key, by viewer: AnyHashable) { wants[viewer] = key }
   mutating func unwant(_ viewer: AnyHashable) { wants[viewer] = nil }
 
-  /// The keys never evicted and never dropped: each wanted one and its sibling.
+  /// The keys never evicted: each wanted one and its sibling.
   var kept: Set<Key> { Set(wants.values.flatMap { [$0, sibling($0)] }) }
+
+  /// A finished glaze of a family some window wants is stored, whatever its look.
+  func isWanted(_ key: Key) -> Bool { wants.values.contains { family($0) == family(key) } }
 
   /// The value made for `key`, marked as just used.
   mutating func value(_ key: Key) -> Value? {
@@ -432,11 +487,11 @@ struct MaxGlassPictureBook<Key: Hashable, Value> {
     return true
   }
 
-  /// `key`'s glaze is done: stored (true) while a window wants it or its sibling, else dropped (false) as stale or as
-  /// made already (the first one made stays: the layer may show it).
+  /// `key`'s glaze is done: stored (true) while a window wants its family, else dropped (false) as stale or as made
+  /// already (the first one made stays: the layer may show it).
   mutating func land(_ key: Key, _ value: Value) -> Bool {
     inFlight.remove(key)
-    guard kept.contains(key), entries[key] == nil else { return false }
+    guard isWanted(key), entries[key] == nil else { return false }
     entries[key] = value
     touch(key)
     evict()
@@ -627,6 +682,8 @@ public final class MaxGlassWallpaperView: NSView {
   private var pictureScreen: UInt32?
   /// Not drawn yet: the first show waits for its picture (`MaxGlassWallpaper.picture(firstShow:)`), later ones never.
   private var firstShow = true
+  /// When the window first asked for a picture still being made (for the `shows … after asking` line).
+  private var waitingSince: CFTimeInterval?
   /// The backdrop last drawn (a window off its screen during a switch catches up at its next move).
   private var drawnBackdrop: MaxGlass.Backdrop?
 
@@ -665,7 +722,14 @@ public final class MaxGlassWallpaperView: NSView {
         switch drawn.picture {
         case let .ready(made):
           image = made
+          if let asked = waitingSince {
+            // The picture it waited for: how long the window kept its old one (or a stand-in) up.
+            waitingSince = nil
+            MaxGlass.log(String(format: "window %d shows the %@ %@ picture %.1f ms after asking", window.windowNumber,
+                                dark ? "dark" : "light", key ? "key" : "non-key", (CACurrentMediaTime() - asked) * 1000))
+          }
         case let .glazing(solid):
+          if waitingSince == nil { waitingSince = CACurrentMediaTime() }
           // Being made off the main thread (`didGlaze` draws it): keep this screen's picture up meanwhile; with none,
           // a solid desktop's exact glazed colour, or for a picture the window's plain colour (as the `plain` backdrop
           // shows, under the frame's fill) for the glaze's time. Never another screen's picture.

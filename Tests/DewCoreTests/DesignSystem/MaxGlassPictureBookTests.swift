@@ -7,9 +7,11 @@ import XCTest
 /// time, a result no window wants any more is dropped, the pair a window shows is never evicted and the rest go least
 /// recently used first; and the glaze itself runs off the main thread. Runs with `make test GLASS=max`.
 final class MaxGlassPictureBookTests: XCTestCase {
-  /// Keys are names; a key's other key look is the name with a `'` (and back).
+  /// Keys are names; a key's other key look is the name with a `'` (and back); its family (screen and desktop) is the
+  /// part before a `/` (`pic/dark` and `pic/light'` are one family), or the name without its `'`.
   private func book(cap: Int = 4) -> MaxGlassPictureBook<String, Int> {
-    MaxGlassPictureBook(cap: cap, sibling: { $0.hasSuffix("'") ? String($0.dropLast()) : $0 + "'" })
+    MaxGlassPictureBook(cap: cap, sibling: { $0.hasSuffix("'") ? String($0.dropLast()) : $0 + "'" },
+                        family: { AnyHashable(String($0.split(separator: "/").first ?? "").replacingOccurrences(of: "'", with: "")) })
   }
 
   func testOneGlazePerKeyInFlight() {
@@ -28,16 +30,29 @@ final class MaxGlassPictureBookTests: XCTestCase {
 
   func testStaleResultIsDroppedNotStored() {
     var b = book()
-    b.want("dark", by: "window")
-    XCTAssertTrue(b.begin("dark"))
-    XCTAssertTrue(b.begin("dark'"))
-    b.want("light", by: "window")   // the appearance changed while both were being made
-    XCTAssertFalse(b.land("dark", 1))
-    XCTAssertFalse(b.land("dark'", 2))
-    XCTAssertFalse(b.contains("dark"))
-    XCTAssertFalse(b.contains("dark'"))
+    b.want("old/dark", by: "window")
+    XCTAssertTrue(b.begin("old/dark"))
+    XCTAssertTrue(b.begin("old/dark'"))
+    b.want("new/dark", by: "window")   // the wallpaper (or screen) changed while both were being made
+    XCTAssertFalse(b.land("old/dark", 1))
+    XCTAssertFalse(b.land("old/dark'", 2))
+    XCTAssertFalse(b.contains("old/dark"))
+    XCTAssertFalse(b.contains("old/dark'"))
     XCTAssertTrue(b.inFlight.isEmpty, "a dropped glaze no longer counts as being made")
-    XCTAssertTrue(b.begin("dark"), "wanted again later: glazed again")
+    XCTAssertTrue(b.begin("old/dark"), "wanted again later: glazed again")
+  }
+
+  func testAnAppearanceFlickerKeepsTheGlaze() {
+    var b = book()
+    b.want("pic/dark", by: "window")
+    XCTAssertTrue(b.begin("pic/dark"))
+    XCTAssertTrue(b.begin("pic/dark'"))
+    b.want("pic/light", by: "window")   // SwiftUI applies the appearance: dark → light → dark
+    XCTAssertTrue(b.land("pic/dark", 1), "same screen and desktop: kept, not dropped and redone")
+    XCTAssertTrue(b.land("pic/dark'", 2))
+    b.want("pic/dark", by: "window")
+    XCTAssertFalse(b.begin("pic/dark"), "made: nothing to glaze again")
+    XCTAssertEqual(b.value("pic/dark"), 1)
   }
 
   func testTheFirstPictureMadeStays() {
