@@ -4,7 +4,7 @@ import DewCore
 
 /// "Archived Workspaces" (Modals/Screens/ArchivedWorkspacesModalView.swift's `ArchivedWorkspacesModalView`, its cards and
 /// placeholders, in AppKit), 840 pt wide: the header (the tray in the accent and "Archived Workspaces", title bold, centred;
-/// "Delete all" at its right while there are any), "Nice place you got, …" in secondary, then a horizontal strip of
+/// "‹ All workspaces" at its left, back to the Workspaces sheet; "Delete all" at its right while there are any), "Nice place you got, …" in secondary, then a horizontal strip of
 /// 300 × 500 cards, 20 apart, 45 pt in, newest first, padded with placeholders to three; on the glass the cards fade out
 /// at the sides (a mask), on a solid card the card's colour over them. No archived ones: the strip blurred (2 pt) and
 /// "Looks like you have no archived workspaces!" over it. On the panel glass (r18, rim 1 pt in) with the panel outline.
@@ -24,6 +24,7 @@ final class TwinArchivedWorkspaces: NSView {
   private let title = TwinLabel(labelWithString: "Archived Workspaces")
   private let subtitle = TwinLabel(labelWithString: "Nice place you got, want to revive an old workspace?")
   private let deleteAll = DeleteAllButton()
+  private let allWorkspaces = BackToWorkspacesButton()
   private let scroll = NSScrollView()
   private let strip = Flipped()
   private let stripHost = Flipped()
@@ -59,6 +60,9 @@ final class TwinArchivedWorkspaces: NSView {
       self.env.modals.present(.deleteWorkspace(.multiple(workspacesCount: count)))
     }
     addSubview(deleteAll)
+    // Back to the Workspaces sheet (`WorkspaceOverviewModalView`), which has the way here.
+    allWorkspaces.action = { [weak self] in self?.env.modals.present(.workspaceOverview) }
+    addSubview(allWorkspaces)
     scroll.drawsBackground = false
     scroll.hasHorizontalScroller = false
     scroll.hasVerticalScroller = false
@@ -144,6 +148,8 @@ final class TwinArchivedWorkspaces: NSView {
     title.frame = CGRect(x: titleX, y: y + (28 - ts.height) / 2, width: ts.width, height: ts.height)
     let ds = deleteAll.fittingSize
     deleteAll.frame = CGRect(x: bounds.width - 35 - ds.width, y: y + (28 - ds.height) / 2, width: ds.width, height: ds.height)
+    let backSize = allWorkspaces.fittingSize
+    allWorkspaces.frame = CGRect(x: 35, y: y + (28 - backSize.height) / 2, width: backSize.width, height: backSize.height)
     y += 28 + 5
     let ss = subtitle.intrinsicContentSize
     subtitle.frame = CGRect(x: (bounds.width - ss.width) / 2, y: y, width: ss.width, height: ss.height)
@@ -245,6 +251,57 @@ final class TwinArchivedWorkspaces: NSView {
       }
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: 10 + 16 + 8 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
+    }
+  }
+}
+
+extension TwinArchivedWorkspaces {
+  /// "‹ All workspaces" (`StandardButtonStyle`: secondary at 12 %, 20 % hovered, r10, 10 × 8 pt in): the chevron and the
+  /// words, 13 pt medium in primary, 5 pt apart.
+  final class BackToWorkspacesButton: TwinStandardButton {
+    private let glyph = TwinStillLayer()
+    private let label = TwinLabel(labelWithString: "All workspaces")
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      color = NSColor.secondaryLabelColor.opacity(0.12)
+      hoveredColor = NSColor.secondaryLabelColor.opacity(0.2)
+      radius = 10
+      glyph.actions = ["contents": NSNull(), "frame": NSNull()]
+      content.layer?.addSublayer(glyph)
+      label.font = .systemFont(ofSize: 13, weight: .medium)
+      label.textColor = .labelColor
+      label.isSelectable = false
+      content.addSubview(label)
+      setAccessibilityLabel("All workspaces")
+      E2EViewFramesTwin.tag(self, "archivedWorkspaces.allWorkspaces")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    private var glyphWidth: CGFloat {
+      TwinSymbols.image("chevron.left", pointSize: 13, weight: .medium, color: .labelColor, appearance: effectiveAppearance,
+                        scale: window?.backingScaleFactor ?? 2)?.size.width ?? 8
+    }
+
+    override var fittingSize: NSSize {
+      let s = label.intrinsicContentSize
+      return NSSize(width: 10 + glyphWidth + 5 + s.width - 4 + 10, height: 8 + max(16, s.height) + 8)
+    }
+
+    override func layout() {
+      super.layout()
+      var x: CGFloat = 10
+      if let image = TwinSymbols.image("chevron.left", pointSize: 13, weight: .medium, color: .labelColor, appearance: effectiveAppearance,
+                                       scale: window?.backingScaleFactor ?? 2) {
+        glyph.contents = image.image
+        glyph.contentsScale = image.scale
+        glyph.frame = CGRect(x: x, y: (bounds.height - image.size.height) / 2, width: image.size.width, height: image.size.height)
+        x += image.size.width
+      }
+      let s = label.intrinsicContentSize
+      label.frame = CGRect(x: x + 5 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
     }
   }
 }
