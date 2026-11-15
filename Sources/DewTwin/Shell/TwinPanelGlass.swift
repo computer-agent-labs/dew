@@ -117,19 +117,44 @@ final class TwinPanelGlass: NSView {
 }
 
 /// A Liquid Glass content view (an `NSGlassEffectView`'s `contentView`, and what's in it) that changes with the theme at
-/// once. On an appearance change the glass view crossfades its content for 0.6 s: a `CATransition` added to the content
-/// view's layer under "transition" (a layer probe, dew-agent-hindsight "taken at once": 22 of 45 points changed 0.5 s
-/// after a theme switch). Today's SwiftUI glass (`FrameGlass`, `PanelGlass`) has no animation on the colour scheme: the
-/// fill is the new one on the next frame. Its layer drops that crossfade only: explicit fades under the twin's own keys
-/// (`twin.*`) still run.
+/// once. On an appearance change the glass view crossfades its content for 0.6 s: a `CATransition` on the content view's
+/// layer under "transition" (a layer probe, dew-agent-hindsight "taken at once": 22 of 45 points changed 0.5 s after
+/// a theme switch). Today's SwiftUI glass (`FrameGlass`, `PanelGlass`) has no animation on the colour scheme: the fill is
+/// the new one on the next frame.
+///
+/// The glass doesn't add it through `-[CALayer addAnimation:forKey:]` (runs at 396e5f0b0, 5023cc988 and
+/// 9d0605c00: an override there never fired, a swizzle of CALayer's never saw it, yet the layer had the transition each
+/// of 28 times), so refusing it in `add` did nothing. It is on the layer by the time this view hears of the appearance
+/// change (the glass view hears first, as its parent): it's taken off there, in the same turn, so Core Animation never
+/// commits it. Once more on the next turn, for one added later in that turn. Explicit fades under the twin's own keys
+/// (`twin.*`) still run: only "transition" goes.
 class TwinGlassFillView: NSView {
   override func makeBackingLayer() -> CALayer { TwinGlassFillLayer() }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    dropCrossfade()
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated { self?.dropCrossfade() }
+    }
+  }
+
+  private func dropCrossfade() {
+    guard let layer, layer.animation(forKey: kCATransition) is CATransition else { return }
+    layer.removeAnimation(forKey: kCATransition)
+  }
 }
 
-/// `TwinGlassFillView`'s layer: refuses a `CATransition` under "transition" (the implicit crossfade's key), whoever adds it.
+/// `TwinGlassFillView`'s layer: no "transition" action (the implicit crossfade's key) and a `CATransition` under it refused
+/// when it does come through `add`, whoever asks; the view takes off one that reaches the layer another way.
 final class TwinGlassFillLayer: CALayer {
   override func add(_ anim: CAAnimation, forKey key: String?) {
     if key == kCATransition, anim is CATransition { return }
     super.add(anim, forKey: key)
+  }
+
+  override func action(forKey event: String) -> (any CAAction)? {
+    if event == kCATransition { return NSNull() }
+    return super.action(forKey: event)
   }
 }
