@@ -280,6 +280,7 @@ enum E2EAnswerCredit {
       ctx.capture(w, "lazy-search-answer-currency-\(name)-credit-\(scheme.rawValue)")
       await E2EInput.click(at: NSPoint(x: info.midX, y: info.midY), in: w)
       try await ctx.waitUntil("\(text): closed again", timeout: 3) { E2EViewFrames.frame("lazySearch.answer.credit", in: w) == nil }
+      if let link { try await clickLink(ctx, w, app: app, system: system, text: text, link: link) }
     }
   }
 
@@ -318,5 +319,48 @@ enum E2EAnswerCredit {
     await E2EInput.press(.returnKey, in: w)
     try await ctx.waitUntil("\(text): Return closes the bar", timeout: 3) { system.currentLazySearchModel == nil }
     ctx.expectEqual(NSPasteboard.general.string(forType: .string), copyText, "\(text): Return copied the row's answer")
+
+  }
+
+  /// The credit's licence link, clicked where it's drawn: it opens as a Dew page and the bar closes, and the row isn't
+  /// chosen (nothing copied).
+  static func clickLink(_ ctx: E2EContext, _ w: NSWindow, app: AppState, system: CommandSystem, text: String,
+                        link: String) async throws {
+    let model = try ctx.unwrap(system.currentLazySearchModel, "the bar's model")
+    let info = try ctx.unwrap(E2EViewFrames.frame("lazySearch.answer.creditButton", in: w), "the ⓘ")
+    await E2EInput.click(at: NSPoint(x: info.midX, y: info.midY), in: w)
+    try await ctx.waitUntil("\(text): the credit open for its link", timeout: 3) {
+      E2EViewFrames.frame("lazySearch.answer.credit", in: w) != nil
+    }
+    let frame = try ctx.unwrap(E2EViewFrames.frame("lazySearch.answer.credit", in: w), "the credit")
+    let row = try ctx.unwrap(model.flatOptions.first, "the answer row")
+    let point = try ctx.unwrap(linkPoint(row.credit ?? "", links: row.creditLinks, in: frame), "where the link is drawn")
+    NSPasteboard.general.clearContents()
+    await E2EInput.click(at: point, in: w)
+    try await ctx.waitUntil("\(text): the licence opens as a Dew page", timeout: 5) {
+      app.library.allTabs.contains { $0.url?.absoluteString == link }
+    }
+    ctx.expect(system.currentLazySearchModel == nil, "\(text): the bar closed for the page")
+    ctx.expect(NSPasteboard.general.string(forType: .string) == nil, "\(text): nothing copied: the row wasn't chosen")
+    for tab in app.library.allTabs where tab.url?.absoluteString == link { app.actions.removeTab(tab, canUndo: false) }
+  }
+
+  /// The middle of the link's last characters in the credit's frame (window coordinates), laid out as the row draws it:
+  /// 12 pt, inside 48 pt before and 16 after.
+  static func linkPoint(_ credit: String, links: [LazySearchLocalAnswer.CreditLink], in frame: NSRect) -> NSPoint? {
+    let text = NSMutableAttributedString(LazySearchLocalAnswer.creditText(credit, links: links))
+    let all = NSRange(location: 0, length: text.length)
+    text.addAttribute(.font, value: NSFont.systemFont(ofSize: 12), range: all)
+    var link: NSRange?
+    text.enumerateAttribute(.link, in: all) { value, range, _ in if value != nil { link = range } }
+    guard let link, link.length >= 3 else { return nil }
+    let storage = NSTextStorage(attributedString: text), layout = NSLayoutManager()
+    let container = NSTextContainer(size: NSSize(width: frame.width - 64, height: .greatestFiniteMagnitude))
+    container.lineFragmentPadding = 0
+    layout.addTextContainer(container)
+    storage.addLayoutManager(layout)
+    let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: NSMaxRange(link) - 3, length: 3), actualCharacterRange: nil)
+    let rect = layout.boundingRect(forGlyphRange: glyphs, in: container)
+    return NSPoint(x: frame.minX + 48 + rect.midX, y: frame.maxY - rect.midY)
   }
 }

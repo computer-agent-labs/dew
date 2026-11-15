@@ -36,13 +36,27 @@ final class LazySearchMoreCurrenciesTests: XCTestCase {
   /// OGL v3.0's statement, after the sources (HMRC gives none of its own).
   private let ogl = ". Contains public sector information licensed under the Open Government Licence v3.0"
 
-  private func answer(_ text: String, _ locale: String = "en_US", now: Date? = nil) -> LazySearchLocalAnswer? {
+  private func answer(_ text: String, _ locale: String = "en_US", now: Date? = nil, rates: CurrencyRates? = nil) -> LazySearchLocalAnswer? {
     LazySearchLocalAnswer.answer(for: text, now: now ?? self.now, timeZone: TimeZone(identifier: "UTC")!,
-                                 locale: Locale(identifier: locale), rates: rates).map {
+                                 locale: Locale(identifier: locale), rates: rates ?? self.rates).map {
       var answer = $0
       answer.value = answer.value.replacingOccurrences(of: "\u{A0}", with: " ")
       return answer
     }
+  }
+
+  func testTheServersWordsAreLiteralAndOnlyAWebLicenceIsLinked() throws {
+    var odd = rates
+    odd.sources?["hmrc"]?.name = "HMRC's [rates](https://example.com)"
+    odd.sources?["hmrc"]?.notice = "Contains *public* information licensed under the Open Government Licence v3.0."
+    let credit = try XCTUnwrap(answer("1000 twd in usd", rates: odd)?.credit)
+    let shown = try AttributedString(markdown: credit, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+    XCTAssertEqual(String(shown.characters), "Rates from HMRC's [rates](https://example.com), November 1, 2026. Contains *public* "
+                   + "information licensed under the Open Government Licence v3.0")
+    XCTAssertEqual(shown.runs.compactMap(\.link).map(\.absoluteString),
+                   ["https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"], "only the licence is a link")
+    odd.sources?["hmrc"]?.licenseURL = "javascript:alert(1)"
+    XCTAssertEqual(answer("1000 twd in usd", rates: odd)?.credit.map { $0.contains("](") }, false, "a web address only")
   }
 
   func testAPegToTheDollarCitesItsPegAndTheECB() throws {

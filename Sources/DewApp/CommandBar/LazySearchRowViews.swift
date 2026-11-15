@@ -248,10 +248,15 @@ struct LazySearchAnswerRow: View {
   var creditOpen = false
   /// The ⓘ: opens or closes the credit (`LazySearchModel.toggleCredit`).
   var toggleCredit: () -> Void = {}
+  /// A click on the line chooses the row (Copy); the credit under it keeps its clicks for its link.
+  var choose: () -> Void = {}
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       line
+        .padding(.horizontal, 16)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: choose)
       if creditOpen, let credit = option.credit {
         // The credit as the source asks: names and days, and a licence's link where it asks for one (OGL's), in Dew's
         // accent so it reads as a link.
@@ -262,7 +267,8 @@ struct LazySearchAnswerRow: View {
           .tint(CommandTheme(palette).accent)
           .fixedSize(horizontal: false, vertical: true)
           .frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.leading, 32)
+          .padding(.leading, 48)
+          .padding(.trailing, 16)
           .padding(.bottom, 10)
           // VoiceOver already reads the credit with the row (`spoken`): the open credit only for a link to reach.
           .accessibilityHidden(!text.runs.contains { $0.link != nil })
@@ -270,12 +276,10 @@ struct LazySearchAnswerRow: View {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.horizontal, 16)
     .background {
       if highlighted { LazySearchHighlight(tint: nil) }
     }
     .padding(.horizontal, 8)
-    .contentShape(Rectangle())
     .e2eFrame("lazySearch.answer")
   }
 

@@ -450,7 +450,13 @@ struct LazySearchView: View {
           } else if option.style == .answer {
             LazySearchAnswerRow(option: option, highlighted: isHighlighted, actionText: isHighlighted ? actionText : "",
                                 wantsAccent: theme.isMagic, creditOpen: model.openCredit == option.id,
-                                toggleCredit: { model.toggleCredit(option) })
+                                toggleCredit: { model.toggleCredit(option) },
+                                choose: { [model] in
+                                  // By id: an equal row keeps its first closure, and the index can move.
+                                  if !option.disabled, let i = model.flatOptions.firstIndex(where: { $0.id == option.id }) {
+                                    model.choose(at: i)
+                                  }
+                                })
               .equatable()
               .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { answerHeights = [option.id: $0] }
           } else if option.style == .passage {
@@ -467,7 +473,11 @@ struct LazySearchView: View {
         }
           .id(option.id)
           // History: ⌘-click picks; once something is picked, a click picks and ⇧-click picks the range.
-          .onTapGesture { if !option.disabled && !model.pickOnClick(option) { model.choose(at: index) } }
+          // An answer row takes its click on its line (`LazySearchAnswerRow.choose`): a click in its open credit, on the
+          // licence's link, isn't the row's.
+          .modifier(LazySearchRowTap(enabled: option.style != .answer) {
+            if !option.disabled && !model.pickOnClick(option) { model.choose(at: index) }
+          })
           .onHover { hovering in
             guard hovering, !highlight.blockHover, model.highlightedIndex != index else { return }
             highlight.byMouse = true
@@ -598,5 +608,15 @@ nonisolated private struct SiteSearchHaloSpread: ViewModifier, Animatable {
       .blur(radius: 6 + 18 * progress)
       // In quickly as it leaves the edge, then out.
       .opacity(peak * min(1, p * 5) * (1 - p))
+  }
+}
+
+/// The list's click on a row, off for a row that takes its own (an answer's, on its line only).
+private struct LazySearchRowTap: ViewModifier {
+  let enabled: Bool
+  let action: () -> Void
+
+  func body(content: Content) -> some View {
+    if enabled { content.onTapGesture(perform: action) } else { content }
   }
 }
