@@ -1605,6 +1605,12 @@ final class TwinTabRow: NSView {
   }
   /// VoiceOver's "show menu": its context menu (today's `.contextMenu` on the row).
   override func accessibilityPerformShowMenu() -> Bool { TwinAccessibility.showContextMenu(of: self) }
+  /// Today's button starts at the row's indent (a sub-page's one indent in, axdump: [90,211 217x40] in a 247 pt row): its
+  /// frame to VoiceOver is the row from the pill's leading edge, as last laid out.
+  override func accessibilityFrame() -> NSRect {
+    guard let pill = lastPill, pill.minX > 0, let window else { return super.accessibilityFrame() }
+    return window.convertToScreen(convert(CGRect(x: pill.minX, y: 0, width: bounds.width - pill.minX, height: bounds.height), to: nil))
+  }
 
   // MARK: Click
 
