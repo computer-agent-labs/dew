@@ -30,14 +30,10 @@ final class TwinSlowPageOverlay: NSView {
     title.font = .systemFont(ofSize: 20, weight: .semibold)
     title.alignment = .center
     title.maximumNumberOfLines = 2
+    // Value-compared: a write of the same (a load report rewriting the load state, a palette update with the same title
+    // bar) refreshes nothing; a real change refreshes, and it fades only when the phase changed (`refresh`).
     var pending = live.navigationPendingSince
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.live.slowPagePhase
-      _ = self.live.slowPageKeepsAreaEmpty
-      _ = self.live.navigationPendingSince
-      _ = self.app.palette.titleBar
-    }, changed: { [weak self] motion in
+    observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in
       guard let self else { return }
       if self.live.navigationPendingSince != pending {
         pending = self.live.navigationPendingSince
@@ -51,6 +47,16 @@ final class TwinSlowPageOverlay: NSView {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  /// Exactly what `refresh` and `scheduleDue` read from the state, compared as a whole.
+  private func readShown() -> TwinReads {
+    var r = TwinReads()
+    r.add(live.slowPagePhase)
+    r.add(live.slowPageKeepsAreaEmpty)
+    r.add(live.navigationPendingSince)
+    r.add(app.palette.titleBar)
+    return r
+  }
 
   override var isFlipped: Bool { true }
 
