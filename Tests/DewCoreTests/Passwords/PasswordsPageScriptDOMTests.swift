@@ -507,7 +507,9 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       if order == .autofill {
         XCTAssertLessThanOrEqual(calls, 21, "\(changes) changes in a second, \(calls) calls (\(order))")
       } else {
-        XCTAssertGreaterThan(calls, 21, "the login script's watch never rests: \(changes) changes, \(calls) calls (\(order))")
+        // The test page's timer may run far less often than every 4 ms (an offscreen web view): count against the
+        // changes it made, not the clock.
+        XCTAssertGreaterThanOrEqual(calls, changes, "the login script's watch never rests: every change is seen (\(order))")
         XCTAssertLessThanOrEqual(calls, changes + 1, "at most one call per change (\(order))")
       }
       let scansValue = try await js("window.__scans - window.__scans0") as? Int
