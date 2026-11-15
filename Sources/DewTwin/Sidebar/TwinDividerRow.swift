@@ -46,6 +46,9 @@ final class TwinDividerRow: NSView {
   private let iconPicker = TwinIconPickerPresenter()
   private var wasCollapsed: Bool?
   private var wasHovered: Bool?
+  /// Whether the ⋯ shows, and its hiding once it has faded out.
+  private var moreShown: Bool?
+  private var moreHide: DispatchWorkItem?
   private var mouseDownPoint: CGPoint?
 
   init(app: AppState, divider: PageDivider, folder: PageFolder, card: SidebarRow.CardEdges?) {
@@ -243,6 +246,21 @@ final class TwinDividerRow: NSView {
     TwinLayerMotion.replace(caret.glyphLayer, "transform", to: NSValue(caTransform3D: transform), animation: turn)
     let moreBox = caretBox.offsetBy(dx: -Metrics.leftIconWidth, dy: 0)
     more.frame = moreBox
+    if showsMore != moreShown {
+      moreShown = showsMore
+      moreHide?.cancel()
+      moreHide = nil
+      more.isHidden = false
+      if !showsMore {
+        // Gone once faded, as SwiftUI removes it after its transition (out of E2E's frames and the accessibility tree).
+        let hide = DispatchWorkItem { [weak self] in
+          guard let self, self.moreShown == false else { return }
+          self.more.isHidden = true
+        }
+        moreHide = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + (AnimationPolicy.app(motion)?.duration ?? 0), execute: hide)
+      }
+    }
     TwinLayerMotion.set(more.layer!, "opacity", to: showsMore ? 1 : 0, animation: motion)
     TwinLayerMotion.replace(more.layer!, "transform.translation.x", to: showsMore ? 0 : 10, animation: motion)
     more.isEnabled = showsMore
