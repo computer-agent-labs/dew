@@ -30,6 +30,11 @@ import DewCore
 /// follows the pointer 10 pt to its right. The strip scrolls to a highlighted card (easeOut 0.15), a card at a time
 /// under a page held at its edge (easeInOut 0.22); it opens on this window's card, centred.
 ///
+/// Every card has its frame (a page can be dropped on any), but a card draws its pages only once the strip shows it or
+/// is a card's width (and a gap) from it, then keeps them while the sheet is up; the five around this window's own draw
+/// from the first frame (`WorkspaceOverviewCardSlot`'s `nearCurrent` and `drawn`: drawing every card's pages made the
+/// sheet slow to open and close on a big profile).
+///
 /// Keys (the field's, `TwinNavigableField`): the arrows walk the cards (← / → only while nothing is typed; ⇥ / ⇧⇥
 /// always), ↩ goes to the card's workspace, ⎋ clears the search then closes, ⌘Z with nothing typed is the app's undo.
 ///
@@ -62,7 +67,7 @@ final class TwinWorkspaceOverview: NSView {
   private let glassGlyph = TwinStillLayer()
   private var navigable: TwinNavigableField!
   private var fieldKeys: FieldKeys?
-  private let strip = NSScrollView()
+  private let strip = StripScroll()
   private let stripContent = Base()
   private var stripScroller: Scroller!
   private var cardViews: [UUID: CardView] = [:]
@@ -95,12 +100,15 @@ final class TwinWorkspaceOverview: NSView {
   /// drag's preview (the port rule: layout draws these, never the palette or the layout state).
   private var theme = Theme()
   /// What the sheet's observation read last (`readSheet`).
-  private var snapshot: (workspaces: [Workspace], found: [UUID: WorkspaceOverview.Card]?, archived: Int)?
+  private var snapshot: (workspaces: [Workspace], found: [UUID: WorkspaceOverview.Card]?, archived: Int, opening: Int)?
   private var lastQuery = ""
   private var lastHighlight: UUID?
   private var lastScrollStep: WorkspaceOverviewState.ScrollStep?
   /// Opens on this window's card, centred, once the strip has its size.
   private var pendingCenter = true
+  /// `state.stripPlaced` as the sheet set it (the port rule: layout reads this, never the state): the strip has scrolled
+  /// to this window's card, so the cards near the view draw their pages from now on.
+  private var stripPlaced = false
 
   init(app: AppState, env: CommandEnvironment) {
     self.app = app
@@ -155,6 +163,7 @@ final class TwinWorkspaceOverview: NSView {
     strip.horizontalScrollElasticity = .automatic
     strip.verticalScrollElasticity = .none
     strip.documentView = stripContent
+    strip.onScroll = { [weak self] in self?.updateNearView() }
     addSubview(strip)
     stripScroller = Scroller(strip)
     E2EViewFramesTwin.tag(strip, "workspaceOverview.strip")
@@ -253,14 +262,18 @@ final class TwinWorkspaceOverview: NSView {
       ? Dictionary(WorkspaceOverview.cards(in: library, current: state.current, query: state.query).map { ($0.id, $0) },
                    uniquingKeysWith: { a, _ in a })
       : nil
-    snapshot = (workspaces, found, library.archivedWorkspaces.count)
+    // The five cards around this window's own draw their pages from the first frame (kept inside the strip at its ends,
+    // where it can't centre on it).
+    let currentIndex = workspaces.firstIndex { $0.id == state.current?.id } ?? 0
+    let opening = max(0, min(currentIndex - 2, workspaces.count - 5))
+    snapshot = (workspaces, found, library.archivedWorkspaces.count, opening)
   }
 
   private func applySheet() {
     guard let snapshot else { return }
     var next: [CardView] = []
     var live = Set<UUID>()
-    for workspace in snapshot.workspaces {
+    for (index, workspace) in snapshot.workspaces.enumerated() {
       live.insert(workspace.id)
       let view: CardView
       if let existing = cardViews[workspace.id], existing.workspace === workspace {
@@ -273,6 +286,7 @@ final class TwinWorkspaceOverview: NSView {
         cardViews[workspace.id] = view
         state.setCardView(view, for: workspace.id)
       }
+      view.nearCurrent = (snapshot.opening...snapshot.opening + 4).contains(index)
       view.setSearch(searching: snapshot.found != nil, found: snapshot.found?[workspace.id])
       // A search that finds nothing in a workspace leaves no card (nor its frame for a drop) in the strip.
       if snapshot.found == nil || snapshot.found?[workspace.id] != nil { next.append(view) }
@@ -423,13 +437,32 @@ final class TwinWorkspaceOverview: NSView {
     }
     updateFrames()
     layoutPreview()
+    updateNearView()
     if pendingCenter, stripRect.width > 0, !shownCards.isEmpty {
       pendingCenter = false
-      // `.onAppear { DispatchQueue.main.async { proxy.scrollTo(current, anchor: .center) } }`.
+      // `.onAppear`: opens on this window's card, then the cards the strip shows draw their pages (`stripPlaced`).
       DispatchQueue.main.async { [weak self] in
-        guard let self, let current = self.state.current?.id else { return }
-        self.scrollStrip(to: current, anchor: .center, duration: nil, curve: Scroller.easeOut)
+        guard let self else { return }
+        if let current = self.state.current?.id { self.scrollStrip(to: current, anchor: .center, duration: nil, curve: Scroller.easeOut) }
+        DispatchQueue.main.async { [weak self] in
+          guard let self else { return }
+          self.state.stripPlaced = true
+          self.stripPlaced = true
+          self.updateNearView()
+        }
       }
+    }
+  }
+
+  /// Each slot's `onGeometryChange`: once the strip is placed, a shown card the strip shows, or would within a card's
+  /// width and a gap, draws its pages from then on (until the sheet closes), so scrolling back doesn't draw them again.
+  private func updateNearView() {
+    guard stripPlaced else { return }
+    let shown = strip.contentView.bounds
+    let margin = WorkspaceOverviewLayout.cardWidth + WorkspaceOverviewLayout.cardSpacing
+    for card in shownCards where !card.drawn && card.superview === stripContent {
+      let frame = card.frame
+      if shown.minX - margin < frame.maxX && shown.maxX + margin > frame.minX { card.drawn = true }
     }
   }
 
@@ -806,13 +839,26 @@ extension TwinWorkspaceOverview {
   /// keys' card, else as this window's workspace's; the drop look while a page is dragged. The whole card is a button: a
   /// click anywhere on it (its name and its rows are buttons of their own, going to the same place) goes to its
   /// workspace as it was left, with the pointing hand while no page is dragged. Its pages are made as they scroll into
-  /// its list (today's `LazyVStack`).
+  /// its list (today's `LazyVStack`), and only while it draws them (`drawsRows`: the sheet's `nearCurrent` and `drawn`);
+  /// until then its list is empty room.
   final class CardView: Base {
     let workspace: Workspace
     private let app: AppState
     private let state: WorkspaceOverviewState
     /// Called as a row starts a drag (the sheet's frames, read fresh).
     var beganDrag: (() -> Void)?
+    /// One of the five cards around this window's own: the strip opens showing it, so it draws its pages from the first
+    /// frame (from the sheet).
+    var nearCurrent = false {
+      didSet { if nearCurrent != oldValue { showPages() } }
+    }
+    /// It has been near the view since the strip opened on this window's workspace: it draws its pages from then on
+    /// (until the sheet closes; from the sheet).
+    var drawn = false {
+      didSet { if drawn != oldValue { showPages() } }
+    }
+    /// Its pages are drawn (`WorkspaceOverviewCardView.drawsRows`); a card the strip doesn't show yet keeps only its frame.
+    private var drawsRows: Bool { drawn || nearCurrent }
     private let clip = Surface()
     private let lift = TwinStillLayer()
     private let emboss = TwinEmboss()
@@ -1010,13 +1056,22 @@ extension TwinWorkspaceOverview {
       } else if model.rows.isEmpty {
         placeholder.show(title: "No pages yet", text: nil, symbol: nil)
       }
-      placeholder.isHidden = !(model.hidesPages || model.rows.isEmpty)
-      list.isHidden = !placeholder.isHidden
+      showPages()
       var parts = [workspace.displayTitle, "\(model.pageCount) \("page".pluralize(count: model.pageCount))"]
       if model.isCurrent { parts.append("current workspace") }
       if workspace.isPrivate { parts.append("incognito") }
       if read.elsewhere { parts.append("in another window") }
       setAccessibilityLabel(parts.joined(separator: ", "))
+      needsLayout = true
+    }
+
+    /// Its list or the placeholder, from the card `apply` last took; neither while it doesn't draw its pages, only the
+    /// room (`Color.clear`). Reads no state (the sheet sets `drawn` from its layout).
+    private func showPages() {
+      guard let model else { return }
+      let draws = drawsRows
+      placeholder.isHidden = !draws || !(model.hidesPages || model.rows.isEmpty)
+      list.isHidden = !draws || !placeholder.isHidden
       needsLayout = true
     }
 
@@ -1171,6 +1226,16 @@ extension TwinWorkspaceOverview {
       case .folder: return FolderRow(app: app)
       case .divider, .label: return LabelRow(app: app)
       }
+    }
+  }
+
+  /// The strip: tells the sheet when it scrolls (the cards near the view draw their pages).
+  final class StripScroll: NSScrollView {
+    var onScroll: (() -> Void)?
+
+    override func reflectScrolledClipView(_ clipView: NSClipView) {
+      super.reflectScrolledClipView(clipView)
+      onScroll?()
     }
   }
 
