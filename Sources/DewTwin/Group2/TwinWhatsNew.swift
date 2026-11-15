@@ -179,10 +179,19 @@ enum TwinWhatsNew {
       private var lines: [NSTextField] = []
       private var checks: [CALayer] = []
       private let app: AppState
+      /// The accent as last read (layout reads this copy).
+      private var accent: NSColor
+      private var accentObservation: TwinObservation?
       init(app: AppState, title: String, lines: [String], id: String) {
         self.app = app
         self.title = TwinLabel(labelWithString: title)
+        accent = app.palette.accent
         super.init(frame: .zero)
+        accentObservation = TwinObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in
+          guard let self else { return }
+          self.accent = self.app.palette.accent
+          self.needsLayout = true
+        })
         wantsLayer = true
         self.title.font = .systemFont(ofSize: 13, weight: .semibold)
         addSubview(self.title)
@@ -226,7 +235,7 @@ enum TwinWhatsNew {
           label.preferredMaxLayoutWidth = bounds.width - indent
           let s = label.intrinsicContentSize
           label.frame = CGRect(x: indent - 2, y: y, width: bounds.width - indent + 4, height: ceil(s.height))
-          if let image = TwinSymbols.image("checkmark.circle.fill", pointSize: 10, color: app.palette.accent, appearance: appearance,
+          if let image = TwinSymbols.image("checkmark.circle.fill", pointSize: 10, color: accent, appearance: appearance,
                                            scale: window?.backingScaleFactor ?? 2) {
             check.contents = image.image
             check.contentsScale = image.scale
