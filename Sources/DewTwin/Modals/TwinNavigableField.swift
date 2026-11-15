@@ -124,7 +124,9 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
     field.commandBarSession = config.isCommandBar ? config.commandBarSession : nil
     field.insertionColor = config.insertionColor
     field.applyInsertionColor()
-    field.undoWhenEmpty = config.onUndoWhenEmpty  // always, as today's updateNSView
+    // The kept command bar starts each opening with this one's undo, or none; a field whose owner set
+    // its own (the Workspaces sheet) keeps it.
+    if config.isCommandBar || config.onUndoWhenEmpty != nil { field.undoWhenEmpty = config.onUndoWhenEmpty }
     if config.isCommandBar { CommandBarFieldRegistry.field = field }
     field.startOver(autoFocus: config.autoFocus)
   }
@@ -156,7 +158,7 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
       }
     }
     field.insertionColor = config.insertionColor
-    field.undoWhenEmpty = config.onUndoWhenEmpty  // always, as today's updateNSView
+    if let undo = config.onUndoWhenEmpty { field.undoWhenEmpty = undo }
     field.applyInsertionColor()
     if field.placeholderString != config.placeholder { field.placeholderString = config.placeholder }
 
