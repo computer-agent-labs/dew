@@ -61,9 +61,36 @@ extension UISuites {
       ctx.expect(app.toasts.visibleToasts.contains { $0.id == stickyID }, "and leaves the toast alone")
       app.toasts.dismiss(id: stickyID)
 
+      // Hover is limited to the cards and "Clear all" too: hovered for 0.4 s, the stack fans out and shows "Clear all",
+      // which is still reached across the gap above the cards, and clears them.
+      let olderID = "e2e.toastLayer.older", newerID = "e2e.toastLayer.newer"
+      _ = app.toasts.post(Toast(id: olderID, title: "E2E older", text: "One", sticky: true))
+      _ = app.toasts.post(Toast(id: newerID, title: "E2E newer", text: "Two", sticky: true))
+      defer { app.toasts.dismiss(id: olderID); app.toasts.dismiss(id: newerID) }
+      try await ctx.waitUntil("both toasts are on screen", timeout: 3) {
+        E2EViewFrames.frame("toast.\(olderID)", in: w) != nil && E2EViewFrames.frame("toast.\(newerID)", in: w) != nil
+      }
+      await ctx.sleep(0.6)   // the slide-in settles
+      let newer = try ctx.unwrap(E2EViewFrames.frame("toast.\(newerID)", in: w), "the newer card")
+      await E2EInput.hover(to: NSPoint(x: newer.midX, y: newer.midY), in: w)
+      try await ctx.waitUntil("hovering a card shows Clear all", timeout: 2) { app.toasts.isHovered && app.toasts.showsClearAll }
+      await ctx.sleep(0.4)   // the fan-out and the capsule's fade settle
+      let clearAll = try ctx.unwrap(E2EViewFrames.frame("toastStack.clearAll", in: w), "the Clear all capsule")
+      let older = try ctx.unwrap(E2EViewFrames.frame("toast.\(olderID)", in: w), "the older card")
+      // Up from the older card to the capsule, in steps, as a pointer moves.
+      for step in 1...4 {
+        let y = older.midY + (clearAll.midY - older.midY) * CGFloat(step) / 4
+        await E2EInput.hover(to: NSPoint(x: clearAll.midX, y: y), in: w)
+        await ctx.sleep(0.03)
+      }
+      ctx.expect(app.toasts.showsClearAll, "Clear all stays while the pointer goes up to it")
+      await E2EInput.click(at: NSPoint(x: clearAll.midX, y: clearAll.midY), in: w)
+      try await ctx.waitUntil("Clear all clears the stack", timeout: 2) { app.toasts.toasts.isEmpty }
+
       let parked = NSPoint(x: content.bounds.midX, y: content.bounds.maxY - 120)   // away from the stack and the sidebar
       await E2EInput.hover(to: parked, in: w)
       await ctx.sleep(0.6)   // the stack's un-hover and any motion settle
+      ctx.expect(!app.toasts.isHovered, "the stack is no longer hovered once the pointer leaves it")
       let ticks = 120
 
       // A toast's progress written 60 times a second for 2 s (what a download's toast took before the 4-a-second cap):
@@ -134,6 +161,7 @@ extension UISuites {
       ctx.expect(!app.toasts.toasts.contains { $0.id == toastID }, "the progress toast leaves on completion")
       ctx.expect(app.toasts.toasts.contains { $0.id == toastID + ".done" }, "and Download complete! shows")
       ctx.capture(w, "toast-layer-download-done")
+      app.downloads.clearInactive()   // the finished test download leaves the downloads list (and the top bar's glyph)
     }
   }
 }

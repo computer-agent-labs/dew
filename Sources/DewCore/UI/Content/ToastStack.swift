@@ -214,5 +214,6 @@ public struct ToastClearAllButton: View {
     .animationWrapper(.interactiveSpring(), value: hovering)
     .allowsHitTesting(true)
     .accessibilityIdentifier("toastStack.clearAll")
+    .e2eFrame("toastStack.clearAll")
   }
 }
