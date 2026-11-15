@@ -118,7 +118,8 @@ public final class CommandEnvironment {
   /// Runs on every key (`KeyEventPipeline`), so the ids are kept (`userCommandIDs`) for as long as everything they are
   /// worked out from stays the same: the library (`tweakLibrary`, and its `tweaksRevision`, bumped by every change to
   /// the tweaks, whether added, edited, removed, restored or synced in, all through `tweaks`' didSet, and by their
-  /// switches, "Turn off all tweaks", the ⌥ start, pauses and the workspaces), the workspace in front and Ask Dew. Those are read fresh on each call, so the result is the one a fresh build gives.
+  /// switches, "Turn off all tweaks", the ⌥ start, pauses and the workspaces), the workspace in front and Ask Dew.
+  /// Those are read fresh on each call, so the result is the one a fresh build gives.
   /// `DEW_KEY_PATH_FULL=1`: builds them every time, as before.
   public func followUserCommands() {
     let ids = userCommandIDs()
