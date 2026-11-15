@@ -961,6 +961,8 @@ final class UISuites: E2ESuiteProvider {
       addSidebarCloseTests(s)
       // MARK: Classic sidebar's flip keeps the rows both sidebars have (UISidebarClassicSwitchTests.swift)
       addSidebarClassicSwitchTests(s)
+      // MARK: Page rows take their pages' title, favicon and load once a frame (UISidebarRowUpdateTests.swift)
+      addSidebarRowUpdateTests(s)
 
       // MARK: Empty workspace: New Page row + wallpaper from the first frames (UIEmptyWorkspaceTests.swift)
       addEmptyWorkspaceTests(s)
