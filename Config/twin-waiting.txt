@@ -39,7 +39,6 @@ Sources/DewApp/Testing/Suites/UIWorkspaceRowTests.swift
 Sources/DewApp/Testing/Suites/WalkthroughSuite.swift
 Sources/DewApp/Testing/Suites/WorkspaceSwipePerfSuite.swift
 Sources/DewApp/DevTools/SetupSnapshots.swift
-Sources/DewApp/Testing/Suites/SetupFlowTests.swift
 Sources/DewApp/CommandBar/E2E/InlineMenuSuites.swift
 Sources/DewApp/CommandBar/E2E/KeyboardLayoutSuites.swift
 Sources/DewApp/Testing/Suites/HeavySitesPerfSuite.swift
