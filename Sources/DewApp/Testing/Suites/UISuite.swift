@@ -1136,6 +1136,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Toasts drawn in their own layer; a download's toast at most 4 updates a second (UIToastLayerTests.swift)
       addToastLayerTests(s)
 
+      // MARK: The shell's animations on the parts they move, not the whole root (UIRootAnimationScopeTests.swift)
+      addRootAnimationScopeTests(s)
+
       // MARK: macOS puts the one-time code bubble under the caret (UIAutofillAnchorTests.swift)
       addAutofillAnchorTests(s)
 
