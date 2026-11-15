@@ -73,6 +73,11 @@ enum TwinCounts {
     case is TwinRootView: "Root"
     case is TwinTopBar: "TopBar"
     case is TwinTitlePill: "Pill"
+    case is TwinExtensionTitleCluster: "ExtTitleRow"
+    case is TwinExtensionAnchoredPopupLayer: "ExtPopup"
+    case is TwinExtensionsManager: "ExtManager"
+    case is TwinUnpackedExtensionsPage: "Unpacked"
+    case is TwinPasswordsPage: "Passwords"
     default: nil
     }
   }
