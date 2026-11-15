@@ -82,13 +82,18 @@ struct RootView: View {
       // The shell is about to move: the window holds its cursor rects until it has settled (`MainWindow.holdCursorRects`).
       // fastSnap ends 0.2 s in, focus mode's slowSmooth parts 0.6 s in (SwiftUI's own end, read from SwiftUICore): the
       // hold's first guess leaves room for slow frames, and each root layout of the motion keeps it on (`noteShellLayout`).
+      // Focus mode's hold is its motion's own end and its layouts (`MainWindow.focusMotionHold`).
       // Not for the split screen's divider being dragged: its width follows the pointer, and the resize cursor must stay.
       .onChange(of: ShellMotionKey(geo: geo, focus: app.focus.focusMode, overlay: app.rightPanel.showHover)) { old, new in
         guard AnimationPolicy.app.enabled else { return }
         var widthOnly = new
         widthOnly.rightWidth = old.rightWidth
         if app.rightPanel.dividerDragging, widthOnly == old { return }
-        (app.window as? MainWindow)?.holdCursorRects(for: old.focus != new.focus ? 1.4 : 0.6)
+        if old.focus != new.focus {
+          (app.window as? MainWindow)?.holdCursorRects(for: MainWindow.focusMotionHold, tail: MainWindow.focusMotionTail)
+        } else {
+          (app.window as? MainWindow)?.holdCursorRects(for: 0.6)
+        }
       }
     }
     .ignoresSafeArea()
