@@ -44,14 +44,16 @@ public enum MaxGlassWallpaper {
   /// as `viewer` wants it now, and what it was made from. A picture not made yet is glazed off the main thread and comes
   /// back `.glazing`, and `didGlaze` is posted when it lands. Only a window's very first show (`firstShow`) waits for it,
   /// so its first frame has the picture as before: up to `firstShowWait` for the glaze in flight (started at launch by
-  /// `prewarm`), then glazed right here as a last resort.
+  /// `prewarm`), then, once the window is `visible`, glazed right here as a last resort. A window not on screen yet
+  /// never glazes here: a look nobody prewarmed (the Mac's, in the refresh before SwiftUI applies the theme's) goes to
+  /// the background like any miss.
   ///
   /// Both key looks are kept per screen and appearance, so a window that stops or starts being key only swaps its
   /// layer's contents: the asked one is glazed first, the other right after from the same laid-out desktop. The second
   /// picture costs one more half-resolution RGBA8 bitmap per screen and appearance in use: points × 0.25 × 4 bytes,
   /// 1.5 MB on a 1512×982 pt screen, 5.1 MB on a 3008×1692 pt one.
-  static func picture(for screen: NSScreen, dark: Bool, key: Bool = true, viewer: AnyHashable, firstShow: Bool = false)
-    -> (picture: Picture, source: MaxGlassDesktop.Source) {
+  static func picture(for screen: NSScreen, dark: Bool, key: Bool = true, viewer: AnyHashable, firstShow: Bool = false,
+                      visible: Bool = true) -> (picture: Picture, source: MaxGlassDesktop.Source) {
     let source = MaxGlassDesktop.source(for: screen)
     if case .unreadable = source { book.unwant(viewer); return (.undrawable, source) }
     let url: URL? = switch source { case let .file(file), let .swatch(file): file; default: nil }
@@ -68,13 +70,15 @@ public enum MaxGlassWallpaper {
       for key in [wanted, wanted.otherLook] where !book.contains(key) { _ = book.land(key, .failed("unreadable colour: \(source)")) }
       return (.undrawable, .unreadable("unreadable colour: \(source)"))
     }
-    // A first show with no glaze already under way glazes its picture right here, before anything goes to the
+    let underWay = book.inFlight.contains(wanted)
+    // A visible first show with no glaze already under way glazes its picture right here, before anything goes to the
     // background (a background glaze started now would only be waited for, or decode the file twice).
-    if entry == nil, firstShow, !book.inFlight.contains(wanted) { entry = glazeHere(wanted, canvas: canvas, source: source) }
+    if entry == nil, firstShow, visible, !underWay { entry = glazeHere(wanted, canvas: canvas, source: source) }
     // Glaze what isn't made or being made: the asked look first, then the other one from the same laid-out desktop.
     let jobs = [wanted, wanted.otherLook].filter { book.begin($0) }
     if !jobs.isEmpty { glaze(jobs, from: canvas, source: source) }
-    if entry == nil, firstShow { entry = awaitFirst(wanted, canvas: canvas, source: source) }
+    // A first show waits only for a glaze under way before it asked; glazing it here after the wait only once visible.
+    if entry == nil, firstShow, underWay { entry = awaitFirst(wanted, canvas: canvas, source: source, glazeHereAfter: visible) }
     switch entry {
     case let .picture(image)?: return (.ready(image), source)
     case let .failed(why)?: return (.undrawable, .unreadable(why))
@@ -86,14 +90,15 @@ public enum MaxGlassWallpaper {
   static let firstShowWait: TimeInterval = 0.3
 
   /// A window's first show, `key` being glazed in the background since before it asked (`prewarm`): waited for up to
-  /// `firstShowWait`; past that glazed here on the main thread as before avenue 4 (the late one is then dropped as made
-  /// already). The first frame then has the picture, as it always had.
-  private static func awaitFirst(_ key: Key, canvas: Canvas, source: MaxGlassDesktop.Source) -> Entry? {
+  /// `firstShowWait`; past that, for a visible window (`glazeHereAfter`), glazed here on the main thread as before
+  /// avenue 4 (the late one is then dropped as made already). The first frame then has the picture, as it always had.
+  private static func awaitFirst(_ key: Key, canvas: Canvas, source: MaxGlassDesktop.Source, glazeHereAfter: Bool) -> Entry? {
     let start = DispatchTime.now()
     if book.inFlight.contains(key), case let (entry, timing)? = mailbox.wait(for: key, until: Date() + firstShowWait) {
       landed(key, entry, timing, waited: milliseconds(since: start))
       return book.value(key)
     }
+    guard glazeHereAfter else { return nil }
     return glazeHere(key, canvas: canvas, source: source, waited: milliseconds(since: start))
   }
 
@@ -130,7 +135,8 @@ public enum MaxGlassWallpaper {
   /// main screen, as `MainWindowController` places them) in each of `looks` (`launchLooks`; nil: the Mac's appearance)
   /// off the main thread, at launch before the first window is made, so its first show finds it made or nearly made.
   /// The non-key look first: a window's first show comes before the app is active (5 of 5 launches on a test Mac,
-  /// 2026-11-15), then the key look; one serial queue, so a second look reuses the first one's laid-out desktop. Kept
+  /// 2026-11-15), then the key look; one serial queue, so a second look reuses the first one's laid-out desktop. Every
+  /// screen's most likely look goes before any screen's second one. Kept
   /// for the launch's first 10 s whether a window wants it yet or not. A screen with no window gets none.
   public static func prewarm(windowFrames: [NSRect], looks: [Bool]? = nil) {
     guard MaxGlass.mode == .own, MaxGlassBackdrop.shared.backdrop == .wallpaper,
@@ -141,8 +147,8 @@ public enum MaxGlassWallpaper {
       let screen = frame.flatMap { f in NSScreen.screens.first { $0.visibleFrame.intersects(f) } } ?? NSScreen.main
       if let screen, !screens.contains(where: { $0.displayID == screen.displayID }) { screens.append(screen) }
     }
-    let viewers = screens.flatMap { screen in
-      looks.map { dark -> AnyHashable in
+    let viewers = looks.flatMap { dark in
+      screens.map { screen -> AnyHashable in
         let viewer = AnyHashable("launch \(screen.displayID) \(dark)")
         _ = picture(for: screen, dark: dark, key: false, viewer: viewer)
         return viewer
@@ -681,6 +687,9 @@ public final class MaxGlassWallpaperView: NSView {
       })
     }
     // The key look (`MaxGlassKeyLook`): a window that stops or starts being key swaps to the other cached picture.
+    observers.append(center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.occlusionChanged() }
+    })
     for name in MaxGlassKeyLook.windowNotifications {
       observers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.keyStateChanged() }
@@ -745,6 +754,14 @@ public final class MaxGlassWallpaperView: NSView {
   /// Mac's. A window still hidden 2 s after its first refresh stops waiting too.
   private var firstShow = true
   private var firstRefresh: CFTimeInterval?
+
+  /// The window came on screen (an app opened in the background, a login item: no refresh need follow): it stops
+  /// waiting, and draws whatever has landed meanwhile.
+  private func occlusionChanged() {
+    guard firstShow, let window, window.occlusionState.contains(.visible) else { return }
+    firstShow = false
+    refresh()
+  }
   /// When the window first asked for a picture still being made (for the `shows … after asking` line).
   private var waitingSince: CFTimeInterval?
   /// The backdrop last drawn (a window off its screen during a switch catches up at its next move).
@@ -783,7 +800,7 @@ public final class MaxGlassWallpaperView: NSView {
         (shows, why, brief) = ("apple", "chosen", "")
       case .wallpaper:
         let drawn = MaxGlassWallpaper.picture(for: screen, dark: dark, key: key, viewer: ObjectIdentifier(self),
-                                              firstShow: firstShow)
+                                              firstShow: firstShow, visible: window.isVisible)
         var drawable = true
         switch drawn.picture {
         case let .ready(made):
