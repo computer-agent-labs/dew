@@ -131,9 +131,27 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
       : PaneToolbarTint(color: palette.titleBar, colorScheme: palette.titleBarColorScheme)
   }
 
+  /// The page card that let go of a page's bar this turn. The bar it shows next is another page's in the same place: today's
+  /// pane keeps one `FindBarView` and hands it the other page, so no `onAppear` runs and the keys stay where they are
+  /// (switching between two pages with their bars open leaves them in the page). Cleared at the turn's end.
+  private static weak var replacedIn: NSView?
+
+  override func viewWillMove(toSuperview newSuperview: NSView?) {
+    if newSuperview == nil, tab != nil, let pane = superview {
+      Self.replacedIn = pane
+      DispatchQueue.main.async { [weak pane] in if Self.replacedIn === pane { Self.replacedIn = nil } }
+    }
+    super.viewWillMove(toSuperview: newSuperview)
+  }
+
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     guard window != nil else { pendingFind?.cancel(); return }
+    // Another page's bar in the place this one's was: today's same view, given the page (no `onAppear`).
+    if tab != nil, let pane = superview, Self.replacedIn === pane {
+      Self.replacedIn = nil
+      return
+    }
     // `onAppear`: the field takes the keys; opened with a query, its matches at once.
     DispatchQueue.main.async { [weak self] in
       guard let self, let window = self.window else { return }
