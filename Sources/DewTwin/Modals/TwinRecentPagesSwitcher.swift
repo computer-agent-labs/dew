@@ -28,6 +28,10 @@ final class TwinRecentPagesSwitcher: NSView {
   private var rows: [Row] = []
   private var shownHighlight: Int?
   private var observation: TwinObservation?
+  /// What `layout()` shows, as `sync()` last read it: the pages (as they are now) with the workspace each
+  /// names, and the highlighted one.
+  private var shownPages: [(page: TabSummary, workspace: WorkspaceSummary?)] = []
+  private var highlighted = 0
 
   static let rowHeight: CGFloat = 45
 
@@ -61,35 +65,40 @@ final class TwinRecentPagesSwitcher: NSView {
     outline.lineWidth = 1
     outline.zPosition = 5
     card.layer?.addSublayer(outline)
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
+    // Value-compared: a write of the same page fields (a page re-measuring its title) redraws nothing.
+    observation = TwinObservation(value: { [weak self] () -> TwinReads in
+      var r = TwinReads()
+      guard let self else { return r }
       let recent = self.env.recentPages
-      _ = recent.isVisible
-      _ = recent.highlightedIndex
+      r.add(recent.isVisible)
+      r.add(recent.highlightedIndex)
       for page in recent.pages {
         let shown = self.env.context.tab(page.id) ?? page
-        _ = shown.rowTitle
-        _ = shown.rowIcon
-        _ = shown.workspaceID
-        _ = shown.isCapturingCamera
-        _ = shown.isCapturingMicrophone
+        r.add(shown.id)
+        r.add(shown.rowTitle)
+        r.add(shown.rowIcon)
+        r.add(shown.workspaceID)
+        r.add(shown.isPrivate)
+        r.add(shown.isCapturingCamera)
+        r.add(shown.isCapturingMicrophone)
         // The icons as they load (`CommandImageCache` entries are observable), and in dark mode the accent that decides the
         // plate (`DarkFaviconPlate` asks for it only then: asking starts its extraction).
         guard recent.isVisible, let cache = self.app.commandSystem?.imageCache else { continue }
         if let url = shown.rowIcon.imageURL {
-          _ = cache.image(for: url, offline: shown.isPrivate)
-          if self.app.palette.resolvedColorScheme == .dark { _ = cache.accentColor(for: url, offline: true) }
+          r.add(cache.image(for: url, offline: shown.isPrivate))
+          if self.app.palette.resolvedColorScheme == .dark { r.add(cache.accentColor(for: url, offline: true)) }
         }
         // The workspace icon of a row that shows one, offline as its page is.
         if shown.workspaceID != self.env.context.currentWorkspaceID,
            let url = self.env.context.workspaces.first(where: { $0.id == shown.workspaceID })?.iconSpec.imageURL {
-          _ = cache.image(for: url, offline: shown.isPrivate)
+          r.add(cache.image(for: url, offline: shown.isPrivate))
         }
       }
-      _ = self.env.context.currentWorkspaceID
-      _ = self.env.context.workspaces.map(\.title)
-      _ = self.env.context.workspaces.map(\.iconSpec)
-      _ = self.app.palette.resolvedColorScheme
+      r.add(self.env.context.currentWorkspaceID)
+      r.add(self.env.context.workspaces.map(\.title))
+      r.add(self.env.context.workspaces.map(\.iconSpec))
+      r.add(self.app.palette.resolvedColorScheme)
+      return r
     }, changed: { [weak self] _ in self?.sync() })
     sync()
   }
@@ -111,26 +120,47 @@ final class TwinRecentPagesSwitcher: NSView {
   private func sync() {
     let recent = env.recentPages
     isHidden = !recent.isVisible
-    guard recent.isVisible else { return }
-    while rows.count < recent.pages.count {
+    guard recent.isVisible else { shownPages = []; return }
+    let context = env.context
+    shownPages = recent.pages.map { snapshot in
+      let page = context.tab(snapshot.id) ?? snapshot
+      let workspace = page.workspaceID != context.currentWorkspaceID ? context.workspaces.first { $0.id == page.workspaceID } : nil
+      return (page, workspace)
+    }
+    highlighted = recent.highlightedIndex
+    while rows.count < shownPages.count {
       let index = rows.count
       let row = Row(app: app)
       row.tap = { [weak self] in self?.env.commitRecentPage(index: index) }
       list.addSubview(row)
       rows.append(row)
     }
-    while rows.count > recent.pages.count { rows.removeLast().removeFromSuperview() }
+    while rows.count > shownPages.count { rows.removeLast().removeFromSuperview() }
+    // Each row's glyphs drawn now, from the page as it is (layout only places them).
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    for (row, shown) in zip(rows, shownPages) {
+      row.take(shown.page, workspace: shown.workspace, cache: app.commandSystem?.imageCache, appearance: appearance, scale: scale)
+    }
     needsLayout = true
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    sync()
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    sync()
   }
 
   override func layout() {
     super.layout()
-    let recent = env.recentPages
-    guard recent.isVisible else { return }
+    guard !isHidden else { return }
     let appearance = effectiveAppearance
-    let scale = window?.backingScaleFactor ?? 2
     let size = bounds.size
-    let count = CGFloat(recent.pages.count)
+    let count = CGFloat(shownPages.count)
     // `RecentPagesSwitcherView(maxHeight: window − 32)` framed min(620, window − 32) wide.
     let width = min(620, size.width - 32)
     let h = ceil(header.intrinsicContentSize.height)
@@ -164,18 +194,14 @@ final class TwinRecentPagesSwitcher: NSView {
     header.frame = CGRect(x: 8 + 12 - 2 - 1, y: 8 + 8 - 1, width: min(s.width, width - 40), height: h)
     scroll.frame = CGRect(x: 8 - 1, y: 8 + headerHeight - 1, width: width - 16, height: listHeight)
     list.frame = CGRect(x: 0, y: 0, width: width - 16, height: count * Self.rowHeight)
-    let context = env.context
-    for (index, snapshot) in recent.pages.enumerated() where index < rows.count {
-      let page = context.tab(snapshot.id) ?? snapshot
-      let workspace = page.workspaceID != context.currentWorkspaceID ? context.workspaces.first { $0.id == page.workspaceID } : nil
+    for (index, shown) in shownPages.enumerated() where index < rows.count {
       rows[index].frame = CGRect(x: 0, y: CGFloat(index) * Self.rowHeight, width: width - 16, height: Self.rowHeight)
-      rows[index].show(page, workspace: workspace, highlighted: recent.highlightedIndex == index, cache: app.commandSystem?.imageCache,
-                       appearance: appearance, scale: scale)
+      rows[index].show(shown.page, workspace: shown.workspace, highlighted: highlighted == index, appearance: appearance)
     }
     // `.onAppear` / `.onChange(of: highlightedIndex) { proxy.scrollTo(index) }`: the highlighted page into view.
-    if shownHighlight != recent.highlightedIndex, recent.highlightedIndex < rows.count {
-      shownHighlight = recent.highlightedIndex
-      list.scrollToVisible(rows[recent.highlightedIndex].frame)
+    if shownHighlight != highlighted, highlighted < rows.count {
+      shownHighlight = highlighted
+      list.scrollToVisible(rows[highlighted].frame)
     }
   }
 
@@ -211,6 +237,12 @@ final class TwinRecentPagesSwitcher: NSView {
     private let workspaceTitle = TwinLabel(labelWithString: "")
     private let camera = TwinStillLayer()
     private let microphone = TwinStillLayer()
+    /// The glyphs as `take` drew them (`show` only places them).
+    private typealias Drawn = (image: CGImage, scale: CGFloat, frame: CGRect)
+    private var iconDrawn: Drawn?
+    private var workspaceIconDrawn: Drawn?
+    private var showsPlate = false
+    private var captureGlyphs: [String: TwinSymbols.Rendered] = [:]
 
     init(app: AppState) {
       self.app = app
@@ -246,10 +278,32 @@ final class TwinRecentPagesSwitcher: NSView {
       return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent) < 0.08
     }
 
-    func show(_ page: TabSummary, workspace: WorkspaceSummary?, highlighted: Bool, cache: CommandImageCache?, appearance: NSAppearance,
-              scale: CGFloat) {
+    /// Draws the row's glyphs from the page as it is now (outside layout), and says its name for
+    /// VoiceOver as today's button label reads: the title, the workspace part, then "Using camera" / "Using microphone".
+    func take(_ page: TabSummary, workspace: WorkspaceSummary?, cache: CommandImageCache?, appearance: NSAppearance, scale: CGFloat) {
+      let rowIcon = page.rowIcon
+      let boxHeight: CGFloat = rowIcon.isIconLike ? 17 : 20
+      iconDrawn = TwinIconGlyph.draw(rowIcon, .init(color: nil, fontSize: 16, size: 20, height: boxHeight, imageCornerRadius: 3, templateRendering: true),
+                                     cache: cache, offline: page.isPrivate, appearance: appearance, scale: scale).map { ($0.image, scale, $0.frame) }
+      showsPlate = Self.wantsPlate(rowIcon, cache: cache, appearance: appearance)
+      workspaceIconDrawn = workspace.flatMap {
+        TwinIconGlyph.draw($0.iconSpec, .init(color: .secondaryLabelColor, fontSize: 12, size: 16, height: 16), cache: cache, offline: page.isPrivate,
+                           appearance: appearance, scale: scale)
+      }.map { ($0.image, scale, $0.frame) }
+      captureGlyphs = [:]
+      for (symbol, on) in [("mic.fill", page.isCapturingMicrophone), ("video.fill", page.isCapturingCamera)] where on {
+        captureGlyphs[symbol] = TwinSymbols.image(symbol, pointSize: 13, color: .labelColor, appearance: appearance, scale: scale)
+      }
+      var spoken = [page.rowTitle]
+      if let workspace { spoken += ["–", workspace.title] }
+      if page.isCapturingCamera { spoken.append("Using camera") }
+      if page.isCapturingMicrophone { spoken.append("Using microphone") }
+      setAccessibilityLabel(spoken.joined(separator: ", "))
+      needsLayout = true
+    }
+
+    func show(_ page: TabSummary, workspace: WorkspaceSummary?, highlighted: Bool, appearance: NSAppearance) {
       let height = bounds.height, width = bounds.width
-      setAccessibilityLabel(page.rowTitle)
       setAccessibilitySelected(highlighted)
       // `LazySearchHighlight(tint: nil)` behind the whole row.
       highlight.isHidden = !highlighted
@@ -261,11 +315,10 @@ final class TwinRecentPagesSwitcher: NSView {
       let rowIcon = page.rowIcon
       let boxHeight: CGFloat = rowIcon.isIconLike ? 17 : 20
       let box = CGRect(x: x, y: (height - boxHeight) / 2, width: 20, height: boxHeight)
-      if let drawn = TwinIconGlyph.draw(rowIcon, .init(color: nil, fontSize: 16, size: 20, height: boxHeight, imageCornerRadius: 3, templateRendering: true),
-                                        cache: cache, offline: page.isPrivate, appearance: appearance, scale: scale) {
+      if let drawn = iconDrawn {
         icon.isHidden = false
         icon.contents = drawn.image
-        icon.contentsScale = scale
+        icon.contentsScale = drawn.scale
         icon.setAffineTransform(.identity)
         icon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
         if rowIcon == .symbol("safari") { icon.setAffineTransform(CGAffineTransform(rotationAngle: -.pi / 2)) }
@@ -273,7 +326,7 @@ final class TwinRecentPagesSwitcher: NSView {
         icon.isHidden = true
       }
       let plateRect = CGRect(x: box.midX - 10, y: box.midY - 10, width: 20, height: 20)
-      plate.isHidden = !Self.wantsPlate(rowIcon, cache: cache, appearance: appearance)
+      plate.isHidden = !showsPlate
       plate.frame = bounds
       plate.path = TwinShapes.continuous(plateRect, radius: 5)
       plate.fillColor = NSColor.white.withAlphaComponent(0.85).cgColor
@@ -282,7 +335,7 @@ final class TwinRecentPagesSwitcher: NSView {
       var end = width - 12
       for (layer, symbol, on) in [(microphone, "mic.fill", page.isCapturingMicrophone), (camera, "video.fill", page.isCapturingCamera)] {
         layer.isHidden = !on
-        guard on, let g = TwinSymbols.image(symbol, pointSize: 13, color: .labelColor, appearance: appearance, scale: scale) else { continue }
+        guard on, let g = captureGlyphs[symbol] else { continue }
         layer.contents = g.image
         layer.contentsScale = g.scale
         end -= g.size.width
@@ -337,10 +390,9 @@ final class TwinRecentPagesSwitcher: NSView {
         let d = dash.intrinsicContentSize
         dash.frame = CGRect(x: sx - 2, y: (height - d.height) / 2, width: d.width, height: d.height)
         sx += d.width - 4 + 4
-        if let drawn = TwinIconGlyph.draw(workspace.iconSpec, .init(color: .secondaryLabelColor, fontSize: 12, size: 16, height: 16),
-                                          cache: cache, offline: page.isPrivate, appearance: appearance, scale: scale) {
+        if let drawn = workspaceIconDrawn {
           workspaceIcon.contents = drawn.image
-          workspaceIcon.contentsScale = scale
+          workspaceIcon.contentsScale = drawn.scale
           workspaceIcon.frame = drawn.frame.offsetBy(dx: sx, dy: (height - 16) / 2)
         } else {
           // Nothing to draw (not loaded yet, an empty symbol): its 16 pt slot stays empty.
