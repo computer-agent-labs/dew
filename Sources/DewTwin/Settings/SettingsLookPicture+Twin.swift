@@ -253,7 +253,9 @@ final class TwinSettingsLookPicture: NSView {
     for face in faces(key.look) {
       let thumbnail: TwinSetupLookThumbnail
       let made: Bool
-      if let live, live.look == face, key.look != .system, live.superview === host {
+      // The live copy only once it has its tile's size: one not laid out yet (0 × 0 before the window's first layout)
+      // would cache a blank still till the key changes.
+      if let live, live.look == face, key.look != .system, live.superview === host, live.bounds.size == size {
         thumbnail = live
         made = false
       } else {
