@@ -769,11 +769,13 @@ final class TwinTabRow: NSView {
     // crossing between page and sub-page, Indent, Remove indent) slides the row's insides; another page or section in the
     // cell (`.transaction(value: rowID)`) takes its depth at once.
     let depth = DepthKey(tab: ObjectIdentifier(tab), section: section, subTab: subTab)
+    // Laid out before for this page (a change since then can move; else it's drawn as it is).
+    let laidOutBefore = laidOutDepth.map { $0.tab == depth.tab && $0.section == depth.section } == true
     let depthMotion = laidOutDepth.map { $0.tab == depth.tab && $0.section == depth.section && $0.subTab != depth.subTab } == true
       ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil
     laidOutDepth = depth
-    let beforeDepth = depthMotion == nil ? nil : depthSnapshot()
-    defer { if let beforeDepth, let depthMotion { slideDepth(from: beforeDepth, motion: depthMotion) } }
+    let beforeDepth = depthMotion == nil ? nil : partsSnapshot((layer?.sublayers ?? []).filter { $0 !== subTabDots && $0 !== dropOutline })
+    defer { if let beforeDepth, let depthMotion { slideParts(from: beforeDepth, motion: depthMotion, key: "twin.depth.position") } }
     let leading: CGFloat = subTab ? Metrics.leftIconWidth + Metrics.tabPadding : 0
     // The pill: 2 pt inside the 40 pt row, 36 pt tall.
     let pillRect = CGRect(x: leading, y: 2, width: max(0, bounds.width - leading), height: Metrics.tabPillHeight)
@@ -827,7 +829,17 @@ final class TwinTabRow: NSView {
     gripProbe.frame = CGRect(x: slot.midX - 7.5, y: slot.minY, width: 15, height: slot.height)
     flipSlot(to: face)
     // The caret holds the slot on a locked page with sub-pages: the way back to its locked page comes after it.
-    let afterWidth = layoutBackAfter(shows: !dragged && face == .caret && hovered && shown.backToLocked, slot: slot)
+    let backWas = backAfterShown
+    let afterWidth = layoutBackAfter(shows: !dragged && face == .caret && hovered && shown.backToLocked, slot: slot, fresh: !laidOutBefore)
+    // `.animationWrapper(.interactiveSpring(), value: showGoBackToLockedURL && …)` over the slot's HStack: as the ← comes
+    // or goes, the title (and what follows it: the rename field, the nudge, "(N pages)", the strikethrough) moves aside on
+    // the same spring.
+    // (A ← made in this layout counts from hidden, unless the row is drawn as it is.)
+    let backChanged = backAfterShown != nil && backWas != backAfterShown && (backWas != nil || laidOutBefore)
+    let backMotion = backChanged ? AnimationPolicy.app(.interactiveSpring()) : nil
+    let beforeBack = backMotion == nil ? nil
+      : partsSnapshot(([title.layer, count.layer, nudge.layer, renameField?.layer, strike.bar] as [CALayer?]).compactMap { $0 })
+    defer { if let beforeBack, let backMotion { slideParts(from: beforeBack, motion: backMotion, key: "twin.back.position") } }
     layoutSubTabDots(appearance: appearance, motion: depthMotion)
     lock.isHidden = true  // the lock is the hover's button now (`LockToggle`)
     trackLongHover()
@@ -1029,22 +1041,22 @@ final class TwinTabRow: NSView {
   }
   private var laidOutDepth: DepthKey?
 
-  /// Where the row's parts were before a depth change's layout: their frames, and the drag outline's path.
-  private struct DepthSnapshot {
+  /// Where some of the row's parts were before a layout that moves them (a depth change, the ← coming): their frames,
+  /// and the drag outline's path.
+  private struct PartsSnapshot {
     var frames: [(layer: CALayer, frame: CGRect)]
     var outline: CGPath?
   }
 
-  private func depthSnapshot() -> DepthSnapshot {
-    let parts = (layer?.sublayers ?? []).filter { $0 !== subTabDots && $0 !== dropOutline }
-    return DepthSnapshot(frames: parts.map { ($0, $0.frame) }, outline: dropOutline.path)
+  private func partsSnapshot(_ parts: [CALayer]) -> PartsSnapshot {
+    PartsSnapshot(frames: parts.map { ($0, $0.frame) }, outline: dropOutline.path)
   }
 
-  /// The depth's slide, from where each part was to where the layout put it (the model is there already). The pill's own
-  /// layers (the fill, the emboss) move and resize on the curve as SwiftUI's frames do; a view's layer (the favicon, the
-  /// title, the slot's buttons) and a picture of its own size slide by their leading edge and take their new size at once,
-  /// as SwiftUI's text is never stretched; the drag outline's path moves with the pill.
-  private func slideDepth(from before: DepthSnapshot, motion: Animation) {
+  /// The slide, from where each part was to where the layout put it (the model is there already). The pill's own layers
+  /// (the fill, the emboss) move and resize on the curve as SwiftUI's frames do; a view's layer (the favicon, the title,
+  /// the slot's buttons) and a picture of its own size slide by their leading edge and take their new size at once, as
+  /// SwiftUI's text is never stretched; the drag outline's path moves with the pill.
+  private func slideParts(from before: PartsSnapshot, motion: Animation, key: String) {
     for (part, old) in before.frames where part.superlayer === layer && !part.isHidden {
       let new = part.frame
       guard new != old, old.width > 0 || old.height > 0 else { continue }
@@ -1054,7 +1066,7 @@ final class TwinTabRow: NSView {
         slide.fromValue = NSValue(point: delta)
         slide.toValue = NSValue(point: .zero)
         slide.isAdditive = true
-        part.add(slide, forKey: "twin.depth.position")
+        part.add(slide, forKey: key)
       } else {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -1079,9 +1091,11 @@ final class TwinTabRow: NSView {
 
   /// Returns the room it takes after the slot (its 25 pt box and the row's 5 pt gap), sliding in 10 pt and fading on an
   /// interactive spring (`.transition(.offset(x: -10).combined(with: .opacity))`).
-  private func layoutBackAfter(shows: Bool, slot: CGRect) -> CGFloat {
+  private func layoutBackAfter(shows: Bool, slot: CGRect, fresh: Bool) -> CGFloat {
     guard shows || backAfter != nil else { return 0 }
     let button = backAfter ?? {
+      // Made as it first shows in a row already laid out for this page: that's its insertion, which moves.
+      if !fresh { backAfterShown = false }
       let button = TwinTabActionButton(symbol: "arrow.left")
       button.action = { [weak self] in
         guard let self else { return }
