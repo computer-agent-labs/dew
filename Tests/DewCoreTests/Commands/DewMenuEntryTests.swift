@@ -26,6 +26,12 @@ final class DewMenuEntryTests: XCTestCase {
     ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { all(type, in: $0) }
   }
 
+  /// The views under `view`, by class, for a failure's message.
+  private func tree(_ view: NSView, _ depth: Int = 0) -> String {
+    ([String(repeating: "  ", count: depth) + String(describing: type(of: view))] + view.subviews.map { tree($0, depth + 1) })
+      .joined(separator: "\n")
+  }
+
   private func found(_ match: DewMenuEntry.Match, file: StaticString = #filePath, line: UInt = #line) -> (DewMenuEntry, String)? {
     guard case .found(let entry, let path) = match else { XCTFail("not found: \(match)", file: file, line: line); return nil }
     return (entry, path.joined(separator: " › "))
@@ -130,9 +136,10 @@ final class DewMenuEntryTests: XCTestCase {
     let window = window(host)
     try await Task.sleep(for: .milliseconds(200))
     let buttons = all(NSPopUpButton.self, in: host)
-    let pullDown = try XCTUnwrap(buttons.first(where: \.pullsDown))
+    let drawn = tree(host)
+    let pullDown = try XCTUnwrap(buttons.first(where: \.pullsDown), "the Menu, in \(drawn)")
     XCTAssertNotNil(DewMenuEntry.swiftUIFiller(of: pullDown, menu: pullDown.menu!), "SwiftUI's coordinator, with the method it had")
-    XCTAssertNil(DewMenuEntry.swiftUIFiller(of: try XCTUnwrap(buttons.first { !$0.pullsDown }), menu: NSMenu()), "a Picker's isn't asked")
+    XCTAssertNil(DewMenuEntry.swiftUIFiller(of: try XCTUnwrap(buttons.first { !$0.pullsDown }, "the Picker, in \(drawn)"), menu: NSMenu()), "a Picker's isn't asked")
     let entries = DewMenuEntry.entries(of: pullDown)
     XCTAssertEqual(entries.map(\.title), ["Mark as done", "Free (unload)", "Move to…", "Duplicate"],
                    "its items, a section's in line, no title or divider")
