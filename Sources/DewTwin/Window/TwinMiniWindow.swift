@@ -491,6 +491,8 @@ final class TwinMiniWindowHeader: NSView {
     }
     wantsLayer = true
     chrome.alwaysShowTopBar = true
+    // The strip a runner drags the window by (MiniWindowHeaderView's `TopBarWindowChrome(identifier:)`).
+    chrome.setAccessibilityIdentifier("miniWindow.dragStrip")
     for view in [chrome, lights, pill, actions] as [NSView] { addSubview(view) }
     pill.miniWindow = true
     pill.showsWorkspace = !state.external
