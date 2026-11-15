@@ -72,6 +72,11 @@ final class TwinWorkspaceColumn: NSView {
   }
 
   private var shown = Shown()
+  nonisolated(unsafe) private var scrollWatch: NSObjectProtocol?
+
+  deinit {
+    if let scrollWatch { NotificationCenter.default.removeObserver(scrollWatch) }
+  }
 
   init(app: AppState) {
     self.app = app
@@ -85,6 +90,14 @@ final class TwinWorkspaceColumn: NSView {
     scroll.documentView = column
     addSubview(scroll)
     addSubview(allWorkspaces)
+    // A scroll lays nothing out: the tiles' drop frames follow it here (today's geometry readers' `onChange` see a scroll),
+    // or a tile scrolled into sight kept the frame it had below the column (`revealInWorkspaceColumn` scrolled 20 times
+    // and never saw it there).
+    scroll.contentView.postsBoundsChangedNotifications = true
+    scrollWatch = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView,
+                                                         queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.scheduleDropFrames() }
+    }
     column.addSubview(plus)
     plus.action = { [weak app] in app?.actions.createWorkspace(title: "", icon: "", editTitle: true) }
     plusTip = TwinToolTip(on: plus, app: app, side: .trailing) { [weak self] in
