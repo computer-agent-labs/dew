@@ -348,7 +348,9 @@ final class TwinToasts: NSView {
       let faint = all.filter { $0.opacity < 1 }
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      if layer.shadowPath != solid { layer.shadowPath = solid }
+      // None fully opaque: an empty path, never nil (a nil path draws the shadow from the content, offscreen).
+      let rest = solid ?? CGMutablePath()
+      if layer.shadowPath != rest { layer.shadowPath = rest }
       while partShadows[index].count < faint.count {
         let part = CALayer()
         part.actions = ["shadowOpacity": NSNull(), "shadowPath": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]

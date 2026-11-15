@@ -438,7 +438,8 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   /// semibold, secondary), 7 × 3 pt in.
   final class ProfileButton: NSView {
     var action: (() -> Void)?
-    var isEnabledButton = true { didSet { alphaValue = isEnabledButton ? 1 : 0.5; if isEnabledButton != oldValue { TwinPointer.refresh(self) } } }
+    // Its 50 % comes from the settings' layout (a fade with the rest as the icon picker closes).
+    var isEnabledButton = true { didSet { if isEnabledButton != oldValue { TwinPointer.refresh(self); superview?.needsLayout = true } } }
     private let badge = TwinStillLayer()
     private let initial = TwinLabel(labelWithString: "")
     private let name = TwinLabel(labelWithString: "")

@@ -890,7 +890,8 @@ final class TwinTabRow: NSView {
     // the same spring.
     // (A ← made in this layout counts from hidden, unless the row is drawn as it is.)
     let backChanged = backAfterShown != nil && backWas != backAfterShown && (backWas != nil || laidOutBefore)
-    let backMotion = backChanged ? AnimationPolicy.app(.interactiveSpring()) : nil
+    // In the same layout as a depth slide, the depth slide moves the title already (not twice).
+    let backMotion = backChanged && depthMotion == nil ? AnimationPolicy.app(.interactiveSpring()) : nil
     let beforeBack = backMotion == nil ? nil
       : partsSnapshot(([title.layer, count.layer, nudge.layer, renameField?.layer, strike.bar] as [CALayer?]).compactMap { $0 })
     defer { if let beforeBack, let backMotion { slideParts(from: beforeBack, motion: backMotion, key: "twin.back.position") } }

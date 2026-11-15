@@ -42,21 +42,24 @@ final class TwinCardEdges {
   func place(_ frame: CGRect, animation: Animation?) {
     let resized = layer.bounds.size != frame.size
     TwinLayerMotion.set(layer, frame: frame, animation: animation)
-    // The glow follows the size (an outline only: the fill casts none).
-    guard resized, let look, !look.filled else { return }
+    // The glow follows the size (an outline only: the fill casts none). The size motion is timed with or without an
+    // outline, so one that comes in while the size moves draws from the border too.
+    guard resized else { return }
     sizeGeneration &+= 1
     guard let animation, AnimationPolicy.app.enabled else {
       // At once (any size motion stopped with it): the ring at the new size.
       sizeMotionEnds = nil
-      setRing(look)
+      if let look, !look.filled { setRing(look) }
       return
     }
     // Moving: no path till the motion (and any still running under it, which it adds onto) is over.
     let now = ProcessInfo.processInfo.systemUptime
     let ends = max(sizeMotionEnds ?? now, now + animation.duration)
     sizeMotionEnds = ends
-    layer.removeAnimation(forKey: "twin.edges.shadowPath")
-    layer.shadowPath = nil
+    if let look, !look.filled {
+      layer.removeAnimation(forKey: "twin.edges.shadowPath")
+      layer.shadowPath = nil
+    }
     let generation = sizeGeneration
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(ends - now))
