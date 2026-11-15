@@ -164,11 +164,12 @@ final class TwinSectionLabel: NSView {
   }
 }
 
-/// "New Page" / "New Side Page" at the end of a section (Rows/TabListRowsViews.swift's `CreatePageButtonView`, in
-/// AppKit): a pill-tall row 2 pt in from top and bottom, ＋ (15 pt medium in a 15 pt column) then the name in secondary,
-/// at 80 % until hovered; hovered, the ＋ takes the accent (accentAlt in Side) and the row its colour at 10 % (r10);
-/// 0.2 s ease between. Hidden during a drag; not there when the section already holds a fresh New Page. Its keys in a
-/// tooltip on its right.
+/// "New Page" / "New Side Page" (Rows/TabListRowsViews.swift's `CreatePageButtonView`, in AppKit): a pill-tall row 2 pt
+/// in from top and bottom, ＋ (15 pt medium in a 15 pt column) then the name in secondary, at 80 % until hovered;
+/// hovered, the ＋ takes the accent (accentAlt in Side) and the row its colour at 10 % (r10); 0.2 s ease between. Its
+/// keys in a tooltip on its right. With the Locked section (Classic sidebar off) it's always there, reads "New Main Page"
+/// next to a Side section, stays while a page is dragged and is lit when it's the drop's target with no slot to show;
+/// with Classic sidebar on, as before: hidden during a drag and when the section already holds a fresh New Page.
 @MainActor
 final class TwinCreatePageRow: NSView {
   private let app: AppState
@@ -200,7 +201,7 @@ final class TwinCreatePageRow: NSView {
     setAccessibilityElement(true)
     TwinPointer.button(self)
     hoverTip = TwinToolTip(on: self, app: app, side: .trailing) { [weak self] in
-      guard let self, !self.hasFreshNewPage else { return [] }
+      guard let self, !self.isHiddenForFreshPage else { return [] }
       let keys = self.app.keycaps(self.inSide ? .newPageInSide : .newPage)
       return keys.isEmpty ? [] : [DewToolTip("or just use", shortcut: keys)]
     }
@@ -210,7 +211,15 @@ final class TwinCreatePageRow: NSView {
       _ = self.app.sidebar.isDragging
       _ = self.app.palette.accent
       _ = self.app.palette.accentAlt
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+      _ = self.app.preferences.lockedSectionEnabled
+      _ = self.app.currentWorkspace?.secondaryTabs.isEmpty
+      _ = self.app.sidebar.tabDrag?.hoveredTarget
+      _ = self.app.sidebar.tabDrag?.draggedPosition
+    }, changed: { [weak self] _ in
+      self?.readState()
+      self?.needsLayout = true
+    })
+    readState()
   }
 
   @available(*, unavailable)
@@ -220,28 +229,64 @@ final class TwinCreatePageRow: NSView {
 
   func show(_ section: TabListSection?) {
     self.section = section
+    readState()
     needsLayout = true
   }
 
   private var inSide: Bool { section == .side }
   private var hasFreshNewPage: Bool { app.currentWorkspace?.holdsFreshNewPage(inSide: inSide) ?? false }
 
+  /// What layout shows, read in `readState` (never in `layout`).
+  private struct Shown: Equatable {
+    /// Classic sidebar on: no Locked section, the button as it was before it.
+    var classicSidebar = true
+    var hasSidePages = false
+    /// The drag's target with no slot to show (its list has no other page): the button itself is where the page goes.
+    var lit = false
+    var dragging = false
+    var freshPage = false
+  }
+  private var shown = Shown()
+  private var isHiddenForFreshPage: Bool { shown.classicSidebar && shown.freshPage }
+
+  /// "New Page", or with a Side section "New Main Page" / "New Side Page" (`CreatePageButtonView.title`).
+  static func title(for section: TabListSection?, hasSidePages: Bool) -> String {
+    if section == .side { return "New Side Page" }
+    return hasSidePages && section == .main ? "New Main Page" : "New Page"
+  }
+
+  private var title: String { Self.title(for: section, hasSidePages: !shown.classicSidebar && shown.hasSidePages) }
+
+  private func readState() {
+    let drag = app.sidebar.tabDrag
+    let now = Shown(classicSidebar: !app.preferences.lockedSectionEnabled,
+                    hasSidePages: app.currentWorkspace?.secondaryTabs.isEmpty == false,
+                    lit: section.map { drag?.hoveredTarget == .createPage($0) && drag?.draggedPosition == nil } ?? false,
+                    dragging: app.sidebar.isDragging, freshPage: hasFreshNewPage)
+    guard now != shown else { return }
+    shown = now
+    if now.dragging, hovering { hovering = false }
+    needsLayout = true
+  }
+
   override func layout() {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("createPage.layout", launchTally) }
     super.layout()
     let appearance = effectiveAppearance
-    let hidden = hasFreshNewPage
+    let hidden = isHiddenForFreshPage
     for view in [label] { view.isHidden = hidden }
     plus.isHidden = hidden
     chip.isHidden = hidden
+    let title = self.title
     setAccessibilityIdentifier(inSide ? "sidebar.newSidePage" : "sidebar.newPage")
-    setAccessibilityLabel("New \(inSide ? "Side " : "")Page")
+    setAccessibilityLabel(title)
     guard !hidden else { return }
     let pill = CGRect(x: 0, y: 2, width: bounds.width, height: Metrics.tabPillHeight)
-    let iconColor: NSColor = hovering ? (inSide ? app.palette.accentAlt : app.palette.accent) : .secondaryLabelColor
+    let on = hovering || shown.lit
+    let iconColor: NSColor = on ? (inSide ? app.palette.accentAlt : app.palette.accent) : .secondaryLabelColor
     chip.frame = pill
-    chip.backgroundColor = iconColor.opacity(hovering ? 0.1 : 0).cgColor(in: appearance)
+    chip.backgroundColor = iconColor.opacity(on ? 0.1 : 0).cgColor(in: appearance)
     let scale = window?.backingScaleFactor ?? 2
     if let image = TwinSymbols.image("plus", pointSize: 15, weight: .medium, color: iconColor, appearance: appearance, scale: scale) {
       plus.contents = image.image
@@ -249,15 +294,15 @@ final class TwinCreatePageRow: NSView {
       plus.bounds = CGRect(origin: .zero, size: image.size)
       plus.position = CGPoint(x: Metrics.tabContentInset + 7.5, y: pill.midY)
     }
-    label.stringValue = "New \(inSide ? "Side " : "")Page"
+    label.stringValue = title
     label.textColor = .secondaryLabelColor
     let s = label.intrinsicContentSize
     let x = Metrics.tabContentInset + 15 + 10 - 2
     label.frame = CGRect(x: x, y: pill.midY - s.height / 2, width: min(s.width, max(0, bounds.width - x)), height: s.height)
-    // Quiet until hovered; gone during a drag.
-    layer?.opacity = app.sidebar.isDragging ? 0 : 1
+    // Quiet until hovered (or lit); with Classic sidebar on, gone during a drag.
+    layer?.opacity = shown.classicSidebar && shown.dragging ? 0 : 1
     chip.opacity = 1
-    for l in [plus, label.layer].compactMap({ $0 }) { l.opacity = hovering ? 1 : 0.8 }
+    for l in [plus, label.layer].compactMap({ $0 }) { l.opacity = on ? 1 : 0.8 }
   }
 
   private func setHover(_ on: Bool) {
@@ -285,7 +330,7 @@ final class TwinCreatePageRow: NSView {
   override func mouseExited(with event: NSEvent) { setHover(false) }
   override func mouseDown(with event: NSEvent) {}
   override func mouseUp(with event: NSEvent) {
-    guard !hasFreshNewPage, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    guard !isHiddenForFreshPage, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     app.actions.newPage(inSide: inSide)
   }
 }

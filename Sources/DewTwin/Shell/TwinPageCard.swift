@@ -714,3 +714,7 @@ final class TwinPoppedOutPlaceholder: NSView {
     if fullscreen { app.runtime.browser(for: tab)?.exitFullscreen() } else { app.effects.returnFromMiniWindow(tab) }
   }
 }
+
+/// The floating sidebar shows over a page card: no tooltip of its controls through the panel (RootView's
+/// `dewToolTipUnderPanel` on `PaneCard` and `SidePaneCard`).
+extension TwinPageCard: TwinToolTipUnderPanel {}

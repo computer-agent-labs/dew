@@ -32,7 +32,8 @@ enum HindsightKeptPanel {
     private let box = NSView()
     private let scroll = NSScrollView()
     private let text = NSTextView()
-    private let note = TwinLabel(labelWithString: "Only this Mac has it.")
+    /// What happens to what it kept (`HindsightExtras.keptNote`), wrapping in the room the buttons leave.
+    private let note = TwinWrapLabel(wrappingLabelWithString: AppExtras.hindsight?.keptNote ?? "Kept on this Mac.")
     private let forgetButton = NSButton(title: "Forget this page", target: nil, action: nil)
     private let closeButton = NSButton(title: "Close", target: nil, action: nil)
     private let forget: () -> Void
@@ -108,14 +109,16 @@ enum HindsightKeptPanel {
         y += wh + 10
       }
       let fs = forgetButton.fittingSize, cs = closeButton.fittingSize
-      let rowHeight = max(fs.height, cs.height, ceil(note.intrinsicContentSize.height))
+      // The HStack's 8 pt between the note, the buttons and each other.
+      let noteWidth = max(0, width - cs.width - 8 - fs.width - 8)
+      let nh = ceil(note.sizeThatFits(NSSize(width: noteWidth + 4, height: .greatestFiniteMagnitude)).height)
+      let rowHeight = max(fs.height, cs.height, nh)
       let rowTop = bounds.height - 16 - rowHeight
       box.frame = CGRect(x: 16, y: y, width: width, height: max(0, rowTop - 10 - y))
       scroll.frame = box.bounds.insetBy(dx: 10, dy: 10)
       text.frame = CGRect(x: 0, y: 0, width: scroll.contentSize.width, height: max(scroll.contentSize.height, text.frame.height))
       text.sizeToFit()
-      let nh = ceil(note.intrinsicContentSize.height)
-      note.frame = CGRect(x: 16 - 2, y: rowTop + (rowHeight - nh) / 2, width: note.intrinsicContentSize.width, height: nh)
+      note.frame = CGRect(x: 16 - 2, y: rowTop + (rowHeight - nh) / 2, width: noteWidth + 4, height: nh)
       closeButton.frame = CGRect(x: bounds.width - 16 - cs.width, y: rowTop + (rowHeight - cs.height) / 2, width: cs.width, height: cs.height)
       forgetButton.frame = CGRect(x: closeButton.frame.minX - 8 - fs.width, y: rowTop + (rowHeight - fs.height) / 2, width: fs.width, height: fs.height)
     }

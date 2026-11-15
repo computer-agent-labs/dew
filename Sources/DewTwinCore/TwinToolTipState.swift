@@ -60,6 +60,12 @@ public final class TwinToolTipState {
   /// The control is gone.
   public func end() { session.end() }
 
+  /// Why the last tooltip refused to show or went (`DewToolTipCenter.lastRefusal`, which the E2E tests print).
+  public static func refuse(_ why: String) { DewToolTipCenter.shared.lastRefusal = why }
+
+  /// Hidden-desktop test runs (`--e2e-background`): other windows aren't asked what's over a control (`DewToolTipAnchor`).
+  public static var hiddenDesktopTest: Bool { DewToolTipCenter.hiddenDesktopTest }
+
   // The centre's bubble handling.
   public static func fadeOut(_ window: NSWindow) { DewToolTipCenter.shared.fadeOut(window) }
   public static func flushFading() { DewToolTipCenter.shared.flushFading() }

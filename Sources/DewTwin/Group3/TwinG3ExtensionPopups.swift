@@ -477,11 +477,13 @@ final class TwinExtensionRequestPrompt: TwinExtensionIconCard {
       : TwinPermissionRows(rows: permissions ? TwinExtensionPromptRows.rows(request.lines)
                                              : request.lines.map { PromptCopy.Row(icon: "puzzlepiece.extension", label: $0) },
                            remember: false, note: nil)
+    // An import's "asks for more" (not installed yet) brings its icon and its own line.
     super.init(card: { icon in
       TwinPromptCard(app: app, title: permissions ? "\(name) asks for more" : "Remove \(name)?", iconSpec: icon,
-                     text: permissions ? (request.lines.isEmpty ? "It asks for new permissions." : "It asks to:") : "It's removed from every workspace.",
+                     text: request.message ?? (permissions ? (request.lines.isEmpty ? "It asks for new permissions." : "It asks to:")
+                                                           : "It's removed from every workspace."),
                      buttons: buttons, content: rows, contentSpacing: request.lines.isEmpty ? nil : 12, identifier: "modal.extensionRequest")
-    }, picture: request.extensionID.flatMap { system.icon($0) })
+    }, picture: request.iconFile.flatMap { NSImage(contentsOf: $0) } ?? request.extensionID.flatMap { system.icon($0) })
     E2EViewFramesTwin.tag(self, "extension.requestPrompt")
   }
 

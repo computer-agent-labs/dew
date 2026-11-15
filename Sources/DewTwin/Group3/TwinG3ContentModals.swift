@@ -85,6 +85,9 @@ enum TwinAgentText {
 
   /// What "this session" is for this caller (`AgentIdentity.SessionKind`).
   static func sessionText(_ agent: AgentIdentity) -> String {
+    // What `signerText` says first: until it's reopened it can only be allowed once.
+    if agent.isUpdatedApp { return "Until then Dew can only allow it once." }
+    if agent.sessionIsShortcutRun && agent.sessionKind != .none { return "A session lasts for this run of the shortcut." }
     switch (agent.sessionKind, agent.kind) {
     case (.own, _): return "A session lasts until \(agent.name) quits."
     case (.started, .app): return "A session lasts until that \(agent.name) window or tab closes."
@@ -93,7 +96,28 @@ enum TwinAgentText {
     }
   }
 
+  /// For an app that isn't signed, or only ad hoc, whose name is only what its Info.plist says: that it isn't signed.
+  /// For an updated app: why it's allowed only once, and where it is. Nil for a developer's app, macOS's own and agents.
+  static func signerText(_ agent: AgentIdentity) -> String? {
+    if agent.isUpdatedApp, let place = agent.place {
+      return "\(agent.name) was updated since it opened, so Dew can't check who made it: \(place). Reopen it to allow it for longer."
+    }
+    return agent.isUnsignedApp ? "Not signed." : nil
+  }
+
+  /// The card's text: what `signerText` says first, on a line of its own, then what the answer allows.
   static func text(_ question: AgentQuestion, everySite: Bool = false) -> String {
+    let allows = allowsText(question, everySite: everySite)
+    guard let signer = signerText(question.agent) else { return allows }
+    // The card's text is markdown (`TwinPromptCard.markdown`): a path's `_` or `*` is shown as typed.
+    let plain = signer.reduce(into: "") { text, character in
+      if "\\`*_[]<>#~".contains(character) { text.append("\\") }
+      text.append(character)
+    }
+    return plain + "\n\n" + allows
+  }
+
+  static func allowsText(_ question: AgentQuestion, everySite: Bool) -> String {
     if question.kind == .workspace {
       return "It could open **any site** in this workspace, signed in as you, and read and change those pages. "
         + "Your other workspaces stay out of its reach. " + sessionText(question.agent)

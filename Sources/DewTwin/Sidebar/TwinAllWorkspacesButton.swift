@@ -1,0 +1,118 @@
+import AppKit
+import DewCore
+
+/// The All workspaces tile (Sidebar/SidebarView.swift's `AllWorkspacesButton`, in AppKit): the workspace column's last
+/// tile, or (`compact`, the workspace row's size: its tiles' 28 pt cell) the sidebar's bottom-left corner with the workspace
+/// row on. A click opens the Workspaces sheet (`showAllWorkspaces`). Quiet at rest as "+" is (the box at 50 %); on the
+/// frame's hover chip under the pointer (not during a drag) and while the sheet is up in this window (the key one), the
+/// box at full ink with its lid up (`TwinClutterBoxGlyph`, 20 pt compact, else 22). The press bounce of a workspace tile,
+/// the pointing hand, "All workspaces" with its keys in a tooltip on its right.
+@MainActor
+final class TwinAllWorkspacesButton: NSView {
+  private let app: AppState
+  let compact: Bool
+  private let chip = TwinStillShapeLayer()
+  private let glyph = TwinClutterBoxGlyph()
+  private var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
+  private var tracking: NSTrackingArea?
+  private let press = TwinPress.workspace
+  private var tip: TwinToolTip?
+  private var observation: TwinObservation?
+
+  /// What it shows, read under observation (never in `layout`).
+  private struct Shown: Equatable {
+    /// The Workspaces sheet is up in this window.
+    var isOpen = false
+    var dragging = false
+    var frameHighlight: NSColor = .clear
+  }
+  private var shown = Shown()
+
+  /// Its square: the row's 28 pt cell (`compact`), else a workspace tile's 38 pt.
+  var side: CGFloat { compact ? WorkspaceRowSlots.cell : Metrics.workspaceTileSize }
+
+  init(app: AppState, compact: Bool) {
+    self.app = app
+    self.compact = compact
+    super.init(frame: .zero)
+    wantsLayer = true
+    chip.actions = ["path": NSNull(), "fillColor": NSNull(), "opacity": NSNull()]
+    layer?.addSublayer(chip)
+    layer?.addSublayer(glyph.layer)
+    setAccessibilityRole(.button)
+    setAccessibilityElement(true)
+    setAccessibilityLabel("All workspaces")
+    TwinPointer.button(self)
+    tip = TwinToolTip(on: self, app: app, side: .trailing) { [weak self] in
+      guard let self else { return [] }
+      return [DewToolTip("All workspaces", shortcut: self.app.keycaps(.showAllWorkspaces))]
+    }
+    observation = TwinObservation(value: { [weak self] in self?.read() ?? Shown() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.shown = self.read()
+      self.needsLayout = true
+    })
+    shown = read()
+    E2EViewFramesTwin.tag(self, "sidebar.allWorkspaces")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  private func read() -> Shown {
+    // Lit in the window the sheet is up in (the key one), not in every window's sidebar.
+    Shown(isOpen: app.isKeyWindow && app.commandSystem?.env.modals.modal == .workspaceOverview,
+          dragging: app.sidebar.isDragging,
+          frameHighlight: app.palette.frameHighlight)
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let lit = (hovering && !shown.dragging) || shown.isOpen
+    chip.frame = bounds
+    chip.path = TwinShapes.continuous(bounds, radius: compact ? WorkspaceRowSlots.cellRadius : 10)
+    chip.fillColor = shown.frameHighlight.cgColor(in: appearance)
+    chip.opacity = lit ? 1 : 0
+    // A box stuffed with pages, its lid up on the pile: lit, the lid lifts and the pages hop.
+    let size: CGFloat = compact ? 20 : 22
+    glyph.place(CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size),
+                color: .secondaryLabelColor, appearance: appearance)
+    glyph.layer.opacity = lit ? 1 : 0.5
+    glyph.set(open: lit)
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tracking { removeTrackingArea(tracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+    addTrackingArea(area)
+    tracking = area
+  }
+
+  override func mouseEntered(with event: NSEvent) { hovering = true }
+  override func mouseExited(with event: NSEvent) { hovering = false }
+
+  /// Not hovered any more (its sidebar hid under the pointer: a hidden view's area gets no exit).
+  func resetHover() { hovering = false }
+
+  override func mouseDown(with event: NSEvent) { press.down(self) }
+  override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
+  override func mouseUp(with event: NSEvent) {
+    press.up(self)
+    guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    app.commandSystem?.env.run(.showAllWorkspaces)
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    app.commandSystem?.env.run(.showAllWorkspaces)
+    return true
+  }
+}
