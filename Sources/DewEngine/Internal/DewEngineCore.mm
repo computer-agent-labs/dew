@@ -2808,15 +2808,15 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
   if (dew::QuitFixedWaits()) {
     return waited >= dew::kQuitSettleMs;
   }
+  if (_settleRoundTrips >= dew::kQuitSettleRoundTrips && dew::PumpQueueLooksEmpty()) {
+    dew::Log("shutdown: settled %.0f ms after the last browser and window went", waited);
+    dew::QuitMark("engine.settled");
+    return YES;
+  }
   if (waited >= dew::kQuitSettleMs) {
     dew::Log("shutdown: settle wait reached its %.0f ms limit (%d of %d IO round trips back, UI queue %s)", dew::kQuitSettleMs,
             _settleRoundTrips, dew::kQuitSettleRoundTrips, dew::PumpQueueLooksEmpty() ? "empty" : "busy");
     dew::QuitMark("engine.settleLimit");
-    return YES;
-  }
-  if (_settleRoundTrips >= dew::kQuitSettleRoundTrips && dew::PumpQueueLooksEmpty()) {
-    dew::Log("shutdown: settled %.0f ms after the last browser and window went", waited);
-    dew::QuitMark("engine.settled");
     return YES;
   }
   return NO;
