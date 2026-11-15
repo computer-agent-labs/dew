@@ -2355,6 +2355,8 @@ extension TwinLazySearch {
     private var tracking: NSTrackingArea?
     /// How its hover changes (nil: at once).
     var hoverMotion: Animation?
+    /// The hover as last styled: only a change of it eases (today's `value: hoveringRemove`), never a theme switch.
+    private var shownHover: Bool?
     /// Its tooltip (`dewToolTip(text, shortcut:, side:)`), made as the pointer first comes.
     private var tipRows: [DewToolTip] = []
     private var tipSide: DewToolTipSide = .below
@@ -2420,7 +2422,10 @@ extension TwinLazySearch {
         fill = NSColor.labelColor.opacity(hovering ? 0.08 : 0)
         ink = NSColor.secondaryLabelColor.opacity(hovering ? 1 : 0.8)
       }
-      TwinLayerMotion.replace(layer!, "backgroundColor", to: fill?.cgColor(in: appearance) ?? NSColor.clear.cgColor, animation: AnimationPolicy.app(hoverMotion))
+      let hoverChanged = shownHover.map { $0 != hovering } ?? false
+      shownHover = hovering
+      TwinLayerMotion.replace(layer!, "backgroundColor", to: fill?.cgColor(in: appearance) ?? NSColor.clear.cgColor,
+                              animation: hoverChanged ? AnimationPolicy.app(hoverMotion) : nil)
       label.setIfChanged(text(color: ink))
       setAccessibilityLabel(title)
       needsLayout = true
