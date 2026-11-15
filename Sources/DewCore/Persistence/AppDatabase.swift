@@ -224,7 +224,7 @@ public struct AppDatabase: Sendable {
       // left. The folder takes it here, so it isn't sent back as unlocked with the folder's next change. Only that
       // field (not the records applied again, `applyLearnedRecords`): what the first launch puts right in the folders
       // (`LockedSection.repair`) stays this Mac's change, and goes to the others.
-      for row in try Row.fetchAll(db, sql: "SELECT key, base FROM liveRecord WHERE key LIKE 'folder/%' AND base IS NOT NULL") {
+      for row in try Row.fetchAll(db, sql: lockedSectionRecordsSQL) {
         let key: String = row["key"]
         guard let base: String = row["base"], let json = try? JSONSerialization.jsonObject(with: Data(base.utf8)) as? [String: Any],
               json["deletedAt"] == nil || json["deletedAt"] is NSNull,
@@ -261,6 +261,11 @@ public struct AppDatabase: Sendable {
     }
     return m
   }
+
+  /// `v10-locked-section`'s folder records: a range of the key's index (`folder/` up to `folder0`, the character after
+  /// "/"), so it reads those rows only, not every live record as `LIKE 'folder/%'` did (thousands on a large profile,
+  /// most of `v10`'s time). Keys are `LiveRecordKey.string`, always lowercase `folder/<id>`.
+  static let lockedSectionRecordsSQL = "SELECT key, base FROM liveRecord WHERE key >= 'folder/' AND key < 'folder0' AND base IS NOT NULL"
 
   /// Live sync records of a kind an earlier build didn't know (it took them in and left them, with nothing to apply them
   /// to) are applied with the next sync, now that they mean something here, rather than taken for ones deleted on this

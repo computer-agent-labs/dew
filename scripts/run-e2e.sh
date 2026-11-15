@@ -27,6 +27,9 @@
 #   DEW_E2E_DEW_API=URL  the Dew server the app signs in to instead of the mock (the `sync-convex` runs)
 #   DEW_E2E_APP_ENV="A=1 B=2"  the app's environment (e.g. DEW_ENGINE_EXTENSION_BROAD_VOTER=1 for an A/B arm)
 #   DEW_E2E_AS_LAUNCHED=1  speed runs: no keep-showing switches and no probe extension, as a person's launch
+#   DEW_E2E_SCRATCH_ROOT=DIR  make the run's scratch folder and throwaway profile inside DIR (default /tmp). DIR is an
+#                   absolute path to an existing folder. A job runner passes its own folder, so it can remove exactly
+#                   the folders this script made (the app's own temp files are outside it).
 # Exit: 0 pass · 1 test failures · 2 usage/build error · 3 only ENV-BLOCKED problems · 4 app crash/timeout
 set -u
 setopt no_nomatch
@@ -257,6 +260,10 @@ if (( ${#PHASE_ARGS} )); then
   exit $?
 fi
 
+# Where this run's scratch goes; checked before anything is made.
+SCRATCH="${DEW_E2E_SCRATCH_ROOT:-/tmp}"
+[[ "$SCRATCH" == /* && -d "$SCRATCH" && -w "$SCRATCH" && -x "$SCRATCH" ]] || { print -u2 -- "DEW_E2E_SCRATCH_ROOT: not an absolute path to a writable folder: $SCRATCH"; exit 2; }
+SCRATCH="${SCRATCH:a}"   # no doubled or trailing slashes: the app and the process check compare the profile path as text
 TS="$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$ROOT/artifacts/e2e"
 # Runs can start in the same second: background runs go side by side, from one checkout too.
@@ -265,8 +272,8 @@ for n in {2..100}; do
   mkdir "$DEST" 2>/dev/null && break
   DEST="$ROOT/artifacts/e2e/$TS-$n"
 done
-WORK="$(mktemp -d /tmp/dew-e2e-$TS-XXXX)"
-PROFILE="$(mktemp -d /tmp/dew-e2e-profile-$TS-XXXX)"
+WORK="$(mktemp -d "$SCRATCH/dew-e2e-$TS-XXXX")" || exit 2
+PROFILE="$(mktemp -d "$SCRATCH/dew-e2e-profile-$TS-XXXX")" || exit 2
 
 # ---- real-profile mode: a private clone of the source profile + its preferences suite ----
 suite_for() { print -r -- "com.dewbrowser.macos.profile.$(print -rn -- "$1" | shasum -a 256 | cut -c1-24)" }
@@ -274,7 +281,7 @@ FX_PID=""
 cleanup() {
   [[ -n "$FX_PID" ]] && kill "$FX_PID" 2>/dev/null
   if (( ! KEEP )); then
-    for p in "$PROFILE" "/private$PROFILE"; do
+    for p in "${PROFILE#/private}" "/private${PROFILE#/private}"; do
       defaults delete "$(suite_for "$p")" >/dev/null 2>&1
       rm -f "$HOME/Library/Preferences/$(suite_for "$p").plist"
     done
@@ -288,9 +295,9 @@ if [[ -n "$SOURCE_PROFILE" ]]; then
   [[ -f "$SOURCE_PROFILE/Dew.sqlite" ]] || { log "--profile: no Dew.sqlite in $SOURCE_PROFILE"; exit 2; }
   pgrep -f -- "--user-data-dir=$SOURCE_PROFILE" >/dev/null && { log "--profile: the source profile is open in an app; quit it first"; exit 2; }
   rmdir "$PROFILE"
-  PROFILE="$(mktemp -d /tmp/dew-e2e-real-$TS-XXXX)" && chmod 700 "$PROFILE" || exit 2
+  PROFILE="$(mktemp -d "$SCRATCH/dew-e2e-real-$TS-XXXX")" && chmod 700 "$PROFILE" || exit 2
   cp -cR "$SOURCE_PROFILE/." "$PROFILE/" || { log "--profile: clone failed"; rm -rf "$PROFILE"; exit 2; }
-  for p in "$PROFILE" "/private$PROFILE"; do
+  for p in "${PROFILE#/private}" "/private${PROFILE#/private}"; do
     defaults export "$(suite_for "$SOURCE_PROFILE")" - 2>/dev/null | defaults import "$(suite_for "$p")" - 2>/dev/null
   done
   log "real profile: private clone of $(basename "$SOURCE_PROFILE") (deleted afterwards)"
