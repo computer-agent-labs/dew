@@ -182,6 +182,16 @@ final class TwinCreatePageRow: NSView {
   private var tracking: NSTrackingArea?
   private var observation: TwinObservation?
   private var hoverTip: TwinToolTip?
+  /// The workspace whose list it's in when that isn't the one shown (a swipe's neighbour preview,
+  /// `CreatePageButtonView.workspace`): its label is that workspace's.
+  weak var workspace: Workspace? {
+    didSet {
+      guard workspace !== oldValue else { return }
+      observeState()
+      readState()
+    }
+  }
+  private var shownWorkspace: Workspace? { workspace ?? app.currentWorkspace }
 
   init(app: AppState, section: TabListSection?) {
     let launchTally = TwinLaunchTally.begin()
@@ -205,6 +215,12 @@ final class TwinCreatePageRow: NSView {
       let keys = self.app.keycaps(self.inSide ? .newPageInSide : .newPage)
       return keys.isEmpty ? [] : [DewToolTip("or just use", shortcut: keys)]
     }
+    observeState()
+    readState()
+  }
+
+  private func observeState() {
+    observation?.cancel()
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.hasFreshNewPage
@@ -212,14 +228,14 @@ final class TwinCreatePageRow: NSView {
       _ = self.app.palette.accent
       _ = self.app.palette.accentAlt
       _ = self.app.preferences.lockedSectionEnabled
-      _ = self.app.currentWorkspace?.secondaryTabs.isEmpty
+      _ = self.app.currentWorkspace
+      _ = self.shownWorkspace?.secondaryTabs.isEmpty
       _ = self.app.sidebar.tabDrag?.hoveredTarget
       _ = self.app.sidebar.tabDrag?.draggedPosition
     }, changed: { [weak self] _ in
       self?.readState()
       self?.needsLayout = true
     })
-    readState()
   }
 
   @available(*, unavailable)
@@ -234,7 +250,7 @@ final class TwinCreatePageRow: NSView {
   }
 
   private var inSide: Bool { section == .side }
-  private var hasFreshNewPage: Bool { app.currentWorkspace?.holdsFreshNewPage(inSide: inSide) ?? false }
+  private var hasFreshNewPage: Bool { shownWorkspace?.holdsFreshNewPage(inSide: inSide) ?? false }
 
   /// What layout shows, read in `readState` (never in `layout`).
   private struct Shown: Equatable {
@@ -260,7 +276,7 @@ final class TwinCreatePageRow: NSView {
   private func readState() {
     let drag = app.sidebar.tabDrag
     let now = Shown(classicSidebar: !app.preferences.lockedSectionEnabled,
-                    hasSidePages: app.currentWorkspace?.secondaryTabs.isEmpty == false,
+                    hasSidePages: shownWorkspace?.secondaryTabs.isEmpty == false,
                     lit: section.map { drag?.hoveredTarget == .createPage($0) && drag?.draggedPosition == nil } ?? false,
                     dragging: app.sidebar.isDragging, freshPage: hasFreshNewPage)
     guard now != shown else { return }

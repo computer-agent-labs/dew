@@ -428,6 +428,8 @@ final class TwinWorkspaceColumnPreview: NSView {
         view = ActionsPreviewRow(app: app, workspace: workspace, atTop: index == 0)
       } else {
         view = Self.content(for: row, atTop: index == 0, app: app)?.view(reusing: nil) ?? NSView()
+        // Its New Page button reads this workspace's sections, not the shown one's (`CreatePageButtonView.workspace`).
+        (view as? TwinCreatePageRow)?.workspace = workspace
       }
       view.setAccessibilityElement(false)
       addSubview(view)
