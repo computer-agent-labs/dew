@@ -306,7 +306,8 @@ struct TabRowView: View {
   /// The load's progress is read by the fill alone (`TabRowLoadFill`), and only while the fill shows it (the highlighted
   /// row): a progress step redraws and springs that one shape, not the whole row, and a loading row that isn't
   /// highlighted does nothing on a step. The row redraws when the fill starts or stops showing the load (its state), as
-  /// before. `DEW_LOADING_SPRING_EVERY_TICK=1`: the row reads the progress itself and springs on every step, as before.
+  /// before. `DEW_LOADING_SPRING_EVERY_TICK=1` (or `true`, `yes`): the row reads the progress itself and springs on every
+  /// step, as before.
   private var background: some View {
     GeometryReader { proxy in
       let _ = TabRowCounters.noteBackground(tab.id)
@@ -344,7 +345,10 @@ struct TabRowView: View {
   /// `acceleratedGrowth`: (x² + 0.3) / 1.3 — starts at 23 %, reaches 100 % when loaded.
   static func acceleratedGrowth(_ x: CGFloat) -> CGFloat { (x * x + 0.3) / 1.3 }
 
-  static let loadingSpringEveryTick = ProcessInfo.processInfo.environment["DEW_LOADING_SPRING_EVERY_TICK"] != nil
+  static let loadingSpringEveryTick: Bool = {
+    let env = ProcessInfo.processInfo.environment["DEW_LOADING_SPRING_EVERY_TICK"]?.lowercased()
+    return env == "1" || env == "true" || env == "yes"
+  }()
 
   // MARK: Icon slot (tabIconView)
 
