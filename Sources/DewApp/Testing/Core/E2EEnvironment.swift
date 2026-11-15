@@ -25,6 +25,8 @@ final class E2EEnvironment {
     var startNs: UInt64
     var endNs: UInt64?
     var frontmost: String
+    /// The app was frontmost again when sampled: whoever took the front gave it back before the check.
+    var ownApp = false
   }
 
   init() {
@@ -50,7 +52,10 @@ final class E2EEnvironment {
       MainActor.assumeIsolated {
         let front = self.frontmostAppDescription
         self.focusLosses.append((when, front))
-        if self.focusIntervals.indices.contains(index) { self.focusIntervals[index].frontmost = front }
+        if self.focusIntervals.indices.contains(index) {
+          self.focusIntervals[index].frontmost = front
+          self.focusIntervals[index].ownApp = NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+        }
       }
     }
   }

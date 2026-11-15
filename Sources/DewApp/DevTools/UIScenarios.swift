@@ -243,7 +243,7 @@ enum UIScenarios {
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
       wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag,
-      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit
+      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -860,7 +860,7 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(900))
       case .listmodal:
         app.commandSystem?.env.modals.present(.changePreferredColorScheme)
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported:
         // Shelves: empty; filled, Unsorted's pages at all three ages; the picker on a saved page;
         // Open on a shelf of 64 pages asking first.
         guard let env = app.commandSystem?.env else { return }
@@ -869,7 +869,11 @@ enum UIScenarios {
           app.preferences.colorScheme = .dark
           app.updatePalette()
         }
-        if self != .shelvesempty { DemoContent.seedShelves(app: app) }
+        if self == .shelvesimported {
+          DemoContent.seedImportedShelves(app: app)
+        } else if self != .shelvesempty {
+          DemoContent.seedShelves(app: app)
+        }
         switch self {
         case .shelvesstarlead:
           // `*` typed: the Bookmarks row first, with the tab key.
@@ -1610,7 +1614,7 @@ enum UIScenarios {
         app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported:
         while app.modals.current != nil { app.modals.dismiss() }
         if self == .shelfopenedfolder, let ws = app.currentWorkspace, let folder = ws.folders.first(where: { $0.name == "Recipes" }) {
           for page in FolderLayout.pages(in: folder) { ws.removeFromTabs(page) }
@@ -1759,6 +1763,53 @@ enum DemoContent {
     for i in 1...64 {
       library.placePage(url: URL(string: "https://en.wikipedia.org/wiki/Special:Random?n=\(i)")!, title: "Wikipedia article \(i)", in: reads.id, at: now)
     }
+  }
+
+  /// Shelves as a Chrome import makes them: a bookmarks bar with loose pages and folders two levels deep, and
+  /// other bookmarks with a folder and loose pages, dated over the past years.
+  static func seedImportedShelves(app: AppState) {
+    let now = Date()
+    func page(_ title: String, _ url: String, daysAgo: Double) -> ImportedBookmarkNode {
+      .bookmark(title: title, url: url, added: now - daysAgo * 86_400)
+    }
+    let bar: [ImportedBookmarkNode] = [
+      page("Gmail", "https://mail.google.com/", daysAgo: 1_400),
+      page("Calendar", "https://calendar.google.com/", daysAgo: 1_390),
+      page("GitHub", "https://github.com/", daysAgo: 1_200),
+      .folder(title: "Work", children: [
+        page("Linear", "https://linear.app/", daysAgo: 400),
+        page("Figma", "https://www.figma.com/files/recent", daysAgo: 380),
+        .folder(title: "Docs", children: [
+          page("Swift.org – Documentation", "https://www.swift.org/documentation/", daysAgo: 300),
+          page("SwiftUI | Apple Developer Documentation", "https://developer.apple.com/documentation/swiftui", daysAgo: 290),
+          page("MDN Web Docs", "https://developer.mozilla.org/en-US/", daysAgo: 600),
+        ]),
+        .folder(title: "Design", children: [
+          page("Human Interface Guidelines", "https://developer.apple.com/design/human-interface-guidelines/", daysAgo: 500),
+          page("Refactoring UI", "https://www.refactoringui.com/", daysAgo: 700),
+        ]),
+      ]),
+      .folder(title: "Reading", children: [
+        page("Quanta Magazine", "https://www.quantamagazine.org/", daysAgo: 90),
+        page("Ars Technica", "https://arstechnica.com/", daysAgo: 200),
+        page("The Atlantic", "https://www.theatlantic.com/", daysAgo: 220),
+      ]),
+    ]
+    let other: [ImportedBookmarkNode] = [
+      .folder(title: "Travel", children: [
+        page("Lisbon – Wikivoyage", "https://en.wikivoyage.org/wiki/Lisbon", daysAgo: 800),
+        page("Rome2Rio", "https://www.rome2rio.com/", daysAgo: 810),
+        .folder(title: "Japan", children: [
+          page("Japan Guide", "https://www.japan-guide.com/", daysAgo: 950),
+          page("JR Pass", "https://www.jrpass.com/", daysAgo: 940),
+        ]),
+      ]),
+      page("Wirecutter", "https://www.nytimes.com/wirecutter/", daysAgo: 1_000),
+      page("Hacker News", "https://news.ycombinator.com/", daysAgo: 1_100),
+    ]
+    guard let database = try? AppDatabase.inMemory() else { return }
+    BrowserImportApplier(library: app.library, database: database)
+      .shelveBookmarks(ImportedBookmarks(bar: bar, other: other), source: "chrome", now: now)
   }
 
   private static func folder(_ title: String, in parent: String, library: BrowserLibrary, at date: Date) -> ShelfItem {

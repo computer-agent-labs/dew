@@ -228,7 +228,10 @@ extension DewCommands {
     // Reading what's open drives nothing, so it goes on while an agent question is open. Scrolling presses nothing.
     if verb != nil, verb != "state" { try requireNoAgentQuestion() }
     if verb != nil, verb != "state", verb != "scroll" { try requireNoPermissionQuestion() }
-    if ["click", "press", "pick", "type", "key"].contains(verb ?? "") { try requireNoPause() }
+    if ["click", "press", "pick", "type", "key"].contains(verb ?? "") {
+      try requireNoPause()
+      try requireNoSetupPreview()
+    }
     switch verb {
     case nil, "state": return try uiState()
     case "click", "press":
@@ -259,6 +262,15 @@ extension DewCommands {
     guard !presence.pauses.isEmpty else { return }
     throw Failure("the person is using a page an agent was acting on, so Dew's own UI takes no clicks, typing or keys from dew "
                   + "until they hand it back. Page commands wait for it", code: AgentExit.asking)
+  }
+
+  /// Set Up with Dew's preview is the person's (Apply, Change…, ⌘↩): while it's up in any window, Dew's own UI takes no
+  /// clicks, typing or keys from dew, as `dew dialog` refuses it.
+  func requireNoSetupPreview() throws {
+    let open = (try? app)?.allWindows ?? []
+    if open.contains(where: { if case .setupPreview = $0.modals.current { return true } else { return false } }) {
+      throw setupPreviewIsOpen()
+    }
   }
 
   nonisolated static let uiUsage = "ui [state | click <x,y> | pick <x,y> <item> | scroll <dy> [--at x,y] | type <text> | key <keys>]"

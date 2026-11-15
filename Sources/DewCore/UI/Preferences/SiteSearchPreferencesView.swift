@@ -143,7 +143,7 @@ private struct SiteSearchKeywordRow: View {
         Button { settings.settings.removeSiteSearch(keyword: entry.keyword) } label: {
           Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.dewPlain)
         .dewToolTip("Remove this keyword")
         .accessibilityLabel("Remove “\(entry.keyword)”")
         .accessibilityIdentifier("preferences.siteSearch.remove.\(entry.keyword)")
