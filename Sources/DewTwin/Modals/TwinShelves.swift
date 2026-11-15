@@ -1090,11 +1090,15 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   /// button (the pointing hand over it; the arrow on Unsorted's): it opens the icon picker, and does nothing on Unsorted's
   /// (disabled).
   final class IconChip: NSView {
-    weak var app: AppState?
-    var icon: IconSpec = .symbol(ShelfItem.unsortedIcon) { didSet { if icon != oldValue { needsLayout = true } } }
+    weak var app: AppState? { didSet { if app !== oldValue { observeImage() } } }
+    var icon: IconSpec = .symbol(ShelfItem.unsortedIcon) { didSet { if icon != oldValue { observeImage() } } }
     var isEnabled = true { didSet { setAccessibilityEnabled(isEnabled); if isEnabled != oldValue { TwinPointer.refresh(self) } } }
     var action: (() -> Void)?
     private let glyph = TwinStillLayer()
+    /// The glyph as last drawn (drawn as the icon, its image in the cache, the appearance or the scale
+    /// change; `layout()` only places it), and the image cache's entry for it followed by value.
+    private var drawn: TwinIconGlyph.Drawn?
+    private var imageObservation: TwinObservation?
     override init(frame: NSRect) {
       super.init(frame: frame)
       wantsLayer = true
@@ -1105,26 +1109,48 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
       TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
+      redraw()
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
     override func viewDidChangeEffectiveAppearance() {
       super.viewDidChangeEffectiveAppearance()
+      redraw()
+    }
+    override func viewDidChangeBackingProperties() {
+      super.viewDidChangeBackingProperties()
+      redraw()
+    }
+
+    /// A loaded icon (a page's favicon) is drawn again once the cache has it.
+    private func observeImage() {
+      imageObservation?.cancel()
+      imageObservation = nil
+      let cache = app?.commandSystem?.imageCache
+      if let cache, let url = icon.imageURL {
+        imageObservation = TwinObservation(value: { [weak cache] in cache?.image(for: url, offline: false) },
+                                           changed: { [weak self] _ in self?.redraw() })
+      }
+      redraw()
+    }
+
+    private func redraw() {
+      let appearance = effectiveAppearance
+      let scale = window?.backingScaleFactor ?? 2
+      drawn = TwinIconGlyph.draw(icon, .init(color: nil, fontSize: 15, weight: .medium, size: 18, height: 18),
+                                 cache: app?.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale)
+      if let drawn {
+        glyph.contents = drawn.image
+        glyph.contentsScale = scale
+      }
+      layer?.backgroundColor = NSColor.accentComplement.opacity(0.15).cgColor(in: appearance)
       needsLayout = true
     }
 
     override func layout() {
       super.layout()
-      let appearance = effectiveAppearance
-      let scale = window?.backingScaleFactor ?? 2
-      layer?.backgroundColor = NSColor.accentComplement.opacity(0.15).cgColor(in: appearance)
-      if let drawn = TwinIconGlyph.draw(icon, .init(color: nil, fontSize: 15, weight: .medium, size: 18, height: 18),
-                                        cache: app?.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
-        glyph.contents = drawn.image
-        glyph.contentsScale = scale
-        glyph.frame = drawn.frame.offsetBy(dx: bounds.midX - 9, dy: bounds.midY - 9)
-      }
+      if let drawn { glyph.frame = drawn.frame.offsetBy(dx: bounds.midX - 9, dy: bounds.midY - 9) }
     }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
