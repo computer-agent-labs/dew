@@ -1,9 +1,13 @@
 """The Python that scripts/run-e2e.sh runs must work on Python 3.9: the test Macs have 3.9 and get no other.
 
 Run it with Python 3.9 itself, which is /usr/bin/python3 on a Mac: a newer Python cannot refuse everything that 3.9
-lacks (it still accepts its own f-string forms).   /usr/bin/python3 Tests/E2E/tools/test-e2e-tools-python39.py"""
+lacks (it still accepts its own f-string forms).   /usr/bin/python3 Tests/E2E/tools/test-e2e-tools-python39.py
+
+Covered: the Python files and the inline script that the shell scripts start. Not covered: the small native-messaging
+host the `engine` spec writes to disk itself and the engine starts (E2EContext.echoNativeHost in EngineSuite.swift)."""
 import ast
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
@@ -50,6 +54,50 @@ class RunsOnPython39(unittest.TestCase):
         for name, text in self.sources().items():
             with self.subTest(name):
                 self.assertIsNone(NEWER_THAN_39.search(text))
+
+    def test_no_union_written_with_a_bar(self):
+        # `X | None` in an annotation or in isinstance() parses as Python 3.9 and then fails when 3.9 runs it.
+        for name, text in self.sources().items():
+            tree = ast.parse(text)
+            later = any(isinstance(n, ast.ImportFrom) and n.module == '__future__' and any(a.name == 'annotations' for a in n.names)
+                        for n in tree.body)   # then annotations are never run
+            places = []
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not later:
+                    a = node.args
+                    places += [x.annotation for x in a.posonlyargs + a.args + a.kwonlyargs + [a.vararg, a.kwarg] if x] + [node.returns]
+                elif isinstance(node, ast.AnnAssign) and not later:
+                    places.append(node.annotation)
+                elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'isinstance' and len(node.args) > 1:
+                    places.append(node.args[1])
+            bars = [n.lineno for place in places if place is not None for n in ast.walk(place)
+                    if isinstance(n, ast.BinOp) and isinstance(n.op, ast.BitOr)]
+            with self.subTest(name):
+                self.assertEqual(bars, [], 'a union written with | needs Python 3.10: use Optional or Union')
+
+    @unittest.skipUnless(sys.version_info[:2] == (3, 9), 'asks Python 3.9 itself whether each library name exists: run it with 3.9')
+    def test_every_library_name_exists_on_python39(self):
+        for name, text in self.sources().items():
+            tree = ast.parse(text)
+            bound = {}   # a name an import binds -> the module or class it is on this Python
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for a in node.names:
+                        with self.subTest(name, module=a.name):
+                            module = importlib.import_module(a.name)
+                            bound[a.asname or a.name.split('.')[0]] = module if a.asname else importlib.import_module(a.name.split('.')[0])
+                elif isinstance(node, ast.ImportFrom) and node.module != '__future__':
+                    with self.subTest(name, module=node.module):
+                        module = importlib.import_module(node.module)
+                        for a in node.names:
+                            self.assertTrue(hasattr(module, a.name), '%s.%s does not exist on Python 3.9' % (node.module, a.name))
+                            bound[a.asname or a.name] = getattr(module, a.name, None)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+                    owner = bound.get(node.value.id)
+                    if isinstance(owner, type) or type(owner).__name__ == 'module':
+                        with self.subTest(name, line=node.lineno):
+                            self.assertTrue(hasattr(owner, node.attr), '%s.%s does not exist on Python 3.9' % (node.value.id, node.attr))
 
 
 class BuildManifest(unittest.TestCase):
