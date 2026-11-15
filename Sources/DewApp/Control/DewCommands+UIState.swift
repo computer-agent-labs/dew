@@ -55,7 +55,19 @@ extension DewCommands {
       commandBar: app.commandSystem?.currentLazySearchModel.map { Self.commandBar($0) },
       modal: modal, questions: questionPresenters(app).flatMap(\.stack).map(Self.questionName),
       toasts: app.toasts.visibleToasts.map(\.title), menus: openMenus.map(Self.uiMenu),
-      focus: focus(in: active, app: app))
+      focus: focus(in: active, app: app), layout: layout(app, modals: env.modals))
+  }
+
+  /// The active main window's frames, from the input its `RootView` lays out with, at its content view's size; the
+  /// command modal's card when it shows there (`CommandModalLayer`). None over the sign-in or setup card.
+  func layout(_ app: AppState, modals: ModalCenter) -> DewUIState.Layout? {
+    guard !app.showsWelcomeCard, let view = delegate?.services?.windows.controller(of: app)?.window?.contentView else { return nil }
+    let geo = ShellGeometry(.shell(of: app, windowSize: view.bounds.size))
+    var card: DewUIState.ModalCard?
+    if !app.requiresSignIn, app.isActiveWindow, let modal = modals.modal, CommandModalLayer.showsContent(modals) {
+      card = DewUIState.Layout.modalCard(for: modal, windowSize: geo.input.windowSize, topBarBottom: geo.topBar.maxY)
+    }
+    return DewUIState.Layout(geo, modalCard: card)
   }
 
   /// Where pages' questions show: `app`'s window first (the one `dew` acts on by default), then every other open window

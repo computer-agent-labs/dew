@@ -198,10 +198,17 @@ struct RootView: View {
     return [main, side]
   }
 
-  private func input(size: CGSize) -> ShellGeometry.Input {
+  private func input(size: CGSize) -> ShellGeometry.Input { .shell(of: app, windowSize: size) }
+}
+
+extension ShellGeometry.Input {
+  /// What `RootView` lays the shell out with in a window `windowSize` big; `dew ui state` reads its frames from the
+  /// same (`DewUIState.Layout`).
+  @MainActor
+  static func shell(of app: AppState, windowSize: CGSize) -> ShellGeometry.Input {
     ShellGeometry.Input(
       layout: app.layout,
-      windowSize: size,
+      windowSize: windowSize,
       sidebarWidth: app.sidebar.liveResizeWidth,
       rightPanelWidth: app.rightPanel.showing ? app.rightPanel.width : 0,
       rightPanelOverlay: app.rightPanel.showHover,

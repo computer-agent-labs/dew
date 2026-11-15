@@ -388,4 +388,67 @@ final class DewLogsTests: XCTestCase {
     XCTAssertEqual(DewUIState.sidebar(showing: true, floating: false), "shown")
     XCTAssertEqual(DewUIState.sidebar(showing: false, floating: true), "hidden")
   }
+
+  // MARK: UI state's layout (frames for a runner outside the app)
+
+  private func geometry(docked: Bool, visible: Bool, rightPanel: CGFloat = 0) -> ShellGeometry {
+    ShellGeometry(.init(windowSize: CGSize(width: 1200, height: 800), sidebarWidth: 315, sidebarDocked: docked, sidebarVisible: visible,
+                        rightPanelWidth: rightPanel))
+  }
+
+  func testLayoutGivesTheShellsFramesAndNoText() throws {
+    let geo = geometry(docked: true, visible: true, rightPanel: 400)
+    let layout = DewUIState.Layout(geo)
+    XCTAssertEqual(layout.window, DewUIState.Rect(x: 0, y: 0, width: 1200, height: 800))
+    XCTAssertEqual(layout.sidebar, DewUIState.Rect(geo.sidebar))
+    XCTAssertEqual(layout.sidebar?.width, 315, "the sidebar's width, which a drag of its edge changes")
+    XCTAssertNil(layout.sidebarPanel, "docked: no panel")
+    XCTAssertEqual(layout.mainCard, DewUIState.Rect(geo.mainCard))
+    XCTAssertEqual(layout.sideCard, geo.sideCard.map(DewUIState.Rect.init))
+    XCTAssertEqual(layout.topBar, DewUIState.Rect(x: 0, y: 0, width: 1200, height: Double(ShellGeometry.topBarHeight)))
+    XCTAssertNil(layout.modalCard)
+
+    let state = DewUIState(appActive: true, windows: [], scale: 2, sidebar: "shown", focus: DewUIState.Focus(kind: "none", area: "app"),
+                           layout: layout)
+    let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(state.json.utf8)) as? [String: Any])
+    let json = try XCTUnwrap(object["layout"] as? [String: Any])
+    XCTAssertEqual(Set(json.keys), ["window", "sidebar", "mainCard", "sideCard", "topBar"], "what isn't there is left out")
+    let sidebar = try XCTUnwrap(json["sidebar"] as? [String: Any])
+    XCTAssertEqual(Set(sidebar.keys), ["x", "y", "width", "height"], "frames only")
+    XCTAssertEqual(sidebar["width"] as? Double, 315)
+    XCTAssertEqual(sidebar["y"] as? Double, Double(ShellGeometry.topBarHeight), "under the top bar")
+    XCTAssertEqual(try JSONDecoder().decode(DewUIState.self, from: Data(state.json.utf8)), state, "the JSON reads back the same")
+    XCTAssertTrue(state.text.contains("layout      sidebar 0,48 315×752; top bar 0,0 1200×48; page card "), state.text)
+    XCTAssertTrue(state.text.contains("; side card "), state.text)
+  }
+
+  func testLayoutLeavesOutAHiddenSidebar() {
+    for docked in [true, false] {
+      let layout = DewUIState.Layout(geometry(docked: docked, visible: false))
+      XCTAssertNil(layout.sidebar, "laid out past the window's edge, not shown")
+      XCTAssertNil(layout.sidebarPanel)
+    }
+    let floating = DewUIState.Layout(geometry(docked: false, visible: true))
+    let geo = geometry(docked: false, visible: true)
+    XCTAssertEqual(floating.sidebarPanel, geo.sidebarPanel.map(DewUIState.Rect.init))
+    XCTAssertEqual(floating.sidebar, DewUIState.Rect(geo.floatingSidebarColumn))
+    XCTAssertEqual(floating.mainCard.x, Double(ShellGeometry.margin), "the panel lies over the page card")
+  }
+
+  func testModalCardIsWhereTheCommandLayerPutsIt() {
+    let size = CGSize(width: 1200, height: 800)
+    // The command bar: 822 wide, centred, 26 % down, under the top bar; it sizes its own height.
+    let bar = DewUIState.Layout.modalCard(for: .lazySearch(LazySearchRequest()), windowSize: size, topBarBottom: 48)
+    XCTAssertEqual(bar, DewUIState.ModalCard(x: 189, y: 800 * 0.26 + 48, width: 822, height: nil))
+    // Clamped to a narrower window.
+    let narrow = DewUIState.Layout.modalCard(for: .lazySearch(LazySearchRequest()), windowSize: CGSize(width: 700, height: 800), topBarBottom: 48)
+    XCTAssertEqual(narrow.x, 0)
+    XCTAssertEqual(narrow.width, 700)
+    // A set size both ways.
+    let name = DewUIState.Layout.modalCard(for: .askForName, windowSize: size, topBarBottom: 48)
+    XCTAssertEqual(name, DewUIState.ModalCard(x: 425, y: 800 * 0.30 + 48, width: 350, height: 350))
+    // The spinner: at the very top, not under the top bar, its own size.
+    let spinner = DewUIState.Layout.modalCard(for: .spinner(.syncing), windowSize: size, topBarBottom: 48)
+    XCTAssertEqual(spinner, DewUIState.ModalCard(y: 0))
+  }
 }

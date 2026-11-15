@@ -14,10 +14,13 @@ struct TopBarWindowChrome: NSViewRepresentable {
   var alwaysShowTopBar: Bool
   /// nil: no right-click menu (mini-window headers).
   var setAlwaysShowTopBar: (@MainActor (Bool) -> Void)?
+  /// Its accessibility identifier: what a test or runner outside the app finds the strip by, to drag the window.
+  var identifier = "topbar.dragStrip"
 
   func makeNSView(context: Context) -> TopBarChromeNSView { TopBarChromeNSView() }
 
   func updateNSView(_ view: TopBarChromeNSView, context: Context) {
+    if view.accessibilityIdentifier() != identifier { view.setAccessibilityIdentifier(identifier) }
     view.onHover = onHover
     view.alwaysShowTopBar = alwaysShowTopBar
     view.setAlwaysShowTopBar = setAlwaysShowTopBar
@@ -27,6 +30,11 @@ struct TopBarWindowChrome: NSViewRepresentable {
 final class TopBarChromeNSView: TopBarTrackingNSView {
   var alwaysShowTopBar = true
   var setAlwaysShowTopBar: (@MainActor (Bool) -> Void)?
+
+  /// An accessibility element of its own (a group, with `TopBarWindowChrome.identifier`), so the strip a person drags
+  /// can be found from outside the app. Only what it reports changes: not its hit testing or how it moves the window.
+  override func isAccessibilityElement() -> Bool { true }
+  override func accessibilityRole() -> NSAccessibility.Role? { .group }
 
   override var mouseDownCanMoveWindow: Bool { false }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
