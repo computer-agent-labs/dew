@@ -18,9 +18,9 @@ import DewCore
 /// bar and the page cards), not another view over a list cell's control, the control not hidden. While its bubble is up
 /// it looks five times a second, so a missed exit doesn't keep it beside a control the pointer has left.
 ///
-/// `lane` (`dewToolTipLane`): the bubble keeps clear of that whole view (the player card), and always waits.
-///
-/// Not built yet: a lane on the list's rows (a row's controls keeping clear of the row), markdown titles (`TwinStub`).
+/// Lanes (`dewToolTipLane`): a control inside a row marked with `TwinToolTipLane.mark(_:)` (a page, folder or divider row,
+/// the workspace's title, its actions line), or given its `lane` (the player card), keeps its bubble clear of that
+/// whole row (a page row's lock tip goes past the row, not over its ✓), and always waits its full delay.
 @MainActor
 final class TwinToolTip: NSResponder {
   private weak var host: NSView?
@@ -52,7 +52,8 @@ final class TwinToolTip: NSResponder {
   }
   private var lastShowWhen: Bool?
   /// The view its control sits in whose whole frame the bubble keeps clear of (`dewToolTipLane`: the player card): the
-  /// bubble goes past it, and its tooltip always waits (`DewToolTipSession.alwaysWaits`).
+  /// bubble goes past it, and its tooltip always waits (`DewToolTipSession.alwaysWaits`). Unset: the innermost row
+  /// marked with `TwinToolTipLane.mark(_:)` that the control is in, if any.
   weak var lane: NSView?
   /// While the bubble is up: whether the pointer is still on the control (`watchPointer`). Read once more in `deinit`
   /// (nonisolated), which only stops it.
@@ -192,8 +193,11 @@ final class TwinToolTip: NSResponder {
   /// The control went away or was hidden under the pointer.
   func dismiss() { state.dismiss() }
 
-  /// Inside a lane (`dewToolTipLane`).
-  private var inLane: Bool { lane != nil }
+  /// The lane it's in (`dewToolTipLane`): its own `lane`, else the innermost marked row its control is in.
+  private var shownLane: NSView? { lane ?? TwinToolTipLane.around(host) }
+
+  /// Inside a lane (`dewToolTipLane`): it always waits its full delay (`DewToolTipSession.alwaysWaits`).
+  private var inLane: Bool { shownLane != nil }
 
   /// A control a panel can float over (`dewToolTipUnderPanel`): it, or a view it's in, is marked.
   private var underPanel: Bool {
@@ -245,7 +249,7 @@ final class TwinToolTip: NSResponder {
     let dark = app.map { $0.palette.resolvedColorScheme == .dark } ?? (parent.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
     let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
     let body = TwinToolTipBubble.bodySize(rows, lines: lines, palette: app?.palette, appearance: appearance)
-    let laneRect = lane.flatMap { lane -> CGRect? in
+    let laneRect = shownLane.flatMap { lane -> CGRect? in
       guard lane.window === parent, !lane.isHiddenOrHasHiddenAncestor else { return nil }
       return parent.convertToScreen(lane.convert(lane.bounds, to: nil))
     }
@@ -396,6 +400,29 @@ final class TwinToolTip: NSResponder {
         }
       })
     }
+  }
+}
+
+/// `dewToolTipLane` on a row (`DewToolTipLaneMarker`): the tooltips of the controls inside a marked view keep clear of
+/// its whole frame and always wait. Today's marker is up only while its row has the pointer, and the lane is the
+/// smallest marked frame holding the control's centre; here a control finds its row by going up its own views (the
+/// innermost marked one, itself included), so a row it isn't in is never its lane and no hover is needed. Marked views
+/// are held weakly.
+@MainActor
+enum TwinToolTipLane {
+  private static let marked = NSHashTable<NSView>.weakObjects()
+
+  /// Marks `row` as a lane for the controls inside it. Once, at its creation.
+  static func mark(_ row: NSView) { marked.add(row) }
+
+  /// The innermost marked view `view` is in, `view` itself included.
+  static func around(_ view: NSView?) -> NSView? {
+    var current = view
+    while let candidate = current {
+      if marked.contains(candidate) { return candidate }
+      current = candidate.superview
+    }
+    return nil
   }
 }
 

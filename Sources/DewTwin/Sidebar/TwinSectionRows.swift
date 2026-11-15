@@ -199,6 +199,7 @@ final class TwinCreatePageRow: NSView {
     self.app = app
     self.section = section
     super.init(frame: .zero)
+    TwinToolTipLane.mark(self)  // `CreatePageButtonView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
     wantsLayer = true
     chip.cornerRadius = 10
     chip.cornerCurve = .continuous

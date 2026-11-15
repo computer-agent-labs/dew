@@ -121,6 +121,7 @@ final class TwinTabRow: NSView {
     self.isSubTab = isSubTab
     favicon = TwinFavicon(app: app)
     super.init(frame: .zero)
+    TwinToolTipLane.mark(self)  // `TabRowView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
     pointer = TwinPointer(on: self)
     wantsLayer = true
     layerUsesCoreImageFilters = true
