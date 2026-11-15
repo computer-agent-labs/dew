@@ -77,6 +77,9 @@ final class TwinTabRow: NSView {
   private var miniHovered = false
   private var shownActions: [ObjectIdentifier: Bool] = [:]
   private var lastProgress: Double?
+  /// Whether the fill showed the loading when last laid out (`fillShows` then): a row becoming or leaving the shown page
+  /// takes its new width at once, as today's fill (its spring keyed on the progress, not on whether it shows it).
+  private var lastFillShows: Bool?
   /// The fill took a loading step on its spring since the last layout (`moveLoadFill`).
   private var fillMovedSinceLayout = false
   // MARK: The icon slot's other faces and the collapsed count
@@ -440,6 +443,7 @@ final class TwinTabRow: NSView {
     for work in actionHides.values { work.cancel() }
     actionHides = [:]
     lastProgress = nil
+    lastFillShows = nil
     lastPill = nil
     caretOpen = nil
     titleBrightness = nil
@@ -471,7 +475,7 @@ final class TwinTabRow: NSView {
     // read here and kept (`shown`): `layout()` and what it calls read only that, so a write AppKit's own
     // tracking would see in a layout (the loading's every step) never lays the row out.
     shown = Shown(self)
-    fillProgress = loadFillProgress
+    takeLoadFill(loadFill)
     syncRename()
     // The observations themselves on the next turn: a reused cell gets its page inside the table's layout
     // (`TwinObserveLater`).
@@ -499,11 +503,16 @@ final class TwinTabRow: NSView {
       self.needsLayout = true
     })
     // While a page runs its loading is written about 24 times a second (a DEW_TWIN_COUNTS run on Speedometer):
-    // each step moves the fill on its spring, as the row's layout did, without laying the row out.
-    progressObservation = TwinObservation(value: { [weak self] in self?.loadFillProgress }, changed: { [weak self] _ in
+    // each step moves the fill on its spring, as the row's layout did, without laying the row out (today's
+    // `TabRowLoadFill`). `DEW_LOADING_SPRING_EVERY_TICK=1`: each step lays the row out, as before.
+    progressObservation = TwinObservation(value: { [weak self] in self?.loadFill }, changed: { [weak self] _ in
       guard let self else { return }
-      self.fillProgress = self.loadFillProgress
-      self.moveLoadFill()
+      self.takeLoadFill(self.loadFill)
+      if TabRowView.loadingSpringEveryTick {
+        self.needsLayout = true
+      } else {
+        self.moveLoadFill()
+      }
     })
     // Anything that changed since the row read it (in the turn it was handed its page).
     let now = Shown(self)
@@ -512,9 +521,9 @@ final class TwinTabRow: NSView {
       syncRename()
       needsLayout = true
     }
-    let progress = loadFillProgress
-    if progress != fillProgress {
-      fillProgress = progress
+    let fill = loadFill
+    if fill != LoadFill(progress: fillProgress, shows: fillShows) {
+      takeLoadFill(fill)
       moveLoadFill()
     }
   }
@@ -527,11 +536,25 @@ final class TwinTabRow: NSView {
     }
   }
 
-  /// How far the load fill reaches: the shown page's `displayedLoadProgress`, all the way for any other row or a dew://
-  /// page. Read in its observation only; layout reads `fillProgress`.
-  private var loadFillProgress: Double { isHighlighted && !tab.isNativePage ? tab.liveState.displayedLoadProgress : 1 }
-  /// `loadFillProgress` as last read (its observation keeps it).
+  /// How far the load fill reaches (`TabRowLoadFill`): the shown page's `displayedLoadProgress`, all the way for any other
+  /// row or a dew:// page; and whether it shows the loading (`showsProgress`). Read in its observation only; layout reads
+  /// `fillProgress` / `fillShows`. A row that isn't the shown page doesn't read the loading: its fill is full whatever the
+  /// step (today's fill reads it and redraws, full; nothing it draws changes).
+  private struct LoadFill: Equatable {
+    var progress: Double
+    var shows: Bool
+  }
+  private var loadFill: LoadFill {
+    let shows = isHighlighted && !tab.isNativePage
+    return LoadFill(progress: shows ? tab.liveState.displayedLoadProgress : 1, shows: shows)
+  }
+  private func takeLoadFill(_ fill: LoadFill) {
+    fillProgress = fill.progress
+    fillShows = fill.shows
+  }
+  /// `loadFill` as last read (its observation keeps it).
   private var fillProgress: Double = 1
+  private var fillShows = false
 
   /// The fill's frame for `progress` in `pillRect` (`acceleratedGrowth`): from 23 % of the pill, always wider than its two
   /// corners, so the rounded layer is the rounded rect today's `RoundedRectangle` draws.
@@ -541,10 +564,17 @@ final class TwinTabRow: NSView {
 
   /// The loading moved: the fill grows to it on an interactive spring, in the pill it was last laid out in. A row not laid
   /// out yet, or with a layout to come (another change, a new size), takes it in that layout, by the same rule.
+  /// The row becoming or leaving the shown page lays it out (its new width at once, as today: the spring is keyed on the
+  /// progress, which didn't change).
   private func moveLoadFill() {
     guard !needsLayout, let pillRect = lastPill, let last = lastProgress else { return }
+    guard fillShows == lastFillShows else {
+      needsLayout = true
+      return
+    }
     let progress = fillProgress
     guard progress != last else { return }
+    TabRowCounters.noteFill(tab.id)
     // Its width alone springs (additively, anchored at the leading edge).
     TwinLayerMotion.set(fill, frame: Self.loadFillRect(progress, in: pillRect), animation: AnimationPolicy.app(.interactiveSpring()))
     lastProgress = progress
@@ -721,6 +751,9 @@ final class TwinTabRow: NSView {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("tabRow.layout", launchTally) }
     super.layout()
+    noteLaidOut()
+    TabRowCounters.noteBackground(tab.id)
+    TabRowCounters.noteFill(tab.id)
     let appearance = effectiveAppearance
     // A dragged row in a slot takes the slot's depth.
     let subTab = shownIsSubTab
@@ -729,9 +762,10 @@ final class TwinTabRow: NSView {
     let pillRect = CGRect(x: leading, y: 2, width: max(0, bounds.width - leading), height: Metrics.tabPillHeight)
     // The fill grows with the shown page's loading (`acceleratedGrowth(displayedLoadProgress)`), on an interactive spring.
     // (Its steps while the page loads move only the fill: `moveLoadFill`.)
+    // Becoming or leaving the shown page: no spring of its own (today's is keyed on the progress itself).
     let progress = fillProgress
     let fillRect = Self.loadFillRect(progress, in: pillRect)
-    if lastProgress != nil, lastProgress != progress, lastPill == pillRect {
+    if lastProgress != nil, lastProgress != progress, lastPill == pillRect, lastFillShows == fillShows {
       TwinLayerMotion.set(fill, frame: fillRect, animation: AnimationPolicy.app(.interactiveSpring()))
     } else if lastProgress == nil || (fillMovedSinceLayout && lastPill != pillRect) {
       // Another page in the cell, or a step taken this turn in the pill before a new size (the row resized in the same
@@ -746,6 +780,7 @@ final class TwinTabRow: NSView {
     }
     fillMovedSinceLayout = false
     lastProgress = progress
+    lastFillShows = fillShows
     lastPill = pillRect
     let shown = self.shown
     let fillColor = (pressed && shown.pill.fill == .none ? shown.frameHighlight : shown.tabColor(opaque: false)).cgColor(in: appearance)
@@ -872,11 +907,23 @@ final class TwinTabRow: NSView {
     let height = title.frame.height
     setTitle(shown.title, italic: shown.italic, loaded: shown.loaded)
     guard ceil(title.intrinsicContentSize.height) == height else { return false }
+    noteLaidOut()
     title.frame.size.width = min(room, title.intrinsicContentSize.width)
     if !count.isHidden { count.frame.origin.x = title.frame.maxX - 2 + 8 - 3 - 2 }
     updateStrike(appearance: effectiveAppearance)
     titleShimmer?.frame = title.bounds
     return true
+  }
+
+  /// The row redrew (today's row body; `TabRowCounters.rows`), and its cell counts as a row view laid out
+  /// (`SidebarCellCounters.distinct`, which today's row hosting view feeds on each redraw: the twin's row lays itself out
+  /// without its cell). Perf runs only: one nil check each.
+  private func noteLaidOut() {
+    TabRowCounters.noteRow(tab.id)
+    guard SidebarCellCounters.distinct != nil else { return }
+    var view: NSView = self
+    while let up = view.superview, !(view is HostingCellView) { view = up }
+    SidebarCellCounters.distinct?.insert(ObjectIdentifier(view))
   }
 
   /// `animatedStrikethrough(previewsDone || parent's preview || Clean up hovered)` across the title's own text, as dim as
