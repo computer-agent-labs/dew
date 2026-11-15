@@ -438,6 +438,8 @@ final class DewCommands {
       "id": t.id.uuidString, "title": t.overriddenTitle ?? t.title, "url": orNull(t.url?.absoluteString), "flags": flags,
       "workspace": orNull(t.workspaceID?.uuidString), "parent": orNull(t.parentID?.uuidString), "loaded": loaded,
       "loading": loading,
+      // The folder it shows in (a subpage: its parent's), by id as its row's `folderRow.<id>`.
+      "folder": orNull(tab.flatMap { FolderLayout.folder(of: $0) }?.id.uuidString),
     ]
     if let number { data["number"] = number }
     return ([number.map(String.init) ?? "", Self.shortID(t.id), title, t.isFreshNewPage ? "" : Self.clip(t.url?.absoluteString ?? "", 50),

@@ -111,7 +111,6 @@ struct WorkspaceTileView: View {
       }
     }
     .onHover { isHovered = $0 }
-    .accessibilityIdentifier("workspaceTile.\(workspace.id.uuidString)")
   }
 }
 
