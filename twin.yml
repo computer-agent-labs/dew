@@ -120,7 +120,7 @@ targets:
             - "Control/AgentStatusItem.swift"
             - "DevTools/PermissionGuideSnapshots.swift"
             - "DevTools/UIScenarios+SwiftUI.swift"
-            - "DewAgent/Help/GuidePlayer.swift"
+            - "DewAgent/Help/GuidePlayer+SwiftUI.swift"
             - "Engine/SelfTestRunner+SwiftUI.swift"
             - "Extensions/ExtensionDefaultsFlows+SwiftUI.swift"
             - "Extensions/UnpackedExtensionsPage.swift"
