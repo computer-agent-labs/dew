@@ -111,6 +111,17 @@ struct TabRowView: View {
       && tab.childTabs.contains { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }
   }
 
+  /// Clean up (Clear) is hovered and closes this page: its title strikes through. Only a row Clear would close reads the
+  /// hover: the page's own lock and place first, so hovering Clear redraws those rows and leaves the locked ones alone
+  /// (every row read it first, and all of them redrew on each hover in and out). A row that becomes a target (unlocked,
+  /// moved under the line) redraws from those reads and then reads the hover.
+  /// `DEW_CLEANUP_HOVER_ALL_ROWS=1`: every row reads it first, as before.
+  private var struckByCleanUp: Bool {
+    if Self.cleanUpHoverAllRows { return app.sidebar.hoveringCleanUp && LockedSection.isClearTarget(tab) }
+    return LockedSection.isClearTarget(tab) && app.sidebar.hoveringCleanUp
+  }
+  private static let cleanUpHoverAllRows = ProcessInfo.processInfo.environment["DEW_CLEANUP_HOVER_ALL_ROWS"] != nil
+
   private var showGoBackToLockedURL: Bool { hovered && tab.canGoBackToLockedURL }
   private var showRenameNudge: Bool {
     hovered && longHoverTitle && isActiveRow && !tab.locked && !isRenaming && tab.overriddenTitle == nil
@@ -250,7 +261,7 @@ struct TabRowView: View {
             } else {
               TabRowTitle(tab: tab, isHighlighted: isHighlighted, hovered: hovered,
                           strikethrough: previewsDone || tab.parent?.liveState.sidebarDonePreview == true
-                            || (app.sidebar.hoveringCleanUp && LockedSection.isClearTarget(tab)),
+                            || struckByCleanUp,
                           // The page's card shows its whole title (`PageHoverCardController`): no tooltip as well. A page on
                           // screen has no card, so it keeps its tooltip.
                           revealsTitle: !showRenameNudge
