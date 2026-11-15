@@ -167,6 +167,9 @@ final class TwinHTTPAuthModal: TwinG3Modal {
       onDismiss()
     }
     addSubview(card)
+    // Tab goes from the username to the password and back, as today's form.
+    username.field.nextKeyView = password.field
+    password.field.nextKeyView = username.field
   }
 
   @available(*, unavailable)
