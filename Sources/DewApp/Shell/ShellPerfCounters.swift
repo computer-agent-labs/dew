@@ -10,7 +10,7 @@ import QuartzCore
   static var pageFrameWrites = 0
   static var pageResizes = 0
   /// Of those, the writes to a page already in a window: a page shown on a switch is framed before it joins its pane
-  /// (`BrowserContainerView.show`), so a plain switch makes none.
+  /// (`BrowserContainerView.show`), so attaching it makes none (an animated top or the settle pass still can).
   static var pageFrameWritesInWindow = 0
   /// `BrowserContainerView.show` attached a page while the page-top probe stood at another top than the layout's (a
   /// switch to a layout with another page top, before the probe is laid out).
