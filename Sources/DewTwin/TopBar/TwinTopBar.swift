@@ -378,6 +378,13 @@ final class TwinTopBar: NSView {
     put(downloads, CGRect(x: right, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
   }
 
+  /// Lazy Search's size at the end of a segment over a sidebar (here and the floating panel's header): its whole 35 pt
+  /// (`Metrics.topBarButtonMaxWidth`), as today's `TopBarButtonStyle` frame (`maxWidth: 35`) takes beside the Spacer
+  /// before it, not the glyph's 30 (`ui/sidebar bottom`'s "Lazy Search not squeezed"). The glyph stays centred in it.
+  static func searchSize(_ button: TwinTopBarButton) -> CGSize {
+    CGSize(width: Metrics.topBarButtonMaxWidth, height: button.intrinsicContentSize.height)
+  }
+
   static func rowTop(_ geometry: ShellGeometry) -> CGFloat {
     geometry.margin + (Metrics.topBarHeight - geometry.margin - Metrics.topBarRowHeight) / 2
   }
@@ -467,13 +474,15 @@ final class TwinTopBar: NSView {
       for view in [lights, sidebarToggle, lazySearch] as [NSView] { Self.look(view, sidebarVisible ? nil : mainLook) }
       let toggleSize = sidebarToggle.intrinsicContentSize
       put(sidebarToggle, CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
-      let searchSize = lazySearch.intrinsicContentSize
       let searchX: CGFloat
+      let searchSize: CGSize
       if let width = geometry.topBarLeftSegmentWidth {
+        searchSize = Self.searchSize(lazySearch)
         // At the segment's end, over a sidebar; hidden when it no longer fits (a sidebar dragged narrower).
         searchX = max(sidebarToggle.frame.maxX + 10, width - Metrics.appMargin - searchSize.width)
         lazySearch.isHidden = width < Metrics.sidebarMinWidth && searchX + searchSize.width + Metrics.appMargin > width
       } else {
+        searchSize = lazySearch.intrinsicContentSize
         searchX = sidebarToggle.frame.maxX + 10
       }
       put(lazySearch, CGRect(x: searchX, y: rowTop + (rowHeight - searchSize.height) / 2, width: searchSize.width, height: searchSize.height))
@@ -890,5 +899,13 @@ extension ShellGeometry.Input {
       rightPanelOverlay: app.rightPanel.showHover,
       edgeToEdge: app.isFullScreen && app.focus.focusMode,
       hasNotch: NSScreen.main?.safeAreaInsets.top ?? 0 > 0)
+  }
+
+  /// `dew ui state`'s shell input (RootView's `shell(of:windowSize:)`, which the twin doesn't compile while it's in
+  /// RootView.swift): the root's own, `twinShell`. Where the twin compiles today's factory, that one wins: it takes no
+  /// defaulted argument.
+  @MainActor
+  static func shell(of app: AppState, windowSize: CGSize, twinRoot: Void = ()) -> ShellGeometry.Input {
+    twinShell(app, size: windowSize)
   }
 }
