@@ -680,9 +680,11 @@ final class ToolbarBandFillView: NSView {
       let step = ToolbarBandFade.step(distance: distance, everySample: Self.fadesEverySample)
       if step != .fade {
         ShellPerfCounters.band(step, page: pageID)
-        // Left as drawn only while the band's span is the same (else the span moves at once, as before), and only for a
-        // page's own colour: a palette colour (the title-bar cover) is redrawn per appearance, so it's replaced.
-        if step == .snap || previous.start != new.start || previous.end != new.end || previous.tint.appearance == nil {
+        // Left as drawn only while the band's span is the same (else the span moves at once, as before), and only between a
+        // page's own colours: a palette colour (the title-bar cover, the frame) is redrawn per appearance, so a change to or
+        // from one is taken.
+        if step == .snap || previous.start != new.start || previous.end != new.end || previous.tint.appearance == nil
+            || new.tint.appearance == nil {
           look = new
           configure(top, new)
         }

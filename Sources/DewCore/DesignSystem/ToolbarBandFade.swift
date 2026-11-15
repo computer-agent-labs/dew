@@ -39,7 +39,7 @@ public enum ToolbarBandFade {
   }
 
   /// Where two bands are compared, left to right: the `samplePoints` points the band is drawn from, and every stop of either
-  /// (a stop sits at a measured column's centre, which with 64 columns is never one of those points).
+  /// (a stop sits at a measured column's centre, which needn't be one of those points: with 64 columns it never is).
   public static func locations(_ a: ToolbarAppearance, _ b: ToolbarAppearance) -> [Double] {
     var at = Set((0..<samplePoints).map { Double($0) / Double(samplePoints - 1) })
     for appearance in [a, b] {
