@@ -1017,7 +1017,7 @@ enum TwinAgentAccessPreferences {
       // The chosen agent with nothing left: back to all agents.
       if let key = st.agentKey, !groups.contains(where: { $0.agentKey == key }) { st.agentKey = nil }
       let agent = groups.first { $0.agentKey == st.agentKey }
-      let all = AgentAccessText.rows(agent?.grants ?? groups.flatMap(\.grants))
+      let all = AgentAccessText.rows(agent?.grants ?? groups.flatMap(\.grants), names: AgentAccessText.names(groups))
       let query = page.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
       let rows = query.isEmpty ? all : all.filter { $0.title.lowercased().contains(query) }
       let picked = AgentAccessText.picked(st.toRemove, in: store)
