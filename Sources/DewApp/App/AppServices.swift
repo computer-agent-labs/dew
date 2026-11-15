@@ -217,6 +217,9 @@ final class AppServices {
     // Repeating work and watches nothing in the first picture reads: after it, in this order, at a launch.
     later("services.hindsight") { [weak self] in self?.hindsight?.start() }
     later("services.suspension") { [weak self] in self?.startSuspensionTimer() }
+    // The recorder itself is made here: its `openedAt` is when this data opened (the report's log and which crash dumps
+    // are this account's start there, and this run's span in the file), and "Dew opened" leads this run's events.
+    openFlightRecorder()
     later("services.flightRecorder") { [weak self] in self?.startFlightRecorder() }
     later("services.memoryWatch") { [weak self] in self?.startMemoryPressureWatch() }
     // The error card retries a failed page at once when the Mac's connection comes back (`ErrorAutoRetry`), and only
@@ -401,16 +404,24 @@ final class AppServices {
     return census
   }
 
-  /// The recorder's start: earlier runs' data, then this run's events (opened, sleep and wake, the Mac getting hot).
-  private func startFlightRecorder() {
+  /// The recorder made (its `openedAt` is now) and, once a launch, "Dew opened" noted: in `start`'s turn, cheap.
+  private func openFlightRecorder() {
     guard FlightRecorder.isEnabled else { return }
-    Task { @MainActor [weak self] in await self?.flightRecorder.loadInBackground() }
     let journal = flightRecorder.journal
     // Once a launch: another account's data opening isn't Dew opening.
     if !Self.notedLaunch {
       Self.notedLaunch = true
       journal.note(.launched, note: AppVersion.display(info: Bundle.main.infoDictionary))
     }
+  }
+
+  /// The recorder's start: earlier runs' data, then this run's events (sleep and wake, the Mac getting hot). At a launch,
+  /// after the window's first frame; events noted before then are in the shared journal already, and the load puts the
+  /// earlier runs' before them (`FlightJournal.restore`).
+  private func startFlightRecorder() {
+    guard FlightRecorder.isEnabled else { return }
+    Task { @MainActor [weak self] in await self?.flightRecorder.loadInBackground() }
+    let journal = flightRecorder.journal
     let workspace = NSWorkspace.shared.notificationCenter
     healthObservers.append(workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in journal.note(.sleep) })
     healthObservers.append(workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in journal.note(.wake) })
