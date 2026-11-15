@@ -52,6 +52,10 @@ static const bool kNoTopSample = getenv("DEW_ENGINE_NO_TOP_SAMPLE") != nullptr;
 // Measurement only: DEW_ENGINE_KEY_SEARCH_ON_HIDE=1 hides a focused page with the focus still in
 // it, as before, so AppKit picks the next key view itself (the old arm).
 static const bool kKeySearchOnHide = getenv("DEW_ENGINE_KEY_SEARCH_ON_HIDE") != nullptr;
+// Kill switch: DEW_PAGE_RESIZE_IN_LAYOUT=1 resizes a page's container (and the web contents and Chromium's resize under
+// it) inside the layout that changed the page's frame, as before, instead of after that pass's commit
+// (`-[DewHostView resizeSubviewsWithOldSize:]`).
+static const bool kPageResizeInLayout = getenv("DEW_PAGE_RESIZE_IN_LAYOUT") != nullptr;
 
 static NSTimeInterval DewUptime() {
   return NSProcessInfo.processInfo.systemUptime;
@@ -829,6 +833,7 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 
 @interface DewBrowser (HostView)
 - (void)hostViewGeometryChanged;
+- (NSView*)containerHeldFromLayout;
 - (void)hostViewWindowChanged;
 - (void)hostViewVisibilityChanged;
 - (void)ghostContentChanged;
@@ -854,6 +859,26 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 - (void)setFrameSize:(NSSize)newSize {
   [super setFrameSize:newSize];
   [self.owner hostViewGeometryChanged];
+}
+
+// The page's frame changed (a layout pass: a shell motion's frame, a split divider, a window resize): its container
+// isn't resized with it here. Resizing it resized the web contents, and Chromium resized the page inside that layout,
+// then held the pass's commit until the page had drawn at the new size (shell-perf latency split, Part 3): the first
+// frame of a sidebar / focus / side-panel motion waited on the page. `-[DewBrowser syncGeometry]` sizes it after that
+// commit, once per pass, to the last frame (`scheduleGeometrySync`): the page shows its old size for that one frame, at
+// its top-left (where it grew, the host's background shows, as while Chromium paints a larger page; where it shrank,
+// it's clipped), and the next commit has it at the exact size. Frames the shell holds the page at (`BrowserContainerView`
+// through focus mode, split, Peek and live resize) don't change it: nothing is held here for them.
+- (void)resizeSubviewsWithOldSize:(NSSize)oldSize {
+  NSView* held = [self.owner containerHeldFromLayout];
+  if (!held) {
+    [super resizeSubviewsWithOldSize:oldSize];
+    return;
+  }
+  const NSAutoresizingMaskOptions mask = held.autoresizingMask;
+  held.autoresizingMask = NSViewMinYMargin;  // this view isn't flipped: a flexible bottom margin keeps its top
+  [super resizeSubviewsWithOldSize:oldSize];
+  held.autoresizingMask = mask;
 }
 
 - (void)setFrameOrigin:(NSPoint)newOrigin {
@@ -2340,12 +2365,25 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 
 // The host view's frame, its superview's and every ancestor's each notify here (origin and size apart): an animation
 // frame or a split divider step sent several per run-loop pass, each moving the ghost window and messaging the renderer.
-// The compositor container follows the host at once (it's what the window shows); the rest is synced once per pass,
-// after Core Animation's commit and before the next event is handled (input and IME coordinates stay current).
+// All of it is synced once per pass, after Core Animation's commit and before the next event is handled (input and IME
+// coordinates stay current); the compositor container too, unless it follows the host at once
+// (`containerHeldFromLayout`, the kill switch DEW_PAGE_RESIZE_IN_LAYOUT=1).
 - (void)hostViewGeometryChanged {
-  [self syncContainerFrame];
+  if (![self containerHeldFromLayout]) {
+    [self syncContainerFrame];
+  }
   [self scheduleGeometrySync];
   [self topEdgeGeometryChanged];
+}
+
+// The container follows the host after the pass's commit (`-[DewHostView resizeSubviewsWithOldSize:]`): a page shown in a
+// window, whose geometry sync sizes it (it has a ghost), and not one Chromium sizes or lays out itself (auto-resizing
+// extension popups, Chrome-created windows). Out of a window, or before the ghost exists, it follows at once, as before.
+- (NSView*)containerHeldFromLayout {
+  if (kPageResizeInLayout || _closed || !_ghostNSWindow || !_hostView.window || _autoResize || _foreignWindow) {
+    return nil;
+  }
+  return _container;
 }
 
 - (void)syncContainerFrame {
