@@ -171,8 +171,9 @@ struct SetupLookThumbnail: View {
   let magicTint: Color
   /// The picture's width (the setup's tiles: 130 pt); the height and the app's scale follow.
   var width: CGFloat = 130
-  /// Each window's face drawn once, in `faces` order (Settings' stills, `SettingsLookPicture`); nil draws them live. The
-  /// shadow round each window stays live either way: drawn into a still, it fell on every part of the window.
+  /// Each window's app drawn once (`app`), in `faces` order (Settings' stills, `SettingsLookPicture`); nil draws them
+  /// live. The window's frame, edge and shadow stay live either way: the shadow drawn into a still fell on every part of
+  /// the window.
   var stills: [NSImage]?
   @Environment(\.colorScheme) private var colorScheme
   @Environment(Palette.self) private var palette: Palette?
@@ -219,21 +220,18 @@ struct SetupLookThumbnail: View {
   }
 
   private func window(_ face: Face, at index: Int) -> some View {
-    Group {
-      if let stills, stills.indices.contains(index) {
-        Image(nsImage: stills[index]).resizable().frame(width: width, height: width * 69 / 130)
-      } else {
-        Self.face(face, spec: spec, width: width)
-      }
-    }
-    .shadow(color: .black.opacity(0.1), radius: 3, y: 1)
+    Self.face(face, spec: spec, width: width, still: stills.flatMap { $0.indices.contains(index) ? $0[index] : nil })
+      .shadow(color: .black.opacity(0.1), radius: 3, y: 1)
   }
 
-  /// One window at `width`, clipped to its corners with its edge, and no shadow (`window` adds it).
-  static func face(_ face: Face, spec: SetupPreviewSpec, width: CGFloat) -> some View {
-    let scale: CGFloat = 0.29 * width / 130
-    let shape = RoundedRectangle(cornerRadius: 6 * width / 130, style: .continuous)
-    let dark = face.dark
+  /// The app's scale in a picture `width` wide.
+  static func appScale(width: CGFloat) -> CGFloat { 0.29 * width / 130 }
+
+  /// The app in one window, at full size, cut to the part a picture `width` wide shows: what Settings draws into a still
+  /// at the picture's pixel scale (`appScale` × the screen's), so its words and icons are drawn at their small size, as
+  /// the live copy draws them, not drawn large and shrunk.
+  static func app(_ face: Face, spec: SetupPreviewSpec, width: CGFloat) -> some View {
+    let scale = appScale(width: width)
     var spec = spec
     spec.frameTint = face.tint
     spec.highlights = []
@@ -242,21 +240,37 @@ struct SetupLookThumbnail: View {
     spec.items = []
     spec.pageVeil = 0
     return PreviewWindow(spec: spec)
-      .environment(\.colorScheme, dark ? .dark : .light)
-      .scaleEffect(scale, anchor: .topLeading)
-      .frame(width: width, height: width * 69 / 130, alignment: .topLeading)
+      .environment(\.colorScheme, face.dark ? .dark : .light)
+      .frame(width: width / scale, height: width * 69 / 130 / scale, alignment: .topLeading)
       .clipped()
-      .background {
-        ZStack {
-          if let theme = face.custom {
-            CustomThemeSwatch(theme: theme).environment(\.colorScheme, dark ? .dark : .light)
-          } else {
-            dark ? Color(white: 0.15) : Color(white: 0.965)
-          }
-          if let tint = face.tint { tint }
-        }
+  }
+
+  /// One window at `width`, clipped to its corners with its edge, and no shadow (`window` adds it). `still`: the app
+  /// drawn once (`app`), in place of the live one.
+  static func face(_ face: Face, spec: SetupPreviewSpec, width: CGFloat, still: NSImage? = nil) -> some View {
+    let shape = RoundedRectangle(cornerRadius: 6 * width / 130, style: .continuous)
+    let dark = face.dark
+    return Group {
+      if let still {
+        Image(nsImage: still).resizable().frame(width: width, height: width * 69 / 130)
+      } else {
+        app(face, spec: spec, width: width)
+          .scaleEffect(appScale(width: width), anchor: .topLeading)
+          .frame(width: width, height: width * 69 / 130, alignment: .topLeading)
+          .clipped()
       }
-      .clipShape(shape)
-      .overlay { shape.strokeBorder(dark ? Color.white.opacity(0.14) : Color.black.opacity(0.1), lineWidth: 1) }
+    }
+    .background {
+      ZStack {
+        if let theme = face.custom {
+          CustomThemeSwatch(theme: theme).environment(\.colorScheme, dark ? .dark : .light)
+        } else {
+          dark ? Color(white: 0.15) : Color(white: 0.965)
+        }
+        if let tint = face.tint { tint }
+      }
+    }
+    .clipShape(shape)
+    .overlay { shape.strokeBorder(dark ? Color.white.opacity(0.14) : Color.black.opacity(0.1), lineWidth: 1) }
   }
 }
