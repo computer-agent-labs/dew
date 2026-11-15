@@ -52,8 +52,8 @@ static const bool kNoTopSample = getenv("DEW_ENGINE_NO_TOP_SAMPLE") != nullptr;
 // Measurement only: DEW_ENGINE_KEY_SEARCH_ON_HIDE=1 hides a focused page with the focus still in
 // it, as before, so AppKit picks the next key view itself (the old arm).
 static const bool kKeySearchOnHide = getenv("DEW_ENGINE_KEY_SEARCH_ON_HIDE") != nullptr;
-// Kill switch: DEW_PAGE_RESIZE_IN_LAYOUT=1 resizes a page's container (and the web contents and Chromium's resize under
-// it) inside the layout that changed the page's frame, as before, instead of after that pass's commit
+// Kill switch: DEW_PAGE_RESIZE_IN_LAYOUT=1 resizes a page's container (and the web contents and the page view's resize
+// under it) inside the layout that changed the page's frame, as before, instead of after that pass's commit
 // (`-[DewHostView resizeSubviewsWithOldSize:]`).
 static const bool kPageResizeInLayout = getenv("DEW_PAGE_RESIZE_IN_LAYOUT") != nullptr;
 
@@ -862,13 +862,13 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 }
 
 // The page's frame changed (a layout pass: a shell motion's frame, a split divider, a window resize): its container
-// isn't resized with it here. Resizing it resized the web contents, and Chromium resized the page inside that layout,
-// then held the pass's commit until the page had drawn at the new size (shell-perf latency split, Part 3): the first
-// frame of a sidebar / focus / side-panel motion waited on the page. `-[DewBrowser syncGeometry]` sizes it after that
-// commit, once per pass, to the last frame (`scheduleGeometrySync`): the page shows its old size for that one frame, at
-// its top-left (where it grew, the host's background shows, as while Chromium paints a larger page; where it shrank,
-// it's clipped), and the next commit has it at the exact size. Frames the shell holds the page at (`BrowserContainerView`
-// through focus mode, split, Peek and live resize) don't change it: nothing is held here for them.
+// isn't resized with it here. Resizing it resized the web contents, and Chromium's page view resized its surface and told
+// the renderer, inside the root layout. `-[DewBrowser syncGeometry]` sizes it after
+// that commit, once per pass, to the last frame (`scheduleGeometrySync`), just before the ghost window it sizes there too. What the frame shows doesn't change: the
+// page's picture is drawn at the ghost's size (the window's compositor), and the ghost already followed after the commit;
+// the ghost's resize, not this one, is what holds Chromium's next commit until it has drawn (`CATransactionCoordinator`,
+// Chromium's window bridge only). The renderer hears of the new size that much later. The container keeps its top-left
+// meanwhile; where it's smaller than the page, the host's background shows, as it does until the ghost's picture grows.
 - (void)resizeSubviewsWithOldSize:(NSSize)oldSize {
   NSView* held = [self.owner containerHeldFromLayout];
   if (!held) {
@@ -2366,8 +2366,8 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 // The host view's frame, its superview's and every ancestor's each notify here (origin and size apart): an animation
 // frame or a split divider step sent several per run-loop pass, each moving the ghost window and messaging the renderer.
 // All of it is synced once per pass, after Core Animation's commit and before the next event is handled (input and IME
-// coordinates stay current); the compositor container too, unless it follows the host at once
-// (`containerHeldFromLayout`, the kill switch DEW_PAGE_RESIZE_IN_LAYOUT=1).
+// coordinates stay current); the compositor container too, unless it follows the host at once (not
+// `containerHeldFromLayout`, or the kill switch DEW_PAGE_RESIZE_IN_LAYOUT=1).
 - (void)hostViewGeometryChanged {
   if (![self containerHeldFromLayout]) {
     [self syncContainerFrame];
