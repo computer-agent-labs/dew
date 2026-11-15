@@ -29,6 +29,18 @@ final class TwinToolTip: NSResponder {
   var side: DewToolTipSide
   var kind: DewToolTipKind
   var layer: DewToolTipLayer
+  /// The layer it shows on: a `.base` one whose control sits in a modal layer (the command modals', the shell's) is on
+  /// `.modal`, as today's layers give everything they hold `.dewToolTipLayer(.modal)`. Otherwise the shared
+  /// `ToolTipGate` hides it as a window control covered by that modal (the applet picker's, the import options', ...).
+  private var shownLayer: DewToolTipLayer {
+    guard layer == .base else { return layer }
+    var view = host?.superview
+    while let v = view {
+      if v is TwinModalLayer || v is TwinShellModalLayer { return .modal }
+      view = v.superview
+    }
+    return .base
+  }
   var lines = 8
   /// Extra gate replacing the hover for showing (`showWhen`). Read under observation; setting it observes again with it.
   /// One that reads no observable state tells its changes with `showWhenChanged()`.
@@ -137,12 +149,12 @@ final class TwinToolTip: NSResponder {
 
   override func mouseEntered(with event: NSEvent) {
     droppedByRow = false
-    state.hover(true, kind: kind, layer: layer, inLane: inLane, hidden: hiddenWhen?() == true)
+    state.hover(true, kind: kind, layer: shownLayer, inLane: inLane, hidden: hiddenWhen?() == true)
   }
 
   override func mouseExited(with event: NSEvent) {
     droppedByRow = false
-    state.hover(false, kind: kind, layer: layer, inLane: inLane, hidden: false)
+    state.hover(false, kind: kind, layer: shownLayer, inLane: inLane, hidden: false)
   }
 
   /// `DewToolTipModifier`'s `onChange(of: hidden)`: hidden under a still pointer, no exit comes, and it would be back as
@@ -164,11 +176,11 @@ final class TwinToolTip: NSResponder {
     lastRowHovered = .some(now)
     guard !first else { return }
     if now == false, state.hovering {
-      state.hover(false, kind: kind, layer: layer, inLane: inLane, hidden: false)
+      state.hover(false, kind: kind, layer: shownLayer, inLane: inLane, hidden: false)
       droppedByRow = true
     } else if now == true, droppedByRow {
       droppedByRow = false
-      state.hover(true, kind: kind, layer: layer, inLane: inLane, hidden: hiddenWhen?() == true)
+      state.hover(true, kind: kind, layer: shownLayer, inLane: inLane, hidden: hiddenWhen?() == true)
     }
   }
 
@@ -202,7 +214,7 @@ final class TwinToolTip: NSResponder {
     let old = lastShowWhen
     lastShowWhen = now
     if now == true, old != true, state.hovering, !state.presented {
-      state.hover(true, kind: kind, layer: layer, inLane: inLane, hidden: hiddenWhen?() == true)
+      state.hover(true, kind: kind, layer: shownLayer, inLane: inLane, hidden: hiddenWhen?() == true)
     }
   }
 
@@ -217,7 +229,7 @@ final class TwinToolTip: NSResponder {
     let rows = self.rows()
     let shows = state.shouldShow(rows: rows, hidden: host.isHiddenOrHasHiddenAncestor || hiddenWhen?() == true, showWhen: showWhen?(),
                                  rowHovered: rowHovered?())
-    guard shows, let parent = host.window, layer == .standalone || NSApp.isActive, TwinToolTipState.gate(parent, layer) else {
+    guard shows, let parent = host.window, layer == .standalone || NSApp.isActive, TwinToolTipState.gate(parent, shownLayer) else {
       close(animated: AnimationPolicy.app.enabled)
       return
     }
