@@ -16,8 +16,9 @@ imports SwiftUI (or Swift Charts, which is SwiftUI), plus its own Sources/DewTwi
 Config/twin-main-ledger.txt keeps the twin in step with main. Every main
 commit since the fork that touches a file the twin leaves out has a line: "ported in <twin sha>", "n/a: <why>" or
 "pending". Every file today's app compiles that the twin tree changed has a "twin-ahead: <twin sha> <path>" line until
-the change is on main. --check fails on a missing or malformed line, and when main was merged past the ledger's
-"main:"; --strict also fails on any "pending" line (the parity gate).
+the change is on main. --check fails on a missing or malformed line, when main was merged past the ledger's "main:",
+and when the last merge of main dropped a file the twin compiled (it imports SwiftUI again) with no "excluded:" line;
+--strict also fails on any "pending" line (the parity gate).
 
 Config/twin-waiting.txt lists more of today's files the twin leaves out for now: E2E suites (and the like) for surfaces
 the twin hasn't built yet. They count as not done.
@@ -166,6 +167,7 @@ LEDGER_LINE = re.compile(
     r"|(?P<pending>pending))\s*(?:#.*)?$"
 )
 AHEAD_LINE = re.compile(r"^twin-ahead:\s+(?P<sha>[0-9a-f]{7,40})\s+(?P<path>\S+)\s*(?:#.*)?$")
+EXCLUDED_LINE = re.compile(r"^excluded:\s+(?P<path>\S+)\s+#\s*(?P<why>\S.*)$")
 HEADER_LINE = re.compile(r"^(?P<key>fork|main):\s+(?P<sha>[0-9a-f]{7,40})\s*(?:#.*)?$")
 
 
@@ -192,6 +194,14 @@ class Ledger:
         self.ahead: dict[str, str] = {}  # path -> twin sha
         self.required: dict[str, tuple[str, list[str]]] = {}  # main sha -> (subject, left-out files)
         self.required_ahead: list[str] = []
+        self.excluded: dict[str, str] = {}  # path -> why (a file the twin leaves out on purpose since a merge)
+        self.plan = plan
+        self.plan_waiting_paths = set()
+        if WAITING.exists():
+            for wline in WAITING.read_text().splitlines():
+                wline = wline.split("#", 1)[0].strip()
+                if wline:
+                    self.plan_waiting_paths.add(ROOT / wline)
         try:
             git("rev-parse", "--git-dir")
             if git("rev-parse", "--is-shallow-repository").strip() == "true":
@@ -208,6 +218,10 @@ class Ledger:
             self.problems.append(f"{rel(LEDGER)} needs its 'fork: <sha>' and 'main: <sha>' lines")
             return
         fork, main = self.header["fork"], self.header["main"]
+        if any(not self._exists(sha) for sha in (fork, main)):
+            self.skipped = "this clone's history lacks the ledger's fork or main commit"
+            self.problems = [p for p in self.problems if "no commit" not in p]
+            return
         if not is_ancestor(main, "HEAD"):
             self.problems.append(f"ledger 'main: {main[:9]}' is not merged into this tree")
             return
@@ -215,6 +229,7 @@ class Ledger:
             self.problems.append(f"ledger 'fork: {fork[:9]}' is not an ancestor of 'main: {main[:9]}'")
             return
         self._check_merged_main(main, main_ref)
+        self._check_dropped(main)
         self._required(plan, fork, main)
         self._required_twin_ahead(main)
         self._compare(main)
@@ -226,6 +241,8 @@ class Ledger:
                 continue
             if m := HEADER_LINE.match(line):
                 self.header[m["key"]] = self._full(m["sha"], n)
+            elif m := EXCLUDED_LINE.match(line):
+                self.excluded[m["path"]] = m["why"]
             elif m := AHEAD_LINE.match(line):
                 if m["path"] in self.ahead:
                     self.problems.append(f"ledger line {n}: second twin-ahead line for {m['path']}")
@@ -251,6 +268,47 @@ class Ledger:
             self.problems.append(f"ledger line {n}: no commit {sha}")
             return sha
         return out.stdout.strip()
+
+    @staticmethod
+    def _exists(sha: str) -> bool:
+        return subprocess.run(["git", "-C", str(ROOT), "cat-file", "-e", sha + "^{commit}"], capture_output=True).returncode == 0
+
+    def _check_dropped(self, main: str) -> None:
+        # A merge of main that brings `import SwiftUI` back into a file the twin had made SwiftUI-free drops that file
+        # from twin.yml without a word (the twin then loses its code, or fails to link). Compare the twin's side of
+        # the last merge of main (its first parent) with this tree: every DewCore, DewShared or DewApp Swift file the
+        # twin compiled there and still has must still be compiled, or carry an "excluded: <path>  # why" line.
+        merge = None
+        for line in git("rev-list", "--first-parent", "--merges", "--parents", "HEAD").splitlines():
+            parts = line.split()
+            if main in parts[2:]:
+                merge = parts
+                break
+        if merge is None:
+            self.notes.append(f"no merge of main {main[:9]} on this branch's first-parent line: dropped files not checked")
+            return
+        before = merge[1]
+        roots = [d for d in CORE_DIRS + APP_DIRS]
+        listed = git("ls-tree", "-r", "--name-only", before, "--", *roots).splitlines()
+        swift = [f for f in listed if f.endswith(".swift")]
+        blobs = self._blobs([f"{before}:{f}" for f in swift])
+        waiting_before = set()
+        wtext = self._blobs([f"{before}:{rel(WAITING)}"]).get(f"{before}:{rel(WAITING)}", "")
+        for wline in wtext.splitlines():
+            wline = wline.split("#", 1)[0].strip()
+            if wline:
+                waiting_before.add(wline)
+        excluded_now = {rel(p) for p in self.plan.core_excluded + self.plan.app_excluded}
+        for f in swift:
+            if f in waiting_before or SWIFTUI_IMPORT.search(blobs.get(f"{before}:{f}", "")):
+                continue
+            if f in excluded_now and (ROOT / f).exists() and f not in self.excluded and f not in self.plan_waiting():
+                self.problems.append(f"{f} was compiled by the twin before the merge of main {main[:9]} and now imports "
+                                     f"SwiftUI, so twin.yml drops it: take the twin's side of its imports, or add "
+                                     f"'excluded: {f}  # why'")
+
+    def plan_waiting(self) -> set[str]:
+        return {rel(p) for p in self.plan_waiting_paths}
 
     def _check_merged_main(self, main: str, main_ref: str | None) -> None:
         # Main merged past the ledger's "main:": its new commits have no lines yet. Needs a main ref in this clone;
