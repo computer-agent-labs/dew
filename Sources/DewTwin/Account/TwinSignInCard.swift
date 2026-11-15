@@ -412,9 +412,12 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     }
   }
 
+  /// Signed in: a toast says so, unless setup follows in the card (`TwinSignInModal.postsSignedInToast`).
   private func finishSignIn() {
     guard let backend else { return }
-    backend.toast?("Signed in to Dew", backend.account.profile?.email, "person.crop.circle.badge.checkmark", false)
+    if TwinSignInModal.postsSignedInToast(account: backend.account, app: app) {
+      backend.toast?("Signed in to Dew", backend.account.profile?.email, "person.crop.circle.badge.checkmark", false)
+    }
     if app.commandSystem?.env.modals.modal == .signIn { app.commandSystem?.env.modals.dismiss() }
   }
 
