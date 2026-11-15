@@ -978,6 +978,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The list scrolls under a page held on its edge; a page picked up low moves it up (UISidebarDragScrollTests.swift)
       addDragScrollTests(s)
 
+      // MARK: A page drag's rows at most once a display frame; the drop's at once (UISidebarDragFrameTests.swift)
+      addDragFrameTests(s)
+
       // MARK: Peek: a link shown over its page, and every way out (UIPeekTests.swift)
       addPeekTests(s)
       // Peek in a mini-window: only close and pop out (UIPeekMiniWindowTests.swift)
