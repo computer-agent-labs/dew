@@ -20,9 +20,7 @@ extension UISuites {
   func addDewMCPTests(_ s: E2ESuite) {}
   func addDragScrollTests(_ s: E2ESuite) {}
   func addEmptyWorkspaceTests(_ s: E2ESuite) {}
-  func addLagTests(_ s: E2ESuite) {}
   func addMiniWindowDisplayTests(_ s: E2ESuite) {}
-  func addMiniWindowDropdownPerfTests(_ s: E2ESuite) {}
   func addMiniWindowLeftoverTests(_ s: E2ESuite) {}
   func addMiniWindowWorkspaceListTests(_ s: E2ESuite) {}
   func addNowPlayingTests(_ s: E2ESuite) {}
