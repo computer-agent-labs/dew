@@ -1069,15 +1069,15 @@ final class TwinLazySearch: NSView {
         if option.shelfItemID != nil {
           // ★ Bookmarks: a saved page's ✕ takes it off Shelves (⌘⌫ too), Undo in the toast.
           button.show(help: "Remove from Shelves", shortcut: ["command", "\u{7F}"])
-          button.action = { [weak owner] in _ = owner?.model.removeBookmark(option) }
+          button.action = { [weak owner = self.owner] in _ = owner?.model.removeBookmark(option) }
         } else if option.isRemovablePage {
           // Removes the page from history (⌘⌫ does the same), Undo in the toast.
           button.show(help: "Remove from history", shortcut: ["command", "\u{7F}"])
-          button.action = { [weak owner] in _ = owner?.model.removePage(option) }
+          button.action = { [weak owner = self.owner] in _ = owner?.model.removePage(option) }
         } else {
           // An open page: closes it, Undo with ⌘Z.
           button.show(help: "Close page", shortcut: [])
-          button.action = { [weak owner] in _ = owner?.model.closePage(option) }
+          button.action = { [weak owner = self.owner] in _ = owner?.model.closePage(option) }
         }
         let bx = slot(22)
         button.frame = CGRect(x: bx, y: (height - 22) / 2, width: 22, height: 22)
@@ -1116,7 +1116,7 @@ final class TwinLazySearch: NSView {
           return hint
         }()
         hint.isHidden = false
-        hint.action = { [weak owner] in owner?.model.chooseSecondary(option) }
+        hint.action = { [weak owner = self.owner] in owner?.model.chooseSecondary(option) }
         hint.show(active: context.useSecondaryAction, accent: context.accent, appearance: appearance, scale: scale)
         // Its fill hangs 6 pt past the word and keys each side; they line up with the other hints.
         let hx = slot(hint.contentWidth)
