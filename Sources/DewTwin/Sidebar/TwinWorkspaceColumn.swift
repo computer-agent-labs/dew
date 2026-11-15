@@ -235,6 +235,7 @@ final class TwinWorkspaceColumn: NSView {
     }
 
     private var tip: TwinToolTip?
+    private var labelWatch: TwinObservation?
 
     init(app: AppState, workspace: Workspace) {
       let launchTally = TwinLaunchTally.begin()
@@ -270,6 +271,14 @@ final class TwinWorkspaceColumn: NSView {
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
       setAccessibilityLabel(workspace.displayTitle)
+      setAccessibilityIdentifier("workspaceTile.\(workspace.id.uuidString)")
+      // Its name to accessibility follows a rename.
+      labelWatch = TwinObservation(value: { [weak self] in
+        self.map { $0.workspace.displayTitle } ?? ""
+      }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.setAccessibilityLabel(self.workspace.displayTitle)
+      })
       observation = TwinObservation(read: { [weak self] in
         guard let self else { return }
         _ = self.workspace.workspaceIcon
