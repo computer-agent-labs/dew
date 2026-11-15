@@ -11,26 +11,27 @@ import DewCore
 /// 10 % / 14 %, r10, 10 × 8 pt in) while any are archived. 8 pt under it, a horizontal strip of 280 pt cards, 14 apart,
 /// 28 pt in, 6 pt from its top and 24 from its bottom; "No pages match “…”" in its middle when a search finds nothing.
 ///
-/// A card (r = the cards' radius by the window's): its name (15 pt semibold, kerned 0.1, primary 90 %, 100 % hovered; a
+/// A card (r = the cards' radius by the window's): its name (15 pt semibold, kerned 0.1, primary 90 %, 100 % while the
+/// pointer is on the card; a
 /// quick one's italic and the line at 70 %; the hat first on an incognito one; its icon 5 pt after) over how many pages
 /// (caption medium, secondary 80 %) and its chips (Quick, the profile, In another window: 16 pt capsules, 8 pt glyph,
 /// 10.5 pt medium), 15 pt in, 12 above and 10 below; then its pages 8 pt in, 2 apart, 10 under the last: 32 pt page rows
-/// (the favicon 15 pt r3.2, 8 pt, the title 13 pt, medium on the page its workspace shows; a subpage 16 pt further in,
-/// a page in a folder 14; the mini-window's mark and the lock at the end), folder rows (30 pt + 4), dividers and the
-/// Side label (24 pt + 4, 12 pt semibold), or a placeholder. The window's own
-/// workspace's card is raised: its whole fill (a white 5.5 % lift in the dark), the rows' emboss and a 7 pt shadow 3 pt
-/// down; the others at 60 % / 55 % dark with a 0.5 pt secondary 14 % edge. Highlight: the accent at 25 %; the shown
-/// page: primary 7 % / 10 %; hover: 4 % / 6 % (r10).
+/// (the favicon 15 pt r3.2, 8 pt, the title 13 pt at primary 82 %; a subpage 16 pt further in, a page in a folder 14;
+/// the mini-window's mark and the lock at the end; no fill of their own, hovered or shown: no page shows as picked),
+/// folder rows (30 pt + 4), dividers and the Side label (24 pt + 4, 12 pt semibold), or a placeholder. One card is raised (easeOut 0.15): the one under the pointer, else the keys' card, else the
+/// window's own workspace's; its whole fill (a white 5.5 % lift in the dark), the rows' emboss and a 7 pt shadow 3 pt
+/// down; the others at 60 % / 55 % dark with a 0.5 pt secondary 14 % edge. A click anywhere on a card (its name, a
+/// page, the room under them) goes to its workspace as it was left, with the pointing hand over it while no page is
+/// dragged.
 ///
 /// While a page is dragged: the cards that may take it show the dashed drop outline and "Drop pages here" (12 pt medium,
 /// 36 pt, 10 pt in), lit (accent 12 %) under the page; the ones that can't step back to 45 %; all on easeOut 0.15. The
 /// dragged row is at 35 %, and a 32 pt card of it (r10, the theme's background, a 0.5 pt edge, an 8 pt shadow 3 pt down)
 /// follows the pointer 10 pt to its right. The strip scrolls to a highlighted card (easeOut 0.15), a card at a time
-/// under a page held at its edge (easeInOut 0.22); a card's list to its highlighted page (easeOut 0.12); it opens on this
-/// window's card, centred.
+/// under a page held at its edge (easeInOut 0.22); it opens on this window's card, centred.
 ///
-/// Keys (the field's, `TwinNavigableField`): ↑ / ↓ walk the pages, ← / → the cards while nothing is typed, ⇥ / ⇧⇥
-/// always, ↩ opens, ⎋ clears the search then closes, ⌘Z with nothing typed is the app's undo.
+/// Keys (the field's, `TwinNavigableField`): the arrows walk the cards (← / → only while nothing is typed; ⇥ / ⇧⇥
+/// always), ↩ goes to the card's workspace, ⎋ clears the search then closes, ⌘Z with nothing typed is the app's undo.
 ///
 /// Placed by the modal layer from the window (`frame(in:topBarHeight:top:)`), not from its fitting size.
 @MainActor
@@ -74,7 +75,7 @@ final class TwinWorkspaceOverview: NSView {
   /// What the sheet's observation read last (`readSheet`).
   private var snapshot: (workspaces: [Workspace], found: [UUID: WorkspaceOverview.Card]?, archived: Int)?
   private var lastQuery = ""
-  private var lastHighlightCard: UUID?
+  private var lastHighlight: UUID?
   private var lastScrollStep: WorkspaceOverviewState.ScrollStep?
   /// Opens on this window's card, centred, once the strip has its size.
   private var pendingCenter = true
@@ -155,7 +156,7 @@ final class TwinWorkspaceOverview: NSView {
     }, changed: { [weak self] _ in self?.layoutPreview() })
     scrollObservation = TwinObservation(read: { [weak self] in
       guard let self else { return }
-      _ = self.state.highlightCard
+      _ = self.state.highlight
       _ = self.state.scrollStep
     }, changed: { [weak self] _ in self?.followScroll() })
     applySheet()
@@ -184,7 +185,6 @@ final class TwinWorkspaceOverview: NSView {
       // `.onDisappear`.
       state.cancelDrag()
       stripScroller.stop()
-      for card in cardViews.values { card.stopScrolling() }
     }
   }
 
@@ -297,9 +297,9 @@ final class TwinWorkspaceOverview: NSView {
   /// The highlight's card (easeOut 0.15), a held page's next card (easeInOut 0.22, to that side): raw `withAnimation`s, not
   /// gated by Enable animations.
   private func followScroll() {
-    if state.highlightCard != lastHighlightCard {
-      lastHighlightCard = state.highlightCard
-      if let card = lastHighlightCard { scrollStrip(to: card, anchor: nil, duration: 0.15, curve: Scroller.easeOut) }
+    if state.highlight != lastHighlight {
+      lastHighlight = state.highlight
+      if let card = lastHighlight { scrollStrip(to: card, anchor: nil, duration: 0.15, curve: Scroller.easeOut) }
     }
     if state.scrollStep != lastScrollStep {
       lastScrollStep = state.scrollStep
@@ -425,6 +425,21 @@ final class TwinWorkspaceOverview: NSView {
   /// A view that takes no clicks (its tooltips' tracking areas still work).
   class PassThrough: Base {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  }
+
+  /// A card's room as a button (`WorkspaceOverviewCardButtonStyle`: drawn as it is, no dimming while held): a click that
+  /// starts and ends on it (the one that brings the window forward too) runs `onClick`. Its scrolling goes on up.
+  final class Surface: Base {
+    var onClick: (() -> Void)?
+    private var down = false
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { down = bounds.contains(convert(event.locationInWindow, from: nil)) }
+    override func mouseUp(with event: NSEvent) {
+      defer { down = false }
+      guard down, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      onClick?()
+    }
   }
 
   /// SwiftUI's `.easeOut` / `.easeInOut` Bézier at `u` (0…1).
@@ -736,22 +751,23 @@ final class TwinWorkspaceOverview: NSView {
 // MARK: - A card
 
 extension TwinWorkspaceOverview {
-  /// A workspace's card (`WorkspaceOverviewCardView`): its header over its pages, the strip's raised one for this window's
-  /// workspace; the drop look while a page is dragged. Its pages are made as they scroll into its list (today's
-  /// `LazyVStack`).
+  /// A workspace's card (`WorkspaceOverviewCardView`): its header over its pages; raised under the pointer, else as the
+  /// keys' card, else as this window's workspace's; the drop look while a page is dragged. The whole card is a button: a
+  /// click anywhere on it (its name and its rows are buttons of their own, going to the same place) goes to its
+  /// workspace as it was left, with the pointing hand while no page is dragged. Its pages are made as they scroll into
+  /// its list (today's `LazyVStack`).
   final class CardView: Base {
     let workspace: Workspace
     private let app: AppState
     private let state: WorkspaceOverviewState
     /// Called as a row starts a drag (the sheet's frames, read fresh).
     var beganDrag: (() -> Void)?
-    private let clip = Base()
+    private let clip = Surface()
     private let lift = TwinStillLayer()
     private let emboss = TwinEmboss()
     private let header: Header
     private let list = ListScroll()
-    private let listContent = Base()
-    private var listScroller: Scroller!
+    private let listContent = Surface()
     private let placeholder = Placeholder()
     private let overlay = PassThrough()
     private let stroke = TwinStillShapeLayer()
@@ -761,7 +777,17 @@ extension TwinWorkspaceOverview {
     private let footerLit = TwinStillShapeLayer()
     private let footerLabel = TwinLabel(labelWithString: "Drop pages here")
     private var observation: TwinObservation?
-    private var highlightObservation: TwinObservation?
+    private var raiseObservation: TwinObservation?
+    private var tracking: NSTrackingArea?
+    /// The card raised by the pointer or the keys (`(pointedCard ?? highlight) == its workspace`), nil while neither is
+    /// on a card (this window's own is then the raised one); and whether the pointer is on it.
+    private var raisedByPointerOrKeys: Bool?
+    private var pointed = false
+    /// The next layout runs the raise's change on easeOut 0.15 (`.animationWrapper(_, value: raised)`).
+    private var raiseMotion = false
+    private var wasRaised: Bool?
+    /// The emboss stays on while it fades out after the card stepped back.
+    private var embossFading = false
     private var searching = false
     private var found: WorkspaceOverview.Card?
     /// What its observation read last.
@@ -783,11 +809,14 @@ extension TwinWorkspaceOverview {
       super.init(frame: .zero)
       wantsLayer = true
       emboss.shadow.zPosition = -1
+      emboss.shadow.opacity = 0
+      emboss.light.opacity = 0
       layer?.addSublayer(emboss.shadow)
       clip.wantsLayer = true
       clip.layer?.masksToBounds = true
       clip.layer?.cornerCurve = .continuous
-      lift.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
+      lift.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull(), "opacity": NSNull()]
+      lift.opacity = 0
       clip.layer?.addSublayer(lift)
       addSubview(clip)
       emboss.light.zPosition = 10
@@ -802,7 +831,12 @@ extension TwinWorkspaceOverview {
       list.documentView = listContent
       list.onScroll = { [weak self] in self?.materialize() }
       clip.addSubview(list)
-      listScroller = Scroller(list)
+      // A click on the card's room (under and between the rows, the placeholder, the edges): its workspace.
+      let open: () -> Void = { [weak state, weak workspace] in if let workspace { state?.open(workspace) } }
+      clip.onClick = open
+      listContent.onClick = open
+      // `.dewPointerStyle(state.dragging == nil ? .link : nil)`.
+      TwinPointer.button(self) { [weak state] in state?.dragging == nil }
       placeholder.isHidden = true
       clip.addSubview(placeholder)
       // Over the pages: the edge or the drop outline, and "Drop pages here".
@@ -828,10 +862,47 @@ extension TwinWorkspaceOverview {
       setAccessibilityElement(true)
       setAccessibilityRole(.group)
       E2EViewFramesTwin.tag(self, "workspaceOverview.card.\(workspace.id.uuidString)")
-      highlightObservation = TwinObservation(read: { [weak self] in _ = self?.state.highlight },
-                                             changed: { [weak self] _ in self?.revealHighlight() })
+      // The raised card: the one pointed at, else the keys' (`WorkspaceOverviewState.hover`, `pointedCard`).
+      let id = workspace.id
+      raiseObservation = TwinObservation(value: { [weak state] () -> RaiseRead in
+        guard let state else { return RaiseRead(raised: nil, pointed: false) }
+        return RaiseRead(raised: (state.pointedCard ?? state.highlight).map { $0 == id }, pointed: state.pointedCard == id)
+      }, changed: { [weak self] _ in self?.applyRaise() })
+      applyRaise()
       observe()
     }
+
+    private struct RaiseRead: Equatable {
+      var raised: Bool?
+      var pointed: Bool
+    }
+
+    private func applyRaise() {
+      raisedByPointerOrKeys = (state.pointedCard ?? state.highlight).map { $0 == workspace.id }
+      pointed = state.pointedCard == workspace.id
+      header.pointed = pointed
+      needsLayout = true
+      TwinPointer.refresh(self)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+      state.open(workspace)
+      return true
+    }
+
+    // `.onContinuousHover`: every move, not only its entry (a hover held back while the pointer rested counts once it
+    // moves on the card).
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
+      addTrackingArea(area)
+      tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { state.hover(workspace.id, true) }
+    override func mouseMoved(with event: NSEvent) { state.hover(workspace.id, true) }
+    override func mouseExited(with event: NSEvent) { state.hover(workspace.id, false) }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -843,8 +914,6 @@ extension TwinWorkspaceOverview {
       // What's read changes with the search: observed afresh.
       observe()
     }
-
-    func stopScrolling() { listScroller.stop() }
 
     private func observe() {
       observation?.cancel()
@@ -901,29 +970,42 @@ extension TwinWorkspaceOverview {
       let dark = ColorMath.isDark(appearance)
       let palette = app.palette
       let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
-      let raised = model?.isCurrent ?? false
+      // One card is raised: the one under the pointer, else the keys' card, else the window's own (the last one pointed
+      // at or keyed to wins).
+      let raised = raisedByPointerOrKeys ?? model?.isCurrent ?? false
+      if let wasRaised, wasRaised != raised {
+        raiseMotion = true
+        if !raised { fadeEmbossOut() }
+      }
+      wasRaised = raised
       let allowed = verdict == .allowed
       // A page is being dragged that this card can't take (and isn't from here): it steps back.
       let refuses = verdict != nil && verdict != .allowed && verdict != .sameWorkspace
-      let motion: Animation? = verdictMotion ? .easeOut(duration: 0.15) : nil
+      let motion: Animation? = verdictMotion || raiseMotion ? .easeOut(duration: 0.15) : nil
       verdictMotion = false
+      raiseMotion = false
       // The fill: whole for the raised card (a shade up in the dark), the others a step back.
       clip.frame = bounds
       clip.layer?.cornerRadius = radius
-      clip.layer?.backgroundColor = palette.background.opacity(raised ? 1 : (dark ? 0.55 : 0.6)).cgColor(in: appearance)
+      if let clipLayer = clip.layer {
+        TwinLayerMotion.replace(clipLayer, "backgroundColor", to: palette.background.opacity(raised ? 1 : (dark ? 0.55 : 0.6)).cgColor(in: appearance),
+                                animation: motion)
+      }
       lift.frame = clip.bounds
-      lift.isHidden = !(raised && dark)
+      lift.isHidden = !dark
       lift.backgroundColor = NSColor.white.withAlphaComponent(0.055).cgColor
+      TwinLayerMotion.set(lift, "opacity", to: raised ? 1 : 0, animation: motion)
       // The lift under it, and the rows' emboss around it.
       layer?.shadowPath = TwinShapes.continuous(bounds, radius: radius)
       layer?.shadowColor = NSColor.black.cgColor
-      layer?.shadowOpacity = raised ? (dark ? 0.35 : 0.1) : 0
+      if let l = layer { TwinLayerMotion.set(l, "shadowOpacity", to: raised ? (dark ? 0.35 : 0.1) : 0, animation: motion) }
       layer?.shadowRadius = 7
       layer?.shadowOffset = CGSize(width: 0, height: -3)
-      emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: raised)
-      if raised {
-        TwinLayerMotion.set(emboss.shadow, "opacity", to: allowed ? 0 : 1, animation: motion)
-        TwinLayerMotion.set(emboss.light, "opacity", to: allowed ? 0 : 1, animation: motion)
+      let embossOn = raised || embossFading
+      emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: embossOn)
+      if embossOn {
+        TwinLayerMotion.set(emboss.shadow, "opacity", to: raised && !allowed ? 1 : 0, animation: motion)
+        TwinLayerMotion.set(emboss.light, "opacity", to: raised && !allowed ? 1 : 0, animation: motion)
       }
       // The header over the pages (or the placeholder).
       let hh = header.height
@@ -956,6 +1038,16 @@ extension TwinWorkspaceOverview {
       footer.alphaValue = allowed ? 1 : 0
       if let l = layer { TwinLayerMotion.set(l, "opacity", to: refuses ? 0.45 : 1, animation: motion) }
       alphaValue = refuses ? 0.45 : 1
+    }
+
+    /// The emboss fades with the rest as the card steps back, then goes (no blur layer left on a card at rest).
+    private func fadeEmbossOut() {
+      embossFading = true
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+        guard let self, self.embossFading else { return }
+        self.embossFading = false
+        self.needsLayout = true
+      }
     }
 
     // MARK: Its pages
@@ -1023,21 +1115,6 @@ extension TwinWorkspaceOverview {
       case .divider, .label: return LabelRow(app: app)
       }
     }
-
-    /// `.onChange(of: state.highlight)`: its list brings the highlighted page into sight (easeOut 0.12), when it's this card's.
-    private func revealHighlight() {
-      // Against the rows as they are now (a search may have changed them this turn).
-      layoutSubtreeIfNeeded()
-      guard let id = state.highlight, state.highlightCard == workspace.id, !list.isHidden,
-            let i = rows.firstIndex(where: { $0.id == id.uuidString }), i < rowFrames.count else { return }
-      let frame = rowFrames[i]
-      let visible = list.contentView.bounds
-      var y = visible.minY
-      if frame.minY < visible.minY { y = frame.minY } else if frame.maxY > visible.maxY { y = frame.maxY - visible.height }
-      y = min(max(0, y), max(0, listContent.frame.height - visible.height))
-      guard abs(y - visible.minY) > 0.25 else { return }
-      listScroller.scroll(to: CGPoint(x: 0, y: y), duration: 0.12, curve: Scroller.easeOut)
-    }
   }
 
   /// A card's list: tells the card when it scrolls (its rows are made as they come in), and hands a sideways swipe to
@@ -1068,7 +1145,7 @@ extension TwinWorkspaceOverview {
 
   /// A card's name as a button (`WorkspaceOverviewLabelButtonStyle`: 75 % while held, the pointing hand): the sidebar's
   /// workspace title (the hat, the name, its icon 5 pt after) over how many pages and the chips, 3 pt apart, 15 pt in,
-  /// 12 above and 10 below. Its name at 100 % while hovered. A click opens the workspace.
+  /// 12 above and 10 below. Its name at 100 % while the pointer is on its card. A click goes to the workspace.
   final class Header: Base {
     private let app: AppState
     private let state: WorkspaceOverviewState
@@ -1080,9 +1157,11 @@ extension TwinWorkspaceOverview {
     private var chips: [Chip] = []
     private var chipKeys: [String] = []
     private var model: WorkspaceOverview.Card?
-    private var hovering = false
+    /// The pointer is on its card (`state.pointedCard`, from the card's observation).
+    var pointed = false {
+      didSet { if pointed != oldValue { needsLayout = true } }
+    }
     private var pressed = false
-    private var tracking: NSTrackingArea?
     private var pointer: TwinPointer?
 
     init(app: AppState, state: WorkspaceOverviewState, workspace: Workspace) {
@@ -1150,12 +1229,12 @@ extension TwinWorkspaceOverview {
         hat.opacity = Float(lineAlpha)
         x += drawn.size.width + 5
       }
-      // The name (15 pt semibold, kerned 0.1, primary 90 %, 100 % hovered; a quick one's italic).
+      // The name (15 pt semibold, kerned 0.1, primary 90 %, 100 % while its card is pointed at; a quick one's italic).
       let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
       name.attributedStringValue = NSAttributedString(string: ws.displayTitle, attributes: [
         .font: quick ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font,
         .kern: 0.1,
-        .foregroundColor: NSColor.labelColor.opacity(hovering ? 1 : 0.9),
+        .foregroundColor: NSColor.labelColor.opacity(pointed ? 1 : 0.9),
       ])
       name.alphaValue = lineAlpha
       // Its icon right after it, nothing behind (`SidebarIconView`: 14 pt, 18 pt box, images r4, glyphs up to 24 wide).
@@ -1190,16 +1269,6 @@ extension TwinWorkspaceOverview {
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func updateTrackingAreas() {
-      super.updateTrackingAreas()
-      if let tracking { removeTrackingArea(tracking) }
-      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-      addTrackingArea(area)
-      tracking = area
-    }
-
-    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
-    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
     override func mouseDown(with event: NSEvent) { pressed = true; needsLayout = true }
     override func mouseDragged(with event: NSEvent) {
       let inside = bounds.contains(convert(event.locationInWindow, from: nil))
@@ -1338,10 +1407,11 @@ extension TwinWorkspaceOverview {
   }
 
   /// A page's row (`WorkspaceOverviewPageRow`): its icon and title (16 pt further in for a subpage, 14 in a folder), the
-  /// mini-window's mark (11 pt, "In a mini-window") and the lock (10 pt) at the end, 8 pt apart, 8 pt in, 32 pt; the
-  /// highlight, the shown page's fill or the hover (r10). A click opens it (75 % while held); a 4 pt move starts its drag
-  /// (`WorkspaceOverviewState.beginDrag`, which follows the pointer from there); its menu opens or moves it. Its whole
-  /// title in a tooltip below while the row cuts it short or shows another name.
+  /// mini-window's mark (11 pt, "In a mini-window") and the lock (10 pt) at the end, 8 pt apart, 8 pt in, 32 pt; no fill
+  /// of its own, hovered or shown (the card is what rises), nor a dimming while held (it would read as that page picked).
+  /// A click goes to its workspace as it was left (as anywhere on the card: the sheet picks a workspace, not a page); a
+  /// 4 pt move starts its drag (`WorkspaceOverviewState.beginDrag`, which follows the pointer from there); its menu's
+  /// "Move to" moves it. Its whole title in a tooltip below while the row cuts it short or shows another name.
   final class PageRow: RowBase {
     private let app: AppState
     private let state: WorkspaceOverviewState
@@ -1349,8 +1419,6 @@ extension TwinWorkspaceOverview {
     var beganDrag: (() -> Void)?
     private var row: WorkspaceOverview.Row?
     private weak var workspace: Workspace?
-    private var isShown = false
-    private let fill = TwinStillShapeLayer()
     private let favicon = TwinWorkspaceOverview.still()
     private let emoji = TwinLabel(labelWithString: "")
     private let title = TwinLabel(labelWithString: "")
@@ -1360,10 +1428,9 @@ extension TwinWorkspaceOverview {
     private var titleTip: TwinToolTip?
     private var pipTip: TwinToolTip?
     private var observation: TwinObservation?
-    private var tracking: NSTrackingArea?
     private var pointer: TwinPointer?
-    private var hovering = false
-    private var pressed = false
+    /// It's the page being dragged (`state.dragging`, read by its observation): at 35 %.
+    private var dragged = false
     private var downAt: NSPoint?
     private var didDrag = false
 
@@ -1373,8 +1440,6 @@ extension TwinWorkspaceOverview {
       self.tab = tab
       super.init(frame: .zero)
       wantsLayer = true
-      fill.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
-      layer?.addSublayer(fill)
       favicon.cornerCurve = .continuous
       layer?.addSublayer(favicon)
       layer?.addSublayer(pip)
@@ -1400,7 +1465,6 @@ extension TwinWorkspaceOverview {
       observation = TwinObservation(read: { [weak self] in
         guard let self else { return }
         let tab = self.tab
-        _ = self.state.highlight
         _ = self.state.dragging
         _ = WorkspaceOverview.title(of: tab)
         _ = tab.title
@@ -1412,21 +1476,21 @@ extension TwinWorkspaceOverview {
         _ = tab.liveState.miniWindowID
         _ = self.app.palette.accent
       }, changed: { [weak self] _ in
-        self?.updateAccessibility()
-        self?.needsLayout = true
+        guard let self else { return }
+        self.dragged = self.state.dragging?.tabID == self.tab.id
+        self.updateAccessibility()
+        self.needsLayout = true
       })
+      dragged = state.dragging?.tabID == tab.id
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
     override func show(_ row: WorkspaceOverview.Row, workspace: Workspace) {
-      let shown = tab === workspace.primaryTab || tab === workspace.secondaryTab
       let changed = self.row?.isSubpage != row.isSubpage || self.row?.folderID != row.folderID || self.row?.isContext != row.isContext
-        || shown != isShown
       self.row = row
       self.workspace = workspace
-      isShown = shown
       if changed { needsLayout = true }
       updateAccessibility()
     }
@@ -1443,18 +1507,7 @@ extension TwinWorkspaceOverview {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      let dark = ColorMath.isDark(appearance)
-      let accent = app.palette.accent
-      let highlighted = state.highlight == tab.id
-      let dragged = state.dragging?.tabID == tab.id
-      fill.frame = bounds
-      fill.path = TwinShapes.continuous(bounds, radius: Metrics.tabRowCornerRadius)
-      let fillColor: NSColor = highlighted ? accent.opacity(0.25)
-        : isShown ? NSColor.labelColor.opacity(dark ? 0.1 : 0.07)
-        : hovering && state.dragging == nil ? NSColor.labelColor.opacity(dark ? 0.06 : 0.04)
-        : .clear
-      fill.fillColor = fillColor.cgColor(in: appearance)
-      layer?.opacity = Float((pressed ? 0.75 : 1) * (dragged ? 0.35 : 1))
+      layer?.opacity = dragged ? 0.35 : 1
       let midY = bounds.height / 2
       let size = Metrics.faviconSize
       let x0: CGFloat = 8 + (row?.isSubpage == true ? 16 : 0) + (row?.folderID != nil ? 14 : 0)
@@ -1480,8 +1533,8 @@ extension TwinWorkspaceOverview {
       }
       // The title.
       title.attributedStringValue = NSAttributedString(string: WorkspaceOverview.title(of: tab), attributes: [
-        .font: NSFont.systemFont(ofSize: 13, weight: isShown ? .medium : .regular),
-        .foregroundColor: row?.isContext == true ? NSColor.secondaryLabelColor : NSColor.labelColor.opacity(highlighted || isShown ? 1 : 0.82),
+        .font: NSFont.systemFont(ofSize: 13),
+        .foregroundColor: row?.isContext == true ? NSColor.secondaryLabelColor : NSColor.labelColor.opacity(0.82),
       ])
       let tx = x0 + size + 8
       TwinWorkspaceOverview.place(title, x: tx, midY: midY, maxWidth: max(0, right - 8 - tx))
@@ -1535,27 +1588,9 @@ extension TwinWorkspaceOverview {
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func updateTrackingAreas() {
-      super.updateTrackingAreas()
-      if let tracking { removeTrackingArea(tracking) }
-      let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-      addTrackingArea(area)
-      tracking = area
-    }
-
-    override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
-    override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
-
-    private func setPressed(_ on: Bool) {
-      guard on != pressed else { return }
-      pressed = on
-      needsLayout = true
-    }
-
     override func mouseDown(with event: NSEvent) {
       downAt = event.locationInWindow
       didDrag = false
-      setPressed(true)
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -1564,14 +1599,12 @@ extension TwinWorkspaceOverview {
       // `DragGesture(minimumDistance: 4, coordinateSpace: .global)`, only while the page can move: it only starts the drag.
       if hypot(p.x - downAt.x, p.y - downAt.y) >= 4, WorkspaceOverview.canMove(tab) {
         didDrag = true
-        setPressed(false)
         beganDrag?()
         if let host = app.commandSystem?.modalHostingView, host.window === window {
           state.beginDrag(tab, at: host.convert(p, from: nil))
         }
         return
       }
-      setPressed(bounds.contains(convert(p, from: nil)))
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -1579,14 +1612,14 @@ extension TwinWorkspaceOverview {
       let click = downAt != nil && !didDrag && inside
       downAt = nil
       didDrag = false
-      setPressed(false)
-      if click { state.open(tab.id) }
+      if click, let workspace = tab.workspace { state.open(workspace) }
     }
 
+    /// Only "Move to" (a page that can't move has no menu): the sheet opens no page.
     override func menu(for event: NSEvent) -> NSMenu? {
       let state = self.state
       let tab = self.tab
-      var items: [DewMenuItem] = [DewMenuItem.button("Open") { state.open(tab.id) }]
+      var items: [DewMenuItem] = []
       if WorkspaceOverview.canMove(tab) {
         // Its own kind's workspaces (a page moves among its kind), its own left out.
         let incognito = workspace?.isPrivate ?? tab.isPrivatePage
@@ -1596,7 +1629,7 @@ extension TwinWorkspaceOverview {
         }
         items.append(DewMenuItem.menu("Move to", enabled: !targets.isEmpty, moves))
       }
-      return TwinMenus.menu(items)
+      return items.isEmpty ? nil : TwinMenus.menu(items)
     }
   }
 

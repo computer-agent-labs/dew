@@ -273,6 +273,15 @@ enum TwinFolderMenu {
       .button(folder.isCollapsed ? "Open Folder" : "Close Folder", systemImage: folder.isCollapsed ? "chevron.down" : "chevron.right") {
         app.actions.toggleCollapse(folder)
       },
+    ]
+    // Up into the Locked section with its pages locked, or back down under the hairline with them unlocked
+    // (`LockedSection`). Not with Classic sidebar on: no Locked section.
+    if LockedSection.isEnabled {
+      items.append(.button(folder.isLocked ? "Unlock Folder" : "Lock Folder", systemImage: folder.isLocked ? "lock.open" : "lock") {
+        app.actions.setLocked(!folder.isLocked, for: folder)
+      })
+    }
+    items += [
       .button("Copy All Links", systemImage: "link") { FolderLinkActions.copy(app.actions.links(in: folder), from: folder.displayName, app: app) },
       .divider,
       .button("Remove Folder, Keep Pages", systemImage: "folder.badge.minus") { app.actions.removeFolder(folder) },

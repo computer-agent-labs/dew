@@ -578,10 +578,22 @@ final class TwinSignInModal: TwinG3Modal {
     }
   }
 
+  /// Signed in: a toast says so, unless setup follows in the card (on a Mac that hasn't been set up: an account the
+  /// server routes through setup, whole or short, or a new one where it doesn't say): its first page says it, and the
+  /// toast landed across the card's bottom edge.
   private func finishSignIn() {
     guard let backend else { return }
-    backend.toast?("Signed in to Dew", backend.account.profile?.email, "person.crop.circle.badge.checkmark", false)
+    if Self.postsSignedInToast(account: backend.account, app: app) {
+      backend.toast?("Signed in to Dew", backend.account.profile?.email, "person.crop.circle.badge.checkmark", false)
+    }
     if env.modals.modal == .signIn { env.modals.dismiss() }
+  }
+
+  /// Whether a sign-in says so with a toast (`SignInModalView.postsSignedInToast`): not when setup follows in the card
+  /// (an account the server routes through setup, whole or short, or a new one where it doesn't say).
+  static func postsSignedInToast(account: DewAccount, app: AppState?) -> Bool {
+    let routed = account.setupRoute.map { $0 != .serverWithoutFlag } ?? false
+    return !(app?.onboarding != nil && (routed || account.isNewAccount))
   }
 
   private func openMail() {
@@ -1128,7 +1140,7 @@ private final class TwinSignInModalMark: NSView, TwinSignInModalPiece {
     mark.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     mark.contentsGravity = .resize
     layer?.addSublayer(mark)
-    pick = TwinObservation(read: { _ = TwinDewMark.pick }, changed: { [weak self] _ in self?.needsLayout = true })
+    pick = TwinObservation(value: { TwinDewMark.pick }, changed: { [weak self] _ in self?.needsLayout = true })
   }
 
   @available(*, unavailable)

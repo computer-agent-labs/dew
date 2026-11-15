@@ -360,7 +360,8 @@ final class TwinWorkspaceRowTitle: NSView {
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       if tooltip == nil, window != nil {
-        tooltip = TwinToolTip(on: self, app: app) { [weak self] in
+        // Beside it, not below it over Tidy and Clear.
+        tooltip = TwinToolTip(on: self, app: app, side: .trailing) { [weak self] in
           guard let self, self.hovering, !self.editing else { return [] }
           return [DewToolTip("Workspace settings")]
         }
