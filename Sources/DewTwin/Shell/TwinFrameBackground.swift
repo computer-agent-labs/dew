@@ -209,6 +209,12 @@ final class TwinFrameBackground: NSView {
     focusGlassView = nil
   }
 
+  /// Which way the theme fill's sublayers run depends on the layers above it: set again once it's in the window.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil { TwinThemeFrameFill.apply(app.palette, to: fill.layer, appearance: effectiveAppearance) }
+  }
+
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     // The gradient's colours resolve in the appearance.
