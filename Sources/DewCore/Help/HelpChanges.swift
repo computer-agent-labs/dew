@@ -65,6 +65,8 @@ public struct HelpChange: Codable, Equatable, Sendable, Identifiable {
     /// A command's shortcuts before and after (`ShortcutStore`'s strings), and those of the command its keys were taken
     /// from.
     case shortcut(command: String, title: String, before: [String], after: [String], other: String?, otherBefore: [String]?)
+    /// A step Dew Agent took in Dew (`DewAgentAppTiers`): a page locked, a workspace made, pages closed.
+    case dew(DewAgentAppStep)
   }
   public var id: UUID
   public var what: What
@@ -86,7 +88,14 @@ public struct HelpChange: Codable, Equatable, Sendable, Identifiable {
     case .shortcut(_, let title, let before, let after, _, _):
       func written(_ list: [String]) -> String { list.isEmpty ? "no shortcut" : list.map(keys).joined(separator: ", ") }
       return "\(title): \(written(before)) → \(written(after))"
+    case .dew(let step): return step.line
     }
+  }
+
+  /// Its Undo can do something: a Dew step with no way back (Actual size, Tidy's own Undo) has none.
+  public var canUndo: Bool {
+    if case .dew(let step) = what { return step.undo != nil }
+    return true
   }
 
   /// `line` with a long text's whole values (`HelpSettingChange.fullLine`).
@@ -114,8 +123,14 @@ public final class HelpChangeLedger {
     self.defaults = defaults; self.key = key
   }
 
+  /// One that can't be read (a kind of change a later build added) is left out alone; the rest stay.
+  struct Lenient: Decodable {
+    var change: HelpChange?
+    init(from decoder: any Decoder) throws { change = try? HelpChange(from: decoder) }
+  }
+
   public var changes: [HelpChange] {
-    get { (defaults.data(forKey: key)).flatMap { try? JSONDecoder().decode([HelpChange].self, from: $0) } ?? [] }
+    get { (defaults.data(forKey: key)).flatMap { try? JSONDecoder().decode([Lenient].self, from: $0) }?.compactMap(\.change) ?? [] }
     set { defaults.set(try? JSONEncoder().encode(Array(newValue.suffix(Self.capacity))), forKey: key) }
   }
 
