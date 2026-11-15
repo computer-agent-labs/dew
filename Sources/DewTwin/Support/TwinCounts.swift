@@ -73,6 +73,8 @@ enum TwinCounts {
     case is TwinRootView: "Root"
     case is TwinTopBar: "TopBar"
     case is TwinTitlePill: "Pill"
+    case is TwinPageCard: "Card"
+    case is TwinMiniWindowRoot: "MiniRoot"
     default: nil
     }
   }
