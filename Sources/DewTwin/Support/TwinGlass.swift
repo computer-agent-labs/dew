@@ -25,6 +25,10 @@ enum TwinMaxGlass {
   /// glass (`MaxGlassWallpaperView.onBacked`): its glass views arrange again (today's `maxGlassWallpaperWindow`).
   static let backingDidChange = Notification.Name("TwinMaxGlassBackingDidChange")
 
+  /// Posted (object: the sidebar) when a sidebar is parked past the window's edge or comes back (`TwinSidebar.isParked`):
+  /// every glass in it turns its backdrop off or on (today's `maxGlassParked`).
+  static let parkingDidChange = Notification.Name("TwinMaxGlassParkingDidChange")
+
   /// `window` lies over the desktop picture (or the plain frame, or Reduce Transparency's solid): what the window's
   /// wallpaper view last showed (`MaxGlassWallpaperView.shown`). Mini-windows and panels have none: live glass.
   static func isBacked(_ window: NSWindow?) -> Bool {
@@ -39,19 +43,20 @@ enum TwinMaxGlass {
 /// - `--dew-glass=off|offall`: no glass, the content alone;
 /// - our glass (`own`): clear when it sits right on the desktop or on the frame's glass (`overDesktop`) in a window over
 ///   the desktop picture (unless `--dew-glass-test=liveframe`), else our live backdrop (`MaxGlassView`) under the content.
-/// It arranges again when the backdrop switches or its window's backing changes, as SwiftUI's update does.
+/// It arranges again when the backdrop switches or its window's backing changes, as SwiftUI's update does. As Apple's,
+/// the content is cut to the glass's shape (`clip`: its corners, continuous); callers rely on it.
 @available(macOS 26, *)
 @MainActor
 final class TwinMaxGlassView: NSView {
   enum Kind: Equatable { case apple, own, clear }
 
-  /// The content inside the glass (`NSGlassEffectView.contentView`): sized to the glass, over it.
+  /// The content inside the glass (`NSGlassEffectView.contentView`): sized to the glass, over it, cut to its corners.
   var contentView: NSView? {
     didSet {
       guard contentView !== oldValue else { return }
       if let apple { apple.contentView = contentView } else {
-        if oldValue?.superview === self { oldValue?.removeFromSuperview() }
-        if let contentView { addSubview(contentView) }
+        if oldValue?.superview === clip { oldValue?.removeFromSuperview() }
+        if let contentView { clip.addSubview(contentView) }
       }
       needsLayout = true
     }
@@ -63,20 +68,23 @@ final class TwinMaxGlassView: NSView {
   /// frame's glass (the sidebar's cards, workspace row, update card): today's `maxGlassOverDesktop`.
   var overDesktop = false { didSet { if overDesktop != oldValue { arrange() } } }
 
-  /// Parked past the window's edge (the hidden floating sidebar): today's `maxGlassParked` (`MaxGlassView.parked`).
-  var parked = false { didSet { own?.parked = parked } }
-
   private(set) var kind: Kind?
   private var apple: NSGlassEffectView?
   private var own: MaxGlassView?
+  /// Our glass's content holder: the content cut to the glass's corners, as `NSGlassEffectView` cuts it.
+  private let clip = NSView()
 
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
+    clip.wantsLayer = true
+    clip.layer?.masksToBounds = true
+    clip.layer?.cornerCurve = .continuous
     // Selector observers: the notification centre drops them when the view goes.
-    NotificationCenter.default.addObserver(self, selector: #selector(backdropChanged), name: MaxGlassBackdrop.didChange, object: nil)
-    NotificationCenter.default.addObserver(self, selector: #selector(backingChanged(_:)), name: TwinMaxGlass.backingDidChange,
-                                           object: nil)
+    let center = NotificationCenter.default
+    center.addObserver(self, selector: #selector(backdropChanged), name: MaxGlassBackdrop.didChange, object: nil)
+    center.addObserver(self, selector: #selector(backingChanged(_:)), name: TwinMaxGlass.backingDidChange, object: nil)
+    center.addObserver(self, selector: #selector(parkingChanged), name: TwinMaxGlass.parkingDidChange, object: nil)
     arrange()
   }
 
@@ -93,9 +101,15 @@ final class TwinMaxGlassView: NSView {
     own?.matchWindowOpacity()
   }
 
+  /// A sidebar parked or unparked (`TwinSidebar.setParked`): today's `maxGlassParked`, which reaches every glass in the
+  /// sidebar's subtree (the panel, the now-playing and update cards, the workspace row). Unparked in the same turn the
+  /// sidebar starts to come back, so its backdrop is on for the slide in (`MaxGlassView.parked`).
+  @objc private func parkingChanged() { own?.parked = TwinSidebar.isParked(self) }
+
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     arrange()
+    own?.parked = TwinSidebar.isParked(self)
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -103,14 +117,15 @@ final class TwinMaxGlassView: NSView {
     own?.dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
   }
 
-  /// Which glass draws now (`MaxGlassModifier`'s choice).
+  /// Which glass draws now (`MaxGlassModifier`'s choice). Glass over the desktop that isn't in a window yet waits clear:
+  /// whether its window lies over the picture is known only there (no live backdrop made and dropped at launch).
   private var wanted: Kind {
     switch MaxGlass.mode {
     case .system: return .apple
     case .off, .offAll: return .clear
     case .own:
       if MaxGlassBackdrop.shared.backdrop == .apple { return .apple }
-      if overDesktop, TwinMaxGlass.isBacked(window), !MaxGlass.tests.contains("liveframe") { return .clear }
+      if overDesktop, window == nil || TwinMaxGlass.isBacked(window), !MaxGlass.tests.contains("liveframe") { return .clear }
       return .own
     }
   }
@@ -129,7 +144,8 @@ final class TwinMaxGlassView: NSView {
     }
     own?.removeFromSuperview()
     own = nil
-    if content?.superview === self { content?.removeFromSuperview() }
+    if content?.superview === clip { content?.removeFromSuperview() }
+    clip.removeFromSuperview()
     switch next {
     case .apple:
       let glass = NSGlassEffectView(frame: bounds)
@@ -141,12 +157,14 @@ final class TwinMaxGlassView: NSView {
       let glass = MaxGlassView(frame: bounds)
       glass.outline = .rect(radius: cornerRadius, continuous: true)
       glass.dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-      glass.parked = parked
+      glass.parked = TwinSidebar.isParked(self)
       addSubview(glass)
       own = glass
-      if let content { addSubview(content) }
+      addSubview(clip)
+      if let content { clip.addSubview(content) }
     case .clear:
-      if let content { addSubview(content) }
+      addSubview(clip)
+      if let content { clip.addSubview(content) }
     }
     needsLayout = true
   }
@@ -161,7 +179,9 @@ final class TwinMaxGlassView: NSView {
         own.frame = bounds
         own.outline = .rect(radius: cornerRadius, continuous: true)
       }
-      contentView?.frame = bounds
+      clip.frame = bounds
+      if clip.layer?.cornerRadius != cornerRadius { clip.layer?.cornerRadius = cornerRadius }
+      contentView?.frame = clip.bounds
     }
   }
 }

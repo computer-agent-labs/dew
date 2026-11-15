@@ -39,11 +39,13 @@ final class TwinModalLayer: NSView {
   private let miniWindowTabID: UUID?
 
   #if DEW_MAX_GLASS
-  /// The max glass twin's `modalopaque` measuring switch (today's `CommandModalHostingView`): the bar's layer reports
-  /// itself opaque, so a close's redraw stops at it instead of reaching the window frame. Its layer
-  /// stays non-opaque, so nothing turns black.
+  /// The max glass twin's `modalopaque` measuring switch (today's `CommandModalHostingView`): the main window's layer
+  /// reports itself opaque while its window is opaque over the desktop picture (or with `modalopaque`), so a close's
+  /// redraw stops at it instead of reaching the window frame. Its layer stays non-opaque, so nothing
+  /// turns black. Never a mini-window's layer (its window is see-through).
   override var isOpaque: Bool {
-    MaxGlass.tests.contains("modalopaque") || (MaxGlassWallpaperView.windowOpaque && !MaxGlass.tests.contains("nomodalopaque"))
+    guard miniWindowTabID == nil else { return super.isOpaque }
+    return MaxGlass.tests.contains("modalopaque") || (window?.isOpaque == true && !MaxGlass.tests.contains("nomodalopaque"))
       || super.isOpaque
   }
   #endif
