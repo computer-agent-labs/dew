@@ -46,9 +46,12 @@ final class TwinPageCard: NSView {
   /// The lowest of Dew Agent's overlays: the slow page and the trouble cover go under it.
   private var dewAgentFloor: NSView { explain.map { $0 as NSView } ?? reportLayer }
   /// The agent's pointer and target box over the page view, over everything else on the page.
-  private var agentCursor: TwinAgentCursorOverlay?
+  private var agentCursor: (any PageOverlay)?
   /// What agents point out (`AgentPointOverlay`), under the pointer.
-  private var agentPoint: TwinAgentPointOverlay?
+  private var agentPoint: (any PageOverlay)?
+  /// "Send to Agent"'s picking over the page view (`AgentPickOverlay`): under the slow and stuck pages' cards and the find
+  /// bar, so their buttons still take clicks.
+  private var agentPick: (any PageOverlay)?
   /// The page's suggestion lists (group 3's; PaneCards' `pageOverlays`): logins, then addresses and cards, over the page view.
   private var suggestions: TwinPageSuggestions?
   private var suggestionsTab: UUID?
@@ -228,6 +231,7 @@ final class TwinPageCard: NSView {
       (comeback, contentInClip, motion), (slowPage, contentInClip, motion), (trouble, contentInClip, motion),
       (explain, contentInClip, motion), (magicPreview, contentInClip, motion), (agentCursor, contentInClip, motion),
       (agentPoint, contentInClip, motion), (suggestions, contentInClip, motion), (agentPage, inside, motion),
+      (agentPick, contentInClip, motion),
     ]
     for case let (view?, frame, animation) in moving { TwinLayerMotion.set(view, frame: frame, animation: animation) }
     // Dew's own page keeps its size and is cut back behind a Peek (`peekCutBack`: a clip, on the Peek's spring).
@@ -349,14 +353,14 @@ final class TwinPageCard: NSView {
 
   /// PaneContent's agent pointer (`AgentCursorOverlay`), over the page view's frame, under the band.
   private func showAgentCursor(_ tab: BrowserTab, frame: CGRect) {
-    if agentCursor?.tab !== tab {
+    if agentCursor?.overlayTab !== tab {
       agentCursor?.removeFromSuperview()
       let view = TwinAgentCursorOverlay(app: app, tab: tab)
       addSubview(view, positioned: .below, relativeTo: cover)
       agentCursor = view
     }
     agentCursor?.frame = frame
-    if agentPoint?.tab !== tab {
+    if agentPoint?.overlayTab !== tab {
       agentPoint?.removeFromSuperview()
       let view = TwinAgentPointOverlay(app: app, tab: tab)
       addSubview(view, positioned: .below, relativeTo: agentCursor)
@@ -386,6 +390,23 @@ final class TwinPageCard: NSView {
     agentPage?.topInset = bandHeight
     agentPage?.contentFrame = frame
     agentPage?.place(card: cardInRoot, band: bandHeight)
+  }
+
+  /// PaneContent's `AgentPickOverlay` (one per page), over the page view's frame: under the slow page, the trouble cover
+  /// and Dew Agent's overlays, as today's is under the cards it lists after it.
+  private func showAgentPick(_ tab: BrowserTab, frame: CGRect) {
+    if agentPick?.overlayTab !== tab {
+      agentPick?.removeFromSuperview()
+      agentPick = AppExtras.shell?.pageOverlay(.agentPick, app: app, tab: tab)
+      if let view = agentPick { addSubview(view, positioned: .below, relativeTo: slowPage ?? trouble ?? dewAgentFloor) }
+    }
+    agentPick?.frame = frame
+    agentPick?.topInset = max(0, bandHeight - frame.minY)
+  }
+
+  private func hideAgentPick() {
+    agentPick?.removeFromSuperview()
+    agentPick = nil
   }
 
   /// PaneContent's comeback picture, over the page view.
@@ -516,6 +537,7 @@ final class TwinPageCard: NSView {
       agentPage = nil
       agentPoint?.removeFromSuperview()
       agentPoint = nil
+      hideAgentPick()
       suggestions?.removeFromSuperview()
       suggestions = nil
       suggestionsTab = nil
@@ -536,6 +558,7 @@ final class TwinPageCard: NSView {
         return view
       }()
       view.frame = contentInClip.insetBy(dx: peekInset, dy: peekInset)
+      hideAgentPick()
     } else if let view = poppedOut {
       view.removeFromSuperview()
       poppedOut = nil
@@ -551,6 +574,7 @@ final class TwinPageCard: NSView {
       let frame = contentInClip.insetBy(dx: peekInset, dy: peekInset)
       errorPage?.view.frame = frame
       errorPage?.view.topInset = max(0, bandHeight - frame.minY)
+      hideAgentPick()
       container.show(nil, frame: contentInClip)
       return
     } else if let old = errorPage {
@@ -561,6 +585,7 @@ final class TwinPageCard: NSView {
     showSlowPage(tab, frame: contentInClip)
     showTrouble(tab, frame: contentInClip)
     showDewAgentOverlays(tab, shown: !away && tab.liveState.loadState.error == nil, frame: contentInClip)
+    if !away { showAgentPick(tab, frame: contentInClip) }
     showAgentCursor(tab, frame: contentInClip)
     guard !tab.liveState.pendingDeletion, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow else {
       container.show(nil, frame: contentInClip)

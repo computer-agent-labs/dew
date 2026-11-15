@@ -267,7 +267,7 @@ targets:
             - "Testing/Suites/UISidebarSideSectionTests.swift"
             - "Testing/Suites/UISiteDeviceTests.swift"
             - "Testing/Suites/UIToolTipTests.swift"
-            - "Testing/Suites/UITweaksTests.swift"
+            - "Testing/Suites/UITweaksTests+SwiftUI.swift"
             - "Testing/Suites/UIUnifiedTopBarTests.swift"
             - "Testing/Suites/UIWindowFullScreenTests.swift"
             - "Testing/Suites/UIWindowsTests.swift"
