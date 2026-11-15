@@ -24,6 +24,8 @@ extension UISuites {
         (() => { const i = document.getElementById('switchkey') || document.createElement('input'); i.id = 'switchkey';
           document.body.prepend(i); i.value = ''; i.focus(); window.addEventListener('focus', () => i.focus()); return true })()
         """
+      // `ctx.workspace` makes its pages without picking one: selecting B gives it its active page (its first).
+      await d.e2eSelectWorkspace(id: b.ws)
       let bBrowser = try await ctx.readyBrowser(d, w, bID)
       _ = try await ctx.js(bBrowser, field)
       await d.e2eSelectWorkspace(id: a.ws)
