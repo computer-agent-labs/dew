@@ -80,6 +80,13 @@ enum TwinCounts {
     case is TwinWorkspaceTitle: "WorkspaceTitle"
     case is TwinWorkspaceActions: "WorkspaceActions"
     case is TwinApplets: "Applets"
+    case is TwinWorkspaceColumn: "WorkspaceColumn"
+    case is TwinWorkspaceColumn.Tile: "WorkspaceTile"
+    case is TwinWorkspaceRowView: "WorkspaceRow"
+    case is TwinWorkspaceRowTitle: "WorkspaceRowTitle"
+    case is TwinWorkspaceRowTile: "WorkspaceRowTile"
+    case is TwinNowPlayingCard: "NowPlaying"
+    case is TwinFolderPeekList: "FolderPeek"
     default: nil
     }
   }
