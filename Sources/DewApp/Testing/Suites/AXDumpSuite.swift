@@ -240,6 +240,9 @@ struct AXDumpNode {
   var actions: [String] = []
   var children: [AXDumpNode] = []
   var skipped: String?
+  /// An element that doesn't answer part of the NSAccessibility protocol (the ns walk): its class and the methods it
+  /// lacks, read from its modern getters instead. Never set for a full implementor, so a full tree's dump is unchanged.
+  var partial: String?
 
   var json: [String: Any] {
     var out: [String: Any] = ["role": role]
@@ -254,6 +257,7 @@ struct AXDumpNode {
     if !actions.isEmpty { out["actions"] = actions }
     if !children.isEmpty { out["children"] = children.map(\.json) }
     out["childrenSkipped"] = skipped
+    out["partial"] = partial
     return out
   }
 
@@ -271,6 +275,7 @@ struct AXDumpNode {
     if !actions.isEmpty { parts.append("actions=\(actions.joined(separator: ","))") }
     if let f = frame { parts.append("[\(Int(f.minX.rounded())),\(Int(f.minY.rounded())) \(Int(f.width.rounded()))x\(Int(f.height.rounded()))]") }
     if let skipped { parts.append("(children skipped: \(skipped))") }
+    if let partial { parts.append("(partial: \(partial))") }
     return parts.joined(separator: " ")
   }
 
@@ -521,11 +526,32 @@ enum AXDumpWalker {
 
   // MARK: The NSAccessibility protocol
 
-  /// The legacy attribute API: every NSAccessibility implementor answers it (AppKit bridges its views' and elements'
-  /// properties to it; SwiftUI's and Chromium's elements implement it), as the accessibility server asks.
+  /// The legacy attribute API, as the accessibility server asks: AppKit bridges its views' and elements' properties to
+  /// it, SwiftUI's and Chromium's elements implement it. A child that doesn't (an object answering only part of the
+  /// protocol) is read through its modern getters, each only if it has it: the walk never sends a selector an object
+  /// doesn't answer (an unrecognized selector is an uncaught exception, the app's end).
   static func ns(_ node: NSObject, _ attribute: NSAccessibility.Attribute) -> Any? {
-    node.accessibilityAttributeValue(attribute)
+    if node.responds(to: legacyValue) { return node.accessibilityAttributeValue(attribute) }
+    guard let getter = modernGetters[attribute], node.responds(to: NSSelectorFromString(getter.selector)) else { return nil }
+    // Key-value coding calls the getter and boxes a BOOL or a rect, as the legacy API returns them.
+    return node.value(forKey: getter.key)
   }
+
+  static let legacyValue = NSSelectorFromString("accessibilityAttributeValue:")
+  static let legacyActions = NSSelectorFromString("accessibilityActionNames")
+  static let frameGetter = NSSelectorFromString("accessibilityFrame")
+  /// The modern getter (its key-value key and selector) for each attribute the walk reads.
+  static let modernGetters: [NSAccessibility.Attribute: (key: String, selector: String)] = [
+    .role: ("accessibilityRole", "accessibilityRole"),
+    .subrole: ("accessibilitySubrole", "accessibilitySubrole"),
+    .title: ("accessibilityTitle", "accessibilityTitle"),
+    .description: ("accessibilityLabel", "accessibilityLabel"),
+    .help: ("accessibilityHelp", "accessibilityHelp"),
+    .identifier: ("accessibilityIdentifier", "accessibilityIdentifier"),
+    .value: ("accessibilityValue", "accessibilityValue"),
+    .enabled: ("accessibilityEnabled", "isAccessibilityEnabled"),
+    .children: ("accessibilityChildren", "accessibilityChildren"),
+  ]
 
   /// The visible windows through the NSAccessibility protocol, `main` first (engine-owned windows left out).
   static func nsWindows(main: NSWindow, names: AXDumpNormalizer) -> AXDumpResult {
@@ -554,15 +580,28 @@ enum AXDumpWalker {
     node.identifier = nonEmpty(ns(e, .identifier) as? String).map(names.text)
     node.value = plain(ns(e, .value), names)
     node.enabled = (ns(e, .enabled) as? NSNumber)?.boolValue
+    // What it lacks (every check is false for a full implementor: today's tree reads as before).
+    let hasLegacy = e.responds(to: legacyValue)
+    let hasFrame = e.responds(to: frameGetter)
+    let conforms = e is NSAccessibilityProtocol
+    var lacks: [String] = []
+    if !hasLegacy { lacks.append("accessibilityAttributeValue:") }
+    if !e.responds(to: legacyActions) { lacks.append("accessibilityActionNames") }
+    if conforms && !hasFrame { lacks.append("accessibilityFrame") }
+    if !lacks.isEmpty { node.partial = "\(NSStringFromClass(type(of: e))) lacks \(lacks.joined(separator: ", "))" }
     // Screen points, y up: as the window's top-left, y down.
     var screen: CGRect?
-    if let element = e as? NSAccessibilityProtocol {
+    if conforms, hasFrame, let element = e as? NSAccessibilityProtocol {
       screen = element.accessibilityFrame()
     } else if let p = (ns(e, .position) as? NSValue)?.pointValue, let s = (ns(e, .size) as? NSValue)?.sizeValue {
       screen = CGRect(origin: p, size: s)
+    } else if !hasLegacy, hasFrame, let rect = (e.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue {
+      screen = rect
     }
     if let f = screen { node.frame = CGRect(x: f.minX - window.minX, y: window.maxY - f.maxY, width: f.width, height: f.height) }
-    node.actions = e.accessibilityActionNames().map(\.rawValue).filter { !commonActions.contains($0) }.sorted()
+    if e.responds(to: legacyActions) {
+      node.actions = e.accessibilityActionNames().map(\.rawValue).filter { !commonActions.contains($0) }.sorted()
+    }
     let kids = (ns(e, .children) as? [Any])?.compactMap { $0 as? NSObject } ?? []
     if kids.isEmpty { return node }
     if node.role == "AXWebArea" {
