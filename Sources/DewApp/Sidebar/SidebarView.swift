@@ -317,6 +317,8 @@ struct WorkspaceListView: View {
         .animationWrapper(.easeInOut(duration: 0.1), value: projected.map(\.id))
       }
       .padding(.horizontal, -3)
+      // E2E: the column as it is now, outside a drag too (`SidebarUIState.e2eDropFrames`).
+      .e2eFrame("sidebar.workspaceColumn")
       // The visible part of the scrolling column: tiles scrolled out of it keep frames inside the window (under the
       // special tiles / below the column) but can't be clicked or dropped on. Followed during a drag only
       // (`SidebarUIState.dropFramesLive`).
@@ -418,7 +420,6 @@ struct WorkspaceTileButton: View {
                         number: number)
         .frame(width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)
         .contentShape(Rectangle())
-        .e2eFrame("sidebar.workspaceTile.\(workspace.id.uuidString)")
         .gesture(DragGesture(minimumDistance: 10).onChanged { value in
           guard !workspace.isSpecial else { return }
           if !app.sidebar.isDragging { realignFramesForPickUp(pointerInTile: value.location) }
@@ -433,6 +434,8 @@ struct WorkspaceTileButton: View {
     .dewPointerStyle(.link)
     // Inside the padding: the tip sits by the tile.
     .dewToolTip([tooltip], side: .trailing)
+    // E2E: the tile as it is now, outside a drag too (`SidebarUIState.e2eDropFrames`), without the press's bounce.
+    .e2eFrame("sidebar.workspaceTile.\(workspace.id.uuidString)")
     .padding(3)
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
     // Registered as it appears; followed through layout and scroll during a drag only (`SidebarUIState.dropFramesLive`),
@@ -498,6 +501,8 @@ struct NewWorkspaceButton: View {
     .accessibilityLabel(hasWorkspaces ? "New workspace" : "Create your first workspace")
     .dewToolTip([DewToolTip("\(hasWorkspaces ? "New" : "Create your first") workspace", shortcut: app.keycaps(.createWorkspace))],
                 side: .trailing)
+    // E2E: the column's "+" as it is now, outside a drag too (`SidebarUIState.e2eDropFrames`).
+    .e2eFrame(pinned ? "sidebar.newWorkspaceButton.pinned" : "sidebar.newWorkspaceButton")
     .padding(3)
     .background(GeometryReader { g in
       Color.clear

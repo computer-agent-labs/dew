@@ -214,19 +214,22 @@ final class E2EShellAdapter: E2EShellDriving {
     return frame
   }
 
+  /// The column's drop frames as they are now (`SidebarUIState.e2eDropFrames`).
+  private var liveDropFrames: SidebarDropFrames? { app.map { $0.sidebar.e2eDropFrames(in: e2eMainWindow) } }
+
   func e2eWorkspaceTileFrame(workspaceID: String) -> NSRect? {
-    guard let app, let id = UUID(uuidString: workspaceID), let f = app.sidebar.dropFrames.workspaces[id] else { return nil }
+    guard let id = UUID(uuidString: workspaceID), let f = liveDropFrames?.workspaces[id] else { return nil }
     return windowRect(fromTopLeft: f)
   }
 
   /// Visible part of the scrolling workspace column (window coordinates).
   func e2eWorkspaceListViewport() -> NSRect? {
-    app?.sidebar.dropFrames.workspaceListViewport.flatMap(windowRect(fromTopLeft:))
+    liveDropFrames?.workspaceListViewport.flatMap(windowRect(fromTopLeft:))
   }
 
   /// The on-screen part of a workspace tile (nil when scrolled out of the column).
   func e2eVisibleWorkspaceTileFrame(workspaceID: String) -> NSRect? {
-    guard let app, let id = UUID(uuidString: workspaceID), let f = app.sidebar.dropFrames.visibleWorkspaceFrame(id) else { return nil }
+    guard let id = UUID(uuidString: workspaceID), let f = liveDropFrames?.visibleWorkspaceFrame(id) else { return nil }
     return windowRect(fromTopLeft: f)
   }
 
@@ -237,7 +240,7 @@ final class E2EShellAdapter: E2EShellDriving {
   }
 
   func e2eSplitDropTargetFrame() -> NSRect? { app?.sidebar.dropFrames.splitScreen.flatMap(windowRect(fromTopLeft:)) }
-  func e2eNewWorkspaceButtonFrame() -> NSRect? { app?.sidebar.dropFrames.newWorkspaceButton.flatMap(windowRect(fromTopLeft:)) }
+  func e2eNewWorkspaceButtonFrame() -> NSRect? { liveDropFrames?.newWorkspaceButton.flatMap(windowRect(fromTopLeft:)) }
   /// The applets section of the current workspace's column (window coordinates).
   func e2eAppletsFrame() -> NSRect? { app?.sidebar.dropFrames.applets.flatMap(windowRect(fromTopLeft:)) }
 
@@ -305,4 +308,29 @@ final class E2EShellAdapter: E2EShellDriving {
   }
 
   private func settle(_ s: TimeInterval = 0.05) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
+}
+
+extension SidebarUIState {
+  /// The workspace column's drop frames as they are now, for the tests' helpers. Outside a drag the app keeps the frames
+  /// it had (`dropFramesLive`: a scroll or resize since leaves them where they were), so the tiles, the column and its
+  /// "+" are read from their tagged views (`.e2eFrame`), which follow every layout and scroll. During a drag, and with
+  /// `--e2e-frames=off` (no tagged views), the app's own frames. Window top-left coordinates, as the app's are.
+  func e2eDropFrames(in window: NSWindow?) -> SidebarDropFrames {
+    var frames = dropFrames
+    guard !dropFramesLive, E2EViewFrames.enabled, let window, let content = window.contentView else { return frames }
+    let height = content.bounds.height
+    func tagged(_ id: String) -> CGRect? {
+      E2EViewFrames.frame(id, in: window, pastLeftEdge: true).map { CGRect(x: $0.minX, y: height - $0.maxY, width: $0.width, height: $0.height) }
+    }
+    // The tagged views are inside the tiles' and the "+"'s 3 pt padding, as their registered frames are.
+    for id in frames.workspaces.keys {
+      if let tile = tagged("sidebar.workspaceTile.\(id.uuidString)") { frames.workspaces[id] = tile }
+    }
+    if let column = tagged("sidebar.workspaceColumn") { frames.workspaceListViewport = column }
+    if frames.newWorkspaceButton != nil,
+       let plus = tagged(frames.newWorkspaceButtonPinned ? "sidebar.newWorkspaceButton.pinned" : "sidebar.newWorkspaceButton") {
+      frames.newWorkspaceButton = plus
+    }
+    return frames
+  }
 }
