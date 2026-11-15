@@ -18,7 +18,7 @@ final class HindsightService: HindsightControlling {
   private(set) var store: HindsightStore?
   private var reading = HindsightReading()
   private var ticker: Timer?
-  /// The keep period's daily look while the tick is off (`HindsightTicking.pruneCheckInterval`).
+  /// The keep period's daily look, hourly while watching, so it runs with Dew in the background too (`HindsightTicking.pruneCheckInterval`).
   private var pruneTimer: Timer?
   private var observers: [any NSObjectProtocol] = []
   /// Pages being read now, so one isn't read twice at once.
@@ -446,7 +446,7 @@ final class HindsightService: HindsightControlling {
       })
     }
     updateTicker()
-    // The keep period doesn't wait for Dew to come forward: while the tick is off, its daily prune is still looked at.
+    // The keep period doesn't wait for Dew to come forward: its daily prune is looked at hourly while watching (the tick is off in the background).
     let pruneTimer = Timer(timeInterval: HindsightTicking.pruneCheckInterval, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.pruneDaily?(Date()) }
     }

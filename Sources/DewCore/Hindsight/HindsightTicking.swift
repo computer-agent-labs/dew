@@ -9,6 +9,6 @@ public enum HindsightTicking {
   /// (`DEW_HINDSIGHT_TICK_ALWAYS=1`).
   public static func runs(appActive: Bool, always: Bool) -> Bool { always || appActive }
 
-  /// How often the daily prune is looked at while the tick is off (it runs once a day, `HindsightService.prune`).
+  /// How often the daily prune is looked at while watching, Dew active or not (it runs once a day, `HindsightService.prune`).
   public static let pruneCheckInterval: TimeInterval = 3600
 }
