@@ -85,6 +85,7 @@ enum TwinAgentText {
 
   /// What "this session" is for this caller (`AgentIdentity.SessionKind`).
   static func sessionText(_ agent: AgentIdentity) -> String {
+    if agent.sessionIsShortcutRun && agent.sessionKind != .none { return "A session lasts for this run of the shortcut." }
     switch (agent.sessionKind, agent.kind) {
     case (.own, _): return "A session lasts until \(agent.name) quits."
     case (.started, .app): return "A session lasts until that \(agent.name) window or tab closes."
