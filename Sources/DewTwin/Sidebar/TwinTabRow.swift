@@ -482,8 +482,14 @@ final class TwinTabRow: NSView {
       guard let self else { return }
       let now = Shown(self)
       if TwinCounts.isOn { Self.countChanges(from: self.shown, to: now) }
+      // Only the title changed (a running page renames itself over and over): the title alone is set and measured again,
+      // the row's pill, emboss, slot and actions are left as they are.
+      var titleOnly = self.shown
+      titleOnly.title = now.title
+      let onlyTitle = titleOnly == now && now.title != self.shown.title
       self.shown = now
       self.syncRename()
+      if onlyTitle, !self.needsLayout, self.layoutTitleOnly() { return }
       self.needsLayout = true
     })
     // While a page runs its loading is written about 24 times a second (a DEW_TWIN_COUNTS run on Speedometer):
@@ -789,8 +795,6 @@ final class TwinTabRow: NSView {
     updateRename(frame: CGRect(x: textX, y: pillRect.midY - 8, width: renameWidth, height: 16))
     layoutTitleShimmer(on: shown.dewAgentShimmer)
     layoutNudge(textX: textX, pillRect: pillRect, appearance: appearance)
-    // `animatedStrikethrough(previewsDone || parent's preview || Clean up hovered)` across the title's own text.
-    let struck = (hoveringDone && showsDone) || shown.parentDonePreview || shown.cleanUpStrikes
     // A page whose sub-pages are hidden: "(N pages)" after its title (12 pt, grey, 3 pt closer), as dim as the title.
     let children = shown.visibleChildren
     count.isHidden = !shown.collapsed || renaming || dragged
@@ -804,6 +808,7 @@ final class TwinTabRow: NSView {
     }
     // The title's frame is its own text's width (at most the room), as the SwiftUI Text's: the line runs across it.
     let fitTally = TwinLaunchTally.begin()
+    titleRoom = title.frame.width
     title.frame.size.width = min(title.frame.width, title.intrinsicContentSize.width)
     TwinLaunchTally.end("tabRow.textFit", fitTally)
     if !count.isHidden {
@@ -811,7 +816,7 @@ final class TwinTabRow: NSView {
       count.frame = CGRect(x: title.frame.maxX - 2 + 8 - 3 - 2, y: pillRect.midY - cs.height / 2, width: cs.width, height: cs.height)
     }
     title.wantsLayer = true
-    strike.update(struck && !dragged && !renaming, over: title, color: .secondaryLabelColor, baseOpacity: dim, appearance: appearance)
+    updateStrike(appearance: appearance)
     // `.brightness(!isHighlighted && hovered ? ±0.2 : 0)` on the title, easing 0.1 s: a hovered row's title lightens in
     // dark, darkens in light.
     // The filter is on the title only while it's off zero (hovered, or easing back): a filter at rest still sent every
@@ -842,6 +847,33 @@ final class TwinTabRow: NSView {
       }
       titleBrightness = bright
     }
+  }
+
+  /// The title's room as last laid out (before it's fitted to its text), for `layoutTitleOnly`.
+  private var titleRoom: CGFloat?
+
+  /// A change of the title alone, after a full layout: the text set, the title fitted to it in the room it had, and what
+  /// follows its width ("(N pages)", the strikethrough, the shimmer's mask) moved with it. False: lay the row out.
+  private func layoutTitleOnly() -> Bool {
+    guard let room = titleRoom, !shown.renaming, !shown.dragged else { return false }
+    let shown = self.shown
+    let height = title.frame.height
+    setTitle(shown.title, italic: shown.italic, loaded: shown.loaded)
+    guard ceil(title.intrinsicContentSize.height) == height else { return false }
+    title.frame.size.width = min(room, title.intrinsicContentSize.width)
+    if !count.isHidden { count.frame.origin.x = title.frame.maxX - 2 + 8 - 3 - 2 }
+    updateStrike(appearance: effectiveAppearance)
+    titleShimmer?.frame = title.bounds
+    return true
+  }
+
+  /// `animatedStrikethrough(previewsDone || parent's preview || Clean up hovered)` across the title's own text, as dim as
+  /// the title (70 % once loaded unless it's the shown page).
+  private func updateStrike(appearance: NSAppearance) {
+    let struck = (hoveringDone && showsDone) || shown.parentDonePreview || shown.cleanUpStrikes
+    let dim: CGFloat = shown.loaded && !shown.highlighted ? 0.7 : 1
+    strike.update(struck && !shown.dragged && !shown.renaming, over: title, color: .secondaryLabelColor, baseOpacity: dim,
+                  appearance: appearance)
   }
 
   private var isRenaming: Bool { app.sidebar.renamingTabID == tab.id }
