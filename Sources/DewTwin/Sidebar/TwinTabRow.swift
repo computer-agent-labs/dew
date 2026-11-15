@@ -570,8 +570,13 @@ final class TwinTabRow: NSView {
       let appletOpen = row.appletOpen
       self.hovered = hovered
       gripHovered = hovered && tab.liveState.sidebarHover == .grip
-      pill = TabRowPill(tab: tab, currentWorkspace: app.currentWorkspace, appletOpen: app.activeApplet != nil,
-                        sideShown: app.splitScreenShowsSideTab, hovered: hovered, isDragPlaceholder: dragged)
+      // A swipe's preview shows its workspace as it will look once current (`shownCurrentWorkspace`, `sideShown`), without
+      // reading the window's switch state.
+      let preview = row.isPreview
+      pill = TabRowPill(tab: tab, currentWorkspace: preview ? tab.workspace : app.currentWorkspace,
+                        appletOpen: !preview && app.activeApplet != nil,
+                        sideShown: preview ? tab.workspace?.secondaryTab != nil : app.splitScreenShowsSideTab, hovered: hovered,
+                        isDragPlaceholder: dragged)
       highlighted = row.isHighlighted
       activeInList = tab.isActiveInTabList(appletOpen: appletOpen)
       accent = palette.accent
@@ -619,8 +624,20 @@ final class TwinTabRow: NSView {
 
   // MARK: State (TabRowView's)
 
-  private var appletOpen: Bool { app.activeApplet != nil && tab.workspace === app.currentWorkspace }
-  private var isHighlighted: Bool { (tab.isPrimary && !appletOpen) || (tab.isSecondary && app.splitScreenShowsSideTab) }
+  private var appletOpen: Bool { !isPreview && app.activeApplet != nil && tab.workspace === app.currentWorkspace }
+  private var isHighlighted: Bool {
+    (tab.isPrimary && !appletOpen) || (tab.isSecondary && (isPreview ? tab.workspace?.secondaryTab != nil : app.splitScreenShowsSideTab))
+  }
+
+  /// A swipe neighbour's preview row (`\.sidebarPreview`): drawn as it will look once its workspace is current.
+  var isPreview = false {
+    didSet {
+      guard isPreview != oldValue else { return }
+      shown = Shown(self)
+      observation?.resync()
+      needsLayout = true
+    }
+  }
   /// The list has the row under the pointer (`shown`'s).
   private var hovered: Bool { shown.hovered }
 
