@@ -4,7 +4,6 @@ import DewCore
 // The `ui` suite's groups whose files wait for their surface (Config/twin-waiting.txt): registered as nothing in the
 // twin, so they count as not done. Each goes when its file comes back.
 extension UISuites {
-  func addTweaksTests(_ s: E2ESuite) {}
   func addAgentTests(_ s: E2ESuite) {}
   func addMiniWindowReturnTests(_ s: E2ESuite) {}
   func addAgentCursorTests(_ s: E2ESuite) {}
@@ -30,7 +29,6 @@ extension UISuites {
   func addLazySearchKeysTests(_ s: E2ESuite) {}
   func addPeekTests(_ s: E2ESuite) {}
   func addReportsTests(_ s: E2ESuite) {}
-  func addSendToAgentTests(_ s: E2ESuite) {}
   func addSideSectionTests(_ s: E2ESuite) {}
   func addSidebarAnimationTests(_ s: E2ESuite) {}
   func addSidebarBottomTests(_ s: E2ESuite) {}
