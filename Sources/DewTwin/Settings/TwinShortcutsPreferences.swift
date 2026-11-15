@@ -316,6 +316,9 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
 
   var text: String { field.stringValue }
 
+  /// The field's background, read while in a window (layout reads only this).
+  private let palette = TwinPaletteFeed()
+
   init(app: AppState, placeholder: String) {
     self.app = app
     super.init(frame: .zero)
@@ -349,6 +352,11 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
 
   override var fittingSize: NSSize { NSSize(width: 200, height: ceil(field.intrinsicContentSize.height) + 16) }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    palette.follow(self, app: app)
+  }
+
   func controlTextDidChange(_ obj: Notification) { textChanged() }
 
   private func textChanged() {
@@ -360,7 +368,7 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    layer?.backgroundColor = app.palette.background.highlighted(.low).cgColor(in: appearance)
+    layer?.backgroundColor = palette.colors.background.highlighted(.low).cgColor(in: appearance)
     var x: CGFloat = 8
     if let g = TwinSymbols.image("magnifyingglass", pointSize: 13, color: .labelColor, appearance: appearance, scale: scale) {
       glass.contents = g.image
@@ -507,6 +515,10 @@ final class TwinShortcutRemapRow: NSView {
   private var removes: [TwinBasicButton?] = []
   private var removeTips: [TwinToolTip] = []
   private var tracking: NSTrackingArea?
+  /// Read when the row is made (the page makes its rows again when the shortcuts or the recording change): layout and
+  /// the boxes read these, not the `@Observable` store and keyboard.
+  private let isDefault: Bool
+  private let recording: (id: CommandID, shortcut: Shortcut?)?
 
   private var env: CommandEnvironment? { page.map { $0.envForRows } }
 
@@ -514,6 +526,8 @@ final class TwinShortcutRemapRow: NSView {
     self.page = page
     self.command = command
     self.conflicting = conflicting
+    isDefault = page.envForRows.shortcuts.isDefault(command.id)
+    recording = page.envForRows.keyboard.recording.map { (id: $0.id, shortcut: $0.shortcut) }
     super.init(frame: .zero)
     wantsLayer = true
     warning.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
@@ -527,7 +541,7 @@ final class TwinShortcutRemapRow: NSView {
     revert.action = { store.resetToDefault(command.id) }
     addSubview(revert)
     for shortcut in slots(env) {
-      let box = KeyBox(row: self, shortcut: shortcut)
+      let box = KeyBox(row: self, shortcut: shortcut, store: store, accent: page.palette.accent, palette: page.palette)
       boxes.append(box)
       addSubview(box)
       if let shortcut {
@@ -560,7 +574,7 @@ final class TwinShortcutRemapRow: NSView {
   func box(for shortcut: Shortcut?) -> NSView? { boxes.first { $0.shortcut == shortcut } }
 
   fileprivate func isRecording(_ shortcut: Shortcut?) -> Bool {
-    guard let recording = env?.keyboard.recording else { return false }
+    guard let recording else { return false }
     return recording.id == command.id && recording.shortcut == shortcut
   }
 
@@ -579,11 +593,8 @@ final class TwinShortcutRemapRow: NSView {
 
   override func layout() {
     super.layout()
-    guard let env else { return }
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    let store = env.shortcuts
-    let isDefault = store.isDefault(command.id)
     let conflicted = boxes.contains { isConflicting($0.shortcut) }
     let active = self.active
     // From the end: the boxes (each with its ✕ 3 pt before it while hovered), 8 pt apart.
@@ -647,10 +658,22 @@ final class TwinShortcutRemapRow: NSView {
     let shortcut: Shortcut?
     private let edge = TwinStillShapeLayer()
     private var caps: [CALayer] = []
+    /// Read when the box is made (its row is made again on a change): the keys, whether they're switched off, the accent.
+    private let keycaps: [String]
+    private let disabled: Bool
+    private let accent: NSColor
+    private weak var palette: Palette?
+    /// The keys drawn for the box's appearance and scale (made when those change, not in layout).
+    private var drawnCaps: [TwinKeycap.Drawn] = []
+    private var drawnFor: (appearance: NSAppearance.Name, scale: CGFloat)?
 
-    init(row: TwinShortcutRemapRow, shortcut: Shortcut?) {
+    init(row: TwinShortcutRemapRow, shortcut: Shortcut?, store: ShortcutStore, accent: NSColor, palette: Palette) {
       self.row = row
       self.shortcut = shortcut
+      keycaps = shortcut.map { store.keycaps(for: $0) } ?? []
+      disabled = shortcut.map { store.isDisabled($0) } ?? false
+      self.accent = accent
+      self.palette = palette
       super.init(frame: .zero)
       wantsLayer = true
       layer?.cornerRadius = 6
@@ -669,11 +692,35 @@ final class TwinShortcutRemapRow: NSView {
     override var isFlipped: Bool { true }
 
     private func drawn() -> [TwinKeycap.Drawn] {
-      guard let shortcut, let store = row?.env?.shortcuts else { return [] }
+      let scale = window?.backingScaleFactor ?? 2
+      let appearance = effectiveAppearance
+      if let drawnFor, drawnFor.appearance == appearance.name, drawnFor.scale == scale { return drawnCaps }
+      return redraw()
+    }
+
+    /// The keys for the appearance and scale now: when the box comes into a window or its appearance changes (and the
+    /// first time it's measured), never for each layout.
+    @discardableResult
+    private func redraw() -> [TwinKeycap.Drawn] {
+      let scale = window?.backingScaleFactor ?? 2
+      let appearance = effectiveAppearance
+      drawnFor = (appearance.name, scale)
+      guard shortcut != nil else { drawnCaps = []; return [] }
       // Disabled: plain caps; else one tight line, "⇧⌘K" as a menu sets it (`KeycapText`), not a square cap per key.
-      let style: TwinKeycap.Style = store.isDisabled(shortcut) ? .plain : .text
-      return TwinKeycap.row(store.keycaps(for: shortcut), size: 16, style: style, palette: row?.page?.palette, appearance: effectiveAppearance,
-                            scale: window?.backingScaleFactor ?? 2)
+      let style: TwinKeycap.Style = disabled ? .plain : .text
+      drawnCaps = TwinKeycap.row(keycaps, size: 16, style: style, palette: palette, appearance: appearance, scale: scale)
+      return drawnCaps
+    }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if window != nil { redraw() }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      redraw()
+      needsLayout = true
     }
 
     override var fittingSize: NSSize {
@@ -684,9 +731,8 @@ final class TwinShortcutRemapRow: NSView {
 
     override func layout() {
       super.layout()
-      guard let row, let page = row.page else { return }
+      guard let row else { return }
       let appearance = effectiveAppearance
-      let accent = page.palette.accent
       let fill = row.isRecording(shortcut) ? accent.opacity(0.3) : row.active ? accent.opacity(0.15) : NSColor.labelColor.opacity(0.07)
       layer?.backgroundColor = fill.cgColor(in: appearance)
       edge.frame = bounds
@@ -694,7 +740,7 @@ final class TwinShortcutRemapRow: NSView {
       edge.strokeColor = (row.isConflicting(shortcut) ? NSColor.alert.opacity(0.7) : .clear).cgColor(in: appearance)
       for cap in caps { cap.removeFromSuperlayer() }
       caps = []
-      let spoken = shortcut.flatMap { s in row.env?.shortcuts.keycaps(for: s) }.map(TwinKeycap.spokenKeys) ?? ""
+      let spoken = shortcut == nil ? "" : TwinKeycap.spokenKeys(keycaps)
       // (An empty slot isn't a stop for VoiceOver.)
       setAccessibilityElement(!spoken.isEmpty)
       setAccessibilityLabel(spoken)
@@ -788,6 +834,9 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
     private var observation: TwinObservation?
     /// The caps' line grew or shrank: the popover takes the new size.
     var resized: ((NSSize) -> Void)?
+    /// The modifier keys held, as last read (the keyboard is `@Observable`), and their caps drawn for them.
+    private var flags: [String] = []
+    private var drawnCaps: [TwinKeycap.Drawn] = []
 
     init(env: CommandEnvironment, app: AppState) {
       self.env = env
@@ -796,8 +845,12 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
       wantsLayer = true
       label.font = .systemFont(ofSize: NSFont.systemFontSize)
       addSubview(label)
-      observation = TwinObservation(read: { [weak self] in _ = self?.env.keyboard.currentModifiers }, changed: { [weak self] _ in
+      flags = Self.held(env)
+      redraw()
+      observation = TwinObservation(value: { [weak self] in self.map { Self.held($0.env) } ?? [] }, changed: { [weak self] _ in
         guard let self else { return }
+        self.flags = Self.held(self.env)
+        self.redraw()
         let size = self.fittingSize
         if size != self.frame.size {
           self.frame.size = size
@@ -812,12 +865,32 @@ final class TwinRecordingPopover: NSObject, NSPopoverDelegate {
 
     override var isFlipped: Bool { true }
 
-    private func drawn() -> [TwinKeycap.Drawn] {
-      let flags = env.keyboard.currentModifiers.subtracting(env.overrideFlag).flagStrings
+    /// The modifier keys held, the override key left out.
+    private static func held(_ env: CommandEnvironment) -> [String] {
+      env.keyboard.currentModifiers.subtracting(env.overrideFlag).flagStrings
+    }
+
+    /// The caps for the keys held, in the popover's appearance and scale (not in layout).
+    private func redraw() {
       let style: TwinKeycap.Style = flags.contains("shift") ? .secondary : .primary
-      return ShortcutModifiers.menuOrdered(flags).compactMap {
+      drawnCaps = ShortcutModifiers.menuOrdered(flags).compactMap {
         TwinKeycap.image($0, size: 18, style: style, palette: app.palette, appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
       }
+    }
+
+    private func drawn() -> [TwinKeycap.Drawn] { drawnCaps }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      guard window != nil else { return }
+      redraw()
+      needsLayout = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      redraw()
+      needsLayout = true
     }
 
     override var fittingSize: NSSize {
