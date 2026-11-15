@@ -1,6 +1,7 @@
 import AppKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import DewCore
 import QuartzCore
 import SwiftUI
 
@@ -59,6 +60,8 @@ final class AgentGlowLayerView: NSView {
   private var cornerRadius: CGFloat = -1
   private var breathes: Bool?
   private var drawn: AgentGlowPicture.Key?
+  /// Which axes `drawn` stretches along: a short side just under the picture's length rounds up to the same key as a stretched one.
+  private var drawnStretch: (x: Bool, y: Bool)?
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -125,7 +128,8 @@ final class AgentGlowLayerView: NSView {
     let stretchesX = bounds.width >= side, stretchesY = bounds.height >= side
     let size = CGSize(width: stretchesX ? side : ceil(bounds.width), height: stretchesY ? side : ceil(bounds.height))
     let key = AgentGlowPicture.Key(colour: resolved, cornerRadius: cornerRadius, scale: scale, size: size)
-    guard key != drawn, let image = AgentGlowPicture.image(key, colour: resolved) else { return }
+    guard key != drawn || drawnStretch?.x != stretchesX || drawnStretch?.y != stretchesY,
+          let image = AgentGlowPicture.image(key, colour: resolved) else { return }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     glow.contents = image
@@ -138,6 +142,7 @@ final class AgentGlowLayerView: NSView {
                                  width: stretchesX ? 1 / side : 1, height: stretchesY ? 1 / side : 1)
     CATransaction.commit()
     drawn = key
+    drawnStretch = (stretchesX, stretchesY)
   }
 
   /// Bright to dim and back, ease in-out (SwiftUI's `easeInOut` is the same curve: 0.42, 0, 0.58, 1), for as long as it
