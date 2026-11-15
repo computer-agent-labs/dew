@@ -1277,6 +1277,8 @@ final class DragPreviewPanel: NSPanel {
     if let gulp = running {
       guard let rootLayer = contentView?.layer?.presentation(), let move = mover.layer?.presentation(),
             let shrink = scaler.layer?.presentation() else { return nil }
+      // The panel just grew and Core Animation hasn't shown it yet: the window's frame and what's shown don't match.
+      guard shrink.position == scaler.layer?.position, rootLayer.bounds == contentView?.layer?.bounds else { return nil }
       // The cursor point in the preview's own space (unflipped, as at the drop), then out through both layers.
       let local = CGPoint(x: gulp.cursor.x - gulp.content.minX, y: gulp.cursor.y - gulp.content.minY)
       let inRoot = rootLayer.convert(move.convert(local, from: shrink), from: move)
