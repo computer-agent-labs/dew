@@ -336,7 +336,7 @@ extension UISuites {
         app.sidebar.hoveringCleanUp = false
         SidebarCellCounters.distinct = nil
       }
-      let oldArm = ProcessInfo.processInfo.environment["DEW_CLEANUP_HOVER_ALL_ROWS"] != nil
+      let oldArm = TabRowView.cleanUpHoverAllRows
       var laidOut: [Double] = []
       for round in 0..<3 {
         for on in [true, false] {

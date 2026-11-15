@@ -115,12 +115,15 @@ struct TabRowView: View {
   /// hover: the page's own lock and place first, so hovering Clear redraws those rows and leaves the locked ones alone
   /// (every row read it first, and all of them redrew on each hover in and out). A row that becomes a target (unlocked,
   /// moved under the line) redraws from those reads and then reads the hover.
-  /// `DEW_CLEANUP_HOVER_ALL_ROWS=1`: every row reads it first, as before.
+  /// `DEW_CLEANUP_HOVER_ALL_ROWS=1` (or `true`, `yes`): every row reads it first, as before.
   private var struckByCleanUp: Bool {
     if Self.cleanUpHoverAllRows { return app.sidebar.hoveringCleanUp && LockedSection.isClearTarget(tab) }
     return LockedSection.isClearTarget(tab) && app.sidebar.hoveringCleanUp
   }
-  private static let cleanUpHoverAllRows = ProcessInfo.processInfo.environment["DEW_CLEANUP_HOVER_ALL_ROWS"] != nil
+  static let cleanUpHoverAllRows: Bool = {
+    let env = ProcessInfo.processInfo.environment["DEW_CLEANUP_HOVER_ALL_ROWS"]?.lowercased()
+    return env == "1" || env == "true" || env == "yes"
+  }()
 
   private var showGoBackToLockedURL: Bool { hovered && tab.canGoBackToLockedURL }
   private var showRenameNudge: Bool {
