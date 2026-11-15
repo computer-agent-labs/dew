@@ -698,6 +698,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       // rows take them, as rows scrolled into view do.
       let newStart = SidebarRowsBuilder.sideSectionStart(in: newRows) ?? newRows.count
       rows = newRows
+      // The launch's first fill comes this way with cells reused (the default): its tally as `reloadData`'s above.
+      let launchTally = TwinLaunchTally.begin()
+      defer { TwinLaunchTally.end("tabList.reload", launchTally) }
       for (part, after) in [(table, newStart), (sideTable, newRows.count - newStart)] {
         let before = part.numberOfRows
         NSAnimationContext.runAnimationGroup { ctx in
@@ -1163,7 +1166,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private func scrollPart(_ scroll: NSScrollView, of table: NSTableView, by dy: CGFloat) -> CGFloat? {
     let clip = scroll.contentView
     let from = clip.bounds.minY
-    let to = min(max(0, table.frame.height - scroll.frame.height), max(0, from + dy))
+    // The rows' height, not the frame (as `dragScrollParts`): a frame left stale by a tile mid-fade would let a drag
+    // scroll into the fading rows' room. Equal wherever the frame is right.
+    let to = min(max(0, Self.contentHeight(of: table) - scroll.frame.height), max(0, from + dy))
     guard abs(to - from) > 0.01 else { return nil }
     clip.scroll(to: NSPoint(x: clip.bounds.minX, y: to))
     scroll.reflectScrolledClipView(clip)
