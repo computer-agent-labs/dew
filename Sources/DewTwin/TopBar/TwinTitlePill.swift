@@ -200,7 +200,15 @@ final class TwinTitlePill: NSView {
     if let clip = rowClip, let superview, !clip.contains(convert(point, from: superview)) { return nil }
     return super.hitTest(point)
   }
-  override func accessibilityChildren() -> [Any]? { rowFade.leaving ? [] : super.accessibilityChildren() }
+  /// In today's order (`TitleBarPill`'s declaration): the workspace breadcrumb, the favicon and the title, then back,
+  /// forward, Summarize, the Incognito tag, the title's "Edit address" and the right-hand buttons.
+  override func accessibilityChildren() -> [Any]? {
+    guard !rowFade.leaving else { return [] }
+    let order = ([breadcrumb, favicon, title, back, forward, summary, incognitoTag, titleArea] as [NSView?]).compactMap { $0 }
+    return TwinAccessibility.ordered(super.accessibilityChildren() ?? []) { child in
+      order.firstIndex { TwinAccessibility.isIn(child, $0) } ?? order.count
+    }
+  }
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()

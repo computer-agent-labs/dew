@@ -88,4 +88,24 @@ enum TwinAccessibility {
     element.setAccessibilityFrameInParentSpace(frame)
     return element
   }
+
+  /// `children` as the server gathers them: a view that isn't an element stands for its own children (in order).
+  static func unignored(_ children: [Any]) -> [Any] {
+    children.flatMap { child -> [Any] in
+      if let view = child as? NSView, !view.isAccessibilityElement() { return unignored(view.accessibilityChildren() ?? []) }
+      return [child]
+    }
+  }
+
+  /// `children` (flattened as `unignored`) in the order of `rank` (lowest first), the same rank in their own order: the
+  /// order today's SwiftUI declares where the twin's views stack in another.
+  static func ordered(_ children: [Any], by rank: (Any) -> Int) -> [Any] {
+    unignored(children).enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+  }
+
+  /// `view` is `container` or inside it.
+  static func isIn(_ view: Any, _ container: NSView) -> Bool {
+    guard let view = view as? NSView else { return false }
+    return view === container || view.isDescendant(of: container)
+  }
 }
