@@ -1,8 +1,8 @@
 import AppKit
 import DewCore
 
-// Surfaces the twin hasn't built yet, under the names shared code calls them by (a same-named stub that says
-// so, counted as not done, never on a measured or proven route). Each comes out of this file when its surface is built.
+// Today's names that shared code calls, bridged to the twin's own surfaces (each is built; none is a stub: TwinStub is
+// how the twin says 'not built'). An entry goes when today's file it stands in for compiles in both apps.
 
 /// The sign-in card's first-launch intro (Onboarding/Intro/SignInIntro.swift): the twin's (Group456/TwinSignInIntro.swift).
 typealias SignInIntroModel = TwinSignInIntroModel
