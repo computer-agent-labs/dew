@@ -298,6 +298,9 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
       field.delegate = self
       field.setAccessibilityIdentifier("preferences.linkRules.text.\(rule.text)")
       E2EViewFramesTwin.tag(field, "preferences.linkRules.text.\(rule.text)")
+      // Found again by the rule, not its text, when the list is made again while it's typed in (TwinKeptSettingsRow):
+      // the typing comes back to the rebuilt field, unsaved until its editing ends.
+      field.identifier = NSUserInterfaceItemIdentifier("preferences.linkRules.field.\(rule.id.uuidString)")
       workspace.addItems(withTitles: titles)
       if let index = ids.firstIndex(of: rule.workspaceID) { workspace.selectItem(at: index) }
       let workspaceTarget = Target { [weak self] in

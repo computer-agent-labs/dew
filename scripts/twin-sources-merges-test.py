@@ -307,6 +307,32 @@ def test_main_ahead_dropped(tmp: Path) -> None:
     expect("a main-ahead-dropped line naming no such drop fails", r, False, "is not a merge the guard reads")
 
 
+def test_main_ahead_dropped_stale_branch(tmp: Path) -> None:
+    # PR 7's line dropped on purpose in m2; a branch that forked before m2 (it still has the line) merges later and
+    # keeps the drop: m2's main-ahead-dropped line covers it. A branch that put the line back after m2 is a new drop.
+    r, head, m2, line = dropped_setup(tmp, "ahead-stale")
+    r.add_ledger(f"main-ahead-dropped: 7 {head[:9]} in {m2[:9]}  # PR 7 closed; its change is kept as the twin's own")
+    branch_from(r, "stale", f"{m2}^1")
+    r.edit_line("lib/b.txt", "b\n", "b stale\n")
+    r.commit_all("stale: b")
+    r.git("checkout", "-q", "twin")
+    r.merge("stale")  # git's clean merge takes the twin's ledger: the drop is kept
+    expect("stale branch: m2's main-ahead-dropped line covers a later merge of a branch forked before m2", r, True,
+           "2 accounted for, 0 not")
+    branch_from(r, "readd", "twin")
+    r.ledger_extra.append(line)
+    r.write_ledger()
+    r.commit_all("readd: PR 7's line back")
+    r.git("checkout", "-q", "twin")
+    r.git("merge", "-q", "--no-ff", "--no-commit", "readd")
+    r.git("checkout", "HEAD", "--", "Config/twin-main-ledger.txt")
+    r.ledger_extra.pop()
+    m4 = r.commit_all("merge readd (the twin's ledger side taken)")
+    r.add_ledger(f"merge-note: {m4[:9]} Config/twin-main-ledger.txt  # the twin's side")
+    expect("stale branch: a branch that put the line back after m2 and loses it again fails", r, False,
+           f"merge {m4[:9]} (merge readd (the twin's ledger side taken)): its Config/twin-main-ledger.txt lacks")
+
+
 def test_main_ahead_dropped_landed(tmp: Path) -> None:
     r, head, _, _ = dropped_setup(tmp, "ahead-landed")
     expect("landed: fails while PR 7 is not in main:", r, False, f"lacks 'main-ahead: 7 {head[:9]}")
@@ -321,6 +347,72 @@ def test_main_ahead_dropped_landed(tmp: Path) -> None:
     expect("landed: passes once PR 7's head is in main:", r, True, "1 accounted for, 0 not")
 
 
+def land_rebased(r: Repo, head: str) -> str:
+    # PR 7 lands the worker way: rebased onto a main that moved on (other shas, same patches), fast-forwarded.
+    r.git("checkout", "-q", "main")
+    r.write("main/x.txt", "x\n")
+    r.commit_all("main: x")
+    base = r.git("merge-base", head, "main").strip()
+    for c in r.git("rev-list", "--reverse", f"{base}..{head}").split():
+        r.git("cherry-pick", c)
+    landed = r.sha("HEAD")
+    assert subprocess.run(["git", "-C", str(r.root), "merge-base", "--is-ancestor", head, landed]).returncode == 1
+    r.git("checkout", "-q", "twin")
+    return landed
+
+
+def test_main_ahead_dropped_rebased(tmp: Path) -> None:
+    # A drop of PR 7's line, then PR 7 lands rebased: today's main: holds its patches, not its head.
+    r, head, m2, _ = dropped_setup(tmp, "ahead-rebased")
+    expect("rebased: the drop fails while PR 7 is not landed, and the error names the 'landed as' line", r, False,
+           f"main-ahead-dropped: 7 {head[:9]} in {m2[:9]}  # landed as <main sha>")
+    landed = land_rebased(r, head)
+    r.merge("main")
+    r.ledger_main = landed
+    r.write_ledger()
+    r.commit_all("ledger: main with PR 7 rebased")
+    expect("rebased: passes once PR 7's patches are all in main:", r, True, "1 accounted for, 0 not")
+    # Only part of it landed: a PR 7 commit main lacks keeps the drop failing.
+    r.git("checkout", "-q", "pr")
+    r.write("pr/b.txt", "b\n")
+    head2 = r.commit_all("PR 7 commit b, not landed")
+    r.git("checkout", "-q", "twin")
+    r.merge("pr")
+    r.add_ledger(f"main-ahead: 7 {head2[:9]} merged in {r.sha('HEAD~1')[:9]}")
+    branch_from(r, "share2", "twin~1")
+    r.edit_line("lib/b.txt", "b\n", "b share2\n")
+    r.commit_all("share2: b")
+    r.git("checkout", "-q", "twin")
+    r.git("merge", "-q", "--no-ff", "--no-commit", "share2")
+    r.ledger_extra.pop()
+    r.write_ledger()
+    m3 = r.commit_all("merge share2 (its ledger side taken)")
+    r.add_ledger(f"merge-note: {m3[:9]} Config/twin-main-ledger.txt  # share2's side")
+    expect("rebased: a head with a commit main lacks still fails", r, False, f"lacks 'main-ahead: 7 {head2[:9]}")
+
+
+def test_main_ahead_landed_rebased_share(tmp: Path) -> None:
+    # A side branch moves main: past PR 7's rebased landing and drops PR 7's line; the twin still carries it.
+    # The share merge's own ledger has PR 7 landed (by patch): no drop at all.
+    r = Repo(tmp / "ahead-rebased-share")
+    branch_from(r, "pr", r.fork)
+    r.write("pr/a.txt", "a\n")
+    head = r.commit_all("PR 7 commit a")
+    r.git("checkout", "-q", "twin")
+    m1 = r.merge("pr")
+    r.add_ledger(f"main-ahead: 7 {head[:9]} merged in {m1[:9]}")
+    landed = land_rebased(r, head)
+    branch_from(r, "share", "twin")
+    r.merge("main")
+    r.ledger_main, r.ledger_extra = landed, []
+    r.write_ledger()
+    r.commit_all("share: main with PR 7 landed; PR 7's line goes")
+    r.git("checkout", "-q", "twin")
+    r.merge("share")
+    expect("rebased share: the share merge drops no line (PR 7 landed by patch in its main:)", r, True,
+           "0 main-ahead lines dropped by merges")
+
+
 def test_main_ahead_dropped_cache(tmp: Path) -> None:
     import json
     r, head, _, _ = dropped_setup(tmp, "ahead-cache")
@@ -328,9 +420,11 @@ def test_main_ahead_dropped_cache(tmp: Path) -> None:
     gitver = subprocess.run(["git", "version"], capture_output=True, text=True).stdout.strip()
     merges = r.git("log", "--merges", "--format=%H", f"{r.fork}..HEAD").split()
     cache = {}
+    import re
+    version = int(re.search(r"^MERGE_GUARD_VERSION = (\d+)$", SCRIPT.read_text(), re.M).group(1))
     for m in merges:
-        cache[f"2/{gitver}:{m}"] = []
-        cache[f"3/{gitver}:{m}"] = []
+        for v in range(2, version + 1):  # older keys, and the bare list even under today's key
+            cache[f"{v}/{gitver}:{m}"] = []
     (r.root / ".git" / "twin-merge-guard.json").write_text(json.dumps(cache))
     expect("cache: a merge cached before the rule is read again and fails", r, False, "(0 from the cache)",
            args=("--check",))
@@ -349,7 +443,8 @@ def main() -> int:
         tmp = Path(d)
         for t in (test_clean, test_overwrite, test_conflict_and_note, test_merge_only_edit, test_criss_cross,
                   test_t1_rebase, test_shallow, test_dropped_second_parent, test_main_ahead_dropped,
-                  test_main_ahead_dropped_landed, test_main_ahead_dropped_cache):
+                  test_main_ahead_dropped_stale_branch, test_main_ahead_dropped_landed, test_main_ahead_dropped_rebased,
+                  test_main_ahead_landed_rebased_share, test_main_ahead_dropped_cache):
             t(tmp)
     print(f"{'FAILED: ' + ', '.join(FAILED) if FAILED else 'all passed'}")
     return 1 if FAILED else 0
