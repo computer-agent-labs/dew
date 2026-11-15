@@ -71,9 +71,11 @@ final class TwinSidebar: NSView {
   /// Where the column's views are laid out from: the swipe view's live column with the row on, else this view.
   private var columnHost: NSView { swipeView?.live ?? self }
   private var columnOrigin: CGPoint { swipeView?.frame.origin ?? .zero }
-  /// With the workspace row on, All workspaces in the bottom-left corner under the column (SidebarView's bottom
-  /// `HStack`). Made while the option is on; shown while there's a workspace.
+  /// With the workspace row on, its corners under the column (SidebarView's bottom `HStack`): All workspaces in the
+  /// bottom-left one, the "+" with its create menu in the bottom-right one (after Arc's: out of the row).
+  /// Made while the option is on; shown while there's a workspace.
   private var cornerAllWorkspaces: TwinAllWorkspacesButton?
+  private var cornerCreate: SidebarCreateButton?
   /// This window has a workspace to list (`updateWorkspace`): the corner buttons show only then.
   private var hasWorkspace = false
 
@@ -193,11 +195,18 @@ final class TwinSidebar: NSView {
       view.install(app: app, controller: row)
       row.view = view
       let all = TwinAllWorkspacesButton(app: app, compact: true)
+      let create = SidebarCreateButton(app: app)
+      create.sidebarShown = wasShown
       addSubview(all, positioned: .below, relativeTo: panelHeader)
+      addSubview(create, positioned: .below, relativeTo: panelHeader)
       cornerAllWorkspaces = all
+      cornerCreate = create
     } else {
+      // Gone: the create menu closes and the "+" lets go of its drop target (its `viewDidMoveToWindow`).
       cornerAllWorkspaces?.removeFromSuperview()
+      cornerCreate?.removeFromSuperview()
       cornerAllWorkspaces = nil
+      cornerCreate = nil
       rowView?.uninstall()
       rowView?.removeFromSuperview()
       swipeView?.uninstall()
@@ -260,7 +269,12 @@ final class TwinSidebar: NSView {
       }
     }
     wasShown = shown
-    if !shown { cornerAllWorkspaces?.resetHover() }
+    // `sidebarShown`: the create menu waits for the sidebar and goes with it.
+    cornerCreate?.sidebarShown = shown
+    if !shown {
+      cornerCreate?.resetHover()
+      cornerAllWorkspaces?.resetHover()
+    }
     if shown { shownPlacement = current }
     // SidebarView's frame and the column in it move on the change's curve (locking or floating the panel on screen), with
     // the panel's own frame: not at their end while it morphs. Only when what's inside changes (its size, the column's
@@ -373,11 +387,11 @@ final class TwinSidebar: NSView {
     return slotBottom(c)
   }
 
-  /// The corner button shows (the workspace row on, with a workspace).
+  /// The corner buttons show (the workspace row on, with a workspace).
   private var showsCorners: Bool { cornerAllWorkspaces != nil && hasWorkspace }
 
-  /// Where the column and the player card under it end: 6 pt above the workspace row's corner button (its 28 pt row on
-  /// the column's 8 pt bottom margin), else the margin.
+  /// Where the column and the player card under it end: 6 pt above the workspace row's corner buttons (their 28 pt row
+  /// on the column's 8 pt bottom margin), else the margin.
   private func slotBottom(_ c: CGRect) -> CGFloat {
     showsCorners ? c.maxY - 8 - WorkspaceRowSlots.cell - 6 : c.maxY - 8
   }
@@ -501,12 +515,16 @@ final class TwinSidebar: NSView {
       y += 22 + (12 - 4) - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
     }
     let bleed = TabListContainerView.bleed
-    // The workspace row's corner: All workspaces at the column's left, on the bottom margin.
+    // The workspace row's corners: All workspaces at the column's left, the "+" at its right, on the bottom margin.
     let side = WorkspaceRowSlots.cell
     let cornerY = c.maxY - 8 - side
     if let all = cornerAllWorkspaces {
       all.isHidden = !showsCorners
       TwinLayerMotion.set(all, frame: CGRect(x: left, y: cornerY, width: side, height: side), animation: layoutMotion)
+    }
+    if let create = cornerCreate {
+      create.isHidden = !showsCorners
+      TwinLayerMotion.set(create, frame: CGRect(x: left + columnWidth - side, y: cornerY, width: side, height: side), animation: layoutMotion)
     }
     // The player card under the list, 8 pt below it.
     var bottom = slotBottom(c)

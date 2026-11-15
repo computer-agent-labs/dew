@@ -28,6 +28,8 @@ final class TwinWorkspaceColumn: NSView {
   private var tiles: [UUID: Tile] = [:]
   private let plus = NewWorkspaceTile()
   private var plusTip: TwinToolTip?
+  /// Its own, as the "+" drop target's owner: hidden or gone, it clears only its own (`unregisterNewWorkspaceButton`).
+  private let plusOwner = UUID()
   /// The column's last tile: every workspace with its pages (the Workspaces sheet).
   private let allWorkspaces: TwinAllWorkspacesButton
   /// `ScrollView(.vertical, showsIndicators: false)` round the regular tiles and the "+".
@@ -73,6 +75,19 @@ final class TwinWorkspaceColumn: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  /// Hidden (the workspace row on) its "+" lets go of the drop target; shown again, it takes it back.
+  override var isHidden: Bool {
+    didSet {
+      guard isHidden != oldValue else { return }
+      if isHidden { releasePlus() } else { needsLayout = true }
+    }
+  }
+
+  private func releasePlus() {
+    guard app.sidebar.dropFrames.newWorkspaceButtonOwner == plusOwner else { return }
+    app.sidebar.dropFrames.unregisterNewWorkspaceButton(owner: plusOwner)
+  }
 
   override func layout() {
     super.layout()
@@ -154,7 +169,8 @@ final class TwinWorkspaceColumn: NSView {
   /// The drag controller's targets (WorkspaceTileButton's, WorkspaceListView's and NewWorkspaceButton's geometry
   /// readers): each tile's frame, the "+" tile's, the column's visible part, in the window's top-left coordinates.
   private func registerDropFrames(regular: [Workspace]) {
-    guard let window, let content = window.contentView else { return }
+    // Hidden (the workspace row on), its tiles are no targets: the row's are (`WorkspaceRowView.registerDropFrames`).
+    guard !isHidden, let window, let content = window.contentView else { return }
     func global(_ view: NSView, _ rect: CGRect) -> CGRect {
       let r = view.convert(rect, to: nil)
       return CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
@@ -163,8 +179,12 @@ final class TwinWorkspaceColumn: NSView {
     for (id, tile) in tiles { frames.workspaces[id] = global(tile, tile.bounds) }
     frames.scrollingWorkspaceIDs = Set(regular.map(\.id))
     frames.workspaceListViewport = global(scroll, scroll.bounds)
-    frames.newWorkspaceButton = plus.isHidden ? nil : global(plus, plus.bounds)
-    frames.newWorkspaceButtonPinned = false
+    // The column's "+" scrolls with its tiles; hidden, it lets go of the target only while it's its own.
+    if plus.isHidden {
+      frames.unregisterNewWorkspaceButton(owner: plusOwner)
+    } else {
+      frames.registerNewWorkspaceButton(global(plus, plus.bounds), pinned: false, owner: plusOwner)
+    }
     app.sidebar.dropFrames = frames
   }
 
