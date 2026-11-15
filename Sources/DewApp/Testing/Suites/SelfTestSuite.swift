@@ -315,8 +315,8 @@ final class SelfTestSuites: E2ESuiteProvider {
         }
         let typing: [(atMs: Double, keyboard: Bool)] = [(1100, true), (1150, true)]
         let clickInCheck: [(atMs: Double, keyboard: Bool)] = [(2100, false)]
-        let lossDuringTyping = [(startMs: 1200.0, endMs: 1400.0, ongoing: false, frontmost: "Other")]
-        let lossDuringCheck = [(startMs: 2200.0, endMs: 2300.0, ongoing: false, frontmost: "Other")]
+        let lossDuringTyping = [(startMs: 1200.0, endMs: 1400.0, ongoing: false, frontmost: "Other", ownApp: false)]
+        let lossDuringCheck = [(startMs: 2200.0, endMs: 2300.0, ongoing: false, frontmost: "Other", ownApp: false)]
 
         // Focus lost in an earlier step; the failing step sent no input → a real failure.
         let a = E2EFocusAttribution.evaluate(assertions: failure(at: 2300), steps: steps, openStep: nil, fallbackFailureMs: 3000,
@@ -338,9 +338,20 @@ final class SelfTestSuites: E2ESuiteProvider {
         ctx.expect(d.neededForeground && d.focusLost, "inactive guard pass in the failing step → ENV", d.verdict)
         // A timeout inside a step that never finished: the open step is the window.
         let e = E2EFocusAttribution.evaluate(assertions: [], steps: steps, openStep: ("wait", 2500), fallbackFailureMs: 9000,
-                                             inputs: [(2600, true)], inactiveGuardRuns: [], focusLosses: [(8000, 8500, false, "Other")])
+                                             inputs: [(2600, true)], inactiveGuardRuns: [], focusLosses: [(8000, 8500, false, "Other", false)])
         ctx.expectEqual(e.step, "wait", "timeout attributed to the open step")
         ctx.expect(e.neededForeground && e.focusLost, "timeout: input in the step + focus loss within it → ENV", e.verdict)
+        // A 34 ms blip with the app itself frontmost when sampled (guide-show, 2026-11-14) → not a focus loss.
+        let blip = [(startMs: 2200.0, endMs: 2234.0, ongoing: false, frontmost: "Dew (com.dewbrowser.macos.dev, pid 42)", ownApp: true)]
+        let f = E2EFocusAttribution.evaluate(assertions: failure(at: 2300), steps: steps, openStep: nil, fallbackFailureMs: 3000,
+                                             inputs: clickInCheck, inactiveGuardRuns: [], focusLosses: blip)
+        ctx.expect(f.neededForeground && !f.focusLost, "a blip back to the app itself before the check stays a failure", f.verdict)
+        ctx.expect(f.verdict.contains("not counted"), "the verdict still lists the blip", f.verdict)
+        // The app itself frontmost, but inactive longer than the sample delay (a non-activating panel holding keys) → ENV.
+        let held = [(startMs: 2100.0, endMs: 2350.0, ongoing: false, frontmost: "Dew (com.dewbrowser.macos.dev, pid 42)", ownApp: true)]
+        let g = E2EFocusAttribution.evaluate(assertions: failure(at: 2300), steps: steps, openStep: nil, fallbackFailureMs: 3000,
+                                             inputs: clickInCheck, inactiveGuardRuns: [], focusLosses: held)
+        ctx.expect(g.neededForeground && g.focusLost, "inactive past the check stays a focus loss", g.verdict)
       }
 
       s.test("engine kit: browser + probe round-trip (mock or real engine)") { ctx in

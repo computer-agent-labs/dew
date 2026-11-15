@@ -1,0 +1,240 @@
+import AppKit
+import DewCore
+
+/// The sidebar's "+" in its bottom-right corner with the workspace row on (`SidebarCreateButton`): it opens the
+/// create menu ("+" turns "×"), the menu's rows run in the window it was opened in,
+/// the keys move through the rows that can run, and a page dropped on the "+" starts a workspace with it.
+extension UISuites {
+  func addSidebarCreateMenuTests(_ s: E2ESuite) {
+    let shell: Set<E2ERequirement> = [.shellDriver, .fixtures, .foreground]
+
+    s.test("sidebar create menu: the corner + opens it and holds the sidebar; a click on ×, Esc close it; New Workspace makes one and edits its title",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      _ = try await ctx.workspace(d, "Create menu", tree: [("c1", [])])
+      try await ctx.env.ensureForeground(w)
+      await ctx.sleep(0.4)
+      ctx.expect(!WorkspaceRowSlots.plan(app, width: app.workspaceRow.rowFrame.width).order.contains(.create), "no \"+\" in the row")
+      let plus = try await ctx.visibleControl("sidebar.create", in: w, "the sidebar's corner +")
+      let allWorkspaces = try await ctx.visibleControl("sidebar.allWorkspaces", in: w, "All workspaces")
+      ctx.expect(plus.minX > allWorkspaces.maxX && abs(plus.midY - allWorkspaces.midY) < 1, "in the bottom-right corner, level with All workspaces")
+      ctx.expectEqual(app.sidebar.dropFrames.newWorkspaceButton.map { Int($0.midX.rounded()) }, Int(plus.midX.rounded()),
+                      "the corner + is the \"+\" drop target")
+
+      @MainActor func menuShown() -> Bool { windowShowing("sidebar.createMenu") != nil }
+      @MainActor func open() async throws {
+        await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
+        try await ctx.waitUntil("the menu opens", timeout: 3) { menuShown() && app.layout.showingSidebarCreateMenu }
+        await ctx.sleep(0.35)
+      }
+
+      try await open()
+      ctx.expect(app.layout.showingLeftPanelPopover, "it holds a floating sidebar open")
+      for item in SidebarCreateMenu.Item.allCases {
+        ctx.expect(windowShowing("sidebar.createMenu.\(item)") != nil, "the menu lists \(item)")
+      }
+      if let (mw, _) = windowShowing("sidebar.createMenu") { _ = ctx.capture(mw, "sidebar-create-menu") }
+      _ = ctx.capture(w, "sidebar-create-menu-window")
+
+      // The "×" closes it, and that click doesn't open it again.
+      await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
+      try await ctx.waitUntil("a click on × closes it", timeout: 3) { !menuShown() && !app.layout.showingSidebarCreateMenu }
+      await ctx.sleep(0.5)
+      ctx.expect(!menuShown(), "and it stays closed")
+      ctx.expect(!app.layout.showingLeftPanelPopover, "nothing holds the sidebar any more")
+
+      try await open()
+      let (mw, _) = try ctx.unwrap(windowShowing("sidebar.createMenu"), "the menu's window")
+      await E2EInput.press(.escape, in: mw)
+      try await ctx.waitUntil("Esc closes it", timeout: 3) { !menuShown() && !app.layout.showingSidebarCreateMenu }
+      await ctx.sleep(0.4)
+
+      // New Workspace: a new one, current, its title being edited (as the row's "+" did).
+      try await open()
+      let before = Set(app.library.workspaces.map(\.id))
+      let (rw, row) = try ctx.unwrap(windowShowing("sidebar.createMenu.workspace"), "New Workspace")
+      await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: rw)
+      try await ctx.waitUntil("a new workspace, current", timeout: 4) {
+        app.currentWorkspace.map { !before.contains($0.id) } ?? false
+      }
+      let created = try ctx.unwrap(app.currentWorkspace, "the new workspace")
+      ctx.onCleanup { app.actions.deleteWorkspace(created) }
+      try await ctx.waitUntil("its title is being edited", timeout: 3) { created.liveState.editingAttribute == .title }
+      ctx.expect(!menuShown() && !app.layout.showingSidebarCreateMenu, "the menu is gone")
+      created.liveState.editingAttribute = nil
+    }
+
+    s.test("sidebar create menu: ↓ ↑ move through the rows, Return runs New Folder; New Folder is off in Shared with me",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let t = try await ctx.workspace(d, "Create keys", tree: [("k1", [])])
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "the workspace")
+      try await ctx.env.ensureForeground(w)
+      await ctx.sleep(0.4)
+      let plus = try await ctx.visibleControl("sidebar.create", in: w, "the sidebar's corner +")
+      await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
+      try await ctx.waitUntil("the menu opens", timeout: 3) { windowShowing("sidebar.createMenu") != nil }
+      await ctx.sleep(0.35)
+      let (mw, _) = try ctx.unwrap(windowShowing("sidebar.createMenu"), "the menu's window")
+      ctx.expect(mw.isKeyWindow, "the menu has the keyboard")
+      // New Workspace, Incognito, Folder: ↓ three times; ↑ then ↓
+      // come back to it.
+      for _ in 0..<3 { await E2EInput.press(.downArrow, in: mw) }
+      await E2EInput.press(.upArrow, in: mw)
+      await E2EInput.press(.downArrow, in: mw)
+      let folders = workspace.folders.count
+      await E2EInput.press(.returnKey, in: mw)
+      try await ctx.waitUntil("Return made a folder", timeout: 4) { workspace.folders.count == folders + 1 }
+      try await ctx.waitUntil("its name is being edited", timeout: 3) { app.sidebar.renamingFolderItemID != nil }
+      ctx.expect(windowShowing("sidebar.createMenu") == nil && !app.layout.showingSidebarCreateMenu, "the menu is gone")
+      app.sidebar.renamingFolderItemID = nil
+
+      // Shared with me: no folder there, and the row can't run.
+      if let special = app.library.visibleWorkspaces.first(where: \.isSharedWithMe) {
+        app.actions.goToWorkspace(special)
+        try await ctx.waitUntil("on \(special.displayTitle)", timeout: 3) { app.currentWorkspace === special }
+        ctx.expect(!SidebarCreateMenu.Item.folder.isEnabled(in: app), "New Folder is off in Shared with me")
+        app.actions.goToWorkspace(workspace)
+      } else {
+        ctx.log("Shared with me hidden in this profile: New Folder's off state not checked")
+      }
+      // Quick takes folders (Organize makes them there).
+      let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick")
+      app.actions.goToWorkspace(quick)
+      try await ctx.waitUntil("on Quick", timeout: 3) { app.currentWorkspace === quick }
+      ctx.expect(SidebarCreateMenu.Item.folder.isEnabled(in: app), "New Folder is on in Quick")
+      app.actions.goToWorkspace(workspace)
+    }
+
+    // With a floating sidebar revealed by the left edge, the menu holds it while the pointer goes into the
+    // menu and out over the page; closing the menu lets it go.
+    s.test("sidebar create menu: a floating sidebar stays out while the menu is open, and hides once it's closed",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let layout = app.layout
+      if layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
+      try workspaceRowOn(ctx, app)
+      _ = try await ctx.workspace(d, "Create floating", tree: [("f1", [])])
+      app.setLeftPanel(showing: false, floating: true)
+      try await ctx.env.ensureForeground(w)
+      await ctx.sleep(0.8)
+      let content = try ctx.unwrap(w.contentView, "content view")
+      let height = content.bounds.height
+      for _ in 0..<3 where !layout.showLeftPanel {
+        await E2EInput.hover(to: NSPoint(x: 0.5, y: height / 2), in: w)
+        await ctx.sleep(0.12)
+      }
+      try await ctx.waitUntil("the left edge reveals the sidebar", timeout: 2) { layout.showLeftPanel }
+      await ctx.sleep(0.5)
+      let plus = try await ctx.visibleControl("sidebar.create", in: w, "the floating sidebar's corner +")
+      await E2EInput.hover(to: NSPoint(x: plus.midX, y: plus.midY), in: w)
+      await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
+      try await ctx.waitUntil("the menu opens", timeout: 3) { windowShowing("sidebar.createMenu") != nil && layout.showingLeftPanelPopover }
+      // Into the menu, then out over the page, far from the sidebar.
+      let (mw, menuFrame) = try ctx.unwrap(windowShowing("sidebar.createMenu"), "the menu")
+      await E2EInput.hover(to: NSPoint(x: menuFrame.midX, y: menuFrame.midY), in: mw)
+      await ctx.sleep(0.3)
+      let away = NSPoint(x: content.bounds.maxX - 60, y: height / 2)
+      await E2EInput.hover(to: away, in: w)
+      await ctx.sleep(0.8)
+      ctx.expect(layout.showLeftPanel, "the sidebar stays out while the menu is open")
+      _ = ctx.capture(w, "sidebar-create-menu-floating")
+      await E2EInput.press(.escape, in: mw)
+      try await ctx.waitUntil("Esc closes the menu and lets go of the sidebar", timeout: 3) {
+        windowShowing("sidebar.createMenu") == nil && !layout.showingLeftPanelPopover
+      }
+      await E2EInput.hover(to: NSPoint(x: away.x - 4, y: away.y + 4), in: w)
+      try await ctx.waitUntil("with the pointer away, the sidebar hides", timeout: 3) { !layout.showLeftPanel }
+    }
+
+    // A menu row runs in the window the menu was opened in, only while that window is still the active one.
+    s.test("sidebar create menu: a pick runs only in its own window while it's the active one; another window brought forward closes the menu",
+           timeout: 60, requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let windows = try ctx.unwrap(first.services.windows, "windows")
+      try workspaceRowOn(ctx, first)
+      let t = try await ctx.workspace(d, "Create windows", tree: [("w1", [])])
+      let mine = try ctx.unwrap(first.library.workspaces.first { $0.id.uuidString == t.ws }, "the first window's workspace")
+      // A workspace of its own for the second window, as File › New Window makes one when every one is shown.
+      let other = first.actions.createWorkspace(title: "", icon: "", goTo: false, editTitle: false)
+      ctx.onCleanup { first.actions.deleteWorkspace(other, undoable: false, userInitiated: false) }
+      let second = windows.openWindow(showing: other, frame: nil)
+      second.newPage(inSide: false)
+      let w2 = try ctx.unwrap(second.window, "second window")
+      ctx.onCleanup { if !second.isClosed { w2.close() } }
+      try await ctx.waitUntil("the second window is active", timeout: 4) { windows.active === second }
+      ctx.expect(E2EViewFrames.frame("sidebar.create", in: w2) != nil || !second.workspaceRow.isOn,
+                 "the second window, on a new empty workspace, has its corner + too")
+      // Deterministic, no timing: the run itself (what a pick runs once its popover has gone) for the first window while
+      // the second is the active one does nothing, in either window. (The pick's waiting for its popover is
+      // `DeferredPicks`, unit-tested.)
+      let (mine0, other0) = (mine.folders.count, other.folders.count)
+      SidebarCreateButton.run(.folder, in: first)
+      await ctx.sleep(0.3)
+      ctx.expectEqual(other.folders.count, other0, "no folder in the active (second) window")
+      ctx.expectEqual(mine.folders.count, mine0, "nor in the first, not the active one")
+
+      // The first window active again: the same run makes its folder there.
+      windows.activate(first)
+      w.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("the first window is active again", timeout: 3) { windows.active === first && w.isKeyWindow }
+      SidebarCreateButton.run(.folder, in: first)
+      try await ctx.waitUntil("a folder in the first window's workspace", timeout: 3) { mine.folders.count == mine0 + 1 }
+      ctx.expectEqual(other.folders.count, other0, "and none in the second")
+      first.sidebar.renamingFolderItemID = nil
+
+      // The menu opened in the first window and the second brought forward: AppKit closes it, and no sidebar stays held.
+      await ctx.sleep(0.4)
+      let plus = try await ctx.visibleControl("sidebar.create", in: w, "the first window's corner +")
+      await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
+      try await ctx.waitUntil("the menu opens", timeout: 3) { windowShowing("sidebar.createMenu") != nil }
+      windows.activate(second)
+      w2.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("the menu goes with its window in the back", timeout: 3) {
+        windowShowing("sidebar.createMenu") == nil
+      }
+      try await ctx.waitUntil("no sidebar is held", timeout: 2) {
+        !first.layout.showingLeftPanelPopover && !second.layout.showingLeftPanelPopover
+      }
+      windows.activate(first)
+      w.makeKeyAndOrderFront(nil)
+    }
+
+    s.test("sidebar create menu: a page dropped on the corner + starts a workspace with it; the row opening and closing keeps the target",
+           requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      let t = try await ctx.workspace(d, "Create drop", tree: [("A", []), ("B", [])])
+      try await ctx.env.ensureForeground(w)
+      await ctx.sleep(0.4)
+      let target = try ctx.unwrap(app.sidebar.dropFrames.newWorkspaceButton, "the \"+\" drop target")
+      ctx.expect(app.sidebar.dropFrames.newWorkspaceButtonPinned, "pinned: it never scrolls away")
+      row.iconClicked()
+      try await ctx.waitUntil("the row opens", timeout: 4) { row.isInteractive }
+      await ctx.sleep(0.3)
+      ctx.expectEqual(app.sidebar.dropFrames.newWorkspaceButton, target, "the open row leaves it alone")
+      row.iconClicked()
+      try await ctx.waitUntil("the row closes", timeout: 4) { !row.isVisible }
+      await ctx.sleep(0.3)
+      ctx.expectEqual(app.sidebar.dropFrames.newWorkspaceButton, target, "the closed row leaves it alone")
+
+      let plus = try await ctx.visibleControl("sidebar.create", in: w, "the sidebar's corner +")
+      let before = Set(d.e2eWorkspaces().map(\.id))
+      let r = try await ctx.drag(d, w, t["A"], toPoint: NSPoint(x: plus.midX, y: plus.midY), expectTarget: "newWorkspaceButton")
+      try await ctx.waitUntil("a new workspace", timeout: 3) { d.e2eWorkspaces().count > before.count }
+      let created = d.e2eWorkspaces().first { !before.contains($0.id) }
+      ctx.expectEqual(created?.tabs.map(\.id), [t["A"]], "it holds the dropped page")
+      ctx.expectEqual(ctx.order(d, t.ws), [t["B"]], "the old workspace keeps B")
+      ctx.expect(windowShowing("sidebar.createMenu") == nil, "a drop doesn't open the menu")
+      await ctx.afterDrop(d, r, "corner + drop", persisted: true)
+    }
+  }
+}

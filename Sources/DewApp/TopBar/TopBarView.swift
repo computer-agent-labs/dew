@@ -610,7 +610,7 @@ struct TitleBarPill: View {
       HStack(alignment: .top, spacing: 0) {
         BackForwardButtons(tab: tab, side: side, miniWindow: miniWindow)
           .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { navigationWidth = $0 }
-        Color.clear.frame(width: 5).contentShape(Rectangle()).onHover { hoveringTitle = $0 ? .left : nil }
+        Color.clear.frame(width: 5).contentShape(Rectangle()).onHover { hoverZone(.left, $0) }
         if showFocusIndicator {
           Image(systemName: showsTyping ? "text.cursor" : (side ? "rectangle.righthalf.inset.fill" : "rectangle.lefthalf.inset.fill"))
             .foregroundColor(ink?.accent(side ? palette.accentAlt : palette.accent) ?? (side ? palette.accentAlt : palette.accent))
@@ -627,7 +627,7 @@ struct TitleBarPill: View {
         ForEach(rightButtons, id: \.self) { button in
           iconButton(button)
         }
-        Color.clear.frame(width: 5).contentShape(Rectangle()).onHover { hoveringTitle = $0 ? .right : nil }
+        Color.clear.frame(width: 5).contentShape(Rectangle()).onHover { hoverZone(.right, $0) }
       }
       .layoutPriority(-1)
     }
@@ -636,7 +636,9 @@ struct TitleBarPill: View {
     .onHover { hoveringButtons = $0 }
     .dewToolTip([DewToolTip(side ? "Replace current page in side" : "Replace current page", icon: "magnifyingglass",
                             shortcut: app.keycaps(side ? .editSidePageLink : .editMainPageLink))],
-                showWhen: hoveringTitle != nil)
+                // On the title, which a click opens to replace the page; not on the pill's 5 pt edges, which only light it
+                // (crossing one on the way to a button flashed it).
+                showWhen: hoveringTitle == .center)
     .animationWrapper(app.preferences.showURLInTitleBar ? .slowSmooth : .fastSnap, value: hoveringTitle)
     .contextMenu {
       Button("Copy link" + (side ? " (side)" : "")) { copyLink() }
@@ -711,8 +713,18 @@ struct TitleBarPill: View {
     // Gone while held: no let-go comes.
     .onDisappear { pressingTitle = false }
     .accessibilityLabel("Edit address")
-    .onHover { hoveringTitle = $0 ? .center : nil }
+    .onHover { hoverZone(.center, $0) }
     .dewPointerStyle(.link)
+  }
+
+  /// The pointer came onto or left one of the pill's zones. Leaving clears only that zone: the exit from one can come
+  /// after the enter on the next (the tooltip went with a late exit from an edge).
+  private func hoverZone(_ zone: HoverZone, _ inside: Bool) {
+    if inside {
+      hoveringTitle = zone
+    } else if hoveringTitle == zone {
+      hoveringTitle = nil
+    }
   }
 
   private func iconButton(_ button: TitleButton) -> some View {

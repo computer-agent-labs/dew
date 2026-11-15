@@ -145,11 +145,13 @@ struct SidebarView: View {
           }
           NowPlayingSlot()
           // The workspace row has no column to end with the All workspaces tile: it sits in the sidebar's bottom-left
-          // corner instead.
+          // corner instead, and the "+" with its create menu in the bottom-right one (after Arc's: out of
+          // the row).
           if row {
             HStack(spacing: 0) {
               AllWorkspacesButton(compact: true)
               Spacer(minLength: 0)
+              SidebarCreateButton()
             }
             .padding(.top, 6)
           }
@@ -160,7 +162,7 @@ struct SidebarView: View {
       } else if row {
         // No workspace at all: the column's "+" was the way to make one.
         VStack(alignment: .leading) {
-          NewWorkspaceButton(hasWorkspaces: false)
+          NewWorkspaceButton(hasWorkspaces: false, pinned: true)
           Spacer()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -355,10 +357,9 @@ struct AllWorkspacesButton: View {
         RoundedRectangle(cornerRadius: compact ? WorkspaceRowSlots.cellRadius : 10, style: .continuous)
           .foregroundColor(palette.frameHighlight)
           .opacity(lit ? 1 : 0)
-        // Three cards side by side: the sheet's strip.
-        Image(systemName: "rectangle.split.3x1")
-          .font(.system(size: compact ? 14 : 16, weight: .medium))
-          .foregroundColor(.secondary)
+        // A box stuffed with pages, its lid up on the pile (2026-11-14): lit, the lid lifts and the pages hop.
+        ClutterBoxGlyph(open: lit, size: compact ? 20 : 22)
+          .foregroundStyle(.secondary)
           .opacity(lit ? 1 : 0.5)
       }
       .frame(width: compact ? WorkspaceRowSlots.cell : Metrics.workspaceTileSize,
@@ -436,7 +437,11 @@ struct WorkspaceTileButton: View {
 
 struct NewWorkspaceButton: View {
   let hasWorkspaces: Bool
+  /// Not in the scrolling column (the workspace row's sidebar with no workspace yet): its drop target never scrolls away.
+  var pinned = false
   @Environment(AppState.self) private var app
+  /// Its own, as the "+" drop target's owner: going away, it clears only its own (`unregisterNewWorkspaceButton`).
+  @State private var owner = UUID()
 
   var body: some View {
     let highlighted = app.sidebar.tabDrag?.hoveredTarget == .newWorkspaceButton
@@ -456,10 +461,12 @@ struct NewWorkspaceButton: View {
     .padding(3)
     .background(GeometryReader { g in
       Color.clear
-        .onAppear { app.sidebar.dropFrames.newWorkspaceButton = g.frame(in: .global).insetBy(dx: 3, dy: 3) }
-        .onChange(of: g.frame(in: .global)) { _, f in app.sidebar.dropFrames.newWorkspaceButton = f.insetBy(dx: 3, dy: 3) }
-        .onDisappear { app.sidebar.dropFrames.newWorkspaceButton = nil }
+        .onAppear { app.sidebar.dropFrames.registerNewWorkspaceButton(g.frame(in: .global).insetBy(dx: 3, dy: 3), pinned: pinned, owner: owner) }
+        .onChange(of: g.frame(in: .global)) { _, f in
+          app.sidebar.dropFrames.registerNewWorkspaceButton(f.insetBy(dx: 3, dy: 3), pinned: pinned, owner: owner)
+        }
     })
+    .onDisappear { app.sidebar.dropFrames.unregisterNewWorkspaceButton(owner: owner) }
   }
 }
 

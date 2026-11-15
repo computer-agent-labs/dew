@@ -5,7 +5,7 @@ import AppKit
 import DewCore
 
 /// Callers of the `dew` command line, as tests make them: a recognised agent's request straight to the handler, the
-/// `dew` tool run as an agent runs it, and this process as an identity's.
+/// `dew` tool run as an agent runs it, this process as an identity's, and Dew's own key as a caller.
 extension UISuites {
   /// `dew` as a recognised agent sends it: straight to the app's command handler, with the caller identity the socket
   /// would give (`DewCommands.caller`).
@@ -27,6 +27,14 @@ extension UISuites {
     var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
     _ = sysctl(&mib, 4, &info, &size, nil, 0)
     return AgentSession(pid: getpid(), started: TimeInterval(info.kp_proc.p_starttime.tv_sec))
+  }
+
+  /// Dew's own key as a caller (a `dew` run from its shell, its own Apple events), as the app works it out
+  /// (`AgentIdentity.appKey`): bound to how this build is signed, ad hoc on a test Mac, a team's elsewhere.
+  nonisolated static func ownAppKey() -> String {
+    let own = ProcessRecord.AppBundle(path: Bundle.main.bundlePath, identifier: Bundle.main.bundleIdentifier, name: "Dew")
+    let table = LiveProcessTable()
+    return AgentIdentity.appKey(own, signer: table.signer(ofProcess: getpid(), started: table.process(getpid())?.started ?? 0))
   }
 
   /// The `dew` tool as an agent runs it, with environment variables of its own (`DEW_SESSION`).

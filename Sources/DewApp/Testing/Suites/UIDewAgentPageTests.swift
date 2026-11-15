@@ -117,6 +117,76 @@ extension UISuites {
       ctx.expectEqual(await dew("js", "1").json as? Int, 1, "Dew still answers")
     }
 
+    // What an agent picks from: a drop-down list's options on its own snapshot line (an embedded form builder's, in a
+    // frame of the same site, as formsmarts.com's), and a custom list's while it's closed.
+    s.test("dew cli: dew snapshot says a drop-down list's options, in a frame of the same site too, and dew select picks one read there",
+           timeout: 120, requires: [.shellDriver, .fixtures]) { [self] ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      let (dewTextArgs, _) = try await dewTool(ctx, delegate, json: false)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      @MainActor func dewText(_ args: String...) async -> String { (await dewTextArgs(args)).stdout }
+      let ws = await d.e2eCreateWorkspace(title: "Dew list options")
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+      await d.e2eSelectWorkspace(id: ws)
+      let opened = await dew("open", try ctx.fixture("/agent/contact.html").absoluteString, "--wait", "--timeout", "15")
+      try ctx.require(opened.status == 0, "dew open", opened.stderr)
+      try await ctx.waitUntil("the framed form loaded", timeout: 10) {
+        await dew("js", "!!document.getElementById('form').contentDocument?.getElementById('service')").json as? Bool == true
+      }
+
+      let text = await dewText("snapshot")
+      _ = ctx.attach(Data(text.utf8), name: "snapshot-options.txt")
+      let lines = text.split(separator: "\n").map(String.init)
+      ctx.expect(lines.contains { $0.contains(#"combobox "Type of service *""#) }, "the list is in the snapshot", text)
+      let service = try ctx.unwrap(lines.first { $0.contains(#"combobox "Type of service *""#) }, "the list's line")
+      ctx.expect(service.hasSuffix(#"= "Select a service…" (required) options: "Select a service…" | "Carpet cleaning" | "Window cleaning" | "Gutter cleaning" | "Pressure washing (booked out)" (disabled) | "Something else" | "Deep cleaning of a whole house, kitchens and bathrooms included, with eco-frien…""#),
+                 "its options on its line: the group's too, the disabled one marked, the hidden one left out, a label as shown, a long one cut", service)
+      ctx.expect(!lines.contains { $0.contains(#"option "Window cleaning""#) }, "not said again as lines of their own", text)
+      let when = try ctx.unwrap(lines.first { $0.contains(#"combobox "Preferred time""#) }, "the custom list's line")
+      ctx.expect(when.hasSuffix(#"options: "Morning" | "Afternoon" | "Evening" (disabled)"#), "a closed custom list says its options", when)
+
+      // The same in --json, and dew select by the list's ref and an option read there.
+      let items = try ctx.unwrap((await dew("snapshot").json as? [String: Any])?["items"] as? [[String: Any]], "the snapshot's items")
+      // The control, not its label's line of text (which has the same words).
+      let controls = items.filter { $0["kind"] as? String == "control" }
+      let list = try ctx.unwrap(controls.first { $0["name"] as? String == "Type of service *" }, "the list's item")
+      let options = (list["options"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
+      ctx.expect(options.count == 7, "seven it can show", options.joined(separator: ", "))
+      let ref = try ctx.unwrap(list["ref"] as? Int, "the list's ref")
+      let pick = try ctx.unwrap(options.first { $0.localizedCaseInsensitiveContains("window") }, "the window option")
+      let picked = await dew("select", "@\(ref)", pick)
+      ctx.expect(picked.status == 0, "dew select", picked.stderr)
+      ctx.expectEqual(await dew("js", "document.getElementById('form').contentDocument.getElementById('service').value").json as? String, "windows",
+                      "picked in the frame")
+      let after = await dewText("snapshot", "--diff")
+      ctx.expect(after.contains(#"value "Select a service…" → "Window cleaning""#), "the diff says what's picked", after)
+      // An option as the snapshot shows it: by its label, and cut short ("…") as it was read.
+      @MainActor func chosen() async -> String? {
+        await dew("js", "document.getElementById('form').contentDocument.getElementById('service').value").json as? String
+      }
+      ctx.expect(await dew("select", "@\(ref)", "Something else").status == 0, "picked by its label")
+      ctx.expectEqual(await chosen(), "other", "the labelled one")
+      let cut = try ctx.unwrap(options.last, "the long option as read")
+      ctx.expect(cut.hasSuffix("…"), "cut short in the snapshot", cut)
+      let byCut = await dew("select", "@\(ref)", cut)
+      ctx.expect(byCut.status == 0, "picked by what the snapshot showed", byCut.stderr)
+      ctx.expectEqual(await chosen(), "deep", "the long one")
+
+      // The custom list open: its options are controls of their own with refs, and its line no longer says them.
+      let custom = try ctx.unwrap(controls.first { $0["name"] as? String == "Preferred time" }?["ref"] as? Int, "the custom list's ref")
+      ctx.expectEqual(await dew("click", "@\(custom)").status, 0, "opened the custom list")
+      // Against the last snapshot (closed): it opened, its options came as controls, and no "options now" with nothing.
+      let openDiff = await dewText("snapshot", "--diff")
+      ctx.expect(openDiff.contains("+expanded") && openDiff.contains(#"option "Afternoon""#), "the diff says it opened, with its options", openDiff)
+      ctx.expect(!openDiff.contains("options now"), "not that its options went", openDiff)
+      let open = await dewText("snapshot")
+      ctx.expect(open.contains(#"option "Afternoon""#), "its options listed with refs", open)
+      let openLine = open.split(separator: "\n").first { $0.contains(#"combobox "Preferred time""#) }.map(String.init) ?? ""
+      ctx.expect(!openLine.contains("options:"), "and not on its line", openLine)
+    }
+
     // The gate itself (`pageOnScreen`), with nothing bypassed: Dew in front, the page holding the window's focus.
     s.test("dew cli: with Dew in front and the page focused, dew click opens a list in the page, and again while it's open",
            timeout: 120, requires: [.shellDriver, .fixtures, .realEngine, .foreground]) { [self] ctx in
