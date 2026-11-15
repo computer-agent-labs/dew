@@ -659,7 +659,8 @@ final class TwinRootView: NSView {
       && view !== setupDesktop && view !== modalLayer {
       view.isHidden = view.isHidden || shows
       if !shows, view === frameBackground || view === cardShadow || view === mainCard || view === topBar || view === sidebar
-        || view === splitHandle || view === agentGlows || view === agentLabels || view === mainDim || view === sideDim {
+        || view === splitHandle || view === agentGlows || view === agentLabels || view === mainDim || view === sideDim
+        || view === workspaceSwitcher || view === splitDropTarget {  // neither un-hides itself
         view.isHidden = false
       }
       if !shows, view === incognitoOutline { view.isHidden = !state.incognito }
