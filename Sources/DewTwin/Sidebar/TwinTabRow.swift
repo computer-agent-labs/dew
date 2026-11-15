@@ -1326,16 +1326,16 @@ final class TwinTabRow: NSView {
   /// (`allowsWindowActivationEvents`).
   /// The press that makes the window key clicks but never starts a drag: today's drag is a separate `DragGesture`,
   /// which doesn't take the activating click.
-  private var activatingPress = false
+  private var activatingPress: Int?  // the activating press's event number
   private var dragBlocked = false
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-    activatingPress = !(window?.isKeyWindow ?? true) || !NSApp.isActive
+    activatingPress = (!(window?.isKeyWindow ?? true) || !NSApp.isActive) ? event?.eventNumber : nil
     return true
   }
   override func mouseDown(with event: NSEvent) {
     mouseDownPoint = convert(event.locationInWindow, from: nil)
-    dragBlocked = activatingPress
-    activatingPress = false
+    dragBlocked = activatingPress != nil && activatingPress == event.eventNumber  // only that press
+    activatingPress = nil
     press(true)
     // A double click renames (TabRowView's `startRename`), not in select mode.
     if event.clickCount == 2, tab.workspace?.isSelectMode != true { app.sidebar.renamingTabID = tab.id }
