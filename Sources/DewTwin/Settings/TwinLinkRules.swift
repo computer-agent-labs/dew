@@ -8,6 +8,9 @@ final class TwinLinkRulesState {
   var match: LinkRule.Match = .contains
   var text = ""
   var workspaceID: UUID?
+  /// The add field had the keys when a rule went in: the page builds this view again, and the new one takes them back
+  /// (today's field is the same SwiftUI view, so it keeps them).
+  var refocusAdd = false
 }
 
 /// Settings › Pages & Links' "Always open in" (DewCore/UI/Preferences/LinkRulesSection.swift), in the row's insets (14 ×
@@ -106,6 +109,13 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
 
   override var isFlipped: Bool { true }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard let window, state.refocusAdd else { return }
+    state.refocusAdd = false
+    window.makeFirstResponder(addField)
+  }
+
   /// The workspaces a rule can name: the open ones but incognito ones, then "Shared with me".
   static func choices(_ context: any CommandContext) -> [WorkspaceSummary] {
     let open = context.workspaces.filter { !$0.isPrivate }
@@ -136,6 +146,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
     let trimmed = addField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty, let target = chosen else { return }
     state.text = ""
+    state.refocusAdd = addField.currentEditor() != nil
     addField.stringValue = ""
     updateAdd()
     context.saveLinkRule(LinkRule(match: state.match, text: trimmed, workspaceID: target.id))
