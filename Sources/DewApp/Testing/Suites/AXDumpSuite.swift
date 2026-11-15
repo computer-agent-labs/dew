@@ -14,12 +14,18 @@ import DewCore
 /// 4. `settings`: the same docked, Settings › General open;
 /// 5. `docked-40`: forty pages and a folder holding pages 3 and 4, the sidebar docked, page 1 shown.
 ///
-/// Each state is walked twice:
+/// Each state is walked three times:
 /// - `ax-<state>.json` / `.txt` (only when the app is already trusted for Accessibility, `AXIsProcessTrusted()`: the
 ///   suite never raises the permission prompt): through the accessibility API (`AXUIElement` on this very app, every window it lists),
 ///   as VoiceOver reads it. That's also what turns SwiftUI's elements on: SwiftUI builds them for an assistive client.
 /// - `ns-<state>.json` / `.txt`: through the NSAccessibility protocol from each visible window (its attribute values, the
 ///   unignored children AppKit hands an assistive client), without the accessibility server in between.
+/// - `md-<state>.json` / `.txt`: through the modern NSAccessibility getters (`accessibilityRole()`, `accessibilityLabel()`,
+///   `accessibilityChildren()`…), as the accessibility server reads a view that sets or overrides them. The legacy
+///   attribute API (`ns-*`) doesn't see those on an AppKit view: in the twin's first run (aa15a7e10, untrusted) its buttons
+///   came out AXUnknown with no label or id, today's `TopBarChromeNSView` group too. A view that isn't an element stands for
+///   its own children; an action is listed where the object has its legacy name or overrides the modern performer. Without
+///   trust (no `ax-*`), this is the walk to diff; with it, `ax-*` stays the one VoiceOver reads.
 /// A node: role, subrole, title, label (AXDescription), help, identifier, value, enabled, frame (window points, top-left
 /// origin, from the main window's top-left), actions (but the ones every element has: AXScrollToVisible, AXShowDefaultUI,
 /// AXShowAlternateUI), children. A web area's children are left out (the page's own tree: the same engine in both apps).
@@ -127,8 +133,8 @@ private final class AXDumpRun {
     let summary: [String: Any] = ["app": appKind, "suite": "axdump", "states": states, "failed": failed, "axTrusted": axTrusted,
                                   "window": ["width": Double(w.frame.width), "height": Double(w.frame.height)]]
     attach(summary, name: "summary.json")
-    let trust = axTrusted ? "accessibility API walk (ax-*) and NSAccessibility walk (ns-*)"
-      : "NOT trusted for Accessibility (AXIsProcessTrusted false): ax-* files skipped, ns-* walk only (SwiftUI may build fewer elements without an assistive client)"
+    let trust = axTrusted ? "accessibility API walk (ax-*), NSAccessibility walk (ns-*) and modern getters walk (md-*)"
+      : "NOT trusted for Accessibility (AXIsProcessTrusted false): ax-* files skipped, ns-* and md-* walks only (SwiftUI may build fewer elements without an assistive client; diff md-*)"
     ctx.attach(Data((["axdump summary (\(appKind)), window \(Int(w.frame.width))x\(Int(w.frame.height)) pt", trust, ""] + lines)
       .joined(separator: "\n").utf8), name: "summary.txt")
     if !failed.isEmpty { throw E2EFailure(description: "states not built: \(failed.joined(separator: "; "))") }
@@ -188,6 +194,7 @@ private final class AXDumpRun {
 
     let ax = axTrusted ? AXDumpWalker.axWindows(main: w, names: names) : nil
     let ns = AXDumpWalker.nsWindows(main: w, names: names)
+    let md = AXDumpWalker.mdWindows(main: w, names: names)
     let modalName = app.commandSystem?.env.modals.modal.map { names.text("\($0)") } ?? "none"
     let facts: [String: Any] = [
       "state": name, "pages": pages, "sidebarShown": app.layout.showLeftPanel,
@@ -195,10 +202,11 @@ private final class AXDumpRun {
       "lockedSection": app.preferences.lockedSectionEnabled,
       "window": ["width": Double(w.frame.width), "height": Double(w.frame.height)],
     ]
-    for (walk, result) in ([ax.map { ("ax", $0) }, ("ns", ns)] as [(String, AXDumpResult)?]).compactMap({ $0 }) {
+    for (walk, result) in ([ax.map { ("ax", $0) }, ("ns", ns), ("md", md)] as [(String, AXDumpResult)?]).compactMap({ $0 }) {
       var file = facts
       file["app"] = appKind
-      file["walk"] = walk == "ax" ? "accessibility API (AXUIElement), as VoiceOver" : "NSAccessibility protocol from the windows"
+      file["walk"] = walk == "ax" ? "accessibility API (AXUIElement), as VoiceOver"
+        : walk == "ns" ? "NSAccessibility protocol from the windows" : "modern NSAccessibility getters from the windows"
       file["error"] = result.error
       file["windows"] = result.windows.map(\.json)
       attach(file, name: "\(walk)-\(name).json")
@@ -207,12 +215,13 @@ private final class AXDumpRun {
     var entry = facts
     entry["ax"] = ax.map { $0.stats.json as Any } ?? "skipped: not trusted for Accessibility"
     entry["ns"] = ns.stats.json
+    entry["md"] = md.stats.json
     if let error = ax?.error { entry["axError"] = error }
     states.append(entry)
     let sidebar = app.layout.showLeftPanel ? (app.layout.leftPanelFloatingEnabled ? "floating" : "docked") : "slid away"
     lines += ["## \(name)  (pages \(pages), sidebar \(sidebar), modal \(modalName))"]
-    lines += (ax?.stats.lines(walk: "ax") ?? ["ax: skipped (not trusted for Accessibility)"]) + ns.stats.lines(walk: "ns") + [""]
-    ctx.log("\(name): ax \(ax.map { "\($0.nodes)" } ?? "skipped") nodes, ns \(ns.nodes) nodes")
+    lines += (ax?.stats.lines(walk: "ax") ?? ["ax: skipped (not trusted for Accessibility)"]) + ns.stats.lines(walk: "ns") + md.stats.lines(walk: "md") + [""]
+    ctx.log("\(name): ax \(ax.map { "\($0.nodes)" } ?? "skipped") nodes, ns \(ns.nodes) nodes, md \(md.nodes) nodes")
   }
 
   /// A JSON attachment, checked first: an invalid object would raise in JSONSerialization.
@@ -623,6 +632,81 @@ enum AXDumpWalker {
       node.skipped = "limit, \(kids.count)"
     } else {
       for kid in kids { node.children.append(nsNode(kid, depth: depth + 1, window: window, names: names, budget: &budget)) }
+    }
+    return node
+  }
+  // MARK: The modern NSAccessibility getters
+
+  /// A modern getter's value through key-value coding, only if the object has the getter (`selector`; the key is the
+  /// same but for enabled's `isAccessibilityEnabled`): nil otherwise, never an unrecognized selector.
+  static func md(_ e: NSObject, _ key: String, selector: String? = nil) -> Any? {
+    guard e.responds(to: NSSelectorFromString(selector ?? key)) else { return nil }
+    return e.value(forKey: key)
+  }
+
+  /// The visible windows through the modern getters, `main` first (engine-owned windows left out), as `nsWindows`.
+  static func mdWindows(main: NSWindow, names: AXDumpNormalizer) -> AXDumpResult {
+    var result = AXDumpResult()
+    let others = NSApp.windows.filter { w in
+      w !== main && w.isVisible && w.alphaValue > 0.01 && !(E2EDrivers.engineIntrospection?.isEngineOwnedWindow(w) ?? false)
+    }
+    var budget = maxNodes
+    for (i, window) in ([main] + others).enumerated() {
+      let root = mdNode(window, depth: 0, window: main.frame, names: names, budget: &budget)
+      result.windows.append(AXDumpWindow(main: i == 0, root: root))
+      result.stats.add(root, depth: 0, window: i == 0 ? main.frame.size : nil)
+    }
+    result.stats.windows = result.windows.count
+    return result
+  }
+
+  /// Its children as the server gathers them: a view that isn't an element stands for its own (unignored) children.
+  static func mdChildren(_ e: NSObject, depth: Int) -> [NSObject] {
+    let kids = (md(e, "accessibilityChildren") as? [Any])?.compactMap { $0 as? NSObject } ?? []
+    guard depth < maxDepth else { return kids }
+    return kids.flatMap { kid -> [NSObject] in
+      if let view = kid as? NSView, !view.isAccessibilityElement() { return mdChildren(view, depth: depth + 1) }
+      return [kid]
+    }
+  }
+
+  /// The legacy action names it has, and each standard action whose modern performer its class overrides (an NSView's,
+  /// an NSAccessibilityElement's or an NSObject's own default doesn't count: AppKit lists those only when overridden).
+  static func mdActions(_ e: NSObject) -> [String] {
+    var names = Set<String>()
+    if e.responds(to: legacyActions) { names.formUnion(e.accessibilityActionNames().map(\.rawValue)) }
+    let base: AnyClass = e is NSView ? NSView.self : e is NSAccessibilityElement ? NSAccessibilityElement.self : NSObject.self
+    for (name, performer) in modernActions {
+      let selector = NSSelectorFromString(performer)
+      guard e.responds(to: selector) else { continue }
+      if class_getInstanceMethod(type(of: e), selector) != class_getInstanceMethod(base, selector) { names.insert(name) }
+    }
+    return names.filter { !commonActions.contains($0) }.sorted()
+  }
+
+  static func mdNode(_ e: NSObject, depth: Int, window: CGRect, names: AXDumpNormalizer, budget: inout Int) -> AXDumpNode {
+    budget -= 1
+    var node = AXDumpNode()
+    node.role = (md(e, "accessibilityRole") as? String) ?? "?"
+    node.subrole = nonEmpty(md(e, "accessibilitySubrole") as? String)
+    node.title = nonEmpty(md(e, "accessibilityTitle") as? String).map(names.text)
+    node.label = nonEmpty(md(e, "accessibilityLabel") as? String).map(names.text)
+    node.help = nonEmpty(md(e, "accessibilityHelp") as? String).map(names.text)
+    node.identifier = nonEmpty(md(e, "accessibilityIdentifier") as? String).map(names.text)
+    node.value = plain(md(e, "accessibilityValue"), names)
+    node.enabled = (md(e, "accessibilityEnabled", selector: "isAccessibilityEnabled") as? NSNumber)?.boolValue
+    if let f = (md(e, "accessibilityFrame") as? NSValue)?.rectValue {
+      node.frame = CGRect(x: f.minX - window.minX, y: window.maxY - f.maxY, width: f.width, height: f.height)
+    }
+    node.actions = mdActions(e)
+    let kids = mdChildren(e, depth: depth)
+    if kids.isEmpty { return node }
+    if node.role == "AXWebArea" {
+      node.skipped = "web content, \(kids.count)"
+    } else if depth >= maxDepth || budget <= 0 {
+      node.skipped = "limit, \(kids.count)"
+    } else {
+      for kid in kids { node.children.append(mdNode(kid, depth: depth + 1, window: window, names: names, budget: &budget)) }
     }
     return node
   }
