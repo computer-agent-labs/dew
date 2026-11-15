@@ -971,6 +971,10 @@ private final class TwinSignInModalButton: NSView, TwinSignInModalPiece {
   private let glyph = TwinStillLayer()
   private var hovering = false
   private var pressed = false
+  /// Hovered (and enabled) and pressed as last laid out: only a change of them eases the fill, as today's
+  /// `.animationWrapper(.interactiveSpring(), value: hovered)` and the press's `value: animatableIsPressed`.
+  private var shownHovered: Bool?
+  private var shownPressed: Bool?
   private var tracking: NSTrackingArea?
   var isEnabledButton = true {
     didSet {
@@ -1035,7 +1039,15 @@ private final class TwinSignInModalButton: NSView, TwinSignInModalPiece {
     let hovered = hovering && isEnabledButton
     // `currentColor(pressed:hovered:)`.
     let fill = pressed ? c.hovered.highlighted(.low) : hovered ? c.hovered : c.fill
-    TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: appearance), animation: AnimationPolicy.app(.interactiveSpring()))
+    // Only when the hover or the press changed: a theme switch, a new accent or any other layout gives the new colour at
+    // once (today's eases are tied to those two alone), as does the first layout.
+    let hoverChanged = shownHovered.map { $0 != hovered } ?? false
+    let pressChanged = shownPressed.map { $0 != pressed } ?? false
+    shownHovered = hovered
+    shownPressed = pressed
+    let fillMotion: Animation? = hoverChanged ? .interactiveSpring()
+      : pressChanged ? (pressed ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)) : nil
+    TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: appearance), animation: AnimationPolicy.app(fillMotion))
     let ink = hovered ? c.hoveredInk : c.ink
     label.textColor = ink
     let ls = label.intrinsicContentSize
