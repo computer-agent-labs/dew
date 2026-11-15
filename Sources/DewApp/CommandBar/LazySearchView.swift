@@ -97,18 +97,19 @@ struct LazySearchView: View {
           .allowsHitTesting(false)
       }
     }
+    // Arc presses its bar in about 1.5 % and lets it spring back (its Site Search clip, a development Mac 2026-11).
+    .scaleEffect(modePressed ? 0.985 : 1)
     // The glass's shadow round the card's own frame, where `glassPanelShadow` put it: the glass less its 1 pt rim inset,
     // r 13, behind the halo as it was. Its size comes from this frame, not from the glass's anchor read back through a
     // preference and a GeometryReader on every update (`CommandModalLayer` leaves `glassPanelShadow` off for this card).
+    // Outside the press, as that shadow was: its rect follows the pressed card, its blur, radius and inset don't.
     .background {
       if drawsOwnShadow {
-        GlassPanelShadow(shape: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        GlassPanelShadow(shape: PressedCardShadowShape(scale: modePressed ? 0.985 : 1))
           .e2eFrame("lazySearch.shadow")
           .padding(1)
       }
     }
-    // Arc presses its bar in about 1.5 % and lets it spring back (its Site Search clip, a development Mac 2026-11).
-    .scaleEffect(modePressed ? 0.985 : 1)
     // Every Tab into a mode bounces the bar; a site's search also gets its colour's halo.
     .onChange(of: model.modeEntryCount) { _, _ in
       // (Not in ⌥⌘N's floating bar: its panel has only a little room round the bar, and would cut the halo off.)
@@ -631,6 +632,24 @@ nonisolated private struct SiteSearchHaloSpread: ViewModifier, Animatable {
       .blur(radius: 6 + 18 * progress)
       // In quickly as it leaves the edge, then out.
       .opacity(peak * min(1, p * 5) * (1 - p))
+  }
+}
+
+/// Lazy Search's own glass shadow's shape (`LazySearchView.drawsOwnShadow`): r 13 on the glass less its rim inset, shrunk
+/// round its centre as `scaleEffect(scale)` shrinks the card, so a Tab's press moves the shadow's edge with the card's
+/// without scaling its corner, its 1 pt inset or its blur (as `glassPanelShadow` drew it, from the pressed card's rect).
+/// Its frame is the card's less 1 pt each side.
+private struct PressedCardShadowShape: Shape {
+  var scale: CGFloat
+  var animatableData: CGFloat {
+    get { scale }
+    set { scale = newValue }
+  }
+
+  func path(in rect: CGRect) -> Path {
+    // The card is 1 pt wider each side than `rect`; it shrinks by (1 - scale) of its own size.
+    let dx = (rect.width + 2) * (1 - scale) / 2, dy = (rect.height + 2) * (1 - scale) / 2
+    return RoundedRectangle(cornerRadius: 13, style: .continuous).path(in: rect.insetBy(dx: dx, dy: dy))
   }
 }
 
