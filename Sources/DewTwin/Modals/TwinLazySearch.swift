@@ -1933,6 +1933,7 @@ extension TwinLazySearch {
       for l in [picked, surface] as [CALayer] { l.cornerRadius = 8; l.cornerCurve = .continuous; l.masksToBounds = true; content.layer?.addSublayer(l) }
       for l in [icon, chevron] { l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]; content.layer?.addSublayer(l) }
       content.addSubview(lane)
+      TwinToolTipLane.mark(lane)  // the 8 pt-inset pill is its tooltips' lane, as today
       for label in [title, site, time, action] {
         label.font = .systemFont(ofSize: 13)
         label.maximumNumberOfLines = 1

@@ -18,7 +18,6 @@ extension UISuites {
   func addMiniWindowLeftoverTests(_ s: E2ESuite) {}
   func addMiniWindowWorkspaceListTests(_ s: E2ESuite) {}
   func addNowPlayingTests(_ s: E2ESuite) {}
-  func addLazySearchKeysTests(_ s: E2ESuite) {}
   func addPeekTests(_ s: E2ESuite) {}
   func addSideSectionTests(_ s: E2ESuite) {}
   func addSidebarAnimationTests(_ s: E2ESuite) {}
