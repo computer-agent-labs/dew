@@ -54,13 +54,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillFinishLaunching(_ notification: Notification) {
+    LaunchMarks.mark("app.willFinishLaunching")
     NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleGetURL(_:withReply:)),
                                                  forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    LaunchMarks.mark("app.didFinishLaunching")
+    LaunchMarks.stepTotals("atDidFinish")
     PowerOffQuit.install()   // after AppKit's own quit handler, which it wraps
+    LaunchMarks.mark("app.powerOffInstalled")
     _ = DewFont.registerBundledFonts()
+    LaunchMarks.mark("app.fontsRegistered")
     do {
       try openAccountData(firstLaunch: true)
     } catch {
@@ -74,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     Task.detached(priority: .utility) { SessionBackup.removeSnapshotSyncBackups(root: root) }
     // The private side's files in the Mac's data root (agents' chats with no project, its logs).
     AppExtras.core?.dataRootReady(options.resolvedUserDataDirectory)
+    LaunchMarks.mark("app.didFinishLaunchingEnd")
   }
 
   /// Everything the open account's data is shown with: its database and library, the windows, commands, extensions,
@@ -87,27 +93,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if options.isDevOrTestLaunch { defaults.register(defaults: [Preferences.Keys.allowCommandLineControl: true]) }
       // The engine as this account's data sees it: closed with the data (`closeAccountData`), so work it started can't
       // reach the next account's profiles.
+      LaunchMarks.mark("account.defaultsReady")
       let services = try AppServices(engine: accountData == nil ? engine : AccountScopedEngine(engine), userDataDirectory: options.dataDirectory, defaults: defaults,
                                      machineDefaults: machineDefaults, accountData: accountData)
       self.services = services
+      LaunchMarks.mark("services.made")
       // The first window's state, active from the start: the systems below and the first side effects act on it.
       let app = AppState(services: services, workspace: services.library.currentWorkspace)
+      LaunchMarks.mark("appState.made")
       firstApp = app
       services.windows.add(app)
       services.windows.configureWindow = { [weak self] app, controller in self?.configure(app, controller) }
       let commands = installCommandSystem(app: app)
+      LaunchMarks.mark("commands.made")
       // Before the backend: history's link to Hindsight's store is set before live sync can bring a clear.
       services.hindsight = HindsightService(services: services, defaults: defaults, dataDirectory: options.dataDirectory,
                                             keyStore: HindsightService.keyStore(options: options, dataDirectory: options.dataDirectory))
       services.hindsight?.postToast = { [weak app] toast in _ = app?.activeApp.toasts.post(toast) }
       services.hindsight?.dismissToast = { [weak app] id in app?.activeApp.toasts.dismiss(id: id) }
+      LaunchMarks.mark("hindsight.made")
       installBackend(app: app, commands: commands)
+      LaunchMarks.mark("backend.installed")
       services.start()
+      LaunchMarks.mark("services.started")
       app.start()
+      LaunchMarks.mark("appState.started")
       if firstLaunch { lookForPreviousRunCrashes(app: app, defaults: machineDefaults) }
       noteRunCrashes(app: app, defaults: machineDefaults)
+      LaunchMarks.mark("crashes.looked")
       // The Mac's pick of Dew's icon on the Dock (Settings › General › Look).
       if firstLaunch { AppIconController.shared.start(defaults: machineDefaults) }
+      LaunchMarks.mark("appIcon.started")
       // First launch: the glass intro plays where the setup card is about to open, once: it counts once it has played to
       // the end (a relaunch later in setup, such as the import's Quit & Reopen, doesn't play it again; one cut short, by a
       // Space change say, plays then). Decided before the window's content is built. Signed out, the sign-in card's intro
@@ -117,9 +133,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                       background: AppActivation.suppressedAtLaunch,
                                                       arguments: ProcessInfo.processInfo.arguments)
       let playsGlassIntro = firstLaunch && !introHeldBack && app.onboarding != nil && !app.requiresSignIn && !introStore.hasPlayed && GlassIntro.canPlay
+      LaunchMarks.stepTotals("atControllerStart")
+      LaunchMarks.mark("window.controllerStart")
       let controller = MainWindowController(app: app)
+      LaunchMarks.mark("window.controllerMade")
       commands.install()
+      LaunchMarks.mark("commands.installed")
       services.windows.attach(controller, to: app)
+      LaunchMarks.mark("window.attached")
       if firstLaunch, QuickSearchHotKey.isEnabled {
         // Kept for the app's lifetime (Carbon holds it unretained); its keys are the open data's command system's.
         quickSearchHotKey = QuickSearchHotKey(store: { [weak self] in self?.commandSystem?.env.shortcuts }) { [weak self] in
@@ -140,7 +161,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       (NSApp as? DewApplication)?.keyDownDispatched = { [weak commands] event in commands?.monitor.keyDownDispatched(event) }
       (NSApp as? DewApplication)?.dropsKeyEvent = { [weak commands] event in commands?.monitor.dropsChromiumRedispatch(event) ?? false }
       // The other windows open at the last quit, behind this one (signed out or setting up: once that's done).
+      LaunchMarks.mark("windows.restoreStart")
       services.windows.restoreSavedWindows()
+      LaunchMarks.mark("windows.restored")
       // The glass shows the window as it ends; after a Space switch or a quit, where the person is, without taking the focus
       // (`IntroStage.mayActivate`). Its full screen waits for the desk to be back: entering it is a Space change, which
       // would end the desk's return.
@@ -191,19 +214,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         signInIntro = SignInIntro.start(app: app, window: controller.window, userDataDirectory: options.dataDirectory,
                                         heldBack: introHeldBack || !firstLaunch)
         signInIntro?.onFinished = { [weak self] in self?.signInIntro = nil }
+        LaunchMarks.mark("signInIntro.decided")
         controller.showAndRestoreFullScreen()
+        LaunchMarks.mark("window.fullScreenRestored")
       }
       if firstLaunch {
         startUpdates(app: app)
       } else {
         attachUpdater(to: app)
       }
+      LaunchMarks.mark("after.updatesStarted")
       // The `dew` tool's socket answers for the open data's services (stopped with them at a switch).
       startCommandLineControl(services: services)
+      LaunchMarks.mark("after.commandLineStarted")
       // After the passwords' and Dew Agent' load hooks, which it chains.
       services.pageTweaks.install()
+      LaunchMarks.mark("after.pageTweaksInstalled")
       // The person's own commands' shortcuts (command tweaks).
       UserCommands.follow(services.library, env: commands.env)
+      LaunchMarks.mark("after.userCommandsFollowed")
       guard firstLaunch else {
         for url in pendingURLs { open(url) }
         pendingURLs = []
@@ -212,6 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return
       }
       if !AppActivation.startedInBackground { AppActivation.activate() }
+      LaunchMarks.mark("after.activated")
       if let window = controller.window { UIScenarios.run(app: app, window: window, options: options) }
       if let path = options.passthroughSwitches["ui-import-legacy"].flatMap({ $0 }) {
         LegacyImportFlow.run(app: app, storeURL: URL(fileURLWithPath: path))
@@ -233,6 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if app.onboarding == nil { importer?.resumePendingImport() }
       importer?.resumeExtensionInstalls()
       PermissionGuide.shared.noteAfterRelaunch { [weak app] in app?.showToast($0) }
+      LaunchMarks.mark("account.opened")
     }
   }
 

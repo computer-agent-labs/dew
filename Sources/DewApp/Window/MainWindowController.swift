@@ -37,6 +37,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   init(app: AppState, frame: NSRect? = nil) {
     self.app = app
     MainWindow.installDragRegionHold()
+    LaunchMarks.mark("controller.windowStart")
     let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                             backing: .buffered, defer: false)
@@ -46,6 +47,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.isOpaque = false
     window.backgroundColor = .clear
     window.contentMinSize = NSSize(width: Metrics.windowMinSize.width, height: Metrics.windowMinSize.height)
+    LaunchMarks.mark("controller.windowMade")
     app.layout.windowCornerRadius = WindowCorners.radius(of: window)
     app.engine.setPictureInPictureCorners(radius: ShellGeometry.pageCornerRadius(windowCornerRadius: app.layout.windowCornerRadius),
                                           continuous: WindowCorners.layerCurve == .continuous)
@@ -66,19 +68,27 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       app.engine.setPageWindowMovesHeld(moving, in: window)
     }
 
+    LaunchMarks.mark("root.viewStart")
     let root = RootView()
       .environment(app)
       .environment(app.palette)
       .environment(app.library)
       .sidebarAnimationPolicy(app)
+    LaunchMarks.mark("root.rootValueMade")
     let hosting = RootHostingView(rootView: root)
+    LaunchMarks.mark("root.hostingMade")
     hosting.sizingOptions = []
     window.contentView = hosting
+    LaunchMarks.mark("root.viewMade")
     super.init(window: window)
+    LaunchMarks.mark("controller.superInit")
     window.delegate = self
     app.window = window
+    LaunchMarks.mark("controller.windowSet")
     restoreFrame(frame ?? app.defaults.string(forKey: Self.frameKey).map(NSRectFromString))
+    LaunchMarks.mark("controller.frameRestored")
     followSignInGate()
+    LaunchMarks.mark("controller.gateFollowed")
   }
 
   @available(*, unavailable)
@@ -108,7 +118,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// The sign-in card never is: it enters full screen once signed in.
   func showAndRestoreFullScreen(_ fullScreen: Bool? = nil) {
     guard let window else { return }
+    LaunchMarks.mark("window.show")
+    LaunchMarks.beforeFirstShow(window)
     window.makeKeyAndOrderFront(nil)
+    LaunchMarks.mark("window.shown")
     restoreFullScreen(fullScreen)
   }
 
@@ -579,11 +592,13 @@ extension NSWindow {
 final class RootHostingView<Content: View>: NSHostingView<Content> {
 
   override func layout() {
+    LaunchMarks.mark("root.firstLayoutStart")
     let t0 = CACurrentMediaTime()
     super.layout()
     SidebarCellCounters.rootLayouts += 1
     SidebarCellCounters.rootLayoutMs += (CACurrentMediaTime() - t0) * 1000
     SwitchCost.add("layout.root", ms: (CACurrentMediaTime() - t0) * 1000)
+    LaunchMarks.rootLaidOut()
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
     (window as? MainWindow)?.noteShellLayout()
   }

@@ -57,6 +57,13 @@ std::string ToStd(NSString* s);
 NSString* ToNS(const CefString& s);
 NSURL* _Nullable ToURL(const CefString& s);
 double NowMs();
+// Launch marks (DEW_LAUNCH_MARKS=1): `dew launch: <name> <ms since process start> ms` on stderr, once per name, the same
+// line as the app's LaunchMarks. Any thread. Off: one cached getenv check, nothing printed.
+void LaunchMark(const char* name);
+bool LaunchMarksOn();
+// Launch marks, on only: Chromium request contexts made (CreateContext calls) and the ms they took on the main thread.
+void LaunchNoteContextMade(double ms);
+NSDictionary* LaunchEngineStats();
 // Chromium patch 0007's download exports (Safe Browsing verdicts) are in the loaded CEF framework.
 bool DownloadDangerSupported();
 // Chromium patch 0009's exports: a hidden page freed in place, keeping its history (all null without the patch;
@@ -175,6 +182,8 @@ void PumpSetRunning(bool running);    // true after CefInitialize, false before 
 void PumpScheduleWork(int64_t delay_ms);  // any thread
 void PumpDrain(double seconds);       // run CEF work for up to |seconds| (shutdown)
 uint64_t PumpWorkCount();
+// Launch marks: every pump turn's total ms (0 when off), count and longest since the process started.
+void PumpLaunchTotals(double* ms, uint64_t* count, double* max_ms);
 uint64_t PumpScheduleCount();
 NSDictionary* PumpStats();            // main thread: turn durations, wake reasons, waits after full slices (perf suites)
 bool PumpInWork();                    // any thread: a CefDoMessageLoopWork is running
