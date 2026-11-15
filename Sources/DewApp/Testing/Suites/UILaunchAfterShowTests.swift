@@ -7,7 +7,8 @@ import DewCore
 /// `DEW_AFTER_SHOW_SAME_TURN=1` (and `DEW_LAUNCH_FRAME_OLD=1`, the lane's ladder) runs everything in the turn, in the
 /// old order, which these tests expect to see in that arm.
 ///
-/// The input tests need their launch switches (`E2ELaunchInputs`) and skip without them:
+/// The input tests need their launch switches (`E2ELaunchInputs`) and skip without them; give them to the app through
+/// run-e2e.sh's `--extra '<switches>'` (it takes no others). A URL starting with "/" is on the run's fixture server:
 ///   ui/after show: ⌘T*      --e2e-launch-new-tab --e2e-launch-type=dew
 ///   ui/after show: a key*   --e2e-launch-type=x
 ///   ui/after show: a link*  --e2e-launch-url=/nav/a.html

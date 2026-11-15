@@ -23,7 +23,8 @@ enum E2ELaunchInputs {
   /// The keys posted at launch, if any.
   private(set) static var keys: Keys?
   /// Each key-down from then on, as it was dispatched: its window, the window's first responder, whether the later steps
-  /// had run (`LaunchAfterShow` runs them before a key-down is dispatched).
+  /// had run by then (nothing orders the two: a key queued at `didFinishLaunching` can be dispatched before the run loop's
+  /// first wait, when they run, so this may be false; the tests only log it).
   private(set) static var keyDowns: [(characters: String, windowNumber: Int, firstResponder: String, afterShowHadRun: Bool)] = []
   private static var keyMonitor: Any?
   /// The link from another app at launch.
@@ -35,7 +36,8 @@ enum E2ELaunchInputs {
   static func switchURL(_ switchName: String, _ options: LaunchOptions) -> URL? {
     guard let value = options.passthroughSwitches[switchName].flatMap({ $0 }), !value.isEmpty else { return nil }
     guard value.hasPrefix("/") else { return URL(string: value) }
-    return options.passthroughSwitches["fixtures-url"].flatMap { $0 }.flatMap { URL(string: $0 + value) }
+    guard let base = options.fixturesURL?.absoluteString else { return nil }
+    return URL(string: base.hasSuffix("/") ? base + value.dropFirst() : base + value)
   }
 
   /// At `willFinishLaunching` (no window yet): the link from another app and `dew open`.
