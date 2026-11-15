@@ -182,6 +182,8 @@ final class TwinTabRow: NSView {
       TwinMenus.menu(TwinTabRowMenu.items(for: self.tab, app: self.app))
         .popUp(positioning: nil, at: CGPoint(x: 0, y: self.moreButton.bounds.maxY + 2), in: self.moreButton)
     }
+    // `.opensMenu`: with Dew in the background `dew ui click` lists the menu and `dew ui pick` runs an item.
+    moreButton.opensMenu { [weak self] in self.map { TwinTabRowMenu.items(for: $0.tab, app: $0.app) } ?? [] }
     lockButton.setAccessibilityIdentifier("tabRow.lock")
     lockButton.action = { [weak self] in
       guard let self else { return }

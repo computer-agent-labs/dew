@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// The `dew` command line tool, run as a user or an agent runs it: the binary inside the app, over
 /// the profile's socket, with the app in the background. Opens, reads and clicks in a fixture page, takes a window
@@ -1081,13 +1080,12 @@ extension UISuites {
       try await ctx.waitUntil("Dew is still in the background", timeout: 3) { !NSApp.isActive }
 
       // A control marked as opening a menu whose items Dew can't read: refused before anything is sent. (Dew's own
-      // menus are all listed now; see the next test.)
+      // menus are all listed now; see the next test.) A view marked with `opensMenu()` is one.
       let frameView = try ctx.unwrap(content.superview, "the window's frame view")
-      let marked = NSHostingView(rootView: Color.clear.frame(width: 40, height: 40).opensMenu())
-      marked.frame = NSRect(x: 80, y: 20, width: 40, height: 40)
+      let marked = NSView(frame: NSRect(x: 80, y: 20, width: 40, height: 40))
+      marked.opensMenu()
       frameView.addSubview(marked)
       added.append(marked)
-      marked.layoutSubtreeIfNeeded()
       await ctx.sleep(0.2)
       start = Date()
       var result = await dew("ui", "click", "100,\(Int(w.frame.height - 40))")

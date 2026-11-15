@@ -448,7 +448,7 @@ final class TwinAgentScopeChooser: NSView {
 /// `DeviceChooserModalView`: a site's device chooser (WebUSB, WebHID, Web Serial, Web Bluetooth), following the engine's
 /// list as devices come and go. The site by its origin without the scheme; Connect once there is a device to pick (a
 /// prompt's Allow always); with nothing to list, the card's text says why (Bluetooth off, scanning, none found). The list:
-/// 180 pt, scrolling, each device a row (a circle, filled when picked, its name, "Connected" / "Paired"); ↑ / ↓ pick.
+/// its rows' height up to 180 pt (`.frame(maxHeight: 180)` on the `ScrollView`), scrolling past it, each device a row (a circle, filled when picked, its name, "Connected" / "Paired"); ↑ / ↓ pick.
 @MainActor
 final class TwinDeviceChooserModal: TwinG3Modal {
   private let app: AppState
@@ -647,9 +647,14 @@ final class TwinDeviceChooserModal: TwinG3Modal {
       needsLayout = true
     }
 
+    /// The rows stacked 2 pt apart.
+    private var rowsHeight: CGFloat { rows.isEmpty ? 0 : CGFloat(rows.count) * (Row.height + 2) - 2 }
+    /// The list's: its rows' up to 180 pt (`.frame(maxHeight: 180)`), then it scrolls.
+    private var listHeight: CGFloat { min(rowsHeight, 180) }
+
     private var parts: [CGFloat] {
       var heights: [CGFloat] = []
-      if mode.list { heights.append(180) }
+      if mode.list { heights.append(listHeight) }
       if mode.spinner || mode.scanningRow { heights.append(16) }
       if mode.again { heights.append(ceil(again.intrinsicContentSize.height)) }
       return heights
@@ -666,14 +671,14 @@ final class TwinDeviceChooserModal: TwinG3Modal {
       super.layout()
       var y: CGFloat = 0
       if mode.list {
-        scroll.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 180)
+        scroll.frame = CGRect(x: 0, y: 0, width: bounds.width, height: listHeight)
         var ry: CGFloat = 0
         for row in rows {
           row.frame = CGRect(x: 0, y: ry, width: bounds.width, height: Row.height)
           ry += Row.height + 2
         }
         list.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, ry - 2))
-        y = 180 + 8
+        y = listHeight + 8
       }
       if mode.spinner {
         spinner.frame = CGRect(x: (bounds.width - 16) / 2, y: y, width: 16, height: 16)

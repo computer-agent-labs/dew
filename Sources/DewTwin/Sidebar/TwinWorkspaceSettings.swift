@@ -85,6 +85,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     incognitoBox.addSubview(incognito)
     for view in [preferences, profileLabel, profileHelp, profileButton, incognitoLabel, incognitoHelp, incognitoBox] as [NSView] { addSubview(view) }
     profileButton.action = { [weak self] in self?.openProfiles() }
+    profileButton.opensMenu { [weak self] in self?.profileItems ?? [] }
     E2EViewFramesTwin.tag(profileButton, "profilePicker.\(workspace.id.uuidString)")
     profileButton.setAccessibilityIdentifier("profilePicker.\(workspace.id.uuidString)")
     E2EViewFramesTwin.tag(profileLabel, "workspaceSettings.profile")
@@ -176,6 +177,10 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   }
 
   private func openProfiles() {
+    TwinMenus.menu(profileItems).popUp(positioning: nil, at: CGPoint(x: 0, y: profileButton.bounds.maxY + 2), in: profileButton)
+  }
+
+  private var profileItems: [DewMenuItem] {
     let current = app.library.profile(of: workspace)
     var items: [DewMenuItem] = app.library.profiles.map { profile in
       .button(profile.name, checked: profile.id == current.id) { [weak self] in
@@ -191,7 +196,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       self.workspace.liveState.editingAttribute = nil
       self.app.commandSystem?.env.modals.present(.accountPreferences(.profiles))
     }]
-    TwinMenus.menu(items).popUp(positioning: nil, at: CGPoint(x: 0, y: profileButton.bounds.maxY + 2), in: profileButton)
+    return items
   }
 
   func controlTextDidBeginEditing(_ notification: Notification) { field.configureEditor() }

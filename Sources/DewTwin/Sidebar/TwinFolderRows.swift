@@ -42,6 +42,8 @@ final class TwinFolderRow: NSView {
   private var doneTip: TwinToolTip?
   private var nameTip: TwinToolTip?
   private var actionsShown: Bool?
+  /// The folder whose ⋯ and ✓ carry their E2E frames now (`.e2eFrame` inside today's `if hovered`): only while shown.
+  private var actionsTaggedFor: UUID?
   private let press = TwinPress.tab
   private var mouseDownPoint: CGPoint?
   private let dropOutline = TwinDropOutline()
@@ -80,6 +82,7 @@ final class TwinFolderRow: NSView {
       TwinMenus.menu(TwinFolderMenu.items(for: self.folder, app: self.app)).popUp(positioning: nil, at: CGPoint(x: 0, y: self.more.bounds.maxY + 2),
                                                                                    in: self.more)
     }
+    more.opensMenu { [weak self] in self.map { TwinFolderMenu.items(for: $0.folder, app: $0.app) } ?? [] }
     doneButton.action = { [weak self] in
       guard let self else { return }
       self.app.actions.requestMarkFolderAsDone(self.folder)
@@ -231,6 +234,15 @@ final class TwinFolderRow: NSView {
     }
     more.isEnabled = showsActions
     doneButton.isEnabled = showsActions
+    if (showsActions ? folder.id : nil) != actionsTaggedFor {
+      actionsTaggedFor = showsActions ? folder.id : nil
+      E2EViewFramesTwin.untag(more)
+      E2EViewFramesTwin.untag(doneButton)
+      if showsActions {
+        E2EViewFramesTwin.tag(more, "folderRow.options.\(folder.id.uuidString)")
+        E2EViewFramesTwin.tag(doneButton, "folderRow.done.\(folder.id.uuidString)")
+      }
+    }
     // The name and, closed, its count (or, renaming, the field and Save / Cancel).
     let textX = iconColumn.maxX + Metrics.tabPadding
     let available = max(0, pill.maxX - Metrics.tabPadding - textX - (showsActions ? actionsWidth : 0))

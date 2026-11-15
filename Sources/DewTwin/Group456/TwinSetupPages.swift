@@ -1617,6 +1617,8 @@ private final class TwinSetupBasicsTile: TwinSetupButton {
       guard let self else { return }
       if let flip = self.flip { flip() } else if let choices = self.choices { TwinSetupMenu.show(choices(), under: self.anchor) }
     }
+    // A tile whose press opens its menu: with Dew in the background `dew ui click` lists the choices instead.
+    if flip == nil, let choices { opensMenu { TwinSetupMenu.items(choices()) } }
     addSubview(card)
     addSubview(labelField)
     addSubview(anchor)
@@ -1707,6 +1709,13 @@ enum TwinSetupMenu {
     // Just under the row: below its bottom edge (flipped here).
     withExtendedLifetime(target) {
       _ = menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.isFlipped ? view.bounds.maxY + 4 : -4), in: view)
+    }
+  }
+
+  /// The choices as `dew ui` lists and picks them (`NSView.opensMenu(_:)`): what the menu shows.
+  static func items(_ choices: [TwinSetupMenuChoice]) -> [DewMenuItem] {
+    choices.map { choice in
+      .button(choice.title, image: choice.icon.flatMap(image(for:)), checked: choice.selected) { choice.pick() }
     }
   }
 

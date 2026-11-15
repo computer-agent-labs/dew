@@ -61,8 +61,18 @@ enum TwinCredentialLists {
   /// (after authentication) or fills the main / side page. Pre-filtered by the page's host when filling.
   static func credentials(env: CommandEnvironment, app: AppState, system: PasswordsSystem, host: String, username: String?,
                           action: CredentialsAction) -> NSView {
+    let list = TwinModalSearchList(env: env, app: app, placeholder: "Search credentials", initialText: action == .copy || host.isEmpty ? nil : host,
+                                   iconName: "magnifyingglass", celebratingCompletion: true, primary: action != .fillSecondary,
+                                   options: credentialOptions(system: system, username: username, action: action))
+    // Today's `options` is computed and read again as `controller.revision` moves (a login saved, edited or deleted while
+    // it's open): the rows follow, what's typed stays.
+    follow(list, revision: { system.controller.revision }) { credentialOptions(system: system, username: username, action: action) }
+    return list
+  }
+
+  private static func credentialOptions(system: PasswordsSystem, username: String?, action: CredentialsAction) -> [TwinModalOption] {
     let typed = (username ?? "").lowercased()
-    let options = system.controller.allCredentials()
+    return system.controller.allCredentials()
       .sorted { lhs, rhs in
         func key(_ c: SavedCredential) -> (Int, String, String) {
           (!typed.isEmpty && c.username.lowercased().hasPrefix(typed) ? 0 : 1, c.prettyHostWithLabel, c.username)
@@ -82,13 +92,19 @@ enum TwinCredentialLists {
           }
         }
       }
-    return TwinModalSearchList(env: env, app: app, placeholder: "Search credentials", initialText: action == .copy || host.isEmpty ? nil : host,
-                               iconName: "magnifyingglass", celebratingCompletion: true, primary: action != .fillSecondary, options: options)
   }
 
   /// The saved cards (brand •••• last four, nickname, expiry); a choice copies the number or fills the main / side page's
   /// card form, after Touch ID; "Add a card…" last.
   static func cards(env: CommandEnvironment, app: AppState, system: AutofillSystem, action: CredentialsAction) -> NSView {
+    let list = TwinModalSearchList(env: env, app: app, placeholder: "Search cards", initialText: nil, iconName: "magnifyingglass",
+                                   celebratingCompletion: false, primary: action != .fillSecondary, options: cardOptions(system: system, action: action))
+    // `let _ = system.controller.revision` in today's body: a card added (Add a card…) or removed while it's open shows.
+    follow(list, revision: { system.controller.revision }) { cardOptions(system: system, action: action) }
+    return list
+  }
+
+  private static func cardOptions(system: AutofillSystem, action: CredentialsAction) -> [TwinModalOption] {
     var options = system.controller.allCards().map { card in
       TwinModalOption(title: card.displayName, subtitle: card.summary.isEmpty ? action.rawValue : "\(card.summary) · \(action.rawValue)",
                       icon: .symbol("creditcard.fill")) {
@@ -106,9 +122,17 @@ enum TwinCredentialLists {
     options.append(TwinModalOption(title: "Add a card…", subtitle: "Saved on this Mac, filled after Touch ID", icon: .symbol("plus.circle.fill")) {
       Task { @MainActor in system.env?.modals.present(.addNewCreditCard, keyboardShortcut: false) }
     })
-    return TwinModalSearchList(env: env, app: app, placeholder: "Search cards", initialText: nil, iconName: "magnifyingglass",
-                               celebratingCompletion: false, primary: action != .fillSecondary, options: options)
+    return options
   }
+
+  /// The list's options again whenever `revision` moves, for as long as the list lives (value-compared).
+  private static func follow(_ list: TwinModalSearchList, revision: @escaping @MainActor () -> Int,
+                             options: @escaping @MainActor () -> [TwinModalOption]) {
+    let observation = TwinObservation(value: revision, changed: { [weak list] _ in list?.replaceOptions(options()) })
+    objc_setAssociatedObject(list, &observationKey, observation, .OBJC_ASSOCIATION_RETAIN)
+  }
+
+  private nonisolated(unsafe) static var observationKey: UInt8 = 0
 }
 
 /// `ImportPasswordsView`: "Import your passwords into Dew!" with the export steps for Chrome, Safari (the Passwords app,
