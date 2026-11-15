@@ -98,8 +98,10 @@ NativeFormSignalFn NativeFormSignalExport() {
     }
     // CefScopedLibraryLoader loaded the framework (RTLD_LOCAL): reopen that image under the name dyld knows it by, as
     // the engine does for the other dew_* exports (DewRequests.mm's FrameworkHandle). Only the framework binary
-    // itself (not a dylib under its Libraries/), and if a no-load reopen gives no handle in this (sandboxed) process, a
-    // plain reopen with the library loader's own flags, which finds the loaded image.
+    // itself: in a helper, CefScopedSandboxContext has loaded the framework's Libraries/libcef_sandbox.dylib first, and
+    // that image (no such export) would come first in dyld's list (seen in a release engine: the old first-match lookup found
+    // nothing, so no page got the flag). If a no-load reopen gives no handle, a plain reopen with the library
+    // loader's own flags, which finds the loaded image.
     lookup = "no framework image";
     std::string skipped;  // images inside the framework that aren't its binary, ahead of it
     for (uint32_t i = 0, n = _dyld_image_count(); i < n; i++) {
