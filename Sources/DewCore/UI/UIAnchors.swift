@@ -1,11 +1,11 @@
 import AppKit
-import SwiftUI
 
 /// Where Dew's own controls are on screen, by a stable id: what Help's guides point at and what E2E tests click with
 /// real posted events.
 ///
 /// Views tag themselves with `.uiAnchor("id")` (what guides may point at, in every build) or `.e2eFrame("id")` (what
-/// E2E tests click, under `--e2e` only). Either installs a background `NSView` that takes no clicks and doesn't affect
+/// E2E tests click, under `--e2e` only; both in UIAnchors+SwiftUI.swift, so the AppKit twin
+/// shares this registry without SwiftUI). Either installs a background `NSView` that takes no clicks and doesn't affect
 /// layout; the view's window frame is read only when asked.
 /// Several live views may carry one id (e.g. a row rendered twice during an animation): the one in the requested window,
 /// on screen, wins. The ids guides may name, and what each is, are `UIAnchors.catalogue`.
@@ -58,7 +58,8 @@ public enum UIAnchors {
   /// test always finds the real control.
   public static let previewIdentifier = "e2e.preview"
 
-  fileprivate static func register(_ view: NSView, id: String) {
+  /// Records `view` under `id` (a SwiftUI probe, or an AppKit view of the AppKit twin).
+  public static func register(_ view: NSView, id: String) {
     var ancestor = view.superview
     while let a = ancestor {
       if a.identifier?.rawValue == previewIdentifier { return }
@@ -69,7 +70,7 @@ public enum UIAnchors {
     views[id] = list
   }
 
-  fileprivate static func unregister(_ view: NSView, id: String) {
+  public static func unregister(_ view: NSView, id: String) {
     let left = views[id]?.filter { $0.view != nil && $0.view !== view } ?? []
     // Ids with a page's or row's id in them come and go all day: an id with no view left goes, so the table stays small.
     views[id] = left.isEmpty ? nil : left
@@ -124,7 +125,7 @@ public enum UIAnchors {
   }
 }
 
-private final class UIAnchorProbeView: NSView {
+final class UIAnchorProbeView: NSView {
   var id = ""
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func viewDidMoveToWindow() {
@@ -133,69 +134,5 @@ private final class UIAnchorProbeView: NSView {
   }
 }
 
-private struct UIAnchorProbe: NSViewRepresentable {
-  let id: String
-  @Environment(\.e2eFramesHidden) private var hidden
-  func makeNSView(context: Context) -> UIAnchorProbeView {
-    let view = UIAnchorProbeView()
-    view.id = id
-    view.isHidden = hidden
-    return view
-  }
-  func updateNSView(_ view: UIAnchorProbeView, context: Context) {
-    if view.isHidden != hidden { view.isHidden = hidden }
-    guard view.id != id else { return }
-    UIAnchors.unregister(view, id: view.id)
-    view.id = id
-    if view.window != nil { UIAnchors.register(view, id: id) }
-  }
-}
-
-private struct E2EFramesHiddenKey: EnvironmentKey {
-  static let defaultValue = false
-}
-
-extension EnvironmentValues {
-  /// The views under it are kept but not shown (the closed command bar's card, `CommandModalLayer`): their anchors
-  /// read as hidden (`UIAnchors.frame` finds none), as if they weren't there.
-  public var e2eFramesHidden: Bool {
-    get { self[E2EFramesHiddenKey.self] }
-    set { self[E2EFramesHiddenKey.self] = newValue }
-  }
-}
-
 /// The older name, kept so tests and branches written against it build.
 public typealias E2EViewFrames = UIAnchors
-
-extension View {
-  /// An anchor Help's guides may point at (described in `UIAnchors.catalogue`): records where this view is, under `id`
-  /// (`UIAnchors.frame(_:in:)`), in every build. A no-op with `--ui-anchors=off`. Keep these off views every row has:
-  /// a page's row is found through the sidebar's table instead (`UIAnchors.resolvers`).
-  @ViewBuilder
-  public func uiAnchor(_ id: String) -> some View {
-    if UIAnchors.enabled {
-      background(UIAnchorProbe(id: id).allowsHitTesting(false))
-    } else {
-      self
-    }
-  }
-
-  /// `uiAnchor` only while `shown` (a row's buttons: the row in front or under the pointer), so a long list doesn't carry
-  /// a probe per row. The view keeps its identity either way: only the background's content comes and goes.
-  public func uiAnchor(_ id: String, when shown: Bool) -> some View {
-    background {
-      if UIAnchors.enabled && shown { UIAnchorProbe(id: id).allowsHitTesting(false) }
-    }
-  }
-
-  /// For E2E tests only (`--e2e`): records where this view is, under `id`, for tests to click it. A no-op in a normal
-  /// launch, so tests can tag what they like at no cost; what guides point at uses `uiAnchor`.
-  @ViewBuilder
-  public func e2eFrame(_ id: String) -> some View {
-    if UIAnchors.underE2E {
-      background(UIAnchorProbe(id: id).allowsHitTesting(false))
-    } else {
-      self
-    }
-  }
-}

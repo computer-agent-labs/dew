@@ -234,6 +234,31 @@ final class TweakTests: XCTestCase {
     XCTAssertEqual(count, 1)
   }
 
+  // MARK: Settings › Tweaks
+
+  func testTheSettingsPageWords() {
+    XCTAssertEqual(TweaksSettingsText.actionTitle(picked: 0, allOff: false), "Turn off all tweaks")
+    XCTAssertEqual(TweaksSettingsText.actionTitle(picked: 0, allOff: true), "Turn tweaks back on")
+    XCTAssertEqual(TweaksSettingsText.actionTitle(picked: 2, allOff: true), "Remove 2 tweaks")
+    XCTAssertEqual(TweaksSettingsText.intro(off: false, held: true), "Dew opened with ⌥ held, so tweaks are off until you turn them back on.")
+    XCTAssertEqual(TweaksSettingsText.intro(off: true, held: true), "All tweaks are off. Turn them back on below.")
+
+    var t = Tweak(recipe: TweakCheck.check(shorts).recipe)
+    XCTAssertEqual(TweaksSettingsText.subtitle(t, workspaceTitle: nil), "Page · youtube.com")
+    t = t.changed(to: t.recipe)
+    t.recipe.scope.workspaceID = UUID()
+    XCTAssertEqual(TweaksSettingsText.subtitle(t, workspaceTitle: "Work"), "Page · youtube.com · Only in Work · Version 2")
+    XCTAssertEqual(TweaksSettingsText.subtitle(t, workspaceTitle: nil), "Page · youtube.com · Its workspace is gone · Version 2")
+    t.recipe.kind = "window"
+    XCTAssertTrue(TweaksSettingsText.subtitle(t, workspaceTitle: "Work").hasPrefix("Needs a newer Dew"))
+
+    let tweaks = [Tweak(recipe: recipe("Morning")), Tweak(recipe: TweakCheck.check(shorts).recipe)]
+    XCTAssertEqual(TweaksSettingsText.kinds(tweaks), ["page", "command"])
+    XCTAssertEqual(TweaksSettingsText.shown(tweaks, kind: nil, search: "tube").map(\.recipe.name), ["No Shorts"], "found by site")
+    XCTAssertEqual(TweaksSettingsText.shown(tweaks, kind: "command", search: "").map(\.recipe.name), ["Morning"])
+    XCTAssertEqual(TweaksSettingsText.kindTitle("command"), "Commands")
+  }
+
   func testOnlyThePersonTurnsTweaksOnAndOff() {
     XCTAssertTrue(DewAgentPolicy.isPersonOnly(.turnOffAllTweaks))
   }

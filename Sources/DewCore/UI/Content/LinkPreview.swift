@@ -1,5 +1,4 @@
-import AppKit
-import SwiftUI
+import Foundation
 
 /// Preferences › Advanced "Preview URL": while a
 /// link is hovered, a pill at the page's bottom-left shows where it goes. It moves to the right while the pointer is in
@@ -7,14 +6,16 @@ import SwiftUI
 public enum LinkPreview {
   public struct Segment: Equatable, Sendable {
     public enum Style: Sendable { case secondary, emphasis, strong }
+    /// Where a shrinking segment loses its letters.
+    public enum Truncation: Sendable { case middle, tail }
     public var text: String
     public var style: Style
     /// Shrinks first, with a minimum width of 20 pt when longer than 4
     /// characters.
-    public var truncation: Text.TruncationMode?
+    public var truncation: Truncation?
     public var shrinkPriority: Double = 0
 
-    public init(_ text: String, _ style: Style, truncation: Text.TruncationMode? = nil, shrinkPriority: Double = 0) {
+    public init(_ text: String, _ style: Style, truncation: Truncation? = nil, shrinkPriority: Double = 0) {
       self.text = text
       self.style = style
       self.truncation = truncation
@@ -71,85 +72,5 @@ public enum LinkPreview {
   public static func movesRight(pointer: CGPoint?, in size: CGSize) -> Bool {
     guard let pointer else { return false }
     return pointer.x >= 0 && pointer.x < size.width / 2 && pointer.y <= size.height && pointer.y > size.height - 40
-  }
-}
-
-/// The pill: 12 pt text, the site's icon once loaded, palette background r6 with the three
-/// shadows, 6 pt from the page's edges, at most 350 wide.
-public struct LinkPreviewBubble: View {
-  @Environment(Palette.self) private var palette: Palette?
-  private var theme: CommandTheme { CommandTheme(palette) }
-  public let link: URL
-  public let page: URL?
-  public var modifiers: ShortcutModifiers
-  public var icon: NSImage?
-  public var movesRight: Bool
-  /// Drawn behind the bubble instead of the theme colour (the app's glass from macOS 26).
-  public var surface: AnyView?
-
-  public init(link: URL, page: URL?, modifiers: ShortcutModifiers = [], icon: NSImage? = nil, movesRight: Bool = false,
-              surface: AnyView? = nil) {
-    self.link = link
-    self.page = page
-    self.modifiers = modifiers
-    self.icon = icon
-    self.movesRight = movesRight
-    self.surface = surface
-  }
-
-  public var body: some View {
-    HStack(spacing: 0) {
-      if movesRight { Spacer(minLength: 0) }
-      HStack(spacing: 5) {
-        if let icon {
-          Image(nsImage: icon)
-            .resizable()
-            .aspectRatio(contentMode: .fit)
-            .frame(height: 14)
-            .clipped()
-        }
-        HStack(spacing: 0) {
-          ForEach(Array(LinkPreview.segments(link: link, page: page, modifiers: modifiers).enumerated()), id: \.offset) { _, segment in
-            text(segment)
-          }
-        }
-        .font(.system(size: 12))
-        .multilineTextAlignment(.leading)
-      }
-      .padding(8)
-      .background { if let surface { surface } else { theme.background } }
-      .smoothCornerRadius(6)
-      // A surface (glass) brings its own shadow: one under it showed through.
-      .shadow(color: Color.heavyShadow.opacity(surface == nil ? 0.1 : 0), radius: 48, x: 0, y: 13)
-      .shadow(color: Color.heavyShadow.opacity(surface == nil ? 0.2 : 0), radius: 15, x: 0, y: 8)
-      .shadow(color: Color.heavyShadow.opacity(surface == nil ? 0.42 : 0), radius: 3, x: 0, y: 0)
-      .padding(6)
-      .e2eFrame("page.linkPreview")
-      .frame(maxWidth: 350, alignment: .leading)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-    .allowsHitTesting(false)
-    .accessibilityIdentifier("page.linkPreview")
-  }
-
-  @ViewBuilder
-  private func text(_ segment: LinkPreview.Segment) -> some View {
-    let base = Text(segment.text)
-    let styled: Text = {
-      switch segment.style {
-      case .secondary: return base.foregroundColor(.secondary)
-      case .emphasis: return base.foregroundColor(.primary.opacity(0.7)).fontWeight(.medium)
-      case .strong: return base.foregroundColor(.primary).fontWeight(.medium)
-      }
-    }()
-    if let truncation = segment.truncation {
-      styled
-        .lineLimit(1)
-        .truncationMode(truncation)
-        .frame(minWidth: segment.text.count > 4 ? 20 : nil)
-        .layoutPriority(-segment.shrinkPriority)
-    } else {
-      styled.lineLimit(1)
-    }
   }
 }

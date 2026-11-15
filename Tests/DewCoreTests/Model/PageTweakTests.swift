@@ -107,6 +107,19 @@ final class PageTweakTests: XCTestCase {
     XCTAssertFalse(PageTweakPlan.applies(t, toHost: "substack.com"))
   }
 
+  func testASyncedTweakThatDoesntPassSaysWhy() {
+    var t = Tweak(recipe: TweakRecipe(name: "Click", kind: .page, scope: TweakWhere(site: "example.com"), steps: [step("click-once", .null)]))
+    XCTAssertEqual(TweaksSettingsText.subtitle(t, workspaceTitle: nil, problems: TweakCheck.check(t.recipe).problems),
+                   "Page · Needs a newer Dew · example.com", "a step a newer Dew added")
+    t.recipe.steps = [step("dark", .null)]
+    t.recipe.name = "Two\nlines"
+    XCTAssertEqual(TweaksSettingsText.subtitle(t, workspaceTitle: nil, problems: TweakCheck.check(t.recipe).problems),
+                   "Page · Can't run here · example.com")
+    t.recipe.kind = "window"
+    XCTAssertEqual(TweaksSettingsText.subtitle(t, workspaceTitle: nil, problems: TweakCheck.check(t.recipe).problems),
+                   "Needs a newer Dew · example.com", "the kind says it already")
+  }
+
   func testHideThisMakesATweakFromWhatWasPointedAt() throws {
     let named = try XCTUnwrap(PageTweakFromPick.recipe(role: "region", name: "  Shorts\n ", selector: "#shorts", tag: "section", site: "youtube.com"))
     XCTAssertEqual(named.name, "Hide Shorts")

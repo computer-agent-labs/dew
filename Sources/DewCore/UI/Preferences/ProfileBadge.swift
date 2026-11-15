@@ -14,8 +14,6 @@ extension ProfileColor {
     case .pink: return Swatch.pink
     }
   }
-
-  public var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
 }
 
 /// A profile's badge: its first letter on its colour, `size` across.
