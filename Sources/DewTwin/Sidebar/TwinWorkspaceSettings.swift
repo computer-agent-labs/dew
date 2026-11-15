@@ -444,6 +444,9 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
   private let app: AppState
   private var popover: NSPopover?
   private var settings: TwinWorkspaceSettings?
+  /// Closed by a click outside it while still editing (the binding's `set(false)`): the title keeps when, so that click,
+  /// on the title itself, doesn't open it again (`closedAt`).
+  var onClosedByClick: (() -> Void)?
 
   init(app: AppState) {
     self.app = app
@@ -503,6 +506,9 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
     popover = nil
     app.layout.showingLeftPanelPopover = false
     // Closed by a click outside: the attribute goes too.
-    if workspace?.liveState.editingAttribute != nil { workspace?.liveState.editingAttribute = nil }
+    if workspace?.liveState.editingAttribute != nil {
+      onClosedByClick?()
+      workspace?.liveState.editingAttribute = nil
+    }
   }
 }
