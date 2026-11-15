@@ -797,6 +797,9 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       downloadToastThrottles[id] = throttle
       return
     }
+    // A trailing write the main actor ran late is overtaken by this one: it would write again within the interval.
+    throttle.trailing?.cancel()
+    throttle.trailing = nil
     throttle.lastWrite = now
     downloadToastThrottles[id] = throttle
     writeDownloadProgress(entry, toastID: id)

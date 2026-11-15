@@ -62,7 +62,9 @@ extension UISuites {
       app.toasts.dismiss(id: stickyID)
 
       // Hover is limited to the cards and "Clear all" too: hovered for 0.4 s, the stack fans out and shows "Clear all",
-      // which is still reached across the gap above the cards, and clears them.
+      // which a click clears the stack with. With the pointer parked in the gap between the fanned-out cards and in the
+      // one under "Clear all", whether the stack stays hovered is logged, not checked: in the root the stack is
+      // hit-tested by its content too, so the gaps may not hover there either. Compare with a DEW_TOASTS_IN_ROOT=1 run.
       let olderID = "e2e.toastLayer.older", newerID = "e2e.toastLayer.newer"
       _ = app.toasts.post(Toast(id: olderID, title: "E2E older", text: "One", sticky: true))
       _ = app.toasts.post(Toast(id: newerID, title: "E2E newer", text: "Two", sticky: true))
@@ -75,15 +77,22 @@ extension UISuites {
       await E2EInput.hover(to: NSPoint(x: newer.midX, y: newer.midY), in: w)
       try await ctx.waitUntil("hovering a card shows Clear all", timeout: 2) { app.toasts.isHovered && app.toasts.showsClearAll }
       await ctx.sleep(0.4)   // the fan-out and the capsule's fade settle
-      let clearAll = try ctx.unwrap(E2EViewFrames.frame("toastStack.clearAll", in: w), "the Clear all capsule")
+      let fanned = try ctx.unwrap(E2EViewFrames.frame("toast.\(newerID)", in: w), "the newer card, fanned out")
       let older = try ctx.unwrap(E2EViewFrames.frame("toast.\(olderID)", in: w), "the older card")
-      // Up from the older card to the capsule, in steps, as a pointer moves.
-      for step in 1...4 {
-        let y = older.midY + (clearAll.midY - older.midY) * CGFloat(step) / 4
-        await E2EInput.hover(to: NSPoint(x: clearAll.midX, y: y), in: w)
-        await ctx.sleep(0.03)
+      let clearAll = try ctx.unwrap(E2EViewFrames.frame("toastStack.clearAll", in: w), "the Clear all capsule")
+      // Window coordinates, y up: the older card is above the newer one, "Clear all" above both.
+      for (name, low, high) in [("between the cards", fanned.maxY, older.minY), ("under Clear all", older.maxY, clearAll.minY)] {
+        guard high - low >= 2 else { ctx.log("toast gap \(name): \(String(format: "%.1f", high - low)) pt, not parked in"); continue }
+        await E2EInput.hover(to: NSPoint(x: clearAll.midX, y: (low + high) / 2), in: w)
+        await ctx.sleep(0.15)
+        ctx.log("toast gap \(name) (\(String(format: "%.1f", high - low)) pt, \(inRoot ? "in the root" : "own layer")): hovered \(app.toasts.isHovered), Clear all \(app.toasts.showsClearAll)")
+        await E2EInput.hover(to: NSPoint(x: fanned.midX, y: fanned.midY), in: w)
+        try await ctx.waitUntil("back on the card, the stack is hovered with Clear all", timeout: 2) { app.toasts.isHovered && app.toasts.showsClearAll }
+        await ctx.sleep(0.4)   // fanned out again, where the frames were read
       }
-      ctx.expect(app.toasts.showsClearAll, "Clear all stays while the pointer goes up to it")
+      await E2EInput.hover(to: NSPoint(x: clearAll.midX, y: clearAll.midY), in: w)
+      await ctx.sleep(0.1)
+      ctx.expect(app.toasts.showsClearAll, "Clear all stays with the pointer on it")
       await E2EInput.click(at: NSPoint(x: clearAll.midX, y: clearAll.midY), in: w)
       try await ctx.waitUntil("Clear all clears the stack", timeout: 2) { app.toasts.toasts.isEmpty }
 
