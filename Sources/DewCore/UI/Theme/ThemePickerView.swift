@@ -7,7 +7,7 @@ import SwiftUI
 /// bottom the intensity wave and the grain knob. Everything applies as it moves; the caller shows it on glass over the
 /// window, so the window is the preview.
 ///
-/// A drag (a dot, the wave, the dial) saves the theme at most once a display frame, its last value as soon as it lets
+/// A drag (a dot, the wave, the dial) saves the theme about once a display frame, its last value as soon as it lets
 /// go: each save rebuilds the whole palette and the window, and a trackpad sends more moves than the screen shows.
 /// The picker itself follows every move (`draft`). `DEW_THEME_WRITE_EVERY_EVENT=1` saves
 /// on every move again, as before.
@@ -512,9 +512,9 @@ private struct GrainKnob: View {
 
 // MARK: - Once a frame
 
-/// Saves a stream of values at most once a display frame: a value that comes a frame or more after the last save is
-/// saved at once; one that comes sooner waits for the next frame, where only the newest waiting value is saved. `flush`
-/// saves the waiting value now (a drag let go), `cancel` drops it (a one-off change took over).
+/// Saves a stream of values about once a display frame: a value that comes most of a frame (¾) or more after the last
+/// save is saved at once; one that comes sooner waits for the next frame, where only the newest waiting value is
+/// saved. `flush` saves the waiting value now (a drag let go), `cancel` drops it (a one-off change took over).
 @MainActor
 final class FrameWriteCoalescer<Value> {
   typealias Schedule = @MainActor (_ delay: TimeInterval, _ work: @escaping @MainActor () -> Void) -> Void
@@ -522,7 +522,11 @@ final class FrameWriteCoalescer<Value> {
   private let now: @MainActor () -> TimeInterval
   private let frameInterval: @MainActor () -> TimeInterval
   private let schedule: Schedule
+  /// When the last save ran.
   private var lastWrite = -TimeInterval.infinity
+  /// The frame the last save was meant for (a late timer's save still counts from its own frame), what the next
+  /// scheduled save is timed from.
+  private var lastSlot = -TimeInterval.infinity
   private var pending: (value: Value, write: (Value) -> Void)?
   /// Bumped when a scheduled save is no longer wanted (flushed or cancelled first).
   private var generation = 0
@@ -547,6 +551,7 @@ final class FrameWriteCoalescer<Value> {
     if !scheduled, time - lastWrite >= 0.75 * interval {
       pending = nil
       lastWrite = time
+      lastSlot = time
       write(value)
       return
     }
@@ -554,12 +559,13 @@ final class FrameWriteCoalescer<Value> {
     if !scheduled {
       scheduled = true
       let wanted = generation
-      schedule(max(0, lastWrite + interval - time)) { [weak self] in
+      schedule(max(0, lastSlot + interval - time)) { [weak self] in
         guard let self, self.generation == wanted else { return }
         self.scheduled = false
-        // Counted from the frame it was meant for, not from when the timer got to run (it runs late while the
-        // window repaints): else every wait would add the lateness and a long drag would save less than once a frame.
-        self.writePending(at: max(self.lastWrite + interval, self.now() - interval))
+        // The next one is timed from the frame this one was meant for, not from when the timer got to run (it runs
+        // late while the window repaints): else every wait would add the lateness and a long drag would save less
+        // than once a frame. A move right after it still waits (`lastWrite` is when it ran).
+        self.writePending(slot: max(self.lastSlot + interval, self.now() - interval))
       }
     }
   }
@@ -581,10 +587,11 @@ final class FrameWriteCoalescer<Value> {
     scheduled = false
   }
 
-  private func writePending(at time: TimeInterval? = nil) {
+  private func writePending(slot: TimeInterval? = nil) {
     guard let pending else { return }
     self.pending = nil
-    lastWrite = time ?? now()
+    lastWrite = now()
+    lastSlot = slot ?? lastWrite
     pending.write(pending.value)
   }
 

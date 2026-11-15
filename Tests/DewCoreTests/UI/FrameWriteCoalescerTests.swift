@@ -1,13 +1,15 @@
 import XCTest
 @testable import DewCore
 
-/// The theme picker's once-a-frame save (`FrameWriteCoalescer`): a drag's moves are saved at
-/// most once a frame, the newest waiting move wins, and letting go saves the last move at once.
+/// The theme picker's once-a-frame save (`FrameWriteCoalescer`): a drag's moves are saved at about once a frame, the
+/// newest waiting move wins, and letting go saves the last move at once.
 @MainActor
 final class FrameWriteCoalescerTests: XCTestCase {
   private var clock: TimeInterval = 100
   private var scheduled: [(at: TimeInterval, work: @MainActor () -> Void)] = []
   private var written: [Int] = []
+  /// When each save ran.
+  private var writeTimes: [TimeInterval] = []
   private let frame: TimeInterval = 1.0 / 120
   /// How late a scheduled save runs (the main thread busy repainting).
   private var lateness: TimeInterval = 0
@@ -19,7 +21,10 @@ final class FrameWriteCoalescerTests: XCTestCase {
   }
 
   private func submit(_ coalescer: FrameWriteCoalescer<Int>, _ value: Int) {
-    coalescer.submit(value) { [unowned self] in written.append($0) }
+    coalescer.submit(value) { [unowned self] in
+      written.append($0)
+      writeTimes.append(clock)
+    }
   }
 
   /// Moves the clock on, running what came due.
@@ -74,6 +79,23 @@ final class FrameWriteCoalescerTests: XCTestCase {
     }
     XCTAssertGreaterThanOrEqual(written.count, 58, "the lateness mustn't add up: still about one save a frame")
     XCTAssertLessThanOrEqual(written.count, 62)
+  }
+
+  func testAMoveRightAfterALateSaveWaitsForTheNextFrame() {
+    let coalescer = makeCoalescer()
+    for late in [0.6, 0.8, 0.9] {
+      lateness = frame * late
+      written = []
+      writeTimes = []
+      for value in 0..<240 {
+        submit(coalescer, value)
+        advance(frame / 4)
+      }
+      advance(frame * 3)
+      let gaps = zip(writeTimes, writeTimes.dropFirst()).map { $1 - $0 }
+      XCTAssertFalse(gaps.contains { $0 < frame / 2 }, "\(late) frame late: never two saves in one frame")
+      XCTAssertGreaterThanOrEqual(written.count, 58, "\(late) frame late: still about one save a frame")
+    }
   }
 
   func testLettingGoSavesTheLastMoveAtOnceAndTheFrameSaveDoesNothingMore() {
