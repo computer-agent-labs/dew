@@ -130,6 +130,14 @@ final class TwinToasts: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// The cards' and Clear all's colours resolve in the window's appearance, which a colour-scheme switch changes after the
+  /// palette (the observation restyles them in the old one): restyle in the new one, at once (SwiftUI's environment does).
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    guard !toasts.isEmpty || shownStack else { return }
+    update(animated: false)
+  }
+
   /// Only the cards and Clear all take the pointer.
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard shown else { return nil }
