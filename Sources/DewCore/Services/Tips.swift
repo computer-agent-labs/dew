@@ -115,12 +115,12 @@ public final class Tips {
     stored.resetAll = max(now.timeIntervalSince1970, lastSeen + Self.step, stored.resetAll ?? -.infinity)
   }
 
-  /// The person used Dew on this Mac (a key, a click or a scroll): noted once a day (the first use of the day), so the
-  /// account's other Macs know. Called on every such event: until the day ends it's one comparison.
   /// Whether `noteActive` would do nothing now: today's use is already noted. Its own first check, for callers that
   /// make it before working out whether an event was the person's.
   public func activeNotedToday(now: Date = Date()) -> Bool { now.timeIntervalSince1970 < activeDayEnd }
 
+  /// The person used Dew on this Mac (a key, a click or a scroll): noted once a day (the first use of the day), so the
+  /// account's other Macs know. Called on every such event: until the day ends it's one comparison.
   public func noteActive(now: Date = Date()) {
     let t = now.timeIntervalSince1970
     guard t >= activeDayEnd else { return }

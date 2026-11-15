@@ -109,7 +109,7 @@ public final class CommandEnvironment {
     UserCommands.definitions(context.tweakLibrary, workspaceID: context.currentWorkspaceID, askDewOn: askDewOn)
   }
 
-  var askDewOn: Bool { backend?.ai.isOn(.chat) ?? true }
+  private var askDewOn: Bool { backend?.ai.isOn(.chat) ?? true }
 
   /// Keeps the shortcut store's user command ids (`ShortcutStore.extraRemappableOrder`) to those that are commands here
   /// now (`userCommands`): one for another workspace, or an AI one with Ask Dew off, holds no key, which goes to the
