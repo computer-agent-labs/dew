@@ -14,7 +14,8 @@ extension UISuites {
       let a = try ctx.unwrap(ids["a"], "page a"), b = try ctx.unwrap(ids["b"], "page b")
       // Built and settled before anyone asks.
       await ctx.sleep(0.5)
-      // The first request finds them; no sidebar hide and show, nothing else changed.
+      // An assistive app finds them with no sidebar hide and show and nothing else changed (with the fix, already at
+      // the first request; without it, never: the wait only allows for a slow first answer).
       for (name, id) in [("page a's row", "tabRow.\(a)"), ("page b's row", "tabRow.\(b)"), ("New Page", "sidebar.newPage")] {
         try await ctx.waitUntil("an assistive app finds \(name)", timeout: 3) { Self.axHasIdentifier(id) }
       }
