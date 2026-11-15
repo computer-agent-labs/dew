@@ -342,9 +342,12 @@ final class TwinNowPlayingCard: NSView {
 
   // MARK: Hover
 
+  /// One area for the card's life (`.inVisibleRect` follows its size by itself): growing changes its frame, and an area
+  /// made again then was never entered (the pointer was already on it), so the pointer leaving sent no exit and the card
+  /// stayed grown (`ui/now playing: … one row again with the pointer away`).
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
-    if let tracking { removeTrackingArea(tracking) }
+    guard tracking == nil else { return }
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
