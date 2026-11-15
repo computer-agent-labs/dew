@@ -1,0 +1,142 @@
+diff --git a/components/autofill/content/renderer/autofill_agent.cc b/components/autofill/content/renderer/autofill_agent.cc
+index 94fc3fd..cb13422 100644
+--- a/components/autofill/content/renderer/autofill_agent.cc
++++ b/components/autofill/content/renderer/autofill_agent.cc
+@@ -8,6 +8,7 @@
+ #include <stdint.h>
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <functional>
+ #include <memory>
+ #include <optional>
+@@ -25,6 +26,7 @@
+ #include "base/containers/to_vector.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
++#include "base/functional/callback_helpers.h"
+ #include "base/i18n/case_conversion.h"
+ #include "base/json/string_escape.h"
+ #include "base/memory/raw_ref.h"
+@@ -335,6 +337,95 @@ AutofillAgent::Config CreateConfig(bool uses_platform_autofill) {
+ }
+ }  // namespace
+ 
++// Dew (patch 0026, native form signal): Dew's page scripts (the login one and
++// the address / card one, which share `window.__dewFields`) learn that a form,
++// an <input> or a <select> was added, moved, re-associated or taken away from
++// Blink's form signal instead of a page-wide MutationObserver. Off until Dew's
++// renderer-side app turns it on with dew_native_form_signal_v1(1) (below),
++// so Chrome's own behaviour and other embedders are unchanged. Blink calls
++// DidChangeFormRelatedElementDynamically() in the middle of node insertion and
++// removal, where script must not run: the callback only marks the frame and,
++// if no wake is pending for it yet, posts one task. That task calls
++// `__dewFields.engineWake()` once, in the frame's main world (where Dew's
++// scripts run), from a clean stack; every change before it runs shares it.
++namespace {
++
++std::atomic<bool> g_dew_native_form_signal{false};
++
++// The frames with a wake posted and not run yet: the per-frame "fields
++// changed" bit. Renderer main thread only.
++base::flat_set<blink::LocalFrameToken>& DewFormSignalPending() {
++  static base::NoDestructor<base::flat_set<blink::LocalFrameToken>> pending;
++  return *pending;
++}
++
++void ClearDewFormSignalPending(const blink::LocalFrameToken& token) {
++  DewFormSignalPending().erase(token);
++}
++
++void RunDewFormSignal(const blink::LocalFrameToken& token,
++                      base::ScopedClosureRunner clear_pending) {
++  // Cleared before the page's script runs, so a change made during the wake
++  // posts a new one. A task dropped unrun (the frame went away) clears the bit
++  // when the runner is destroyed.
++  clear_pending.RunAndReset();
++  WebLocalFrame* frame = WebLocalFrame::FromFrameToken(token);
++  if (!frame || frame->IsProvisional()) {
++    return;
++  }
++  frame->ExecuteScript(blink::WebScriptSource(WebString::FromAscii(
++      "(function(){var f=window.__dewFields;"
++      "if(f&&typeof f.engineWake==='function')f.engineWake();})();")));
++}
++
++void PostDewFormSignal(content::RenderFrame* render_frame) {
++  if (!g_dew_native_form_signal.load(std::memory_order_relaxed) ||
++      !render_frame) {
++    return;
++  }
++  const blink::LocalFrameToken token =
++      render_frame->GetWebFrame()->GetLocalFrameToken();
++  if (!DewFormSignalPending().insert(token).second) {
++    return;  // A wake for this frame is already on its way.
++  }
++  render_frame->GetTaskRunner(blink::TaskType::kInternalDefault)
++      ->PostTask(FROM_HERE,
++                 base::BindOnce(&RunDewFormSignal, token,
++                                base::ScopedClosureRunner(base::BindOnce(
++                                    &ClearDewFormSignalPending, token))));
++}
++
++// What Dew's scripts look for: a form, any <input> (a checkbox added beside
++// hidden card fields counts, as it does for the scripts) and a <select>.
++bool IsDewFormSignalElement(const WebElement& element) {
++  if (element.DynamicTo<WebFormElement>() ||
++      element.DynamicTo<WebInputElement>()) {
++    return true;
++  }
++  auto control = element.DynamicTo<WebFormControlElement>();
++  if (!control) {
++    return false;
++  }
++  const blink::mojom::FormControlType type =
++      control.FormControlTypeForAutofill();
++  return type == blink::mojom::FormControlType::kSelectOne ||
++         type == blink::mojom::FormControlType::kSelectMultiple;
++}
++
++}  // namespace
++
++// Dew (patch 0026): Dew's renderer-side app looks this up in the CEF framework
++// (dlsym) and calls it on the renderer main thread before any page loads, and
++// again when its page scripts are turned on or off. `enable` != 0 turns the
++// signal on for this renderer process, 0 off. Returns the signal's version, 1:
++// a symbol that is found and answers 1 is how the app knows the engine has the
++// signal (its scripts keep their observers otherwise).
++extern "C" __attribute__((visibility("default"))) int
++dew_native_form_signal_v1(int enable) {
++  g_dew_native_form_signal.store(enable != 0, std::memory_order_relaxed);
++  return 1;
++}
++
+ // During prerendering, we do not want the renderer to send messages to the
+ // corresponding driver. Since we use a channel associated interface, we still
+ // need to set up the mojo connection as before (i.e., we can't defer binding
+@@ -576,6 +667,10 @@ void AutofillAgent::DidDispatchDOMContentLoadedEvent() {
+                                 !unsafe_render_frame()->IsInFencedFrameTree());
+   is_dom_content_loaded_ = true;
+   timing_.last_dom_content_loaded = base::TimeTicks::Now();
++  // Dew (patch 0026): Blink sends no form signal until parsing has finished,
++  // and that is only after the page's own DOMContentLoaded handlers ran. One
++  // wake now covers whatever they drew.
++  PostDewFormSignal(unsafe_render_frame());
+   ExtractFormsUnthrottled(/*callback=*/{},
+                           GetCallTimerState(kDidDispatchDomContentLoadedEvent));
+   if (password_autofill_agent_) {
+@@ -2024,6 +2119,14 @@ void AutofillAgent::HidePopup() {
+ void AutofillAgent::DidChangeFormRelatedElementDynamically(
+     const WebElement& element,
+     WebFormRelatedChangeType form_related_change) {
++  // Dew (patch 0026): ahead of Chrome's own filters (it ignores changes before
++  // DOMContentLoaded and most removals). Only marks the frame and posts a task;
++  // kHide (a field losing its box) is left out, the scripts don't use it.
++  if (form_related_change != blink::WebFormRelatedChangeType::kHide &&
++      g_dew_native_form_signal.load(std::memory_order_relaxed) &&
++      IsDewFormSignalElement(element)) {
++    PostDewFormSignal(unsafe_render_frame());
++  }
+   auto should_handle_event = [&] {
+     if (!is_dom_content_loaded_) {
+       // When the agent receives the DomContentLoaded signal, it will extract

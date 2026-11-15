@@ -94,6 +94,12 @@ public enum PasswordsPageScript {
   var TEXT_TYPES = { '': 1, text: 1, email: 1, tel: 1 };
   var watchedUser = null, watchedPass = null, watchedNew = null, announced = false;
   var listShowing = false, highlighted = false, lastPosted = null;
+  // Patch 0026's native path (FieldDetector): the engine wakes the shared watch, which then observes the page only while
+  // this script is eager. `watchHandle` is the watch's { wake() }.
+  var NATIVE = fields.native === true, watchHandle = null;
+  var TypeObserver = window.MutationObserver, uncall = Function.prototype.bind.bind(Function.prototype.call);
+  var observeType = TypeObserver && uncall(TypeObserver.prototype.observe);
+  var disconnectType = TypeObserver && uncall(TypeObserver.prototype.disconnect);
 
   function visible(el) {
     return !!el && el.isConnected !== false && (el.offsetWidth > 0 || el.offsetHeight > 0 || el.getClientRects().length > 0);
@@ -170,6 +176,7 @@ public enum PasswordsPageScript {
     if (c.pass) watchedPass = c.pass;
     if (c.fresh) watchedNew = c.fresh;
     announce();
+    if (NATIVE) { settleTypeWatch(); if (watchHandle) watchHandle.wake(); }
   }
   function capture(form) {
     var pass = watchedNew && watchedNew.value ? watchedNew : watchedPass, user = watchedUser;
@@ -338,11 +345,32 @@ public enum PasswordsPageScript {
       var c = firstLoginPassword();
       if (c) watch(c);
     }
+    if (NATIVE) settleTypeWatch();
+  }
+  // Native path. Eager while a field is watched (a form taken away after typing is saved at once) or while the frame
+  // has a password box this script doesn't watch: a sign-in hidden now and shown later by style or class, or a box not
+  // a login's yet, which Blink's signal never reports, is found at the page's next change. A page with no password box
+  // never has the page-wide observer.
+  function nativeEager() {
+    return !!(watchedPass || watchedNew || watchedUser) || !!document.querySelector('input[type=password]');
+  }
+  // K1: a box that becomes a password box (no box added, so no signal), while no password is watched: looked at when
+  // its type changes, not at the next change as before.
+  var typeObserver = null, typeObserving = false;
+  function settleTypeWatch() {
+    var want = !watchedPass && !watchedNew && document.readyState !== 'loading';
+    if (want === typeObserving || !TypeObserver || !document.documentElement) return;
+    try {
+      if (!typeObserver) typeObserver = new TypeObserver(function () { changed(); if (watchHandle) watchHandle.wake(); });
+      if (want) observeType(typeObserver, document.documentElement, { attributes: true, attributeFilter: ['type'], subtree: true });
+      else disconnectType(typeObserver);
+      typeObserving = want;
+    } catch (e) {}
   }
   if (typeof fields.watch === 'function') {
-    fields.watch({ tick: changed, eager: function () { return true; } });
+    watchHandle = fields.watch({ tick: changed, eager: NATIVE ? nativeEager : function () { return true; } });
   }
-  var scanFirst = function () { var first = firstLoginPassword(); if (first) watch(first); };
+  var scanFirst = function () { var first = firstLoginPassword(); if (first) watch(first); if (NATIVE) settleTypeWatch(); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scanFirst, { once: true }); else scanFirst();
 
   Object.defineProperty(window, '__dewPasswords', {

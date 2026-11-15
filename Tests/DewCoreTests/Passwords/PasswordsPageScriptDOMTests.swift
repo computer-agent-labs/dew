@@ -59,12 +59,17 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
   enum Scripts { case passwords, autofill, passwordsThenAutofill, autofillThenPasswords, passwordsAsOneScript }
 
   /// `broken`: these scripts' own sources are replaced by a syntax error (`PageScriptInjection`). Each evaluation also
-  /// notes its name in `window.__evaluated` first.
-  private func load(_ body: String, scripts: Scripts = .passwords, broken: Set<String> = []) async throws {
+  /// notes its name in `window.__evaluated` first. `native`: the page runs patch 0026's native path, its engine
+  /// played by `PageScriptInjection.nativeFormSignalStandIn`.
+  private func load(_ body: String, scripts: Scripts = .passwords, broken: Set<String> = [], native: Bool = false) async throws {
     let configuration = WKWebViewConfiguration()
     recorder = Recorder()
     configuration.userContentController.add(recorder, name: "dew")
     configuration.userContentController.addUserScript(WKUserScript(source: Self.shim, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    if native {
+      configuration.userContentController.addUserScript(WKUserScript(source: PageScriptInjection.nativeFormSignalStandIn,
+                                                                     injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    }
     let passwords = PasswordsPageScript.userScript, autofill = AutofillPageScript.userScript
     let userScripts: [UserScript] = switch scripts {
     case .passwords, .passwordsAsOneScript: [passwords]
@@ -616,6 +621,147 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       XCTAssertEqual(recorder.last("submit")?["username"] as? String, "pre", "\(order)")
       XCTAssertEqual(recorder.last("submit")?["password"] as? String, "filled", "\(order)")
     }
+  }
+
+  // MARK: Patch 0026's native path (docs/engine-cef-patches/pending/0026-COVERAGE.md)
+
+  private func stats() async throws -> [String: Any] {
+    let stats = try await js("window.__dewFields.stats()")
+    return try XCTUnwrap(stats as? [String: Any])
+  }
+
+  /// Without the engine's flag (every WKWebView, and a CEF engine without 0026): design B as it was. `engineWake()` is a
+  /// no-op and the watch keeps its page-wide observer.
+  func testWithoutTheEnginesFlagEngineWakeDoesNothing() async throws {
+    try await load("<div id='app'></div><div id='noise'></div>")
+    let before = try await stats()
+    XCTAssertEqual(before["native"] as? Bool, false)
+    XCTAssertEqual(before["observing"] as? Bool, true, "design B's observer is attached")
+    try await js("window.__dewFields.engineWake(); window.__dewFields.engineWake(); 0")
+    let after = try await stats()
+    XCTAssertEqual(after["engineWakes"] as? Int, 0, "not counted, nothing ticked")
+    let built = try await js("window.__moBuilt") as? Int
+    XCTAssertEqual(built, 1, "one observer: the shared watch, no type observer")
+  }
+
+  /// An idle frame on the native path builds no page-wide observer (only the login script's narrow `type` one, which a
+  /// page churning spans never calls) and scans nothing; a sign-in drawn later is still found, by the engine's wake.
+  func testTheNativePathDropsThePageWideObserverAndStillFindsALateSignIn() async throws {
+    for order in [Scripts.passwords, .passwordsThenAutofill, .autofillThenPasswords] {
+      try await load("<div id='app'></div><div id='noise'></div>", scripts: order, native: true)
+      let idle = try await stats()
+      XCTAssertEqual(idle["native"] as? Bool, true, "\(order)")
+      XCTAssertEqual(idle["built"] as? Bool, false, "no page-wide observer built (\(order))")
+      XCTAssertEqual(idle["observing"] as? Bool, false, "\(order)")
+      XCTAssertGreaterThanOrEqual(idle["engineWakes"] as? Int ?? 0, 1, "the DOMContentLoaded wake (\(order))")
+      let built = try await js("window.__moBuilt") as? Int
+      XCTAssertEqual(built, 1, "only the type observer (\(order))")
+      try await js("""
+        window.__calls0 = window.__moCalls; window.__scans0 = window.__scans; window.__changes = 0;
+        window.__noise = setInterval(function () {
+          var n = document.getElementById('noise'); n.appendChild(document.createElement('span')); window.__changes++;
+          if (n.childNodes.length > 20) n.textContent = '';
+        }, 4); 0
+        """)
+      try await Task.sleep(for: .milliseconds(500))
+      try await js("clearInterval(window.__noise); 0")
+      let calls = try await js("window.__moCalls - window.__calls0") as? Int
+      XCTAssertEqual(calls, 0, "a busy page without fields costs no observer call (\(order))")
+      let scans = try await js("window.__scans - window.__scans0") as? Int
+      XCTAssertEqual(scans, 0, "and no field scan (\(order))")
+      XCTAssertNil(recorder.last("fields"))
+
+      try await js("document.getElementById('app').innerHTML = \(Self.literal(Self.loginForm)); 0")
+      try await until(timeout: 3) { self.recorder.last("fields") != nil }
+      XCTAssertEqual(recorder.last("fields")?["hasPassword"] as? Bool, true, "\(order)")
+      XCTAssertNil(recorder.last("focus"), "no interaction (\(order))")
+    }
+  }
+
+  /// A password box added into a username-only form after load: found by the engine's wake (Blink's kReassociate).
+  func testTheNativePathFindsAPasswordAddedIntoAnExistingForm() async throws {
+    try await load("<form id='f' action='javascript:void(0)'><input id='u' name='username' \(Self.field)></form>", native: true)
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertNil(recorder.last("fields"))
+    try await js("""
+      var p = document.createElement('input'); p.type = 'password'; p.id = 'p'; p.style.cssText = 'width:200px;height:20px';
+      document.getElementById('f').appendChild(p); 0
+      """)
+    try await until(timeout: 3) { self.recorder.last("fields") != nil }
+    XCTAssertEqual(recorder.last("fields")?["hasPassword"] as? Bool, true)
+  }
+
+  /// The two cases Blink's signal doesn't cover keep their narrow observers: a box made a password box is found at the
+  /// flip itself (K1, no later change needed), and a hidden sign-in keeps the page-wide observer (K2) so it is found at
+  /// the page's next change once shown, as in design B.
+  func testTheNativePathFindsATypeFlipAtOnceAndALoginShownLater() async throws {
+    try await load("""
+      <form id="f" action="javascript:void(0)"><input id="u" name="username" \(Self.field)><input id="p" type="text" name="secret" \(Self.field)></form>
+      """, native: true)
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertNil(recorder.last("fields"))
+    let before = try await stats()
+    XCTAssertEqual(before["observing"] as? Bool, false, "no password box: no page-wide observer")
+    try await js("document.getElementById('p').type = 'password'; 0")
+    try await until(timeout: 1) { self.recorder.last("fields") != nil }
+
+    try await load("<div id='box' style='display:none'>\(Self.loginForm)</div><div id='noise'></div>", native: true)
+    XCTAssertNil(recorder.last("fields"), "a hidden sign-in isn't one yet")
+    let hidden = try await stats()
+    XCTAssertEqual(hidden["observing"] as? Bool, true, "a password box not watched keeps the page-wide observer")
+    try await js("""
+      document.getElementById('box').style.display = 'block';
+      window.__noise = setInterval(function () { document.getElementById('noise').appendChild(document.createElement('i')); }, 100); 0
+      """)
+    try await until(timeout: 5) { self.recorder.last("fields") != nil }
+    try await js("clearInterval(window.__noise); 0")
+  }
+
+  /// A watched sign-in keeps the page-wide observer, so taking the form away after typing is saved in the same turn; then
+  /// nothing is watched and the observer lets go of the page.
+  func testTheNativePathSavesAFormTakenAwayAfterTypingAtOnce() async throws {
+    try await load("<div id='app'>\(Self.loginForm)</div><div id='noise'></div>", native: true)
+    try await until { self.recorder.last("fields") != nil }
+    let watching = try await stats()
+    XCTAssertEqual(watching["observing"] as? Bool, true, "eager while a field is watched")
+    try await js("""
+      document.getElementById('noise').appendChild(document.createElement('i'));
+      var u = document.getElementById('u'), p = document.getElementById('p'); p.focus();
+      u.value = 'octo'; p.value = 'hunter2';
+      window.__removedAt = performance.now(); document.getElementById('app').textContent = ''; 0
+      """)
+    try await until { self.recorder.last("submit") != nil }
+    XCTAssertEqual(recorder.last("submit")?["username"] as? String, "octo")
+    XCTAssertEqual(recorder.last("submit")?["password"] as? String, "hunter2")
+    let delay = try await js("window.__posted.filter(function (m) { return m[1] === 'submit'; })[0][2] - window.__removedAt") as? Double
+    XCTAssertLessThan(try XCTUnwrap(delay), 50, "saved in the same turn")
+    try await Task.sleep(for: .milliseconds(50))
+    let after = try await stats()
+    XCTAssertEqual(after["observing"] as? Bool, false, "nothing watched, no password box: the observer lets go")
+  }
+
+  /// A sign-in the page's own DOMContentLoaded handler draws (Blink is silent until those handlers are done: the wake
+  /// after them finds it), and one drawn late in a sub-frame (its own watch and wake).
+  func testTheNativePathFindsALoginDrawnAtDOMContentLoadedAndInASubFrame() async throws {
+    try await load("""
+      <div id="app"></div>
+      <script>document.addEventListener('DOMContentLoaded', function () { document.getElementById('app').innerHTML = \(Self.literal(Self.loginForm)); });</script>
+      """, native: true)
+    try await until(timeout: 3) { self.recorder.last("fields") != nil }
+    XCTAssertEqual(recorder.last("fields")?["hasPassword"] as? Bool, true)
+
+    try await load("<iframe id='fr' style='width:400px;height:200px;border:0' srcdoc=\"<div id='m'></div>\"></iframe>", native: true)
+    for _ in 0..<100 {
+      if (try? await js("document.getElementById('fr').contentDocument && document.getElementById('fr').contentDocument.getElementById('m') ? 1 : 0") as? Int) == 1 { break }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertNil(recorder.last("fields"))
+    let sub = try await js("JSON.stringify(document.getElementById('fr').contentWindow.__dewFields.stats())") as? String
+    XCTAssertEqual(sub?.contains("\"native\":true"), true, "the sub-frame runs the native path: \(sub ?? "nil")")
+    XCTAssertEqual(sub?.contains("\"built\":false"), true, "with no page-wide observer: \(sub ?? "nil")")
+    try await js("document.getElementById('fr').contentDocument.getElementById('m').innerHTML = \(Self.literal(Self.loginForm)); 0")
+    try await until(timeout: 3) { self.recorder.all("fields").contains { !$0.isMainFrame } }
   }
 
   // MARK: The shared detector
