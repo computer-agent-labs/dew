@@ -30,7 +30,8 @@ extension UISuites {
            timeout: 30, requires: [.shellDriver]) { ctx in
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let report = try ctx.unwrap(LaunchAfterShow.launch, "the launch's later steps ran")
-      let names = report.steps.map { $0.name.replacingOccurrences(of: " (in the turn)", with: "") }
+      // The background services' steps (`LaunchAfterShow.service`) are `ui/services after first frame*`'s.
+      let names = report.steps.map { $0.name.replacingOccurrences(of: " (in the turn)", with: "") }.filter { !$0.hasPrefix("services.") }
       ctx.log("steps: " + report.steps.map { "\($0.name) \(String(format: "%.1f", $0.ms)) ms" }.joined(separator: ", "))
       if let scheduled = report.scheduledAt, let ran = report.ranAt {
         ctx.log("ran \(String(format: "%.1f", (ran - scheduled) * 1000)) ms after the show's turn scheduled them (\(report.trigger?.rawValue ?? "?"))")

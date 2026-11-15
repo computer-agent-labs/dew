@@ -42,6 +42,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   var updater: AppUpdater?
   /// The launch's steps that wait for the window's first frame (`LaunchAfterShow`), until they've run.
   var afterShow: LaunchAfterShow?
+  /// The look for the previous run's crashes started (`lookForPreviousRunCrashes`; E2E: after the first frame).
+  private(set) var crashLookStarted = false
   /// Another account's data is being opened in place (`switchAccountData`): windows closing don't quit the app, and
   /// links from other apps wait.
   var isSwitchingAccountData = false
@@ -103,13 +105,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                             keyStore: HindsightService.keyStore(options: options, dataDirectory: options.dataDirectory))
       services.hindsight?.postToast = { [weak app] toast in _ = app?.activeApp.toasts.post(toast) }
       services.hindsight?.dismissToast = { [weak app] id in app?.activeApp.toasts.dismiss(id: id) }
-      installBackend(app: app, commands: commands)
-      services.start()
+      // What the first picture and the first key don't need waits until the window's first frame is committed
+      // (`LaunchAfterShow`; at a launch only). Background services (`later.service`: sync's and the backend's start,
+      // Hindsight's watch, the services' timers, the crash look, the Dock icon) are queued first, here, in their old
+      // order (not with `DEW_SERVICES_SAME_TURN=1`: then they start in place); the window's steps after the show (not
+      // with `DEW_AFTER_SHOW_SAME_TURN=1`). The PRs have the tables of what moved and why the rest stays.
+      let later = LaunchAfterShow(deferred: firstLaunch)
+      afterShow = later
+      installBackend(app: app, commands: commands, later: later)
+      services.start(later: later.service)
       app.start()
-      if firstLaunch { lookForPreviousRunCrashes(app: app, defaults: machineDefaults) }
+      if firstLaunch {
+        later.service("services.crashLook") { [weak self, weak app] in
+          if let self, let app { lookForPreviousRunCrashes(app: app, defaults: machineDefaults) }
+        }
+      }
+      // In place: a note not acted on yet is the card under the pages, in the first picture; a page crashing from now on counts.
       noteRunCrashes(app: app, defaults: machineDefaults)
-      // The Mac's pick of Dew's icon on the Dock (Settings › General › Look).
-      if firstLaunch { AppIconController.shared.start(defaults: machineDefaults) }
+      // The Mac's pick of Dew's icon: the in-app logo now (it can be in the first picture: the sign-in and setup cards), the
+      // Dock's after the first frame.
+      if firstLaunch { AppIconController.shared.start(defaults: machineDefaults) { later.service("services.dockIcon", $0) } }
       // First launch: the glass intro plays where the setup card is about to open, once: it counts once it has played to
       // the end (a relaunch later in setup, such as the import's Quit & Reopen, doesn't play it again; one cut short, by a
       // Space change say, plays then). Decided before the window's content is built. Signed out, the sign-in card's intro
@@ -195,11 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         signInIntro?.onFinished = { [weak self] in self?.signInIntro = nil }
         controller.showAndRestoreFullScreen()
       }
-      // What the first picture and the first key don't need waits until the window's first frame is committed
-      // (`LaunchAfterShow`; at a launch only, and not with `DEW_AFTER_SHOW_SAME_TURN=1`). The PR has the table of
-      // what moved and why the rest stays.
-      let later = LaunchAfterShow(deferred: firstLaunch)
-      afterShow = later
+      // The window's own later steps (`later`, made above; not with `DEW_AFTER_SHOW_SAME_TURN=1`).
       if firstLaunch {
         later.add("updates") { [weak self, weak app] in if let app { self?.startUpdates(app: app) } }
       } else {
@@ -647,6 +658,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// and the page crashes that run counted. This run counts its own as they happen. A note not acted on yet shows at once;
   /// the look's note, if any, when it's done (`CrashNote`, the card under the pages).
   private func lookForPreviousRunCrashes(app: AppState, defaults: UserDefaults) {
+    crashLookStarted = true
     guard let launch = Self.launchRun, let previous = launch.previous, let bundleID = Bundle.main.bundleIdentifier else { return }
     let appName = Bundle.main.executableURL?.lastPathComponent ?? "Dew"
     Task { @MainActor in

@@ -10,6 +10,10 @@ import QuartzCore
 /// the first picture or the first key needs runs in the turn (`inTurn`).
 /// `DEW_AFTER_SHOW_SAME_TURN=1` runs them in the turn, as before; so does `DEW_LAUNCH_FRAME_OLD=1` (the lane's ladder:
 /// an earlier change switched off switches this one off too).
+///
+/// Background services the window doesn't show (`service`: the backend's and sync's start, Hindsight's watch, the
+/// services' timers, the crash-report look, the Dock icon) wait with them, ahead of them (they started before the window
+/// was made). `DEW_SERVICES_SAME_TURN=1` starts those where they always started; so does either switch above (ladder).
 @MainActor
 final class LaunchAfterShow {
   enum Trigger: String {
@@ -38,6 +42,13 @@ final class LaunchAfterShow {
     return env == "1" || env == "true" || env == "yes" || MainWindowController.launchFrameOld
   }()
 
+  /// The services' kill switch, read once: they start where they always did, before the window is made. Also on with
+  /// `sameTurn` (the lane's ladder).
+  static let servicesSameTurn: Bool = {
+    let env = ProcessInfo.processInfo.environment["DEW_SERVICES_SAME_TURN"]?.lowercased()
+    return env == "1" || env == "true" || env == "yes" || sameTurn
+  }()
+
   /// The last launch's (or account switch's) run.
   private(set) static var last = Report()
   /// The launch's own run (the first), once it has run.
@@ -59,6 +70,21 @@ final class LaunchAfterShow {
   func add(_ name: String, _ run: @escaping () -> Void) {
     steps.append((name, run))
   }
+
+  /// A background service's start: queued (first, as they're added before the window's steps) when this run waits and
+  /// the services' switch is off; else run now, where it always ran, and reported as "(in place)".
+  func service(_ name: String, _ run: @escaping () -> Void) {
+    guard defersServices else {
+      let t0 = CACurrentMediaTime()
+      run()
+      report.steps.append(("\(name) (in place)", (CACurrentMediaTime() - t0) * 1000))
+      return
+    }
+    add(name, run)
+  }
+
+  /// Whether `service` steps wait for the first frame (this run waits, and their switch is off).
+  var defersServices: Bool { deferred && !Self.servicesSameTurn }
 
   /// A step the first picture or the first key needs: run now when the others wait, else queued with them, so the kill
   /// switch keeps the old order.
