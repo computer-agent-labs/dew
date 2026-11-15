@@ -523,7 +523,7 @@ final class ClosedWindowWalkthroughSuites: E2ESuiteProvider {
       return NSRect(x: f.minX, y: content.bounds.height - f.maxY, width: f.width, height: f.height)
     }
     for _ in 0..<30 {
-      let frames = state.sidebar.e2eDropFrames(in: window)
+      let frames = state.e2eDropFrames(in: window)
       guard let target = rect(frames.workspaces[workspace.id]) else { break }
       guard let viewport = rect(frames.workspaceListViewport) else { return target }
       if viewport.insetBy(dx: 0, dy: -1).contains(target) { return target }
@@ -531,7 +531,7 @@ final class ClosedWindowWalkthroughSuites: E2ESuiteProvider {
       E2EInput.scroll(dy: dy, at: NSPoint(x: viewport.midX, y: viewport.midY), in: window)
       await ctx.sleep(0.12)
     }
-    return try ctx.unwrap(rect(state.sidebar.e2eDropFrames(in: window).workspaces[workspace.id]), "workspace tile")
+    return try ctx.unwrap(rect(state.e2eDropFrames(in: window).workspaces[workspace.id]), "workspace tile")
   }
 
   /// A real click on `workspace`'s tile in `state`'s window.

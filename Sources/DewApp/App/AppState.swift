@@ -937,13 +937,11 @@ final class SidebarUIState {
   var isDragging: Bool { tabDrag != nil || workspaceDrag != nil || appletDrag != nil }
   /// Frames (window top-left coordinates) of non-list drop targets, registered by their views.
   @ObservationIgnored var dropFrames = SidebarDropFrames()
-  /// The workspace column's drop targets (tiles, "+", its visible part) follow layout and scroll: only during a drag
-  /// that can drop on them or reorder them, and once as it starts. Outside one they
-  /// keep the frames they had (registered as they appear, removed as they go), so scrolling the column runs none of their
-  /// closures. A folder's or divider's drag only moves in the list; an applet's uses the applets section, which isn't gated.
-  var dropFramesLive: Bool {
-    AppState.dropFramesAlways || workspaceDrag != nil || tabDrag.map { !$0.movesGroup } == true
-  }
+  /// The workspace column's drop targets (tiles, "+", its visible part) follow layout and scroll: only during a drag,
+  /// and once as it starts. Outside one they keep the frames they had (registered as
+  /// they appear, removed as they go), so scrolling the column runs none of their closures. Every drag, not only the
+  /// ones that can drop on a tile.
+  var dropFramesLive: Bool { AppState.dropFramesAlways || isDragging }
   /// The page row under the pointer (`TabListController.reconcileHover` writes it; rows read their page's live state).
   @ObservationIgnored let hover = SidebarHoverTracker()
 }
