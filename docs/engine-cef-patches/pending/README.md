@@ -7,6 +7,20 @@ so releases go out without it. The app must fall back when the patch's exports a
 Waiting now: `0006-webauthn-embedder-window.patch` (system passkeys): the passkey sheet gets the window that holds
 the page. It is here so system passkeys land on 156; it was ported and compiled with the switch to 156.
 
+Drafted, not on main, never built: `0026-native-form-signal.patch`, for a measurement engine only. When Dew's
+renderer-side app turns it on, Chrome's
+`AutofillAgent` (the frame's `WebAutofillClient` in CEF's Chrome runtime) handles Blink's
+`DidChangeFormRelatedElementDynamically` for a form, an `<input>` or a `<select>` (`kAdd`, `kRemove`, `kReassociate`;
+`kHide` is ignored) ahead of Chrome's own filters. It sets a per-frame bit and, if none is pending, posts one
+`kInternalDefault` task. That task runs `__dewFields.engineWake()` in the frame's main world, so nothing calls V8 inside
+Blink's callback. It also posts one wake after DOMContentLoaded, because Blink says nothing until the page's own
+DOMContentLoaded handlers have run. The export `dew_native_form_signal_v1(int enable)` turns it on (1) or off (0) for
+the renderer process and answers 1. A missing symbol means the scripts keep their observers. It touches one file,
+`components/autofill/content/renderer/autofill_agent.cc`, and no header, so the relink recipe recompiles that one object
+and no includers. `0026-COVERAGE.md` has the map of what Blink's signal covers, the two cases that keep a narrow observer
+(type flip, login shown later), and the script-side changes it needs. Checked with `git apply --check` (and `-R`)
+against the 156.0.8078.80 file. No top-level or pending patch touches that file.
+
 Before that: 0011, 0012, 0013, 0014, 0016, 0017, 0018, 0019, 0020 and 0021 waited here (from 2026-11-04 on) and moved
 to the top level together on 2026-11-11, with the official 156 engine that holds them (see `../README.md`). 0015
 (top-strip copy) never landed here. `0009-page-discard-in-place.patch` waited here from 2026-10-30
