@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// Settings › General › Theme's pictures as stills (`SettingsLookPicture`).
 ///

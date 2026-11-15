@@ -82,6 +82,7 @@ enum TwinCounts {
     // Top bar
     // Command modals, sheets, command bar
     // Settings, account, sign-in
+    case is TwinSettingsLookPicture: "ThemePicture"
     // Extensions, passwords, autofill
     // Dew Agent and Group 4-6
     // Shared kit
