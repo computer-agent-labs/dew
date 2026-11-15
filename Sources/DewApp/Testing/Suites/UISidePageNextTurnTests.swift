@@ -101,7 +101,9 @@ extension UISuites {
         ctx.metric("side_page.open_to_attached_ms", (openSeconds ?? 1) * 1000, unit: "ms")
         try ctx.require(openSeconds != nil, "round \(round): the side page is attached again")
         if !debounces {
-          ctx.expect((openSeconds ?? 1) < 0.06, "round \(round): attached on the next turn (\(Int((openSeconds ?? 1) * 1000)) ms from the press; the 10 ms open step, then the debounce was 100)")
+          // Front runs on a test Mac (M2, bare): 57-64 ms with the next turn, 154-179 ms with the 100 ms debounce
+          // (DEW_SIDE_PAGE_DEBOUNCE=1). Under 100 ms holds only without the debounce.
+          ctx.expect((openSeconds ?? 1) < 0.1, "round \(round): attached without the 100 ms debounce (\(Int((openSeconds ?? 1) * 1000)) ms from the press; with the debounce it was 154-179)")
           ctx.expect(nextTurnAsks() > asks, "round \(round): the open asked for a next-turn refresh")
         }
         ctx.expect(app.focusedTab === side, "round \(round): the side page is the focused pane")
