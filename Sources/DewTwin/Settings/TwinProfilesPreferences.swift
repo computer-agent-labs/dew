@@ -115,6 +115,13 @@ final class TwinProfilesPage: NSView, NSTextFieldDelegate {
       if renaming == profile.id { row.showField(field(for: profile)) }
       return row
     })
+    // The profile being renamed lost its row (deleted elsewhere): today's field goes with the row, its focus ends and the
+    // rename with it (`commitRename` on a profile that's gone does nothing). Its editing ended while it moved, which isn't
+    // a commit here, so the rename is dropped now rather than left set with no field.
+    if let id = renaming, !profiles.contains(where: { $0.id == id }) {
+      renaming = nil
+      nameField = nil
+    }
     workspacesCard.setRows(library.profileListedWorkspaces.map { TwinProfileWorkspaceRow(app: app, workspace: $0) })
     needsLayout = true
     if editor != nil, let field = nameField, let window = field.window, field.currentEditor() == nil {
