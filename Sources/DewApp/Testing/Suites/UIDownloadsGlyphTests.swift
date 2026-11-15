@@ -66,8 +66,9 @@ extension UISuites {
         ctx.expect(roots <= cap + 3, "the ticks don't lay out the root each time", "\(roots) root layouts in 2 s (cap \(cap + 3))")
       }
 
-      // The last progress, shown: the trailing write lands it, and the bar's fill is that wide.
-      let expected = Double(download.receivedBytes) / Double(download.totalBytes)
+      // The last progress, shown: the trailing write lands it, and the bar's fill is that wide. The live sum over every
+      // running download (one another test left running counts too).
+      let expected = try ctx.unwrap(app.downloads.aggregateProgress, "the running downloads' progress")
       let shownValue = await ctx.poll(timeout: 1) {
         let value = everyTick ? app.downloads.aggregateProgress : app.downloads.glyphProgress
         return abs((value ?? -1) - expected) < 0.0001
@@ -80,12 +81,17 @@ extension UISuites {
                  "fill \(fill.map { String(format: "%.2f", $0.width) } ?? "none"), expected \(String(format: "%.2f", 25 * expected)) pt")
       _ = ctx.capture(w, "downloads-glyph-last-progress")
 
-      // Finished: the bar leaves at once (no wait for the interval).
+      // Finished: the bar takes it at once (no wait for the interval), and leaves when nothing else runs.
       download.state = .completed
       entry.update(from: download)
       app.downloads.refreshGlyph()
-      if !everyTick { ctx.expect(app.downloads.glyphProgress == nil, "a finished download leaves the glyph's bar at once") }
-      try await ctx.waitUntil("the bar is gone", timeout: 1) { E2EViewFrames.frame("topbar.downloads.progress", in: w) == nil }
+      if !everyTick {
+        ctx.expect(app.downloads.glyphProgress == app.downloads.aggregateProgress, "a finished download leaves the glyph's bar at once",
+                   "\(String(describing: app.downloads.glyphProgress)) vs \(String(describing: app.downloads.aggregateProgress))")
+      }
+      if app.downloads.activeEntries.isEmpty {
+        try await ctx.waitUntil("the bar is gone", timeout: 1) { E2EViewFrames.frame("topbar.downloads.progress", in: w) == nil }
+      }
       app.downloads.clearInactive()   // the finished test download leaves the downloads list (and the glyph)
     }
   }
