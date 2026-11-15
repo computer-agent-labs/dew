@@ -270,7 +270,7 @@ final class TwinPageCard: NSView {
     p.miniWindow = live.miniWindowID != nil
     p.fullscreenWindow = live.inFullscreenWindow
     p.pendingDeletion = live.pendingDeletion
-    p.error = live.loadPhase.error
+    p.error = live.loadError
     p.startedFirstLoad = live.startedFirstLoad
     p.hasTrouble = live.trouble != nil
     return p
@@ -433,7 +433,7 @@ final class TwinPageCard: NSView {
     r.add(tab.liveState.isFinding)
     r.add(tab.liveState.miniWindowID)
     r.add(tab.liveState.inFullscreenWindow)
-    r.add(tab.liveState.loadPhase.error)
+    r.add(tab.liveState.loadError)
     r.add(tab.liveState.pendingDeletion)
     r.add(tab.liveState.browserGeneration)
     r.add(tab.liveState.trouble == nil)
