@@ -215,7 +215,7 @@ final class E2EShellAdapter: E2EShellDriving {
   }
 
   /// The column's drop frames as they are now (`SidebarUIState.e2eDropFrames`).
-  private var liveDropFrames: SidebarDropFrames? { app.map { $0.sidebar.e2eDropFrames(in: e2eMainWindow) } }
+  private var liveDropFrames: SidebarDropFrames? { app?.e2eDropFrames(in: e2eMainWindow) }
 
   func e2eWorkspaceTileFrame(workspaceID: String) -> NSRect? {
     guard let id = UUID(uuidString: workspaceID), let f = liveDropFrames?.workspaces[id] else { return nil }
@@ -310,21 +310,26 @@ final class E2EShellAdapter: E2EShellDriving {
   private func settle(_ s: TimeInterval = 0.05) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
 }
 
-extension SidebarUIState {
+extension AppState {
   /// The workspace column's drop frames as they are now, for the tests' helpers. Outside a drag the app keeps the frames
-  /// it had (`dropFramesLive`: a scroll or resize since leaves them where they were), so the tiles, the column and its
-  /// "+" are read from their tagged views (`.e2eFrame`), which follow every layout and scroll. During a drag, and with
-  /// `--e2e-frames=off` (no tagged views), the app's own frames. Window top-left coordinates, as the app's are.
+  /// it had (`SidebarUIState.dropFramesLive`: a scroll or resize since leaves them where they were, and
+  /// `workspaceRowSettingChanged` may have emptied them), so the column's tiles, the column and its "+" are read from
+  /// their tagged views (`.e2eFrame`), which follow every layout and scroll. During a drag, and with `--e2e-frames=off`
+  /// (no tagged views), the app's own frames; the workspace row's tiles are the row's own. Window top-left
+  /// coordinates, as the app's are.
   func e2eDropFrames(in window: NSWindow?) -> SidebarDropFrames {
-    var frames = dropFrames
-    guard !dropFramesLive, E2EViewFrames.enabled, let window, let content = window.contentView else { return frames }
+    var frames = sidebar.dropFrames
+    guard !sidebar.dropFramesLive, E2EViewFrames.enabled, let window, let content = window.contentView else { return frames }
     let height = content.bounds.height
     func tagged(_ id: String) -> CGRect? {
       E2EViewFrames.frame(id, in: window, pastLeftEdge: true).map { CGRect(x: $0.minX, y: height - $0.maxY, width: $0.width, height: $0.height) }
     }
-    // The tagged views are inside the tiles' and the "+"'s 3 pt padding, as their registered frames are.
-    for id in frames.workspaces.keys {
-      if let tile = tagged("sidebar.workspaceTile.\(id.uuidString)") { frames.workspaces[id] = tile }
+    // The tagged views are inside the tiles' and the "+"'s 3 pt padding, as their registered frames are. Regular tiles
+    // scroll with the column; special ones are pinned under it.
+    for ws in drawnWorkspaces {
+      guard let tile = tagged("sidebar.workspaceTile.\(ws.id.uuidString)") else { continue }
+      frames.workspaces[ws.id] = tile
+      if !ws.isSpecial { frames.scrollingWorkspaceIDs.insert(ws.id) }
     }
     if let column = tagged("sidebar.workspaceColumn") { frames.workspaceListViewport = column }
     if frames.newWorkspaceButton != nil,
