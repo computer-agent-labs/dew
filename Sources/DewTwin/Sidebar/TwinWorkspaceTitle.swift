@@ -79,6 +79,9 @@ final class TwinWorkspaceTitle: NSView {
     moreHost.isHidden = true
     addSubview(moreHost)
     E2EViewFramesTwin.tag(moreHost, "workspaceTitle.more")
+    // Both toggle the settings: a click on either that cancels a new workspace goes through (`NewWorkspaceClickCancel`).
+    NewWorkspaceClickCancel.markToggle(titleButton)
+    NewWorkspaceClickCancel.markToggle(moreHost)
     // Beside it, not below it over Tidy and Clear.
     moreTip = TwinToolTip(on: moreHost, app: app, side: .trailing) { [weak self] in
       guard let self, !self.shown.editing, !self.moreHost.isHidden else { return [] }
@@ -161,9 +164,18 @@ final class TwinWorkspaceTitle: NSView {
   /// no longer edited; its extensions), and the settings popover opens or closes with the attribute.
   private func syncWorkspace() {
     if shownWorkspaceID != shown.workspace {
-      if let old = shownWorkspaceID { app.library.workspace(withID: old)?.liveState.editingAttribute = nil }
+      // A click that closed the old one's settings doesn't swallow the next workspace's, unless that click cancelled it
+      // (`closedByClickOutside`, the old one gone): its release on this title or ⋯ would open the previous workspace's
+      // settings.
+      if let old = shownWorkspaceID {
+        if let old = app.library.workspace(withID: old) {
+          old.liveState.editingAttribute = nil
+          closedAt = nil
+        }
+      } else {
+        closedAt = nil
+      }
       shownWorkspaceID = shown.workspace
-      closedAt = nil
       cluster?.removeFromSuperview()
       cluster = nil
       if let ws = shownWorkspace {
