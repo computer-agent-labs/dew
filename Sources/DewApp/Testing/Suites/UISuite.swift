@@ -959,6 +959,8 @@ final class UISuites: E2ESuiteProvider {
       addSidebarAnimationTests(s)
       // MARK: Closing the shown page shows the next one before the row pass (UISidebarCloseTests.swift)
       addSidebarCloseTests(s)
+      // MARK: A closed page's browser closes after the commit that shows the next page (UICloseUnloadAfterCommitTests.swift)
+      addCloseUnloadAfterCommitTests(s)
 
       // MARK: Empty workspace: New Page row + wallpaper from the first frames (UIEmptyWorkspaceTests.swift)
       addEmptyWorkspaceTests(s)
