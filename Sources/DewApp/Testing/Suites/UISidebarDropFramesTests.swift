@@ -26,7 +26,6 @@ extension UISuites {
         app.workspaceRowSettingChanged()
       }
       ctx.onCleanup {
-        app.sidebar.dropFramesKeptLive = E2EViewFrames.enabled
         if rowWasOn {
           app.preferences.enableWorkspaceRow = true
           app.workspaceRowSettingChanged()
@@ -34,16 +33,16 @@ extension UISuites {
         app.setLeftPanel(showing: shown, floating: floating)
       }
 
-      // The page to drag, then enough workspaces for the column to scroll 500 pt (the frames are live for the tests'
-      // helpers until the measured part).
+      // The page to drag, then enough workspaces for the column to scroll 500 pt.
       let t = try await ctx.workspace(d, "Drop frames", tree: [("page", [])])
       ctx.onCleanup { await d.e2eDeleteWorkspace(id: t.ws) }
       try await ctx.env.ensureForeground(w)
       await ctx.sleep(0.3)
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
       @MainActor func overflow() -> CGFloat {
-        guard let viewport = app.sidebar.dropFrames.workspaceListViewport else { return 0 }
-        let bottom = app.sidebar.dropFrames.scrollingWorkspaceIDs.compactMap { app.sidebar.dropFrames.workspaces[$0]?.maxY }.max() ?? 0
+        let frames = app.sidebar.e2eDropFrames(in: w)
+        guard let viewport = frames.workspaceListViewport else { return 0 }
+        let bottom = frames.scrollingWorkspaceIDs.compactMap { frames.workspaces[$0]?.maxY }.max() ?? 0
         return bottom - viewport.maxY
       }
       var made = 0
@@ -61,9 +60,7 @@ extension UISuites {
       E2EInput.scroll(dy: 3000, at: at, in: w)
       await ctx.sleep(0.4)
 
-      // The measured part: the frames as a real launch has them.
-      app.sidebar.dropFramesKeptLive = false
-      await ctx.sleep(0.2)   // the closures that ran as the frames stopped being followed
+      // The measured part (every E2E run has the frames as a real launch has them).
       let regular = app.drawnWorkspaces.filter { !$0.isSpecial }
       @MainActor func tileFrame(_ ws: Workspace) -> NSRect? { E2EViewFrames.visibleFrame("sidebar.workspaceTile.\(ws.id.uuidString)", in: w) }
       let probe = try ctx.unwrap(regular.first, "a tile in the column")

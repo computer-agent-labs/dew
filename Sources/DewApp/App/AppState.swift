@@ -916,12 +916,8 @@ final class SidebarUIState {
   /// keep the frames they had (registered as they appear, removed as they go), so scrolling the column runs none of their
   /// closures. A folder's or divider's drag only moves in the list; an applet's uses the applets section, which isn't gated.
   var dropFramesLive: Bool {
-    AppState.dropFramesAlways || dropFramesKeptLive || workspaceDrag != nil || tabDrag.map { !$0.movesGroup } == true
+    AppState.dropFramesAlways || workspaceDrag != nil || tabDrag.map { !$0.movesGroup } == true
   }
-  /// E2E: live outside drags too, because the tests' helpers find tiles and the "+" by these frames after scrolling the
-  /// column with the wheel (`revealInWorkspaceColumn`). Perf runs (`--e2e-frames=off`) and the gate's own test
-  /// (`UISidebarDropFramesTests`) run without it.
-  var dropFramesKeptLive = E2EViewFrames.enabled
   /// The page row under the pointer (`TabListController.reconcileHover` writes it; rows read their page's live state).
   @ObservationIgnored let hover = SidebarHoverTracker()
 }
