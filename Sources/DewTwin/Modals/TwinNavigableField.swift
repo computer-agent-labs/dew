@@ -100,6 +100,45 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
     if CommandBarFieldRegistry.field === field { CommandBarFieldRegistry.field = nil }
   }
 
+  /// A kept command bar's field shown for a new presentation (today's `updateNSView` with `isShown` turning true:
+  /// the coordinator's `startOver(with:)`, then `NavigableNSTextField.startOver(autoFocus:)`): everything `init` sets,
+  /// from the new presentation, and it takes the keyboard once, as a new field does. The last presentation's completion
+  /// is dropped without telling the new model (it has none).
+  func startOver(_ config: Config) {
+    parent.onSuggestionChange = nil
+    currentSuggestion = nil
+    parent = config
+    let text = config.text()
+    lastEditedText = text
+    lastRenderedText = text
+    lastTextRevision = config.textRevision
+    lastActionIsInsert = false
+    freezeAutoComplete = false
+    currentPrefix = text
+    allSuggestions = config.autoCompleteSuggestions
+    candidateSuggestions = config.autoCompleteSuggestions
+    allowComplete = config.allowComplete
+    field.isHidden = false
+    field.stringValue = text
+    field.placeholderString = config.placeholder
+    field.commandBarSession = config.isCommandBar ? config.commandBarSession : nil
+    field.insertionColor = config.insertionColor
+    field.applyInsertionColor()
+    if let undo = config.onUndoWhenEmpty { field.undoWhenEmpty = undo }
+    if config.isCommandBar { CommandBarFieldRegistry.field = field }
+    field.startOver(autoFocus: config.autoFocus)
+  }
+
+  /// A kept command bar's field as its card closes (today's `updateNSView` with `isShown` turning false): it lets go of
+  /// the keyboard (only while it still has it), is hidden (no keyboard, clicks or VoiceOver) and belongs to no
+  /// presentation.
+  func leave() {
+    field.commandBarSession = nil
+    field.leave()
+    field.isHidden = true
+    if CommandBarFieldRegistry.field === field { CommandBarFieldRegistry.field = nil }
+  }
+
   /// `updateNSView`.
   func update(_ config: Config) {
     guard !config.disabled else { return }
