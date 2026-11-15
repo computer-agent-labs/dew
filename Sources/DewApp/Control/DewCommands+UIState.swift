@@ -55,7 +55,7 @@ extension DewCommands {
       commandBar: app.commandSystem?.currentLazySearchModel.map { Self.commandBar($0) },
       modal: modal, questions: questionPresenters(app).flatMap(\.stack).map(Self.questionName),
       toasts: app.toasts.visibleToasts.map(\.title), menus: openMenus.map(Self.uiMenu),
-      focus: focus(in: active, app: app), layout: layout(app, modals: env.modals))
+      focus: focus(in: active, app: app), layout: layout(app.activeApp, modals: env.modals))
   }
 
   /// The active main window's frames, from the input its `RootView` lays out with, at its content view's size; the
