@@ -2,9 +2,9 @@ import AppKit
 import DewCore
 
 /// A workspace switch's turn keeps what is drawn. It shows and activates the new
-/// page and colours the window; hiding the page left behind (`setVisible(false)` on every hidden page) and
-/// `extensions.workspaceDidChange` run after the window's commit, in the same run-loop pass (`AppState.syncEngineVisibility`,
-/// `finishSwitchAfterCommit`). `DEW_SWITCH_SYNC_SAME_TURN=1` (or `DEW_SIDE_PAGE_DEBOUNCE=1`, the ladder) hides in the turn
+/// page, tells the extensions, colours the window and takes the keyboard off the page left behind; hiding that page
+/// (`setVisible(false)` on every hidden page) runs after the window's commit, in the same run-loop pass
+/// (`AppState.syncEngineVisibility`, `finishSwitchAfterCommit`). `DEW_SWITCH_SYNC_SAME_TURN=1` (or `DEW_SIDE_PAGE_DEBOUNCE=1`, the ladder) hides in the turn
 /// as before; the in-turn cost marks are logged in both arms so they can be compared.
 extension UISuites {
   func addSwitchTurnTests(_ s: E2ESuite) {

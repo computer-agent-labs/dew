@@ -501,13 +501,13 @@ final class AppState {
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
   }
 
-  /// `DEW_SWITCH_SYNC_SAME_TURN=1` (read once): a workspace switch hides the pages left behind and tells the extensions
-  /// in its own turn, as before (perf comparison). Also on with `DEW_SIDE_PAGE_DEBOUNCE=1`: a switch
-  /// turned off turns off the later ones of its lane.
+  /// `DEW_SWITCH_SYNC_SAME_TURN=1` (read once): a workspace switch hides the pages left behind in its own turn, as
+  /// before (perf comparison). Also on with `DEW_SIDE_PAGE_DEBOUNCE=1`: a switch turned off turns off the later ones of
+  /// its lane.
   static let switchSyncSameTurn = ProcessInfo.processInfo.environment["DEW_SWITCH_SYNC_SAME_TURN"] == "1" || sidePaneDebounces
 
-  /// A workspace switch showed its pages in its turn; hiding the pages left behind and the extensions' notice wait for
-  /// the window's commit (`finishSwitchAfterCommit`). Every engine sync until then only shows.
+  /// A workspace switch showed its pages in its turn; hiding the pages left behind waits for the window's commit
+  /// (`finishSwitchAfterCommit`). Every engine sync until then only shows.
   @ObservationIgnored private var switchFinishPending = false
 
   func syncEngineVisibility() {
@@ -515,8 +515,8 @@ final class AppState {
     // release, which syncs again (no page activated, notified or focused meanwhile).
     guard presentationHold == nil else { return }
     // A workspace switch keeps what's drawn in its turn: the new pages are shown, activated and
-    // coloured, and the focus pass starts, as before; the pages left behind (`setVisible(false)` on every hidden page)
-    // and `extensions.workspaceDidChange` wait for the window's commit. The root's own refresh of the same switch
+    // coloured, the extensions told, and the focus pass starts, as before; hiding the pages left behind
+    // (`setVisible(false)` on every hidden page) waits for the window's commit. The root's own refresh of the same switch
     // (`DisplayedTabsTriggers`) comes before that commit: it only shows too.
     let showOnly = !Self.switchSyncSameTurn && !requiresSignIn && onboarding == nil && !isClosed
       && (switchFinishPending || (isActiveWindow && lastWorkspaceID != nil && currentWorkspace?.id != lastWorkspaceID))
@@ -526,12 +526,13 @@ final class AppState {
       focusTask?.cancel()
       return
     }
-    SwitchCost.measure("engine.activate") { activateFocusedPage() }
     if showOnly {
+      releaseKeysFromPagesLeftBehind()
       finishSwitchAfterCommit()
-    } else {
-      noteWorkspaceChange()
     }
+    SwitchCost.measure("engine.activate") { activateFocusedPage() }
+    // In the turn: a key queued behind the switch (one opening an extension's popup) isn't undone by a late notice.
+    noteWorkspaceChange()
     SwitchCost.measure("palette.update") { updatePalette() }
     updateMouseShield()
     focusDisplayedPage()
@@ -545,12 +546,25 @@ final class AppState {
     if !first { SwitchCost.measure("extensions.workspaceDidChange") { extensions?.workspaceDidChange() } }
   }
 
+  /// A switch's show-only turn leaves the page left behind on screen until the commit, and with it the keyboard: a key
+  /// already queued behind the switch would reach it. The window takes the keyboard now, as that page's hide does
+  /// (`DewBrowser -setVisible:`); the new page gets it in the focus pass, 50 ms later, as always.
+  private func releaseKeysFromPagesLeftBehind() {
+    guard let window, let responder = window.firstResponder as? NSView else { return }
+    let shown = Set(windowVisibleTabs.map(\.id))
+    for id in runtime.visibleTabIDs where !shown.contains(id) {
+      guard let page = runtime.browser(forTabID: id)?.view, responder.isDescendant(of: page) else { continue }
+      window.makeFirstResponder(nil)
+      return
+    }
+  }
+
   /// A switch's turn showed its pages: after the window's commit, with the observer ⌘T's engine sync uses
   /// (`syncEngineVisibilityAfterCommit`, order 2,000,001 at `beforeWaiting`/`exit`, in the same run-loop pass, before
-  /// the main thread waits for the next event), the pages left behind are hidden and the extensions told, in that
-  /// order as before. The activation and the focus pass stay the turn's: a key typed before this runs goes to the new
-  /// page, and this doesn't restart the focus pass. The sidebar's hover reconcile of the switch (`TabListController`'s
-  /// rebuild, from the list's SwiftUI update, `DispatchQueue.main.async`) runs in a later pass, still after both.
+  /// the main thread waits for the next event), the pages left behind are hidden. The activation, the extensions'
+  /// notice and the focus pass stay the turn's, and the page left behind lost the keyboard in it
+  /// (`releaseKeysFromPagesLeftBehind`). The sidebar's hover reconcile of the switch (`TabListController`'s rebuild,
+  /// queued with `DispatchQueue.main.async`) runs in a later pass, still after it.
   private func finishSwitchAfterCommit() {
     guard !switchFinishPending else { return }
     switchFinishPending = true
@@ -565,11 +579,9 @@ final class AppState {
           self.services.windows.syncVisibility()
           return
         }
-        // Held by a swipe chain since: the release syncs in full (and notifies) as it does today.
+        // Held by a swipe chain since: the release syncs in full, as it does today.
         guard self.presentationHold == nil else { return }
         SwitchCost.measure("engine.syncVisibility.afterCommit") { self.services.windows.syncVisibility() }
-        guard !self.requiresSignIn, self.onboarding == nil else { return }
-        self.noteWorkspaceChange()
       }
     }
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
