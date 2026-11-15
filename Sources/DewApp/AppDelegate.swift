@@ -68,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       _exit(78)
     }
     if MaxGlass.mode == .own { installMaxGlassBackdropKey() }
+    MaxGlassWallpaper.prewarm()   // each screen's desktop picture glazed off the main thread before the first window
     if MaxGlassCloseTrace.enabled {
       // Every key's timestamp, so a close's line starts at the Esc that caused it (`MaxGlassCloseTrace`).
       _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in

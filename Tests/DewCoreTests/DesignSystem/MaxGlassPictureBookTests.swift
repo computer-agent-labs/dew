@@ -40,6 +40,15 @@ final class MaxGlassPictureBookTests: XCTestCase {
     XCTAssertTrue(b.begin("dark"), "wanted again later: glazed again")
   }
 
+  func testTheFirstPictureMadeStays() {
+    var b = book()
+    b.want("a", by: "window")
+    XCTAssertTrue(b.begin("a"))
+    XCTAssertTrue(b.land("a", 1), "a first show that stopped waiting glazed it itself")
+    XCTAssertFalse(b.land("a", 2), "the background one landing after is dropped as made already")
+    XCTAssertEqual(b.value("a"), 1)
+  }
+
   func testAWindowThatLeftWantsNothing() {
     var b = book()
     b.want("a", by: "window")
