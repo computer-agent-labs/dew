@@ -21,6 +21,9 @@ final class TwinPromptCard: NSView {
     var shortcutEnabled = true
     /// A symbol 5 pt before the title (12 pt semibold: a page's Reload).
     var symbol: String? = nil
+    /// A command dialog button's icon (`ModalButton.icon`: `IconGlyph` at 12 pt in a 20 × 15 frame just before the title,
+    /// Clean up's tornado, Organize's lock).
+    var icon: IconSpec? = nil
     var action: () -> Void
 
     /// `ContentModalButton.triggerShortcuts`.
@@ -52,6 +55,11 @@ final class TwinPromptCard: NSView {
   /// Key caps under the title (`ModalDialogPageContent.keyboardShortcuts`), 8 pt down.
   private let titleKeys: [String]
   private var titleCaps: [CALayer] = []
+  /// The palette's colours as the card last read them (`layout()` reads this copy), and the icon drawn
+  /// from them (placed by `layout()`).
+  private var colors: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
+  private var drawnIcon: (image: CGImage, scale: CGFloat, frame: CGRect, prime: Bool)?
   static let width = Metrics.modalWidthSkinny
   /// `ContentModalCard(width:)`: skinny unless given (Set up with Dew's preview is 720 pt).
   let cardWidth: CGFloat
@@ -76,6 +84,7 @@ final class TwinPromptCard: NSView {
     self.iconColor = iconColor
     self.titleKeys = titleKeys
     self.iconFlipped = iconFlipped
+    colors = TwinPaletteColors(app.palette)
     // `modalKeyHandling(buttons + keysOnly)`: a key with no button of its own (Esc closing a sheet).
     specs = buttons + keysOnly
     super.init(frame: .zero)
@@ -114,12 +123,48 @@ final class TwinPromptCard: NSView {
     layer?.addSublayer(outline)
     setAccessibilityIdentifier(identifier)
     setAccessibilityRole(.group)
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      guard let self else { return }
+      self.colors = colors
+      self.drawIcon()
+      self.needsLayout = true
+    }
+    drawIcon()
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  /// The icon at the window's scale in the card's appearance, in the accent (or `iconColor`), at 30 pt: drawn here, as the
+  /// palette or the window changes; `layout()` only places it.
+  private func drawIcon() {
+    guard let iconSpec else { return }
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    if case .symbol(let name) = iconSpec, !IconTextKind.isSingleEmoji(name),
+       let image = TwinSymbols.image(name, pointSize: 30, weight: .semibold, color: iconColor ?? colors.accent, appearance: appearance, scale: scale) {
+      drawnIcon = (image.image, image.scale, CGRect(origin: .zero, size: image.size), true)
+    } else if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: iconColor ?? colors.accent, fontSize: 30, weight: .semibold, size: 30, height: 30,
+                                                             palette: app.palette),
+                                             cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
+      drawnIcon = (drawn.image, scale, drawn.frame, false)
+    } else {
+      drawnIcon = nil
+    }
+    needsLayout = true
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    drawIcon()
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    drawIcon()
+  }
 
   /// Return / Esc / a button's own keys press it (`modalKeyHandling`), while the card is in a window.
   override func viewDidMoveToWindow() {
@@ -129,6 +174,8 @@ final class TwinPromptCard: NSView {
     guard window != nil else { return }
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
       guard let self, event.window === self.window else { return event }
+      // A key that ends an input method's composition (marked text in the field) is the field's (`ContentKeyMonitor`).
+      if let editor = self.window?.firstResponder as? NSTextView, editor.hasMarkedText() { return event }
       for spec in self.specs where !spec.triggerKeys.isEmpty {
         if event.matches(keyCapTokens: spec.triggerKeys) {
           spec.action()
@@ -212,21 +259,18 @@ final class TwinPromptCard: NSView {
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     let m = measure()
     var y: CGFloat = 20
-    if let iconSpec {
+    if iconSpec != nil {
       let box = CGRect(x: (bounds.width - 30) / 2, y: y + 10, width: 30, height: 30)
       icon.setAffineTransform(.identity)
-      if case .symbol(let name) = iconSpec, !IconTextKind.isSingleEmoji(name),
-         let image = TwinSymbols.image(name, pointSize: 30, weight: .semibold, color: iconColor ?? app.palette.accent, appearance: appearance, scale: scale) {
-        icon.contents = image.image
-        icon.contentsScale = image.scale
-        // `ContentIconPrime`: the symbol at its own size (`.fixedSize()`), centred on the 30 pt box, not shrunk into it.
-        let s = image.size
-        icon.frame = CGRect(x: box.midX - s.width / 2, y: box.midY - s.height / 2, width: s.width, height: s.height)
-      } else if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: iconColor ?? app.palette.accent, fontSize: 30, weight: .semibold, size: 30, height: 30,
-                                                                                  palette: app.palette),
-                                               cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
+      if let drawn = drawnIcon, drawn.prime {
         icon.contents = drawn.image
-        icon.contentsScale = scale
+        icon.contentsScale = drawn.scale
+        // `ContentIconPrime`: the symbol at its own size (`.fixedSize()`), centred on the 30 pt box, not shrunk into it.
+        let s = drawn.frame.size
+        icon.frame = CGRect(x: box.midX - s.width / 2, y: box.midY - s.height / 2, width: s.width, height: s.height)
+      } else if let drawn = drawnIcon {
+        icon.contents = drawn.image
+        icon.contentsScale = drawn.scale
         icon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
       }
       if iconFlipped { icon.setAffineTransform(CGAffineTransform(scaleX: -1, y: 1)) }
@@ -245,7 +289,7 @@ final class TwinPromptCard: NSView {
       let style: TwinKeycap.Style = titleKeys == ["command", ";"] ? .plain
         : (titleKeys.contains("shift") || titleKeys.contains("arrow.right") ? .secondary : .primary)
       // (`ContentKeyCapRow` / `ModalDialogView`'s row: macOS's order, ⌥⌘←.)
-      let drawn = TwinKeycap.row(titleKeys, style: style, palette: app.palette, appearance: appearance, scale: scale)
+      let drawn = TwinKeycap.row(titleKeys, style: style, colors: colors, appearance: appearance, scale: scale)
       let w = drawn.reduce(0) { $0 + $1.layout.width }
       _ = TwinKeycap.place(drawn, in: &titleCaps, parent: host, x: (bounds.width - w) / 2, midY: y + keysHeight / 2, scale: scale)
       for cap in titleCaps { cap.zPosition = 10 }
@@ -286,6 +330,11 @@ final class TwinPromptCard: NSView {
     /// keys while hovered; the same width mirrored (invisibly) before it, keeping the title centred.
     private let caps = NSView()
     private var shownCaps: (keys: [String], hovering: Bool, color: NSColor)?
+    /// The palette's colours as last read (`layout()` reads this copy).
+    private var palette: TwinPaletteColors
+    private var paletteObservation: TwinObservation?
+    /// `ModalButton.icon`'s frame before the title (`IconGlyph(font: 12, size: 15).frame(width: 20, height: 15)`).
+    var iconWidth: CGFloat { spec.icon == nil ? 0 : 20 }
     /// Off (`.disabled`): the arrow instead of the pointing hand; how it looks and clicks then is its owner's.
     var isEnabled = true { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
     /// Its key caps (off where there's no room: `ContentModalActionButton(showsShortcuts: false)`).
@@ -294,12 +343,13 @@ final class TwinPromptCard: NSView {
     /// Its width at its ideal size: the title whole, 15 pt in, and its key caps after it mirrored before it.
     var idealWidth: CGFloat {
       let capsWidth = layoutCaps(ink: colors().ink)
-      return label.intrinsicContentSize.width - 4 + 30 + (capsWidth > 0 ? 2 * (capsWidth + 5) : 0)
+      return label.intrinsicContentSize.width - 4 + iconWidth + 30 + (capsWidth > 0 ? 2 * (capsWidth + 5) : 0)
     }
 
     init(app: AppState, spec: Button) {
       self.app = app
       self.spec = spec
+      palette = TwinPaletteColors(app.palette)
       super.init(frame: .zero)
       wantsLayer = true
       layer?.cornerRadius = 8
@@ -317,6 +367,10 @@ final class TwinPromptCard: NSView {
       caps.wantsLayer = true
       addSubview(caps)
       TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
+      paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+        self?.palette = colors
+        self?.needsLayout = true
+      }
     }
 
     @available(*, unavailable)
@@ -325,7 +379,7 @@ final class TwinPromptCard: NSView {
     override var isFlipped: Bool { true }
 
     private func colors() -> (fill: NSColor, hovered: NSColor, ink: NSColor, hoveredInk: NSColor) {
-      TwinActionColors.colors(for: spec.role, background: app.palette.background, accent: app.palette.accent)
+      TwinActionColors.colors(for: spec.role, background: palette.background, accent: palette.accent)
     }
 
     override func layout() {
@@ -347,9 +401,20 @@ final class TwinPromptCard: NSView {
         glyphWidth = g.size.width + 5
         let x = (bounds.width - glyphWidth - (s.width - 4)) / 2
         glyph.frame = CGRect(x: x, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
+      } else if let spec = spec.icon,
+                let g = TwinIconGlyph.draw(spec, .init(color: hovering ? c.hoveredInk : c.ink, fontSize: 12, size: 20, height: 15),
+                                           cache: nil, offline: true, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
+        // In its 20 × 15 frame, the title right after it (`HStack(spacing: 0)`), the two centred together.
+        if glyph.superlayer == nil { layer?.addSublayer(glyph) }
+        glyph.contents = g.image
+        glyph.contentsScale = window?.backingScaleFactor ?? 2
+        glyphWidth = 20
+        let box = CGRect(x: (bounds.width - 20 - (s.width - 4)) / 2, y: (bounds.height - 15) / 2, width: 20, height: 15)
+        glyph.frame = g.frame.offsetBy(dx: box.minX, dy: box.minY)
       }
       let capsWidth = layoutCaps(ink: c.ink)
-      let labelX = glyphWidth > 0 ? glyph.frame.maxX + 5 - 2 : (bounds.width - s.width) / 2
+      let labelX = spec.icon != nil && glyphWidth > 0 ? (bounds.width - 20 - (s.width - 4)) / 2 + 20 - 2
+        : glyphWidth > 0 ? glyph.frame.maxX + 5 - 2 : (bounds.width - s.width) / 2
       let room = bounds.width - 26 - (capsWidth > 0 ? 2 * (capsWidth + 5) : 0)
       label.frame = CGRect(x: max(labelX, (bounds.width - room) / 2 - 2), y: (bounds.height - s.height) / 2, width: min(s.width, room + 4), height: s.height)
     }
@@ -562,7 +627,10 @@ final class TwinPermissionRows: NSView {
       layer?.addSublayer(icon)
       icons.append(icon)
     }
-    if let note = self.note { addSubview(note) }
+    if let note = self.note {
+      addSubview(note)
+      E2EViewFramesTwin.tag(note, "modal.mediaCapture.macOSNote")
+    }
     if let check { check.font = .systemFont(ofSize: 13); addSubview(check) }
   }
 

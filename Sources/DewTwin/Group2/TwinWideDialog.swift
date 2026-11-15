@@ -30,15 +30,23 @@ final class TwinWideDialog: NSView {
   private var monitor: Any?
   private let iconSpec: IconSpec?
   private let iconColor: NSColor?
+  /// `ModalDialogPageContent(horizontalFlipIcon:)`: the icon mirrored.
+  private let iconFlipped: Bool
+  /// The palette's colours as last read, and the icon drawn from them (`layout()` only places it).
+  private var colors: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
+  private var drawnIcon: (image: CGImage, scale: CGFloat, frame: CGRect, prime: Bool)?
   var maxHeight: CGFloat? { didSet { if maxHeight != oldValue { needsLayout = true } } }
 
-  init(app: AppState, title: String?, iconSpec: IconSpec?, iconColor: NSColor? = nil, text: String? = nil, buttons: [TwinPromptCard.Button] = [],
-       content: NSView? = nil, identifier: String) {
+  init(app: AppState, title: String?, iconSpec: IconSpec?, iconColor: NSColor? = nil, iconFlipped: Bool = false, text: String? = nil,
+       buttons: [TwinPromptCard.Button] = [], content: NSView? = nil, identifier: String) {
     self.app = app
     glass = TwinPanelGlass(app: app)
     self.content = content
     self.iconSpec = iconSpec
     self.iconColor = iconColor
+    self.iconFlipped = iconFlipped
+    colors = TwinPaletteColors(app.palette)
     specs = buttons
     super.init(frame: .zero)
     wantsLayer = true
@@ -70,6 +78,40 @@ final class TwinWideDialog: NSView {
     setTitle(title)
     setAccessibilityIdentifier(identifier)
     setAccessibilityRole(.group)
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      guard let self else { return }
+      self.colors = colors
+      self.drawIcon()
+    }
+    drawIcon()
+  }
+
+  /// The icon (35 pt bold in its 40 pt box, `iconColor` or the accent) at the window's scale: drawn as the palette or the
+  /// window changes, placed by `layout()`.
+  private func drawIcon() {
+    defer { needsLayout = true }
+    guard let iconSpec else { drawnIcon = nil; return }
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    if case .symbol(let name) = iconSpec, !IconTextKind.isSingleEmoji(name),
+       let image = TwinSymbols.image(name, pointSize: 35, weight: .bold, color: iconColor ?? colors.accent, appearance: appearance, scale: scale) {
+      drawnIcon = (image.image, image.scale, CGRect(origin: .zero, size: image.size), true)
+    } else if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: iconColor ?? colors.accent, fontSize: 35, weight: .bold, size: 40, height: 40),
+                                             cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
+      drawnIcon = (drawn.image, scale, drawn.frame, false)
+    } else {
+      drawnIcon = nil
+    }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    drawIcon()
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    drawIcon()
   }
 
   @available(*, unavailable)
@@ -151,7 +193,6 @@ final class TwinWideDialog: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let scale = window?.backingScaleFactor ?? 2
     glass.frame = bounds
     outline.frame = bounds
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 17.5)
@@ -159,22 +200,23 @@ final class TwinWideDialog: NSView {
     let m = measure()
     var y: CGFloat = 35
     let x: CGFloat = 40
-    if let iconSpec {
+    if iconSpec != nil {
       let box = CGRect(x: x - 2, y: y + 10, width: 40, height: 40)
-      if case .symbol(let name) = iconSpec, !IconTextKind.isSingleEmoji(name),
-         let image = TwinSymbols.image(name, pointSize: 35, weight: .bold, color: iconColor ?? app.palette.accent, appearance: appearance, scale: scale) {
-        icon.contents = image.image
-        icon.contentsScale = image.scale
-        let s = image.size
+      icon.setAffineTransform(.identity)
+      if let drawn = drawnIcon, drawn.prime {
+        icon.contents = drawn.image
+        icon.contentsScale = drawn.scale
+        let s = drawn.frame.size
         let k = min(40 / s.width, 40 / s.height, 1)
         // Leading in its box, as SwiftUI's leading-aligned stack puts it.
         icon.frame = CGRect(x: box.minX, y: box.midY - s.height * k / 2, width: s.width * k, height: s.height * k)
-      } else if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: iconColor ?? app.palette.accent, fontSize: 35, weight: .bold, size: 40, height: 40),
-                                               cache: app.commandSystem?.imageCache, offline: false, appearance: appearance, scale: scale) {
+      } else if let drawn = drawnIcon {
         icon.contents = drawn.image
-        icon.contentsScale = scale
+        icon.contentsScale = drawn.scale
         icon.frame = drawn.frame.offsetBy(dx: box.minX, dy: box.minY)
       }
+      // Mirrored about its own middle (`scaleEffect(x: -1)`).
+      if iconFlipped { icon.setAffineTransform(CGAffineTransform(scaleX: -1, y: 1)) }
       y += 10 + 40
     }
     y += 12
@@ -216,7 +258,7 @@ extension TwinPromptCard.ActionButton {
   var naturalWidth: CGFloat {
     let label = TwinLabel(labelWithString: accessibilityLabel() ?? "")
     label.font = .systemFont(ofSize: 13, weight: .semibold)
-    return ceil(label.intrinsicContentSize.width - 4) + 30
+    return ceil(label.intrinsicContentSize.width - 4) + iconWidth + 30
   }
 }
 
