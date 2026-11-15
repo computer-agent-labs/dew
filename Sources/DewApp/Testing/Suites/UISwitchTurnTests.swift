@@ -19,10 +19,15 @@ extension UISuites {
       let b = try await ctx.workspace(d, "Switch turn B", tree: [("b", [])], urls: [try ctx.fixture("/nav/c.html")])
       let (aID, bID) = (a["a"], b["b"])
       let (aTab, bTab) = (try ctx.unwrap(UUID(uuidString: aID), "a id"), try ctx.unwrap(UUID(uuidString: bID), "b id"))
-      // Both pages have their browsers and a field that keeps the page's focus (and takes it back when it's focused).
+      // Both pages have their browsers and a field that keeps the page's focus (and takes it back when it's focused), and
+      // log every key the page gets, in the field or not.
       let field = """
         (() => { const i = document.getElementById('switchkey') || document.createElement('input'); i.id = 'switchkey';
-          document.body.prepend(i); i.value = ''; i.focus(); window.addEventListener('focus', () => i.focus()); return true })()
+          document.body.prepend(i); i.value = ''; i.focus(); window.addEventListener('focus', () => i.focus());
+          if (window.__switchKeys === undefined) {
+            window.__switchKeys = []; document.addEventListener('keydown', e => window.__switchKeys.push(e.key), true)
+          }
+          return true })()
         """
       // `ctx.workspace` makes its pages without picking one: selecting B gives it its active page (its first).
       await d.e2eSelectWorkspace(id: b.ws)
@@ -38,19 +43,33 @@ extension UISuites {
       @MainActor func value(_ browser: any BrowserHandle) async -> String {
         (try? await ctx.js(browser, "document.getElementById('switchkey').value"))?.string ?? ""
       }
+      /// Every key the page got so far.
+      @MainActor func keys(_ browser: any BrowserHandle) async -> String {
+        (try? await ctx.js(browser, "JSON.stringify(window.__switchKeys)"))?.string ?? ""
+      }
+      /// A field being typed in takes ⌘↓ and ⌘↑ (to its end and start): Esc leaves it first, as a person would, so the
+      /// switch reaches Dew (Dew moves the page's focus off the field; the page keeps the keyboard).
+      @MainActor func leaveField(_ label: String) async throws {
+        guard let tab = app.focusedTab, tab.liveState.isEditableFocused else { return }
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("\(label): Esc left the field", timeout: 4) { !tab.liveState.isEditableFocused }
+      }
       var inTurnMs: [Double] = [], afterCommitMs: [Double] = []
 
       for round in 1...3 {
         try await ctx.env.ensureForeground(w)
         if d.e2eCurrentWorkspaceID() != a.ws {
+          try await leaveField("round \(round): B")
+          await ctx.sleep(0.2)
           LagInput.pressNow(previous, in: w)
           try await ctx.waitUntil("round \(round): back on A", timeout: 3) { d.e2eCurrentWorkspaceID() == a.ws }
         }
         try await ctx.waitUntil("round \(round): A's field has the focus", timeout: 5) {
           app.focusedTab?.id == aTab && app.focusedTab?.liveState.isEditableFocused == true
         }
+        try await leaveField("round \(round): A")
         await ctx.sleep(0.4)   // past the 0.1 s bursts and the focus pass
-        let (aBefore, bBefore) = (await value(aBrowser), await value(bBrowser))
+        let (aBefore, bBefore) = (await keys(aBrowser), await value(bBrowser))
         let (notices, finishes) = (stat("extensions.workspaceDidChange").count, stat("switch.hideAfterCommit").count)
         let (syncMs, afterMs) = (stat("engine.syncVisibility").ms, stat("engine.syncVisibility.afterCommit").ms)
         // What the engine has on screen at the end of the switch's pass (after the commit and its after-commit observers).
@@ -80,7 +99,7 @@ extension UISuites {
         // The extensions hear of the switch once (the root's own refresh of the same switch doesn't tell them again).
         await ctx.sleep(0.3)
         ctx.expectEqual(stat("extensions.workspaceDidChange").count - notices, 1, "round \(round): one workspace-change notice")
-        ctx.expectEqual(await value(aBrowser), aBefore, "round \(round): the key typed with ⌘↓ didn't reach the page left behind")
+        ctx.expectEqual(await keys(aBrowser), aBefore, "round \(round): the key typed with ⌘↓ didn't reach the page left behind")
         let hidden = await ctx.poll(timeout: 1) {
           ((try? await ctx.js(aBrowser, "document.visibilityState"))?.string ?? "") == "hidden"
         }
@@ -95,7 +114,7 @@ extension UISuites {
         E2EInput.pressNow(.character("u")!, in: w)
         let typed = await ctx.poll(timeout: 2) { await value(bBrowser) == bNow + "u" }
         ctx.expect(typed, "round \(round): the first key typed after the switch reaches B's field")
-        ctx.expectEqual(await value(aBrowser), aBefore, "round \(round): and not A's")
+        ctx.expectEqual(await keys(aBrowser), aBefore, "round \(round): and not A's page")
 
         inTurnMs.append(stat("engine.syncVisibility").ms - syncMs)
         afterCommitMs.append(stat("engine.syncVisibility.afterCommit").ms - afterMs)
