@@ -1121,6 +1121,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: A page shown on a switch is framed before it joins its pane (UIPaneAttachTests.swift)
       addPaneAttachTests(s)
 
+      // MARK: The band crossfades only a colour change that can be seen (UIBandFadeTests.swift)
+      addBandFadeTests(s)
+
       // MARK: ⌃⌘F pressed again while the window leaves full screen (UIWindowFullScreenTests.swift)
       addWindowFullScreenTests(s)
 
@@ -1135,6 +1138,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Toasts drawn in their own layer; a download's toast at most 4 updates a second (UIToastLayerTests.swift)
       addToastLayerTests(s)
+
+      // MARK: The shell's animations on the parts they move, not the whole root (UIRootAnimationScopeTests.swift)
+      addRootAnimationScopeTests(s)
 
       // MARK: macOS puts the one-time code bubble under the caret (UIAutofillAnchorTests.swift)
       addAutofillAnchorTests(s)

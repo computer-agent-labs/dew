@@ -580,13 +580,23 @@ final class TwinRootView: NSView {
       self.prepareSideView()
       self.needsLayout = true
     })
-    // The not-key dim, faded in and out (RootView's `animationWrapper(.easeInOut(duration: 0.2), value: isKeyWindow)`);
-    // the command modal layer's presence.
+    // The not-key dim, faded in and out on the 0.2 s curve (`KeyWindowDim` + `keyWindowFade`); the custom
+    // stoplights (`TwinTrafficLights`) and the toast layer (`TwinToasts`) fade on the same curve themselves. Nothing
+    // else in the root re-runs on a key change: the shell's state doesn't read it, so no root layout either.
+    // `AppState.rootAnimationsWhole` (`DEW_ROOT_ANIMATIONS_WHOLE=1`, or `DEW_TOASTS_IN_ROOT=1` and the switches below
+    // it): the old whole-root way, where a key change re-rendered the root: the root reads its state again and lays
+    // the shell out once more, as RootView's body did.
     keyDim.layer?.opacity = app.isKeyWindow ? 0 : 1
-    observations.append(TwinObservation(read: { _ = app.isKeyWindow }, changed: { [weak self] _ in
+    observations.append(TwinObservation(value: { app.isKeyWindow }, changed: { [weak self] _ in
       guard let self else { return }
       TwinLayerMotion.set(self.keyDim.layer!, "opacity", to: app.isKeyWindow ? 0 : 1,
                           animation: AnimationPolicy.app(.easeInOut(duration: 0.2)))
+      if AppState.rootAnimationsWhole {
+        RootView.noteBody()
+        self.state = ShellState(app)
+        self.nextMotion = AnimationPolicy.app(.easeInOut(duration: 0.2))
+        self.needsLayout = true
+      }
     }))
     // Signed in or out, setting up, the active window, the command system: what's in the shell's place and over it.
     observations.append(TwinObservation(value: { Presence(app) }, changed: { [weak self] _ in

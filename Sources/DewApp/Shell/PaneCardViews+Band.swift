@@ -13,6 +13,11 @@ final class ToolbarBandFillView: NSView {
   }
 
   static let fadeDuration: CFTimeInterval = 0.2
+  /// `DEW_BAND_FADE_EVERY_SAMPLE=1` (read once at launch): every new colour fades, however small (the old way). Kill
+  /// switch for `ToolbarBandFade`'s small-change step. Also on with `DEW_PANE_TOP_SEED_ALWAYS=1` (and so with
+  /// `DEW_PANE_ATTACH_OLD=1`): the page-host lane's ladder, this change is only run on top of those.
+  static let fadesEverySample = ProcessInfo.processInfo.environment["DEW_BAND_FADE_EVERY_SAMPLE"] == "1"
+    || BrowserContainerView.seedsTopAlways
   private var look: Look?
   /// `ToolbarBandFill.pageID` as of the last update.
   var pageID: UUID?
@@ -104,6 +109,25 @@ final class ToolbarBandFillView: NSView {
     }
     guard new != look, let host = layer else { return }
     let previous = look
+    // A colour change on the same page that no one can see, its controls unchanged: no crossfade (`ToolbarBandFade`).
+    // Measured against the colour shown, so small changes in a row still fade once they add up to a visible one.
+    if fade, let previous, let top, previous.tint != new.tint, keepsControls(previous.tint, new.tint) {
+      let distance = bandLook(previous.tint).flatMap { a in bandLook(new.tint).map { ToolbarBandFade.distance(a, $0) } }
+        ?? .infinity
+      let step = ToolbarBandFade.step(distance: distance, everySample: Self.fadesEverySample)
+      if step != .fade {
+        ShellPerfCounters.band(step, page: pageID)
+        // Left as drawn only while the band's span is the same (else the span moves at once, as before), and only between a
+        // page's own colours: a palette colour (the title-bar cover, the frame) is redrawn per appearance, so a change to or
+        // from one is taken.
+        if step == .snap || previous.start != new.start || previous.end != new.end || previous.tint.appearance == nil
+            || new.tint.appearance == nil {
+          look = new
+          configure(top, new)
+        }
+        return
+      }
+    }
     look = new
     let fill = CAGradientLayer()
     CATransaction.begin()
@@ -116,11 +140,11 @@ final class ToolbarBandFillView: NSView {
     // A new page in the pane, or only the gradient's span moved (a resize): at once. Also when the band turns from light to
     // dark or back, or its ink changes (`ToolbarInk.strong`): the controls on it change at once, and over the old fill
     // they'd be light on light (or dark on dark, or faint) for the whole fade.
-    guard fade, let previous, previous.tint != new.tint, resolvedDark(previous.tint) == resolvedDark(new.tint),
-          previous.tint.ink?.strong == new.tint.ink?.strong else {
+    guard fade, let previous, previous.tint != new.tint, keepsControls(previous.tint, new.tint) else {
       removeLayers(under: fill)
       return
     }
+    ShellPerfCounters.band(.fade, page: pageID)
     CATransaction.begin()
     CATransaction.setCompletionBlock { [weak self, weak fill] in
       guard let self, let fill, fill.superlayer != nil else { return }
@@ -133,6 +157,21 @@ final class ToolbarBandFillView: NSView {
     animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     fill.add(animation, forKey: "fadeIn")
     CATransaction.commit()
+  }
+
+  /// The controls on the band look the same on both: the same appearance and ink (a fade keeps them over both fills).
+  private func keepsControls(_ a: PaneToolbarTint, _ b: PaneToolbarTint) -> Bool {
+    resolvedDark(a) == resolvedDark(b) && a.ink?.strong == b.ink?.strong
+  }
+
+  /// The band's colours as `configure` draws them: the page's look, or the one colour of a palette band (resolved in this
+  /// view's appearance, as `configure` does); none when it's clear (New Page): such a change is never a small one.
+  /// (Today's PR also returns none for a tint with a SwiftUI `gradient` and no `appearance`; it sets `gradient` only with a
+  /// `.gradient` appearance, returned above, and the twin's tint has no `gradient`, so that line isn't here.)
+  private func bandLook(_ tint: PaneToolbarTint) -> ToolbarAppearance? {
+    if tint.overBackdrop { return nil }
+    if let appearance = tint.appearance { return appearance }
+    return .solid(tint.color.srgbRGBA(for: effectiveAppearance))
   }
 
   /// The band's controls are on a dark appearance (the tint's, else the window's).
@@ -155,8 +194,9 @@ final class ToolbarBandFillView: NSView {
     fill.endPoint = CGPoint(x: look.end, y: 0.5)
     if let appearance = look.tint.appearance, case .gradient = appearance {
       // Sampled densely from the encoded-sRGB interpolation (the page's CSS one), whatever space Core Animation mixes in.
-      let count = 33
-      fill.colors = (0..<count).map { appearance.color(at: Double($0) / Double(count - 1)).cgColor }
+      // The points `ToolbarBandFade` compares two looks at.
+      let count = ToolbarBandFade.samplePoints
+      fill.colors = ToolbarBandFade.samples(appearance).map(\.cgColor)
       fill.locations = (0..<count).map { NSNumber(value: Double($0) / Double(count - 1)) }
     } else {
       var cg = CGColor(gray: 1, alpha: 1)
