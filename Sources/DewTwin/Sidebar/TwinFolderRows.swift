@@ -1010,7 +1010,9 @@ class TwinTabActionButton: NSView {
   /// It took or lost keyboard focus.
   var onKeyboardFocus: ((Bool) -> Void)?
 
-  override var acceptsFirstResponder: Bool { keyboardFocusable && isEnabled && NSApp.isFullKeyboardAccessEnabled }
+  override var acceptsFirstResponder: Bool {
+    keyboardFocusable && isEnabled && NSApp.isFullKeyboardAccessEnabled && !TwinSidebar.isParked(self)
+  }
   override var canBecomeKeyView: Bool { acceptsFirstResponder && TwinAccessibility.isDrawn(self) }
   override var focusRingMaskBounds: NSRect { bounds }
   override func drawFocusRingMask() {

@@ -59,6 +59,38 @@ final class TwinSidebar: NSView {
   private var layoutMotion: Animation?
   /// On screen (not hidden past the window's edge).
   var isShownOnScreen: Bool { wasShown }
+  /// `.disabled(parked && !shown)`: 0.6 s after it slid away (`.fastSnap`, or `.slowSmooth` with focus mode) its controls
+  /// leave the keyboard loop (`TwinSidebar.isParked(_:)`), and the keyboard focus leaves them.
+  private(set) var isParked = false
+  private var parkWork: DispatchWorkItem?
+
+  /// Whether `view` is in a sidebar parked past the window's edge (no keyboard focus for it).
+  static func isParked(_ view: NSView) -> Bool {
+    var next = view.superview
+    while let ancestor = next {
+      if let sidebar = ancestor as? TwinSidebar { return sidebar.isParked }
+      next = ancestor.superview
+    }
+    return false
+  }
+
+  private func setParked(_ parked: Bool) {
+    parkWork?.cancel()
+    parkWork = nil
+    guard parked else {
+      isParked = false
+      return
+    }
+    let work = DispatchWorkItem { [weak self] in
+      guard let self, !self.wasShown else { return }
+      self.isParked = true
+      if let window = self.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: self) {
+        window.makeFirstResponder(nil)
+      }
+    }
+    parkWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
+  }
   private var hoverArea: NSTrackingArea?
   /// How far a hidden panel goes past the window's edge (`FloatingSidebarShadow.reach`).
   static let shadowReach: CGFloat = 48
@@ -327,6 +359,7 @@ final class TwinSidebar: NSView {
     accessibilityShown = shown
     // `onChange(of: shown)`.
     if wasShown != shown {
+      setParked(!shown)
       if !shown {
         // `place` runs in the window's layout: what hiding changes runs just after it (`onChange(of: shown)`), so nothing
         // it reads joins that layout's tracking.

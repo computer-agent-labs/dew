@@ -465,7 +465,7 @@ final class TwinNowPlayingCard: NSView {
 
     /// It took or lost the keyboard focus (`.focused($focus, equals: "open")`).
     var onKeyboardFocus: ((Bool) -> Void)?
-    override var acceptsFirstResponder: Bool { !isOff && NSApp.isFullKeyboardAccessEnabled }
+    override var acceptsFirstResponder: Bool { !isOff && NSApp.isFullKeyboardAccessEnabled && !TwinSidebar.isParked(self) }
     override var canBecomeKeyView: Bool { acceptsFirstResponder }
     override var focusRingMaskBounds: NSRect { bounds }
     override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill() }

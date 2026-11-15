@@ -358,7 +358,7 @@ final class TwinWorkspaceRowTitle: NSView {
 
   // MARK: Keyboard (the workspaces button is a Button: Full Keyboard Access tabs to it, Space presses it)
 
-  override var acceptsFirstResponder: Bool { NSApp.isFullKeyboardAccessEnabled }
+  override var acceptsFirstResponder: Bool { NSApp.isFullKeyboardAccessEnabled && !TwinSidebar.isParked(self) }
   override var canBecomeKeyView: Bool { NSApp.isFullKeyboardAccessEnabled }
   override var focusRingMaskBounds: NSRect { switcherFrame }
   override func drawFocusRingMask() {
