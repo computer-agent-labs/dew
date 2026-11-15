@@ -355,9 +355,8 @@ struct CommandModalContent: View {
                            // The Lazy Search glass from macOS 26 (2026-10-29).
                            surface: LiquidGlass.isAvailable ? AnyView(PanelGlass(cornerRadius: SettingsMetrics.sheetRadius, rimInset: 1)) : nil,
                            // Theme's cards show the setup's pictures of each look, on its example app (2026-10-30).
-                           lookThumbnail: { look, width in
-                             AnyView(SetupLookThumbnail(look: look, spec: .example, magicTint: SetupLookThumbnail.defaultMagicTint, width: width))
-                           },
+                           // Drawn once each and shown as stills (`SettingsLookPicture`).
+                           lookThumbnail: { look, width in AnyView(SettingsLookPicture(look: look, width: width)) },
                            appIcons: AppIconController.shared.choices)
 
     case .preferencesList:
