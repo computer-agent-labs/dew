@@ -98,7 +98,9 @@ final class LazySearchMoreCurrenciesTests: XCTestCase {
     XCTAssertEqual(answer("100 dirhams in usd", "en_AE")?.value, "$27.23", "an Emirati Mac's dirhams are AED")
     XCTAssertEqual(answer("100 dirhams in usd", "fr_MA")?.value, "10,08 $US", "a Moroccan Mac's are MAD")
     XCTAssertNil(answer("100 riyals in usd"), "Saudi, Qatari, Omani, Yemeni, Iranian: none on a US Mac")
-    XCTAssertEqual(answer("100 riyals in usd", "en_SA")?.value, "$26.67", "a Saudi Mac's riyals are SAR")
+    // The amount, not en_SA's punctuation, which differs by macOS: "$26.67" here, "\u{200E}$ 26.67" on a test Mac.
+    XCTAssertEqual(answer("100 riyals in usd", "en_SA")?.value.filter { $0.isNumber || $0 == "." }, "26.67",
+                   "a Saudi Mac's riyals are SAR")
     XCTAssertEqual(answer("1000 rupees in usd", "en_PK")?.value, "US$3.59", "a Pakistani Mac's rupees are PKR")
     XCTAssertEqual(answer("1000 nt$ in usd")?.value, "$31.25")
     XCTAssertEqual(answer("$10000 in usd", "es_AR")?.question.hasPrefix("10.000 ARS · rates from "), true, "an Argentinian Mac's $")
