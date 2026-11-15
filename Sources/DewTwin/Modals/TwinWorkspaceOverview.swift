@@ -338,7 +338,8 @@ final class TwinWorkspaceOverview: NSView {
     let midY: CGFloat = 18 + 38 / 2
     let ts = title.intrinsicContentSize
     var titleX = inset
-    if let image = TwinSymbols.image("square.grid.2x2.fill", pointSize: 15, weight: .bold, color: palette.accent, appearance: appearance, scale: scale) {
+    // The box its button in the sidebar opens (`ClutterBoxGlyph`), standing still (`DewSymbol.clutterBox`).
+    if let image = TwinSymbols.image(DewSymbol.clutterBox.rawValue, pointSize: 15, weight: .bold, color: palette.accent, appearance: appearance, scale: scale) {
       titleIcon.contents = image.image
       titleIcon.contentsScale = image.scale
       titleIcon.frame = CGRect(x: inset, y: midY - image.size.height / 2, width: image.size.width, height: image.size.height)
