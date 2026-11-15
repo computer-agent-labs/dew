@@ -8,7 +8,7 @@ extension UISuites {
   func addSidebarClassicSwitchTests(_ s: E2ESuite) {
     s.test("sidebar: Classic sidebar flipped 3 times each way with 60 pages keeps the rows both sidebars have, and every flip shows the right rows",
            requires: [.shellDriver, .fixtures]) { ctx in
-      let (d, _) = try await ctx.shell()
+      let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let was = app.preferences.lockedSectionForTests
       ctx.onCleanup {
@@ -30,6 +30,11 @@ extension UISuites {
       }
       await ctx.sleep(0.3)   // past the list's tidy-up after a change
       ctx.expectEqual(list.rowsMismatchFreshReading(), [], "with the Locked section: the right rows")
+      // A kept cell draws the sidebar it's in: the first locked page's lock shows without the pointer under Classic
+      // sidebar, and only with it in the Locked section (`TabRowView.showsLock`). The pointer stays off the list.
+      let firstLocked = try ctx.unwrap(t.order.first, "first page")
+      let lockID = "tabRow.lock.\(firstLocked)"
+      await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)
 
       let keeps0 = SidebarCellCounters.classicSwitchKeeps, reloads0 = SidebarCellCounters.classicSwitchReloads
       let made0 = SidebarCellCounters.cellsMade, configures0 = SidebarCellCounters.configures
@@ -45,6 +50,8 @@ extension UISuites {
           ctx.expectEqual(list.rowsMismatchFreshReading(), [], "round \(round), \(mode): the right rows at once")
           await ctx.sleep(0.3)
           ctx.expectEqual(list.rowsMismatchFreshReading(), [], "round \(round), \(mode): still the right rows")
+          try await ctx.waitUntil("round \(round), \(mode): the locked page's lock \(locked ? "only on hover" : "shows")",
+                                  timeout: 2) { (E2EViewFrames.visibleFrame(lockID, in: w) != nil) == !locked }
           if !locked {
             ctx.expect(!list.rows.contains { $0.debugID == "actions" }, "round \(round), \(mode): no hairline row")
           } else {
