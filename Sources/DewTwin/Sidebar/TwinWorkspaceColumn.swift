@@ -137,6 +137,9 @@ final class TwinWorkspaceColumn: NSView {
   /// The tiles' order last laid out: a change (a dragged tile making room) moves them over 0.1 s.
   private var lastOrder: [UUID] = []
 
+  /// A tile's left in the column: the ScrollView's −3 (the column is 3 pt wider each side) and the button's 3 padding.
+  static let tileInset: CGFloat = 6
+
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
@@ -172,7 +175,7 @@ final class TwinWorkspaceColumn: NSView {
       if tile.superview !== container { container.addSubview(tile) }
       // A new tile comes in at its place, fading in (ForEach's insertion under the column's 0.1 s), not grown from its zero
       // frame.
-      TwinLayerMotion.set(tile, frame: CGRect(x: 3, y: y, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize),
+      TwinLayerMotion.set(tile, frame: CGRect(x: Self.tileInset, y: y, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize),
                           animation: isNew ? nil : motion)
       if isNew, let motion, let layer = tile.layer {
         layer.opacity = 0
@@ -181,18 +184,18 @@ final class TwinWorkspaceColumn: NSView {
       if tile.number != number { tile.number = number; tile.needsLayout = true }
       tile.isPlaceholder = shown.dragging == id
     }
-    // Each tile has 3 pt of padding around its 38 pt (the 44 pt pitch); the column starts 3 pt up, so the first tile is 3 pt
-    // into it (at 0 every tile and the "+" sat 3 pt above today's).
+    // Each tile has 3 pt of padding around its 38 pt (the 44 pt pitch); the scrolling VStack's −3 cancels the first one's,
+    // so the first tile's top is the column's (the visible part's top: `workspaceListViewport`, which tests centre on).
     var y: CGFloat = 0
     for (index, id) in order.enumerated() {
-      place(id, special: false, y: y + 3, number: shown.numbers && index < 9 ? index + 1 : nil)
+      place(id, special: false, y: y, number: shown.numbers && index < 9 ? index + 1 : nil)
       y += Metrics.workspaceTilePitch
     }
     // NewWorkspaceButton: 1 pt above and below its 3 pt padding; always there (no quick workspace
     // stands for it any more).
     do {
       plus.isHidden = false
-      TwinLayerMotion.set(plus, frame: CGRect(x: 3, y: y + 3 + 1, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize),
+      TwinLayerMotion.set(plus, frame: CGRect(x: Self.tileInset, y: y + 1, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize),
                           animation: motion)
       // `hasWorkspaces: !regular.isEmpty`, before the drag projects it; `.pulsing(pulse && sidebarShown)`: only while the
       // sidebar shows.
@@ -201,13 +204,14 @@ final class TwinWorkspaceColumn: NSView {
                                        highlighted: shown.plusLit, sidebarDragging: shown.sidebarDragging))
     }
     // The scrolling part: from the top to the special tiles (7 pt over the bottom), as tall as its tiles or the room.
-    let contentHeight = plus.isHidden ? y : y + 3 + 1 + Metrics.workspaceTileSize + 3 + 1
+    // (The VStack's −3 top and bottom: its last tile's bottom padding is past its end.)
+    let contentHeight = plus.isHidden ? max(0, y - 6) : y + 1 + Metrics.workspaceTileSize + 1
     // The pinned part: the special tiles, then All workspaces, each in the 44 pt pitch.
     let room = max(0, bounds.height - 7 - CGFloat(shown.special.count + 1) * Metrics.workspaceTilePitch)
     scroll.frame = CGRect(x: 0, y: 0, width: bounds.width, height: room)
     column.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(contentHeight, room))
     var bottom = bounds.height - 7 - Metrics.workspaceTilePitch
-    allWorkspaces.frame = CGRect(x: 3, y: bottom + 3, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)
+    allWorkspaces.frame = CGRect(x: Self.tileInset, y: bottom + 3, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)
     for id in shown.special.reversed() {
       bottom -= Metrics.workspaceTilePitch
       place(id, special: true, y: bottom + 3)

@@ -503,8 +503,15 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
   func update(anchor: NSView, workspace: Workspace?, sidebarShown: Bool) {
     let shows = workspace.map { $0.liveState.editingAttribute != nil } == true && sidebarShown && anchor.window != nil
     if shows, let workspace {
-      if let settings, settings.workspace === workspace, let popover {
+      if let settings, settings.workspace === workspace, let popover, popover.isShown {
         popover.contentSize = settings.fittingSize
+        return
+      }
+      // The sidebar shown again (`sidebarShown`) is placed after this, from past the window's left edge: the popover opens
+      // once the title is in the window's bounds (SwiftUI's presents it with the title on screen). NSPopover shows nothing
+      // beside a view out there, and the settings never opened.
+      guard Self.inWindow(anchor) else {
+        openWhenPlaced(anchor: anchor, workspace: workspace)
         return
       }
       close()
@@ -536,7 +543,40 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
     }
   }
 
+  /// The anchor's frame in its window reaches into the window's content (not parked past its left edge).
+  private static func inWindow(_ anchor: NSView) -> Bool {
+    guard let content = anchor.window?.contentView, !anchor.isHiddenOrHasHiddenAncestor else { return false }
+    let rect = anchor.convert(anchor.bounds, to: nil)
+    return rect.maxX > 0 && rect.intersects(content.convert(content.bounds, to: nil))
+  }
+
+  /// A retry pending for a title not yet placed (`update`), and how many turns it has left.
+  private var placeRetry: Int?
+
+  /// Asks again on the next turns, while the title is still being placed (about a second at most: a slide in is 0.3 s).
+  private func openWhenPlaced(anchor: NSView, workspace: Workspace) {
+    guard placeRetry == nil else { return }
+    placeRetry = 20
+    func retry() {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self, weak anchor, weak workspace] in
+        MainActor.assumeIsolated {
+          guard let self, let left = self.placeRetry else { return }
+          guard let anchor, let workspace, left > 0 else { self.placeRetry = nil; return }
+          if Self.inWindow(anchor) {
+            self.placeRetry = nil
+            self.update(anchor: anchor, workspace: workspace, sidebarShown: self.app.layout.sidebarVisible)
+          } else {
+            self.placeRetry = left - 1
+            retry()
+          }
+        }
+      }
+    }
+    retry()
+  }
+
   private func close() {
+    placeRetry = nil
     guard let popover else { return }
     self.popover = nil
     settings?.popoverClosed()

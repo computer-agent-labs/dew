@@ -43,6 +43,8 @@ final class TwinFolderRow: NSView {
   private let more = TwinTabActionButton(symbol: "ellipsis", rotation: -.pi / 2)
   private let doneButton = TwinTabActionButton(symbol: "checkmark")
   private var renameField: SidebarNSTextField?
+  /// Its field going while the rename goes on (the row hidden): that end of editing renames nothing.
+  private var droppingField = false
   private var renameText = ""
   private let save = TwinRenameButton()
   private var doneTip: TwinToolTip?
@@ -150,6 +152,19 @@ final class TwinFolderRow: NSView {
       needsLayout = true
     }
   }
+
+  /// Hidden (kept for reuse) or shown again: the rename's field goes or comes (`syncRename`).
+  override func viewDidHide() {
+    super.viewDidHide()
+    syncRename()
+  }
+
+  override func viewDidUnhide() {
+    super.viewDidUnhide()
+    syncRename()
+    needsLayout = true
+  }
+
 
   /// The ✓ hovered: its tooltip, not the peek (`FolderPeek.restedRow`), and the name struck through.
   private func setHoveringDone(_ on: Bool) {
@@ -430,14 +445,22 @@ final class TwinFolderRow: NSView {
     field.frame = CGRect(x: x - 2, y: midY - 8, width: max(0, width - saveSize.width - Metrics.tabPadding + 2), height: 16)
   }
 
-  /// The rename started or ended (`shown.renaming`): its field comes, from the folder's own name, or goes.
+  /// The rename started or ended (`shown.renaming`): its field comes, from the folder's own name, or goes. Only on a row
+  /// on screen: a row the table keeps hidden for reuse, still showing this folder, made a second field, which could take
+  /// the keys (and was the first one a search of the window found); hidden, its field goes without ending the rename.
   private func syncRename() {
-    guard shown.renaming else {
-      renameField?.removeFromSuperview()
+    guard shown.renaming, window != nil, !isHiddenOrHasHiddenAncestor else {
+      if let field = renameField {
+        droppingField = shown.renaming
+        TwinRenameFocus.release(field)
+        field.removeFromSuperview()
+        droppingField = false
+      }
       renameField = nil
       return
     }
     guard renameField == nil else { return }
+    TwinRenameFocus.dropLeftoverEditor(in: window)
     let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 13, weight: .semibold), autoFocus: true, accent: app.palette.accent)
     field.endsOnClickAway = true
     field.drawsBackground = false
@@ -845,7 +868,8 @@ extension TwinFolderRow: NSTextFieldDelegate {
 
   /// A click away keeps what was typed, as Return does.
   func controlTextDidEndEditing(_ notification: Notification) {
-    guard app.sidebar.renamingFolderItemID == folder.id else { return }
+    guard app.sidebar.renamingFolderItemID == folder.id, !droppingField,
+          (notification.object as AnyObject?) === renameField else { return }
     app.actions.renameFolder(folder, as: renameText)
     app.sidebar.renamingFolderItemID = nil
   }

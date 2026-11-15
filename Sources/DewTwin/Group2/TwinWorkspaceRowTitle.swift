@@ -33,6 +33,8 @@ final class TwinWorkspaceRowTitle: NSView {
   /// A click on the ⋯ while the popover is open closes it (the popover's own outside-click close comes first).
   private var closedAt: Date?
   private var shownSettings: Bool?
+  /// Each show or hide of the ⋯: a fade-out's end hides it only if nothing showed it since.
+  private var moreFadeGeneration = 0
   private var shownFill: Bool?
   private var mouseDownInSwitcher = false
   /// The workspace's pinned extensions (group 3's), at most three beside the whole name.
@@ -230,10 +232,24 @@ final class TwinWorkspaceRowTitle: NSView {
     if shownSettings != showsMore {
       let animated = shownSettings != nil
       shownSettings = showsMore
-      // `.transition(.opacity.combined(with: .offset(x: 6)))`.
+      // `.transition(.opacity.combined(with: .offset(x: 6)))`: today's `if settingsShown` takes the ⋯ (and its
+      // `workspaceRow.settings` frame) away once it has faded out; shown again, it's there at once.
+      moreFadeGeneration += 1
+      let generation = moreFadeGeneration
+      if showsMore { more.isHidden = false }
+      CATransaction.begin()
+      if !showsMore {
+        CATransaction.setCompletionBlock { [weak self] in
+          MainActor.assumeIsolated {
+            guard let self, self.moreFadeGeneration == generation, self.shownSettings == false else { return }
+            self.more.isHidden = true
+          }
+        }
+      }
       TwinLayerMotion.set(more.layer!, "opacity", to: showsMore ? 1 : 0, animation: animated ? motion : nil)
       TwinLayerMotion.replace(more.layer!, "transform", to: NSValue(caTransform3D: showsMore ? CATransform3DIdentity : CATransform3DMakeTranslation(6, 0, 0)),
                               animation: animated ? motion : nil)
+      CATransaction.commit()
       more.isEnabledButton = showsMore
     }
     // The pinned extensions before the ⋯ (moving over for it), as many as fit beside the whole name, at most three; the ⋯'s
