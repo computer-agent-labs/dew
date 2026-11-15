@@ -29,8 +29,7 @@ struct SettingsLookPicture: View {
       SettingsLookPictures.liveThumbnail(look, width: width)
     } else {
       let key = SettingsLookPictures.Key(look: look, width: width, dark: colorScheme == .dark, scale: displayScale,
-                                         custom: look == .custom ? (palette?.customTheme ?? .default) : nil,
-                                         lockedSection: LockedSection.isEnabled)
+                                         custom: look == .custom ? (palette?.customTheme ?? .default) : nil)
       let _ = drawn
       if let stills = SettingsLookPictures.stills(for: key) {
         SettingsLookPictures.liveThumbnail(look, width: width, stills: stills)
@@ -59,11 +58,9 @@ struct SettingsLookPicture: View {
     var scale: CGFloat
     /// Custom's theme (its colours, gradient, grain, appearance); nil for the other looks.
     var custom: CustomTheme?
-    /// `SetupPreviewSpec.example` lists New Page in another place with the Locked section on.
-    var lockedSection: Bool
   }
 
-  /// Each look's windows (`SetupLookThumbnail.faces`), drawn without their shadow.
+  /// Each look's windows' app (`SetupLookThumbnail.faces`, `.app`); their frame, edge and shadow are drawn live.
   private static var cache: [Key: [NSImage]] = [:]
   /// Pictures drawn, and their main-thread time (tests, the perf harness).
   static private(set) var draws = 0
@@ -80,7 +77,7 @@ struct SettingsLookPicture: View {
       .accessibilityHidden(stills != nil)
   }
 
-  /// Draws `key`'s windows into the cache, each without its shadow (the card draws that). The live copy reads the
+  /// Draws `key`'s windows' app into the cache (the card draws their frame, edge and shadow). The live copy reads the
   /// window's colour scheme and the palette (Custom's theme); the image renderer has neither of its own, so both are
   /// passed.
   static func draw(_ key: Key, palette: Palette?) {
@@ -92,11 +89,12 @@ struct SettingsLookPicture: View {
                                          magicTint: SetupLookThumbnail.defaultMagicTint)
     var images: [NSImage] = []
     for face in faces {
-      let content = SetupLookThumbnail.face(face, spec: .example, width: key.width)
+      let content = SetupLookThumbnail.app(face, spec: .example, width: key.width)
         .environment(\.colorScheme, key.dark ? .dark : .light)
         .environment(palette)
       let renderer = ImageRenderer(content: content)
-      renderer.scale = key.scale
+      // The app at full size, drawn at the picture's pixel scale: its words and icons at their small size, as live.
+      renderer.scale = key.scale * SetupLookThumbnail.appScale(width: key.width)
       renderer.isOpaque = false
       guard let image = renderer.nsImage else { return }
       images.append(image)
