@@ -1134,6 +1134,9 @@ final class TwinBreadcrumb: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+  /// Today's `TitleBarPill` lays the title's click area (the whole centre zone) over the breadcrumb, so a click on the
+  /// workspace name edits the address; the breadcrumb's own button never gets one. The click falls to the pill.
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
