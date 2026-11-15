@@ -1112,6 +1112,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Leaving focus mode resizes the page with its card (UIFocusModeResizeTests.swift)
       addFocusModeResizeTests(s)
 
+      // MARK: A page shown on a switch is framed before it joins its pane (UIPaneAttachTests.swift)
+      addPaneAttachTests(s)
+
       // MARK: ⌃⌘F pressed again while the window leaves full screen (UIWindowFullScreenTests.swift)
       addWindowFullScreenTests(s)
 
