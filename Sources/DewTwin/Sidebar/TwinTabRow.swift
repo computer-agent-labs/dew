@@ -316,8 +316,8 @@ final class TwinTabRow: NSView {
     }
   }
 
-  /// The actions at the pill's end (each a 25 pt box, sliding in 10 pt and fading on an interactive spring). Returns
-  /// the room they take.
+  /// The actions at the pill's end (each a 25 pt box: ⋯, the lock and ✓ sliding in 10 pt and fading on an interactive
+  /// spring, the speaker and the mini-window button growing in, `scale(_:in:animation:)`). Returns the room they take.
   private func layoutActions(pillRect: CGRect) -> CGFloat {
     let shown = self.shown
     let renaming = shown.renaming
@@ -337,6 +337,12 @@ final class TwinTabRow: NSView {
     let width = CGFloat(items.filter(\.1).count) * Metrics.leftIconWidth
     var x = pillRect.maxX - Metrics.tabPadding - width
     let motion = AnimationPolicy.app(.interactiveSpring())
+    // The actions' `.animationWrapper(.interactiveSpring(), value: showsLock)`: the speaker's and the mini-window
+    // button's `.transition(.scale)` runs only when it changes with the lock coming or going; their own changes (the page
+    // starts or stops sound, pops out or back) are at once, as nothing animates them today.
+    let lockShows = showsLock
+    let lockChanged = laidOutShowsLock != nil && laidOutShowsLock != lockShows
+    laidOutShowsLock = lockShows
     for (button, shown) in items {
       let id = ObjectIdentifier(button)
       let was = shownActions[id]
@@ -350,9 +356,14 @@ final class TwinTabRow: NSView {
         actionHides[id]?.cancel()
         actionHides[id] = nil
         button.isHidden = false
-        let animation = was == nil ? nil : motion
-        TwinLayerMotion.set(button.layer!, "opacity", to: shown ? 1 : 0, animation: animation)
-        TwinLayerMotion.replace(button.layer!, "transform.translation.x", to: shown ? 0 : 10, animation: animation)
+        var animation = was == nil ? nil : motion
+        if button === audioButton || button === miniButton {
+          if !lockChanged { animation = nil }
+          scale(button, in: shown, animation: animation)
+        } else {
+          TwinLayerMotion.set(button.layer!, "opacity", to: shown ? 1 : 0, animation: animation)
+          TwinLayerMotion.replace(button.layer!, "transform.translation.x", to: shown ? 0 : 10, animation: animation)
+        }
         if !shown {
           // Gone once faded, as SwiftUI removes it after its transition.
           let hide = DispatchWorkItem { [weak self, weak button] in
@@ -371,6 +382,23 @@ final class TwinTabRow: NSView {
       TwinLayerMotion.set(lockButton.layer!, "opacity", to: lockOpacity, animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
     }
     return width
+  }
+
+  /// The lock's showing at the last layout (`showsLock`, the actions' animation key).
+  private var laidOutShowsLock: Bool?
+
+  /// `.transition(.scale)`: in from nothing to its size about its middle, out back to nothing (it hides once that has run),
+  /// with no fade; at once without an animation.
+  private func scale(_ button: NSView, in shows: Bool, animation: Animation?) {
+    guard let layer = button.layer else { return }
+    let s: CGFloat = shows ? 1 : 0.001
+    // About the box's middle, whatever the layer's anchor (a view's is its corner).
+    let dx = (1 - s) * (0.5 - layer.anchorPoint.x) * layer.bounds.width
+    let dy = (1 - s) * (0.5 - layer.anchorPoint.y) * layer.bounds.height
+    TwinLayerMotion.set(layer, "opacity", to: shows || animation != nil ? 1 : 0, animation: nil)
+    TwinLayerMotion.replace(layer, "transform.scale", to: s, animation: animation)
+    TwinLayerMotion.replace(layer, "transform.translation.x", to: dx, animation: animation)
+    TwinLayerMotion.replace(layer, "transform.translation.y", to: dy, animation: animation)
   }
 
   /// `press(_:)`: down at once (easeOut 0.06), up on release once it has been down `minPress` (spring 0.22, 0.82): the
@@ -447,6 +475,7 @@ final class TwinTabRow: NSView {
   /// What the row last drew, which its next layout animates from: gone, so the next one is drawn as it is, at once.
   private func forgetShownState() {
     laidOutDepth = nil
+    laidOutShowsLock = nil
     dotsHide?.cancel()
     dotsHide = nil
     shownActions = [:]
