@@ -396,6 +396,9 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic) BOOL allFrames;
 /// Chrome match patterns; empty == all http(s) pages.
 @property(nonatomic, copy) NSArray<NSString*>* matches;
+/// A prelude shared with other scripts by name (`UserScript.Prelude`), or nil: `source` is then the script without it.
+@property(nonatomic, copy, nullable) NSString* preludeName;
+@property(nonatomic, copy, nullable) NSString* preludeSource;
 @end
 
 /// Installed extension as reported by Chromium's extension system.

@@ -53,6 +53,11 @@ public enum FieldDetector {
   /// The detector script. Prepend it to a page script that uses `window.__dewFields` (it is a no-op when already
   /// defined in that world).
   public static let source: String = scriptHead + chromiumPatterns + scriptBody
+
+  /// The detector as the shared prelude of Dew's login and address / card scripts (`UserScript.prelude`): a frame
+  /// running both evaluates it once (with a copy in each script, every frame would parse this ~60 KB twice, the second
+  /// copy only returning at its guard).
+  public static let prelude = UserScript.Prelude(name: "dew-fields", source: source)
 }
 
 /// What a field is for. Raw values are the HTML `autocomplete` tokens where one exists; the rest follow the same style.

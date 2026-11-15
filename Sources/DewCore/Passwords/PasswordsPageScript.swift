@@ -20,18 +20,19 @@ import Foundation
 /// the top window. No DOM is added to pages (the old in-page 🔑 button is gone; suggestions are a Dew popover).
 ///
 /// Which field is the username and which password is current, new or a confirmation comes from the shared
-/// `FieldDetector` (prepended to `source`): suggestions show on a username (also alone, on a two-step login's first
+/// `FieldDetector` (this script's prelude): suggestions show on a username (also alone, on a two-step login's first
 /// step) and a current password, never on a new or confirm password, a name, a newsletter box or a card's security code.
 public enum PasswordsPageScript {
   public static let messageName = "dew.passwords"
   public static let scriptName = "dew-passwords"
 
   public static var userScript: UserScript {
-    UserScript(name: scriptName, source: source, injectionTime: .documentStart, allFrames: true)
+    UserScript(name: scriptName, source: loginSource, injectionTime: .documentStart, allFrames: true, prelude: FieldDetector.prelude)
   }
 
-  /// The shared field detector, then the login script that uses it.
-  public static let source: String = FieldDetector.source + loginSource
+  /// The shared field detector, then the login script that uses it, as one script (`userScript` carries the detector
+  /// as its prelude instead, which a frame running the address / card script too evaluates once for both).
+  public static let source: String = userScript.fullSource
 
   /// JS evaluated in the main frame to deliver `payload` to the frame `targetOrigin` / `token`.
   public static func dispatchScript(_ payload: DispatchPayload) -> String {
@@ -85,7 +86,7 @@ public enum PasswordsPageScript {
   })();
   var isTop = window.top === window;
   var valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-  // What each field is for comes from the shared detector (FieldDetector, prepended to this script).
+  // What each field is for comes from the shared detector (FieldDetector, run before this script as its prelude).
   var fields = window.__dewFields;
   if (!fields) return;
   // Only for the username-only step's fallback (a submitted form with no field the detector calls a username).
