@@ -50,6 +50,9 @@ final class WorkspaceOverviewState {
   /// is read too.
   @ObservationIgnored var stripFrame: CGRect = .zero
   @ObservationIgnored var sheetFrame: CGRect = .zero
+  /// The strip has scrolled to this window's workspace, as it opens: from then on the cards near the view draw their
+  /// pages (before, the strip still shows its start for a moment).
+  var stripPlaced = false
   /// Each card's own view (`WorkspaceOverviewCardProbe`): where a card is, is read from it when asked.
   @ObservationIgnored private var cardViews: [UUID: WeakView] = [:]
 

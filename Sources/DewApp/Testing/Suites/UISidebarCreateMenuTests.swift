@@ -262,5 +262,191 @@ extension UISuites {
       ctx.expect(windowShowing("sidebar.createMenu") == nil, "a drop doesn't open the menu")
       await ctx.afterDrop(d, r, "corner + drop", persisted: true)
     }
+
+    // Esc and a click outside its settings both cancel a new workspace from the "+"
+    // (`WorkspaceSettingsPopover.closedByClickOutside`), back to the previous workspace, also a click on its ⋯ or the
+    // column's title, which opens nothing more; a typed name, a page, a changed setting or settings opened later keep it.
+    // The click that cancels does nothing else: not on the previous workspace's page, not on another
+    // workspace's tile; one that only closes the settings goes through. (A longer name made its screenshots' paths too
+    // long.)
+    s.test("sidebar create menu: a new workspace is cancelled by Esc or a click outside, not once it's in use",
+           timeout: 120, requires: shell) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let home = try await ctx.workspace(d, "Create cancel", tree: [("h1", [])])
+      let homeWorkspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == home.ws }, "the first workspace")
+      await d.e2eSelectTab(id: home["h1"])
+      try await ctx.env.ensureForeground(w)
+      await ctx.sleep(0.4)
+      // The first workspace's page counts the presses, releases and clicks it gets.
+      let homePage = try ctx.unwrap(d.e2eBrowser(tabID: home["h1"]), "the first workspace's page")
+      _ = try await ctx.js(homePage, """
+        (window.__presses = 0, ['mousedown', 'mouseup', 'click'].forEach(t => addEventListener(t, () => window.__presses++, true)), true)
+        """)
+      @MainActor func pagePresses() async throws -> Int { try await ctx.js(homePage, "window.__presses").int ?? -1 }
+      let plus = try await ctx.visibleControl("sidebar.create", in: w, "the sidebar's corner +")
+      let content = try ctx.unwrap(w.contentView, "window content")
+      // On the page, far from the sidebar and the popover.
+      let away = NSPoint(x: content.bounds.maxX - 30, y: 80)
+      let before = Set(app.library.workspaces.map(\.id))
+      /// The workspaces the steps keep on purpose.
+      var kept: Set<UUID> = []
+
+      @MainActor func newWorkspace() async throws -> Workspace {
+        await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
+        try await ctx.waitUntil("the menu opens", timeout: 3) { windowShowing("sidebar.createMenu.workspace") != nil }
+        await ctx.sleep(0.35)
+        let (rw, row) = try ctx.unwrap(windowShowing("sidebar.createMenu.workspace"), "New Workspace")
+        await E2EInput.click(at: NSPoint(x: row.midX, y: row.midY), in: rw)
+        try await ctx.waitUntil("a new workspace, current, its settings open", timeout: 4) {
+          (app.currentWorkspace.map { !before.contains($0.id) } ?? false) && windowShowing("workspaceSettings.name") != nil
+        }
+        let created = try ctx.unwrap(app.currentWorkspace, "the new workspace")
+        ctx.onCleanup { if app.library.workspaces.contains(created) { app.actions.deleteWorkspace(created, undoable: false) } }
+        ctx.expect(created.liveState.editingAttribute == .title, "its title is being edited")
+        await ctx.sleep(0.4)
+        return created
+      }
+
+      /// The name field has the keyboard (its field editor in the settings' key window), as a click in it gives it.
+      @MainActor func focusedName() async throws -> NSWindow {
+        let (pw, name) = try ctx.unwrap(windowShowing("workspaceSettings.name"), "the settings' name field")
+        await E2EInput.click(at: NSPoint(x: name.minX + 30, y: name.midY), in: pw)
+        try await ctx.waitUntil("typing goes to the name field", timeout: 2) {
+          pw.isKeyWindow && (pw.firstResponder as? NSTextView)?.isFieldEditor == true
+        }
+        return pw
+      }
+
+      @MainActor func expectCancelled(_ created: Workspace, _ how: String) async throws {
+        try await ctx.waitUntil("\(how) deletes the new workspace and the previous one comes back", timeout: 4) {
+          !app.library.workspaces.contains(created) && d.e2eCurrentWorkspaceID() == home.ws
+        }
+        ctx.expectEqual(app.currentWorkspace?.activeTab?.id.uuidString, home["h1"], "with its page")
+        ctx.expectEqual(Set(app.library.workspaces.map(\.id)), before.union(kept), "no workspace left over")
+        ctx.expect(windowShowing("workspaceSettings.name") == nil, "the settings are gone")
+        await ctx.sleep(0.3)
+      }
+
+      // Esc, as before.
+      let byEsc = try await newWorkspace()
+      await E2EInput.press(.escape, in: try await focusedName())
+      try await expectCancelled(byEsc, "Esc")
+
+      // A click outside its settings does the same.
+      let byClick = try await newWorkspace()
+      _ = ctx.capture(w, "new-workspace-settings-open")
+      await E2EInput.click(at: away, in: w)
+      await ctx.sleep(0.5)
+      _ = ctx.capture(w, "new-workspace-click-out")
+      try await expectCancelled(byClick, "a click outside")
+      ctx.expectEqual(try await pagePresses(), 0, "the click that cancelled it never reaches the page that comes back")
+
+      // A name typed and not yet saved: the click keeps the workspace, named.
+      let named = try await newWorkspace()
+      await E2EInput.type("Kept by name", in: try await focusedName())
+      await ctx.sleep(0.2)
+      await E2EInput.click(at: away, in: w)
+      try await ctx.waitUntil("the settings close, the workspace stays with the typed name", timeout: 4) {
+        windowShowing("workspaceSettings.name") == nil && named.title == "Kept by name"
+      }
+      ctx.expect(app.library.workspaces.contains(named), "a named workspace isn't cancelled")
+      kept.insert(named.id)
+      app.actions.goToWorkspace(homeWorkspace)
+      try await ctx.waitUntil("back on the first workspace", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
+
+      // A page put in it while the settings are open: the click keeps it, unnamed.
+      let used = try await newWorkspace()
+      let page = try ctx.unwrap(app.actions.createTab(in: used, url: try ctx.fixture("/nav/a.html")), "a page in it")
+      await ctx.sleep(0.2)
+      await E2EInput.click(at: away, in: w)
+      try await ctx.waitUntil("the settings close", timeout: 4) { windowShowing("workspaceSettings.name") == nil }
+      await ctx.sleep(0.3)
+      ctx.expect(app.library.workspaces.contains(used) && used.tabs.contains(page), "a workspace in use isn't cancelled")
+      kept.insert(used.id)
+      app.actions.goToWorkspace(homeWorkspace)
+      try await ctx.waitUntil("back on the first workspace", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
+
+      /// The click that cancelled it opened no settings, the previous workspace's included (its release lands on the
+      /// title or ⋯ now showing that workspace).
+      @MainActor func expectNoSettings(_ how: String) async {
+        await ctx.sleep(0.5)
+        ctx.expect(windowShowing("workspaceSettings.name") == nil && homeWorkspace.liveState.editingAttribute == nil,
+                   "\(how) opens no settings")
+      }
+
+      // Its own ⋯, the settings' toggle: a click outside the popover too, so it cancels, and opens nothing after.
+      let byMore = try await newWorkspace()
+      let more = try await ctx.visibleControl("workspaceRow.settings", in: w, "the title's ⋯")
+      await E2EInput.click(at: NSPoint(x: more.midX, y: more.midY), in: w)
+      try await expectCancelled(byMore, "a click on its ⋯")
+      await expectNoSettings("the click on the ⋯")
+
+      // A setting changed in the popover (its icon): the click keeps it.
+      let iconed = try await newWorkspace()
+      iconed.icon = "star.fill"
+      await ctx.sleep(0.2)
+      await E2EInput.click(at: away, in: w)
+      try await ctx.waitUntil("the settings close", timeout: 4) { windowShowing("workspaceSettings.name") == nil }
+      await ctx.sleep(0.3)
+      ctx.expect(app.library.workspaces.contains(iconed), "a workspace given an icon isn't cancelled")
+      kept.insert(iconed.id)
+      app.actions.goToWorkspace(homeWorkspace)
+      try await ctx.waitUntil("back on the first workspace", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
+
+      // An unnamed, empty workspace from before: its settings opened later (⋯, More Settings) and clicked out of keep it.
+      let older = app.actions.createWorkspace(title: "", icon: "")
+      ctx.onCleanup { if app.library.workspaces.contains(older) { app.actions.deleteWorkspace(older, undoable: false) } }
+      older.liveState.editingAttribute = .settings
+      try await ctx.waitUntil("its settings open", timeout: 4) { windowShowing("workspaceSettings.name") != nil }
+      await ctx.sleep(0.4)
+      await E2EInput.click(at: away, in: w)
+      try await ctx.waitUntil("the settings close", timeout: 4) { windowShowing("workspaceSettings.name") == nil }
+      await ctx.sleep(0.3)
+      ctx.expect(app.library.workspaces.contains(older), "settings opened later never cancel a workspace")
+      kept.insert(older.id)
+      app.actions.goToWorkspace(homeWorkspace)
+      try await ctx.waitUntil("back on the first workspace", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
+
+      // The column's title (workspace row off), clicked while a new workspace's settings are open (⌘N's): cancelled, and
+      // the click opens nothing after.
+      app.preferences.enableWorkspaceRow = false
+      app.workspaceRowSettingChanged()
+      await ctx.sleep(0.5)
+      let fresh = app.actions.createWorkspace(title: "", icon: "", editTitle: true)
+      ctx.onCleanup { if app.library.workspaces.contains(fresh) { app.actions.deleteWorkspace(fresh, undoable: false) } }
+      try await ctx.waitUntil("its settings open beside the column's title", timeout: 4) {
+        windowShowing("workspaceSettings.name") != nil
+      }
+      await ctx.sleep(0.4)
+      let title = try ctx.unwrap(E2EViewFrames.frame("sidebar.workspaceTitle", in: w), "the column's title")
+      await E2EInput.click(at: NSPoint(x: title.minX + 40, y: title.midY), in: w)
+      try await expectCancelled(fresh, "a click on the column's title")
+      await expectNoSettings("the click on the title")
+
+      // Another workspace's tile: the click cancels the new workspace and doesn't switch to that one.
+      let freshAgain = app.actions.createWorkspace(title: "", icon: "", editTitle: true)
+      ctx.onCleanup { if app.library.workspaces.contains(freshAgain) { app.actions.deleteWorkspace(freshAgain, undoable: false) } }
+      try await ctx.waitUntil("its settings open", timeout: 4) { windowShowing("workspaceSettings.name") != nil }
+      await ctx.sleep(0.4)
+      let tile = try ctx.unwrap(d.e2eWorkspaceTileFrame(workspaceID: named.id.uuidString), "the named workspace's tile")
+      await E2EInput.click(at: NSPoint(x: tile.midX, y: tile.midY), in: w)
+      try await expectCancelled(freshAgain, "a click on another workspace's tile")
+      await ctx.sleep(0.3)
+      ctx.expectEqual(d.e2eCurrentWorkspaceID(), home.ws, "the click doesn't go on to switch to the tile's workspace")
+
+      // Settings of a workspace in use (opened later) closed by a click on another workspace's tile: the click goes
+      // through and switches to it.
+      homeWorkspace.liveState.editingAttribute = .settings
+      try await ctx.waitUntil("the first workspace's settings open", timeout: 4) { windowShowing("workspaceSettings.name") != nil }
+      await ctx.sleep(0.4)
+      let tileAgain = try ctx.unwrap(d.e2eWorkspaceTileFrame(workspaceID: named.id.uuidString), "the named workspace's tile")
+      await E2EInput.click(at: NSPoint(x: tileAgain.midX, y: tileAgain.midY), in: w)
+      try await ctx.waitUntil("a click that only closes the settings goes on to switch workspace", timeout: 4) {
+        windowShowing("workspaceSettings.name") == nil && d.e2eCurrentWorkspaceID() == named.id.uuidString
+      }
+      ctx.expect(app.library.workspaces.contains(homeWorkspace), "and the first workspace stays")
+    }
   }
 }

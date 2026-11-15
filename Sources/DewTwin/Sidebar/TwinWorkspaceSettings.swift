@@ -34,7 +34,9 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   private var tips: [TwinToolTip] = []
   /// The icon picker, laid over the settings while it's open.
   private var picker: TwinIconPicker?
-  private var newTitle: String
+  /// The name being typed, kept on the workspace too (`WorkspaceLiveState.typedTitle`): a click outside reads it
+  /// (`closedByClickOutside`). Layout reads this stored copy, never the observable one.
+  private var newTitle: String { didSet { workspace.liveState.typedTitle = newTitle } }
   private var observation: TwinObservation?
   static let width: CGFloat = 310
 
@@ -82,6 +84,9 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     self.app = app
     self.workspace = workspace
     newTitle = workspace.title ?? ""
+    // Today's `.onAppear { newTitle = workspace.title ?? "" }` (didSet doesn't run in init; the parameter, as self can't be
+    // read before super.init).
+    workspace.liveState.typedTitle = workspace.title ?? ""
     let titleSize = NSFont.preferredFont(forTextStyle: .title3).pointSize
     field = SidebarNSTextField(fieldFont: .systemFont(ofSize: titleSize, weight: .medium), autoFocus: workspace.liveState.editingAttribute == .title,
                                accent: app.palette.accent)
@@ -330,6 +335,31 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     if workspace.title?.isEmpty != false { app.actions.deleteWorkspace(workspace, undoable: false) }
   }
 
+  /// A click outside the settings cancels the workspace: they're still open since it was created to be named, and nothing
+  /// was put in it (never named, no name typed, icon, Incognito and profile as created, nothing in it but a fresh New
+  /// Page). An unnamed workspace's settings opened later never do. Beyond Esc's rule (`exitAction`): a click can land
+  /// anywhere, so it never deletes a workspace in use. (`WorkspaceSettingsPopover.cancelsOnClickOutside`.)
+  static func cancelsOnClickOutside(_ workspace: Workspace) -> Bool {
+    let live = workspace.liveState
+    guard live.editingAttribute != nil, let created = live.untouchedSinceCreated else { return false }
+    return created == .init(workspace) && workspace.title?.isEmpty != false
+      && live.typedTitle.trimmingCharacters(in: .whitespaces).isEmpty && workspace.onlyContainsFreshNewPage
+  }
+
+  /// The popover closed for a click outside it: a new workspace nothing was put in (`cancelsOnClickOutside`) is cancelled
+  /// as Esc cancels it, deleted, and the previous workspace comes back; the click does nothing else
+  /// (`NewWorkspaceClickCancel`). Anything else just closes; a typed name is kept by `popoverClosed`. Called for a press
+  /// in its browser window before AppKit's close (`NewWorkspaceClickCancel`), else by that close
+  /// (`TwinWorkspaceSettingsPresenter.popoverWillClose`). True: cancelled. (`WorkspaceSettingsPopover.closedByClickOutside`.)
+  @discardableResult
+  static func closedByClickOutside(_ workspace: Workspace, app: AppState) -> Bool {
+    let cancels = cancelsOnClickOutside(workspace)
+    workspace.liveState.editingAttribute = nil
+    guard cancels else { return false }
+    app.actions.deleteWorkspace(workspace, undoable: false)
+    return true
+  }
+
   /// Closing the popover keeps a typed name (Esc reverts it first).
   func popoverClosed() {
     let title = newTitle.trimmingCharacters(in: .whitespaces)
@@ -546,7 +576,7 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
   private var popover: NSPopover?
   private var settings: TwinWorkspaceSettings?
   /// Closed by a click outside it while still editing (the binding's `set(false)`): the title keeps when, so that click,
-  /// on the title itself, doesn't open it again (`closedAt`).
+  /// on the title itself, doesn't open it again (`closedAt`). Told before the close cancels a new workspace.
   var onClosedByClick: (() -> Void)?
 
   init(app: AppState) {
@@ -639,17 +669,20 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
     app.layout.showingLeftPanelPopover = false
   }
 
-  func popoverDidClose(_ notification: Notification) {
+  /// AppKit closing it (a click outside, the transient close): as it starts, not once its fade ends, as today's binding
+  /// setter is told: during the press, before the window gets it, so the release on the title or ⋯ sees `closedAt`
+  /// (with the fade the release came first, and a new workspace's toggle cleared its attribute instead of cancelling it).
+  func popoverWillClose(_ notification: Notification) {
     guard popover != nil else { return }
     let workspace = settings?.workspace
     settings?.popoverClosed()
     settings = nil
     popover = nil
     app.layout.showingLeftPanelPopover = false
-    // Closed by a click outside: the attribute goes too.
-    if workspace?.liveState.editingAttribute != nil {
+    // Closed by a click outside: the attribute goes too, and a new workspace nothing was put in is cancelled.
+    if let workspace, workspace.liveState.editingAttribute != nil {
       onClosedByClick?()
-      workspace?.liveState.editingAttribute = nil
+      TwinWorkspaceSettings.closedByClickOutside(workspace, app: app)
     }
   }
 }
