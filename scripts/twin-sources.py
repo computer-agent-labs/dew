@@ -10,6 +10,14 @@ imports SwiftUI (or Swift Charts, which is SwiftUI), plus its own Sources/DewTwi
   --strict    --check, and also fails while a type that only an excluded file declares is still named by a file the
               twin compiles and the twin declares no type of that name ("open" types: the twin can't link with any).
   --report    prints the open types and the files that name them.
+  --ledger    prints the ledger's state (Config/twin-main-ledger.txt) and every line it lacks, ready to fill in.
+  --publishable  fails unless a twin-against-today's-app number may be published (no "pending", no "twin-ahead").
+
+Config/twin-main-ledger.txt keeps the twin in step with main. Every main
+commit since the fork that touches a file the twin leaves out has a line: "ported in <twin sha>", "n/a: <why>" or
+"pending". Every file today's app compiles that the twin tree changed has a "twin-ahead: <twin sha> <path>" line until
+the change is on main. --check fails on a missing or malformed line, and when main was merged past the ledger's
+"main:"; --strict also fails on any "pending" line (the parity gate).
 
 Config/twin-waiting.txt lists more of today's files the twin leaves out for now: E2E suites (and the like) for surfaces
 the twin hasn't built yet. They count as not done.
@@ -20,12 +28,14 @@ from __future__ import annotations
 
 import argparse
 import re
+import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 GENERATED = ROOT / "twin.yml"
 WAITING = ROOT / "Config" / "twin-waiting.txt"
+LEDGER = ROOT / "Config" / "twin-main-ledger.txt"
 
 # Today's target source folders (project.yml), and the twin's own folders compiled into each.
 CORE_DIRS = ["Sources/DewCore", "Sources/DewShared"]
@@ -141,14 +151,241 @@ targets:
 """
 
 
+# The ledger (Config/twin-main-ledger.txt): main's changes the twin must port by hand, and the twin's changes to
+# today's files that main doesn't have yet.
+
+# Files only the twin builds: a difference from main in these is the twin itself, not a change to today's app.
+TWIN_ONLY = re.compile(
+    r"^(?:Sources/DewTwin/|Sources/DewTwinCore/|twin\.yml$|DewTwin\.xcodeproj/|Config/Twin\.xcconfig$|Config/twin-[^/]*$"
+    r"|scripts/twin-[^/]*$|docs/)"
+)
+# What today's app compiles or builds with: a twin change here goes to main, or waits as "twin-ahead".
+TODAY_BUILDS = re.compile(r"^(?:Sources/|Tests/|Config/|scripts/|project\.yml$|Makefile$|Private/ios/|\.gitignore$)")
+LEDGER_LINE = re.compile(
+    r"^(?P<sha>[0-9a-f]{7,40})\s+(?:(?P<ported>ported in)\s+(?P<in>[0-9a-f]{7,40})|(?P<na>n/a):\s*(?P<why>\S.*?)"
+    r"|(?P<pending>pending))\s*(?:#.*)?$"
+)
+AHEAD_LINE = re.compile(r"^twin-ahead:\s+(?P<sha>[0-9a-f]{7,40})\s+(?P<path>\S+)\s*(?:#.*)?$")
+HEADER_LINE = re.compile(r"^(?P<key>fork|main):\s+(?P<sha>[0-9a-f]{7,40})\s*(?:#.*)?$")
+
+
+def git(*args: str, check: bool = True, stdin: str | None = None) -> str:
+    out = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, input=stdin)
+    if check and out.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)}: {out.stderr.strip()}")
+    return out.stdout
+
+
+def is_ancestor(a: str, b: str) -> bool:
+    return subprocess.run(["git", "-C", str(ROOT), "merge-base", "--is-ancestor", a, b], capture_output=True).returncode == 0
+
+
+class Ledger:
+    """The ledger file read against the tree's history. `problems` fail --check; `pending` and `ahead` are counted."""
+
+    def __init__(self, plan: Plan, main_ref: str | None) -> None:
+        self.problems: list[str] = []
+        self.notes: list[str] = []
+        self.skipped: str | None = None
+        self.header: dict[str, str] = {}
+        self.lines: dict[str, tuple[str, str]] = {}  # main sha (full) -> (status, detail)
+        self.ahead: dict[str, str] = {}  # path -> twin sha
+        self.required: dict[str, tuple[str, list[str]]] = {}  # main sha -> (subject, left-out files)
+        self.required_ahead: list[str] = []
+        try:
+            git("rev-parse", "--git-dir")
+            if git("rev-parse", "--is-shallow-repository").strip() == "true":
+                self.skipped = "shallow clone"
+                return
+        except (RuntimeError, OSError) as e:
+            self.skipped = f"no git history ({e})"
+            return
+        if not LEDGER.exists():
+            self.skipped = "no ledger in this checkout"
+            return
+        self._read()
+        if "fork" not in self.header or "main" not in self.header:
+            self.problems.append(f"{rel(LEDGER)} needs its 'fork: <sha>' and 'main: <sha>' lines")
+            return
+        fork, main = self.header["fork"], self.header["main"]
+        if not is_ancestor(main, "HEAD"):
+            self.problems.append(f"ledger 'main: {main[:9]}' is not merged into this tree")
+            return
+        if not is_ancestor(fork, main):
+            self.problems.append(f"ledger 'fork: {fork[:9]}' is not an ancestor of 'main: {main[:9]}'")
+            return
+        self._check_merged_main(main, main_ref)
+        self._required(plan, fork, main)
+        self._required_twin_ahead(main)
+        self._compare(main)
+
+    def _read(self) -> None:
+        for n, raw in enumerate(LEDGER.read_text().splitlines(), 1):
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if m := HEADER_LINE.match(line):
+                self.header[m["key"]] = self._full(m["sha"], n)
+            elif m := AHEAD_LINE.match(line):
+                if m["path"] in self.ahead:
+                    self.problems.append(f"ledger line {n}: second twin-ahead line for {m['path']}")
+                self.ahead[m["path"]] = self._full(m["sha"], n)
+            elif m := LEDGER_LINE.match(line):
+                sha = self._full(m["sha"], n)
+                if sha in self.lines:
+                    self.problems.append(f"ledger line {n}: second line for {m['sha']}")
+                if m["ported"]:
+                    self.lines[sha] = ("ported", self._full(m["in"], n))
+                elif m["na"]:
+                    self.lines[sha] = ("n/a", m["why"])
+                else:
+                    self.lines[sha] = ("pending", "")
+            else:
+                self.problems.append(f"ledger line {n} is not 'sha ported in sha', 'sha n/a: why', 'sha pending' or "
+                                     f"'twin-ahead: sha path': {raw!r}")
+
+    def _full(self, sha: str, n: int) -> str:
+        out = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", sha + "^{commit}"],
+                             capture_output=True, text=True)
+        if out.returncode != 0:
+            self.problems.append(f"ledger line {n}: no commit {sha}")
+            return sha
+        return out.stdout.strip()
+
+    def _check_merged_main(self, main: str, main_ref: str | None) -> None:
+        # Main merged past the ledger's "main:": its new commits have no lines yet. Needs a main ref in this clone;
+        # one behind the ledger (a stale fetch) says nothing.
+        refs = [main_ref] if main_ref else ["origin/main", "main"]
+        for ref in refs:
+            if subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", "--quiet", ref + "^{commit}"],
+                              capture_output=True).returncode != 0:
+                continue
+            if not is_ancestor(main, ref):
+                return
+            merged = git("merge-base", "HEAD", ref).strip()
+            if merged != main and is_ancestor(main, merged):
+                self.problems.append(f"main {merged[:9]} is merged into this tree but the ledger stops at 'main: "
+                                     f"{main[:9]}': add the lines for the commits between and move 'main:'")
+            return
+        self.notes.append("no main ref in this clone: whether main was merged past 'main:' is not checked")
+
+    def _required(self, plan: Plan, fork: str, main: str) -> None:
+        # A main commit (not a merge: its content is its commits') that touches a DewCore, DewShared or DewApp Swift
+        # file that imports SwiftUI or Charts in main's own version (its parent's, for a delete), or that the twin
+        # leaves out now (twin-waiting included): the twin may need a hand port.
+        left_out_now = {rel(p) for p in plan.core_excluded + plan.app_excluded}
+        roots = tuple(d + "/" for d in CORE_DIRS + APP_DIRS)
+        log = git("log", "--no-merges", "--reverse", "--format=%x00%H%x01%s", "--name-only", f"{fork}..{main}")
+        commits: list[tuple[str, str, list[str]]] = []
+        for chunk in log.split("\0")[1:]:
+            head, _, names = chunk.partition("\n")
+            sha, _, subject = head.partition("\x01")
+            files = [f for f in names.splitlines() if f.endswith(".swift") and f.startswith(roots)]
+            if files:
+                commits.append((sha, subject, files))
+        queries = [f"{sha}:{f}\n{sha}^:{f}" for sha, _, files in commits for f in files]
+        blobs = self._blobs([q for pair in queries for q in pair.split("\n")])
+        for sha, subject, files in commits:
+            hits = []
+            for f in files:
+                text = blobs.get(f"{sha}:{f}")
+                if text is None:
+                    text = blobs.get(f"{sha}^:{f}", "")
+                if f in left_out_now or SWIFTUI_IMPORT.search(text):
+                    hits.append(f)
+            if hits:
+                self.required[sha] = (subject, hits)
+
+    def _blobs(self, specs: list[str]) -> dict[str, str]:
+        proc = subprocess.run(["git", "-C", str(ROOT), "cat-file", "--batch"], input="\n".join(specs).encode() + b"\n",
+                              capture_output=True)
+        out, data, i = {}, proc.stdout, 0
+        for spec in specs:
+            nl = data.index(b"\n", i)
+            header = data[i:nl].decode(errors="replace")
+            i = nl + 1
+            if header.endswith(" missing") or header.endswith(" ambiguous"):
+                continue
+            size = int(header.split()[2])
+            out[spec] = data[i:i + size].decode("utf-8", errors="replace")
+            i += size + 1
+        return out
+
+    def _required_twin_ahead(self, main: str) -> None:
+        changed = git("diff", "--name-only", "--no-renames", main, "HEAD").splitlines()
+        self.required_ahead = sorted(f for f in changed if TODAY_BUILDS.match(f) and not TWIN_ONLY.match(f))
+
+    def _compare(self, main: str) -> None:
+        for sha in self.required:
+            if sha not in self.lines:
+                self.problems.append(f"ledger has no line for main {sha[:9]} ({self.required[sha][0][:70]})")
+        for sha, (status, detail) in self.lines.items():
+            if sha not in self.required:
+                self.notes.append(f"ledger line for {sha[:9]}, which touches no file the twin leaves out (kept)")
+            if status == "ported" and (not is_ancestor(detail, "HEAD") or is_ancestor(detail, main)):
+                self.problems.append(f"ledger: {sha[:9]} 'ported in {detail[:9]}': that is not a twin commit in this tree")
+        for path in self.required_ahead:
+            if path not in self.ahead:
+                self.problems.append(f"ledger has no 'twin-ahead:' line for {path} (the twin changed it; main hasn't)")
+        for path, sha in self.ahead.items():
+            if path not in self.required_ahead:
+                self.problems.append(f"ledger: 'twin-ahead: {sha[:9]} {path}': the file no longer differs from main "
+                                     f"(drop the line)")
+            elif not is_ancestor(sha, "HEAD") or is_ancestor(sha, main):
+                self.problems.append(f"ledger: 'twin-ahead: {sha[:9]} {path}': that is not a twin commit in this tree")
+
+    @property
+    def pending(self) -> list[str]:
+        return [sha for sha, (status, _) in self.lines.items() if status == "pending"]
+
+    def summary(self) -> str:
+        if self.skipped:
+            return f"ledger: not checked ({self.skipped})"
+        counts = {k: sum(1 for s, _ in self.lines.values() if s == k) for k in ("ported", "n/a", "pending")}
+        return (f"ledger: main {self.header.get('main', '?')[:9]}; {len(self.required)} main commits need a line: "
+                f"{counts['ported']} ported, {counts['n/a']} n/a, {counts['pending']} pending; "
+                f"{len(self.ahead)} twin-ahead files")
+
+    def todo(self) -> list[str]:
+        out = [f"{sha[:9]} pending  # {subject[:80]} ({', '.join(Path(f).name for f in files)[:120]})"
+               for sha, (subject, files) in self.required.items() if sha not in self.lines]
+        main = self.header.get("main", "HEAD")
+        for path in self.required_ahead:
+            if path not in self.ahead:
+                last = git("log", "-1", "--format=%h", f"{main}..HEAD", "--", path, check=False).strip() or "?"
+                out.append(f"twin-ahead: {last} {path}")
+        return out
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--strict", action="store_true")
     ap.add_argument("--report", action="store_true")
+    ap.add_argument("--ledger", action="store_true")
+    ap.add_argument("--publishable", action="store_true")
+    ap.add_argument("--main", help="main's ref in this clone, for the ledger (default: origin/main, else main)")
     args = ap.parse_args()
     plan = Plan()
     text = plan.yaml()
+
+    if args.ledger or args.publishable:
+        ledger = Ledger(plan, args.main)
+        print(ledger.summary())
+        for p in ledger.problems:
+            print(f"  problem: {p}")
+        for n in ledger.notes:
+            print(f"  note: {n}")
+        if args.ledger:
+            for line in ledger.todo():
+                print(line)
+        if args.publishable:
+            ok = not ledger.skipped and not ledger.problems and not ledger.pending and not ledger.ahead
+            if not ok:
+                print("error: no twin-against-today number may be published: the ledger must have no problem, no "
+                      "'pending' and no 'twin-ahead' line", file=sys.stderr)
+            return 0 if ok else 1
+        return 0
 
     args.check = args.check or args.strict
     if args.report or args.check:
@@ -175,6 +412,21 @@ def main() -> int:
             ok = False
         if plan.open and args.strict:
             print(f"error: {len(plan.open)} open types; see --report", file=sys.stderr)
+            ok = False
+        ledger = Ledger(plan, args.main)
+        print(ledger.summary())
+        for n in ledger.notes:
+            if not n.startswith("ledger line for"):
+                print(f"note: {n}")
+        for p in ledger.problems:
+            print(f"error: {p}", file=sys.stderr)
+            ok = False
+        if ledger.problems:
+            print("error: the ledger is not current; `scripts/twin-sources.py --ledger` lists what it lacks",
+                  file=sys.stderr)
+        if args.strict and ledger.pending:
+            print(f"error: {len(ledger.pending)} main commits are 'pending' in the ledger (the parity gate)",
+                  file=sys.stderr)
             ok = False
         return 0 if ok else 1
     if not args.report:
