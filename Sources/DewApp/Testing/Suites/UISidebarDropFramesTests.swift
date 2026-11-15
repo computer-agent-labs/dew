@@ -40,7 +40,7 @@ extension UISuites {
       await ctx.sleep(0.3)
       let adapter = try ctx.unwrap(d as? E2EShellAdapter, "shell adapter")
       @MainActor func overflow() -> CGFloat {
-        let frames = app.sidebar.e2eDropFrames(in: w)
+        let frames = app.e2eDropFrames(in: w)
         guard let viewport = frames.workspaceListViewport else { return 0 }
         let bottom = frames.scrollingWorkspaceIDs.compactMap { frames.workspaces[$0]?.maxY }.max() ?? 0
         return bottom - viewport.maxY
@@ -118,6 +118,26 @@ extension UISuites {
       try await ctx.waitUntil("the drag ended", timeout: 3) { app.sidebar.tabDrag == nil }
       ctx.expect(page.workspace?.id.uuidString == t.ws, "the page stayed in its workspace")
       ctx.expect(!target.liveState.isTabDropTarget, "the tile is no longer lit")
+
+      // A tile picked up right after another scroll: its first event finds the tile it's on, not the one the old frames
+      // put under the pointer (`SidebarDropFrames.realignScrolling`), so nothing is reordered yet.
+      await E2EInput.smoothScroll(dy: 300, at: at, in: w, duration: 0.6)
+      await ctx.sleep(0.15)
+      let pickable = regular.filter { (tileFrame($0)?.height ?? 0) >= Metrics.workspaceTileSize - 1 }
+      let picked = try ctx.unwrap(pickable[safeIndex: pickable.count / 2], "a whole tile in sight to pick up")
+      let pickedFrame = try ctx.unwrap(tileFrame(picked), "the tile to pick up")
+      let order = app.library.workspaces.map(\.id)
+      let tg = await E2EDragGesture.begin(at: NSPoint(x: pickedFrame.midX, y: pickedFrame.midY), in: w)
+      // One event 12 pt down, past the tile's 10 pt drag distance and still on it.
+      await tg.move(to: NSPoint(x: pickedFrame.midX, y: pickedFrame.midY - 12), duration: 0.001)
+      try await ctx.waitUntil("the tile drag started", timeout: 3) { app.sidebar.workspaceDrag != nil }
+      let firstPlace = app.sidebar.workspaceDrag?.draggedPosition.map { $0.workspace.id }
+      ctx.expect(firstPlace == nil, "the first event is over the picked tile itself: nothing reordered",
+                 "over \(String(describing: firstPlace))")
+      await tg.move(to: NSPoint(x: pickedFrame.midX, y: pickedFrame.midY), duration: 0.05)
+      await tg.release()
+      try await ctx.waitUntil("the tile drag ended", timeout: 3) { app.sidebar.workspaceDrag == nil }
+      ctx.expectEqual(app.library.workspaces.map(\.id), order, "the workspaces' order is unchanged")
     }
   }
 }
