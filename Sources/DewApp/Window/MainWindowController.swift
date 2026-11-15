@@ -36,6 +36,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   init(app: AppState, frame: NSRect? = nil) {
     self.app = app
     MainWindow.installDragRegionHold()
+    LaunchMarks.mark("controller.windowStart")
     let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                             backing: .buffered, defer: false)
@@ -45,6 +46,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.isOpaque = false
     window.backgroundColor = .clear
     window.contentMinSize = NSSize(width: Metrics.windowMinSize.width, height: Metrics.windowMinSize.height)
+    LaunchMarks.mark("controller.windowMade")
     app.layout.windowCornerRadius = WindowCorners.radius(of: window)
     app.engine.setPictureInPictureCorners(radius: ShellGeometry.pageCornerRadius(windowCornerRadius: app.layout.windowCornerRadius),
                                           continuous: WindowCorners.layerCurve == .continuous)
@@ -73,13 +75,17 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let contentFirst = MainWindowController.launchFrameOld
     if contentFirst { window.contentView = rootView }
     super.init(window: window)
+    LaunchMarks.mark("controller.superInit")
     window.delegate = self
     app.window = window
+    LaunchMarks.mark("controller.windowSet")
     let saved = frame ?? app.defaults.string(forKey: Self.frameKey).map(NSRectFromString)
     restoreFrame(saved)
     launchFrame = (saved, window.frame)
     if !contentFirst { window.contentView = rootView }
+    LaunchMarks.mark("controller.frameRestored")
     followSignInGate()
+    LaunchMarks.mark("controller.gateFollowed")
   }
 
   /// The content view first, then the saved frame, as before (`DEW_LAUNCH_FRAME_OLD=1`, read once; measuring arms and
@@ -121,6 +127,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   func showAndRestoreFullScreen(_ fullScreen: Bool? = nil) {
     guard let window else { return }
     LaunchMarks.mark("window.show")
+    LaunchMarks.beforeFirstShow(window)
     window.makeKeyAndOrderFront(nil)
     LaunchMarks.mark("window.shown")
     restoreFullScreen(fullScreen)

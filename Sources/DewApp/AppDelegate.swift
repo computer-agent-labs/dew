@@ -64,8 +64,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     LaunchMarks.mark("app.didFinishLaunching")
+    LaunchMarks.stepTotals("atDidFinish")
     PowerOffQuit.install()   // after AppKit's own quit handler, which it wraps
+    LaunchMarks.mark("app.powerOffInstalled")
     _ = DewFont.registerBundledFonts()
+    LaunchMarks.mark("app.fontsRegistered")
     do {
       try openAccountData(firstLaunch: true)
     } catch {
@@ -79,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     Task.detached(priority: .utility) { SessionBackup.removeSnapshotSyncBackups(root: root) }
     // The private side's files in the Mac's data root (agents' chats with no project, its logs).
     AppExtras.core?.dataRootReady(options.resolvedUserDataDirectory)
+    LaunchMarks.mark("app.didFinishLaunchingEnd")
   }
 
   /// Everything the open account's data is shown with: its database and library, the windows, commands, extensions,
@@ -92,21 +96,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if options.isDevOrTestLaunch { defaults.register(defaults: [Preferences.Keys.allowCommandLineControl: true]) }
       // The engine as this account's data sees it: closed with the data (`closeAccountData`), so work it started can't
       // reach the next account's profiles.
+      LaunchMarks.mark("account.defaultsReady")
       let services = try AppServices(engine: accountData == nil ? engine : AccountScopedEngine(engine), userDataDirectory: options.dataDirectory, defaults: defaults,
                                      machineDefaults: machineDefaults, accountData: accountData)
       self.services = services
       LaunchMarks.mark("services.made")
       // The first window's state, active from the start: the systems below and the first side effects act on it.
       let app = AppState(services: services, workspace: services.library.currentWorkspace)
+      LaunchMarks.mark("appState.made")
       firstApp = app
       services.windows.add(app)
       services.windows.configureWindow = { [weak self] app, controller in self?.configure(app, controller) }
       let commands = installCommandSystem(app: app)
+      LaunchMarks.mark("commands.made")
       // Before the backend: history's link to Hindsight's store is set before live sync can bring a clear.
       services.hindsight = HindsightService(services: services, defaults: defaults, dataDirectory: options.dataDirectory,
                                             keyStore: HindsightService.keyStore(options: options, dataDirectory: options.dataDirectory))
       services.hindsight?.postToast = { [weak app] toast in _ = app?.activeApp.toasts.post(toast) }
       services.hindsight?.dismissToast = { [weak app] id in app?.activeApp.toasts.dismiss(id: id) }
+      LaunchMarks.mark("hindsight.made")
       // What the first picture and the first key don't need waits until the window's first frame is committed
       // (`LaunchAfterShow`; at a launch only). Background services (`later.service`: sync's and the backend's start,
       // Hindsight's watch, the services' timers, the crash look, the Dock icon) are queued first, here, in their old
@@ -115,8 +123,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       let later = LaunchAfterShow(deferred: firstLaunch)
       afterShow = later
       installBackend(app: app, commands: commands, later: later)
+      LaunchMarks.mark("backend.installed")
       services.start(later: later.service)
+      LaunchMarks.mark("services.started")
       app.start()
+      LaunchMarks.mark("appState.started")
       if firstLaunch {
         later.service("services.crashLook") { [weak self, weak app] in
           if let self, let app { lookForPreviousRunCrashes(app: app, defaults: machineDefaults) }
@@ -124,9 +135,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       // In place: a note not acted on yet is the card under the pages, in the first picture; a page crashing from now on counts.
       noteRunCrashes(app: app, defaults: machineDefaults)
+      LaunchMarks.mark("crashes.looked")
       // The Mac's pick of Dew's icon: the in-app logo now (it can be in the first picture: the sign-in and setup cards), the
       // Dock's after the first frame.
       if firstLaunch { AppIconController.shared.start(defaults: machineDefaults) { later.service("services.dockIcon", $0) } }
+      LaunchMarks.mark("appIcon.started")
       // First launch: the glass intro plays where the setup card is about to open, once: it counts once it has played to
       // the end (a relaunch later in setup, such as the import's Quit & Reopen, doesn't play it again; one cut short, by a
       // Space change say, plays then). Decided before the window's content is built. Signed out, the sign-in card's intro
@@ -136,6 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                       background: AppActivation.suppressedAtLaunch,
                                                       arguments: ProcessInfo.processInfo.arguments)
       let playsGlassIntro = firstLaunch && !introHeldBack && app.onboarding != nil && !app.requiresSignIn && !introStore.hasPlayed && GlassIntro.canPlay
+      LaunchMarks.stepTotals("atControllerStart")
       LaunchMarks.mark("window.controllerStart")
       let controller = MainWindowController(app: app)
       LaunchMarks.mark("window.controllerMade")
@@ -216,24 +230,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         signInIntro = SignInIntro.start(app: app, window: controller.window, userDataDirectory: options.dataDirectory,
                                         heldBack: introHeldBack || !firstLaunch)
         signInIntro?.onFinished = { [weak self] in self?.signInIntro = nil }
+        LaunchMarks.mark("signInIntro.decided")
         controller.showAndRestoreFullScreen()
+        LaunchMarks.mark("window.fullScreenRestored")
       }
       // The window's own later steps (`later`, made above; not with `DEW_AFTER_SHOW_SAME_TURN=1`).
       if firstLaunch {
-        later.add("updates") { [weak self, weak app] in if let app { self?.startUpdates(app: app) } }
+        later.add("updates") { [weak self, weak app] in
+          if let app { self?.startUpdates(app: app) }
+          LaunchMarks.mark("after.updatesStarted")
+        }
       } else {
         attachUpdater(to: app)
       }
       // The `dew` tool's socket answers for the open data's services (stopped with them at a switch). `dew` waits for it
       // (45 s after starting Dew, `DewTarget`).
-      later.add("commandLine") { [weak self, weak services] in if let services { self?.startCommandLineControl(services: services) } }
+      later.add("commandLine") { [weak self, weak services] in
+        if let services { self?.startCommandLineControl(services: services) }
+        LaunchMarks.mark("after.commandLineStarted")
+      }
       // After the passwords' and Dew Agent' load hooks, which it chains. A page that started or finished loading before it
       // runs gets its tweaks when it does (`PageTweakRuntime.install` catches up the pages with a browser).
-      later.add("pageTweaks") { [weak services] in services?.pageTweaks.install() }
+      later.add("pageTweaks") { [weak services] in
+        services?.pageTweaks.install()
+        LaunchMarks.mark("after.pageTweaksInstalled")
+      }
       // In the turn: the person's own commands' shortcuts (command tweaks), for a first key that is one; the shortcut
       // pipeline's monitor sees a key before anything could run these.
       later.inTurn("userCommands") { [weak services, weak commands] in
         if let services, let commands { UserCommands.follow(services.library, env: commands.env) }
+        LaunchMarks.mark("after.userCommandsFollowed")
       }
       guard firstLaunch else {
         later.schedule()
@@ -245,7 +271,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       // In the turn (`inTurn`; with the kill switch, in the old order with the rest): the window is in front and key for
       // the first typed key.
-      later.inTurn("activate") { if !AppActivation.startedInBackground { AppActivation.activate() } }
+      later.inTurn("activate") {
+        if !AppActivation.startedInBackground { AppActivation.activate() }
+        LaunchMarks.mark("after.activated")
+      }
       // Scripted runs (test and dev switches only).
       later.add("scenarios") { [weak self, weak app, weak controller] in
         guard let self, let app else { return }
@@ -265,6 +294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       later.add("permissionGuide") { [weak app] in PermissionGuide.shared.noteAfterRelaunch { [weak app] in app?.showToast($0) } }
       later.schedule()
+      LaunchMarks.mark("account.opened")
     }
   }
 

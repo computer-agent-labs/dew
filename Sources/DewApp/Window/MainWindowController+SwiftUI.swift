@@ -13,7 +13,9 @@ extension MainWindowController {
       .environment(app.palette)
       .environment(app.library)
       .sidebarAnimationPolicy(app)
+    LaunchMarks.mark("root.rootValueMade")
     let hosting = RootHostingView(rootView: root)
+    LaunchMarks.mark("root.hostingMade")
     hosting.sizingOptions = []
     return hosting
   }
@@ -30,6 +32,7 @@ extension MainWindowController {
 final class RootHostingView<Content: View>: NSHostingView<Content> {
 
   override func layout() {
+    LaunchMarks.mark("root.firstLayoutStart")
     let t0 = CACurrentMediaTime()
     super.layout()
     let ms = (CACurrentMediaTime() - t0) * 1000

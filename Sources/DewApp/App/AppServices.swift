@@ -109,20 +109,26 @@ final class AppServices {
     self.defaults = defaults
     self.machineDefaults = machineDefaults ?? defaults
     self.accountData = accountData
+    LaunchMarks.mark("services.initStart")
     dataDirectory = userDataDirectory
     Self.servicesMade += 1
     let dbURL = userDataDirectory.appendingPathComponent("Dew.sqlite")
+    LaunchMarks.mark("db.openStart")
     database = try AppDatabase.open(at: dbURL)
+    LaunchMarks.mark("db.opened")
     // Before the library loads: its tidy-up puts the Locked section's pages first only with the section on.
     LockedSection.isEnabled = Preferences.lockedSectionEnabled(in: defaults)
     let library = try SessionStore.loadLibrary(from: database)
+    LaunchMarks.mark("services.libraryLoaded")
     // A failed tidy-up never stops a launch: the rows wait for the next one.
     try? SessionStore.deleteRowsLeftOut(by: library, in: database)
+    LaunchMarks.mark("services.rowsTidied")
     // ⌥ held while Dew opened: it starts with every tweak off, the way out of one that breaks things.
     library.tweaksHeldThisLaunch = Self.openedWithOption
     self.library = library
     // Custom icons saved under another folder (the Mac's root, before each account had its own data) are this folder's.
     WorkspaceIconFiles.relocate(library.workspaces + library.archivedWorkspaces, to: userDataDirectory)
+    LaunchMarks.mark("services.iconsRelocated")
     session = SessionStore(database: database, library: library)
     history = HistoryStore(database: database)
     scheduler = ClockScheduler()
@@ -135,6 +141,7 @@ final class AppServices {
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: preferences, history: history)
     undoStack = UndoStack()
     downloads = DownloadsModel()
+    LaunchMarks.mark("services.beforeWindows")
     windows = BrowserWindows(services: self)
     AppExtras.core?.runtimeReady(self)
     pageTweaks = PageTweakRuntime(services: self)
@@ -155,7 +162,9 @@ final class AppServices {
       FaviconLoader.shared.store(image, for: url)
     }
     PageScripts.youTubeHardwareVideo = preferences.preferHardwareVideoOnYouTube
+    LaunchMarks.mark("services.beforeUserScripts")
     engine.setUserScripts(PageScripts.all)
+    LaunchMarks.mark("services.initEnd")
   }
 
   /// Data from before the Locked section, with it on (Classic sidebar off): its locked pages and folders go
