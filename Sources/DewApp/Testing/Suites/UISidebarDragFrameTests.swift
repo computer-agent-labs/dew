@@ -3,11 +3,11 @@ import DewCore
 
 /// A page drag makes the list's rows at most once a display frame (`DragFrameGate`): a pointer faster than the display
 /// crosses several slots a frame, and only the last slot's rows are seen. The
-/// drop's rows don't wait for a frame (`TabListController.dragEnded`): they come in the release's turn, in the order the
-/// list showed. Then the rows still take a click, as after `sidebar-abuse`'s presses.
+/// drop's rows don't wait for a frame (`TabListController.dragEnded`): they come before the release's first commit, in
+/// the order the list showed. Then the rows still take a click, as after `sidebar-abuse`'s presses.
 extension UISuites {
   func addDragFrameTests(_ s: E2ESuite) {
-    s.test("drag: a page dragged 10 slots down a 50-page list makes the list's rows at most once a display frame, the drop's rows come in the release's frame in the order shown, and a row clicked after opens its page",
+    s.test("drag: a page dragged 10 slots down a 50-page list makes the list's rows at most once a display frame, the drop's rows come before the release's first commit in the order shown, and a row clicked after opens its page",
            requires: [.shellDriver, .foreground, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       await ctx.lockedSectionOn()
@@ -70,16 +70,32 @@ extension UISuites {
       let slot = try ctx.unwrap(d.e2eDragProjection(), "projection")
       ctx.expectEqual(slot.anchorTabID, target, "the slot at the target page")
       ctx.expectEqual(slot.above, false, "below it")
+      // Each time the main run loop goes to sleep (or leaves a mode) Core Animation commits what changed: a frame. None
+      // may come between the release and the drop's row pass, or a frame showed the drag's rows after the release. (Not
+      // a clock: the drop's own work takes tens of ms in a Debug build, with or without the frame gate.)
+      final class Commits { var times: [CFTimeInterval] = [] }
+      let commits = Commits()
+      let commitPoints = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+      // Ahead of Core Animation's own commit observer (order 2000000).
+      let observer = try ctx.unwrap(CFRunLoopObserverCreateWithHandler(nil, commitPoints, true, 1_999_000) { _, _ in
+        MainActor.assumeIsolated { commits.times.append(CACurrentMediaTime()) }
+      }, "a run loop observer")
+      CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+      ctx.onCleanup { CFRunLoopObserverInvalidate(observer) }
       await g.release()
       try await ctx.waitUntil("drag ended", timeout: 2) { d.e2eDragProjection() == nil }
+      CFRunLoopObserverInvalidate(observer)
       let after = mainOrder()
       let i = try ctx.unwrap(after.firstIndex(of: picked), "the page in Main")
       ctx.expectEqual(after[safe: i - 1], target, "dropped right below the target")
       ctx.expectEqual(mainRows(), after, "the rows show Main's order")
-      let budget = 1.0 / Double(max(30, w.screen?.maximumFramesPerSecond ?? 60))
       let delay = try ctx.unwrap(list.dropPassAfterRelease, "the drop's row pass")
-      ctx.log("drop's rows \(String(format: "%.1f", delay * 1000)) ms after the release (frame \(String(format: "%.1f", budget * 1000)) ms)")
-      ctx.expect(delay < budget, "the drop's rows came within the release's frame", "\(delay * 1000) ms")
+      let released = app.dragController.releaseTime
+      let before = commits.times.filter { $0 > released && $0 < released + delay }.count
+      ctx.log("drop's rows \(String(format: "%.1f", delay * 1000)) ms after the release, \(before) commits between")
+      ctx.metric("dragframes.drop.ms", delay * 1000, unit: "ms")
+      ctx.expect(before == 0, "no frame of the drag's rows after the release: the drop's rows came before the next commit",
+                 "\(before) commits in the \(String(format: "%.1f", delay * 1000)) ms between")
       ctx.expect(!list.hasPendingRebuild, "no row pass left waiting")
       ctx.checkTree(d, "after the drop")
 
