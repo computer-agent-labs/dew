@@ -30,6 +30,12 @@ final class TwinToasts: NSView {
   private var lastHovered = false
   private var lastCount = 0
   private var tracking: NSTrackingArea?
+  /// What it shows, stored by its observation (the port rule): `update`, the cards and Clear all read only these.
+  private var toasts: [Toast] = []
+  private var hovered = false
+  private var showsClearAll = false
+  private var colors = TwinPaletteColors()
+  private var shown = false
 
   static let width: CGFloat = 350
   static let clipMargin: CGFloat = 20
@@ -69,16 +75,46 @@ final class TwinToasts: NSView {
     clearAll.action = { [weak app] in app?.toasts.clearAll() }
     clip.addSubview(clearAll)
     setAccessibilityIdentifier("content.toastStack")
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      for toast in self.app.toasts.visibleToasts { _ = toast }
-      _ = self.app.toasts.isHovered
-      _ = self.app.toasts.showsClearAll
-      _ = self.app.palette.glassFrame
-      _ = self.app.palette.background
-      _ = self.app.palette.accent
-      _ = self.isShown()
-    }, changed: { [weak self] _ in self?.update(animated: true) })
+    take()
+    observation = TwinObservation(value: { [weak self] in self?.reads() ?? TwinReads() }, changed: { [weak self] _ in
+      self?.take()
+      self?.update(animated: true)
+    })
+  }
+
+  /// Everything a card, the stack or Clear all shows, compared as a whole: a write of the same values (a toast set again
+  /// as it was) lays nothing out.
+  private func reads() -> TwinReads {
+    var reads = TwinReads()
+    for toast in app.toasts.visibleToasts {
+      reads.add(toast.id)
+      reads.add(toast.title)
+      reads.add(toast.text)
+      reads.add(toast.struckText)
+      reads.add(toast.icon)
+      reads.add(toast.iconColorRole)
+      reads.add(toast.showsDismissButton)
+      reads.add(toast.action?.title)
+      reads.add(toast.action?.shortcutHint)
+      reads.add(toast.action?.plain)
+      reads.add(toast.secondaryAction?.title)
+      reads.add(toast.progress)
+      reads.add(toast.keys)
+      reads.add(toast.keysLabel)
+    }
+    reads.add(app.toasts.isHovered)
+    reads.add(app.toasts.showsClearAll)
+    reads.add(TwinPaletteColors(app.palette))
+    reads.add(isShown())
+    return reads
+  }
+
+  private func take() {
+    toasts = app.toasts.visibleToasts
+    hovered = app.toasts.isHovered
+    showsClearAll = app.toasts.showsClearAll
+    colors = TwinPaletteColors(app.palette)
+    shown = isShown()
   }
 
   @available(*, unavailable)
@@ -88,7 +124,7 @@ final class TwinToasts: NSView {
 
   /// Only the cards and Clear all take the pointer.
   override func hitTest(_ point: NSPoint) -> NSView? {
-    guard isShown() else { return nil }
+    guard shown else { return nil }
     let hit = super.hitTest(point)
     return hit === self || hit === clip || shadows.contains(where: { $0 === hit }) ? nil : hit
   }
@@ -102,14 +138,12 @@ final class TwinToasts: NSView {
   }
 
   private func update(animated: Bool) {
-    let toasts = app.toasts.visibleToasts
-    let glass = app.palette.glassFrame
-    let hovered = app.toasts.isHovered
+    let glass = colors.glassFrame
     let appearance = effectiveAppearance
     if fades {
-      TwinLayerMotion.set(layer!, "opacity", to: isShown() ? 1 : 0, animation: animated ? AnimationPolicy.app(.easeInOut(duration: 0.2)) : nil)
+      TwinLayerMotion.set(layer!, "opacity", to: shown ? 1 : 0, animation: animated ? AnimationPolicy.app(.easeInOut(duration: 0.2)) : nil)
     } else {
-      alphaValue = isShown() ? 1 : 0
+      alphaValue = shown ? 1 : 0
     }
     // The cards: made for new toasts, refreshed for the rest.
     var inserted: [String] = []
@@ -121,7 +155,7 @@ final class TwinToasts: NSView {
         inserted.append(toast.id)
         return card
       }()
-      card.show(toast, glass: glass, appearance: appearance)
+      card.show(toast, colors: colors, appearance: appearance)
     }
     let ids = toasts.map(\.id)
     let removed = order.filter { !ids.contains($0) }
@@ -162,10 +196,10 @@ final class TwinToasts: NSView {
     // Clear all, right-aligned on its row.
     let ca = clearAll.fittingSize
     clearAll.frame = CGRect(x: Self.clipMargin + width - ca.width, y: Self.clipMargin, width: ca.width, height: ca.height)
-    TwinLayerMotion.set(clearAll.layer!, "opacity", to: app.toasts.showsClearAll ? 1 : 0,
+    TwinLayerMotion.set(clearAll.layer!, "opacity", to: showsClearAll ? 1 : 0,
                         animation: !animated ? nil : hoverChanged ? hoverSpring : AnimationPolicy.app(.easeInOut(duration: 0.1)))
-    clearAll.isEnabled = app.toasts.showsClearAll
-    clearAll.restyle(palette: app.palette, appearance: appearance)
+    clearAll.isEnabled = showsClearAll
+    clearAll.restyle(palette: colors, appearance: appearance)
     for (view, spec) in zip(shadows, Self.shadowSpecs) {
       view.frame = CGRect(origin: .zero, size: bounds.size)
       view.layer?.shadowOpacity = glass ? 0 : spec.opacity
@@ -265,7 +299,7 @@ final class TwinToasts: NSView {
     private var glass: NSView?
     private let glassFill = NSView()
 
-    func restyle(palette: Palette, appearance: NSAppearance) {
+    func restyle(palette: TwinPaletteColors, appearance: NSAppearance) {
       let radius = fittingSize.height / 2
       layer?.cornerRadius = radius
       if palette.glassFrame, #available(macOS 26, *) {
@@ -344,6 +378,8 @@ final class TwinToasts: NSView {
     private let progressTrack = TwinStillLayer()
     private let progressBar = TwinStillLayer()
     private var caps: [CALayer] = []
+    /// The key caps under the title, drawn in `show` (from the stored palette colours, not in `layout()`).
+    private var capsDrawn: [TwinKeycap.Drawn] = []
     /// Where the key caps' row is (they are layers): its E2E frame, `toast.keys.<id>`, as today's row has.
     private let keysFrame = NSView()
     private var scale: CGFloat = 1
@@ -416,7 +452,8 @@ final class TwinToasts: NSView {
       return h + 15
     }
 
-    func show(_ toast: Toast, glass onGlass: Bool, appearance: NSAppearance) {
+    func show(_ toast: Toast, colors palette: TwinPaletteColors, appearance: NSAppearance) {
+      let onGlass = palette.glassFrame
       self.toast = toast
       setAccessibilityIdentifier("toast.\(toast.id)")
       E2EViewFramesTwin.tag(self, "toast.\(toast.id)")
@@ -426,7 +463,6 @@ final class TwinToasts: NSView {
       E2EViewFramesTwin.tag(dismiss, "toast.dismiss.\(toast.id)")
       E2EViewFramesTwin.untag(keysFrame)
       E2EViewFramesTwin.tag(keysFrame, "toast.keys.\(toast.id)")
-      let palette = app.palette
       let scale = window?.backingScaleFactor ?? 2
       let iconColor: NSColor = switch toast.iconColorRole {
       case .success: .success
@@ -457,20 +493,22 @@ final class TwinToasts: NSView {
       keysLabel.stringValue = toast.keysLabel ?? ""
       keysLabel.font = .systemFont(ofSize: 13)
       keysLabel.textColor = .secondaryLabelColor
+      // `ContentKeyCapRow`: in macOS's order (⌥⌘←).
+      capsDrawn = toast.keys.isEmpty ? [] : TwinKeycap.row(toast.keys, size: 20, style: .secondary, colors: palette, appearance: appearance, scale: scale)
       dismiss.isHidden = !toast.showsDismissButton
       dismiss.style(symbol: "multiply", title: nil, color: NSColor.secondaryLabelColor.opacity(0.9), appearance: appearance)
       if let action = toast.action {
         primary.isHidden = false
         let keys = action.plain ? [] : action.shortcutHint
         primary.style(symbol: action.plain || !keys.isEmpty ? nil : "arrow.right", title: action.title, color: palette.accent, appearance: appearance)
-        primary.showKeys(keys, palette: palette, appearance: appearance)
+        primary.showKeys(keys, colors: palette, appearance: appearance)
       } else {
         primary.isHidden = true
       }
       if let action = toast.secondaryAction {
         secondary.isHidden = false
         secondary.style(symbol: nil, title: action.title, color: .secondaryLabelColor, appearance: appearance)
-        secondary.showKeys([], palette: palette, appearance: appearance)
+        secondary.showKeys([], colors: palette, appearance: appearance)
       } else {
         secondary.isHidden = true
       }
@@ -561,12 +599,9 @@ final class TwinToasts: NSView {
           keysLabel.frame = CGRect(x: cx - 2, y: y + (20 - s.height) / 2, width: s.width, height: s.height)
           cx += s.width - 4 + 6
         }
-        // `ContentKeyCapRow`: in macOS's order (⌥⌘←).
-        let drawn = TwinKeycap.row(toast.keys, size: 20, style: .secondary, palette: app.palette, appearance: effectiveAppearance,
-                                   scale: window?.backingScaleFactor ?? 2)
         // The caps 3 pt apart (the toast's `HStack(spacing: 3)` of KeyCapViews).
         if let host = content.layer {
-          _ = TwinKeycap.place(drawn, in: &caps, parent: host, x: cx, midY: y + 10, scale: window?.backingScaleFactor ?? 2, spacing: 3)
+          _ = TwinKeycap.place(capsDrawn, in: &caps, parent: host, x: cx, midY: y + 10, scale: window?.backingScaleFactor ?? 2, spacing: 3)
         }
         y += 20
       }
@@ -618,9 +653,9 @@ final class TwinToasts: NSView {
     private var keyLayers: [CALayer] = []
     private var keysWidth: CGFloat { keyDrawn.reduce(0) { $0 + $1.layout.width } }
 
-    func showKeys(_ keys: [String], palette: Palette, appearance: NSAppearance) {
+    func showKeys(_ keys: [String], colors: TwinPaletteColors, appearance: NSAppearance) {
       // `ContentKeyCapRow(style: .text)`: one tight line of text, "⌘Z" (`KeycapText`).
-      keyDrawn = TwinKeycap.row(keys, size: 18, style: .text, palette: palette, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
+      keyDrawn = TwinKeycap.row(keys, size: 18, style: .text, colors: colors, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
       // VoiceOver reads the keys after the title, as the button's `KeycapText` label joins it ("Undo, command Z").
       if !keys.isEmpty { setAccessibilityLabel(([titleText] + [TwinKeycap.spokenKeys(keys)]).compactMap { $0 }.joined(separator: ", ")) }
       needsLayout = true
