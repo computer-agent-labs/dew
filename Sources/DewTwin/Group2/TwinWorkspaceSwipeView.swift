@@ -16,7 +16,7 @@ final class TwinWorkspaceSwipeView: NSView {
   weak var swipe: WorkspaceSwipeState?
   private let app: AppState
   /// The real column: the sidebar adds the column's views here, in this view's coordinates.
-  let live = Flipped()
+  let live = LiveColumn()
   /// Clips the waiting neighbours away (they sit at ± one column and more).
   private let viewport = Viewport()
   /// Carries the neighbours across with the fingers.
@@ -328,6 +328,16 @@ final class TwinWorkspaceSwipeView: NSView {
 
   final class Flipped: NSView {
     override var isFlipped: Bool { true }
+  }
+
+  /// The real column's host (WorkspaceSwipe.swift's `LiveColumnHost`): its layout passes are timed (`SwitchCost`), so the swipe chain's perf run reports the column's part for the twin too.
+  final class LiveColumn: NSView {
+    override var isFlipped: Bool { true }
+    override func layout() {
+      let t0 = CACurrentMediaTime()
+      super.layout()
+      SwitchCost.add("layout.column", ms: (CACurrentMediaTime() - t0) * 1000)
+    }
   }
 
   /// Clips the neighbours away and never takes the pointer.
