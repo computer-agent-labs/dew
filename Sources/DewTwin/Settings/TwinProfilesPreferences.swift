@@ -366,7 +366,7 @@ final class TwinProfileRow: NSView, TwinListRow {
   private let chip = TwinLabel(labelWithString: "Default")
   private let chipFill = TwinStillLayer()
   /// The chip's accent, read while in a window (the page's observation doesn't read the palette; layout reads this).
-  private let palette = TwinPaletteFeed()
+  private let colorFeed = TwinPaletteFeed()
   private let summary = TwinLabel(labelWithString: "")
   private var icons: [CALayer] = []
   /// Each icon's 22 pt box, for its tooltip (`.dewToolTip(ws.displayTitle)`).
@@ -437,7 +437,7 @@ final class TwinProfileRow: NSView, TwinListRow {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    palette.follow(self, app: app)
+    colorFeed.follow(self, app: app)
   }
 
   /// Renaming: the field in the name's place.
@@ -497,8 +497,8 @@ final class TwinProfileRow: NSView, TwinListRow {
       let fill = CGRect(x: name.frame.maxX - 2 + 6, y: top + (ns.height - cs.height - 2) / 2, width: cs.width - 4 + 12, height: cs.height + 2)
       chipFill.frame = fill
       chipFill.cornerRadius = fill.height / 2
-      chipFill.backgroundColor = palette.colors.accent.opacity(0.15).cgColor(in: appearance)
-      chip.textColor = palette.colors.accent
+      chipFill.backgroundColor = colorFeed.colors.accent.opacity(0.15).cgColor(in: appearance)
+      chip.textColor = colorFeed.colors.accent
       chip.frame = CGRect(x: fill.minX + 6 - 2, y: fill.minY + 1, width: cs.width, height: cs.height)
     }
     if let field {

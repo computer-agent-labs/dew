@@ -317,7 +317,7 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
   var text: String { field.stringValue }
 
   /// The field's background, read while in a window (layout reads only this).
-  private let palette = TwinPaletteFeed()
+  private let colorFeed = TwinPaletteFeed()
 
   init(app: AppState, placeholder: String) {
     self.app = app
@@ -354,7 +354,7 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    palette.follow(self, app: app)
+    colorFeed.follow(self, app: app)
   }
 
   func controlTextDidChange(_ obj: Notification) { textChanged() }
@@ -368,7 +368,7 @@ final class TwinPrefSearchField: NSView, NSTextFieldDelegate {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    layer?.backgroundColor = palette.colors.background.highlighted(.low).cgColor(in: appearance)
+    layer?.backgroundColor = colorFeed.colors.background.highlighted(.low).cgColor(in: appearance)
     var x: CGFloat = 8
     if let g = TwinSymbols.image("magnifyingglass", pointSize: 13, color: .labelColor, appearance: appearance, scale: scale) {
       glass.contents = g.image

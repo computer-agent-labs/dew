@@ -417,7 +417,7 @@ final class TwinAutoSyncGrid: NSView {
     private var tracking: NSTrackingArea?
     /// The background and accent, read while in a window (layout reads only these): the auto-sync modal's tiles had
     /// nothing observing the palette.
-    private let palette = TwinPaletteFeed()
+    private let colorFeed = TwinPaletteFeed()
 
     init(app: AppState, icon: Icon, title: String, text: String, selected: Bool, action: (() -> Void)?) {
       self.app = app
@@ -456,7 +456,7 @@ final class TwinAutoSyncGrid: NSView {
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
-      palette.follow(self, app: app)
+      colorFeed.follow(self, app: app)
     }
 
     func height(width: CGFloat) -> CGFloat {
@@ -470,9 +470,9 @@ final class TwinAutoSyncGrid: NSView {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      layer?.backgroundColor = palette.colors.background.opacity(0.7).cgColor(in: appearance)
+      layer?.backgroundColor = colorFeed.colors.background.opacity(0.7).cgColor(in: appearance)
       tint.frame = bounds
-      tint.backgroundColor = palette.colors.accent.opacity(selected ? 0.4 : hovering ? 0.2 : 0).cgColor(in: appearance)
+      tint.backgroundColor = colorFeed.colors.accent.opacity(selected ? 0.4 : hovering ? 0.2 : 0).cgColor(in: appearance)
       // The icon at its own size, centred in a 28 pt line.
       var image: CGImage?
       var size = CGSize.zero

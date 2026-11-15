@@ -78,7 +78,7 @@ final class TwinSitePreferencesList: NSView {
   private var defaultRow: TwinSitePreferenceRow?
   private var rows: [TwinSitePreferenceRow] = []
   /// The column's background colour, read while in a window (layout reads only this).
-  private let palette = TwinPaletteFeed()
+  private let colorFeed = TwinPaletteFeed()
   private let editorScroll = NSScrollView()
   private var editorView: TwinSitePreferencesView?
   /// Selected host ("" = Default).
@@ -181,7 +181,7 @@ final class TwinSitePreferencesList: NSView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    palette.follow(self, app: app)
+    colorFeed.follow(self, app: app)
   }
 
   override func layout() {
@@ -190,7 +190,7 @@ final class TwinSitePreferencesList: NSView {
     // The column: 150 pt + 10 pt in on every side; 8 pt to the settings.
     let sideWidth: CGFloat = 150 + 20
     side.frame = CGRect(x: 0, y: 0, width: sideWidth, height: bounds.height)
-    side.layer?.backgroundColor = palette.colors.background.highlighted(.low).opacity(0.5).cgColor(in: appearance)
+    side.layer?.backgroundColor = colorFeed.colors.background.highlighted(.low).opacity(0.5).cgColor(in: appearance)
     var y: CGFloat = 10
     let rowHeight: CGFloat = 15 + 20 + 4
     if showsTitle {
@@ -256,7 +256,7 @@ final class TwinPreferencesListModal: NSView {
   private let app: AppState
   private let list: TwinSitePreferencesList
   private let outline = TwinStillShapeLayer()
-  private let palette = TwinPaletteFeed()
+  private let colorFeed = TwinPaletteFeed()
 
   init(sites: SitePreferencesHost, env: CommandEnvironment, app: AppState) {
     self.app = app
@@ -283,13 +283,13 @@ final class TwinPreferencesListModal: NSView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    palette.follow(self, app: app)
+    colorFeed.follow(self, app: app)
   }
 
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = palette.colors.background.cgColor(in: appearance)
+    layer?.backgroundColor = colorFeed.colors.background.cgColor(in: appearance)
     list.frame = bounds
     outline.frame = bounds
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: Self.cornerRadius - 0.5)
@@ -310,7 +310,7 @@ final class TwinSitePreferenceRow: NSView {
   private let label = TwinLabel(labelWithString: "")
   private var hovering = false
   private var tracking: NSTrackingArea?
-  private let palette = TwinPaletteFeed()
+  private let colorFeed = TwinPaletteFeed()
   /// `.dewToolTipReveal(name, side: .trailing)`: the whole name while it's cut off; made on the first hover.
   private var nameTip: TwinToolTip?
 
@@ -346,7 +346,7 @@ final class TwinSitePreferenceRow: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let box = bounds.insetBy(dx: 0, dy: 2)
     fill.frame = box
-    fill.backgroundColor = palette.colors.accent.opacity(selected ? 0.16 : hovering ? 0.08 : 0).cgColor(in: appearance)
+    fill.backgroundColor = colorFeed.colors.accent.opacity(selected ? 0.16 : hovering ? 0.08 : 0).cgColor(in: appearance)
     let spec: IconSpec = !host.isEmpty ? URL(string: "https://\(host)").map { .favicon(page: $0, fallback: "globe") } ?? .symbol("globe") : .symbol("globe")
     if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 13, size: 15, height: 15), cache: app.commandSystem?.imageCache, offline: false,
                                       appearance: appearance, scale: scale) {
@@ -370,7 +370,7 @@ final class TwinSitePreferenceRow: NSView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    palette.follow(self, app: app)
+    colorFeed.follow(self, app: app)
   }
 
   override func mouseEntered(with event: NSEvent) {
