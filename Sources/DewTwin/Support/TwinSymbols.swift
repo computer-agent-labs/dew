@@ -92,6 +92,26 @@ enum E2EViewFramesTwin {
     required init?(coder: NSCoder) { fatalError() }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// An NSScrollView lays out only its own parts (`tile`), never autoresizing other subviews: a probe on one (a Settings
+    /// page's `preferences.<page>.list`) stayed at the size it was tagged at, zero, and was never found. It follows the
+    /// scroll view's frame instead.
+    private var following: NSObjectProtocol?
+    override func viewDidMoveToSuperview() {
+      super.viewDidMoveToSuperview()
+      following.map(NotificationCenter.default.removeObserver)
+      following = nil
+      guard let scroll = superview as? NSScrollView else { return }
+      scroll.postsFrameChangedNotifications = true
+      following = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: scroll, queue: nil) { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self, let scroll = self.superview as? NSScrollView else { return }
+          self.frame = scroll.bounds
+        }
+      }
+      frame = scroll.bounds
+    }
+
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       if window != nil { E2EViewFrames.register(self, id: id) } else { E2EViewFrames.unregister(self, id: id) }
