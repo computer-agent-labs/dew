@@ -42,6 +42,8 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
   private let code = TwinSignInField(placeholder: "6-digit code", font: .monospacedSystemFont(ofSize: 15, weight: .medium))
   private let name = TwinSignInField(placeholder: "Your name")
   private var confirmEnabled = false
+  /// Esc while the card is in its window: the step's `.keyboardShortcut(.cancelAction)` button.
+  private var escMonitor: Any?
 
   private var backend: DewBackend? { app.commandSystem?.env.backend }
   private var account: DewAccount? { backend?.account }
@@ -100,7 +102,15 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     super.viewDidMoveToWindow()
     introScope?.cancel()
     introScope = nil
+    if let escMonitor { NSEvent.removeMonitor(escMonitor) }
+    escMonitor = nil
     guard window != nil else { return }
+    // Esc anywhere in the window, not only from a field's editor (the link step has no field): "Use a different email",
+    // the link's Cancel, the name's Skip (each `.keyboardShortcut(.cancelAction)`).
+    escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self, event.window === self.window, event.isEscapeKey, event.significantModifiers.isEmpty, self.cancelStep() else { return event }
+      return nil
+    }
     introScope = TwinSignInIntroScope(app: app) { [weak self] reveal, model in
       guard let self else { return }
       self.intro = reveal
@@ -284,7 +294,7 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
   private func confirmLink(_ account: DewAccount, email address: String) -> NSView {
     var rows = step("Sign in to Dew?", "A sign-in link for **\(address)** was opened. Only continue if you asked for this link.")
     if app.accountData?.signInOpensOtherData(email: address) == true, let line = AlertCatalogue.downloadsStop(app.activeDownloadCount) {
-      rows.append(.init(TwinTextRow(line, font: .systemFont(ofSize: 14), color: .secondaryLabelColor), 8))
+      rows.append(.init(TwinTextRow(line, font: .systemFont(ofSize: 14), color: .secondaryLabelColor).with { E2EViewFramesTwin.tag($0, "signin.downloadsStop") }, 8))
     }
     let confirm = TwinSignInButton(kind: .primary, title: "Sign in as \(address)") { [weak self] in
       guard let self, self.confirmEnabled else { return }
@@ -345,6 +355,23 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
       columnKey = ""
       rebuild()
     }
+  }
+
+  /// The step's cancel button, pressed (Esc): false when the step has none, or it's greyed (the code being checked).
+  private func cancelStep() -> Bool {
+    guard intro.isComplete, let account else { return false }
+    switch account.signInStep {
+    case .waitingForCode:
+      guard !account.isSubmittingCode else { return false }
+      code.value = ""
+      account.resetSignIn()
+    case .confirmLink: account.resetSignIn()
+    case .askForName:
+      account.skipName()
+      finishSignIn()
+    default: return false
+    }
+    return true
   }
 
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
