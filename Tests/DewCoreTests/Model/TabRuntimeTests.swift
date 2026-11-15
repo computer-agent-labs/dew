@@ -952,6 +952,146 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNil(tab.liveState.miniWindowClickedURL)
   }
 
+  /// Whether a view reading only the load's phase (`loadPhase`, `isLoading`, `loadError`, the top bar's Stop) would be
+  /// told to update by `apply`.
+  private func observesLoadPhase(of tab: BrowserTab, apply: () -> Void) -> Bool {
+    let changed = LiveStateChangeFlag()
+    let live = tab.liveState
+    withObservationTracking {
+      _ = (live.loadPhase, live.isLoading, live.loadError, live.displaysLoading)
+    } onChange: { changed.value = true }
+    apply()
+    return changed.value
+  }
+
+  /// Whether a view reading the load's progress would be told to update by `apply`.
+  private func observesLoadProgress(of tab: BrowserTab, apply: () -> Void) -> Bool {
+    let changed = LiveStateChangeFlag()
+    let live = tab.liveState
+    withObservationTracking { _ = live.loadProgress } onChange: { changed.value = true }
+    apply()
+    return changed.value
+  }
+
+  /// A load's progress steps are stored apart from its phase: each one moves the progress (and `loadState`) and leaves
+  /// the phase alone, so the views that only show whether the page is loading don't update ~60 times a load.
+  func testAProgressStepChangesTheProgressAndNotThePhase() {
+    let tab = openTab("https://a.com/")
+    var state = mock(tab).state
+    state.isLoading = true
+    state.progress = 0.3
+    XCTAssertTrue(observesLoadPhase(of: tab) { runtime.apply(state, to: tab, changed: .loading) }, "a load starts")
+    XCTAssertEqual(tab.liveState.loadPhase, .loading)
+    XCTAssertEqual(tab.liveState.loadProgress, 0.3)
+
+    state.progress = 0.6
+    XCTAssertFalse(observesLoadPhase(of: tab) { runtime.apply(state, to: tab, changed: .loading) }, "a progress step")
+    XCTAssertEqual(tab.liveState.loadPhase, .loading)
+    XCTAssertEqual(tab.liveState.loadProgress, 0.6)
+    XCTAssertEqual(tab.liveState.loadState, .loading(0.6))
+    state.progress = 0.8
+    XCTAssertTrue(observesLoadProgress(of: tab) { runtime.apply(state, to: tab, changed: .loading) }, "progress readers see it")
+    XCTAssertFalse(observesLoadProgress(of: tab) { runtime.apply(state, to: tab, changed: .loading) }, "the same step again")
+
+    state.isLoading = false
+    XCTAssertTrue(observesLoadPhase(of: tab) { runtime.apply(state, to: tab, changed: .loading) }, "the load ends")
+    XCTAssertEqual(tab.liveState.loadPhase, .loaded(nil))
+    XCTAssertEqual(tab.liveState.loadProgress, 1)
+    XCTAssertEqual(tab.liveState.loadState, .loaded(nil))
+
+    let error = LoadError(code: -105, description: "ERR_NAME_NOT_RESOLVED", failedURL: tab.url)
+    state.lastError = error
+    XCTAssertTrue(observesLoadPhase(of: tab) { runtime.apply(state, to: tab, changed: .loading) }, "the load fails")
+    XCTAssertEqual(tab.liveState.loadError, error)
+    XCTAssertEqual(tab.liveState.loadState, .loaded(error))
+  }
+
+  /// `loadState` stays what it was for its readers and writers: made of the phase and the progress, and a write stores
+  /// each half only when it changes.
+  func testLoadStateIsMadeOfThePhaseAndTheProgress() {
+    let live = TabLiveState()
+    XCTAssertEqual(live.loadState, .notLoaded)
+    XCTAssertEqual(live.loadProgress, 0)
+    live.loadState = .loading(0.25)
+    XCTAssertEqual(live.loadPhase, .loading)
+    XCTAssertEqual(live.loadProgress, 0.25)
+    XCTAssertTrue(live.isLoading)
+    live.loadState = .loaded(nil)
+    XCTAssertEqual(live.loadPhase, .loaded(nil))
+    XCTAssertEqual(live.loadProgress, 1)
+    XCTAssertFalse(live.isLoading)
+    live.loadState = .notLoaded
+    XCTAssertEqual(live.loadPhase, .notLoaded)
+    XCTAssertEqual(live.loadProgress, 0)
+
+    live.loadState = .loading(0.5)
+    let changed = LiveStateChangeFlag()
+    withObservationTracking { _ = live.loadState } onChange: { changed.value = true }
+    live.loadState = .loading(0.5)
+    XCTAssertFalse(changed.value, "the same load again")
+    live.loadState = .loading(0.7)
+    XCTAssertTrue(changed.value, "a loadState reader still sees each step")
+  }
+
+  /// Storing the phase and the progress apart keeps every effect of a load that ends: the reloading cover goes, history
+  /// is recorded, the site accent refreshed, `onDocumentLoaded` told, a redirected link from another app reported, its
+  /// "opening" mark and a mini-window click's address cleared, and the first load marked.
+  func testALoadThatEndsKeepsEveryEffect() async throws {
+    let tab = openTab("https://a.com/")
+    try await Task.sleep(for: .milliseconds(100))
+    let historyBefore = try await HistoryStore(database: db).itemCount()
+    var loaded: [UUID] = []
+    runtime.onDocumentLoaded = { loaded.append($0) }
+    var state = mock(tab).state
+    state.isLoading = true
+    state.progress = 0.4
+    runtime.apply(state, to: tab, changed: .loading)
+    state.progress = 0.7
+    runtime.apply(state, to: tab, changed: .loading)
+    XCTAssertTrue(loaded.isEmpty, "still loading")
+
+    let live = tab.liveState
+    live.trouble = .reloading
+    live.startedFirstLoad = false
+    live.accentOverride = RGBA(r: 1, g: 0, b: 0)
+    live.openingFromExternalLink = true
+    live.externalLinkRedirected = true
+    live.miniWindowClickedURL = URL(string: "https://c.com/")
+    state.isLoading = false
+    state.url = URL(string: "https://b.com/")
+    XCTAssertTrue(observesLoadPhase(of: tab) { runtime.apply(state, to: tab, changed: .loading) })
+
+    XCTAssertEqual(live.loadState, .loaded(nil))
+    XCTAssertNil(live.trouble, "the reloading cover goes")
+    XCTAssertTrue(live.startedFirstLoad)
+    XCTAssertNil(live.accentOverride, "the site accent is refreshed (not Slack: none)")
+    XCTAssertEqual(loaded, [tab.id])
+    XCTAssertFalse(live.externalLinkRedirected)
+    XCTAssertFalse(live.openingFromExternalLink)
+    XCTAssertNil(live.miniWindowClickedURL)
+    await nextTurn()
+    XCTAssertEqual(host.redirected.count, 1)
+    XCTAssertTrue(host.redirected.first === tab)
+    try await Task.sleep(for: .milliseconds(100))
+    let historyAfter = try await HistoryStore(database: db).itemCount()
+    XCTAssertEqual(historyAfter, historyBefore + 1, "the loaded page is recorded")
+  }
+
+  /// A crash reload whose load fails is forgotten at the load's end, as before.
+  func testACrashReloadThatFailsIsForgottenAtTheLoadsEnd() {
+    let shown = openTab("https://a.com"), tab = openTab("https://slow.test/page")
+    runtime.setVisibleTabs([shown])
+    mock(tab).simulateCrash()
+    runtime.setVisibleTabs([tab])
+    XCTAssertTrue(runtime.isFollowingCrashReload(of: tab))
+    var state = mock(tab).state
+    state.isLoading = false
+    state.lastError = LoadError(code: -105, description: "ERR_NAME_NOT_RESOLVED", failedURL: tab.url)
+    runtime.apply(state, to: tab, changed: .loading)
+    XCTAssertFalse(runtime.isFollowingCrashReload(of: tab))
+    XCTAssertEqual(tab.liveState.loadError?.code, -105)
+  }
+
   func testBackOnOpenedTabReturnsToOpener() async {
     let source = openTab("https://a.com")
     mock(source).simulateWindowOpen(url: URL(string: "https://b.com")!, disposition: .newForegroundTab)

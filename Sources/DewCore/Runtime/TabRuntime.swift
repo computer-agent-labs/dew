@@ -285,7 +285,7 @@ public final class TabRuntime {
       for row in library.privatePagePreferences { applyContentSettings(of: row, pageURL: url, to: handle.profile) }
     }
     attach(handle, to: tab)
-    tab.liveState.loadState = .loading(0)
+    tab.liveState.setLoadState(.loading(0))
     applySiteZoom(to: handle, url: url, isPrivate: isPrivate(tab))
     if let userAgent = userAgent(for: url, isPrivate: isPrivate(tab)) {
       // "Load page as": the first request already carries the site's user agent.
@@ -389,7 +389,7 @@ public final class TabRuntime {
     let live = tab.liveState
     live.hasBrowser = false
     live.isDiscarded = false
-    live.loadState = .notLoaded
+    live.setLoadState(.notLoaded)
     live.mainContentLoadedAt = nil
     live.navigationPendingSince = nil
     live.canGoBack = false
@@ -444,7 +444,7 @@ public final class TabRuntime {
     onBrowserGone?(tab.id)
     let live = tab.liveState
     live.isDiscarded = true
-    live.loadState = .notLoaded
+    live.setLoadState(.notLoaded)
     live.mainContentLoadedAt = nil
     live.navigationPendingSince = nil
     live.isAudible = false
@@ -599,7 +599,7 @@ public final class TabRuntime {
   private func errorRetryPage(_ tab: BrowserTab, state: BrowserState?) -> ErrorAutoRetry.Page? {
     guard let browser = browsers[tab.id], !tab.liveState.pendingDeletion else { return nil }
     let state = state ?? browser.state
-    return ErrorAutoRetry.Page(error: tab.liveState.loadState.error, busy: state.isLoading || state.navigationPendingSince != nil,
+    return ErrorAutoRetry.Page(error: tab.liveState.loadError, busy: state.isLoading || state.navigationPendingSince != nil,
                                visible: visibleTabIDs.contains(tab.id) && isOnScreen(tab), inMiniWindow: tab.liveState.miniWindowID != nil,
                                failures: state.loadFailureCount)
   }
@@ -1289,18 +1289,18 @@ public final class TabRuntime {
     if changed.contains(.title), !state.title.isEmpty, tab.title != state.title { tab.title = state.title }
     if changed.contains(.discard) { live.update(\.isDiscarded, to: state.isDiscarded) }
     if changed.contains(.loading), state.isDiscarded {
-      live.update(\.loadState, to: .notLoaded)  // no document: no load ended, nothing recorded
+      live.setLoadState(.notLoaded)  // no document: no load ended, nothing recorded
     } else if changed.contains(.loading) {
-      let wasLoading = live.loadState.isLoading
+      let wasLoading = live.isLoading
       if !state.isLoading, let reload = crashReloads[tab.id] { crashReloads[tab.id] = reload.afterLoad(failed: state.lastError != nil) }
       if wasLoading, !state.isLoading { endReloadingCover(of: tab, state: state) }
-      if let error = state.lastError, error.code != -3 {
-        live.update(\.loadState, to: .loaded(error))
-      } else if state.isLoading {
-        live.update(\.loadState, to: .loading(state.progress))
+      // The one write of the report's load: its phase and progress, each stored only when it changed (a progress step
+      // leaves `loadPhase` and its readers alone).
+      let failure = state.lastError.flatMap { $0.code != -3 ? $0 : nil }
+      live.setLoadState(failure.map { .loaded($0) } ?? (state.isLoading ? .loading(state.progress) : .loaded(nil)))
+      if failure == nil, state.isLoading {
         if state.progress > 0.1 { live.update(\.startedFirstLoad, to: true) }
-      } else {
-        live.update(\.loadState, to: .loaded(nil))
+      } else if failure == nil {
         live.update(\.startedFirstLoad, to: true)
         recordHistory(for: tab, state: state)
         refreshSiteAccent(for: tab)
@@ -1309,15 +1309,15 @@ public final class TabRuntime {
       // A link from another app that went to another URL before its first page loaded
       // goes where that URL's "open in" rule says (deferred: the move re-hosts the page view, not inside an engine
       // callback).
-      if live.externalLinkRedirected, live.loadState.progress > 0, !live.loadState.hasError {
+      if live.externalLinkRedirected, live.loadProgress > 0, live.loadError == nil {
         live.externalLinkRedirected = false
         Task { @MainActor [weak self, weak tab] in
           guard let self, let tab, !tab.liveState.pendingDeletion else { return }
           self.host?.externalLinkDidRedirect(tab)
         }
       }
-      if wasLoading, case .loaded(nil) = live.loadState { live.update(\.openingFromExternalLink, to: false) }
-      if !live.loadState.isLoading { live.update(\.miniWindowClickedURL, to: nil) }
+      if wasLoading, live.loadPhase == .loaded(nil) { live.update(\.openingFromExternalLink, to: false) }
+      if !live.isLoading { live.update(\.miniWindowClickedURL, to: nil) }
     }
     if changed.contains(.navigation) {
       live.update(\.canGoBack, to: state.canGoBack)
@@ -1328,7 +1328,7 @@ public final class TabRuntime {
       if state.mainContentLoadedAt != nil { endReloadingCover(of: tab, state: state) }
       live.update(\.navigationPendingSince, to: state.navigationPendingSince)
     }
-    if changed.contains(.loading) || changed.contains(.content), live.loadState.hasError || errorRetry.tracks(tab.id) {
+    if changed.contains(.loading) || changed.contains(.content), live.loadPhase.hasError || errorRetry.tracks(tab.id) {
       errorRetry.refresh(tab.id, page: errorRetryPage(tab, state: state))
     }
     if changed.contains(.favicon), let f = state.faviconURL, tab.faviconURL != f { tab.faviconURL = f }
@@ -1486,7 +1486,7 @@ public final class TabRuntime {
     let script = #"(document.querySelector("style.p-channel_sidebar__theme--custom_theme, style.p-channel_sidebar__theme--default_theme")?.innerText.match(/-webkit-text-stroke-color: .*;/g)?.[1] || "").split(" ")[1]?.split(";")[0] || null"#
     Task { [weak tab] in
       try? await Task.sleep(for: .seconds(1))
-      guard let tab, !tab.liveState.loadState.isLoading, let result = try? await browser.evaluateJavaScript(script),
+      guard let tab, !tab.liveState.isLoading, let result = try? await browser.evaluateJavaScript(script),
             let color = RGBA(hex: result) else { return }
       tab.liveState.accentOverride = color
     }
@@ -1757,7 +1757,7 @@ public final class TabRuntime {
       setMediaSession(nil, of: tab)
       tab.liveState.mediaDismissed = false
       tab.liveState.mediaPausedAt = nil
-      tab.liveState.hasBrowser = false; tab.liveState.isDiscarded = false; tab.liveState.loadState = .notLoaded; tab.liveState.isFullscreen = false; tab.liveState.fullscreenExitPending = false
+      tab.liveState.hasBrowser = false; tab.liveState.isDiscarded = false; tab.liveState.setLoadState(.notLoaded); tab.liveState.isFullscreen = false; tab.liveState.fullscreenExitPending = false
       tab.liveState.mainContentLoadedAt = nil; tab.liveState.navigationPendingSince = nil
       tab.liveState.trouble = nil; tab.liveState.troublePicture = nil
     }
@@ -2550,7 +2550,7 @@ public final class TabRuntime {
 
 extension TabLiveState {
   func lastErrorCleared() {
-    if loadState.hasError { loadState = .notLoaded }
+    if loadError != nil { setLoadState(.notLoaded) }
   }
 
   /// `id`'s popup is gone: the page's link to it goes, unless it's another popup's (an extension's window shown over
