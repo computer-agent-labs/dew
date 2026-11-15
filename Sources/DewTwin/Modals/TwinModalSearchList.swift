@@ -102,7 +102,24 @@ final class TwinModalSearchList: NSView {
   private var iconObservation: TwinObservation?
 
   static let width: CGFloat = Metrics.modalWidthSkinny
+  /// A one-line row's height.
   static let rowHeight: CGFloat = 60
+
+  /// A row's height (`ModalOptionRow`: 15 pt above and below the taller of the 30 pt icon and the text, the 14 pt title and
+  /// its subtitle 2 pt under it): 60 for one line, 66 with a subtitle.
+  static func optionRowHeight(_ option: TwinModalOption) -> CGFloat {
+    let font = NSFont.systemFont(ofSize: 14)
+    let line = ceil(font.ascender - font.descender + font.leading)
+    let text = option.subtitle == nil ? line : line + 2 + line
+    return 15 + max(30, text) + 15
+  }
+
+  /// Each shown row's top, and the rows' end last (`rows.count + 1` values), from `rebuild()`.
+  private var rowTops: [CGFloat] = [0]
+  private func rowFrame(_ k: Int, width: CGFloat) -> CGRect {
+    guard k + 1 < rowTops.count else { return CGRect(x: 0, y: CGFloat(k) * Self.rowHeight, width: width, height: Self.rowHeight) }
+    return CGRect(x: 0, y: rowTops[k], width: width, height: rowTops[k + 1] - rowTops[k])
+  }
 
   init(env: CommandEnvironment, app: AppState, fixedPlaceholder: String? = nil, placeholder: String = "", initialText: String? = nil,
        style: Style = .standard, iconName: String? = nil, celebratingCompletion: Bool = false, primary: Bool = true, maxContentHeight: CGFloat = 250,
@@ -271,7 +288,7 @@ final class TwinModalSearchList: NSView {
     guard !options.isEmpty else { return }
     let target = index > previous ? min(index + 1, options.count - 1) : max(index - 1, 0)
     blockHoverBriefly()
-    list.scrollToVisible(CGRect(x: 0, y: CGFloat(target) * Self.rowHeight, width: list.bounds.width, height: Self.rowHeight))
+    list.scrollToVisible(rowFrame(target, width: list.bounds.width))
   }
 
   private func blockHoverBriefly() {
@@ -369,6 +386,9 @@ final class TwinModalSearchList: NSView {
       rows.append(row)
     }
     while rows.count > options.count { rows.removeLast().removeFromSuperview() }
+    var tops: [CGFloat] = [0]
+    for option in options { tops.append(tops[tops.count - 1] + Self.optionRowHeight(option)) }
+    rowTops = tops
     let cache = app.commandSystem?.imageCache
     for (k, (row, option)) in zip(rows, options).enumerated() {
       row.show(option, highlighted: k == highlight, primary: primary, colors: colors, cache: cache)
@@ -387,8 +407,8 @@ final class TwinModalSearchList: NSView {
   }
 
   private var listHeight: CGFloat {
-    let count = taskComplete == nil ? searched.count : 0
-    let content = count == 0 ? 0 : CGFloat(count) * Self.rowHeight + 8
+    let count = taskComplete == nil ? rows.count : 0
+    let content = count == 0 ? 0 : (rowTops.last ?? 0) + 8
     return min(content, maxContentHeight)
   }
 
@@ -463,10 +483,8 @@ final class TwinModalSearchList: NSView {
     scroll.isHidden = taskComplete != nil
     scroll.frame = CGRect(x: card.minX, y: card.minY + 60 + settingsHeight, width: card.width, height: listHeight)
     let count = rows.count
-    list.frame = CGRect(x: 0, y: 0, width: card.width, height: count == 0 ? 0 : CGFloat(count) * Self.rowHeight + 8)
-    for (k, row) in rows.enumerated() {
-      row.frame = CGRect(x: 0, y: CGFloat(k) * Self.rowHeight, width: card.width, height: Self.rowHeight)
-    }
+    list.frame = CGRect(x: 0, y: 0, width: card.width, height: count == 0 ? 0 : (rowTops.last ?? 0) + 8)
+    for (k, row) in rows.enumerated() { row.frame = rowFrame(k, width: card.width) }
     placeHighlight()
   }
 
@@ -485,7 +503,7 @@ final class TwinModalSearchList: NSView {
       for l in layers { l.cornerRadius = 6; l.cornerCurve = .continuous }
       highlightSurface.show(layers)
     }
-    let row = CGRect(x: 8, y: CGFloat(highlight) * Self.rowHeight, width: list.bounds.width - 16, height: Self.rowHeight)
+    let row = rowFrame(highlight, width: list.bounds.width).insetBy(dx: 8, dy: 0)
     let visible = list.convert(row, to: glass.contentView).intersection(scroll.contentView.convert(scroll.contentView.bounds, to: glass.contentView))
     CATransaction.begin()
     CATransaction.setDisableActions(true)
