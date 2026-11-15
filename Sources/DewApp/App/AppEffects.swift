@@ -247,7 +247,8 @@ final class DownloadsModel {
   private(set) var entries: [DownloadEntry] = []
   var hasDownloads: Bool { !entries.isEmpty }
   var activeEntries: [DownloadEntry] { entries.filter(\.isActive) }
-  /// Aggregate progress of running downloads (top-bar 25×2 bar), nil when none run.
+  /// Aggregate progress of running downloads (top-bar 25×2 bar), nil when none run. Read live, it follows every engine
+  /// tick: the top bar's glyph reads `glyphProgress` instead.
   var aggregateProgress: Double? {
     let active = activeEntries
     guard !active.isEmpty else { return nil }
@@ -255,10 +256,72 @@ final class DownloadsModel {
     guard total > 0 else { return 0 }
     return Double(active.reduce(Int64(0)) { $0 + $1.received }) / Double(total)
   }
+
+  // MARK: The top bar's glyph, 4 times a second
+
+  /// `aggregateProgress` for the top bar's downloads glyph (`DownloadsGlyph`), written at most 4 times a second: the
+  /// engine reports every received chunk, many a frame on a fast
+  /// link, and the glyph reading each entry's bytes laid out the window's root hosting view on every one. A tick within
+  /// 250 ms of the last write waits for one trailing write at the end of that interval, which shows the progress as it is
+  /// then (the latest value). A download starting, finishing, failing or cancelled (the running set changed) is written
+  /// at once. Only the glyph reads it; the downloads side view keeps the live values. `DEW_DOWNLOADS_GLYPH_EVERY_TICK=1`:
+  /// the glyph reads `aggregateProgress` live, as before.
+  private(set) var glyphProgress: Double?
+  static let glyphEveryTick = ProcessInfo.processInfo.environment["DEW_DOWNLOADS_GLYPH_EVERY_TICK"] == "1"
+  static let glyphInterval: Duration = .milliseconds(250)
+  /// Writes of `glyphProgress`, and the glyph's body runs (perf harness; a provisional diagnostic, never a score).
+  static var glyphWrites = 0
+  static var glyphBodies = 0
+  @ObservationIgnored private let scheduler: any ShellScheduler
+  @ObservationIgnored private var glyphLastWrite: ContinuousClock.Instant?
+  @ObservationIgnored private var glyphTrailing: ScheduledWork?
+  /// The running downloads the last write saw.
+  @ObservationIgnored private var glyphRunning: [Int] = []
+
+  init(scheduler: any ShellScheduler = ClockScheduler()) {
+    self.scheduler = scheduler
+  }
+
+  /// A download started or was reported (`AppEffects.downloadUpdated`): the glyph's progress follows, at most 4 times a
+  /// second.
+  func refreshGlyph() {
+    guard !Self.glyphEveryTick else { return }
+    if activeEntries.map(\.id) != glyphRunning {
+      writeGlyph()
+      return
+    }
+    let now = ContinuousClock.now
+    if let last = glyphLastWrite, now - last < Self.glyphInterval {
+      // The trailing write reads the progress when it runs: later ticks in the interval have nothing to add.
+      guard glyphTrailing == nil else { return }
+      glyphTrailing = scheduler.schedule(after: Self.glyphInterval - (now - last)) { [weak self] in
+        guard let self else { return }
+        self.glyphTrailing = nil
+        self.writeGlyph()
+      }
+      return
+    }
+    writeGlyph()
+  }
+
+  private func writeGlyph() {
+    // A trailing write the main actor ran late is overtaken by this one.
+    glyphTrailing?.cancel()
+    glyphTrailing = nil
+    glyphLastWrite = .now
+    glyphRunning = activeEntries.map(\.id)
+    let progress = aggregateProgress
+    // Unchanged (a paused download's ticks): the glyph is left alone.
+    guard progress != glyphProgress else { return }
+    Self.glyphWrites += 1
+    glyphProgress = progress
+  }
+
   @discardableResult
   func start(_ item: any DownloadItem) -> DownloadEntry {
     let e = DownloadEntry(item: item)
     entries.insert(e, at: 0)
+    refreshGlyph()
     return e
   }
   func entry(for item: any DownloadItem) -> DownloadEntry? { entries.first { $0.id == item.id } }
@@ -724,6 +787,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     guard let entry = app.downloads.entry(for: item) else { return }
     let wasFlagged = entry.danger != .none
     entry.update(from: item)
+    app.downloads.refreshGlyph()
     let id = "download.\(item.id)"
     if wasFlagged, entry.danger == .none {
       app.toasts.dismiss(id: id + ".danger")
