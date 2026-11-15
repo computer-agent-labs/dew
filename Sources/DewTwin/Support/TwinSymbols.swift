@@ -66,11 +66,27 @@ enum TwinSymbols {
 @MainActor
 enum E2EViewFramesTwin {
   /// Tags `view` under `id` while it's in a window (under `--e2e` only).
-  static func tag(_ view: NSView, _ id: String) {
+  ///
+  /// A view tagged again from the same place with another id drops the id it had from there, as today's `.e2eFrame`
+  /// unregisters a reused view's old id (`updateNSView`): a reused row (a divider shown for another one, a send button
+  /// that became Stop) no longer reports its old id. Ids it got from other places stay (a view can carry two), and so do
+  /// ids from the same place in the same run-loop turn (a loop giving one view several ids).
+  static func tag(_ view: NSView, _ id: String, fileID: StaticString = #fileID, line: UInt = #line) {
     guard E2EViewFrames.enabled else { return }
+    let site = "\(fileID):\(line)"
+    let now = turn
+    var has = false
+    for case let probe as Probe in view.subviews {
+      if probe.id == id {
+        has = true
+        if probe.site == site { probe.turn = now }
+      } else if probe.site == site, probe.turn != now {
+        probe.removeFromSuperview()
+      }
+    }
     // Tagging again under the same id keeps one probe.
-    if view.subviews.contains(where: { ($0 as? Probe)?.id == id }) { return }
-    let probe = Probe(id: id)
+    if has { return }
+    let probe = Probe(id: id, site: site, turn: now)
     probe.frame = view.bounds
     probe.autoresizingMask = [.width, .height]
     view.addSubview(probe)
@@ -81,10 +97,29 @@ enum E2EViewFramesTwin {
     for probe in view.subviews where probe is Probe { probe.removeFromSuperview() }
   }
 
+  /// The run-loop turn tags are made in: it moves on once the turn that tagged ends.
+  private static var currentTurn = 0
+  private static var turnEnding = false
+  private static var turn: Int {
+    if !turnEnding {
+      turnEnding = true
+      DispatchQueue.main.async {
+        currentTurn += 1
+        turnEnding = false
+      }
+    }
+    return currentTurn
+  }
+
   private final class Probe: NSView {
     let id: String
-    init(id: String) {
+    /// Where it was tagged from and in which turn (`tag`).
+    let site: String
+    var turn: Int
+    init(id: String, site: String, turn: Int) {
       self.id = id
+      self.site = site
+      self.turn = turn
       super.init(frame: .zero)
     }
 

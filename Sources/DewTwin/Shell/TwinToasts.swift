@@ -15,6 +15,10 @@ import DewCore
 /// On a solid frame the stack casts `ToastStack`'s three shadows after its clip (black 5 % r20, 6 % r10, 18 % r2, each
 /// over the last, as SwiftUI stacks `.shadow`s), so the clip doesn't cut them; glass cards cast their own. On glass an
 /// older card at rest shows only its strip above the next one (`ToastPeekMask`), and Clear all is glass too.
+///
+/// Nothing costly at rest: while cards move the shadows are cast from what's drawn, today's way (an
+/// offscreen pass each); once every motion has ended they're cast from `shadowPath`s, the cards' and Clear all's shapes
+/// (`rest`), and with no toasts the shadow views are hidden.
 @MainActor
 final class TwinToasts: NSView {
   private let app: AppState
@@ -22,6 +26,9 @@ final class TwinToasts: NSView {
   /// `ToastStack`'s shadows, outside the clip: each wraps the one before (r20 innermost), as `.shadow` after `.shadow`.
   private let shadows = [FlippedView(), FlippedView(), FlippedView()]
   private static let shadowSpecs: [(opacity: Float, radius: CGFloat)] = [(0.05, 20), (0.06, 10), (0.18, 2)]
+  /// When the last motion started ends (media time): the shadows go onto paths then.
+  private var restAt: CFTimeInterval = 0
+  private var restWork: DispatchWorkItem?
   private let clearAll = ClearAllButton()
   private var cards: [String: Card] = [:]
   private var order: [String] = []
@@ -30,6 +37,12 @@ final class TwinToasts: NSView {
   private var lastHovered = false
   private var lastCount = 0
   private var tracking: NSTrackingArea?
+  /// What it shows, stored by its observation (the port rule): `update`, the cards and Clear all read only these.
+  private var toasts: [Toast] = []
+  private var hovered = false
+  private var showsClearAll = false
+  private var colors = TwinPaletteColors()
+  private var shown = false
 
   static let width: CGFloat = 350
   static let clipMargin: CGFloat = 20
@@ -60,25 +73,56 @@ final class TwinToasts: NSView {
       view.layer?.shadowColor = NSColor.black.cgColor
       view.layer?.shadowOffset = .zero
       view.layer?.shadowRadius = spec.radius
-      view.layer?.actions = ["shadowOpacity": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      view.layer?.actions = ["shadowOpacity": NSNull(), "shadowPath": NSNull(), "bounds": NSNull(), "position": NSNull()]
       outer.addSubview(view)
       outer = view
     }
     outer.addSubview(clip)
     clearAll.alphaValue = 0
     clearAll.action = { [weak app] in app?.toasts.clearAll() }
+    clearAll.grew = { [weak self] duration in self?.holdShadows(for: duration) }
     clip.addSubview(clearAll)
     setAccessibilityIdentifier("content.toastStack")
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      for toast in self.app.toasts.visibleToasts { _ = toast }
-      _ = self.app.toasts.isHovered
-      _ = self.app.toasts.showsClearAll
-      _ = self.app.palette.glassFrame
-      _ = self.app.palette.background
-      _ = self.app.palette.accent
-      _ = self.isShown()
-    }, changed: { [weak self] _ in self?.update(animated: true) })
+    take()
+    observation = TwinObservation(value: { [weak self] in self?.reads() ?? TwinReads() }, changed: { [weak self] _ in
+      self?.take()
+      self?.update(animated: true)
+    })
+  }
+
+  /// Everything a card, the stack or Clear all shows, compared as a whole: a write of the same values (a toast set again
+  /// as it was) lays nothing out.
+  private func reads() -> TwinReads {
+    var reads = TwinReads()
+    for toast in app.toasts.visibleToasts {
+      reads.add(toast.id)
+      reads.add(toast.title)
+      reads.add(toast.text)
+      reads.add(toast.struckText)
+      reads.add(toast.icon)
+      reads.add(toast.iconColorRole)
+      reads.add(toast.showsDismissButton)
+      reads.add(toast.action?.title)
+      reads.add(toast.action?.shortcutHint)
+      reads.add(toast.action?.plain)
+      reads.add(toast.secondaryAction?.title)
+      reads.add(toast.progress)
+      reads.add(toast.keys)
+      reads.add(toast.keysLabel)
+    }
+    reads.add(app.toasts.isHovered)
+    reads.add(app.toasts.showsClearAll)
+    reads.add(TwinPaletteColors(app.palette))
+    reads.add(isShown())
+    return reads
+  }
+
+  private func take() {
+    toasts = app.toasts.visibleToasts
+    hovered = app.toasts.isHovered
+    showsClearAll = app.toasts.showsClearAll
+    colors = TwinPaletteColors(app.palette)
+    shown = isShown()
   }
 
   @available(*, unavailable)
@@ -88,7 +132,7 @@ final class TwinToasts: NSView {
 
   /// Only the cards and Clear all take the pointer.
   override func hitTest(_ point: NSPoint) -> NSView? {
-    guard isShown() else { return nil }
+    guard shown else { return nil }
     let hit = super.hitTest(point)
     return hit === self || hit === clip || shadows.contains(where: { $0 === hit }) ? nil : hit
   }
@@ -102,14 +146,12 @@ final class TwinToasts: NSView {
   }
 
   private func update(animated: Bool) {
-    let toasts = app.toasts.visibleToasts
-    let glass = app.palette.glassFrame
-    let hovered = app.toasts.isHovered
+    let glass = colors.glassFrame
     let appearance = effectiveAppearance
     if fades {
-      TwinLayerMotion.set(layer!, "opacity", to: isShown() ? 1 : 0, animation: animated ? AnimationPolicy.app(.easeInOut(duration: 0.2)) : nil)
+      TwinLayerMotion.set(layer!, "opacity", to: shown ? 1 : 0, animation: animated ? AnimationPolicy.app(.easeInOut(duration: 0.2)) : nil)
     } else {
-      alphaValue = isShown() ? 1 : 0
+      alphaValue = shown ? 1 : 0
     }
     // The cards: made for new toasts, refreshed for the rest.
     var inserted: [String] = []
@@ -121,7 +163,7 @@ final class TwinToasts: NSView {
         inserted.append(toast.id)
         return card
       }()
-      card.show(toast, glass: glass, appearance: appearance)
+      card.show(toast, colors: colors, appearance: appearance)
     }
     let ids = toasts.map(\.id)
     let removed = order.filter { !ids.contains($0) }
@@ -144,12 +186,16 @@ final class TwinToasts: NSView {
     let motion: Animation? = !animated ? nil : hoverChanged ? hoverSpring : toasts.count != lastCount ? countSpring : nil
     lastHovered = hovered
     lastCount = toasts.count
+    // How long what this update starts moves: the shadows are cast from what's drawn until then.
+    var moves = motion?.duration ?? 0
     // The stack comes up from below the window when the first card arrives, and goes back down after the last.
     let stackShown = !toasts.isEmpty
+    if stackShown { shadows.last?.isHidden = false }
     if stackShown != shownStack {
       shownStack = stackShown
       let below = clipFrame.offsetBy(dx: 0, dy: bounds.height - clipFrame.minY)
       let enter = AnimationPolicy.app(.spring(response: 0.5, dampingFraction: 0.55))
+      if animated, let enter { moves = max(moves, enter.duration) }
       if stackShown {
         clip.frame = below
         TwinLayerMotion.set(clip, frame: clipFrame, animation: animated ? enter : nil)
@@ -162,10 +208,11 @@ final class TwinToasts: NSView {
     // Clear all, right-aligned on its row.
     let ca = clearAll.fittingSize
     clearAll.frame = CGRect(x: Self.clipMargin + width - ca.width, y: Self.clipMargin, width: ca.width, height: ca.height)
-    TwinLayerMotion.set(clearAll.layer!, "opacity", to: app.toasts.showsClearAll ? 1 : 0,
-                        animation: !animated ? nil : hoverChanged ? hoverSpring : AnimationPolicy.app(.easeInOut(duration: 0.1)))
-    clearAll.isEnabled = app.toasts.showsClearAll
-    clearAll.restyle(palette: app.palette, appearance: appearance)
+    let clearAllFade = !animated ? nil : hoverChanged ? hoverSpring : AnimationPolicy.app(.easeInOut(duration: 0.1))
+    if let clearAllFade, clearAll.layer?.opacity != Float(showsClearAll ? 1 : 0) { moves = max(moves, clearAllFade.duration) }
+    TwinLayerMotion.set(clearAll.layer!, "opacity", to: showsClearAll ? 1 : 0, animation: clearAllFade)
+    clearAll.isEnabled = showsClearAll
+    clearAll.restyle(palette: colors, appearance: appearance)
     for (view, spec) in zip(shadows, Self.shadowSpecs) {
       view.frame = CGRect(origin: .zero, size: bounds.size)
       view.layer?.shadowOpacity = glass ? 0 : spec.opacity
@@ -203,6 +250,87 @@ final class TwinToasts: NSView {
       TwinLayerMotion.set(card.layer!, "opacity", to: 0, animation: motion)
       DispatchQueue.main.asyncAfter(deadline: .now() + (motion?.duration ?? 0)) { card.removeFromSuperview() }
     }
+    holdShadows(for: moves)
+  }
+
+  /// A motion of `duration` starts: until every motion started has ended, the shadows are cast from what's drawn (cards
+  /// sliding in below the clip, fading, scaling: today's, exactly); then `rest`.
+  private func holdShadows(for duration: Double) {
+    let now = CACurrentMediaTime()
+    if duration > 0 {
+      setShadowPaths { _ in nil }
+      restAt = max(restAt, now + duration)
+    }
+    restWork?.cancel()
+    restWork = nil
+    guard restAt > now else { rest(); return }
+    let work = DispatchWorkItem { [weak self] in self?.rest() }
+    restWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + (restAt - now), execute: work)
+  }
+
+  /// At rest. No toasts: the shadow views (and the clip, off the window by now) are hidden, so there's no shadow work. On a
+  /// solid frame each shadow is cast from a path, the cards' and Clear all's shapes as they rest, so there's no offscreen
+  /// pass; on glass there's none (the cards cast their own).
+  ///
+  /// Off today's by a hair: a path shadow doesn't take an older card's 95 % / 90 % opacity (its shadow is that much
+  /// stronger above the stack), and an outer shadow no longer shadows the inner ones (under 1 % black).
+  private func rest() {
+    restWork = nil
+    if toasts.isEmpty {
+      for view in shadows { view.layer?.shadowOpacity = 0 }
+      setShadowPaths { _ in nil }
+      shadows.last?.isHidden = true
+      return
+    }
+    guard !colors.glassFrame else {
+      setShadowPaths { _ in nil }
+      return
+    }
+    setShadowPaths { [self] view in restingShapes(in: view) }
+  }
+
+  private func setShadowPaths(_ path: (NSView) -> CGPath?) {
+    for view in shadows {
+      guard let layer = view.layer else { continue }
+      let new = path(view)
+      guard layer.shadowPath != new else { continue }
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      layer.shadowPath = new
+      CATransaction.commit()
+    }
+  }
+
+  /// What the clip shows at rest, in `view`'s layer: each card still showing (scaled from its top edge, its corners with
+  /// it) and Clear all's capsule while it shows, cut by the clip. Added as subpaths, which fill as their union.
+  private func restingShapes(in view: NSView) -> CGPath {
+    let path = CGMutablePath()
+    let clipRect = clip.convert(clip.bounds, to: view)
+    // A flipped view's layer may still be bottom-up: the path goes in the layer's own coordinates.
+    let flip = !(view.layer?.contentsAreFlipped() ?? true)
+    func inLayer(_ rect: CGRect) -> CGRect {
+      let cut = rect.intersection(clipRect)
+      guard flip, !cut.isNull else { return cut }
+      return CGRect(x: cut.minX, y: view.bounds.height - cut.maxY, width: cut.width, height: cut.height)
+    }
+    for toast in toasts {
+      guard let card = cards[toast.id], (card.layer?.opacity ?? 0) > 0 else { continue }
+      let frame = clip.convert(card.frame, to: view)
+      let s = card.scale
+      let rect = inLayer(CGRect(x: frame.minX + frame.width * (1 - s) / 2, y: frame.minY, width: frame.width * s, height: frame.height * s))
+      guard !rect.isNull, !rect.isEmpty else { continue }
+      path.addPath(TwinShapes.continuous(rect, radius: Metrics.tabRowCornerRadius * s))
+    }
+    if showsClearAll, (clearAll.layer?.opacity ?? 0) > 0 {
+      let frame = clip.convert(clearAll.frame, to: view)
+      let s = clearAll.scale
+      let rect = inLayer(frame.insetBy(dx: frame.width * (1 - s) / 2, dy: frame.height * (1 - s) / 2))
+      if !rect.isNull, !rect.isEmpty {
+        path.addPath(CGPath(roundedRect: rect, cornerWidth: rect.height / 2, cornerHeight: rect.height / 2, transform: nil))
+      }
+    }
+    return path
   }
 
   /// `ToastDepthStack.frames`: each card's top and the stack's height; a card's slot is its height plus
@@ -236,6 +364,10 @@ final class TwinToasts: NSView {
   /// the sides, the frame colour with a 0.5 pt primary 30 % line; 2 % bigger hovered.
   final class ClearAllButton: NSView {
     var action: (() -> Void)?
+    /// Its hover grow starts, running this long (the stack's shadows follow it).
+    var grew: ((Double) -> Void)?
+    /// Its hover scale, about its middle.
+    private(set) var scale: CGFloat = 1
     var isEnabled = false { didSet { if isEnabled != oldValue { TwinPointer.refresh(self) } } }
     private let label = TwinLabel(labelWithString: "Clear all")
     private var hovering = false
@@ -256,6 +388,9 @@ final class TwinToasts: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+    /// Out of the accessibility tree while it isn't drawn (faded out until the stack's been hovered a moment, or the whole
+    /// stack faded with its window), as SwiftUI leaves a view at opacity 0 out.
+    override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) && isDrawnUp() }
     override var fittingSize: NSSize {
       let s = label.intrinsicContentSize
       return NSSize(width: s.width - 4 + 16, height: s.height + 8)
@@ -265,7 +400,7 @@ final class TwinToasts: NSView {
     private var glass: NSView?
     private let glassFill = NSView()
 
-    func restyle(palette: Palette, appearance: NSAppearance) {
+    func restyle(palette: TwinPaletteColors, appearance: NSAppearance) {
       let radius = fittingSize.height / 2
       layer?.cornerRadius = radius
       if palette.glassFrame, #available(macOS 26, *) {
@@ -313,8 +448,10 @@ final class TwinToasts: NSView {
     private func grow() {
       guard let layer else { return }
       let scale: CGFloat = hovering ? 1.02 : 1
+      let animation = AnimationPolicy.app(.interactiveSpring())
+      if scale != self.scale { self.scale = scale; grew?(animation?.duration ?? 0) }
       TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: PeekSpring.transform(scale: CGSize(width: scale, height: scale), of: layer, size: bounds.size)),
-                              animation: AnimationPolicy.app(.interactiveSpring()))
+                              animation: animation)
     }
     override func hitTest(_ point: NSPoint) -> NSView? { isEnabled ? super.hitTest(point) : nil }
     override func mouseDown(with event: NSEvent) {}
@@ -344,9 +481,12 @@ final class TwinToasts: NSView {
     private let progressTrack = TwinStillLayer()
     private let progressBar = TwinStillLayer()
     private var caps: [CALayer] = []
+    /// The key caps under the title, drawn in `show` (from the stored palette colours, not in `layout()`).
+    private var capsDrawn: [TwinKeycap.Drawn] = []
     /// Where the key caps' row is (they are layers): its E2E frame, `toast.keys.<id>`, as today's row has.
     private let keysFrame = NSView()
-    private var scale: CGFloat = 1
+    /// Its depth scale, from its top edge (the stack's resting shadow follows it).
+    private(set) var scale: CGFloat = 1
 
     init(app: AppState) {
       self.app = app
@@ -416,7 +556,8 @@ final class TwinToasts: NSView {
       return h + 15
     }
 
-    func show(_ toast: Toast, glass onGlass: Bool, appearance: NSAppearance) {
+    func show(_ toast: Toast, colors palette: TwinPaletteColors, appearance: NSAppearance) {
+      let onGlass = palette.glassFrame
       self.toast = toast
       setAccessibilityIdentifier("toast.\(toast.id)")
       E2EViewFramesTwin.tag(self, "toast.\(toast.id)")
@@ -426,7 +567,6 @@ final class TwinToasts: NSView {
       E2EViewFramesTwin.tag(dismiss, "toast.dismiss.\(toast.id)")
       E2EViewFramesTwin.untag(keysFrame)
       E2EViewFramesTwin.tag(keysFrame, "toast.keys.\(toast.id)")
-      let palette = app.palette
       let scale = window?.backingScaleFactor ?? 2
       let iconColor: NSColor = switch toast.iconColorRole {
       case .success: .success
@@ -457,20 +597,22 @@ final class TwinToasts: NSView {
       keysLabel.stringValue = toast.keysLabel ?? ""
       keysLabel.font = .systemFont(ofSize: 13)
       keysLabel.textColor = .secondaryLabelColor
+      // `ContentKeyCapRow`: in macOS's order (⌥⌘←).
+      capsDrawn = toast.keys.isEmpty ? [] : TwinKeycap.row(toast.keys, size: 20, style: .secondary, colors: palette, appearance: appearance, scale: scale)
       dismiss.isHidden = !toast.showsDismissButton
       dismiss.style(symbol: "multiply", title: nil, color: NSColor.secondaryLabelColor.opacity(0.9), appearance: appearance)
       if let action = toast.action {
         primary.isHidden = false
         let keys = action.plain ? [] : action.shortcutHint
         primary.style(symbol: action.plain || !keys.isEmpty ? nil : "arrow.right", title: action.title, color: palette.accent, appearance: appearance)
-        primary.showKeys(keys, palette: palette, appearance: appearance)
+        primary.showKeys(keys, colors: palette, appearance: appearance)
       } else {
         primary.isHidden = true
       }
       if let action = toast.secondaryAction {
         secondary.isHidden = false
         secondary.style(symbol: nil, title: action.title, color: .secondaryLabelColor, appearance: appearance)
-        secondary.showKeys([], palette: palette, appearance: appearance)
+        secondary.showKeys([], colors: palette, appearance: appearance)
       } else {
         secondary.isHidden = true
       }
@@ -561,12 +703,9 @@ final class TwinToasts: NSView {
           keysLabel.frame = CGRect(x: cx - 2, y: y + (20 - s.height) / 2, width: s.width, height: s.height)
           cx += s.width - 4 + 6
         }
-        // `ContentKeyCapRow`: in macOS's order (⌥⌘←).
-        let drawn = TwinKeycap.row(toast.keys, size: 20, style: .secondary, palette: app.palette, appearance: effectiveAppearance,
-                                   scale: window?.backingScaleFactor ?? 2)
         // The caps 3 pt apart (the toast's `HStack(spacing: 3)` of KeyCapViews).
         if let host = content.layer {
-          _ = TwinKeycap.place(drawn, in: &caps, parent: host, x: cx, midY: y + 10, scale: window?.backingScaleFactor ?? 2, spacing: 3)
+          _ = TwinKeycap.place(capsDrawn, in: &caps, parent: host, x: cx, midY: y + 10, scale: window?.backingScaleFactor ?? 2, spacing: 3)
         }
         y += 20
       }
@@ -609,6 +748,8 @@ final class TwinToasts: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+    /// Out of the accessibility tree while the stack is faded out with its window, as SwiftUI leaves a view at opacity 0 out.
+    override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) && isDrawnUp() }
 
     private var glyphSize = CGSize.zero
     private var hasTitle = false
@@ -618,9 +759,9 @@ final class TwinToasts: NSView {
     private var keyLayers: [CALayer] = []
     private var keysWidth: CGFloat { keyDrawn.reduce(0) { $0 + $1.layout.width } }
 
-    func showKeys(_ keys: [String], palette: Palette, appearance: NSAppearance) {
+    func showKeys(_ keys: [String], colors: TwinPaletteColors, appearance: NSAppearance) {
       // `ContentKeyCapRow(style: .text)`: one tight line of text, "⌘Z" (`KeycapText`).
-      keyDrawn = TwinKeycap.row(keys, size: 18, style: .text, palette: palette, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
+      keyDrawn = TwinKeycap.row(keys, size: 18, style: .text, colors: colors, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
       // VoiceOver reads the keys after the title, as the button's `KeycapText` label joins it ("Undo, command Z").
       if !keys.isEmpty { setAccessibilityLabel(([titleText] + [TwinKeycap.spokenKeys(keys)]).compactMap { $0 }.joined(separator: ", ")) }
       needsLayout = true
@@ -677,5 +818,18 @@ final class TwinToasts: NSView {
       guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       action?()
     }
+  }
+}
+
+private extension NSView {
+  /// None of its ancestors is faded out (a layer's opacity, which `TwinAccessibility.isDrawn` reads for the view alone):
+  /// the stack at 0 while its window isn't key, a card sliding away.
+  func isDrawnUp() -> Bool {
+    var view = superview
+    while let current = view {
+      if current.alphaValue <= 0.01 || (current.layer?.opacity ?? 1) <= 0.01 { return false }
+      view = current.superview
+    }
+    return true
   }
 }

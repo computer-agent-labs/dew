@@ -149,6 +149,19 @@ final class TwinTabDragPreview: NSView {
   private var observation: TwinObservation?
   private var outside: Bool?
 
+  /// What it shows of the drag and the palette: its observation stores it, `layout()` reads only this.
+  private struct Shown: Equatable {
+    var isOutside: Bool
+    var count: Int
+    var background: NSColor
+    var accent: NSColor
+  }
+  private var shown: Shown
+
+  private static func read(app: AppState, session: TabDragSession) -> Shown {
+    Shown(isOutside: session.isOutsideWindow, count: session.selectedTabs.count, background: app.palette.background, accent: app.palette.accent)
+  }
+
   /// A dragged folder's or divider's icon (`FolderItemIcon`) instead of a page's favicon, in the row and the mini-window.
   private let folderIcon: (icon: String?, fallback: String, open: Bool)?
   private let rowFolderIcon = TwinFolderIcon()
@@ -162,6 +175,7 @@ final class TwinTabDragPreview: NSView {
     self.folderIcon = folderIcon
     favicon = TwinFavicon(app: app)
     miniFavicon = TwinFavicon(app: app)
+    shown = Self.read(app: app, session: session)
     super.init(frame: .zero)
     wantsLayer = true
     favicon.tab = tab
@@ -194,7 +208,11 @@ final class TwinTabDragPreview: NSView {
     badge.alignment = .center
     badgeView.addSubview(badge)
     addSubview(badgeView)
-    observation = TwinObservation(read: { [weak self] in _ = self?.session.isOutsideWindow }, changed: { [weak self] _ in self?.needsLayout = true })
+    observation = TwinObservation(value: { [weak self] in self.map { Self.read(app: $0.app, session: $0.session) } }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.shown = Self.read(app: self.app, session: self.session)
+      self.needsLayout = true
+    })
   }
 
   @available(*, unavailable)
@@ -212,19 +230,20 @@ final class TwinTabDragPreview: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let palette = app.palette
-    let count = session.selectedTabs.count
+    let background = shown.background
+    let accent = shown.accent
+    let count = shown.count
     let multi = count > 1
-    let isOutside = session.isOutsideWindow
+    let isOutside = shown.isOutside
     // The row card.
     let card = TabDragPreviewLayout.rowCardFrame(rowWidth: rowWidth)
     row.frame = card
-    row.layer?.backgroundColor = palette.background.cgColor(in: appearance)
+    row.layer?.backgroundColor = background.cgColor(in: appearance)
     row.layer?.cornerRadius = TabDragPreviewLayout.rowCornerRadius
     row.layer?.cornerCurve = .continuous
     shadow(row.layer!, appearance: appearance, opacity: 0.2)
     favicon.frame = CGRect(x: 5 + (Metrics.leftIconWidth - 15) / 2, y: (card.height - 15) / 2, width: 15, height: 15)
-    let folderTint: NSColor? = folderIcon?.fallback == PageFolder.defaultSymbol ? palette.accent : nil
+    let folderTint: NSColor? = folderIcon?.fallback == PageFolder.defaultSymbol ? accent : nil
     if let folderIcon {
       rowFolderIcon.frame = favicon.frame
       rowFolderIcon.show(icon: folderIcon.icon, fallback: folderIcon.fallback, tint: folderTint, open: folderIcon.open)
@@ -233,7 +252,7 @@ final class TwinTabDragPreview: NSView {
     let tx = 5 + Metrics.leftIconWidth + 5 - 2
     title.frame = CGRect(x: tx, y: (card.height - ts.height) / 2, width: max(0, card.width - tx - 10), height: ts.height)
     stackRow.frame = card
-    stackRow.backgroundColor = palette.background.cgColor(in: appearance)
+    stackRow.backgroundColor = background.cgColor(in: appearance)
     stackRow.cornerRadius = TabDragPreviewLayout.rowCornerRadius
     stackRow.cornerCurve = .continuous
     shadow(stackRow, appearance: appearance, opacity: 0.2)
@@ -264,13 +283,13 @@ final class TwinTabDragPreview: NSView {
     }
     miniTitle.frame = CGRect(x: 10 - 2, y: top + 40, width: miniFrame.width - 16, height: ms.height)
     stackMini.frame = miniFrame
-    stackMini.backgroundColor = palette.background.cgColor(in: appearance)
+    stackMini.backgroundColor = background.cgColor(in: appearance)
     stackMini.cornerRadius = TabDragPreviewLayout.miniWindowCornerRadius
     shadow(stackMini, appearance: appearance, opacity: 0.3)
     // The count badge.
     badge.stringValue = String(count)
-    badge.textColor = palette.background
-    badgeView.layer?.backgroundColor = palette.accent.cgColor(in: appearance)
+    badge.textColor = background
+    badgeView.layer?.backgroundColor = accent.cgColor(in: appearance)
     badgeView.layer?.cornerRadius = TabDragPreviewLayout.badgeDiameter / 2
     let d = TabDragPreviewLayout.badgeDiameter
     let badgeFrame = isOutside

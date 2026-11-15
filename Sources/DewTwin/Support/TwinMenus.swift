@@ -224,7 +224,8 @@ enum TwinTabRowMenu {
 }
 
 /// A workspace's tile and title menu (Sidebar/SidebarView.swift's `WorkspaceContextMenuContent`): its name greyed as a
-/// heading, Rename, Change Icon, More Settings…, then Clean up and Delete (a quick workspace) or Archive.
+/// heading, Rename, Change Icon, More Settings…, then Clean up and Delete (a quick workspace) or Archive, then Show All
+/// Workspaces (the Workspaces sheet).
 @MainActor
 enum TwinWorkspaceMenu {
   static func items(for workspace: Workspace, app: AppState) -> [DewMenuItem] {
@@ -235,10 +236,14 @@ enum TwinWorkspaceMenu {
       .button("Change Icon") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .icon },
       .button("More Settings…") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .settings },
       .divider,
-      .button("Clean up", enabled: !workspace.tabs.allSatisfy(\.locked)) { app.actions.confirmClearWorkspace(workspace) },
+      // Something Clean up would close: not a locked or Locked-section page (`LockedSection.isClearTarget`).
+      .button("Clean up", enabled: workspace.tabs.contains(where: LockedSection.isClearTarget)) { app.actions.confirmClearWorkspace(workspace) },
       workspace.closesWhenEmpty
         ? .button("Delete", enabled: !workspace.isSpecial) { app.actions.deleteWorkspace(workspace) }
         : .button("Archive", enabled: !workspace.isSpecial) { app.actions.archiveWorkspace(workspace) },
+      .divider,
+      // The Workspaces sheet: every workspace with its pages (`WorkspaceOverviewModalView`).
+      .button("Show All Workspaces") { app.commandSystem?.env.run(.showAllWorkspaces) },
     ]
   }
 }
