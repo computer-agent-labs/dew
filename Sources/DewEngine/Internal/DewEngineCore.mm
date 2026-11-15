@@ -465,11 +465,9 @@ class App : public CefApp, public CefBrowserProcessHandler {
       enabled = "";
     }
     // V8 flags for every renderer: one --js-flags switch, its pieces joined with commas (gin splits on them). Chromium
-    // copies the browser's --js-flags to each renderer it launches (RenderProcessHostImpl's kSwitchNames).
-    std::vector<std::string> jsFlags;
-    if (command_line->HasSwitch("js-flags")) {
-      jsFlags.push_back(command_line->GetSwitchValue("js-flags").ToString());
-    }
+    // copies the browser's --js-flags to each renderer it launches (RenderProcessHostImpl's kSwitchNames). An extra
+    // switch's flags go after Dew's defaults: V8 applies them in order, so `--no-fast-api-indexof` there wins.
+    std::vector<std::string> jsFlags, extraJSFlags;
     for (NSString* key in settings_.extraSwitches) {
       NSString* value = settings_.extraSwitches[key];
       if ([key isEqualToString:@"disable-features"]) {
@@ -485,7 +483,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
         continue;
       }
       if ([key isEqualToString:@"js-flags"]) {
-        jsFlags.push_back(ToStd(value));
+        extraJSFlags.push_back(ToStd(value));
         continue;
       }
       if (value.length) {
@@ -549,11 +547,18 @@ class App : public CefApp, public CefBrowserProcessHandler {
         jsFlags.push_back(flag);
       }
     }
+    jsFlags.insert(jsFlags.end(), extraJSFlags.begin(), extraJSFlags.end());
     if (!no157 && !getenv("DEW_ENGINE_NO_157_FEATURES")) {
+      // The zstd pair goes on or off together (see above).
+      const bool zstdOff = listed(disabled, "HttpCacheZstdDecompression") || listed(disabled, "HttpCacheZstdCompression");
       for (const char* feature : k157Features) {
         const std::string name = std::string(feature).substr(0, std::string(feature).find(':'));
-        if (listed(disabled, name)) {
+        if (listed(disabled, name) || (zstdOff && name.rfind("HttpCacheZstd", 0) == 0)) {
           Log("engine: Chrome 157 default %s kept off (on Dew's disabled list)", name.c_str());
+          continue;
+        }
+        // Already on through an extra switch (maybe with its own parameters): listing it twice is a duplicate trial.
+        if (listed(enabled, name)) {
           continue;
         }
         enabled += std::string(enabled.empty() ? "" : ",") + feature;

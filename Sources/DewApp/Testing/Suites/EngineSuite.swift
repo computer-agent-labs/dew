@@ -53,12 +53,16 @@ final class EngineSuites: E2ESuiteProvider {
           let dir = ctx.runner.options.dataDirectory.appendingPathComponent("Chromium", isDirectory: true)
           let log = ["dew-engine.previous.log", "dew-engine.log"]
             .map { (try? String(contentsOf: dir.appendingPathComponent($0), encoding: .utf8)) ?? "" }.joined(separator: "\n")
-          let lines = log.components(separatedBy: "\n")
+          // This launch's lines: after the previous launch's js-flags line (the log is kept across launches), up to its own.
+          let all = log.components(separatedBy: "\n")
+          let end = try ctx.unwrap(all.lastIndex { $0.contains("] engine: js-flags=") }, "an \"engine: js-flags=\" line in dew-engine.log")
+          let start = all[..<end].lastIndex { $0.contains("] engine: js-flags=") }.map { $0 + 1 } ?? 0
+          let lines = all[start...end]
           @MainActor func last(_ key: String) -> String? {
             lines.last { $0.contains("] engine: \(key)=") }.map { String($0[$0.range(of: "] engine: \(key)=")!.upperBound...]) }
           }
-          let enabled = try ctx.unwrap(last("enable-features"), "an \"engine: enable-features=\" line in dew-engine.log")
-          let js = try ctx.unwrap(last("js-flags"), "an \"engine: js-flags=\" line in dew-engine.log")
+          let enabled = try ctx.unwrap(last("enable-features"), "an \"engine: enable-features=\" line for this launch")
+          let js = try ctx.unwrap(last("js-flags"), "this launch's js-flags")
           ctx.log("enable-features=\(enabled)")
           ctx.log("js-flags=\(js)")
           for flag in v8Flags {
@@ -81,17 +85,18 @@ final class EngineSuites: E2ESuiteProvider {
           }
         }
         try await ctx.step("DOM lists: spread, Array.from and indexOf; a patched iterator is used, then the original again") {
-          // Each case runs 3000 times so V8 optimizes the call sites; the patch lands after they're hot.
+          // Each case runs 20000 times so V8 has optimized the call sites (its optimizing compiler finishes in the
+          // background); the patch lands after they're hot.
           let r = try await ctx.js(br.handle, """
             (() => {
               const root = document.createElement('section');
               for (let i = 0; i < 8; i++) { const d = document.createElement('div'); d.id = 'e2e-d' + i; root.append(d); }
               document.body.append(root);
-              const list = root.querySelectorAll('div'), target = list[5], n = 3000;
+              const list = root.querySelectorAll('div'), target = list[5], n = 20000;
               const spread = (l) => [...l], from = (l) => Array.from(l), index = (l, el) => Array.prototype.indexOf.call(l, el);
               const ids = (a) => a.map((e) => e && e.id).join(' ');
               const want = ids(Array.prototype.slice.call(list));
-              const out = { want, plainOK: true, fromOK: true, indexOK: true };
+              const out = { n, want, plainOK: true, fromOK: true, indexOK: true };
               for (let i = 0; i < n; i++) {
                 if (ids(spread(list)) !== want) out.plainOK = false;
                 if (ids(from(list)) !== want) out.fromOK = false;
@@ -124,7 +129,7 @@ final class EngineSuites: E2ESuiteProvider {
           ctx.expect(r["indexOK"].bool == true, "Array.prototype.indexOf.call(nodeList, el) finds the node, -1 for one not in it", r.brief())
           ctx.expect(r["patchedSpreadOK"].bool == true, "spread uses the patched NodeList iterator every time, also once hot", r.brief())
           ctx.expect(r["patchedFromOK"].bool == true, "Array.from uses the patched NodeList iterator every time", r.brief())
-          ctx.expectEqual(r["patchedCalls"].int, 6000, "the patched iterator ran once per spread and Array.from")
+          ctx.expectEqual(r["patchedCalls"].int, r["n"].int.map { 2 * $0 }, "the patched iterator ran once per spread and Array.from")
           ctx.expectEqual(r["patchedIndex"].int, 5, "indexOf doesn't use the iterator")
           ctx.expectEqual(r["restored"].string, want, "spread after putting the original iterator back")
           ctx.expectEqual(r["restoredFrom"].string, want, "Array.from after putting the original iterator back")
