@@ -30,7 +30,8 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
   /// What it lays out, from its session, the library and the palette, made in its observation: `layout()` reads only
   /// this (port rule 1).
   private struct Listed {
-    var list: [(workspace: Workspace, title: String, icon: WorkspaceIcon)] = []
+    /// Each row's workspace, name and icon, with the icon's image once loaded (`TwinWorkspaceIcon.loadedImage`).
+    var list: [(workspace: Workspace, title: String, icon: WorkspaceIcon, loaded: NSImage?)] = []
     weak var current: Workspace?
     var filtering = false
     var remember = false
@@ -108,6 +109,9 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
       r.same(workspace)
       r.add(workspace.displayTitle)
       r.add(workspace.workspaceIcon)
+      // Its image or site icon as loaded: read here (following the loader), so the row draws it again once it loads
+      // and never reads the loader in its layout (port rule 1).
+      r.same(TwinWorkspaceIcon.loadedImage(workspace.workspaceIcon))
     }
     r.same(tab.workspace)
     r.add(tab.url)
@@ -121,7 +125,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
   private func update() {
     defer { observation?.resync() }
     var m = Listed()
-    m.list = shown.map { ($0, $0.displayTitle, $0.workspaceIcon) }
+    m.list = shown.map { ($0, $0.displayTitle, $0.workspaceIcon, TwinWorkspaceIcon.loadedImage($0.workspaceIcon)) }
     m.current = tab.workspace
     m.filtering = !session.query.trimmingCharacters(in: .whitespaces).isEmpty
     m.remember = session.remember
@@ -201,7 +205,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     for (k, (row, entry)) in zip(rows, list).enumerated() {
       let workspace = entry.workspace
       row.frame = CGRect(x: 0, y: CGFloat(k) * M.rowHeight, width: inner.width, height: M.rowHeight)
-      row.show(workspace, title: entry.title, icon: entry.icon, accent: listed.accent, isDefault: !listed.remember && workspace === current,
+      row.show(workspace, title: entry.title, icon: entry.icon, loaded: entry.loaded, accent: listed.accent, isDefault: !listed.remember && workspace === current,
                remember: listed.remember, highlighted: listed.filtering && k == 0) { [weak self] in
         guard let self else { return }
         self.go(workspace, self.session.remember)
@@ -247,6 +251,8 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     private var workspace: Workspace?
     private var title = ""
     private var icon: WorkspaceIcon?
+    /// The icon's image as the list's observation read it (nil: not loaded, or a glyph).
+    private var loaded: NSImage?
     private var accent: NSColor = .accentMain
     private var isDefault = false
     private var remember = false
@@ -278,11 +284,12 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
 
     override var isFlipped: Bool { true }
 
-    func show(_ workspace: Workspace, title: String, icon: WorkspaceIcon, accent: NSColor, isDefault: Bool, remember: Bool,
-              highlighted: Bool, action: @escaping () -> Void) {
+    func show(_ workspace: Workspace, title: String, icon: WorkspaceIcon, loaded: NSImage?, accent: NSColor, isDefault: Bool,
+              remember: Bool, highlighted: Bool, action: @escaping () -> Void) {
       self.workspace = workspace
       self.title = title
       self.icon = icon
+      self.loaded = loaded
       self.accent = accent
       self.isDefault = isDefault
       self.remember = remember
@@ -302,8 +309,8 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
       layer?.backgroundColor = accent.opacity(lit ? 0.1 : 0).cgColor(in: appearance)
       var box: CGFloat = 15
       if case .symbolOrEmoji = shown { box = 18 }
-      if let drawn = TwinWorkspaceIcon.draw(shown, color: nil, fontSize: 15, weight: .regular, box: box, imageCornerRadius: 3, maxGlyphWidth: nil,
-                                            appearance: appearance, scale: scale) {
+      if let drawn = TwinWorkspaceIcon.draw(shown, loaded: loaded, color: nil, fontSize: 15, weight: .regular, box: box, imageCornerRadius: 3,
+                                            maxGlyphWidth: nil, appearance: appearance, scale: scale) {
         iconLayer.contents = drawn.image
         iconLayer.contentsScale = scale
         iconLayer.frame = drawn.frame.offsetBy(dx: 10 + (18 - box) / 2, dy: (bounds.height - box) / 2)
