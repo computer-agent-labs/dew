@@ -989,9 +989,31 @@ class TwinTabActionButton: NSView {
     TwinLayerMotion.set(pressLayer, "transform.scale", to: on ? pressScale : 0.9999, animation: animation)
   }
 
-  override func mouseDown(with event: NSEvent) { setPressed(true) }
-  override func mouseDragged(with event: NSEvent) { setPressed(bounds.contains(convert(event.locationInWindow, from: nil))) }
+  /// A menu's button (`RowMenuArea` over a pop-up button): its whole box opens the menu on the press itself, and on a
+  /// right-click, as AppKit's pop-up button does.
+  var opensMenuOnMouseDown = false {
+    didSet { if opensMenuOnMouseDown != oldValue { setAccessibilityRole(opensMenuOnMouseDown ? .popUpButton : .button) } }
+  }
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { opensMenuOnMouseDown || super.acceptsFirstMouse(for: event) }
+
+  override func mouseDown(with event: NSEvent) {
+    if opensMenuOnMouseDown {
+      if isEnabled { action?() }
+      return
+    }
+    setPressed(true)
+  }
+  override func rightMouseDown(with event: NSEvent) {
+    guard opensMenuOnMouseDown else { return super.rightMouseDown(with: event) }
+    if isEnabled { action?() }
+  }
+  override func mouseDragged(with event: NSEvent) {
+    guard !opensMenuOnMouseDown else { return }
+    setPressed(bounds.contains(convert(event.locationInWindow, from: nil)))
+  }
   override func mouseUp(with event: NSEvent) {
+    guard !opensMenuOnMouseDown else { return }
     setPressed(false)
     if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }

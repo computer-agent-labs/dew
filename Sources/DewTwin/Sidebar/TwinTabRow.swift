@@ -192,6 +192,8 @@ final class TwinTabRow: NSView {
     for tip in slotTips { tip.rowHovered = { [weak self] in self?.hovered } }
     moreButton.setAccessibilityLabel("Page options")
     moreButton.setAccessibilityIdentifier("tabRow.options")
+    // A pop-up button: its whole box opens the menu on the press and on a right-click.
+    moreButton.opensMenuOnMouseDown = true
     moreButton.action = { [weak self] in
       guard let self else { return }
       TwinMenus.menu(TwinTabRowMenu.items(for: self.tab, app: self.app))
