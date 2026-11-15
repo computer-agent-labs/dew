@@ -584,8 +584,21 @@ final class TwinSettingsRowView: NSView {
 
   override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  /// A link row is a button (today's SwiftUI Button): it takes its own mouse-down (not passed on up the chain), acts on a
+  /// release inside it after that press, and takes the first click in an inactive window, as the hosting view does.
+  private var linkPressed = false
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+    if case .link = row.control { return true }
+    return super.acceptsFirstMouse(for: event)
+  }
+  override func mouseDown(with event: NSEvent) {
+    guard case .link = row.control else { return super.mouseDown(with: event) }
+    linkPressed = true
+  }
   override func mouseUp(with event: NSEvent) {
-    guard case let .link(_, _, action) = row.control, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    guard case let .link(_, _, action) = row.control else { return }
+    defer { linkPressed = false }
+    guard linkPressed, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     action()
   }
 
