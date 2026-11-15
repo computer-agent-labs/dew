@@ -19,12 +19,17 @@ import DewCore
 ///
 /// The regular tiles and the "+" scroll in the column above the special ones (no scroller), its frames clipped to the
 /// visible part for drops; a tile's name (and its ⌘ number's keys) in a tooltip on its right.
+///
+/// The column's last tile, in the sidebar's bottom-left corner under the special ones: All workspaces
+/// (`TwinAllWorkspacesButton`; 2026-11-12, after Arc's Library button there).
 @MainActor
 final class TwinWorkspaceColumn: NSView {
   private let app: AppState
   private var tiles: [UUID: Tile] = [:]
   private let plus = NewWorkspaceTile()
   private var plusTip: TwinToolTip?
+  /// The column's last tile: every workspace with its pages (the Workspaces sheet).
+  private let allWorkspaces: TwinAllWorkspacesButton
   /// `ScrollView(.vertical, showsIndicators: false)` round the regular tiles and the "+".
   private let scroll = NSScrollView()
   private let column = TwinSettingsPage.Flipped()
@@ -32,6 +37,7 @@ final class TwinWorkspaceColumn: NSView {
 
   init(app: AppState) {
     self.app = app
+    allWorkspaces = TwinAllWorkspacesButton(app: app, compact: false)
     super.init(frame: .zero)
     wantsLayer = true
     scroll.drawsBackground = false
@@ -40,6 +46,7 @@ final class TwinWorkspaceColumn: NSView {
     scroll.horizontalScrollElasticity = .none
     scroll.documentView = column
     addSubview(scroll)
+    addSubview(allWorkspaces)
     column.addSubview(plus)
     plus.action = { [weak app] in app?.actions.createWorkspace(title: "", icon: "", editTitle: true) }
     plusTip = TwinToolTip(on: plus, app: app, side: .trailing) { [weak self] in
@@ -125,10 +132,12 @@ final class TwinWorkspaceColumn: NSView {
     }
     // The scrolling part: from the top to the special tiles (7 pt over the bottom), as tall as its tiles or the room.
     let contentHeight = plus.isHidden ? y : y + 3 + 1 + Metrics.workspaceTileSize + 3 + 1
-    let room = max(0, bounds.height - 7 - CGFloat(special.count) * Metrics.workspaceTilePitch)
+    // The pinned part: the special tiles, then All workspaces, each in the 44 pt pitch.
+    let room = max(0, bounds.height - 7 - CGFloat(special.count + 1) * Metrics.workspaceTilePitch)
     scroll.frame = CGRect(x: 0, y: 0, width: bounds.width, height: room)
     column.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(contentHeight, room))
-    var bottom = bounds.height - 7
+    var bottom = bounds.height - 7 - Metrics.workspaceTilePitch
+    allWorkspaces.frame = CGRect(x: 3, y: bottom + 3, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)
     for ws in special.reversed() {
       bottom -= Metrics.workspaceTilePitch
       place(ws, y: bottom + 3)
