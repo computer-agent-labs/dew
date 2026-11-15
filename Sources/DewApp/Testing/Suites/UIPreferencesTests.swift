@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import SwiftUI
 
 /// Preferences: the Preferences modal's rows change what they say. Clicks
 /// the real switches, then checks the effect in the app and in a Chromium page. Every preference is restored.
@@ -178,7 +177,7 @@ extension UISuites {
         NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
           wanted = pixels(DewImage.nsImage(named: icon == "dew" ? "logo_icon" : "logo_icon_\(icon)"))
         }
-        guard let shown = pixels(ImageRenderer(content: DewLogoImage().frame(width: 32, height: 32)).nsImage), let wanted else { return nil }
+        guard let shown = pixels(UISuites.dewLogoPicture(points: 32)), let wanted else { return nil }
         return zip(shown, wanted).map { abs(Int($0) - Int($1)) }.reduce(0, +) / shown.count
       }
       // The logo as drawn in the window is a few levels off the tile drawn here (7), another pick or mode 50+: the logo

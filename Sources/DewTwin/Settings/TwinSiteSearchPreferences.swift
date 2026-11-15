@@ -4,8 +4,10 @@ import DewCore
 /// Settings › General › Site Search (UI/Preferences/SiteSearchPreferencesView.swift's `SiteSearchPreferencesView`, in
 /// AppKit): "‹ General", 8 pt, then the page (`TwinSettingsPage`, the fixed page height, its last 24 pt fading). "Your
 /// keywords": the person's own, each edited in place (its keyword, its address, saved on ↩ or when the field loses focus;
-/// ✕ removes it), then a row that adds one; its footer. "Built in": the built-in keywords, read-only (at 50 % when one of
-/// theirs replaces it, which both rows say). The keyword column is 92 pt in both, so names and addresses line up.
+/// ✕ removes it), then a row that adds one; its footer. "Built in": a field that finds a built-in keyword by name or
+/// keyword, and its footer; then the built-in keywords it finds, read-only, in groups ("Popular", then
+/// `SiteSearch.categories`: `SiteSearch.settingsGroups`), each at 50 % when one of theirs replaces it, which both rows
+/// say. The keyword column is 92 pt in both, so names and addresses line up.
 @MainActor
 final class TwinSiteSearchPreferences: NSView {
   /// The keyword column (`SiteSearchPreferencesView.keywordWidth`).
@@ -20,6 +22,10 @@ final class TwinSiteSearchPreferences: NSView {
   private var keywordRows: [String: KeywordRow] = [:]
   private var builtInRows: [String: BuiltInRow] = [:]
   private let addRow: AddRow
+  /// "Find a site or keyword" (`find`): what the built-in list is narrowed to.
+  private let findRow = FindRow()
+  private var find = ""
+  private var reloadQueued = false
 
   init(app: AppState, env: CommandEnvironment, back: @escaping () -> Void) {
     self.app = app
@@ -31,6 +37,21 @@ final class TwinSiteSearchPreferences: NSView {
     page = TwinSettingsPage(app: app, id: "siteSearch") { [weak self] in self?.groups() ?? [] }
     addSubview(page)
     addRow.sizeChanged = { [weak self, weak addRow] in if let addRow { self?.relayout(from: addRow) } }
+    findRow.edited = { [weak self] text in self?.found(text) }
+  }
+
+  /// The find field changed: the groups are made again with what it finds, once the turn's updates run (not inside the
+  /// field's own edit). The field keeps the keys and its caret (`Field`'s "removed and back").
+  private func found(_ text: String) {
+    guard text != find else { return }
+    find = text
+    guard !reloadQueued else { return }
+    reloadQueued = true
+    TwinUpdateCycle.shared.enqueue { [weak self] in
+      guard let self else { return }
+      self.reloadQueued = false
+      self.page.reload()
+    }
   }
 
   /// A row's height changed (its note came or went): the page lays out again, re-reading the rows' heights; it isn't made
@@ -67,18 +88,23 @@ final class TwinSiteSearchPreferences: NSView {
     keywordRows = keywordRows.filter { keep.contains($0.key) }
     let add = addRow
     ownRows.append(TwinSettings.Row(title: "Add", custom: { width in (add, add.height(width: width)) }))
-    let builtIn: [TwinSettings.Row] = SiteSearch.builtIn.map { site in
-      let replaced = custom[site.keyword] != nil
-      let row = builtInRows[site.keyword] ?? BuiltInRow(app: app, site: site)
-      row.replaced = replaced
-      builtInRows[site.keyword] = row
-      return TwinSettings.Row(title: site.keyword, subtitle: replaced ? "replaced" : nil, custom: { width in (row, row.height(width: width)) })
-    }
-    return [
+    let findRow = findRow
+    var groups = [
       TwinSettings.Group(title: "Your keywords", footer: "Type a keyword in Lazy Search, then press Tab, to search its site. "
                            + "In the address, %s is where your search goes.", rows: ownRows),
-      TwinSettings.Group(title: "Built in", rows: builtIn),
+      TwinSettings.Group(title: "Built in", footer: "Search engines and popular sites with a search of their own.",
+                         rows: [TwinSettings.Row(title: "Find", custom: { _ in (findRow, findRow.height) })]),
     ]
+    for group in SiteSearch.settingsGroups(matching: find) {
+      groups.append(TwinSettings.Group(title: group.title, rows: group.sites.map { site in
+        let replaced = custom[site.keyword] != nil
+        let row = builtInRows[site.keyword] ?? BuiltInRow(app: app, site: site)
+        row.replaced = replaced
+        builtInRows[site.keyword] = row
+        return TwinSettings.Row(title: site.keyword, subtitle: replaced ? "replaced" : nil, custom: { width in (row, row.height(width: width)) })
+      }))
+    }
+    return groups
   }
 
   override func layout() {
@@ -182,6 +208,36 @@ final class TwinSiteSearchPreferences: NSView {
       if !note.isHidden {
         note.frame = CGRect(x: inner.minX, y: inner.minY + 24 + 5, width: inner.width, height: note.height(width: inner.width))
       }
+    }
+  }
+
+  /// "Built in"'s row (`SiteSearchField(text: $find, …).settingsRowPadding()`): one field across the card, finding as it's
+  /// typed in; ↩ and leaving it do nothing.
+  final class FindRow: NSView {
+    private let field = Field(placeholder: "Find a site or keyword", label: "Find a built-in keyword", id: "preferences.siteSearch.find",
+                              commitsOnBlur: false)
+    var edited: ((String) -> Void)?
+
+    override init(frame: NSRect) {
+      super.init(frame: frame)
+      field.edited = { [weak self] in
+        guard let self else { return }
+        self.edited?(self.field.value)
+      }
+      addSubview(field)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    var height: CGFloat { TwinSiteSearchPreferences.rowHeight(24) }
+
+    override func layout() {
+      super.layout()
+      let inner = bounds.insetBy(dx: 14, dy: 10)
+      field.frame = CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: 24)
     }
   }
 
