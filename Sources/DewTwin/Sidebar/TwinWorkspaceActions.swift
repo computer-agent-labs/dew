@@ -58,6 +58,10 @@ final class TwinWorkspaceActions: NSView {
     }
     E2EViewFramesTwin.tag(clear, "sidebar.cleanUp")
     clear.setAccessibilityIdentifier("sidebar.cleanUp")
+    // The broom's own frame and id (`.e2eFrame("sidebar.tidy")`, `.accessibilityIdentifier("sidebar.tidy")`).
+    E2EViewFramesTwin.tag(broom, "sidebar.tidy")
+    broom.setAccessibilityIdentifier("sidebar.tidy")
+    broom.setAccessibilityHelp("Puts this workspace's related pages together, and a big group in a folder. You can undo it.")
     E2EViewFramesTwin.tag(self, "sidebar.workspaceActions")
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
@@ -79,22 +83,70 @@ final class TwinWorkspaceActions: NSView {
     observe()
   }
 
-  /// Watches what the line shows, for its workspace now.
+  /// Watches what the line shows, for its workspace now, and keeps it: `layout()` reads only `shown`.
   private func observe() {
     observation?.cancel()
-    observation = TwinObservation(read: { [weak self] in
-      guard let self, let ws = self.workspace ?? self.app.currentWorkspace else { return }
-      _ = ws.tabs.map(\.locked)
-      _ = ws.tabs.map(LockedSection.isClearTarget)
-      _ = LockedSection.isShown(in: ws)
-      _ = AppExtras.sidebar?.isTidying(ws, app: self.app)
-      _ = self.app.preferences.lockedSectionEnabled
-      _ = self.app.sidebar.tabDrag?.hoveredTarget
-      _ = self.app.sidebar.isDragging
-      _ = self.app.workspaceRow.coversActionsRow
-      _ = self.app.layout.sidebarVisible
-      _ = self.app.palette.accent
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+    shown = readShown()
+    syncLabels()
+    observation = TwinObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.shown = self.readShown()
+      self.syncLabels()
+      self.needsLayout = true
+    })
+  }
+
+  /// What the line shows (WorkspaceActionsRow's inputs), worked out as it uses them.
+  private struct Shown: Equatable {
+    var workspace: UUID?
+    /// The Locked section setting (Classic sidebar off), and with it.
+    var lockedSectionSetting = false
+    var lockedSection = false
+    /// No hover: a drag, the row's panel over the line, or the sidebar away.
+    var endsHover = false
+    /// A page dragged from under the line: "Drop above to lock" in its place, lit while it's the target.
+    var dropHint = false
+    var dropHintTargeted = false
+    var clearEnabled = false
+    var showsBroom = false
+    var tidying = false
+    var canTidy = false
+    /// Pages above the line: it starts with the lock.
+    var pagesAbove = false
+    var accent = NSColor.clear
+  }
+
+  private var shown = Shown()
+
+  private func readShown() -> Shown {
+    var shown = Shown()
+    shown.accent = app.palette.accent
+    shown.lockedSectionSetting = app.preferences.lockedSectionEnabled
+    shown.lockedSection = shown.lockedSectionSetting
+    shown.endsHover = app.sidebar.isDragging || app.workspaceRow.coversActionsRow || !app.layout.sidebarVisible
+    guard let ws = workspace ?? app.currentWorkspace else { return shown }
+    shown.workspace = ws.id
+    if let drag = app.sidebar.tabDrag, shown.lockedSection, !SidebarRowsBuilder.startsAboveHairline(drag) {
+      shown.dropHint = true
+      shown.dropHintTargeted = drag.hoveredTarget == .lockedSection
+    }
+    // Clear closes the unlocked pages under the line, the split screen's too (`LockedSection.clearTargets`).
+    shown.clearEnabled = ws.tabs.contains(where: LockedSection.isClearTarget)
+    if let tidy = AppExtras.sidebar?.tidy(ws, app: app) {
+      shown.showsBroom = true
+      shown.tidying = tidy.tidying
+      shown.canTidy = tidy.canTidy
+    }
+    shown.pagesAbove = shown.lockedSection && LockedSection.isShown(in: ws)
+    return shown
+  }
+
+  /// The row's and its buttons' words to accessibility (unnamed with Classic sidebar on, as before the Locked section).
+  private func syncLabels() {
+    setAccessibilityLabel(shown.lockedSectionSetting ? "Locked pages are above this line" : "")
+    clear.setAccessibilityHelp(shown.lockedSectionSetting ? "Closes this workspace's unlocked pages. Locked pages, above the line, stay."
+                                                          : "Closes this workspace's unlocked pages.")
+    broom.setAccessibilityLabel(shown.tidying ? "Tidying" : "Tidy")
   }
 
   @available(*, unavailable)
@@ -106,26 +158,24 @@ final class TwinWorkspaceActions: NSView {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("workspaceActions.layout", launchTally) }
     super.layout()
-    guard let ws = workspace ?? app.currentWorkspace else { return }
+    let shown = self.shown
+    guard let wsID = shown.workspace else { return }
     let height = bounds.height
     let leading = Metrics.tabContentInset - 7
     let trailing = bounds.width - (Metrics.tabContentInset - 10)
-    let lockedSection = app.preferences.lockedSectionEnabled
-    // (Unnamed with Classic sidebar on, as before the Locked section.)
-    setAccessibilityLabel(app.preferences.lockedSectionEnabled ? "Locked pages are above this line" : "")
     // A drag starting, the panel covering the line, or the sidebar sliding away (`onChange(of: sidebarShown)`; it stays
     // unhidden past the window's edge): no exit comes for a still pointer.
-    if app.sidebar.isDragging || app.workspaceRow.coversActionsRow || !app.layout.sidebarVisible {
+    if shown.endsHover {
       clear.endHover()
       broom.endHover()
     }
     // A page dragged from under the line: "Drop above to lock" in the line's place (not for one above it already).
-    if let drag = app.sidebar.tabDrag, lockedSection, !SidebarRowsBuilder.startsAboveHairline(drag) {
+    if shown.dropHint {
       // Each drag makes today's hint anew: it starts from its resting look.
       if dropHint.isHidden { dropHint.reset() }
       dropHint.isHidden = false
       dropHint.frame = bounds
-      dropHint.show(targeted: drag.hoveredTarget == .lockedSection, accent: app.palette.accent)
+      dropHint.show(targeted: shown.dropHintTargeted, accent: shown.accent)
       for view in [broom, clear, lockMark] as [NSView] { view.isHidden = true }
       // Today's hint takes the wave's and the broom's place: they're made again after the drag (the wave draws in again
       // if Tidy still works; a plain line if it finished meanwhile, with no ring-down).
@@ -138,25 +188,19 @@ final class TwinWorkspaceActions: NSView {
     }
     dropHint.isHidden = true
     clear.isHidden = false
-    // Clear closes the unlocked pages under the line, the split screen's too (`LockedSection.clearTargets`).
-    clear.isEnabled = ws.tabs.contains(where: LockedSection.isClearTarget)
-    clear.setAccessibilityHelp(app.preferences.lockedSectionEnabled ? "Closes this workspace's unlocked pages. Locked pages, above the line, stay."
-                                                                    : "Closes this workspace's unlocked pages.")
+    clear.isEnabled = shown.clearEnabled
     let clearWidth = clear.intrinsicContentSize.width
     clear.frame = CGRect(x: trailing - clearWidth, y: 0, width: clearWidth, height: height)
     var buttonsStart = clear.frame.minX
-    let tidy = AppExtras.sidebar?.tidy(ws, app: app)
-    let showsBroom = tidy != nil
-    broom.isHidden = !showsBroom
-    if let tidy {
-      let busy = tidy.tidying
-      broom.sweeping = busy && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && AnimationPolicy.app.enabled
-      broom.isEnabled = busy || tidy.canTidy
+    broom.isHidden = !shown.showsBroom
+    if shown.showsBroom {
+      broom.sweeping = shown.tidying && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion && AnimationPolicy.app.enabled
+      broom.isEnabled = shown.tidying || shown.canTidy
       broom.frame = CGRect(x: clear.frame.minX - 4 - 26, y: 0, width: 26, height: height)
       buttonsStart = broom.frame.minX
     }
     // With pages above it the line starts with the lock, in a favicon's box, 7 pt in; the line 6 pt after it.
-    let above = lockedSection && LockedSection.isShown(in: ws)
+    let above = shown.pagesAbove
     lockMark.isHidden = !above
     var lineStart = leading + 7
     if above {
@@ -167,12 +211,12 @@ final class TwinWorkspaceActions: NSView {
     let lineFrame = CGRect(x: lineStart, y: 0, width: max(0, lineEnd - lineStart), height: height)
     let tooNarrow = lineEnd - lineStart < 24
     // The hairline, or Tidy's trace in its place.
-    let busy = AppExtras.sidebar?.isTidying(ws, app: app) == true
+    let busy = shown.tidying
     hairline.isHidden = true
     wave.layer.isHidden = tooNarrow
-    wave.place(frame: lineFrame, accent: app.palette.accent, appearance: effectiveAppearance)
-    if waveWorkspaceID != ws.id {
-      waveWorkspaceID = ws.id
+    wave.place(frame: lineFrame, accent: shown.accent, appearance: effectiveAppearance)
+    if waveWorkspaceID != wsID {
+      waveWorkspaceID = wsID
       wave.stop()
       if busy { wave.start() }
     } else if busy, !wave.isRunning {
