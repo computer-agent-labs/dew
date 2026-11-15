@@ -185,6 +185,7 @@ final class TwinFrameBackground: NSView {
       view = existing
     } else {
       view = NSGlassEffectView()
+      view.wantsLayer = true  // its layer is nil until it's in a layer tree; the fade below sets that layer's opacity
       view.contentView = focusAccent
       view.alphaValue = 0
       addSubview(view, positioned: .below, relativeTo: fill)
@@ -194,7 +195,7 @@ final class TwinFrameBackground: NSView {
     view.cornerRadius = cornerRadius
     focusAccent.frame = view.bounds
     focusAccent.layer?.backgroundColor = look.accent.opacity(0.35).cgColor(in: effectiveAppearance)
-    TwinLayerMotion.set(view.layer!, "opacity", to: focusGlass ? 1 : 0, animation: glassMotion)
+    if let layer = view.layer { TwinLayerMotion.set(layer, "opacity", to: focusGlass ? 1 : 0, animation: glassMotion) }
     if !focusGlass, glassChanged {
       let duration = glassMotion?.duration ?? 0
       DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
