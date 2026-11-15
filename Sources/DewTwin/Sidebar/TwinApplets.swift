@@ -278,6 +278,8 @@ final class TwinApplets: NSView {
     /// This tile is being dragged: its place shows it faded.
     var isPlaceholder = false { didSet { if isPlaceholder != oldValue { alphaValue = isPlaceholder ? 0.35 : 1 } } }
     private var mouseDownPoint: CGPoint?
+    /// Lit (hovered or the open applet) and a drag on, as last laid out: only a change of these eases the tint.
+    private var shownLit: (lit: Bool, dragging: Bool)?
 
     init(app: AppState, tab: BrowserTab, workspace: Workspace) {
       self.app = app
@@ -323,9 +325,13 @@ final class TwinApplets: NSView {
       tint.frame = bounds
       tint.path = path
       let lit: CGFloat = look.active ? 0.28 : (hovered && !look.dragging ? 0.14 : 0)
-      // `appletTint`: the accent in Magic, else Main's colour (the accent).
+      // `appletTint`: the accent in Magic, else Main's colour (the accent). Eased on `value: hovered || active` (and the
+      // drag's own change, as before); a theme switch or a new accent gives the new colour at once, as today's.
+      let now = (lit: hovered || look.active, dragging: look.dragging)
+      let eases = shownLit.map { $0.lit != now.lit || $0.dragging != now.dragging } ?? false
+      shownLit = now
       TwinLayerMotion.replace(tint, "fillColor", to: look.accent.opacity(lit).cgColor(in: appearance),
-                              animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
+                              animation: eases ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
       emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true)
       favicon.frame = CGRect(x: (bounds.width - 18) / 2, y: (bounds.height - 18) / 2, width: 18, height: 18)
       badge.isHidden = number == nil
