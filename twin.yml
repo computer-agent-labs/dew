@@ -97,7 +97,7 @@ targets:
             - "Content/Components/ContentSupport.swift"
             - "Content/Feedback/AgentAskCard.swift"
             - "Content/Feedback/AgentCursorOverlay.swift"
-            - "Content/Feedback/AgentEdgeGlowLayer.swift"
+            - "Content/Feedback/AgentEdgeGlowLayer+SwiftUI.swift"
             - "Content/Feedback/AgentPageOverlay.swift"
             - "Content/Feedback/AgentPointOverlay.swift"
             - "Content/Feedback/ContentFeedbackViews.swift"

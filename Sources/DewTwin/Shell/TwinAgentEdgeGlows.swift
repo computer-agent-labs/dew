@@ -76,11 +76,20 @@ final class TwinAgentEdgeGlows: NSView {
   }
 }
 
-/// One card's glow (`AgentEdgeGlow`).
+/// One card's glow (`AgentEdgeGlow`). By default the shared Core Animation layer (`AgentGlowLayerView`,
+/// `AgentEdgeGlowLayer`): the band blurred and clipped once into a picture (`AgentGlowPicture`), its breath an opacity
+/// animation that runs in the render server, so the main thread does nothing for it from frame to frame and no filter
+/// sits on a layer. `AgentGlowDrawing.swiftUI` (`DEW_AGENT_GLOW_SWIFTUI=1`, the kill switch): the way before it, a
+/// stroked band under a Core Image blur, clipped by a mask, its stroke colour breathing. The kind is read when a glow
+/// starts to show and kept until it has gone, as today's (not observed).
 @MainActor
 final class TwinAgentEdgeGlow: NSView {
   private let band = TwinStillShapeLayer()
   private let clip = TwinStillShapeLayer()
+  /// The glow's one layer while a glow of that kind shows or fades out; none otherwise (the perf E2E finds it).
+  private var picture: AgentGlowLayerView?
+  /// The kind of the glow showing or fading out: true, the shared layer; false, the band; nil, none.
+  private var drawsPicture: Bool?
   private var shownColour: NSColor?
   /// The page whose `agent.glow.<page>` it reports: only while it shows (today's glow has its frame only then).
   private var reported: UUID?
@@ -90,10 +99,8 @@ final class TwinAgentEdgeGlow: NSView {
     wantsLayer = true
     layerUsesCoreImageFilters = true
     band.fillColor = nil
-    band.lineWidth = 18
+    band.lineWidth = AgentGlowLook.lineWidth
     band.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "filters": NSNull()]
-    layer?.addSublayer(band)
-    layer?.mask = clip
     layer?.opacity = 0
   }
 
@@ -124,16 +131,22 @@ final class TwinAgentEdgeGlow: NSView {
     guard let layer else { return }
     frame = card
     let local = CGRect(origin: .zero, size: card.size)
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    clip.frame = local
-    clip.path = TwinShapes.continuous(local, radius: cornerRadius)
-    band.frame = local
-    // `strokeBorder`: the band inside the edge.
-    band.path = TwinShapes.continuous(local.insetBy(dx: 9, dy: 9), radius: max(0, cornerRadius - 9))
-    CATransaction.commit()
-    // The band's blur only while a glow shows (port rule 3): on before it fades in, off once it has faded out.
-    if colour != nil { setBlur(true) }
+    if colour != nil, drawsPicture == nil { start(picture: !AgentGlowDrawing.swiftUI) }
+    if drawsPicture == false {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      clip.frame = local
+      clip.path = TwinShapes.continuous(local, radius: cornerRadius)
+      band.frame = local
+      // `strokeBorder`: the band inside the edge.
+      let half = AgentGlowLook.lineWidth / 2
+      band.path = TwinShapes.continuous(local.insetBy(dx: half, dy: half), radius: max(0, cornerRadius - half))
+      CATransaction.commit()
+      // The band's blur only while a glow shows (port rule 3): on before it fades in, off once it has faded out.
+      if colour != nil { setBlur(true) }
+    }
+    // Its picture is drawn again only when the colour, corner, scale or a short side's whole points change.
+    picture?.frame = local
     guard let colour else {
       let fading = shownColour != nil
       // Cleared before the fade's completion can run (with no animation it runs as the transaction commits).
@@ -146,8 +159,7 @@ final class TwinAgentEdgeGlow: NSView {
         CATransaction.setCompletionBlock { [weak self] in
           MainActor.assumeIsolated {
             if let self, self.shownColour == nil {
-              self.setBlur(false)
-              self.band.removeAnimation(forKey: "breathe")
+              self.stop()
               if self.fadingOut {
                 self.fadingOut = false
                 self.report(nil)
@@ -162,15 +174,21 @@ final class TwinAgentEdgeGlow: NSView {
     }
     fadingOut = false
     TwinLayerMotion.set(layer, "opacity", to: 1, animation: animation)
+    if let picture {
+      shownColour = colour
+      // Still under Reduce Motion, with animations off, or held for the perf E2E's same-look capture.
+      picture.update(colour: colour, cornerRadius: cornerRadius, breathes: moves && !AgentGlowDrawing.stillForTests)
+      return
+    }
     if shownColour != colour {
       shownColour = colour
-      band.strokeColor = colour.withAlphaComponent(0.54).cgColor
+      band.strokeColor = colour.withAlphaComponent(AgentGlowLook.brightOpacity).cgColor
       band.removeAnimation(forKey: "breathe")
-      if moves {
+      if moves, !AgentGlowDrawing.stillForTests {
         let breathe = CABasicAnimation(keyPath: "strokeColor")
-        breathe.fromValue = colour.withAlphaComponent(0.54).cgColor
-        breathe.toValue = colour.withAlphaComponent(0.36).cgColor
-        breathe.duration = 2.4
+        breathe.fromValue = colour.withAlphaComponent(AgentGlowLook.brightOpacity).cgColor
+        breathe.toValue = colour.withAlphaComponent(AgentGlowLook.dimOpacity).cgColor
+        breathe.duration = AgentGlowLook.breathDuration
         breathe.autoreverses = true
         breathe.repeatCount = .infinity
         breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -179,11 +197,35 @@ final class TwinAgentEdgeGlow: NSView {
     }
   }
 
+  /// A glow starts to show: its kind's parts join (the shared layer, or the band with its clip).
+  private func start(picture usesPicture: Bool) {
+    drawsPicture = usesPicture
+    if usesPicture {
+      let view = AgentGlowLayerView()
+      addSubview(view)
+      picture = view
+    } else {
+      layer?.addSublayer(band)
+      layer?.mask = clip
+    }
+  }
+
+  /// The glow has gone: its parts leave, so nothing is kept for it at rest (no layer, picture, filter or animation).
+  private func stop() {
+    setBlur(false)
+    band.removeAnimation(forKey: "breathe")
+    band.removeFromSuperlayer()
+    layer?.mask = nil
+    picture?.removeFromSuperview()
+    picture = nil
+    drawsPicture = nil
+  }
+
   /// `strokeBorder(…).blur(radius: 14.5)`: a Core Image blur on the band (off with `DEW_TWIN_CI=0`).
   private func setBlur(_ on: Bool) {
     guard TwinMeasure.coreImage, on != (band.filters?.isEmpty == false) else { return }
     let blur = on ? CIFilter(name: "CIGaussianBlur") : nil
-    blur?.setValue(14.5, forKey: kCIInputRadiusKey)
+    blur?.setValue(AgentGlowLook.blurRadius, forKey: kCIInputRadiusKey)
     band.filters = blur.map { [$0] }
   }
 }

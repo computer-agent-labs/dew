@@ -3,7 +3,10 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import DewCore
 import QuartzCore
-import SwiftUI
+
+// The glow's look and its Core Animation layer, shared with the AppKit twin; today's SwiftUI host
+// (`AgentEdgeGlowLayer`) and the card shape's path are in AgentEdgeGlowLayer+SwiftUI.swift, the twin's path in
+// Sources/DewTwin/Shell/AgentEdgeGlowLayer+Twin.swift.
 
 /// The agent glow's look, a soft light, the same for both ways of drawing
 /// it (`AgentEdgeGlowLayer`, and the SwiftUI view it replaced, `AgentEdgeGlow`).
@@ -28,27 +31,6 @@ enum AgentGlowLook {
   /// Both kinds held still at the breath's start, for the perf E2E's same-look capture (the app's own animation switch
   /// doesn't reach this view's environment).
   static var stillForTests = false
-}
-
-/// The glow round a card (`AgentEdgeGlows`) as one Core Animation layer: the band, blurred and clipped once into a
-/// picture, and its breath an opacity animation that runs in the render server. The main thread does nothing for it from
-/// one frame to the next (SwiftUI's `repeatForever` drives each frame of its own animation from the main thread). Still
-/// under Reduce Motion or with animations off, at the breath's start, as before.
-struct AgentEdgeGlowLayer: NSViewRepresentable {
-  let colour: Color
-  let cornerRadius: CGFloat
-
-  func makeNSView(context: Context) -> AgentGlowLayerView { AgentGlowLayerView() }
-
-  func sizeThatFits(_ proposal: ProposedViewSize, nsView: AgentGlowLayerView, context: Context) -> CGSize? {
-    proposal.replacingUnspecifiedDimensions()
-  }
-
-  func updateNSView(_ view: AgentGlowLayerView, context: Context) {
-    view.update(colour: NSColor(colour), cornerRadius: cornerRadius,
-                breathes: context.environment.animationPolicy.enabled && !context.environment.accessibilityReduceMotion
-                  && !AgentGlowDrawing.stillForTests)
-  }
 }
 
 final class AgentGlowLayerView: NSView {
@@ -217,11 +199,10 @@ final class AgentGlowLayerView: NSView {
       c?.scaleBy(x: key.scale, y: key.scale)
       return c
     }
-    let shape = RoundedRectangle(cornerRadius: key.cornerRadius, style: WindowCorners.style)
 
     // The band: SwiftUI's `strokeBorder` (the shape inset by half the line, stroked), at the colour's full opacity.
     guard let band = canvas() else { return nil }
-    band.addPath(shape.inset(by: AgentGlowLook.lineWidth / 2).path(in: rect).cgPath)
+    band.addPath(cardPath(rect, cornerRadius: key.cornerRadius, inset: AgentGlowLook.lineWidth / 2))
     band.setStrokeColor(colour)
     band.setLineWidth(AgentGlowLook.lineWidth)
     band.strokePath()
@@ -237,7 +218,7 @@ final class AgentGlowLayerView: NSView {
 
     // Clipped to the card's shape.
     guard let out = canvas() else { return nil }
-    out.addPath(shape.path(in: rect).cgPath)
+    out.addPath(cardPath(rect, cornerRadius: key.cornerRadius))
     out.clip()
     out.draw(blurredImage, in: rect)
     guard let image = out.makeImage() else { return nil }
