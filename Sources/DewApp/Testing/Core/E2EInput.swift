@@ -211,6 +211,8 @@ final class E2EDragGesture {
     let frames = max(1, Int(duration * hz))
     let t0 = E2EInput.now
     for f in 1...frames {
+      // Let go already (by the runner, after a test that timed out but whose body still runs): no drag without a button.
+      guard !released else { return }
       var t = Double(f) / Double(frames)
       t = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
       let p = NSPoint(x: start.x + (target.x - start.x) * t, y: start.y + (target.y - start.y) * t)
@@ -224,6 +226,7 @@ final class E2EDragGesture {
 
   /// Holds still (re-posting the current position so hover logic settles).
   func hover(_ seconds: TimeInterval) async {
+    guard !released else { return }
     if let e = E2EInput.mouseEvent(.leftMouseDragged, at: position, in: window) { E2EInput.dispatch(e); events += 1 }
     await E2EInput.settle(seconds)
   }
