@@ -529,7 +529,7 @@ final class TwinWorkspaceRowTitle: NSView {
     private let circle = TwinStillShapeLayer()
     private let emboss = TwinEmboss()
     private var glass: NSView?
-    private let glassFill = NSView()
+    private let glassFill = TwinGlassFillView()
     private var raised: Bool?
     private var dark = false
 

@@ -644,7 +644,7 @@ final class TwinToolTipBubble: NSView {
       if glass == nil { addSubview(glassView, positioned: .below, relativeTo: nil); glass = glassView }
       glassView.frame = bubble
       glassView.cornerRadius = radius
-      let fillView = glassView.contentView ?? NSView()
+      let fillView = glassView.contentView ?? TwinGlassFillView()
       fillView.wantsLayer = true
       glassView.contentView = fillView
       fillView.layer?.backgroundColor = background.cgColor(in: appearance)

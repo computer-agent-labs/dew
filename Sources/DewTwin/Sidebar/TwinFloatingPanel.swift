@@ -9,7 +9,7 @@ import DewCore
 final class TwinFloatingPanel: NSView {
   private let app: AppState
   private var glass: NSView?
-  private let fill = NSView()
+  private let fill = TwinGlassFillView()
   private let outline = TwinStillShapeLayer()
   private var observation: TwinObservation?
   var cornerRadius: CGFloat = 16 { didSet { if cornerRadius != oldValue { needsLayout = true } } }

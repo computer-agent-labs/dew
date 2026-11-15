@@ -123,7 +123,7 @@ final class TwinErrorPage: NSView {
 /// 3 pt between lines, 70 pt off the bottom; below the band.
 @MainActor
 final class TwinIncognitoNewPage: NSView {
-  private let fill = NSView()
+  private let fill = TwinGlassFillView()
   private var glass: NSView?
   private let hat = TwinStillLayer()
   private let line = TwinWrapLabel(wrappingLabelWithString: "")

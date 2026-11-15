@@ -14,7 +14,7 @@ final class TwinPanelGlass: NSView {
   var fillColor: NSColor? { didSet { if fillColor != oldValue { needsLayout = true } } }
   /// Without the rim (`PageFrost`: the frame's glass over a stuck page, a plain rectangle).
   var showsRim = true { didSet { if showsRim != oldValue { needsLayout = true } } }
-  private let fill = NSView()
+  private let fill = TwinGlassFillView()
   /// The view the glass's fill is: what's drawn over it blends with the fill, as SwiftUI's views over a `PanelGlass` do.
   var contentView: NSView { fill }
   private var glass: NSView?
@@ -113,5 +113,23 @@ final class TwinPanelGlass: NSView {
     lightRimMask.path = TwinShapes.continuous(inner.insetBy(dx: 0.5, dy: 0.5), radius: max(0, cornerRadius - rimInset - 1.25))
     let peak = dark ? 0.32 : 0.9
     lightRim.colors = [peak, peak * 0.45, peak * 0.2, peak * 0.35].map { NSColor.white.withAlphaComponent($0).cgColor }
+  }
+}
+
+/// A Liquid Glass content view (an `NSGlassEffectView`'s `contentView`, and what's in it) that changes with the theme at
+/// once. On an appearance change the glass view crossfades its content for 0.6 s: a `CATransition` added to the content
+/// view's layer under "transition" (a layer probe, dew-agent-hindsight "taken at once": 22 of 45 points changed 0.5 s
+/// after a theme switch). Today's SwiftUI glass (`FrameGlass`, `PanelGlass`) has no animation on the colour scheme: the
+/// fill is the new one on the next frame. Its layer drops that crossfade only: explicit fades under the twin's own keys
+/// (`twin.*`) still run.
+class TwinGlassFillView: NSView {
+  override func makeBackingLayer() -> CALayer { TwinGlassFillLayer() }
+}
+
+/// `TwinGlassFillView`'s layer: refuses a `CATransition` under "transition" (the implicit crossfade's key), whoever adds it.
+final class TwinGlassFillLayer: CALayer {
+  override func add(_ anim: CAAnimation, forKey key: String?) {
+    if key == kCATransition, anim is CATransition { return }
+    super.add(anim, forKey: key)
   }
 }

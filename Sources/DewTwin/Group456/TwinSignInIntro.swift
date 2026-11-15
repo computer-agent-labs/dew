@@ -553,7 +553,7 @@ final class TwinSignInIntroGlass: NSView {
     addSubview(rest)
     if #available(macOS 26, *) {
       let glass = NSGlassEffectView()
-      let content = NSView()
+      let content = TwinGlassFillView()
       content.wantsLayer = true
       glass.contentView = content
       glass.isHidden = true

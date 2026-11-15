@@ -541,7 +541,7 @@ final class TwinAgentGlass: NSView {
   var colour: NSColor = .clear { didSet { if colour != oldValue { needsLayout = true } } }
   var cornerRadius: CGFloat = Metrics.tabRowCornerRadius { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   private var glass: NSView?
-  private let fill = NSView()
+  private let fill = TwinGlassFillView()
   private let tint = TwinStillLayer()
   private let emboss = TwinEmboss()
   /// Its palette's background (a Magic page's colours), read in its observation: `layout()` reads only this.
