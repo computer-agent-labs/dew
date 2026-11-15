@@ -24,6 +24,9 @@ struct LazySearchView: View {
   @State private var ripple: (tint: Color, id: Int)?
   @State private var rippleProgress: CGFloat = 0
   @Environment(\.colorScheme) private var colorScheme
+  /// The modal layer leaves the card's shadow to the card (`CommandModalLayer`, `lazySearchDrawsOwnShadow`).
+  @Environment(\.lazySearchDrawsOwnShadow) private var ownShadowWanted
+  private var drawsOwnShadow: Bool { ownShadowWanted && LiquidGlass.isAvailable }
 
   static let maxContentHeight: CGFloat = 450
 
@@ -78,19 +81,30 @@ struct LazySearchView: View {
     }
     // Private browsing: icons only from this Mac (nothing typed or listed reaches a server).
     .environment(\.commandImagesOffline, model.isPrivate)
-    .background(PanelGlass(rimInset: 1))
+    .background(PanelGlass(rimInset: 1, reportsFrame: !drawsOwnShadow))
     // Light mode: a near-opaque fill under the glass, so the page behind doesn't show through as a seam.
     .background(colorScheme == .light ? Color(white: 0.957).opacity(0.94) : Color.clear)
     // Rows scrolled past the bottom drew under the rounded border: the keycaps of the row after the last visible one
     // showed below the panel (dogfood, 2026-11-06).
     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     .panelOverlay(showOverlay: true, cornerRadius: 14)
+    .e2eFrame("lazySearch.card")
     // Behind the bar, outside it only: nothing shimmers in the bar itself.
     .background {
       if let ripple {
         SiteSearchHalo(tint: ripple.tint, progress: rippleProgress)
           .id(ripple.id)
           .allowsHitTesting(false)
+      }
+    }
+    // The glass's shadow round the card's own frame, where `glassPanelShadow` put it: the glass less its 1 pt rim inset,
+    // r 13, behind the halo as it was. Its size comes from this frame, not from the glass's anchor read back through a
+    // preference and a GeometryReader on every update (`CommandModalLayer` leaves `glassPanelShadow` off for this card).
+    .background {
+      if drawsOwnShadow {
+        GlassPanelShadow(shape: RoundedRectangle(cornerRadius: 13, style: .continuous))
+          .e2eFrame("lazySearch.shadow")
+          .padding(1)
       }
     }
     // Arc presses its bar in about 1.5 % and lets it spring back (its Site Search clip, a development Mac 2026-11).
@@ -331,13 +345,39 @@ struct LazySearchView: View {
     return (maxContentHeight, false)
   }
 
+  /// `DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY=1`: the list measures its rows for its height on every result update, and the
+  /// card's shadow finds the glass through a preference (today's path). Off (the default), the list's height is worked
+  /// out from its rows (`rowsHeight`), so it changes only when the rows that show change, and the card draws its own
+  /// shadow round its own frame (`drawsOwnShadow`).
+  static let layoutEveryKey = ProcessInfo.processInfo.environment["DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY"] == "1"
+
+  /// The list's content height without measuring it: each row's fixed height (`LazySearchRow` 45, `LazySearchPassageRow`
+  /// 56, `LazySearchAnswerRow` 52, `LazySearchHistoryRow` 45) and the 8 pt spacer under the last. Nil where a group's
+  /// name shows (its text sets its height; there the list is measured as before).
+  static func rowsHeight(_ sections: [LazySearchSection], headers: Bool) -> CGFloat? {
+    if headers, sections.contains(where: { !$0.title.isEmpty }) { return nil }
+    var height: CGFloat = 0
+    for section in sections {
+      for option in section.options {
+        switch option.style {
+        case .passage: height += 56
+        case .answer: height += 52
+        case .standard, .command, .history: height += rowHeight
+        }
+      }
+    }
+    return sections.isEmpty ? 0 : height + 8
+  }
+
   private var list: some View {
     let sections = model.sections
     let lazy = model.flatOptions.count > 20
     let snapped = Self.snappedMaxHeight(sections, headers: headers)
+    let rowsHeight = Self.layoutEveryKey ? nil : Self.rowsHeight(sections, headers: headers)
     return ScrollViewReader { proxy in
-      // As tall as the rows, up to `maxContentHeight`, sized in the same layout pass as the rows.
-      ContentHeightCappedLayout(maxHeight: snapped.height) {
+      // As tall as the rows, up to `maxContentHeight`: worked out from the rows (`rowsHeight`), else sized in the same
+      // layout pass as the rows.
+      ContentHeightCappedLayout(maxHeight: snapped.height, contentHeight: rowsHeight) {
         ScrollView(.vertical, showsIndicators: false) {
           if lazy {
             LazyVStack(alignment: .leading, spacing: 0) { sectionViews(sections) }
@@ -469,12 +509,17 @@ struct LazySearchView: View {
 
 /// Sizes its single child (a vertical `ScrollView`) to the child's content height, capped at `maxHeight`: a scroll view
 /// proposed no height reports its content's height. One layout pass, unlike measuring the content and feeding the
-/// height back through state.
+/// height back through state. Given the content's height (`contentHeight`, worked out from the rows), it doesn't
+/// measure the content at all: its size then changes only when that height does, not on each result update.
 struct ContentHeightCappedLayout: Layout {
   var maxHeight: CGFloat
+  var contentHeight: CGFloat?
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     guard let child = subviews.first else { return .zero }
+    if let contentHeight, let width = proposal.width {
+      return CGSize(width: width, height: min(contentHeight, maxHeight))
+    }
     let content = child.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
     return CGSize(width: proposal.width ?? content.width, height: min(content.height, maxHeight))
   }
@@ -587,4 +632,11 @@ nonisolated private struct SiteSearchHaloSpread: ViewModifier, Animatable {
       // In quickly as it leaves the edge, then out.
       .opacity(peak * min(1, p * 5) * (1 - p))
   }
+}
+
+extension EnvironmentValues {
+  /// Set by the window's modal layer (`CommandModalLayer`) for Lazy Search's card: the card draws its glass's shadow
+  /// itself, round its own frame (`LazySearchView.drawsOwnShadow`). Elsewhere (⌥⌘N's panel, the warm-up) the host's
+  /// `glassPanelShadow` draws it as before.
+  @Entry var lazySearchDrawsOwnShadow = false
 }

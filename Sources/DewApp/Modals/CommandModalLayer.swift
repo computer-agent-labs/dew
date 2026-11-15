@@ -37,11 +37,15 @@ struct CommandModalLayer: View {
       if let modal = modals.modal, shows {
 
         let dimensions = ModalLayout.dimensions(for: modal)
+        // Lazy Search's card draws its shadow round its own frame (`LazySearchView.drawsOwnShadow`), not through
+        // `glassPanelShadow`'s preference and GeometryReader, which ran again on every result update.
+        let ownShadow = modal.isLazySearch && !LazySearchView.layoutEveryKey && LiquidGlass.isAvailable
         CommandModalContent(system: system, modal: modal, modalID: modals.modalID, windowSize: windowSize, topBarHeight: topBarHeight)
+          .environment(\.lazySearchDrawsOwnShadow, ownShadow)
           .id(modals.modalID)
           .frame(width: dimensions.width.map { min($0, windowSize.width) }, height: dimensions.height)
           .compositingGroup()
-          .glassPanelShadow()
+          .modifier(ModalPanelShadow(drawnByCard: ownShadow))
           .padding(.top, ModalLayout.topOffset(for: modal, windowHeight: windowSize.height))
           .padding(.top, ModalLayout.addsTopBarHeight(modal) ? topBarHeight : 0)
       }
@@ -111,9 +115,29 @@ struct CommandModalLayerRoot: View {
   }
 }
 
+/// A modal card's `glassPanelShadow`, unless the card draws its own (Lazy Search's, `lazySearchDrawsOwnShadow`).
+private struct ModalPanelShadow: ViewModifier {
+  let drawnByCard: Bool
+
+  func body(content: Content) -> some View {
+    if drawnByCard { content } else { content.glassPanelShadow() }
+  }
+}
+
 /// Passes clicks / hover through to the window's content while no command modal shows.
 final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
   var receivesEvents: () -> Bool = { false }
+
+  /// Layout passes of the modal layer's host and their main-thread time (perf harness, E2E counters).
+  static var layouts = 0
+  static var layoutMs = 0.0
+
+  override func layout() {
+    let t0 = CACurrentMediaTime()
+    super.layout()
+    Self.layouts += 1
+    Self.layoutMs += (CACurrentMediaTime() - t0) * 1000
+  }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     receivesEvents() ? super.hitTest(point) : nil
