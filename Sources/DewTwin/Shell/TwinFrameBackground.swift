@@ -17,15 +17,16 @@ import DewCore
 @MainActor
 final class TwinFrameBackground: NSView {
   private let app: AppState
-  private let fill = NSView()
+  private let fill = TwinGlassFillView()
   private var glass: NSView?
   /// The accent at 35 % over the frame colour, inside the glass frame (focus glass).
   private let accent = TwinStillLayer()
-  /// The glass frame's content: the frame colour and the accent over it.
-  private let glassContent = NSView()
+  /// The glass frame's content: the frame colour and the accent over it. It and the fills are `TwinGlassFillView`s: on a
+  /// theme switch they change at once, with no 0.6 s crossfade of the glass's (today's `FrameBackground`).
+  private let glassContent = TwinGlassFillView()
   /// A solid frame's focus glass, behind the colour.
   private var focusGlassView: NSView?
-  private let focusAccent = NSView()
+  private let focusAccent = TwinGlassFillView()
   private var focusGlass = false
   private var motion: Animation?
   /// The change's own animation (RootView's transaction): a solid frame's focus glass has no `animationWrapper` of its
