@@ -413,7 +413,12 @@ struct SidePaneCard: View {
         case .modal(.extensionSidePanel(let id)):
           if let extensions = app.extensions { extensions.sidePanelView(id) } else { SplitScreenHomeView() }
         case .cheatSheet:
-          if let commands = app.commandSystem { commands.cheatSheetView() } else { SplitScreenHomeView() }
+          // Kept built after its first showing (`KeptCheatSheet`); `DEW_RIGHT_PANEL_OPEN_OLD=1`: a new one each time.
+          if let commands = app.commandSystem {
+            if RightPanelOpen.old { commands.cheatSheetView() } else { KeptCheatSheetSlot(app: app, commands: commands) }
+          } else {
+            SplitScreenHomeView()
+          }
         default: SplitScreenHomeView()
         }
       }

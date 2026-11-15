@@ -102,6 +102,8 @@ final class AppState {
   let layout: LayoutState
   let focus: AppFocusState
   let rightPanel: RightPanelState
+  /// This window's shortcuts cheat sheet, kept built after its first showing (`KeptCheatSheet`).
+  @ObservationIgnored var keptCheatSheet: KeptCheatSheet?
   let toasts: ToastCenter
   let modals: ModalPresenter
   let sidebar: SidebarUIState
@@ -176,7 +178,10 @@ final class AppState {
     palette = Palette(setting: preferences.colorScheme, systemIsDark: NSApp.effectiveAppearance.isDark)
     layout = LayoutState(defaults: services.defaults, autoHideTopBar: preferences.enableAutoHideTopBar)
     focus = AppFocusState(layout: layout, scheduler: services.scheduler)
-    rightPanel = RightPanelState(defaults: services.defaults, scheduler: services.scheduler)
+    let rightPanel = RightPanelState(defaults: services.defaults, scheduler: services.scheduler)
+    // The open's width step right after the commit that carries its first step, not 10 ms later on a timer (`RightPanelOpen`).
+    rightPanel.openStepRunner = { action in RightPanelOpen.old ? nil : ScheduledWork.afterCommit(action) }
+    self.rightPanel = rightPanel
     toasts = ToastCenter(scheduler: services.scheduler)
     modals = ModalPresenter()
     sidebar = SidebarUIState()

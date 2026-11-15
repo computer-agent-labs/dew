@@ -165,8 +165,9 @@ final class CommandSystem {
   }
 
   /// Right-panel "Shortcuts cheat sheet" (`SideViewKind.cheatSheet`); needs `Palette` in the environment.
-  func cheatSheetView() -> some View {
-    CommandCheatSheetView(env: env).environment(\.commandImageCache, imageCache)
+  /// - Parameter kept: a kept cheat sheet's choices (`KeptCheatSheet`); nil: a new sheet's own.
+  func cheatSheetView(kept: CheatSheetModel? = nil) -> some View {
+    CommandCheatSheetView(env: env, kept: kept).environment(\.commandImageCache, imageCache)
   }
 
   private var lazySearchSession: (modalID: UUID, model: LazySearchModel)?
