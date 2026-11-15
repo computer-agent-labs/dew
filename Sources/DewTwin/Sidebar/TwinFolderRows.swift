@@ -56,6 +56,7 @@ final class TwinFolderRow: NSView {
   /// The ✓ hovered: the name struck through.
   private var hoveringDone = false
   private let strike = TwinStrikethrough()
+  private var shownName: String?
 
   init(app: AppState, folder: PageFolder) {
     let launchTally = TwinLaunchTally.begin()
@@ -95,15 +96,10 @@ final class TwinFolderRow: NSView {
     doneButton.action = { [weak self] in
       guard let self else { return }
       self.app.actions.requestMarkFolderAsDone(self.folder)
+      // `hoveringDone = false` after the click, as today's.
+      self.setHoveringDone(false)
     }
-    doneButton.onHover = { [weak self] on in
-      guard let self else { return }
-      self.hoveringDone = on
-      self.needsLayout = true
-      if on { self.app.sidebar.folderButtonHoverID = self.folder.id }
-      else if self.app.sidebar.folderButtonHoverID == self.folder.id { self.app.sidebar.folderButtonHoverID = nil }
-      FolderPeek.hoverChanged(self.app)
-    }
+    doneButton.onHover = { [weak self] on in self?.setHoveringDone(on) }
     doneTip = TwinToolTip(on: doneButton, app: app, text: { "Mark the folder's pages as done" }, side: .trailing)
     // `dewToolTipRowHovered(hovered)`: only while the list has the row under the pointer.
     doneTip?.rowHovered = { [weak self] in self?.hovered }
@@ -129,13 +125,35 @@ final class TwinFolderRow: NSView {
     if window == nil {
       peek.close(animated: false)
       peek.forget()
+      // `onDisappear`.
+      if app.sidebar.folderButtonHoverID == folder.id { app.sidebar.folderButtonHoverID = nil }
     } else {
+      sync()
       needsLayout = true
     }
   }
 
+  /// The ✓ hovered: its tooltip, not the peek (`FolderPeek.restedRow`), and the name struck through.
+  private func setHoveringDone(_ on: Bool) {
+    let was = hoveringDone
+    hoveringDone = on
+    needsLayout = true
+    guard on != was else { return }
+    if on {
+      app.sidebar.folderButtonHoverID = folder.id
+    } else if app.sidebar.folderButtonHoverID == folder.id {
+      app.sidebar.folderButtonHoverID = nil
+    } else {
+      return
+    }
+    FolderPeek.hoverChanged(app)
+  }
+
   func show(_ folder: PageFolder) {
     guard folder !== self.folder else { return }
+    // A reused cell handed another folder with the pointer on the ✓ (`onChange(of: folder.id)`).
+    if app.sidebar.folderButtonHoverID == self.folder.id { app.sidebar.folderButtonHoverID = nil }
+    hoveringDone = false
     self.folder = folder
     wasCollapsed = nil
     observe()
@@ -150,61 +168,102 @@ final class TwinFolderRow: NSView {
     }
     dropIn.show(folder.id)
     observation?.cancel()
-    observation = TwinObservation(read: { [weak self] in
+    shown = Shown(self)
+    sync()
+    // What the row shows, read here and kept: `layout()` reads only `shown`.
+    observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } }, changed: { [weak self] _ in
       guard let self else { return }
-      _ = self.folder.isCollapsed
-      _ = self.folder.displayName
-      _ = self.folder.icon
-      _ = FolderLayout.pages(in: self.folder).count
-      _ = FolderDropIn.shownCount(0, of: self.folder.id, self.app)
-      _ = FolderDropIn.landings(of: self.folder.id, self.app)
-      _ = self.hovered
-      _ = self.app.palette.accent
-      _ = self.app.palette.frameHighlight
-      _ = self.app.palette.neutralSelection == nil
-      _ = self.app.preferences.colorScheme
-      _ = self.app.sidebar.renamingFolderItemID
-      _ = self.isDragged
-      _ = self.app.sidebar.tabDrag?.draggedPosition
-      _ = self.app.sidebar.peekItemID
-      _ = self.app.sidebar.iconPickerItemID
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+      self.shown = Shown(self)
+      self.sync()
+      self.needsLayout = true
+    })
     needsLayout = true
   }
 
-  private var hovered: Bool { app.sidebar.hoveredFolderItemID == folder.id && !app.sidebar.isDragging }
-  /// This row is the dragged folder's: an outline in its place, lit where it lands.
-  private var isDragged: Bool { app.sidebar.tabDrag.map { $0.draggedFolder === folder } ?? false }
+  private var hovered: Bool { shown.hovered }
 
-  override func layout() {
-    let launchTally = TwinLaunchTally.begin()
-    defer { TwinLaunchTally.end("folderRow.layout", launchTally) }
-    super.layout()
-    peek.update(anchor: self, id: folder.id, isPresented: FolderPeek.isShown(folder.id, app: app), app: app)
+  /// What the row shows (FolderRowView's inputs), read in its observation.
+  private struct Shown: Equatable {
+    var hovered = false
+    /// The dragged folder's row: an outline in its place, lit where it lands.
+    var dragged = false
+    var dragLit = false
+    var collapsed = false
+    var name = ""
+    /// Its own name (rename starts from it; Save is Cancel while it's unchanged).
+    var rawName = ""
+    var icon: String?
+    var accent = NSColor.clear
+    var frameHighlight = NSColor.clear
+    var neutral = false
+    /// Pages landed in it (`FolderDropIn.landings`), and the count it shows (`shownCount`: the one from before a page
+    /// dropped in, until it's in).
+    var landings = 0
+    var pages = 0
+    var renaming = false
+    var peekShown = false
+    var pickerShown = false
+
+    init() {}
+
+    @MainActor init(_ row: TwinFolderRow) {
+      let app = row.app, folder = row.folder
+      hovered = app.sidebar.hoveredFolderItemID == folder.id && !app.sidebar.isDragging
+      dragged = app.sidebar.tabDrag.map { $0.draggedFolder === folder } ?? false
+      dragLit = dragged && app.sidebar.tabDrag?.draggedPosition != nil
+      collapsed = folder.isCollapsed
+      name = folder.displayName
+      rawName = folder.name
+      icon = folder.icon
+      accent = app.palette.accent
+      frameHighlight = app.palette.frameHighlight
+      neutral = app.palette.neutralSelection != nil
+      landings = FolderDropIn.landings(of: folder.id, app)
+      pages = FolderDropIn.shownCount(FolderLayout.pages(in: folder).count, of: folder.id, app)
+      renaming = app.sidebar.renamingFolderItemID == folder.id
+      peekShown = FolderPeek.isShown(folder.id, app: app)
+      pickerShown = app.sidebar.iconPickerItemID == folder.id
+    }
+  }
+
+  private var shown = Shown()
+
+  /// Outside layout, after each change: the peek and Change Icon…'s picker beside the row open or close; the rename's
+  /// field comes or goes.
+  private func sync() {
+    peek.update(anchor: self, id: folder.id, isPresented: shown.peekShown, app: app)
     let item = folder
     iconPicker.update(anchor: self, id: item.id, app: app, selected: { [weak item] in item?.icon }, pick: { [weak self, weak item] icon in
       guard let self, let item else { return }
       self.app.actions.setIcon(icon, for: item)
     })
+    syncRename()
+  }
+
+  override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("folderRow.layout", launchTally) }
+    super.layout()
+    peek.follow()
+    let shown = self.shown
     let appearance = effectiveAppearance
-    let palette = app.palette
     let pill = CGRect(x: 0, y: 2, width: bounds.width, height: Metrics.tabPillHeight)
     fill.frame = bounds
     fill.path = TwinShapes.continuous(pill, radius: Metrics.tabRowCornerRadius)
     // `SidebarTint.headerHover` (Main's colour is the accent in every scheme).
-    let base = palette.accent
-    let hoverTint = palette.neutralSelection == nil ? base.opacity(0.25 / 3) : palette.frameHighlight
+    let base = shown.accent
+    let hoverTint = shown.neutral ? shown.frameHighlight : base.opacity(0.25 / 3)
     fill.fillColor = (hovered ? hoverTint : .clear).cgColor(in: appearance)
     emboss.update(rect: pill, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance), isOn: hovered)
     // Dragged: the row hidden, a dashed outline in its place, lit where it lands.
-    let dragged = isDragged
+    let dragged = shown.dragged
     fill.isHidden = dragged
     caret.isHidden = dragged
     if dragged { emboss.shadow.isHidden = true; emboss.light.isHidden = true }
     for view in [icon, title, count] as [NSView] { view.alphaValue = dragged ? 0 : 1 }
     dropOutline.layer.isHidden = !dragged
     if dragged {
-      dropOutline.update(pill, in: bounds, color: palette.accent, lit: app.sidebar.tabDrag?.draggedPosition != nil, appearance: appearance)
+      dropOutline.update(pill, in: bounds, color: shown.accent, lit: shown.dragLit, appearance: appearance)
     }
     // The caret: in the 25 pt column after 5 pt of padding, the inner box 5 pt in from the pill's top and bottom.
     let column = CGRect(x: Metrics.tabPadding, y: pill.minY + Metrics.tabPadding, width: Metrics.leftIconWidth,
@@ -212,7 +271,7 @@ final class TwinFolderRow: NSView {
     // Its box (a page caret's 25 × 26 pt) takes the hover: primary 8 % behind it, the glyph from 85 % to full.
     caret.frame = column
     do {
-      let collapsed = folder.isCollapsed
+      let collapsed = shown.collapsed
       let animation = wasCollapsed == nil || wasCollapsed == collapsed ? nil : AnimationPolicy.app(.interactiveSpring())
       wasCollapsed = collapsed
       // Squashed to half its width, then turned (SwiftUI applies the scale inside the rotation).
@@ -223,12 +282,12 @@ final class TwinFolderRow: NSView {
     let iconColumn = column.offsetBy(dx: Metrics.leftIconWidth + Metrics.tabPadding, dy: 0)
     let side = Metrics.faviconSize + 2
     icon.frame = CGRect(x: iconColumn.midX - side / 2, y: iconColumn.midY - side / 2, width: side, height: side)
-    icon.show(icon: folder.icon, fallback: PageFolder.defaultSymbol, tint: palette.accent, open: !folder.isCollapsed)
+    icon.show(icon: shown.icon, fallback: PageFolder.defaultSymbol, tint: shown.accent, open: !shown.collapsed)
     // A page in: the icon's bounce, the row's glow behind its fill.
-    dropIn.update(landings: FolderDropIn.landings(of: folder.id, app), bounce: icon.content, pill: fill.path ?? CGPath(rect: pill, transform: nil),
-                  in: bounds, color: palette.accent, appearance: appearance)
+    dropIn.update(landings: shown.landings, bounce: icon.content, pill: fill.path ?? CGPath(rect: pill, transform: nil),
+                  in: bounds, color: shown.accent, appearance: appearance)
     // ⋯ and ✓ while hovered (sliding in 10 pt and fading), in the pill's 5 pt padding at its end.
-    let renaming = app.sidebar.renamingFolderItemID == folder.id
+    let renaming = shown.renaming
     let showsActions = hovered && !renaming
     let actionsWidth: CGFloat = 2 * Metrics.leftIconWidth
     var actionsX = pill.maxX - Metrics.tabPadding - actionsWidth
@@ -261,14 +320,17 @@ final class TwinFolderRow: NSView {
     let textX = iconColumn.maxX + Metrics.tabPadding
     let available = max(0, pill.maxX - Metrics.tabPadding - textX - (showsActions ? actionsWidth : 0))
     updateRename(renaming, x: textX, width: pill.maxX - Metrics.tabPadding - textX, midY: pill.midY)
-    title.attributedStringValue = NSAttributedString(string: folder.displayName, attributes: [
-      .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.labelColor,
-    ])
+    if shown.name != shownName {
+      shownName = shown.name
+      title.attributedStringValue = NSAttributedString(string: shown.name, attributes: [
+        .font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: NSColor.labelColor,
+      ])
+    }
     var countWidth: CGFloat = 0
-    if folder.isCollapsed {
+    if shown.collapsed {
       count.isHidden = false
       // The count from before a page dropped in, until it's in (`FolderDropIn.shownCount`); then it rolls up.
-      let pages = FolderDropIn.shownCount(FolderLayout.pages(in: folder).count, of: folder.id, app)
+      let pages = shown.pages
       countRoll.begin(pages, item: folder.id)
       count.attributedStringValue = countRoll.text(pages, words: true, size: 12, dark: ColorMath.isDark(appearance))
       countWidth = count.intrinsicContentSize.width
@@ -322,37 +384,40 @@ final class TwinFolderRow: NSView {
 
 
   /// FolderRowView's rename: the name's field (13 pt semibold, the accent's caret), then Save, or Cancel while it's the
-  /// name it had; Return or a click away renames, Esc cancels.
+  /// name it had; Return or a click away renames, Esc cancels. The field is made in `syncRename`; layout places it.
   private func updateRename(_ renaming: Bool, x: CGFloat, width: CGFloat, midY: CGFloat) {
     title.isHidden = renaming
     if renaming { count.isHidden = true }
     save.isHidden = !renaming
-    guard renaming else {
+    guard renaming, let field = renameField else { return }
+    save.show(cancel: renameText.trimmingCharacters(in: .whitespaces) == shown.rawName, accent: shown.accent, appearance: effectiveAppearance)
+    let saveSize = save.fittingSize
+    save.frame = CGRect(x: x + width - saveSize.width, y: midY - saveSize.height / 2, width: saveSize.width, height: saveSize.height)
+    field.frame = CGRect(x: x - 2, y: midY - 8, width: max(0, width - saveSize.width - Metrics.tabPadding + 2), height: 16)
+  }
+
+  /// The rename started or ended (`shown.renaming`): its field comes, from the folder's own name, or goes.
+  private func syncRename() {
+    guard shown.renaming else {
       renameField?.removeFromSuperview()
       renameField = nil
       return
     }
-    let field = renameField ?? {
-      let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 13, weight: .semibold), autoFocus: true, accent: app.palette.accent)
-      field.endsOnClickAway = true
-      field.drawsBackground = false
-      field.isBezeled = false
-      field.isBordered = false
-      field.focusRingType = .none
-      field.usesSingleLineMode = true
-      field.cell?.isScrollable = true
-      field.placeholderString = PageFolder.defaultName
-      renameText = folder.name
-      field.stringValue = renameText
-      field.delegate = self
-      addSubview(field)
-      renameField = field
-      return field
-    }()
-    save.show(cancel: renameText.trimmingCharacters(in: .whitespaces) == folder.name, palette: app.palette, appearance: effectiveAppearance)
-    let saveSize = save.fittingSize
-    save.frame = CGRect(x: x + width - saveSize.width, y: midY - saveSize.height / 2, width: saveSize.width, height: saveSize.height)
-    field.frame = CGRect(x: x - 2, y: midY - 8, width: max(0, width - saveSize.width - Metrics.tabPadding + 2), height: 16)
+    guard renameField == nil else { return }
+    let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 13, weight: .semibold), autoFocus: true, accent: app.palette.accent)
+    field.endsOnClickAway = true
+    field.drawsBackground = false
+    field.isBezeled = false
+    field.isBordered = false
+    field.focusRingType = .none
+    field.usesSingleLineMode = true
+    field.cell?.isScrollable = true
+    field.placeholderString = PageFolder.defaultName
+    renameText = folder.name
+    field.stringValue = renameText
+    field.delegate = self
+    addSubview(field)
+    renameField = field
   }
 
   private func commitRename() {
@@ -514,6 +579,21 @@ final class TwinCardSlice: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
   func show(_ edges: SidebarRow.CardEdges, palette: Palette) {
+    show(edges, colors: CardColors(palette))
+  }
+
+  /// The palette's two colours a card draws with, read where the card's observation reads them.
+  struct CardColors: Equatable {
+    var accent = NSColor.clear
+    var frameHighlight = NSColor.clear
+    init() {}
+    @MainActor init(_ palette: Palette) {
+      accent = palette.accent
+      frameHighlight = palette.frameHighlight
+    }
+  }
+
+  func show(_ edges: SidebarRow.CardEdges, colors: CardColors) {
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
     let r = FolderMetrics.cardCornerRadius
@@ -522,7 +602,7 @@ final class TwinCardSlice: NSView {
     let path = Self.path(rect, top: edges.top ? r : 0, bottom: edges.bottom ? r : 0)
     shape.frame = bounds
     shape.path = path
-    shape.fillColor = palette.frameHighlight.opacity(edges.tinted ? 0.6 : 0).cgColor(in: appearance)
+    shape.fillColor = colors.frameHighlight.opacity(edges.tinted ? 0.6 : 0).cgColor(in: appearance)
     carve.isHidden = !edges.tinted
     light.isHidden = !(edges.tinted && edges.bottom)
     // A divider's box (`DividerBoxMark`): the accent at 5 % (4 % dark) from a point before the pills to a point past
@@ -536,7 +616,7 @@ final class TwinCardSlice: NSView {
                            height: max(0, bounds.height - topInset - bottomInset))
       box.frame = bounds
       box.path = Self.path(boxRect, top: edges.dividerStart ? br : 0, bottom: edges.dividerEnd ? br : 0)
-      box.fillColor = palette.accent.opacity(dark ? 0.04 : 0.05).cgColor(in: appearance)
+      box.fillColor = colors.accent.opacity(dark ? 0.04 : 0.05).cgColor(in: appearance)
     }
     guard edges.tinted else { return }
     // The carve: the shape's outline, 3 pt, its open ends run 8 pt past the row, blurred, nudged, inside the shape only.
@@ -601,7 +681,17 @@ final class TwinCardedFolderRow: NSView {
     wantsLayer = true
     addSubview(slice)
     addSubview(row)
+    // The card's colours, read here and kept: `layout()` reads only them.
+    colors = TwinCardSlice.CardColors(app.palette)
+    colorWatch = TwinObservation(value: { [weak self] in self.map { TwinCardSlice.CardColors($0.app.palette) } }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.colors = TwinCardSlice.CardColors(self.app.palette)
+      self.needsLayout = true
+    })
   }
+
+  private var colors = TwinCardSlice.CardColors()
+  private var colorWatch: TwinObservation?
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -618,7 +708,7 @@ final class TwinCardedFolderRow: NSView {
     defer { TwinLaunchTally.end("cardedFolder.layout", launchTally) }
     super.layout()
     slice.frame = bounds
-    slice.show(edges, palette: app.palette)
+    slice.show(edges, colors: colors)
     row.frame = CGRect(x: FolderMetrics.indent, y: edges.paddingTop, width: max(0, bounds.width - FolderMetrics.indent - FolderMetrics.cardInset),
                        height: max(0, bounds.height - edges.paddingTop - edges.paddingBottom))
   }
@@ -643,7 +733,17 @@ final class TwinCardedTabRow: NSView {
     wantsLayer = true
     addSubview(slice)
     addSubview(row)
+    // The card's colours, read here and kept: `layout()` reads only them.
+    colors = TwinCardSlice.CardColors(app.palette)
+    colorWatch = TwinObservation(value: { [weak self] in self.map { TwinCardSlice.CardColors($0.app.palette) } }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.colors = TwinCardSlice.CardColors(self.app.palette)
+      self.needsLayout = true
+    })
   }
+
+  private var colors = TwinCardSlice.CardColors()
+  private var colorWatch: TwinObservation?
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -660,7 +760,7 @@ final class TwinCardedTabRow: NSView {
     defer { TwinLaunchTally.end("cardedTab.layout", launchTally) }
     super.layout()
     slice.frame = bounds
-    slice.show(edges, palette: app.palette)
+    slice.show(edges, colors: colors)
     row.frame = CGRect(x: FolderMetrics.indent, y: edges.paddingTop, width: max(0, bounds.width - FolderMetrics.indent - FolderMetrics.cardInset),
                        height: max(0, bounds.height - edges.paddingTop - edges.paddingBottom))
   }

@@ -107,16 +107,11 @@ final class TwinFolderPeekPresenter {
     window.setFrame(CGRect(x: row.maxX, y: row.midY - 300, width: TwinFolderPeekList.width + 2 * TwinPeekBubble.margin + 20, height: 600), display: false)
     place()
     let animates = app.preferences.enableAnimations
-    window.alphaValue = animates ? 0 : 1
     parent.addChildWindow(window, ordered: .above)
     window.makeKey()
     bubble.focus()
-    if animates {
-      NSAnimationContext.runAnimationGroup { context in
-        context.duration = 0.12
-        window.animator().alphaValue = 1
-      }
-    }
+    // Fades in over 0.12 s: the bubble's layer (the window's whole content), in Core Animation.
+    if animates { Self.fade(bubble, to: 1, duration: 0.12) }
     observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak app] _ in
       MainActor.assumeIsolated {
         guard let app, app.sidebar.peekItemID == id else { return }
@@ -127,6 +122,9 @@ final class TwinFolderPeekPresenter {
       MainActor.assumeIsolated { self?.close(animated: false) }
     })
   }
+
+  /// The row was laid out (moved or resized): the open peek follows it.
+  func follow() { if window != nil { place() } }
 
   /// Beside the row, its tip at the row's middle.
   private func place() {
@@ -157,15 +155,31 @@ final class TwinFolderPeekPresenter {
     let parent = window.parent
     parent?.removeChildWindow(window)
     if window.isKeyWindow { parent?.makeKey() }
-    guard animated else {
+    guard animated, let content = window.contentView else {
       window.orderOut(nil)
       return
     }
-    NSAnimationContext.runAnimationGroup { context in
-      context.duration = 0.1
-      window.animator().alphaValue = 0
-    }
+    Self.fade(content, to: 0, duration: 0.1)
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { window.orderOut(nil) }
+  }
+
+  /// The peek's window fading (it was the window's `alphaValue` through its animator): its content view's layer, from
+  /// what it shows now to `opacity`, on the curve AppKit's animator gave it.
+  private static func fade(_ content: NSView, to opacity: Float, duration: TimeInterval) {
+    content.wantsLayer = true
+    guard let layer = content.layer else { return }
+    // In: a new window, from nothing. Out: from what it shows.
+    let from: Float = opacity == 1 ? 0 : (layer.presentation()?.opacity ?? layer.opacity)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.opacity = opacity
+    CATransaction.commit()
+    let fade = CABasicAnimation(keyPath: "opacity")
+    fade.fromValue = from
+    fade.toValue = opacity
+    fade.duration = duration
+    fade.timingFunction = CAMediaTimingFunction(name: .default)
+    layer.add(fade, forKey: "twin.peekFade")
   }
 }
 
