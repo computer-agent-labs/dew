@@ -1139,6 +1139,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Preferences rows take effect (UIPreferencesTests.swift)
       addPreferencesTests(s)
 
+      // MARK: Settings › General › Theme's pictures as stills (UISettingsLookPictureTests.swift)
+      addSettingsLookPictureTests(s)
+
       // MARK: Tweak records: Settings › Tweaks, the switches, versions (UITweaksTests.swift)
       addTweaksTests(s)
 

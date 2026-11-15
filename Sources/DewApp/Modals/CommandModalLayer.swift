@@ -115,6 +115,17 @@ struct CommandModalLayerRoot: View {
 final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
   var receivesEvents: () -> Bool = { false }
 
+  /// Layout passes of the modal layer's host and their main-thread time (perf harness, E2E counters).
+  static var layouts = 0
+  static var layoutMs = 0.0
+
+  override func layout() {
+    let t0 = CACurrentMediaTime()
+    super.layout()
+    Self.layouts += 1
+    Self.layoutMs += (CACurrentMediaTime() - t0) * 1000
+  }
+
   override func hitTest(_ point: NSPoint) -> NSView? {
     receivesEvents() ? super.hitTest(point) : nil
   }
@@ -276,9 +287,8 @@ struct CommandModalContent: View {
                            // The Lazy Search glass from macOS 26 (2026-10-29).
                            surface: LiquidGlass.isAvailable ? AnyView(PanelGlass(cornerRadius: SettingsMetrics.sheetRadius, rimInset: 1)) : nil,
                            // Theme's cards show the setup's pictures of each look, on its example app (2026-10-30).
-                           lookThumbnail: { look, width in
-                             AnyView(SetupLookThumbnail(look: look, spec: .example, magicTint: SetupLookThumbnail.defaultMagicTint, width: width))
-                           },
+                           // Drawn once each and shown as stills (`SettingsLookPicture`).
+                           lookThumbnail: { look, width in AnyView(SettingsLookPicture(look: look, width: width)) },
                            appIcons: AppIconController.shared.choices)
 
     case .preferencesList:
