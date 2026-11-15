@@ -498,25 +498,78 @@ final class AppState {
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
   }
 
+  /// `DEW_SWITCH_SYNC_SAME_TURN=1` (read once): a workspace switch hides the pages left behind and tells the extensions
+  /// in its own turn, as before (perf comparison). Also on with `DEW_SIDE_PAGE_DEBOUNCE=1`: a switch
+  /// turned off turns off the later ones of its lane.
+  static let switchSyncSameTurn = ProcessInfo.processInfo.environment["DEW_SWITCH_SYNC_SAME_TURN"] == "1" || sidePaneDebounces
+
+  /// A workspace switch showed its pages in its turn; hiding the pages left behind and the extensions' notice wait for
+  /// the window's commit (`finishSwitchAfterCommit`). Every engine sync until then only shows.
+  @ObservationIgnored private var switchFinishPending = false
+
   func syncEngineVisibility() {
     // Held by a swipe chain: an engine sync already on its way (after a commit, a fullscreen change) waits for the
     // release, which syncs again (no page activated, notified or focused meanwhile).
     guard presentationHold == nil else { return }
+    // A workspace switch keeps what's drawn in its turn: the new pages are shown, activated and
+    // coloured, and the focus pass starts, as before; the pages left behind (`setVisible(false)` on every hidden page)
+    // and `extensions.workspaceDidChange` wait for the window's commit. The root's own refresh of the same switch
+    // (`DisplayedTabsTriggers`) comes before that commit: it only shows too.
+    let showOnly = !Self.switchSyncSameTurn && !requiresSignIn && onboarding == nil && !isClosed
+      && (switchFinishPending || (isActiveWindow && lastWorkspaceID != nil && currentWorkspace?.id != lastWorkspaceID))
     // Every window's pages and the mini-windows' are on screen (`BrowserWindows.syncVisibility`).
-    SwitchCost.measure("engine.syncVisibility") { services.windows.syncVisibility() }
+    SwitchCost.measure("engine.syncVisibility") { services.windows.syncVisibility(hidingOthers: !showOnly) }
     guard !requiresSignIn, onboarding == nil, !isClosed else {
       focusTask?.cancel()
       return
     }
     SwitchCost.measure("engine.activate") { activateFocusedPage() }
-    if isActiveWindow, currentWorkspace?.id != lastWorkspaceID {
-      let first = lastWorkspaceID == nil
-      lastWorkspaceID = currentWorkspace?.id
-      if !first { SwitchCost.measure("extensions.workspaceDidChange") { extensions?.workspaceDidChange() } }
+    if showOnly {
+      finishSwitchAfterCommit()
+    } else {
+      noteWorkspaceChange()
     }
     SwitchCost.measure("palette.update") { updatePalette() }
     updateMouseShield()
     focusDisplayedPage()
+  }
+
+  /// The active window shows another workspace: the extensions are told (not for the first one it shows).
+  private func noteWorkspaceChange() {
+    guard isActiveWindow, currentWorkspace?.id != lastWorkspaceID else { return }
+    let first = lastWorkspaceID == nil
+    lastWorkspaceID = currentWorkspace?.id
+    if !first { SwitchCost.measure("extensions.workspaceDidChange") { extensions?.workspaceDidChange() } }
+  }
+
+  /// A switch's turn showed its pages: after the window's commit, with the observer ⌘T's engine sync uses
+  /// (`syncEngineVisibilityAfterCommit`, order 2,000,001 at `beforeWaiting`/`exit`, in the same run-loop pass, before
+  /// the main thread waits for the next event), the pages left behind are hidden and the extensions told, in that
+  /// order as before. The activation and the focus pass stay the turn's: a key typed before this runs goes to the new
+  /// page, and this doesn't restart the focus pass. The sidebar's hover reconcile of the switch (`TabListController`'s
+  /// rebuild, from the list's SwiftUI update, `DispatchQueue.main.async`) runs in a later pass, still after both.
+  private func finishSwitchAfterCommit() {
+    guard !switchFinishPending else { return }
+    switchFinishPending = true
+    SwitchCost.count("switch.hideAfterCommit")
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    let observer = CFRunLoopObserverCreateWithHandler(nil, activities, false, 2_000_001) { [weak self] _, _ in
+      MainActor.assumeIsolated {
+        guard let self, self.switchFinishPending else { return }
+        self.switchFinishPending = false
+        // Closed meanwhile: its pages are no one's (`windowVisibleTabs` is empty), hidden by the full sync.
+        guard !self.isClosed else {
+          self.services.windows.syncVisibility()
+          return
+        }
+        // Held by a swipe chain since: the release syncs in full (and notifies) as it does today.
+        guard self.presentationHold == nil else { return }
+        SwitchCost.measure("engine.syncVisibility.afterCommit") { self.services.windows.syncVisibility() }
+        guard !self.requiresSignIn, self.onboarding == nil else { return }
+        self.noteWorkspaceChange()
+      }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
   }
 
   /// The pages this window has on screen: its panes' (not those popped out or in their fullscreen window), and those

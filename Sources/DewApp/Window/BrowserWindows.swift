@@ -133,7 +133,7 @@ final class BrowserWindows {
     let free = isPrivate ? nil : library.firstWorkspaceInNoWindow
     let quick = isPrivate || free != nil ? nil : freeQuick
     let workspace = free ?? quick ?? (isPrivate ? services.actions.createPrivateWorkspace(goTo: false)
-                                                : services.actions.createUntitledWorkspace(goTo: false))
+                                                : services.actions.createWorkspace(title: "", icon: "", goTo: false))
     let app = openWindow(showing: workspace, frame: cascadedFrame())
     guard free == nil, app.isActiveWindow else { return app }
     if quick == nil, !isPrivate {
@@ -344,7 +344,7 @@ final class BrowserWindows {
           if entries.filter({ !$0.app.isClosed }).count > 1 {
             close(app)
           } else {
-            let made = services.actions.createUntitledWorkspace(goTo: app === active, editTitle: false)
+            let made = services.actions.createWorkspace(title: "", icon: "", goTo: app === active, editTitle: false)
             if app !== active { app.shownWorkspace = made; app.activeApplet = nil; updateOtherWindowsWorkspaces() }
             app.refreshDisplayedTabs(immediately: true)
           }
@@ -454,7 +454,9 @@ final class BrowserWindows {
   }
 
   /// Every window's pages and the mini-windows' are on screen (rendering); the rest are hidden (throttled).
-  func syncVisibility() {
+  /// `hidingOthers: false` (a workspace switch's turn): only shows them; the pages left behind stay shown until a full
+  /// sync after the window's commit (`TabRuntime.setVisibleTabs(_:hidingOthers:)`).
+  func syncVisibility(hidingOthers: Bool = true) {
     let runtime = services.runtime
     guard !services.requiresSignIn, services.onboarding == nil else {
       runtime.setVisibleTabs([])
@@ -467,7 +469,7 @@ final class BrowserWindows {
       SwitchCost.measure("browser.create") { _ = runtime.ensureBrowser(for: tab) }
     }
     for tab in visible { runtime.ensureBrowser(for: tab) }
-    SwitchCost.measure("engine.setVisible") { runtime.setVisibleTabs(visible) }
+    SwitchCost.measure("engine.setVisible") { runtime.setVisibleTabs(visible, hidingOthers: hidingOthers) }
   }
 
   // MARK: Saved windows

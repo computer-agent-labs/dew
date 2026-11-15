@@ -1133,6 +1133,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: ⌘→ shows the side page on the next turn, not after the 100 ms debounce (UISidePageNextTurnTests.swift)
       addSidePageNextTurnTests(s)
 
+      // MARK: A workspace switch hides the page left behind after the window's commit (UISwitchTurnTests.swift)
+      addSwitchTurnTests(s)
+
       // MARK: The workspace row: workspaces under the title (UIWorkspaceRowTests.swift)
       addWorkspaceRowTests(s)
 
