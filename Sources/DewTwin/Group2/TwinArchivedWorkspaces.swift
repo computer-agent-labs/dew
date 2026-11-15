@@ -136,11 +136,10 @@ final class TwinArchivedWorkspaces: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    let palette = colors
     let glassy = LiquidGlass.isAvailable
     glass.frame = bounds
     if !glassy {
-      layer?.backgroundColor = palette.background.cgColor(in: appearance)
+      layer?.backgroundColor = colors.background.cgColor(in: appearance)
       layer?.cornerRadius = 18
       layer?.cornerCurve = .continuous
     }
@@ -151,7 +150,7 @@ final class TwinArchivedWorkspaces: NSView {
     // The header: the tray and the title together, centred; Delete all at the right, 35 pt in.
     let ts = title.intrinsicContentSize
     var iconWidth: CGFloat = 0
-    if let image = TwinSymbols.image("tray.full.fill", pointSize: 22, weight: .bold, color: palette.accent, appearance: appearance, scale: scale) {
+    if let image = TwinSymbols.image("tray.full.fill", pointSize: 22, weight: .bold, color: colors.accent, appearance: appearance, scale: scale) {
       trayIcon.contents = image.image
       trayIcon.contentsScale = image.scale
       iconWidth = image.size.width
@@ -193,8 +192,8 @@ final class TwinArchivedWorkspaces: NSView {
       rightShade.isHidden = true
     } else {
       stripHost.layer?.mask = nil
-      let bg = palette.background.cgColor(in: appearance)
-      let clear = palette.background.opacity(0).cgColor(in: appearance)
+      let bg = colors.background.cgColor(in: appearance)
+      let clear = colors.background.opacity(0).cgColor(in: appearance)
       for (shade, colors, x) in [(leftShade, [bg, clear], CGFloat(0)), (rightShade, [clear, bg], stripFrame.width - 45)] {
         shade.isHidden = false
         shade.frame = CGRect(x: x, y: 0, width: 45, height: stripFrame.height)

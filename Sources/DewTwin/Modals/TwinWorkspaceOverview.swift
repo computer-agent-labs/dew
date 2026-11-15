@@ -355,11 +355,11 @@ final class TwinWorkspaceOverview: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    let palette = theme.colors
+    let colors = theme.colors
     let dark = ColorMath.isDark(appearance)
     glass.frame = bounds
     if !LiquidGlass.isAvailable {
-      layer?.backgroundColor = palette.background.cgColor(in: appearance)
+      layer?.backgroundColor = colors.background.cgColor(in: appearance)
       layer?.cornerRadius = Self.cornerRadius
       layer?.cornerCurve = .continuous
     }
@@ -372,7 +372,7 @@ final class TwinWorkspaceOverview: NSView {
     let ts = title.intrinsicContentSize
     var titleX = inset
     // The box its button in the sidebar opens (`ClutterBoxGlyph`), standing still (`DewSymbol.clutterBox`).
-    if let image = TwinSymbols.image(DewSymbol.clutterBox.rawValue, pointSize: 15, weight: .bold, color: palette.accent, appearance: appearance, scale: scale) {
+    if let image = TwinSymbols.image(DewSymbol.clutterBox.rawValue, pointSize: 15, weight: .bold, color: colors.accent, appearance: appearance, scale: scale) {
       titleIcon.contents = image.image
       titleIcon.contentsScale = image.scale
       titleIcon.frame = CGRect(x: inset, y: midY - image.size.height / 2, width: image.size.width, height: image.size.height)
@@ -1024,7 +1024,7 @@ extension TwinWorkspaceOverview {
       super.layout()
       let appearance = effectiveAppearance
       let dark = ColorMath.isDark(appearance)
-      let palette = theme.colors
+      let colors = theme.colors
       let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: theme.windowCornerRadius)
       // One card is raised: the one under the pointer, else the keys' card, else the window's own (the last one pointed
       // at or keyed to wins).
@@ -1044,7 +1044,7 @@ extension TwinWorkspaceOverview {
       clip.frame = bounds
       clip.layer?.cornerRadius = radius
       if let clipLayer = clip.layer {
-        TwinLayerMotion.replace(clipLayer, "backgroundColor", to: palette.background.opacity(raised ? 1 : (dark ? 0.55 : 0.6)).cgColor(in: appearance),
+        TwinLayerMotion.replace(clipLayer, "backgroundColor", to: colors.background.opacity(raised ? 1 : (dark ? 0.55 : 0.6)).cgColor(in: appearance),
                                 animation: motion)
       }
       lift.frame = clip.bounds
@@ -1077,17 +1077,17 @@ extension TwinWorkspaceOverview {
       stroke.path = TwinShapes.continuous(overlay.bounds.insetBy(dx: 0.25, dy: 0.25), radius: max(0, radius - 0.25))
       stroke.strokeColor = NSColor.secondaryLabelColor.opacity(0.14).cgColor(in: appearance)
       TwinLayerMotion.set(stroke, "opacity", to: !allowed && !raised ? 1 : 0, animation: motion)
-      dropOutline.update(overlay.bounds, in: overlay.bounds, color: palette.accent, lit: isTarget, cornerRadius: radius, appearance: appearance)
+      dropOutline.update(overlay.bounds, in: overlay.bounds, color: colors.accent, lit: isTarget, cornerRadius: radius, appearance: appearance)
       TwinLayerMotion.set(dropOutline.layer, "opacity", to: allowed ? 1 : 0, animation: motion)
       footer.frame = CGRect(x: 10, y: bounds.height - 10 - 36, width: max(0, bounds.width - 20), height: 36)
       let pill = TwinShapes.continuous(footer.bounds, radius: Metrics.tabRowCornerRadius)
       footerPill.frame = footer.bounds
       footerPill.path = pill
-      footerPill.fillColor = palette.background.cgColor(in: appearance)
+      footerPill.fillColor = colors.background.cgColor(in: appearance)
       footerLit.frame = footer.bounds
       footerLit.path = pill
-      footerLit.fillColor = palette.accent.opacity(isTarget ? 0.12 : 0).cgColor(in: appearance)
-      footerLabel.textColor = palette.accent.highlighted(.mild)
+      footerLit.fillColor = colors.accent.opacity(isTarget ? 0.12 : 0).cgColor(in: appearance)
+      footerLabel.textColor = colors.accent.highlighted(.mild)
       let fs = footerLabel.intrinsicContentSize
       footerLabel.frame = CGRect(x: (footer.bounds.width - fs.width) / 2, y: (36 - fs.height) / 2, width: fs.width, height: fs.height)
       if let l = footer.layer { TwinLayerMotion.set(l, "opacity", to: allowed ? 1 : 0, animation: motion) }
@@ -1839,10 +1839,9 @@ extension TwinWorkspaceOverview {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      let palette = colors
       let color: NSColor = switch kind {
-      case .divider: palette.accent.opacity(0.9)
-      case .side: palette.accentAlt
+      case .divider: colors.accent.opacity(0.9)
+      case .side: colors.accentAlt
       }
       label.textColor = color
       let midY: CGFloat = 4 + 24 / 2
