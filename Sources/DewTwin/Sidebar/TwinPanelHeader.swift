@@ -19,7 +19,7 @@ final class TwinPanelHeader: NSView {
   private var minX: CGFloat = 0
   var layoutMotion: Animation?
   /// Fading out (the panel locked into the docked column): no clicks, no hover, not in the accessibility tree.
-  var isHiddenWhenOut = false
+  var isHiddenWhenOut = false { didSet { lights.zoomActive = !isHiddenWhenOut } }
 
   /// No element of its own, as today's header isn't (its controls sit straight in the window's tree); while it's out,
   /// none of them either, the zoom light's system button included.
@@ -59,12 +59,14 @@ final class TwinPanelHeader: NSView {
         return [DewToolTip("Lazy Search", shortcut: app.keycaps(.lazySearch))]
       },
     ]
-    observation = TwinObservation(read: { [weak self] in
+    shown = readShown()
+    chrome.alwaysShowTopBar = shown.alwaysShowTopBar
+    observation = TwinObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
-      _ = self.app.isFullScreen
-      _ = self.app.preferences.enableAutoHideTopBar
-    }, changed: { [weak self] _ in
-      guard let self else { return }
+      let wasFullScreen = self.shown.fullScreen
+      self.shown = self.readShown()
+      self.chrome.alwaysShowTopBar = self.shown.alwaysShowTopBar
+      guard self.shown.fullScreen != wasFullScreen else { return }
       // Entering or leaving full screen takes the stoplights away or brings them back: the buttons after them glide.
       self.layoutMotion = AnimationPolicy.app(.fastSnap)
       self.needsLayout = true
@@ -75,6 +77,18 @@ final class TwinPanelHeader: NSView {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  /// Full screen and "Always show top bar", read in the observation and kept (`layout()` reads only these).
+  private struct Shown: Equatable {
+    var fullScreen = false
+    var alwaysShowTopBar = true
+  }
+
+  private var shown = Shown()
+
+  private func readShown() -> Shown {
+    Shown(fullScreen: app.isFullScreen, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar)
+  }
 
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { isHiddenWhenOut ? nil : super.hitTest(point) }
@@ -93,7 +107,7 @@ final class TwinPanelHeader: NSView {
   override func layout() {
     super.layout()
     let rowHeight = Metrics.topBarRowHeight
-    let fullScreen = app.isFullScreen
+    let fullScreen = shown.fullScreen
     var x = (fullScreen ? TwinTopBar.stoplightsInset : TwinTopBar.cardStoplightsInset) - minX
     lights.isHidden = fullScreen
     if !fullScreen {
@@ -109,6 +123,5 @@ final class TwinPanelHeader: NSView {
     lazySearch.isHidden = bounds.width < Metrics.sidebarMinWidth && searchX + searchSize.width + Metrics.appMargin > bounds.width
     put(lazySearch, CGRect(x: searchX, y: rowTop + (rowHeight - searchSize.height) / 2, width: searchSize.width, height: searchSize.height))
     chrome.frame = bounds
-    chrome.alwaysShowTopBar = !app.preferences.enableAutoHideTopBar
   }
 }

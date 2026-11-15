@@ -4,10 +4,15 @@ import DewCore
 
 /// A page's title pill (TopBarView.swift's `TitleBarPill` with `BackForwardButtons`, in AppKit): back / forward at its
 /// left, the focus indicator, then the favicon and title centred in the row while there's room, and the page's buttons
-/// at its right (reload while the pointer is on the pill, copy link). A click on the title edits the address.
+/// at its right (reload while the pointer is on the pill, copy link). A click on the title edits the address ("Replace
+/// current page" in its tooltip); holding back or forward 0.5 s opens the history menu (`HistoryMenu`).
 ///
 /// The title: 13 pt medium, primary at 80 % (100 % hovered), the whole title at 80 % again on the band unless its ink is
 /// strong (`ToolbarInk.textOpacity`). Icons: 24 pt slots, 13 pt bold, the band's icon ink, the accent at 80 % hovered.
+///
+/// Its hover has today's three zones (`HoverZone`): the 5 pt after back / forward, the title (between the left-hand
+/// controls and the right-hand buttons), and the 5 pt at the right end. Any of them lights the title; the title alone
+/// shows the address's scheme, its tooltip, the pointing hand and (a mini-window's) the fill, and takes the click.
 ///
 /// While the sidebar is hidden by choice (and always in a mini-window's pill), the workspace leads the title.
 ///
@@ -16,6 +21,8 @@ import DewCore
 ///
 /// A private page's pill has the "Incognito" tag after its left controls; a page with video, Picture in Picture; a site
 /// with saved or new passwords, the key. Every control says what it does in a tooltip.
+///
+/// What it shows is read in its observation (`Shown`, value-compared) and kept; `layout()` reads only that.
 @MainActor
 final class TwinTitlePill: NSView {
   private let app: AppState
@@ -31,6 +38,10 @@ final class TwinTitlePill: NSView {
   /// The title's size for its current words (measuring a text field on every layout was most of the top bar's time).
   private var measuredTitle: CGSize?
   private let titleGroup = NSView()
+  /// Over the title's zone: its tooltip, its accessibility ("Edit address"); clicks go to the pill.
+  private let titleArea = TwinPillTitleArea()
+  /// Held, the title presses in (`pressShrink(pressingTitle, scale: 0.97)`).
+  private let titlePress = TwinPress(scale: 0.97)
   private let reload: TwinPillIconButton
   private let copyLink: TwinPillIconButton
   /// Dew Agent's Summarize, after the focus indicator (not in a mini-window's pill or a private page's).
@@ -52,21 +63,62 @@ final class TwinTitlePill: NSView {
   /// shows the sidebar.
   private let breadcrumb = TwinBreadcrumb()
   /// The workspace breadcrumb may show (the main row's; never the side page's).
-  var showsWorkspace = true { didSet { if showsWorkspace != oldValue { needsLayout = true } } }
+  var showsWorkspace = true { didSet { if showsWorkspace != oldValue { refresh() } } }
   /// A mini-window's pill (`MiniWindowHeaderView`): the breadcrumb always (with `showsWorkspace`), no focus indicator,
-  /// and a fill under the title while it's hovered (6 %, 10 % held).
-  var miniWindow = false { didSet { if miniWindow != oldValue { needsLayout = true } } }
+  /// and a fill under the title while it's hovered (6 %, 10 % held); its controls' ids start `miniWindow.`.
+  var miniWindow = false { didSet { if miniWindow != oldValue { refresh() } } }
   private let hoverFill = TwinStillShapeLayer()
   /// The mini-window's Done hovered: the title struck through (primary at 70 %).
   var strikethrough = false { didSet { if strikethrough != oldValue { needsLayout = true } } }
   private let strike = TwinStrikethrough()
+  /// The pointer is on the pill (reload shows).
   private var hoveringPill = false
-  private var hoveringTitle = false
+  /// TitleBarPill's `hoveringTitle`: which of its zones has the pointer.
+  private var hoverZone: HoverZone?
+  /// The zones as last laid out (pill points).
+  private var zones: (left: CGRect, center: CGRect, right: CGRect) = (.zero, .zero, .zero)
   private var tracking: NSTrackingArea?
   private var observation: TwinObservation?
   private var toolTips: [TwinToolTip] = []
+  /// What it shows, as last read (`readShown`).
+  private var shown = Shown()
+
+  enum HoverZone { case left, center, right }
 
   static let iconWidth: CGFloat = 24
+
+  /// Everything the pill lays out from, read in its observation and compared as a whole: a page writing the same title,
+  /// address or loading phase again while it runs (a load's progress) lays nothing out.
+  private struct Shown: Equatable {
+    struct Crumb: Equatable {
+      var id: UUID
+      var icon: WorkspaceIcon
+      var title: String?
+    }
+
+    var tabID: UUID?
+    var title = ""
+    var url: URL?
+    var host: String?
+    /// `app.runtime.canGoBack(tab)` (back to its opener too).
+    var canBack = false
+    /// The page's own `canGoBack` (its change moves the pill on a spring).
+    var pageCanGoBack = false
+    var canForward = false
+    /// Stop, else Reload (`displaysLoading`): the load's phase only, not its progress.
+    var displaysLoading = false
+    var focusSymbol: String?
+    var showsTyping = false
+    var showsSummary = false
+    var isPrivate = false
+    var showsTranslator = false
+    var hasVideo = false
+    var inPictureInPicture = false
+    var showsPasswords = false
+    var accent: NSColor = .accentMain
+    var showsURL = false
+    var crumb: Crumb?
+  }
 
   init(app: AppState, side: Bool) {
     self.app = app
@@ -91,7 +143,9 @@ final class TwinTitlePill: NSView {
       guard let app else { return }
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel = true }
     }
-    for view in ([titleGroup, back, forward, reload, copyLink, summary, translator, pip, passwords, incognitoTag, focusHost] as [NSView?]).compactMap { $0 } { addSubview(view) }
+    for view in ([titleGroup, titleArea, back, forward, reload, copyLink, summary, translator, pip, passwords, incognitoTag, focusHost] as [NSView?]).compactMap { $0 } {
+      addSubview(view)
+    }
     // `app.togglePictureInPicture(of:)`: from a page's full screen it waits for the page to leave it first.
     pip.action = { [weak self] in if let self, let tab = self.tab { self.app.togglePictureInPicture(of: tab) } }
     passwords.action = { [weak self] in if let self, let tab = self.tab { self.app.passwords?.keyButtonAction(tabID: tab.id) } }
@@ -99,6 +153,12 @@ final class TwinTitlePill: NSView {
     layer?.addSublayer(focusIndicator)
     back.action = { [weak self] in if let self, let tab = self.tab { self.app.runtime.goBack(tab) } }
     forward.action = { [weak self] in if let self, let tab = self.tab { self.app.runtime.goForward(tab) } }
+    for (button, isForward) in [(back, false), (forward, true)] {
+      button.longPress = { [weak self] view, event in
+        guard let self, let tab = self.tab else { return }
+        HistoryMenu.show(tab: tab, forward: isForward, app: self.app, in: view, event: event)
+      }
+    }
     reload.action = { [weak self] in
       guard let self, let tab = self.tab else { return }
       tab.liveState.displaysLoading ? self.app.runtime.stop(tab) : self.app.runtime.reload(tab)
@@ -106,16 +166,12 @@ final class TwinTitlePill: NSView {
     copyLink.action = { [weak self] in self?.copyLinkNow() }
     translator.highlighted = true
     translator.action = { [weak self] in self?.app.layout.showingTranslatorPopover = true }
-    let prefix = side ? "topbar.side" : "topbar"
-    E2EViewFramesTwin.tag(back, "\(prefix).back")
-    E2EViewFramesTwin.tag(forward, "\(prefix).forward")
-    E2EViewFramesTwin.tag(copyLink, "\(prefix).button.link")
-    E2EViewFramesTwin.tag(translator, "\(prefix).button.character.bubble.fill")
-    E2EViewFramesTwin.tag(translator, "topbar.translator")
-    E2EViewFramesTwin.tag(pip, "\(prefix).button.pip.enter")
-    E2EViewFramesTwin.tag(passwords, "\(prefix).button.key.fill")
-    E2EViewFramesTwin.tag(self, side ? "topbar.side.titleBar" : "topbar.titleBar")
+    titleArea.press = { [weak self] in self?.editAddress() }
+    // Today's `.accessibilityIdentifier("topbar.titleBar")`, in every pill.
     setAccessibilityIdentifier("topbar.titleBar")
+    TwinPointer.region(self) { [weak self] point in self?.zones.center.contains(point) ?? false }
+    makeToolTips()
+    retag()
   }
 
   @available(*, unavailable)
@@ -130,19 +186,124 @@ final class TwinTitlePill: NSView {
 
   private func observe() {
     observation?.cancel()
-    laidCanGoBack = tab?.liveState.canGoBack
-    observation = TwinObservation(value: { [weak self] in self?.readState() ?? TwinReads() }, changed: { [weak self] _ in
+    shown = readShown()
+    laidCanGoBack = shown.pageCanGoBack
+    observation = TwinObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
+      self.shown = self.readShown()
+      self.applyShown()
       // `TopBarNavigation.animationWrapper(.interactiveSpring(), value: tab.liveState.canGoBack)`: back coming or going
-      // moves the pill's insides (the title re-centring) on that spring, and back / forward scale and fade in.
-      let canGoBack = self.tab?.liveState.canGoBack
-      guard canGoBack != self.laidCanGoBack else { self.needsLayout = true; return }
-      self.laidCanGoBack = canGoBack
+      // moves the pill's insides (the title re-centring) on that spring, and back / forward scale and fade.
+      guard self.shown.pageCanGoBack != self.laidCanGoBack else { self.needsLayout = true; return }
+      self.laidCanGoBack = self.shown.pageCanGoBack
       self.layoutMotion = AnimationPolicy.app(.interactiveSpring())
       self.needsLayout = true
       self.layoutSubtreeIfNeeded()
       self.layoutMotion = nil
     })
+    applyShown()
+    needsLayout = true
+  }
+
+  /// `showsWorkspace` or `miniWindow` changed: what it shows is read again.
+  private func refresh() {
+    shown = readShown()
+    applyShown()
+    needsLayout = true
+  }
+
+  /// What the pill shows, read (and so observed by `observation`).
+  private func readShown() -> Shown {
+    var s = Shown()
+    guard let tab else { return s }
+    let live = tab.liveState
+    s.tabID = tab.id
+    s.title = tab.userFacingTitle ?? ""
+    s.url = tab.url
+    s.host = tab.url?.host()
+    s.canBack = app.runtime.canGoBack(tab)
+    s.pageCanGoBack = live.canGoBack
+    s.canForward = live.canGoForward
+    s.displaysLoading = live.displaysLoading
+    s.showsTyping = live.isEditableFocused && app.showsTypingIndicator
+    // The focused page's pill only (split screen has one per pane): its pane, or "Currently typing".
+    if !miniWindow, let ws = tab.workspace, ws.liveState.focusedOn != .app, (ws.liveState.focusedOn == .secondary) == side,
+       app.splitScreenShowsSideTab || s.showsTyping {
+      s.focusSymbol = s.showsTyping ? "text.cursor" : (side ? "rectangle.righthalf.inset.fill" : "rectangle.lefthalf.inset.fill")
+    }
+    s.isPrivate = app.runtime.isPrivate(tab)
+    // TitleBarPill's `showsSummaryButton`: not in a mini-window, not on a private page (its incognito tag's place); a
+    // report, or a page with summaries on.
+    s.showsSummary = !miniWindow && !s.isPrivate
+      && (live.pageReport != nil || (!tab.isNativePage && app.backend?.ai.isOn(.summaries) != false))
+    s.showsTranslator = !miniWindow && AppExtras.topBar?.showsTranslator(on: tab, app: app) == true
+    s.hasVideo = live.hasVideo
+    s.inPictureInPicture = live.isInPictureInPicture
+    s.showsPasswords = app.passwords?.showsKeyButton(tabID: tab.id) == true
+    s.accent = side ? app.palette.accentAlt : app.palette.accent
+    s.showsURL = app.preferences.showURLInTitleBar
+    // `showsWorkspace, miniWindow || (leftPanelFloatingEnabled && focusModeCache != true)`: not because focus mode floated
+    // a docked sidebar.
+    if showsWorkspace, !side, miniWindow || (app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true), let ws = tab.workspace {
+      s.crumb = Shown.Crumb(id: ws.id, icon: ws.workspaceIcon, title: ws.title)
+    }
+    return s
+  }
+
+  /// What follows from what it shows, outside layout: the symbols and their ids, the site's popover going with another
+  /// page or site, the translator's popover hanging from its button.
+  private func applyShown() {
+    reload.symbol = shown.displaysLoading ? "xmark" : "arrow.clockwise"
+    pip.symbol = shown.inPictureInPicture ? "pip.exit" : "pip.enter"
+    pip.highlighted = shown.inPictureInPicture
+    retag()
+    closeSitePopoverIfMoved()
+    // The translator's popover hangs from its button while it shows (TitleBarPill's `dewAgentTranslatorPopover`): laid out
+    // first, so it hangs from where the button is.
+    if shown.showsTranslator, let tab, translatorTab !== tab {
+      needsLayout = true
+      layoutSubtreeIfNeeded()
+      translatorPopover?.attach(to: translator, tab: tab)
+      translatorTab = tab
+    } else if !shown.showsTranslator, translatorTab != nil {
+      translatorPopover?.detach()
+      translatorTab = nil
+    }
+  }
+
+  // MARK: E2E ids
+
+  /// The ids as last tagged.
+  private var taggedFor: String?
+
+  /// Today's `e2eFrame`s: `topbar[.side].*` or a mini-window's `miniWindow.*`; reload's and Picture in Picture's name
+  /// their current symbol; the title and a mini-window's pill name their page.
+  private func retag() {
+    let prefix = miniWindow ? "miniWindow" : side ? "topbar.side" : "topbar"
+    let id = shown.tabID?.uuidString ?? ""
+    let key = "\(prefix)|\(id)|\(reload.symbol)|\(pip.symbol)"
+    guard key != taggedFor else { return }
+    taggedFor = key
+    let tags: [(NSView, [String])] = [
+      (back, ["\(prefix).back"]),
+      (forward, ["\(prefix).forward"]),
+      (reload, ["\(prefix).button.\(reload.symbol)"]),
+      (copyLink, ["\(prefix).button.link"]),
+      (translator, ["\(prefix).button.character.bubble.fill", "topbar.translator"]),
+      (pip, ["\(prefix).button.\(pip.symbol)"]),
+      (passwords, ["\(prefix).button.key.fill"]),
+      (self, [miniWindow ? "miniWindow.titleBar.\(id)" : side ? "topbar.side.titleBar" : "topbar.titleBar"]),
+      (titleGroup, id.isEmpty ? [] : ["\(miniWindow ? "miniWindow" : "topbar").title.\(id)"]),
+    ]
+    for (view, ids) in tags {
+      E2EViewFramesTwin.untag(view)
+      for id in ids { E2EViewFramesTwin.tag(view, id) }
+    }
+    back.setAccessibilityIdentifier("\(prefix).back")
+    forward.setAccessibilityIdentifier("\(prefix).forward")
+  }
+
+  private func makeToolTips() {
     let side = self.side
     toolTips = [
       TwinToolTip(on: back, app: app) { [weak app] in
@@ -174,72 +335,24 @@ final class TwinTitlePill: NSView {
         guard let self, let tab = self.tab else { return [] }
         return [DewToolTip(tab.liveState.isEditableFocused && self.app.showsTypingIndicator ? "Currently typing" : "Currently focused")]
       },
+      // On the title, which a click opens to replace the page; not on the pill's 5 pt edges, which only light it
+      // (crossing one on the way to a button flashed it).
+      TwinToolTip(on: titleArea, app: app) { [weak app] in
+        guard let app else { return [] }
+        return [DewToolTip(side ? "Replace current page in side" : "Replace current page", icon: "magnifyingglass",
+                           shortcut: app.keycaps(side ? .editSidePageLink : .editMainPageLink))]
+      },
     ]
-    needsLayout = true
-  }
-
-  /// What the pill shows, read (and so observed) and compared as a whole: a page writing the same title, address or
-  /// loading state again while it runs lays nothing out.
-  private func readState() -> TwinReads {
-    var r = TwinReads()
-    r.same(tab)
-    guard let tab else { return r }
-    r.add(tab.userFacingTitle)
-    r.add(tab.url)
-    r.add(tab.liveState.canGoForward)
-    r.add(tab.liveState.canGoBack)
-    r.add(app.runtime.canGoBack(tab))
-    r.add(tab.liveState.displaysLoading)
-    r.add(tab.liveState.isEditableFocused)
-    r.add(tab.workspace?.liveState.focusedOn)
-    r.add(app.splitScreenShowsSideTab)
-    r.add(app.preferences.showURLInTitleBar)
-    r.add(side ? app.palette.accentAlt : app.palette.accent)
-    r.add(app.layout.leftPanelFloatingEnabled)
-    r.add(app.focus.focusModeCache)
-    r.add(tab.workspace?.title)
-    r.add(tab.workspace?.workspaceIcon)
-    r.add(tab.liveState.pageReport == nil)
-    r.add(tab.isNativePage)
-    r.add(app.backend?.ai.isOn(.summaries))
-    r.add(tab.liveState.hasVideo)
-    r.add(tab.liveState.isInPictureInPicture)
-    r.add(app.passwords?.showsKeyButton(tabID: tab.id))
-    r.add(tab.liveState.pageLanguage)
-    r.add(tab.liveState.isDewAgentRewording)
-    r.add(app.layout.showingTranslatorPopover)
-    r.add(tab.url?.host())  // the site's settings popover closes on another site
-    return r
-  }
-
-  /// TitleBarPill's `showsSummaryButton`: not in a mini-window, not on a private page (its incognito tag's place); a
-  /// report, or a page with summaries on.
-  private var showsSummary: Bool {
-    guard !miniWindow, let tab, !app.runtime.isPrivate(tab) else { return false }
-    return tab.liveState.pageReport != nil || (!tab.isNativePage && app.backend?.ai.isOn(.summaries) != false)
-  }
-
-  /// `showsWorkspace, miniWindow || (leftPanelFloatingEnabled && focusModeCache != true)`: not because focus mode floated
-  /// a docked sidebar.
-  private var breadcrumbWorkspace: Workspace? {
-    guard showsWorkspace, !side, miniWindow || (app.layout.leftPanelFloatingEnabled && app.focus.focusModeCache != true) else { return nil }
-    return tab?.workspace
   }
 
   // MARK: Layout
-
-  /// The focused page's pill only (split screen has one per pane): its pane, or "Currently typing".
-  private var focusSymbol: String? {
-    guard !miniWindow, let tab, let ws = tab.workspace, ws.liveState.focusedOn != .app, (ws.liveState.focusedOn == .secondary) == side else { return nil }
-    let typing = tab.liveState.isEditableFocused && app.showsTypingIndicator
-    guard app.splitScreenShowsSideTab || typing else { return nil }
-    return typing ? "text.cursor" : (side ? "rectangle.righthalf.inset.fill" : "rectangle.lefthalf.inset.fill")
-  }
 
   /// The curve the next layout's moves run on (the top bar's, while it moves the pill with a shell change).
   var layoutMotion: Animation?
   /// The page's `canGoBack` as last laid out (its change animates, `observe`).
   private var laidCanGoBack: Bool?
+  /// The row between the left-hand controls and the title, as last published for an agent's marker label.
+  private var publishedGap: (tab: UUID, gap: ClosedRange<CGFloat>?)?
 
   private func put(_ view: NSView, _ frame: CGRect) {
     TwinLayerMotion.set(view, frame: frame, animation: layoutMotion)
@@ -247,23 +360,18 @@ final class TwinTitlePill: NSView {
 
   override func layout() {
     super.layout()
-    // What it lays out from now is what it shows (`TwinObservation.resync`).
-    defer { observation?.resync() }
-    closeSitePopoverIfMoved()
-    guard let tab else { return }
+    let s = shown
+    guard s.tabID != nil else { return }
     let height = bounds.height
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     var left: CGFloat = 0
     // Back / forward, each 28 pt (its glyph's frame, at least 28).
-    let canBack = app.runtime.canGoBack(tab), canForward = tab.liveState.canGoForward
-    for (button, shown) in [(back, canBack), (forward, canForward)] {
-      let appearing = shown && button.isHidden
-      button.isHidden = !shown
+    for (button, shownNow) in [(back, s.canBack), (forward, s.canForward)] {
       button.ink = ink
-      if shown {
+      if shownNow {
         let frame = CGRect(x: left, y: (height - Metrics.topBarButtonHeight) / 2, width: 28, height: Metrics.topBarButtonHeight)
-        if appearing {
+        if !button.isShown {
           // `.transition(.scale.combined(with: .opacity))`: in at its place, not from where it last was.
           TwinLayerMotion.set(button, frame: frame, animation: nil)
           button.appear(animation: layoutMotion)
@@ -271,13 +379,17 @@ final class TwinTitlePill: NSView {
           put(button, frame)
         }
         left += 28
+      } else if button.isShown {
+        // Out the same way, where it was.
+        button.disappear(animation: layoutMotion)
       }
     }
+    // The left zone: 5 pt after back / forward.
+    zones.left = CGRect(x: left, y: 0, width: 5, height: height)
     left += 5
     // The focus indicator: 15 pt semibold, the accent (the band's ink where the accent doesn't read).
-    if let symbol = focusSymbol {
-      let accent = side ? app.palette.accentAlt : app.palette.accent
-      let color = TwinInk.accent(accent, on: ink, appearance: appearance)
+    if let symbol = s.focusSymbol {
+      let color = TwinInk.accent(s.accent, on: ink, appearance: appearance)
       if let image = TwinSymbols.image(symbol, pointSize: 15, weight: .semibold, color: color, appearance: appearance, scale: scale) {
         focusIndicator.contents = image.image
         focusIndicator.contentsScale = scale
@@ -290,52 +402,44 @@ final class TwinTitlePill: NSView {
     } else {
       focusIndicator.isHidden = true
     }
-    focusHost.isHidden = focusSymbol == nil
-    summary?.isHidden = !showsSummary
-    if showsSummary, let summary {
+    focusHost.isHidden = s.focusSymbol == nil
+    summary?.isHidden = !s.showsSummary
+    if s.showsSummary, let summary {
       summary.ink = ink
       put(summary, CGRect(x: left, y: (height - 30) / 2, width: Self.iconWidth, height: 30))
       left += Self.iconWidth
     }
     // `IncognitoTag`: 2 pt after the controls before it, 21 pt tall.
-    let showsIncognito = app.runtime.isPrivate(tab)
-    incognitoTag.isHidden = !showsIncognito
-    if showsIncognito {
+    incognitoTag.isHidden = !s.isPrivate
+    if s.isPrivate {
       put(incognitoTag, CGRect(x: left + TwinIncognitoTag.leading, y: (height - 21) / 2, width: TwinIncognitoTag.width, height: 21))
       left += TwinIncognitoTag.leading + TwinIncognitoTag.width
     }
     // Right: reload while the pointer is on the pill, then the translator, then copy link; 5 pt at the end.
-    let showsTranslator = !miniWindow && AppExtras.topBar?.showsTranslator(on: tab, app: app) == true
     var right = bounds.width - 5
+    zones.right = CGRect(x: right, y: 0, width: 5, height: height)
     // From the right: copy link, the translator, the key, Picture in Picture, reload (`rightButtons`' order, reversed).
-    pip.symbol = tab.liveState.isInPictureInPicture ? "pip.exit" : "pip.enter"
-    pip.highlighted = tab.liveState.isInPictureInPicture
-    let showsPasswords = app.passwords?.showsKeyButton(tabID: tab.id) == true
-    for (button, shown) in [(copyLink, true), (translator, showsTranslator), (passwords, showsPasswords), (pip, tab.liveState.hasVideo),
-                            (reload, hoveringPill)] {
-      button.isHidden = !shown
+    for (button, shownNow) in [(copyLink, true), (translator, s.showsTranslator), (passwords, s.showsPasswords), (pip, s.hasVideo),
+                               (reload, hoveringPill)] {
+      button.isHidden = !shownNow
       button.ink = ink
-      button.accent = side ? app.palette.accentAlt : app.palette.accent
-      guard shown else { continue }
+      button.accent = s.accent
+      guard shownNow else { continue }
       right -= Self.iconWidth
       put(button, CGRect(x: right, y: 0, width: Self.iconWidth, height: height))
     }
-    reload.symbol = tab.liveState.displaysLoading ? "xmark" : "arrow.clockwise"
-    // The translator's popover hangs from its button while it shows (TitleBarPill's `dewAgentTranslatorPopover`).
-    if showsTranslator, translatorTab !== tab {
-      translatorPopover?.attach(to: translator, tab: tab)
-      translatorTab = tab
-    } else if !showsTranslator, translatorTab != nil {
-      translatorPopover?.detach()
-      translatorTab = nil
-    }
+    // The title's zone (`titleClickArea`): between the left-hand controls and the right-hand buttons.
+    let center = CGRect(x: left, y: 0, width: max(0, right - left), height: height)
+    zones.center = center
+    if titleArea.frame != center { titleArea.frame = center }
     // The title: favicon (15 pt) 4 pt before the text, centred between the left and right controls while there's room.
+    let lit = hoverZone != nil
     let opacity = ink?.textOpacity(0.8) ?? 0.8
-    let textOpacity = ink?.textOpacity(hoveringTitle ? 1 : 0.8) ?? (hoveringTitle ? 1 : 0.8)
+    let textOpacity = ink?.textOpacity(lit ? 1 : 0.8) ?? (lit ? 1 : 0.8)
     // Set and measured only when the words change: a page loading lays the top bar out many times a second.
     title.wantsLayer = true
-    if app.preferences.showURLInTitleBar {
-      let url = urlTitle(tab.url, hovering: hoveringTitle)
+    if s.showsURL {
+      let url = urlTitle(s.url, hovering: hoverZone == .center)
       if url != shownURLTitle || measuredTitle == nil {
         shownURLTitle = url
         title.attributedStringValue = url
@@ -344,11 +448,10 @@ final class TwinTitlePill: NSView {
       }
       if let layer = title.layer { TwinLayerMotion.set(layer, "opacity", to: 1, animation: layoutMotion) }
     } else {
-      let text = tab.userFacingTitle ?? ""
-      if shownURLTitle != nil || text != title.stringValue || measuredTitle == nil {
+      if shownURLTitle != nil || s.title != title.stringValue || measuredTitle == nil {
         shownURLTitle = nil
         title.font = .systemFont(ofSize: 13, weight: .medium)
-        title.stringValue = text
+        title.stringValue = s.title
         let size = title.intrinsicContentSize
         measuredTitle = CGSize(width: ceil(size.width), height: ceil(size.height))
       }
@@ -358,11 +461,12 @@ final class TwinTitlePill: NSView {
     }
     titleGroup.alphaValue = opacity
     let textWidth = measuredTitle?.width ?? 0
-    // The breadcrumb: 13 pt medium at 50 % (70 % with the pointer on the title), 5 pt before the favicon.
+    // The breadcrumb: 13 pt medium at 50 % (70 % with the pointer on the pill's zones), 5 pt before the favicon.
     var crumbWidth: CGFloat = 0
-    if let ws = breadcrumbWorkspace {
+    if let crumb = s.crumb {
       breadcrumb.isHidden = false
-      breadcrumb.show(ws, opacity: ink?.textOpacity(hoveringTitle ? 0.7 : 0.5) ?? (hoveringTitle ? 0.7 : 0.5), appearance: appearance, scale: scale)
+      breadcrumb.show(id: crumb.id, icon: crumb.icon, title: crumb.title, opacity: ink?.textOpacity(lit ? 0.7 : 0.5) ?? (lit ? 0.7 : 0.5),
+                      appearance: appearance, scale: scale)
       crumbWidth = breadcrumb.naturalWidth + 5
     } else {
       breadcrumb.isHidden = true
@@ -378,16 +482,7 @@ final class TwinTitlePill: NSView {
     x = max(x, leftMin + 5)
     x = min(x, bounds.width - rightMin - 5 - groupWidth)
     put(titleGroup, CGRect(x: x, y: 0, width: groupWidth, height: height))
-    // The row between the left-hand controls and the title (window x), for an agent's marker label on the card's edge
-    // (`publishTitleGap`); not a mini-window's (its page has no card).
-    if !miniWindow, window != nil {
-      let pillMinX = convert(CGPoint.zero, to: nil).x
-      // `leftControlsWidth`: one icon's width, the focus indicator's, and back / forward.
-      let controls = CGFloat(1 + (focusSymbol != nil ? 1 : 0) + (showsSummary ? 1 : 0)) * Self.iconWidth + CGFloat([canBack, canForward].filter { $0 }.count) * 28
-        + (showsIncognito ? TwinIncognitoTag.width + TwinIncognitoTag.leading : 0)
-      let leading = pillMinX + controls + 5, titleMinX = pillMinX + x
-      AgentPresence.shared.setTitleGap(titleMinX > leading ? leading...titleMinX : nil, for: tab.id)
-    }
+    publishTitleGap(titleX: x, s)
     if shownCrumb > 0 { put(breadcrumb, CGRect(x: 0, y: 0, width: max(0, shownCrumb - 5), height: height)) }
     put(favicon, CGRect(x: shownCrumb, y: (height - 15) / 2, width: 15, height: 15))
     let textHeight = measuredTitle?.height ?? 0
@@ -398,15 +493,31 @@ final class TwinTitlePill: NSView {
       strike.update(strikethrough, over: title, color: NSColor.labelColor.opacity(0.7), appearance: appearance)
       layoutFaviconSaturation(struck: strikethrough)
     }
-    // `MiniWindowPillHover`.
+    // `MiniWindowPillHover`: on the title's zone.
     hoverFill.isHidden = !miniWindow
     if miniWindow {
       hoverFill.frame = bounds
       hoverFill.path = TwinShapes.continuous(bounds, radius: Metrics.tabActionCornerRadius)
-      let fill: CGFloat = hoveringTitle ? (pressingTitle ? 0.1 : 0.06) : 0
+      let fill: CGFloat = hoverZone == .center ? (pressingTitle ? 0.1 : 0.06) : 0
       TwinLayerMotion.replace(hoverFill, "fillColor", to: NSColor.labelColor.opacity(fill).cgColor(in: appearance),
                               animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
     }
+  }
+
+  /// The row between the left-hand controls and the title (window x), for an agent's marker label on the card's edge
+  /// (`publishTitleGap`); not a mini-window's (its page has no card). Published after the layout, only when it changed.
+  private func publishTitleGap(titleX: CGFloat, _ s: Shown) {
+    guard !miniWindow, window != nil, let tabID = s.tabID else { return }
+    let pillMinX = convert(CGPoint.zero, to: nil).x
+    // `leftControlsWidth`: one icon's width, the focus indicator's, the summary's, the incognito tag's, and back / forward.
+    let controls = CGFloat(1 + (s.focusSymbol != nil ? 1 : 0) + (s.showsSummary ? 1 : 0)) * Self.iconWidth
+      + CGFloat([s.canBack, s.canForward].filter { $0 }.count) * 28
+      + (s.isPrivate ? TwinIncognitoTag.width + TwinIncognitoTag.leading : 0)
+    let leading = pillMinX + controls + 5, titleMinX = pillMinX + titleX
+    let gap = titleMinX > leading ? leading...titleMinX : nil
+    if let last = publishedGap, last.tab == tabID, last.gap == gap { return }
+    publishedGap = (tabID, gap)
+    DispatchQueue.main.async { MainActor.assumeIsolated { AppExtras.topBar?.setTitleGap(gap, for: tabID) } }
   }
 
   // MARK: Hover and click
@@ -422,20 +533,26 @@ final class TwinTitlePill: NSView {
   override func mouseEntered(with event: NSEvent) { setHover(event) }
   override func mouseMoved(with event: NSEvent) { setHover(event) }
   override func mouseExited(with event: NSEvent) {
+    guard hoveringPill || hoverZone != nil else { return }
     hoveringPill = false
-    hoveringTitle = false
+    hoverZone = nil
     hoverLaidOut()
+  }
+
+  private func zone(at point: NSPoint) -> HoverZone? {
+    if zones.center.contains(point) { return .center }
+    if zones.left.contains(point) { return .left }
+    if zones.right.contains(point) { return .right }
+    return nil
   }
 
   private func setHover(_ event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
-    let overTitle = bounds.contains(point) && !back.frame.contains(point) && !forward.frame.contains(point)
-      && !copyLink.frame.contains(point) && !(reload.isHidden ? false : reload.frame.contains(point))
-      && !(summary.map { $0.isHidden ? false : $0.frame.contains(point) } ?? false) && !(translator.isHidden ? false : translator.frame.contains(point))
-      && !(pip.isHidden ? false : pip.frame.contains(point)) && !(passwords.isHidden ? false : passwords.frame.contains(point))
-    guard !hoveringPill || overTitle != hoveringTitle else { return }
-    hoveringPill = true
-    hoveringTitle = overTitle
+    let inside = bounds.contains(point)
+    let zone = inside ? zone(at: point) : nil
+    guard inside != hoveringPill || zone != hoverZone else { return }
+    hoveringPill = inside
+    hoverZone = zone
     hoverLaidOut()
   }
 
@@ -443,29 +560,55 @@ final class TwinTitlePill: NSView {
   /// the scheme coming in re-centres the address slowly; the title's 80 → 100 % quickly.
   private func hoverLaidOut() {
     let previous = layoutMotion
-    layoutMotion = AnimationPolicy.app(app.preferences.showURLInTitleBar ? .slowSmooth : .fastSnap)
+    layoutMotion = AnimationPolicy.app(shown.showsURL ? .slowSmooth : .fastSnap)
     needsLayout = true
     layoutSubtreeIfNeeded()
     layoutMotion = previous
   }
 
-  private var pressingTitle = false
+  private var pressingTitle = false {
+    didSet {
+      guard pressingTitle != oldValue else { return }
+      pressingTitle ? titlePress.down(titleGroup) : titlePress.up(titleGroup)
+      if miniWindow { needsLayout = true }
+    }
+  }
+  /// The press began on the title.
+  private var pressBegan = false
 
   override func mouseDown(with event: NSEvent) {
-    pressingTitle = true
-    if miniWindow { needsLayout = true }
+    // Only the title takes a click (its zone); the rest of the pill around the controls does nothing.
+    pressBegan = zones.center.contains(convert(event.locationInWindow, from: nil))
+    pressingTitle = pressBegan
+  }
+
+  override func mouseDragged(with event: NSEvent) {
+    guard pressBegan else { return }
+    // Dragged off the title it no longer looks held (a release there doesn't edit).
+    pressingTitle = zones.center.contains(convert(event.locationInWindow, from: nil))
   }
 
   override func mouseUp(with event: NSEvent) {
+    let began = pressBegan
+    pressBegan = false
     pressingTitle = false
-    if miniWindow { needsLayout = true }
-    guard let tab, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-    app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
+    guard began, zones.center.contains(convert(event.locationInWindow, from: nil)) else { return }
+    editAddress()
   }
 
-  override func resetCursorRects() {
-    super.resetCursorRects()
-    addCursorRect(bounds, cursor: .pointingHand)
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    // Gone while held: no let-go comes (`titleClickArea.onDisappear`).
+    if window == nil {
+      pressBegan = false
+      pressingTitle = false
+    }
+  }
+
+  /// The title's click: the command bar edits (replaces) this page's address.
+  private func editAddress() {
+    guard let tab else { return }
+    app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
   }
 
   override func removeFromSuperview() {
@@ -535,8 +678,8 @@ final class TwinTitlePill: NSView {
 
   /// Another page, or the page on another site: the popover goes.
   private func closeSitePopoverIfMoved() {
-    guard let shown = sitePopoverFor else { return }
-    if sitePopover?.isShown != true || tab?.id != shown.tab || tab?.url?.host() != shown.host {
+    guard let open = sitePopoverFor else { return }
+    if sitePopover?.isShown != true || shown.tabID != open.tab || shown.host != open.host {
       sitePopover?.close()
       sitePopover = nil
       sitePopoverFor = nil
@@ -619,30 +762,92 @@ final class TwinTitlePill: NSView {
   }
 }
 
+/// The title's zone in the pill (`titleClickArea`): its tooltip's host and its accessibility element, "Edit address" (a
+/// button); clicks go to the pill, which presses the title.
+@MainActor
+final class TwinPillTitleArea: NSView {
+  var press: (() -> Void)?
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel("Edit address")
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func accessibilityPerformPress() -> Bool {
+    press?()
+    return true
+  }
+}
+
 /// Back or forward (`BackForwardButtons` + `TopBarGlyph`): `chevron.left` (turned for forward) at 16 pt in the band's icon
 /// ink; hovered it grows to 1.2× (`interactiveSpring`), held it shrinks to 0.9 and springs back (0.2 s, damping 0.3).
+/// Its clicks, hold and hover come from today's surface (`TopBarHistoryButtonNSView`): a click navigates, holding 0.5 s
+/// opens the history menu (the release is then swallowed), dragged out it no longer looks held.
 @MainActor
 final class TwinNavButton: NSView {
   var action: (() -> Void)?
+  /// Held 0.5 s: the history menu, from the surface (`HistoryMenu.show`).
+  var longPress: ((NSView, NSEvent) -> Void)?
   var ink: ToolbarInk? { didSet { if ink != oldValue { needsLayout = true } } }
   private let forward: Bool
   private let glyph = TwinStillLayer()
-  private var tracking: NSTrackingArea?
+  private let surface = TopBarHistoryButtonNSView()
   private var hovering = false
   private var pressing = false
+  /// Fading out (`.transition(.scale.combined(with: .opacity))` on removal): no clicks, out of the accessibility tree.
+  private var leaving = false
+  /// Each appear / disappear: a departure hides it only if nothing came after it.
+  private var generation = 0
+
+  /// Shown, or on its way in (not gone, not leaving).
+  var isShown: Bool { !isHidden && !leaving }
 
   init(forward: Bool) {
     self.forward = forward
     super.init(frame: .zero)
     wantsLayer = true
+    isHidden = true
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(glyph)
+    surface.autoresizingMask = [.width, .height]
+    addSubview(surface)
+    surface.onHover = { [weak self] inside in
+      guard let self else { return }
+      self.hovering = inside
+      self.applyScale(pressChanged: false)
+    }
+    surface.onPress = { [weak self] pressed in
+      guard let self else { return }
+      self.pressing = pressed
+      self.applyScale(pressChanged: true)
+    }
+    surface.onClick = { [weak self] in self?.action?() }
+    surface.onLongPress = { [weak self] view, event in self?.longPress?(view, event) }
+    // Today's glyph is `Image(systemName: "chevron.left")` (turned for forward): it speaks as that symbol.
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    setAccessibilityLabel(NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)?.accessibilityDescription ?? (forward ? "Forward" : "Back"))
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+  override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && !leaving }
+  override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
+
+  override func accessibilityPerformPress() -> Bool {
+    action?()
+    return true
+  }
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
@@ -651,6 +856,7 @@ final class TwinNavButton: NSView {
 
   override func layout() {
     super.layout()
+    surface.frame = bounds
     let color: NSColor = ink?.strong == true ? .labelColor : .secondaryLabelColor
     guard let image = TwinSymbols.image("chevron.left", pointSize: Metrics.topBarSymbolSize, color: color, appearance: effectiveAppearance,
                                         scale: window?.backingScaleFactor ?? 2) else { return }
@@ -664,49 +870,76 @@ final class TwinNavButton: NSView {
   /// `TopBarGlyph`'s two `.animation(value:)`s: a hover change on `interactiveSpring()`; a press on it too, the let-go on
   /// response 0.2, damping 0.3 (hovered or not).
   private func applyScale(pressChanged: Bool) {
+    guard !leaving else { return }
     let scale: CGFloat = pressing ? 0.9 : hovering ? 1.2 : 1
     let animation: Animation = pressChanged && !pressing ? .spring(response: 0.2, dampingFraction: 0.3) : .interactiveSpring()
     TwinLayerMotion.set(glyph, "transform.scale", to: scale, animation: AnimationPolicy.app(animation))
   }
 
-  /// Shown again under `animation` (`.transition(.scale.combined(with: .opacity))`): from nothing at its centre, fading in.
+  /// Shown again, under `animation` (`.transition(.scale.combined(with: .opacity))`): from nothing at its centre, fading
+  /// in; at once without one. Under a still pointer it's hovered, as today's surface coming into its window reports.
   func appear(animation: Animation?) {
-    guard let animation, let layer else { return }
-    layoutSubtreeIfNeeded()
-    layer.opacity = 0
-    TwinLayerMotion.set(layer, "opacity", to: 1, animation: animation)
-    TwinLayerMotion.set(glyph, "transform.scale", to: 0, animation: nil)
-    TwinLayerMotion.set(glyph, "transform.scale", to: pressing ? 0.9 : hovering ? 1.2 : 1, animation: animation)
-  }
-
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    if let tracking { removeTrackingArea(tracking) }
-    let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-    addTrackingArea(area)
-    tracking = area
-  }
-
-  override func mouseEntered(with event: NSEvent) { hovering = true; applyScale(pressChanged: false) }
-  override func mouseExited(with event: NSEvent) { hovering = false; applyScale(pressChanged: false) }
-  override func mouseDown(with event: NSEvent) { pressing = true; applyScale(pressChanged: true) }
-  override func mouseUp(with event: NSEvent) {
+    generation += 1
+    leaving = false
+    isHidden = false
+    hovering = false
     pressing = false
-    applyScale(pressChanged: true)
-    if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
+    layoutSubtreeIfNeeded()
+    if let animation, let layer {
+      layer.opacity = 0
+      TwinLayerMotion.set(layer, "opacity", to: 1, animation: animation)
+      TwinLayerMotion.set(glyph, "transform.scale", to: 0, animation: nil)
+      TwinLayerMotion.set(glyph, "transform.scale", to: 1, animation: animation)
+    } else {
+      TwinLayerMotion.set(glyph, "transform.scale", to: 1, animation: nil)
+      layer?.opacity = 1
+    }
+    // Deferred, as today's (`TopBarTrackingNSView.viewDidMoveToWindow`).
+    let current = generation
+    Task { @MainActor [weak self] in
+      guard let self, self.generation == current, self.isShown, let window = self.window else { return }
+      let point = self.surface.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+      if self.surface.bounds.contains(point) { self.surface.setHovering(true) }
+    }
   }
 
-  override func resetCursorRects() {
-    super.resetCursorRects()
-    addCursorRect(bounds, cursor: .pointingHand)
+  /// Taken away (nothing to go back or forward to): scaled and faded out under `animation`, else at once. Its hover and
+  /// press end here (today's removed surface reports the hover's end): Back taken away under the pointer came back grown,
+  /// with no tooltip.
+  func disappear(animation: Animation?) {
+    generation += 1
+    // Leaving first: the hover's and press's ends below don't spring the glyph back as it goes.
+    leaving = animation != nil && layer != nil
+    surface.cancelPress()
+    surface.setHovering(false)
+    pressing = false
+    hovering = false
+    guard leaving, let animation, let layer else {
+      leaving = false
+      isHidden = true
+      return
+    }
+    let current = generation
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.generation == current, self.leaving else { return }
+        self.leaving = false
+        self.isHidden = true
+      }
+    }
+    TwinLayerMotion.set(layer, "opacity", to: 0, animation: animation)
+    TwinLayerMotion.set(glyph, "transform.scale", to: 0, animation: animation)
+    CATransaction.commit()
   }
 }
 
 /// A title pill's icon button (`TitleBarIconButton`): 13 pt bold, the band's icon ink, the accent at 80 % while hovered.
+/// A button to accessibility, named by its symbol (SwiftUI's `Button { Image(systemName:) }`).
 @MainActor
 final class TwinPillIconButton: NSView {
   var action: (() -> Void)?
-  var symbol: String { didSet { if symbol != oldValue { needsLayout = true } } }
+  var symbol: String { didSet { if symbol != oldValue { symbolChanged() } } }
   var ink: ToolbarInk? { didSet { if ink != oldValue { needsLayout = true } } }
   var accent: NSColor = .accentMain { didSet { if accent != oldValue { needsLayout = true } } }
   /// In the accent at rest too (`TitleBarIconButton.highlighted`: the translator).
@@ -723,12 +956,26 @@ final class TwinPillIconButton: NSView {
     wantsLayer = true
     glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(glyph)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+    symbolChanged()
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  private func symbolChanged() {
+    setAccessibilityLabel(NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.accessibilityDescription ?? symbol)
+    needsLayout = true
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    action?()
+    return true
+  }
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
@@ -763,11 +1010,6 @@ final class TwinPillIconButton: NSView {
   override func mouseUp(with event: NSEvent) {
     press.up(self)
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
-  }
-
-  override func resetCursorRects() {
-    super.resetCursorRects()
-    addCursorRect(bounds, cursor: .pointingHand)
   }
 }
 
@@ -808,6 +1050,7 @@ final class TwinBreadcrumb: NSView {
     addSubview(slash)
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)
@@ -824,11 +1067,12 @@ final class TwinBreadcrumb: NSView {
   /// name's colour each time was a share of a toggle's commit (2 ms in a trace).
   private var drawnFor: String?
 
-  func show(_ workspace: Workspace, opacity: Double, appearance: NSAppearance, scale: CGFloat) {
-    let key = "\(workspace.id)|\(String(describing: workspace.workspaceIcon))|\(workspace.title ?? "")|\(opacity)|\(appearance.name.rawValue)|\(scale)"
+  /// The workspace `id` with its icon and title (read by the pill's observation, not here).
+  func show(id: UUID, icon workspaceIcon: WorkspaceIcon, title: String?, opacity: Double, appearance: NSAppearance, scale: CGFloat) {
+    let key = "\(id)|\(String(describing: workspaceIcon))|\(title ?? "")|\(opacity)|\(appearance.name.rawValue)|\(scale)"
     guard key != drawnFor else { return }
     drawnFor = key
-    let shown = workspace.workspaceIcon
+    let shown = workspaceIcon
     // `WorkspaceIcon.isIconLike`: emoji and symbols in a 20 pt box, images 16 pt.
     if case .symbolOrEmoji = shown { iconBox = 20 } else { iconBox = 16 }
     let ink = NSColor.labelColor.opacity(opacity)
@@ -839,10 +1083,10 @@ final class TwinBreadcrumb: NSView {
       icon.frame = drawn.frame
     }
     // (Set only when it's different: setting a label's words lays the window out again.)
-    if name.stringValue != workspace.title ?? "" { name.stringValue = workspace.title ?? "" }
+    if name.stringValue != title ?? "" { name.stringValue = title ?? "" }
     name.textColor = ink
     slash.textColor = ink
-    setAccessibilityLabel(workspace.title ?? "")
+    setAccessibilityLabel(title ?? "")
     naturalWidth = iconBox + 4 + (name.intrinsicContentSize.width - 4) + 4 + 1 + (slash.intrinsicContentSize.width - 4) + 1
     needsLayout = true
   }
@@ -866,9 +1110,9 @@ final class TwinBreadcrumb: NSView {
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }
 
-  override func resetCursorRects() {
-    super.resetCursorRects()
-    addCursorRect(bounds, cursor: .pointingHand)
+  override func accessibilityPerformPress() -> Bool {
+    action?()
+    return true
   }
 }
 
