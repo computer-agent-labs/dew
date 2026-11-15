@@ -296,6 +296,9 @@ final class TwinLazySearch: NSView {
 
   /// The model's state a row draws from, as plain values (its actions still go to the model, through the bar).
   struct RowContext {
+    /// Bumped by every `takeShown()`: a row's glyphs drawn from the image cache are kept for the same revision
+    /// (`DrawMemo`), so the rows' relayout for a new width (from `layout()`) reads nothing from the cache.
+    var revision = 0
     var isPrivate = false
     var useSecondaryAction = false
     var picking = false
@@ -321,6 +324,20 @@ final class TwinLazySearch: NSView {
   }
 
   private var shown = Shown()
+
+  /// One thing a row drew from the image cache, kept while its key (the context's revision and what it drew) holds.
+  struct DrawMemo<Value> {
+    private var key: [AnyHashable]?
+    private var value: [Value] = []
+
+    mutating func get(_ key: [AnyHashable], _ make: () -> Value) -> Value {
+      if key == self.key, let kept = value.first { return kept }
+      let made = make()
+      self.key = key
+      value = [made]
+      return made
+    }
+  }
 
   /// Reads what `Shown` holds (in `update()`, never in `layout()`), the header's icon drawn.
   private func takeShown() {
@@ -363,6 +380,7 @@ final class TwinLazySearch: NSView {
     s.highlightTint = highlightColor(for: model.flatOptions[safe: s.highlighted])
     s.slides = historySlides()
     var row = RowContext()
+    row.revision = shown.row.revision &+ 1
     row.isPrivate = model.isPrivate
     row.useSecondaryAction = model.useSecondaryAction
     row.picking = s.picking
@@ -953,8 +971,11 @@ final class TwinLazySearch: NSView {
     private var duplicateHint: RowDuplicateHint?
     private var removeButton: PageRemoveButton?
     private let shelfChip = RowShelfChip()
-    /// The chips VoiceOver reads (they're layers): each tag chip a button "#name" (`PageTagChip`'s `Button`), the shelf
-    /// chip one element "On <path>" (`ShelfPathChip`'s `.accessibilityElement(children: .ignore)`), with their frames as
+    /// The glyph, the dark favicon plate and the subtitle's icon, drawn once per revision.
+    private var iconMemo = DrawMemo<TwinIconGlyph.Drawn?>()
+    private var plateMemo = DrawMemo<Bool>()
+    private var subtitleIconMemo = DrawMemo<TwinIconGlyph.Drawn?>()
+    /// The chips VoiceOver reads (they're layers): the shelf chip, one element "On <path>" (`ShelfPathChip`'s `.accessibilityElement(children: .ignore)`), with their frames as
     /// last shown. The elements are made when VoiceOver asks (`accessibilityChildren`), never while typing.
     private var chipItems: [ChipItem] = [] { didSet { if chipItems != oldValue { chipElements = nil } } }
     private var chipElements: [NSAccessibilityElement]?
@@ -1030,9 +1051,11 @@ final class TwinLazySearch: NSView {
       }
       var x: CGFloat = 8 + 16
       let iconBox = CGRect(x: x, y: (height - (glyph.isIconLike ? 17 : 20)) / 2, width: 20, height: glyph.isIconLike ? 17 : 20)
-      if let drawn = TwinIconGlyph.draw(glyph, .init(color: tint, fontSize: 16, size: 20, height: glyph.isIconLike ? 17 : 20,
-                                                     imageCornerRadius: 3, templateRendering: true, wantsAccent: context.isMagic),
-                                        cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale) {
+      if let drawn = iconMemo.get([context.revision, glyph, option.iconTint, appearance.name, scale], {
+        TwinIconGlyph.draw(glyph, .init(color: tint, fontSize: 16, size: 20, height: glyph.isIconLike ? 17 : 20,
+                                        imageCornerRadius: 3, templateRendering: true, wantsAccent: context.isMagic),
+                           cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale)
+      }) {
         icon.isHidden = false
         icon.contents = drawn.image
         icon.contentsScale = scale
@@ -1046,7 +1069,9 @@ final class TwinLazySearch: NSView {
       // agent's logo tile with a hairline round it (`AgentLogoRim`), both centred on the icon.
       let tile = CGRect(x: iconBox.midX - 10, y: iconBox.midY - 10, width: 20, height: 20)
       plate.frame = tile
-      plate.isHidden = !(dark && glyph.imageURL.flatMap { cache.accentColor(for: $0, offline: true) }.map { Self.luminance($0, in: appearance) < 0.08 } == true)
+      plate.isHidden = !plateMemo.get([context.revision, glyph, appearance.name], {
+        dark && glyph.imageURL.flatMap { cache.accentColor(for: $0, offline: true) }.map { Self.luminance($0, in: appearance) < 0.08 } == true
+      })
       if case .asset(let name) = glyph, name.hasPrefix("agent-") {
         rim.isHidden = false
         rim.frame = tile
@@ -1186,8 +1211,10 @@ final class TwinLazySearch: NSView {
         var iconRoom: CGFloat = 0
         subtitleIcon.isHidden = true
         if let spec = option.subtitleIcon,
-           let drawn = TwinIconGlyph.draw(spec, .init(color: .secondaryLabelColor, fontSize: 12, size: 16, height: 16),
-                                          cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale) {
+           let drawn = subtitleIconMemo.get([context.revision, spec, appearance.name, scale], {
+             TwinIconGlyph.draw(spec, .init(color: .secondaryLabelColor, fontSize: 12, size: 16, height: 16),
+                                cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale)
+           }) {
           iconRoom = 3 + 16
           subtitleIcon.isHidden = false
           subtitleIcon.contents = drawn.image
@@ -1404,6 +1431,8 @@ final class TwinLazySearch: NSView {
     private var index = 0
     private let surface = TwinSurfaceLayer()
     private let icon = TwinStillLayer()
+    /// The glyph, drawn from the image cache once per revision (`DrawMemo`).
+    private var iconMemo = DrawMemo<TwinIconGlyph.Drawn?>()
     private let title = TwinLabel(labelWithString: "")
     private let site = TwinLabel(labelWithString: "")
     private let passage = TwinLabel(labelWithString: "")
@@ -1476,9 +1505,11 @@ final class TwinLazySearch: NSView {
       var x: CGFloat = 8 + 16
       let glyph = option.icon
       let boxHeight: CGFloat = glyph.isIconLike ? 17 : 20
-      if let drawn = TwinIconGlyph.draw(glyph, .init(color: nil, fontSize: 16, size: 20, height: boxHeight, imageCornerRadius: 3, templateRendering: true,
-                                                     wantsAccent: context.isMagic),
-                                        cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale) {
+      if let drawn = iconMemo.get([context.revision, glyph, appearance.name, scale], {
+        TwinIconGlyph.draw(glyph, .init(color: nil, fontSize: 16, size: 20, height: boxHeight, imageCornerRadius: 3, templateRendering: true,
+                                        wantsAccent: context.isMagic),
+                           cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale)
+      }) {
         icon.isHidden = false
         icon.contents = drawn.image
         icon.contentsScale = scale
@@ -1573,6 +1604,8 @@ extension TwinLazySearch {
     private var index = 0
     private let pill = TwinStillLayer()
     private let icon = TwinStillLayer()
+    /// The glyph, drawn from the image cache once per revision (`DrawMemo`).
+    private var iconMemo = DrawMemo<TwinIconGlyph.Drawn?>()
     private let question = TwinLabel(labelWithString: "")
     private let answer = TwinLabel(labelWithString: "")
     private let action = TwinLabel(labelWithString: "")
@@ -1624,9 +1657,11 @@ extension TwinLazySearch {
       let x: CGFloat = 8 + 16
       let glyph = option.icon
       let boxHeight: CGFloat = glyph.isIconLike ? 17 : 20
-      if let drawn = TwinIconGlyph.draw(glyph, .init(color: nil, fontSize: 16, size: 20, height: boxHeight, imageCornerRadius: 3, templateRendering: true,
-                                                     wantsAccent: context.isMagic),
-                                        cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale) {
+      if let drawn = iconMemo.get([context.revision, glyph, appearance.name, scale], {
+        TwinIconGlyph.draw(glyph, .init(color: nil, fontSize: 16, size: 20, height: boxHeight, imageCornerRadius: 3, templateRendering: true,
+                                        wantsAccent: context.isMagic),
+                           cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale)
+      }) {
         icon.isHidden = false
         icon.contents = drawn.image
         icon.contentsScale = scale
@@ -1844,6 +1879,8 @@ extension TwinLazySearch {
     private let picked = TwinStillLayer()
     private let content = NSView()
     private let icon = TwinStillLayer()
+    /// The glyph, drawn from the image cache once per revision (`DrawMemo`).
+    private var iconMemo = DrawMemo<TwinIconGlyph.Drawn?>()
     /// The pick box (a button of its own, as today's), and its glyph.
     private let pickBox = PickBox()
     private var box: CALayer { pickBox.glyph }
@@ -1928,9 +1965,11 @@ extension TwinLazySearch {
       } else {
         pickBox.isHidden = true
         let isIconLike = option.icon.isIconLike
-        if let drawn = TwinIconGlyph.draw(option.icon, .init(color: nil, fontSize: 16, size: 20, height: isIconLike ? 17 : 20, imageCornerRadius: 3,
-                                                             templateRendering: true, wantsAccent: context.isMagic),
-                                          cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale) {
+        if let drawn = iconMemo.get([context.revision, option.icon, appearance.name, scale], {
+          TwinIconGlyph.draw(option.icon, .init(color: nil, fontSize: 16, size: 20, height: isIconLike ? 17 : 20, imageCornerRadius: 3,
+                                                templateRendering: true, wantsAccent: context.isMagic),
+                             cache: cache, offline: context.isPrivate, appearance: appearance, scale: scale)
+        }) {
           icon.isHidden = false
           icon.contents = drawn.image
           icon.contentsScale = scale
