@@ -134,6 +134,12 @@ final class TwinRootView: NSView {
 
   override var isFlipped: Bool { true }
 
+  // The window's accessibility: today's content view is SwiftUI's hosting view, one AXGroup (AXHostingView) that
+  // holds the shell's elements, flat. The root is that group here, so the window's tree has the same level: its children
+  // are the elements of its subviews, as AppKit gathers them (hidden views left out). Roles only: nothing laid out.
+  override func isAccessibilityElement() -> Bool { true }
+  override func accessibilityRole() -> NSAccessibility.Role? { .group }
+
   private static var announced = false
   private static func announceOnce() {
     guard !announced else { return }

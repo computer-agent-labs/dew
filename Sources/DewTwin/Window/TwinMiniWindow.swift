@@ -116,6 +116,10 @@ final class TwinMiniWindowRoot: NSView {
 
   override var isFlipped: Bool { true }
 
+  // Today's mini-window content is a SwiftUI hosting view too: one AXGroup holding its elements (the main window's root).
+  override func isAccessibilityElement() -> Bool { true }
+  override func accessibilityRole() -> NSAccessibility.Role? { .group }
+
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window != nil {
@@ -193,6 +197,11 @@ final class TwinMiniWindowRoot: NSView {
     let motion = AnimationPolicy.app(.easeInOut(duration: 0.2))
     if shows, findBar == nil {
       let bar = TwinFindBar(app: app, tab: tab, inMiniWindow: true)
+      // MiniWindowContentView's `.dewToolTipsHidden(pageQuestionShowing || commandModalShowing)`.
+      bar.tipsHiddenWhen = { [weak self] in
+        guard let self else { return false }
+        return self.pageQuestionShowing || self.commandModalShowing
+      }
       addSubview(bar, positioned: .above, relativeTo: host)
       findBar = bar
       bar.frame = CGRect(x: host.frame.minX, y: host.frame.minY - TwinFindBar.height, width: host.frame.width, height: TwinFindBar.height)

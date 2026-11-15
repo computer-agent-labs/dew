@@ -32,6 +32,9 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
   private var observation: TwinObservation?
   private var lastFocusRequests: Int
   private var tips: [TwinToolTip] = []
+  /// Its tooltips are hidden while this holds (`dewToolTipsHidden`: a mini-window's question or command modal over the
+  /// page); read under observation by each tip.
+  var tipsHiddenWhen: (() -> Bool)? { didSet { for tip in tips { tip.hiddenWhen = tipsHiddenWhen } } }
   static let height: CGFloat = 50
   /// In a mini-window: on the frame's colour (`PaneToolbarTint.frame`), never the band's.
   private let onFrame: Bool
