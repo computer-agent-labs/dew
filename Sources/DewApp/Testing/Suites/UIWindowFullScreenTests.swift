@@ -678,6 +678,37 @@ extension UISuites {
       mini.makeKeyAndOrderFront(nil)
       try await checkFigLight(ctx, mini, "mini-window")
     }
+
+    // Behind a modal the fig light's system zoom button is hidden, not taken away: a new one is a whole view
+    // (`ThemeWidgetView`), too much to make again on every modal's close.
+    s.test("window: behind a modal the fig light's zoom button is hidden, and the same one shows again when it closes",
+           timeout: 30, requires: [.shellDriver]) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      ctx.onCleanup { system.env.modals.dismiss() }
+      @MainActor func surfaces() -> [NativeZoomButtonNSView] {
+        var found: [NativeZoomButtonNSView] = []
+        func walk(_ view: NSView) {
+          if let surface = view as? NativeZoomButtonNSView { found.append(surface) }
+          view.subviews.forEach(walk)
+        }
+        if let root = w.contentView?.superview { walk(root) }
+        return found
+      }
+      try await ctx.waitUntil("a fig light's button is in the window", timeout: 5) { surfaces().contains { !$0.isHiddenOrHasHiddenAncestor } }
+      let before = surfaces().map(ObjectIdentifier.init)
+      system.env.presentLazySearch()
+      try await ctx.waitUntil("the command bar is up", timeout: 3) { app.isAnyModalShowing }
+      try await ctx.waitUntil("behind it the fig light's button is hidden", timeout: 3) {
+        surfaces().allSatisfy(\.isHiddenOrHasHiddenAncestor)
+      }
+      ctx.expectEqual(surfaces().map(ObjectIdentifier.init), before, "it's still in the window, not taken away")
+      system.env.modals.dismiss()
+      try await ctx.waitUntil("the command bar is gone", timeout: 3) { !app.isAnyModalShowing }
+      try await ctx.waitUntil("the fig light's button shows again", timeout: 3) { surfaces().contains { !$0.isHiddenOrHasHiddenAncestor } }
+      ctx.expectEqual(surfaces().map(ObjectIdentifier.init), before, "the same button, not a new one")
+    }
   }
 }
 
