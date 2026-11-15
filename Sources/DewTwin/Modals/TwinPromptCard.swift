@@ -100,6 +100,8 @@ final class TwinPromptCard: NSView {
     self.title.font = .boldSystemFont(ofSize: 22)
     self.title.alignment = .center
     self.title.isHidden = (title ?? "").isEmpty
+    // `ContentModalCard`'s title frame (a command dialog's `ModalDialogView` has none: `untagTitle`).
+    if !self.title.isHidden { E2EViewFramesTwin.tag(self.title, "contentModal.title") }
     self.text.font = .systemFont(ofSize: 13)
     self.text.textColor = .secondaryLabelColor
     self.text.alignment = .center
@@ -136,6 +138,9 @@ final class TwinPromptCard: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  /// A command dialog (`ModalDialogView`) tags no title frame, as today's: only `ContentModalCard` does.
+  func untagTitle() { E2EViewFramesTwin.untag(title) }
 
   /// The icon at the window's scale in the card's appearance, in the accent (or `iconColor`), at 30 pt: drawn here, as the
   /// palette or the window changes; `layout()` only places it.

@@ -140,6 +140,8 @@ final class TwinModalLayer: NSView {
           view = TwinLazySearch(system: system, app: app, model: system.lazySearchModel(modalID: modals.modalID, request: request),
                                 sessionID: modals.modalID)
         } else if let dialog = TwinCommandDialogs.view(for: modal, env: system.env, app: app) {
+          // `ModalDialogView`s: no `contentModal.title` frame.
+          (dialog as? TwinPromptCard)?.untagTitle()
           view = dialog
         } else if let list = TwinListModals.view(for: modal, env: system.env, app: app) {
           view = list
@@ -154,6 +156,7 @@ final class TwinModalLayer: NSView {
         } else if case .syncBrowserView(let importTypes) = modal, let importer = system.importer {
           view = TwinSyncBrowserModalView(app: app, importer: importer, flow: importer.flow(modalID: modals.modalID, importTypes: importTypes))
         } else if let stub = TwinCommandDialogs.missingSystemStub(for: modal, env: system.env, app: app) {
+          (stub as? TwinPromptCard)?.untagTitle()
           view = stub
         } else if TwinCommandDialogs.showsNothing(modal) {
           // An extension's prompt without the extension runtime, or its request already answered: nothing (today's
