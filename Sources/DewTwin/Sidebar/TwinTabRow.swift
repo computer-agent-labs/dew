@@ -330,6 +330,12 @@ final class TwinTabRow: NSView {
     let width = CGFloat(items.filter(\.1).count) * Metrics.leftIconWidth
     var x = pillRect.maxX - Metrics.tabPadding - width
     let motion = AnimationPolicy.app(.interactiveSpring())
+    // The actions' `.animationWrapper(.interactiveSpring(), value: showsLock)`: an action's transition runs only when it
+    // changes with the lock coming or going; on its own (✓ on the hover's start, ✓ gone after a short hover, a
+    // rename) it's at once, as nothing else animates them today.
+    let lockShows = showsLock
+    let lockChanged = laidOutShowsLock != nil && laidOutShowsLock != lockShows
+    laidOutShowsLock = lockShows
     for (button, shown) in items {
       let id = ObjectIdentifier(button)
       let was = shownActions[id]
@@ -343,7 +349,7 @@ final class TwinTabRow: NSView {
         actionHides[id]?.cancel()
         actionHides[id] = nil
         button.isHidden = false
-        let animation = was == nil ? nil : motion
+        let animation = was == nil || !lockChanged ? nil : motion
         TwinLayerMotion.set(button.layer!, "opacity", to: shown ? 1 : 0, animation: animation)
         TwinLayerMotion.replace(button.layer!, "transform.translation.x", to: shown ? 0 : 10, animation: animation)
         if !shown {
@@ -365,6 +371,9 @@ final class TwinTabRow: NSView {
     }
     return width
   }
+
+  /// The lock's showing at the last layout (`showsLock`, the actions' animation key).
+  private var laidOutShowsLock: Bool?
 
   /// `press(_:)`: down at once (easeOut 0.06), up on release once it has been down `minPress` (spring 0.22, 0.82): the
   /// pill and what's on it travel onto their shadow and back.
@@ -439,6 +448,7 @@ final class TwinTabRow: NSView {
 
   /// What the row last drew, which its next layout animates from: gone, so the next one is drawn as it is, at once.
   private func forgetShownState() {
+    laidOutShowsLock = nil
     shownActions = [:]
     for work in actionHides.values { work.cancel() }
     actionHides = [:]
