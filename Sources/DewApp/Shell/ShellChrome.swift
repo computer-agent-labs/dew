@@ -337,6 +337,12 @@ struct ModalLayer: View {
                              popupLimit: PresentedModalView.popupLimit(in: CGSize(
                                width: geometry.input.windowSize.width,
                                height: geometry.input.windowSize.height - Metrics.topBarHeight)))
+            // In its own layer the card still takes clicks over the sidebar a page's question leaves open (`ModalCardArea`).
+            .background {
+              GeometryReader { proxy in
+                Color.clear.preference(key: ModalCardArea.Key.self, value: [proxy.frame(in: .named(ModalCardArea.coordinateSpace))])
+              }
+            }
             .offset(y: modal.isPopup ? Metrics.topBarHeight / 2 : 0)
         }
       }
