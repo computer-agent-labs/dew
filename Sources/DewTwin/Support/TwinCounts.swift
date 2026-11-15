@@ -73,6 +73,13 @@ enum TwinCounts {
     case is TwinRootView: "Root"
     case is TwinTopBar: "TopBar"
     case is TwinTitlePill: "Pill"
+    case is TwinSidebar: "Sidebar"
+    case is TwinTabRow: "TabRow"
+    case is TwinFolderRow: "FolderRow"
+    case is TwinDividerRow: "DividerRow"
+    case is TwinWorkspaceTitle: "WorkspaceTitle"
+    case is TwinWorkspaceActions: "WorkspaceActions"
+    case is TwinApplets: "Applets"
     default: nil
     }
   }
