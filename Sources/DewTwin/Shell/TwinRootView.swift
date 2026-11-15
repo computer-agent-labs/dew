@@ -149,6 +149,19 @@ final class TwinRootView: NSView {
   }
 
   /// What RootView's palette `.onChange(of:)`s compare.
+  /// What DisplayedTabsTriggers' side-pane `onChange`s watch.
+  private struct SidePaneWatch: Equatable {
+    var sideTab: BrowserTab.ID?
+    var showing: Bool
+    var sideViewType: SideViewType
+
+    @MainActor init(_ app: AppState) {
+      sideTab = app.currentWorkspace?.secondaryTab?.id
+      showing = app.rightPanel.showing
+      sideViewType = app.rightPanel.sideViewType
+    }
+  }
+
   private struct PaletteWatch: Equatable {
     var pageColors: PageColors?
     var includesFavicon: Bool
@@ -591,11 +604,10 @@ final class TwinRootView: NSView {
     }, changed: { _ in
       if app.displayedPrimaryTab !== app.mainPaneTab { app.refreshDisplayedTabs() }
     }))
-    observations.append(TwinObservation(read: {
-      _ = app.currentWorkspace?.secondaryTab?.id
-      _ = app.rightPanel.showing
-      _ = app.rightPanel.sideViewType
-    }, changed: { _ in app.refreshDisplayedTabs() }))
+    // The side page or side view opening or changing: shown on the next turn; a close keeps the debounce
+    // (`refreshSidePane`; DEW_SIDE_PAGE_DEBOUNCE=1 = the 100 ms path, inside it). One call for changes in one turn,
+    // as today's three `onChange`s: a second within 0.1 s finds the first's next-turn refresh pending.
+    observations.append(TwinObservation(value: { SidePaneWatch(app) }, changed: { _ in app.refreshSidePane() }))
     var workspaceID = app.currentWorkspace?.id
     observations.append(TwinObservation(read: { _ = app.currentWorkspace?.id }, changed: { _ in
       guard app.currentWorkspace?.id != workspaceID else { return }
