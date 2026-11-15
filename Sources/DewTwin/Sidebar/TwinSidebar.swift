@@ -109,6 +109,9 @@ final class TwinSidebar: NSView {
   private var cornerCreate: SidebarCreateButton?
   /// This window has a workspace to list (`updateWorkspace`): the corner buttons show only then.
   private var hasWorkspace = false
+  /// The workspace row on with no workspace yet (SidebarView's `else if row`): the column's "+" was the way to make one, so
+  /// a pinned "+" sits at the column's top-left. Made while it shows.
+  private var pinnedPlus: TwinPinnedNewWorkspaceButton?
 
   init(app: AppState) {
     let launchTally = TwinLaunchTally.begin()
@@ -267,7 +270,23 @@ final class TwinSidebar: NSView {
       actionsRow.workspace = workspace === app.currentWorkspace ? nil : workspace
     }
     syncRow()
+    syncPinnedPlus()
     needsLayout = true
+  }
+
+  /// `else if row { NewWorkspaceButton(hasWorkspaces: false, pinned: true) }`: only with the row on and no workspace; gone,
+  /// it lets go of the "+" drop target (its `viewDidMoveToWindow`).
+  private func syncPinnedPlus() {
+    let wanted = app.workspaceRow.isOn && app.currentWorkspace == nil
+    guard wanted != (pinnedPlus != nil) else { return }
+    if wanted {
+      let plus = TwinPinnedNewWorkspaceButton(app: app)
+      addSubview(plus, positioned: .below, relativeTo: panelHeader)
+      pinnedPlus = plus
+    } else {
+      pinnedPlus?.removeFromSuperview()
+      pinnedPlus = nil
+    }
   }
 
   /// The workspace row option: on, the column's views (applets to the list, and the update card) move into the swipe view's
@@ -391,8 +410,9 @@ final class TwinSidebar: NSView {
       laidInside = inside
       relayout(motion)
     }
-    // A slide lays nothing out inside: the applets' drop frame follows the sidebar here.
+    // A slide lays nothing out inside: the applets' and the pinned "+"'s drop frames follow the sidebar here.
     applets.reportDropFrame()
+    pinnedPlus?.reportDropFrameSoon()
   }
 
   /// What the sidebar's insides are laid out for: a change lays them out again, a slide alone doesn't.
@@ -642,6 +662,11 @@ final class TwinSidebar: NSView {
       create.isHidden = !showsCorners
       TwinLayerMotion.set(create, frame: CGRect(x: left + columnWidth - side, y: cornerY, width: side, height: side), animation: layoutMotion)
     }
+    // No workspace with the row on: the "+" with its 3 pt padding at the top-left, 8 pt in and 1 pt down (SidebarView's
+    // leading `VStack`).
+    if let plus = pinnedPlus {
+      plus.frame = CGRect(x: c.minX + 8, y: c.minY + 1, width: Metrics.workspaceTilePitch, height: Metrics.workspaceTilePitch)
+    }
     // The player card under the list, 8 pt below it.
     var bottom = slotBottom(c)
     if let card = nowPlaying {
@@ -697,5 +722,112 @@ final class TwinSidebar: NSView {
     table.delegate = controller
     scroll.documentView = table
     return (scroll, table)
+  }
+}
+
+/// SidebarView.swift's `NewWorkspaceButton(hasWorkspaces: false, pinned: true)`, in AppKit: with the workspace row on and no
+/// workspace yet, the "+" tile (`NewWorkspaceTile`, "Create your first workspace", `workspace.create`) in its 3 pt padding.
+/// A click (or VoiceOver's press) makes a workspace and edits its name; a page dragged over it lights it. It owns the "+"
+/// drop target, pinned (it never scrolls), while it's on screen, and lets go of it only while it's still its own. Its
+/// tooltip ("Create your first workspace" and ⌘'s keys, on its right) is made on first hover.
+@MainActor
+final class TwinPinnedNewWorkspaceButton: NSView {
+  private let app: AppState
+  private let tile = NewWorkspaceTile()
+  private var tip: TwinToolTip?
+  /// Its own, as the "+" drop target's owner (`registerNewWorkspaceButton`).
+  private let owner = UUID()
+  private var registeredFrame: CGRect?
+  private var dropFramePending = false
+  private var observation: TwinObservation?
+
+  /// What the tile shows, read in the observation: the palette's colours, `isHighlighted` (a dragged page
+  /// over the "+"), `app.sidebar.isDragging`, and the sidebar showing (`.pulsing(pulse && sidebarShown)`).
+  private struct Shown: Equatable {
+    var colors = NewWorkspaceTile.Colors()
+    var highlighted = false
+    var sidebarDragging = false
+    var sidebarVisible = false
+    init() {}
+    @MainActor init(_ app: AppState) {
+      colors = NewWorkspaceTile.Colors(app.palette)
+      highlighted = app.sidebar.tabDrag?.hoveredTarget == .newWorkspaceButton
+      sidebarDragging = app.sidebar.isDragging
+      sidebarVisible = app.layout.sidebarVisible
+    }
+  }
+
+  init(app: AppState) {
+    self.app = app
+    super.init(frame: .zero)
+    wantsLayer = true
+    addSubview(tile)
+    tile.action = { [weak app] in app?.actions.createWorkspace(title: "", icon: "", editTitle: true) }
+    tile.onFirstHover = { [weak self] event in self?.makeTip(event) }
+    observation = TwinObservation(value: { [weak self] in self.map { Shown($0.app) } ?? Shown() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.show(Shown(self.app))
+      // The sidebar sliding in or away moves it: its frame again once it's been placed.
+      self.reportDropFrameSoon()
+    })
+    show(Shown(app))
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// `hasWorkspaces: false`: the pulse, its half chip and the accent "+".
+  private func show(_ shown: Shown) {
+    tile.show(NewWorkspaceTile.Shown(colors: shown.colors, pulse: true, pulsing: shown.sidebarVisible,
+                                     highlighted: shown.highlighted, sidebarDragging: shown.sidebarDragging))
+  }
+
+  /// `.dewToolTip([…], side: .trailing)`, made as the pointer first comes onto it.
+  private func makeTip(_ event: NSEvent) {
+    guard tip == nil else { return }
+    let made = TwinToolTip(on: tile, app: app, side: .trailing) { [weak self] in
+      guard let self else { return [] }
+      return [DewToolTip("Create your first workspace", shortcut: self.app.keycaps(.createWorkspace))]
+    }
+    tip = made
+    made.mouseEntered(with: event)
+  }
+
+  override func layout() {
+    super.layout()
+    // `.padding(3)` round the 38 pt tile.
+    tile.frame = bounds.insetBy(dx: 3, dy: 3)
+    reportDropFrameSoon()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil { unregisterDropFrame() } else { reportDropFrameSoon() }
+  }
+
+  /// The geometry reader's `onAppear` / `onChange`, on the next turn (never inside a layout: `dropFrames` is app state):
+  /// the tile's frame (the padding's, inset by 3) in the window's top-left coordinates, written only when it moved.
+  func reportDropFrameSoon() {
+    guard !dropFramePending else { return }
+    dropFramePending = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.dropFramePending = false
+      guard let window = self.window, let content = window.contentView else { return }
+      let r = self.tile.convert(self.tile.bounds, to: nil)
+      let frame = CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
+      guard frame != self.registeredFrame || self.app.sidebar.dropFrames.newWorkspaceButtonOwner != self.owner else { return }
+      self.registeredFrame = frame
+      self.app.sidebar.dropFrames.registerNewWorkspaceButton(frame, pinned: true, owner: self.owner)
+    }
+  }
+
+  /// `onDisappear`: it clears the target only while it's still its own.
+  private func unregisterDropFrame() {
+    registeredFrame = nil
+    guard app.sidebar.dropFrames.newWorkspaceButtonOwner == owner else { return }
+    app.sidebar.dropFrames.unregisterNewWorkspaceButton(owner: owner)
   }
 }

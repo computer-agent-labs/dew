@@ -631,6 +631,8 @@ final class TwinWorkspaceColumn: NSView {
 @MainActor
 final class NewWorkspaceTile: NSView {
   var action: (() -> Void)?
+  /// Called as the pointer first comes onto it (a tooltip made on first hover), then dropped.
+  var onFirstHover: ((NSEvent) -> Void)?
 
   /// The palette's colours it draws in.
   struct Colors: Equatable {
@@ -746,8 +748,21 @@ final class NewWorkspaceTile: NSView {
     tracking = area
   }
 
-  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func mouseEntered(with event: NSEvent) {
+    hovering = true
+    needsLayout = true
+    if let first = onFirstHover {
+      onFirstHover = nil
+      first(event)
+    }
+  }
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  /// A SwiftUI `Button`: VoiceOver's press runs it.
+  override func accessibilityPerformPress() -> Bool {
+    guard let action else { return false }
+    action()
+    return true
+  }
   private let press = TwinPress.workspace
   override func mouseDown(with event: NSEvent) { press.down(self) }
   override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
