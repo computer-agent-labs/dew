@@ -10,8 +10,8 @@ import DewCore
 ///
 /// The row at rest and hovered, the click, rename (with Dew's suggestion), the context menu, the sub-page indicator, the
 /// faded icon of a page that isn't loaded, the drag. Hovered: ✓ (Mark as done; its hover strikes the title through and
-/// previews the sub-pages'), and after 0.3 s ⋯ (the page's menu) and the lock (always on a locked page, at half on a row
-/// that isn't active); a sound's speaker and a popped-out page's way back after them. A middle click closes it.
+/// previews the sub-pages'), and after 0.3 s ⋯ (the page's menu) and the lock (always on a locked page but one above its
+/// list's line, where it comes with the pointer; at half on a row that isn't active); a sound's speaker and a popped-out page's way back after them. A middle click closes it.
 ///
 /// Pressed, the pill goes down like a key (0.5 × 1 pt, flat, grey where it had no fill) for at least 0.09 s and springs
 /// back up. The shown page's fill grows with its loading ((x² + 0.3) / 1.3, from 23 %).
@@ -248,6 +248,15 @@ final class TwinTabRow: NSView {
 
   private var showsDone: Bool { hovered && !tab.locked && !isRenaming }
 
+  /// The lock shows on a row hovered a moment (to lock it), and on a locked one: always where nothing else says it's
+  /// locked (a page not yet in its place), but above a line (the Locked section, the Side section's
+  /// locked pages) only with the pointer, at once: the place says they're locked (`TabRowView.showsLock`).
+  private var showsLock: Bool {
+    if isLongHovered && hovered { return true }
+    guard tab.locked else { return false }
+    return hovered || !LockedSection.contains(tab)
+  }
+
   /// `LongHover`: ⋯ and the lock 0.3 s into the row's hover; its end (or another page in the cell) takes them away.
   private func trackLongHover() {
     if hovered {
@@ -282,7 +291,7 @@ final class TwinTabRow: NSView {
     lockButton.setAccessibilityLabel(tab.locked ? "Unlock page" : "Lock page")
     let items: [(TwinTabActionButton, Bool)] = [
       (moreButton, long && !renaming),
-      (lockButton, (long || tab.locked) && !renaming),
+      (lockButton, showsLock && !renaming),
       (doneButton, showsDone),
       (audioButton, (tab.liveState.isAudible || tab.liveState.isMuted) && !renaming),
       (miniButton, tab.liveState.miniWindowID != nil && !renaming),
@@ -464,6 +473,8 @@ final class TwinTabRow: NSView {
     var miniWindow: UUID?
     var parentDonePreview: Bool?
     var cleanUp: Bool
+    /// Above its list's line (`LockedSection.contains`): its lock only with the pointer, and Clear leaves it.
+    var inLockedSection: Bool
 
     @MainActor init(_ row: TwinTabRow) {
       let tab = row.tab, app = row.app
@@ -497,6 +508,7 @@ final class TwinTabRow: NSView {
       miniWindow = tab.liveState.miniWindowID
       parentDonePreview = tab.parent?.liveState.sidebarDonePreview
       cleanUp = app.sidebar.hoveringCleanUp
+      inLockedSection = LockedSection.contains(tab)
     }
   }
 
@@ -530,6 +542,7 @@ final class TwinTabRow: NSView {
     _ = tab.liveState.miniWindowID
     _ = tab.parent?.liveState.sidebarDonePreview
     _ = app.sidebar.hoveringCleanUp
+    _ = LockedSection.contains(tab) // its parent, its folder and their locks
   }
 
   // MARK: State (TabRowView's)
@@ -644,7 +657,7 @@ final class TwinTabRow: NSView {
     layoutNudge(textX: textX, pillRect: pillRect, appearance: appearance)
     // `animatedStrikethrough(previewsDone || parent's preview || Clean up hovered)` across the title's own text.
     let struck = (hoveringDone && showsDone) || tab.parent?.liveState.sidebarDonePreview == true
-      || (app.sidebar.hoveringCleanUp && !tab.locked)
+      || (app.sidebar.hoveringCleanUp && LockedSection.isClearTarget(tab))
     // A page whose sub-pages are hidden: "(N pages)" after its title (12 pt, grey, 3 pt closer), as dim as the title.
     let children = tab.collapseChildren
       ? tab.childTabs.filter { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }.count : 0
