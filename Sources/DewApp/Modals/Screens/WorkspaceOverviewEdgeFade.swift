@@ -3,10 +3,10 @@ import SwiftUI
 /// The Workspaces sheet's scrolling parts (a card's page list, the strip of cards) fade out at an edge while more lies
 /// past it, as the sidebar's workspace grid does (`WorkspaceRowView.updateEdgeFades`): a mask on the content, opaque to
 /// clear, not a gradient in a colour (the sheet and the cards are glass, and a colour band shows as a strip). An edge
-/// with nothing past it (a short list, the strip at its end) doesn't fade, and an edge's fade grows with the first
-/// points scrolled past it rather than popping in.
+/// with nothing past it (a short list, the strip at its end) doesn't fade; one with anything past it fades its whole
+/// length, however little lies past (the sidebar's mask goes on past half a point too).
 enum WorkspaceOverviewEdgeFade {
-  /// How far each edge fades now: the fade's length, or less within that much of the end (0: nothing past it).
+  /// How far each edge fades now: the fade's length, or 0 with nothing past it.
   struct Insets: Equatable {
     var leading: CGFloat = 0
     var trailing: CGFloat = 0
@@ -16,9 +16,8 @@ enum WorkspaceOverviewEdgeFade {
   static func insets(content: CGRect, viewport: CGFloat, axis: Axis, leading: CGFloat, trailing: CGFloat) -> Insets {
     let start = axis == .vertical ? content.minY : content.minX
     let end = axis == .vertical ? content.maxY : content.maxX
-    // Whole points: the mask changes only while an edge is within its fade, and not at every fraction there.
-    let before = min(leading, max(0, -start).rounded(.down))
-    let after = viewport > 0 ? min(trailing, max(0, end - viewport).rounded(.down)) : 0
+    let before = -start > 0.5 ? leading : 0
+    let after = viewport > 0 && end - viewport > 0.5 ? trailing : 0
     return Insets(leading: before, trailing: after)
   }
 

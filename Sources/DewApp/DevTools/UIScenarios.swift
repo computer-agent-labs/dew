@@ -244,7 +244,7 @@ enum UIScenarios {
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
-      wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewlong, wsoverviewlongkeys,
+      wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewend, wsoverviewlong, wsoverviewlongkeys,
       shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported
 
     @MainActor
@@ -1235,6 +1235,15 @@ enum UIScenarios {
                                       windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
           app.dragController.handleDragged(e)
         }
+      case .wsoverviewend:
+        // The Workspaces sheet opened on the last of the demo's four workspaces (light): the strip a little wider than
+        // the sheet, centred on that card and so scrolled to its end, the first card cut at the sheet's left edge.
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        if let last = app.library.workspaces.last(where: { !$0.isPrivate }) { app.actions.goToWorkspace(last) }
+        try? await Task.sleep(for: .milliseconds(300))
+        app.commandSystem?.env.modals.present(.workspaceOverview)
+        try? await Task.sleep(for: .milliseconds(1000))
       case .wsoverview, .wsoverviewdark, .wsoverviewsearch, .wsoverviewdrag:
         // The Workspaces sheet over the demo's workspaces (folders and dividers in the first), an incognito one among
         // them (its pages kept back); `…search` with a search typed, `…drag` with a page held over another card.
@@ -1668,6 +1677,11 @@ enum UIScenarios {
         }
         UIScenarios.pinnedByScenario = []
         DemoContent.clearApplets(app: app)
+      case .wsoverviewend:
+        app.commandSystem?.env.modals.dismiss()
+        if let home = app.library.workspaces.first { app.actions.goToWorkspace(home) }
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .wsoverview, .wsoverviewdark, .wsoverviewsearch, .wsoverviewdrag:
         WorkspaceOverviewState.shown?.cancelDrag()
         app.commandSystem?.env.modals.dismiss()

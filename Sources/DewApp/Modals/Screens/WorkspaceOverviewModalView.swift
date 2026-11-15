@@ -29,9 +29,9 @@ struct WorkspaceOverviewModalView: View {
 
   static let cornerRadius: CGFloat = 18
   static let horizontalInset: CGFloat = 28
-  /// The strip's fade at a side with more cards past it: a card cut there fades out over a little more than the inset
-  /// the strip's ends have.
-  static let stripFadeLength: CGFloat = 40
+  /// The strip's fade at a side with more cards past it: long enough that a card cut close to the sheet's edge (its
+  /// name a few points in) reads as fading out, not as cut: at 40 pt its name stayed mostly whole (`wsoverviewend`).
+  static let stripFadeLength: CGFloat = 64
 
   var body: some View {
     let app = state.app
