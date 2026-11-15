@@ -164,7 +164,7 @@ final class TwinModalLayer: NSView {
           view = TwinEmptyModal()
         } else {
           // Only a case no route above knows (today's `default: ModalStubView`).
-          view = TwinModalStub(app: app, title: modal.screenName) { [weak system] in system?.env.modals.dismiss() }
+          view = TwinModalStub.card(app: app, title: modal.screenName) { [weak system] in system?.env.modals.dismiss() }
           TwinStub.notBuilt("command modal \(modal.screenName)")
         }
         addSubview(view)
@@ -365,49 +365,16 @@ final class TwinEmptyModal: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-/// `ModalStubView`'s card, for the modals the twin doesn't have yet: the screen's name, "This screen isn't in this build."
-/// and Got it!, on the panel colour.
+/// A modal not ported yet (Modals/CommandModalLayer.swift's `ModalStubView`): the skinny dialog card with the hammer, its
+/// name, "This screen isn't in this build." and a "Got it!" main button that closes it.
 @MainActor
-final class TwinModalStub: NSView {
-  private let title = TwinLabel(labelWithString: "")
-  private let text = TwinLabel(labelWithString: "This screen isn't in this build.")
-  private let button: NSButton
-
-  init(app: AppState, title: String, dismiss: @escaping () -> Void) {
-    button = NSButton(title: "Got it!", target: nil, action: nil)
-    super.init(frame: .zero)
-    wantsLayer = true
-    layer?.cornerRadius = 14
-    layer?.cornerCurve = .continuous
-    layer?.backgroundColor = app.palette.background.cgColor(in: effectiveAppearance)
-    self.title.stringValue = title
-    self.title.font = .systemFont(ofSize: 17, weight: .semibold)
-    text.textColor = .secondaryLabelColor
-    let action = ActionTarget(dismiss)
-    button.target = action
-    button.action = #selector(ActionTarget.run)
-    objc_setAssociatedObject(button, "twin.action", action, .OBJC_ASSOCIATION_RETAIN)
-    TwinPointer.button(button)
-    for view in [self.title, text, button] as [NSView] { addSubview(view) }
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  override var isFlipped: Bool { true }
-  override var fittingSize: NSSize { NSSize(width: 360, height: 150) }
-
-  override func layout() {
-    super.layout()
-    title.frame = CGRect(x: 24, y: 24, width: bounds.width - 48, height: 24)
-    text.frame = CGRect(x: 24, y: 56, width: bounds.width - 48, height: 20)
-    button.frame = CGRect(x: 24, y: bounds.height - 24 - 28, width: bounds.width - 48, height: 28)
-  }
-
-  private final class ActionTarget: NSObject {
-    let body: () -> Void
-    init(_ body: @escaping () -> Void) { self.body = body }
-    @objc func run() { body() }
+enum TwinModalStub {
+  static func card(app: AppState, title: String, dismiss: @escaping () -> Void) -> NSView {
+    let card = TwinPromptCard(app: app, title: title, iconSpec: .symbol("hammer.fill"), text: "This screen isn't in this build.",
+                              buttons: [TwinPromptCard.Button(title: "Got it!", role: .mainAction, action: dismiss)], identifier: "modal.dialog")
+    // A `ModalDialogView`: no content card title frame.
+    card.untagTitle()
+    return card
   }
 }
 

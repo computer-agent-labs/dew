@@ -580,7 +580,7 @@ enum TwinPrompts {
     default:
       if let view = Group3Prompts.view(for: modal, presenter: presenter, app: app) { return view }
       TwinStub.notBuilt("page question \(String(describing: modal).prefix(40))")
-      return TwinModalStub(app: app, title: "Question", dismiss: dismiss)
+      return TwinModalStub.card(app: app, title: "Question", dismiss: dismiss)
     }
   }
 
