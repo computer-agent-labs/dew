@@ -360,7 +360,7 @@ final class TwinAgentEdgeLabels: NSView {
 @MainActor
 enum TwinAgentColour {
   static func of(_ key: AgentCallerKey?, _ colour: AgentColour?, else fallback: NSColor) -> NSColor {
-    if key == .agent(DewCaller.processKey(.dewAgent)) { return .dewAgent }
+    if let key, DewCaller.isDewAgent(key) { return .dewAgent }
     return colour?.color ?? fallback
   }
 
@@ -675,7 +675,7 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
 
   private var colour: NSColor { TwinAgentColour.of(question.key, question.colour, else: app.palette.accent) }
   private var ink: NSColor {
-    if question.key == .agent(DewCaller.processKey(.dewAgent)) { return .white }
+    if DewCaller.isDewAgent(question.key) { return .white }
     return question.colour.map(TwinAgentColour.ink) ?? app.palette.background
   }
 

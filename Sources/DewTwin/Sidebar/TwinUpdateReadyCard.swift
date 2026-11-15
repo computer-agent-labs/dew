@@ -134,6 +134,10 @@ final class TwinUpdateReadyCard: NSView {
       guard case let .upToDate(version) = self?.state else { return "" }
       return "Dew \(version) is the newest version."
     }, side: .above)
+    // `.dewToolTipLane()`: above the whole card.
+    tip?.lane = self
+    spinnerTip?.lane = self
+    checkTip?.lane = self
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
     setAccessibilityIdentifier("sidebar.updateReady")

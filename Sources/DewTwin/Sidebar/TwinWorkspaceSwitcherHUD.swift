@@ -40,7 +40,7 @@ final class TwinWorkspaceSwitcherHUD: NSView {
       _ = self.app.layout.showLeftPanel
       _ = self.app.sidebar.showWorkspaceNumbers
       _ = self.app.sidebar.flashWorkspaceSwitcher
-      _ = self.app.library.visibleWorkspaces.map(\.id)
+      _ = self.app.drawnWorkspaces.map(\.id)
       _ = self.app.currentWorkspace?.id
       _ = self.app.palette.background
       _ = self.app.layout.windowCornerRadius
@@ -127,9 +127,9 @@ final class TwinWorkspaceSwitcherHUD: NSView {
     }
   }
 
-  /// The column at the left centre, its tiles in the library's order (numbered 1…9 while ⌘ shows the numbers).
+  /// The column at the left centre, its tiles as this window draws them (`app.drawnWorkspaces`: not a "+" placeholder another window shows) (numbered 1…9 while ⌘ shows the numbers).
   private func layoutPanel() {
-    let workspaces = app.library.visibleWorkspaces
+    let workspaces = app.drawnWorkspaces
     let pad: CGFloat = 8
     let size = Metrics.workspaceTileSize
     let content = CGFloat(workspaces.count) * size + CGFloat(max(0, workspaces.count - 1)) * 5 + 2 * pad
@@ -163,7 +163,7 @@ final class TwinWorkspaceSwitcherHUD: NSView {
     panel.documentView.addSubview(tile)
     let tip = TwinToolTip(on: tile, app: app, side: .trailing) { [weak self, weak ws] in
       guard let self, let ws else { return [] }
-      let index = self.app.library.visibleWorkspaces.firstIndex { $0 === ws }
+      let index = self.app.drawnWorkspaces.firstIndex { $0 === ws }
       return [DewToolTip(ws.displayTitle, shortcut: index.map { $0 < 9 ? self.app.keycaps(.goToWorkspace($0)) : [] } ?? [])]
     }
     return Entry(tile: tile, tip: tip)
