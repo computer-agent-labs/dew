@@ -506,6 +506,7 @@ public struct MaxGlassWallpaperBackground: NSViewRepresentable {
 // MARK: - Where a glass sits
 
 private struct OverDesktopKey: EnvironmentKey { static let defaultValue = false }
+private struct ParkedKey: EnvironmentKey { static let defaultValue = false }
 private struct WallpaperWindowKey: EnvironmentKey { static let defaultValue = false }
 
 public extension EnvironmentValues {
@@ -517,6 +518,15 @@ public extension EnvironmentValues {
   var maxGlassOverDesktop: Bool {
     get { self[OverDesktopKey.self] }
     set { self[OverDesktopKey.self] = newValue }
+  }
+
+  /// The glass inside is parked off the window (the hidden floating sidebar, past the window's left edge, until it slides
+  /// in again): its backdrop is turned off a moment after (`MaxGlassView.parked`), and on again in the same update that
+  /// shows it. Measured: the floating sidebar's 267×974 pt backdrop stayed on, wholly outside the
+  /// window, for as long as the sidebar stayed hidden.
+  var maxGlassParked: Bool {
+    get { self[ParkedKey.self] }
+    set { self[ParkedKey.self] = newValue }
   }
 
   /// This view's window lies over the desktop picture (a main window with wallpaper glass whose screen's picture reads):

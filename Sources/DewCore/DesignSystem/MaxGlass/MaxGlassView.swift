@@ -10,9 +10,11 @@ struct MaxGlassBackground<S: Shape>: View {
   @Environment(\.colorScheme) private var colorScheme
   /// Read so a window turning opaque or see-through (`MaxGlassWallpaperView`) re-checks the backdrop's sampling.
   @Environment(\.maxGlassWallpaperWindow) private var wallpaperWindow
+  @Environment(\.maxGlassParked) private var parked
 
   var body: some View {
-    MaxGlassRepresentable(outline: MaxGlassOutline(shape), dark: colorScheme == .dark, wallpaperWindow: wallpaperWindow)
+    MaxGlassRepresentable(outline: MaxGlassOutline(shape), dark: colorScheme == .dark, wallpaperWindow: wallpaperWindow,
+                          parked: parked)
       .allowsHitTesting(false)
       .accessibilityHidden(true)
   }
@@ -59,17 +61,20 @@ private struct MaxGlassRepresentable: NSViewRepresentable {
   let outline: MaxGlassOutline
   let dark: Bool
   let wallpaperWindow: Bool
+  let parked: Bool
 
   func makeNSView(context: Context) -> MaxGlassView {
     let view = MaxGlassView()
     view.outline = outline
     view.dark = dark
+    view.parked = parked
     return view
   }
 
   func updateNSView(_ view: MaxGlassView, context: Context) {
     view.outline = outline
     view.dark = dark
+    view.parked = parked
     view.matchWindowOpacity()
   }
 }
@@ -85,7 +90,7 @@ private struct MaxGlassRepresentable: NSViewRepresentable {
 /// Like Apple's, it changes colour when its window stops being key (`MaxGlassKeyLook`): the filter chain is set again
 /// then, and only then (no per-frame cost).
 final class MaxGlassView: NSView {
-  /// SwiftUI hands the outline over on every update (each frame of a sidebar slide, for every tile): lay out again only
+  /// The outline may be handed over on every update (each frame of a sidebar slide, for every tile): lay out again only
   /// when the cut really changed, so a glass that just moves costs no layer work.
   var outline: MaxGlassOutline = .rect(radius: 0, continuous: false) {
     didSet { if !outline.sameCut(as: oldValue) { cutChanged = true; needsLayout = true } }
@@ -95,6 +100,31 @@ final class MaxGlassView: NSView {
   var dark = false { didSet { if dark != oldValue { applyRecipe() } } }
   /// The window's key look (`MaxGlassKeyLook`).
   private var keyLook = true { didSet { if keyLook != oldValue { applyRecipe() } } }
+  /// Parked off the window (`maxGlassParked`): the backdrop goes off half a second later, once any slide out has surely
+  /// ended, and back on at once when it's unparked (the same update that starts the slide in).
+  var parked = false {
+    didSet {
+      guard parked != oldValue else { return }
+      parkWork?.cancel()
+      parkWork = nil
+      if parked {
+        let work = DispatchWorkItem { [weak self] in
+          MainActor.assumeIsolated {
+            guard let self, self.parked else { return }
+            self.backdropOff = true
+            self.updateEnabled()
+          }
+        }
+        parkWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+      } else {
+        backdropOff = false
+        updateEnabled()
+      }
+    }
+  }
+  private var parkWork: DispatchWorkItem?
+  private var backdropOff = false
 
   private let root = CALayer()
   private let backdrop: CALayer = MaxGlassRecipe.makeBackdrop()
@@ -154,7 +184,7 @@ final class MaxGlassView: NSView {
   }
 
   /// Also when the window turns opaque or see-through while this glass shows (its screen's picture became readable or
-  /// not): SwiftUI updates the view then, after the window's opacity has changed.
+  /// not): its host calls it as the window's backing changes, after the window's opacity has changed.
   func matchWindowOpacity() {
     guard let window, MaxGlassRecipe.isSupported else { return }
     let aware = !window.isOpaque
@@ -185,7 +215,14 @@ final class MaxGlassView: NSView {
       mask.path = shape.path(in: bounds).cgPath
       if shapeMask == nil { shapeMask = mask; root.mask = mask }
     }
-    MaxGlassRecipe.setEnabled(backdrop, !reduceTransparency && bounds.width >= 1 && bounds.height >= 1)
+    updateEnabled(transaction: false)
+  }
+
+  /// The backdrop on unless Reduce Transparency is on, the glass has no size or it's parked off the window.
+  private func updateEnabled(transaction: Bool = true) {
+    if transaction { CATransaction.begin(); CATransaction.setDisableActions(true) }
+    MaxGlassRecipe.setEnabled(backdrop, !reduceTransparency && !backdropOff && bounds.width >= 1 && bounds.height >= 1)
+    if transaction { CATransaction.commit() }
   }
 
   private func cut(radius: CGFloat, curve: CALayerCornerCurve) {
