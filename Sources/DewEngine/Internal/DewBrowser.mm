@@ -1579,7 +1579,28 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   return settings;
 }
 
+// A blocked chrome-untrusted:// page aborts Dew while its navigation starts, before Chromium's blocklist is asked
+// (`DewBlockedPages.h`): Dew's own loads open its blocklisted chrome:// stand-in instead, read as Chromium reads the
+// address (any case, escapes, view-source:). Anything else is loaded as it is.
+static NSURL* WithoutCrashingPage(NSURL* url) {
+  NSString* address = [url.absoluteString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  while ([address.lowercaseString hasPrefix:@"view-source:"]) {
+    address = [address substringFromIndex:12];
+  }
+  CefURLParts parts;
+  if (!address.length || !CefParseURL(ToStd(address), parts)) {
+    return url;
+  }
+  NSString* standIn = DewBlockedPageStandIn(ToNS(CefString(&parts.scheme)), ToNS(CefString(&parts.host)));
+  if (!standIn) {
+    return url;
+  }
+  Log("blocked page: %s opened as %s", ToStd(address).c_str(), standIn.UTF8String);
+  return [NSURL URLWithString:standIn] ?: url;
+}
+
 - (void)createWithURL:(NSURL*)url extraInfo:(CefRefPtr<CefDictionaryValue>)extraInfo {
+  url = url ? WithoutCrashingPage(url) : nil;
   std::string u = url ? ToStd(url.absoluteString) : std::string("about:blank");
   _url = url;
   _browserView = CefBrowserView::CreateBrowserView(_client, u, [self browserSettings], extraInfo, _requestContext,
@@ -2938,6 +2959,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   if (!url) {
     return;
   }
+  url = WithoutCrashingPage(url);
   _url = url;
   [self clearError];
   [self endDiscard];

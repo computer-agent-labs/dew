@@ -1410,10 +1410,43 @@ class ChromiumUIObserver : public CefPreferenceObserver {
   IMPLEMENT_REFCOUNTING(ChromiumUIObserver);
 };
 
+// Chromium's pages that abort Dew fail like a page that doesn't exist (`DewBlockedPages.h`): the profile's URL
+// blocklist, a plain preference (no policy: chrome://management still says the browser isn't managed). Saved with the
+// profile, so it's there before the next launch's first page; written again only when the list changes.
+static void ApplyBlockedPages(CefRefPtr<CefRequestContext> context, BOOL incognito) {
+  static const char* const kPref = "policy.url_blocklist";
+  if (!context->HasPreference(kPref)) {
+    dew::Log("blocked pages: %s not registered in this Chromium", kPref);
+    return;
+  }
+  CefRefPtr<CefListValue> list = CefListValue::Create();
+  NSArray<NSString*>* filters = DewEngineURLBlocklist();
+  for (NSUInteger i = 0; i < filters.count; ++i) {
+    list->SetString(i, filters[i].UTF8String);
+  }
+  CefRefPtr<CefValue> value = CefValue::Create();
+  value->SetList(list);
+  CefRefPtr<CefValue> current = context->GetPreference(kPref);
+  if (current && current->IsEqual(value)) {
+    return;
+  }
+  if (!context->CanSetPreference(kPref)) {
+    dew::Log("blocked pages: %s is managed (policy); left as it is", kPref);
+    return;
+  }
+  CefString error;
+  if (!context->SetPreference(kPref, value, error)) {
+    dew::Log("blocked pages: %s not set (%s)", kPref, error.ToString().c_str());
+    return;
+  }
+  dew::Log("blocked pages: %lu filters set%s", (unsigned long)filters.count, incognito ? " (incognito)" : "");
+}
+
 static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL incognito) {
   if (!context) {
     return;
   }
+  ApplyBlockedPages(context, incognito);
   ApplyChromiumUIOff(context);
   context->SetChromeColorScheme(g_colorScheme, 0);
   if (g_thirdPartyCookiesAllowed) {
