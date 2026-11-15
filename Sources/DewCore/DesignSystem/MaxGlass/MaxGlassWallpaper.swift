@@ -763,7 +763,9 @@ public final class MaxGlassWallpaperView: NSView {
     let backdrop = MaxGlassBackdrop.shared.backdrop
     drawnBackdrop = backdrop
     if firstRefresh == nil { firstRefresh = CACurrentMediaTime() }
-    defer { if window.isVisible || CACurrentMediaTime() - (firstRefresh ?? 0) > 2 { firstShow = false } }
+    // Past the cap, a still-hidden window stops waiting before this refresh, not after it.
+    if CACurrentMediaTime() - (firstRefresh ?? 0) > 2 { firstShow = false }
+    defer { if window.isVisible { firstShow = false } }
     var image: CGImage?
     /// The layer's colour while a picture is made and the window has none of this screen's to keep up.
     var standIn: CGColor?
