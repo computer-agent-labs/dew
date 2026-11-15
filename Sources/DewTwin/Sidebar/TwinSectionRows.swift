@@ -28,6 +28,8 @@ final class TwinSectionLabel: NSView {
   private var iconSide: CGFloat = 0
 
   init(app: AppState, section: TabListSection, atTop: Bool) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("sectionLabel.init", launchTally) }
     self.app = app
     self.section = section
     self.atTop = atTop
@@ -65,6 +67,8 @@ final class TwinSectionLabel: NSView {
   override var isFlipped: Bool { true }
 
   override func viewDidMoveToWindow() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("sectionLabel.moveToWindow", launchTally) }
     super.viewDidMoveToWindow()
     changeMotion = nil
   }
@@ -102,6 +106,8 @@ final class TwinSectionLabel: NSView {
   }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("sectionLabel.layout", launchTally) }
     super.layout()
     // A change not yet delivered this turn (an earlier layout of an ancestor) brings its curve first.
     observation?.fireNow()
@@ -177,6 +183,8 @@ final class TwinCreatePageRow: NSView {
   private var hoverTip: TwinToolTip?
 
   init(app: AppState, section: TabListSection?) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("createPage.init", launchTally) }
     self.app = app
     self.section = section
     super.init(frame: .zero)
@@ -219,6 +227,8 @@ final class TwinCreatePageRow: NSView {
   private var hasFreshNewPage: Bool { app.currentWorkspace?.holdsFreshNewPage(inSide: inSide) ?? false }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("createPage.layout", launchTally) }
     super.layout()
     let appearance = effectiveAppearance
     let hidden = hasFreshNewPage
@@ -262,6 +272,8 @@ final class TwinCreatePageRow: NSView {
   }
 
   override func updateTrackingAreas() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("createPage.trackingAreas", launchTally) }
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)

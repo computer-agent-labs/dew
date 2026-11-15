@@ -56,6 +56,8 @@ final class TwinToolTip: NSResponder {
 
   init(on host: NSView, app: AppState?, side: DewToolTipSide = .below, kind: DewToolTipKind = .hint, layer: DewToolTipLayer = .base,
        rows: @escaping () -> [DewToolTip]) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("toolTip.init", launchTally) }
     self.host = host
     self.app = app
     self.rows = rows

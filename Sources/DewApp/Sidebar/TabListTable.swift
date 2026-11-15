@@ -1719,6 +1719,19 @@ private final class UnclippedRowView: NSTableRowView {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  // Launch tally (`DEW_LAUNCH_MARKS=1`): the row view joining the window, and its layout.
+  override func viewDidMoveToWindow() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("tabList.rowViewMoveToWindow", launchTally) }
+    super.viewDidMoveToWindow()
+  }
+
+  override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("tabList.rowViewLayout", launchTally) }
+    super.layout()
+  }
 }
 
 // MARK: - The workspace row's swipe

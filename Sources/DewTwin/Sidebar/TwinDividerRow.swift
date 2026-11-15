@@ -45,6 +45,8 @@ final class TwinDividerRow: NSView {
   private var mouseDownPoint: CGPoint?
 
   init(app: AppState, divider: PageDivider, folder: PageFolder, card: SidebarRow.CardEdges?) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("divider.init", launchTally) }
     self.app = app
     self.divider = divider
     self.folder = folder
@@ -108,6 +110,8 @@ final class TwinDividerRow: NSView {
   override var isFlipped: Bool { true }
 
   override func viewDidMoveToWindow() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("divider.moveToWindow", launchTally) }
     super.viewDidMoveToWindow()
     if window == nil {
       peek.close(animated: false)
@@ -161,6 +165,8 @@ final class TwinDividerRow: NSView {
   }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("divider.layout", launchTally) }
     super.layout()
     peek.update(anchor: self, id: divider.id, isPresented: FolderPeek.isShown(divider.id, app: app), app: app)
     let item = divider

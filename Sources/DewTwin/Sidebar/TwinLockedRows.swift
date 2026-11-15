@@ -36,6 +36,8 @@ final class TwinLockLineMark: NSView {
 
   /// `coverable`: Main's line, which the workspace row's panel can cover (the Side section's never is).
   init(app: AppState, coverable: Bool) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("lockLineMark.init", launchTally) }
     self.coverable = coverable
     super.init(frame: .zero)
     wantsLayer = true
@@ -55,6 +57,8 @@ final class TwinLockLineMark: NSView {
   override var isFlipped: Bool { true }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("lockLineMark.layout", launchTally) }
     super.layout()
     guard let image = TwinSymbols.image("lock.fill", pointSize: 11, weight: .medium, color: ink, appearance: effectiveAppearance,
                                         scale: window?.backingScaleFactor ?? 2) else { return }
@@ -180,6 +184,8 @@ final class TwinActionsListRow: NSView {
   private var atTop: Bool
 
   init(app: AppState, workspace: Workspace?, atTop: Bool) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("actionsRow.init", launchTally) }
     actions = TwinWorkspaceActions(app: app)
     actions.workspace = workspace
     self.atTop = atTop
@@ -200,6 +206,8 @@ final class TwinActionsListRow: NSView {
   }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("actionsRow.layout", launchTally) }
     super.layout()
     let top = atTop ? 0 : TabListRowMetrics.actionsRoomBelow
     actions.frame = CGRect(x: 0, y: top, width: bounds.width, height: TabListRowMetrics.actionsHeight)
@@ -223,6 +231,8 @@ final class TwinSideLockLine: NSView {
   private var shownTargeted: Bool?
 
   init(app: AppState) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("sideLockLine.init", launchTally) }
     self.app = app
     mark = TwinLockLineMark(app: app, coverable: false)
     super.init(frame: .zero)
@@ -261,6 +271,8 @@ final class TwinSideLockLine: NSView {
   }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("sideLockLine.layout", launchTally) }
     super.layout()
     let appearance = effectiveAppearance
     let drag = app.sidebar.tabDrag
@@ -331,6 +343,8 @@ final class TwinLockDropArea: NSView {
   private var observation: TwinObservation?
 
   init(app: AppState) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("lockDropArea.init", launchTally) }
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
@@ -359,6 +373,8 @@ final class TwinLockDropArea: NSView {
   override func accessibilityChildren() -> [Any]? { [] }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("lockDropArea.layout", launchTally) }
     super.layout()
     let appearance = effectiveAppearance
     let color = app.palette.accent

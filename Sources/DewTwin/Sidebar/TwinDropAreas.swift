@@ -38,6 +38,8 @@ final class TwinEmptyDropArea: NSView {
   private var wasTargeted = false
 
   init(app: AppState, section: TabListSection) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("emptyDrop.init", launchTally) }
     self.app = app
     self.section = section
     super.init(frame: .zero)
@@ -77,6 +79,8 @@ final class TwinEmptyDropArea: NSView {
   }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("emptyDrop.layout", launchTally) }
     super.layout()
     let appearance = effectiveAppearance
     let color: NSColor = section == .side ? app.palette.accentAlt : app.palette.accent
@@ -128,6 +132,8 @@ final class TwinFolderDropArea: NSView {
   private var observation: TwinObservation?
 
   init(app: AppState, folder: PageFolder, card: SidebarRow.CardEdges) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("folderDrop.init", launchTally) }
     self.app = app
     self.folder = folder
     self.card = card
@@ -166,6 +172,8 @@ final class TwinFolderDropArea: NSView {
   }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("folderDrop.layout", launchTally) }
     super.layout()
     let appearance = effectiveAppearance
     slice.frame = bounds

@@ -559,11 +559,18 @@ final class TwinTabRow: NSView {
 
   // MARK: Layout
 
+  // Launch tally: the row joining the window (its layers, the pointer's and tooltips' tracking).
+  override func viewDidMoveToWindow() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("tabRow.moveToWindow", launchTally) }
+    super.viewDidMoveToWindow()
+  }
+
   override func layout() {
-    super.layout()
-    let appearance = effectiveAppearance
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("tabRow.layout", launchTally) }
+    super.layout()
+    let appearance = effectiveAppearance
     let leading: CGFloat = isSubTab ? Metrics.leftIconWidth + Metrics.tabPadding : 0
     // The pill: 2 pt inside the 40 pt row, 36 pt tall.
     let pillRect = CGRect(x: leading, y: 2, width: max(0, bounds.width - leading), height: Metrics.tabPillHeight)

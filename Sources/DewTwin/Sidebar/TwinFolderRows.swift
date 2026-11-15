@@ -50,6 +50,8 @@ final class TwinFolderRow: NSView {
   private let strike = TwinStrikethrough()
 
   init(app: AppState, folder: PageFolder) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("folderRow.init", launchTally) }
     self.app = app
     self.folder = folder
     super.init(frame: .zero)
@@ -109,6 +111,8 @@ final class TwinFolderRow: NSView {
   override var isFlipped: Bool { true }
 
   override func viewDidMoveToWindow() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("folderRow.moveToWindow", launchTally) }
     super.viewDidMoveToWindow()
     if window == nil {
       peek.close(animated: false)
@@ -154,6 +158,8 @@ final class TwinFolderRow: NSView {
   private var isDragged: Bool { app.sidebar.tabDrag.map { $0.draggedFolder === folder } ?? false }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("folderRow.layout", launchTally) }
     super.layout()
     peek.update(anchor: self, id: folder.id, isPresented: FolderPeek.isShown(folder.id, app: app), app: app)
     let item = folder
@@ -343,6 +349,8 @@ final class TwinFolderIcon: NSView {
   private let glyph = TwinStillLayer()
 
   override init(frame: NSRect) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("folderIcon.init", launchTally) }
     super.init(frame: frame)
     wantsLayer = true
     outline.fillColor = nil
@@ -448,6 +456,8 @@ final class TwinCardSlice: NSView {
   private let box = TwinStillShapeLayer()
 
   override init(frame: NSRect) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("cardSlice.init", launchTally) }
     super.init(frame: frame)
     wantsLayer = true
     layerUsesCoreImageFilters = true
@@ -553,6 +563,8 @@ final class TwinCardedFolderRow: NSView {
   private var edges: SidebarRow.CardEdges
 
   init(app: AppState, row: TwinFolderRow, edges: SidebarRow.CardEdges) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("cardedFolder.init", launchTally) }
     self.app = app
     self.row = row
     self.edges = edges
@@ -573,6 +585,8 @@ final class TwinCardedFolderRow: NSView {
   }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("cardedFolder.layout", launchTally) }
     super.layout()
     slice.frame = bounds
     slice.show(edges, palette: app.palette)
@@ -591,6 +605,8 @@ final class TwinCardedTabRow: NSView {
   private var edges: SidebarRow.CardEdges
 
   init(app: AppState, row: TwinTabRow, edges: SidebarRow.CardEdges) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("cardedTab.init", launchTally) }
     self.app = app
     self.row = row
     self.edges = edges
@@ -611,6 +627,8 @@ final class TwinCardedTabRow: NSView {
   }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("cardedTab.layout", launchTally) }
     super.layout()
     slice.frame = bounds
     slice.show(edges, palette: app.palette)
@@ -683,6 +701,8 @@ final class TwinTabActionButton: NSView {
   var shownSymbol: String { didSet { if shownSymbol != oldValue { needsLayout = true } } }
 
   init(symbol: String, rotation: CGFloat = 0, managesTransform: Bool = true) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("actionButton.init", launchTally) }
     shownSymbol = symbol
     self.symbol = symbol
     self.rotation = rotation
@@ -725,6 +745,8 @@ final class TwinTabActionButton: NSView {
   }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("actionButton.layout", launchTally) }
     super.layout()
     let appearance = effectiveAppearance
     let lit = hovering || forcedHover
@@ -752,6 +774,8 @@ final class TwinTabActionButton: NSView {
   }
 
   override func updateTrackingAreas() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("actionButton.trackingAreas", launchTally) }
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
@@ -800,6 +824,8 @@ final class TwinRenameButton: NSView {
   private var tracking: NSTrackingArea?
 
   override init(frame: NSRect) {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("renameButton.init", launchTally) }
     super.init(frame: frame)
     wantsLayer = true
     layer?.cornerRadius = 5
@@ -835,12 +861,16 @@ final class TwinRenameButton: NSView {
   }
 
   override func layout() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("renameButton.layout", launchTally) }
     super.layout()
     let s = label.intrinsicContentSize
     label.frame = CGRect(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
   }
 
   override func updateTrackingAreas() {
+    let launchTally = TwinLaunchTally.begin()
+    defer { TwinLaunchTally.end("renameButton.trackingAreas", launchTally) }
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
