@@ -32,6 +32,8 @@ final class TwinAccountInfoRow: NSView {
   private let fill = TwinStillLayer()
   private let icon = TwinStillLayer()
   private var hovering = false
+  /// The hover as last laid out: only a change of it eases, as today's `.animationWrapper(.fastSnap, value: hovered)`.
+  private var shownHovering: Bool?
   private var copied = false
   private var tracking: NSTrackingArea?
   private var tip: TwinToolTip?
@@ -89,7 +91,11 @@ final class TwinAccountInfoRow: NSView {
       sub.frame = CGRect(x: bounds.width - ss.width + 2, y: headerHeight - ceil(ss.height), width: ss.width, height: ceil(ss.height))
     }
     let field = copyField
-    let motion = AnimationPolicy.app(.fastSnap)
+    // Only when the hover changed: a theme switch or any other layout gives the new colour at once (today's ease is
+    // tied to the hover alone), as does the first layout.
+    let hoverChanged = shownHovering.map { $0 != hovering } ?? false
+    shownHovering = hovering
+    let motion = hoverChanged ? AnimationPolicy.app(.fastSnap) : nil
     fill.frame = field
     TwinLayerMotion.replace(fill, "backgroundColor", to: NSColor.secondaryLabelColor.opacity(hovering ? 0.1 : 0.05).cgColor(in: appearance), animation: motion)
     var end = field.maxX - 5
