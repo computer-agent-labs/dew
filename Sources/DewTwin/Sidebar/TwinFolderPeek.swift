@@ -279,12 +279,16 @@ final class TwinFolderPeekBubble: NSView {
                     animation: nil)
     let dark = ColorMath.isDark(appearance)
     if let glass {
-      glass.frame = bounds
+      // The glass in the bubble's own frame, as today's `FrameGlass` is the bubble's background inside the shadow's
+      // margin: across the whole window (masked to the bubble) the window took the pointer in the margin too, so the
+      // folder row's ✓ under it lost its hover as the peek opened and the peek closed as if the pointer had left.
+      glass.frame = rect
       fill.frame = glass.bounds
       fill.layer?.backgroundColor = shown.background.cgColor(in: appearance)
       fill.alphaValue = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
       glassMask.frame = glass.bounds
-      glassMask.path = path
+      var toGlass = CGAffineTransform(translationX: -rect.minX, y: -rect.minY)
+      glassMask.path = path.copy(using: &toGlass)
       solid.isHidden = true
       emboss.update(rect: list.frame, cornerRadius: TwinFolderPeekList.cornerRadius, dark: dark, isOn: true)
     } else {
