@@ -77,6 +77,8 @@ final class TwinSitePreferencesList: NSView {
   private let listColumn = TwinSettingsPage.Flipped()
   private var defaultRow: TwinSitePreferenceRow?
   private var rows: [TwinSitePreferenceRow] = []
+  /// The column's background colour, read while in a window (layout reads only this).
+  private let colorFeed = TwinPaletteFeed()
   private let editorScroll = NSScrollView()
   private var editorView: TwinSitePreferencesView?
   /// Selected host ("" = Default).
@@ -177,13 +179,18 @@ final class TwinSitePreferencesList: NSView {
     needsLayout = true
   }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    colorFeed.follow(self, app: app)
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
     // The column: 150 pt + 10 pt in on every side; 8 pt to the settings.
     let sideWidth: CGFloat = 150 + 20
     side.frame = CGRect(x: 0, y: 0, width: sideWidth, height: bounds.height)
-    side.layer?.backgroundColor = app.palette.background.highlighted(.low).opacity(0.5).cgColor(in: appearance)
+    side.layer?.backgroundColor = colorFeed.colors.background.highlighted(.low).opacity(0.5).cgColor(in: appearance)
     var y: CGFloat = 10
     let rowHeight: CGFloat = 15 + 20 + 4
     if showsTitle {
@@ -249,6 +256,7 @@ final class TwinPreferencesListModal: NSView {
   private let app: AppState
   private let list: TwinSitePreferencesList
   private let outline = TwinStillShapeLayer()
+  private let colorFeed = TwinPaletteFeed()
 
   init(sites: SitePreferencesHost, env: CommandEnvironment, app: AppState) {
     self.app = app
@@ -273,10 +281,15 @@ final class TwinPreferencesListModal: NSView {
 
   override var fittingSize: NSSize { NSSize(width: 548, height: ceil(list.fittingHeight(width: 548))) }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    colorFeed.follow(self, app: app)
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
+    layer?.backgroundColor = colorFeed.colors.background.cgColor(in: appearance)
     list.frame = bounds
     outline.frame = bounds
     outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: Self.cornerRadius - 0.5)
@@ -297,6 +310,8 @@ final class TwinSitePreferenceRow: NSView {
   private let label = TwinLabel(labelWithString: "")
   private var hovering = false
   private var tracking: NSTrackingArea?
+  private let colorFeed = TwinPaletteFeed()
+  /// `.dewToolTipReveal(name, side: .trailing)`: the whole name while it's cut off; made on the first hover.
   private var nameTip: TwinToolTip?
 
   init(app: AppState, host: String, selected: Bool, select: @escaping () -> Void) {
@@ -318,7 +333,6 @@ final class TwinSitePreferenceRow: NSView {
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
     setAccessibilityLabel(label.stringValue)
-    nameTip = TwinToolTip.reveal(on: label, app: app, text: { [name = label.stringValue] in name }, font: { TwinSettings.titleFont }, side: .trailing)
   }
 
   @available(*, unavailable)
@@ -332,7 +346,7 @@ final class TwinSitePreferenceRow: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let box = bounds.insetBy(dx: 0, dy: 2)
     fill.frame = box
-    fill.backgroundColor = app.palette.accent.opacity(selected ? 0.16 : hovering ? 0.08 : 0).cgColor(in: appearance)
+    fill.backgroundColor = colorFeed.colors.accent.opacity(selected ? 0.16 : hovering ? 0.08 : 0).cgColor(in: appearance)
     let spec: IconSpec = !host.isEmpty ? URL(string: "https://\(host)").map { .favicon(page: $0, fallback: "globe") } ?? .symbol("globe") : .symbol("globe")
     if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 13, size: 15, height: 15), cache: app.commandSystem?.imageCache, offline: false,
                                       appearance: appearance, scale: scale) {
@@ -354,7 +368,22 @@ final class TwinSitePreferenceRow: NSView {
     tracking = area
   }
 
-  override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    colorFeed.follow(self, app: app)
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    hovering = true
+    needsLayout = true
+    guard nameTip == nil else { return }
+    nameTip = TwinToolTip.reveal(on: label, app: app, text: { [weak self] in self?.label.stringValue ?? "" },
+                                 font: { [weak self] in self?.label.font }, side: .trailing)
+    // Made on this hover: when the pointer came in over the name, the tip hears this entry too (its own tracking
+    // started with the pointer already inside).
+    if label.bounds.contains(label.convert(event.locationInWindow, from: nil)) { nameTip?.mouseEntered(with: event) }
+  }
+
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
   override func mouseDown(with event: NSEvent) {}
   override func mouseUp(with event: NSEvent) {
@@ -444,13 +473,19 @@ final class TwinSitePreferencesView: NSView {
       }
     }, changed: { [weak self] _ in self?.changed() })
     build()
+    canReset = editor.canReset
   }
+
+  /// Whether Reset can reset, as last read (the editor is `@Observable`: layout reads this).
+  private var canReset = false
 
   /// The site menu's tweak library (only with a page to point at).
   private var tweakLibrary: BrowserLibrary? { tabID == nil ? nil : env.context.tweakLibrary }
 
   /// A new or gone tweak builds the rows again; anything else refreshes the values.
   private func changed() {
+    canReset = editor.canReset
+    needsLayout = true
     let ids = tweakLibrary.flatMap { library in editor.host.map { library.pageTweaks(forHost: $0).map(\.id) } } ?? []
     guard ids != shownTweaks, !editor.isPrivate else { refresh(); return }
     for item in items {
@@ -722,9 +757,9 @@ final class TwinSitePreferencesView: NSView {
     resetLabel.frame = CGRect(x: 8, y: 2, width: rl.width, height: rl.height)
     resetLabel.textColor = .secondaryLabelColor
     reset.color = NSColor.secondaryLabelColor.opacity(0.3)
-    reset.hoveredColor = (editor.canReset ? NSColor.mildDanger : NSColor.secondaryLabelColor).opacity(0.2)
-    reset.alphaValue = editor.canReset ? 1 : 0.5
-    reset.isEnabled = editor.canReset
+    reset.hoveredColor = (canReset ? NSColor.mildDanger : NSColor.secondaryLabelColor).opacity(0.2)
+    reset.alphaValue = canReset ? 1 : 0.5
+    reset.isEnabled = canReset
     title.textColor = .labelColor
     let ts = title.intrinsicContentSize
     title.frame = CGRect(x: x - 2, y: y, width: min(ts.width, max(0, reset.frame.minX - 6 - x + 4)), height: ts.height)

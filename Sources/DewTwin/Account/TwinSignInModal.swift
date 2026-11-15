@@ -101,10 +101,12 @@ final class TwinSignInModal: TwinG3Modal {
     // `onAppear`.
     if case .failed = account?.signInStep { account?.resetSignIn() }
     observation = TwinObservation(read: { [weak self] in _ = self?.stateKey() }, changed: { [weak self] _ in self?.rebuild() })
-    paletteObservation = TwinObservation(read: { [weak self] in
-      _ = self?.app.palette.accent
-      _ = self?.app.palette.background
-    }, changed: { [weak self] _ in if let self { TwinSignInModal.relayout(self) } })
+    colors = TwinSettingsChoiceColors(app: app)
+    paletteObservation = TwinObservation(value: { [weak self] in TwinSettingsChoiceColors(app: self?.app) }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.colors = TwinSettingsChoiceColors(app: self.app)
+      TwinSignInModal.relayout(self, colors: self.colors)
+    })
     rebuild()
   }
 
@@ -113,9 +115,13 @@ final class TwinSignInModal: TwinG3Modal {
 
   override var isFlipped: Bool { true }
 
-  private static func relayout(_ view: NSView) {
+  /// The palette as last read (the buttons and the accent icons draw in it; layout reads no `@Observable` palette).
+  private(set) var colors = TwinSettingsChoiceColors()
+
+  private static func relayout(_ view: NSView, colors: TwinSettingsChoiceColors) {
+    (view as? TwinSignInModalButton)?.colors = colors
     view.needsLayout = true
-    for sub in view.subviews { relayout(sub) }
+    for sub in view.subviews { relayout(sub, colors: colors) }
   }
 
   // MARK: In a window
@@ -288,7 +294,7 @@ final class TwinSignInModal: TwinG3Modal {
     TwinSignInModalIcon(symbol: symbol, pointSize: size, color: color)
   }
 
-  private var accent: @MainActor () -> NSColor { { [app] in app.palette.accent } }
+  private var accent: @MainActor () -> NSColor { { [weak self] in self?.colors.accent ?? .controlAccentColor } }
 
   // MARK: Welcome
 
@@ -650,7 +656,7 @@ final class TwinSignInModal: TwinG3Modal {
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    TwinSignInModal.relayout(self)
+    TwinSignInModal.relayout(self, colors: colors)
   }
 
   /// SwiftUI's text styles on macOS (title2 17, title3 15, body 13, callout 12, caption 10).
@@ -973,11 +979,15 @@ private final class TwinSignInModalButton: NSView, TwinSignInModalPiece {
     }
   }
 
+  /// The palette its colours come from, as the modal last read it.
+  var colors: TwinSettingsChoiceColors
+
   init(app: AppState, role: ActionButtonRole, title: String, symbol: String? = nil, action: @escaping () -> Void) {
     self.app = app
     self.role = role
     self.symbol = symbol
     self.action = action
+    colors = TwinSettingsChoiceColors(app: app)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 8
@@ -1019,7 +1029,7 @@ private final class TwinSignInModalButton: NSView, TwinSignInModalPiece {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let c = TwinActionColors.colors(for: role, background: app.palette.background, accent: app.palette.accent)
+    let c = TwinActionColors.colors(for: role, background: colors.background, accent: colors.accent)
     let hovered = hovering && isEnabledButton
     // `currentColor(pressed:hovered:)`.
     let fill = pressed ? c.hovered.highlighted(.low) : hovered ? c.hovered : c.fill

@@ -339,10 +339,14 @@ final class TwinSelectableRow: NSView, TwinListRow {
   private let toggle: () -> Void
   private var hovering = false
   private var tracking: NSTrackingArea?
+  /// The accent the row was made in (made inside the page's build, so an accent change makes it again): layout reads
+  /// this, not the palette.
+  private let accent: NSColor
 
   init(app: AppState, icon: IconSpec, title: String, subtitle: String, selected: Bool, id: String?, hoverEnabled: @escaping () -> Bool,
        toggle: @escaping () -> Void) {
     self.app = app
+    accent = app.palette.accent
     iconSpec = icon
     self.selected = selected
     self.hoverEnabled = hoverEnabled
@@ -387,7 +391,7 @@ final class TwinSelectableRow: NSView, TwinListRow {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    layer?.backgroundColor = app.palette.accent.opacity(selected ? 0.12 : hovering ? 0.06 : 0).cgColor(in: appearance)
+    layer?.backgroundColor = accent.opacity(selected ? 0.12 : hovering ? 0.06 : 0).cgColor(in: appearance)
     if let drawn = TwinIconGlyph.draw(iconSpec, .init(color: nil, fontSize: 13, size: 17, height: 17), cache: app.commandSystem?.imageCache,
                                       offline: false, appearance: appearance, scale: scale) {
       icon.contents = drawn.image
@@ -396,7 +400,7 @@ final class TwinSelectableRow: NSView, TwinListRow {
     }
     var end = bounds.width - 14
     check.isHidden = !selected
-    if selected, let c = TwinSymbols.image("checkmark", pointSize: 13, color: app.palette.accent, appearance: appearance, scale: scale) {
+    if selected, let c = TwinSymbols.image("checkmark", pointSize: 13, color: accent, appearance: appearance, scale: scale) {
       check.contents = c.image
       check.contentsScale = c.scale
       check.frame = CGRect(x: end - c.size.width, y: (bounds.height - c.size.height) / 2, width: c.size.width, height: c.size.height)
@@ -470,6 +474,9 @@ final class TwinSettingsMenuButton: NSView, NSPopoverDelegate {
   private var popover: NSPopover?
   /// The popover is open (the rows under it don't light up).
   var isPresented: Bool { popover != nil }
+  /// The palette it's drawn in, read through `colorsObservation` while it's in a window (layout reads only this).
+  private var colors = TwinSettingsChoiceColors()
+  private var colorsObservation: TwinObservation?
 
   var model = Model(title: "", hasChoices: false, id: "", cells: []) {
     didSet {
@@ -511,12 +518,26 @@ final class TwinSettingsMenuButton: NSView, NSPopoverDelegate {
     NSSize(width: 10 + label.intrinsicContentSize.width - 4 + 5 + (glyph?.size.width ?? 0) + 10, height: 32)
   }
 
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    colorsObservation?.cancel()
+    colorsObservation = nil
+    guard window != nil else { return }
+    let read: @MainActor @Sendable () -> TwinSettingsChoiceColors = { [weak self] in TwinSettingsChoiceColors(app: self?.app) }
+    colors = read()
+    needsLayout = true
+    colorsObservation = TwinObservation(value: read, changed: { [weak self] _ in
+      self?.colors = read()
+      self?.needsLayout = true
+    })
+  }
+
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = app.palette.background.highlighted(.low).cgColor(in: appearance)
+    layer?.backgroundColor = colors.background.highlighted(.low).cgColor(in: appearance)
     hover.frame = bounds
-    hover.backgroundColor = app.palette.accent.opacity(hovering ? 0.1 : 0).cgColor(in: appearance)
+    hover.backgroundColor = colors.accent.opacity(hovering ? 0.1 : 0).cgColor(in: appearance)
     label.textColor = .secondaryLabelColor
     let ls = label.intrinsicContentSize
     label.frame = CGRect(x: 10 - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
@@ -748,6 +769,9 @@ final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
   private var hovering = false
   private var tracking: NSTrackingArea?
   private var popover: NSPopover?
+  /// The accent the row was made in (made inside the page's build, so an accent change makes it again): layout reads
+  /// this, not the palette.
+  private let accent: NSColor
 
   init(app: AppState, tweak: Tweak, subtitle: String, allOff: Bool, selected: Bool, hoverEnabled: @escaping () -> Bool, toggle: @escaping () -> Void,
        showsOn: Bool, setOn: @escaping (Bool) -> Void, restore: @escaping (Int) -> Void) {
@@ -757,6 +781,7 @@ final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
     self.hoverEnabled = hoverEnabled
     self.toggle = toggle
     self.restore = restore
+    accent = app.palette.accent
     super.init(frame: .zero)
     wantsLayer = true
     alphaValue = allOff || !tweak.isOn ? 0.75 : 1
@@ -779,7 +804,7 @@ final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
     toggleSwitch.controlSize = .small
     toggleSwitch.state = showsOn ? .on : .off
     toggleSwitch.isEnabled = tweak.recipe.knownKind != nil
-    TwinAccent.apply(allOff ? .secondaryLabelColor : app.palette.accent, to: toggleSwitch)  // `.tint(allOff ? .secondary : theme.accent)`
+    TwinAccent.apply(allOff ? .secondaryLabelColor : accent, to: toggleSwitch)  // `.tint(allOff ? .secondary : theme.accent)`
     let target = TwinSettingsRowView.ActionTarget { [weak toggleSwitch] in setOn(toggleSwitch?.state == .on) }
     toggleSwitch.target = target
     toggleSwitch.action = #selector(TwinSettingsRowView.ActionTarget.run)
@@ -796,6 +821,17 @@ final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
     }
     setAccessibilityIdentifier("preferences.row.\(id)")
     E2EViewFramesTwin.tag(self, "preferences.row.\(id)")
+    // The versions button (`.accessibilityLabel("Versions")`, `preferences.versions.<id>`): there from the start, so a
+    // test and VoiceOver find it; its clicks still reach the row, which opens the versions.
+    if !tweak.versions.isEmpty {
+      versionsHost.setAccessibilityElement(true)
+      versionsHost.setAccessibilityRole(.button)
+      versionsHost.setAccessibilityLabel("Versions")
+      versionsHost.setAccessibilityIdentifier("preferences.versions.\(id)")
+      E2EViewFramesTwin.tag(versionsHost, "preferences.versions.\(id)")
+      versionsHost.press = { [weak self] in self?.showVersions() }
+      addSubview(versionsHost)
+    }
   }
 
   @available(*, unavailable)
@@ -822,7 +858,7 @@ final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    layer?.backgroundColor = app.palette.accent.opacity(selected ? 0.12 : hovering ? 0.06 : 0).cgColor(in: appearance)
+    layer?.backgroundColor = accent.opacity(selected ? 0.12 : hovering ? 0.06 : 0).cgColor(in: appearance)
     let sw = toggleSwitch.intrinsicContentSize
     toggleSwitch.frame = CGRect(x: bounds.width - 14 - sw.width, y: (bounds.height - sw.height) / 2, width: sw.width, height: sw.height)
     var end = toggleSwitch.frame.minX - 8
@@ -831,16 +867,13 @@ final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
       versions.contents = g.image
       versions.contentsScale = g.scale
       versions.frame = CGRect(x: r.midX - g.size.width / 2, y: r.midY - g.size.height / 2, width: g.size.width, height: g.size.height)
-      if versionsHost.superview == nil {
-        addSubview(versionsHost)
-        versionsTip = TwinToolTip(on: versionsHost, app: app) { [DewToolTip("Versions")] }
-      }
+      if versionsTip == nil { versionsTip = TwinToolTip(on: versionsHost, app: app) { [DewToolTip("Versions")] } }
       versionsHost.frame = r
       end = r.minX - 8
     }
     nameRect = CGRect(x: 14, y: 7, width: max(0, end - 14), height: max(0, bounds.height - 14))
     check.isHidden = !selected
-    if selected, let c = TwinSymbols.image("checkmark", pointSize: 13, color: app.palette.accent, appearance: appearance, scale: scale) {
+    if selected, let c = TwinSymbols.image("checkmark", pointSize: 13, color: accent, appearance: appearance, scale: scale) {
       check.contents = c.image
       check.contentsScale = c.scale
       check.frame = CGRect(x: end - c.size.width, y: (bounds.height - c.size.height) / 2, width: c.size.width, height: c.size.height)

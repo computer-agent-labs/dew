@@ -20,7 +20,8 @@ enum TwinAccountPreferences {
         groups.append(TwinSettings.Group(title: nil, footer: account.signedOutReason, rows: [
           TwinSettings.Row(title: "Sign in to Dew",
                            subtitle: "Sync your workspaces and pages across your Macs, and use Dew Agent. Your pages on this Mac stay as they are.",
-                           control: .button(title: "Sign in", prominent: true, id: "account.signIn") { env.modals.present(.signIn) }),
+                           control: .button(title: "Sign in", prominent: true, id: "account.signIn") { env.modals.present(.signIn) },
+                           controlFrameID: "account.signIn"),
         ]))
         if let sync = backend.sync { groups.append(syncGroup(sync, signedIn: account.isSignedIn, app: app)) }
       }
@@ -35,17 +36,16 @@ enum TwinAccountPreferences {
 
   private static func signedIn(_ profile: DewAccount.Profile, account: DewAccount, backend: DewBackend, env: CommandEnvironment,
                                app: AppState) -> [TwinSettings.Group] {
+    let profileRow = TwinAccountProfileRow(app: app, profile: profile) { confirmLogOut(account, env: env) }
     var groups = [TwinSettings.Group(title: nil, footer: nil, rows: [
-      TwinSettings.Row(title: profile.name, custom: { _ in
-        (TwinAccountProfileRow(app: app, profile: profile) { confirmLogOut(account, env: env) }, 60)
-      }),
+      TwinSettings.Row(title: profile.name, custom: { _ in (profileRow, 60) }),
     ])]
     if SigmaOSOffer.hasSomethingToBringOver(backend) {
       groups.append(TwinSettings.Group(title: nil, footer: nil, rows: [
         TwinSettings.Row(title: "Bring over your SigmaOS data", subtitle: SigmaOSOffer.message(backend),
                          control: .button(title: "Bring over", prominent: false, id: "account.importSigmaOS") {
                            Task { await backend.bringOverSigmaOS() }
-                         }),
+                         }, controlFrameID: "account.importSigmaOS"),
       ]))
     }
     // Only after an error, so an hourly check-in doesn't resize the tab; a retry shows its progress in the same row.
@@ -71,10 +71,9 @@ enum TwinAccountPreferences {
   // MARK: Sync
 
   private static func syncGroup(_ sync: SyncService, signedIn: Bool, app: AppState) -> TwinSettings.Group {
-    var rows = [TwinSettings.Row(title: "Sync", custom: { width in
-      let grid = TwinAutoSyncGrid(app: app, selection: sync.autoSync, idPrefix: "preferences.sync.tile") { sync.setAutoSync($0, showNotification: false) }
-      return (grid, grid.height(width: width))
-    })]
+    // Made once per build, not on each call of the row's size closure.
+    let grid = TwinAutoSyncGrid(app: app, selection: sync.autoSync, idPrefix: "preferences.sync.tile") { sync.setAutoSync($0, showNotification: false) }
+    var rows = [TwinSettings.Row(title: "Sync", custom: { width in (grid, grid.height(width: width)) })]
     if signedIn {
       let title: String
       if sync.status.isSyncing {
@@ -152,8 +151,11 @@ final class TwinAccountProfileRow: NSView {
     let size: CGFloat = 40
     avatar.frame = CGRect(x: 14, y: (bounds.height - size) / 2, width: size, height: size)
     if let url = profile.profileURL, let image = TwinAvatarImages.cached(url) {
+      // The picture fills the circle (a first layout before it came drew the letter, unclipped).
       avatar.contents = image
       avatar.contentsScale = scale
+      avatar.contentsGravity = .resizeAspectFill
+      avatar.masksToBounds = true
     } else if let letter = TwinSymbols.image(profile.initialSymbol, pointSize: size, weight: .regular,
                                              color: Self.tint(for: profile.email), appearance: appearance, scale: scale) {
       // The letter keeps its own size, centred in the 40 pt frame (unclipped).
@@ -413,6 +415,9 @@ final class TwinAutoSyncGrid: NSView {
     private let text = TwinWrapLabel(wrappingLabelWithString: "")
     private var hovering = false
     private var tracking: NSTrackingArea?
+    /// The background and accent, read while in a window (layout reads only these): the auto-sync modal's tiles had
+    /// nothing observing the palette.
+    private let colorFeed = TwinPaletteFeed()
 
     init(app: AppState, icon: Icon, title: String, text: String, selected: Bool, action: (() -> Void)?) {
       self.app = app
@@ -439,7 +444,8 @@ final class TwinAutoSyncGrid: NSView {
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
       setAccessibilityLabel(title)
-      if selected { setAccessibilityValue("selected") }
+      // `.accessibilityAddTraits(.isSelected)`.
+      setAccessibilitySelected(selected)
       TwinPointer.button(self) { [weak self] in self?.action != nil }
     }
 
@@ -447,6 +453,11 @@ final class TwinAutoSyncGrid: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      colorFeed.follow(self, app: app)
+    }
 
     func height(width: CGFloat) -> CGFloat {
       let inner = NSSize(width: width - 20 + 4, height: .greatestFiniteMagnitude)
@@ -459,9 +470,9 @@ final class TwinAutoSyncGrid: NSView {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      layer?.backgroundColor = app.palette.background.opacity(0.7).cgColor(in: appearance)
+      layer?.backgroundColor = colorFeed.colors.background.opacity(0.7).cgColor(in: appearance)
       tint.frame = bounds
-      tint.backgroundColor = app.palette.accent.opacity(selected ? 0.4 : hovering ? 0.2 : 0).cgColor(in: appearance)
+      tint.backgroundColor = colorFeed.colors.accent.opacity(selected ? 0.4 : hovering ? 0.2 : 0).cgColor(in: appearance)
       // The icon at its own size, centred in a 28 pt line.
       var image: CGImage?
       var size = CGSize.zero
@@ -510,32 +521,14 @@ final class TwinAutoSyncGrid: NSView {
 }
 
 extension TwinSettings.Row {
-  /// This row as `TwinSettingsRowView` draws it, made here so its view carries the id today's row has: `.e2eFrame(frame)`
-  /// on the row, `.accessibilityIdentifier(accessibility)` on it, and `controlFrame` on its button (`Sync now`'s
-  /// `.e2eFrame`). The same row, the same height; it's a hand-made row to the page, so the page builds it again on a
-  /// change (as it does already for its other hand-made rows).
-  @MainActor
+  /// This row with the ids today's row has: `.e2eFrame(frame)` on the row, `.accessibilityIdentifier(accessibility)` on
+  /// it, and `controlFrame` on its button (`Sync now`'s `.e2eFrame`). The kit's own row carries them, so the row stays
+  /// the group's: a value change refreshes it in place (its switch slides) instead of building the page again.
   func tagged(app: AppState, frame: String? = nil, accessibility: String? = nil, controlFrame: String? = nil) -> TwinSettings.Row {
-    var inner = self
-    inner.indent = 0
-    weak var made: TwinSettingsRowView?
-    let view = TwinSettingsRowView(app: app, row: inner) {
-      // A click in it builds the page again, as a row the group made does.
-      var up: NSView? = made
-      while let v = up, !(v is TwinSettingsPage) { up = v.superview }
-      (up as? TwinSettingsPage)?.reload()
-    }
-    made = view
-    if let frame { E2EViewFramesTwin.tag(view, frame) }
-    if let accessibility {
-      view.setAccessibilityElement(true)
-      view.setAccessibilityRole(.group)
-      view.setAccessibilityLabel(title)
-      view.setAccessibilityIdentifier(accessibility)
-    }
-    if let controlFrame, let button = view.subviews.first(where: { $0 is TwinStandardButton }) {
-      E2EViewFramesTwin.tag(button, controlFrame)
-    }
-    return TwinSettings.Row(title: title, subtitle: subtitle, custom: { width in (view, view.height(width: width)) }, indent: indent)
+    var row = self
+    if let frame { row.frameID = frame }
+    if let accessibility { row.accessibilityID = accessibility }
+    if let controlFrame { row.controlFrameID = controlFrame }
+    return row
   }
 }

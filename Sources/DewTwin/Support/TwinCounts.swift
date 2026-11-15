@@ -95,6 +95,10 @@ enum TwinCounts {
     case is TwinExtensionsManager: "ExtManager"
     case is TwinUnpackedExtensionsPage: "Unpacked"
     case is TwinPasswordsPage: "Passwords"
+    case is TwinPreferences: "Settings"
+    case is TwinSettingsPage: "SettingsPage"
+    case is TwinSignInCard: "SignInCard"
+    case is TwinSignInModal: "SignInModal"
     default: nil
     }
   }

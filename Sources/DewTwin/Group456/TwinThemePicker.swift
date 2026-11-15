@@ -229,6 +229,14 @@ final class TwinThemePickerView: NSView {
   private let wave: TwinIntensityWave
   private let knob: TwinGrainKnob
   private var observation: TwinObservation?
+  /// The theme as the picker last read it (or last set it): its parts read this through `theme()`, so their layout reads
+  /// no `@Observable` preferences (port rule 1).
+  private let shown: Shown
+
+  final class Shown {
+    var theme: CustomTheme
+    init(_ theme: CustomTheme) { self.theme = theme }
+  }
 
   static let width: CGFloat = 300
   static let canvasSize = CGSize(width: 272, height: 272)
@@ -237,8 +245,14 @@ final class TwinThemePickerView: NSView {
 
   init(app: AppState) {
     self.app = app
-    let theme: () -> CustomTheme = { [weak app] in app?.preferences.customTheme ?? .default }
-    let set: (CustomTheme) -> Void = { [weak app] in app?.customTheme = $0 }
+    let shown = Shown(app.preferences.customTheme)
+    self.shown = shown
+    let theme: () -> CustomTheme = { shown.theme }
+    // Taken at once (a part that sets and reads again in one event sees its own change), then as the app has it.
+    let set: (CustomTheme) -> Void = { [weak app] in
+      shown.theme = $0
+      app?.customTheme = $0
+    }
     appearanceSwitch = TwinAppearanceSwitch(app: app, theme: theme, set: set)
     canvas = Canvas(app: app, theme: theme, set: set)
     presets = Presets(app: app, theme: theme, set: set)
@@ -252,10 +266,11 @@ final class TwinThemePickerView: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
     setAccessibilityIdentifier("themePicker")
-    observation = TwinObservation(read: { [weak self] in
+    observation = TwinObservation(value: { [weak app] in app?.preferences.customTheme ?? .default }, changed: { [weak self] _ in
       guard let self else { return }
-      _ = self.app.preferences.customTheme
-    }, changed: { [weak self] _ in self?.refresh() })
+      self.shown.theme = self.app.preferences.customTheme
+      self.refresh()
+    })
     reset()
   }
 
@@ -271,14 +286,15 @@ final class TwinThemePickerView: NSView {
 
   /// A fresh picker (today's is made each time it shows): the preset page the theme is on, nothing dragged.
   func reset() {
-    presets.page = CustomTheme.presetPage(for: app.preferences.customTheme)
+    shown.theme = app.preferences.customTheme
+    presets.page = CustomTheme.presetPage(for: shown.theme)
     canvas.endDrag()
     refresh()
   }
 
   private func refresh() {
     let dark = ColorMath.isDark(effectiveAppearance)
-    let theme = app.preferences.customTheme
+    let theme = shown.theme
     // The main dot's accent, or the ink when it's near grey.
     let ink = theme.accent(dark: dark).map { NSColor.theme($0) } ?? NSColor.labelColor.opacity(0.75)
     wave.accent = ink

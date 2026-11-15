@@ -892,15 +892,46 @@ final class TwinSignInIntro: NSObject {
   }
 
   /// Reduce Motion: the card fades in once shown; `done` once it's in.
+  ///
+  /// In Core Animation (the twin has no `.animator()`): the window goes to full alpha at once and everything it draws,
+  /// its frame view (the traffic lights too) and so the content, fades in on that view's layer. WindowServer draws the
+  /// shadow from the window, not the layer, so it's off while the card fades and comes back once it's in (it would
+  /// otherwise sit round a card still clear).
   private static func fadeIn(_ window: NSWindow, done: @escaping @MainActor () -> Void) {
-    window.alphaValue = 0
+    guard let view = window.contentView?.superview ?? window.contentView else {
+      window.alphaValue = 1
+      DispatchQueue.main.async { done() }
+      return
+    }
+    if view.layer == nil { view.wantsLayer = true }
+    let shadow = window.hasShadow
+    window.hasShadow = false
+    view.alphaValue = 0
+    window.alphaValue = 1
     DispatchQueue.main.async {
-      NSAnimationContext.runAnimationGroup { context in
-        context.duration = FirstLaunchIntro.fadeDuration
-        window.animator().alphaValue = 1
-      } completionHandler: {
-        MainActor.assumeIsolated { done() }
+      guard let layer = view.layer else {
+        view.alphaValue = 1
+        window.hasShadow = shadow
+        done()
+        return
       }
+      CATransaction.begin()
+      CATransaction.setCompletionBlock {
+        MainActor.assumeIsolated {
+          window.hasShadow = shadow
+          window.invalidateShadow()
+          done()
+        }
+      }
+      let fade = CABasicAnimation(keyPath: "opacity")
+      fade.fromValue = 0
+      fade.toValue = 1
+      fade.duration = FirstLaunchIntro.fadeDuration
+      // `NSAnimationContext`'s default timing.
+      fade.timingFunction = CAMediaTimingFunction(name: .default)
+      layer.add(fade, forKey: "twin.signInIntro.fadeIn")
+      view.alphaValue = 1
+      CATransaction.commit()
     }
   }
 

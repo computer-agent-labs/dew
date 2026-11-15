@@ -126,22 +126,30 @@ final class TwinThemePickerRow: NSView, TwinListRow {
     }
     // Started here, not in `init`, so a page building its rows doesn't take these reads as its own.
     guard observation == nil else { return }
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      self.current = self.selection.get()
-      _ = self.app.palette.accent
-      _ = self.app.palette.background
-      if self.thumbnail == nil { _ = self.app.palette.customTheme }
-    }, changed: { [weak self] _ in self?.apply() })
+    observation = TwinObservation(value: { [weak self] in self?.read() ?? Shown(look: nil, colors: .init(), custom: .default) },
+                                  changed: { [weak self] _ in self?.apply() })
     apply()
   }
 
+  /// What the cards show: the theme picked, the palette they're drawn in, and Custom's colours for its swatch.
+  private struct Shown: Equatable {
+    var look: ColorSchemeSetting?
+    var colors: TwinSettingsChoiceColors
+    var custom: CustomTheme
+  }
+
+  private func read() -> Shown {
+    Shown(look: selection.get(), colors: TwinSettingsChoiceColors(app: app), custom: thumbnail == nil ? app.palette.customTheme : .default)
+  }
+
   private func apply() {
+    let shown = read()
+    current = shown.look
     for entry in tiles {
       entry.tile.on = entry.look == current
-      entry.tile.needsLayout = true
+      entry.tile.colors = shown.colors
     }
-    for swatch in fallbacks { swatch.needsLayout = true }
+    for swatch in fallbacks { swatch.show(accent: shown.colors.accent, custom: shown.custom) }
   }
 }
 
@@ -227,13 +235,12 @@ final class TwinAppIconPickerRow: NSView, TwinListRow {
       return
     }
     guard observation == nil else { return }
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.app.palette.accent
-      _ = self.app.palette.background
-    }, changed: { [weak self] _ in
-      for entry in self?.tiles ?? [] { entry.tile.needsLayout = true }
+    let colors: @MainActor @Sendable () -> TwinSettingsChoiceColors = { [weak self] in TwinSettingsChoiceColors(app: self?.app) }
+    observation = TwinObservation(value: colors, changed: { [weak self] _ in
+      let now = colors()
+      for entry in self?.tiles ?? [] { entry.tile.colors = now }
     })
+    for entry in tiles { entry.tile.colors = colors() }
   }
 }
 
@@ -291,6 +298,46 @@ final class TwinSettingsRowText: NSView {
   }
 }
 
+/// The palette a choice card is drawn in (`CommandTheme(palette)`): its row reads it through a value observation and
+/// hands it down, so the cards' layout reads only what they were given.
+struct TwinSettingsChoiceColors: Equatable {
+  var accent: NSColor
+  var background: NSColor
+
+  /// Before its row has read the palette.
+  init() {
+    accent = .controlAccentColor
+    background = .windowBackgroundColor
+  }
+
+  @MainActor init(app: AppState?) {
+    accent = app?.palette.accent ?? .controlAccentColor
+    background = app?.palette.background ?? .windowBackgroundColor
+  }
+}
+
+/// The palette's colours for a view's layout while it's in a window (port rule 1: no `@Observable` read in layout): a
+/// value observation keeps `colors` and marks the view for layout when they change. Call `follow` from the view's
+/// `viewDidMoveToWindow`.
+@MainActor
+final class TwinPaletteFeed {
+  private(set) var colors = TwinSettingsChoiceColors()
+  private var observation: TwinObservation?
+
+  func follow(_ view: NSView, app: AppState?) {
+    observation?.cancel()
+    observation = nil
+    guard view.window != nil else { return }
+    let read: @MainActor @Sendable () -> TwinSettingsChoiceColors = { [weak app] in TwinSettingsChoiceColors(app: app) }
+    colors = read()
+    view.needsLayout = true
+    observation = TwinObservation(value: read, changed: { [weak self, weak view] _ in
+      self?.colors = read()
+      view?.needsLayout = true
+    })
+  }
+}
+
 /// One card to pick in a row of them (ThemePickerRow's and AppIconPickerRow's `Button { … } label: { tile(…) }`,
 /// `.buttonStyle(.plain)`, with `settingsChoiceTile(on:hovered:)`): 9 pt in, the picture (117 pt wide) at the top, 2 pt
 /// under it an 18 pt line 5 pt down with the name (13 pt semibold, one line) and, when picked, the check on the right,
@@ -317,6 +364,14 @@ final class TwinSettingsChoiceTile: NSView {
   private let action: () -> Void
   private var hovered = false { didSet { if hovered != oldValue { needsLayout = true } } }
   private var tracking: NSTrackingArea?
+  /// The palette it's drawn in, as its row last read it.
+  var colors = TwinSettingsChoiceColors() {
+    didSet {
+      guard colors != oldValue else { return }
+      check.colors = colors
+      needsLayout = true
+    }
+  }
 
   init(app: AppState, picture: NSView, pictureHeight: CGFloat, title: String, detail: String, action: @escaping () -> Void) {
     self.app = app
@@ -356,7 +411,7 @@ final class TwinSettingsChoiceTile: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
-    background.update(bounds: bounds, on: on, hovered: hovered, dark: dark, accent: app.palette.accent, appearance: appearance)
+    background.update(bounds: bounds, on: on, hovered: hovered, dark: dark, accent: colors.accent, appearance: appearance)
     let pad = TwinThemePickerRow.tilePadding
     let inner = max(0, bounds.width - 2 * pad)
     picture.frame = CGRect(x: pad, y: pad, width: inner, height: pictureHeight)
@@ -470,6 +525,8 @@ final class TwinSettingsChoiceCheck: NSView {
   private let app: AppState
   private let disc = TwinSetupLayers.quiet(TwinStillShapeLayer())
   private let glyph = TwinSetupLayers.quiet(TwinStillLayer())
+  /// The accent disc and the background-coloured tick, as the card last had them.
+  var colors = TwinSettingsChoiceColors() { didSet { if colors != oldValue { needsLayout = true } } }
 
   init(app: AppState) {
     self.app = app
@@ -491,8 +548,8 @@ final class TwinSettingsChoiceCheck: NSView {
     let scale = window?.backingScaleFactor ?? 2
     disc.frame = bounds
     disc.path = CGPath(ellipseIn: bounds, transform: nil)
-    disc.fillColor = app.palette.accent.cgColor(in: appearance)
-    if let image = TwinSymbols.image("checkmark", pointSize: 8, weight: .heavy, color: app.palette.background, appearance: appearance, scale: scale) {
+    disc.fillColor = colors.accent.cgColor(in: appearance)
+    if let image = TwinSymbols.image("checkmark", pointSize: 8, weight: .heavy, color: colors.background, appearance: appearance, scale: scale) {
       glyph.contents = image.image
       glyph.contentsScale = image.scale
       glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2,
@@ -522,6 +579,16 @@ final class TwinLookSwatch: NSView {
   private let grain = TwinSetupLayers.quiet(TwinStillLayer())
   private let edge = TwinSetupLayers.quiet(TwinStillShapeLayer())
   private var grainSize: CGSize = .zero
+  /// Magic's accent and Custom's colours, as its row last read them.
+  private var accent: NSColor = .controlAccentColor
+  private var custom: CustomTheme = .default
+
+  func show(accent: NSColor, custom: CustomTheme) {
+    guard accent != self.accent || custom != self.custom else { return }
+    self.accent = accent
+    self.custom = custom
+    needsLayout = true
+  }
 
   static let light = NSColor(srgbRed: 0.95, green: 0.95, blue: 0.94, alpha: 1)
   static let dark = NSColor(srgbRed: 0.13, green: 0.14, blue: 0.15, alpha: 1)
@@ -571,11 +638,11 @@ final class TwinLookSwatch: NSView {
     case .dark:
       left.backgroundColor = Self.dark.cgColor
     case .magic:
-      left.backgroundColor = app.palette.accent.opacity(0.35).cgColor(in: appearance)
+      left.backgroundColor = accent.opacity(0.35).cgColor(in: appearance)
     case .custom:
       // `CustomThemeSwatch`: the frame's gradient (or colour), top-leading to bottom-trailing, with its grain, in the
       // theme's appearance (the window's when it's auto).
-      let theme = app.palette.customTheme
+      let theme = custom
       let dark = theme.appearance == .auto ? windowDark : theme.appearance == .dark
       let colors = (theme.frameGradient(dark: dark) ?? [theme.frameColor(dark: dark)]).map { NSColor.theme($0).cgColor }
       gradient.frame = bounds
