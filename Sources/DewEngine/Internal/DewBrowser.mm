@@ -16,6 +16,7 @@
 #include <cmath>
 #import "DewClient.h"
 #import "DewPersonInput.h"
+#import "DewPumpActivity.h"
 #import "DewScrollInput.h"
 #include "DewTopSampleBackoff.h"
 #include <libproc.h>
@@ -2236,6 +2237,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 }
 
 + (void)setGhostMovesHeld:(BOOL)held forWindow:(NSWindow*)window {
+  DewPumpNoteActivity();  // a shell motion starts or ends: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   NSHashTable<NSWindow*>* windows = GhostMovesHeldWindows();
   if (held) {
     [windows addObject:window];

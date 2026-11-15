@@ -283,6 +283,15 @@ final class PumpWindow {
       ctx.metric(p + ".after_full_then_full_share", n("afterFullThenFull") / afterFull, unit: "ratio")
       ctx.metric(p + ".after_full_waited_ms_per_s", gap.sum / wall, unit: "ms/s")
     }
+    // The bound that follows activity (DewPumpBound.h): wakes and turn time by what woke the pump, and watchdog turns by
+    // what they found (an "unexplained" one found work with neither a Chromium deadline nor a full slice before it).
+    for reason in ["source", "self", "chromiumTimer", "watchdog"] {
+      ctx.metric(p + ".wakes.\(reason)_per_s", n("wakes", reason) / wall, unit: "/s")
+      ctx.metric(p + ".wakes.\(reason)_turn_ms", n("wakeTurnMs", reason))
+    }
+    for kind in ["empty", "deadline", "continuation", "unexplained"] {
+      ctx.metric(p + ".watchdog_turns.\(kind)", n("watchdogTurns", kind), unit: "count")
+    }
     ctx.metric(p + ".commit_gap_max", commit.recentMax)
     ctx.metric(p + ".commit_gaps_over_33_per_s", atLeast(commit, 33) / wall, unit: "/s")
     ctx.metric(p + ".commit_gaps_over_16_per_s", atLeast(commit, 16.7) / wall, unit: "/s")

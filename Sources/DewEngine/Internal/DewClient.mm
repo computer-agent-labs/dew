@@ -1,4 +1,5 @@
 #import "DewClient.h"
+#import "DewPumpActivity.h"
 
 #include "include/cef_command_ids.h"
 #include "include/cef_parser.h"
@@ -528,6 +529,7 @@ bool Client::OnContentsBoundsChange(CefRefPtr<CefBrowser> browser, const CefRect
 // MARK: Load
 
 void Client::OnLoadingStateChange(CefRefPtr<CefBrowser> browser, bool isLoading, bool canGoBack, bool canGoForward) {
+  DewPumpNoteActivity();  // a load starts or stops: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   if (DewBrowser* b = Resolve(browser)) {
     [b onLoadingState:isLoading canGoBack:canGoBack canGoForward:canGoForward];
   }
