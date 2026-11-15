@@ -672,6 +672,8 @@ enum AXDumpWalker {
 
   /// The legacy action names it has, and each standard action whose modern performer its class overrides (an NSView's,
   /// an NSAccessibilityElement's or an NSObject's own default doesn't count: AppKit lists those only when overridden).
+  private static let allowedSelector = NSSelectorFromString("isAccessibilitySelectorAllowed:")
+
   static func mdActions(_ e: NSObject) -> [String] {
     var names = Set<String>()
     if e.responds(to: legacyActions) { names.formUnion(e.accessibilityActionNames().map(\.rawValue)) }
@@ -679,6 +681,12 @@ enum AXDumpWalker {
     for (name, performer) in modernActions {
       let selector = NSSelectorFromString(performer)
       guard e.responds(to: selector) else { continue }
+      // An element can refuse a performer it overrides (`isAccessibilitySelectorAllowed(_:)`): then it isn't an action.
+      if e.responds(to: allowedSelector) {
+        typealias Allowed = @convention(c) (AnyObject, Selector, Selector) -> Bool
+        let allowed = unsafeBitCast(e.method(for: allowedSelector), to: Allowed.self)
+        if !allowed(e, allowedSelector, selector) { continue }
+      }
       if class_getInstanceMethod(type(of: e), selector) != class_getInstanceMethod(base, selector) { names.insert(name) }
     }
     return names.filter { !commonActions.contains($0) }.sorted()
