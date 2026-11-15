@@ -640,7 +640,7 @@ final class TwinToolTipBubble: NSView {
     // The background: the frame's glass, or the solid frame colour and its hairline.
     let glassy = palette?.glassFrame ?? true
     if glassy, #available(macOS 26, *) {
-      let glassView = (glass as? NSGlassEffectView) ?? NSGlassEffectView()
+      let glassView = (glass as? TwinGlassView) ?? TwinGlassView()
       if glass == nil { addSubview(glassView, positioned: .below, relativeTo: nil); glass = glassView }
       glassView.frame = bubble
       glassView.cornerRadius = radius

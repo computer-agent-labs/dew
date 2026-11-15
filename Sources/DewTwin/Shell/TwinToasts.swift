@@ -413,8 +413,8 @@ final class TwinToasts: NSView {
       layer?.cornerRadius = radius
       if palette.glassFrame, #available(macOS 26, *) {
         // `Capsule().fill(background.opacity(frameGlassFillOpacity)).liquidGlass(in: Capsule())`, a 1 pt primary 5 % line.
-        let view = (glass as? NSGlassEffectView) ?? {
-          let view = NSGlassEffectView()
+        let view = (glass as? TwinGlassView) ?? {
+          let view = TwinGlassView()
           glassFill.wantsLayer = true
           view.contentView = glassFill
           addSubview(view, positioned: .below, relativeTo: label)
@@ -632,8 +632,8 @@ final class TwinToasts: NSView {
       let radius = Metrics.tabRowCornerRadius
       let dark = ColorMath.isDark(appearance)
       if onGlass, #available(macOS 26, *) {
-        let view = (self.glass as? NSGlassEffectView) ?? {
-          let view = NSGlassEffectView()
+        let view = (self.glass as? TwinGlassView) ?? {
+          let view = TwinGlassView()
           let fillView = TwinGlassFillView()
           fillView.wantsLayer = true
           view.contentView = fillView

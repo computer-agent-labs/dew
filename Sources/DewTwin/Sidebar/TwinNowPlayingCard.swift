@@ -251,8 +251,11 @@ final class TwinNowPlayingCard: NSView {
     let radius = Metrics.tabRowCornerRadius
     // `EmbossedCardBackground`: the frame's glass in the card's corners, else the applet tiles' light chip; embossed.
     if shown.glassFrame, #available(macOS 26, *) {
-      let view = (glass as? NSGlassEffectView) ?? {
-        let view = NSGlassEffectView()
+      let view = (glass as? TwinGlassView) ?? {
+        let view = TwinGlassView()
+        #if DEW_MAX_GLASS
+        view.overDesktop = true   // on the frame: clear over wallpaper glass (EmbossedCardBackground)
+        #endif
         view.contentView = glassFill
         addSubview(view, positioned: .below, relativeTo: nil)
         glass = view

@@ -13,6 +13,13 @@ final class TwinFloatingPanel: NSView {
   private let outline = TwinStillShapeLayer()
   private var observation: TwinObservation?
   var cornerRadius: CGFloat = 16 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
+  #if DEW_MAX_GLASS
+  /// The max glass twin: parked past the window's edge (`TwinSidebar.isParked`), its live glass's backdrop goes off
+  /// (today's `maxGlassParked`, `MaxGlassView.parked`).
+  var maxGlassParked = false {
+    didSet { if #available(macOS 26, *) { (glass as? TwinGlassView)?.parked = maxGlassParked } }
+  }
+  #endif
 
   init(app: AppState) {
     self.app = app
@@ -37,8 +44,11 @@ final class TwinFloatingPanel: NSView {
     let appearance = effectiveAppearance
     let palette = app.palette
     if palette.glassFrame, #available(macOS 26, *) {
-      if !(glass is NSGlassEffectView) {
-        let view = NSGlassEffectView()
+      if !(glass is TwinGlassView) {
+        let view = TwinGlassView()
+        #if DEW_MAX_GLASS
+        view.parked = maxGlassParked
+        #endif
         fill.removeFromSuperview()
         view.contentView = fill
         addSubview(view, positioned: .below, relativeTo: nil)
@@ -65,7 +75,7 @@ final class TwinFloatingPanel: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    if #available(macOS 26, *), let view = glass as? NSGlassEffectView {
+    if #available(macOS 26, *), let view = glass as? TwinGlassView {
       view.frame = bounds
       view.cornerRadius = cornerRadius
       fill.frame = view.bounds

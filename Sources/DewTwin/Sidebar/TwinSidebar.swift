@@ -80,11 +80,17 @@ final class TwinSidebar: NSView {
     parkWork = nil
     guard parked else {
       isParked = false
+      #if DEW_MAX_GLASS
+      panelBackground.maxGlassParked = false
+      #endif
       return
     }
     let work = DispatchWorkItem { [weak self] in
       guard let self, !self.wasShown else { return }
       self.isParked = true
+      #if DEW_MAX_GLASS
+      self.panelBackground.maxGlassParked = true
+      #endif
       if let window = self.window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: self) {
         window.makeFirstResponder(nil)
       }

@@ -956,6 +956,9 @@ final class TwinSetupCard: TwinSetupBox {
     self.cornerRadius = cornerRadius
     glass = TwinPanelGlass(app: app)
     super.init(frame: .zero)
+    #if DEW_MAX_GLASS
+    glass.maxGlassOverDesktop = true   // the setup card is the window, right on the desktop (SetupCard)
+    #endif
     glass.fillColor = .staticBackground
     addSubview(glass)
     addSubview(columnSlot)

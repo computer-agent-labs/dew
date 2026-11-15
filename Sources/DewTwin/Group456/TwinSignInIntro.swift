@@ -548,11 +548,17 @@ final class TwinSignInIntroGlass: NSView {
     self.app = app
     rest = TwinPanelGlass(app: app)
     super.init(frame: .zero)
+    #if DEW_MAX_GLASS
+    rest.maxGlassOverDesktop = true   // the card is the window, right on the desktop (SignInCard)
+    #endif
     wantsLayer = true
     rest.fillColor = .staticBackground
     addSubview(rest)
     if #available(macOS 26, *) {
-      let glass = NSGlassEffectView()
+      let glass = TwinGlassView()
+      #if DEW_MAX_GLASS
+      glass.overDesktop = true   // the card is the window, right on the desktop (SignInCard)
+      #endif
       let content = TwinGlassFillView()
       content.wantsLayer = true
       glass.contentView = content
@@ -619,7 +625,7 @@ final class TwinSignInIntroGlass: NSView {
     let appearance = effectiveAppearance
     rest.frame = bounds
     rest.cornerRadius = cornerRadius
-    if #available(macOS 26, *), let glass = frost as? NSGlassEffectView {
+    if #available(macOS 26, *), let glass = frost as? TwinGlassView {
       glass.frame = bounds
       glass.cornerRadius = cornerRadius
       glass.contentView?.frame = glass.bounds

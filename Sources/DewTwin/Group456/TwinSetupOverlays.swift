@@ -251,7 +251,7 @@ final class TwinSetupMemberCard: TwinSetupDecor {
     self.memberSince = memberSince
     self.number = number
     if #available(macOS 26, *) {
-      let view = NSGlassEffectView()
+      let view = TwinGlassView()
       view.cornerRadius = 22
       glass = view
     } else {
@@ -272,7 +272,7 @@ final class TwinSetupMemberCard: TwinSetupDecor {
     veil.wantsLayer = true
     veil.layer?.cornerCurve = .continuous
     veil.layer?.cornerRadius = 22
-    if #available(macOS 26, *), let view = glass as? NSGlassEffectView {
+    if #available(macOS 26, *), let view = glass as? TwinGlassView {
       view.contentView = veil
     } else {
       glass.addSubview(veil)

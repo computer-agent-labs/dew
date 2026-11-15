@@ -51,8 +51,11 @@ final class TwinEmbossedCard: NSView {
   private func sync(_ new: Shown) {
     shown = new
     if new.glassFrame, #available(macOS 26, *) {
-      if !(glass is NSGlassEffectView) {
-        let view = NSGlassEffectView()
+      if !(glass is TwinGlassView) {
+        let view = TwinGlassView()
+        #if DEW_MAX_GLASS
+        view.overDesktop = true   // on the frame: clear over wallpaper glass
+        #endif
         view.contentView = fill
         addSubview(view, positioned: .below, relativeTo: nil)
         glass = view
@@ -76,7 +79,7 @@ final class TwinEmbossedCard: NSView {
     let dark = ColorMath.isDark(appearance)
     let palette = shown
     let path = TwinShapes.continuous(bounds, radius: min(cornerRadius, bounds.height / 2))
-    if #available(macOS 26, *), let view = glass as? NSGlassEffectView {
+    if #available(macOS 26, *), let view = glass as? TwinGlassView {
       view.frame = bounds
       view.cornerRadius = min(cornerRadius, bounds.height / 2)
       fill.frame = view.bounds

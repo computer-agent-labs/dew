@@ -69,12 +69,12 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     lastFocusRequests = find.findFocusRequests
     shown = Shown(tint: PaneToolbarTint(color: .clear, colorScheme: nil), followsBand: false, incognito: false, query: "", result: nil,
                   focusRequests: 0)
-    if #available(macOS 26, *) { glass = NSGlassEffectView() } else { glass = NSView() }
+    if #available(macOS 26, *) { glass = TwinGlassView() } else { glass = NSView() }
     done = TwinContentNavigationButton(app: app, title: "Done", style: .cancel, inModal: true)
     super.init(frame: .zero)
     wantsLayer = true
     fill.wantsLayer = true
-    if #available(macOS 26, *), let g = glass as? NSGlassEffectView { g.contentView = fill } else { glass.addSubview(fill) }
+    if #available(macOS 26, *), let g = glass as? TwinGlassView { g.contentView = fill } else { glass.addSubview(fill) }
     addSubview(glass)
     count.font = .systemFont(ofSize: 10, weight: .light)
     count.textColor = .secondaryLabelColor
@@ -185,7 +185,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     glass.frame = bounds
     fill.frame = glass.bounds
     fill.layer?.backgroundColor = tint.color.cgColor(in: appearance)
-    if #available(macOS 26, *), glass is NSGlassEffectView {
+    if #available(macOS 26, *), glass is TwinGlassView {
       fill.alphaValue = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: ColorMath.isDark(appearance))
     } else {
       fill.alphaValue = 1

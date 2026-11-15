@@ -220,7 +220,7 @@ final class TwinFolderPeekBubble: NSView {
     addSubview(shadowView)
     fill.wantsLayer = true
     if app.palette.glassFrame, #available(macOS 26, *) {
-      let view = NSGlassEffectView()
+      let view = TwinGlassView()
       view.contentView = fill
       view.wantsLayer = true
       view.layer?.mask = glassMask
