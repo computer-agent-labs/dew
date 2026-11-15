@@ -1275,7 +1275,7 @@ public final class TabRuntime {
         tab.url = url
         if hostChanged, let browser = browsers[tab.id] { applySiteZoom(to: browser, url: url, isPrivate: isPrivate(tab)) }
         if live.openingFromExternalLink {
-          live.externalLinkRedirected = true
+          live.update(\.externalLinkRedirected, to: true)
         } else if let clicked = live.miniWindowClickedURL, live.miniWindowID != nil {
           live.miniWindowClickedURL = nil
           // Deferred like a redirect: the page may move to another workspace.
@@ -1287,21 +1287,21 @@ public final class TabRuntime {
       }
     }
     if changed.contains(.title), !state.title.isEmpty, tab.title != state.title { tab.title = state.title }
-    if changed.contains(.discard), live.isDiscarded != state.isDiscarded { live.isDiscarded = state.isDiscarded }
+    if changed.contains(.discard) { live.update(\.isDiscarded, to: state.isDiscarded) }
     if changed.contains(.loading), state.isDiscarded {
-      live.loadState = .notLoaded  // no document: no load ended, nothing recorded
+      live.update(\.loadState, to: .notLoaded)  // no document: no load ended, nothing recorded
     } else if changed.contains(.loading) {
       let wasLoading = live.loadState.isLoading
       if !state.isLoading, let reload = crashReloads[tab.id] { crashReloads[tab.id] = reload.afterLoad(failed: state.lastError != nil) }
       if wasLoading, !state.isLoading { endReloadingCover(of: tab, state: state) }
       if let error = state.lastError, error.code != -3 {
-        live.loadState = .loaded(error)
+        live.update(\.loadState, to: .loaded(error))
       } else if state.isLoading {
-        live.loadState = .loading(state.progress)
-        live.startedFirstLoad = live.startedFirstLoad || state.progress > 0.1
+        live.update(\.loadState, to: .loading(state.progress))
+        if state.progress > 0.1 { live.update(\.startedFirstLoad, to: true) }
       } else {
-        live.loadState = .loaded(nil)
-        live.startedFirstLoad = true
+        live.update(\.loadState, to: .loaded(nil))
+        live.update(\.startedFirstLoad, to: true)
         recordHistory(for: tab, state: state)
         refreshSiteAccent(for: tab)
         onDocumentLoaded?(tab.id)
@@ -1316,48 +1316,51 @@ public final class TabRuntime {
           self.host?.externalLinkDidRedirect(tab)
         }
       }
-      if wasLoading, case .loaded(nil) = live.loadState { live.openingFromExternalLink = false }
-      if !live.loadState.isLoading { live.miniWindowClickedURL = nil }
+      if wasLoading, case .loaded(nil) = live.loadState { live.update(\.openingFromExternalLink, to: false) }
+      if !live.loadState.isLoading { live.update(\.miniWindowClickedURL, to: nil) }
     }
     if changed.contains(.navigation) {
-      live.canGoBack = state.canGoBack
-      live.canGoForward = state.canGoForward
+      live.update(\.canGoBack, to: state.canGoBack)
+      live.update(\.canGoForward, to: state.canGoForward)
     }
     if changed.contains(.content) {
-      if live.mainContentLoadedAt != state.mainContentLoadedAt { live.mainContentLoadedAt = state.mainContentLoadedAt }
+      live.update(\.mainContentLoadedAt, to: state.mainContentLoadedAt)
       if state.mainContentLoadedAt != nil { endReloadingCover(of: tab, state: state) }
-      if live.navigationPendingSince != state.navigationPendingSince { live.navigationPendingSince = state.navigationPendingSince }
+      live.update(\.navigationPendingSince, to: state.navigationPendingSince)
     }
     if changed.contains(.loading) || changed.contains(.content), live.loadState.hasError || errorRetry.tracks(tab.id) {
       errorRetry.refresh(tab.id, page: errorRetryPage(tab, state: state))
     }
     if changed.contains(.favicon), let f = state.faviconURL, tab.faviconURL != f { tab.faviconURL = f }
-    if changed.contains(.audio) { live.isAudible = state.isAudible; live.isMuted = state.isMuted }
+    if changed.contains(.audio) { live.update(\.isAudible, to: state.isAudible); live.update(\.isMuted, to: state.isMuted) }
     if changed.contains(.fullscreen) {
-      live.isFullscreen = state.isFullscreen
-      if !state.isFullscreen { live.fullscreenExitPending = false }
+      live.update(\.isFullscreen, to: state.isFullscreen)
+      if !state.isFullscreen { live.update(\.fullscreenExitPending, to: false) }
     }
     if changed.contains(.colors) {
-      live.themeColor = state.themeColor
-      live.pageTopColor = state.pageTopColor
-      live.pageBackgroundColor = state.pageBackgroundColor
+      live.update(\.themeColor, to: state.themeColor)
+      live.update(\.pageTopColor, to: state.pageTopColor)
+      live.update(\.pageBackgroundColor, to: state.pageBackgroundColor)
       updateToolbar(of: tab, state: state)
     }
-    if changed.contains(.zoom) { live.zoomLevel = state.zoomLevel }
+    if changed.contains(.zoom) { live.update(\.zoomLevel, to: state.zoomLevel) }
     if changed.contains(.crash) {
-      live.isCrashed = state.isCrashed
+      live.update(\.isCrashed, to: state.isCrashed)
       // Recovered some other way (reloaded, gone to another address): nothing to reload when shown.
       if !state.isCrashed { crashedWhileHidden.remove(tab.id); endedWhileHidden.remove(tab.id) }
       // Loading again from its crash card (Reload, Go Back, an address): the frost stays until the page is in.
       if !state.isCrashed, live.trouble?.isCrashed == true { coverWhileReloading(tab) }
     }
-    if changed.contains(.media) { live.hasVideo = state.hasVideo; live.isInPictureInPicture = state.isInPictureInPicture }
+    if changed.contains(.media) {
+      live.update(\.hasVideo, to: state.hasVideo)
+      live.update(\.isInPictureInPicture, to: state.isInPictureInPicture)
+    }
     if changed.contains(.mediaSession) { setMediaSession(state.mediaSession, of: tab) }
     if changed.contains(.focus) {
-      live.isEditableFocused = state.isEditableFocused
+      live.update(\.isEditableFocused, to: state.isEditableFocused)
       if state.isEditableFocused { editableTabs.insert(tab.id) }
     }
-    live.isSecure = state.isSecure
+    live.update(\.isSecure, to: state.isSecure)
     // A coming-back page may be live now; a shown page's picture may be due once it settles, or held back (media).
     if live.comeback != nil || visibleTabIDs.contains(tab.id) {
       if !changed.isDisjoint(with: [.url, .content, .loading, .crash, .zoom, .audio, .media, .capture, .fullscreen]) {

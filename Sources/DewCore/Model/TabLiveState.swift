@@ -180,4 +180,11 @@ public final class TabLiveState {
 
   public var isLoading: Bool { loadState.isLoading }
   public var isPlayingAudio: Bool { isAudible && !isMuted }
+
+  /// Stores `value` only when it differs from what's there. An `@Observable` property's setter tells every view that
+  /// reads it to update even when the value is the same, and the engine reports a page's loading, history buttons and
+  /// security over and over with nothing new (`TabRuntime.apply`): those repeats would lay out the shell each time.
+  func update<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<TabLiveState, Value>, to value: Value) {
+    if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
+  }
 }
