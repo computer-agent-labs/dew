@@ -41,6 +41,8 @@ enum TwinSettings {
     /// Can't be used right now (`settingsUnavailable`: Dew isn't the default browser): the row at 45 %, its controls
     /// disabled, taking no clicks.
     var unavailable = false
+    /// The row's frame for E2E (`.e2eFrame(_:)` on today's row), when it has one.
+    var frameID: String?
   }
 
   struct Group {
@@ -65,7 +67,7 @@ enum TwinSettings {
         case let .link(value, id, _): kind = "link:\(value ?? ""):\(id ?? "")"
         case .spinner: kind = "spinner"
         }
-        return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)"
+        return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")"
       }.joined(separator: ";")
     }.joined(separator: "\n")
   }
@@ -400,6 +402,7 @@ final class TwinSettingsRowView: NSView {
       TwinPointer.button(self) { [weak self] in self.map { !$0.row.unavailable } ?? false }
     }
     if let control { addSubview(control) }
+    if let frameID = row.frameID { E2EViewFramesTwin.tag(self, frameID) }
     if let make = row.custom {
       let made = make(600)
       custom = made.view
