@@ -148,7 +148,11 @@ final class TwinPromptCard: NSView {
     let out = NSMutableAttributedString()
     var rest = Substring(text)
     while !rest.isEmpty {
-      if rest.hasPrefix("["), let close = rest.range(of: "]("), let end = rest[close.upperBound...].firstIndex(of: ")"),
+      if rest.hasPrefix("\\"), let next = rest.dropFirst().first, next.isASCII, next.isPunctuation || next.isSymbol {
+        // `\*`: markdown's escape, the character as typed (as `Text(LocalizedStringKey(_))` shows it).
+        out.append(NSAttributedString(string: String(next), attributes: base))
+        rest = rest.dropFirst(2)
+      } else if rest.hasPrefix("["), let close = rest.range(of: "]("), let end = rest[close.upperBound...].firstIndex(of: ")"),
          let url = URL(string: String(rest[close.upperBound..<end])) {
         // `[words](url)`: the words in the tint, a link.
         let words = String(rest[rest.index(after: rest.startIndex)..<close.lowerBound])
@@ -164,7 +168,7 @@ final class TwinPromptCard: NSView {
         out.append(NSAttributedString(string: String(rest[rest.index(after: rest.startIndex)..<end]), attributes: base.merging([.font: italic]) { $1 }))
         rest = rest[rest.index(after: end)...]
       } else {
-        let next = rest.dropFirst().firstIndex(where: { $0 == "*" || $0 == "[" }) ?? rest.endIndex
+        let next = rest.dropFirst().firstIndex(where: { $0 == "*" || $0 == "[" || $0 == "\\" }) ?? rest.endIndex
         out.append(NSAttributedString(string: String(rest[rest.startIndex..<next]), attributes: base))
         rest = rest[next...]
       }

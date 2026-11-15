@@ -48,16 +48,3 @@ extension UISuites {
   }
 }
 
-
-/// `ownAppKey` before the app key: helper versions shared by commits whose AgentIdentity has no `appKey` and whose
-/// process table has no `signer` (nothing calls `ownAppKey` there) take these; the real ones win where they exist (a
-/// type's own members over a protocol extension's).
-private protocol OwnAppKeyFallback {}
-extension AgentIdentity: OwnAppKeyFallback {}
-extension LiveProcessTable: OwnAppKeyFallback {}
-extension OwnAppKeyFallback {
-  nonisolated static func appKey(_ app: ProcessRecord.AppBundle, signer: String?) -> String {
-    "app:" + (app.identifier ?? app.path)
-  }
-  nonisolated func signer(ofProcess pid: Int32, started: TimeInterval) -> String? { nil }
-}
