@@ -603,15 +603,18 @@ final class TwinKeptSettingsRow: NSView {
   private var measure: (CGFloat) -> CGFloat = { _ in 0 }
 
   /// The row with its view for `key`: the one it holds while `key` is the same, else a new one from `make`. A field of the
-  /// old view that had the keys hands them to the new view's field of the same accessibility id, with what was typed in
-  /// it and where the caret was (SwiftUI keeps a field's view, and its focus, while the row's body runs again).
+  /// old view that had the keys hands them to the new view's field of the same id (`resumeID`), with what was typed in
+  /// it and where the caret was (SwiftUI keeps a field's view, and its focus, while the row's body runs again). When the
+  /// new view has that field, the old one goes without ending its editing to its delegate: a field that saves when its
+  /// editing ends (an Air Traffic rule's) doesn't save half-typed words, as today's kept field doesn't.
   func show<Key: Equatable, Content: NSView>(_ key: Key, make: () -> Content,
                                              height: @escaping (Content, CGFloat) -> CGFloat) -> TwinKeptSettingsRow {
     if content == nil || !sameKey(key) {
       sameKey = { ($0 as? Key) == key }
       let typing = content.flatMap(Self.typing(in:))
-      content?.removeFromSuperview()
       let made = make()
+      if let typing, Self.field(typing.id, in: made) != nil { typing.field.delegate = nil }
+      content?.removeFromSuperview()
       addSubview(made)
       content = made
       measure = { [weak made] width in made.map { height($0, width) } ?? 0 }
@@ -621,17 +624,26 @@ final class TwinKeptSettingsRow: NSView {
     return self
   }
 
-  /// A field in `view` with the keys: its accessibility id, its words and the selection in it.
-  private static func typing(in view: NSView) -> (id: String, text: String, selection: NSRange)? {
+  /// What a field is found again by in the new view: its `identifier` when it has one (a field whose accessibility id
+  /// carries what it shows, as an Air Traffic rule's carries its text, sets one that stays), else its accessibility id.
+  static func resumeID(_ field: NSTextField) -> String {
+    if let id = field.identifier?.rawValue, !id.isEmpty { return id }
+    return field.accessibilityIdentifier()
+  }
+
+  private typealias Typing = (id: String, field: NSTextField, text: String, selection: NSRange)
+
+  /// A field in `view` with the keys: its id (`resumeID`), the field, its words and the selection in it.
+  private static func typing(in view: NSView) -> Typing? {
     guard let editor = view.window?.firstResponder as? NSTextView, editor.isFieldEditor,
           let field = editor.delegate as? NSTextField, field.isDescendant(of: view) else { return nil }
-    let id = field.accessibilityIdentifier()
+    let id = resumeID(field)
     guard !id.isEmpty else { return nil }
-    return (id, field.stringValue, editor.selectedRange())
+    return (id, field, field.stringValue, editor.selectedRange())
   }
 
   /// The keys back in the field of `view` with that id (none: they stay where they went).
-  private static func resume(_ typing: (id: String, text: String, selection: NSRange), in view: NSView) {
+  private static func resume(_ typing: Typing, in view: NSView) {
     guard let window = view.window, let field = field(typing.id, in: view) else { return }
     if field.stringValue != typing.text { field.stringValue = typing.text }
     if window.firstResponder !== field.currentEditor() { window.makeFirstResponder(field) }
@@ -642,7 +654,7 @@ final class TwinKeptSettingsRow: NSView {
   }
 
   private static func field(_ id: String, in view: NSView) -> NSTextField? {
-    if let field = view as? NSTextField, field.isEditable, field.accessibilityIdentifier() == id { return field }
+    if let field = view as? NSTextField, field.isEditable, resumeID(field) == id { return field }
     for sub in view.subviews { if let found = field(id, in: sub) { return found } }
     return nil
   }
