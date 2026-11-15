@@ -2450,6 +2450,10 @@ enum SidebarDragFixes {
   /// `DEW_STUCK_LABELS_EVERY_STEP=1` (or an earlier one): the pinned row and the stuck labels are read again on every
   /// scroll step, as before, not only when the offset crosses an edge where they change (`listScrolled`).
   static let stuckLabelsEveryStep = hoverQueriesEachMove || on("DEW_STUCK_LABELS_EVERY_STEP")
+  /// `DEW_GULP_SWIFTUI=1` (or the drop frames' switch, `AppState.dropFramesAlways`): a page dropped into a closed
+  /// folder is swallowed by a main-thread loop that moves the panel and rescales the preview at each step, not by Core
+  /// Animation (`DragPreviewPanel.gulp`).
+  @MainActor static let gulpSwiftUI = stuckLabelsEveryStep || AppState.dropFramesAlways || on("DEW_GULP_SWIFTUI")
   /// `DEW_CLOSE_ROW_FIRST=1` (or an earlier one): closing the shown page leaves the next page to the app's next-turn
   /// refresh, which can come after the list's row pass (the closed row's fade, the folder cards), as before
   /// (`showNextIfShownClosed`).
