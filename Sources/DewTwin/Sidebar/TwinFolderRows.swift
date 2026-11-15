@@ -1148,12 +1148,15 @@ class TwinTabActionButton: NSView {
 
 /// Save / Cancel beside a rename field (Rows/SidebarRowSupport.swift's `SaveFromTextFieldButton` on `.tabRename`): the
 /// title on its colour at 30 % (50 % hovered), r5, 5 pt above and below; Save in the accent, Cancel in secondary at 50 %.
+/// Held, it presses in to 97 % (`setPressed`).
 @MainActor
 final class TwinRenameButton: NSView {
   var action: (() -> Void)?
   private let label = TwinLabel(labelWithString: "Save")
   private var color: NSColor = .labelColor
   private var hovering = false
+  /// Held (`StandardButtonStyle`'s `animatableIsPressed`): 97 % and the pressed fill.
+  private var pressed = false
   private var tracking: NSTrackingArea?
 
   override init(frame: NSRect) {
@@ -1197,7 +1200,7 @@ final class TwinRenameButton: NSView {
     let words = surprise ? "Surprise me" : cancel ? (delete ? "Delete" : "Cancel") : "Save"
     if label.stringValue != words { label.stringValue = words }
     color = surprise ? .dewAgent : cancel ? (delete ? .alertRed : NSColor.secondaryLabelColor.opacity(0.5)) : accent
-    layer?.backgroundColor = color.opacity(hovering ? 0.5 : 0.3).cgColor(in: appearance)
+    if let layer { TwinLayerMotion.replace(layer, "backgroundColor", to: fill.cgColor(in: appearance), animation: nil) }
     label.textColor = .labelColor
     setAccessibilityLabel(label.stringValue)
     needsLayout = true
@@ -1221,13 +1224,44 @@ final class TwinRenameButton: NSView {
     tracking = area
   }
 
-  override func mouseEntered(with event: NSEvent) { hovering = true; layer?.backgroundColor = color.opacity(0.5).cgColor(in: effectiveAppearance) }
-  override func mouseExited(with event: NSEvent) { hovering = false; layer?.backgroundColor = color.opacity(0.3).cgColor(in: effectiveAppearance) }
+  /// `.tabRename(color)`: the colour at 30 %, 50 % hovered, and held that a step lighter (`hoveredColor.highlighted(.low)`).
+  private var fill: NSColor {
+    if pressed { return color.opacity(0.5).highlighted(.low) }
+    return color.opacity(hovering ? 0.5 : 0.3)
+  }
+
+  /// The hover's fill on an interactive spring (`animateHover`).
+  override func mouseEntered(with event: NSEvent) { hovering = true; refill(AnimationPolicy.app(.interactiveSpring())) }
+  override func mouseExited(with event: NSEvent) { hovering = false; refill(AnimationPolicy.app(.interactiveSpring())) }
+
+  private func refill(_ animation: Animation?) {
+    guard let layer else { return }
+    TwinLayerMotion.replace(layer, "backgroundColor", to: fill.cgColor(in: effectiveAppearance), animation: animation)
+  }
+
+  /// `StandardButtonStyle`'s press (`scaleStyle: .button`, `scaleAmount: 0.97`): held, the whole button shrinks to 97 %
+  /// about its middle on an interactive spring and its fill turns the pressed one; let go, both spring back (response
+  /// 0.2, damping 0.3).
+  private func setPressed(_ on: Bool) {
+    guard on != pressed, let layer else { return }
+    pressed = on
+    let animation = AnimationPolicy.app(on ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3))
+    let s: CGFloat = on ? 0.97 : 1
+    let c = CGPoint(x: bounds.width * (0.5 - layer.anchorPoint.x), y: bounds.height * (0.5 - layer.anchorPoint.y))
+    var t = CATransform3DMakeTranslation(c.x, c.y, 0)
+    t = CATransform3DScale(t, s, s, 1)
+    t = CATransform3DTranslate(t, -c.x, -c.y, 0)
+    TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: on ? t : CATransform3DIdentity), animation: animation)
+    refill(animation)
+  }
+
   /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
   /// (`allowsWindowActivationEvents`).
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  override func mouseDown(with event: NSEvent) {}
+  override func mouseDown(with event: NSEvent) { setPressed(true) }
+  override func mouseDragged(with event: NSEvent) { setPressed(bounds.contains(convert(event.locationInWindow, from: nil))) }
   override func mouseUp(with event: NSEvent) {
+    setPressed(false)
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }
 }
