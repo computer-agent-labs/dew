@@ -61,4 +61,3 @@ Sources/DewApp/Testing/Suites/UISidebarNewPagePinTests.swift
 Sources/DewApp/Testing/Suites/UIWindowsTests.swift
 Sources/DewApp/Testing/Suites/SigmaOSMoveTests.swift
 Sources/DewApp/Testing/Suites/UILazySearchKeysTests.swift
-Sources/DewApp/CommandBar/E2E/LazySearchClimbSuites.swift

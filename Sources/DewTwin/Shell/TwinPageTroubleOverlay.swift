@@ -227,16 +227,14 @@ final class TwinCrashedPageFallback: NSView {
   private let emoji = TwinLabel(labelWithString: "")
   private let title = TwinWrapLabel(wrappingLabelWithString: "")
   private let text = TwinWrapLabel(wrappingLabelWithString: "")
-  private let reload: TwinStandardButton
-  private let reloadLabel = TwinLabel(labelWithString: "Reload")
+  /// Reload (`ContentNavigationButton(style: .main / .mainAlt, fillSpace: false)`).
+  private let reload: TwinContentNavigationButton
   private let back: TwinStandardButton?
   private let backLabel = TwinLabel(labelWithString: "Go Back")
-  private let sideView: Bool
 
   init(app: AppState, tab: BrowserTab, again: Bool, title: String, text: String, goBack: Bool) {
     self.app = app
-    sideView = tab.displayInSideView
-    reload = TwinStandardButton()
+    reload = TwinContentNavigationButton(app: app, title: "Reload", style: tab.displayInSideView ? .mainAlt : .main)
     back = goBack ? TwinStandardButton() : nil
     super.init(frame: .zero)
     emoji.font = .boldSystemFont(ofSize: 50)
@@ -251,13 +249,8 @@ final class TwinCrashedPageFallback: NSView {
     self.text.alignment = .center
     self.text.stringValue = text
     addSubview(self.text)
-    reloadLabel.font = .systemFont(ofSize: 12, weight: .medium)
-    reload.content.addSubview(reloadLabel)
-    reload.radius = 7
-    reload.scaleAmount = 0.98
     let runtime = app.runtime
     reload.action = { runtime.reload(tab) }
-    reload.setAccessibilityLabel("Reload")
     reload.setAccessibilityIdentifier("pageTrouble.reload")
     E2EViewFramesTwin.tag(reload, "pageTrouble.reload.\(tab.id.uuidString)")
     addSubview(reload)
@@ -288,7 +281,7 @@ final class TwinCrashedPageFallback: NSView {
     let w = min(width - 20, 520)
     let th = ceil(title.sizeThatFits(NSSize(width: w + 4, height: .greatestFiniteMagnitude)).height)
     let xh = ceil(text.sizeThatFits(NSSize(width: w + 4, height: .greatestFiniteMagnitude)).height)
-    let h = 10 + 55 + 25 + th + 10 + xh + 25 + 10 + buttonSize(reloadLabel).height + 10
+    let h = 10 + 55 + 25 + th + 10 + xh + 25 + 10 + reload.fittingSize.height + 10
     return CGSize(width: w + 20, height: h)
   }
 
@@ -307,16 +300,11 @@ final class TwinCrashedPageFallback: NSView {
     let xh = ceil(text.sizeThatFits(NSSize(width: w + 4, height: .greatestFiniteMagnitude)).height)
     text.frame = CGRect(x: 10 - 2, y: y, width: w + 4, height: xh)
     y += xh + 25 + 10
-    let rs = buttonSize(reloadLabel)
+    let rs = reload.fittingSize
     let bs = back.map { _ in buttonSize(backLabel) } ?? .zero
     let row = rs.width + (back == nil ? 0 : 8 + bs.width)
     var x = (bounds.width - row) / 2
     reload.frame = CGRect(x: x, y: y, width: rs.width, height: rs.height)
-    let accent = sideView ? app.palette.accentAlt : app.palette.accent
-    reload.color = accent
-    reload.hoveredColor = accent.highlighted(.low)
-    reloadLabel.textColor = app.palette.background
-    reloadLabel.frame = CGRect(x: 8 - 2, y: 8, width: rs.width - 16 + 4, height: rs.height - 16)
     x += rs.width + 8
     if let back {
       back.frame = CGRect(x: x, y: y, width: bs.width, height: bs.height)

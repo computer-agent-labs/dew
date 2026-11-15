@@ -38,6 +38,18 @@ extension PermissionGuide {
 }
 
 extension CommandSystem {
-  /// Nothing to warm in the twin yet (the command bar is an M1 surface).
-  func layOutLazySearchOnce(_ model: LazySearchModel) {}
+  /// Lays a command bar out once, detached from any window (`warmUpLazySearchViews`; CommandSystem+SwiftUI.swift's
+  /// `layOutLazySearchOnce`): the bar built at its width, its rows and their glyphs drawn, so the first ⌘T doesn't pay
+  /// AppKit's first-use costs (fonts, symbol images, the text field, the glass) on top of its own.
+  func layOutLazySearchOnce(_ model: LazySearchModel) {
+    guard let app = env.context as? AppState else { return }
+    let view = TwinLazySearch(system: self, app: app, model: model, sessionID: nil, isWarmUp: true)
+    let width = ModalLayout.dimensions(for: .lazySearch(LazySearchRequest())).width ?? 822
+    view.frame = CGRect(x: 0, y: 0, width: width, height: 600)
+    view.layoutSubtreeIfNeeded()
+    view.frame.size.height = view.fittingHeight
+    view.layoutSubtreeIfNeeded()
+    view.display()
+    view.dismantle()
+  }
 }
