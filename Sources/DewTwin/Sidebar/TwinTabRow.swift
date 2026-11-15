@@ -498,11 +498,19 @@ final class TwinTabRow: NSView {
     if pressed { setPressed(false, animation: nil) }
   }
 
-  /// Today's E2E frames for the hover's actions (`e2eFrame("tabRow.<action>.<id>")`).
+  /// Today's E2E frame for the grip (`e2eFrame("tabRow.grip.<id>")`) and anchors for the hover's actions.
   private func tagActions() {
-    for (view, name) in [(moreButton, "options"), (lockButton, "lock"), (doneButton, "done"), (gripProbe, "grip")] as [(NSView, String)] {
-      E2EViewFramesTwin.untag(view)
-      E2EViewFramesTwin.tag(view, "tabRow.\(name).\(tab.id.uuidString)")
+    for view in [moreButton, lockButton, doneButton, gripProbe] as [NSView] { E2EViewFramesTwin.untag(view) }
+    E2EViewFramesTwin.tag(gripProbe, "tabRow.grip.\(tab.id.uuidString)")
+    anchorActions()
+  }
+
+  /// `.uiAnchor("tabRow.<action>.<id>", when: isActiveRow || hovered)` on ⋯, the lock and Done: only on the row in front
+  /// or under the pointer, in every build.
+  private func anchorActions() {
+    let shows = shown.activeInList || shown.hovered
+    for (view, name) in [(moreButton, "options"), (lockButton, "lock"), (doneButton, "done")] as [(NSView, String)] {
+      E2EViewFramesTwin.anchor(view, "tabRow.\(name).\(tab.id.uuidString)", when: shows)
     }
   }
 
@@ -764,6 +772,7 @@ final class TwinTabRow: NSView {
     // Its tooltips' `rowHovered` reads `shown.hovered`, which their own observations can't follow: told here as it
     // changes, the title's whole-title reveal and the controls' hints go with the row's hover and come back with it.
     didSet {
+      if (shown.activeInList || shown.hovered) != (oldValue.activeInList || oldValue.hovered) { anchorActions() }
       guard shown.hovered != oldValue.hovered else { return }
       for tip in slotTips + actionTips + [titleTip, backAfterTip].compactMap({ $0 }) { tip.rowHoveredChanged() }
     }

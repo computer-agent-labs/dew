@@ -1,0 +1,387 @@
+import AppKit
+import DewCore
+import Observation
+
+/// Plays a Help guide (`Guide`): for each step, a box on the
+/// control it names (in `dew point`'s style, in Dew Agent's colour) with an arrow from a card that says what to do, and Dew
+/// moves on by itself once the step's condition holds. Only Dew Agent starts one (its Show me).
+///
+/// - The box is drawn by a click-through window over the window the control is in: the guide's window or one of its own
+///   (a popover, a panel), never another browser window. The person clicks the real control: pointing never clicks.
+/// - The card is a panel that never takes the keyboard, so typing goes on in Lazy Search; it sits clear of the control,
+///   and of Lazy Search's results while they show. Next moves on (running the next step's `open`), End or Esc ends; Esc
+///   only in the guide's window with nothing else to take it (a Dew panel, a field, the page).
+/// - A step whose condition already holds when it starts is passed. A control that isn't on screen is brought out:
+///   a hidden top bar or sidebar shows (as hovering their edge does) until the step moves on; still not there, the card
+///   says so and offers Next.
+/// - Only changes in the guide's own window count, and nothing moves on while Dew isn't in front. The guide ends with its
+///   window.
+@MainActor
+final class GuidePlayer {
+  static let shared = GuidePlayer()
+
+  private(set) var guide: Guide?
+  private(set) var stepIndex = 0
+  /// The state when the current step started: its conditions compare against it.
+  private var start = GuideState()
+  private weak var app: AppState?
+  private weak var env: CommandEnvironment?
+  private var timer: Timer?
+  private var keyMonitor: Any?
+  private var markWindow: GuideMarkWindow?
+  private var cardPanel: GuideCardPanel?
+  private let card = GuideCardModel()
+  /// When the step's control was last missing; the card says it can't find it after a moment.
+  private var missingSince: Date?
+  /// The step is done: ✓, then the next one.
+  private var doneAt: Date?
+  /// Lazy Search was open at some point during this step (`page.opened` counts only a page opened from it).
+  private var sawCommandBar = false
+  private var windowClosing: NSObjectProtocol?
+  /// Where the player drew last (read by the E2E tests): the control's frame on screen, and the card's.
+  private(set) var pointedAt: (id: String, screen: NSRect)?
+  var cardFrame: NSRect? { cardPanel?.isVisible == true ? cardPanel?.frame : nil }
+  var isPlaying: Bool { guide != nil }
+  /// The last card says Done.
+  var isFinishing: Bool { isPlaying && card.finished }
+
+  /// The person's keys for a command, as notes show them ("⌥⌘S"); nil when it has none.
+  static func keys(_ id: CommandID, env: CommandEnvironment?) -> String? { env?.shortcuts.glyphs(for: id) }
+
+  // MARK: Playing
+
+  func play(_ guide: Guide, app: AppState, env: CommandEnvironment) {
+    end()
+    self.guide = guide
+    self.app = app
+    self.env = env
+    card.title = guide.title
+    card.total = guide.steps.count
+    card.next = { [weak self] in self?.next() }
+    card.end = { [weak self] in self?.end() }
+    keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      guard let self, event.keyCode == 53, self.isPlaying, self.escapeEndsGuide(event) else { return event }
+      self.end()
+      return nil
+    }
+    windowClosing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: app.window, queue: .main) {
+      [weak self] _ in MainActor.assumeIsolated { self?.end() }
+    }
+    begin(0)
+    timer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated { self?.tick() }
+    }
+  }
+
+  /// Next: the step is left as it is and the next one starts (its `open` runs); after the last, the guide is done.
+  func next() {
+    guard let guide else { return }
+    if stepIndex + 1 < guide.steps.count { begin(stepIndex + 1) } else { finish() }
+  }
+
+  func end() {
+    timer?.invalidate()
+    timer = nil
+    if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+    keyMonitor = nil
+    if let windowClosing { NotificationCenter.default.removeObserver(windowClosing) }
+    windowClosing = nil
+    release()
+    markWindow?.orderOut(nil)
+    cardPanel?.orderOut(nil)
+    guide = nil
+    pointedAt = nil
+    doneAt = nil
+    missingSince = nil
+  }
+
+  /// Esc ends the guide only when nothing else would take it: in the guide's window while it's key, with no Dew panel
+  /// open (Lazy Search, Settings, a sheet close first), no field with the keyboard (a rename, Find, a popover's name) and
+  /// not the page (its own Esc, a video). Otherwise it goes on as if there were no guide.
+  private func escapeEndsGuide(_ event: NSEvent) -> Bool {
+    guard let app, let env, let window = app.window, event.window === window, window.isKeyWindow, env.modals.modal == nil else { return false }
+    let responder = window.firstResponder
+    if responder is NSText { return false }
+    if let view = responder as? NSView {
+      let pages = [app.mainPaneTab, app.currentWorkspace?.secondaryTab].compactMap { $0 }.compactMap { app.runtime.browser(for: $0)?.view }
+      if pages.contains(where: { view === $0 || view.isDescendant(of: $0) }) { return false }
+    }
+    return true
+  }
+
+  private func begin(_ index: Int) {
+    guard let guide, let env, index < guide.steps.count else { return }
+    release()
+    stepIndex = index
+    doneAt = nil
+    missingSince = nil
+    sawCommandBar = false
+    let step = guide.steps[index]
+    card.index = index
+    card.finished = false
+    card.missing = false
+    card.note = Guide.note(step.note) { Self.keys(CommandID($0), env: env) }
+    card.done = false
+    // Already true as it starts (Lazy Search is open, the side page shows a page): passed, with its ✓, and its `open`
+    // isn't run (it would leave Lazy Search open for nothing).
+    let condition = try? GuideCondition.parse(step.until).get()
+    let before = state()
+    // A page already locked: Keep a page's lock step says so instead of asking for the click that would unlock it.
+    let alreadyLocked = condition == .pageLocked && before.frontPageLocked
+    if let condition, alreadyLocked || before.alreadyDone(condition, isShown: { self.locate($0) != nil }) {
+      start = before
+      if let already = step.already { card.note = Guide.note(already) { Self.keys(CommandID($0), env: env) } }
+      card.done = true
+      // Long enough to read a note that says it's already so.
+      doneAt = Date().addingTimeInterval(step.already == nil ? 0 : 2.2)
+      tick()
+      return
+    }
+    if let open = step.open { env.run(CommandID(open)) }
+    start = state()
+    tick()
+  }
+
+  private func finish() {
+    guard let guide else { return }
+    release()
+    card.finished = true
+    card.done = true
+    card.note = guide.done ?? ""
+    pointedAt = nil
+    markWindow?.orderOut(nil)
+    layoutCard(near: nil)
+    let shownFor: TimeInterval = guide.done == nil ? 1.6 : 3.5
+    DispatchQueue.main.asyncAfter(deadline: .now() + shownFor) { [weak self] in
+      guard let self, self.card.finished, self.guide?.id == guide.id else { return }
+      self.end()
+    }
+  }
+
+  // MARK: Each moment
+
+  private func tick() {
+    guard let guide, let app, let window = app.window else {
+      // The window (or its app) is gone: so is the guide.
+      if isPlaying { end() }
+      return
+    }
+    guard !card.finished, stepIndex < guide.steps.count else { return }
+    // Paused while Dew isn't in front (or the window is minimized): nothing moves on, nothing is drawn.
+    guard NSApp.isActive, window.isVisible, !window.isMiniaturized else {
+      markWindow?.orderOut(nil)
+      cardPanel?.orderOut(nil)
+      pointedAt = nil
+      return
+    }
+    let step = guide.steps[stepIndex]
+    if let doneAt {
+      if Date().timeIntervalSince(doneAt) > 0.6 { next() }
+      else { draw(step) }
+      return
+    }
+    if case .success(let condition) = GuideCondition.parse(step.until),
+       state().holds(condition, since: start, isShown: { self.locate($0) != nil }) {
+      card.done = true
+      doneAt = Date()
+    }
+    draw(step)
+  }
+
+  private func draw(_ step: Guide.Step) {
+    guard let app else { return }
+    let id = Guide.anchor(step.point, front: app.mainPaneTab?.id.uuidString)
+    if let id {
+      // A hidden top bar or sidebar shows as hovering its edge would show it, until the step moves on. Hidden, they stay
+      // laid out (their controls have frames), so it's whether they show, not whether the control is found.
+      if id.hasPrefix("topbar."), !app.layout.currentShowTopBar { app.layout.guideHoldsTopBar = true }
+      let inSidebar = id.hasPrefix("sidebar.") || id.hasPrefix("tabRow.") || id.hasPrefix("applets") || id.hasPrefix("workspaceRow.")
+        || id.hasPrefix("workspaceTitle.")
+      if inSidebar, !app.layout.sidebarVisible { app.layout.guideHoldsSidebar = true }
+    }
+    let found = id.flatMap(locate)
+    if let found {
+      missingSince = nil
+      card.missing = false
+      pointedAt = (found.id, found.screen)
+      // The card first: the arrow starts from where it is now.
+      layoutCard(near: found.screen)
+      showMark(over: found.window, box: found.screen)
+    } else {
+      pointedAt = nil
+      markWindow?.orderOut(nil)
+      if missingSince == nil { missingSince = Date() }
+      card.missing = Date().timeIntervalSince(missingSince ?? Date()) > 1.2
+      layoutCard(near: nil)
+    }
+  }
+
+  /// Puts back what the step brought out.
+  private func release() {
+    app?.layout.guideHoldsTopBar = false
+    app?.layout.guideHoldsSidebar = false
+  }
+
+  // MARK: Where things are
+
+  /// The anchor (`{front}` filled in) on screen, in the guide's window or one of its own: a popover or panel (searched
+  /// first: they're over it), never another browser window, a mini-window or a page in full screen, whose controls have
+  /// the same ids.
+  private func locate(_ anchor: String) -> (id: String, window: NSWindow, screen: NSRect)? {
+    guard let app, let main = app.window, let id = Guide.anchor(anchor, front: app.mainPaneTab?.id.uuidString) else { return nil }
+    func ownedByMain(_ window: NSWindow) -> Bool {
+      var parent = window.parent
+      while let p = parent { if p === main { return true }; parent = p.parent }
+      return window.parent == nil
+    }
+    let own = NSApp.windows.filter { window in
+      window !== main && window.isVisible && !(window is MainWindow) && !(window is MiniWindow) && !(window is HTMLFullscreenWindow)
+        && !(window is GuideMarkWindow) && !(window is GuideCardPanel) && ownedByMain(window)
+    }
+    for window in own + [main] {
+      guard let rect = UIAnchors.visibleFrame(id, in: window) else { continue }
+      return (id, window, window.convertToScreen(rect))
+    }
+    return nil
+  }
+
+  /// What the conditions read, in the guide's window (a setting only when the step's condition is about it).
+  private func state() -> GuideState {
+    var state = GuideState()
+    guard let app, let env else { return state }
+    state.commandBarOpen = app.commandSystem?.currentLazySearchModel != nil
+    if state.commandBarOpen { sawCommandBar = true }
+    state.commandBarSeenOpen = sawCommandBar
+    let front = app.mainPaneTab
+    state.frontPage = front?.id.uuidString
+    state.frontPageAddress = front?.url?.absoluteString
+    state.frontPageLocked = front?.locked ?? false
+    // The right panel shows a page (Dew Agent's chat, the cheat sheet and extensions use it too).
+    state.sidePageOpen = app.rightPanel.showing && app.rightPanel.sideViewType == .sideWebView
+    state.sidePageFilled = app.splitScreenShowsSideTab
+    state.workspaceCount = app.library.workspaces.count
+    state.workspaceIDs = Set(app.library.workspaces.map(\.id.uuidString))
+    state.workspace = app.currentWorkspace?.id.uuidString
+    state.workspaceName = app.currentWorkspace?.title
+    state.workspaceProfile = app.currentWorkspace?.profileID?.uuidString ?? "default"
+    if let guide, stepIndex < guide.steps.count, case .settingChanged(let key)? = try? GuideCondition.parse(guide.steps[stepIndex].until).get(),
+       let setting = DewSettings.setting(key) {
+      state.settings[key] = setting.get(env)
+    }
+    state.shortcutsRevision = env.shortcuts.revision
+    return state
+  }
+
+  // MARK: Drawing
+
+  private func showMark(over window: NSWindow, box: NSRect) {
+    let mark = markWindow ?? GuideMarkWindow()
+    markWindow = mark
+    mark.level = NSWindow.Level(rawValue: max(window.level.rawValue, NSWindow.Level.normal.rawValue) + 1)
+    if mark.frame != window.frame { mark.setFrame(window.frame, display: false) }
+    let cardRect = cardPanel?.isVisible == true ? cardPanel?.frame : nil
+    mark.show(box: box, card: cardRect, done: card.done)
+    if !mark.isVisible { mark.orderFront(nil) }
+  }
+
+  /// The card beside `target` (screen), clear of it and of Lazy Search's results; centred near the window's top when
+  /// there's nothing to point at.
+  private func layoutCard(near target: NSRect?) {
+    guard let app, let window = app.window else { return }
+    let panel = cardPanel ?? GuideCardPanel(model: card, palette: app.palette)
+    cardPanel = panel
+    let size = panel.fittingSize
+    let bounds = (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
+    var avoid: [NSRect] = []
+    if let target { avoid.append(target.insetBy(dx: -10, dy: -10)) }
+    // Lazy Search's panel, its field and the results under it, as tall as they are now.
+    if let panel = locate("commandBar.panel")?.screen { avoid.append(panel.insetBy(dx: -8, dy: -8)) }
+    let frame = GuideCardPlacement.place(size: size, near: target, in: window.frame, screen: bounds, avoid: avoid)
+    panel.level = NSWindow.Level(rawValue: (markWindow?.level.rawValue ?? NSWindow.Level.normal.rawValue + 1) + 1)
+    if panel.frame != frame { panel.setFrame(frame, display: true) }
+    if !panel.isVisible { panel.orderFront(nil) }
+  }
+}
+
+// MARK: - Windows
+
+/// The box and arrow: a see-through window over the window the control is in, clicks going through.
+final class GuideMarkWindow: NSPanel {
+  private let model = GuideMarkModel()
+
+  init() {
+    super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    isOpaque = false
+    backgroundColor = .clear
+    hasShadow = false
+    ignoresMouseEvents = true
+    isReleasedWhenClosed = false
+    hidesOnDeactivate = false
+    animationBehavior = .none
+    collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .transient]
+    // Today's SwiftUI view (GuidePlayer+SwiftUI.swift) or the twin's AppKit one (GuidePlayer+Twin.swift).
+    contentView = Self.makeContent(model)
+  }
+
+  override var canBecomeKey: Bool { false }
+  override var canBecomeMain: Bool { false }
+
+  /// `box` and `card` in screen coordinates.
+  func show(box: NSRect, card: NSRect?, done: Bool) {
+    func local(_ r: NSRect) -> CGRect {
+      CGRect(x: r.minX - frame.minX, y: frame.maxY - r.maxY, width: r.width, height: r.height)
+    }
+    let newBox = local(box.insetBy(dx: -4, dy: -4))
+    let newCard = card.map(local)
+    if model.box != newBox { model.box = newBox }
+    if model.card != newCard { model.card = newCard }
+    if model.done != done { model.done = done }
+  }
+}
+
+/// The card: a panel that never becomes key (typing stays in Lazy Search or the page), its buttons clickable at once.
+final class GuideCardPanel: NSPanel {
+  init(model: GuideCardModel, palette: Palette) {
+    super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    isOpaque = false
+    backgroundColor = .clear
+    hasShadow = false
+    isReleasedWhenClosed = false
+    hidesOnDeactivate = false
+    animationBehavior = .none
+    becomesKeyOnlyIfNeeded = true
+    collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .transient]
+    // Its buttons take the first click (GuidePlayer+SwiftUI.swift, GuidePlayer+Twin.swift).
+    contentView = Self.makeContent(model, palette: palette)
+  }
+
+  override var canBecomeKey: Bool { false }
+  override var canBecomeMain: Bool { false }
+
+  var fittingSize: NSSize { contentView?.fittingSize ?? NSSize(width: 300, height: 110) }
+}
+
+// MARK: - Views
+
+@MainActor @Observable
+final class GuideMarkModel {
+  var box: CGRect = .zero
+  var card: CGRect?
+  var done = false
+}
+
+@MainActor @Observable
+final class GuideCardModel {
+  var title = ""
+  var note = ""
+  var index = 0
+  var total = 1
+  /// The step's condition holds: ✓.
+  var done = false
+  /// The step's control can't be found.
+  var missing = false
+  /// The last step is done: the card says Done (and the guide's closing line).
+  var finished = false
+  @ObservationIgnored var next: () -> Void = {}
+  @ObservationIgnored var end: () -> Void = {}
+}

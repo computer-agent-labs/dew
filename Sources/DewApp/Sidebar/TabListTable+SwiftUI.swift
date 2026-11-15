@@ -35,6 +35,7 @@ struct TabListTable: NSViewRepresentable {
     controller.trackPointer(in: container)
     app.dragController.tabList = controller
     controller.setWorkspace(workspace)
+    TabListController.listen(controller)
     return container
   }
 

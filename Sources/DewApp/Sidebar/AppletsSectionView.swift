@@ -41,7 +41,7 @@ struct AppletsSectionView: View {
         AppletAddBox(dragging: dragging, isDropTarget: isDropTarget, ownProfile: workspace.appletScope != .shared) {
           openPicker()
         }
-          .e2eFrame("applets.add")
+          .uiAnchor("applets.add")
       } else {
         // Rows of three; four places share a row of four while they fit (`AppletGrid`, 2026-10-01).
         let room = applets.count < BrowserLibrary.maxApplets
@@ -91,7 +91,7 @@ struct AppletsSectionView: View {
         .onChange(of: g.frame(in: .global)) { _, f in if !preview { app.sidebar.dropFrames.applets = f } }
     })
     .onDisappear { if !preview { app.sidebar.dropFrames.applets = nil } }
-    .e2eFrame("applets")
+    .uiAnchor("applets")
   }
 
   private func openPicker() {

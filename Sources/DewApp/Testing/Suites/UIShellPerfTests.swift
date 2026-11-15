@@ -198,8 +198,8 @@ enum ShellPerf {
     ctx.metric("rig.window_width", Double(w.frame.width), unit: "pt")
     ctx.metric("rig.window_height", Double(w.frame.height), unit: "pt")
     ctx.metric("rig.load_1min", loadAverage(), unit: "count")
-    // A/B runs must match on this (`--e2e-frames=off`: no probe views in the window).
-    ctx.metric("rig.e2e_frames_off", E2EViewFrames.enabled ? 0 : 1, unit: "count")
+    // A/B runs must match on this (`--e2e-frames=off` or `--ui-anchors=off`: no probe views in the window).
+    ctx.metric("rig.e2e_frames_off", UIAnchors.enabled ? 0 : 1, unit: "count")
     return rig
   }
 
