@@ -1831,6 +1831,7 @@ final class QuitSuites: E2ESuiteProvider {
         try await Self.showEach(ctx, d, w, t.order)
         try ctx.persistExpected(["quitMarksWorkspace": t.ws, "quitMarksPages": t.order.joined(separator: ",")])
         ctx.metric("quit.pages", Double(t.order.count), unit: "count")
+        try await Self.leaveQuitTraces(ctx, d, w, t.order, launch: 0)
         ctx.runner.requestRealQuit()
       }
     }]
@@ -1846,11 +1847,43 @@ final class QuitSuites: E2ESuiteProvider {
           ctx.expectEqual(ctx.order(d, ws), pages, "its ten pages are back, in order")
           try await Self.showEach(ctx, d, w, pages)
           ctx.metric("quit.pages", Double(pages.count), unit: "count")
+          try await Self.checkQuitTraces(ctx, d, w, pages)
+          try await Self.leaveQuitTraces(ctx, d, w, pages, launch: n)
           ctx.runner.requestRealQuit()
         }
       })
     }
     return suites
+  }
+
+  /// Right before the quit: the last page goes to an address of this launch's own (a history visit), then sets a cookie and
+  /// localStorage to this launch's token, and the quit follows at once. The next launch checks all three are back
+  /// (`checkQuitTraces`): whatever the quit's waits are, what a page wrote just before ⌘Q is kept.
+  private static func leaveQuitTraces(_ ctx: E2EContext, _ d: any E2EShellDriving, _ w: NSWindow, _ pages: [String], launch: Int) async throws {
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    let token = "q\(launch)-\(UUID().uuidString.prefix(8).lowercased())"
+    let b = try await ctx.readyBrowser(d, w, try ctx.unwrap(pages.last, "a page"))
+    b.load(try ctx.fixture("/tab", ["n": "10", "quitmarks": token]))
+    try await ctx.waitForJS(b, "location.search.includes(\(ctx.jsString(token))) && window.__ready === true", timeout: 10)
+    let visited = try ctx.unwrap(b.state.url, "the page's address")
+    try await ctx.waitUntil("its visit is in history", timeout: 5) { try await app.history.item(for: visited) != nil }
+    _ = try await ctx.js(b, "(document.cookie = 'quitmarks=\(token); max-age=86400; path=/; samesite=lax', localStorage.setItem('quitmarks', \(ctx.jsString(token))), true)")
+    try ctx.persistExpected(["quitMarksToken": token, "quitMarksVisit": visited.absoluteString])
+    ctx.log("launch \(launch): a visit, a cookie and localStorage written; quitting at once")
+  }
+
+  /// The last launch's `leaveQuitTraces`: its visit is in history, its cookie and localStorage are this site's.
+  private static func checkQuitTraces(_ ctx: E2EContext, _ d: any E2EShellDriving, _ w: NSWindow, _ pages: [String]) async throws {
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    let exp = ctx.persistedExpected()
+    let token = try ctx.unwrap(exp["quitMarksToken"], "the last launch's token")
+    let visited = try ctx.unwrap(exp["quitMarksVisit"].flatMap(URL.init(string:)), "the last launch's visit")
+    let item = try await app.history.item(for: visited)
+    ctx.expect(item != nil, "the visit made right before the last ⌘Q is in history")
+    let b = try await ctx.readyBrowser(d, w, try ctx.unwrap(pages.last, "a page"))
+    let r = try await ctx.js(b, "({cookie: (document.cookie.split('; ').find(c => c.startsWith('quitmarks=')) || '').slice(10) || null, local: localStorage.getItem('quitmarks')})")
+    ctx.expectEqual(r["cookie"].string, token, "the cookie set right before the last ⌘Q is back")
+    ctx.expectEqual(r["local"].string, token, "the localStorage set right before the last ⌘Q is back")
   }
 
   /// Shows each page once (so it is live), waits for its page to load, then a second for things to settle.

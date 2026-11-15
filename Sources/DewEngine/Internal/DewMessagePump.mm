@@ -127,6 +127,16 @@ uint64_t g_immediate_at_last_end = 0;
 CFRunLoopObserverRef g_commit_observer = nullptr;
 uint64_t g_commit_gap_start = 0;
 
+// Quit (PumpQueueLooksEmpty): whether the last turn, from DoWork or PumpDrain, ended inside its slice (Chromium had no
+// immediate task left) and the immediate-schedule count at its end. Main thread only; apart from the statistics.
+bool g_turn_ended_full = true;
+uint64_t g_immediate_at_turn_end = 0;
+
+void NoteTurnEnd(uint64_t start, uint64_t end) {
+  g_turn_ended_full = MsFromTicks(end - start) >= kFullSliceMs;
+  g_immediate_at_turn_end = g_immediate_schedule_count.load(std::memory_order_relaxed);
+}
+
 void RecordStart(Wake wake, uint64_t start) {
   ++g_stats.wakes[wake];
   if (g_last_full) {
@@ -209,6 +219,7 @@ void DoWork(Wake wake) {
   const uint64_t end = mach_absolute_time();
   PumpWatchTurnEnd(start, end);
   RecordEnd(start, end);
+  NoteTurnEnd(start, end);
   if (g_reentered) {
     g_reentered = false;
     g_source_self = true;
@@ -296,6 +307,10 @@ void PumpScheduleWork(int64_t delay_ms) {
 }
 
 void PumpDrain(double seconds) {
+  PumpDrainUntil(seconds, nil);
+}
+
+bool PumpDrainUntil(double seconds, bool (^done)(void)) {
   const double end = CFAbsoluteTimeGetCurrent() + seconds;
   while (CFAbsoluteTimeGetCurrent() < end) {
     if (!g_in_work) {
@@ -306,10 +321,22 @@ void PumpDrain(double seconds) {
         CefDoMessageLoopWork();
       }
       g_in_work = false;
-      PumpWatchTurnEnd(start, mach_absolute_time());
+      const uint64_t turnEnd = mach_absolute_time();
+      PumpWatchTurnEnd(start, turnEnd);
+      NoteTurnEnd(start, turnEnd);
     }
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, true);
+    // After the run-loop pass: Chromium closes windows with -performSelector:afterDelay: (default mode).
+    if (done && done()) {
+      return true;
+    }
   }
+  return false;
+}
+
+bool PumpQueueLooksEmpty() {
+  return !g_in_work && !g_turn_ended_full &&
+         g_immediate_schedule_count.load(std::memory_order_relaxed) == g_immediate_at_turn_end;
 }
 
 bool PumpInWork() {

@@ -174,6 +174,11 @@ void PumpInstall();                   // before CefInitialize
 void PumpSetRunning(bool running);    // true after CefInitialize, false before CefShutdown
 void PumpScheduleWork(int64_t delay_ms);  // any thread
 void PumpDrain(double seconds);       // run CEF work for up to |seconds| (shutdown)
+// PumpDrain that stops as soon as |done| (checked after each turn and run-loop pass) is true; returns whether it was.
+bool PumpDrainUntil(double seconds, bool (^_Nullable done)(void));
+// Main thread (quit): the last turn ended inside its slice, so Chromium's UI thread had no immediate task left, and none
+// has been posted since (a post asks the pump for work). Delayed tasks don't count.
+bool PumpQueueLooksEmpty();
 uint64_t PumpWorkCount();
 uint64_t PumpScheduleCount();
 NSDictionary* PumpStats();            // main thread: turn durations, wake reasons, waits after full slices (perf suites)
