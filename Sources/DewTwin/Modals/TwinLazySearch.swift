@@ -461,12 +461,17 @@ final class TwinLazySearch: NSView {
     takeShown()
     updatePrefixChips()
     // Only History's edits animate (`.smooth(duration: 0.3)` on `historyEdits`), and the gone rows leaving after them in a
-    // plain stack; never typing. Off with Reduce Motion.
+    // plain stack (20 rows or fewer: a lazy stack doesn't animate layout, so there the swap is instant); never typing. Off
+    // with Reduce Motion. The card's height follows on the same motion (the plain stack's card shrinks smoothly).
     let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    let edited = model.historyEdits != lastHistoryEdits || model.historyLeavesFinished != lastLeavesFinished
+    let edited = model.historyEdits != lastHistoryEdits
+    let left = model.historyLeavesFinished != lastLeavesFinished && options.count <= 20
     lastHistoryEdits = model.historyEdits
     lastLeavesFinished = model.historyLeavesFinished
-    layOutList(historyMotion: edited && !reduceMotion ? AnimationPolicy.app(.smooth(duration: 0.3)) : nil)
+    let motion = (edited || left) && !reduceMotion ? AnimationPolicy.app(.smooth(duration: 0.3)) : nil
+    let before = fittingHeight
+    layOutList(historyMotion: motion)
+    if motion != nil, fittingHeight != before { heightMotion = motion }
     needsLayout = true
     superview?.needsLayout = true
   }
@@ -576,6 +581,10 @@ final class TwinLazySearch: NSView {
   }
 
   // MARK: Size and layout
+
+  /// How the card's next change of height moves (History's edits; nil: at once): the modal layer places the card on it,
+  /// and the next `layout()` moves the card's own parts with it, then clears it.
+  private(set) var heightMotion: Animation?
 
   /// The card's height for its width: the header and the list (its rows up to 450 pt, ending on a whole row).
   var fittingHeight: CGFloat { bannerHeight + Self.headerHeight + listHeight + (listCapped ? 8 : 0) + footerHeight }
@@ -809,16 +818,29 @@ final class TwinLazySearch: NSView {
     let size = bounds.size
     let motion = pendingHeaderMotion
     pendingHeaderMotion = nil
+    // History's edits changed the card's height: its parts move with the card (the modal layer moves the card on it).
+    let cardMotion = heightMotion
+    heightMotion = nil
     // `panelOverlay`: clipped 1 pt in (r13), the 1 pt outline on its edge 0.5 pt in.
-    clip.frame = bounds.insetBy(dx: 1, dy: 1)
+    TwinLayerMotion.set(clip, frame: bounds.insetBy(dx: 1, dy: 1), animation: cardMotion)
     clip.layer?.cornerRadius = 13
-    glass.frame = CGRect(x: -1, y: -1, width: size.width, height: size.height)
-    lightFill.frame = glass.frame
+    TwinLayerMotion.set(glass, frame: CGRect(x: -1, y: -1, width: size.width, height: size.height), animation: cardMotion)
+    TwinLayerMotion.set(lightFill, frame: glass.frame, animation: cardMotion)
     lightFill.layer?.backgroundColor = ColorMath.isDark(appearance) ? NSColor.clear.cgColor : NSColor(white: 0.957, alpha: 0.94).cgColor
-    outline.frame = bounds
-    outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5)
+    TwinLayerMotion.set(outline, frame: bounds, animation: cardMotion)
+    TwinLayerMotion.set(outline, path: TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: 13.5), animation: cardMotion)
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
-    layer?.shadowPath = TwinShapes.continuous(bounds.insetBy(dx: 1, dy: 1), radius: 13)
+    let shadowPath = TwinShapes.continuous(bounds.insetBy(dx: 1, dy: 1), radius: 13)
+    if let layer, layer.shadowPath != shadowPath {
+      let from = layer.presentation()?.shadowPath ?? layer.shadowPath
+      layer.shadowPath = shadowPath
+      if let from, let cardMotion = cardMotion.flatMap({ AnimationPolicy.app.enabled ? $0 : nil }),
+         let move = cardMotion.caAnimation(keyPath: "shadowPath") as? CABasicAnimation {
+        move.fromValue = from
+        move.toValue = shadowPath
+        layer.add(move, forKey: "twin.shadowPath")
+      }
+    }
     // Incognito's banner on the card's top, then the header, in the clip's coordinates (1 pt in).
     if let banner {
       banner.frame = CGRect(x: -1, y: -1, width: size.width, height: bannerHeight)
@@ -920,7 +942,7 @@ final class TwinLazySearch: NSView {
     ghost.isHidden = shown.ghost.length == 0
     TwinLayerMotion.set(ghost, frame: fieldFrame, animation: motion, gated: false)
     // The list under the header; a capped list keeps 8 pt under it.
-    scroll.frame = CGRect(x: -1, y: headerY + Self.headerHeight, width: size.width, height: listHeight)
+    TwinLayerMotion.set(scroll, frame: CGRect(x: -1, y: headerY + Self.headerHeight, width: size.width, height: listHeight), animation: cardMotion)
     let listBottom = scroll.frame.maxY + (listCapped ? 8 : 0)
     // History's footer: View more… and Remove all N results, 12 apart, at the titles' inset (24 pt), 12 pt above the
     // card's bottom.
@@ -936,7 +958,8 @@ final class TwinLazySearch: NSView {
       var x: CGFloat = 24 - 1
       for button in shown {
         let s = button.fittingSize
-        button.frame = CGRect(x: x, y: listBottom + (lineHeight - s.height) / 2, width: s.width, height: s.height)
+        TwinLayerMotion.set(button, frame: CGRect(x: x, y: listBottom + (lineHeight - s.height) / 2, width: s.width, height: s.height),
+                            animation: cardMotion)
         x += s.width + 12
       }
     }

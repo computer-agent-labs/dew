@@ -220,8 +220,13 @@ final class TwinModalLayer: NSView {
     // value: stage)`); the window resizing or a new modal places it at once.
     let stageMotion: Animation? = content is TwinSyncBrowserModalView && placedContent === content && content.frame.width == frame.width
       && content.frame.minY == frame.minY && content.frame.height != frame.height ? .easeInOut(duration: 0.2) : nil
+    // Lazy Search's card follows History's edits on their motion (`TwinLazySearch.heightMotion`), only in place.
+    let searchMotion: Animation? = (content as? TwinLazySearch).flatMap { search in
+      placedContent === content && content.frame.width == frame.width && content.frame.minY == frame.minY ? search.heightMotion : nil
+    }
+    let placeMotion = stageMotion ?? searchMotion
     placedContent = content
-    TwinLayerMotion.set(content, frame: frame, animation: stageMotion)
+    TwinLayerMotion.set(content, frame: frame, animation: placeMotion)
     // `glassPanelShadow`: around the panel's glass, 1 pt in (its rim inset), outside it only.
     if content.frame.width <= 0 || content.frame.height <= 0 {
       // Nothing drawn (an empty prompt): no shadow round nothing (today's shadow follows its content's shape).
@@ -233,7 +238,7 @@ final class TwinModalLayer: NSView {
       let radius: CGFloat = content is TwinSyncBrowserModalView ? TwinSyncBrowserModalView.cornerRadius - 1
         : content is TwinPreferencesListModal ? TwinPreferencesListModal.cornerRadius - 1
         : content is TwinWorkspaceOverview ? TwinWorkspaceOverview.cornerRadius - 1 : wide ? 17 : 13
-      panelShadow.show([TwinCardShadow.Card(rect: content.frame.insetBy(dx: 1, dy: 1), cornerRadius: radius, coverRadius: radius)], animation: stageMotion)
+      panelShadow.show([TwinCardShadow.Card(rect: content.frame.insetBy(dx: 1, dy: 1), cornerRadius: radius, coverRadius: radius)], animation: placeMotion)
     } else {
       panelShadow.isHidden = true
       TwinStub.notBuilt("modal elevation before macOS 26")
