@@ -21,6 +21,10 @@ import DewCore
 /// Lanes (`dewToolTipLane`): a control inside a row marked with `TwinToolTipLane.mark(_:)` (a page, folder or divider row,
 /// the workspace's title, its actions line), or given its `lane` (the player card), keeps its bubble clear of that
 /// whole row (a page row's lock tip goes past the row, not over its ✓), and always waits its full delay.
+///
+/// A one-text tooltip is also its control's VoiceOver help (`.accessibilityHint`). Freed with its control gone, its wait
+/// ends and its bubble goes (fading if its window is still up); a control taken out of its window loses its bubble at
+/// the pointer watch's next look.
 @MainActor
 final class TwinToolTip: NSResponder {
   private weak var host: NSView?
@@ -58,6 +62,16 @@ final class TwinToolTip: NSResponder {
   /// While the bubble is up: whether the pointer is still on the control (`watchPointer`). Read once more in `deinit`
   /// (nonisolated), which only stops it.
   nonisolated(unsafe) private var pointerWatch: Timer?
+  /// What `deinit` (nonisolated) undoes when the control goes away (today's `onDisappear { session.end() }` and the
+  /// anchor's `dismantleNSView`): `endSession` stops the wait and leaves the shared centre, and takes the tracking area
+  /// off the control (it doesn't keep its owner); `takeDown`, set while the bubble is up, closes it, fading if its window
+  /// is still up, else at once.
+  nonisolated(unsafe) private var endSession: (@MainActor @Sendable () -> Void)?
+  nonisolated(unsafe) private var takeDown: (@MainActor @Sendable () -> Void)?
+  /// A one-text tooltip's text, which is also the control's VoiceOver help (`dewToolTip(_ text:)`'s `accessibilityHint`,
+  /// what `.help` gave), and the help last written: a help the control's owner set by hand stays theirs.
+  private var helpText: (() -> String)?
+  private var writtenHelp: String?
   /// In a page, folder or divider row: whether the list's hover tracking has the row (`dewToolTipRowHovered`); nil: not
   /// in one. Read under observation, so the row's hover state is followed: setting it takes the row's state now as where
   /// it starts (SwiftUI's `onChange` doesn't fire for the first value) and observes again with it.
@@ -101,6 +115,11 @@ final class TwinToolTip: NSResponder {
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     host.addTrackingArea(area)
     tracking = area
+    nonisolated(unsafe) let trackingArea = area
+    endSession = { [weak host, state] in
+      state.end()
+      host?.removeTrackingArea(trackingArea)
+    }
     observe()
     // Hidden under a still pointer (the applets' column no longer fits): no exit comes (`dewToolTipsHidden`). Only as it
     // becomes hidden (`onChange`): KVO tells every set, and a dismiss resets the shared timing.
@@ -130,6 +149,7 @@ final class TwinToolTip: NSResponder {
       r.add(self.app?.palette.resolvedColorScheme)
       return r
     }, changed: { [weak self] _ in
+      self?.syncHelp()
       self?.hiddenChanged()
       self?.rowChanged()
       self?.zoneChanged()
@@ -142,6 +162,13 @@ final class TwinToolTip: NSResponder {
 
   deinit {
     pointerWatch?.invalidate()
+    let down = takeDown, end = endSession
+    guard down != nil || end != nil else { return }
+    if Thread.isMainThread {
+      MainActor.assumeIsolated { down?(); end?() }
+    } else {
+      Task { @MainActor in down?(); end?() }
+    }
   }
 
   /// One row, or none for an empty text.
@@ -151,6 +178,20 @@ final class TwinToolTip: NSResponder {
       let title = text()
       return title.isEmpty ? [] : [DewToolTip(title, shortcut: shortcut())]
     }
+    helpText = text
+    syncHelp()
+  }
+
+  /// The control's VoiceOver help kept to the tooltip's text (a one-text tooltip): written when it changes, unless the
+  /// control's owner set another help by hand since the last write.
+  private func syncHelp() {
+    guard let helpText, let host else { return }
+    let text = helpText()
+    guard text != writtenHelp else { return }
+    let current = host.accessibilityHelp() ?? ""
+    if !current.isEmpty, current != writtenHelp, current != text { return }
+    host.setAccessibilityHelp(text.isEmpty ? nil : text)
+    writtenHelp = text
   }
 
   override func mouseEntered(with event: NSEvent) {
@@ -192,6 +233,14 @@ final class TwinToolTip: NSResponder {
 
   /// The control went away or was hidden under the pointer.
   func dismiss() { state.dismiss() }
+
+  /// A one-text tooltip\'s text reads something its observation can\'t see change (its owner\'s plain property, such as
+  /// the applets box\'s workspace): its owner calls this when it changed, and the help is written again and the text
+  /// observed again with what it reads now. Without it, the box\'s help kept the text it had before it had a workspace.
+  func textChanged() {
+    observe()
+    syncHelp()
+  }
 
   /// The lane it's in (`dewToolTipLane`): its own `lane`, else the innermost marked row its control is in.
   private var shownLane: NSView? { lane ?? TwinToolTipLane.around(host) }
@@ -290,6 +339,14 @@ final class TwinToolTip: NSResponder {
       TwinToolTipState.refuse("")
       observe(parent)
       watchPointer()
+      nonisolated(unsafe) let observers = parentObservers
+      takeDown = { [state] in
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        state.presented = false
+        let animated = AnimationPolicy.app.enabled && window.parent?.isVisible == true
+        window.parent?.removeChildWindow(window)
+        if animated { TwinToolTipState.fadeOut(window) } else { window.orderOut(nil) }
+      }
       if animates {
         // The window's own alpha (as `DewToolTipCenter.fadeOut` fades it out): a window has no layer to animate in Core
         // Animation, and fading the bubble's layer instead would flatten the glass inside it (group opacity).
@@ -307,6 +364,7 @@ final class TwinToolTip: NSResponder {
     parentObservers = []
     pointerWatch?.invalidate()
     pointerWatch = nil
+    takeDown = nil
     shown = nil
     guard let window else { return }
     self.window = nil
