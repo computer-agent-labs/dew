@@ -344,8 +344,8 @@ final class TwinToolTip: NSResponder {
       window.level = parent.level
       window.alphaValue = 1
       // Today's 0.12 s fade-in, in Core Animation (no `.animator()`): the window is at full alpha and the bubble
-      // fades in on its layer, added before the window is ordered in so its first frame is clear.
-      // (`DewToolTipCenter.fadeOut` still fades the window's alpha out.)
+      // fades in on its layer, added before the window is ordered in so its first frame is clear; it fades out on that
+      // layer too (`TwinToolTipState.fadeOut`).
       if animates { Self.fadeIn(bubble) }
       TwinToolTipState.flushFading()
       parent.addChildWindow(window, ordered: .above)

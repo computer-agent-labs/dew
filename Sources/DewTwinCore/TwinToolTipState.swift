@@ -66,8 +66,41 @@ public final class TwinToolTipState {
   /// Hidden-desktop test runs (`--e2e-background`): other windows aren't asked what's over a control (`DewToolTipAnchor`).
   public static var hiddenDesktopTest: Bool { DewToolTipCenter.hiddenDesktopTest }
 
+  /// The twin's bubbles fading out (today's are `DewToolTipCenter`'s).
+  private static var fading: [NSWindow] = []
+
+  /// Fades a bubble out as `DewToolTipCenter.fadeOut` does (0.1 s, ordered out 120 ms after), in Core Animation: the
+  /// bubble's layer opacity to 0, not the window's alpha. `flushFading` takes it away at once (the next bubble is
+  /// showing). Whether the glass reads the same mid-fade needs a real screen.
+  public static func fadeOut(_ window: NSWindow) {
+    guard let view = window.contentView, let layer = view.layer else {
+      window.orderOut(nil)
+      return
+    }
+    fading.append(window)
+    let from = layer.presentation()?.opacity ?? layer.opacity
+    layer.removeAnimation(forKey: "twin.toolTip.fadeIn")
+    let fade = CABasicAnimation(keyPath: "opacity")
+    fade.fromValue = from
+    fade.toValue = 0
+    fade.duration = 0.1
+    // `NSAnimationContext`'s default timing.
+    fade.timingFunction = CAMediaTimingFunction(name: .default)
+    view.alphaValue = 0
+    layer.add(fade, forKey: "twin.toolTip.fadeOut")
+    Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(120))
+      guard fading.contains(where: { $0 === window }) else { return }
+      window.orderOut(nil)
+      fading.removeAll { $0 === window }
+    }
+  }
+
+  public static func flushFading() {
+    for window in fading { window.orderOut(nil) }
+    fading.removeAll()
+  }
+
   // The centre's bubble handling.
-  public static func fadeOut(_ window: NSWindow) { DewToolTipCenter.shared.fadeOut(window) }
-  public static func flushFading() { DewToolTipCenter.shared.flushFading() }
   public static func gate(_ window: NSWindow, _ layer: DewToolTipLayer) -> Bool { DewToolTipCenter.shared.gate(window, layer) }
 }
