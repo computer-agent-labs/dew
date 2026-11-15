@@ -52,7 +52,8 @@ final class TwinWorkspaceTitle: NSView {
     more.opacity = 0
     layer?.addSublayer(more)
     addSubview(moreHost)
-    moreTip = TwinToolTip(on: moreHost, app: app) { [weak self] in
+    // Beside it, not below it over Tidy and Clear.
+    moreTip = TwinToolTip(on: moreHost, app: app, side: .trailing) { [weak self] in
       guard let self, let ws = self.app.currentWorkspace, ws.liveState.editingAttribute == nil, !self.moreHost.isHidden else { return [] }
       return [DewToolTip("Workspace settings")]
     }

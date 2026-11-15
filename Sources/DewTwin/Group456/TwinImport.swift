@@ -1999,7 +1999,8 @@ final class TwinImportFoldersRow: NSView {
     for view in [symbol, title, review, chevron] as [NSView] { addSubview(view) }
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
-    // `.plain`: no pointing hand.
+    // `.buttonStyle(.dewPlain)`: the pointing hand.
+    TwinPointer.button(self)
     E2EViewFramesTwin.tag(self, "import.extensions.folders")
   }
 

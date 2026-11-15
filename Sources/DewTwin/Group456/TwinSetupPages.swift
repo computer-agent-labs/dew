@@ -875,8 +875,8 @@ fileprivate final class TwinSetupImportProfileItem: TwinSetupButton {
     arrow = state.destination.map { _ in TwinSetupSymbol("arrow.right", pointSize: 9, weight: .bold, color: .tertiaryLabelColor) }
     destinationLabel = state.destination.map { TwinSetupText.line($0, font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor) }
     checkbox = TwinSetupCheckbox(on: state.on)
+    // `.buttonStyle(.dewPlain)`: the pointing hand (`TwinSetupButton`'s).
     super.init(press: .plain, action: action)
-    pointsHand = false // today's is `.plain` (no pointing hand)
     line.alphaValue = state.on ? 1 : 0.55
     addSubview(line)
     for view in [symbol, nameLabel, arrow, destinationLabel, checkbox].compactMap({ $0 }) { line.addSubview(view) }
@@ -2075,7 +2075,7 @@ private final class TwinSetupWelcomeTitle: TwinSetupDecor {
 }
 
 /// "Set Up with Dew" (`WelcomeColumn`, `offersSetup`): the 18 pt tick at the top, 9 pt, then the command's name (13 pt)
-/// and 2 pt under it "Sorts your N pages. You check it first." (12 pt grey, wrapping). Today's is a `.plain` button (no
+/// and 2 pt under it "Sorts your N pages. You check it first." (12 pt grey, wrapping). Today's is a `.dewPlain` button (the
 /// pointing hand); VoiceOver hears On or Off.
 @MainActor
 private final class TwinSetupDewAgentTick: TwinSetupButton {
@@ -2087,7 +2087,6 @@ private final class TwinSetupDewAgentTick: TwinSetupButton {
   init(on: Bool, action: @escaping () -> Void) {
     checkbox = TwinSetupCheckbox(on: on, size: 18)
     super.init(press: .plain, action: action)
-    pointsHand = false
     addSubview(checkbox)
     addSubview(title)
     addSubview(detail)

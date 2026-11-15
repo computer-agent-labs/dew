@@ -635,6 +635,8 @@ final class TwinExtensionsManager: NSView {
       setAccessibilityRole(.button)
       setAccessibilityLabel(toAdd > 0 ? "From folders on your Mac, \(toAdd) to add" : "From folders on your Mac")
       E2EViewFramesTwin.tag(self, "extensions.unpacked")
+      // `.buttonStyle(.dewPlain)`: the pointing hand.
+      TwinPointer.button(self)
     }
 
     @available(*, unavailable)
