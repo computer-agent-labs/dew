@@ -1049,10 +1049,11 @@ extension UISuites {
     }
 
     // What the speed runner outside the app aims at and checks by (no titles): the shell's frames in ui state, a page's
-    // folder in dew tabs, and the accessibility ids of the create menu's "+", a folder row (with its open/closed value)
-    // and the top strip a person drags the window by.
+    // folder in dew tabs, and the accessibility ids of the create menu's "+", a folder row (with its open/closed value),
+    // the top strip a person drags the window by, an extension's button (by its id, "active" or "inactive"), and the
+    // page rows and workspace tiles in both sidebars (Classic sidebar on: the workspace column; off: the workspace row).
     s.test("dew cli: ui state's layout, a page's folder and the runner's accessibility ids",
-           timeout: 90, requires: [.shellDriver, .fixtures]) { [self] ctx in
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       let (d, w) = try await ctx.shell()
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let app = try ctx.unwrap(delegate.appState, "app state")
@@ -1132,6 +1133,57 @@ extension UISuites {
         let create = try ctx.unwrap(Self.axElement(identifier: "sidebar.create"), "the create menu's \"+\"")
         let frame = Self.windowFrame(create.frame, in: w)
         ctx.expect(sidebar.insetBy(dx: -1, dy: -1).contains(CGPoint(x: frame.midX, y: frame.midY)), "in the sidebar", "\(frame) in \(sidebar)")
+      }
+
+      // An extension's button: by the extension's id (never its name), its value "active" while it runs for the
+      // workspace's pages, "inactive" while Chrome has it off.
+      let extensions = try ctx.unwrap(app.extensions, "extensions")
+      let model = extensions.model
+      let probe = try await ctx.probeExtension()
+      try await ctx.waitUntil("the probe in the extensions model", timeout: 10) { model.info(probe.id) != nil }
+      let wsID = try ctx.unwrap(UUID(uuidString: t.ws), "the workspace's id")
+      try ctx.require(model.isActive(probe.id, in: wsID), "the probe on in this workspace at the start", "scope \(model.scope(of: probe.id, in: wsID))")
+      let wasPinned = model.isPinned(probe.id, in: wsID)
+      model.setPinned(probe.id, in: wsID, pinned: true)
+      ctx.onCleanup { model.setPinned(probe.id, in: wsID, pinned: wasPinned) }
+      let extensionID = "extension.\(probe.id)"
+      try await ctx.waitUntil("its button's element says active", timeout: 5) { Self.axElement(identifier: extensionID)?.value == "active" }
+      try await extensions.controller.setEnabled(probe.id, enabled: false)
+      ctx.onCleanup { try? await extensions.controller.setEnabled(probe.id, enabled: true) }
+      try await ctx.waitUntil("off in Chrome: inactive", timeout: 5) { Self.axElement(identifier: extensionID)?.value == "inactive" }
+      try await extensions.controller.setEnabled(probe.id, enabled: true)
+      try await ctx.waitUntil("on again: active", timeout: 5) { Self.axElement(identifier: extensionID)?.value == "active" }
+
+      // The page rows and the workspace's tile (or the row's) in both sidebars, and the extension's button in each (the
+      // folder open again: a closed one's pages have no rows).
+      if folder.isCollapsed { app.actions.toggleCollapse(folder) }
+      let wasClassic = app.preferences.classicSidebar
+      ctx.onCleanup { app.setBoolPreference(.classicSidebar, wasClassic) }
+      for safe in [true, false] {
+        let mode = safe ? "Classic sidebar on" : "Classic sidebar off"
+        app.setBoolPreference(.classicSidebar, safe)
+        try await ctx.waitUntil("\(mode): its sidebar", timeout: 3) {
+          app.workspaceRow.isOn == !safe && app.preferences.lockedSectionEnabled == !safe && app.layout.sidebarVisible
+        }
+        for page in t.order {
+          try await ctx.waitUntil("\(mode): a page row's element", timeout: 5) { Self.axElement(identifier: "tabRow.\(page)") != nil }
+        }
+        try await ctx.waitUntil("\(mode): the extension's button", timeout: 5) { Self.axElement(identifier: extensionID)?.value == "active" }
+        if safe {
+          try await ctx.waitUntil("\(mode): the workspace's tile in the column", timeout: 5) {
+            Self.axElement(identifier: "workspaceTile.\(t.ws)") != nil
+          }
+        } else {
+          // The row is in the tree while it's out: ⌘ held drops it.
+          let row = try ctx.unwrap(app.workspaceRow, "the workspace row")
+          row.commandHoldBegan()
+          ctx.onCleanup { row.commandHoldEnded(released: false) }
+          try await ctx.waitUntil("\(mode): ⌘ held drops the row", timeout: 3) { row.isInteractive }
+          try await ctx.waitUntil("\(mode): the workspace's tile in the row", timeout: 5) {
+            Self.axElement(identifier: "workspaceRow.tile.\(t.ws)") != nil
+          }
+          row.commandHoldEnded(released: false)
+        }
       }
     }
 
@@ -1660,8 +1712,6 @@ extension UISuites {
 
   typealias DewOutput = (status: Int32, stdout: String, stderr: String)
 
-  /// Runs the tool with `args` in `folder`, `stdin` piped in when given (else nothing: an empty stdin). What it prints
-  /// goes to files, not pipes, so a long answer can't fill a pipe and keep it from exiting.
   /// The first element of this app's accessibility tree with accessibility identifier `identifier`, as a client outside
   /// the app finds it (the speed runner does): its value and its frame (screen points, top-left, as AX gives them).
   @MainActor static func axElement(identifier: String) -> (value: String?, frame: CGRect)? {
@@ -1694,6 +1744,8 @@ extension UISuites {
     return frame.offsetBy(dx: -window.frame.minX, dy: -(screenTop - window.frame.maxY))
   }
 
+  /// Runs the tool with `args` in `folder`, `stdin` piped in when given (else nothing: an empty stdin). What it prints
+  /// goes to files, not pipes, so a long answer can't fill a pipe and keep it from exiting.
   static func runDew(_ tool: URL, _ args: [String], in folder: URL, stdin: String? = nil) async -> DewOutput {
     let files = FileManager.default.temporaryDirectory.appendingPathComponent("dew-run-\(UUID().uuidString)", isDirectory: true)
     try? FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
