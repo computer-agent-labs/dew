@@ -6,12 +6,23 @@ import SwiftUI
 /// and the accent; − and + take dots away and add them, up to three for a gradient), a row of presets, and at the
 /// bottom the intensity wave and the grain knob. Everything applies as it moves; the caller shows it on glass over the
 /// window, so the window is the preview.
+///
+/// A drag (a dot, the wave, the dial) saves the theme at most once a display frame, its last value as soon as it lets
+/// go: each save rebuilds the whole palette and the window, and a trackpad sends more moves than the screen shows.
+/// The picker itself follows every move (`draft`). `DEW_THEME_WRITE_EVERY_EVENT=1` saves
+/// on every move again, as before.
 public struct ThemePickerView: View {
+  /// The saved theme (the caller's; writing it repaints the window).
   @Binding var theme: CustomTheme
   @Environment(\.colorScheme) private var colorScheme
   @State private var presetPage: Int
   /// The dot being dragged (it grows a little), nil when none.
   @State private var dragging: Int?
+  /// A drag's newest theme while it waits for the next frame's save; nil when the saved theme is the newest.
+  @State private var draft: CustomTheme?
+  @State private var writes = FrameWriteCoalescer<CustomTheme>()
+
+  static let writeEveryEvent = ProcessInfo.processInfo.environment["DEW_THEME_WRITE_EVERY_EVENT"] == "1"
 
   public static let width: CGFloat = 300
   static let canvasSize = CGSize(width: 272, height: 272)
@@ -23,12 +34,14 @@ public struct ThemePickerView: View {
 
   public var body: some View {
     VStack(spacing: 12) {
-      AppearanceSwitch(appearance: $theme.appearance)
+      AppearanceSwitch(appearance: Binding(get: { shown.appearance }, set: { value in change { $0.appearance = value } }))
       canvas
       presets
       HStack(spacing: 14) {
-        IntensityWave(value: $theme.intensity, accent: accentInk)
-        GrainKnob(value: $theme.grain, accent: accentInk)
+        IntensityWave(value: Binding(get: { shown.intensity }, set: { value in dragStep { $0.intensity = value } }),
+                      accent: accentInk, ended: endDrag)
+        GrainKnob(value: Binding(get: { shown.grain }, set: { value in dragStep { $0.grain = value } }),
+                  accent: accentInk, ended: endDrag)
       }
       .frame(height: GrainKnob.size)
     }
@@ -42,9 +55,39 @@ public struct ThemePickerView: View {
 
   private var dark: Bool { colorScheme == .dark }
 
+  /// What the picker shows: a drag's newest step, else the saved theme.
+  private var shown: CustomTheme { draft ?? theme }
+
+  /// A drag's step: shown at once, saved now or at the next frame (the newest step wins).
+  private func dragStep(_ edit: (inout CustomTheme) -> Void) {
+    var next = shown
+    edit(&next)
+    guard !Self.writeEveryEvent else { theme = next; return }
+    draft = next
+    writes.submit(next) { value in
+      theme = value
+      draft = nil
+    }
+  }
+
+  /// The drag let go: its last step is saved now.
+  private func endDrag() {
+    writes.flush()
+    draft = nil
+  }
+
+  /// A one-off change (a click, a preset, + or −, VoiceOver): saved now, over any step still waiting.
+  private func change(_ edit: (inout CustomTheme) -> Void) {
+    var next = shown
+    edit(&next)
+    writes.cancel()
+    draft = nil
+    theme = next
+  }
+
   /// The main dot's accent, or the ink when it's near grey.
   private var accentInk: Color {
-    theme.accent(dark: dark).map { Color(rgba: $0) } ?? Color.primary.opacity(0.75)
+    shown.accent(dark: dark).map { Color(rgba: $0) } ?? Color.primary.opacity(0.75)
   }
 
   // MARK: Canvas
@@ -97,16 +140,22 @@ public struct ThemePickerView: View {
       // Clicking or dragging on the canvas moves the main dot there.
       .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
         .onChanged { value in move(0, to: value.location) }
-        .onEnded { _ in dragging = nil })
+        .onEnded { _ in
+          dragging = nil
+          endDrag()
+        })
       .accessibilityIdentifier("themePicker.canvas")
       .e2eFrame("themePicker.canvas")
 
-      ForEach(Array(theme.dots.enumerated()).reversed(), id: \.offset) { index, dot in
+      ForEach(Array(shown.dots.enumerated()).reversed(), id: \.offset) { index, dot in
         dotView(index: index, dot: dot)
           .position(CustomTheme.point(of: dot, in: size))
           .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.canvasSpace))
             .onChanged { value in move(index, to: value.location) }
-            .onEnded { _ in dragging = nil })
+            .onEnded { _ in
+              dragging = nil
+              endDrag()
+            })
       }
 
       addRemove
@@ -121,9 +170,10 @@ public struct ThemePickerView: View {
   private static let canvasSpace = "themePicker.canvas"
 
   private func move(_ index: Int, to location: CGPoint) {
-    guard theme.dots.indices.contains(index) else { return }
+    guard shown.dots.indices.contains(index) else { return }
     if dragging != index { dragging = index }
-    theme.dots[index] = CustomTheme.dot(at: location, in: Self.canvasSize)
+    let dot = CustomTheme.dot(at: location, in: Self.canvasSize)
+    dragStep { $0.dots[index] = dot }
   }
 
   private func dotView(index: Int, dot: CustomTheme.Dot) -> some View {
@@ -142,12 +192,12 @@ public struct ThemePickerView: View {
 
   private var addRemove: some View {
     HStack(spacing: 26) {
-      CanvasButton(symbol: "minus", enabled: theme.dots.count > 1, id: "themePicker.remove") {
-        theme.dots.removeLast()
-        if !theme.isGradient { presetPage = 0 }
+      CanvasButton(symbol: "minus", enabled: shown.dots.count > 1, id: "themePicker.remove") {
+        change { $0.dots.removeLast() }
+        if !shown.isGradient { presetPage = 0 }
       }
-      CanvasButton(symbol: "plus", enabled: theme.dots.count < CustomTheme.maxDots, id: "themePicker.add") {
-        theme.dots.append(theme.nextDot())
+      CanvasButton(symbol: "plus", enabled: shown.dots.count < CustomTheme.maxDots, id: "themePicker.add") {
+        change { $0.dots.append($0.nextDot()) }
         presetPage = 1
       }
     }
@@ -161,8 +211,8 @@ public struct ThemePickerView: View {
       PageArrow(symbol: "chevron.left", enabled: presetPage > 0, id: "themePicker.presets.back") { presetPage -= 1 }
       HStack(spacing: 3) {
         ForEach(pages[presetPage]) { preset in
-          PresetSwatch(preset: preset, selected: theme.uses(preset), dark: dark) {
-            theme = theme.taking(preset)
+          PresetSwatch(preset: preset, selected: shown.uses(preset), dark: dark) {
+            change { $0 = $0.taking(preset) }
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
           }
         }
@@ -295,6 +345,8 @@ private struct PresetSwatch: View {
 private struct IntensityWave: View {
   @Binding var value: Double
   let accent: Color
+  /// The drag let go.
+  let ended: () -> Void
   @State private var lastTick = -1
 
   /// The wave's height at full intensity, and how many humps fit across the whole track (Arc's five chunky ones).
@@ -332,7 +384,8 @@ private struct IntensityWave: View {
           lastTick = tick
           NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
-      })
+      }
+      .onEnded { _ in ended() })
     }
     .accessibilityElement()
     .accessibilityLabel("Intensity")
@@ -368,6 +421,8 @@ private struct IntensityWave: View {
 private struct GrainKnob: View {
   @Binding var value: Double
   let accent: Color
+  /// The drag let go.
+  let ended: () -> Void
   /// Where the dial is while it turns, between stops (0…1); nil when it isn't being dragged.
   @State private var turn: Double?
   /// The pointer's angle at the drag's previous point, in degrees clockwise from the top.
@@ -436,6 +491,7 @@ private struct GrainKnob: View {
       .onEnded { _ in
         turn = nil
         lastAngle = nil
+        ended()
       })
     .accessibilityElement()
     .accessibilityLabel("Grain")
@@ -450,4 +506,91 @@ private struct GrainKnob: View {
 
   /// Radians clockwise from the top for a dial value 0…1 (−135° … 135°, the gap at the bottom).
   static func angle(for value: Double) -> Double { (value * 270 - 135) * .pi / 180 }
+}
+
+// MARK: - Once a frame
+
+/// Saves a stream of values at most once a display frame: a value that comes a frame or more after the last save is
+/// saved at once; one that comes sooner waits for the next frame, where only the newest waiting value is saved. `flush`
+/// saves the waiting value now (a drag let go), `cancel` drops it (a one-off change took over).
+@MainActor
+final class FrameWriteCoalescer<Value> {
+  typealias Schedule = @MainActor (_ delay: TimeInterval, _ work: @escaping @MainActor () -> Void) -> Void
+
+  private let now: @MainActor () -> TimeInterval
+  private let frameInterval: @MainActor () -> TimeInterval
+  private let schedule: Schedule
+  private var lastWrite = -TimeInterval.infinity
+  private var pending: (value: Value, write: (Value) -> Void)?
+  /// Bumped when a scheduled save is no longer wanted (flushed or cancelled first).
+  private var generation = 0
+  private var scheduled = false
+
+  init(now: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+       frameInterval: @escaping @MainActor () -> TimeInterval = { FrameWriteCoalescer.displayFrameInterval() },
+       schedule: @escaping Schedule = { FrameWriteCoalescer.mainQueueSchedule($0, $1) }) {
+    self.now = now
+    self.frameInterval = frameInterval
+    self.schedule = schedule
+  }
+
+  /// Whether a value waits for the next frame.
+  var isWaiting: Bool { pending != nil }
+
+  /// Saves `value` with `write` now, or keeps it for the next frame. Returns true when it saved now.
+  @discardableResult
+  func submit(_ value: Value, write: @escaping (Value) -> Void) -> Bool {
+    let time = now()
+    let interval = frameInterval()
+    if !scheduled, time - lastWrite >= interval {
+      pending = nil
+      lastWrite = time
+      write(value)
+      return true
+    }
+    pending = (value, write)
+    if !scheduled {
+      scheduled = true
+      let wanted = generation
+      schedule(max(0, lastWrite + interval - time)) { [weak self] in
+        guard let self, self.generation == wanted else { return }
+        self.scheduled = false
+        self.writePending()
+      }
+    }
+    return false
+  }
+
+  /// Saves the waiting value now, if there is one.
+  func flush() {
+    dropScheduled()
+    writePending()
+  }
+
+  /// Drops the waiting value unsaved.
+  func cancel() {
+    dropScheduled()
+    pending = nil
+  }
+
+  private func dropScheduled() {
+    generation += 1
+    scheduled = false
+  }
+
+  private func writePending() {
+    guard let pending else { return }
+    self.pending = nil
+    lastWrite = now()
+    pending.write(pending.value)
+  }
+
+  /// One frame of the main screen (the key window's), 1/60 s when there's none.
+  static func displayFrameInterval() -> TimeInterval {
+    1 / Double(max(1, NSScreen.main?.maximumFramesPerSecond ?? 60))
+  }
+
+  static func mainQueueSchedule(_ delay: TimeInterval, _ work: @escaping @MainActor () -> Void) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { work() } }
+  }
 }
