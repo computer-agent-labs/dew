@@ -150,6 +150,8 @@ public struct BookmarkRecord: Codable, Sendable, Equatable, FetchableRecord, Per
   public var icon: String?
   public var addedAt: Date
   public var source: String?
+  /// `ShelfItem.sourceID` (`v13-bookmark-source-id`).
+  public var sourceId: String? = nil
 }
 
 /// A setting the library keeps (`SettingKey`): its value as JSON.

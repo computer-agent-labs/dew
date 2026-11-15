@@ -259,7 +259,14 @@ final class AppState {
     commandHold.endHolds()
     if sidebar.isDragging { dragController.finish() }
     workspaceRow.resetAll()
-    sidebar.dropFrames = SidebarDropFrames()
+    // The "+" keeps its frame: it's its own button's (the column's, or the sidebar's corner one), which clears it when it
+    // goes (`unregisterNewWorkspaceButton`). A corner "+" already on screen doesn't move, so it would never register
+    // again: setting the setting to the value it already had would leave the button's frame empty.
+    var frames = SidebarDropFrames()
+    frames.newWorkspaceButton = sidebar.dropFrames.newWorkspaceButton
+    frames.newWorkspaceButtonPinned = sidebar.dropFrames.newWorkspaceButtonPinned
+    frames.newWorkspaceButtonOwner = sidebar.dropFrames.newWorkspaceButtonOwner
+    sidebar.dropFrames = frames
   }
 
   /// The Window menu, the Dock and Mission Control name the window after its workspace (more windows tell apart).
@@ -751,6 +758,8 @@ struct SidebarDropFrames {
   /// Visible part of the scrolling workspace column.
   var workspaceListViewport: CGRect?
   var newWorkspaceButton: CGRect?
+  /// Which "+" registered it (`registerNewWorkspaceButton`): only that one clears it.
+  var newWorkspaceButtonOwner: UUID?
   /// The "+" is pinned past the scrolling tiles (the workspace row), not one of them (the column).
   var newWorkspaceButtonPinned = false
   var splitScreen: CGRect?

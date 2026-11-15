@@ -226,6 +226,21 @@ final class ShelvesTests: XCTestCase {
 
   // MARK: Persistence
 
+  /// An imported row's browser id (`v13-bookmark-source-id`) is saved and read back.
+  func testAnImportedRowsBrowserIDComesBackAfterARelaunch() async throws {
+    let db = try AppDatabase.inMemory()
+    let library = BrowserLibrary()
+    let store = SessionStore(database: db, library: library)
+    store.startAutosave()
+    let shelf = ShelfItem(parentID: nil, sortKey: 1, kind: .folder, title: "Work", addedAt: t0, source: "chrome", sourceID: "guid-work")
+    library.addShelfItems([shelf, ShelfItem(parentID: shelf.id, sortKey: 0, kind: .page, title: "Tracker", url: url("https://tracker.com"),
+                                            addedAt: t0, source: "chrome", sourceID: "guid-tracker")])
+    await store.waitForWrites()
+    let restored = try SessionStore.loadLibrary(from: db)
+    XCTAssertEqual(restored.shelfItems, library.shelfItems)
+    XCTAssertEqual(Set(restored.shelfItems.values.compactMap(\.sourceID)), ["guid-work", "guid-tracker"])
+  }
+
   func testShelvesComeBackAfterARelaunchAndDeletesStayDeleted() async throws {
     let db = try AppDatabase.inMemory()
     let library = BrowserLibrary()
@@ -301,10 +316,17 @@ final class ShelvesTests: XCTestCase {
     items.append(ShelfItem(id: "deep", parentID: "f\(ShelfItem.maxDepth + 5)", sortKey: 0, kind: .page, title: "deep", url: url("https://deep.com")))
     let library = BrowserLibrary()
     library.restoreShelves(items)
-    XCTAssertNil(library.shelfItem("f\(ShelfItem.maxDepth + 1)")?.parentID, "past the limit: a shelf of its own")
-    XCTAssertEqual(library.shelfItem("f\(ShelfItem.maxDepth)")?.parentID, "f\(ShelfItem.maxDepth - 1)")
-    XCTAssertNil(library.addShelfFolder(title: "too deep", in: "f\(ShelfItem.maxDepth)"))
-    library.removeShelfItems(["f0", "f\(ShelfItem.maxDepth + 1)"])
+    // A folder goes one less deep than a page, so the deepest folder can still hold pages.
+    XCTAssertNil(library.shelfItem("f\(ShelfItem.maxFolderDepth + 1)")?.parentID, "past the limit: a shelf of its own")
+    XCTAssertEqual(library.shelfItem("f\(ShelfItem.maxFolderDepth)")?.parentID, "f\(ShelfItem.maxFolderDepth - 1)")
+    XCTAssertNil(library.addShelfFolder(title: "too deep", in: "f\(ShelfItem.maxFolderDepth)"))
+    XCTAssertNotNil(library.addShelfFolder(title: "deepest", in: "f\(ShelfItem.maxFolderDepth - 1)"))
+    let page = library.placePage(url: url("https://deepest.com"), title: "", in: "f\(ShelfItem.maxFolderDepth)")!
+    XCTAssertEqual(library.shelfDepth(of: page.id), ShelfItem.maxDepth)
+    let reloaded = BrowserLibrary()
+    reloaded.restoreShelves(Array(library.shelfItems.values))
+    XCTAssertEqual(reloaded.shelfItem(page.id)?.parentID, "f\(ShelfItem.maxFolderDepth)", "a page in the deepest folder loads there")
+    library.removeShelfItems(["f0", "f\(ShelfItem.maxFolderDepth + 1)"])
     XCTAssertTrue(library.shelfItems.isEmpty, "every level goes")
   }
 

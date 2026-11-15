@@ -145,8 +145,17 @@ public final class LayoutState {
   /// The main window's corner radius (read from the window at launch; the page cards are concentric with it).
   public var windowCornerRadius: CGFloat = ShellGeometry.defaultWindowCornerRadius
 
-  /// A popover anchored in the sidebar is open (keeps a floating sidebar open).
-  public var showingLeftPanelPopover: Bool = false
+  /// A popover anchored in the sidebar is open (keeps a floating sidebar open): a workspace's settings, or the create
+  /// menu. Setting it is the settings popovers' own flag: one closing late never clears the create menu's hold (or the
+  /// other way).
+  public var showingLeftPanelPopover: Bool {
+    get { showingSidebarSettingsPopover || showingSidebarCreateMenu }
+    set { showingSidebarSettingsPopover = newValue }
+  }
+  /// A workspace's settings popover hangs from the sidebar's title (`showingLeftPanelPopover`'s setter).
+  public var showingSidebarSettingsPopover: Bool = false
+  /// The create menu hangs from the sidebar's bottom-right "+" (`SidebarCreateButton`).
+  public var showingSidebarCreateMenu: Bool = false
 
   /// An extension popup hangs from its icon in the sidebar: keeps a floating sidebar open, and shows a hidden one
   /// (opened with a shortcut while the sidebar is hidden) until the popup closes.

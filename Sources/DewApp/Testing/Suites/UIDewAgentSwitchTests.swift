@@ -65,7 +65,7 @@ extension UISuites {
       // refuses both, and keeps quiet.
       let first = run("tabs", "--tab", "--help")
       let asking = try await question("the first command")
-      ctx.expectEqual(asking.agent.key, "app:" + (Bundle.main.bundleIdentifier ?? ""), "about the caller the app found")
+      ctx.expectEqual(asking.agent.key, UISuites.ownAppKey(), "about the caller the app found")
       ctx.expectEqual(cards(), 1, "one card")
       let second = run("windows")
       await ctx.sleep(0.5)

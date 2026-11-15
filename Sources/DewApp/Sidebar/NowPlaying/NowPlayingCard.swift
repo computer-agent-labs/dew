@@ -72,6 +72,8 @@ struct NowPlayingCard: View {
     // The same under the row at both sizes: it stays where it is while the card grows above it.
     .padding(.vertical, 6)
     .background { EmbossedCardBackground() }
+    // Its buttons' tooltips go above the whole card, not over its own title row or ✕ (as the Update card's).
+    .dewToolTipLane()
     // Over the card's top edge and the list's last points: nothing of theirs is taken (no layout, no clicks).
     .overlay(alignment: .topLeading) {
       NowPlayingNotes(rising: playsMusic && sidebarShown)

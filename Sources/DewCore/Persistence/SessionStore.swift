@@ -328,7 +328,7 @@ public final class SessionStore {
 
   static func record(for item: ShelfItem) -> BookmarkRecord {
     BookmarkRecord(id: item.id, parentId: item.parentID, sortKey: item.sortKey, kind: item.kind.rawValue, title: item.title,
-                   url: item.url?.absoluteString, icon: item.icon, addedAt: item.addedAt, source: item.source)
+                   url: item.url?.absoluteString, icon: item.icon, addedAt: item.addedAt, source: item.source, sourceId: item.sourceID)
   }
 
   static func shelfItem(from r: BookmarkRecord) -> ShelfItem? {
@@ -336,7 +336,7 @@ public final class SessionStore {
     let url = r.url.flatMap(URL.init(string:))
     if kind == .page, url == nil { return nil }
     return ShelfItem(id: r.id, parentID: r.parentId, sortKey: r.sortKey, kind: kind, title: r.title, url: kind == .page ? url : nil,
-                     icon: r.icon, addedAt: r.addedAt, source: r.source)
+                     icon: r.icon, addedAt: r.addedAt, source: r.source, sourceID: r.sourceId)
   }
 
   private static func json(_ value: LiveValue) -> String {

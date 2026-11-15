@@ -141,7 +141,7 @@ enum ImportScriptedRun {
   }
 
   private static func summaryReport(_ summary: BrowserImportSummary) -> [String: Any] {
-    ["historyItems": summary.historyItems, "visits": summary.visits, "bookmarks": summary.bookmarks, "tags": summary.tags,
+    ["historyItems": summary.historyItems, "visits": summary.visits, "bookmarks": summary.bookmarks, "shelves": summary.shelves,
      "workspaces": summary.workspaces, "tabs": summary.tabs, "lockedPages": summary.lockedPages, "folders": summary.folders,
      "sidePages": summary.sidePages, "applets": summary.applets, "cookies": summary.cookies, "passwords": summary.passwords,
      "extensions": summary.extensions.count, "succeeded": summary.succeeded.map(\.rawValue).sorted(),

@@ -20,7 +20,7 @@ final class BrowserImportApplierTests: XCTestCase {
       .read(browser: browser, profile: nil, types: types, now: now)
   }
 
-  func testChromeImportWritesHistoryTagsWorkspacesAndCookies() async throws {
+  func testChromeImportWritesHistoryShelvesWorkspacesAndCookies() async throws {
     try fixture.makeChrome()
     let payload = read(.chrome, [.history, .bookmarks, .session, .cookies, .passwords, .extensions])
     let database = try AppDatabase.inMemory()
@@ -49,21 +49,25 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertEqual(example?.visitCountScore, 200)
     XCTAssertEqual(example?.title, "Example")
 
-    // Bookmarks: browser tag + folder tags (existing "work" reused), javascript: / chrome:// skipped.
+    // Bookmarks onto Shelves: the bar's loose pages a "Bar" shelf, its folder a shelf with its folders, the rest an
+    // "Other" shelf; javascript: / chrome:// skipped. No tags, no history items.
     XCTAssertEqual(summary.bookmarks, 5)
-    XCTAssertEqual(summary.tags, 2)
-    let tags = try await database.writer.read { db in try TagRecord.order(Column("sortKey")).fetchAll(db) }
-    XCTAssertEqual(tags.map(\.name), ["work", "chrome", "Research"])
-    XCTAssertEqual(Set(tags.map(\.color)).count, 3, "new tags take the least-used colours")
-    let paperTags = try await tagNames(of: "https://papers.example.com/1", in: database)
-    XCTAssertEqual(paperTags, ["chrome", "Research", "work"])
-    let recipeTags = try await tagNames(of: "https://recipes.example.com/", in: database)
-    XCTAssertEqual(recipeTags, ["chrome"])
-    let mail = try await database.writer.read { db in try HistoryItemRecord.filter(Column("url") == "https://mail.example.com/").fetchOne(db) }
-    XCTAssertEqual(mail?.overriddenTitle, "Mail")
-    let news = try await database.writer.read { db in try HistoryItemRecord.filter(Column("url") == "https://news.example.com/").fetchOne(db) }
-    XCTAssertNil(news?.overriddenTitle, "3+ word titles don't rename the page")
-    XCTAssertEqual(news?.title, "A long bookmark title here")
+    XCTAssertEqual(summary.shelves, 3)
+    XCTAssertEqual(library.shelves.map(\.title), ["Bar", "Work", "Other"])
+    XCTAssertEqual(library.shelves.map(\.icon), ["⭐️", ShelfItem.defaultShelfIcon, "🗂️"])
+    XCTAssertEqual(library.shelfSections(library.shelves[0].id).flatMap(\.pages).map(\.title), ["Mail", "A long bookmark title here"])
+    XCTAssertEqual(library.shelfSections(library.shelves[1].id).map(\.path), [[], ["Research"]])
+    let paper = try XCTUnwrap(library.shelvedPages(for: URL(string: "https://papers.example.com/1")!).first)
+    XCTAssertEqual(paper.addedAt.timeIntervalSince1970, now.timeIntervalSince1970 - 86_400, accuracy: 0.001, "keeps Chrome's date_added")
+    XCTAssertEqual(paper.source, "chrome")
+    XCTAssertNil(library.unsortedShelf, "nothing to Unsorted from Chrome")
+    let bookmarkRows = try await database.writer.read { db in
+      (try TagRecord.fetchCount(db), try HistoryItemTagRecord.fetchCount(db),
+       try HistoryItemRecord.filter(Column("url") == "https://mail.example.com/").fetchCount(db))
+    }
+    XCTAssertEqual(bookmarkRows.0, 1, "only the person's own tag")
+    XCTAssertEqual(bookmarkRows.1, 0)
+    XCTAssertEqual(bookmarkRows.2, 0, "a bookmark isn't a history item")
 
     // Workspaces: Favorites (bookmarks bar) + one per window.
     XCTAssertEqual(library.workspaces.map { $0.title ?? "" }, ["Favorites", "Chrome window 1", "Chrome window 2"])
@@ -88,27 +92,27 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertTrue(summary.detailText.contains("2 passwords"), summary.detailText)
   }
 
-  func testReimportDoesNotDuplicateHistoryOrTags() async throws {
+  func testReimportDoesNotDuplicateHistoryOrShelves() async throws {
     try fixture.makeChrome()
     let payload = read(.chrome, [.history, .bookmarks])
     let database = try AppDatabase.inMemory()
-    let applier = BrowserImportApplier(library: BrowserLibrary(), database: database)
+    let library = BrowserLibrary()
+    let applier = BrowserImportApplier(library: library, database: database)
     _ = try await applier.apply(payload)
+    let rows = library.shelfItems.count
     let second = try await applier.apply(payload)
     XCTAssertEqual(second.visits, 0)
-    XCTAssertEqual(second.tags, 0)
-    let counts = try await database.writer.read { db in
-      (try HistoryVisitRecord.fetchCount(db), try TagRecord.fetchCount(db), try HistoryItemTagRecord.fetchCount(db))
-    }
-    XCTAssertEqual(counts.0, 3)
-    XCTAssertEqual(counts.1, 3)
-    XCTAssertEqual(counts.2, 8)
+    XCTAssertEqual(second.bookmarks, 0)
+    XCTAssertEqual(second.shelves, 0)
+    XCTAssertEqual(library.shelfItems.count, rows)
+    let visits = try await database.writer.read { db in try HistoryVisitRecord.fetchCount(db) }
+    XCTAssertEqual(visits, 3)
   }
 
-  /// Several profiles at once: the last used goes into Personal; another lands in a Dew
-  /// profile of its name — its windows on it and named so, its bookmarks bar "Favorites (Work)", its cookies in that
-  /// profile's store — and both profiles' bookmarks get a tag of the profile's name. Imported again: the same Dew
-  /// profile, nothing twice.
+  /// Several profiles at once: the last used goes into Personal; another lands in a Dew profile of its name — its
+  /// windows on it and named so, its bookmarks bar "Favorites (Work)", its cookies in that profile's store. Shelves are
+  /// one for every profile: the same bookmarks land on the same shelves once. Imported again: the same Dew profile,
+  /// nothing twice.
   func testAnotherProfileLandsInADewProfileOfItsName() async throws {
     try fixture.makeChrome()
     let payload = read(.chrome, [.bookmarks, .session, .cookies])
@@ -117,8 +121,8 @@ final class BrowserImportApplierTests: XCTestCase {
     let applier = BrowserImportApplier(library: library, database: database)
     var sinks: [ProfileKind] = []
     let sink: ([HTTPCookie], ProfileKind) async -> Int = { cookies, profile in sinks.append(profile); return cookies.count }
-    _ = try await applier.apply(payload, into: BrowserImportTarget(profileTag: "Personal"), cookieSink: sink)
-    let work = try await applier.apply(payload, into: BrowserImportTarget(profileName: "Work", profileTag: "Work"), cookieSink: sink)
+    _ = try await applier.apply(payload, into: .personal, cookieSink: sink)
+    let work = try await applier.apply(payload, into: BrowserImportTarget(profileName: "Work"), cookieSink: sink)
     XCTAssertEqual(work.workspaces, 3, "the same pages on another profile are that profile's own")
     let workProfile = try XCTUnwrap(library.profiles.first { $0.name == "Work" })
     XCTAssertEqual(library.profiles.count, 2)
@@ -126,17 +130,17 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertEqual(onWork.map { $0.title ?? "" }, ["Favorites (Work)", "Chrome window 1 (Work)", "Chrome window 2 (Work)"])
     XCTAssertEqual(library.workspaces.filter { $0.profileID == nil }.map { $0.title ?? "" }, ["Favorites", "Chrome window 1", "Chrome window 2"])
     XCTAssertEqual(sinks, [.shared, .isolated(id: workProfile.id.uuidString)])
-    let tags = try await tagNames(of: "https://papers.example.com/1", in: database)
-    XCTAssertTrue(tags.contains("Work") && tags.contains("Personal"), "\(tags)")
+    XCTAssertEqual(work.bookmarks, 0, "the same bookmarks are on Shelves already")
+    XCTAssertEqual(library.shelves.map(\.title), ["Bar", "Work", "Other"])
 
-    let again = try await applier.apply(payload, into: BrowserImportTarget(profileName: "Work", profileTag: "Work"), cookieSink: sink)
+    let again = try await applier.apply(payload, into: BrowserImportTarget(profileName: "Work"), cookieSink: sink)
     XCTAssertEqual(again.workspaces, 0)
     XCTAssertEqual(library.profiles.count, 2, "found by name, not made again")
 
     // A profile with nothing of its own (only history) makes no Dew profile.
     var historyOnly = read(.chrome, [.history])
     historyOnly.session = []
-    _ = try await applier.apply(historyOnly, into: BrowserImportTarget(profileName: "School", profileTag: "School"))
+    _ = try await applier.apply(historyOnly, into: BrowserImportTarget(profileName: "School"))
     XCTAssertFalse(library.profiles.contains { $0.name == "School" })
   }
 
@@ -386,12 +390,186 @@ final class BrowserImportApplierTests: XCTestCase {
     XCTAssertTrue(library.workspaces.isEmpty)
   }
 
-  private func tagNames(of url: String, in database: AppDatabase) async throws -> [String] {
-    try await database.writer.read { db in
-      try String.fetchAll(db, sql: """
-        SELECT tag.name FROM historyItemTag JOIN tag ON tag.id = historyItemTag.tagId JOIN historyItem ON historyItem.id = historyItemTag.itemId
-        WHERE historyItem.url = ? ORDER BY tag.name COLLATE NOCASE
-        """, arguments: [url])
+  // MARK: Shelves
+
+  private func applier(_ library: BrowserLibrary) throws -> BrowserImportApplier {
+    BrowserImportApplier(library: library, database: try AppDatabase.inMemory())
+  }
+
+  private func page(_ title: String, _ host: String, added: Date? = nil) -> ImportedBookmarkNode {
+    .bookmark(title: title, url: "https://\(host).example.com/", added: added)
+  }
+
+  func testBookmarksBecomeShelvesWithTheirTreeAndTheReadingListGoesToUnsorted() throws {
+    let library = BrowserLibrary()
+    let bookmarks = ImportedBookmarks(
+      bar: [page("Mail", "mail"), .folder(title: "Work", children: [page("Tracker", "tracker"), .folder(title: "Docs", children: [page("Spec", "spec")]),
+                                                                    page("Board", "board")])],
+      other: [page("Loose", "loose"), .folder(title: "Recipes", children: [page("Bread", "bread"), .folder(title: "Nothing", children: [])]),
+              .folder(title: "Empty", children: []),
+              .folder(title: "Bookmarklets", children: [.bookmark(title: "Tool", url: "javascript:void(0)"), .folder(title: "Deeper", children: [])])],
+      readingList: [page("Old read", "old", added: now.addingTimeInterval(-40 * 86_400)), page("New read", "new", added: now.addingTimeInterval(-60))])
+    let counts = try applier(library).shelveBookmarks(bookmarks, source: "safari", now: now)
+    XCTAssertEqual(counts.pages, 8)
+    XCTAssertEqual(counts.shelves, 4, "a folder with no page Dew can open makes no shelf")
+    XCTAssertEqual(library.shelves.map(\.title), ["Bar", "Work", "Recipes", "Other"])
+    XCTAssertEqual(library.shelfChildren(of: library.shelves[2].id).map(\.title), ["Bread"], "nor a folder")
+    let work = library.shelves[1]
+    XCTAssertEqual(library.shelfSections(work.id).map(\.path), [[], ["Docs"]])
+    XCTAssertEqual(library.shelfSections(work.id).map { $0.pages.map(\.title) }, [["Tracker", "Board"], ["Spec"]], "the browser's order")
+    XCTAssertEqual(library.shelfChildren(of: work.id).map(\.title), ["Tracker", "Docs", "Board"])
+    // The Reading List: Unsorted, newest first, each with its date (an old one already faded).
+    XCTAssertEqual(library.unsortedPages.map(\.title), ["New read", "Old read"])
+    XCTAssertEqual(ShelfAging(addedAt: library.unsortedPages[1].addedAt, now: now), .faded)
+    XCTAssertEqual(Set(library.shelfItems.values.filter { !$0.isUnsorted }.map(\.source)), ["safari"])
+    XCTAssertEqual(library.shelvedPages(for: URL(string: "https://mail.example.com/")!).first?.addedAt, now, "no date: now")
+  }
+
+  func testReimportMatchesShelvesByNameFoldersByPathAndSkipsPagesAlreadyThere() throws {
+    let library = BrowserLibrary()
+    // The person's own "work" shelf, with the tracker on it already, and Unsorted with a page.
+    let mine = library.addShelf(title: "work", icon: "💼")
+    library.placePage(url: URL(string: "https://tracker.example.com")!, title: "My tracker", in: mine.id)
+    library.saveToUnsorted(url: URL(string: "https://new.example.com/")!, title: "Saved here")
+    let bookmarks = ImportedBookmarks(
+      bar: [.folder(title: "Work", children: [page("Tracker", "tracker"), .folder(title: "Docs", children: [page("Spec", "spec")])])],
+      other: [], readingList: [page("New read", "new", added: now.addingTimeInterval(-60)), page("Other read", "other")])
+    let importer = try applier(library)
+    let first = importer.shelveBookmarks(bookmarks, source: "chrome", now: now)
+    XCTAssertEqual(first.shelves, 0, "\"Work\" is the person's \"work\"")
+    XCTAssertEqual(first.pages, 2, "the tracker and the saved page are there already")
+    XCTAssertEqual(library.shelves.map(\.title), ["work"])
+    XCTAssertEqual(library.shelves.first?.icon, "💼")
+    XCTAssertEqual(library.shelfChildren(of: mine.id).map(\.title), ["My tracker", "Docs"])
+    XCTAssertEqual(library.unsortedPages.map(\.title), ["Saved here", "Other read"])
+    let rows = library.shelfItems.count
+    let again = importer.shelveBookmarks(bookmarks, source: "chrome", now: now)
+    XCTAssertEqual(again.pages, 0)
+    XCTAssertEqual(again.shelves, 0)
+    XCTAssertEqual(library.shelfItems.count, rows, "Docs found by its path, not made twice")
+    // A page the person moved elsewhere comes back where the browser keeps it (only that folder is looked in).
+    library.placePage(url: URL(string: "https://spec.example.com/")!, title: "", in: mine.id)
+    XCTAssertEqual(importer.shelveBookmarks(bookmarks, source: "chrome", now: now).pages, 1)
+  }
+
+  /// A re-import finds rows by the browser's own id first. A page moved to another shelf isn't added again, and a
+  /// renamed shelf still takes its folder's new bookmarks, with no second shelf.
+  func testReimportFindsMovedPagesAndRenamedShelvesByTheirBrowserID() throws {
+    let library = BrowserLibrary()
+    func page(_ title: String, _ id: String) -> ImportedBookmarkNode { .bookmark(title: title, url: "https://\(id).example.com/", id: id) }
+    var work: [ImportedBookmarkNode] = [page("Tracker", "tracker"), .folder(title: "Docs", children: [page("Spec", "spec")], id: "f-docs")]
+    let importer = try applier(library)
+    importer.shelveBookmarks(ImportedBookmarks(bar: [], other: [.folder(title: "Work", children: work, id: "f-work")]), source: "chrome", now: now)
+    let shelf = try XCTUnwrap(library.shelves.first)
+    XCTAssertEqual(shelf.sourceID, "f-work")
+    XCTAssertEqual(library.shelvedPages(for: URL(string: "https://spec.example.com/")!).first?.sourceID, "spec")
+
+    // In Dew: the shelf renamed, the spec moved to a shelf of the person's own. In Chrome: a page added to each folder.
+    library.renameShelfItem(shelf.id, to: "Job")
+    let mine = library.addShelf(title: "Mine")
+    library.placePage(url: URL(string: "https://spec.example.com/")!, title: "", in: mine.id)
+    work.append(page("Board", "board"))
+    work[1] = .folder(title: "Docs", children: [page("Spec", "spec"), page("Guide", "guide")], id: "f-docs")
+    let again = importer.shelveBookmarks(ImportedBookmarks(bar: [], other: [.folder(title: "Work", children: work, id: "f-work")]),
+                                         source: "chrome", now: now)
+    XCTAssertEqual(again.shelves, 0, "no second Work shelf")
+    XCTAssertEqual(again.pages, 2, "Board and Guide; the moved Spec isn't added again")
+    XCTAssertEqual(library.shelves.map(\.title), ["Job", "Mine"])
+    XCTAssertEqual(library.shelfSections(shelf.id).map { $0.pages.map(\.title) }, [["Tracker", "Board"], ["Guide"]])
+    XCTAssertEqual(library.shelvedPages(for: URL(string: "https://spec.example.com/")!).map(\.parentID), [mine.id])
+  }
+
+  /// Pages kept in Dew (⌘S, the picker) have no browser id: an imported page at the same address still dedupes by it.
+  func testSavedPagesStillDedupeByAddress() throws {
+    let library = BrowserLibrary()
+    library.saveToUnsorted(url: URL(string: "https://later.example.com/")!, title: "Saved here")
+    let work = library.addShelf(title: "Work")
+    library.placePage(url: URL(string: "https://tracker.example.com/")!, title: "Tracker", in: work.id)
+    let counts = try applier(library).shelveBookmarks(ImportedBookmarks(
+      bar: [], other: [.folder(title: "Work", children: [.bookmark(title: "Tracker", url: "https://tracker.example.com/", id: "t1")], id: "f1")],
+      readingList: [.bookmark(title: "Later", url: "https://later.example.com/", id: "r1")]), source: "safari", now: now)
+    XCTAssertEqual(counts.pages, 0)
+    XCTAssertEqual(counts.shelves, 0)
+    XCTAssertEqual(library.unsortedPages.map(\.title), ["Saved here"])
+  }
+
+  func testFoldersPastTheDepthLimitGiveTheirPagesToTheDeepestKept() throws {
+    var node = page("Bottom", "bottom")
+    for depth in (1...70).reversed() { node = .folder(title: "Level \(depth)", children: [node, page("At \(depth)", "at\(depth)")]) }
+    let library = BrowserLibrary()
+    let counts = try applier(library).shelveBookmarks(ImportedBookmarks(bar: [], other: [node]), source: "firefox", now: now)
+    XCTAssertEqual(counts.pages, 71)
+    let bottom = try XCTUnwrap(library.shelvedPages(for: URL(string: "https://bottom.example.com/")!).first)
+    XCTAssertEqual(library.shelfDepth(of: bottom.id), ShelfItem.maxDepth)
+    XCTAssertEqual(library.shelfDepth(of: try XCTUnwrap(bottom.parentID)), ShelfItem.maxFolderDepth)
+    XCTAssertEqual(library.shelfItem(try XCTUnwrap(bottom.parentID))?.title, "Level 64")
+    // Loading them again moves nothing: import and restore agree on how deep rows go.
+    let restored = BrowserLibrary()
+    restored.restoreShelves(Array(library.shelfItems.values))
+    XCTAssertEqual(restored.shelfItems, library.shelfItems)
+    XCTAssertNil(restored.addShelfFolder(title: "Deeper", in: try XCTUnwrap(bottom.parentID)), "no folder past the limit")
+  }
+
+  func testTwentyThousandBookmarksImportAtOnce() throws {
+    let shelves = (0..<20).map { s in
+      // With browser ids, as Chrome, Firefox and Safari give them: a re-import looks each up.
+      ImportedBookmarkNode.folder(title: "Shelf \(s)", children: (0..<10).map { f in
+        .folder(title: "Folder \(f)", children: (0..<100).map { p in
+          .bookmark(title: "Page \(s) \(f) \(p)", url: "https://s\(s).example.com/\(f)/\(p)", id: "p\(s)-\(f)-\(p)")
+        }, id: "f\(s)-\(f)")
+      }, id: "s\(s)")
     }
+    let library = BrowserLibrary()
+    let importer = try applier(library)
+    var start = Date()
+    let first = importer.shelveBookmarks(ImportedBookmarks(bar: [], other: shelves), source: "chrome", now: now)
+    let cold = Date().timeIntervalSince(start)
+    XCTAssertEqual(first.pages, 20_000)
+    start = Date()
+    let again = importer.shelveBookmarks(ImportedBookmarks(bar: [], other: shelves), source: "chrome", now: now)
+    let warm = Date().timeIntervalSince(start)
+    XCTAssertEqual(again.pages, 0)
+    start = Date()
+    library.placePage(url: URL(string: "https://s19.example.com/9/99")!, title: "Saved again", in: ShelfItem.unsortedID)
+    let firstMove = Date().timeIntervalSince(start)
+    start = Date()
+    library.placePage(url: URL(string: "https://s0.example.com/0/0")!, title: "Saved too", in: ShelfItem.unsortedID)
+    let move = Date().timeIntervalSince(start)
+    print("BrowserImportApplierTests 20k: import \(Int(cold * 1000)) ms, re-import \(Int(warm * 1000)) ms, "
+          + "first move to Unsorted (indexes built) \(Int(firstMove * 1000)) ms, next \(String(format: "%.1f", move * 1000)) ms")
+    XCTAssertLessThan(cold, 5)
+    XCTAssertLessThan(warm, 5)
+    XCTAssertLessThan(firstMove, 1)
+    XCTAssertLessThan(move, 0.05, "placing a page looks its address up in the index, not across 20k")
+
+    // A big shelf deleted, its Undo, and Clear all on a big Unsorted are one change each, not one per row (one per
+    // row would move each row in its folder's list: O(n²)).
+    let big = (0..<5_000).map { ImportedBookmarkNode.bookmark(title: "Big \($0)", url: "https://big.example.com/\($0)") }
+    importer.shelveBookmarks(ImportedBookmarks(bar: [], other: [.folder(title: "Big", children: big)],
+                                               readingList: (0..<5_000).map { .bookmark(title: "Read \($0)", url: "https://read.example.com/\($0)") }),
+                             source: "safari", now: now)
+    _ = library.shelfSections(library.shelves.last!.id)   // indexes built, as with Shelves open
+    let bigShelf = try XCTUnwrap(library.shelves.first { $0.title == "Big" })
+    start = Date()
+    let removed = library.removeShelfItems([bigShelf.id])
+    let delete = Date().timeIntervalSince(start)
+    XCTAssertEqual(removed.count, 5_001)
+    start = Date()
+    library.restoreRemovedShelfItems(removed)
+    let undo = Date().timeIntervalSince(start)
+    XCTAssertEqual(library.shelfPageCount(bigShelf.id), 5_000)
+    XCTAssertEqual(library.shelfChildren(of: bigShelf.id).first?.title, "Big 0", "back in order")
+    XCTAssertEqual(library.shelvedPages(for: URL(string: "https://big.example.com/42")!).count, 1)
+    XCTAssertGreaterThanOrEqual(library.unsortedPages.count, 5_000)
+    start = Date()
+    library.clearUnsorted()
+    let clear = Date().timeIntervalSince(start)
+    XCTAssertTrue(library.unsortedPages.isEmpty)
+    XCTAssertTrue(library.shelvedPages(for: URL(string: "https://read.example.com/7")!).isEmpty)
+    print("BrowserImportApplierTests 5k: delete shelf \(Int(delete * 1000)) ms, Undo \(Int(undo * 1000)) ms, "
+          + "Clear all on Unsorted \(Int(clear * 1000)) ms")
+    XCTAssertLessThan(delete, 0.5)
+    XCTAssertLessThan(undo, 0.5)
+    XCTAssertLessThan(clear, 0.5)
   }
 }
