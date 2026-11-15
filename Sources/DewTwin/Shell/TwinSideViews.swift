@@ -4,8 +4,10 @@ import DewCore
 /// The side view on the split's panel glass (PaneCards.swift's `SidePaneCard.sideContent`, in AppKit): the view for
 /// `rightPanel.sideViewType` below the band, clipped to the card's corners, on the frame colour where there is no glass.
 ///
-/// Built so far: the shortcuts cheat sheet, the downloads, the split home, Dew Agent's chat, the band's hairline over it. Not
-/// built yet: extensions (`TwinStub`).
+/// The panel glass itself is the root's `sidePanel` (a `TwinPanelGlass` under this view, TwinRootView's layout): this
+/// view draws no fill on it from macOS 26, as today's side views draw none on `PanelGlass`; before, `palette.background`.
+/// The extensions manager comes from `Group3Shell.sideView` (its "From folders on your Mac" row fills with
+/// `palette.background.highlighted(.low)` on that glass, as today's).
 @MainActor
 final class TwinSideViews: NSView {
   private let app: AppState
