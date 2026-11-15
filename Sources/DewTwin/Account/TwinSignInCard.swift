@@ -6,8 +6,8 @@ import DewCore
 /// 37 pt down, the ways to sign in (or the email's step) in the middle, the footer at the bottom; the app on the right,
 /// 20 pt in. A dropped sign-in link signs in.
 ///
-/// The first-launch intro (`TwinSignInIntro`) plays on the card: its glass, Get started, the logo, the line and the footer
-/// coming in (the ways to sign in don't yet).
+/// The first-launch intro (`TwinSignInIntro`) plays on the card: its glass, Get started, the logo and "Dew" typing in, the
+/// line typing in and gliding to its place with its spark, the ways to sign in and the footer coming in.
 ///
 /// Continue with Apple opens Apple's page on the card, in the app's place on the right (rounded 12 pt, a 1 pt primary 8 %
 /// line inside its edge), as today's welcome window does.
@@ -126,9 +126,22 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
       TwinSignInReveal.applyGlide(.title, reveal: intro, model: introModel, frame: titleFrame, titleFrame: titleFrame, to: title)
     }
     TwinSignInReveal.apply(.footer, reveal: intro, to: footer)
-    // To do: Google, Apple, "or" and the email come in with `.button(0, filled: false)`, `.button(1, filled: true)`,
-    // `.button(2, filled: false)`, `.button(3, filled: true)`; `TwinSignInButton` sets its own alpha (disabled, pressed)
-    // and transform (press), so the reveal needs composing with them before it's applied here.
+    // The letters typing in, their ink, "home" dropping to its line, "Dew" beside the mark, the spark's strokes.
+    logo.showIntro(intro)
+    (title as? TwinSignInWelcomeTitle)?.showIntro(intro)
+    // Google, Apple, "or" and the email (`cardActions`), one after another; the filled ones (Apple's, the email's arrow)
+    // never blurred.
+    let buttons = rows.compactMap { $0 as? TwinSignInButton }
+    if buttons.count >= 2 {
+      buttons[0].introReveal = intro.state(.button(0, filled: false))
+      buttons[1].introReveal = intro.state(.button(1, filled: true))
+    }
+    for (view, part) in [(rows.first { $0 is TwinSignInOrDivider }, IntroPart.button(2, filled: false)),
+                         (rows.first { $0 is TwinSignInFieldRow }, IntroPart.button(3, filled: true))] {
+      guard let view else { continue }
+      if view.layer == nil { view.wantsLayer = true }
+      TwinSignInReveal.apply(part, reveal: intro, to: view)
+    }
   }
 
   override func removeFromSuperview() {
@@ -545,24 +558,100 @@ final class TwinSignInColumn: NSView {
   }
 }
 
+/// Text as one shape layer per letter (the sign-in intro's typing and ink, `SignInIntroInk`): each letter's glyphs as a
+/// path, so a frame of the intro sets only a letter's fill and opacity, never draws text or lays out. In a flipped
+/// layer, the line's baseline at `baseline`, its first letter at x 0.
+@MainActor
+final class TwinIntroLetters {
+  let layer = TwinStillLayer()
+  private(set) var letters: [TwinStillShapeLayer] = []
+  /// The line's advance width.
+  private(set) var width: CGFloat = 0
+  private var built: (text: String, font: NSFont)?
+
+  /// Builds the letters of `text` in `font` (again only when either changed), its baseline at `baseline`.
+  func set(_ text: String, font: NSFont, baseline: CGFloat) {
+    if built?.text != text || built?.font != font {
+      built = (text, font)
+      for l in letters { l.removeFromSuperlayer() }
+      letters = []
+      let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+      width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+      var paths = [CGMutablePath](repeating: CGMutablePath(), count: (text as NSString).length)
+      for k in paths.indices { paths[k] = CGMutablePath() }
+      for run in (CTLineGetGlyphRuns(line) as? [CTRun]) ?? [] {
+        let count = CTRunGetGlyphCount(run)
+        var glyphs = [CGGlyph](repeating: 0, count: count)
+        var positions = [CGPoint](repeating: .zero, count: count)
+        var indices = [CFIndex](repeating: 0, count: count)
+        CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
+        CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
+        CTRunGetStringIndices(run, CFRange(location: 0, length: count), &indices)
+        let attributes = CTRunGetAttributes(run) as NSDictionary
+        // The run's own font (a fallback's, for a letter the brand font lacks).
+        let runFont: CTFont = attributes[kCTFontAttributeName as String].map { $0 as! CTFont } ?? (font as CTFont)
+        for k in 0..<count {
+          // The font's y-up glyph, flipped onto the baseline.
+          var t = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: positions[k].x, ty: 0)
+          if let path = CTFontCreatePathForGlyph(runFont, glyphs[k], &t), indices[k] < paths.count {
+            paths[indices[k]].addPath(path)
+          }
+        }
+      }
+      // One layer per letter (a character's UTF-16 index; nothing for the ones with no glyph of their own).
+      var index = 0
+      for ch in text {
+        let length = (String(ch) as NSString).length
+        let path = CGMutablePath()
+        for k in index..<min(paths.count, index + length) { path.addPath(paths[k]) }
+        let shape = TwinStillShapeLayer()
+        shape.path = path
+        layer.addSublayer(shape)
+        letters.append(shape)
+        index += length
+      }
+    }
+    for l in letters { l.position = CGPoint(x: 0, y: baseline); l.bounds = .zero; l.anchorPoint = .zero }
+  }
+
+  /// Letter `i` in `color` at `opacity` (set only when it changed).
+  func paint(_ i: Int, _ color: CGColor, opacity: Float) {
+    guard i < letters.count else { return }
+    let l = letters[i]
+    if l.fillColor.map({ !CFEqual($0, color) }) ?? true { l.fillColor = color }
+    if l.opacity != opacity { l.opacity = opacity }
+  }
+}
+
 /// The logo (`SignInLogo`): Dew's tile (42 pt, r22.5 %, a 0.5 pt edge and a soft shadow) and "Dew" (the brand font 25 semibold)
-/// 9 pt after it, its capitals centred on the tile.
+/// 9 pt after it, its capitals centred on the tile. In the sign-in intro (`showIntro`) the mark is in place from the
+/// start (brought in by the ring, `nameByRing`) or spins and springs in, and "Dew" types in beside it a letter at a time
+/// (`dewLetterOpacity`) in the intro's ink, white on the ripple's glass turning to the text colour (`ink(glyph:)`, glyphs
+/// 1–3).
 @MainActor
 final class TwinSignInLogo: NSView {
+  private let mark = TwinStillLayer()
   private let tile = TwinStillLayer()
   private let edge = TwinStillShapeLayer()
+  /// The name's metrics (hidden; the letters draw it).
   private let label = TwinLabel(labelWithString: "Dew")
+  private let name = TwinIntroLetters()
+  private var reveal = TwinSignInCardReveal.shown
+  private var nameMask: TwinStillGradientLayer?
 
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
     tile.contentsGravity = .resizeAspect
-    layer?.addSublayer(tile)
+    mark.addSublayer(tile)
     edge.fillColor = nil
     edge.lineWidth = 0.5
-    layer?.addSublayer(edge)
+    mark.addSublayer(edge)
+    layer?.addSublayer(mark)
     label.font = TwinSignInFonts.display(25, semibold: true)
+    label.isHidden = true
     addSubview(label)
+    layer?.addSublayer(name.layer)
     setAccessibilityElement(true)
     setAccessibilityLabel("Dew")
   }
@@ -574,6 +663,18 @@ final class TwinSignInLogo: NSView {
 
   override var fittingSize: NSSize {
     NSSize(width: 42 + 9 + label.intrinsicContentSize.width - 4, height: 42)
+  }
+
+  /// The intro's moment (from the card's `TwinSignInIntroScope`): only layer properties change.
+  func showIntro(_ reveal: TwinSignInCardReveal) {
+    guard reveal != self.reveal else { return }
+    self.reveal = reveal
+    applyIntro()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
   }
 
   override func layout() {
@@ -589,30 +690,98 @@ final class TwinSignInLogo: NSView {
       }
       tile.contents = cg
     }
-    tile.frame = CGRect(x: 0, y: 0, width: 42, height: 42)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    mark.bounds = CGRect(x: 0, y: 0, width: 42, height: 42)
+    mark.position = CGPoint(x: 21, y: 21)
+    tile.frame = mark.bounds
     tile.shadowOpacity = 1
     tile.shadowColor = NSColor.black.withAlphaComponent(dark ? 0.3 : 0.12).cgColor
     tile.shadowRadius = 42 / 24 + 0.6
     tile.shadowOffset = CGSize(width: 0, height: -(42 / 40 + 0.3))
-    edge.frame = bounds
+    edge.frame = mark.bounds
     edge.path = TwinShapes.continuous(CGRect(x: 0.25, y: 0.25, width: 41.5, height: 41.5), radius: 42 * 0.225)
     edge.strokeColor = (dark ? NSColor.white.withAlphaComponent(0.14) : NSColor.black.withAlphaComponent(0.07)).cgColor
-    label.textColor = .labelColor
     let font = label.font ?? TwinSignInFonts.display(25, semibold: true)
-    let ls = label.intrinsicContentSize
     // The baseline where the capitals' middle meets the tile's.
     let baseline = 21 + font.capHeight / 2
-    label.frame = CGRect(x: 42 + 9 - 2, y: baseline - font.ascender - 1, width: ls.width, height: ls.height)
+    name.set("Dew", font: font, baseline: 0)
+    name.layer.bounds = CGRect(x: 0, y: -font.ascender, width: name.width, height: font.ascender - font.descender)
+    name.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+    name.layer.position = CGPoint(x: 42 + 9 + name.width / 2, y: baseline + (-font.ascender + (font.ascender - font.descender) / 2))
+    CATransaction.commit()
+    applyIntro()
+  }
+
+  private func applyIntro() {
+    let dark = ColorMath.isDark(effectiveAppearance)
+    let text = NSColor.labelColor.cgColor(in: effectiveAppearance)
+    let timing = IntroTiming.current
+    let t = reveal.frame.writeTime
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for i in 0..<3 {
+      let ink = reveal.isComplete ? nil : TwinSignInReveal.ink(glyph: 1 + i, frame: reveal.frame, dark: dark)
+      let opacity = reveal.isComplete ? 1 : timing.dewLetterOpacity(at: t, index: i)
+      name.paint(i, ink?.cgColor ?? text, opacity: Float(opacity))
+    }
+    // Brought in by the ring wiping the dew instead (`nameByRing`): in place from the start.
+    if reveal.isComplete || timing.nameByRing > 0 {
+      mark.transform = CATransform3DIdentity
+      mark.opacity = 1
+      name.layer.transform = CATransform3DIdentity
+      name.layer.opacity = 1
+      name.layer.filters = nil
+      name.layer.mask = nil
+    } else {
+      let m = timing.mark(at: t)
+      mark.transform = CATransform3DRotate(CATransform3DMakeScale(CGFloat(m.scale), CGFloat(m.scale), 1), CGFloat(m.rotation) * .pi / 180, 0, 0, 1)
+      mark.opacity = Float(m.opacity)
+      let word = timing.word(at: t)
+      name.layer.transform = CATransform3DMakeTranslation(CGFloat(word.dx), 0, 0)
+      name.layer.opacity = Float(word.opacity)
+      if word.blur > 0.01 {
+        if !layerUsesCoreImageFilters { layerUsesCoreImageFilters = true }
+        name.layer.filters = TwinPreviewInk.blur(CGFloat(word.blur)).map { [$0] }
+      } else {
+        name.layer.filters = nil
+      }
+      if let edges = word.mask {
+        // Wiped in: a soft edge sweeping across it, left to right.
+        let mask = nameMask ?? TwinStillGradientLayer()
+        nameMask = mask
+        mask.startPoint = CGPoint(x: 0, y: 0.5)
+        mask.endPoint = CGPoint(x: 1, y: 0.5)
+        mask.colors = [NSColor.black.cgColor, NSColor.clear.cgColor]
+        mask.locations = [NSNumber(value: edges.0), NSNumber(value: edges.1)]
+        mask.frame = name.layer.bounds
+        name.layer.mask = mask
+      } else {
+        name.layer.mask = nil
+      }
+    }
+    CATransaction.commit()
   }
 }
 
 /// "welcome home" on two lines (the brand font 50 bold, at the font's own line height: today's negative line spacing is ignored) with the brand's three-stroke spark at
-/// its top right (grape, raspberry, mandarin capsules).
+/// its top right (grape, raspberry, mandarin capsules). In the sign-in intro (`showIntro`, `SignInWelcomeTitle`) it types
+/// itself in a letter at a time (`letterOpacity`) in the intro's ink (`ink(glyph:)`, glyphs 8–18), laid out as at rest
+/// from the first letter; on the glass it's one row, "home" beside "welcome", centred where the two lines are, and drops
+/// to its own line as the words glide into place (`homeSlide`); then the strokes pop in one after another (`stroke(at:)`).
+/// Each letter is its own shape layer: a frame sets fills, opacities and transforms only.
 @MainActor
 final class TwinSignInWelcomeTitle: NSView, TwinListRow {
+  /// The two lines' metrics (hidden; the letters draw them).
   private let label = TwinLabel(labelWithString: "")
+  private let lines = [TwinIntroLetters(), TwinIntroLetters()]
   private var strokes: [CAShapeLayer] = []
+  /// Each stroke's place and turn at rest, about the spark's middle.
+  private var strokeRest: [(position: CGPoint, angle: CGFloat)] = []
+  private var sparkCenter = CGPoint.zero
   private let size: CGFloat = 50
+  private var reveal = TwinSignInCardReveal.shown
+  private var lineHeight: CGFloat = 0
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -621,7 +790,9 @@ final class TwinSignInWelcomeTitle: NSView, TwinListRow {
     // Today's `.lineSpacing(-size * 0.18)` is negative, which SwiftUI ignores: the lines keep the font's own height.
     label.attributedStringValue = NSAttributedString(string: "welcome\nhome", attributes: [.font: font, .foregroundColor: NSColor.labelColor])
     label.maximumNumberOfLines = 2
+    label.isHidden = true
     addSubview(label)
+    for line in lines { layer?.addSublayer(line.layer) }
     for color in [NSColor(srgbRed: 0.56, green: 0.42, blue: 1, alpha: 1), NSColor(srgbRed: 1, green: 0.3, blue: 0.439, alpha: 1),
                   NSColor(srgbRed: 1, green: 0.588, blue: 0.22, alpha: 1)] {
       let s = TwinStillShapeLayer()
@@ -645,23 +816,86 @@ final class TwinSignInWelcomeTitle: NSView, TwinListRow {
 
   func height(width: CGFloat) -> CGFloat { label.intrinsicContentSize.height }
 
+  /// The intro's moment (from the card's `TwinSignInIntroScope`): only layer properties change.
+  func showIntro(_ reveal: TwinSignInCardReveal) {
+    guard reveal != self.reveal else { return }
+    self.reveal = reveal
+    applyIntro()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
   override func layout() {
     super.layout()
-    label.textColor = .labelColor
-    let s = label.intrinsicContentSize
-    label.frame = CGRect(x: -2, y: 0, width: s.width, height: s.height)
-    // The spark (`SignInSpark`): centred on the title's top right, moved (0.22, −0.08) × size; capsules 0.06 × size wide.
-    let cx = bounds.width + size * 0.22, cy = -size * 0.08
+    let font = TwinSignInFonts.display(size, bold: true)
+    lineHeight = NSLayoutManager().defaultLineHeight(for: font)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for (k, word) in ["welcome", "home"].enumerated() {
+      lines[k].set(word, font: font, baseline: font.ascender)
+      lines[k].layer.anchorPoint = .zero
+      lines[k].layer.bounds = CGRect(x: 0, y: 0, width: lines[k].width, height: lineHeight)
+      lines[k].layer.position = CGPoint(x: 0, y: CGFloat(k) * lineHeight)
+    }
+    // The spark (`SignInSpark`, `.overlay(alignment: .topTrailing)`): its box (the widest capsule's, 0.06 × 0.22 size)
+    // at the title's top right, moved (0.22, −0.08) × size; each capsule 0.06 × size wide, turned and moved from the
+    // box's middle.
+    sparkCenter = CGPoint(x: bounds.width - size * 0.03 + size * 0.22, y: size * 0.11 - size * 0.08)
     let specs: [(h: CGFloat, angle: CGFloat, dx: CGFloat, dy: CGFloat)] = [(0.22, 10, -0.06, -0.04), (0.2, 55, 0.06, 0.04), (0.16, 95, 0.1, 0.2)]
+    strokeRest = []
     for (k, spec) in specs.enumerated() {
       let w = size * 0.06, h = size * spec.h
-      let rect = CGRect(x: -w / 2, y: -h / 2, width: w, height: h)
       let path = CGMutablePath()
-      path.addRoundedRect(in: rect, cornerWidth: w / 2, cornerHeight: w / 2)
+      path.addRoundedRect(in: CGRect(x: -w / 2, y: -h / 2, width: w, height: h), cornerWidth: w / 2, cornerHeight: w / 2)
       strokes[k].path = path
-      strokes[k].position = CGPoint(x: cx + size * spec.dx, y: cy + size * spec.dy)
-      strokes[k].setAffineTransform(CGAffineTransform(rotationAngle: spec.angle * .pi / 180))
+      strokeRest.append((CGPoint(x: size * spec.dx, y: size * spec.dy), spec.angle * .pi / 180))
     }
+    CATransaction.commit()
+    applyIntro()
+  }
+
+  private func applyIntro() {
+    guard strokeRest.count == strokes.count, lines[0].letters.count == 7 else { return }
+    let appearance = effectiveAppearance
+    let dark = ColorMath.isDark(appearance)
+    let text = NSColor.labelColor.cgColor(in: appearance)
+    let timing = IntroTiming.current
+    let complete = reveal.isComplete
+    let t = reveal.frame.writeTime
+    // 1 on the glass (one row), 0 in place (two lines).
+    let row = complete ? 0 : 1 - timing.glide(at: reveal.frame.signTime)
+    let space = (" " as NSString).size(withAttributes: [.font: TwinSignInFonts.display(size, bold: true)]).width
+    let slide = TwinSignInReveal.homeSlide(row)
+    // The row stays centred as it closes up, on the glide's own clock, so "welcome" only ever moves one way.
+    let shift = -(space + lines[1].width) / 2 * CGFloat(row)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    lines[0].layer.transform = row > 0 ? CATransform3DMakeTranslation(shift, 0, 0) : CATransform3DIdentity
+    lines[1].layer.transform = row > 0
+      ? CATransform3DMakeTranslation(shift + (lines[0].width + space) * CGFloat(slide.across), -lineHeight * CGFloat(slide.down), 0)
+      : CATransform3DIdentity
+    var index = 0
+    for (k, line) in lines.enumerated() {
+      for i in line.letters.indices {
+        let ink = complete ? nil : TwinSignInReveal.ink(glyph: 8 + index, frame: reveal.frame, dark: dark)
+        let opacity = complete ? 1 : timing.letterOpacity(at: t, index: index, line: k)
+        line.paint(i, ink?.cgColor ?? text, opacity: Float(opacity))
+        index += 1
+      }
+    }
+    // The spark follows the row's end (`offset(x: oneRowExtra / 2 * row)`); each stroke pops about the spark's middle.
+    let center = CGPoint(x: sparkCenter.x + TwinSignInReveal.oneRowExtra(size) / 2 * CGFloat(row), y: sparkCenter.y)
+    for (k, stroke) in strokes.enumerated() {
+      let pop = complete ? (scale: 1.0, opacity: 1.0) : timing.stroke(at: t, index: k)
+      let s = CGFloat(pop.scale), rest = strokeRest[k]
+      stroke.position = CGPoint(x: center.x + rest.position.x * s, y: center.y + rest.position.y * s)
+      stroke.setAffineTransform(CGAffineTransform(rotationAngle: rest.angle).scaledBy(x: s, y: s))
+      stroke.opacity = Float(pop.opacity)
+    }
+    CATransaction.commit()
   }
 }
 
@@ -681,6 +915,10 @@ final class TwinSignInButton: NSView, TwinListRow {
   private let edge = TwinStillShapeLayer()
   var isEnabledButton = true { didSet { needsLayout = true; if isEnabledButton != oldValue { TwinPointer.refresh(self) } } }
   private var pressed = false
+  /// How far the sign-in intro has brought it in (`signInReveal(.button(…))`), composed with its own press and fade.
+  var introReveal = IntroRevealState.shown {
+    didSet { if introReveal != oldValue { applyMotion() } }
+  }
 
   init(kind: Kind, title: String, image: NSImage? = nil, symbol: String? = nil, action: @escaping () -> Void) {
     self.kind = kind
@@ -761,14 +999,30 @@ final class TwinSignInButton: NSView, TwinListRow {
       x += glyphWidth + 8
     }
     label.frame = CGRect(x: x - 2, y: (bounds.height - ls.height) / 2, width: min(ls.width, bounds.width - 24 + 4), height: ls.height)
-    alphaValue = isEnabledButton ? (pressed ? 0.82 : 1) : 0.5
+    applyMotion()
+  }
+
+  /// Its fade (disabled 50 %, pressed 82 %) and press (98.5 %) inside the intro's reveal (faded, scaled about its middle,
+  /// moved, blurred: SwiftUI's button style inside `signInReveal`).
+  private func applyMotion() {
+    alphaValue = (isEnabledButton ? (pressed ? 0.82 : 1) : 0.5) * CGFloat(introReveal.opacity)
+    guard let layer else { return }
+    let s: CGFloat = pressed ? 0.985 : 1
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.transform = TwinSignInReveal.transform(scale: s * CGFloat(introReveal.scale), dx: CGFloat(introReveal.dx), dy: CGFloat(introReveal.dy), of: layer)
+    CATransaction.commit()
+    if introReveal.blur > 0.01 {
+      if !layerUsesCoreImageFilters { layerUsesCoreImageFilters = true }
+      contentFilters = TwinPreviewInk.blur(CGFloat(introReveal.blur)).map { [$0] } ?? []
+    } else if !contentFilters.isEmpty {
+      contentFilters = []
+    }
   }
 
   private func press(_ on: Bool) {
     pressed = on
-    let s: CGFloat = on ? 0.985 : 1
-    layer?.transform = PeekSpring.transform(scale: CGSize(width: s, height: s), of: layer!, size: bounds.size)
-    needsLayout = true
+    applyMotion()
   }
 
   override func mouseDown(with event: NSEvent) { if isEnabledButton { press(true) } }
