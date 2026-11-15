@@ -160,6 +160,12 @@ final class TwinPageCard: NSView {
     var background: NSColor?
   }
 
+  /// What the band's observation compares: its tint and its page.
+  private struct BandWatch: Equatable {
+    var tint: PaneToolbarTint?
+    var pageID: UUID?
+  }
+
   private struct EdgeInputs {
     var typing: Bool
     var accent: NSColor?
@@ -199,10 +205,13 @@ final class TwinPageCard: NSView {
       self?.updatePage(animated: motion != nil)
     })
     page = readPageInputs()
-    // The band's tint, re-measured from the page while it runs: laid out again only when it's another tint.
-    bandObservation = TwinObservation(value: { [weak self] () -> PaneToolbarTint? in
-      guard let self else { return nil }
-      return self.pane == .main ? PaneToolbarTint.main(self.app, palette: self.app.palette) : PaneToolbarTint.side(self.app, palette: self.app.palette)
+    // The band's tint, re-measured from the page while it runs, and the page it's for: laid out again only when it's
+    // another tint or another page (today's `ToolbarBandFill` takes the page on every update: a page after another of the
+    // same tint is the band's page, so its first re-tint fades, as within a page).
+    bandObservation = TwinObservation(value: { [weak self] () -> BandWatch in
+      guard let self else { return BandWatch() }
+      let tint = self.pane == .main ? PaneToolbarTint.main(self.app, palette: self.app.palette) : PaneToolbarTint.side(self.app, palette: self.app.palette)
+      return BandWatch(tint: tint, pageID: self.liveTab?.id)
     }, changed: { [weak self] _ in
       guard let self else { return }
       self.tint = self.readTint()

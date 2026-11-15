@@ -115,27 +115,73 @@ final class TwinObservation {
 /// Runs the twin's pending view updates once per run-loop turn, just before the turn goes to sleep and before AppKit's
 /// display cycle and Core Animation's commit (a `beforeWaiting` observer ordered ahead of both): changes made in one turn
 /// reach the screen in the same frame, as SwiftUI's do.
+///
+/// A change made after this turn's flush (in AppKit's layout or display, which run after it: a New Page's backdrop made
+/// in the root's layout writes the palette as it appears) wakes the run loop, so the next turn flushes it at once. It
+/// waited for the next event or timer: the ui E2E's empty workspace showed the frame in the old palette, and its
+/// "Marked as done" toast not yet fading in, until the test's own 0.4 s timer woke the app (today's shows both at once).
 @MainActor
 final class TwinUpdateCycle {
   static let shared = TwinUpdateCycle()
 
   private var queue: [@MainActor () -> Void] = []
   private var observer: CFRunLoopObserver?
+  private var turnObserver: CFRunLoopObserver?
+  /// This turn's flush has run: what's queued from now on waits for another turn.
+  private var flushedThisTurn = false
+  /// A wake-up is posted for this turn's late work (one is enough).
+  private var wakePosted = false
 
   private init() {
     // AppKit's display cycle (layout, display) and CA's commit observe beforeWaiting at orders ~1,999,000 / 2,000,000.
     observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue,
                                                   true, 1_000_000) { _, _ in
-      MainActor.assumeIsolated { TwinUpdateCycle.shared.flush() }
+      MainActor.assumeIsolated { TwinUpdateCycle.shared.flushForTurn() }
     }
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    // A new turn (or one woken): what's queued now is flushed before it sleeps.
+    let starts = CFRunLoopActivity.entry.rawValue | CFRunLoopActivity.beforeTimers.rawValue | CFRunLoopActivity.afterWaiting.rawValue
+    turnObserver = CFRunLoopObserverCreateWithHandler(nil, starts, true, 0) { _, _ in
+      MainActor.assumeIsolated { TwinUpdateCycle.shared.flushedThisTurn = false }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), turnObserver, .commonModes)
   }
 
   func enqueue(_ update: @escaping @MainActor () -> Void) {
     queue.append(update)
+    if flushedThisTurn { wakeForNextTurn() }
   }
 
-  /// Runs every pending update now (also those queued while flushing).
+  /// The run loop goes round once more (it doesn't sleep until the next event): its `beforeWaiting` flushes what's queued.
+  /// Not past `maxChainedWakes` turns in a row that each left work for the next: a view writing what it shows in its own
+  /// layout would otherwise keep the app turning with nothing new (that work waits for the next event, as all of it did).
+  private func wakeForNextTurn() {
+    guard !wakePosted else { return }
+    guard chainedWakes < Self.maxChainedWakes else {
+      if TwinCounts.isOn { TwinCounts.fires["TwinUpdateCycle.wakeChainCut", default: 0] += 1 }
+      return
+    }
+    wakePosted = true
+    chainedWakes += 1
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+  }
+
+  private static let maxChainedWakes = 16
+  /// Turns in a row woken for work the turn before left.
+  private var chainedWakes = 0
+
+  /// The `beforeWaiting` (or exit) flush: after it, work queued this turn needs another turn.
+  private func flushForTurn() {
+    // A turn the last one didn't wake for its work: a chain of woken turns has ended.
+    if !wakePosted { chainedWakes = 0 }
+    wakePosted = false
+    flush()
+    flushedThisTurn = true
+  }
+
+  /// Runs every pending update now (also those queued while flushing), up to 8 rounds of them: what's queued past that
+  /// runs on the next turn, which is woken for it (it waited for the next event), so a chain of updates that each start
+  /// the next can't hold the turn.
   func flush() {
     var rounds = 0
     while !queue.isEmpty, rounds < 8 {
@@ -143,6 +189,10 @@ final class TwinUpdateCycle {
       queue.removeAll()
       for update in batch { update() }
       rounds += 1
+    }
+    if !queue.isEmpty {
+      if TwinCounts.isOn { TwinCounts.fires["TwinUpdateCycle.carriedOver", default: 0] += 1 }
+      wakeForNextTurn()
     }
   }
 }

@@ -105,9 +105,15 @@ final class TwinAgentEdgeGlow: NSView {
 
   private var moves: Bool { AnimationPolicy.app.enabled && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
+  /// A fade-out under an animation is running: the glow keeps its E2E frame until it ends (today's view, leaving on
+  /// `.transition(.opacity)`, has its frame until it's gone).
+  private var fadingOut = false
+
   /// Reports `agent.glow.<tab>` (nil: none), tagging again only when the page changes (it runs in every root layout).
+  /// None while the glow fades out: untagged when the fade ends (`show`'s completion).
   func report(_ tab: UUID?) {
     guard tab != reported else { return }
+    if tab == nil, fadingOut { return }
     reported = tab
     E2EViewFramesTwin.untag(self)
     if let tab { E2EViewFramesTwin.tag(self, "agent.glow.\(tab.uuidString)") }
@@ -136,11 +142,16 @@ final class TwinAgentEdgeGlow: NSView {
       // Only when this call starts the fade-out: a later call (each root layout) adds no animation, so its completion
       // would run at once, mid-fade.
       if fading {
+        fadingOut = animation != nil && AnimationPolicy.app.enabled
         CATransaction.setCompletionBlock { [weak self] in
           MainActor.assumeIsolated {
             if let self, self.shownColour == nil {
               self.setBlur(false)
               self.band.removeAnimation(forKey: "breathe")
+              if self.fadingOut {
+                self.fadingOut = false
+                self.report(nil)
+              }
             }
           }
         }
@@ -149,6 +160,7 @@ final class TwinAgentEdgeGlow: NSView {
       CATransaction.commit()
       return
     }
+    fadingOut = false
     TwinLayerMotion.set(layer, "opacity", to: 1, animation: animation)
     if shownColour != colour {
       shownColour = colour
