@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Self-test of twin-sources.py's merge guard (--check --merges) and the PR lines.
+"""Self-test of twin-sources.py's merge guard (--check --merges), the PR lines and the guard's check
+that no merge drops a main-ahead line without a word.
 
 Builds throwaway repos in a temp dir, each with a copy of twin-sources.py and a ledger, and runs --check in them.
 Plain Python 3 and git (2.38+ for `git merge-tree --write-tree`). Run: python3 scripts/twin-sources-merges-test.py
@@ -83,8 +84,8 @@ class Repo:
 FAILED: list[str] = []
 
 
-def expect(name: str, repo: Repo, ok: bool, contains: str = "") -> None:
-    rc, out = repo.check()
+def expect(name: str, repo: Repo, ok: bool, contains: str = "", args: tuple[str, ...] = ()) -> None:
+    rc, out = repo.run_script(*args) if args else repo.check()
     good = (rc == 0) == ok and contains in out
     summary = next((line for line in out.splitlines() if line.startswith("merges: ")), "")
     print(f"{'ok  ' if good else 'FAIL'} {name} (exit {rc}; {summary.split(';')[0] or 'no guard summary'})")
@@ -263,11 +264,92 @@ def test_dropped_second_parent(tmp: Path) -> None:
     expect("main through a second parent: an excluded: line passes", r, True, "came in through")
 
 
+def dropped_setup(tmp: Path, name: str) -> tuple[Repo, str, str, str]:
+    # PR 7's head merged into the twin with its main-ahead line; then a merge of another branch whose ledger
+    # resolution loses that line (and carries a merge-note on the ledger, as the real share-21 and glass merges did).
+    r = Repo(tmp / name)
+    branch_from(r, "pr", r.fork)
+    r.write("pr/a.txt", "a\n")
+    head = r.commit_all("PR 7 commit a")
+    branch_from(r, "share", "twin")
+    r.edit_line("lib/c.txt", "c\n", "c share\n")
+    r.commit_all("share: c")
+    r.git("checkout", "-q", "twin")
+    m1 = r.merge("pr")
+    r.add_ledger(f"main-ahead: 7 {head[:9]} merged in {m1[:9]}  # PR 7, not landed")
+    expect(f"{name}: PR head and its line pass", r, True, "0 main-ahead lines dropped")
+    r.git("merge", "-q", "--no-ff", "--no-commit", "share")
+    line = r.ledger_extra.pop()
+    r.write_ledger()
+    m2 = r.commit_all("merge share (its ledger side taken)")
+    r.add_ledger(f"merge-note: {m2[:9]} Config/twin-main-ledger.txt  # union of both sides")
+    return r, head, m2, line  # the line a restore puts back
+
+
+def test_main_ahead_dropped(tmp: Path) -> None:
+    r, head, m2, line = dropped_setup(tmp, "ahead-dropped")
+    restore = [line, *r.ledger_extra]
+    expect("a merge that drops a main-ahead line fails (a merge-note on the ledger doesn't cover it)", r, False,
+           f"lacks 'main-ahead: 7 {head[:9]}")
+    rc, out = r.run_script("--ledger", "--no-merge-cache")
+    good = f"main-ahead-dropped: 7 {head[:9]} in {m2[:9]}  #" in out
+    print(f"{'ok  ' if good else 'FAIL'} --ledger lists the main-ahead-dropped line to fill in")
+    if not good:
+        FAILED.append("ledger todo")
+        print(out)
+    r.add_ledger(f"main-ahead-dropped: 7 {head[:9]} in {m2[:9]}  # PR 7 closed; its change is kept as the twin's own")
+    expect("a main-ahead-dropped line passes", r, True, "1 accounted for, 0 not")
+    r.ledger_extra = restore
+    r.write_ledger()
+    r.commit_all("ledger: PR 7's line back")
+    expect("the line back in today's ledger passes", r, True, "1 accounted for, 0 not")
+    r.add_ledger(f"main-ahead-dropped: 7 {head[:9]} in {r.fork[:9]}  # wrong merge")
+    expect("a main-ahead-dropped line naming no such drop fails", r, False, "is not a merge the guard reads")
+
+
+def test_main_ahead_dropped_landed(tmp: Path) -> None:
+    r, head, _, _ = dropped_setup(tmp, "ahead-landed")
+    expect("landed: fails while PR 7 is not in main:", r, False, f"lacks 'main-ahead: 7 {head[:9]}")
+    r.git("checkout", "-q", "main")
+    r.merge("pr")  # PR 7 lands
+    landed = r.sha("HEAD")
+    r.git("checkout", "-q", "twin")
+    r.merge("main")
+    r.ledger_main = landed
+    r.write_ledger()
+    r.commit_all("ledger: main with PR 7")
+    expect("landed: passes once PR 7's head is in main:", r, True, "1 accounted for, 0 not")
+
+
+def test_main_ahead_dropped_cache(tmp: Path) -> None:
+    import json
+    r, head, _, _ = dropped_setup(tmp, "ahead-cache")
+    # A cache written before this rule: the old guard's key, and the old shape (a bare item list) under any key.
+    gitver = subprocess.run(["git", "version"], capture_output=True, text=True).stdout.strip()
+    merges = r.git("log", "--merges", "--format=%H", f"{r.fork}..HEAD").split()
+    cache = {}
+    for m in merges:
+        cache[f"2/{gitver}:{m}"] = []
+        cache[f"3/{gitver}:{m}"] = []
+    (r.root / ".git" / "twin-merge-guard.json").write_text(json.dumps(cache))
+    expect("cache: a merge cached before the rule is read again and fails", r, False, "(0 from the cache)",
+           args=("--check",))
+    expect("cache: the same merge from the new cache still fails", r, False, f"({len(merges)} from the cache)",
+           args=("--check",))
+    rc, out = r.run_script("--check")
+    good = f"lacks 'main-ahead: 7 {head[:9]}" in out
+    print(f"{'ok  ' if good else 'FAIL'} cache: the drop is named from the cache too")
+    if not good:
+        FAILED.append("cache names the drop")
+        print(out)
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="twin-merges-test-") as d:
         tmp = Path(d)
         for t in (test_clean, test_overwrite, test_conflict_and_note, test_merge_only_edit, test_criss_cross,
-                  test_t1_rebase, test_shallow, test_dropped_second_parent):
+                  test_t1_rebase, test_shallow, test_dropped_second_parent, test_main_ahead_dropped,
+                  test_main_ahead_dropped_landed, test_main_ahead_dropped_cache):
             t(tmp)
     print(f"{'FAILED: ' + ', '.join(FAILED) if FAILED else 'all passed'}")
     return 1 if FAILED else 0
