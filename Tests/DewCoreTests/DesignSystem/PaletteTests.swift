@@ -220,10 +220,15 @@ final class PaletteTests: XCTestCase {
     XCTAssertFalse(systemChanges(palette) { palette.updateSystemAppearance(Appearances.light) }, "the same appearance writes nothing")
     XCTAssertTrue(systemChanges(palette) { palette.updateSystemAppearance(Appearances.dark) }, "a new appearance is written")
 
-    // A page light enough to give way on a dark Mac still changes the outputs.
+    // A page light enough to give way on a dark Mac still changes the outputs. (Its lightness has to survive
+    // `roundedToHPLuv`: a saturated light colour such as F4C9A8 is snapped dark there and keeps its own colour.)
+    let lightPage = PageColors(themeColor: RGBA(hex: "E8F0FE"))
+    XCTAssertEqual(lightPage.pageColor(systemIsDark: true), .staticBackground)
     let light = Palette(setting: .magic, systemIsDark: false)
-    light.apply(page: PageColors(sampledTop: RGBA(hex: "F4C9A8")))
+    light.apply(page: lightPage)
+    XCTAssertEqual(light.preferredColorScheme, .light)
     XCTAssertTrue(outputsChange(light) { light.systemIsDark = true }, "a light page on a dark Mac: the static background")
+    XCTAssertNil(light.preferredColorScheme, "the static background follows the Mac")
 
     // A wallpaper's neutral title colour with no page colour follows the Mac: a flip still writes it.
     let wallpaper = Palette(setting: .magic, systemIsDark: false, showsWallpaper: true)
