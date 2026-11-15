@@ -614,7 +614,8 @@ final class TwinSiteSearchPreferences: NSView {
   }
 }
 
-/// A symbol in a `.buttonStyle(.plain)` button, in the secondary colour (13 pt, the row's body font).
+/// A symbol in a `.buttonStyle(.dewPlain)` button, in the secondary colour (13 pt, the row's body font), the pointing hand
+/// over it.
 @MainActor
 final class TwinG3PlainGlyph: NSView {
   var action: (() -> Void)?
@@ -628,6 +629,7 @@ final class TwinG3PlainGlyph: NSView {
     layer?.addSublayer(glyph)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)

@@ -1010,7 +1010,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     override func accessibilityPerformPress() -> Bool { onOpen?(page); return true }
   }
 
-  /// A row's ✓ / ✕ (a 22 pt `.plain` button: the arrow over it, no look of its own).
+  /// A row's ✓ / ✕ (a 22 pt `.dewPlain` button: the pointing hand over it, no look of its own).
   final class GlyphButton: NSView {
     var symbol = "xmark" { didSet { needsLayout = true } }
     var action: (() -> Void)?
@@ -1022,6 +1022,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       layer?.addSublayer(glyph)
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
+      TwinPointer.button(self)
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -1047,12 +1048,13 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     override func accessibilityPerformPress() -> Bool { action?(); return true }
   }
 
-  /// The icon on its 28 pt chip (the accent's complement at 15 %, r10; the icon 15 pt medium in an 18 pt box), a `.plain`
-  /// button (the arrow over it): it opens the icon picker, and does nothing on Unsorted's (disabled).
+  /// The icon on its 28 pt chip (the accent's complement at 15 %, r10; the icon 15 pt medium in an 18 pt box), a `.dewPlain`
+  /// button (the pointing hand over it; the arrow on Unsorted's): it opens the icon picker, and does nothing on Unsorted's
+  /// (disabled).
   final class IconChip: NSView {
     weak var app: AppState?
     var icon: IconSpec = .symbol(ShelfItem.unsortedIcon) { didSet { if icon != oldValue { needsLayout = true } } }
-    var isEnabled = true { didSet { setAccessibilityEnabled(isEnabled) } }
+    var isEnabled = true { didSet { setAccessibilityEnabled(isEnabled); if isEnabled != oldValue { TwinPointer.refresh(self) } } }
     var action: (() -> Void)?
     private let glyph = TwinStillLayer()
     override init(frame: NSRect) {
@@ -1064,6 +1066,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       layer?.addSublayer(glyph)
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
+      TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }

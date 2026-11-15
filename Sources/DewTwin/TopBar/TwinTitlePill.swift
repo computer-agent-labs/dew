@@ -62,6 +62,13 @@ final class TwinTitlePill: NSView {
   private let strike = TwinStrikethrough()
   private var hoveringPill = false
   private var hoveringTitle = false
+  /// The pointer is on the title itself (TitleBarPill's `hoveringTitle == .center`: its click area between the left and
+  /// right controls), not the pill's 5 pt edges, which only light it.
+  private var hoveringCenter = false
+  /// The title's click area as last laid out (between the left-hand controls and the right-hand buttons).
+  private var titleZone: CGRect = .zero
+  /// "Replace current page", while the pointer is on the title (`hoveringCenter`).
+  private var replaceTip: TwinToolTip?
   private var tracking: NSTrackingArea?
   private var observation: TwinObservation?
   private var toolTips: [TwinToolTip] = []
@@ -175,6 +182,16 @@ final class TwinTitlePill: NSView {
         return [DewToolTip(tab.liveState.isEditableFocused && self.app.showsTypingIndicator ? "Currently typing" : "Currently focused")]
       },
     ]
+    // The pill's own: on the title, which a click opens to replace the page; not on the pill's 5 pt edges, which only light
+    // it (crossing one on the way to a button flashed it). It waits from when the pointer reaches the title.
+    let replace = TwinToolTip(on: self, app: app) { [weak app] in
+      guard let app else { return [] }
+      return [DewToolTip(side ? "Replace current page in side" : "Replace current page", icon: "magnifyingglass",
+                         shortcut: app.keycaps(side ? .editSidePageLink : .editMainPageLink))]
+    }
+    replace.showWhen = { [weak self] in self?.hoveringCenter ?? false }
+    replaceTip = replace
+    toolTips.append(replace)
     needsLayout = true
   }
 
@@ -321,6 +338,8 @@ final class TwinTitlePill: NSView {
       put(button, CGRect(x: right, y: 0, width: Self.iconWidth, height: height))
     }
     reload.symbol = tab.liveState.displaysLoading ? "xmark" : "arrow.clockwise"
+    // `titleClickArea`: after the left-hand controls, up to the right-hand buttons.
+    titleZone = CGRect(x: left, y: 0, width: max(0, right - left), height: height)
     // The translator's popover hangs from its button while it shows (TitleBarPill's `dewAgentTranslatorPopover`).
     if showsTranslator, translatorTab !== tab {
       translatorPopover?.attach(to: translator, tab: tab)
@@ -424,7 +443,15 @@ final class TwinTitlePill: NSView {
   override func mouseExited(with event: NSEvent) {
     hoveringPill = false
     hoveringTitle = false
+    setHoveringCenter(false)
     hoverLaidOut()
+  }
+
+  /// TitleBarPill's `hoverZone(.center, _)`: the tooltip's `showWhen`.
+  private func setHoveringCenter(_ on: Bool) {
+    guard on != hoveringCenter else { return }
+    hoveringCenter = on
+    replaceTip?.showWhenChanged()
   }
 
   private func setHover(_ event: NSEvent) {
@@ -433,10 +460,13 @@ final class TwinTitlePill: NSView {
       && !copyLink.frame.contains(point) && !(reload.isHidden ? false : reload.frame.contains(point))
       && !(summary.map { $0.isHidden ? false : $0.frame.contains(point) } ?? false) && !(translator.isHidden ? false : translator.frame.contains(point))
       && !(pip.isHidden ? false : pip.frame.contains(point)) && !(passwords.isHidden ? false : passwords.frame.contains(point))
+    setHoveringCenter(bounds.contains(point) && titleZone.contains(point))
     guard !hoveringPill || overTitle != hoveringTitle else { return }
     hoveringPill = true
     hoveringTitle = overTitle
     hoverLaidOut()
+    // Reload came in at the right as the pointer reached the pill: the title's area as it is now.
+    setHoveringCenter(titleZone.contains(point))
   }
 
   /// A hover change lays the title out on `.animationWrapper(showURLInTitleBar ? .slowSmooth : .fastSnap, value: hoveringTitle)`:
@@ -689,6 +719,26 @@ final class TwinNavButton: NSView {
 
   override func mouseEntered(with event: NSEvent) { hovering = true; applyScale(pressChanged: false) }
   override func mouseExited(with event: NSEvent) { hovering = false; applyScale(pressChanged: false) }
+
+  // Taken away under the pointer (back hidden on the first page, the pill gone) while hovered or held: no exit or let-go
+  // comes (`TopBarTrackingNSView`). The hover ends here, or it came back grown.
+  override func viewDidHide() {
+    super.viewDidHide()
+    endHover()
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil { endHover() }
+  }
+
+  private func endHover() {
+    guard hovering || pressing else { return }
+    hovering = false
+    pressing = false
+    TwinLayerMotion.set(glyph, "transform.scale", to: 1, animation: nil)
+  }
+
   override func mouseDown(with event: NSEvent) { pressing = true; applyScale(pressChanged: true) }
   override func mouseUp(with event: NSEvent) {
     pressing = false

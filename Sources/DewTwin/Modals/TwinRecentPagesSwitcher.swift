@@ -229,6 +229,8 @@ final class TwinRecentPagesSwitcher: NSView {
       workspaceTitle.textColor = .secondaryLabelColor
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
+      // `.buttonStyle(.dewPlain)`: the pointing hand.
+      TwinPointer.button(self)
     }
 
     @available(*, unavailable)

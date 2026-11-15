@@ -431,8 +431,8 @@ final class TwinUnpackedRow: NSView {
   }
 }
 
-/// The chevron (`chevron.down`, 11 pt semibold, grey) in 22 pt, turned over when open on the change's animation; a `.plain`
-/// button (no pointing hand), "Show details" / "Hide details" to VoiceOver.
+/// The chevron (`chevron.down`, 11 pt semibold, grey) in 22 pt, turned over when open on the change's animation; a `.dewPlain`
+/// button (the pointing hand), "Show details" / "Hide details" to VoiceOver.
 @MainActor
 final class TwinUnpackedChevron: NSView {
   override func viewDidChangeEffectiveAppearance() {
@@ -452,6 +452,8 @@ final class TwinUnpackedChevron: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityLabel("Show details")
+    // `.buttonStyle(.dewPlain)`: the pointing hand.
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)
@@ -488,7 +490,7 @@ final class TwinUnpackedChevron: NSView {
 
 /// Add (the accent capsule, "Add" 13 pt semibold white), a small spinner while it adds or takes it out, then "✓ Added" /
 /// "✓ Added, off" in green on green at 12 % (hovered, for one Dew added from here: "Remove" in red on red at 12 %, which
-/// takes it out of Dew; one Dew didn't add can't be turned off here), 92 × 28. A `.plain` button (no pointing hand); the
+/// takes it out of Dew; one Dew didn't add can't be turned off here), 92 × 28. A `.dewPlain` button (the pointing hand while it takes clicks); the
 /// added one says in Dew's tooltip what a click does.
 @MainActor
 final class TwinUnpackedAddButton: NSView {
@@ -521,6 +523,8 @@ final class TwinUnpackedAddButton: NSView {
     addSubview(spinner)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
+    // `.buttonStyle(.dewPlain)`: the pointing hand while it takes clicks (`.disabled(!removable)`).
+    TwinPointer.button(self) { [weak self] in self?.takesClicks ?? false }
     tip = TwinToolTip(on: self, app: app, text: { [weak self] in
       guard let self, self.item?.state == .added else { return "" }
       return self.removable ? "Remove it from Dew" : "It's already in Dew"
@@ -622,7 +626,7 @@ final class TwinUnpackedAddButton: NSView {
 }
 
 /// Chrome's lines (`details`): each "•  <line>" (12.5 pt, wrapping), or "It asks for no special access."; then the folder
-/// (12 pt grey, one line, cut in the middle) and "Show in Finder" (12 pt medium, the accent, a `.plain` button), 8 apart, 2
+/// (12 pt grey, one line, cut in the middle) and "Show in Finder" (12 pt medium, the accent, a `.dewPlain` button), 8 apart, 2
 /// pt further down; 5 pt between them all, 10 pt in, on primary at 4 %, r8.
 @MainActor
 final class TwinUnpackedDetails: NSView {
@@ -711,7 +715,7 @@ final class TwinUnpackedDetails: NSView {
   }
 }
 
-/// A text button (`Button(title).buttonStyle(.plain)` in a colour): no press look, no pointing hand.
+/// A text button (`Button(title).buttonStyle(.dewPlain)` in a colour): no press look, the pointing hand.
 @MainActor
 final class TwinUnpackedLink: NSView {
   override func viewDidChangeEffectiveAppearance() {
@@ -730,6 +734,8 @@ final class TwinUnpackedLink: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityLabel(title)
+    // `.buttonStyle(.dewPlain)`: the pointing hand.
+    TwinPointer.button(self)
   }
 
   @available(*, unavailable)
