@@ -282,22 +282,18 @@ private struct AgentPointingBox: View {
   }
 }
 
-/// An L at each corner of the rect, round on the corner. Each arm (with its curve) is a quarter of its side, at least
-/// the curve and 4 pt and at most the curve and 12 pt, and never over 32 % of the side: the gap between two arms stays
-/// over a third of the side, so on a small button the brackets don't nearly meet and read as a broken box.
+/// An L at each corner of the rect, round on the corner. Each arm (with its curve) is `AgentBrackets.arm`
+/// (AgentBoxShapes.swift): the gap between two arms stays over a third of the side, so on a small button the brackets
+/// don't nearly meet and read as a broken box.
 struct AgentCornerBrackets: Shape {
   var radius: CGFloat
   /// Half the line, so the stroke sits inside the rect.
   var inset: CGFloat = 1.25
 
-  static func arm(side: CGFloat, radius: CGFloat) -> CGFloat {
-    min(max(side * 0.25, radius + 4), radius + 12, side * 0.32)
-  }
-
   func path(in rect: CGRect) -> Path {
     let box = rect.insetBy(dx: inset, dy: inset)
     let r = min(radius, box.width / 4, box.height / 4)
-    let ax = Self.arm(side: box.width, radius: r), ay = Self.arm(side: box.height, radius: r)
+    let ax = AgentBrackets.arm(side: box.width, radius: r), ay = AgentBrackets.arm(side: box.height, radius: r)
     let (x0, y0, x1, y1) = (box.minX, box.minY, box.maxX, box.maxY)
     var p = Path()
     func corner(_ from: CGPoint, _ start: CGPoint, _ tip: CGPoint, _ end: CGPoint, _ to: CGPoint) {

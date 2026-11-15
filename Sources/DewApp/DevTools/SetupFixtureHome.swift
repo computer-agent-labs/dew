@@ -2,8 +2,7 @@ import AppKit
 import DewCore
 
 // The setup's fake home: shared by the setup's snapshots (SetupSnapshots) and its E2E (SetupFlowTests, DewSetupDewAgentTests),
-// in a file of its own so the suites the AppKit twin runs build without today's snapshot driver, which the twin has its own
-// of (TwinSetupSnapshots).
+// in a file of its own, which both apps (today's and the AppKit twin) compile.
 
 /// A fake home for the setup's snapshots and E2E: Chrome (`FixtureChromeHome`, with a login and a cookie) and Arc with the
 /// design mocks' sidebar — Personal 🌿 (Figma, Linear and Notion pinned, a Reading folder, two pages), Work 💼 (a split

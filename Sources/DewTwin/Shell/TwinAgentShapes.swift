@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// Shapes the agent draws over a page, as Core Graphics paths (Content/Feedback's `AgentDartShape` and
-/// `AgentCornerBrackets`, the same maths).
+/// `AgentCornerBrackets`, the same maths; the arms and the box from AgentBoxShapes.swift, which both apps compile).
 enum TwinAgentShapes {
   static let dartSize = CGSize(width: 18, height: 18)
   static let dartEdge: CGFloat = 2
@@ -71,8 +71,7 @@ enum TwinAgentShapes {
   static func brackets(in rect: CGRect, radius: CGFloat, inset: CGFloat = 1.25) -> CGPath {
     let box = rect.insetBy(dx: inset, dy: inset)
     let r = min(radius, box.width / 4, box.height / 4)
-    func arm(_ side: CGFloat) -> CGFloat { min(max(side * 0.25, r + 4), r + 12, side * 0.32) }
-    let ax = arm(box.width), ay = arm(box.height)
+    let ax = AgentBrackets.arm(side: box.width, radius: r), ay = AgentBrackets.arm(side: box.height, radius: r)
     let (x0, y0, x1, y1) = (box.minX, box.minY, box.maxX, box.maxY)
     let p = CGMutablePath()
     func corner(_ from: CGPoint, _ start: CGPoint, _ tip: CGPoint, _ end: CGPoint, _ to: CGPoint) {

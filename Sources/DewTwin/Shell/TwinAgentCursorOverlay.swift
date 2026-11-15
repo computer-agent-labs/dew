@@ -141,8 +141,8 @@ final class TwinAgentTargetBox: NSView {
 
   func show(_ target: CGRect, colour: NSColor, fresh: Bool) {
     let appearance = effectiveAppearance
-    let frame = AgentPointingLayout.box(target)
-    let radius = min(8, frame.height / 2, frame.width / 2)
+    let frame = AgentCursorBox.frame(target)
+    let radius = AgentCursorBox.radius(frame)
     self.frame = frame
     let local = CGRect(origin: .zero, size: frame.size)
     fill.frame = local
