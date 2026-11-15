@@ -23,6 +23,9 @@ struct CommandCheatSheetView: View {
 
   private var sections: [(title: String, entries: [Entry])] {
     _ = env.shortcuts.revision
+    // A kept sheet works its rows out again at each showing, as a new one did: some of what they read isn't observed (the
+    // active window's context, the account, time).
+    _ = kept?.showings
     let expert = env.settings.settings.expertMode
     let includeSplitScreen = model.includeSplitScreen
     let terms = model.searchText.lowercased().split(separator: " ", omittingEmptySubsequences: true)
@@ -157,6 +160,8 @@ final class CheatSheetModel {
   var searchText = ""
   /// Counts resets: a kept sheet's list goes back to its top on each (`ScrollsToTopOnReset`).
   private(set) var resets = 0
+  /// Counts showings: a kept sheet's rows are worked out again at each (`KeptCheatSheetSlotView.hold`).
+  private(set) var showings = 0
   /// The keycaps of each command the sheet last drew (by command id), for tests.
   @ObservationIgnored var drawnKeycaps: [String: [String]] = [:]
 
@@ -166,6 +171,11 @@ final class CheatSheetModel {
     if includeSplitScreen { includeSplitScreen = false }
     if !searchText.isEmpty { searchText = "" }
     resets += 1
+  }
+
+  /// The sheet shows again (put into a side card).
+  func shown() {
+    showings += 1
   }
 }
 

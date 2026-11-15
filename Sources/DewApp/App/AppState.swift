@@ -246,6 +246,7 @@ final class AppState {
     if sidebar.isDragging { dragController.finish() }
     isClosed = true
     isActiveWindow = false
+    keptCheatSheet = nil
     displayDebounce?.cancel()
     nextTurnRefreshPending = false
     focusTask?.cancel()

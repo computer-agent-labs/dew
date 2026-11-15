@@ -20,7 +20,8 @@ enum RightPanelOpen {
 /// before the card moved).
 /// - Put back to how a new sheet starts each time it leaves the card: no search, Side Page off, at the top
 ///   (`CheatSheetModel.reset()`), and its search field doesn't keep the keyboard (a view out of the window can't).
-/// - Shows the current shortcuts and settings: it reads them as before, and redraws on a change, kept or not.
+/// - Shows the current shortcuts and settings: it reads them as before, and redraws on a change, kept or not; its rows are
+///   worked out again at each showing, as a new sheet's were (`CheatSheetModel.showings`).
 /// - Drawn with the side card's environment: the palette, the colour scheme and the animation policy are passed in as
 ///   `ModalBackdrop` does, the rest is the window's.
 @MainActor
@@ -98,6 +99,7 @@ final class KeptCheatSheetSlotView: NSView {
 
   func hold(_ sheet: KeptCheatSheet) {
     self.sheet = sheet
+    sheet.model.shown()
     sheet.host.frame = bounds
     addSubview(sheet.host)
   }
