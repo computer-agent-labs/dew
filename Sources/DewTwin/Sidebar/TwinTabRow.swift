@@ -30,6 +30,12 @@ import DewCore
 final class TwinTabRow: NSView {
   /// The pointing hand (`TwinPointer`).
   private var pointer: TwinPointer?
+  /// The open hand over the icon slot's face (`SlotHand`).
+  private var slotHand: SlotHand?
+  /// `TabRowIcon`'s `.dewPointerStyle(.grabIdle)`: where the slot's face is drawn (the favicon, a report's emoji, the
+  /// rename's icon at 15 pt; the grip's dots the slot's height inside its padding), nil while select mode's box or the
+  /// caret holds the slot or the row is dragged. Set in layout.
+  private var openHandRect: CGRect?
   private let app: AppState
   private(set) var tab: BrowserTab
   private var section: TabListSection
@@ -128,6 +134,7 @@ final class TwinTabRow: NSView {
     super.init(frame: .zero)
     TwinToolTipLane.mark(self)  // `TabRowView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
     pointer = TwinPointer(on: self)
+    slotHand = SlotHand(on: self)
     wantsLayer = true
     layerUsesCoreImageFilters = true
     fill.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
@@ -827,6 +834,11 @@ final class TwinTabRow: NSView {
     if !dragged { face = layoutSlot(slot, appearance: appearance) } else { [caretButton, backButton, selectButton].forEach { $0.isHidden = true }; slotGlyph.isHidden = true }
     gripProbe.isHidden = face != .grip
     gripProbe.frame = CGRect(x: slot.midX - 7.5, y: slot.minY, width: 15, height: slot.height)
+    switch face {
+    case .grip?: openHandRect = CGRect(x: slot.midX - 7.5, y: slot.minY + Metrics.tabPadding, width: 15, height: slot.height - 2 * Metrics.tabPadding)
+    case .favicon?, .emoji?, .rename?: openHandRect = CGRect(x: slot.midX - 7.5, y: slot.midY - 7.5, width: 15, height: 15)
+    default: openHandRect = nil
+    }
     flipSlot(to: face)
     // The caret holds the slot on a locked page with sub-pages: the way back to its locked page comes after it.
     let backWas = backAfterShown
@@ -1086,6 +1098,25 @@ final class TwinTabRow: NSView {
 
   /// The ← after the slot (`BackToLockedURLButton` beside the caret), made the first time it shows.
   private var backAfter: TwinTabActionButton?
+
+  /// The row's own pointer as the pointer moves on it (`TwinPointer` sets the pointing hand as it comes in): the open hand
+  /// over the slot's face (`openHandRect`), the pointing hand elsewhere on the pill. A button of the row's (the slot's ←,
+  /// the actions, Save) or the rename field under the pointer keeps its own, as SwiftUI's innermost pointer style wins.
+  fileprivate func movedPointer(at windowPoint: NSPoint) {
+    guard let content = window?.contentView else { return }
+    let root = content.superview ?? content
+    guard let hit = root.hitTest(root.superview?.convert(windowPoint, from: nil) ?? windowPoint) else { return }
+    let own: [NSView?] = [moreButton, lockButton, doneButton, audioButton, miniButton, caretButton, backButton, selectButton, backAfter,
+                          save, renameField]
+    var next: NSView? = hit
+    while let candidate = next, candidate !== self {
+      if own.contains(where: { $0 === candidate }) { return }
+      next = candidate.superview
+    }
+    guard next === self else { return }
+    let point = convert(windowPoint, from: nil)
+    (openHandRect?.contains(point) == true ? NSCursor.openHand : NSCursor.pointingHand).set()
+  }
   private var backAfterTip: TwinToolTip?
   private var backAfterShown: Bool?
 
@@ -1558,4 +1589,21 @@ extension TwinTabRow: NSTextFieldDelegate {
       return false
     }
   }
+}
+
+/// `TwinTabRow`'s pointer as it moves on the row (its open hand over the icon slot).
+@MainActor
+private final class SlotHand: NSResponder {
+  private weak var row: TwinTabRow?
+
+  init(on row: TwinTabRow) {
+    self.row = row
+    super.init()
+    row.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInActiveApp, .inVisibleRect], owner: self))
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func mouseMoved(with event: NSEvent) { row?.movedPointer(at: event.locationInWindow) }
 }
