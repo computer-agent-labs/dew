@@ -447,7 +447,13 @@ final class WorkspaceRowController {
 
   // MARK: Pointer
 
+  /// The keys the row acts on while no presentation is held (`keyPressed`): Esc, ← →, Return, keypad Enter, Space.
+  private static let rowKeyCodes: Set<UInt16> = [53, 123, 124, 36, 76, 49]
+
   private func handle(_ event: NSEvent) -> Bool {
+    // Any other key, with no presentation held, is never the row's: it returns before the window checks.
+    // `DEW_KEY_PATH_FULL=1`: every check, as before.
+    if !KeyPathSwitch.full, event.type == .keyDown, app.presentationHold == nil, !Self.rowKeyCodes.contains(event.keyCode) { return false }
     guard isOn, let window = view?.window, window.isKeyWindow else { return false }
     switch event.type {
     case .mouseMoved:

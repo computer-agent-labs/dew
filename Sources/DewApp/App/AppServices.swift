@@ -221,10 +221,14 @@ final class AppServices {
     runtime.isOnScreen = { [weak windows = self.windows] tab in windows?.isOnScreen(tab) ?? false }
     // The account's last active day (its other Macs read it: `Tips`): a key pressed, a click or a scroll in Dew by the
     // person, not a launch (macOS reopens Dew after a restart, an update relaunches it), coming to the front, or `dew ui`
-    // driving Dew (`AutofillSystem.isPersonEvent`). Once a day: the check until then is one comparison.
+    // driving Dew (`AutofillSystem.isPersonEvent`). Once a day: the check until then is one comparison, made first
+    // (the person check walks Dew's own recent inputs), unless `DEW_KEY_PATH_FULL=1`.
     activityMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) {
       [weak tips] event in
-      MainActor.assumeIsolated { if AutofillSystem.isPersonEvent(event) { tips?.noteActive() } }
+      MainActor.assumeIsolated {
+        guard let tips, KeyPathSwitch.full || !tips.activeNotedToday() else { return }
+        if AutofillSystem.isPersonEvent(event) { tips.noteActive() }
+      }
       return event
     }
     for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification,

@@ -101,6 +101,13 @@ final class CommandHoldMonitor {
     guard app.isActiveWindow else { return }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .function, .numericPad])
     lastFlags = flags
+    // A key without ⌘ (typing) while nothing is timed, blocked or shown: what the steps below do for it comes down to
+    // ending a hold that isn't there. `DEW_KEY_PATH_FULL=1`: every step, as before.
+    if !KeyPathSwitch.full, event.type == .keyDown, !flags.contains(.command), holdTask == nil, !commandBlockedUntilRelease,
+       !app.sidebar.showWorkspaceNumbers, appletBadges.isEmpty {
+      holdGeneration += 1
+      return
+    }
     let isMouse = event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown
     if isMouse {
       // Only the workspace row cares (the column's badges never did): a ⌘-click is no hold.
