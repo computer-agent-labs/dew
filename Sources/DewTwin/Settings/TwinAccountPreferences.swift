@@ -87,7 +87,7 @@ enum TwinAccountPreferences {
       var row = TwinSettings.Row(title: title, subtitle: sync.lastError,
                                  control: .button(title: "Sync now", prominent: true, id: "sync.syncNow") { Task { await sync.syncNow() } })
       row.controlDisabled = sync.status.isSyncing || sync.autoSync.isEmpty
-      rows.append(row)
+      rows.append(row.tagged(app: app, accessibility: "preferences.sync.status", controlFrame: "preferences.sync.syncNow"))
     }
     return TwinSettings.Group(title: "Sync", footer: sync.autoSync.isEmpty ? "Syncing is off on this Mac. Pick what to sync above to turn it on."
                                 : "Changes reach your other Macs within seconds.", rows: rows)
@@ -506,5 +506,36 @@ final class TwinAutoSyncGrid: NSView {
       guard let action, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       action()
     }
+  }
+}
+
+extension TwinSettings.Row {
+  /// This row as `TwinSettingsRowView` draws it, made here so its view carries the id today's row has: `.e2eFrame(frame)`
+  /// on the row, `.accessibilityIdentifier(accessibility)` on it, and `controlFrame` on its button (`Sync now`'s
+  /// `.e2eFrame`). The same row, the same height; it's a hand-made row to the page, so the page builds it again on a
+  /// change (as it does already for its other hand-made rows).
+  @MainActor
+  func tagged(app: AppState, frame: String? = nil, accessibility: String? = nil, controlFrame: String? = nil) -> TwinSettings.Row {
+    var inner = self
+    inner.indent = 0
+    weak var made: TwinSettingsRowView?
+    let view = TwinSettingsRowView(app: app, row: inner) {
+      // A click in it builds the page again, as a row the group made does.
+      var up: NSView? = made
+      while let v = up, !(v is TwinSettingsPage) { up = v.superview }
+      (up as? TwinSettingsPage)?.reload()
+    }
+    made = view
+    if let frame { E2EViewFramesTwin.tag(view, frame) }
+    if let accessibility {
+      view.setAccessibilityElement(true)
+      view.setAccessibilityRole(.group)
+      view.setAccessibilityLabel(title)
+      view.setAccessibilityIdentifier(accessibility)
+    }
+    if let controlFrame, let button = view.subviews.first(where: { $0 is TwinStandardButton }) {
+      E2EViewFramesTwin.tag(button, controlFrame)
+    }
+    return TwinSettings.Row(title: title, subtitle: subtitle, custom: { width in (view, view.height(width: width)) }, indent: indent)
   }
 }
