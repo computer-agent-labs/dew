@@ -33,7 +33,6 @@ extension UISuites {
   func addSiteDeviceMoveTests(_ s: E2ESuite) {}
   func addSiteDeviceTests(_ s: E2ESuite) {}
   func addQuickWorkspaceTests(_ s: E2ESuite) {}
-  func addToolTipTests(_ s: E2ESuite) {}
   func addWindowFullScreenTests(_ s: E2ESuite) {}
   func addWorkspaceRowTests(_ s: E2ESuite) {}
   func addWindowsTests(_ s: E2ESuite) {}
@@ -42,11 +41,6 @@ extension UISuites {
   func addNewPagePinTests(_ s: E2ESuite) {}
   func addLeftoverPagesTests(_ s: E2ESuite) {}
   func addLazySearchAnswerTests(_ s: E2ESuite) {}
-}
-
-// The account suite's group whose file waits (SigmaOSMoveTests): registered as nothing.
-extension DewAccountSuites {
-  func addSigmaOSMoveTests(_ s: E2ESuite) {}
 }
 
 // The command-bar track's groups whose files wait (KeyboardTypingSuites, KeyboardLayoutSuites, InlineMenuSuites,
