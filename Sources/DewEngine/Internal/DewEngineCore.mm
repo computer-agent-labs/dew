@@ -446,7 +446,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
                             "DEW_ENGINE_NO_MEDIA_OBSERVER", "DEW_ENGINE_NO_FOCUS_REPORTS", "DEW_ENGINE_SKIP_SCRIPTS",
                             "DEW_ENGINE_NO_TOP_SAMPLE", "DEW_ENGINE_NO_PAGE_PICTURE", "DEW_ENGINE_NO_EXTENSION_SW_VOTER",
                             "DEW_ENGINE_KEY_SEARCH_ON_HIDE", "DEW_ENGINE_NO_157_DEFAULTS", "DEW_ENGINE_NO_157_V8",
-                            "DEW_ENGINE_NO_157_FEATURES"}) {
+                            "DEW_ENGINE_NO_157_FEATURES", "DEW_ENGINE_NO_NATIVE_FORM_SIGNAL"}) {
       if (const char* v = getenv(arm)) {
         Log("engine: measurement switch %s=%s", arm, v);
       }
@@ -3267,6 +3267,10 @@ static NSInteger DewFileDescriptorLimit() {
     @"offTheRecordOfProfile" : @(dew::OffTheRecordOfProfileSupported()),
     @"extensionActions" : @(dew::ExtensionClickPatch().run != nullptr),
     @"siteQuestions" : @(dew::SiteQuestionsSupported()),
+    // Patch 0026: the engine has the native form signal, and whether this run turned it off (measurement kill switch,
+    // read by the renderers, which get the app's environment).
+    @"nativeFormSignal" : @(dew::NativeFormSignalExported()),
+    @"nativeFormSignalOff" : @(getenv("DEW_ENGINE_NO_NATIVE_FORM_SIGNAL") != nullptr),
   };
 }
 

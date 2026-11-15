@@ -1,0 +1,62 @@
+<!doctype html>
+<html data-fixture="passwords.native-signal">
+<head>
+<meta charset="utf-8">
+<title>Native form signal — Passwords fixture</title>
+<link rel="stylesheet" href="/lib/fixture.css">
+<script src="/__config.js"></script>
+<script src="/lib/fixture.js"></script>
+<style>
+  form { display: flex; flex-direction: column; gap: 10px; width: 320px; margin-top: 20px; }
+  input { font: 15px system-ui; padding: 8px; border: 1px solid #bbb; border-radius: 6px; }
+  #feed { height: 80px; overflow: hidden; color: #777; font: 12px system-ui; }
+  iframe { width: 360px; height: 220px; border: 0; }
+</style>
+</head>
+<body>
+<h1>Native form signal</h1>
+<p>Chromium patch 0026's cases (<code>docs/engine-cef-patches/pending/0026-COVERAGE.md</code>), one per
+<code>?case=</code>: <code>late</code> (a sign-in drawn on <code>__draw()</code>), <code>add</code> (a username form that
+gets its password box on <code>__addPassword()</code>), <code>flip</code> (a text box made a password box on
+<code>__flip()</code>), <code>shown</code> (a hidden sign-in shown on <code>__show()</code>), <code>away</code> (a sign-in
+taken away on <code>__takeAway()</code>), <code>frame</code> (a sub-frame whose sign-in is drawn on
+<code>__drawInFrame()</code>), <code>dcl</code> (a sign-in the page's own DOMContentLoaded handler draws). A feed changes
+every 30 ms (unrelated churn) unless <code>?quiet=1</code>.</p>
+<div id="feed"></div>
+<div id="app"></div>
+<script>
+var params = new URLSearchParams(location.search), kase = params.get('case') || 'late';
+var app = document.getElementById('app');
+var USER = '<input id="u" name="username" autocomplete="username" placeholder="Username">';
+var PASS = '<input id="p" name="password" type="password" autocomplete="current-password" placeholder="Password">';
+var LOGIN = '<form id="login" action="javascript:void(0)">' + USER + PASS + '<button id="go" type="submit">Sign in</button></form>';
+if (params.get('quiet') !== '1') {
+  var feed = document.getElementById('feed'), n = 0;
+  setInterval(function () {
+    var line = document.createElement('div'); line.textContent = 'update ' + (++n); feed.prepend(line);
+    if (feed.childNodes.length > 8) feed.lastChild.remove();
+  }, 30);
+}
+if (kase === 'add') app.innerHTML = '<form id="login" action="javascript:void(0)">' + USER + '<button id="go" type="submit">Next</button></form>';
+if (kase === 'flip') app.innerHTML = '<form id="login" action="javascript:void(0)">' + USER +
+  '<input id="p" name="secret" type="text" placeholder="Password"></form>';
+if (kase === 'shown') app.innerHTML = '<div id="box" style="display:none">' + LOGIN + '</div>';
+if (kase === 'away') app.innerHTML = LOGIN;
+if (kase === 'frame') app.innerHTML = '<iframe id="fr" src="/passwords/native-signal.html?case=inner&quiet=1"></iframe>';
+if (kase === 'dcl') {
+  document.addEventListener('DOMContentLoaded', function () { app.innerHTML = LOGIN; F.report('drawn', true); });
+}
+window.__draw = function () { app.innerHTML = LOGIN; F.report('drawn', true); };
+window.__addPassword = function () {
+  var form = document.getElementById('login'), box = document.createElement('input');
+  box.id = 'p'; box.name = 'password'; box.type = 'password'; box.autocomplete = 'current-password'; box.placeholder = 'Password';
+  form.insertBefore(box, document.getElementById('go'));
+};
+window.__flip = function () { document.getElementById('p').type = 'password'; };
+window.__show = function () { document.getElementById('box').style.display = 'block'; };
+window.__takeAway = function () { app.textContent = ''; };
+window.__drawInFrame = function () { document.getElementById('fr').contentWindow.__draw(); };
+F.ready();
+</script>
+</body>
+</html>

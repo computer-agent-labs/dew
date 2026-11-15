@@ -416,6 +416,12 @@ public enum AutofillPageScript {
   // input or select on the page asks for a scan 400 ms on. It never puts off a scan already due: it asks for one more,
   // 400 ms after itself, once that one has run.
   function changed(mutations) {
+    // Patch 0026's native path: the engine's wake means a form, input or select was added, moved or taken away, the
+    // same as records with an added input or select (a page left with none has nothing to scan, as before).
+    if (mutations === D.ENGINE) {
+      if (document.querySelector('input,select')) scheduleScan();
+      return;
+    }
     if (!mutations) {
       if (!document.querySelector('input,select')) return;
       if (scanTimer === null) scheduleScan(); else scanAgainAt = Date.now() + 400;

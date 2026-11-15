@@ -1071,6 +1071,8 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   NSSize _autoSize;
   BOOL _closed;
   NSString* _lastInstallDialogResult;
+  // Patch 0026: the renderer's last report of its native form signal (DEW_MSG_NATIVE_FORM_SIGNAL), for diagnostics.
+  NSString* _nativeFormSignalRenderer;
   BOOL _ghostShownForInstallDialog;  // ordered in by -showGhostForInstallDialogIfNeeded, until its dialog is gone
   BOOL _lastInstallDialogClickThrough;  // the dialog still ignored the mouse at every press
   void (^_endInstallDialogSearch)(void);  // set while an acceptor searches: no dialog is coming (the page's call ended)
@@ -4042,6 +4044,14 @@ static NSColor* ParseCSSColor(NSString* s) {
     }
   } else if (name == DEW_MSG_EDITED) {
     [self.delegate browserUserDidEdit:self];
+  } else if (name == DEW_MSG_NATIVE_FORM_SIGNAL) {
+    if (args && args->GetSize() >= 1) {
+      NSString* state = ToNS(args->GetString(0));
+      if (![state isEqualToString:_nativeFormSignalRenderer]) {
+        Log("engine: native form signal in the renderer: %s", state.UTF8String);
+      }
+      _nativeFormSignalRenderer = state;
+    }
   } else if (name == DEW_MSG_PING) {
     CefRefPtr<CefFrame> main = _cefBrowser ? _cefBrowser->GetMainFrame() : nullptr;
     if (args && args->GetSize() >= 2 && frame && main && frame->GetIdentifier().ToString() == main->GetIdentifier().ToString()) {
@@ -6408,6 +6418,7 @@ static void DewDumpView(NSView* v, int depth, NSMutableString* out) {
   d[@"discarded"] = @(_discarded);
   d[@"awaitingDocument"] = @(_awaitingDocument);
   d[@"lastInstallDialogResult"] = _lastInstallDialogResult ?: @"";
+  d[@"nativeFormSignalRenderer"] = _nativeFormSignalRenderer ?: @"";
   d[@"lastInstallDialogClickThrough"] = @(_lastInstallDialogClickThrough);
   d[@"cefId"] = @(self.cefIdentifier);
   d[@"reparented"] = @(_compositorView.superview == _container && _webContentsView.superview == _container);
