@@ -186,7 +186,7 @@ final class AppServices {
 
   /// First launch: seed a workspace; then start autosave, suspension and the history index (once, for every window).
   /// `later`: where the background parts the window doesn't show start (Hindsight's watch, the suspension pass, the
-  /// flight recorder, the memory watch, the connection watch): at a launch, after the window's first frame
+  /// flight recorder's file load, the memory watch, the connection watch): at a launch, after the window's first frame
   /// (`LaunchAfterShow.service`); by default, here.
   func start(later: @MainActor (String, @escaping () -> Void) -> Void = { $1() }) {
     // Before the first pages load: the engine keeps the values and gives them to every profile once it's ready.
@@ -218,7 +218,8 @@ final class AppServices {
     later("services.hindsight") { [weak self] in self?.hindsight?.start() }
     later("services.suspension") { [weak self] in self?.startSuspensionTimer() }
     // The recorder itself is made here: its `openedAt` is when this data opened (the report's log and which crash dumps
-    // are this account's start there, and this run's span in the file), and "Dew opened" leads this run's events.
+    // are this account's start there, and this run's span in the file), "Dew opened" leads this run's events, and its
+    // watches (sleep, wake, heat, low power) miss nothing; only the file load waits.
     openFlightRecorder()
     later("services.flightRecorder") { [weak self] in self?.startFlightRecorder() }
     later("services.memoryWatch") { [weak self] in self?.startMemoryPressureWatch() }
@@ -286,10 +287,11 @@ final class AppServices {
   @ObservationIgnored private var memoryBudgetTimer: Task<Void, Never>?
   @ObservationIgnored private var suspensionTimer: Task<Void, Never>?
   @ObservationIgnored private var connectivityStarted = false
+  @ObservationIgnored private var flightRecorderLoadStarted = false
 
   /// Which background parts of `start` have started (E2E: they wait for the window's first frame at a launch).
   var backgroundStarted: (suspension: Bool, flightRecorder: Bool, memoryWatch: Bool, connectivity: Bool) {
-    (suspensionTimer != nil, !healthObservers.isEmpty || !FlightRecorder.isEnabled, memoryPressureSource != nil, connectivityStarted)
+    (suspensionTimer != nil, flightRecorderLoadStarted, memoryPressureSource != nil, connectivityStarted)
   }
 
   /// Another account's data opens in this process (`AppDelegate.switchAccountData`), first step: nothing of this data
@@ -404,7 +406,8 @@ final class AppServices {
     return census
   }
 
-  /// The recorder made (its `openedAt` is now) and, once a launch, "Dew opened" noted: in `start`'s turn, cheap.
+  /// The recorder made (its `openedAt` is now) and this run's events (opened, sleep and wake, the Mac getting hot): in
+  /// `start`'s turn, cheap (a few observers and one note).
   private func openFlightRecorder() {
     guard FlightRecorder.isEnabled else { return }
     let journal = flightRecorder.journal
@@ -413,15 +416,6 @@ final class AppServices {
       Self.notedLaunch = true
       journal.note(.launched, note: AppVersion.display(info: Bundle.main.infoDictionary))
     }
-  }
-
-  /// The recorder's start: earlier runs' data, then this run's events (sleep and wake, the Mac getting hot). At a launch,
-  /// after the window's first frame; events noted before then are in the shared journal already, and the load puts the
-  /// earlier runs' before them (`FlightJournal.restore`).
-  private func startFlightRecorder() {
-    guard FlightRecorder.isEnabled else { return }
-    Task { @MainActor [weak self] in await self?.flightRecorder.loadInBackground() }
-    let journal = flightRecorder.journal
     let workspace = NSWorkspace.shared.notificationCenter
     healthObservers.append(workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in journal.note(.sleep) })
     healthObservers.append(workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in journal.note(.wake) })
@@ -432,6 +426,14 @@ final class AppServices {
     healthObservers.append(NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { _ in
       if ProcessInfo.processInfo.isLowPowerModeEnabled { journal.note(.lowPower) }
     })
+  }
+
+  /// The recorder's start: earlier runs' data (at a launch, after the window's first frame; the load puts them before
+  /// this run's events, `FlightJournal.restore`).
+  private func startFlightRecorder() {
+    flightRecorderLoadStarted = true
+    guard FlightRecorder.isEnabled else { return }
+    Task { @MainActor [weak self] in await self?.flightRecorder.loadInBackground() }
   }
 
   /// Quitting, or another account's data opening: the recorder writes what it has before returning.
