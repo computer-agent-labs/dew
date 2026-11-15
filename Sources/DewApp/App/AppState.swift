@@ -856,8 +856,8 @@ final class SidebarUIState {
   /// Workspace switched while the sidebar is hidden → the switcher HUD flashes.
   var flashWorkspaceSwitcher = false
   @ObservationIgnored var flashTask: Task<Void, Never>?
-  /// Live width while the resize divider is dragged (nil otherwise): the pointer's latest, written at most once per
-  /// display frame (`SidebarLiveResizeWriter`).
+  /// Live width while the resize divider is dragged (nil otherwise): each display frame's first event (the latest once
+  /// the pointer stops), written at most once a frame (`SidebarLiveResizeWriter`).
   var liveResizeWidth: CGFloat?
   var isDragging: Bool { tabDrag != nil || workspaceDrag != nil || appletDrag != nil }
   /// Frames (window top-left coordinates) of non-list drop targets, registered by their views.
