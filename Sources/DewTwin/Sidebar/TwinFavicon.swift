@@ -58,16 +58,38 @@ final class TwinFavicon: NSView {
     needsLayout = true
   }
 
-  private func observe() {
-    observation?.cancel()
-    observation = TwinObservation(read: { [weak self] in _ = self?.image }, changed: { [weak self] _ in self?.needsLayout = true })
-    needsLayout = true
+  /// What it shows, read in its observation: `layout()` reads only this.
+  private struct Shown: Equatable {
+    /// The page's icon (the engine's, else the loader's), once there is one.
+    var image: NSImage?
+    /// A Dew page (`BrowserTab.isInternal`): Dew's logo in the accent.
+    var isInternal = false
+    var accent = NSColor.clear
+
+    init() {}
+
+    @MainActor init(_ tab: BrowserTab?, _ app: AppState) {
+      guard let tab else { return }
+      image = FaviconLoader.shared.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
+                                            isPrivate: tab.isPrivatePage)
+      if image == nil {
+        isInternal = BrowserTab.isInternal(tab.url)
+        if isInternal { accent = app.palette.accent }
+      }
+    }
   }
 
-  private var image: NSImage? {
-    guard let tab else { return nil }
-    return FaviconLoader.shared.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
-                                         isPrivate: tab.isPrivatePage)
+  private var shown = Shown()
+
+  private func observe() {
+    observation?.cancel()
+    shown = Shown(tab, app)
+    observation = TwinObservation(value: { [weak self] in self.map { Shown($0.tab, $0.app) } ?? Shown() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.shown = Shown(self.tab, self.app)
+      self.needsLayout = true
+    })
+    needsLayout = true
   }
 
   override func layout() {
@@ -77,7 +99,8 @@ final class TwinFavicon: NSView {
     let scale = window?.backingScaleFactor ?? 2
     let box = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
     plate.isHidden = true
-    if let image = image {
+    let shown = self.shown
+    if let image = shown.image {
       if let color = TwinFaviconInk.of(image)?.plate(onDark: ColorMath.isDark(effectiveAppearance)) {
         plate.isHidden = false
         plate.frame = box.insetBy(dx: -1.5, dy: -1.5)
@@ -96,9 +119,9 @@ final class TwinFavicon: NSView {
       imageLayer.cornerRadius = cornerRadius
       imageLayer.opacity = 1
       imageLayer.contentsGravity = .resize
-    } else if let tab, BrowserTab.isInternal(tab.url) {
+    } else if shown.isInternal {
       let logo = DewImage.nsImage(named: DewSymbol.dewLogoFill.rawValue)
-      let accent = app.palette.accent
+      let accent = shown.accent
       var contents: CGImage?
       if let logo {
         if saturation == 1 {
