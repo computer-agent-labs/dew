@@ -6,6 +6,8 @@
 #include <CommonCrypto/CommonDigest.h>
 #include <atomic>
 #include <algorithm>
+#include <mutex>
+#include <string>
 #include <vector>
 #include <fcntl.h>
 #include <libproc.h>
@@ -151,6 +153,64 @@ NSURL* ToURL(const CefString& s) {
 
 double NowMs() {
   return CFAbsoluteTimeGetCurrent() * 1000.0;
+}
+
+bool LaunchMarksOn() {
+  static const bool on = [] {
+    const char* v = getenv("DEW_LAUNCH_MARKS");
+    return v && strcmp(v, "1") == 0;
+  }();
+  return on;
+}
+
+namespace {
+// The process's start (the kernel's), in the wall clock: the app's LaunchMarks counts from the same point.
+double ProcessStartMs() {
+  static const double start = [] {
+    struct kinfo_proc info = {};
+    size_t size = sizeof(info);
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
+    if (sysctl(mib, 4, &info, &size, nullptr, 0) != 0) {
+      return NSDate.date.timeIntervalSince1970 * 1000.0;
+    }
+    return info.kp_proc.p_un.__p_starttime.tv_sec * 1000.0 + info.kp_proc.p_un.__p_starttime.tv_usec / 1000.0;
+  }();
+  return start;
+}
+std::mutex g_launch_lock;
+std::vector<std::string> g_launch_taken;
+double g_contexts_ms = 0;
+uint64_t g_contexts_n = 0;
+}  // namespace
+
+void LaunchMark(const char* name) {
+  if (!LaunchMarksOn()) {
+    return;
+  }
+  const double ms = NSDate.date.timeIntervalSince1970 * 1000.0 - ProcessStartMs();
+  {
+    std::lock_guard<std::mutex> hold(g_launch_lock);
+    if (std::find(g_launch_taken.begin(), g_launch_taken.end(), name) != g_launch_taken.end()) {
+      return;
+    }
+    g_launch_taken.emplace_back(name);
+  }
+  fprintf(stderr, "dew launch: %s %.1f ms\n", name, ms);
+}
+
+void LaunchNoteContextMade(double ms) {
+  std::lock_guard<std::mutex> hold(g_launch_lock);
+  g_contexts_ms += ms;
+  g_contexts_n += 1;
+}
+
+NSDictionary* LaunchEngineStats() {
+  double pump_ms = 0, pump_max = 0;
+  uint64_t pump_n = 0;
+  PumpLaunchTotals(&pump_ms, &pump_n, &pump_max);
+  std::lock_guard<std::mutex> hold(g_launch_lock);
+  return @{@"pumpMs" : @(pump_ms), @"pumpTurns" : @(pump_n), @"pumpMaxMs" : @(pump_max),
+           @"contextsMs" : @(g_contexts_ms), @"contexts" : @(g_contexts_n)};
 }
 
 namespace {
@@ -342,6 +402,21 @@ class App : public CefApp, public CefBrowserProcessHandler {
 
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override { return this; }
 
+  // Launch marks (DEW_LAUNCH_MARKS=1): when Chromium first launches each kind of child process (the default does nothing).
+  void OnBeforeChildProcessLaunch(CefRefPtr<CefCommandLine> command_line) override {
+    if (!LaunchMarksOn()) {
+      return;
+    }
+    const std::string type = command_line->GetSwitchValue("type").ToString();
+    if (type == "renderer") {
+      LaunchMark("engine.firstRendererLaunch");
+    } else if (type == "gpu-process") {
+      LaunchMark("engine.firstGpuLaunch");
+    } else if (type == "utility") {
+      LaunchMark("engine.firstUtilityLaunch");
+    }
+  }
+
   void OnBeforeCommandLineProcessing(const CefString& process_type,
                                      CefRefPtr<CefCommandLine> command_line) override {
     if (!process_type.empty()) {
@@ -519,6 +594,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
   }
 
   void OnContextInitialized() override {
+    LaunchMark("engine.contextInitialized");
     Log("OnContextInitialized");
     context_initialized_ = true;
     [[DewEngineCore current] globalContextDidInitialize];
@@ -563,6 +639,7 @@ class RequestContextHandler : public CefRequestContextHandler {
   explicit RequestContextHandler(NSString* key) : key_([key copy]) {}
   void OnRequestContextInitialized(CefRefPtr<CefRequestContext> request_context) override {
     Log("request context initialized: %s", request_context->GetCachePath().ToString().c_str());
+    LaunchMark("engine.firstProfileInitialized");
     [[DewEngineCore current] profileContextDidInitialize:key_];
   }
 
@@ -851,8 +928,11 @@ void DewActivateApp(void) {
   DewEngineCore* engine = [[DewEngineCore alloc] initWithSettings:settings];
   g_engine = engine;
 
+  dew::LaunchMark("engine.frameworkLoadStart");
   dew::g_library_loader = new CefScopedLibraryLoader();
-  if (!dew::g_library_loader->LoadInMain()) {
+  const bool frameworkLoaded = dew::g_library_loader->LoadInMain();
+  dew::LaunchMark("engine.frameworkLoaded");
+  if (!frameworkLoaded) {
     dew::Log("failed to load the CEF framework");
     g_engine = nil;
     return nil;
@@ -917,11 +997,13 @@ void DewActivateApp(void) {
     dew::Log("file descriptor limit %llu -> %llu", (unsigned long long)before, (unsigned long long)rl.rlim_cur);
   }
 
+  dew::LaunchMark("engine.settingsMade");
   dew::InstallAppsFolderIconGuard();
   dew::InstallPictureInPictureCorners();
   dew::InstallOneTimeCodeAnchorFix();
   dew::RemoveDeletedProfileFolders([engine accountFilesPath], root, settings.accountProfile);
   dew::DropChromiumSessions(root, nil);
+  dew::LaunchMark("engine.foldersTidied");
   // Chromium deletes chromium.log when it starts (chrome_main_delegate.cc InitLogging, DELETE_OLD_LOG_FILE): the last
   // run's is kept as chromium.previous.log, so the log of a run that crashed is still there after the relaunch. (A second
   // copy on the profile never gets here: main.swift, ProfileLock.)
@@ -942,7 +1024,10 @@ void DewActivateApp(void) {
   dew::PumpInstall();
   engine->_app = new dew::App(settings);
   const double t0 = dew::NowMs();
-  if (!CefInitialize(main_args, cs, engine->_app.get(), nullptr)) {
+  dew::LaunchMark("engine.cefInitializeStart");
+  const bool initialized = CefInitialize(main_args, cs, engine->_app.get(), nullptr);
+  dew::LaunchMark("engine.cefInitializeDone");
+  if (!initialized) {
     int code = CefGetExitCode();
     dew::Log("CefInitialize failed (exit code %d)", code);
     if (exitCode) {
@@ -956,6 +1041,7 @@ void DewActivateApp(void) {
   dew::InstallSiteQuestionHandlers();
   dew::Log("CefInitialize ok in %.1f ms (sandbox=%d pipe=%d)", dew::NowMs() - t0, settings.sandboxed,
           dew::BrowserPipe::Get()->IsReady());
+  dew::LaunchMark("engine.coreStarted");
   return engine;
 }
 
@@ -1022,7 +1108,14 @@ void DewActivateApp(void) {
     CefRequestContextSettings rs;
     CefString(&rs.cache_path) = dew::ToStd([self sharedProfilePath]);
     rs.persist_session_cookies = 1;
+    const bool marks = dew::LaunchMarksOn();
+    const double made0 = marks ? dew::NowMs() : 0;
+    dew::LaunchMark("engine.accountContextStart");
     _accountContext = CefRequestContext::CreateContext(rs, new dew::RequestContextHandler(_accountContextKey));
+    if (marks) {
+      dew::LaunchNoteContextMade(dew::NowMs() - made0);
+    }
+    dew::LaunchMark("engine.accountContextMade");
     dew::Log("account profile opened: %s", _accountProfile.UTF8String);
   }
   return _accountContext;
@@ -1128,8 +1221,15 @@ void DewActivateApp(void) {
       CefRequestContextSettings rs;
       CefString(&rs.cache_path) = dew::ToStd(dir);
       rs.persist_session_cookies = 1;
+      const bool marks = dew::LaunchMarksOn();
+      const double made0 = marks ? dew::NowMs() : 0;
+      dew::LaunchMark("engine.firstIsolatedContextStart");
       CefRefPtr<CefRequestContext> ctx =
           CefRequestContext::CreateContext(rs, new dew::RequestContextHandler(DewProfileContextKey(kind, profileID)));
+      if (marks) {
+        dew::LaunchNoteContextMade(dew::NowMs() - made0);
+      }
+      dew::LaunchMark("engine.firstIsolatedContextMade");
       _contexts[key] = ctx;
       return ctx;
     }
@@ -3224,6 +3324,10 @@ static NSInteger DewFileDescriptorLimit() {
 
 - (NSDictionary<NSString*, id>*)pumpStats {
   return dew::PumpStats();
+}
+
++ (NSDictionary<NSString*, id>*)launchStats {
+  return dew::LaunchEngineStats();
 }
 
 - (NSDictionary<NSString*, id>*)pumpFreezes {
