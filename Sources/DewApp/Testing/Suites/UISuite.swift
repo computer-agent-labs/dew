@@ -1106,6 +1106,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Row hover over the favicon / title / buttons (UISidebarHoverTests.swift)
       addSidebarHoverTests(s)
 
+      // MARK: An assistive app asking late reads the column's pages (UISidebarAccessibilityTests.swift)
+      addSidebarAccessibilityTests(s)
+
       // MARK: Folders and dividers of Main pages (UISidebarFolderTests.swift)
       addSidebarFolderTests(s)
 
