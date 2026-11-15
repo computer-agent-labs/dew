@@ -1,7 +1,7 @@
 {
   "id": "workspace",
   "title": "A workspace for a project",
-  "keywords": "workspace new workspace project group pages organise organize separate space",
+  "keywords": "workspace new workspace create make add start project group pages organise organize separate space",
   "steps": [
     { "point": "sidebar.newWorkspace", "note": "Click + for a new workspace: one project's pages, kept together.", "until": "workspace.added" },
     { "point": "workspaceSettings.name", "note": "Give it a name, then press Return.", "until": "workspace.named" }
