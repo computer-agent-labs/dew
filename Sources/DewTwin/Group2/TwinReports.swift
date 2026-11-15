@@ -69,6 +69,8 @@ final class TwinReportSheet: NSView {
   private var isProblem: Bool { request.kind == .problem }
   private var backend: DewBackend? { env.backend }
   private var signedIn: Bool { backend?.account.isSignedIn == true }
+  /// `signedIn` as `refresh` last read it (the body's layout reads this).
+  fileprivate private(set) var shownSignedIn = false
   private var trimmed: String { editor.text.trimmingCharacters(in: .whitespacesAndNewlines) }
   private var length: Int { DewReportLimits.length(trimmed) }
   private var selection: (bytes: Int, count: Int) { isProblem ? bundle.selection(crash: crash, includeCrash: includeCrash) : (0, 0) }
@@ -245,6 +247,7 @@ final class TwinReportSheet: NSView {
       send.frame = old.frame
       body.replaceSubview(old, with: send)
     }
+    shownSignedIn = signedIn
     signInNote.isHidden = signedIn
     send.isHidden = !signedIn
     signIn.isHidden = signedIn
@@ -407,6 +410,12 @@ final class TwinReportSheet: NSView {
 
   // MARK: Layout of the content (16 pt apart)
 
+  /// A view that draws nothing and takes no clicks: an E2E frame's probe.
+  final class PassThrough: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  }
+
   /// The dialog's content: the text (80…130 pt), "Sent with it" (gives way first: as tall as its rows, at least about four
   /// of them once it scrolls), what's too much, an error, the sign-in note, the buttons.
   final class Body: NSView, TwinDialogContent {
@@ -448,7 +457,7 @@ final class TwinReportSheet: NSView {
         y += h + 16
       }
       // Send and Cancel together on the left, 2 pt out.
-      let main: TwinPromptCard.ActionButton = s.signedIn ? s.send : s.signIn
+      let main: TwinPromptCard.ActionButton = s.shownSignedIn ? s.send : s.signIn
       let mw = main.naturalWidth
       main.frame = CGRect(x: -2, y: y, width: mw, height: TwinPromptCard.ActionButton.height)
       s.cancel.frame = CGRect(x: -2 + mw + 8, y: y, width: s.cancel.naturalWidth, height: TwinPromptCard.ActionButton.height)
@@ -462,6 +471,8 @@ final class TwinReportSheet: NSView {
     private let textView = NSTextView()
     private let placeholderLabel = TwinLabel(labelWithString: "")
     private let count = TwinLabel(labelWithString: "")
+    /// `TextEditor`'s frame (`e2eFrame("report.text")`): the box less its 6 × 8 pt padding, whatever the text's length.
+    private let textFrame = PassThrough()
     var changed: (() -> Void)?
     var placeholder: String = "" { didSet { placeholderLabel.stringValue = placeholder } }
     var text: String {
@@ -487,9 +498,10 @@ final class TwinReportSheet: NSView {
       textView.textContainer?.widthTracksTextView = true
       textView.delegate = self
       textView.setAccessibilityIdentifier("report.text")
-      E2EViewFramesTwin.tag(textView, "report.text")
       scroll.documentView = textView
       addSubview(scroll)
+      addSubview(textFrame)
+      E2EViewFramesTwin.tag(textFrame, "report.text")
       placeholderLabel.font = .systemFont(ofSize: 13)
       placeholderLabel.textColor = .tertiaryLabelColor
       addSubview(placeholderLabel)
@@ -521,7 +533,11 @@ final class TwinReportSheet: NSView {
       super.layout()
       layer?.backgroundColor = NSColor.labelColor.opacity(0.05).cgColor(in: effectiveAppearance)
       scroll.frame = bounds
+      textFrame.frame = bounds.insetBy(dx: 6, dy: 8)
       textView.frame.size.width = scroll.contentSize.width
+      // At least as tall as the box: a click anywhere in it, under a short text too, puts the caret in the text.
+      textView.minSize = NSSize(width: 0, height: scroll.contentSize.height)
+      if textView.frame.height < scroll.contentSize.height { textView.frame.size.height = scroll.contentSize.height }
       let ps = placeholderLabel.intrinsicContentSize
       placeholderLabel.frame = CGRect(x: 11 - 2 + 5, y: 8, width: min(ps.width, bounds.width - 20), height: ps.height)
       let cs = count.intrinsicContentSize
@@ -539,6 +555,12 @@ final class TwinReportSheet: NSView {
     private let stack = TwinCappedScroll.Stack()
     private let mask = TwinStillGradientLayer()
     private let thumb = TwinStillLayer()
+    /// The E2E tests' probes (nothing drawn): the rows' own frame (`report.sent`, as tall as the rows), where it fades above
+    /// and below, and the thumb.
+    private let rowsFrame = PassThrough()
+    private let fadeAbove = PassThrough()
+    private let fadeBelow = PassThrough()
+    private let thumbFrame = PassThrough()
 
     override init(frame: NSRect) {
       super.init(frame: frame)
@@ -552,7 +574,15 @@ final class TwinReportSheet: NSView {
       thumb.cornerRadius = 2
       thumb.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
       layer?.addSublayer(thumb)
-      setAccessibilityIdentifier("report.sent")
+      // "Sent with it" and its rows: one group for VoiceOver (`.accessibilityElement(children: .contain)`).
+      stack.setAccessibilityElement(true)
+      stack.setAccessibilityRole(.group)
+      stack.setAccessibilityIdentifier("report.sent")
+      stack.addSubview(rowsFrame)
+      E2EViewFramesTwin.tag(rowsFrame, "report.sent")
+      E2EViewFramesTwin.tag(fadeAbove, "report.sentScroll.fadeAbove")
+      E2EViewFramesTwin.tag(fadeBelow, "report.sentScroll.fadeBelow")
+      E2EViewFramesTwin.tag(thumbFrame, "report.sentScroll.indicator")
       E2EViewFramesTwin.tag(self, "report.sentScroll")
       NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
       NotificationCenter.default.addObserver(self, selector: #selector(stylesChanged), name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
@@ -590,6 +620,7 @@ final class TwinReportSheet: NSView {
       scroll.frame = bounds
       let h = stack.height(for: bounds.width)
       stack.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(h, bounds.height))
+      rowsFrame.frame = CGRect(x: 0, y: 0, width: bounds.width, height: h)
       updateEdges()
     }
 
@@ -613,6 +644,9 @@ final class TwinReportSheet: NSView {
       } else {
         scroll.layer?.mask = nil
       }
+      // Where it fades (`if moreAbove { … e2eFrame("report.sentScroll.fadeAbove") }`): there only while it does.
+      place(fadeAbove, above, CGRect(x: 0, y: 0, width: bounds.width, height: Self.fade))
+      place(fadeBelow, below, CGRect(x: 0, y: bounds.height - Self.fade, width: bounds.width, height: Self.fade))
       // The thumb in the sheet's margin, right of the rows (4 pt, primary at 30 %).
       let shows = !legacy && (above || below) && rows > bounds.height && bounds.height > 0
       thumb.isHidden = !shows
@@ -623,7 +657,18 @@ final class TwinReportSheet: NSView {
         thumb.backgroundColor = NSColor.labelColor.opacity(0.3).cgColor(in: effectiveAppearance)
         thumb.frame = CGRect(x: bounds.width + 16 - 2, y: progress * (viewport - t), width: 4, height: t)
       }
+      place(thumbFrame, shows, thumb.frame)
       CATransaction.commit()
+    }
+
+    /// A probe in its place while `on`, out of the view (not found) while not.
+    private func place(_ probe: NSView, _ on: Bool, _ frame: CGRect) {
+      if on {
+        if probe.superview !== self { addSubview(probe) }
+        probe.frame = frame
+      } else if probe.superview != nil {
+        probe.removeFromSuperview()
+      }
     }
 
     // MARK: A focused row scrolls into view (`.onChange(of: focused) { withAnimation(.easeOut(duration: 0.2)) {
@@ -961,10 +1006,13 @@ final class TwinReportHealthChart: NSView, TwinDialogContent {
   private let samples: [HealthSample]
   private var columns: [Column] = []
   private var observation: TwinObservation?
+  /// The accent as last read (layout reads this copy).
+  private var accent: NSColor
 
   init(samples: [HealthSample], app: AppState) {
     self.app = app
     self.samples = samples
+    accent = app.palette.accent
     super.init(frame: .zero)
     let rated = samples.filter { $0.interval > 0 }
     columns = [
@@ -978,7 +1026,11 @@ final class TwinReportHealthChart: NSView, TwinDialogContent {
     setAccessibilityRole(.group)
     setAccessibilityLabel(columns.map { "\($0.title) \($0.value)" }.joined(separator: ", "))
     setAccessibilityIdentifier("report.healthChart")
-    observation = TwinObservation(read: { [weak self] in _ = self?.app.palette.accent }, changed: { [weak self] _ in self?.needsLayout = true })
+    observation = TwinObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.accent = self.app.palette.accent
+      self.needsLayout = true
+    })
   }
 
   @available(*, unavailable)
@@ -1035,7 +1087,7 @@ final class TwinReportHealthChart: NSView, TwinDialogContent {
     let x0: CGFloat = 22
     let w = (bounds.width - x0 - 2 * 14) / 3
     for (index, column) in columns.enumerated() {
-      column.accent = app.palette.accent
+      column.accent = accent
       column.frame = CGRect(x: x0 + CGFloat(index) * (w + 14), y: 0, width: max(0, w), height: bounds.height)
     }
   }
@@ -1366,6 +1418,8 @@ final class TwinReportThread: NSView {
   private var error: String?
   private var dialog: TwinWideDialog!
   private let content = Content()
+  /// The report as the store has it, followed until its thread loads (today's `report` reads the store while `thread` is nil).
+  private var reportObservation: TwinObservation?
 
   private var store: ReportsStore? { env.backend?.reports }
   private var report: DewReport? { thread?.ticket ?? store?.reports.first { $0.code == code } }
@@ -1378,6 +1432,11 @@ final class TwinReportThread: NSView {
     super.init(frame: .zero)
     content.owner = self
     rebuild()
+    let code = self.code
+    reportObservation = TwinObservation(value: { [weak self] in self?.store?.reports.first { $0.code == code } }, changed: { [weak self] _ in
+      guard let self, self.thread == nil else { return }
+      self.rebuild()
+    })
     Task { [weak self] in await self?.load() }
   }
 
