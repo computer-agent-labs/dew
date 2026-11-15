@@ -10,12 +10,14 @@ import DewCore
 final class TwinNewPage: NSView {
   private let app: AppState
   private let gradient = TwinStillGradientLayer()
-  private var look: NewPageBackdrop.Look?
+  /// What it draws: read when it appears, on a theme change and each minute, never in layout or drawing (port rule 1).
+  private var look: NewPageBackdrop.Look
   private var timer: Timer?
   private var observation: TwinObservation?
 
   init(app: AppState) {
     self.app = app
+    look = NewPageLook.look(app.palette)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.masksToBounds = true
@@ -119,7 +121,7 @@ final class TwinNewPage: NSView {
 
   private func draw(in size: CGSize) {
     guard size.width > 0, size.height > 0 else { return }
-    let look = self.look ?? NewPageLook.look(app.palette)
+    let look = self.look
     let count = 33
     let space = CGColorSpace(name: CGColorSpace.sRGB)!
     gradient.colors = (0..<count).map { index -> CGColor in

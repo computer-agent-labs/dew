@@ -22,6 +22,9 @@ final class TwinPanelGlass: NSView {
   private let lightRim = TwinStillGradientLayer()
   private let lightRimMask = TwinStillShapeLayer()
   private var observation: TwinObservation?
+  /// The palette's background and incognito, read in its observation: `layout()` reads only these (port rule 1).
+  private var background: NSColor
+  private var incognito: Bool
 
   /// A colour equal across appearances (a dynamic one) resolves again in the new one: its setter compares first.
   override func viewDidChangeEffectiveAppearance() {
@@ -31,6 +34,8 @@ final class TwinPanelGlass: NSView {
 
   init(app: AppState) {
     self.app = app
+    background = app.palette.background
+    incognito = app.palette.incognito
     super.init(frame: .zero)
     wantsLayer = true
     fill.wantsLayer = true
@@ -56,10 +61,17 @@ final class TwinPanelGlass: NSView {
     lightRim.locations = [0, 0.25, 0.7, 1]
     layer?.addSublayer(darkRim)
     layer?.addSublayer(lightRim)
-    observation = TwinObservation(read: { [weak self] in
-      _ = self?.app.palette.background
-      _ = self?.app.palette.incognito
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+    observation = TwinObservation(value: { [weak self] () -> TwinReads in
+      var r = TwinReads()
+      r.add(self?.app.palette.background)
+      r.add(self?.app.palette.incognito)
+      return r
+    }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.background = self.app.palette.background
+      self.incognito = self.app.palette.incognito
+      self.needsLayout = true
+    })
   }
 
   @available(*, unavailable)
@@ -77,14 +89,14 @@ final class TwinPanelGlass: NSView {
       fill.frame = glass.bounds
       fill.layer?.cornerRadius = cornerRadius
       fill.layer?.cornerCurve = .continuous
-      let opacity = app.palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
-      fill.layer?.backgroundColor = (fillColor ?? app.palette.background).cgColor(in: appearance)
+      let opacity = incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      fill.layer?.backgroundColor = (fillColor ?? background).cgColor(in: appearance)
       fill.alphaValue = opacity
       darkRim.isHidden = !showsRim
       lightRim.isHidden = !showsRim
     } else {
       fill.frame = bounds
-      fill.layer?.backgroundColor = (fillColor ?? app.palette.background).cgColor(in: appearance)
+      fill.layer?.backgroundColor = (fillColor ?? background).cgColor(in: appearance)
       fill.alphaValue = 1
       darkRim.isHidden = true
       lightRim.isHidden = true

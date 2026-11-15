@@ -16,6 +16,11 @@ final class TwinPageTroubleOverlay: NSView {
   private var cardShadow = TwinCardShadow()
   private var shown: PageTrouble?
   private var observation: TwinObservation?
+  /// The page's trouble and its last picture, and the palette's background, read in its observation: `layout()` reads
+  /// only these (port rule 1).
+  private var trouble: PageTrouble?
+  private var troublePicture: CGImage?
+  private var background: NSColor = .windowBackgroundColor
   var topInset: CGFloat = 0 { didSet { if topInset != oldValue { needsLayout = true } } }
 
   init(app: AppState, tab: BrowserTab) {
@@ -35,11 +40,12 @@ final class TwinPageTroubleOverlay: NSView {
     addSubview(cardShadow)
     setAccessibilityIdentifier("content.pageTrouble")
     E2EViewFramesTwin.tag(self, "content.pageTrouble.\(tab.id.uuidString)")
-    layer?.opacity = tab.liveState.trouble == nil ? 0 : 1
-    observation = TwinObservation(read: { [weak self] in
-      _ = self?.tab.liveState.trouble
-      _ = self?.tab.liveState.troublePicture
-    }, changed: { [weak self] _ in self?.refresh(animated: true) })
+    take()
+    layer?.opacity = trouble == nil ? 0 : 1
+    observation = TwinObservation(value: { [weak self] in self?.read() ?? TwinReads() }, changed: { [weak self] _ in
+      self?.take()
+      self?.refresh(animated: true)
+    })
     refresh(animated: false)
   }
 
@@ -59,10 +65,25 @@ final class TwinPageTroubleOverlay: NSView {
     super.removeFromSuperview()
   }
 
-  private var plain: Bool { tab.liveState.troublePicture == nil && tab.liveState.trouble != .notResponding }
+  private func read() -> TwinReads {
+    var r = TwinReads()
+    r.add(tab.liveState.trouble)
+    r.same(tab.liveState.troublePicture)
+    r.add(app.palette.background)
+    return r
+  }
+
+  private func take() {
+    trouble = tab.liveState.trouble
+    troublePicture = tab.liveState.troublePicture
+    background = app.palette.background
+    (card as? TwinCrashedPageFallback)?.background = background
+  }
+
+  private var plain: Bool { troublePicture == nil && trouble != .notResponding }
 
   private func refresh(animated: Bool) {
-    let trouble = tab.liveState.trouble
+    let trouble = trouble
     let motion = animated ? AnimationPolicy.app(.easeOut(duration: 0.18)) : nil
     TwinLayerMotion.set(layer!, "opacity", to: trouble == nil ? 0 : 1, animation: motion)
     // Keep what it showed while it fades out.
@@ -70,6 +91,7 @@ final class TwinPageTroubleOverlay: NSView {
     shown = trouble
     card?.removeFromSuperview()
     card = makeCard(trouble)
+    (card as? TwinCrashedPageFallback)?.background = background
     if let card { addSubview(card) }
     needsLayout = true
   }
@@ -98,7 +120,7 @@ final class TwinPageTroubleOverlay: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let area = CGRect(x: 0, y: topInset, width: bounds.width, height: max(0, bounds.height - topInset))
-    if let image = tab.liveState.troublePicture, tab.liveState.trouble != .notResponding {
+    if let image = troublePicture, trouble != .notResponding {
       picture.isHidden = false
       picture.contents = image
       picture.frame = bounds
@@ -110,7 +132,7 @@ final class TwinPageTroubleOverlay: NSView {
     plainFill.isHidden = !plain
     frost.isHidden = plain
     plainFill.frame = area
-    plainFill.backgroundColor = app.palette.background.cgColor(in: appearance)
+    plainFill.backgroundColor = background.cgColor(in: appearance)
     frost.frame = area
     guard let card else {
       cardShadow.isHidden = true
@@ -231,6 +253,8 @@ final class TwinCrashedPageFallback: NSView {
   private let reload: TwinContentNavigationButton
   private let back: TwinStandardButton?
   private let backLabel = TwinLabel(labelWithString: "Go Back")
+  /// The palette's background (its overlay's observation reads it): Go Back's chip.
+  var background: NSColor = .windowBackgroundColor { didSet { if background != oldValue { needsLayout = true } } }
 
   init(app: AppState, tab: BrowserTab, again: Bool, title: String, text: String, goBack: Bool) {
     self.app = app
@@ -308,8 +332,8 @@ final class TwinCrashedPageFallback: NSView {
     x += rs.width + 8
     if let back {
       back.frame = CGRect(x: x, y: y, width: bs.width, height: bs.height)
-      back.color = app.palette.background.highlighted(.low)
-      back.hoveredColor = app.palette.background.highlighted(.mild)
+      back.color = background.highlighted(.low)
+      back.hoveredColor = background.highlighted(.mild)
       backLabel.textColor = NSColor.secondaryLabelColor.withAlphaComponent(0.7)
       backLabel.frame = CGRect(x: 8 - 2, y: 8, width: bs.width - 16 + 4, height: bs.height - 16)
     }
