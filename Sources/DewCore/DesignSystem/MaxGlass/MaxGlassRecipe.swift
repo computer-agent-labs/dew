@@ -47,16 +47,17 @@ enum MaxGlassRecipe {
 
   enum Run4 {
     static let lightKeyFace = Face(blurRadius: MaxGlassColour.lightBlur,
-                             matrix: [[0.57008, -0.6323, -0.00337, 0.56677],
-                                      [0.16039, 0.70855, -0.00471, 0.14017],
-                                      [-0.08195, -0.49574, 0.4929, 0.72499]],
-                             curves: [[0.00933, 0.36123, 0.64753, 0.95915],
-                                      [0.001, 0.36698, 0.74522, 0.96052],
-                                      [0.00002, 0.36564, 0.66244, 0.9675]])
-    /// The light key look's frame-size lift, refitted as a full matrix in its stage.
-    static let lightKeyAfter: [[Double]]? = [[1.4505, 0.6613, -0.08168, -0.3178],
-                                           [-0.36727, 0.54589, -0.07633, 0.71084],
-                                           [-0.13038, 0.7607, 2.07867, -1.00038]]
+                             matrix: [[0.5559, -0.69979, 0.00125, 0.5322],
+                                      [0.22547, 0.68951, -0.03843, 0.09768],
+                                      [-0.18615, -0.49786, 0.54628, 0.72113]],
+                             curves: [[0.00215, 0.46325, 0.49482, 0.93302],
+                                      [0.03988, 0.3258, 0.74323, 0.96654],
+                                      [0.01003, 0.421, 0.63552, 0.90176]])
+    /// The light key look's frame-size lift, refitted as a full matrix in its stage. Held to `before`'s mean error and
+    /// murk on run 1's patches (`MaxGlassColour.Run4`).
+    static let lightKeyAfter: [[Double]]? = [[1.46014, 0.72249, -0.0193, -0.2498],
+                                           [-0.39595, 0.50427, -0.02234, 0.69936],
+                                           [0.08469, 0.80957, 2.05137, -0.99161]]
     static let lightNonKeyFace = Face(blurRadius: MaxGlassColour.lightBlur,
                              matrix: [[0.95274, -0.42525, -0.04188, 0.45898],
                                       [-0.11412, 0.59534, -0.03905, 0.49654],
