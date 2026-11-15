@@ -279,8 +279,6 @@ final class WorkspaceRowController {
     keyboardFocus = nil
     if hoveredTile != nil { hoveredTile = nil }
     uncovered = nil
-    coverRecheck?.cancel()
-    coverRecheck = nil
     let wasVisible = state.isVisible
     state.reset()
     sampleSuppressions()
@@ -422,10 +420,10 @@ final class WorkspaceRowController {
   /// Samples over the same tile within 0.1 s reuse that answer instead of asking again on every move and every tick of
   /// the row's poll (the window server can take milliseconds to answer, and the pointer moves at 120 Hz), as the page
   /// list's rows do (`TabListController.uncoveredTab`). A window coming over the row ends the tile's hover by the next
-  /// ask, at most 0.1 s later (`scheduleCoverRecheck`); a window covered, minimised, closed or made key forgets the answer
-  /// at once (`forgetCover`).
+  /// ask, about 0.1 s later plus one tick of the row's poll (a hovered tile means the row is out, so the poll runs and
+  /// asks again once the answer is 0.1 s old); a window covered, minimised, closed or made key forgets the answer at once
+  /// (`forgetCover`).
   @ObservationIgnored private var uncovered: (tile: UUID, at: CFTimeInterval)?
-  @ObservationIgnored private var coverRecheck: Task<Void, Never>?
   private static let coverReuse: CFTimeInterval = 0.1
   /// `DEW_ROW_POINTER_QUERY_EACH=1`: every sample asks the window server again, as before (a kill switch).
   static let queriesEachSample = ProcessInfo.processInfo.environment["DEW_ROW_POINTER_QUERY_EACH"] == "1"
@@ -438,26 +436,11 @@ final class WorkspaceRowController {
   /// it's under 0.1 s old.
   private func isUnderPointer(_ window: NSWindow, over tile: UUID) -> Bool {
     let now = CACurrentMediaTime()
-    if !Self.queriesEachSample, let last = uncovered, last.tile == tile, now - last.at < Self.coverReuse {
-      scheduleCoverRecheck()
-      return true
-    }
+    if !Self.queriesEachSample, let last = uncovered, last.tile == tile, now - last.at < Self.coverReuse { return true }
     Self.windowQueries += 1
     let front = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber
     uncovered = front ? (tile, now) : nil
     return front
-  }
-
-  /// A sample that asks again once a reused answer is 0.1 s old, for a pointer that stopped moving (the poll does the
-  /// same while it runs): a window that came over the tile since ends its hover then.
-  private func scheduleCoverRecheck() {
-    guard coverRecheck == nil else { return }
-    coverRecheck = after(.milliseconds(100)) { [weak self] in
-      guard let self else { return }
-      self.coverRecheck = nil
-      guard self.hoveredTile != nil else { return }
-      self.updateHoveredTile(at: self.app.sidebar.isDragging ? nil : self.livePointer())
-    }
   }
 
   /// The windows' order or cover changed: the next sample asks the window server again.

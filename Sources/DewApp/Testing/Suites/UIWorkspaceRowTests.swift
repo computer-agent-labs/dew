@@ -912,12 +912,19 @@ extension UISuites {
       if WorkspaceRowController.queriesEachSample {
         ctx.expect(asks >= samples, "with the switch on, one ask per sample", "\(asks) asks, \(samples) samples")
       } else {
-        // One per 0.1 s (and the first sample); twice that is slack for the poll's tick and the recheck landing together.
+        // One per 0.1 s (and the first sample); twice that is slack for a poll tick and a move landing together.
         let allowed = 2 * (Int(seconds / 0.1) + 1)
         ctx.expect(asks <= allowed, "at most one ask per 0.1 s, not one per move", "\(asks) asks, \(samples) samples, allowed \(allowed)")
       }
 
-      // 2. A window over the row (over the tile and a little round it): the tile's hover ends by the next ask.
+      // 1b. The pointer held still: the row's poll asks again once the answer is 0.1 s old (it doesn't keep it for good).
+      let asksStill = WorkspaceRowController.windowQueries
+      await ctx.sleep(0.3)
+      ctx.expect(WorkspaceRowController.windowQueries > asksStill, "a still pointer still gets asked again after 0.1 s",
+                 "\(WorkspaceRowController.windowQueries - asksStill) asks in 0.3 s")
+
+      // 2. A window over the row (over the tile and a little round it): the tile's hover ends by the next ask. This one is
+      // Dew's own, so its occlusion change forgets the answer at once; another app's window waits out the 0.1 s instead.
       let cover = NSWindow(contentRect: w.convertToScreen(tile.insetBy(dx: -4, dy: -4)), styleMask: .borderless, backing: .buffered, defer: false)
       cover.isReleasedWhenClosed = false
       cover.backgroundColor = .gray
