@@ -47,6 +47,17 @@ final class TabListNSTableView: NSTableView {
     defer { TwinLaunchTally.end("tabList.tableLayout", launchTally) }
     super.layout()
   }
+
+  /// While set, nothing of the table is in view, so inserting, scrolling and resizing make no rows
+  /// (`TabListController.setWorkspace`: the list swaps its rows and scrolls to the active page, then prepares the rows
+  /// in view once). A pointer area on the table (`.inVisibleRect`) would go empty too: the list's is on its container
+  /// (`TabListController.trackPointer`).
+  var holdsContent = false
+  override var visibleRect: NSRect { holdsContent && !SidebarSwitchFixes.off.contains("hide") ? .zero : super.visibleRect }
+  override func prepareContent(in rect: NSRect) {
+    guard !holdsContent else { return }
+    super.prepareContent(in: rect)
+  }
 }
 
 /// The list in two parts, top to bottom: Shared and Main, then the Side section, which starts right under Main or sits
@@ -234,6 +245,14 @@ final class TabListContainerView: NSView {
     onResize?()
   }
 
+  /// Called after each layout pass, once the list has its size for it (a workspace switch finishes there,
+  /// `TabListController.finishSwitchScroll`).
+  var onLayout: (() -> Void)?
+  override func layout() {
+    super.layout()
+    onLayout?()
+  }
+
   /// The Side section's mark is measured on the window: placed again once the list is in one.
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -330,6 +349,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: part.scroll.contentView)
       }
       guard let container else { return }
+      container.onLayout = { [weak self] in self?.finishSwitchScroll() }
       container.onResize = { [weak self] in
         self?.placeSideSection(animated: false)
         self?.updatePinnedRow()
@@ -347,6 +367,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       tabRowIndex = nil
       stickyAnchors = nil
       headerRows = nil
+      rowsVersion &+= 1
       sideStart = SidebarRowsBuilder.sideSectionStart(in: rows) ?? rows.count
     }
   }
@@ -398,9 +419,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   }
 
   private(set) var workspace: Workspace?
-  private var generation = 0
+  private(set) var generation = 0
   private var rebuildScheduled = false
   private var builtDuringDrag = false
+  /// A page drag's row passes, one per display frame at most (`DragFrameGate`).
+  let dragFrames = DragFrameGate()
   private let signposter = OSSignposter(subsystem: "com.dewbrowser.macos", category: "sidebar")
   /// Perf instrumentation: durations (ms) of row rebuild+apply passes.
   var recordTimings = false
@@ -412,8 +435,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     self.palette = palette
     super.init()
     pointer.onEvent = { [weak self] moved in self?.reconcileHover(pointerMoved: moved) }
-    // The pointer went onto or off a row's button, which the list's own samples don't see.
-    app.sidebar.onPageButtonHoverChange = { [weak self] in self?.scheduleHoverReconcile() }
+    // The pointer went onto or off a row's button, which the list's own samples don't see. The same pointer move as the
+    // list's own sample: it reuses that sample's answer for the row (one window-server answer per move).
+    app.sidebar.onPageButtonHoverChange = { [weak self] in self?.scheduleHoverReconcile(reusingCover: true) }
     for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification] {
       NotificationCenter.default.addObserver(self, selector: #selector(windowChanged), name: name, object: nil)
     }
@@ -427,10 +451,44 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     base = nil
     stopScrollAnimations()
     container?.dropCopies()
+    // The rows in view are made once, where the list ends up: at the active page. Scrolled there a turn later, the
+    // rows where the last workspace was scrolled to were made and laid out first (and, a shorter list clamping that
+    // place, the rows at its end too), then the rows around the active page again. The tables hold their rows until
+    // the list's next layout pass, when it has the new workspace's height (its applets, its title's room), and it's
+    // scrolled there then (`finishSwitchScroll`).
+    let held = SidebarSwitchFixes.scrollsFirst ? tables.compactMap { $0 as? TabListNSTableView } : []
+    for table in held { table.holdsContent = true }
     rebuild(animated: false)
-    DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.scrollToActive() } }
-    trackActiveTab()
     trackNewPageButtons()
+    if !held.isEmpty {
+      pendingSwitchScroll = true
+      container?.needsLayout = true
+    }
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated {
+        // The list wasn't laid out by now (not in a window yet, or no layout pass this turn): its rows aren't held any
+        // longer, and it scrolls from where it is, as before the switch was made to wait for the layout pass.
+        self?.finishSwitchScroll()
+        self?.scrollToActive()
+      }
+    }
+    trackActiveTab()
+  }
+
+  /// A switch's rows wait for the list's layout pass (`setWorkspace`).
+  private var pendingSwitchScroll = false
+
+  /// The list has the new workspace's size: scrolled to the active page, then the rows in view are made, once.
+  private func finishSwitchScroll() {
+    guard pendingSwitchScroll else { return }
+    pendingSwitchScroll = false
+    if container?.window != nil {
+      scrollToActive()
+    }
+    for table in tables.compactMap({ $0 as? TabListNSTableView }) where table.holdsContent {
+      table.holdsContent = false
+      table.prepareContent(in: table.visibleRect)
+    }
   }
 
   /// Stops a scroll still sliding to the previous workspace's active page (`scrollRowToVisible(animated:)`, 0.2 s): it
@@ -471,6 +529,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     base = nil
     container = nil
     stopped = true
+    dragFrames.stop()
     // Not during the update that takes the list down.
     DispatchQueue.main.async { [app] in MainActor.assumeIsolated { app.sidebar.hover.clear() } }
   }
@@ -546,11 +605,15 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // Drop: the projection already showed the final order, so the drag-only rows (section headers, empty drop areas)
     // go away without a fade (a fading drop area overlapped the rows sliding up into its place).
     let dragging = app.sidebar.tabDrag != nil
+    // Until the display's next frame, a drag's later passes wait (`scheduleRebuild`); once the drag is over, none does.
+    // A held pass this one makes needless (a drag ended without `dragEnded`) isn't pending any more, or none ran again.
+    if dragging { dragFrames.didPass(on: container) } else if dragFrames.stop() { rebuildScheduled = false }
     let dragJustEnded = builtDuringDrag && !dragging
     let dragStarted = dragging && !builtDuringDrag
     let pickedUp = dragStarted ? pickedUpRow() : nil
     let dropTops = dragJustEnded && animated && app.preferences.enableAnimations ? mainRowTops() : nil
     builtDuringDrag = dragging
+    if dragJustEnded { dropPassAfterRelease = CACurrentMediaTime() - app.dragController.releaseTime }
     let update: RowUpdate = !animated ? .reload : dragJustEnded ? .snap : .animated
     let pinnedRowTops = container?.pinnedRowTops
     apply(newRows, update: update)
@@ -575,9 +638,31 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     rebuild(animated: true)
   }
 
+  /// A row pass is waiting to run.
+  var hasPendingRebuild: Bool { rebuildScheduled }
+  /// Seconds from the last drag's release to the pass that made its rows (E2E: within the release's frame).
+  private(set) var dropPassAfterRelease: CFTimeInterval?
+
+  /// The drag is over (a drop, or a cancel): a row pass waiting for the display's next frame doesn't wait any longer.
+  /// It runs right after the release's event is handled, ahead of the run loop's next timers, display ticks and commit,
+  /// so no frame shows the drag's rows after the release. Not inside the event: the row
+  /// the drag started on still gets its mouse-up as it was (the old pass ran after it too).
+  func dragEnded() {
+    guard !SidebarDragFixes.rebuildsEverySlot else { return }
+    dragFrames.stop()
+    guard rebuildScheduled else { return }
+    RunLoop.main.perform(inModes: [.common]) { [weak self] in
+      MainActor.assumeIsolated { self?.flushPendingRebuild() }
+    }
+  }
+
   private func scheduleRebuild() {
     guard !rebuildScheduled else { return }
     rebuildScheduled = true
+    // During a page drag, one pass per display frame: a pointer faster than the display (and the edge scroll's ticks on
+    // top) crossed several slots a frame, and every slot made the rows again though only the last was seen. The first
+    // pass of a frame runs at the end of the turn as before; a later one runs on the next frame's tick.
+    if app.sidebar.tabDrag != nil, dragFrames.holds({ [weak self] in self?.flushPendingRebuild() }) { return }
     DispatchQueue.main.async { [weak self] in
       MainActor.assumeIsolated {
         guard let self, self.rebuildScheduled else { return }
@@ -598,12 +683,32 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
     let state = signposter.beginInterval("applyRows")
     defer { signposter.endInterval("applyRows", state) }
-    if update == .reload {
+    if update == .reload, !SidebarSwitchFixes.reusesCells {
       rows = newRows
       let launchTally = TwinLaunchTally.begin()
       table.reloadData()
       sideTable.reloadData()
       TwinLaunchTally.end("tabList.reload", launchTally)
+      return
+    }
+    if update == .reload {
+      // Every row goes and the new ones come in, at once, without `reloadData`: that purged the tables' cells, and a
+      // workspace switch tore down every row's hosting view and made new ones (on a 491-page workspace the teardown
+      // alone was ~11 % of the main thread's switch time). Removed this way, the cells wait for reuse and the new
+      // rows take them, as rows scrolled into view do.
+      let newStart = SidebarRowsBuilder.sideSectionStart(in: newRows) ?? newRows.count
+      rows = newRows
+      for (part, after) in [(table, newStart), (sideTable, newRows.count - newStart)] {
+        let before = part.numberOfRows
+        NSAnimationContext.runAnimationGroup { ctx in
+          ctx.duration = 0
+          ctx.allowsImplicitAnimation = false
+          part.beginUpdates()
+          if before > 0 { part.removeRows(at: IndexSet(integersIn: 0..<before), withAnimation: []) }
+          if after > 0 { part.insertRows(at: IndexSet(integersIn: 0..<after), withAnimation: []) }
+          part.endUpdates()
+        }
+      }
       return
     }
     let animate = update == .animated && app.preferences.enableAnimations
@@ -1200,15 +1305,24 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private let pointer = PointerTracker()
   private var stopped = false
   private var hoverReconcileScheduled = false
+  /// Whether the scheduled sample may reuse a row's cover check (`scheduleHoverReconcile(reusingCover:)`).
+  private var hoverReconcileReusesCover = false
   private var hoverSettle = 0
   /// The page whose row the last full sample found uncovered (`isFrontmost`): pointer moves inside it reuse that answer,
   /// asked again 0.1 s later (the window server can take milliseconds to answer, and the pointer moves at 120 Hz).
   private weak var uncoveredTab: BrowserTab?
+  /// The same for a folder's or divider's row (`folderItemHover`): one answer for the row, not one per pointer move
+  /// (`SidebarDragFixes.hoverQueriesEachMove` asks on every move, as before).
+  private var uncoveredFolderItem: UUID?
   private var coverRecheckScheduled = false
 
-  /// Pointer moves over a table (in its visible part, whatever window is key) sample the hover.
-  func trackPointer(in table: NSTableView) {
-    table.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+  /// Pointer moves over the list (in its visible part, whatever window is key) sample the hover. The area is the
+  /// list's, not its tables': while a switch holds a table's rows its `visibleRect` is empty (`TabListNSTableView`), so
+  /// AppKit works the table's area out as empty and sends "exited"; the hold ends without the table changing size, so
+  /// the area could stay empty with the pointer back over the rows, the moves over the list went unseen and the hover
+  /// stayed where it was. Don't move it back onto the tables, or give the container a like `visibleRect`.
+  func trackPointer(in list: NSView) {
+    list.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
                                          owner: pointer))
   }
 
@@ -1224,6 +1338,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let t0 = CACurrentMediaTime()
     defer {
       SidebarCellCounters.hoverSamples += 1
+      if pointerMoved { SidebarCellCounters.hoverMoveSamples += 1 }
       SidebarCellCounters.hoverMs += (CACurrentMediaTime() - t0) * 1000
     }
     let window = table?.window
@@ -1232,7 +1347,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     if let target, target.tab === reused { scheduleCoverRecheck() } else { uncoveredTab = target?.tab }
     app.sidebar.hover.set(target?.tab, zone: target?.zone ?? .none)
     hoverCard.hoverChanged(target.map { ($0.tab, $0.pill) }, in: window, sidebar: sidebarColumnInWindow)
-    let folderItem = target == nil ? window.flatMap { folderItemHover(at: $0.mouseLocationOutsideOfEventStream, in: $0) } : nil
+    let reusedItem = pointerMoved && !SidebarDragFixes.hoverQueriesEachMove ? uncoveredFolderItem : nil
+    let folderItem = target == nil
+      ? window.flatMap { folderItemHover(at: $0.mouseLocationOutsideOfEventStream, in: $0, uncovered: reusedItem) } : nil
+    if let folderItem, folderItem == reusedItem { scheduleCoverRecheck() } else { uncoveredFolderItem = folderItem }
     if app.sidebar.hoveredFolderItemID != folderItem {
       app.sidebar.hoveredFolderItemID = folderItem
       FolderPeek.hoverChanged(app)
@@ -1257,7 +1375,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private(set) lazy var hoverCard = PageHoverCardController(app: app)
 
   /// The folder or divider whose row is under the pointer at `point` (window coordinates), in view and not covered.
-  func folderItemHover(at point: NSPoint, in window: NSWindow) -> UUID? {
+  /// `uncovered`: a folder or divider whose row is known to be uncovered (`isFrontmost` isn't asked again for it).
+  func folderItemHover(at point: NSPoint, in window: NSWindow, uncovered: UUID? = nil) -> UUID? {
     guard !stopped, workspace != nil, !app.sidebar.isDragging, app.layout.sidebarVisible, window.isVisible,
           !window.isMiniaturized, window.occlusionState.contains(.visible) else { return nil }
     for table in tables where table.window === window && !table.isHiddenOrHasHiddenAncestor {
@@ -1272,7 +1391,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         id = divider.id
       default: return nil
       }
-      return isFrontmost(table, at: point, in: window) ? id : nil
+      return id == uncovered || isFrontmost(table, at: point, in: window) ? id : nil
     }
     return nil
   }
@@ -1309,6 +1428,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// Nothing over the list at `point` (window coordinates): no other window, and nothing of this window's own that
   /// takes the pointer there (a modal's backdrop, an extension popup). Tracking areas see the pointer through both.
   private func isFrontmost(_ table: NSTableView, at point: NSPoint, in window: NSWindow) -> Bool {
+    SidebarCellCounters.hoverWindowQueries += 1
     guard NSWindow.windowNumber(at: window.convertPoint(toScreen: point), belowWindowWithWindowNumber: 0) == window.windowNumber,
           let content = window.contentView else { return false }
     return content.hitTest(content.superview?.convert(point, from: nil) ?? point)?.isDescendant(of: table) == true
@@ -1329,15 +1449,23 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   }
 
   /// Samples the hover once the current runloop turn is done (never inside an update flush: `setWorkspace` runs in
-  /// one), however many changes asked for it.
-  func scheduleHoverReconcile() {
-    guard !hoverReconcileScheduled else { return }
+  /// one), however many changes asked for it. `reusingCover`: asked for by a pointer move (onto or off a row's button),
+  /// so the sample reuses the cover check of a row found uncovered, as a move's own sample does; a full one if anything
+  /// else asked too.
+  func scheduleHoverReconcile(reusingCover: Bool = false) {
+    guard !hoverReconcileScheduled else {
+      hoverReconcileReusesCover = hoverReconcileReusesCover && reusingCover
+      return
+    }
     hoverReconcileScheduled = true
+    hoverReconcileReusesCover = reusingCover && !SidebarDragFixes.hoverQueriesEachMove
     DispatchQueue.main.async { [weak self] in
       MainActor.assumeIsolated {
         guard let self else { return }
         self.hoverReconcileScheduled = false
-        self.reconcileHover()
+        let reuse = self.hoverReconcileReusesCover
+        self.hoverReconcileReusesCover = false
+        self.reconcileHover(pointerMoved: reuse)
       }
     }
   }
@@ -1385,8 +1513,54 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private var updatingPin = false
 
   @objc private func listScrolled(_ note: Notification) {
-    updatePinnedRow()
+    // A scroll step that crosses no edge where the pinned row or a stuck label would change keeps them as they are.
+    if SidebarDragFixes.stuckLabelsEveryStep || !stickyHolds() { updatePinnedRow() } else { SidebarCellCounters.stickySkips += 1 }
     scheduleHoverReconcile()
+  }
+
+  /// Bumped whenever `rows` changes (`StickyInputs`).
+  private var rowsVersion = 0
+
+  /// What a part's pinned row and stuck label are read from, besides its scroll offset: equal inputs and an offset in the
+  /// same `StickyOffsetRange` give the same pin and label.
+  private struct StickyInputs: Equatable {
+    var rowsVersion: Int
+    var container: ObjectIdentifier
+    var dragging: Bool
+    var lockedSection: Bool
+    var newPageButtons: Set<TabListSection>
+    var hidden: Bool
+    var rowsShown: Bool
+    var viewport: CGFloat
+    var tableHeight: CGFloat
+    var tableWidth: CGFloat
+    var sideDropArea: CGFloat?
+  }
+
+  private func stickyInputs(_ part: TabListContainerView.Part, _ table: NSTableView, in container: TabListContainerView) -> StickyInputs {
+    StickyInputs(rowsVersion: rowsVersion, container: ObjectIdentifier(container), dragging: app.sidebar.tabDrag != nil,
+                 lockedSection: LockedSection.isEnabled, newPageButtons: sectionsWithNewPageButton,
+                 hidden: part.scroll.isHidden, rowsShown: numberOfRows(in: table) == table.numberOfRows,
+                 viewport: part.frame.height, tableHeight: table.frame.height, tableWidth: table.frame.width,
+                 sideDropArea: sideDropAreaHeight)
+  }
+
+  /// Each part's last reading of its pinned row and of its stuck label: their inputs, and the offsets they hold for.
+  private var stickyReadings: [ObjectIdentifier: (pin: (StickyInputs, StickyOffsetRange)?, label: (StickyInputs, StickyOffsetRange)?)] = [:]
+
+  /// Whether every part's pinned row and stuck label, read again now, would come out as they are: their inputs are the
+  /// same and each part's offset is still where they were read for (`SidebarDragFixes.stuckLabelsEveryStep` reads them
+  /// on every scroll step, as before).
+  private func stickyHolds() -> Bool {
+    guard !updatingPin, let container else { return false }
+    for (part, table) in [(container.main, table), (container.side, sideTable)] {
+      guard let table else { continue }
+      guard let reading = stickyReadings[ObjectIdentifier(table)], let pin = reading.pin, let label = reading.label else { return false }
+      let now = stickyInputs(part, table, in: container)
+      let offset = part.scroll.contentView.bounds.minY
+      guard pin.0 == now, label.0 == now, pin.1.holds(offset), label.1.holds(offset) else { return false }
+    }
+    return true
   }
 
   /// Pins a copy of the New Page row on its part's bottom edge while the row is below it (a long Locked section above
@@ -1396,17 +1570,35 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard !updatingPin, let container else { return }
     updatingPin = true
     defer { updatingPin = false }
+    SidebarCellCounters.stickyUpdates += 1
     for (part, table) in [(container.main, table), (container.side, sideTable)] {
       guard let table else { continue }
       let clip = part.scroll.contentView
       // Resizing the scroll view can move its scroll offset (at the end of the list): read the pin again.
       for _ in 0..<3 {
-        let pin = part.scroll.isHidden ? nil : pinnedRow(in: table, viewport: part.frame.height, offset: clip.bounds.minY)
+        let inputs = stickyInputs(part, table, in: container)
+        var range = StickyOffsetRange(offset: clip.bounds.minY)
+        let pin = part.scroll.isHidden ? nil : pinnedRow(in: table, viewport: part.frame.height, offset: clip.bounds.minY, range: &range)
+        stickyReadings[ObjectIdentifier(table), default: (nil, nil)].pin = (inputs, range)
         guard pin != part.pin else { break }
         container.setPin(pin, in: part) { section in anchoredCopy(of: section, in: table) }
       }
     }
     updateStuckLabels()
+  }
+
+  /// The pinned row and stuck label each part would have now, read afresh, against what it has (tests: a scroll step
+  /// that kept them, `stickyHolds`, kept the right ones).
+  func stickyMatchesFreshReading() -> Bool {
+    guard let container else { return true }
+    for (part, table) in [(container.main, table), (container.side, sideTable)] {
+      guard let table else { continue }
+      let offset = part.scroll.contentView.bounds.minY
+      var range = StickyOffsetRange(offset: offset)
+      let pin = part.scroll.isHidden ? nil : pinnedRow(in: table, viewport: part.frame.height, offset: offset, range: &range)
+      guard pin == part.pin, stuckLabel(in: part, table: table, range: &range).label == part.label else { return false }
+    }
+    return true
   }
 
   // MARK: Rows stuck on the top edge
@@ -1483,33 +1675,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard let container else { return }
     for (part, table) in [(container.main, table), (container.side, sideTable)] {
       guard let table else { continue }
-      var label: TabListContainerView.Pin?
-      // The title stuck, alone or with the unit under it.
-      var stuckTitle: (row: Int, unit: Bool)?
-      if !part.scroll.isHidden, numberOfRows(in: table) == table.numberOfRows, let title = titleRow(in: table),
-         case .header(let section)? = row(title, in: table)?.kind {
-        let offset = part.scroll.contentView.bounds.minY
-        let titleRect = table.rect(ofRow: title)
-        if offset > titleRect.minY + 0.5 {
-          let anchor = anchors(in: table).first { $0.section == section }
-          let unit = anchor.map { table.rect(ofRow: $0.row).minY - offset <= titleRect.height + 0.5 } ?? false
-          stuckTitle = (title, unit)
-          label = .init(section: section, top: 0, height: titleRect.height + (unit ? anchor.map { unitHeight(of: $0, in: table) } ?? 0 : 0))
-        }
-      } else if !part.scroll.isHidden, numberOfRows(in: table) == table.numberOfRows {
-        let headers = headers(in: table).map { (index: $0, top: table.rect(ofRow: $0).minY) }
-        if let pin = StickySectionHeader.pin(headers: headers, height: stuckLabelHeight(in: table), offset: part.scroll.contentView.bounds.minY) {
-          switch row(pin.index, in: table)?.kind {
-          case .header(let section)?, .createPage(let section?)?:
-            label = .init(section: section, top: pin.top, height: stuckLabelHeight(in: table))
-          case .actions?:
-            label = .init(section: .main, top: pin.top, height: stuckLabelHeight(in: table))
-          case .sideLockLine?:
-            label = .init(section: .side, top: pin.top, height: stuckLabelHeight(in: table))
-          default: break
-          }
-        }
-      }
+      let inputs = stickyInputs(part, table, in: container)
+      var range = StickyOffsetRange(offset: part.scroll.contentView.bounds.minY)
+      let (label, stuckTitle) = stuckLabel(in: part, table: table, range: &range)
+      stickyReadings[ObjectIdentifier(table), default: (nil, nil)].label = (inputs, range)
       let alone = stuckTitle.flatMap { $0.unit ? nil : $0.row }
       if table === sideTable { stuckTitleAlone.side = alone } else { stuckTitleAlone.main = alone }
       container.setLabel(label, in: part) { section in
@@ -1517,6 +1686,47 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         return anchoredCopy(of: section, in: table)
       }
     }
+  }
+
+  /// The label stuck on `part`'s top edge at its scroll offset now, and the title row stuck there with it (alone, or
+  /// with its anchored unit under it). `range` is narrowed to the offsets where it stays the same.
+  private func stuckLabel(in part: TabListContainerView.Part, table: NSTableView, range: inout StickyOffsetRange)
+    -> (label: TabListContainerView.Pin?, stuckTitle: (row: Int, unit: Bool)?) {
+    var label: TabListContainerView.Pin?
+    // The title stuck, alone or with the unit under it.
+    var stuckTitle: (row: Int, unit: Bool)?
+    if !part.scroll.isHidden, numberOfRows(in: table) == table.numberOfRows, let title = titleRow(in: table),
+       case .header(let section)? = row(title, in: table)?.kind {
+      let offset = part.scroll.contentView.bounds.minY
+      let titleRect = table.rect(ofRow: title)
+      range.edge(titleRect.minY + 0.5)
+      if offset > titleRect.minY + 0.5 {
+        let anchor = anchors(in: table).first { $0.section == section }
+        if let anchor { range.edge(table.rect(ofRow: anchor.row).minY - titleRect.height - 0.5) }
+        let unit = anchor.map { table.rect(ofRow: $0.row).minY - offset <= titleRect.height + 0.5 } ?? false
+        stuckTitle = (title, unit)
+        label = .init(section: section, top: 0, height: titleRect.height + (unit ? anchor.map { unitHeight(of: $0, in: table) } ?? 0 : 0))
+      }
+    } else if !part.scroll.isHidden, numberOfRows(in: table) == table.numberOfRows {
+      let headers = headers(in: table).map { (index: $0, top: table.rect(ofRow: $0).minY) }
+      let height = stuckLabelHeight(in: table)
+      // `StickySectionHeader.pin` compares the offset with each label's top (+ 0.5), and pushes the stuck one out once
+      // the next comes within its height.
+      for header in headers { range.edge(header.top + 0.5); range.edge(header.top); range.edge(header.top - height) }
+      if let pin = StickySectionHeader.pin(headers: headers, height: height, offset: part.scroll.contentView.bounds.minY) {
+        if pin.top != 0 { range.moving() }
+        switch row(pin.index, in: table)?.kind {
+        case .header(let section)?, .createPage(let section?)?:
+          label = .init(section: section, top: pin.top, height: height)
+        case .actions?:
+          label = .init(section: .main, top: pin.top, height: height)
+        case .sideLockLine?:
+          label = .init(section: .side, top: pin.top, height: height)
+        default: break
+        }
+      }
+    }
+    return (label, stuckTitle)
   }
 
   /// Where the label stuck on `table`'s part ends, in the table's coordinates; nil without one. The rows above it are
@@ -1528,7 +1738,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     return part.scroll.contentView.bounds.minY + container.labelBottom(in: part)
   }
 
-  private func pinnedRow(in table: NSTableView, viewport: CGFloat, offset: CGFloat) -> TabListContainerView.Pin? {
+  /// `range` is narrowed to the offsets where the pin stays the same (`StickyCreatePageRow.pinnedTop` compares the
+  /// offset with these edges; with Classic sidebar on, a pin held under its section's first row moves with the list).
+  private func pinnedRow(in table: NSTableView, viewport: CGFloat, offset: CGFloat,
+                         range: inout StickyOffsetRange) -> TabListContainerView.Pin? {
     guard app.sidebar.tabDrag == nil, numberOfRows(in: table) == table.numberOfRows else { return nil }
     if !LockedSection.isEnabled {
       // Classic sidebar, as before the Locked section: not a hidden button's (its list holds a fresh New Page), and
@@ -1537,8 +1750,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       for anchor in anchors(in: table) where sectionsWithNewPageButton.contains(anchor.section) {
         let rect = table.rect(ofRow: anchor.row)
         let content = StickyCreatePageRow.contentRow(of: anchor.row, section: anchor.section, in: partRows)
-        if let top = StickyCreatePageRow.pinnedTop(naturalTop: rect.minY - offset, contentTop: table.rect(ofRow: content).minY - offset,
+        let contentTop = table.rect(ofRow: content).minY
+        let bottom = viewport - rect.height
+        for edge in [rect.minY - bottom - 0.5, contentTop - bottom, contentTop - viewport + 0.5, rect.minY - viewport] { range.edge(edge) }
+        if let top = StickyCreatePageRow.pinnedTop(naturalTop: rect.minY - offset, contentTop: contentTop - offset,
                                                    height: rect.height, viewport: viewport) {
+          if offset < contentTop - bottom { range.moving() }
           return .init(section: anchor.section, top: top, height: rect.height)
         }
       }
@@ -1547,6 +1764,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     for anchor in anchors(in: table) {
       let top = table.rect(ofRow: anchor.row).minY
       let height = unitHeight(of: anchor, in: table)
+      range.edge(top - (viewport - height) - 0.5)
       if let pinned = StickyCreatePageRow.pinnedTop(naturalTop: top - offset, height: height, viewport: viewport) {
         return .init(section: anchor.section, top: pinned, height: height)
       }
@@ -1670,13 +1888,134 @@ enum EmptyAreaCopy {
   }
 }
 
+/// The workspace switch's list work, each part on unless turned off at launch to measure its share alone
+/// (`--sidebar-switch-off=reuse,scroll`, or `DEW_SIDEBAR_SWITCH_OFF=reuse,scroll`): `reuse`, the rows swapped without
+/// `reloadData` so their cells are reused; `scroll`, the list at the active page before its rows are made. For measuring
+/// the scroll part's own cost: `hide`, the held tables keep what's in view (inserting may then make rows where the last
+/// workspace was scrolled).
+enum SidebarSwitchFixes {
+  static let off: Set<String> = {
+    let info = ProcessInfo.processInfo
+    let flag = info.arguments.first { $0.hasPrefix("--sidebar-switch-off=") }.map { String($0.dropFirst("--sidebar-switch-off=".count)) }
+    let words = (flag ?? info.environment["DEW_SIDEBAR_SWITCH_OFF"] ?? "").split(separator: ",")
+    return Set(words.map { $0.trimmingCharacters(in: .whitespaces).lowercased() })
+  }()
+  static var reusesCells: Bool { !off.contains("reuse") }
+  static var scrollsFirst: Bool { !off.contains("scroll") }
+}
+
+/// The list's speed changes (the drag's first), each with a kill switch read at launch (a ladder: a switch on turns
+/// every later change in this list off too). `DEW_DRAG_REBUILD_EVERY_SLOT=1`: the list makes its rows again for
+/// every slot a page drag crosses, as before (`DragFrameGate`), and the drop's rows come at the end of the turn as before.
+/// `DEW_EDGE_SCROLL_TRACK_EVERY_FRAME=1` (or the first): the edge scroll tracks the pointer again every frame, as
+/// before, not only when the list or the pointer moved (`DragController.edgeScrollTick`).
+/// `DEW_HOVER_QUERY_EACH=1` (or an earlier one): a pointer move over a folder's or divider's row asks the window server
+/// for the window under the pointer again, as before, instead of reusing the row's answer for 0.1 s as page rows do;
+/// and the sample after the pointer went onto or off a page row's button asks again too (`reconcileHover`).
+enum SidebarDragFixes {
+  private static func on(_ name: String) -> Bool { ProcessInfo.processInfo.environment[name] == "1" }
+  static let rebuildsEverySlot = on("DEW_DRAG_REBUILD_EVERY_SLOT")
+  static let edgeScrollTracksEveryFrame = rebuildsEverySlot || on("DEW_EDGE_SCROLL_TRACK_EVERY_FRAME")
+  static let hoverQueriesEachMove = edgeScrollTracksEveryFrame || on("DEW_HOVER_QUERY_EACH")
+  /// `DEW_STUCK_LABELS_EVERY_STEP=1` (or an earlier one): the pinned row and the stuck labels are read again on every
+  /// scroll step, as before, not only when the offset crosses an edge where they change (`listScrolled`).
+  static let stuckLabelsEveryStep = hoverQueriesEachMove || on("DEW_STUCK_LABELS_EVERY_STEP")
+}
+
+/// The scroll offsets around a part's offset for which its pinned row or stuck label, read at that offset, comes out the
+/// same: every comparison of the offset made reading it narrows the range to its own side of the compared edge (both
+/// ends open: on an edge, it may go either way), and a reading that moves with the offset (a label pushed out by the
+/// next, a pin held under its section's first row) holds for no other offset.
+struct StickyOffsetRange: Equatable {
+  let offset: CGFloat
+  private(set) var lower = -CGFloat.infinity, upper = CGFloat.infinity
+  init(offset: CGFloat) { self.offset = offset }
+
+  /// A comparison of the offset with `edge`.
+  mutating func edge(_ edge: CGFloat) {
+    guard edge.isFinite else { return moving() }
+    if edge > offset { upper = min(upper, edge) } else if edge < offset { lower = max(lower, edge) } else { moving() }
+  }
+  /// The reading changes with the offset itself.
+  mutating func moving() { lower = offset; upper = offset }
+  func holds(_ offset: CGFloat) -> Bool { offset > lower && offset < upper }
+}
+
+/// A page drag's row passes, one per display frame at most (`TabListController.scheduleRebuild`). After a pass, until
+/// the display's next frame begins, a pass waits for that frame's tick and runs there; the first pass of a frame isn't
+/// held. The link ticks only while passes come: after a quiet frame it rests, and the next pass, a frame having begun,
+/// runs at once. Rows that only moved still take the `.moves` path, not `NSTableView.moveRow`: it keeps the table's size
+/// and gives the changed row views their new rows, where `moveRow` resized the table three times per move (`plan`).
+@MainActor
+final class DragFrameGate: NSObject {
+  private var link: CADisplayLink?
+  /// A frame began since the last pass: the next one runs at once.
+  private var frameBegan = true
+  private var waiting: (@MainActor () -> Void)?
+  /// Passes that waited for the next frame (perf, E2E).
+  private(set) var heldPasses = 0
+
+  /// Whether `pass` waits for the display's next frame; it then runs on that frame's tick.
+  func holds(_ pass: @escaping @MainActor () -> Void) -> Bool {
+    guard !SidebarDragFixes.rebuildsEverySlot, !frameBegan, let link else { return false }
+    waiting = pass
+    heldPasses += 1
+    link.isPaused = false
+    return true
+  }
+
+  /// A pass ran during a drag: until the display's next frame begins, a later one waits. No window, no link: none waits.
+  func didPass(on view: NSView?) {
+    guard !SidebarDragFixes.rebuildsEverySlot else { return }
+    if link == nil {
+      guard let view, view.window != nil else { return }
+      // On the display's frames, in every run loop mode (the button is held: AppKit may be tracking the mouse).
+      let link = view.displayLink(target: self, selector: #selector(tick(_:)))
+      link.add(to: .main, forMode: .common)
+      self.link = link
+    }
+    frameBegan = false
+    link?.isPaused = false
+  }
+
+  /// The drag is over: nothing waits any longer (the caller runs what did), and the link goes. Whether a pass waited.
+  @discardableResult func stop() -> Bool {
+    defer { waiting = nil }
+    frameBegan = true
+    link?.invalidate()
+    link = nil
+    return waiting != nil
+  }
+
+  @objc private func tick(_ link: CADisplayLink) {
+    frameBegan = true
+    if let pass = waiting {
+      waiting = nil
+      pass()
+    } else {
+      link.isPaused = true
+    }
+  }
+}
+
 /// Perf counters (read by `UIPerf`): row layouts and row-view configurations.
 @MainActor enum SidebarCellCounters {
   /// Row hover samples (`TabListController.reconcileHover`) and their main-thread time (ms).
   static var hoverSamples = 0
   static var hoverMs = 0.0
+  /// Of those, the samples for a pointer move over the list (or onto or off a page row's button), and the window
+  /// server's answers the samples asked for (the window under the pointer, `TabListController.isFrontmost`; a move
+  /// inside a row found uncovered reuses its answer).
+  static var hoverMoveSamples = 0
+  static var hoverWindowQueries = 0
+  /// Readings of the pinned row and the stuck labels (`TabListController.updatePinnedRow`), and scroll steps that kept
+  /// them without one (no edge crossed, `stickyHolds`).
+  static var stickyUpdates = 0
+  static var stickySkips = 0
   static var layouts = 0
   static var configures = 0
+  /// Row cells made (`HostingCellView`s).
+  static var cellsMade = 0
   /// Main-thread time (ms) spent in row hosting-view layout passes (perf harness).
   static var layoutMs = 0.0
   /// The main window's root hosting view: layout passes and their time (perf harness).
@@ -1684,8 +2023,25 @@ enum EmptyAreaCopy {
   static var rootLayoutMs = 0.0
   /// Distinct row views laid out since the last reset (perf harness only).
   static var distinct: Set<ObjectIdentifier>?
+  /// What marked row views as needing layout, by the call stack that did, since the last reset (perf harness only;
+  /// nil, as shipped, costs one check per invalidation).
+  static var invalidations: [String: Int]?
+
+  /// A call stack as frame names, from `skip` frames up.
+  nonisolated static func stack(skipping skip: Int, depth: Int) -> String {
+    Thread.callStackSymbols.dropFirst(skip).prefix(depth).map { line -> String in
+      // "3   AppKit   0x0000000187654321 -[NSView foo] + 123": the module and the name.
+      let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+      guard parts.count > 3 else { return line }
+      var name = parts[3...].joined(separator: " ")
+      if let plus = name.range(of: " + ", options: .backwards) { name = String(name[..<plus.lowerBound]) }
+      return "\(parts[1]):\(name.prefix(90))"
+    }.joined(separator: " < ")
+  }
 }
 
+/// Forwards the list's pointer moves (`TabListController.trackPointer`); the controller samples the pointer itself, so
+/// an event's own place doesn't matter, only that the list's moves reach it.
 private final class PointerTracker: NSResponder {
   /// `true` for a move (inside the list), `false` for entering or leaving it.
   var onEvent: (@MainActor (_ moved: Bool) -> Void)?
