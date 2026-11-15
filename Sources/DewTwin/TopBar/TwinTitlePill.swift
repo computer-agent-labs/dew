@@ -34,7 +34,7 @@ final class TwinTitlePill: NSView {
   private let forward = TwinNavButton(forward: true)
   private let focusIndicator = TwinStillLayer()
   private let favicon: TwinFavicon
-  private let title = TwinLabel(labelWithString: "")
+  private let title = TwinPillTitleLabel(labelWithString: "")
   /// The title's size for its current words (measuring a text field on every layout was most of the top bar's time).
   private var measuredTitle: CGSize?
   private let titleGroup = NSView()
@@ -178,6 +178,9 @@ final class TwinTitlePill: NSView {
     titleArea.press = { [weak self] in self?.editAddress() }
     // Today's `.accessibilityIdentifier("topbar.titleBar")`, in every pill.
     setAccessibilityIdentifier("topbar.titleBar")
+    // Today's `TabFaviconView` is an image to VoiceOver (unnamed), as SwiftUI shows an `Image`.
+    favicon.setAccessibilityElement(true)
+    favicon.setAccessibilityRole(.image)
     TwinPointer.region(self) { [weak self] point in
       guard let self else { return false }
       return self.zones.center.contains(point) && self.rowClip?.contains(point) != false
@@ -894,6 +897,33 @@ final class TwinTitlePill: NSView {
   }
 }
 
+extension TwinTitlePill {
+  /// The pill `part` is in, if any.
+  static func pill(of part: NSView) -> TwinTitlePill? {
+    var next = part.superview
+    while let view = next {
+      if let pill = view as? TwinTitlePill { return pill }
+      next = view.superview
+    }
+    return nil
+  }
+
+  /// VoiceOver's "show menu" on a part of the pill: the pill's menu on the part (today's `.contextMenu` on the whole pill
+  /// gives every element in it the action: the favicon, the title, each button).
+  static func showMenu(from part: NSView) -> Bool {
+    guard let pill = pill(of: part) else { return false }
+    return TwinAccessibility.showContextMenu(of: pill, at: part)
+  }
+}
+
+/// The pill's title: a static text with the pill's menu, as today's `Text` under the pill's `.contextMenu`.
+final class TwinPillTitleLabel: TwinLabel {
+  override func accessibilityPerformShowMenu() -> Bool { TwinTitlePill.showMenu(from: self) }
+  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+    selector == #selector(accessibilityPerformShowMenu) ? TwinTitlePill.pill(of: self) != nil : super.isAccessibilitySelectorAllowed(selector)
+  }
+}
+
 /// The title's zone in the pill (`titleClickArea`): its tooltip's host and its accessibility element, "Edit address" (a
 /// button); clicks go to the pill, which presses the title.
 @MainActor
@@ -915,6 +945,10 @@ final class TwinPillTitleArea: NSView {
   override func accessibilityPerformPress() -> Bool {
     press?()
     return true
+  }
+  override func accessibilityPerformShowMenu() -> Bool { TwinTitlePill.showMenu(from: self) }
+  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+    selector == #selector(accessibilityPerformShowMenu) ? TwinTitlePill.pill(of: self) != nil : super.isAccessibilitySelectorAllowed(selector)
   }
 }
 
@@ -979,6 +1013,10 @@ final class TwinNavButton: NSView {
   override func accessibilityPerformPress() -> Bool {
     action?()
     return true
+  }
+  override func accessibilityPerformShowMenu() -> Bool { TwinTitlePill.showMenu(from: self) }
+  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+    selector == #selector(accessibilityPerformShowMenu) ? TwinTitlePill.pill(of: self) != nil : super.isAccessibilitySelectorAllowed(selector)
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -1125,6 +1163,10 @@ final class TwinPillIconButton: NSView {
     action?()
     return true
   }
+  override func accessibilityPerformShowMenu() -> Bool { TwinTitlePill.showMenu(from: self) }
+  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+    selector == #selector(accessibilityPerformShowMenu) ? TwinTitlePill.pill(of: self) != nil : super.isAccessibilitySelectorAllowed(selector)
+  }
 
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
@@ -1208,6 +1250,9 @@ final class TwinBreadcrumb: NSView {
     name.lineBreakMode = .byTruncatingTail
     name.maximumNumberOfLines = 1
     slash.font = .systemFont(ofSize: 15, weight: .medium)
+    // Today's `Button` reads its texts as its name: they're no elements of their own.
+    name.setAccessibilityElement(false)
+    slash.setAccessibilityElement(false)
     addSubview(name)
     addSubview(slash)
     setAccessibilityRole(.button)
@@ -1279,6 +1324,10 @@ final class TwinBreadcrumb: NSView {
     action?()
     return true
   }
+  override func accessibilityPerformShowMenu() -> Bool { TwinTitlePill.showMenu(from: self) }
+  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+    selector == #selector(accessibilityPerformShowMenu) ? TwinTitlePill.pill(of: self) != nil : super.isAccessibilitySelectorAllowed(selector)
+  }
 }
 
 /// The top bar's "Incognito" tag (`IncognitoTag`): the incognito symbol (12.5 pt, 13 pt wide) and "Incognito" (11.5 pt
@@ -1302,10 +1351,17 @@ final class TwinIncognitoTag: NSView {
     layer?.cornerCurve = .continuous
     layer?.addSublayer(symbol)
     label.font = .systemFont(ofSize: Self.fontSize, weight: .semibold)
+    // `.accessibilityElement(children: .combine)`: the tag is one element, its word no text of its own.
+    label.setAccessibilityElement(false)
     addSubview(label)
     setAccessibilityElement(true)
     setAccessibilityLabel("Incognito")
     setAccessibilityIdentifier("topbar.incognitoTag")
+  }
+
+  override func accessibilityPerformShowMenu() -> Bool { TwinTitlePill.showMenu(from: self) }
+  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+    selector == #selector(accessibilityPerformShowMenu) ? TwinTitlePill.pill(of: self) != nil : super.isAccessibilitySelectorAllowed(selector)
   }
 
   @available(*, unavailable)
