@@ -421,6 +421,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       tabRowIndex = nil
       stickyAnchors = nil
       headerRows = nil
+      rowsVersion &+= 1
       sideStart = SidebarRowsBuilder.sideSectionStart(in: rows) ?? rows.count
     }
   }
@@ -952,7 +953,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .tab, .createPage, .folder, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight
     case .emptyDropArea(let section):
-      let natural = EmptyTabsDropAreaView.height(for: section, width: table.bounds.width)
+      let natural = EmptyTabsDropAreaView.height(for: section, width: table.bounds.width,
+                                                  quick: workspace?.isQuick == true && workspace?.tabs.isEmpty == true)
       return section == .side ? max(natural, sideDropAreaHeight ?? 0) : natural
     }
   }
@@ -1556,8 +1558,54 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private var updatingPin = false
 
   @objc private func listScrolled(_ note: Notification) {
-    updatePinnedRow()
+    // A scroll step that crosses no edge where the pinned row or a stuck label would change keeps them as they are.
+    if SidebarDragFixes.stuckLabelsEveryStep || !stickyHolds() { updatePinnedRow() } else { SidebarCellCounters.stickySkips += 1 }
     scheduleHoverReconcile()
+  }
+
+  /// Bumped whenever `rows` changes (`StickyInputs`).
+  private var rowsVersion = 0
+
+  /// What a part's pinned row and stuck label are read from, besides its scroll offset: equal inputs and an offset in the
+  /// same `StickyOffsetRange` give the same pin and label.
+  private struct StickyInputs: Equatable {
+    var rowsVersion: Int
+    var container: ObjectIdentifier
+    var dragging: Bool
+    var lockedSection: Bool
+    var newPageButtons: Set<TabListSection>
+    var hidden: Bool
+    var rowsShown: Bool
+    var viewport: CGFloat
+    var tableHeight: CGFloat
+    var tableWidth: CGFloat
+    var sideDropArea: CGFloat?
+  }
+
+  private func stickyInputs(_ part: TabListContainerView.Part, _ table: NSTableView, in container: TabListContainerView) -> StickyInputs {
+    StickyInputs(rowsVersion: rowsVersion, container: ObjectIdentifier(container), dragging: app.sidebar.tabDrag != nil,
+                 lockedSection: LockedSection.isEnabled, newPageButtons: sectionsWithNewPageButton,
+                 hidden: part.scroll.isHidden, rowsShown: numberOfRows(in: table) == table.numberOfRows,
+                 viewport: part.frame.height, tableHeight: table.frame.height, tableWidth: table.frame.width,
+                 sideDropArea: sideDropAreaHeight)
+  }
+
+  /// Each part's last reading of its pinned row and of its stuck label: their inputs, and the offsets they hold for.
+  private var stickyReadings: [ObjectIdentifier: (pin: (StickyInputs, StickyOffsetRange)?, label: (StickyInputs, StickyOffsetRange)?)] = [:]
+
+  /// Whether every part's pinned row and stuck label, read again now, would come out as they are: their inputs are the
+  /// same and each part's offset is still where they were read for (`SidebarDragFixes.stuckLabelsEveryStep` reads them
+  /// on every scroll step, as before).
+  private func stickyHolds() -> Bool {
+    guard !updatingPin, let container else { return false }
+    for (part, table) in [(container.main, table), (container.side, sideTable)] {
+      guard let table else { continue }
+      guard let reading = stickyReadings[ObjectIdentifier(table)], let pin = reading.pin, let label = reading.label else { return false }
+      let now = stickyInputs(part, table, in: container)
+      let offset = part.scroll.contentView.bounds.minY
+      guard pin.0 == now, label.0 == now, pin.1.holds(offset), label.1.holds(offset) else { return false }
+    }
+    return true
   }
 
   /// Pins a copy of the New Page row on its part's bottom edge while the row is below it (a long Locked section above
@@ -1567,17 +1615,35 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard !updatingPin, let container else { return }
     updatingPin = true
     defer { updatingPin = false }
+    SidebarCellCounters.stickyUpdates += 1
     for (part, table) in [(container.main, table), (container.side, sideTable)] {
       guard let table else { continue }
       let clip = part.scroll.contentView
       // Resizing the scroll view can move its scroll offset (at the end of the list): read the pin again.
       for _ in 0..<3 {
-        let pin = part.scroll.isHidden ? nil : pinnedRow(in: table, viewport: part.frame.height, offset: clip.bounds.minY)
+        let inputs = stickyInputs(part, table, in: container)
+        var range = StickyOffsetRange(offset: clip.bounds.minY)
+        let pin = part.scroll.isHidden ? nil : pinnedRow(in: table, viewport: part.frame.height, offset: clip.bounds.minY, range: &range)
+        stickyReadings[ObjectIdentifier(table), default: (nil, nil)].pin = (inputs, range)
         guard pin != part.pin else { break }
         container.setPin(pin, in: part) { [weak self] section in self?.anchoredCopy(of: section, in: table) ?? AnyView(EmptyView()) }
       }
     }
     updateStuckLabels()
+  }
+
+  /// The pinned row and stuck label each part would have now, read afresh, against what it has (tests: a scroll step
+  /// that kept them, `stickyHolds`, kept the right ones).
+  func stickyMatchesFreshReading() -> Bool {
+    guard let container else { return true }
+    for (part, table) in [(container.main, table), (container.side, sideTable)] {
+      guard let table else { continue }
+      let offset = part.scroll.contentView.bounds.minY
+      var range = StickyOffsetRange(offset: offset)
+      let pin = part.scroll.isHidden ? nil : pinnedRow(in: table, viewport: part.frame.height, offset: offset, range: &range)
+      guard pin == part.pin, stuckLabel(in: part, table: table, range: &range).label == part.label else { return false }
+    }
+    return true
   }
 
   // MARK: Rows stuck on the top edge
@@ -1668,33 +1734,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard let container else { return }
     for (part, table) in [(container.main, table), (container.side, sideTable)] {
       guard let table else { continue }
-      var label: TabListContainerView.Pin?
-      // The title stuck, alone or with the unit under it.
-      var stuckTitle: (row: Int, unit: Bool)?
-      if !part.scroll.isHidden, numberOfRows(in: table) == table.numberOfRows, let title = titleRow(in: table),
-         case .header(let section)? = row(title, in: table)?.kind {
-        let offset = part.scroll.contentView.bounds.minY
-        let titleRect = table.rect(ofRow: title)
-        if offset > titleRect.minY + 0.5 {
-          let anchor = anchors(in: table).first { $0.section == section }
-          let unit = anchor.map { table.rect(ofRow: $0.row).minY - offset <= titleRect.height + 0.5 } ?? false
-          stuckTitle = (title, unit)
-          label = .init(section: section, top: 0, height: titleRect.height + (unit ? anchor.map { unitHeight(of: $0, in: table) } ?? 0 : 0))
-        }
-      } else if !part.scroll.isHidden, numberOfRows(in: table) == table.numberOfRows {
-        let headers = headers(in: table).map { (index: $0, top: table.rect(ofRow: $0).minY) }
-        if let pin = StickySectionHeader.pin(headers: headers, height: stuckLabelHeight(in: table), offset: part.scroll.contentView.bounds.minY) {
-          switch row(pin.index, in: table)?.kind {
-          case .header(let section)?, .createPage(let section?)?:
-            label = .init(section: section, top: pin.top, height: stuckLabelHeight(in: table))
-          case .actions?:
-            label = .init(section: .main, top: pin.top, height: stuckLabelHeight(in: table))
-          case .sideLockLine?:
-            label = .init(section: .side, top: pin.top, height: stuckLabelHeight(in: table))
-          default: break
-          }
-        }
-      }
+      let inputs = stickyInputs(part, table, in: container)
+      var range = StickyOffsetRange(offset: part.scroll.contentView.bounds.minY)
+      let (label, stuckTitle) = stuckLabel(in: part, table: table, range: &range)
+      stickyReadings[ObjectIdentifier(table), default: (nil, nil)].label = (inputs, range)
       let alone = stuckTitle.flatMap { $0.unit ? nil : $0.row }
       if table === sideTable { stuckTitleAlone.side = alone } else { stuckTitleAlone.main = alone }
       container.setLabel(label, in: part) { [weak self] section in
@@ -1706,6 +1749,47 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
   }
 
+  /// The label stuck on `part`'s top edge at its scroll offset now, and the title row stuck there with it (alone, or
+  /// with its anchored unit under it). `range` is narrowed to the offsets where it stays the same.
+  private func stuckLabel(in part: TabListContainerView.Part, table: NSTableView, range: inout StickyOffsetRange)
+    -> (label: TabListContainerView.Pin?, stuckTitle: (row: Int, unit: Bool)?) {
+    var label: TabListContainerView.Pin?
+    // The title stuck, alone or with the unit under it.
+    var stuckTitle: (row: Int, unit: Bool)?
+    if !part.scroll.isHidden, numberOfRows(in: table) == table.numberOfRows, let title = titleRow(in: table),
+       case .header(let section)? = row(title, in: table)?.kind {
+      let offset = part.scroll.contentView.bounds.minY
+      let titleRect = table.rect(ofRow: title)
+      range.edge(titleRect.minY + 0.5)
+      if offset > titleRect.minY + 0.5 {
+        let anchor = anchors(in: table).first { $0.section == section }
+        if let anchor { range.edge(table.rect(ofRow: anchor.row).minY - titleRect.height - 0.5) }
+        let unit = anchor.map { table.rect(ofRow: $0.row).minY - offset <= titleRect.height + 0.5 } ?? false
+        stuckTitle = (title, unit)
+        label = .init(section: section, top: 0, height: titleRect.height + (unit ? anchor.map { unitHeight(of: $0, in: table) } ?? 0 : 0))
+      }
+    } else if !part.scroll.isHidden, numberOfRows(in: table) == table.numberOfRows {
+      let headers = headers(in: table).map { (index: $0, top: table.rect(ofRow: $0).minY) }
+      let height = stuckLabelHeight(in: table)
+      // `StickySectionHeader.pin` compares the offset with each label's top (+ 0.5), and pushes the stuck one out once
+      // the next comes within its height.
+      for header in headers { range.edge(header.top + 0.5); range.edge(header.top); range.edge(header.top - height) }
+      if let pin = StickySectionHeader.pin(headers: headers, height: height, offset: part.scroll.contentView.bounds.minY) {
+        if pin.top != 0 { range.moving() }
+        switch row(pin.index, in: table)?.kind {
+        case .header(let section)?, .createPage(let section?)?:
+          label = .init(section: section, top: pin.top, height: height)
+        case .actions?:
+          label = .init(section: .main, top: pin.top, height: height)
+        case .sideLockLine?:
+          label = .init(section: .side, top: pin.top, height: height)
+        default: break
+        }
+      }
+    }
+    return (label, stuckTitle)
+  }
+
   /// Where the label stuck on `table`'s part ends, in the table's coordinates; nil without one. The rows above it are
   /// under the label: hidden, and no place to drop a page on (`DragController.tabListHit`).
   func stuckLabelBottom(in table: NSTableView) -> CGFloat? {
@@ -1715,7 +1799,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     return part.scroll.contentView.bounds.minY + container.labelBottom(in: part)
   }
 
-  private func pinnedRow(in table: NSTableView, viewport: CGFloat, offset: CGFloat) -> TabListContainerView.Pin? {
+  /// `range` is narrowed to the offsets where the pin stays the same (`StickyCreatePageRow.pinnedTop` compares the
+  /// offset with these edges; with Classic sidebar on, a pin held under its section's first row moves with the list).
+  private func pinnedRow(in table: NSTableView, viewport: CGFloat, offset: CGFloat,
+                         range: inout StickyOffsetRange) -> TabListContainerView.Pin? {
     guard app.sidebar.tabDrag == nil, numberOfRows(in: table) == table.numberOfRows else { return nil }
     if !LockedSection.isEnabled {
       // Classic sidebar, as before the Locked section: not a hidden button's (its list holds a fresh New Page), and
@@ -1724,8 +1811,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       for anchor in anchors(in: table) where sectionsWithNewPageButton.contains(anchor.section) {
         let rect = table.rect(ofRow: anchor.row)
         let content = StickyCreatePageRow.contentRow(of: anchor.row, section: anchor.section, in: partRows)
-        if let top = StickyCreatePageRow.pinnedTop(naturalTop: rect.minY - offset, contentTop: table.rect(ofRow: content).minY - offset,
+        let contentTop = table.rect(ofRow: content).minY
+        let bottom = viewport - rect.height
+        for edge in [rect.minY - bottom - 0.5, contentTop - bottom, contentTop - viewport + 0.5, rect.minY - viewport] { range.edge(edge) }
+        if let top = StickyCreatePageRow.pinnedTop(naturalTop: rect.minY - offset, contentTop: contentTop - offset,
                                                    height: rect.height, viewport: viewport) {
+          if offset < contentTop - bottom { range.moving() }
           return .init(section: anchor.section, top: top, height: rect.height)
         }
       }
@@ -1734,6 +1825,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     for anchor in anchors(in: table) {
       let top = table.rect(ofRow: anchor.row).minY
       let height = unitHeight(of: anchor, in: table)
+      range.edge(top - (viewport - height) - 0.5)
       if let pinned = StickyCreatePageRow.pinnedTop(naturalTop: top - offset, height: height, viewport: viewport) {
         return .init(section: anchor.section, top: pinned, height: height)
       }
@@ -1963,6 +2055,28 @@ enum SidebarDragFixes {
   static let rebuildsEverySlot = on("DEW_DRAG_REBUILD_EVERY_SLOT")
   static let edgeScrollTracksEveryFrame = rebuildsEverySlot || on("DEW_EDGE_SCROLL_TRACK_EVERY_FRAME")
   static let hoverQueriesEachMove = edgeScrollTracksEveryFrame || on("DEW_HOVER_QUERY_EACH")
+  /// `DEW_STUCK_LABELS_EVERY_STEP=1` (or an earlier one): the pinned row and the stuck labels are read again on every
+  /// scroll step, as before, not only when the offset crosses an edge where they change (`listScrolled`).
+  static let stuckLabelsEveryStep = hoverQueriesEachMove || on("DEW_STUCK_LABELS_EVERY_STEP")
+}
+
+/// The scroll offsets around a part's offset for which its pinned row or stuck label, read at that offset, comes out the
+/// same: every comparison of the offset made reading it narrows the range to its own side of the compared edge (both
+/// ends open: on an edge, it may go either way), and a reading that moves with the offset (a label pushed out by the
+/// next, a pin held under its section's first row) holds for no other offset.
+struct StickyOffsetRange: Equatable {
+  let offset: CGFloat
+  private(set) var lower = -CGFloat.infinity, upper = CGFloat.infinity
+  init(offset: CGFloat) { self.offset = offset }
+
+  /// A comparison of the offset with `edge`.
+  mutating func edge(_ edge: CGFloat) {
+    guard edge.isFinite else { return moving() }
+    if edge > offset { upper = min(upper, edge) } else if edge < offset { lower = max(lower, edge) } else { moving() }
+  }
+  /// The reading changes with the offset itself.
+  mutating func moving() { lower = offset; upper = offset }
+  func holds(_ offset: CGFloat) -> Bool { offset > lower && offset < upper }
 }
 
 /// A page drag's row passes, one per display frame at most (`TabListController.scheduleRebuild`). After a pass, until
@@ -2031,6 +2145,10 @@ final class DragFrameGate: NSObject {
   /// window under the pointer, `TabListController.isFrontmost`; a move inside a row found uncovered reuses its answer).
   static var hoverMoveSamples = 0
   static var hoverWindowQueries = 0
+  /// Readings of the pinned row and the stuck labels (`TabListController.updatePinnedRow`), and scroll steps that kept
+  /// them without one (no edge crossed, `stickyHolds`).
+  static var stickyUpdates = 0
+  static var stickySkips = 0
   static var layouts = 0
   static var configures = 0
   /// Row cells made (`HostingCellView`s).
