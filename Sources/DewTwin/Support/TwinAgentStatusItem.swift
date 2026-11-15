@@ -166,6 +166,10 @@ final class TwinAgentsPanelRow: NSView {
   private let name = TwinLabel(labelWithString: "")
   private let status = TwinWrapLabel(wrappingLabelWithString: "")
   private var buttons: [NSButton] = []
+  /// Whether it's stopped and what it's doing, read once as the row is made (the panel makes its rows again whenever
+  /// AgentPresence changes): what the row lays out from.
+  private var shownStopped = false
+  private var shownStatus = ""
 
   private var presence: AgentPresence { AgentPresence.shared }
   private var isStopped: Bool { presence.isStopped([agent.key]) }
@@ -174,6 +178,8 @@ final class TwinAgentsPanelRow: NSView {
   init(agent: AgentPresence.Agent) {
     self.agent = agent
     super.init(frame: .zero)
+    shownStopped = isStopped
+    shownStatus = statusText
     wantsLayer = true
     dot.cornerRadius = 4.5
     layer?.addSublayer(dot)
@@ -241,7 +247,7 @@ final class TwinAgentsPanelRow: NSView {
   }
 
   override var fittingSize: NSSize {
-    status.stringValue = statusText
+    status.stringValue = shownStatus
     let nh = ceil(name.intrinsicContentSize.height)
     let sh = ceil(status.sizeThatFits(NSSize(width: textWidth + 4, height: .greatestFiniteMagnitude)).height)
     let bh = buttons.map { $0.fittingSize.height }.max() ?? 0
@@ -251,10 +257,10 @@ final class TwinAgentsPanelRow: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    status.stringValue = statusText
-    dot.backgroundColor = isStopped ? NSColor.secondaryLabelColor.withAlphaComponent(0.5).cgColor(in: appearance)
+    status.stringValue = shownStatus
+    dot.backgroundColor = shownStopped ? NSColor.secondaryLabelColor.withAlphaComponent(0.5).cgColor(in: appearance)
       : TwinAgentColour.of(agent.key, agent.colour, else: .controlAccentColor).cgColor
-    status.textColor = isStopped ? .alertRed : .secondaryLabelColor
+    status.textColor = shownStopped ? .alertRed : .secondaryLabelColor
     let mid = bounds.height / 2
     dot.frame = CGRect(x: 10 + 4, y: mid - 4.5, width: 9, height: 9)
     let x: CGFloat = 10 + 4 + 9 + 10
