@@ -19,7 +19,10 @@ struct TwinAgentPageMarks: Equatable {
     questionID = question?.id
     questionIsNotice = question?.isNotice == true
     paused = presence.pauses[tabID] != nil
-    titleGap = presence.titleGaps[tabID]
+    // Only with an agent's mark or Dew Agent's notice on the page, as today's (PaneCards' `agentLabelOnEdge`): the room is
+    // only asked for then, and the title's gap moves with every focus flip and title change, which re-ran both
+    // observations for nothing.
+    if mark != nil || questionIsNotice { titleGap = presence.titleGaps[tabID] }
   }
 
   /// The marker: not beside a question (the page is the person's then), beside a notice.
