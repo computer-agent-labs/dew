@@ -120,6 +120,12 @@ final class TwinToolTip: NSResponder {
       state.end()
       host?.removeTrackingArea(trackingArea)
     }
+    state.leftPointer = { [weak self] moved in
+      guard let self, var window = self.host?.window else { return false }
+      while ObjectIdentifier(window) != moved, let parent = window.parent { window = parent }
+      return ObjectIdentifier(window) == moved && !self.pointerIsOverHost
+    }
+    state.pointerIsOver = { [weak self] in self?.pointerIsOnHost ?? false }
     observe()
     // Hidden under a still pointer (the applets' column no longer fits): no exit comes (`dewToolTipsHidden`). Only as it
     // becomes hidden (`onChange`): KVO tells every set, and a dismiss resets the shared timing.
@@ -129,10 +135,13 @@ final class TwinToolTip: NSResponder {
     }
   }
 
-  /// What it shows and when, followed: the hover's state, its rows, the row's hover, its gates, the frame's scheme.
-  /// Compared as a whole: a write of the same value (a page re-measuring its colours or title while it runs, which
-  /// every tooltip whose rows or scheme read them heard) redoes nothing, so `update()` and the bubble's rebuild run
-  /// only when one of them really changed.
+  /// What it shows and when, followed: the hover's state, the row's hover, its gates and a one-text tooltip's text
+  /// (its VoiceOver help) always; its rows and the frame's scheme only while the pointer is on it or its bubble is up
+  /// (`isActive`). At rest they decide nothing: it can't show without the hover (`ready` needs it), and the bubble reads
+  /// both as it shows. Read at rest, about 150 tooltips heard every page load, focus, title and palette write while a
+  /// page ran. The hover arriving fires this, and the rows are read from then on.
+  /// Compared as a whole: a write of the same value (a page re-measuring its colours or title while it runs) redoes
+  /// nothing, so `update()` and the bubble's rebuild run only when one of them really changed.
   private func observe() {
     observation?.cancel()
     observation = TwinObservation(value: { [weak self] in
@@ -142,11 +151,14 @@ final class TwinToolTip: NSResponder {
       r.add(self.state.ready)
       r.add(self.state.expired)
       r.add(self.state.retries)
-      r.add(self.rows())
       r.add(self.rowHovered?())
       r.add(self.hiddenWhen?())
       r.add(self.showWhen?())
-      r.add(self.app?.palette.resolvedColorScheme)
+      r.add(self.helpText?())
+      if self.isActive {
+        r.add(self.rows())
+        r.add(self.app?.palette.resolvedColorScheme)
+      }
       return r
     }, changed: { [weak self] _ in
       self?.syncHelp()
@@ -156,6 +168,10 @@ final class TwinToolTip: NSResponder {
       self?.update()
     })
   }
+
+  /// The pointer is on the control or its bubble is up: what it shows matters now. Not hovered, `ready` is false
+  /// (`DewToolTipSession.hover` resets it), so `shouldShow` is false and there's no bubble to keep.
+  private var isActive: Bool { state.hovering || window != nil }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -181,6 +197,8 @@ final class TwinToolTip: NSResponder {
       return title.isEmpty ? [] : [DewToolTip(title, shortcut: shortcut())]
     }
     helpText = text
+    // Observed again with the text in it: at rest it's the one thing the help follows.
+    observe()
     syncHelp()
   }
 
@@ -288,13 +306,9 @@ final class TwinToolTip: NSResponder {
   }
 
   private func update() {
-    guard let host else { return }
-    state.leftPointer = { [weak self] moved in
-      guard let self, var window = self.host?.window else { return false }
-      while ObjectIdentifier(window) != moved, let parent = window.parent { window = parent }
-      return ObjectIdentifier(window) == moved && !self.pointerIsOverHost
-    }
-    state.pointerIsOver = { [weak self] in self?.pointerIsOnHost ?? false }
+    // At rest nothing can show and nothing is up to close (`isActive`): its rows, which can measure text or work out key
+    // caps, aren't worked out for nothing.
+    guard let host, isActive else { return }
     let rows = self.rows()
     let shows = state.shouldShow(rows: rows, hidden: host.isHiddenOrHasHiddenAncestor || hiddenWhen?() == true, showWhen: showWhen?(),
                                  rowHovered: rowHovered?())
