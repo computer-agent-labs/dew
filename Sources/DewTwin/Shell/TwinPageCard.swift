@@ -17,6 +17,13 @@ final class TwinPageCard: NSView {
   private let app: AppState
   private let pane: Pane
   private let container = BrowserContainerView()
+  /// BrowserHostView's update and its queued creation, as the window hosts have it (`TwinPageAttach`): a creation queued
+  /// for a page goes only while the pane still shows that page.
+  private lazy var attach: TwinPageAttach = {
+    let attach = TwinPageAttach(container: self.container, role: .pane)
+    attach.stillShows = { [weak self] tab in self?.liveTab === tab }
+    return attach
+  }()
   /// A new page's backdrop, up under the band (made when first needed).
   private var newPage: TwinNewPage?
   /// A page in a mini-window or its fullscreen window: what stands in its place here.
@@ -111,7 +118,6 @@ final class TwinPageCard: NSView {
     container.slidePageTop(to: follow.endTop + (shown - follow.endBand))
   }
   private var contentRadius: CGFloat = 0
-  private var updateGeneration = 0
   /// How far the card is cut back behind a Peek.
   private var peekInset: CGFloat = 0
   /// A swipe chain under way: the page waits under the landed page's colour (PaneContent's `PresentationCover`, the shared
@@ -659,13 +665,11 @@ final class TwinPageCard: NSView {
   /// for the card's first layout.)
   private func applyPage(animated: Bool) {
     let tab = page.tab
-    updateGeneration &+= 1
-    let generation = updateGeneration
     container.layer?.cornerRadius = contentRadius
     if let report = reportLayer as? any PageReportOverlay, report.followedTab !== tab { report.follow(tab) }
     // A New Page or one of Dew's own pages (`isNativePage`): drawn here, never loaded in the engine.
     guard let tab, !page.isNativePage else {
-      container.show(nil, frame: contentInClip)
+      attach.release(frame: contentInClip)
       poppedOut?.removeFromSuperview()
       poppedOut = nil
       // Dew's own page sits on New Page's backdrop, in incognito too (`NewPageBackgroundView`).
@@ -731,7 +735,7 @@ final class TwinPageCard: NSView {
       showLinkPreview(nil)
       showPrePaint(nil)
       hideAgentPick()
-      container.show(nil, frame: contentInClip)
+      attach.release(frame: contentInClip)
       return
     } else if let old = errorPage {
       old.view.removeFromSuperview()
@@ -746,31 +750,17 @@ final class TwinPageCard: NSView {
     showLinkPreview(away ? nil : tab)
     if !away { showAgentPick(tab, frame: contentInClip) }
     showAgentCursor(tab, frame: contentInClip)
-    guard !page.pendingDeletion, !page.miniWindow, !page.fullscreenWindow else {
-      container.show(nil, frame: contentInClip)
-      return
-    }
-    let runtime = app.runtime
-    if let browser = runtime.browser(for: tab) {
+    // Stored state only (this runs in layout): the deferred creation checks the tab's own.
+    let owned = !page.pendingDeletion && !page.miniWindow && !page.fullscreenWindow
+    // `show` runs at once, inside this call (an optional closure counts as escaping, hence the explicit self).
+    attach.update(tab, runtime: app.runtime, owned: owned, frame: contentInClip, containerSize: bounds.size) { browser in
       LaunchMarks.mark("page.firstEngineView")
-      if browser.view.superview !== container { SwitchCost.count("pane.attach") }
-      if let hold = shrinkHold {
-        SwitchCost.measure("pane.show") { container.show(browser.view, frame: hold.frame, containerSize: hold.size, animated: true) }
+      if let hold = self.shrinkHold {
+        SwitchCost.measure("pane.show") { self.container.show(browser.view, frame: hold.frame, containerSize: hold.size, animated: true) }
       } else {
-        lastShownFrame = contentInClip
-        SwitchCost.measure("pane.show") { container.show(browser.view, frame: contentInClip, containerSize: bounds.size, animated: animated) }
-      }
-    } else {
-      // Creating a browser mutates observable state: never inside an update.
-      container.show(nil, frame: contentInClip)
-      let frame = contentInClip, size = bounds.size
-      DispatchQueue.main.async { [weak self] in
-        MainActor.assumeIsolated {
-          guard let self, self.updateGeneration == generation, let tab = self.liveTab, !tab.liveState.pendingDeletion,
-                tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow,
-                let browser = SwitchCost.measure("browser.create", { runtime.ensureBrowser(for: tab) }) else { return }
-          LaunchMarks.mark("page.firstEngineView")
-          SwitchCost.measure("pane.show") { self.container.show(browser.view, frame: frame, containerSize: size) }
+        self.lastShownFrame = self.contentInClip
+        SwitchCost.measure("pane.show") {
+          self.container.show(browser.view, frame: self.contentInClip, containerSize: self.bounds.size, animated: animated)
         }
       }
     }

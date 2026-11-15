@@ -1,20 +1,97 @@
 import AppKit
 import DewCore
 
+/// BrowserHostView's `Coordinator`, `updateBrowser(in:coordinator:)` and `dismantleNSView` (PaneCards.swift), for the
+/// twin's page hosts (a page card, `TwinBrowserHost`): shows a tab's page in the host's container while the host owns
+/// it. A tab without a browser gets one made after the update, never inside it, and only while no later update (or a
+/// dismantle) has taken the container since, the tab isn't closing and this host still owns it. The update itself reads
+/// only what it's given and the runtime's browsers (it runs in layout: port rule 1); the deferred creation reads the
+/// tab's live state, as today's does.
+@MainActor
+final class TwinPageAttach {
+  enum Role { case pane, miniWindow, fullscreenWindow }
+
+  let container: BrowserContainerView
+  let role: Role
+  /// `Coordinator.updateGeneration`: each update and dismantle takes the container; a creation queued before is dropped.
+  private(set) var generation = 0
+  /// The host's own extra check before a queued creation (a page card's: the tab is still its pane's).
+  var stillShows: (@MainActor (BrowserTab) -> Bool)?
+
+  init(container: BrowserContainerView, role: Role) {
+    self.container = container
+    self.role = role
+  }
+
+  /// `BrowserHostView.owns`: a page in its fullscreen window belongs to that window's host, a popped-out page to its
+  /// mini-window's host, otherwise to its pane. The other hosts release it (never re-claim), whichever updates first.
+  static func owns(_ tab: BrowserTab, role: Role) -> Bool {
+    if tab.liveState.inFullscreenWindow { return role == .fullscreenWindow }
+    return role != .fullscreenWindow && (tab.liveState.miniWindowID != nil) == (role == .miniWindow)
+  }
+
+  /// Whether `tab`'s page shows in this host, from its live state (outside layout): not closing, and this host's.
+  func shows(_ tab: BrowserTab) -> Bool { !tab.liveState.pendingDeletion && Self.owns(tab, role: role) }
+
+  /// An update that shows no page here (none, or another kind of page in its place).
+  func release(frame: CGRect) {
+    generation &+= 1
+    container.show(nil, frame: frame)
+  }
+
+  /// `updateBrowser`: `tab`'s page at `frame` in the container, when `owned` (`shows(tab)` as the host has it stored);
+  /// otherwise nothing. `show` puts an existing browser's view in the container itself (default: at `frame` and
+  /// `containerSize`, moving with the container when `animated`).
+  func update(_ tab: BrowserTab, runtime: TabRuntime, owned: Bool, frame: CGRect, containerSize: CGSize? = nil,
+              animated: Bool = false, show: ((any BrowserHandle) -> Void)? = nil) {
+    generation &+= 1
+    let generation = self.generation
+    guard owned else {
+      container.show(nil, frame: frame)
+      return
+    }
+    if let browser = runtime.browser(for: tab) {
+      if browser.view.superview !== container { SwitchCost.count("pane.attach") }
+      if let show {
+        show(browser)
+      } else {
+        SwitchCost.measure("pane.show") { container.show(browser.view, frame: frame, containerSize: containerSize, animated: animated) }
+      }
+    } else {
+      // Creating a browser mutates observable state; never do it inside an update.
+      container.show(nil, frame: frame)
+      DispatchQueue.main.async { [weak self] in
+        MainActor.assumeIsolated {
+          // A later update (or dismantle) owns the container now. Check before creating or attaching any browser.
+          guard let self, self.generation == generation, self.shows(tab), self.stillShows?(tab) ?? true,
+                let browser = SwitchCost.measure("browser.create", { runtime.ensureBrowser(for: tab) }) else { return }
+          LaunchMarks.mark("page.firstEngineView")
+          SwitchCost.measure("pane.show") { self.container.show(browser.view, frame: frame, containerSize: containerSize) }
+        }
+      }
+    }
+  }
+
+  /// `dismantleNSView`: the container goes; a queued creation is dropped.
+  func dismantle() {
+    generation &+= 1
+    container.hideAll()
+  }
+}
+
 /// A page's host outside the main window's cards (PaneCards.swift's `BrowserHostView`, in AppKit): its
-/// `BrowserContainerView`, rounded and cut back like a card's, showing the page while this host owns it. A page in its
-/// HTML fullscreen window belongs to that window's host, a popped-out page to its mini-window's; the other hosts let it
-/// go (never claim it back). A tab without a browser gets one made after the update, never inside it.
+/// `BrowserContainerView`, rounded and cut back like a card's, showing the page while this host owns it
+/// (`TwinPageAttach`, which the page cards share).
 @MainActor
 final class TwinBrowserHost: NSView {
-  enum Role { case miniWindow, fullscreenWindow }
+  typealias Role = TwinPageAttach.Role
 
   private let app: AppState
   let tab: BrowserTab
   private let role: Role
   let container = BrowserContainerView()
+  private let attach: TwinPageAttach
   private var observation: TwinObservation?
-  private var updateGeneration = 0
   var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   /// Behind a Peek: the page cut back by this on every side.
   var cutBack: CGFloat = 0 { didSet { if cutBack != oldValue { needsLayout = true } } }
@@ -31,6 +108,7 @@ final class TwinBrowserHost: NSView {
     self.app = app
     self.tab = tab
     self.role = role
+    attach = TwinPageAttach(container: container, role: role)
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(container)
@@ -43,18 +121,13 @@ final class TwinBrowserHost: NSView {
   }
 
   private func readShown() -> Shown {
-    Shown(showsPage: !tab.liveState.pendingDeletion && owns, browserGeneration: tab.liveState.browserGeneration)
+    Shown(showsPage: attach.shows(tab), browserGeneration: tab.liveState.browserGeneration)
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
-
-  private var owns: Bool {
-    if tab.liveState.inFullscreenWindow { return role == .fullscreenWindow }
-    return role != .fullscreenWindow && (tab.liveState.miniWindowID != nil) == (role == .miniWindow)
-  }
 
   override func layout() {
     super.layout()
@@ -64,35 +137,14 @@ final class TwinBrowserHost: NSView {
 
   /// `updateBrowser(in:coordinator:)`.
   private func updateBrowser() {
-    updateGeneration &+= 1
-    let generation = updateGeneration
     let frame = CGRect(origin: .zero, size: bounds.size)
     container.layer?.cornerRadius = cornerRadius
     container.cutBack(by: cutBack, cornerRadius: cornerRadius)
-    guard shown.showsPage else {
-      container.show(nil, frame: frame)
-      return
-    }
-    let runtime = app.runtime
-    if let browser = runtime.browser(for: tab) {
-      if browser.view.superview !== container { SwitchCost.count("pane.attach") }
-      SwitchCost.measure("pane.show") { container.show(browser.view, frame: frame) }
-    } else {
-      container.show(nil, frame: frame)
-      let tab = self.tab
-      DispatchQueue.main.async { [weak self] in
-        MainActor.assumeIsolated {
-          guard let self, self.updateGeneration == generation, !tab.liveState.pendingDeletion, self.owns,
-                let browser = SwitchCost.measure("browser.create", { runtime.ensureBrowser(for: tab) }) else { return }
-          SwitchCost.measure("pane.show") { self.container.show(browser.view, frame: frame) }
-        }
-      }
-    }
+    attach.update(tab, runtime: app.runtime, owned: shown.showsPage, frame: frame)
   }
 
   override func removeFromSuperview() {
-    updateGeneration &+= 1
-    container.hideAll()
+    attach.dismantle()
     super.removeFromSuperview()
   }
 }
