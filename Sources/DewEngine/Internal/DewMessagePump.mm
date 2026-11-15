@@ -132,9 +132,11 @@ uint64_t g_commit_gap_start = 0;
 bool g_turn_ended_full = true;
 uint64_t g_immediate_at_turn_end = 0;
 
-void NoteTurnEnd(uint64_t start, uint64_t end) {
-  g_turn_ended_full = MsFromTicks(end - start) >= kFullSliceMs;
+// |immediate_at_start|: the count before the turn. Work posted during it (after Chromium's last look at its queue, say)
+// makes the turn count as not empty, since its wake-up would otherwise be taken into the baseline.
+void NoteTurnEnd(uint64_t start, uint64_t end, uint64_t immediate_at_start) {
   g_immediate_at_turn_end = g_immediate_schedule_count.load(std::memory_order_relaxed);
+  g_turn_ended_full = MsFromTicks(end - start) >= kFullSliceMs || g_immediate_at_turn_end != immediate_at_start;
 }
 
 void RecordStart(Wake wake, uint64_t start) {
@@ -208,6 +210,7 @@ void DoWork(Wake wake) {
     return;
   }
   g_in_work = true;
+  const uint64_t immediate_at_start = g_immediate_schedule_count.load(std::memory_order_relaxed);
   const uint64_t start = mach_absolute_time();
   RecordStart(wake, start);
   PumpWatchTurnBegin(start, kWakeNamesC[wake]);
@@ -219,7 +222,7 @@ void DoWork(Wake wake) {
   const uint64_t end = mach_absolute_time();
   PumpWatchTurnEnd(start, end);
   RecordEnd(start, end);
-  NoteTurnEnd(start, end);
+  NoteTurnEnd(start, end, immediate_at_start);
   if (g_reentered) {
     g_reentered = false;
     g_source_self = true;
@@ -315,6 +318,7 @@ bool PumpDrainUntil(double seconds, bool (^done)(void)) {
   while (CFAbsoluteTimeGetCurrent() < end) {
     if (!g_in_work) {
       g_in_work = true;
+      const uint64_t immediate_at_start = g_immediate_schedule_count.load(std::memory_order_relaxed);
       const uint64_t start = mach_absolute_time();
       PumpWatchTurnBegin(start, "drain");
       @autoreleasepool {
@@ -323,7 +327,7 @@ bool PumpDrainUntil(double seconds, bool (^done)(void)) {
       g_in_work = false;
       const uint64_t turnEnd = mach_absolute_time();
       PumpWatchTurnEnd(start, turnEnd);
-      NoteTurnEnd(start, turnEnd);
+      NoteTurnEnd(start, turnEnd, immediate_at_start);
     }
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, true);
     // After the run-loop pass: Chromium closes windows with -performSelector:afterDelay: (default mode).

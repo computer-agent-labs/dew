@@ -1866,9 +1866,12 @@ final class QuitSuites: E2ESuiteProvider {
     b.load(try ctx.fixture("/tab", ["n": "10", "quitmarks": token]))
     try await ctx.waitForJS(b, "location.search.includes(\(ctx.jsString(token))) && window.__ready === true", timeout: 10)
     let visited = try ctx.unwrap(b.state.url, "the page's address")
-    try await ctx.waitUntil("its visit is in history", timeout: 5) { try await app.history.item(for: visited) != nil }
+    try await ctx.waitUntil("its visit is in history", timeout: 5) { try await !app.history.visits(for: visited).isEmpty }
+    // The visit itself (its row and time): the next launch loads this address again, which records a visit of its own.
+    let visit = try ctx.unwrap(try await app.history.visits(for: visited).last, "the visit")
     _ = try await ctx.js(b, "(document.cookie = 'quitmarks=\(token); max-age=86400; path=/; samesite=lax', localStorage.setItem('quitmarks', \(ctx.jsString(token))), true)")
-    try ctx.persistExpected(["quitMarksToken": token, "quitMarksVisit": visited.absoluteString])
+    try ctx.persistExpected(["quitMarksToken": token, "quitMarksVisit": visited.absoluteString,
+                             "quitMarksVisitRow": "\(visit.id ?? -1)@\(visit.visitedAt.timeIntervalSince1970)"])
     ctx.log("launch \(launch): a visit, a cookie and localStorage written; quitting at once")
   }
 
@@ -1878,8 +1881,10 @@ final class QuitSuites: E2ESuiteProvider {
     let exp = ctx.persistedExpected()
     let token = try ctx.unwrap(exp["quitMarksToken"], "the last launch's token")
     let visited = try ctx.unwrap(exp["quitMarksVisit"].flatMap(URL.init(string:)), "the last launch's visit")
-    let item = try await app.history.item(for: visited)
-    ctx.expect(item != nil, "the visit made right before the last ⌘Q is in history")
+    let row = try ctx.unwrap(exp["quitMarksVisitRow"], "the last launch's visit row")
+    let visits = try await app.history.visits(for: visited)
+    ctx.expect(visits.contains { "\($0.id ?? -1)@\($0.visitedAt.timeIntervalSince1970)" == row },
+               "the visit made right before the last ⌘Q is in history")
     let b = try await ctx.readyBrowser(d, w, try ctx.unwrap(pages.last, "a page"))
     let r = try await ctx.js(b, "({cookie: (document.cookie.split('; ').find(c => c.startsWith('quitmarks=')) || '').slice(10) || null, local: localStorage.getItem('quitmarks')})")
     ctx.expectEqual(r["cookie"].string, token, "the cookie set right before the last ⌘Q is back")
