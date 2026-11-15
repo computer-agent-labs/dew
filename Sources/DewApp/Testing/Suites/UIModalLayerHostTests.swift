@@ -3,13 +3,13 @@ import DewCore
 
 /// Peek, the pages' questions and pop-ups are drawn in a layer of their own
 /// (`ModalLayerHost`), so a change in a modal doesn't lay out the whole shell. The same Peek as before: Esc and a click
-/// beside it close it, the first click after it closed reaches the page, an assistive app reads its page and buttons, a
-/// prompt() card takes the keys. `DEW_PEEK_IN_ROOT=1` (or `DEW_DROP_FRAMES_ALWAYS=1` and the switches below it, the
-/// ladder) keeps the layer in the root as before: run both arms. Counters are a provisional diagnostic, never a
+/// beside it close it, the first click after it closed reaches the page, an assistive app finds its buttons, a prompt()
+/// card takes the keys. `DEW_PEEK_IN_ROOT=1` (or `DEW_DROP_FRAMES_ALWAYS=1` and the switches below it, the ladder)
+/// keeps the layer in the root as before: run both arms. Counters are a provisional diagnostic, never a
 /// score: the root's bodies and layout passes and the layer's own layout passes per step.
 extension UISuites {
   func addModalLayerHostTests(_ s: E2ESuite) {
-    s.test("modal layer: Peek opens and closes in its own layer; Esc and a click beside close it, the next click reaches the page, VoiceOver reads it, prompt() takes the keys",
+    s.test("modal layer: Peek opens and closes in its own layer; Esc and a click beside close it, the next click reaches the page, VoiceOver finds its buttons, prompt() takes the keys",
            timeout: 120, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -123,12 +123,13 @@ extension UISuites {
       await ctx.sleep(0.5)
       _ = report("close_click_beside", since: start)
 
-      // 5. An assistive app (VoiceOver) reads the Peek's buttons and its page.
-      let read = try await open("VoiceOver")
-      let card = w.convertToScreen(read.view.convert(read.view.bounds, to: nil))
-      try await ctx.waitUntil("an assistive app finds the Peek's close button", timeout: 5) { Self.axFindsIdentifier("peek.close") }
-      try await ctx.waitUntil("an assistive app reads the Peek's page", timeout: 8) {
-        Self.axWebAreaReads("Child page", inScreenRect: card)
+      // 5. An assistive app (VoiceOver) finds the Peek's buttons: the layer's hosting view is in the app's tree. Its
+      // page isn't read here: Chromium builds a page's accessibility tree only for a running VoiceOver (or Switch
+      // Control), which a test can't start, and an in-process client gets none in either arm. The page is drawn in its
+      // own window (the ghost), which neither the root nor the layer holds.
+      _ = try await open("VoiceOver")
+      for id in ["peek.close", "peek.keep", "peek.popOut"] {
+        try await ctx.waitUntil("an assistive app finds \(id)", timeout: 5) { Self.axFindsIdentifier(id) }
       }
       await E2EInput.press(.escape, in: w)
       try await ctx.waitUntil("Esc closes the Peek (VoiceOver step)", timeout: 3) { peek() == nil }
@@ -158,47 +159,6 @@ extension UISuites {
       guard depth < 80 else { return false }
       if attr(e, kAXIdentifierAttribute) as? String == identifier { return true }
       return ((attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? []).contains { find($0, depth + 1) }
-    }
-    return find(AXUIElementCreateApplication(getpid()), 0)
-  }
-
-  /// Whether an `AXWebArea` centred in `rect` (screen coordinates, AppKit's bottom-left origin) holds a text reading
-  /// `text`, as an assistive app reads this app's tree (`AXUIElementCreateApplication`).
-  @MainActor static func axWebAreaReads(_ text: String, inScreenRect rect: CGRect) -> Bool {
-    func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
-      var v: CFTypeRef?
-      return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
-    }
-    func children(_ e: AXUIElement) -> [AXUIElement] { (attr(e, kAXChildrenAttribute) as? [AXUIElement]) ?? [] }
-    // AX frames are top-left, from the primary screen's top.
-    let primary = NSScreen.screens.first?.frame.height ?? 0
-    let target = CGRect(x: rect.minX, y: primary - rect.maxY, width: rect.width, height: rect.height)
-    func frame(_ e: AXUIElement) -> CGRect? {
-      guard let p = attr(e, kAXPositionAttribute), let s = attr(e, kAXSizeAttribute),
-            CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
-      var origin = CGPoint.zero, size = CGSize.zero
-      // swiftlint:disable:next force_cast
-      AXValueGetValue(p as! AXValue, .cgPoint, &origin)
-      // swiftlint:disable:next force_cast
-      AXValueGetValue(s as! AXValue, .cgSize, &size)
-      return CGRect(origin: origin, size: size)
-    }
-    var visited = 0
-    func reads(_ e: AXUIElement, _ depth: Int) -> Bool {
-      visited += 1
-      guard depth < 60, visited < 20_000 else { return false }
-      for key in [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute] {
-        if let s = attr(e, key) as? String, s.contains(text) { return true }
-      }
-      return children(e).contains { reads($0, depth + 1) }
-    }
-    func find(_ e: AXUIElement, _ depth: Int) -> Bool {
-      visited += 1
-      guard depth < 80, visited < 20_000 else { return false }
-      if attr(e, kAXRoleAttribute) as? String == "AXWebArea", let f = frame(e), target.contains(CGPoint(x: f.midX, y: f.midY)) {
-        return reads(e, 0)
-      }
-      return children(e).contains { find($0, depth + 1) }
     }
     return find(AXUIElementCreateApplication(getpid()), 0)
   }
