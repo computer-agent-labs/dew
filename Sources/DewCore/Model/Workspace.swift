@@ -350,6 +350,16 @@ public enum FocusedPane: Sendable, Hashable { case app, primary, secondary }
 public final class WorkspaceLiveState {
   public enum EditingAttribute: String, Sendable { case title, icon, settings }
   public var focusedOn: FocusedPane = .primary
+  /// Bumped each time one of the workspace's pages takes the keyboard focus (`pageTookFocus(in:)`, a click into it). The
+  /// sidebar keeps the active page in view at each (`TabListTable.trackActiveTab`), as it did when such a focus wrote
+  /// `focusedOn` every time; nothing else reads it, so a click into the focused pane leaves `focusedOn`'s readers alone.
+  public private(set) var pageFocusCount = 0
+
+  /// A page in `pane` took the keyboard focus: `focusedOn` is written only when it changes; `pageFocusCount` each time.
+  public func pageTookFocus(in pane: FocusedPane) {
+    if focusedOn != pane { focusedOn = pane }
+    pageFocusCount &+= 1
+  }
   /// Multi-select (ordered). Non-empty = select mode.
   public var selection: [BrowserTab] = []
   public var editingAttribute: EditingAttribute? {

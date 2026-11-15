@@ -120,7 +120,8 @@ final class PasswordsSystem {
   func handleScriptMessage(name: String, body: String, origin: URL?, isMainFrame: Bool, tabID: UUID) -> Bool {
     if let autofill, autofill.handleScriptMessage(name: name, body: body, origin: origin, isMainFrame: isMainFrame, tabID: tabID) { return true }
     guard name == PasswordsPageScript.messageName else { return false }
-    controller.isActive = isBuiltInDefault
+    // Each password message comes here: written only when it changes (the title pills' key button reads it).
+    if controller.isActive != isBuiltInDefault { controller.isActive = isBuiltInDefault }
     let handled = controller.handle(name: name, body: body, origin: origin, isMainFrame: isMainFrame, tabID: tabID)
     // An email field can be both a login's and an address form's: the logins' list goes first.
     if controller.suggestions[tabID]?.visible == true { autofill?.controller.hide(tabID: tabID) }

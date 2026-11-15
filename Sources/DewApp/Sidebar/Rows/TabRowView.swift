@@ -567,7 +567,7 @@ struct TabRowIcon: View {
   @State private var firstLoad = true
 
   private var showActive: Bool {
-    let notLoaded = tab.liveState.loadPhase == .notLoaded
+    let notLoaded = tab.liveState.isNotLoaded
     return !app.preferences.onlyColorLoadedTabIcons || isHighlighted || (!notLoaded && !tab.isNativePage)
   }
 
@@ -660,7 +660,7 @@ struct TabRowTitle: View {
   @Environment(AppState.self) private var app
 
   var body: some View {
-    let loaded = tab.isNativePage || tab.liveState.loadPhase != .notLoaded
+    let loaded = tab.isNativePage || !tab.liveState.isNotLoaded
     let fade = animationPolicy(.easeInOut(duration: 0.1))
     let dim = loaded && !isHighlighted ? 0.7 : 1.0
     let children = tab.collapseChildren

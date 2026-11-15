@@ -907,17 +907,16 @@ final class TabRuntimeTests: XCTestCase {
   }
 
   /// Leaving out the repeated stores keeps every effect of a report: a load that ends still ends the reloading cover and
-  /// tells `onDocumentLoaded`, each time the engine says so, as before.
+  /// tells `onDocumentLoaded` once; a repeat of the loaded page (already told) changes nothing and tells nothing.
   func testARepeatedLoadReportKeepsItsEffects() {
-    let tab = openTab("https://a.com/")
+    let tab = openTab("https://a.com/")   // loaded at once: the mock's load takes no time
     var loaded: [UUID] = []
     runtime.onDocumentLoaded = { loaded.append($0) }
     var state = mock(tab).state
 
     XCTAssertFalse(observesLiveState(of: tab) { runtime.apply(state, to: tab, changed: .loading) })
-    XCTAssertEqual(loaded, [tab.id], "an ended load tells it even when nothing on screen changes")
     runtime.apply(state, to: tab, changed: .loading)
-    XCTAssertEqual(loaded, [tab.id, tab.id])
+    XCTAssertEqual(loaded, [], "the loaded page reported again: its load was told already")
 
     tab.liveState.trouble = .reloading
     state.isLoading = true
@@ -930,7 +929,7 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertNil(tab.liveState.trouble, "the load ended: the cover goes")
     XCTAssertEqual(tab.liveState.loadState, .loaded(nil))
     XCTAssertTrue(tab.liveState.startedFirstLoad)
-    XCTAssertEqual(loaded, [tab.id, tab.id, tab.id])
+    XCTAssertEqual(loaded, [tab.id], "the load that ended tells it")
   }
 
   /// A link from another app still clears its "opening" mark once its page has loaded, and a mini-window click's address
@@ -1090,6 +1089,180 @@ final class TabRuntimeTests: XCTestCase {
     runtime.apply(state, to: tab, changed: .loading)
     XCTAssertFalse(runtime.isFollowingCrashReload(of: tab))
     XCTAssertEqual(tab.liveState.loadError?.code, -105)
+  }
+
+  /// Whether a reader of `read` would be told to update by `apply`.
+  private func invalidates<T>(_ read: @escaping () -> T, by apply: () -> Void) -> Bool {
+    let changed = LiveStateChangeFlag()
+    withObservationTracking { _ = read() } onChange: { changed.value = true }
+    apply()
+    return changed.value
+  }
+
+  /// The "loaded" hooks (`onDocumentLoaded`: notification muting, page tweaks, Dew Agent) run at each load that ends (a
+  /// frame's too, on the same document), when an error goes, and when the page is loaded at another document or address
+  /// without a load in between; a report that changes none of these (a MIME type, a progress step after the load) no
+  /// longer runs them again. History and the site accent still look at every such report.
+  func testTheLoadedHooksRunOnceForEachLoadNotForEachReport() {
+    let tab = openTab("https://a.com/")
+    var loaded = 0
+    runtime.onDocumentLoaded = { _ in loaded += 1 }
+    let live = tab.liveState
+    var state = mock(tab).state
+    state.isLoading = true
+    state.progress = 0.5
+    runtime.apply(state, to: tab, changed: .loading)
+    state.isLoading = false
+    state.lastError = nil
+    runtime.apply(state, to: tab, changed: .loading)
+    XCTAssertEqual(loaded, 1, "the load ends")
+    XCTAssertEqual(live.loadPhase, .loaded(nil))
+
+    // The same loaded document, reported again with nothing load-related new (its MIME type came in).
+    live.startedFirstLoad = false
+    runtime.apply(state, to: tab, changed: .loading)
+    runtime.apply(state, to: tab, changed: .loading)
+    XCTAssertEqual(loaded, 1, "a repeat of the loaded page doesn't run them again")
+    XCTAssertTrue(live.startedFirstLoad, "the rest of the block still runs")
+    XCTAssertFalse(invalidates({ live.accentOverride }) { runtime.apply(state, to: tab, changed: .loading) },
+                   "no accent to clear: not written")
+
+    // A frame of the page loads and ends: a load that ends, as before.
+    state.isLoading = true
+    runtime.apply(state, to: tab, changed: .loading)
+    state.isLoading = false
+    runtime.apply(state, to: tab, changed: .loading)
+    XCTAssertEqual(loaded, 2, "a frame's load that ends still runs them")
+
+    // The address moves in place (pushState), then a report of the loaded page: another address.
+    state.url = URL(string: "https://a.com/next")
+    runtime.apply(state, to: tab, changed: [.url, .loading])
+    XCTAssertEqual(loaded, 3, "another address")
+    runtime.apply(state, to: tab, changed: .loading)
+    XCTAssertEqual(loaded, 3)
+
+    // Another document whose load started and ended between two reports (no loading report seen).
+    live.documentGeneration &+= 1
+    runtime.apply(state, to: tab, changed: .loading)
+    XCTAssertEqual(loaded, 4, "another document")
+
+    // A failure, then its error goes without a load: the page reads as loaded again.
+    state.lastError = LoadError(code: -105, description: "ERR_NAME_NOT_RESOLVED", failedURL: state.url)
+    runtime.apply(state, to: tab, changed: .loading)
+    XCTAssertEqual(loaded, 4, "a failed load isn't loaded")
+    state.lastError = nil
+    runtime.apply(state, to: tab, changed: .loading)
+    XCTAssertEqual(loaded, 5, "the error went")
+
+    // Freed and loaded again: the phase changed.
+    live.setLoadState(.notLoaded)
+    runtime.apply(state, to: tab, changed: .loading)
+    XCTAssertEqual(loaded, 6)
+
+    // The accent is still cleared when there is one (another site than Slack).
+    live.accentOverride = RGBA(r: 1, g: 0, b: 0)
+    runtime.apply(state, to: tab, changed: .loading)
+    XCTAssertNil(live.accentOverride)
+    XCTAssertEqual(loaded, 6)
+  }
+
+  /// `loadError` and `isNotLoaded` are stored on their own, only when they change: a load that starts or ends leaves
+  /// their readers (the error page, the band's frame colour, the row's unloaded look) alone, and they always agree with
+  /// `loadPhase`.
+  func testTheErrorAndTheUnloadedLookChangeOnlyWithTheirValues() {
+    let tab = openTab("https://a.com/")
+    let live = tab.liveState
+    var state = mock(tab).state
+    state.lastError = nil
+    func report(loading: Bool, error: LoadError? = nil) {
+      state.isLoading = loading
+      state.lastError = error
+      state.progress = loading ? 0.4 : 1
+      runtime.apply(state, to: tab, changed: .loading)
+      XCTAssertEqual(live.loadError, live.loadPhase.error)
+      XCTAssertEqual(live.isNotLoaded, live.loadPhase == .notLoaded)
+    }
+    report(loading: false)
+    XCTAssertFalse(invalidates({ (live.loadError, live.isNotLoaded) }) {
+      report(loading: true)
+      report(loading: false)
+      report(loading: true)
+    }, "loading ↔ loaded")
+    XCTAssertTrue(invalidates({ live.isLoading }) { report(loading: false) }, "isLoading readers still see it")
+
+    let error = LoadError(code: -105, description: "ERR_NAME_NOT_RESOLVED", failedURL: tab.url)
+    XCTAssertTrue(invalidates({ live.loadError }) { report(loading: false, error: error) }, "the load fails")
+    XCTAssertEqual(live.loadError, error)
+    XCTAssertFalse(invalidates({ live.loadError }) { report(loading: false, error: error) }, "the same failure again")
+    XCTAssertFalse(invalidates({ live.isNotLoaded }) { report(loading: false) }, "it has a load either way")
+    XCTAssertNil(live.loadError)
+
+    XCTAssertTrue(invalidates({ live.isNotLoaded }) { live.setLoadState(.notLoaded) }, "freed")
+    XCTAssertTrue(live.isNotLoaded)
+    XCTAssertFalse(invalidates({ live.loadError }) { live.setLoadState(.loading(0.1)) }, "no error before or after")
+    XCTAssertFalse(live.isNotLoaded)
+    live.loadState = .loaded(error)
+    XCTAssertEqual(live.loadError, error, "every writer goes through setLoadState")
+    live.loadState = .notLoaded
+    XCTAssertNil(live.loadError)
+    XCTAssertTrue(live.isNotLoaded)
+  }
+
+  /// A page taking the keyboard focus writes `focusedOn` only when it changes; the sidebar's "keep the active page in
+  /// view" still hears every one (`pageFocusCount`), as when each wrote `focusedOn`.
+  func testAPageTakingTheFocusWritesFocusedOnOnlyWhenItChanges() {
+    let tab = openTab("https://a.com/")
+    let side = actions.createTab(in: ws, url: URL(string: "https://b.com")!, switchToTab: true, displayInSideView: true)!
+    runtime.ensureBrowser(for: side)
+    let live = ws.liveState
+    live.focusedOn = .primary
+    XCTAssertFalse(invalidates({ live.focusedOn }) { mock(tab).focusChanged(true) }, "the focused pane again")
+    XCTAssertTrue(invalidates({ live.pageFocusCount }) { mock(tab).focusChanged(true) }, "the sidebar still hears it")
+    XCTAssertTrue(invalidates({ live.focusedOn }) { mock(side).focusChanged(true) }, "the other pane")
+    XCTAssertEqual(live.focusedOn, .secondary)
+    let count = live.pageFocusCount
+    mock(side).focusChanged(false)
+    XCTAssertEqual(live.pageFocusCount, count, "losing the focus isn't taking it")
+    mock(tab).focusChanged(true)
+    XCTAssertEqual(live.focusedOn, .primary)
+    XCTAssertEqual(live.pageFocusCount, count + 1)
+  }
+
+  /// A favicon, its accent, a find result and a new document's media marks are written only when they change.
+  func testRepeatedEngineReportsWriteNothingNew() {
+    let tab = openTab("https://a.com/")
+    let browser = mock(tab)
+    let live = tab.liveState
+    live.faviconImage = nil
+    live.faviconAccentColor = nil
+    XCTAssertFalse(invalidates({ (live.faviconImage, live.faviconAccentColor) }) {
+      browser.delegate?.browser(browser, didUpdateFavicon: nil)
+    }, "no icon, reported again")
+    let image = MockPage.favicon(for: URL(string: "https://a.com/")!)
+    XCTAssertTrue(invalidates({ live.faviconImage }) { browser.delegate?.browser(browser, didUpdateFavicon: image) }, "a new icon")
+    XCTAssertTrue(live.faviconImage === image)
+    live.faviconAccentColor = RGBA(r: 0, g: 0, b: 1)
+    XCTAssertTrue(invalidates({ live.faviconAccentColor }) { browser.delegate?.browser(browser, didUpdateFavicon: nil) },
+                  "an accent to clear: cleared as before")
+    XCTAssertNil(live.faviconImage)
+    XCTAssertNil(live.faviconAccentColor)
+
+    let result = FindResult(matchCount: 3, activeMatchOrdinal: 1, isFinal: true)
+    browser.delegate?.browser(browser, findResult: result)
+    XCTAssertEqual(live.findResult, result)
+    XCTAssertFalse(invalidates({ live.findResult }) { browser.delegate?.browser(browser, findResult: result) }, "the same result")
+    let next = FindResult(matchCount: 3, activeMatchOrdinal: 2, isFinal: true)
+    XCTAssertTrue(invalidates({ live.findResult }) { browser.delegate?.browser(browser, findResult: next) })
+
+    live.mediaDismissed = false
+    live.mediaPausedAt = nil
+    XCTAssertFalse(invalidates({ (live.mediaDismissed, live.mediaPausedAt) }) { browser.delegate?.browserDidStartMainDocument(browser) },
+                   "nothing to clear on a new document")
+    live.mediaDismissed = true
+    live.mediaPausedAt = Date()
+    browser.delegate?.browserDidStartMainDocument(browser)
+    XCTAssertFalse(live.mediaDismissed, "cleared as before")
+    XCTAssertNil(live.mediaPausedAt)
   }
 
   func testBackOnOpenedTabReturnsToOpener() async {

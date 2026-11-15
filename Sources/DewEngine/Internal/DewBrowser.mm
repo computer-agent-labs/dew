@@ -3409,6 +3409,11 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)onLoadingProgress:(double)progress {
+  // Reported only when it changed (as every other field is): a report of the same value is nothing new for the delegate,
+  // which runs its whole state update for each (`TabRuntime.apply`). The value that ends a load is 1 (`onLoadingState`).
+  if (_progress == progress) {
+    return;
+  }
   _progress = progress;
   [self notify:DewStateFieldLoading];
 }
