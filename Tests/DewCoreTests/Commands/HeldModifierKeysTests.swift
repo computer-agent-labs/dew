@@ -2,7 +2,7 @@ import CoreGraphics
 import XCTest
 @testable import DewCore
 
-/// The runner's check for a modifier key a failed test left held (`E2ERunner.releaseHeldModifiers`).
+/// The runner's check for a modifier key a failed test left held (`E2EHeldModifiers.releaseLeftovers`).
 final class HeldModifierKeysTests: XCTestCase {
   func testNothingHeldInAnIdleFlagsWord() {
     // What an idle Mac reports: only the non-coalesced bit.

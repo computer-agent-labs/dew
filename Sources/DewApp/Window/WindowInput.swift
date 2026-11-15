@@ -259,8 +259,8 @@ enum WindowInput {
     let mods = modifiers.intersection([.command, .shift, .option, .control])
     var current: NSEvent.ModifierFlags = []
     var keyIsDown = false
-    // Every way out lets go of what went down: the key, then the modifiers (a cancelled or timed-out test included:
-    // `settle` returns at once when cancelled, so the release comes early rather than never).
+    // Any way out lets go of what went down: the key, then the modifiers. Today nothing here throws and a cancelled
+    // `settle` returns at once, so the normal path does it; this keeps it so if a step here ever throws or returns early.
     defer {
       if keyIsDown, let e = keyEvent(.keyUp, key: key, modifiers: modifiers, in: window) { dispatch(e, via: via) }
       for (flag, code) in modifierKeyCodes.reversed() where current.contains(flag) {

@@ -123,7 +123,8 @@ final class E2ERunner {
         } else {
           r = await runTest(test, suite: suite, suiteCtx: suiteCtx)
         }
-        // Whatever the test's end (passed, failed, timed out, cancelled), no key or button it left down reaches the next.
+        // Whatever the test's end (passed, failed, timed out, cancelled), no key or button it or its cleanups left down
+        // reaches the next.
         r.log += await E2EHeldModifiers.releaseLeftovers(after: "\(suite.name)/\(test.name)", outputDirectory: outputDirectory).map { "⚠︎ \($0)" }
         results.append(r)
         if E2EPrivacy.enabled {
@@ -188,6 +189,8 @@ final class E2ERunner {
     })
     let outcomeAtMs = ctx.bodyEndedMs ?? ctx.elapsedMs
     e2eSignposter.endInterval("test", signpost)
+    // Before the cleanups too: they click and press keys, which a key the body left held would turn into ⌘-clicks.
+    for line in await E2EHeldModifiers.releaseLeftovers(after: "\(suite.name)/\(test.name)", outputDirectory: outputDirectory) { ctx.log("⚠︎ \(line)") }
     let cleanupOutcome = await withTimeout(30, { await ctx.runCleanups() })
     if lostClicks > lostBefore { ctx.metric("input.lost_clicks", Double(lostClicks - lostBefore), unit: "count") }
     let ghostKeys = environment.ghostKeyEvents.count - ghostBefore

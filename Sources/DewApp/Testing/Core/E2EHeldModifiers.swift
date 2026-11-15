@@ -31,16 +31,17 @@ enum E2EHeldModifiers {
     if !inApp.isEmpty {
       lines.append("modifier key left held after \(test): \(symbols(inApp)) in the app (a flagsChanged down with no up); let go")
     }
+    // Posted events are handled on a later run-loop pass: let them land before the next step.
+    if drags > 0 || !inApp.isEmpty { await WindowInput.settle() }
 
     let before = systemFlags()
     let held = HeldModifierKeys.held(in: before.hid.union(before.session))
     if !held.isEmpty {
       let words = "\(HeldModifierKeys.symbols(held)) for the whole Mac (hid 0x\(String(before.hid.rawValue, radix: 16)), "
         + "session 0x\(String(before.session.rawValue, radix: 16)))"
-      // In background mode someone may be using the Mac: a modifier pressed in the last few seconds can be theirs.
-      let quiet = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: .flagsChanged)
-      if E2EBackground.enabled && quiet < 3 {
-        lines.append("modifier key left held after \(test): \(words); not let go (background run, a key changed \(String(format: "%.1f", quiet)) s ago, may be the person's)")
+      // A background run's input stays in the app, so a key held for the whole Mac there is the person's: never let it go.
+      if E2EBackground.enabled {
+        lines.append("modifier key left held after \(test): \(words); not let go (background run: it's the person's)")
       } else {
         postRelease(from: before.hid.union(before.session))
         var after = heldNow()
