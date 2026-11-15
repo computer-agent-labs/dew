@@ -506,6 +506,11 @@ final class AppState {
   /// its lane.
   static let switchSyncSameTurn = ProcessInfo.processInfo.environment["DEW_SWITCH_SYNC_SAME_TURN"] == "1" || sidePaneDebounces
 
+  /// `DEW_TOASTS_IN_ROOT=1` (read once): the main window's toast stack is drawn in the root view as before, not in its
+  /// own layer (`ToastLayerHost`), and a download's toast takes every progress tick, not at most 4 a second (perf
+  /// comparison). Also on with `DEW_SWITCH_SYNC_SAME_TURN=1` or `DEW_SIDE_PAGE_DEBOUNCE=1`.
+  static let toastsInRoot = ProcessInfo.processInfo.environment["DEW_TOASTS_IN_ROOT"] == "1" || switchSyncSameTurn
+
   /// A workspace switch showed its pages in its turn; hiding the pages left behind waits for the window's commit
   /// (`finishSwitchAfterCommit`). Every engine sync until then only shows.
   @ObservationIgnored private var switchFinishPending = false

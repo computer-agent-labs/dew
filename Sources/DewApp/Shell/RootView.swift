@@ -55,10 +55,16 @@ struct RootView: View {
           // Modals sit below the top bar strip's laid-out height whether or not the URL row shows.
           commands.modalLayer(windowSize: proxy.size, topBarHeight: geo.topBar.maxY)
         }
-        ToastStackView()
-          .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
-          .opacity(app.isKeyWindow ? 1 : 0)
-          .allowsHitTesting(true)
+        // The toast stack is drawn in a layer of its own, so a toast posted, dismissed or updated (a download's progress)
+        // doesn't lay out the whole shell (`ToastLayerHost`); it fades with the window's key state on the same curve.
+        if AppState.toastsInRoot {
+          ToastStackView()
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
+            .opacity(app.isKeyWindow ? 1 : 0)
+            .allowsHitTesting(true)
+        } else {
+          ToastLayerHost(app: app, windowSize: proxy.size)
+        }
         if !app.isKeyWindow {
           Color(white: 0.37).opacity(0.12).allowsHitTesting(false)
         }

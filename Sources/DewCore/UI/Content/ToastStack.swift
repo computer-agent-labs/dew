@@ -46,6 +46,7 @@ public struct ToastStack<Item: Identifiable, Card: View>: View {
         Spacer(minLength: 0)
         if showsClearAll {
           ToastClearAllButton(glass: glass, action: onClearAll)
+            .toastHitArea()
             .transition(.opacity)
         }
       }
@@ -54,6 +55,7 @@ public struct ToastStack<Item: Identifiable, Card: View>: View {
           let position = ToastStackLayout.position(index: index, count: items.count)
           let scale = ToastStackLayout.scale(position: position, hovered: hovered)
           card(item)
+            .toastHitArea()
             .mask {
               ToastPeekMask(peek: ToastStackLayout.peekAmount(position: position) + Metrics.tabRowCornerRadius, room: Self.glassShadowRoom,
                             revealed: glass && position > 0 && !hovered ? 0 : 1)
@@ -147,6 +149,31 @@ public struct ToastDepthStack: Layout {
       y += max(0, height + ToastStackLayout.bottomPadding(index: index, count: heights.count, hovered: hovered, height: height))
     }
     return (tops, y)
+  }
+}
+
+/// Where a toast stack takes clicks and hover: each card's and the "Clear all" capsule's frame, in the
+/// `ToastHitArea.coordinateSpace` of the layer the stack is drawn in. In a hosting view of its own (the main window's
+/// toast layer, `ToastHostingView`), SwiftUI's hosting view would take every click over the whole window; it takes only
+/// those inside these frames, as the root's hit test did (the stack's spacer and margins have no content shape).
+public enum ToastHitArea {
+  public static let coordinateSpace = "dew.toastLayer"
+
+  public struct Key: PreferenceKey {
+    public static let defaultValue: [CGRect] = []
+    public static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) { value.append(contentsOf: nextValue()) }
+  }
+}
+
+extension View {
+  /// Reports this view's frame as part of the toast stack's hit area (`ToastHitArea`). Measured inside the card's
+  /// scale, so an older card's smaller size counts.
+  func toastHitArea() -> some View {
+    background {
+      GeometryReader { proxy in
+        Color.clear.preference(key: ToastHitArea.Key.self, value: [proxy.frame(in: .named(ToastHitArea.coordinateSpace))])
+      }
+    }
   }
 }
 

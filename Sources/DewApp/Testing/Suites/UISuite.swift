@@ -1124,6 +1124,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The Undo pill takes a click anywhere (UIToastUndoTests.swift)
       addToastUndoTests(s)
 
+      // MARK: Toasts drawn in their own layer; a download's toast at most 4 updates a second (UIToastLayerTests.swift)
+      addToastLayerTests(s)
+
       // MARK: macOS puts the one-time code bubble under the caret (UIAutofillAnchorTests.swift)
       addAutofillAnchorTests(s)
 
