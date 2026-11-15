@@ -488,6 +488,8 @@ enum TwinGeneralPreferences {
       .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(key) }, set: { ctx.setBoolPreference(key, $0) })
     }
     let ruleState = TwinLinkRulesState()
+    // Kept across the page's builds (`customIsLive`): a switch flipped elsewhere refreshes the rows in place, so it slides.
+    let rulesRow = TwinKeptSettingsRow(), appsRow = TwinKeptSettingsRow()
     weak var page: TwinSettingsPage?
     let built = TwinSettingsPage(app: app, id: "pagesAndLinks") {
       let status = ctx.defaultBrowserStatus
@@ -514,10 +516,17 @@ enum TwinGeneralPreferences {
                                       unavailable: !routes))
       }
       // `LinkRulesSection` (greyed while links from other apps skip Dew) and `AppsOpenedWithoutAskingRows`.
-      let rules = TwinLinkRulesView(app: app, context: ctx, state: ruleState)
-      links.append(TwinSettings.Row(title: "Always open in", custom: { width in (rules, rules.height(width: width)) }, unavailable: !routes))
-      let apps = TwinAppsOpenedWithoutAskingView(context: ctx) { page?.reload() }
-      links.append(TwinSettings.Row(title: "Apps that open without asking", custom: { width in (apps, apps.height(width: width)) }))
+      // Each made again only when what it shows changed (what it reads as it's made).
+      let rulesKey = LinkRulesKey(workspaces: ctx.workspaces, archived: ctx.archivedWorkspaces, rules: ctx.linkRules,
+                                  current: ctx.currentWorkspaceID)
+      let rules = rulesRow.show(rulesKey) { TwinLinkRulesView(app: app, context: ctx, state: ruleState) } height: { $0.height(width: $1) }
+      links.append(TwinSettings.Row(title: "Always open in", custom: { width in (rules, rules.height(width: width)) }, customIsLive: true,
+                                    unavailable: !routes))
+      let apps = appsRow.show(ctx.appsOpenedWithoutAsking) {
+        TwinAppsOpenedWithoutAskingView(context: ctx) { page?.reload() }
+      } height: { $0.height(width: $1) }
+      links.append(TwinSettings.Row(title: "Apps that open without asking", custom: { width in (apps, apps.height(width: width)) },
+                                    customIsLive: true))
       var groups = [
         TwinSettings.Group(title: "Links from other apps", footer: nil, rows: links),
         TwinSettings.Group(title: "Hover and peek", footer: nil, rows: [
@@ -555,6 +564,50 @@ enum TwinGeneralPreferences {
   /// The setup's order (Magic first), then Custom.
   enum ThemeLooks {
     static let looks: [ColorSchemeSetting] = [.magic, .light, .dark, .system, .custom]
+  }
+}
+
+/// What Pages & Links' "Always open in" reads as it's made (`TwinLinkRulesView`): its rules, the workspaces they can name,
+/// the archived ones (a paused rule), the current one (the add row's pick).
+private struct LinkRulesKey: Equatable {
+  var workspaces: [WorkspaceSummary]
+  var archived: [WorkspaceSummary]
+  var rules: [LinkRule]
+  var current: UUID?
+}
+
+/// A hand-made Settings row kept across its page's builds (`TwinSettings.Row.customIsLive`), as SwiftUI keeps a row's view
+/// while its body runs again: it holds the row's view and makes it again only when `key` (what that view reads as it's
+/// made) changed. So a switch flipped elsewhere on the page refreshes the rows in place and slides, and the row
+/// itself still follows what it shows.
+@MainActor
+final class TwinKeptSettingsRow: NSView {
+  private var content: NSView?
+  private var sameKey: (Any) -> Bool = { _ in false }
+  private var measure: (CGFloat) -> CGFloat = { _ in 0 }
+
+  /// The row with its view for `key`: the one it holds while `key` is the same, else a new one from `make`.
+  func show<Key: Equatable, Content: NSView>(_ key: Key, make: () -> Content,
+                                             height: @escaping (Content, CGFloat) -> CGFloat) -> TwinKeptSettingsRow {
+    if content == nil || !sameKey(key) {
+      sameKey = { ($0 as? Key) == key }
+      content?.removeFromSuperview()
+      let made = make()
+      addSubview(made)
+      content = made
+      measure = { [weak made] width in made.map { height($0, width) } ?? 0 }
+      needsLayout = true
+    }
+    return self
+  }
+
+  func height(width: CGFloat) -> CGFloat { measure(width) }
+
+  override var isFlipped: Bool { true }
+
+  override func layout() {
+    super.layout()
+    content?.frame = bounds
   }
 }
 
