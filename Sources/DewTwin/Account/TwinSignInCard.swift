@@ -68,6 +68,10 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     email.field.setAccessibilityIdentifier("signin.email")
     code.field.setAccessibilityIdentifier("signin.code")
     name.field.setAccessibilityIdentifier("signin.name")
+    // The wells' E2E frames (`SignInFieldRow`'s `fieldID`, on the well round the field).
+    E2EViewFramesTwin.tag(email, "signin.email")
+    E2EViewFramesTwin.tag(code, "signin.code")
+    E2EViewFramesTwin.tag(name, "signin.name")
     registerForDraggedTypes([.URL, .string])
     if case .failed = account?.signInStep { account?.resetSignIn() }
     observation = TwinObservation(read: { [weak self] in
@@ -210,8 +214,12 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     } else {
       switch account.signInStep {
       case .working: status = TwinTextRow("Signing in…", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
-      case .failed(let message): status = TwinTextRow("⚠︎ \(message)", font: .systemFont(ofSize: 12.5), color: .alert)
-      default: status = account.signedOutReason.map { TwinTextRow($0, font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor) }
+      case .failed(let message):
+        status = TwinTextRow("⚠︎ \(message)", font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }
+      default:
+        status = account.signedOutReason.map {
+          TwinTextRow($0, font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor).with { E2EViewFramesTwin.tag($0, "signin.reason") }
+        }
       }
     }
     if let status { rows.append(.init(status, 14, overlay: true)) }
@@ -243,9 +251,10 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     if account.isSubmittingCode {
       rows.append(.init(TwinTextRow("Signing in…", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor), 8))
     } else if let error = account.codeError {
-      rows.append(.init(TwinTextRow("⚠︎ \(error)", font: .systemFont(ofSize: 12.5), color: .alert), 8))
+      rows.append(.init(TwinTextRow("⚠︎ \(error)", font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }, 8))
     } else if account.codeResent {
-      rows.append(.init(TwinTextRow("We sent a new code.", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor), 8))
+      rows.append(.init(TwinTextRow("We sent a new code.", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor)
+        .with { E2EViewFramesTwin.tag($0, "signin.codeResent") }, 8))
     }
     let mail = TwinSignInButton(kind: .secondary, title: "Open Mail", symbol: "envelope.fill") {
       guard let mailApp = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "mailto:")!) else { return }
@@ -305,7 +314,7 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     if account.isSavingName {
       rows.append(.init(TwinTextRow("Saving…", font: .systemFont(ofSize: 12.5), color: .secondaryLabelColor), 8))
     } else if let error = account.nameError {
-      rows.append(.init(TwinTextRow("⚠︎ \(error)", font: .systemFont(ofSize: 12.5), color: .alert), 8))
+      rows.append(.init(TwinTextRow("⚠︎ \(error)", font: .systemFont(ofSize: 12.5), color: .alert).with { E2EViewFramesTwin.tag($0, "signin.error") }, 8))
     }
     let skip = TwinSignInLink(title: "Skip") { [weak self] in
       account.skipName()
