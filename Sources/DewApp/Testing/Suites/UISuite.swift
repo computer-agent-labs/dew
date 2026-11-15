@@ -1167,6 +1167,8 @@ final class UISuites: E2ESuiteProvider {
       addAppletsTests(s)
       // MARK: More windows on one session (UIWindowsTests.swift)
       addWindowsTests(s)
+      // MARK: A window takes its frame before its content is laid out (UILaunchFrameTests.swift)
+      addLaunchFrameTests(s)
       // MARK: A Dock click keeps the window that was in front (UIDockReopenTests.swift)
       addDockReopenTests(s)
       // MARK: A closed window's pages are freed, with their processes (UIClosedWindowMemoryTests.swift)

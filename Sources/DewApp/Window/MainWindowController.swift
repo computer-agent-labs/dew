@@ -73,13 +73,30 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       .sidebarAnimationPolicy(app)
     let hosting = RootHostingView(rootView: root)
     hosting.sizingOptions = []
-    window.contentView = hosting
+    // The window takes its frame first and its content after, so the root's first layout is at the frame it opens at
+    // (launch split 2026-11-15: set first, the content was laid out at 1440×900 and again at the saved frame).
+    let contentFirst = MainWindowController.launchFrameOld
+    if contentFirst { window.contentView = hosting }
     super.init(window: window)
     window.delegate = self
     app.window = window
-    restoreFrame(frame ?? app.defaults.string(forKey: Self.frameKey).map(NSRectFromString))
+    let saved = frame ?? app.defaults.string(forKey: Self.frameKey).map(NSRectFromString)
+    restoreFrame(saved)
+    launchFrame = (saved, window.frame)
+    if !contentFirst { window.contentView = hosting }
     followSignInGate()
   }
+
+  /// The content view first, then the saved frame, as before (`DEW_LAUNCH_FRAME_OLD=1`, read once; measuring arms and
+  /// the E2E A/B).
+  static let launchFrameOld: Bool = {
+    let env = ProcessInfo.processInfo.environment["DEW_LAUNCH_FRAME_OLD"]?.lowercased()
+    return env == "1" || env == "true" || env == "yes"
+  }()
+
+  /// The frame `init` was given or read from `frameKey` (nil: none, the main screen's), and the one the window took
+  /// (fitted to a screen) (E2E).
+  private(set) var launchFrame: (saved: NSRect?, frame: NSRect) = (nil, .zero)
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -612,6 +629,23 @@ final class MainWindow: NSWindow {
     return super.responds(to: aSelector)
   }
   override var canBecomeKey: Bool { true }
+
+  /// The root's layout passes before the window first came on screen, with the size each ran at and its time (E2E: one
+  /// pass, at the frame it opens at; `MainWindowController.init`). Nothing is added once it has been ordered in.
+  private(set) var rootLayoutsBeforeShow: [(size: CGSize, ms: Double)] = []
+  private var orderedIn = false
+
+  func noteRootLayoutBeforeShow(size: CGSize, ms: Double) {
+    guard !orderedIn else { return }
+    if isVisible { orderedIn = true; return }
+    rootLayoutsBeforeShow.append((size, ms))
+  }
+
+  override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+    if place != .out { orderedIn = true }
+    super.order(place, relativeTo: otherWin)
+  }
+
   /// Held back while a mini-window from ⌥⌘N's bar comes forward (`MiniWindowRegistry.requestActivation(on:)`).
   var heldForMiniWindow = false
   override var canBecomeMain: Bool { !heldForMiniWindow }
@@ -638,11 +672,14 @@ final class RootHostingView<Content: View>: NSHostingView<Content> {
   override func layout() {
     let t0 = CACurrentMediaTime()
     super.layout()
+    let ms = (CACurrentMediaTime() - t0) * 1000
     SidebarCellCounters.rootLayouts += 1
-    SidebarCellCounters.rootLayoutMs += (CACurrentMediaTime() - t0) * 1000
-    SwitchCost.add("layout.root", ms: (CACurrentMediaTime() - t0) * 1000)
+    SidebarCellCounters.rootLayoutMs += ms
+    SwitchCost.add("layout.root", ms: ms)
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
-    (window as? MainWindow)?.noteShellLayout()
+    let main = window as? MainWindow
+    main?.noteRootLayoutBeforeShow(size: bounds.size, ms: ms)
+    main?.noteShellLayout()
   }
 
   /// While the shell moves, the answer SwiftUI last gave: AppKit asks on every frame (rebuilding the window's drag regions,
