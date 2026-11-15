@@ -44,6 +44,11 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
   private var confirmEnabled = false
   /// Esc while the card is in its window: the step's `.keyboardShortcut(.cancelAction)` button.
   private var escMonitor: Any?
+  /// The window's corner radius and Apple's sign-in page, as last read (layout reads these, not the `@Observable`
+  /// layout state and providers).
+  private var cornerRadius: CGFloat = 0
+  private var shownAppleWebView: NSView?
+  private var cornerObservation: TwinObservation?
 
   private var backend: DewBackend? { app.commandSystem?.env.backend }
   private var account: DewAccount? { backend?.account }
@@ -104,7 +109,16 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     introScope = nil
     if let escMonitor { NSEvent.removeMonitor(escMonitor) }
     escMonitor = nil
+    cornerObservation?.cancel()
+    cornerObservation = nil
     guard window != nil else { return }
+    cornerRadius = app.layout.windowCornerRadius
+    needsLayout = true
+    cornerObservation = TwinObservation(value: { [weak self] in self?.app.layout.windowCornerRadius ?? 0 }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.cornerRadius = self.app.layout.windowCornerRadius
+      self.needsLayout = true
+    })
     // Esc anywhere in the window, not only from a field's editor (the link step has no field): "Use a different email",
     // the link's Cancel, the name's Skip (each `.keyboardShortcut(.cancelAction)`).
     escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -170,6 +184,10 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
   private var working: Bool { account?.signInStep == .working || providers.isWorking }
 
   private func rebuild() {
+    if shownAppleWebView !== providers.appleWebView {
+      shownAppleWebView = providers.appleWebView
+      needsLayout = true
+    }
     guard let account else {
       setColumn(key: "none", TwinSignInColumn(rows: [.init(TwinTextRow("Dew isn't available in this build.", font: .systemFont(ofSize: 14),
                                                                           color: .secondaryLabelColor), 0)]))
@@ -490,9 +508,9 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
 
   override func layout() {
     super.layout()
-    glass.cornerRadius = app.layout.windowCornerRadius
+    glass.cornerRadius = cornerRadius
     glass.frame = bounds
-    layer?.cornerRadius = app.layout.windowCornerRadius
+    layer?.cornerRadius = cornerRadius
     welcomeButton.frame = TwinSignInWelcomeButton.frame(in: bounds)
     welcomeReady.frame = bounds
     let columnX: CGFloat = 34
@@ -510,7 +528,7 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     let slot = CGRect(x: slotX, y: 20, width: max(0, bounds.width - slotX - 20), height: max(0, bounds.height - 40))
     // The app picture's window keeps its shape, fitted and centred in the slot (it does that itself).
     preview.frame = slot
-    if let webView = providers.appleWebView {
+    if let webView = shownAppleWebView {
       if applePage?.webView !== webView {
         applePage?.removeFromSuperview()
         let page = ApplePage(webView: webView)
@@ -677,6 +695,31 @@ final class TwinSignInLogo: NSView {
   private let name = TwinIntroLetters()
   private var reveal = TwinSignInCardReveal.shown
   private var nameMask: TwinStillGradientLayer?
+  /// The app icon picked and whether the Mac is dark, as last read (`AppIconController` is `@Observable`: the logo
+  /// follows the App icon pick, and layout reads only these).
+  private struct Icon: Equatable {
+    var choice: String
+    var macDark: Bool
+  }
+  private var icon = Icon(choice: "dew", macDark: false)
+  private var iconObservation: TwinObservation?
+
+  private static func readIcon() -> Icon {
+    Icon(choice: AppIconController.shared.choice.rawValue, macDark: AppIconController.shared.macDark)
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    iconObservation?.cancel()
+    iconObservation = nil
+    guard window != nil else { return }
+    icon = Self.readIcon()
+    needsLayout = true
+    iconObservation = TwinObservation(value: { Self.readIcon() }, changed: { [weak self] _ in
+      self?.icon = Self.readIcon()
+      self?.needsLayout = true
+    })
+  }
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -720,11 +763,10 @@ final class TwinSignInLogo: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
-    let icons = AppIconController.shared
-    let choice = icons.choice.rawValue
+    let choice = icon.choice
     if let image = DewImage.nsImage(named: choice == "dew" ? "logo_icon" : "logo_icon_\(choice)") {
       var cg: CGImage?
-      NSAppearance(named: icons.macDark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
+      NSAppearance(named: icon.macDark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
         cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
       }
       tile.contents = cg
