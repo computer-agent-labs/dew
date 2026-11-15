@@ -1819,6 +1819,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
       Self.keyboardLayoutTests(s)
       Self.inlineMenuTests(s)
       Self.commandBarFieldTests(s)
+      Self.commandBarKeptCardTests(s)
       Self.commandBarDogfoodTests(s)
 
       // Visual evidence for the command bar itself: backdrop over a live page, rows, favicons, the Magic accent of the
