@@ -32,6 +32,8 @@ final class TwinWideDialog: NSView {
   private let iconColor: NSColor?
   /// `ModalDialogPageContent(horizontalFlipIcon:)`: the icon mirrored.
   private let iconFlipped: Bool
+  /// The text as given (markdown), drawn again in the accent as the palette changes.
+  private let rawText: String
   /// The palette's colours as last read, and the icon drawn from them (`layout()` only places it).
   private var colors: TwinPaletteColors
   private var paletteObservation: TwinObservation?
@@ -46,6 +48,7 @@ final class TwinWideDialog: NSView {
     self.iconSpec = iconSpec
     self.iconColor = iconColor
     self.iconFlipped = iconFlipped
+    rawText = text ?? ""
     colors = TwinPaletteColors(app.palette)
     specs = buttons
     super.init(frame: .zero)
@@ -62,8 +65,14 @@ final class TwinWideDialog: NSView {
     self.text.font = .systemFont(ofSize: 13)
     self.text.textColor = .secondaryLabelColor
     self.text.alignment = .left
-    self.text.attributedStringValue = Self.leading(TwinPromptCard.markdown(text ?? ""))
+    self.text.attributedStringValue = Self.leading(TwinPromptCard.markdown(rawText, link: colors.accent))
     for view in [self.title, self.text] { view.isSelectable = false; addSubview(view) }
+    // A link in the text (`Text(LocalizedStringKey(_))`: the tint, no underline) opens when clicked, as on the skinny
+    // card: the field takes clicks then.
+    if rawText.contains("](") {
+      self.text.isSelectable = true
+      self.text.allowsEditingTextAttributes = true
+    }
     if let content { addSubview(content) }
     self.buttons = buttons.map { spec in
       let button = TwinPromptCard.ActionButton(app: app, spec: spec)
@@ -80,7 +89,11 @@ final class TwinWideDialog: NSView {
     setAccessibilityRole(.group)
     paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
       guard let self else { return }
+      let linkChanged = self.colors.accent != colors.accent
       self.colors = colors
+      if linkChanged, self.rawText.contains("](") {
+        self.text.attributedStringValue = Self.leading(TwinPromptCard.markdown(self.rawText, link: colors.accent))
+      }
       self.drawIcon()
     }
     drawIcon()
