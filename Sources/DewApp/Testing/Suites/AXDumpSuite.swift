@@ -552,6 +552,14 @@ enum AXDumpWalker {
     .enabled: ("accessibilityEnabled", "isAccessibilityEnabled"),
     .children: ("accessibilityChildren", "accessibilityChildren"),
   ]
+  /// The standard actions and their modern performers (the three every element has are left out, as `commonActions`).
+  static let modernActions: [(name: String, performer: String)] = [
+    ("AXPress", "accessibilityPerformPress"), ("AXIncrement", "accessibilityPerformIncrement"),
+    ("AXDecrement", "accessibilityPerformDecrement"), ("AXConfirm", "accessibilityPerformConfirm"),
+    ("AXCancel", "accessibilityPerformCancel"), ("AXShowMenu", "accessibilityPerformShowMenu"),
+    ("AXRaise", "accessibilityPerformRaise"), ("AXPick", "accessibilityPerformPick"),
+    ("AXDelete", "accessibilityPerformDelete"),
+  ]
 
   /// The visible windows through the NSAccessibility protocol, `main` first (engine-owned windows left out).
   static func nsWindows(main: NSWindow, names: AXDumpNormalizer) -> AXDumpResult {
@@ -601,6 +609,9 @@ enum AXDumpWalker {
     if let f = screen { node.frame = CGRect(x: f.minX - window.minX, y: window.maxY - f.maxY, width: f.width, height: f.height) }
     if e.responds(to: legacyActions) {
       node.actions = e.accessibilityActionNames().map(\.rawValue).filter { !commonActions.contains($0) }.sorted()
+    } else {
+      // A modern-only element's actions are the performers it has, as the accessibility server lists them.
+      node.actions = modernActions.filter { e.responds(to: NSSelectorFromString($0.performer)) }.map(\.name).sorted()
     }
     let kids = (ns(e, .children) as? [Any])?.compactMap { $0 as? NSObject } ?? []
     if kids.isEmpty { return node }
