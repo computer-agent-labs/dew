@@ -19,6 +19,13 @@ final class TwinPreferences: NSView {
   private let title = TwinLabel(labelWithString: "Dew Settings")
   private var tabs: [Tab] = []
   private var page: NSView?
+  /// The tabs' accent and whether there's a tweak, read through `tabsObservation` (layout reads only what it stored).
+  private var tabsObservation: TwinObservation?
+
+  private struct TabsState: Equatable {
+    var accent: NSColor
+    var hasTweaks: Bool
+  }
 
   static let pageHeight = SettingsMetrics.pageHeight
 
@@ -42,14 +49,40 @@ final class TwinPreferences: NSView {
     addSubview(close)
     title.font = .systemFont(ofSize: 15, weight: .semibold)
     addSubview(title)
-    for category in PreferencesCategory.allCases where isAvailable(category) {
+    setAccessibilityIdentifier("preferences")
+    let initial = tabsState()
+    makeTabs(accent: initial.accent)
+    // The chosen tab's accent follows the theme (a look picked in General › Theme), and the Tweaks tab comes and goes
+    // with the tweaks (SwiftUI's body re-reading `isAvailable`).
+    tabsObservation = TwinObservation(value: { [weak self] in self?.tabsState() ?? TabsState(accent: .clear, hasTweaks: false) },
+                                      changed: { [weak self] _ in self?.tabsChanged() })
+    showPage()
+  }
+
+  private func tabsState() -> TabsState {
+    TabsState(accent: app.palette.accent, hasTweaks: env.context.tweakLibrary?.tweaks.isEmpty == false)
+  }
+
+  private func makeTabs(accent: NSColor) {
+    for tab in tabs { tab.removeFromSuperview() }
+    tabs = PreferencesCategory.allCases.filter(isAvailable).map { category in
       let tab = Tab(app: app, category: category)
+      tab.accent = accent
+      tab.isSelected = category.isSameTab(as: selected)
       tab.action = { [weak self] in self?.select(category) }
       addSubview(tab)
-      tabs.append(tab)
+      return tab
     }
-    setAccessibilityIdentifier("preferences")
-    showPage()
+    needsLayout = true
+  }
+
+  private func tabsChanged() {
+    let state = tabsState()
+    if tabs.map(\.category) != PreferencesCategory.allCases.filter(isAvailable) {
+      makeTabs(accent: state.accent)
+    } else {
+      for tab in tabs { tab.accent = state.accent }
+    }
   }
 
   @available(*, unavailable)
@@ -81,7 +114,10 @@ final class TwinPreferences: NSView {
   }
 
   private func select(_ category: PreferencesCategory) {
+    let left = selected
     selected = category
+    // Leaving Tweaks with no tweak left takes its tab away.
+    if left == .tweaks, category != .tweaks, !isAvailable(.tweaks) { makeTabs(accent: tabsState().accent) }
     showPage()
   }
 
@@ -174,6 +210,8 @@ final class TwinPreferences: NSView {
     let category: PreferencesCategory
     var action: (() -> Void)?
     var isSelected = false { didSet { needsLayout = true } }
+    /// The theme's accent, as the sheet last read it (layout reads this, not the palette).
+    var accent: NSColor = .controlAccentColor { didSet { if accent != oldValue { needsLayout = true } } }
     private let app: AppState
     private let glyph = TwinStillLayer()
     private let name = TwinLabel(labelWithString: "")
@@ -209,7 +247,6 @@ final class TwinPreferences: NSView {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      let accent = app.palette.accent
       let color = isSelected ? accent : NSColor.labelColor.opacity(0.75)
       layer?.backgroundColor = accent.opacity(isSelected ? 0.1 : (hovering ? 0.05 : 0)).cgColor(in: appearance)
       if let drawn = TwinIconGlyph.draw(category.icon, .init(color: color, fontSize: 19, weight: .medium, size: 26, height: 26), cache: nil, offline: true,
@@ -322,7 +359,8 @@ enum TwinGeneralPreferences {
   static func page(env: CommandEnvironment, app: AppState, navigate: @escaping (PreferencesCategory) -> Void) -> NSView {
     let ctx = env.context
     let settings = env.settings
-    return TwinSettingsPage(app: app, id: "general") {
+    weak var page: TwinSettingsPage?
+    let built = TwinSettingsPage(app: app, id: "general") {
       let status = ctx.defaultBrowserStatus
       let folder = ctx.downloadsFolder
       let engines = SearchEngine.allCases.filter(\.usableAsInitialDefault)
@@ -330,7 +368,11 @@ enum TwinGeneralPreferences {
         TwinSettings.Group(title: "Basics", footer: nil, rows: [
           TwinSettings.Row(title: "Default browser", subtitle: status.isDew ? "Dew is your default browser." : "Links from other apps open in another browser.",
                            control: status.isDew ? .none : .button(title: "Set as default", prominent: false, id: "setDefault") {
-                             Task { @MainActor in _ = await ctx.makeDefaultBrowser() }
+                             // Once macOS's prompt is answered, the row reads the status again (`status = ctx.defaultBrowserStatus`).
+                             Task { @MainActor in
+                               _ = await ctx.makeDefaultBrowser()
+                               page?.reload()
+                             }
                            }),
           TwinSettings.Row(title: "Save downloads to", subtitle: nil, control: .picker(id: "advanced.downloadLocation",
             titles: [(folder ?? Preferences.defaultDownloadsFolder).lastPathComponent, "Other…", "Ask each time"],
@@ -399,6 +441,10 @@ enum TwinGeneralPreferences {
         ]),
       ]
     }
+    // Coming back from System Settings (or a link router's own) reads the default browser again.
+    built.reloadsOnActivation()
+    page = built
+    return built
   }
 
   /// Settings › Advanced (`AdvancedPreferencesView`): Performance (unloading pages, fading their icons, 120 FPS, hardware
@@ -474,7 +520,7 @@ enum TwinGeneralPreferences {
       links.append(TwinSettings.Row(title: "Always open in", custom: { width in (rules, rules.height(width: width)) }, unavailable: !routes))
       let apps = TwinAppsOpenedWithoutAskingView(context: ctx) { page?.reload() }
       links.append(TwinSettings.Row(title: "Apps that open without asking", custom: { width in (apps, apps.height(width: width)) }))
-      return [
+      var groups = [
         TwinSettings.Group(title: "Links from other apps", footer: nil, rows: links),
         TwinSettings.Group(title: "Hover and peek", footer: nil, rows: [
           TwinSettings.Row(title: "Show a link's address on hover", subtitle: "The address shows at the bottom of the page.",
@@ -485,6 +531,10 @@ enum TwinGeneralPreferences {
           TwinSettings.Row(title: "Peek links from locked pages", subtitle: "Links to other sites show over the locked page. ⌘-click opens them as a page.",
                            control: pref(.peekLockedPageLinks)),
         ]),
+      ]
+      // Only with Classic sidebar on: off, the Locked section keeps locked pages on top (`LockedSection`).
+      guard ctx.boolPreference(.classicSidebar) else { return groups }
+      groups.append(
         TwinSettings.Group(title: "Pages", footer: nil, rows: [
           TwinSettings.Row(title: "Keep locked pages on top", subtitle: "Locked pages stay at the top of their workspace.",
                            control: .toggle(id: "Auto-order locked pages", disabled: false, disabledValue: false,
@@ -495,8 +545,8 @@ enum TwinGeneralPreferences {
                                                 ctx.setBoolPreference(.orderedLockedTabList, false)
                                               }
                                             })),
-        ]),
-      ]
+        ]))
+      return groups
     }
     page = built
     return built
