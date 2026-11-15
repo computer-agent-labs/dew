@@ -24,7 +24,7 @@ final class TwinPageLinkPreview: NSView {
   let tab: BrowserTab
   /// The pill and its 6 pt margin (`.padding(6).e2eFrame("page.linkPreview")`).
   private let slot = NSView()
-  private let shadow = TwinCardShadow(style: .glassPanel)
+  private let pillShadow = TwinCardShadow(style: .glassPanel)
   private let glass: TwinPanelGlass
   private let content = FlippedContent()
   private let icon = NSImageView()
@@ -51,7 +51,7 @@ final class TwinPageLinkPreview: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     glass.cornerRadius = 6
-    addSubview(shadow)
+    addSubview(pillShadow)
     addSubview(glass)
     addSubview(content)
     addSubview(slot)
@@ -60,7 +60,7 @@ final class TwinPageLinkPreview: NSView {
     icon.layer?.masksToBounds = true
     content.addSubview(icon)
     setAccessibilityElement(false)
-    for view in [shadow, glass, content, slot] as [NSView] { view.isHidden = true }
+    for view in [pillShadow, glass, content, slot] as [NSView] { view.isHidden = true }
     observation = TwinObservation(value: { [weak self] () -> Shown? in self?.read() }, changed: { [weak self] _ in
       self?.refresh()
     })
@@ -90,7 +90,7 @@ final class TwinPageLinkPreview: NSView {
     defer { observation?.resync() }
     shown = now
     let visible = now != nil
-    for view in [shadow, glass, content, slot] as [NSView] { view.isHidden = !visible }
+    for view in [pillShadow, glass, content, slot] as [NSView] { view.isHidden = !visible }
     setAccessibilityIdentifier(visible ? "page.linkPreview" : nil)
     guard let now else {
       E2EViewFramesTwin.untag(slot)
@@ -150,8 +150,8 @@ final class TwinPageLinkPreview: NSView {
     slot.frame = pill.insetBy(dx: -6, dy: -6)
     glass.frame = pill
     content.frame = pill
-    shadow.frame = bounds
-    shadow.show([TwinCardShadow.Card(rect: pill, cornerRadius: 6, coverRadius: 6)], animation: nil)
+    pillShadow.frame = bounds
+    pillShadow.show([TwinCardShadow.Card(rect: pill, cornerRadius: 6, coverRadius: 6)], animation: nil)
     icon.frame = CGRect(x: 8, y: 8 + (rowHeight - 14) / 2, width: iconWidth, height: 14)
     var x = 8 + iconPart
     for (label, width) in zip(labels, widths) {
