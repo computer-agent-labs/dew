@@ -19,6 +19,16 @@ final class TwinShellModalLayer: NSView {
   private var shownModalID: String?
   private var observation: TwinObservation?
   private var geometry: ShellGeometry?
+  /// What `layout()` shows, as the observation last read it (the layer is laid out inside the root's
+  /// layout, so it reads no app state there).
+  private struct Shown {
+    var modal: ModalPresenter.Modal?
+    var isPeek = false
+    var peekFromSide = false
+    var isPageQuestion = false
+    var cardRadius: CGFloat = 0
+  }
+  private var shown = Shown()
 
   init(app: AppState) {
     self.app = app
@@ -29,10 +39,39 @@ final class TwinShellModalLayer: NSView {
       guard let self, let modal = self.app.modals.current else { return }
       Self.backdropTapped(modal, in: self.app.modals, app: self.app)
     }
-    observation = TwinObservation(read: { [weak self] in
-      _ = self?.app.modals.current
-      _ = self?.app.modals.stack.count
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+    // Value-compared: the modal (by its view key and, for a pop-up, its page's id), the stack, and what the layout needs of
+    // the app for it.
+    observation = TwinObservation(value: { [weak self] () -> TwinReads in
+      var r = TwinReads()
+      guard let self else { return r }
+      let modal = self.app.modals.current
+      r.add(modal.map { TwinPrompts.viewKey(for: $0) })
+      r.add(self.app.modals.stack.count)
+      if case .popup(let handle, let sourceID) = modal {
+        r.add(handle.id)
+        r.add(sourceID)
+        r.add(self.app.runtime.isPeek(handle))
+        r.add(self.app.library.tab(withID: sourceID)?.displayInSideView == true)
+      }
+      r.add(modal.map { self.app.modals.isPageQuestion($0) })
+      r.add(self.app.layout.windowCornerRadius)
+      return r
+    }, changed: { [weak self] _ in self?.takeShown() })
+    takeShown()
+  }
+
+  /// Reads what the layer shows now (outside layout).
+  private func takeShown() {
+    var next = Shown()
+    next.modal = app.modals.current
+    if let modal = next.modal {
+      next.isPeek = Self.isPeek(modal, app: app)
+      if case .popup(_, let sourceID) = modal { next.peekFromSide = app.library.tab(withID: sourceID)?.displayInSideView == true }
+      next.isPageQuestion = app.modals.isPageQuestion(modal)
+    }
+    next.cardRadius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
+    shown = next
+    needsLayout = true
   }
 
   @available(*, unavailable)
@@ -78,7 +117,7 @@ final class TwinShellModalLayer: NSView {
 
   override func layout() {
     super.layout()
-    guard let geometry, let modal = app.modals.current else {
+    guard let geometry, let modal = shown.modal else {
       isHidden = true
       peek?.removeFromSuperview(); peek = nil
       stub?.removeFromSuperview(); stub = nil
@@ -88,7 +127,7 @@ final class TwinShellModalLayer: NSView {
     }
     isHidden = false
     backdrop.frame = bounds
-    let isPeek = Self.isPeek(modal, app: app)
+    let isPeek = shown.isPeek
     let modalID = TwinPrompts.viewKey(for: modal)
     if case .popup(let handle, let sourceID) = modal, isPeek {
       backdrop.showTone(nil, hole: .zero)
@@ -98,7 +137,7 @@ final class TwinShellModalLayer: NSView {
       while blurs.count > rects.count { blurs.removeLast().removeFromSuperview() }
       for (blur, rect) in zip(blurs, rects) { blur.place(rect) }
       stub?.removeFromSuperview(); stub = nil
-      let fromSide = app.library.tab(withID: sourceID)?.displayInSideView == true
+      let fromSide = shown.peekFromSide
       let frames = geometry.peek(over: fromSide ? geometry.sideCard ?? geometry.mainCard : geometry.mainCard)
       if peek?.handle.id != handle.id {
         peek?.removeFromSuperview()
@@ -107,12 +146,12 @@ final class TwinShellModalLayer: NSView {
         peek = view
       }
       peek?.frame = bounds
-      peek?.place(frames, cornerRadius: ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius))
+      peek?.place(frames, cornerRadius: shown.cardRadius)
     } else {
       blurs.forEach { $0.removeFromSuperview() }; blurs = []
       peek?.removeFromSuperview(); peek = nil
       let sidebar = geometry.sidebarPanelShown ? geometry.sidebarPanel ?? geometry.sidebar : geometry.sidebar
-      let hole = app.modals.isPageQuestion(modal) && geometry.input.sidebarVisible ? sidebar : .zero
+      let hole = shown.isPageQuestion && geometry.input.sidebarVisible ? sidebar : .zero
       backdrop.showTone(effectiveAppearance, hole: hole)
       let keepsPopups: Bool = { if case .popup = modal { return stub is TwinPopupStack } else { return false } }()
       if !keepsPopups, shownModalID != modalID || stub == nil {
@@ -253,6 +292,9 @@ final class TwinPeek: NSView {
   private let sourceTabID: UUID
   private let presenter: ModalPresenter
   private let ground = TwinStillLayer()
+  /// The frame colour as last read (`place`, run from the layer's layout, reads this copy).
+  private var groundColor: NSColor = .staticBackground
+  private var paletteObservation: TwinObservation?
   private let wideGround = TwinStillLayer()
   private let outline = TwinStillShapeLayer()
   private let page = BrowserContainerView()
@@ -282,7 +324,13 @@ final class TwinPeek: NSView {
     self.sourceTabID = sourceTabID
     self.presenter = presenter
     buttons = TwinPeekButtons(app: app)
+    groundColor = app.palette.background
     super.init(frame: .zero)
+    paletteObservation = TwinObservation(value: { [weak app] in app?.palette.background }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.groundColor = self.app.palette.background
+      self.superview?.needsLayout = true
+    })
     wantsLayer = true
     ground.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "shadowPath": NSNull()]
     ground.cornerCurve = .continuous
@@ -358,7 +406,7 @@ final class TwinPeek: NSView {
     if findBar == nil, app.runtime.peekFind(for: handle)?.isFinding == true { updateFind(animated: false) }
     findBar?.frame.size.width = card.width
     let appearance = effectiveAppearance
-    ground.backgroundColor = app.palette.background.cgColor(in: appearance)
+    ground.backgroundColor = groundColor.cgColor(in: appearance)
     ground.cornerRadius = cornerRadius
     outline.strokeColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     page.frame = card
@@ -442,7 +490,8 @@ final class TwinPeek: NSView {
   private func popOut() {
     let source = app.library.tab(withID: sourceTabID)
     presenter.dismissPopup(browserID: handle.id)
-    if let tab = app.runtime.adoptPopup(handle, inSide: false, asChildOf: source, select: true) {
+    // From a mini-window's Peek the page pops out without taking the main window's selection (`select: !inMiniWindow`).
+    if let tab = app.runtime.adoptPopup(handle, inSide: false, asChildOf: source, select: !inMiniWindow) {
       app.effects.openMiniWindows(for: [tab])
     }
     app.updateMouseShield()
@@ -492,14 +541,18 @@ final class TwinPeekButtons: NSView {
 
   func show(handle: any BrowserHandle, inMiniWindow: Bool) {
     let traditional = store?.mappingMode == .traditional
-    let specs: [(String, String, String, [String], () -> Void)] = [
+    // In a mini-window only Close and Pop out (to a new mini-window), as today's `buttons`.
+    var specs: [(String, String, String, [String], () -> Void)] = [
       ("checkmark", "Close Peek", "peek.close", traditional ? keys(.closePeek) : keys(.closePopup), { [weak self] in self?.close?() }),
-      ("arrow.up.left.and.arrow.down.right", "Keep as a page", "peek.keep",
-       keys(.keepPopupAsPage, preferring: traditional ? Shortcut("o", .command) : nil), { [weak self] in self?.keep?() }),
-      ("rectangle.righthalf.inset.fill.arrow.right", "Open as side page", "peek.sendToSide", keys(.sendPopupToSideView),
-       { [weak self] in self?.sendToSide?() }),
-      ("pip.exit", "Pop out to mini-window", "peek.popOut", keys(.sendPopupToMiniWindow), { [weak self] in self?.popOut?() }),
     ]
+    if !inMiniWindow {
+      specs.append(("arrow.up.left.and.arrow.down.right", "Keep as a page", "peek.keep",
+                    keys(.keepPopupAsPage, preferring: traditional ? Shortcut("o", .command) : nil), { [weak self] in self?.keep?() }))
+      specs.append(("rectangle.righthalf.inset.fill.arrow.right", "Open as side page", "peek.sendToSide", keys(.sendPopupToSideView),
+                    { [weak self] in self?.sendToSide?() }))
+    }
+    specs.append(("pip.exit", inMiniWindow ? "Pop out to a new mini-window" : "Pop out to mini-window", "peek.popOut", keys(.sendPopupToMiniWindow),
+                  { [weak self] in self?.popOut?() }))
     if buttons.count != specs.count {
       buttons.forEach { $0.removeFromSuperview() }
       buttons = specs.map { spec in
@@ -556,12 +609,24 @@ final class TwinPeekButtons: NSView {
     private var hovering = false
     private var pressed = false
     private var tracking: NSTrackingArea?
+    /// Its fill (the frame colour) and tint (the selected row's), as last read (layout reads these).
+    private var fillColor: NSColor = .staticBackground
+    private var tintColor: NSColor = .clear
+    private var colorObservation: TwinObservation?
 
     init(app: AppState, symbol: String, action: @escaping () -> Void) {
       self.app = app
       self.symbol = symbol
       self.action = action
       super.init(frame: .zero)
+      takeColors()
+      colorObservation = TwinObservation(value: { [weak app] () -> TwinReads in
+        var r = TwinReads()
+        r.add(app?.palette.background)
+        r.add(app?.palette.neutralSelection?.page)
+        r.add(app?.palette.accent)
+        return r
+      }, changed: { [weak self] _ in self?.takeColors() })
       wantsLayer = true
       for l in [fill, tint, hover] as [CALayer] { l.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()] }
       layer?.addSublayer(emboss.shadow)
@@ -583,14 +648,20 @@ final class TwinPeekButtons: NSView {
 
     override var isFlipped: Bool { true }
 
+    private func takeColors() {
+      fillColor = app.palette.background
+      tintColor = app.palette.neutralSelection?.page ?? app.palette.accent.opacity(0.25)
+      needsLayout = true
+    }
+
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
       let radius = Metrics.tabRowCornerRadius
       let path = TwinShapes.continuous(bounds, radius: radius)
       for l in [fill, tint, hover] { l.frame = bounds; l.path = path }
-      fill.fillColor = app.palette.background.cgColor(in: appearance)
-      tint.fillColor = (app.palette.neutralSelection?.page ?? app.palette.accent.opacity(0.25)).cgColor(in: appearance)
+      fill.fillColor = fillColor.cgColor(in: appearance)
+      tint.fillColor = tintColor.cgColor(in: appearance)
       hover.fillColor = NSColor.labelColor.opacity(hovering && !pressed ? 0.06 : 0).cgColor(in: appearance)
       emboss.update(rect: bounds, cornerRadius: radius, dark: ColorMath.isDark(appearance), isOn: !pressed)
       pressedIn.isHidden = !pressed
@@ -747,12 +818,21 @@ final class TwinPopupStack: NSView {
     private let ground = TwinStillLayer()
     private let outline = TwinStillShapeLayer()
     private let dim = TwinStillLayer()
+    /// The frame colour as last read (`show`, run from the layer's layout, reads this copy).
+    private var groundColor: NSColor
+    private var paletteObservation: TwinObservation?
 
     init(app: AppState, presenter: ModalPresenter, handle: any BrowserHandle) {
       self.app = app
       self.presenter = presenter
       self.handle = handle
+      groundColor = app.palette.background
       super.init(frame: .zero)
+      paletteObservation = TwinObservation(value: { [weak app] in app?.palette.background }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.groundColor = self.app.palette.background
+        self.ground.backgroundColor = self.groundColor.cgColor(in: self.effectiveAppearance)
+      })
       wantsLayer = true
       ground.shadowColor = NSColor.black.cgColor
       ground.shadowOpacity = 0.3
@@ -787,7 +867,7 @@ final class TwinPopupStack: NSView {
       }
       ground.frame = bounds
       ground.cornerRadius = cornerRadius
-      ground.backgroundColor = app.palette.background.cgColor(in: appearance)
+      ground.backgroundColor = groundColor.cgColor(in: appearance)
       ground.shadowPath = TwinShapes.continuous(bounds, radius: cornerRadius)
       outline.frame = bounds
       outline.path = TwinShapes.continuous(bounds.insetBy(dx: 0.5, dy: 0.5), radius: cornerRadius - 0.5)
