@@ -68,11 +68,28 @@ enum TwinCounts {
   }
 
   /// The views whose markers `laidOutFor` counts, by a short name.
+  ///
+  /// To watch a view, add one `case is TwinYourView: "ShortName"` line under your unit's comment (add only
+  /// `case` lines for your own views; on merge every added case stays). A line per unit keeps two units' additions apart,
+  /// so they merge without a conflict. A subclass listed after its superclass is counted under the superclass's name.
   nonisolated static func watched(_ view: NSView) -> String? {
     switch view {
     case is TwinRootView: "Root"
     case is TwinTopBar: "TopBar"
     case is TwinTitlePill: "Pill"
+    // Shell, window, page content
+    // Sidebar and workspaces
+    // Top bar
+    // Command modals, sheets, command bar
+    // Settings, account, sign-in
+    // Extensions, passwords, autofill
+    // Dew Agent and Group 4-6
+    // Shared kit
+    case is TwinToasts: "Toasts"
+    case is TwinSplitHome: "SideHome"
+    case is TwinDownloadsSide: "Downloads"
+    case is TwinTabDragPreview: "DragPreview"
+    // Others
     default: nil
     }
   }
