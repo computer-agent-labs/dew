@@ -360,15 +360,13 @@ enum TwinGeneralPreferences {
     let ctx = env.context
     let settings = env.settings
     weak var page: TwinSettingsPage?
-    // `ThemePickerRow`: the setup's pictures of each look, on its example app; Custom's card opens the theme picker.
-    // `AppIconPickerRow`: Dew's Dock icon, light or dark with the Mac. Each made once for the page (they observe what they
-    // show), not on each call of the rows' size closures: a layout made three of each, each Theme row five setup
-    // pictures.
+    // `ThemePickerRow`: the setup's pictures of each look, on its example app, drawn once each and shown as stills
+    // (`TwinSettingsLookPicture`; `DEW_SETTINGS_LIVE_PREVIEWS=1` keeps the live copy); Custom's card opens the
+    // theme picker. `AppIconPickerRow`: Dew's Dock icon, light or dark with the Mac. Each made once for the page (they
+    // observe what they show), not on each call of the rows' size closures: a layout made three of each, each Theme row
+    // five setup pictures.
     let theme = TwinThemePickerRow(app: app, selection: .init(get: { ctx.colorScheme }, set: { ctx.colorScheme = $0 }),
-                                   thumbnail: { look, w in
-                                     TwinSetupLookThumbnail(app: app, look: look, spec: .example,
-                                                            magicTint: TwinSetupLookThumbnail.defaultMagicTint, width: w)
-                                   },
+                                   thumbnail: { look, w in TwinSettingsLookPicture(app: app, look: look, width: w) },
                                    editCustom: { ctx.showThemePicker() })
     let appIcon = TwinAppIconPickerRow(app: app, choices: AppIconController.shared.choices)
     let built = TwinSettingsPage(app: app, id: "general") {
