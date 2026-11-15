@@ -198,6 +198,18 @@ final class TwinFolderPeekBubble: NSView {
   private let emboss = TwinEmboss()
   private let resized: () -> Void
   var layoutBubble: TwinPeekBubble.Layout? { didSet { if layoutBubble != oldValue { needsLayout = true } } }
+  /// The frame's colour and whether the window is private, kept from their observation: `layout()` reads only these.
+  private struct Shown: Equatable {
+    var background = NSColor.clear
+    var incognito = false
+    init() {}
+    @MainActor init(_ palette: Palette) {
+      background = palette.background
+      incognito = palette.incognito
+    }
+  }
+  private var shown = Shown()
+  private var observation: TwinObservation?
 
   init(app: AppState, item: FolderPeek.Item, resized: @escaping () -> Void) {
     self.app = app
@@ -224,6 +236,12 @@ final class TwinFolderPeekBubble: NSView {
       self?.needsLayout = true
       self?.resized()
     }
+    shown = Shown(app.palette)
+    observation = TwinObservation(value: { [weak self] in self.map { Shown($0.app.palette) } ?? Shown() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.shown = Shown(self.app.palette)
+      self.needsLayout = true
+    })
   }
 
   @available(*, unavailable)
@@ -263,8 +281,8 @@ final class TwinFolderPeekBubble: NSView {
     if let glass {
       glass.frame = bounds
       fill.frame = glass.bounds
-      fill.layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
-      fill.alphaValue = app.palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      fill.layer?.backgroundColor = shown.background.cgColor(in: appearance)
+      fill.alphaValue = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
       glassMask.frame = glass.bounds
       glassMask.path = path
       solid.isHidden = true
@@ -273,7 +291,7 @@ final class TwinFolderPeekBubble: NSView {
       solid.isHidden = false
       solid.frame = bounds
       solid.path = path
-      solid.fillColor = app.palette.background.cgColor(in: appearance)
+      solid.fillColor = shown.background.cgColor(in: appearance)
       solid.strokeColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance)
       solid.lineWidth = 1
       emboss.update(rect: list.frame, cornerRadius: TwinFolderPeekList.cornerRadius, dark: dark, isOn: false)
@@ -310,6 +328,11 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
   private var rowViews: [NSView] = []
   private var tracking: NSTrackingArea?
   var resized: (() -> Void)?
+  /// The rows it shows (the item's, filtered by what's typed), kept: `layout()` and the bubble's size read only these.
+  private var shownRows: [FolderPeek.Row] = []
+  /// FolderPeekView's list reads the item live: pages added, moved or gone, renamed past the filter, change it while it's
+  /// open (each row follows its own page's title, icon and selection).
+  private var observation: TwinObservation?
 
   init(app: AppState, item: FolderPeek.Item) {
     self.app = app
@@ -337,6 +360,11 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
     addSubview(empty)
     setAccessibilityIdentifier("folderPeek")
     rebuild()
+    observation = TwinObservation(value: { [weak self] in self?.filteredRows().map(\.id) ?? [] }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.rebuild()
+      self.resized?()
+    })
   }
 
   @available(*, unavailable)
@@ -346,7 +374,10 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
 
   func focus() { DispatchQueue.main.async { [weak self] in self?.window?.makeFirstResponder(self?.field) } }
 
-  private var rows: [FolderPeek.Row] {
+  private var rows: [FolderPeek.Row] { shownRows }
+
+  /// The item's rows now, filtered by what's typed.
+  private func filteredRows() -> [FolderPeek.Row] {
     let all = item.rows
     let terms = query.lowercased().split(separator: " ", omittingEmptySubsequences: true)
     guard !terms.isEmpty else { return all }
@@ -377,8 +408,11 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
     query = field.stringValue
     // Arc, 2023: "we now select the first item in the list when you start typing".
     app.sidebar.peekEngaged = true
+    shownRows = filteredRows()
     selected = query.isEmpty ? nil : (pages.isEmpty ? nil : 0)
     rebuild()
+    // What's typed is part of what it watches: the list as filtered now is the one to compare with.
+    observation?.resync()
     resized?()
   }
 
@@ -412,35 +446,50 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
     }
   }
 
+  /// The rows again (from the item now and what's typed): a row still there keeps its view, a new one gets its own, a
+  /// gone one's goes. Outside layout (typing, the keys, the item's change).
   private func rebuild() {
-    for view in rowViews { view.removeFromSuperview() }
-    rowViews = []
+    shownRows = filteredRows()
     let pages = self.pages
-    for row in rows {
+    if let i = selected, i >= pages.count { selected = pages.isEmpty ? nil : pages.count - 1 }
+    var old: [ObjectIdentifier: NSView] = [:]
+    for view in rowViews {
+      if let r = view as? PageRow { old[ObjectIdentifier(r.page)] = view }
+      if let h = view as? HeaderRow { old[ObjectIdentifier(h.divider)] = view }
+    }
+    var views: [NSView] = []
+    for row in shownRows {
       if let divider = row.divider {
-        let view = HeaderRow(app: app, divider: divider)
-        content.addSubview(view)
-        rowViews.append(view)
+        let view = old.removeValue(forKey: ObjectIdentifier(divider)) ?? HeaderRow(app: app, divider: divider)
+        if view.superview !== content { content.addSubview(view) }
+        views.append(view)
       } else if let page = row.page {
         let index = pages.firstIndex { $0 === page }
-        let view = PageRow(app: app, page: page)
+        let view = (old.removeValue(forKey: ObjectIdentifier(page)) as? PageRow) ?? makeRow(page)
+        if view.superview !== content { content.addSubview(view) }
         view.isPicked = index != nil && index == selected
         view.isHovered = hoveredID == page.id
-        view.onHover = { [weak self] on in
-          guard let self else { return }
-          self.hoveredID = on ? page.id : (self.hoveredID == page.id ? nil : self.hoveredID)
-          for case let r as PageRow in self.rowViews { r.isHovered = self.hoveredID == r.page.id }
-        }
-        view.onClick = { [weak self] in
-          guard let self else { return }
-          FolderPeek.open(page, app: self.app)
-        }
-        content.addSubview(view)
-        rowViews.append(view)
+        views.append(view)
       }
     }
-    empty.isHidden = !rows.isEmpty
+    for view in old.values { view.removeFromSuperview() }
+    rowViews = views
+    empty.isHidden = !shownRows.isEmpty
     needsLayout = true
+  }
+
+  private func makeRow(_ page: BrowserTab) -> PageRow {
+    let view = PageRow(app: app, page: page)
+    view.onHover = { [weak self, weak page] on in
+      guard let self, let page else { return }
+      self.hoveredID = on ? page.id : (self.hoveredID == page.id ? nil : self.hoveredID)
+      for case let r as PageRow in self.rowViews { r.isHovered = self.hoveredID == r.page.id }
+    }
+    view.onClick = { [weak self, weak page] in
+      guard let self, let page else { return }
+      FolderPeek.open(page, app: self.app)
+    }
+    return view
   }
 
   override func layout() {
@@ -486,7 +535,7 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
   /// on 5 off); 8 pt in.
   final class HeaderRow: NSView {
     private let app: AppState
-    private let divider: PageDivider
+    let divider: PageDivider
     private let icon = TwinFolderIcon()
     private let name = TwinLabel(labelWithString: "")
     private let dashes = TwinStillShapeLayer()
@@ -506,7 +555,29 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
       dashes.lineCap = .round
       dashes.lineDashPattern = [3, 5]
       layer?.addSublayer(dashes)
+      shown = Shown(self)
+      observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.shown = Shown(self)
+        self.name.stringValue = self.shown.name
+        self.needsLayout = true
+      })
     }
+
+    /// The divider's name, icon and the accent, kept from its observation: `layout()` reads only these.
+    private struct Shown: Equatable {
+      var name = ""
+      var icon: String?
+      var accent = NSColor.clear
+      init() {}
+      @MainActor init(_ row: HeaderRow) {
+        name = row.divider.name.isEmpty ? "Divider" : row.divider.name
+        icon = row.divider.icon
+        accent = row.app.palette.accent
+      }
+    }
+    private var shown = Shown()
+    private var observation: TwinObservation?
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -516,7 +587,7 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
     override func layout() {
       super.layout()
       icon.frame = CGRect(x: 8, y: (bounds.height - 12) / 2, width: 12, height: 12)
-      icon.show(icon: divider.icon, fallback: PageDivider.defaultSymbol, tint: nil, open: false)
+      icon.show(icon: shown.icon, fallback: PageDivider.defaultSymbol, tint: nil, open: false)
       let ns = name.intrinsicContentSize
       name.frame = CGRect(x: 8 + 12 + 6 - 2, y: (bounds.height - ns.height) / 2, width: ns.width, height: ns.height)
       let from = name.frame.maxX - 2 + 6
@@ -525,7 +596,7 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
       line.addLine(to: CGPoint(x: bounds.width - 8 - 1, y: bounds.midY))
       dashes.frame = bounds
       dashes.path = line
-      dashes.strokeColor = app.palette.accent.opacity(0.7).cgColor(in: effectiveAppearance)
+      dashes.strokeColor = shown.accent.opacity(0.7).cgColor(in: effectiveAppearance)
     }
   }
 
@@ -569,10 +640,59 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
         addSubview(label)
       }
       title.font = .systemFont(ofSize: 13)
+      title.textColor = .labelColor
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
       setAccessibilityIdentifier("folderPeek.page.\(page.id.uuidString)")
       TwinPointer.button(self)
+      show(Shown(self))
+      observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.show(Shown(self))
+      })
+    }
+
+    /// What the pill shows (FolderPeekRow's inputs), kept from its observation: `layout()` reads only this.
+    private struct Shown: Equatable {
+      /// The page shown under the closed folder: the selected tint.
+      var isShown = false
+      var isSubPage = false
+      var title = ""
+      var subtitle = NSAttributedString()
+      var selectedTint = NSColor.clear
+      var hoverTint = NSColor.clear
+      init() {}
+      @MainActor init(_ row: PageRow) {
+        let app = row.app, page = row.page, palette = app.palette
+        isShown = app.currentWorkspace?.activeTab === page
+        isSubPage = page.parent != nil
+        title = TwinFolderPeekList.title(of: page)
+        // `SidebarTint`: the accent in Magic, else Main's colour (the accent); a neutral selection stays neutral.
+        let base = palette.accent
+        selectedTint = palette.neutralSelection?.page ?? base.opacity(0.25)
+        hoverTint = palette.neutralSelection == nil ? base.opacity(0.25 * 2 / 3) : palette.frameHighlight
+        let site = page.url?.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
+        let when = page.lastAccessed.map { RelativeTime.full($0) }
+        let text = NSMutableAttributedString()
+        let font = NSFont.systemFont(ofSize: 11)
+        if let site { text.append(NSAttributedString(string: site, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])) }
+        if site != nil, when != nil {
+          text.append(NSAttributedString(string: " · ", attributes: [.font: font, .foregroundColor: NSColor.labelColor.opacity(0.35)]))
+        }
+        if let when { text.append(NSAttributedString(string: when, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])) }
+        subtitle = text
+      }
+    }
+    private var shown = Shown()
+    private var observation: TwinObservation?
+
+    private func show(_ new: Shown) {
+      guard new != shown else { return }
+      shown = new
+      title.stringValue = new.title
+      subtitle.attributedStringValue = new.subtitle
+      subtitle.isHidden = new.subtitle.length == 0
+      needsLayout = true
     }
 
     @available(*, unavailable)
@@ -583,12 +703,10 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      let palette = app.palette
-      let isShown = app.currentWorkspace?.activeTab === page
-      // `SidebarTint`: the accent in Magic, else Main's colour (the accent); a neutral selection stays neutral.
-      let base = palette.accent
-      let selectedTint = palette.neutralSelection?.page ?? base.opacity(0.25)
-      let hoverTint = palette.neutralSelection == nil ? base.opacity(0.25 * 2 / 3) : palette.frameHighlight
+      let shown = self.shown
+      let isShown = shown.isShown
+      let selectedTint = shown.selectedTint
+      let hoverTint = shown.hoverTint
       let path = TwinShapes.continuous(bounds, radius: TwinFolderPeekList.pillRadius)
       fill.frame = bounds
       fill.path = path
@@ -598,21 +716,8 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
       shine.colors = [NSColor.white.withAlphaComponent(0.08).cgColor, NSColor.white.withAlphaComponent(0).cgColor]
       shineMask.frame = bounds
       shineMask.path = TwinShapes.continuous(bounds.insetBy(dx: 0.25, dy: 0.25), radius: TwinFolderPeekList.pillRadius - 0.25)
-      let lead: CGFloat = 8 + (page.parent != nil ? 14 : 0)
+      let lead: CGFloat = 8 + (shown.isSubPage ? 14 : 0)
       favicon.frame = CGRect(x: lead, y: (bounds.height - 16) / 2, width: 16, height: 16)
-      title.stringValue = TwinFolderPeekList.title(of: page)
-      title.textColor = .labelColor
-      let site = page.url?.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
-      let when = page.lastAccessed.map { RelativeTime.full($0) }
-      let text = NSMutableAttributedString()
-      let font = NSFont.systemFont(ofSize: 11)
-      if let site { text.append(NSAttributedString(string: site, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])) }
-      if site != nil, when != nil {
-        text.append(NSAttributedString(string: " · ", attributes: [.font: font, .foregroundColor: NSColor.labelColor.opacity(0.35)]))
-      }
-      if let when { text.append(NSAttributedString(string: when, attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])) }
-      subtitle.attributedStringValue = text
-      subtitle.isHidden = text.length == 0
       let x = favicon.frame.maxX + 9
       let ts = title.intrinsicContentSize, ss = subtitle.intrinsicContentSize
       let h = ts.height + (subtitle.isHidden ? 0 : 1 + ss.height)
