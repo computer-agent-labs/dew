@@ -73,6 +73,7 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
     setAccessibilityHelp("New workspace, folder, page or applet")
+    setAccessibilityIdentifier("sidebar.create")
     TwinPointer.button(self)
     observation = TwinObservation(value: { [weak self] in self?.read() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }

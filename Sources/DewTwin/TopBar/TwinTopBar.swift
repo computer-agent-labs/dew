@@ -33,9 +33,12 @@ final class TwinTopBar: NSView {
   /// The buttons' tooltips (TopBarView's `dewToolTip`s).
   private var toolTips: [TwinToolTip] = []
   /// The window's drag surface, double-click zoom and "Always show top bar" menu (`TopBarWindowChrome`), under each
-  /// segment; the left one's hover keeps a shown sidebar open.
+  /// segment; the left one's hover keeps a shown sidebar open. Each is an accessibility group with today's identifier
+  /// (`topbar.dragStrip.left`, `topbar.dragStrip` under the page's row, `topbar.dragStrip.right` under the right-hand
+  /// buttons), so a test or runner outside the app finds the strip it drags.
   private let leftChrome = TopBarChromeNSView()
   private let mainChrome = TopBarChromeNSView()
+  private let rightChrome = TopBarChromeNSView()
   /// The left segment (its chrome, the stoplights, the sidebar toggle, Lazy Search) and the page's row with the right-hand
   /// buttons, each one layer that comes and goes as a whole (TopBarView's transitions).
   private let leftSegment = TwinTopBarSegment()
@@ -70,7 +73,7 @@ final class TwinTopBar: NSView {
     addSubview(mainSegment)
     addSubview(leftSegment)
     for view in [leftChrome, lights, sidebarToggle, lazySearch] as [NSView] { leftSegment.addSubview(view) }
-    for view in [mainChrome, mainPill, sidePill, focusMode, dewAgent, downloads, splitScreen] as [NSView] { mainSegment.addSubview(view) }
+    for view in [mainChrome, rightChrome, mainPill, sidePill, focusMode, dewAgent, downloads, splitScreen] as [NSView] { mainSegment.addSubview(view) }
     // A card narrower than its row cuts the row off (`.frame(minWidth: 0, maxWidth: .infinity).clipped()`) rather than
     // drawing past it, over the stoplights or the right-hand buttons.
     for pill in [mainPill, sidePill] {
@@ -85,11 +88,14 @@ final class TwinTopBar: NSView {
     mainSegment.content.layer?.addSublayer(downloadsDivider)
     for segment in [leftSegment, mainSegment] { segment.autoresizingMask = [.width, .height] }
     downloads.action = { [weak app] in app?.toggleSideView(.downloadManager) }
+    leftChrome.setAccessibilityIdentifier("topbar.dragStrip.left")
+    mainChrome.setAccessibilityIdentifier("topbar.dragStrip")
+    rightChrome.setAccessibilityIdentifier("topbar.dragStrip.right")
     leftChrome.onHover = { [weak app] inside in
       guard let app else { return }
       app.layout.hoveringLeftPanel = inside && app.layout.showLeftPanel
     }
-    for chrome in [leftChrome, mainChrome] {
+    for chrome in [leftChrome, mainChrome, rightChrome] {
       chrome.setAlwaysShowTopBar = { [weak app] on in
         guard let app else { return }
         app.preferences.enableAutoHideTopBar = !on
@@ -520,15 +526,15 @@ final class TwinTopBar: NSView {
     let wipe = TwinTopBarSegment.wipeRange(fullScreen: s.fullScreen, edgeToEdge: geometry.input.edgeToEdge)
     mainSegment.show(geometry.showsTopBarMainSegment, way: .wipe(wipe), width: bounds.width, motion: layoutMotion)
     tipsFollowSegments()
-    for chrome in [leftChrome, mainChrome] { chrome.alwaysShowTopBar = s.alwaysShowTopBar }
+    for chrome in [leftChrome, mainChrome, rightChrome] { chrome.alwaysShowTopBar = s.alwaysShowTopBar }
     guard geometry.showsTopBarMainSegment else { return }
     layoutMotion = mainArriving ? nil : motion
     // Right-hand buttons: on the main band, or the side card's while split screen is open; 15 pt from the right edge.
     // Behind a Peek, the page's row and the right-hand buttons hide at once and take no clicks, the band under them
     // neither (no drag, no double-click zoom).
     let showsMain = !s.peek
-    put(mainChrome, CGRect(x: leftWidth, y: 0, width: max(0, bounds.width - leftWidth), height: bounds.height))
     mainChrome.isHidden = !showsMain
+    rightChrome.isHidden = !showsMain
     let sideInk = s.sideInk
     let sideLook = s.sideScheme?.appearance
     let onSide = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
@@ -570,6 +576,12 @@ final class TwinTopBar: NSView {
     // The page's row: from the left segment (7 pt off a docked sidebar's column) to 30 pt before the right-hand buttons;
     // in split screen, to the main card's edge.
     let split = geometry.sideCard != nil && !geometry.input.rightPanelOverlay
+    // The two chromes split the band where TopBarView's HStack does: the page's row's (`topbar.dragStrip`) up to the
+    // right-hand buttons' group, which starts at its first button, or in split screen at the main card's right edge
+    // (`sideRowWidth`); the buttons' (`topbar.dragStrip.right`) from there to the window's edge.
+    let rightStart = min(bounds.width, max(leftWidth, split ? geometry.mainCard.maxX - geometry.topBar.minX : right))
+    put(mainChrome, CGRect(x: leftWidth, y: 0, width: max(0, rightStart - leftWidth), height: bounds.height))
+    put(rightChrome, CGRect(x: rightStart, y: 0, width: max(0, bounds.width - rightStart), height: bounds.height))
     // The side row: from the handle's column (and 7 pt) past the main card's edge to 30 pt before the right-hand buttons;
     // the side page's pill, or an extension's side panel's title, or nothing over another side view. Their pages and
     // the title are set outside layout (`updateRows`).
