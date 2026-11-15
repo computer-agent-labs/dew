@@ -88,6 +88,9 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     super.init(frame: .zero)
     wantsLayer = true
     iconButton.radius = 10
+    // Today's `.standard(color:hoveredColor: .primary.opacity(0.08), pressedColor: .primary.opacity(0.05), …)`.
+    iconButton.hoveredColor = NSColor.labelColor.opacity(0.08)
+    iconButton.pressedColor = NSColor.labelColor.opacity(0.05)
     iconButton.scaleAmount = 0.97
     iconButton.content.layer?.addSublayer(iconLayer)
     iconButton.action = { [weak self] in
