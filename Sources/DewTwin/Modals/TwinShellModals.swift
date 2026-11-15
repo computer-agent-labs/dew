@@ -658,6 +658,9 @@ final class TwinPeekButtons: NSView {
 
     override var isFlipped: Bool { true }
 
+    /// Out of the accessibility tree while not drawn (hidden, or faded to nothing), as today's buttons leave it.
+    override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
+
     private func takeColors() {
       fillColor = app.palette.background
       tintColor = app.palette.neutralSelection?.page ?? app.palette.accent.opacity(0.25)
