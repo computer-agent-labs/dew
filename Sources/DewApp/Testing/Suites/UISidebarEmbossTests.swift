@@ -136,7 +136,7 @@ extension UISuites {
 
     // Speed: a progress step of a loading page reaches only the highlighted row's fill
     // (`TabRowLoadFill`), which glides to it with the same spring; the row itself and its pill closure don't redraw, and a
-    // page loading in a row that isn't highlighted costs nothing per step. Steps are written straight into the pages'
+    // page loading in a row that isn't highlighted redraws only its (full) fill. Steps are written straight into the pages'
     // load state (the engine quiet: fixture pages already loaded), 20 of them, 50 ms apart, on the selected page and on
     // another. With `DEW_LOADING_SPRING_EVERY_TICK=1` (the old path) the counts are logged, not checked.
     s.test("sidebar: a loading page's progress steps redraw only its pill fill, not its row", requires: [.shellDriver, .fixtures]) { ctx in
@@ -196,7 +196,6 @@ extension UISuites {
         // A step or two of slack for anything else that came by (the window's own updates).
         ctx.expect(rows.0 <= 2 && rows.1 <= 2, "no row redrew for the steps", "selected \(rows.0), other \(rows.1)")
         ctx.expect(pills.0 <= 2 && pills.1 <= 2, "no pill closure redrew for the steps", "selected \(pills.0), other \(pills.1)")
-        ctx.expect(fills.1 <= 2, "the other page's fill doesn't follow its load", "\(fills.1)")
         // The look: the selected fill followed the steps (two steps may fold into one frame).
         ctx.expect(fills.0 >= steps / 2, "the selected page's fill followed the steps", "\(fills.0) of \(steps)")
       }

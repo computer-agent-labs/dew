@@ -303,10 +303,9 @@ struct TabRowView: View {
   /// The fill is full once the page's main content is in (`TabLiveState.displayedLoadProgress`).
   /// Pressed, the pill is flat (grey where it had no fill).
   ///
-  /// The load's progress is read by the fill alone (`TabRowLoadFill`), and only while the fill shows it (the highlighted
-  /// row): a progress step redraws and springs that one shape, not the whole row, and a loading row that isn't
-  /// highlighted does nothing on a step. The row redraws when the fill starts or stops showing the load (its state), as
-  /// before. `DEW_LOADING_SPRING_EVERY_TICK=1` (or `true`, `yes`): the row reads the progress itself and springs on every
+  /// The load's progress is read by the fill alone (`TabRowLoadFill`): a progress step redraws and springs that one
+  /// shape, not the whole row or this closure. The row redraws when the fill starts or stops showing the load (the row
+  /// highlighted or not), as before. `DEW_LOADING_SPRING_EVERY_TICK=1` (or `true`, `yes`): the row reads the progress itself and springs on every
   /// step, as before.
   private var background: some View {
     GeometryReader { proxy in
@@ -546,8 +545,9 @@ struct SubTabIndicator: View {
 }
 
 /// A row's pill fill (`TabRowView.background`): full, or the load's progress on the highlighted row, gliding to each new
-/// step with the same spring as before. It reads the progress only while it shows it, so the steps of a page loading in
-/// another row reach nothing.
+/// step with the same spring as before. The spring is keyed on the progress itself, shown or not, exactly as the row
+/// keyed it: so selecting or leaving a loading page gets no spring of its own, as before. A step of a page loading in a
+/// row that isn't highlighted redraws this one shape (full, so the spring has nothing to move), not its row.
 private struct TabRowLoadFill: View {
   let tab: BrowserTab
   let showsProgress: Bool
@@ -556,22 +556,12 @@ private struct TabRowLoadFill: View {
 
   var body: some View {
     let _ = TabRowCounters.noteFill(tab.id)
-    let progress = showsProgress ? tab.liveState.displayedLoadProgress : nil
+    let progress = tab.liveState.displayedLoadProgress
     RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
       .fill(color)
-      .frame(width: width * TabRowView.acceleratedGrowth(progress ?? 1))
-      .animationWrapper(.interactiveSpring(), value: LoadStep(progress: progress))
+      .frame(width: width * TabRowView.acceleratedGrowth(showsProgress ? progress : 1))
+      .animationWrapper(.interactiveSpring(), value: progress)
       .allowsHitTesting(false)
-  }
-
-  /// A step of the load the fill shows. The fill starting or stopping to show the load (the row selected or not) is no
-  /// step: no spring of its own, as when the spring followed the progress whether shown or not.
-  struct LoadStep: Equatable {
-    var progress: Double?
-    static func == (a: LoadStep, b: LoadStep) -> Bool {
-      guard let x = a.progress, let y = b.progress else { return true }
-      return x == y
-    }
   }
 }
 
