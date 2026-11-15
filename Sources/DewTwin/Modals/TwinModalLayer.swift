@@ -268,6 +268,7 @@ final class TwinModalLayer: NSView {
     override var isFlipped: Bool { true }
 
     func restart(blur: Bool) {
+      pressedAt = nil  // a press cut off by the last modal closing never closes this one
       if blur, LiquidGlass.isAvailable, let app {
         let view = frost ?? {
           let view = TwinPanelGlass(app: app)
