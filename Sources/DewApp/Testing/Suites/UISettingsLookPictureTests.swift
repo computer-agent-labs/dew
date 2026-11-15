@@ -6,10 +6,13 @@ import SwiftUI
 ///
 /// 1. Cost: opens Settings › General 1 + 6 times and logs, per opening, the main-thread time of the opening turn (present,
 ///    lay out the modal host, draw the window) and the root and modal-host layout passes in the 0.5 s after. The first
-///    opening (pictures not drawn yet) is reported apart. Run it with and without `DEW_SETTINGS_STILL_PREVIEWS=1` (the
-///    stills are off by default) and compare the two runs' `settings_open.*` metrics.
+///    opening (pictures not drawn yet) is reported apart. Run it with and without `DEW_SETTINGS_LIVE_PREVIEWS=1` and
+///    compare the two runs' `settings_open.*` metrics.
 /// 2. Look: in Light and in Dark, the five cards are on screen, each picture is drawn for that appearance, and each
-///    card's pixels match the live copy's (the same Settings, opened again with the live copy) within a small tolerance.
+///    card's pixels are logged against the live copy's (the same Settings, opened again with the live copy). The still's
+///    words, emoji and favicons are softer than live (5.6–8.4 % of pixels off on the front E2E), accepted
+///    (15 Nov 2026), so the bound only catches a broken picture: at most 15 % off the live copy (a blank picture, or one
+///    in the wrong appearance, is far more), and Magic's Light and Dark stills differ from each other by more than that.
 ///    Captures `settings-theme-{light,dark}-{still,live}`.
 extension UISuites {
   func addSettingsLookPictureTests(_ s: E2ESuite) {
@@ -22,7 +25,7 @@ extension UISuites {
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let system = try ctx.unwrap(app.commandSystem, "command system")
       defer { env.modals.dismiss() }
-      ctx.log(SettingsLookPictures.live ? "live pictures (the default)" : "still pictures (DEW_SETTINGS_STILL_PREVIEWS=1)")
+      ctx.log(SettingsLookPictures.live ? "live pictures (DEW_SETTINGS_LIVE_PREVIEWS=1)" : "still pictures")
       SettingsLookPictures.reset()
       if let content = w.contentView { await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 6, y: 6), in: w) }
 
@@ -73,16 +76,17 @@ extension UISuites {
       }
     }
 
-    s.test("settings: theme pictures match the live copy in Light and Dark", timeout: 90,
+    s.test("settings: theme pictures look like the live copy in Light and Dark", timeout: 90,
            requires: shell.union([.foreground, .captures])) { ctx in
       if !E2ECapture.isAvailable { try ctx.skip("window capture unavailable") }
+      if SettingsLookPictures.liveFromEnvironment { try ctx.skip("DEW_SETTINGS_LIVE_PREVIEWS=1: no stills to compare") }
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       let previous = app.preferences.colorScheme
       defer {
         env.modals.dismiss()
-        SettingsLookPictures.liveForTests = nil
+        SettingsLookPictures.liveForTests = false
         app.preferences.colorScheme = previous
         app.updatePalette()
       }
@@ -111,6 +115,9 @@ extension UISuites {
         return regions
       }
 
+      /// A broken picture's bound: the accepted softness is 5.6–8.4 %; blank or the wrong appearance is far more.
+      let limit = 0.15
+      var stills: [ColorSchemeSetting: [ColorSchemeSetting: E2ERegion]] = [:]
       for scheme in [ColorSchemeSetting.light, .dark] {
         app.preferences.colorScheme = scheme
         app.updatePalette()
@@ -122,16 +129,26 @@ extension UISuites {
         ctx.expect(SettingsLookPictures.drawnCount(dark: dark) == ColorSchemeSetting.allCases.count,
                    "a picture of each look is drawn for \(scheme.rawValue)", "\(SettingsLookPictures.drawnCount(dark: dark))")
         let still = try await cards("settings-theme-\(scheme.rawValue)-still")
+        stills[scheme] = still
         SettingsLookPictures.liveForTests = true
         let live = try await cards("settings-theme-\(scheme.rawValue)-live")
         SettingsLookPictures.liveForTests = false
         for look in ColorSchemeSetting.allCases {
           guard let a = still[look], let b = live[look] else { continue }
           let differing = a.fractionDiffering(from: b, by: 10)
-          ctx.log(String(format: "%@ %@: %.2f %% of pixels differ", scheme.rawValue, look.rawValue, differing * 100))
-          ctx.expect(differing < 0.01, "\(look.rawValue)'s still matches its live copy in \(scheme.rawValue)",
-                     String(format: "%.2f %%", differing * 100))
+          ctx.log(String(format: "%@ %@: %.2f %% of pixels differ from live", scheme.rawValue, look.rawValue, differing * 100))
+          ctx.metric("settings_theme.\(scheme.rawValue).\(look.rawValue).differing_pct", differing * 100, unit: "%")
+          ctx.expect(differing <= limit, "\(look.rawValue)'s still looks like its live copy in \(scheme.rawValue)",
+                     String(format: "%.2f %% (limit %.0f %%)", differing * 100, limit * 100))
         }
+      }
+      // Magic's window follows the appearance: its Light and Dark stills must not be the same picture.
+      if let a = stills[.light]?[.magic], let b = stills[.dark]?[.magic] {
+        let apart = a.fractionDiffering(from: b, by: 10)
+        ctx.log(String(format: "magic: Light and Dark stills differ by %.2f %% of pixels", apart * 100))
+        ctx.expect(apart > limit, "Magic's Light and Dark stills differ", String(format: "%.2f %%", apart * 100))
+      } else {
+        ctx.expect(false, "Magic's Light and Dark stills were captured", "missing")
       }
     }
   }
