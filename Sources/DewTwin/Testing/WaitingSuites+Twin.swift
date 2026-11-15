@@ -23,8 +23,6 @@ extension UISuites {
   func addSideSectionTests(_ s: E2ESuite) {}
   func addSidebarAnimationTests(_ s: E2ESuite) {}
   func addSidebarBottomTests(_ s: E2ESuite) {}
-  func addSiteDeviceMoveTests(_ s: E2ESuite) {}
-  func addSiteDeviceTests(_ s: E2ESuite) {}
   func addQuickWorkspaceTests(_ s: E2ESuite) {}
   func addWindowFullScreenTests(_ s: E2ESuite) {}
   func addWorkspaceRowTests(_ s: E2ESuite) {}

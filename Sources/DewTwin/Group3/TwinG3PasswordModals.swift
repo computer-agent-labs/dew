@@ -284,19 +284,25 @@ final class TwinImportPasswordsModal: TwinG3Modal {
     private var buttons: [SourceButton] = []
     private let steps = twinG3Label("")
     private let note = twinG3Label("")
+    /// The theme's accent for the sources' plates (the port rule: their `layout()` reads no palette).
+    private var paletteObservation: TwinObservation?
 
     init(app: AppState) {
       self.app = app
       super.init(frame: .zero)
       addSubview(lead)
       for (source, icon) in [(Source.chrome, ImportBrowser.chrome.iconFallback), (.safari, "key.fill"), (.other, "ellipsis")] {
-        let button = SourceButton(app: app, source: source, icon: icon)
+        let button = SourceButton(app: app, source: source, icon: icon, accent: app.palette.accent)
         button.tap = { [weak self] in self?.pick?(source) }
         addSubview(button)
         buttons.append(button)
       }
       addSubview(steps)
       addSubview(note)
+      paletteObservation = TwinObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in
+        guard let self else { return }
+        for button in self.buttons { button.accent = self.app.palette.accent }
+      })
     }
 
     @available(*, unavailable)
@@ -350,14 +356,17 @@ final class TwinImportPasswordsModal: TwinG3Modal {
     private let glyph = TwinStillLayer()
     var tap: (() -> Void)?
     var chosen = false { didSet { if chosen != oldValue { needsLayout = true } } }
+    /// The theme's accent, set by the row (the port rule: `layout()` reads no palette).
+    var accent: NSColor { didSet { if accent != oldValue { needsLayout = true } } }
     private var hovered = false
     private var tooltip: TwinToolTip?
     private var tracking: NSTrackingArea?
 
-    init(app: AppState, source: Source, icon: String) {
+    init(app: AppState, source: Source, icon: String, accent: NSColor) {
       self.source = source
       self.app = app
       self.icon = icon
+      self.accent = accent
       super.init(frame: .zero)
       wantsLayer = true
       layer?.cornerRadius = 7
@@ -394,7 +403,7 @@ final class TwinImportPasswordsModal: TwinG3Modal {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      let fill = chosen ? app.palette.accent.opacity(0.3) : hovered ? app.palette.accent.opacity(0.1) : NSColor.clear
+      let fill = chosen ? accent.opacity(0.3) : hovered ? accent.opacity(0.1) : NSColor.clear
       TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: appearance), animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
       if let drawn = TwinIconGlyph.draw(.symbol(icon), .init(color: nil, fontSize: 20, size: 23, height: 23), cache: nil, offline: true,
                                         appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
