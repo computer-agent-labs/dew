@@ -91,10 +91,34 @@ enum E2EViewFramesTwin {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    nonisolated(unsafe) private var sizeObserver: NSObjectProtocol?
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       if window != nil { E2EViewFrames.register(self, id: id) } else { E2EViewFrames.unregister(self, id: id) }
+    }
+
+    /// Its view's whole bounds, always: an NSScrollView tiles its own subviews and never resizes others by their
+    /// autoresizing mask, so a probe on one (the Workspaces sheet's strip) stayed as wide as the view was when tagged.
+    override func viewDidMoveToSuperview() {
+      super.viewDidMoveToSuperview()
+      if let sizeObserver { NotificationCenter.default.removeObserver(sizeObserver) }
+      sizeObserver = nil
+      guard let host = superview else { return }
+      frame = host.bounds
+      host.postsFrameChangedNotifications = true
+      sizeObserver = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: host,
+                                                            queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self, let host = self.superview, self.frame != host.bounds else { return }
+          self.frame = host.bounds
+        }
+      }
+    }
+
+    deinit {
+      if let sizeObserver { NotificationCenter.default.removeObserver(sizeObserver) }
     }
   }
 }
