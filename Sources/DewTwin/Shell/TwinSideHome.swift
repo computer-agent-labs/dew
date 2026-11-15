@@ -22,6 +22,14 @@ class TwinStandardButton: NSView {
 
   /// Out of the accessibility tree while it isn't drawn, as SwiftUI leaves a view at opacity 0 out.
   override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
+  /// A SwiftUI `Button` reads the words in its label as its name: its texts are no elements of their own ("Set as
+  /// default" was a text inside the button), and with no name set they are its name.
+  override func accessibilityChildren() -> [Any]? { TwinAccessibility.withoutTexts(super.accessibilityChildren() ?? []) }
+  override func accessibilityLabel() -> String? {
+    if let label = super.accessibilityLabel(), !label.isEmpty { return label }
+    let words = TwinAccessibility.texts(in: content)
+    return words.isEmpty ? nil : words.joined(separator: ", ")
+  }
   var color: NSColor = .clear { didSet { if color != oldValue { needsLayout = true } } }
 
   /// `color` changed under an animation around today's button (an outer `animationWrapper`: the workspace settings' icon

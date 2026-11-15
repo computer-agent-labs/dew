@@ -141,6 +141,8 @@ final class TwinFolderRow: NSView {
     app.actions.toggleCollapse(folder)
     return true
   }
+  /// VoiceOver's "show menu": its context menu (today's `.contextMenu` on the row).
+  override func accessibilityPerformShowMenu() -> Bool { TwinAccessibility.showContextMenu(of: self) }
   /// A click opens or closes it: VoiceOver says which it is, as the create menu's "+" does (today's
   /// `.accessibilityValue(folder.isCollapsed ? "Collapsed" : "Expanded")`).
   override func accessibilityValue() -> Any? { shown.collapsed ? "Collapsed" : "Expanded" }

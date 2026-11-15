@@ -26,6 +26,13 @@ final class TwinFavicon: NSView {
   /// The last picture saturated, so a layout pass with nothing new runs no Core Image.
   private var saturatedCache: (key: String, source: AnyObject?, saturation: CGFloat, result: CGImage?)?
 
+  /// In the title pill (an image there): its menu, as today's favicon under the pill's `.contextMenu`. Elsewhere it's no
+  /// element (a row's favicon is part of the row's button).
+  override func accessibilityPerformShowMenu() -> Bool { TwinTitlePill.showMenu(from: self) }
+  override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+    selector == #selector(accessibilityPerformShowMenu) ? TwinTitlePill.pill(of: self) != nil : super.isAccessibilitySelectorAllowed(selector)
+  }
+
   init(app: AppState) {
     self.app = app
     super.init(frame: .zero)

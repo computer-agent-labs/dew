@@ -500,15 +500,24 @@ final class TwinApplets: NSView {
       press = TwinPress(scale: 0.98)
       first.font = .systemFont(ofSize: 13)
       second.font = .systemFont(ofSize: 11)
+      // Today's `Button` reads the lines it shows as its name ("Add applets, or drag a page here to pin it"): no texts of
+      // their own.
+      first.setAccessibilityElement(false)
+      second.setAccessibilityElement(false)
       addSubview(first)
       addSubview(second)
       layer?.addSublayer(plus)
-      setAccessibilityLabel("Add applets")
       E2EViewFramesTwin.tag(self, "applets.add")
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// The lines it shows, as the last layout left them (only the "+" left: "Add applets").
+    override func accessibilityLabel() -> String? {
+      let words = [first, second].filter { !$0.isHidden }.map(\.stringValue).filter { !$0.isEmpty }
+      return words.isEmpty ? "Add applets" : words.joined(separator: ", ")
+    }
 
     override func layout() {
       super.layout()

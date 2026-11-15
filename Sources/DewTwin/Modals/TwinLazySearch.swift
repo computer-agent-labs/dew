@@ -370,6 +370,8 @@ final class TwinLazySearch: NSView {
     var colors = TwinPaletteColors()
     var hereTint: NSColor = Swatch.pink
     var headerIcon: Drawn?
+    /// What the header's icon is, for VoiceOver (an image before the field: today's `magnifyingglass`, "Search").
+    var headerIconSpec: IconSpec?
     var picking = false
     var pickCount = 0
     var tabHint: String?
@@ -422,6 +424,23 @@ final class TwinLazySearch: NSView {
   }
 
   private var shown = Shown()
+  /// The header's icon (a layer) to VoiceOver, made once per icon.
+  private var headerIconElement: (spec: IconSpec, element: NSAccessibilityElement)?
+
+  /// The header's icon before the field, as today's `Image` there (`magnifyingglass`, "Search", or a mode's icon).
+  override func accessibilityChildren() -> [Any]? {
+    let views = super.accessibilityChildren() ?? []
+    guard let spec = shown.headerIconSpec, shown.headerIcon != nil else { return views }
+    let reuse = headerIconElement?.spec == spec ? headerIconElement?.element : nil
+    guard let element = TwinAccessibility.iconElement(spec, parent: self, frame: clip.convert(headerIcon.frame, to: self), reuse: reuse)
+    else { return views }
+    headerIconElement = (spec, element)
+    let fieldView: NSView = field.field
+    var children = views
+    let at = children.firstIndex { ($0 as? NSView).map { $0 === fieldView || fieldView.isDescendant(of: $0) } ?? false } ?? 0
+    children.insert(element, at: at)
+    return children
+  }
 
   /// One thing a row drew from the image cache, kept while its key (the context's revision and what it drew) holds.
   struct DrawMemo<Value> {
@@ -446,12 +465,14 @@ final class TwinLazySearch: NSView {
     let scale = window?.backingScaleFactor ?? 2
     // A mode's chip carries its icon: the field keeps the plain magnifier then.
     let headerSpec = showsModeChip ? nil : model.headerIcon
-    if let drawn = headerSpec.flatMap({ icon in
+    let headerDrawn = headerSpec.flatMap { icon in
       TwinIconGlyph.draw(icon, .init(color: nil, fontSize: 18, weight: .medium, size: 20, height: 20, imageCornerRadius: 3),
                          cache: system.imageCache, offline: model.isPrivate, appearance: appearance, scale: scale)
-    }) ?? TwinIconGlyph.draw(.symbol("magnifyingglass"), .init(color: .labelColor, fontSize: 20, weight: .medium, size: 20, height: 20),
-                             cache: nil, offline: false, appearance: appearance, scale: scale) {
+    }
+    if let drawn = headerDrawn ?? TwinIconGlyph.draw(.symbol("magnifyingglass"), .init(color: .labelColor, fontSize: 20, weight: .medium, size: 20, height: 20),
+                                                     cache: nil, offline: false, appearance: appearance, scale: scale) {
       s.headerIcon = Shown.Drawn(image: drawn.image, frame: drawn.frame, safari: headerSpec == .symbol("safari"))
+      s.headerIconSpec = headerDrawn != nil ? headerSpec : .symbol("magnifyingglass")
     }
     s.picking = model.isPickingHistory
     s.pickCount = model.historyPicks.count
@@ -1113,6 +1134,12 @@ final class TwinLazySearch: NSView {
     /// last shown. The elements are made when VoiceOver asks (`accessibilityChildren`), never while typing.
     private var chipItems: [ChipItem] = [] { didSet { if chipItems != oldValue { chipElements = nil } } }
     private var chipElements: [NSAccessibilityElement]?
+    /// The glyph and Enter's chevron (layers) as last shown, and their elements for VoiceOver, made once per icon: today's
+    /// `Image`s (`doc.on.clipboard` "Paste", `chevron.right` "Forward"; an emoji a text, as "🏠").
+    private var axIcon: (spec: IconSpec, frame: CGRect)?
+    private var axChevron: CGRect?
+    private var iconElement: (spec: IconSpec, element: NSAccessibilityElement)?
+    private var chevronElement: NSAccessibilityElement?
     private struct ChipItem: Equatable {
       var label: String
       var button: Bool
@@ -1196,8 +1223,10 @@ final class TwinLazySearch: NSView {
         icon.setAffineTransform(.identity)
         icon.frame = drawn.frame.offsetBy(dx: iconBox.minX, dy: iconBox.minY)
         if glyph == .symbol("safari") { icon.setAffineTransform(CGAffineTransform(rotationAngle: -.pi / 2)) }
+        axIcon = (glyph, icon.frame)
       } else {
         icon.isHidden = true
+        axIcon = nil
       }
       // A near-black favicon (luminance under 0.08) on a light 20 pt plate in dark mode (`DarkFaviconPlate`), and an
       // agent's logo tile with a hairline round it (`AgentLogoRim`), both centred on the icon.
@@ -1272,10 +1301,12 @@ final class TwinLazySearch: NSView {
           let box = ax + s.width - 4 + 4
           chevron.frame = CGRect(x: box + (16 - symbol.size.width) / 2, y: (height - symbol.size.height) / 2,
                                  width: symbol.size.width, height: symbol.size.height)
+          axChevron = chevron.frame
         }
       } else {
         action.isHidden = true
         chevron.isHidden = true
+        axChevron = nil
       }
       if showsHints, duplicable {
         let hint = duplicateHint ?? {
@@ -1381,23 +1412,36 @@ final class TwinLazySearch: NSView {
       chipItems = items
     }
 
-    /// The labels and buttons (views) with the tag chips and the shelf chip after the text, in the row's order.
+    /// The glyph first, then the labels and buttons (views) with the shelf chip after the text, Enter's
+    /// chevron after its verb: the row's order.
     override func accessibilityChildren() -> [Any]? {
-      let views = super.accessibilityChildren() ?? []
-      guard !chipItems.isEmpty else { return views }
-      let elements = chipElements ?? chipItems.map { item in
-        let element = NSAccessibilityElement()
-        element.setAccessibilityRole(item.button ? .button : .group)
-        element.setAccessibilityLabel(item.label)
-        element.setAccessibilityParent(self)
-        element.setAccessibilityFrameInParentSpace(item.frame)
-        return element
+      var children = super.accessibilityChildren() ?? []
+      if !chipItems.isEmpty {
+        let elements = chipElements ?? chipItems.map { item in
+          let element = NSAccessibilityElement()
+          element.setAccessibilityRole(item.button ? .button : .group)
+          element.setAccessibilityLabel(item.label)
+          element.setAccessibilityParent(self)
+          element.setAccessibilityFrameInParentSpace(item.frame)
+          return element
+        }
+        chipElements = elements
+        // After the title and the subtitle, before the hints on the right (the SwiftUI row's order).
+        let after = children.lastIndex { ($0 as AnyObject) === subtitle || ($0 as AnyObject) === title }.map { $0 + 1 } ?? 0
+        children.insert(contentsOf: elements as [Any], at: after)
       }
-      chipElements = elements
-      // After the title and the subtitle, before the hints on the right (the SwiftUI row's order).
-      var children = views
-      let after = children.lastIndex { ($0 as AnyObject) === subtitle || ($0 as AnyObject) === title }.map { $0 + 1 } ?? 0
-      children.insert(contentsOf: elements as [Any], at: after)
+      if let frame = axChevron,
+         let element = TwinAccessibility.iconElement(.symbol("chevron.right"), parent: self, frame: frame, reuse: chevronElement) {
+        chevronElement = element
+        let after = children.firstIndex { ($0 as AnyObject) === action }.map { $0 + 1 } ?? children.count
+        children.insert(element, at: after)
+      }
+      if let shown = axIcon,
+         let element = TwinAccessibility.iconElement(shown.spec, parent: self, frame: shown.frame,
+                                                     reuse: iconElement?.spec == shown.spec ? iconElement?.element : nil) {
+        iconElement = (shown.spec, element)
+        children.insert(element, at: 0)
+      }
       return children
     }
 

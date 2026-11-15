@@ -154,6 +154,8 @@ final class TwinDividerRow: NSView {
     app.actions.toggleCollapse(divider)
     return true
   }
+  /// VoiceOver's "show menu": its context menu (today's `.contextMenu` on the row).
+  override func accessibilityPerformShowMenu() -> Bool { TwinAccessibility.showContextMenu(of: self) }
   override func accessibilityValue() -> Any? { shown.collapsed ? "Collapsed" : "Expanded" }
   /// The value last told to accessibility (`sync`): a change is posted, as SwiftUI posts its value's.
   private var toldCollapsed: Bool?

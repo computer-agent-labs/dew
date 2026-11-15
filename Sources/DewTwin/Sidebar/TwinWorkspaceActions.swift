@@ -267,6 +267,8 @@ final class TwinWorkspaceActions: NSView {
       layer?.addSublayer(chip)
       if kind == .clear {
         label.font = .systemFont(ofSize: 12, weight: .medium)
+        // The button's name ("Clear"), no text of its own (today's `Button`).
+        label.setAccessibilityElement(false)
         addSubview(label)
       } else {
         glyph.actions = ["contents": NSNull()]

@@ -280,6 +280,7 @@ final class TwinSettingsGroupView: NSView {
     edge.lineWidth = 1
     layer?.addSublayer(edge)
     footer.font = TwinSettings.subtitleFont
+    footer.isSelectable = false  // as the rows' subtitles: today's `Text` isn't selectable
     footer.stringValue = group.footer ?? ""
     footer.isHidden = group.footer == nil
     addSubview(footer)
@@ -419,6 +420,8 @@ final class TwinSettingsRowView: NSView {
     title.stringValue = row.title
     addSubview(title)
     subtitle.font = TwinSettings.subtitleFont
+    // A wrapping label is selectable by default; today's `Text` isn't (no selection, no "show menu" for VoiceOver).
+    subtitle.isSelectable = false
     subtitle.stringValue = row.subtitle ?? ""
     subtitle.isHidden = (row.subtitle ?? "").isEmpty
     addSubview(subtitle)
@@ -442,6 +445,8 @@ final class TwinSettingsRowView: NSView {
       toggle.action = #selector(ActionTarget.run)
       objc_setAssociatedObject(toggle, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
       toggle.setAccessibilityLabel(row.title)
+      // SwiftUI's switch `Toggle` is a checkbox of subrole AXToggle to VoiceOver (NSSwitch's own: AXSwitch).
+      toggle.setAccessibilitySubrole(.toggle)
       toggle.setAccessibilityIdentifier("preferences.toggle.\(id ?? row.title)")
       E2EViewFramesTwin.tag(toggle, "preferences.toggle.\(id ?? row.title)")
       control = toggle
@@ -498,7 +503,9 @@ final class TwinSettingsRowView: NSView {
       layer?.addSublayer(chevron)
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
-      setAccessibilityLabel(row.title)
+      // `SettingsLinkRow`'s `Button` reads its texts as its name: "Site Search, Type a keyword…", then the value.
+      setAccessibilityLabel([row.title, row.subtitle ?? "", linkValue ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
+      for text in [title, subtitle, value] { text.setAccessibilityElement(false) }
       setAccessibilityIdentifier("preferences.link.\(id ?? row.title)")
       E2EViewFramesTwin.tag(self, "preferences.link.\(id ?? row.title)")
       TwinPointer.button(self) { [weak self] in self.map { !$0.row.unavailable } ?? false }

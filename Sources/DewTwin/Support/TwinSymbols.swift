@@ -21,6 +21,18 @@ enum TwinSymbols {
 
   private static var cache: [Key: Rendered] = [:]
 
+  private static var spoken: [String: (isSymbol: Bool, name: String?)] = [:]
+
+  /// Whether `name` is an SF Symbol, and what VoiceOver calls it (SwiftUI's `Image(systemName:)` reads as its description:
+  /// "Search", "Forward"); not a symbol (an emoji, a letter), or one with no description: nil. Looked up once per name.
+  static func spokenName(_ name: String) -> (isSymbol: Bool, name: String?) {
+    if let known = spoken[name] { return known }
+    let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+    let found = (isSymbol: image != nil, name: image?.accessibilityDescription)
+    spoken[name] = found
+    return found
+  }
+
   /// `name` at `pointSize` in `color`, resolved in `appearance`; nil for an unknown symbol.
   static func image(_ name: String, pointSize: CGFloat, weight: NSFont.Weight = .regular, color: NSColor,
                     appearance: NSAppearance, scale: CGFloat) -> Rendered? {

@@ -230,6 +230,8 @@ final class TwinPreferences: NSView {
       layer?.addSublayer(glyph)
       name.font = .systemFont(ofSize: 11)
       name.stringValue = category.name
+      // The tab's name, no text of its own (today's `Button`).
+      name.setAccessibilityElement(false)
       addSubview(name)
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
