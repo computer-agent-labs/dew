@@ -19,6 +19,9 @@ import Observation
 ///   the desktop picture, blurred once, in an opaque window (`MaxGlassWallpaper`, the default); our live backdrop in a
 ///   see-through window (arm C0); or Dew's plain theme frame in an opaque window. ⌃⌥⌘G cycles them while Dew runs
 ///   (`MaxGlassBackdrop`), so they can be compared by eye.
+/// - `--dew-glass-fill=<α>` or `=<dark>,<light>`: how much of the theme's frame colour fills the frame's glass, for every
+///   style alike (Apple's, live and desktop picture), in place of Dew's 85 % dark / 65 % light (`Palette.glassFillOpacity`),
+///   so a compare is glass against glass at one fill. Incognito keeps its Ink fill.
 /// Each is also read from the environment (`DEW_GLASS=system`, `DEW_GLASS_SCALE`, `DEW_GLASS_AREA`, `DEW_GLASS_FILTER`;
 /// `open --env`), as the measuring rig sets its switches; a launch argument wins over the environment.
 public enum MaxGlass {
@@ -49,6 +52,26 @@ public enum MaxGlass {
   /// The backdrop's sample scale: Apple's 0.5 unless a launch argument picks another.
   public static let scale: Double = value("--dew-glass-scale=").flatMap(Double.init).map { min(1, max(0.0625, $0)) } ?? 0.5
 
+  /// The frame glass's fill for a dark and a light window, each 0…1 (`--dew-glass-fill=`, `DEW_GLASS_FILL`).
+  public struct Fill: Sendable, Equatable {
+    public let dark: Double
+    public let light: Double
+    public init(dark: Double, light: Double) { self.dark = min(1, max(0, dark)); self.light = min(1, max(0, light)) }
+    public func opacity(dark isDark: Bool) -> Double { isDark ? dark : light }
+
+    /// `0.6` (both appearances) or `0.6,0.45` (dark, light); nil for anything else.
+    public static func parse(_ text: String) -> Fill? {
+      let parts = text.split(separator: ",", omittingEmptySubsequences: false)
+      let values = parts.compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }.filter(\.isFinite)
+      guard (1...2).contains(parts.count), values.count == parts.count else { return nil }
+      return Fill(dark: values[0], light: values[values.count - 1])
+    }
+  }
+
+  /// Read once at launch: nil keeps Dew's own fill (`Palette.glassFillOpacity`).
+  public static let fill: Fill? = fillAsked.flatMap(Fill.parse)
+  private static let fillAsked: String? = value("--dew-glass-fill=")
+
   private static let requestedMode: Mode = value("--dew-glass=").flatMap(Mode.init(rawValue:)) ?? .own
 
   /// The AppKit blur materials (`MaxGlassMaterial`) are ours in the `own` arm (unless it shows Apple's glass now: a
@@ -61,8 +84,14 @@ public enum MaxGlass {
   @MainActor public static var arm: String {
     let glass = mode == requestedMode ? mode.rawValue : "\(mode.rawValue)(unsupported)"
     return "DewMaxGlass=1 glass=\(glass) scale=\(scale) filter=\(filter.rawValue)" + backdropLabel
-      + (glowAlways ? " glowAlways=1" : "") + (strict ? " strict=1" : "")
+      + fillLabel + (glowAlways ? " glowAlways=1" : "") + (strict ? " strict=1" : "")
       + (tests.isEmpty ? "" : " test=" + tests.sorted().joined(separator: ","))
+  }
+
+  /// The fill part of `arm`: `fill=<dark>,<light>`, or the value given and ignored when it doesn't parse.
+  private static var fillLabel: String {
+    if let fill { return " fill=\(fill.dark),\(fill.light)" }
+    return fillAsked.map { " fill=\"\($0)\"(ignored)" } ?? ""
   }
 
   /// The backdrop part of `arm`: the one asked for and the main screen's desktop (each window then logs what it shows,
