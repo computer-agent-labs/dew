@@ -114,6 +114,21 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertGreaterThanOrEqual(panel.closedAt ?? .distantPast, closed ?? .distantFuture, "an open called off counts as a close")
   }
 
+  /// A close or a switch is stamped again once the main thread is free: after a stall, the hold counts from when it
+  /// starts drawing, not from before the stall.
+  func testAHoldCountsFromWhenTheMainThreadIsFreeAgain() async throws {
+    let panel = makePanel(windowWidth: 1440, sideViewType: .assistant)
+    panel.width = 420
+    panel.showing = false
+    panel.sideViewType = .downloadManager
+    let closed = try XCTUnwrap(panel.closedAt)
+    let left = try XCTUnwrap(panel.leftSideView?.at)
+    stallMainThread(0.3)  // a stall
+    try await Task.sleep(nanoseconds: 20_000_000)
+    XCTAssertGreaterThan(try XCTUnwrap(panel.closedAt).timeIntervalSince(closed), 0.25)
+    XCTAssertGreaterThan(try XCTUnwrap(panel.leftSideView?.at).timeIntervalSince(left), 0.25)
+  }
+
   func testSwitchingNotesWhatItLeft() {
     let panel = makePanel(windowWidth: 1440, sideViewType: .assistant)
     XCTAssertNil(panel.leftSideView, "never switched")
@@ -457,3 +472,6 @@ final class RightPanelTests: ShellTestCase {
     XCTAssertFalse(panel.showing, "hover mode does not open the panel by itself")
   }
 }
+
+/// Blocks the calling thread (the main thread, in a test standing for a stall); synchronous, so callable from async code.
+private func stallMainThread(_ seconds: TimeInterval) { Thread.sleep(forTimeInterval: seconds) }

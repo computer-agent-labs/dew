@@ -20,11 +20,18 @@ extension UISuites {
       let plus = try await ctx.visibleControl("sidebar.create", in: w, "the sidebar's corner +")
       let allWorkspaces = try await ctx.visibleControl("sidebar.allWorkspaces", in: w, "All workspaces")
       ctx.expect(plus.minX > allWorkspaces.maxX && abs(plus.midY - allWorkspaces.midY) < 1, "in the bottom-right corner, level with All workspaces")
+      // A quarter bigger than the row's cells.
+      for (name, frame) in [("the +", plus), ("All workspaces", allWorkspaces)] {
+        ctx.expect(abs(frame.width - SidebarCornerButton.cell) < 0.5 && abs(frame.height - SidebarCornerButton.cell) < 0.5,
+                   "\(name) is \(Int(SidebarCornerButton.cell)) pt", "\(frame.size)")
+      }
       ctx.expectEqual(app.sidebar.dropFrames.newWorkspaceButton.map { Int($0.midX.rounded()) }, Int(plus.midX.rounded()),
                       "the corner + is the \"+\" drop target")
 
       @MainActor func menuShown() -> Bool { windowShowing("sidebar.createMenu") != nil }
       @MainActor func open() async throws {
+        // The real pointer onto the "+" first (a posted click alone doesn't move it), as a person's is.
+        await E2EInput.hover(to: NSPoint(x: plus.midX, y: plus.midY), in: w)
         await E2EInput.click(at: NSPoint(x: plus.midX, y: plus.midY), in: w)
         try await ctx.waitUntil("the menu opens", timeout: 3) { menuShown() && app.layout.showingSidebarCreateMenu }
         await ctx.sleep(0.35)
@@ -32,6 +39,23 @@ extension UISuites {
 
       try await open()
       ctx.expect(app.layout.showingLeftPanelPopover, "it holds a floating sidebar open")
+      // The pointer still on the "×" with the menu open: still the hand (`HeldPointingHand`).
+      if !E2EBackground.enabled {
+        let hand = NSCursor.pointingHand.image.tiffRepresentation
+        @MainActor func handShown() -> Bool {
+          [NSCursor.current, NSCursor.currentSystem].contains { $0 === NSCursor.pointingHand || $0?.image.tiffRepresentation == hand }
+        }
+        ctx.expect(handShown(), "the hand stays over the × once the menu is open",
+                   "current \(String(describing: NSCursor.current)) system \(String(describing: NSCursor.currentSystem))")
+        await ctx.sleep(0.6)
+        ctx.expect(handShown(), "and a moment later")
+        // Off the "×" onto the bare bar between the corners, the menu still open: the arrow again.
+        await E2EInput.hover(to: NSPoint(x: (allWorkspaces.maxX + plus.minX) / 2, y: plus.midY), in: w)
+        await ctx.sleep(0.3)
+        ctx.expect(!handShown(), "the arrow once the pointer leaves it",
+                   "current \(String(describing: NSCursor.current)) system \(String(describing: NSCursor.currentSystem))")
+        await E2EInput.hover(to: NSPoint(x: plus.midX, y: plus.midY), in: w)
+      }
       for item in SidebarCreateMenu.Item.allCases {
         ctx.expect(windowShowing("sidebar.createMenu.\(item)") != nil, "the menu lists \(item)")
       }

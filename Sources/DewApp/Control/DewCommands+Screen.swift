@@ -1,6 +1,7 @@
 import AppKit
 import ImageIO
 import DewCore
+import QuartzCore
 
 /// Screenshots and Dew's own UI for `dew`: what an agent needs to see the app as the user would, and to use what isn't
 /// a page (the command bar, Settings, the sidebar).
@@ -63,13 +64,26 @@ extension DewCommands {
   }
 
   /// Through `dew mcp`, no window picture while it shows the person's reading (`personsReading`). Synchronous: called
-  /// right before the capture and again right after it, with nothing awaited in between.
+  /// before the capture and again right after the picture is taken, in the same main-actor turn as it (the redraw and
+  /// other awaits come before), so what opened meanwhile drops the picture.
   func refuseOverPersonsReading(_ window: NSWindow) throws {
     guard Self.forAgentTool, let state = windowState(of: window), let shown = Self.personsReading(in: state) else { return }
     throw Failure("""
       the window shows \(shown), which is the person's: a screenshot through dew mcp isn't taken over it. Take the \
       page alone (--page), or try again once the person closes it
       """)
+  }
+
+  /// Lets `window` draw what its views show now and hands it to the window server: a pass of the run loop (pending view
+  /// updates and Core Animation's commit), drawing what's left, then a frame for the window server to composite.
+  /// Twice, for an update the first pass set off.
+  static func drawNow(_ window: NSWindow) async {
+    for _ in 0..<2 {
+      try? await Task.sleep(nanoseconds: 8_000_000)
+      window.displayIfNeeded()
+      CATransaction.flush()
+      try? await Task.sleep(nanoseconds: 17_000_000)
+    }
   }
 
   func screenshotURL(_ args: DewArguments) throws -> URL {
@@ -163,6 +177,10 @@ extension DewCommands {
   /// the page's own picture goes there instead (`Page.captureScreenshot`).
   func windowImage(_ window: NSWindow) async throws -> CGImage {
     let app = try app
+    // Through dew mcp, the window draws what it shows now before its picture is taken: after a stall of the main thread
+    // the window server may still have a frame from before it (a passage folded, a panel closed), longer than
+    // `personsReading`'s holds.
+    if Self.forAgentTool { await Self.drawNow(window) }
     guard let chrome = WindowServerCapture.windowImage(window) else {
       throw Failure("couldn't capture the window (it may be minimized or on a display that's asleep)")
     }
