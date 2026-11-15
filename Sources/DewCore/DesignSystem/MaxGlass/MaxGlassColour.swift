@@ -26,9 +26,10 @@ enum MaxGlassColour {
   /// - dark: the key map, then a saturation step about Rec. 709 luma (greys stay put), one value per arm, because the
   ///   live chain and the picture's cube miss Apple a little differently;
   /// - light: the key map without the frame-size lift (Apple's non-key light glass is the 12 Nov fit itself).
-  /// The key constants are untouched.
+  /// The key constants are untouched. The picture's value was moved from run 1's fit (1.075) after run 3's captures,
+  /// where its 8-bit cube came out slightly less colourful than the prediction.
   static let nonKeyDarkSaturationLive = 1.055
-  static let nonKeyDarkSaturationPicture = 1.075
+  static let nonKeyDarkSaturationPicture = 1.085
 
   /// The saturation step as a 3×4 matrix (r, g, b weights and a bias per row): luma + s·(colour − luma).
   static func saturationMatrix(_ s: Double) -> [[Double]] {

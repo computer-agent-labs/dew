@@ -42,7 +42,7 @@ final class MaxGlassKeyLookTests: XCTestCase {
                                 .zero, .one)
       XCTAssertEqual(simd_distance(nonKey, expected), 0, accuracy: 1e-12, "\(c)")
       let unclamped = MaxGlassColour.affine(key, MaxGlassColour.saturationMatrix(MaxGlassColour.nonKeyDarkSaturationPicture))
-      if unclamped == expected {   // nothing clipped: the colour is exactly 7.5 % further from its grey
+      if unclamped == expected {   // nothing clipped: the colour is exactly that much further from its grey
         XCTAssertEqual(chroma(nonKey), MaxGlassColour.nonKeyDarkSaturationPicture * chroma(key), accuracy: 1e-12, "\(c)")
       }
     }
