@@ -102,13 +102,20 @@ extension CommandTrackSuites {
           ctx.expectEqual(first.highlighted, 0, "the first row highlighted at the first opening")
           await E2EInput.type(query, in: w)
           try await ctx.waitUntil("\(opener): the query typed", timeout: 3) { c.e2eCommandBarText == query }
-          try await ctx.waitUntil("\(opener): rows for \"\(query)\"", timeout: 5) { c.e2eCommandBarResults().count > 12 }
-          for _ in 0..<12 {
+          // ⌘T and Space search pages and history only: on a fresh test profile a query can give a dozen rows or fewer,
+          // where ⌘K also lists commands. Walk down as far as the list goes (up to the 13th row) and check the scroll
+          // only when the walk went past what fits, so each opener still leaves a moved highlight (and, where it can, a
+          // scrolled list) for the next opening to reset.
+          try await ctx.waitUntil("\(opener): rows for \"\(query)\"", timeout: 5) { c.e2eCommandBarResults().count > 1 }
+          let steps = min(12, c.e2eCommandBarResults().count - 1)
+          for _ in 0..<steps {
             await E2EInput.press(.downArrow, in: w)
             await ctx.sleep(0.05)
           }
-          try await ctx.waitUntil("\(opener): the 13th row highlighted", timeout: 3) { system.currentLazySearchModel?.highlightedIndex == 12 }
-          try await ctx.waitUntil("\(opener): the list scrolled", timeout: 3) { (scrollOffset() ?? 0) > 1 }
+          try await ctx.waitUntil("\(opener): row \(steps + 1) highlighted", timeout: 3) { system.currentLazySearchModel?.highlightedIndex == steps }
+          if steps == 12 {
+            try await ctx.waitUntil("\(opener): the list scrolled", timeout: 3) { (scrollOffset() ?? 0) > 1 }
+          }
           ctx.capture(w, "kept-card-\(opener)-before-close")
           try await close(opener)
           let editor = w.firstResponder as? NSTextView
