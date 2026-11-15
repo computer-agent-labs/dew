@@ -15,7 +15,8 @@ import DewCore
 /// 5. `docked-40`: forty pages and a folder holding pages 3 and 4, the sidebar docked, page 1 shown.
 ///
 /// Each state is walked twice:
-/// - `ax-<state>.json` / `.txt`: through the accessibility API (`AXUIElement` on this very app, every window it lists),
+/// - `ax-<state>.json` / `.txt` (only when the app is already trusted for Accessibility, `AXIsProcessTrusted()`: the
+///   suite never raises the permission prompt): through the accessibility API (`AXUIElement` on this very app, every window it lists),
 ///   as VoiceOver reads it. That's also what turns SwiftUI's elements on: SwiftUI builds them for an assistive client.
 /// - `ns-<state>.json` / `.txt`: through the NSAccessibility protocol from each visible window (its attribute values, the
 ///   unignored children AppKit hands an assistive client), without the accessibility server in between.
@@ -54,6 +55,10 @@ private final class AXDumpRun {
   init(_ ctx: E2EContext) { self.ctx = ctx }
 
   var appKind: String { NSClassFromString("Dew.TwinSidebar") != nil ? "twin" : "today" }
+  /// The accessibility API walk only when this app is already trusted for Accessibility: `AXIsProcessTrusted()` asks
+  /// nothing, but an AXUIElement call from an untrusted app can raise macOS's permission prompt on a bare test Mac. Never
+  /// `AXIsProcessTrustedWithOptions` with the prompt option. Untrusted: no ax-* files, the ns-* walk only.
+  let axTrusted = AXIsProcessTrusted()
 
   func run() async throws {
     let (d, w) = try await ctx.shell()
@@ -77,8 +82,13 @@ private final class AXDumpRun {
                         width: size.width, height: size.height), display: true)
     }
     // The first walk turns the app's accessibility on (SwiftUI builds its elements for an assistive client).
-    let first = AXDumpWalker.axWindows(main: w, names: names)
-    ctx.log("first walk (accessibility on): \(first.nodes) nodes, AX error \(first.error ?? "none")")
+    if axTrusted {
+      let first = AXDumpWalker.axWindows(main: w, names: names)
+      ctx.log("first walk (accessibility on): \(first.nodes) nodes, AX error \(first.error ?? "none")")
+    } else {
+      let first = AXDumpWalker.nsWindows(main: w, names: names)
+      ctx.log("not trusted for Accessibility: no accessibility API walk (ax-* files skipped); first ns walk \(first.nodes) nodes")
+    }
     await ctx.sleep(0.5)
 
     // 1-4: five pages and a folder.
@@ -114,10 +124,12 @@ private final class AXDumpRun {
       await self.dock(app, reshow: true)
     }
 
-    let summary: [String: Any] = ["app": appKind, "suite": "axdump", "states": states, "failed": failed,
+    let summary: [String: Any] = ["app": appKind, "suite": "axdump", "states": states, "failed": failed, "axTrusted": axTrusted,
                                   "window": ["width": Double(w.frame.width), "height": Double(w.frame.height)]]
     attach(summary, name: "summary.json")
-    ctx.attach(Data((["axdump summary (\(appKind)), window \(Int(w.frame.width))x\(Int(w.frame.height)) pt", ""] + lines)
+    let trust = axTrusted ? "accessibility API walk (ax-*) and NSAccessibility walk (ns-*)"
+      : "NOT trusted for Accessibility (AXIsProcessTrusted false): ax-* files skipped, ns-* walk only (SwiftUI may build fewer elements without an assistive client)"
+    ctx.attach(Data((["axdump summary (\(appKind)), window \(Int(w.frame.width))x\(Int(w.frame.height)) pt", trust, ""] + lines)
       .joined(separator: "\n").utf8), name: "summary.txt")
     if !failed.isEmpty { throw E2EFailure(description: "states not built: \(failed.joined(separator: "; "))") }
   }
@@ -174,7 +186,7 @@ private final class AXDumpRun {
     for toast in app.toasts.toasts { app.toasts.dismiss(id: toast.id) }
     await ctx.sleep(0.4)
 
-    let ax = AXDumpWalker.axWindows(main: w, names: names)
+    let ax = axTrusted ? AXDumpWalker.axWindows(main: w, names: names) : nil
     let ns = AXDumpWalker.nsWindows(main: w, names: names)
     let modalName = app.commandSystem?.env.modals.modal.map { names.text("\($0)") } ?? "none"
     let facts: [String: Any] = [
@@ -183,7 +195,7 @@ private final class AXDumpRun {
       "lockedSection": app.preferences.lockedSectionEnabled,
       "window": ["width": Double(w.frame.width), "height": Double(w.frame.height)],
     ]
-    for (walk, result) in [("ax", ax), ("ns", ns)] {
+    for (walk, result) in ([ax.map { ("ax", $0) }, ("ns", ns)] as [(String, AXDumpResult)?]).compactMap({ $0 }) {
       var file = facts
       file["app"] = appKind
       file["walk"] = walk == "ax" ? "accessibility API (AXUIElement), as VoiceOver" : "NSAccessibility protocol from the windows"
@@ -193,14 +205,14 @@ private final class AXDumpRun {
       ctx.attach(Data(result.text.utf8), name: "\(walk)-\(name).txt")
     }
     var entry = facts
-    entry["ax"] = ax.stats.json
+    entry["ax"] = ax.map { $0.stats.json as Any } ?? "skipped: not trusted for Accessibility"
     entry["ns"] = ns.stats.json
-    if let error = ax.error { entry["axError"] = error }
+    if let error = ax?.error { entry["axError"] = error }
     states.append(entry)
     let sidebar = app.layout.showLeftPanel ? (app.layout.leftPanelFloatingEnabled ? "floating" : "docked") : "slid away"
     lines += ["## \(name)  (pages \(pages), sidebar \(sidebar), modal \(modalName))"]
-    lines += ax.stats.lines(walk: "ax") + ns.stats.lines(walk: "ns") + [""]
-    ctx.log("\(name): ax \(ax.nodes) nodes, ns \(ns.nodes) nodes")
+    lines += (ax?.stats.lines(walk: "ax") ?? ["ax: skipped (not trusted for Accessibility)"]) + ns.stats.lines(walk: "ns") + [""]
+    ctx.log("\(name): ax \(ax.map { "\($0.nodes)" } ?? "skipped") nodes, ns \(ns.nodes) nodes")
   }
 
   /// A JSON attachment, checked first: an invalid object would raise in JSONSerialization.
