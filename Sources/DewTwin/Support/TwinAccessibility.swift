@@ -34,4 +34,24 @@ enum TwinAccessibility {
     }
     return true
   }
+
+  /// `children` without the texts of a SwiftUI `Button`'s label (an ignored view stands for its own children), for a
+  /// view that is a button to VoiceOver: today's `Button` reads them as its name, not as texts of their own. An editable
+  /// field stays.
+  static func withoutTexts(_ children: [Any]) -> [Any] {
+    children.flatMap { child -> [Any] in
+      if let field = child as? NSTextField, !field.isEditable { return [] }
+      if let view = child as? NSView, !view.isAccessibilityElement() { return withoutTexts(view.accessibilityChildren() ?? []) }
+      return [child]
+    }
+  }
+
+  /// The words a button's label shows, in order: its drawn, not editable texts under `view`.
+  static func texts(in view: NSView) -> [String] {
+    view.subviews.flatMap { sub -> [String] in
+      guard isDrawn(sub) else { return [] }
+      if let field = sub as? NSTextField, !field.isEditable { return field.stringValue.isEmpty ? [] : [field.stringValue] }
+      return texts(in: sub)
+    }
+  }
 }

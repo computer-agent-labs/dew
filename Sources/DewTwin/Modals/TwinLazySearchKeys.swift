@@ -186,6 +186,8 @@ extension TwinLazySearch {
       layer?.addSublayer(hoverFill)
       layer?.addSublayer(keys.layer)
       word.lineBreakMode = .byClipping
+      // Today's `Button` reads its words as its name: no text of their own.
+      word.setAccessibilityElement(false)
       addSubview(word)
       pointer = TwinPointer(on: self)
       setAccessibilityElement(true)
@@ -316,6 +318,8 @@ extension TwinLazySearch {
       label.font = .systemFont(ofSize: 15, weight: .medium)
       label.textColor = .labelColor
       label.lineBreakMode = .byClipping
+      // Today's `Button` reads its words as its name: no text of their own.
+      label.setAccessibilityElement(false)
       addSubview(label)
       xmark.opacity = 0
       layer?.addSublayer(xmark)
@@ -444,6 +448,8 @@ extension TwinLazySearch {
       layer?.addSublayer(keys.layer)
       word.font = .systemFont(ofSize: 12)
       word.lineBreakMode = .byClipping
+      // Today's `Button` reads its words as its name: no text of their own.
+      word.setAccessibilityElement(false)
       addSubview(word)
       pointer = TwinPointer(on: self)
       setAccessibilityElement(true)
