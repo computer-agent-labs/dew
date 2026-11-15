@@ -140,9 +140,8 @@ struct ShortcutsRemappingView: View {
     let settings = env.settings
     return SettingsGroup {
       SettingsPicker("Shortcut style", subtitle: "Modern is easy to learn and friendly to single keys.", id: "Preferred Shortcut System",
-                     selection: Binding(get: { settings.settings.shortcutMappingMode }, set: { env.setMappingMode($0) })) {
-        ForEach(ShortcutMappingMode.allCases, id: \.self) { Text($0.title).tag($0) }
-      }
+                     selection: Binding(get: { settings.settings.shortcutMappingMode }, set: { env.setMappingMode($0) }),
+                     choices: ShortcutMappingMode.allCases.map { DewChoice($0.title, $0) })
       if settings.settings.shortcutMappingMode == .traditional {
         SettingsToggle("Single-key shortcuts", subtitle: "Shortcuts without ⌘, like pressing a letter.", id: "Allow single key shortcuts",
                        isOn: Binding(get: { settings.settings.enableSingleKeyShortcuts }, set: { settings.settings.enableSingleKeyShortcuts = $0 }))
@@ -154,9 +153,8 @@ struct ShortcutsRemappingView: View {
                      id: "Enter and Leave Focus mode with the same shortcut",
                      isOn: Binding(get: { settings.settings.mergeEnterAndExitFocusMode }, set: { settings.settings.mergeEnterAndExitFocusMode = $0 }))
       SettingsPicker("When shortcuts clash", subtitle: "Which wins when a website uses the same keys.", id: "If shortcuts conflict…", width: 260,
-                     selection: Binding(get: { settings.settings.shortcutPreference }, set: { env.setShortcutPreference($0) })) {
-        ForEach(ShortcutModePreference.allCases, id: \.self) { Text($0.text).tag($0) }
-      }
+                     selection: Binding(get: { settings.settings.shortcutPreference }, set: { env.setShortcutPreference($0) }),
+                     choices: ShortcutModePreference.allCases.map { DewChoice($0.text, $0) })
       SettingsToggle("Use Control as the override key",
                      subtitle: settings.settings.overrideModifier == .control ? "Update any shortcuts of yours that use Control."
                        : "Use it if the Globe (fn) key doesn't work for you.", id: "Use control as override modifier",
