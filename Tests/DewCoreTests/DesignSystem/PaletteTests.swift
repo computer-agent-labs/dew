@@ -224,6 +224,13 @@ final class PaletteTests: XCTestCase {
     let light = Palette(setting: .magic, systemIsDark: false)
     light.apply(page: PageColors(sampledTop: RGBA(hex: "F4C9A8")))
     XCTAssertTrue(outputsChange(light) { light.systemIsDark = true }, "a light page on a dark Mac: the static background")
+
+    // A wallpaper's neutral title colour with no page colour follows the Mac: a flip still writes it.
+    let wallpaper = Palette(setting: .magic, systemIsDark: false, showsWallpaper: true)
+    wallpaper.apply(wallpaper: WallpaperColors(neutral: RGBA(hex: "F2F4F8"), neutralDark: RGBA(hex: "1F2536")))
+    XCTAssertEqual(wallpaper.titleBarColorScheme, .light)
+    XCTAssertTrue(outputsChange(wallpaper) { wallpaper.systemIsDark = true }, "a wallpaper's neutral title on a dark Mac")
+    XCTAssertEqual(wallpaper.titleBarColorScheme, .dark)
   }
 
   func testEngineStateAndSystemAppearanceInputs() {
