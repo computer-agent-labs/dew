@@ -443,7 +443,7 @@ final class TwinWorkspaceColumn: NSView {
         drawn = last.drawn
       } else {
         // A failed draw isn't kept: the next layout tries again, as every layout did.
-        drawn = TwinWorkspaceIcon.draw(iconShown, color: accent, fontSize: 18, weight: placeholder ? .semibold : .medium,
+        drawn = TwinWorkspaceIcon.draw(iconShown, loaded: loaded, color: accent, fontSize: 18, weight: placeholder ? .semibold : .medium,
                                        box: 24, imageCornerRadius: 5, maxGlyphWidth: 38, appearance: appearance, scale: scale)
         if let drawn {
           drawnIcon = (key, drawn)

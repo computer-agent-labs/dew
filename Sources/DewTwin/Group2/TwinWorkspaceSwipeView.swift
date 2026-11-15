@@ -836,7 +836,7 @@ final class TwinWorkspaceColumnPreview: NSView {
       let scale = window?.backingScaleFactor ?? 2
       let box = Metrics.workspaceTitleIconSize
       let column = CGRect(x: Metrics.tabPadding, y: 0, width: Metrics.leftIconWidth, height: bounds.height)
-      if let drawn = TwinWorkspaceIcon.draw(workspaceIcon, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
+      if let drawn = TwinWorkspaceIcon.draw(workspaceIcon, loaded: ws.loaded, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
                                             maxGlyphWidth: box + 6, appearance: appearance, scale: scale) {
         let w = max(box, drawn.frame.width)
         icon.contents = drawn.image

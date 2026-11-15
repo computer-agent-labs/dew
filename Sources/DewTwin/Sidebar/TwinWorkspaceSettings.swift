@@ -310,7 +310,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     if let icon = shown.icon {
       let key = IconKey(icon: icon, loaded: shown.loaded, appearance: appearance.name, scale: scale)
       if drawnIcon?.key != key,
-         let drawn = TwinWorkspaceIcon.draw(icon, color: nil, fontSize: 20, weight: .regular, box: h - 10, imageCornerRadius: 5,
+         let drawn = TwinWorkspaceIcon.draw(icon, loaded: shown.loaded, color: nil, fontSize: 20, weight: .regular, box: h - 10, imageCornerRadius: 5,
                                             maxGlyphWidth: h - 2, appearance: appearance, scale: scale) {
         drawnIcon = (key, drawn)
         iconLayer.contents = drawn.image

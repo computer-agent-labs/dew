@@ -93,7 +93,7 @@ final class TwinWorkspaceTitle: NSView {
       let old = self.shown
       self.shown = self.readShown()
       self.syncWorkspace()
-      if self.shown.icon != old.icon || self.shown.iconLoaded != old.iconLoaded || self.shown.isPrivate != old.isPrivate
+      if self.shown.icon != old.icon || self.shown.loadedIcon !== old.loadedIcon || self.shown.isPrivate != old.isPrivate
         || self.shown.incognitoIcon != old.incognitoIcon { self.redraw() }
       self.needsLayout = true
     })
@@ -116,8 +116,8 @@ final class TwinWorkspaceTitle: NSView {
     var icon: WorkspaceIcon?
     /// The icon is the incognito hat (not drawn a second time).
     var incognitoIcon = false
-    /// Its image has loaded (`TwinWorkspaceIcon.loadedImage`): drawn again then.
-    var iconLoaded = false
+    /// Its image once loaded (`TwinWorkspaceIcon.loadedImage`): drawn again then, and handed to the drawing.
+    var loadedIcon: NSImage?
     var editing = false
     var frameHighlight = NSColor.clear
     var dragging = false
@@ -142,7 +142,7 @@ final class TwinWorkspaceTitle: NSView {
     shown.isPrivate = ws.isPrivate
     shown.icon = ws.workspaceIcon
     shown.incognitoIcon = ws.icon == Workspace.incognitoIcon
-    shown.iconLoaded = TwinWorkspaceIcon.loadedImage(ws.workspaceIcon) != nil
+    shown.loadedIcon = TwinWorkspaceIcon.loadedImage(ws.workspaceIcon)
     shown.editing = ws.liveState.editingAttribute != nil
     if let extensions = app.extensions {
       shown.extraIconWidth = extensions.titleExtraIconWidth(in: ws.id)
@@ -218,7 +218,7 @@ final class TwinWorkspaceTitle: NSView {
     let box = Metrics.workspaceTitleIconSize
     let drawn = shown.icon.flatMap { icon in
       !(shown.isPrivate && shown.incognitoIcon)
-        ? TwinWorkspaceIcon.draw(icon, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
+        ? TwinWorkspaceIcon.draw(icon, loaded: shown.loadedIcon, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
                                  maxGlyphWidth: box + 6, appearance: appearance, scale: scale) : nil
     }
     icon.isHidden = drawn == nil

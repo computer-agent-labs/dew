@@ -116,7 +116,7 @@ final class TwinWorkspaceDragPreview: NSView {
     fill.shadowOffset = .zero
     let placeholder = palette.placeholder
     let shown: WorkspaceIcon = palette.icon ?? .symbolOrEmoji("plus")
-    if let drawn = TwinWorkspaceIcon.draw(shown, color: placeholder ? palette.accent : nil, fontSize: 18, weight: placeholder ? .semibold : .medium, box: 24,
+    if let drawn = TwinWorkspaceIcon.draw(shown, loaded: palette.loaded, color: placeholder ? palette.accent : nil, fontSize: 18, weight: placeholder ? .semibold : .medium, box: 24,
                                           imageCornerRadius: 5, maxGlyphWidth: 38, appearance: appearance, scale: scale) {
       icon.contents = drawn.image
       icon.contentsScale = scale

@@ -502,7 +502,7 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     let key = IconKey(icon: iconShown, loaded: shown.loaded, accent: placeholder ? shown.accent : nil, appearance: appearance.name,
                       scale: scale)
     if drawnIcon?.key != key,
-       let drawn = TwinWorkspaceIcon.draw(iconShown, color: key.accent, fontSize: 15, weight: .medium, box: 18,
+       let drawn = TwinWorkspaceIcon.draw(iconShown, loaded: key.loaded, color: key.accent, fontSize: 15, weight: .medium, box: 18,
                                           imageCornerRadius: 4, maxGlyphWidth: 20, appearance: appearance, scale: scale) {
       drawnIcon = (key, drawn, Self.emojiOverflow(iconShown, loaded: shown.loaded))
       icon.contents = drawn.image
