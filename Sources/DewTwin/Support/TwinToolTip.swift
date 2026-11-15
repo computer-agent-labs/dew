@@ -109,20 +109,25 @@ final class TwinToolTip: NSResponder {
     }
   }
 
-  /// What it shows and when, followed: the hover's state, its rows, the row's hover, the frame's scheme.
+  /// What it shows and when, followed: the hover's state, its rows, the row's hover, its gates, the frame's scheme.
+  /// Compared as a whole: a write of the same value (a page re-measuring its colours or title while it runs, which
+  /// every tooltip whose rows or scheme read them heard) redoes nothing, so `update()` and the bubble's rebuild run
+  /// only when one of them really changed.
   private func observe() {
     observation?.cancel()
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.state.hovering
-      _ = self.state.ready
-      _ = self.state.expired
-      _ = self.state.retries
-      _ = self.rows()
-      _ = self.rowHovered?()
-      _ = self.hiddenWhen?()
-      _ = self.showWhen?()
-      _ = self.app?.palette.resolvedColorScheme
+    observation = TwinObservation(value: { [weak self] in
+      var r = TwinReads()
+      guard let self else { return r }
+      r.add(self.state.hovering)
+      r.add(self.state.ready)
+      r.add(self.state.expired)
+      r.add(self.state.retries)
+      r.add(self.rows())
+      r.add(self.rowHovered?())
+      r.add(self.hiddenWhen?())
+      r.add(self.showWhen?())
+      r.add(self.app?.palette.resolvedColorScheme)
+      return r
     }, changed: { [weak self] _ in
       self?.hiddenChanged()
       self?.rowChanged()
