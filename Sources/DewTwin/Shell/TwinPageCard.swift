@@ -43,6 +43,12 @@ final class TwinPageCard: NSView {
   private var explain: (any PageOverlay)?
   /// Magic Previews (⌘-hovered links), over the report.
   private var magicPreview: (any PageOverlay)?
+  /// The hovered link's address (`PageLinkPreview`), under the report and Magic Previews.
+  private var linkPreview: TwinPageLinkPreview?
+  /// The title bar's colour over a page until its first load starts (`pageOverlays`' `!startedFirstLoad` fill), over the
+  /// page view and under the comeback picture.
+  private var prePaint: TwinPrePaintCover?
+  private var prePaintObservation: TwinObservation?
   /// The lowest of Dew Agent's overlays: the slow page and the trouble cover go under it.
   private var dewAgentFloor: NSView { explain.map { $0 as NSView } ?? reportLayer }
   /// The agent's pointer and target box over the page view, over everything else on the page.
@@ -146,6 +152,10 @@ final class TwinPageCard: NSView {
       guard let self else { return nil }
       return self.pane == .main ? PaneToolbarTint.main(self.app, palette: self.app.palette) : PaneToolbarTint.side(self.app, palette: self.app.palette)
     }, changed: { [weak self] _ in self?.updateBand() })
+    prePaintObservation = TwinObservation(value: { [weak self] in self?.app.palette.titleBar }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.prePaint?.color = self.app.palette.titleBar
+    })
     edgesObservation = TwinObservation(value: { [weak self] in
       var r = TwinReads()
       r.add(self?.isTyping)
@@ -226,7 +236,8 @@ final class TwinPageCard: NSView {
       (incognitoPage, inside.insetBy(dx: peekInset, dy: peekInset), peekMotion),
       (findBar, CGRect(x: 0, y: bandHeight, width: inside.width, height: TwinFindBar.height), motion),
       (comeback, contentInClip, motion), (slowPage, contentInClip, motion), (trouble, contentInClip, motion),
-      (explain, contentInClip, motion), (magicPreview, contentInClip, motion), (agentCursor, contentInClip, motion),
+      (explain, contentInClip, motion), (magicPreview, contentInClip, motion), (linkPreview, contentInClip, motion),
+      (prePaint, inside.insetBy(dx: peekInset, dy: peekInset), peekMotion), (agentCursor, contentInClip, motion),
       (agentPoint, contentInClip, motion), (suggestions, contentInClip, motion), (agentPage, inside, motion),
     ]
     for case let (view?, frame, animation) in moving { TwinLayerMotion.set(view, frame: frame, animation: animation) }
@@ -310,6 +321,7 @@ final class TwinPageCard: NSView {
     r.add(tab.liveState.pendingDeletion)
     r.add(tab.liveState.browserGeneration)
     r.add(tab.liveState.trouble == nil)
+    r.add(tab.liveState.startedFirstLoad)
     return r
   }
 
@@ -393,7 +405,7 @@ final class TwinPageCard: NSView {
     if comeback?.tab !== tab {
       comeback?.removeFromSuperview()
       let view = TwinPageComebackOverlay(app: app, tab: tab)
-      addSubview(view, positioned: .above, relativeTo: container)
+      addSubview(view, positioned: .above, relativeTo: prePaint ?? container)
       comeback = view
     }
     comeback?.frame = frame
@@ -433,6 +445,42 @@ final class TwinPageCard: NSView {
       if let view = magicPreview { addSubview(view, positioned: .above, relativeTo: reportLayer) }
     }
     magicPreview?.frame = frame
+  }
+
+  /// PaneContent's link address pill (`PageLinkPreview`, one per page; it shows itself while a link is hovered with the
+  /// setting on), over the page view's frame: under the report and Magic Previews, over the slow page and the trouble cover.
+  private func showLinkPreview(_ tab: BrowserTab?) {
+    guard let tab else {
+      linkPreview?.removeFromSuperview()
+      linkPreview = nil
+      return
+    }
+    if linkPreview?.tab !== tab {
+      linkPreview?.removeFromSuperview()
+      let view = TwinPageLinkPreview(app: app, tab: tab)
+      addSubview(view, positioned: .below, relativeTo: reportLayer)
+      linkPreview = view
+    }
+    linkPreview?.frame = contentInClip
+  }
+
+  /// PaneContent's cover before the first load (`if !tab.liveState.startedFirstLoad { palette.titleBar }`): the whole
+  /// card (`pageOverlays` fills it; the band is over it), cut back behind a Peek with the rest; at once both ways.
+  private func showPrePaint(_ tab: BrowserTab?) {
+    guard let tab, !tab.liveState.startedFirstLoad else {
+      prePaint?.removeFromSuperview()
+      prePaint = nil
+      return
+    }
+    let view = prePaint ?? {
+      let view = TwinPrePaintCover()
+      addSubview(view, positioned: .above, relativeTo: container)
+      prePaint = view
+      return view
+    }()
+    view.color = app.palette.titleBar
+    view.layer?.cornerRadius = contentRadius
+    view.frame = CGRect(origin: .zero, size: bounds.size).insetBy(dx: peekInset, dy: peekInset)
   }
 
   /// PaneContent's `page` for a new page (or none): the backdrop, or in incognito its own new page (not built yet).
@@ -510,6 +558,8 @@ final class TwinPageCard: NSView {
       explain = nil
       magicPreview?.removeFromSuperview()
       magicPreview = nil
+      showLinkPreview(nil)
+      showPrePaint(nil)
       agentCursor?.removeFromSuperview()
       agentCursor = nil
       agentPage?.removeFromSuperview()
@@ -551,16 +601,21 @@ final class TwinPageCard: NSView {
       let frame = contentInClip.insetBy(dx: peekInset, dy: peekInset)
       errorPage?.view.frame = frame
       errorPage?.view.topInset = max(0, bandHeight - frame.minY)
+      showLinkPreview(nil)
+      showPrePaint(nil)
       container.show(nil, frame: contentInClip)
       return
     } else if let old = errorPage {
       old.view.removeFromSuperview()
       errorPage = nil
     }
+    // `pageOverlays` is over the live page only (not a popped-out one).
+    showPrePaint(away ? nil : tab)
     showComeback(tab, frame: contentInClip)
     showSlowPage(tab, frame: contentInClip)
     showTrouble(tab, frame: contentInClip)
     showDewAgentOverlays(tab, shown: !away && tab.liveState.loadState.error == nil, frame: contentInClip)
+    showLinkPreview(away ? nil : tab)
     showAgentCursor(tab, frame: contentInClip)
     guard !tab.liveState.pendingDeletion, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow else {
       container.show(nil, frame: contentInClip)
