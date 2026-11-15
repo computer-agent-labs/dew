@@ -25,7 +25,6 @@ extension UISuites {
   func addMiniWindowDisplayTests(_ s: E2ESuite) {}
   func addMiniWindowDropdownPerfTests(_ s: E2ESuite) {}
   func addMiniWindowLeftoverTests(_ s: E2ESuite) {}
-  func addMiniWindowPolishTests(_ s: E2ESuite) {}
   func addMiniWindowWorkspaceListTests(_ s: E2ESuite) {}
   func addNowPlayingTests(_ s: E2ESuite) {}
   func addLazySearchKeysTests(_ s: E2ESuite) {}
@@ -39,7 +38,6 @@ extension UISuites {
   func addSiteDeviceTests(_ s: E2ESuite) {}
   func addQuickWorkspaceTests(_ s: E2ESuite) {}
   func addToolTipTests(_ s: E2ESuite) {}
-  func addUnifiedTopBarTests(_ s: E2ESuite) {}
   func addWindowFullScreenTests(_ s: E2ESuite) {}
   func addWorkspaceRowTests(_ s: E2ESuite) {}
   func addWindowsTests(_ s: E2ESuite) {}

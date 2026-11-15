@@ -26,6 +26,31 @@ final class TwinTrafficLights: NSView {
       app.services.windows.close(app)
     }, minimize: { [weak app] in (app?.window ?? NSApp.keyWindow)?.miniaturize(nil) })
     animatesKey = true
+    // A modal's backdrop and onboarding cover the whole window, stoplights included: the fig light stops being macOS's
+    // zoom button under them (`.nativeZoomButtonActive(!app.isAnyModalShowing && app.onboarding == nil)`; a
+    // mini-window's modal covers only its page).
+    let covered: @MainActor () -> Bool = { [weak app] in
+      guard let app else { return false }
+      return app.isAnyModalShowing || app.onboarding != nil
+    }
+    coveredByModal = covered()
+    coverObservation = TwinObservation(value: covered, changed: { [weak self] _ in
+      guard let self else { return }
+      self.coveredByModal = covered()
+      self.updateZoom()
+    })
+    updateZoom()
+  }
+
+  /// The fig light is macOS's zoom button while its host has it live (`nativeZoomButtonActive`: the top bar's left segment
+  /// shown and not under the floating panel, the panel's header not leaving) and nothing covers the window.
+  var zoomActive = true { didSet { if zoomActive != oldValue { updateZoom() } } }
+  private var coveredByModal = false
+  private var coverObservation: TwinObservation?
+
+  private func updateZoom() {
+    let active = zoomActive && !coveredByModal
+    for light in lights { light.setZoomActive(active) }
   }
 
   /// Lights acting on another window (a mini-window's: `MiniWindowTrafficLights`).
@@ -159,6 +184,14 @@ final class TwinTrafficLights: NSView {
         glyph.frame = CGRect(x: (size.width - drawn.width) / 2, y: (size.height - drawn.height) / 2, width: drawn.width, height: drawn.height)
       }
       zoom?.frame = bounds
+    }
+
+    /// The system zoom button takes the pointer (hidden, it doesn't); turned off under the pointer, its hover ends (a light
+    /// that stops being active ends its hover, as today's).
+    func setZoomActive(_ active: Bool) {
+      guard let zoom, zoom.isHidden == active else { return }
+      zoom.isHidden = !active
+      if !active { zoom.setHovering(false) }
     }
 
     func setHovered(_ on: Bool) {
