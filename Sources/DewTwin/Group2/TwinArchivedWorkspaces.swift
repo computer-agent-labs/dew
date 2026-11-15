@@ -120,7 +120,9 @@ final class TwinArchivedWorkspaces: NSView {
   private func rebuild() {
     for card in cards { card.removeFromSuperview() }
     cards = archived.map { TwinArchivedWorkspaceCard(env: env, app: app, workspace: $0, colors: colors) as NSView }
-    cards += (0..<max(0, 3 - cards.count)).map { _ in TwinArchivedWorkspacePlaceholder(background: colors.background) as NSView }
+    // None archived: the placeholders blurred (2 pt), each its own picture drawn once (no filter on the strip).
+    let blurred = archived.isEmpty
+    cards += (0..<max(0, 3 - cards.count)).map { _ in TwinArchivedWorkspacePlaceholder(background: colors.background, blurred: blurred) as NSView }
     cards.forEach(strip.addSubview)
     deleteAll.ink = colors.background
     deleteAll.isHidden = archived.isEmpty
@@ -203,12 +205,8 @@ final class TwinArchivedWorkspaces: NSView {
       }
     }
     CATransaction.commit()
-    // None archived: the strip blurred and the note over it.
+    // None archived: the placeholders blurred (their own pictures, `TwinArchivedWorkspacePlaceholder`) and the note over them.
     let none = archived.isEmpty
-    stripHost.layerUsesCoreImageFilters = true
-    scroll.wantsLayer = true
-    scroll.layerUsesCoreImageFilters = true
-    scroll.layer?.filters = none ? [CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: 2])].compactMap { $0 } : nil
     empty.isHidden = !none
     emptyHint.isHidden = !none
     if none {
@@ -325,7 +323,11 @@ extension TwinArchivedWorkspaces {
 /// Side, each with its label when both are there), 36 pt rows of the icon and the title (secondary at 80 %), a sub-page
 /// 14 pt in, a lock for a locked one, under a 40 pt fade of the card's colour; Revive (the accent desaturated, the accent
 /// hovered, its word coming in after a second on the card) and the trash (secondary at 30 %, the alert red hovered).
-/// At rest at 70 % and nearly grey; hovered it lifts 2 pt with a soft shadow, at full colour and opacity.
+/// At rest what's on the card is at 70 % and nearly grey (saturation 0.2) over the card's colour, all of it 2 % darker;
+/// hovered it lifts 2 pt with a soft shadow, at full colour and opacity, the 2 % back while Revive is hovered. No Core
+/// Image filter on a layer: at rest a picture of what's on the card, greyed and darkened once per look (`bakeRest`),
+/// shows instead of it; hovered the live card shows, the two crossfading on the hover's spring (a crossfade between the
+/// grey picture and the colour is today's saturation and opacity in between), and the card's colour takes the 2 %.
 @MainActor
 final class TwinArchivedWorkspaceCard: NSView {
   private let env: CommandEnvironment
@@ -333,8 +335,18 @@ final class TwinArchivedWorkspaceCard: NSView {
   private let workspace: WorkspaceSummary
   private let when = TwinLabel(labelWithString: "")
   private let clock = TwinStillLayer()
-  /// Top-down, as its layout is.
+  /// Top-down, as its layout is: the card's colour (2 % darker but while Revive is hovered), clipped r15.
   private let card = Flipped()
+  /// What's on the card, live: shown while hovered (opacity 1), hidden at rest (0) where `rest` shows it.
+  private let content = Flipped()
+  /// `content` at rest as today's card shows it (saturation 0.2, brightness −0.02), drawn once per look, at 70 %.
+  private let rest = TwinStillLayer()
+  /// The rest picture's next drawing (after a layout, or once a hover's gone and its motions have settled).
+  private var restDue: DispatchWorkItem?
+  private var reviveHovered = false
+  /// The live card shows (from a hover until the rest picture is drawn again): its fade then takes the card's 2 %
+  /// itself, as no picture darkens it.
+  private var liveShown = false
   private let title = TwinLabel(labelWithString: "")
   private let titleStrike = TwinStrikethrough()
   private let iconChip = TwinStillLayer()
@@ -348,7 +360,6 @@ final class TwinArchivedWorkspaceCard: NSView {
   private let trash = TrashButton()
   private var hovering = false
   private var tracking: NSTrackingArea?
-  private let colorFilter = CIFilter(name: "CIColorControls")!
   /// The theme as the sheet read it, and the command bar's image cache (the port rule: layout draws these).
   private let colors: TwinPaletteColors
   private let cache: CommandImageCache?
@@ -378,40 +389,48 @@ final class TwinArchivedWorkspaceCard: NSView {
       clock.isHidden = true
     }
     card.wantsLayer = true
-    card.layerUsesCoreImageFilters = true
     card.layer?.cornerRadius = 15
     card.layer?.cornerCurve = .continuous
     card.layer?.masksToBounds = true
-    colorFilter.name = "colors"
-    colorFilter.setValue(0.2, forKey: kCIInputSaturationKey)
-    colorFilter.setValue(-0.02, forKey: kCIInputBrightnessKey)
-    card.layer?.filters = [colorFilter]
-    card.layer?.opacity = 0.7
+    card.layer?.actions = ["backgroundColor": NSNull()]
     addSubview(card)
+    content.wantsLayer = true
+    // Until the first rest picture is drawn, the live card at today's 70 %.
+    content.layer?.opacity = 0.7
+    card.addSubview(content)
+    rest.opacity = 0
+    rest.contentsGravity = .resize
+    rest.actions = ["contents": NSNull(), "frame": NSNull(), "opacity": NSNull()]
+    // Over `content` (AppKit orders subviews' layers above layers added to the view itself).
+    rest.zPosition = 10
+    card.layer?.addSublayer(rest)
     title.stringValue = workspace.title
     title.font = .systemFont(ofSize: 17, weight: .medium)
     title.textColor = NSColor.labelColor.opacity(0.8)
     title.lineBreakMode = .byTruncatingTail
     title.wantsLayer = true
-    card.addSubview(title)
-    card.layer?.addSublayer(titleStrike.bar)
+    content.addSubview(title)
+    content.layer?.addSublayer(titleStrike.bar)
     iconChip.cornerRadius = 10
     iconChip.cornerCurve = .continuous
-    for l in [iconChip, icon] { l.actions = ["contents": NSNull(), "frame": NSNull(), "backgroundColor": NSNull()]; card.layer?.addSublayer(l) }
+    for l in [iconChip, icon] { l.actions = ["contents": NSNull(), "frame": NSNull(), "backgroundColor": NSNull()]; content.layer?.addSublayer(l) }
     list.drawsBackground = false
     list.hasVerticalScroller = true
     list.autohidesScrollers = true
     list.scrollerStyle = .overlay
     list.documentView = rows
-    card.addSubview(list)
+    content.addSubview(list)
     fade.actions = ["frame": NSNull(), "colors": NSNull()]
-    card.layer?.addSublayer(fade)
+    content.layer?.addSublayer(fade)
     revive.setColors(accent: colors.accent, ink: colors.background)
     revive.action = { [weak self] in
       guard let self else { return }
       self.env.context.unarchiveWorkspace(self.workspace.id)
     }
-    revive.onHoverChange = { [weak self] _ in self?.needsLayout = true }
+    revive.onHoverChange = { [weak self] on in
+      self?.reviveHoverChanged(on)
+      self?.needsLayout = true
+    }
     revive.setAccessibilityLabel("Revive \(workspace.title)")
     trash.ink = colors.background
     trash.action = { [weak self] in
@@ -420,8 +439,8 @@ final class TwinArchivedWorkspaceCard: NSView {
     }
     trash.onHoverChange = { [weak self] _ in self?.trashHoverChanged() }
     trash.setAccessibilityLabel("Delete \(workspace.title)")
-    card.addSubview(revive)
-    card.addSubview(trash)
+    content.addSubview(revive)
+    content.addSubview(trash)
     border.fillColor = nil
     border.lineWidth = 0.5
     border.actions = ["path": NSNull(), "strokeColor": NSNull(), "frame": NSNull()]
@@ -475,7 +494,14 @@ final class TwinArchivedWorkspaceCard: NSView {
     // The card.
     let cardFrame = CGRect(x: 0, y: headHeight, width: bounds.width, height: TwinArchivedWorkspaces.cardHeight)
     card.frame = cardFrame
-    card.layer?.backgroundColor = background.cgColor(in: appearance)
+    content.frame = card.bounds
+    // The card's colour isn't greyed (today's `.background` comes after `.saturation`), only 2 % darker but while Revive
+    // is hovered (`.brightness` after it); unchanged, a Revive fade under way goes on.
+    if let l = card.layer {
+      TwinLayerMotion.replace(l, "backgroundColor", to: Self.look(background.cgColor(in: appearance), brightness: reviveHovered ? 0 : -0.02),
+                              animation: nil)
+    }
+    rest.frame = card.bounds
     border.frame = bounds
     border.path = TwinShapes.continuous(cardFrame, radius: 15)
     border.strokeColor = NSColor.secondaryLabelColor.opacity(0.2).cgColor(in: appearance)
@@ -507,17 +533,111 @@ final class TwinArchivedWorkspaceCard: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     fade.frame = CGRect(x: listFrame.minX - 2, y: listFrame.maxY - 40, width: listFrame.width + 4, height: 40)
-    fade.colors = [background.opacity(0).cgColor(in: appearance), background.cgColor(in: appearance)]
     CATransaction.commit()
+    TwinLayerMotion.replace(fade, "colors", to: fadeColors(appearance), animation: nil)
     // The buttons: Revive takes the room the trash leaves.
     let trashWidth: CGFloat = 16 + 20
     trash.frame = CGRect(x: inner.maxX - trashWidth, y: buttonsTop, width: trashWidth, height: TwinArchivedWorkspaces.buttonHeight)
     revive.frame = CGRect(x: inner.minX, y: buttonsTop, width: trash.frame.minX - 8 - inner.minX, height: TwinArchivedWorkspaces.buttonHeight)
     revive.cardHovered = hovering
+    // At rest, the rest picture drawn again for what's laid out now (a hover's own drawing waits for its motions).
+    if !hovering, restDue == nil { bakeRestLater(0) }
   }
 
-  // The card's own hover: full opacity and colour, lifted 2 pt with a soft shadow (spring), its brightness back while
-  // Revive is hovered (slowSmooth).
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil { needsLayout = true }
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true
+  }
+
+  /// The fade's colours: the card's colour as the live card shows it (2 % darker but while Revive is hovered), or plain for
+  /// the rest picture, which darkens it.
+  private func fadeColors(_ appearance: NSAppearance) -> [CGColor] {
+    let plain = colors.background.cgColor(in: appearance)
+    let end = liveShown ? Self.look(plain, brightness: reviveHovered ? 0 : -0.02) : plain
+    return [end.copy(alpha: 0) ?? end, end]
+  }
+
+  private func bakeRestLater(_ delay: TimeInterval) {
+    restDue?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      self?.restDue = nil
+      self?.bakeRest()
+    }
+    restDue = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+  }
+
+  /// Draws `content` as it is now into the rest picture, greyed and darkened as today's card at rest (saturation 0.2,
+  /// brightness −0.02: Core Image once, off screen), and shows it instead of the live card while not hovered.
+  private func bakeRest() {
+    guard window != nil, !hovering, let layer = content.layer, content.bounds.width > 0, content.bounds.height > 0 else { return }
+    // Laid out and drawn first, so `render(in:)` draws what the screen would.
+    content.layoutSubtreeIfNeeded()
+    content.displayIfNeeded()
+    let scale = window?.backingScaleFactor ?? 2
+    liveShown = false
+    TwinLayerMotion.replace(fade, "colors", to: fadeColors(effectiveAppearance), animation: nil)
+    // The model tree at full opacity (its 0 at rest is the picture's place), put back before the transaction commits.
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    let opacity = layer.opacity
+    layer.opacity = 1
+    let picture = Self.restPicture(layer, size: content.bounds.size, scale: scale)
+    layer.opacity = opacity
+    CATransaction.commit()
+    guard let picture else { return }
+    rest.contents = picture
+    rest.contentsScale = scale
+    TwinLayerMotion.set(layer, "opacity", to: 0, animation: nil)
+    TwinLayerMotion.set(rest, "opacity", to: 0.7, animation: nil)
+  }
+
+  /// Core Image in sRGB (as the layers composite), for `restPicture`.
+  private static let lookContext: CIContext = {
+    let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    return CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb])
+  }()
+
+  /// `layer` (top-down, `size` points) drawn at `scale`, then saturation 0.2 and brightness −0.02 (today's
+  /// `.saturation(0.2)` then `.brightness(-0.02)`: the brightness adds to every channel, so the order doesn't change it).
+  static func restPicture(_ layer: CALayer, size: CGSize, scale: CGFloat) -> CGImage? {
+    let width = Int((size.width * scale).rounded()), height = Int((size.height * scale).rounded())
+    let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    guard width > 0, height > 0,
+          let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: srgb,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.scaleBy(x: scale, y: scale)
+    // The card is flipped: it draws top-down.
+    context.translateBy(x: 0, y: size.height)
+    context.scaleBy(x: 1, y: -1)
+    layer.render(in: context)
+    guard let drawn = context.makeImage() else { return nil }
+    let out = CIImage(cgImage: drawn).applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0.2, kCIInputBrightnessKey: -0.02])
+    return lookContext.createCGImage(out, from: CGRect(x: 0, y: 0, width: width, height: height))
+  }
+
+  /// `color` through `.saturation(saturation)` then `.brightness(brightness)`, in sRGB as the layers composite (the
+  /// luminance kept, the brightness added to each channel), for a fill drawn with no filter.
+  static func look(_ color: CGColor, saturation: CGFloat = 1, brightness: CGFloat) -> CGColor {
+    let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    guard let c = color.converted(to: srgb, intent: .defaultIntent, options: nil)?.components, c.count >= 4 else { return color }
+    let luminance = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    func channel(_ v: CGFloat) -> CGFloat { min(1, max(0, luminance + saturation * (v - luminance) + brightness)) }
+    return CGColor(srgbRed: channel(c[0]), green: channel(c[1]), blue: channel(c[2]), alpha: c[3])
+  }
+
+  // The card's own hover: full opacity and colour (the live card over the rest picture), lifted 2 pt with a soft shadow
+  // (spring), its brightness back while Revive is hovered (slowSmooth).
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
@@ -533,9 +653,19 @@ final class TwinArchivedWorkspaceCard: NSView {
     hovering = on
     // `.spring()`: response 0.5, damping 0.825.
     let spring = AnimationPolicy.app(.spring(response: 0.5, dampingFraction: 0.825))
-    if let l = card.layer {
-      TwinLayerMotion.set(l, "opacity", to: on ? 1 : 0.7, animation: spring)
-      TwinLayerMotion.replace(l, "filters.colors.inputSaturation", to: on ? 1.05 : 0.2, animation: spring)
+    // The live card and the rest picture crossfade (no picture yet: the live card at 70 % at rest).
+    let pictured = rest.contents != nil
+    if let l = content.layer { TwinLayerMotion.set(l, "opacity", to: on ? 1 : (pictured ? 0 : 0.7), animation: spring) }
+    TwinLayerMotion.set(rest, "opacity", to: on || !pictured ? 0 : 0.7, animation: spring)
+    // Hovered, the picture waits; gone, it's drawn again once the card's settled (Revive's word gone after 0.5 s, the
+    // strike-throughs off), meanwhile the one from before the hover shows.
+    if on {
+      restDue?.cancel()
+      restDue = nil
+      liveShown = true
+      TwinLayerMotion.replace(fade, "colors", to: fadeColors(effectiveAppearance), animation: nil)
+    } else {
+      bakeRestLater(1)
     }
     TwinLayerMotion.replace(layer!, "sublayerTransform", to: NSValue(caTransform3D: CATransform3DMakeTranslation(0, on ? -2 : 0, 0)), animation: spring)
     let appearance = effectiveAppearance
@@ -547,10 +677,15 @@ final class TwinArchivedWorkspaceCard: NSView {
     needsLayout = true
   }
 
-  /// Revive hovered: the card's brightness back (−2 % otherwise), on slowSmooth.
-  fileprivate func reviveHoverChanged(_ on: Bool) {
+  /// Revive hovered: the card's brightness back (−2 % otherwise), on slowSmooth: the card's colour (what's on it shows
+  /// live then, at its own colours).
+  private func reviveHoverChanged(_ on: Bool) {
+    reviveHovered = on
+    let motion = AnimationPolicy.app(.slowSmooth)
+    TwinLayerMotion.replace(fade, "colors", to: fadeColors(effectiveAppearance), animation: motion)
     guard let l = card.layer else { return }
-    TwinLayerMotion.replace(l, "filters.colors.inputBrightness", to: on ? 0 : -0.02, animation: AnimationPolicy.app(.slowSmooth))
+    TwinLayerMotion.replace(l, "backgroundColor", to: Self.look(colors.background.cgColor(in: effectiveAppearance), brightness: on ? 0 : -0.02),
+                            animation: motion)
   }
 
   final class Flipped: NSView {
@@ -704,7 +839,6 @@ final class TwinArchivedWorkspaceCard: NSView {
 
     override func hoverChanged() {
       onHoverChange?(hovering)
-      (superview?.superview as? TwinArchivedWorkspaceCard)?.reviveHoverChanged(hovering)
       let motion = AnimationPolicy.app(.slowSmooth)
       TwinLayerMotion.set(filled, "opacity", to: hovering ? 1 : 0, animation: motion)
       TwinLayerMotion.set(empty, "opacity", to: hovering ? 0 : 1, animation: motion)
@@ -781,32 +915,48 @@ final class TwinArchivedWorkspaceCard: NSView {
 }
 
 /// An empty card's place (`ArchivedWorkspacePlaceholderCard`): bars and chips in secondary at 10 % where a card's title,
-/// icon, six pages and buttons go, at 70 % and nearly grey.
+/// icon, six pages and buttons go, at 70 % and nearly grey over the card's colour, all 2 % darker. None archived, the
+/// strip's blurred 2 pt (today's `.blur(radius: 2)` on the scroll view): each placeholder is then one picture of itself
+/// blurred, drawn once per look and screen scale (Core Image off screen, no filter on a layer), reaching `blurMargin`
+/// past the card as the blur spreads. The placeholders are 20 pt apart, so their blurs don't meet: the same as blurring
+/// the strip.
 @MainActor
 final class TwinArchivedWorkspacePlaceholder: NSView {
   static let totalHeight: CGFloat = 16 + 5 + TwinArchivedWorkspaces.cardHeight
+  /// How far the blurred picture reaches past the card: three times the blur's 2 pt.
+  static let blurMargin: CGFloat = 6
   /// The theme's background as the sheet read it.
   private let background: NSColor
+  private let blurred: Bool
   private let card = TwinStillLayer()
   private let bars = TwinStillShapeLayer()
   private let border = TwinStillShapeLayer()
+  private let picture = TwinStillLayer()
+  /// The look `picture` was drawn for (appearance, scale, size).
+  private var pictureKey = ""
 
-  init(background: NSColor) {
+  init(background: NSColor, blurred: Bool = false) {
     self.background = background
+    self.blurred = blurred
     super.init(frame: .zero)
     wantsLayer = true
     card.cornerRadius = 15
     card.cornerCurve = .continuous
-    card.opacity = 0.7
-    for l in [card, bars, border] as [CALayer] {
+    // `.opacity(0.7)` is on the bars only: today's `.background` comes after it.
+    bars.opacity = 0.7
+    for l in [card, bars, border, picture] as [CALayer] {
       l.actions = ["frame": NSNull(), "bounds": NSNull(), "position": NSNull(), "path": NSNull(), "backgroundColor": NSNull(), "fillColor": NSNull(),
-                   "strokeColor": NSNull()]
+                   "strokeColor": NSNull(), "contents": NSNull()]
     }
     layer?.addSublayer(card)
     card.addSublayer(bars)
     border.fillColor = nil
     border.lineWidth = 0.5
     layer?.addSublayer(border)
+    picture.contentsGravity = .resize
+    layer?.addSublayer(picture)
+    for l in [card, border] as [CALayer] { l.isHidden = blurred }
+    picture.isHidden = !blurred
   }
 
   @available(*, unavailable)
@@ -814,19 +964,30 @@ final class TwinArchivedWorkspacePlaceholder: NSView {
 
   override var isFlipped: Bool { true }
 
-  override func layout() {
-    super.layout()
-    let appearance = effectiveAppearance
-    let frame = CGRect(x: 0, y: 16 + 5, width: bounds.width, height: TwinArchivedWorkspaces.cardHeight)
-    // Saturation 0.2, brightness −0.02, at 70 %: the background colour, a touch greyer and darker.
-    card.backgroundColor = background.saturate(by: -80).darken(by: 0.02).cgColor(in: appearance)
-    card.frame = frame
-    border.frame = bounds
-    border.path = TwinShapes.continuous(frame, radius: 15)
-    border.strokeColor = NSColor.secondaryLabelColor.opacity(0.2).cgColor(in: appearance)
-    bars.frame = card.bounds
-    bars.fillColor = NSColor.secondaryLabelColor.opacity(0.1).cgColor(in: appearance)
-    let inner = card.bounds.insetBy(dx: 20, dy: 20)
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsLayout = true
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
+  }
+
+  /// The card's frame in the view: under the 16 + 5 pt the head takes on a real card.
+  private var cardFrame: CGRect { CGRect(x: 0, y: 16 + 5, width: bounds.width, height: TwinArchivedWorkspaces.cardHeight) }
+
+  /// The card's fill, bars and border: the card's colour 2 % darker (`.brightness(-0.02)`, not greyed); the bars
+  /// secondary at 10 % (grey, so saturation 0.2 keeps it) 2 % darker, at 70 % (their layer's or the picture's).
+  private func fills(_ appearance: NSAppearance) -> (card: CGColor, bars: CGColor, border: CGColor) {
+    (TwinArchivedWorkspaceCard.look(background.cgColor(in: appearance), brightness: -0.02),
+     TwinArchivedWorkspaceCard.look(NSColor.secondaryLabelColor.opacity(0.1).cgColor(in: appearance), brightness: -0.02),
+     NSColor.secondaryLabelColor.opacity(0.2).cgColor(in: appearance))
+  }
+
+  /// The bars and chips, in the card's own top-down points.
+  private static func barsPath(in bounds: CGRect) -> CGPath {
+    let inner = bounds.insetBy(dx: 20, dy: 20)
     let path = CGMutablePath()
     var y = inner.minY + 6
     path.addPath(TwinShapes.continuous(CGRect(x: inner.minX, y: y + 8, width: 70, height: 12), radius: 2))
@@ -843,7 +1004,75 @@ final class TwinArchivedWorkspacePlaceholder: NSView {
     path.addPath(TwinShapes.continuous(CGRect(x: inner.minX + TwinArchivedWorkspaces.archiveButtonWidth + 10, y: buttons,
                                               width: inner.width - TwinArchivedWorkspaces.archiveButtonWidth - 10, height: TwinArchivedWorkspaces.buttonHeight),
                                        radius: 10))
-    bars.path = path
+    return path
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let frame = cardFrame
+    if blurred {
+      let scale = window?.backingScaleFactor ?? 2
+      picture.frame = frame.insetBy(dx: -Self.blurMargin, dy: -Self.blurMargin)
+      let key = "\(appearance.name.rawValue) \(scale) \(frame.width)x\(frame.height)"
+      guard key != pictureKey else { return }
+      pictureKey = key
+      picture.contents = Self.blurredPicture(size: frame.size, scale: scale, fills: fills(appearance))
+      picture.contentsScale = scale
+      return
+    }
+    let fills = fills(appearance)
+    card.backgroundColor = fills.card
+    card.frame = frame
+    border.frame = bounds
+    border.path = TwinShapes.continuous(frame, radius: 15)
+    border.strokeColor = fills.border
+    bars.frame = card.bounds
+    bars.fillColor = fills.bars
+    bars.path = Self.barsPath(in: card.bounds)
+  }
+
+  /// Core Image in sRGB (as the layers composite), for `blurredPicture`.
+  private static let blurContext: CIContext = {
+    let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    return CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb])
+  }()
+
+  /// The placeholder card (`size`, with its border) drawn at `scale` and blurred 2 pt, see-through past and near its
+  /// edges as SwiftUI's non-opaque blur; the picture covers the card grown by `blurMargin` on each side.
+  static func blurredPicture(size: CGSize, scale: CGFloat, fills: (card: CGColor, bars: CGColor, border: CGColor)) -> CGImage? {
+    let full = CGSize(width: size.width + 2 * blurMargin, height: size.height + 2 * blurMargin)
+    let width = Int((full.width * scale).rounded()), height = Int((full.height * scale).rounded())
+    let srgb = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+    guard width > 0, height > 0,
+          let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: srgb,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.scaleBy(x: scale, y: scale)
+    // Top-down, as the card lays out, the card `blurMargin` in.
+    context.translateBy(x: 0, y: full.height)
+    context.scaleBy(x: 1, y: -1)
+    context.translateBy(x: blurMargin, y: blurMargin)
+    let box = CGRect(origin: .zero, size: size)
+    let shape = TwinShapes.continuous(box, radius: 15)
+    context.saveGState()
+    context.addPath(shape)
+    context.clip()
+    context.setFillColor(fills.card)
+    context.fill(box)
+    context.setAlpha(0.7)
+    context.addPath(barsPath(in: box))
+    context.setFillColor(fills.bars)
+    context.fillPath()
+    context.restoreGState()
+    // The border as the live one strokes it: on the card's edge.
+    context.addPath(shape)
+    context.setStrokeColor(fills.border)
+    context.setLineWidth(0.5)
+    context.strokePath()
+    guard let drawn = context.makeImage() else { return nil }
+    let extent = CGRect(x: 0, y: 0, width: width, height: height)
+    let out = CIImage(cgImage: drawn).applyingGaussianBlur(sigma: Double(2 * scale))
+    return blurContext.createCGImage(out.cropped(to: extent), from: extent)
   }
 }
 
