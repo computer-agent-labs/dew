@@ -59,7 +59,7 @@ class Repo:
         return self.sha("HEAD")
 
     def write_ledger(self) -> None:
-        lines = [f"fork: {self.fork}", f"main: {self.fork}", *self.ledger_extra]
+        lines = [f"fork: {self.fork}", f"main: {getattr(self, 'ledger_main', self.fork)}", *self.ledger_extra]
         self.write("Config/twin-main-ledger.txt", "\n".join(lines) + "\n")
 
     def add_ledger(self, *lines: str) -> None:
@@ -232,11 +232,42 @@ def test_shallow(tmp: Path) -> None:
     expect("a shallow clone fails (no silent skip)", s, False, "the merge guard needs the full history")
 
 
+def test_dropped_second_parent(tmp: Path) -> None:
+    # Main makes a file the twin compiled import SwiftUI; main comes in through a thread's branch merged as the
+    # second parent. The dropped-files check must still run (against the twin's side of that merge) and catch it.
+    r = Repo(tmp / "dropped")
+    r.git("checkout", "-q", "main")
+    r.write("Sources/DewApp/A.swift", "import Foundation\nstruct A {}\n")
+    m1 = r.commit_all("main: A")
+    r.git("checkout", "-q", "twin")
+    r.merge("main")
+    r.run_script()
+    r.ledger_main, r.ledger_extra = m1, [f"{m1[:9]} n/a: test"]
+    r.write_ledger()
+    r.commit_all("twin: twin.yml and ledger after main A")
+    expect("direct merge of main passes", r, True, "0 unread")
+    r.git("checkout", "-q", "main")
+    r.edit_line("Sources/DewApp/A.swift", "import Foundation\n", "import SwiftUI\n")
+    m2 = r.commit_all("main: A imports SwiftUI")
+    branch_from(r, "thread", "twin")
+    r.merge("main")
+    r.run_script()
+    r.ledger_main, r.ledger_extra = m2, [f"{m1[:9]} n/a: test", f"{m2[:9]} n/a: test"]
+    r.write_ledger()
+    r.commit_all("thread: twin.yml and ledger after main's SwiftUI A")
+    r.git("checkout", "-q", "twin")
+    r.merge("thread")
+    expect("main through a second parent: a dropped file fails", r, False,
+           "Sources/DewApp/A.swift was compiled by the twin before the merge of main")
+    r.add_ledger("excluded: Sources/DewApp/A.swift  # test: SwiftUI now, the twin has its own")
+    expect("main through a second parent: an excluded: line passes", r, True, "came in through")
+
+
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="twin-merges-test-") as d:
         tmp = Path(d)
         for t in (test_clean, test_overwrite, test_conflict_and_note, test_merge_only_edit, test_criss_cross,
-                  test_t1_rebase, test_shallow):
+                  test_t1_rebase, test_shallow, test_dropped_second_parent):
             t(tmp)
     print(f"{'FAILED: ' + ', '.join(FAILED) if FAILED else 'all passed'}")
     return 1 if FAILED else 0
