@@ -288,7 +288,8 @@ final class TwinToolTip: NSResponder {
     let shows = state.shouldShow(rows: rows, hidden: host.isHiddenOrHasHiddenAncestor || hiddenWhen?() == true, showWhen: showWhen?(),
                                  rowHovered: rowHovered?())
     guard shows, let parent = host.window, layer == .standalone || NSApp.isActive, TwinToolTipState.gate(parent, shownLayer) else {
-      close(animated: AnimationPolicy.app.enabled)
+      // Today's `close(animated: animates)`: one that showed at once (straight after another) goes at once too.
+      close(animated: AnimationPolicy.app.enabled && !state.instant)
       return
     }
     let anchor = parent.convertToScreen(host.convert(host.bounds, to: nil))
@@ -343,7 +344,7 @@ final class TwinToolTip: NSResponder {
       takeDown = { [state] in
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         state.presented = false
-        let animated = AnimationPolicy.app.enabled && window.parent?.isVisible == true
+        let animated = AnimationPolicy.app.enabled && !state.instant && window.parent?.isVisible == true
         window.parent?.removeChildWindow(window)
         if animated { TwinToolTipState.fadeOut(window) } else { window.orderOut(nil) }
       }

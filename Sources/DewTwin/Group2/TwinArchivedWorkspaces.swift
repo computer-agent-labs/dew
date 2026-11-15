@@ -35,6 +35,20 @@ final class TwinArchivedWorkspaces: NSView {
   private let emptyHint = TwinLabel(labelWithString: "Right-click > Archive")
   private var cards: [NSView] = []
   private var observation: TwinObservation?
+  /// The archived workspaces (newest first) and the theme as `observation` last read them (the port rule: layout and the
+  /// cards draw these, never the context or the palette).
+  private var archived: [WorkspaceSummary] = []
+  private var colors = TwinPaletteColors()
+
+  private struct Read: Equatable {
+    var archived: [WorkspaceSummary]
+    var colors: TwinPaletteColors
+
+    @MainActor init(env: CommandEnvironment, app: AppState) {
+      archived = env.context.archivedWorkspaces.sorted { ($0.archivedAt ?? .distantPast) > ($1.archivedAt ?? .distantPast) }
+      colors = TwinPaletteColors(app.palette)
+    }
+  }
 
   init(env: CommandEnvironment, app: AppState) {
     self.env = env
@@ -53,7 +67,6 @@ final class TwinArchivedWorkspaces: NSView {
     subtitle.font = .systemFont(ofSize: 13)
     subtitle.textColor = .secondaryLabelColor
     for label in [title, subtitle] { label.isSelectable = false; addSubview(label) }
-    deleteAll.app = app
     deleteAll.action = { [weak self] in
       guard let self else { return }
       let count = self.archived.count
@@ -86,12 +99,16 @@ final class TwinArchivedWorkspaces: NSView {
     outline.actions = ["path": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
     layer?.addSublayer(outline)
     setAccessibilityIdentifier("modal.archivedWorkspaces")
-    observation = TwinObservation(read: { [weak self] in
+    take(Read(env: env, app: app))
+    observation = TwinObservation(value: { [weak self] in self.map { Read(env: $0.env, app: $0.app) } }, changed: { [weak self] _ in
       guard let self else { return }
-      _ = self.env.context.archivedWorkspaces
-      _ = self.app.palette.background
-      _ = self.app.palette.accent
-    }, changed: { [weak self] _ in self?.rebuild() })
+      self.take(Read(env: self.env, app: self.app))
+    })
+  }
+
+  private func take(_ read: Read) {
+    archived = read.archived
+    colors = read.colors
     rebuild()
   }
 
@@ -100,15 +117,12 @@ final class TwinArchivedWorkspaces: NSView {
 
   override var isFlipped: Bool { true }
 
-  private var archived: [WorkspaceSummary] {
-    env.context.archivedWorkspaces.sorted { ($0.archivedAt ?? .distantPast) > ($1.archivedAt ?? .distantPast) }
-  }
-
   private func rebuild() {
     for card in cards { card.removeFromSuperview() }
-    cards = archived.map { TwinArchivedWorkspaceCard(env: env, app: app, workspace: $0) as NSView }
-    cards += (0..<max(0, 3 - cards.count)).map { _ in TwinArchivedWorkspacePlaceholder(app: app) as NSView }
+    cards = archived.map { TwinArchivedWorkspaceCard(env: env, app: app, workspace: $0, colors: colors) as NSView }
+    cards += (0..<max(0, 3 - cards.count)).map { _ in TwinArchivedWorkspacePlaceholder(background: colors.background) as NSView }
     cards.forEach(strip.addSubview)
+    deleteAll.ink = colors.background
     deleteAll.isHidden = archived.isEmpty
     needsLayout = true
   }
@@ -122,11 +136,10 @@ final class TwinArchivedWorkspaces: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    let palette = app.palette
     let glassy = LiquidGlass.isAvailable
     glass.frame = bounds
     if !glassy {
-      layer?.backgroundColor = palette.background.cgColor(in: appearance)
+      layer?.backgroundColor = colors.background.cgColor(in: appearance)
       layer?.cornerRadius = 18
       layer?.cornerCurve = .continuous
     }
@@ -137,7 +150,7 @@ final class TwinArchivedWorkspaces: NSView {
     // The header: the tray and the title together, centred; Delete all at the right, 35 pt in.
     let ts = title.intrinsicContentSize
     var iconWidth: CGFloat = 0
-    if let image = TwinSymbols.image("tray.full.fill", pointSize: 22, weight: .bold, color: palette.accent, appearance: appearance, scale: scale) {
+    if let image = TwinSymbols.image("tray.full.fill", pointSize: 22, weight: .bold, color: colors.accent, appearance: appearance, scale: scale) {
       trayIcon.contents = image.image
       trayIcon.contentsScale = image.scale
       iconWidth = image.size.width
@@ -179,8 +192,8 @@ final class TwinArchivedWorkspaces: NSView {
       rightShade.isHidden = true
     } else {
       stripHost.layer?.mask = nil
-      let bg = palette.background.cgColor(in: appearance)
-      let clear = palette.background.opacity(0).cgColor(in: appearance)
+      let bg = colors.background.cgColor(in: appearance)
+      let clear = colors.background.opacity(0).cgColor(in: appearance)
       for (shade, colors, x) in [(leftShade, [bg, clear], CGFloat(0)), (rightShade, [clear, bg], stripFrame.width - 45)] {
         shade.isHidden = false
         shade.frame = CGRect(x: x, y: 0, width: 45, height: stripFrame.height)
@@ -214,7 +227,8 @@ final class TwinArchivedWorkspaces: NSView {
   /// "Delete all" (`StandardButtonStyle`: secondary at 30 %, the alert red hovered, the background's colour on it; the
   /// trash fills while hovered).
   final class DeleteAllButton: TwinStandardButton {
-    weak var app: AppState?
+    /// The theme's background, its words' and glyph's colour.
+    var ink: NSColor = .white { didSet { if ink != oldValue { needsLayout = true } } }
     private let glyph = TwinStillLayer()
     private let label = TwinLabel(labelWithString: "Delete all")
 
@@ -241,7 +255,6 @@ final class TwinArchivedWorkspaces: NSView {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      let ink = app?.palette.background ?? .white
       label.textColor = ink
       if let image = TwinSymbols.image(hovering ? "trash.fill" : "trash", pointSize: 13, weight: .semibold, color: ink, appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
@@ -336,15 +349,20 @@ final class TwinArchivedWorkspaceCard: NSView {
   private var hovering = false
   private var tracking: NSTrackingArea?
   private let colorFilter = CIFilter(name: "CIColorControls")!
+  /// The theme as the sheet read it, and the command bar's image cache (the port rule: layout draws these).
+  private let colors: TwinPaletteColors
+  private let cache: CommandImageCache?
 
   /// The "archived …" line above the card and its 5 pt.
   private var headHeight: CGFloat { workspace.archivedAt != nil && !workspace.isPrivate ? 16 + 5 : 0 }
   var totalHeight: CGFloat { headHeight + TwinArchivedWorkspaces.cardHeight }
 
-  init(env: CommandEnvironment, app: AppState, workspace: WorkspaceSummary) {
+  init(env: CommandEnvironment, app: AppState, workspace: WorkspaceSummary, colors: TwinPaletteColors) {
     self.env = env
     self.app = app
     self.workspace = workspace
+    self.colors = colors
+    cache = app.commandSystem?.imageCache
     super.init(frame: .zero)
     wantsLayer = true
     clock.actions = ["contents": NSNull(), "frame": NSNull()]
@@ -388,14 +406,14 @@ final class TwinArchivedWorkspaceCard: NSView {
     card.addSubview(list)
     fade.actions = ["frame": NSNull(), "colors": NSNull()]
     card.layer?.addSublayer(fade)
-    revive.app = app
+    revive.setColors(accent: colors.accent, ink: colors.background)
     revive.action = { [weak self] in
       guard let self else { return }
       self.env.context.unarchiveWorkspace(self.workspace.id)
     }
     revive.onHoverChange = { [weak self] _ in self?.needsLayout = true }
     revive.setAccessibilityLabel("Revive \(workspace.title)")
-    trash.app = app
+    trash.ink = colors.background
     trash.action = { [weak self] in
       guard let self else { return }
       self.env.modals.present(.deleteWorkspace(.single(workspaceID: self.workspace.id)))
@@ -421,11 +439,11 @@ final class TwinArchivedWorkspaceCard: NSView {
     let side = tabs.filter(\.isInSideView)
     let main = tabs.filter { !$0.isInSideView }
     var views: [NSView] = []
-    if !side.isEmpty && !main.isEmpty { views.append(SectionLabel(title: "Main", icon: nil, color: app.palette.accent)) }
-    views += main.map { PageRow(app: app, tab: $0) }
+    if !side.isEmpty && !main.isEmpty { views.append(SectionLabel(title: "Main", icon: nil, color: colors.accent)) }
+    views += main.map { PageRow(tab: $0, cache: cache) }
     if !side.isEmpty {
-      views.append(SectionLabel(title: "Side", icon: "rectangle.righthalf.inset.fill", color: app.palette.accentAlt))
-      views += side.map { PageRow(app: app, tab: $0) }
+      views.append(SectionLabel(title: "Side", icon: "rectangle.righthalf.inset.fill", color: colors.accentAlt))
+      views += side.map { PageRow(tab: $0, cache: cache) }
     }
     rowViews = views
     views.forEach(rows.addSubview)
@@ -441,7 +459,7 @@ final class TwinArchivedWorkspaceCard: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    let background = app.palette.background
+    let background = colors.background
     // The head.
     if !when.isHidden {
       var x: CGFloat = 0
@@ -467,7 +485,7 @@ final class TwinArchivedWorkspaceCard: NSView {
     iconChip.frame = chip
     iconChip.backgroundColor = NSColor.accentComplement.opacity(0.15).cgColor(in: appearance)
     if let drawn = TwinIconGlyph.draw(workspace.iconSpec, .init(color: nil, fontSize: 15, weight: .medium, size: 18, height: 18),
-                                      cache: app.commandSystem?.imageCache, offline: workspace.isPrivate, appearance: appearance, scale: scale) {
+                                      cache: cache, offline: workspace.isPrivate, appearance: appearance, scale: scale) {
       icon.contents = drawn.image
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: chip.midX - 9, dy: chip.midY - 9)
@@ -576,16 +594,16 @@ final class TwinArchivedWorkspaceCard: NSView {
   /// A page: its icon (15 pt, r3.2; an incognito workspace's from this Mac only), 10 pt, its title (secondary at 80 %,
   /// struck through while the trash is hovered), a lock for a locked one; 14 pt in for a sub-page.
   final class PageRow: NSView {
-    private let app: AppState
     private let tab: TabSummary
+    private let cache: CommandImageCache?
     private let icon = TwinStillLayer()
     private let lock = TwinStillLayer()
     private let title = TwinLabel(labelWithString: "")
     private let strike = TwinStrikethrough()
     var struck = false { didSet { if struck != oldValue { needsLayout = true } } }
-    init(app: AppState, tab: TabSummary) {
-      self.app = app
+    init(tab: TabSummary, cache: CommandImageCache?) {
       self.tab = tab
+      self.cache = cache
       super.init(frame: .zero)
       wantsLayer = true
       for l in [icon, lock] { l.actions = ["contents": NSNull(), "frame": NSNull()]; layer?.addSublayer(l) }
@@ -606,7 +624,7 @@ final class TwinArchivedWorkspaceCard: NSView {
       let scale = window?.backingScaleFactor ?? 2
       let x0: CGFloat = tab.parentID != nil ? 14 : 0
       if let drawn = TwinIconGlyph.draw(tab.rowIcon, .init(color: nil, fontSize: 13, size: 15, height: 15, imageCornerRadius: 3.2),
-                                        cache: app.commandSystem?.imageCache, offline: tab.isPrivate, appearance: appearance, scale: scale) {
+                                        cache: cache, offline: tab.isPrivate, appearance: appearance, scale: scale) {
         icon.contents = drawn.image
         icon.contentsScale = scale
         icon.frame = drawn.frame.offsetBy(dx: x0, dy: (bounds.height - 15) / 2)
@@ -629,7 +647,8 @@ final class TwinArchivedWorkspaceCard: NSView {
   /// Revive: the tray (its filled one hovered) and, once the card's been hovered for a second, "Revive" fading in over
   /// half a second (rounded semibold 16 pt), on the accent desaturated (the accent hovered), r10, the background's colour.
   final class ReviveButton: TwinStandardButton {
-    weak var app: AppState?
+    /// The theme's background, its words' and glyphs' colour.
+    private var ink: NSColor = .white
     var onHoverChange: ((Bool) -> Void)?
     var cardHovered = false {
       didSet {
@@ -691,15 +710,18 @@ final class TwinArchivedWorkspaceCard: NSView {
       TwinLayerMotion.set(empty, "opacity", to: hovering ? 0 : 1, animation: motion)
     }
 
+    /// The accent desaturated (the accent hovered) under the background's colour.
+    func setColors(accent: NSColor, ink: NSColor) {
+      color = accent.saturate(by: -30)
+      hoveredColor = accent
+      self.ink = ink
+      needsLayout = true
+    }
+
     override func layout() {
-      if let app {
-        color = app.palette.accent.saturate(by: -30)
-        hoveredColor = app.palette.accent
-      }
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      let ink = app?.palette.background ?? .white
       word.textColor = ink
       let ws = word.intrinsicContentSize
       let glyphs = [(empty, "tray.and.arrow.up"), (filled, "tray.and.arrow.up.fill")].compactMap { l, name in
@@ -724,7 +746,8 @@ final class TwinArchivedWorkspaceCard: NSView {
 
   /// The trash (its filled one hovered), on secondary at 30 % (the alert red hovered), r10.
   final class TrashButton: TwinStandardButton {
-    weak var app: AppState?
+    /// The theme's background, its glyph's colour.
+    var ink: NSColor = .white { didSet { if ink != oldValue { needsLayout = true } } }
     var onHoverChange: ((Bool) -> Void)?
     private let glyph = TwinStillLayer()
 
@@ -747,7 +770,7 @@ final class TwinArchivedWorkspaceCard: NSView {
 
     override func layout() {
       super.layout()
-      if let image = TwinSymbols.image(hovering ? "trash.fill" : "trash", pointSize: 16, weight: .semibold, color: app?.palette.background ?? .white,
+      if let image = TwinSymbols.image(hovering ? "trash.fill" : "trash", pointSize: 16, weight: .semibold, color: ink,
                                        appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2) {
         glyph.contents = image.image
         glyph.contentsScale = image.scale
@@ -762,13 +785,14 @@ final class TwinArchivedWorkspaceCard: NSView {
 @MainActor
 final class TwinArchivedWorkspacePlaceholder: NSView {
   static let totalHeight: CGFloat = 16 + 5 + TwinArchivedWorkspaces.cardHeight
-  private let app: AppState
+  /// The theme's background as the sheet read it.
+  private let background: NSColor
   private let card = TwinStillLayer()
   private let bars = TwinStillShapeLayer()
   private let border = TwinStillShapeLayer()
 
-  init(app: AppState) {
-    self.app = app
+  init(background: NSColor) {
+    self.background = background
     super.init(frame: .zero)
     wantsLayer = true
     card.cornerRadius = 15
@@ -795,7 +819,7 @@ final class TwinArchivedWorkspacePlaceholder: NSView {
     let appearance = effectiveAppearance
     let frame = CGRect(x: 0, y: 16 + 5, width: bounds.width, height: TwinArchivedWorkspaces.cardHeight)
     // Saturation 0.2, brightness −0.02, at 70 %: the background colour, a touch greyer and darker.
-    card.backgroundColor = app.palette.background.saturate(by: -80).darken(by: 0.02).cgColor(in: appearance)
+    card.backgroundColor = background.saturate(by: -80).darken(by: 0.02).cgColor(in: appearance)
     card.frame = frame
     border.frame = bounds
     border.path = TwinShapes.continuous(frame, radius: 15)

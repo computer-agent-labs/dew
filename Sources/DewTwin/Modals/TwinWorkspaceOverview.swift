@@ -72,6 +72,28 @@ final class TwinWorkspaceOverview: NSView {
   private var observation: TwinObservation?
   private var dragObservation: TwinObservation?
   private var scrollObservation: TwinObservation?
+  private var themeObservation: TwinObservation?
+  /// The page being dragged, whether a card would take it, and the pointer, as `dragObservation` last read them; and the
+  /// sheet's frame in the modal layer as `updateFrames` last set it (the port rule: layout reads these, never the state).
+  private var drag = DragRead()
+  private var sheetFrame = CGRect.zero
+
+  private struct DragRead: Equatable {
+    var dragging: WorkspaceOverviewState.Dragging?
+    var targeted = false
+    var location = CGPoint.zero
+
+    init() {}
+
+    @MainActor init(_ state: WorkspaceOverviewState) {
+      dragging = state.dragging
+      targeted = state.dropTarget != nil
+      location = state.dragLocation
+    }
+  }
+  /// The theme and the window's corners as `themeObservation` last read them, handed to the cards, their rows and the
+  /// drag's preview (the port rule: layout draws these, never the palette or the layout state).
+  private var theme = Theme()
   /// What the sheet's observation read last (`readSheet`).
   private var snapshot: (workspaces: [Workspace], found: [UUID: WorkspaceOverview.Card]?, archived: Int)?
   private var lastQuery = ""
@@ -148,18 +170,29 @@ final class TwinWorkspaceOverview: NSView {
     setAccessibilityRole(.group)
     setAccessibilityLabel("Workspaces")
     observation = TwinObservation(read: { [weak self] in self?.readSheet() }, changed: { [weak self] _ in self?.applySheet() })
-    dragObservation = TwinObservation(read: { [weak self] in
+    drag = DragRead(state)
+    dragObservation = TwinObservation(value: { [weak self] in self.map { DragRead($0.state) } }, changed: { [weak self] _ in
       guard let self else { return }
-      _ = self.state.dragging
-      _ = self.state.dropTarget
-      _ = self.state.dragLocation
-    }, changed: { [weak self] _ in self?.layoutPreview() })
+      self.drag = DragRead(self.state)
+      self.layoutPreview()
+    })
     scrollObservation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.state.highlight
       _ = self.state.scrollStep
     }, changed: { [weak self] _ in self?.followScroll() })
+    theme = Theme(app)
+    preview.colors = theme.colors
+    themeObservation = TwinObservation(value: { [weak app] in Theme(app) }, changed: { [weak self] _ in self?.takeTheme() })
     applySheet()
+  }
+
+  /// A new theme or window corners: the sheet, every card (and its rows) and the preview draw it.
+  private func takeTheme() {
+    theme = Theme(app)
+    preview.colors = theme.colors
+    for view in cardViews.values { view.theme = theme }
+    needsLayout = true
   }
 
   @available(*, unavailable)
@@ -221,8 +254,6 @@ final class TwinWorkspaceOverview: NSView {
                    uniquingKeysWith: { a, _ in a })
       : nil
     snapshot = (workspaces, found, library.archivedWorkspaces.count)
-    _ = app.palette.accent
-    _ = app.palette.background
   }
 
   private func applySheet() {
@@ -238,6 +269,7 @@ final class TwinWorkspaceOverview: NSView {
         cardViews[workspace.id]?.removeFromSuperview()
         view = CardView(app: app, state: state, workspace: workspace)
         view.beganDrag = { [weak self] in self?.updateFrames() }
+        view.theme = theme
         cardViews[workspace.id] = view
         state.setCardView(view, for: workspace.id)
       }
@@ -314,7 +346,8 @@ final class TwinWorkspaceOverview: NSView {
   /// The sheet's and the strip's frames in the modal layer (top-left points), where the drag's pointer is read too.
   private func updateFrames() {
     guard let host = app.commandSystem?.modalHostingView, let window, host.window === window else { return }
-    state.sheetFrame = convert(bounds, to: host)
+    sheetFrame = convert(bounds, to: host)
+    state.sheetFrame = sheetFrame
     state.stripFrame = strip.convert(strip.bounds, to: host)
   }
 
@@ -322,11 +355,11 @@ final class TwinWorkspaceOverview: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    let palette = app.palette
+    let colors = theme.colors
     let dark = ColorMath.isDark(appearance)
     glass.frame = bounds
     if !LiquidGlass.isAvailable {
-      layer?.backgroundColor = palette.background.cgColor(in: appearance)
+      layer?.backgroundColor = colors.background.cgColor(in: appearance)
       layer?.cornerRadius = Self.cornerRadius
       layer?.cornerCurve = .continuous
     }
@@ -339,7 +372,7 @@ final class TwinWorkspaceOverview: NSView {
     let ts = title.intrinsicContentSize
     var titleX = inset
     // The box its button in the sidebar opens (`ClutterBoxGlyph`), standing still (`DewSymbol.clutterBox`).
-    if let image = TwinSymbols.image(DewSymbol.clutterBox.rawValue, pointSize: 15, weight: .bold, color: palette.accent, appearance: appearance, scale: scale) {
+    if let image = TwinSymbols.image(DewSymbol.clutterBox.rawValue, pointSize: 15, weight: .bold, color: colors.accent, appearance: appearance, scale: scale) {
       titleIcon.contents = image.image
       titleIcon.contentsScale = image.scale
       titleIcon.frame = CGRect(x: inset, y: midY - image.size.height / 2, width: image.size.width, height: image.size.height)
@@ -402,17 +435,30 @@ final class TwinWorkspaceOverview: NSView {
 
   /// The floating page, its leading edge 10 pt right of the pointer and its middle on the pointer's height.
   private func layoutPreview() {
-    let dragging = state.dragging
-    preview.show(dragging, targeted: state.dropTarget != nil)
+    let dragging = drag.dragging
+    preview.show(dragging, targeted: drag.targeted)
     preview.isHidden = dragging == nil
     guard dragging != nil else { return }
     let size = preview.size
-    let location = state.dragLocation
-    preview.frame = CGRect(x: location.x - state.sheetFrame.minX + 10, y: location.y - state.sheetFrame.minY - 16, width: size.width,
+    let location = drag.location
+    preview.frame = CGRect(x: location.x - sheetFrame.minX + 10, y: location.y - sheetFrame.minY - 16, width: size.width,
                            height: size.height)
   }
 
   // MARK: Kit
+
+  /// The theme's colours and the window's corner radius, compared by value.
+  struct Theme: Equatable {
+    var colors = TwinPaletteColors()
+    var windowCornerRadius: CGFloat = ShellGeometry.defaultWindowCornerRadius
+
+    init() {}
+
+    @MainActor init(_ app: AppState?) {
+      colors = TwinPaletteColors(app?.palette)
+      if let app { windowCornerRadius = app.layout.windowCornerRadius }
+    }
+  }
 
   /// A top-down view that relays out on an appearance change.
   class Base: NSView {
@@ -665,6 +711,10 @@ final class TwinWorkspaceOverview: NSView {
     private let badgeLabel = TwinLabel(labelWithString: "")
     private var dragging: WorkspaceOverviewState.Dragging?
     private var targeted = false
+    /// The theme as the sheet last read it.
+    var colors = TwinPaletteColors() {
+      didSet { if colors != oldValue { needsLayout = true } }
+    }
 
     init(app: AppState) {
       self.app = app
@@ -719,11 +769,11 @@ final class TwinWorkspaceOverview: NSView {
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
       let dark = ColorMath.isDark(appearance)
-      let accent = app.palette.accent
+      let accent = colors.accent
       let path = TwinShapes.continuous(bounds, radius: Metrics.tabRowCornerRadius)
       shape.frame = bounds
       shape.path = TwinShapes.continuous(bounds.insetBy(dx: 0.25, dy: 0.25), radius: Metrics.tabRowCornerRadius - 0.25)
-      shape.fillColor = app.palette.background.cgColor(in: appearance)
+      shape.fillColor = colors.background.cgColor(in: appearance)
       shape.strokeColor = NSColor.labelColor.opacity(dark ? 0.16 : 0.1).cgColor(in: appearance)
       layer?.shadowPath = path
       layer?.shadowColor = NSColor.black.cgColor
@@ -780,6 +830,14 @@ extension TwinWorkspaceOverview {
     private var observation: TwinObservation?
     private var raiseObservation: TwinObservation?
     private var tracking: NSTrackingArea?
+    /// The theme and the window's corners as the sheet last read them; its rows get the colours.
+    var theme = Theme() {
+      didSet {
+        guard theme != oldValue else { return }
+        for view in rowViews.values { view.colors = theme.colors }
+        needsLayout = true
+      }
+    }
     /// The card raised by the pointer or the keys (`(pointedCard ?? highlight) == its workspace`), nil while neither is
     /// on a card (this window's own is then the raised one); and whether the pointer is on it.
     private var raisedByPointerOrKeys: Bool?
@@ -935,9 +993,6 @@ extension TwinWorkspaceOverview {
       _ = ws.displayTitle
       _ = ws.workspaceIcon
       _ = TwinWorkspaceIcon.loadedImage(ws.workspaceIcon)
-      _ = app.layout.windowCornerRadius
-      _ = app.palette.accent
-      _ = app.palette.background
     }
 
     private func apply() {
@@ -969,8 +1024,8 @@ extension TwinWorkspaceOverview {
       super.layout()
       let appearance = effectiveAppearance
       let dark = ColorMath.isDark(appearance)
-      let palette = app.palette
-      let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius)
+      let colors = theme.colors
+      let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: theme.windowCornerRadius)
       // One card is raised: the one under the pointer, else the keys' card, else the window's own (the last one pointed
       // at or keyed to wins).
       let raised = raisedByPointerOrKeys ?? model?.isCurrent ?? false
@@ -989,7 +1044,7 @@ extension TwinWorkspaceOverview {
       clip.frame = bounds
       clip.layer?.cornerRadius = radius
       if let clipLayer = clip.layer {
-        TwinLayerMotion.replace(clipLayer, "backgroundColor", to: palette.background.opacity(raised ? 1 : (dark ? 0.55 : 0.6)).cgColor(in: appearance),
+        TwinLayerMotion.replace(clipLayer, "backgroundColor", to: colors.background.opacity(raised ? 1 : (dark ? 0.55 : 0.6)).cgColor(in: appearance),
                                 animation: motion)
       }
       lift.frame = clip.bounds
@@ -1022,17 +1077,17 @@ extension TwinWorkspaceOverview {
       stroke.path = TwinShapes.continuous(overlay.bounds.insetBy(dx: 0.25, dy: 0.25), radius: max(0, radius - 0.25))
       stroke.strokeColor = NSColor.secondaryLabelColor.opacity(0.14).cgColor(in: appearance)
       TwinLayerMotion.set(stroke, "opacity", to: !allowed && !raised ? 1 : 0, animation: motion)
-      dropOutline.update(overlay.bounds, in: overlay.bounds, color: palette.accent, lit: isTarget, cornerRadius: radius, appearance: appearance)
+      dropOutline.update(overlay.bounds, in: overlay.bounds, color: colors.accent, lit: isTarget, cornerRadius: radius, appearance: appearance)
       TwinLayerMotion.set(dropOutline.layer, "opacity", to: allowed ? 1 : 0, animation: motion)
       footer.frame = CGRect(x: 10, y: bounds.height - 10 - 36, width: max(0, bounds.width - 20), height: 36)
       let pill = TwinShapes.continuous(footer.bounds, radius: Metrics.tabRowCornerRadius)
       footerPill.frame = footer.bounds
       footerPill.path = pill
-      footerPill.fillColor = palette.background.cgColor(in: appearance)
+      footerPill.fillColor = colors.background.cgColor(in: appearance)
       footerLit.frame = footer.bounds
       footerLit.path = pill
-      footerLit.fillColor = palette.accent.opacity(isTarget ? 0.12 : 0).cgColor(in: appearance)
-      footerLabel.textColor = palette.accent.highlighted(.mild)
+      footerLit.fillColor = colors.accent.opacity(isTarget ? 0.12 : 0).cgColor(in: appearance)
+      footerLabel.textColor = colors.accent.highlighted(.mild)
       let fs = footerLabel.intrinsicContentSize
       footerLabel.frame = CGRect(x: (footer.bounds.width - fs.width) / 2, y: (36 - fs.height) / 2, width: fs.width, height: fs.height)
       if let l = footer.layer { TwinLayerMotion.set(l, "opacity", to: allowed ? 1 : 0, animation: motion) }
@@ -1095,6 +1150,7 @@ extension TwinWorkspaceOverview {
         guard frame.maxY >= visible.minY, frame.minY <= visible.maxY else { continue }
         keep.insert(row.id)
         let view = rowViews[row.id] ?? makeRow(row)
+        view.colors = theme.colors
         rowViews[row.id] = view
         if view.superview !== listContent { listContent.addSubview(view) }
         view.show(row, workspace: workspace)
@@ -1158,6 +1214,11 @@ extension TwinWorkspaceOverview {
     private var chips: [Chip] = []
     private var chipKeys: [String] = []
     private var model: WorkspaceOverview.Card?
+    /// The workspace as `show` last read it (the port rule: layout draws these, never the workspace).
+    private var quick = false
+    private var isPrivate = false
+    private var displayTitle = ""
+    private var workspaceIcon: WorkspaceIcon?
     /// The pointer is on its card (`state.pointedCard`, from the card's observation).
     var pointed = false {
       didSet { if pointed != oldValue { needsLayout = true } }
@@ -1195,6 +1256,10 @@ extension TwinWorkspaceOverview {
 
     func show(_ model: WorkspaceOverview.Card, elsewhere: Bool, profile: String?) {
       self.model = model
+      quick = false
+      isPrivate = workspace.isPrivate
+      displayTitle = workspace.displayTitle
+      workspaceIcon = workspace.isPrivate && workspace.icon == Workspace.incognitoIcon ? nil : workspace.workspaceIcon
       count.stringValue = "\(model.pageCount) \("page".pluralize(count: model.pageCount))"
       var specs: [(title: String, symbol: String, tip: String?)] = []
       if let profile { specs.append((profile, "person.crop.circle", nil)) }
@@ -1214,15 +1279,13 @@ extension TwinWorkspaceOverview {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      let ws = workspace
-      let quick = false
       let lineAlpha: CGFloat = quick ? 0.7 : 1
       let box = Metrics.workspaceTitleIconSize
       let midY = 12 + box / 2
       var x: CGFloat = 15
       // The hat and glasses first on an incognito workspace (14 pt, primary at 80 %), 5 pt before the name.
-      hat.isHidden = !ws.isPrivate
-      if ws.isPrivate, let drawn = TwinWorkspaceOverview.dewSymbol(.incognito, height: 14, color: NSColor.labelColor.opacity(0.8),
+      hat.isHidden = !isPrivate
+      if isPrivate, let drawn = TwinWorkspaceOverview.dewSymbol(.incognito, height: 14, color: NSColor.labelColor.opacity(0.8),
                                                                     appearance: appearance, scale: scale) {
         hat.contents = drawn.image
         hat.contentsScale = scale
@@ -1232,16 +1295,17 @@ extension TwinWorkspaceOverview {
       }
       // The name (15 pt semibold, kerned 0.1, primary 90 %, 100 % while its card is pointed at; a quick one's italic).
       let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
-      name.attributedStringValue = NSAttributedString(string: ws.displayTitle, attributes: [
+      name.attributedStringValue = NSAttributedString(string: displayTitle, attributes: [
         .font: quick ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font,
         .kern: 0.1,
         .foregroundColor: NSColor.labelColor.opacity(pointed ? 1 : 0.9),
       ])
       name.alphaValue = lineAlpha
       // Its icon right after it, nothing behind (`SidebarIconView`: 14 pt, 18 pt box, images r4, glyphs up to 24 wide).
-      let showsIcon = !(ws.isPrivate && ws.icon == Workspace.incognitoIcon)
-      let drawn = showsIcon ? TwinWorkspaceIcon.draw(ws.workspaceIcon, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4,
-                                                     maxGlyphWidth: box + 6, appearance: appearance, scale: scale) : nil
+      let drawn = workspaceIcon.flatMap {
+        TwinWorkspaceIcon.draw($0, color: nil, fontSize: 14, weight: .regular, box: box, imageCornerRadius: 4, maxGlyphWidth: box + 6,
+                               appearance: appearance, scale: scale)
+      }
       icon.isHidden = drawn == nil
       icon.contents = drawn?.image
       icon.contentsScale = scale
@@ -1404,6 +1468,11 @@ extension TwinWorkspaceOverview {
 extension TwinWorkspaceOverview {
   /// A line in a card's list.
   class RowBase: Base {
+    /// The theme as its card last had it (the port rule: layout draws this, never the palette).
+    var colors = TwinPaletteColors() {
+      didSet { if colors != oldValue { needsLayout = true } }
+    }
+
     func show(_ row: WorkspaceOverview.Row, workspace: Workspace) {}
   }
 
@@ -1430,8 +1499,9 @@ extension TwinWorkspaceOverview {
     private var pipTip: TwinToolTip?
     private var observation: TwinObservation?
     private var pointer: TwinPointer?
-    /// It's the page being dragged (`state.dragging`, read by its observation): at 35 %.
-    private var dragged = false
+    /// What its layout draws, as its observation last read it (the port rule: layout reads this, never the tab or the
+    /// state); `dragged`: it's the page being dragged (`state.dragging`), at 35 %.
+    private var looks = Looks()
     private var downAt: NSPoint?
     private var didDrag = false
 
@@ -1463,26 +1533,42 @@ extension TwinWorkspaceOverview {
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
       E2EViewFramesTwin.tag(self, "workspaceOverview.page.\(tab.id.uuidString)")
-      observation = TwinObservation(read: { [weak self] in
+      looks = PageRow.read(tab, state: state)
+      observation = TwinObservation(value: { [weak self] in self.map { PageRow.read($0.tab, state: $0.state) } }, changed: { [weak self] _ in
         guard let self else { return }
-        let tab = self.tab
-        _ = self.state.dragging
-        _ = WorkspaceOverview.title(of: tab)
-        _ = tab.title
-        _ = tab.url
-        _ = tab.liveState.pageReport?.emoji
-        _ = FaviconLoader.shared.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
-                                          isPrivate: tab.isPrivatePage)
-        _ = tab.locked
-        _ = tab.liveState.miniWindowID
-        _ = self.app.palette.accent
-      }, changed: { [weak self] _ in
-        guard let self else { return }
-        self.dragged = self.state.dragging?.tabID == self.tab.id
+        self.looks = PageRow.read(self.tab, state: self.state)
         self.updateAccessibility()
         self.needsLayout = true
       })
-      dragged = state.dragging?.tabID == tab.id
+    }
+
+    /// The page as its row draws it.
+    private struct Looks: Equatable {
+      var dragged = false
+      var title = ""
+      var host: String?
+      var emoji: String?
+      var favicon: NSImage?
+      /// The icon is still looked for: the quiet placeholder (`FaviconPlaceholder`), not the Dew mark.
+      var faviconLoading = false
+      /// No icon: the picked app icon's Dew mark (`DewMarkImage`).
+      var markPick: String?
+      var locked = false
+      var poppedOut = false
+    }
+
+    private static func read(_ tab: BrowserTab, state: WorkspaceOverviewState) -> Looks {
+      var looks = Looks(dragged: state.dragging?.tabID == tab.id, title: WorkspaceOverview.title(of: tab), host: tab.url?.host(),
+                        emoji: tab.liveState.pageReport?.emoji, locked: tab.locked, poppedOut: tab.liveState.miniWindowID != nil)
+      // Only without an emoji is the icon looked up (today's view reads the loader in the emoji's else).
+      guard looks.emoji == nil else { return looks }
+      switch FaviconLoader.shared.rowIcon(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
+                                          isPrivate: tab.isPrivatePage) {
+      case .image(let image): looks.favicon = image
+      case .loading: looks.faviconLoading = true
+      case .none: looks.markPick = TwinDewMark.pick
+      }
+      return looks
     }
 
     @available(*, unavailable)
@@ -1497,9 +1583,9 @@ extension TwinWorkspaceOverview {
     }
 
     private func updateAccessibility() {
-      var parts = [WorkspaceOverview.title(of: tab)]
-      if let host = tab.url?.host(), !host.isEmpty { parts.append(host) }
-      if tab.locked { parts.append("locked") }
+      var parts = [looks.title]
+      if let host = looks.host, !host.isEmpty { parts.append(host) }
+      if looks.locked { parts.append("locked") }
       if row?.isSubpage == true { parts.append("subpage") }
       setAccessibilityLabel(parts.joined(separator: ", "))
     }
@@ -1508,21 +1594,21 @@ extension TwinWorkspaceOverview {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      layer?.opacity = dragged ? 0.35 : 1
+      layer?.opacity = looks.dragged ? 0.35 : 1
       let midY = bounds.height / 2
       let size = Metrics.faviconSize
       let x0: CGFloat = 8 + (row?.isSubpage == true ? 16 : 0) + (row?.folderID != nil ? 14 : 0)
       layoutFavicon(CGRect(x: x0, y: midY - size / 2, width: size, height: size), appearance: appearance, scale: scale)
       // From the end: the lock, the mini-window's mark, 8 pt apart (and 8 before the Spacer).
       var right = bounds.width - 8
-      lock.isHidden = !tab.locked
-      if tab.locked {
+      lock.isHidden = !looks.locked
+      if looks.locked {
         let w = TwinWorkspaceOverview.place(lock, symbol: "lock.fill", pointSize: 10, weight: .regular, color: .secondaryLabelColor, x: 0, midY: midY,
                                             appearance: appearance, scale: scale)
         lock.frame.origin.x = right - w
         right -= w + 8
       }
-      let poppedOut = tab.liveState.miniWindowID != nil
+      let poppedOut = looks.poppedOut
       pip.isHidden = !poppedOut
       pipHost.isHidden = !poppedOut
       if poppedOut {
@@ -1533,7 +1619,7 @@ extension TwinWorkspaceOverview {
         right -= w + 8
       }
       // The title.
-      title.attributedStringValue = NSAttributedString(string: WorkspaceOverview.title(of: tab), attributes: [
+      title.attributedStringValue = NSAttributedString(string: looks.title, attributes: [
         .font: NSFont.systemFont(ofSize: 13),
         .foregroundColor: row?.isContext == true ? NSColor.secondaryLabelColor : NSColor.labelColor.opacity(0.82),
       ])
@@ -1548,7 +1634,7 @@ extension TwinWorkspaceOverview {
       favicon.cornerRadius = 0
       favicon.opacity = 1
       favicon.masksToBounds = false
-      if let mark = tab.liveState.pageReport?.emoji {
+      if let mark = looks.emoji {
         emoji.isHidden = false
         favicon.isHidden = true
         emoji.stringValue = mark
@@ -1558,8 +1644,7 @@ extension TwinWorkspaceOverview {
       }
       emoji.isHidden = true
       favicon.isHidden = false
-      if let image = FaviconLoader.shared.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
-                                                   isPrivate: tab.isPrivatePage) {
+      if let image = looks.favicon {
         favicon.contents = image.layerContents(forContentsScale: scale)
         favicon.contentsScale = scale
         favicon.contentsGravity = .resize
@@ -1567,20 +1652,22 @@ extension TwinWorkspaceOverview {
         favicon.frame = box
         favicon.cornerRadius = 3.2
         favicon.masksToBounds = true
-      } else if BrowserTab.isInternal(tab.url), let logo = DewImage.nsImage(named: DewSymbol.dewLogoFill.rawValue) {
-        let side = box.width - 1
-        let aspect = logo.size.width / max(1, logo.size.height)
-        let fit = aspect >= 1 ? CGSize(width: side, height: side / aspect) : CGSize(width: side * aspect, height: side)
-        favicon.contents = TwinWorkspaceOverview.tinted(logo, size: fit, color: app.palette.accent, appearance: appearance, scale: scale)
+      } else if looks.faviconLoading {
+        if let symbol = TwinSymbols.image("app.fill", pointSize: box.width, color: .labelColor, appearance: appearance, scale: scale) {
+          favicon.contents = symbol.image
+          favicon.contentsScale = symbol.scale
+          favicon.contentsGravity = .resize
+          favicon.frame = box
+          favicon.opacity = 0.1
+          return
+        }
+        favicon.contents = nil
+      } else if let mark = TwinDewMark.image(points: box.width, icon: looks.markPick ?? TwinDewMark.pick, appearance: appearance,
+                                             scale: scale) {
+        favicon.contents = mark
         favicon.contentsScale = scale
         favicon.contentsGravity = .resize
-        favicon.frame = CGRect(x: box.midX - fit.width / 2, y: box.midY - fit.height / 2, width: fit.width, height: fit.height)
-      } else if let globe = TwinSymbols.image("globe", pointSize: 12, color: .secondaryLabelColor, appearance: appearance, scale: scale) {
-        let side = box.width * 0.8
-        favicon.contents = globe.image
-        favicon.contentsScale = globe.scale
-        favicon.contentsGravity = .resize
-        favicon.frame = CGRect(x: box.midX - side / 2, y: box.midY - side / 2, width: side, height: side)
+        favicon.frame = box
       } else {
         favicon.contents = nil
       }
@@ -1691,7 +1778,7 @@ extension TwinWorkspaceOverview {
       } else {
         emoji.isHidden = true
         glyph.isHidden = false
-        let w = TwinWorkspaceOverview.place(glyph, symbol: folder.icon ?? "folder.fill", pointSize: 12, weight: .medium, color: app.palette.accent,
+        let w = TwinWorkspaceOverview.place(glyph, symbol: folder.icon ?? "folder.fill", pointSize: 12, weight: .medium, color: colors.accent,
                                             x: 0, midY: midY, appearance: appearance, scale: scale)
         glyph.frame.origin.x = box.midX - w / 2
       }
@@ -1752,10 +1839,9 @@ extension TwinWorkspaceOverview {
     override func layout() {
       super.layout()
       let appearance = effectiveAppearance
-      let palette = app.palette
       let color: NSColor = switch kind {
-      case .divider: palette.accent.opacity(0.9)
-      case .side: palette.accentAlt
+      case .divider: colors.accent.opacity(0.9)
+      case .side: colors.accentAlt
       }
       label.textColor = color
       let midY: CGFloat = 4 + 24 / 2

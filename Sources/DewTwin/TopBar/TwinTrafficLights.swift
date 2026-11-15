@@ -160,6 +160,8 @@ final class TwinTrafficLights: NSView {
         addSubview(zoom)
         setAccessibilityElement(false)
       } else {
+        // A plain view isn't in the accessibility tree until it says it's an element: VoiceOver finds and presses it.
+        setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(label ?? "")
         // Close and minimize are Dew's own buttons: the pointing hand (zoom is the native one).
@@ -173,6 +175,9 @@ final class TwinTrafficLights: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+
+    /// Out of the tree while it isn't drawn (hidden or faded out), as SwiftUI leaves it out.
+    override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
 
     override func layout() {
       super.layout()
