@@ -6,12 +6,19 @@ import DewCore
 @MainActor
 enum Group3ExtensionModals {
   static func view(for modal: Modal, system: CommandSystem, app: AppState) -> NSView? {
-    guard let extensions = system.extensions else { return nil }
+    guard let extensions = system.extensions else {
+      // Today's `if let extensions { … }` with no else: the backdrop and nothing on it (the others have named stubs).
+      switch modal {
+      case .extensionRequestPrompt, .extensionPermissionsPrompt, .extensionPopup: return TwinG3NoModal()
+      default: return nil
+      }
+    }
     switch modal {
     case .installExtensionPrompt(let name, let icon, _):
       return TwinExtensionInstallPrompt.card(app: app, system: extensions, name: name, icon: icon)
     case .extensionRequestPrompt:
-      guard let request = extensions.pendingPrompt else { return nil }
+      // No prompt pending (a stale presentation): nothing on the backdrop, as today's `if let … { }`.
+      guard let request = extensions.pendingPrompt else { return TwinG3NoModal() }
       return TwinExtensionRequestPrompt(app: app, system: extensions, request: request)
     case .extensionPermissionsPrompt(let extensionID):
       return TwinExtensionPermissionsPrompt(app: app, system: extensions, extensionID: extensionID)
@@ -25,6 +32,14 @@ enum Group3ExtensionModals {
       return nil
     }
   }
+}
+
+/// A command modal that shows nothing (today's empty `if let` branch): no size, so the layer draws no card or shadow, as
+/// the centred popup without its session.
+@MainActor
+final class TwinG3NoModal: TwinG3Modal {
+  override var fittingSize: NSSize { .zero }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// `ExtensionDefaultChooserView`: "Choose a password manager" / "Choose an ad blocker", each choice numbered.
