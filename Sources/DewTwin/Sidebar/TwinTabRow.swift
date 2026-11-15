@@ -438,6 +438,11 @@ final class TwinTabRow: NSView {
     caretOpen = nil
     titleBrightness = nil
     backAfterShown = nil
+    if titleShimmering, let mask = titleShimmer {
+      titleShimmering = false
+      mask.removeAllAnimations()
+      if title.layer?.mask === mask { title.layer?.mask = nil }
+    }
     pressRelease?.cancel()
     pressRelease = nil
     if pressed { setPressed(false, animation: nil) }
@@ -591,6 +596,8 @@ final class TwinTabRow: NSView {
     /// Its parent's ✓ hovered, or Clean up hovered over a page Clear closes (the title struck through).
     var parentDonePreview = false
     var cleanUpStrikes = false
+    /// Dew Agent just named the page (`renameMarks.shimmering`): the title shimmers once.
+    var dewAgentShimmer = false
 
     /// `tabColor(opaqueAccent: false)` / `(opaqueAccent: true)`: Incognito's pill is neutral white (Ink glass), the
     /// sub-page indicator keeps the accent; hovered, two thirds of the tint (Incognito's stays grey).
@@ -780,6 +787,7 @@ final class TwinTabRow: NSView {
       renameWidth = max(0, save.frame.minX - 5 - textX)
     }
     updateRename(frame: CGRect(x: textX, y: pillRect.midY - 8, width: renameWidth, height: 16))
+    layoutTitleShimmer(on: shown.dewAgentShimmer)
     layoutNudge(textX: textX, pillRect: pillRect, appearance: appearance)
     // `animatedStrikethrough(previewsDone || parent's preview || Clean up hovered)` across the title's own text.
     let struck = (hoveringDone && showsDone) || shown.parentDonePreview || shown.cleanUpStrikes
@@ -1070,6 +1078,49 @@ final class TwinTabRow: NSView {
     nudge.frame = CGRect(x: textX - 2, y: titleY + th, width: min(ns.width, max(0, pillRect.maxX - Metrics.tabPadding - textX + 4)), height: ns.height)
     if !shows, nudge.layer?.opacity == 0 { nudge.isHidden = true }
     nudgeShimmer.frame = nudge.bounds
+  }
+
+  /// The title's shimmer after Dew Agent names the page, made the first time.
+  private var titleShimmer: CAGradientLayer?
+  private var titleShimmering = false
+
+  /// `shimmering(active:, .easeInOut(duration: 1).delay(0.1).repeatCount(1, autoreverses: false))` on the title: while
+  /// active its text is masked by a band at full strength over 30 %, which sweeps once from the top left to the bottom
+  /// right and rests there (the mask goes with the mark, 1.5 s after the rename).
+  private func layoutTitleShimmer(on: Bool) {
+    guard on || titleShimmer != nil else { return }
+    title.wantsLayer = true
+    guard let titleLayer = title.layer else { return }
+    let mask = titleShimmer ?? {
+      let mask = CAGradientLayer()
+      mask.actions = ["startPoint": NSNull(), "endPoint": NSNull(), "bounds": NSNull(), "position": NSNull(), "colors": NSNull()]
+      mask.colors = [NSColor.black.withAlphaComponent(0.3).cgColor, NSColor.black.cgColor, NSColor.black.withAlphaComponent(0.3).cgColor]
+      titleShimmer = mask
+      return mask
+    }()
+    mask.frame = title.bounds
+    guard on != titleShimmering else { return }
+    titleShimmering = on
+    guard on else {
+      mask.removeAllAnimations()
+      if titleLayer.mask === mask { titleLayer.mask = nil }
+      return
+    }
+    // Where the band rests once it has swept (`moved`).
+    mask.startPoint = CGPoint(x: 1, y: 1)
+    mask.endPoint = CGPoint(x: 1.3, y: 1.3)
+    titleLayer.mask = mask
+    guard AnimationPolicy.app.enabled else { return }
+    for (key, from, to) in [("startPoint", CGPoint(x: -0.3, y: -0.3), CGPoint(x: 1, y: 1)), ("endPoint", CGPoint(x: 0, y: 0), CGPoint(x: 1.3, y: 1.3))] {
+      let sweep = CABasicAnimation(keyPath: key)
+      sweep.fromValue = NSValue(point: from)
+      sweep.toValue = NSValue(point: to)
+      sweep.duration = 1
+      sweep.beginTime = CACurrentMediaTime() + 0.1
+      sweep.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      sweep.fillMode = .backwards
+      mask.add(sweep, forKey: key)
+    }
   }
 
   /// `shimmering(.linear(duration: 1.25).delay(0.25).repeatCount(4, autoreverses: true))`: a band at full strength over
