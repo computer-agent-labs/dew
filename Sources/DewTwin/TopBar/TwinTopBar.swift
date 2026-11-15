@@ -123,6 +123,12 @@ final class TwinTopBar: NSView {
       self.layoutSubtreeIfNeeded()
       self.layoutMotion = nil
     })
+    split = Self.readSplit(app)
+    splitObservation = TwinObservation(value: { [weak app] in app.map(Self.readSplit) ?? false }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.split = Self.readSplit(self.app)
+      self.updateRows()
+    })
     updateRows()
     toolTips = [
       TwinToolTip(on: sidebarToggle, app: app) { [weak app] in
@@ -175,11 +181,10 @@ final class TwinTopBar: NSView {
     return hit === self ? nil : hit
   }
 
+  /// Called inside the root's layout: reads only what's stored (the rows' pages were set in the observation, from the
+  /// same split screen the geometry has).
   func place(_ geometry: ShellGeometry, motion: Animation?) {
-    let wasSplit = isSplit
     self.geometry = geometry
-    // Split screen opening or closing changes which page the main row shows, and brings the side row.
-    if isSplit != wasSplit { updateRows() }
     layoutMotion = motion
     TwinLayerMotion.set(self, frame: geometry.topBar, animation: motion)
     needsLayout = true
@@ -283,16 +288,21 @@ final class TwinTopBar: NSView {
     return s
   }
 
-  /// Split screen as last placed: the side card shows, not over the page.
-  private var isSplit: Bool {
-    guard let geometry else { return false }
-    return geometry.sideCard != nil && !geometry.input.rightPanelOverlay
+  /// Split screen: the side card shows, not over the page (ShellGeometry's `sideCard != nil && !rightPanelOverlay`, from the
+  /// root's input: `rightPanel.showing ? width : 0`, `showHover`). Opening or closing it changes which page the main row
+  /// shows, and brings the side row. Read in its own observation (`splitObservation`), so the rows' pages change outside the
+  /// root's layout, and a divider drag's width ticks don't read the whole strip again.
+  private var split = false
+  private var splitObservation: TwinObservation?
+
+  private static func readSplit(_ app: AppState) -> Bool {
+    app.rightPanel.showing && app.rightPanel.width > 0 && !app.rightPanel.showHover
   }
 
-  /// The rows' pages and the side row's extension title, from what it shows and the last geometry: set here, outside
-  /// layout (a pill taking a new page starts observing it).
+  /// The rows' pages and the side row's extension title, from what it shows: set here, in the observations or init, never
+  /// in layout (a pill taking a new page starts observing it).
   private func updateRows() {
-    let split = isSplit
+    let split = self.split
     // `TopBarMainSegment(tab:)`'s `if let tab`: no page (an empty workspace, after a switch or a swipe chain), no row; the
     // pill kept drawing the last page's title and buttons.
     let mainTab = split ? shown.mainPaneTab.tab : shown.focusedTab.tab
