@@ -89,7 +89,8 @@ extension UISuites {
       }
       if let content = w.contentView { await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 6, y: 6), in: w) }
 
-      /// Each card's pixels, from a capture of the open General page.
+      /// Each card's picture's pixels (with its shadow's 3 pt), from a capture of the open General page: the card's title,
+      /// subtitle and check are the same in both, so they'd dilute the limit.
       @MainActor func cards(_ name: String) async throws -> [ColorSchemeSetting: E2ERegion] {
         env.modals.present(.accountPreferences(.general))
         _ = try await ctx.visibleControl("preferences.theme.custom", in: w, "Custom's card", scrollingIn: "preferences.general.list")
@@ -99,7 +100,11 @@ extension UISuites {
         var regions: [ColorSchemeSetting: E2ERegion] = [:]
         for look in ColorSchemeSetting.allCases {
           let frame = try ctx.unwrap(E2EViewFrames.frame("preferences.theme.\(look.rawValue)", in: w), "\(look.rawValue)'s card")
-          regions[look] = try ctx.unwrap(E2ERegion(image, frame, windowHeight: w.frame.height, scale: scale), "\(look.rawValue)'s pixels")
+          // The picture is the card's top, inside its padding (window coordinates: bottom-left origin). DewCore's
+          // `ThemePickerRow.tilePadding` (9) and `pictureWidth` (its 135 pt card less that padding each side).
+          let pad: CGFloat = 9, width = frame.width - 2 * pad, height = width * 69 / 130
+          let picture = NSRect(x: frame.minX + pad, y: frame.maxY - pad - height, width: width, height: height).insetBy(dx: -3, dy: -3)
+          regions[look] = try ctx.unwrap(E2ERegion(image, picture, windowHeight: w.frame.height, scale: scale), "\(look.rawValue)'s pixels")
         }
         env.modals.dismiss()
         try await ctx.waitUntil("Settings closed", timeout: 2) { env.modals.modal == nil }
