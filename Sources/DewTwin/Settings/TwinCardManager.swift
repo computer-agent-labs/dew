@@ -30,10 +30,15 @@ final class TwinCardManager: NSView {
   private var creating = false
   private var detail: TwinCardDetail?
   private var observation: TwinObservation?
+  /// The theme's colours, read by `paletteObservation` (the port rule: not in `layout()`); its rows and card get them
+  /// from here.
+  private var colors: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
 
   init(app: AppState, system: AutofillSystem) {
     self.app = app
     self.system = system
+    colors = TwinPaletteColors(app.palette)
     lockView = TwinPasswordsLock(app: app, symbol: "creditcard.fill", symbolSize: 26, title: "Cards are locked",
                                  text: "Authorize access with Touch ID or your password to manage cards saved in Dew.")
     super.init(frame: .zero)
@@ -72,6 +77,13 @@ final class TwinCardManager: NSView {
       }
       self.rebuildList()
     })
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      guard let self else { return }
+      self.colors = colors
+      for row in self.rows { row.accent = colors.accent }
+      self.detail?.colors = colors
+      self.needsLayout = true
+    }
     rebuildList()
     showLocked()
     DispatchQueue.main.async { [weak self] in self?.unlock() }
@@ -112,8 +124,8 @@ final class TwinCardManager: NSView {
     let cards = all
     empty.isHidden = !cards.isEmpty
     rows = cards.enumerated().map { index, saved in
-      let row = TwinAddressRow(app: app, symbol: "creditcard.fill", title: saved.displayName, summary: saved.summary,
-                               isSelected: selection == saved.id && !creating) { [weak self] in self?.pick(saved) }
+      let row = TwinAddressRow(symbol: "creditcard.fill", title: saved.displayName, summary: saved.summary,
+                               isSelected: selection == saved.id && !creating, accent: colors.accent) { [weak self] in self?.pick(saved) }
       E2EViewFramesTwin.tag(row, "autofill.card.row.\(index)")
       return row
     }
@@ -143,7 +155,7 @@ final class TwinCardManager: NSView {
   private func open(original: SavedCard?) {
     let wasOpen = detail != nil
     detail?.removeFromSuperview()
-    let view = TwinCardDetail(app: app, system: system, original: original) { [weak self] saved in
+    let view = TwinCardDetail(app: app, system: system, original: original, colors: colors) { [weak self] saved in
       guard let self else { return }
       self.creating = false
       self.selection = saved?.id
@@ -182,7 +194,7 @@ final class TwinCardManager: NSView {
     let appearance = effectiveAppearance
     lockView.frame = bounds
     newButton.frame = CGRect(x: bounds.width - 32, y: 0, width: 32, height: 32)
-    newButton.color = app.palette.background.highlighted(.low)
+    newButton.color = colors.background.highlighted(.low)
     newButton.radius = 5
     if let g = TwinSymbols.image("plus", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       newGlyph.contents = g.image
@@ -194,7 +206,7 @@ final class TwinCardManager: NSView {
     let ch = ceil(caption.sizeThatFits(NSSize(width: cw + 4, height: .greatestFiniteMagnitude)).height)
     caption.frame = CGRect(x: 4 - 2, y: (32 - ch) / 2, width: cw + 4, height: ch)
     card.frame = CGRect(x: 0, y: 32 + 6, width: bounds.width, height: max(0, bounds.height - 32 - 6))
-    card.layer?.backgroundColor = app.palette.background.highlighted(.low).opacity(0.5).cgColor(in: appearance)
+    card.layer?.backgroundColor = colors.background.highlighted(.low).opacity(0.5).cgColor(in: appearance)
     layoutCard()
   }
 
@@ -209,7 +221,7 @@ final class TwinCardManager: NSView {
     let hs = header.intrinsicContentSize
     let headerRect = CGRect(x: listRect.minX, y: 10, width: listRect.width, height: hs.height + 20)
     TwinLayerMotion.set(headerFill, frame: headerRect, animation: animation)
-    headerFill.backgroundColor = app.palette.background.highlighted(.low).cgColor(in: appearance)
+    headerFill.backgroundColor = colors.background.highlighted(.low).cgColor(in: appearance)
     header.frame = CGRect(x: headerRect.minX + 10 - 2, y: headerRect.minY + 10, width: hs.width, height: hs.height)
     var y = headerRect.maxY + 3
     let w = listRect.width
@@ -257,6 +269,14 @@ final class TwinCardDetail: NSView, NSTextFieldDelegate {
   private let statusLabel = TwinLabel(labelWithString: "")
   private let warning = TwinLabel(labelWithString: "⚠️ Deleting a card can not be reverted.")
   private var buttons: [TwinStandardButton] = []
+  /// The theme's colours, set by the manager (the port rule: `layout()` reads no palette); Edit | Save takes the accent.
+  var colors: TwinPaletteColors {
+    didSet {
+      guard colors != oldValue else { return }
+      if let save = buttons.last { save.color = colors.accent.opacity(0.3); save.hoveredColor = colors.accent.opacity(0.2) }
+      needsLayout = true
+    }
+  }
 
   private static let layout: [[Field]] = [
     [Field(title: "Number", icon: "creditcard", placeholder: "card number", masked: true)],
@@ -264,11 +284,12 @@ final class TwinCardDetail: NSView, NSTextFieldDelegate {
     [Field(title: "Expiry", icon: "calendar", placeholder: "MM/YY"), Field(title: "Nickname", icon: nil, placeholder: "nickname (optional)")],
   ]
 
-  init(app: AppState, system: AutofillSystem, original: SavedCard?, onSaved: @escaping (SavedCard?) -> Void) {
+  init(app: AppState, system: AutofillSystem, original: SavedCard?, colors: TwinPaletteColors, onSaved: @escaping (SavedCard?) -> Void) {
     self.app = app
     self.system = system
     self.original = original
     self.onSaved = onSaved
+    self.colors = colors
     editing = original == nil
     let secret = original.flatMap { try? system.controller.store.cardSecret(id: $0.id) }
     values = ["Number": secret?.number ?? "", "Name on card": secret?.nameOnCard ?? "", "Expiry": original?.expiry ?? "",
@@ -365,7 +386,7 @@ final class TwinCardDetail: NSView, NSTextFieldDelegate {
         self.onSaved(self.original)
       })
     }
-    buttons.append(button(editing ? "Save" : "Edit", color: app.palette.accent) { [weak self] in self?.save() })
+    buttons.append(button(editing ? "Save" : "Edit", color: colors.accent) { [weak self] in self?.save() })
     needsLayout = true
   }
 
@@ -436,11 +457,11 @@ final class TwinCardDetail: NSView, NSTextFieldDelegate {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
+    layer?.backgroundColor = colors.background.cgColor(in: appearance)
     layer?.borderColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
     layer?.shadowColor = NSColor.black.opacity(0.15).cgColor
     let inner = bounds.insetBy(dx: 20, dy: 20)
-    if let g = TwinSymbols.image("creditcard.fill", pointSize: 20, color: app.palette.accent, appearance: appearance, scale: scale) {
+    if let g = TwinSymbols.image("creditcard.fill", pointSize: 20, color: colors.accent, appearance: appearance, scale: scale) {
       icon.contents = g.image
       icon.contentsScale = g.scale
       icon.frame = CGRect(x: inner.minX + (30 - g.size.width) / 2, y: inner.minY + (32 - g.size.height) / 2, width: g.size.width, height: g.size.height)
@@ -468,7 +489,7 @@ final class TwinCardDetail: NSView, NSTextFieldDelegate {
         let th = max(16, ceil(v.text.intrinsicContentSize.height))
         let h = th + 12
         v.chrome.frame = CGRect(x: fx, y: y, width: cw, height: h)
-        v.chrome.backgroundColor = app.palette.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
+        v.chrome.backgroundColor = colors.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
         var textEnd = fx + cw - 8
         if !v.copy.isHidden {
           let cs = v.copy.fittingSize

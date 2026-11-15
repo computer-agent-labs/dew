@@ -26,10 +26,15 @@ final class TwinAddressManager: NSView {
   private var creating = false
   private var detail: TwinAddressDetail?
   private var observation: TwinObservation?
+  /// The theme's colours, read by `paletteObservation` (the port rule: not in `layout()`); its rows and card get them
+  /// from here.
+  private var colors: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
 
   init(app: AppState, system: AutofillSystem) {
     self.app = app
     self.system = system
+    colors = TwinPaletteColors(app.palette)
     search = TwinPrefSearchField(app: app, placeholder: "Search addresses by name, street, city…")
     super.init(frame: .zero)
     wantsLayer = true
@@ -66,6 +71,13 @@ final class TwinAddressManager: NSView {
       }
       self.rebuildList()
     })
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      guard let self else { return }
+      self.colors = colors
+      for row in self.rows { row.accent = colors.accent }
+      self.detail?.colors = colors
+      self.needsLayout = true
+    }
     rebuildList()
   }
 
@@ -92,7 +104,9 @@ final class TwinAddressManager: NSView {
     empty.isHidden = !shown.isEmpty
     empty.stringValue = all.isEmpty ? "No saved addresses yet. Dew offers to save one when you fill in an address form." : "No matches"
     rows = shown.enumerated().map { index, address in
-      let row = TwinAddressRow(app: app, address: address, isSelected: selection == address.id && !creating) { [weak self] in self?.pick(address) }
+      let row = TwinAddressRow(address: address, isSelected: selection == address.id && !creating, accent: colors.accent) { [weak self] in
+        self?.pick(address)
+      }
       E2EViewFramesTwin.tag(row, "autofill.address.row.\(index)")
       return row
     }
@@ -122,7 +136,7 @@ final class TwinAddressManager: NSView {
   private func open(original: SavedAddress?) {
     let wasOpen = detail != nil
     detail?.removeFromSuperview()
-    let view = TwinAddressDetail(app: app, system: system, original: original) { [weak self] saved in
+    let view = TwinAddressDetail(app: app, system: system, original: original, colors: colors) { [weak self] saved in
       guard let self else { return }
       self.creating = false
       self.selection = saved?.id
@@ -162,7 +176,7 @@ final class TwinAddressManager: NSView {
     let fs = search.fittingSize
     let bar = max(32, fs.height)
     newButton.frame = CGRect(x: bounds.width - 32, y: (bar - 32) / 2, width: 32, height: 32)
-    newButton.color = app.palette.background.highlighted(.low)
+    newButton.color = colors.background.highlighted(.low)
     newButton.radius = 5
     if let g = TwinSymbols.image("plus", pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       newGlyph.contents = g.image
@@ -171,7 +185,7 @@ final class TwinAddressManager: NSView {
     }
     search.frame = CGRect(x: 0, y: (bar - fs.height) / 2, width: max(0, newButton.frame.minX - 6), height: fs.height)
     card.frame = CGRect(x: 0, y: bar + 6, width: bounds.width, height: max(0, bounds.height - bar - 6))
-    card.layer?.backgroundColor = app.palette.background.highlighted(.low).opacity(0.5).cgColor(in: appearance)
+    card.layer?.backgroundColor = colors.background.highlighted(.low).opacity(0.5).cgColor(in: appearance)
     layoutCard()
   }
 
@@ -186,7 +200,7 @@ final class TwinAddressManager: NSView {
     let hs = header.intrinsicContentSize
     let headerRect = CGRect(x: listRect.minX, y: 10, width: listRect.width, height: hs.height + 20)
     TwinLayerMotion.set(headerFill, frame: headerRect, animation: animation)
-    headerFill.backgroundColor = app.palette.background.highlighted(.low).cgColor(in: appearance)
+    headerFill.backgroundColor = colors.background.highlighted(.low).cgColor(in: appearance)
     header.frame = CGRect(x: headerRect.minX + 10 - 2, y: headerRect.minY + 10, width: hs.width, height: hs.height)
     var y = headerRect.maxY + 3
     let w = listRect.width
@@ -209,8 +223,9 @@ final class TwinAddressManager: NSView {
 /// summary (caption, grey), 10 pt in; the accent at 40 % when picked, 24 % while hovered, r6.
 @MainActor
 final class TwinAddressRow: NSView {
-  private let app: AppState
   private let isSelected: Bool
+  /// The theme's accent, set by the list (the port rule: `layout()` reads no palette).
+  var accent: NSColor { didSet { if accent != oldValue { needsLayout = true } } }
   private let action: () -> Void
   private let icon = TwinStillLayer()
   private let rowSymbol: String
@@ -219,15 +234,15 @@ final class TwinAddressRow: NSView {
   private var hovering = false
   private var tracking: NSTrackingArea?
 
-  convenience init(app: AppState, address: SavedAddress, isSelected: Bool, action: @escaping () -> Void) {
-    self.init(app: app, symbol: address.label.lowercased() == "work" ? "building.2.fill" : "house.fill", title: address.title,
-              summary: address.summary, isSelected: isSelected, action: action)
+  convenience init(address: SavedAddress, isSelected: Bool, accent: NSColor, action: @escaping () -> Void) {
+    self.init(symbol: address.label.lowercased() == "work" ? "building.2.fill" : "house.fill", title: address.title,
+              summary: address.summary, isSelected: isSelected, accent: accent, action: action)
   }
 
   /// Any saved thing's row (a card's too: `CardRow`).
-  init(app: AppState, symbol: String, title text: String, summary detail: String, isSelected: Bool, action: @escaping () -> Void) {
-    self.app = app
+  init(symbol: String, title text: String, summary detail: String, isSelected: Bool, accent: NSColor, action: @escaping () -> Void) {
     self.isSelected = isSelected
+    self.accent = accent
     self.action = action
     rowSymbol = symbol
     super.init(frame: .zero)
@@ -261,7 +276,7 @@ final class TwinAddressRow: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = app.palette.accent.opacity((isSelected ? 1 : hovering ? 0.6 : 0) * 0.4).cgColor(in: appearance)
+    layer?.backgroundColor = accent.opacity((isSelected ? 1 : hovering ? 0.6 : 0) * 0.4).cgColor(in: appearance)
     if let g = TwinSymbols.image(rowSymbol, pointSize: 13, color: .secondaryLabelColor, appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
       icon.contents = g.image
       icon.contentsScale = g.scale
@@ -326,12 +341,21 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
   private let statusLabel = TwinLabel(labelWithString: "")
   private let warning = TwinLabel(labelWithString: "⚠️ Deleting an address can not be reverted.")
   private var buttons: [TwinStandardButton] = []
+  /// The theme's colours, set by the manager (the port rule: `layout()` reads no palette); Edit | Save takes the accent.
+  var colors: TwinPaletteColors {
+    didSet {
+      guard colors != oldValue else { return }
+      if let save = buttons.last { save.color = colors.accent.opacity(0.3); save.hoveredColor = colors.accent.opacity(0.2) }
+      needsLayout = true
+    }
+  }
 
-  init(app: AppState, system: AutofillSystem, original: SavedAddress?, onSaved: @escaping (SavedAddress?) -> Void) {
+  init(app: AppState, system: AutofillSystem, original: SavedAddress?, colors: TwinPaletteColors, onSaved: @escaping (SavedAddress?) -> Void) {
     self.app = app
     self.system = system
     self.original = original
     self.onSaved = onSaved
+    self.colors = colors
     editing = original == nil
     draft = original ?? SavedAddress()
     super.init(frame: .zero)
@@ -434,7 +458,7 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
       if original != nil { buttons.append(button(deleteIntention ? "Delete permanently" : "Delete", color: .mildDanger) { [weak self] in self?.delete() }) }
       buttons.append(button("Cancel", color: .secondaryLabelColor) { [weak self] in self?.cancel() })
     }
-    let save = button(editing ? "Save" : "Edit", color: app.palette.accent) { [weak self] in self?.save() }
+    let save = button(editing ? "Save" : "Edit", color: colors.accent) { [weak self] in self?.save() }
     save.setAccessibilityIdentifier("autofill.address.save")
     buttons.append(save)
     needsLayout = true
@@ -505,11 +529,11 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
+    layer?.backgroundColor = colors.background.cgColor(in: appearance)
     layer?.borderColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
     layer?.shadowColor = NSColor.black.opacity(0.15).cgColor
     let inner = bounds.insetBy(dx: 20, dy: 20)
-    if let g = TwinSymbols.image("house.fill", pointSize: 20, color: app.palette.accent, appearance: appearance, scale: scale) {
+    if let g = TwinSymbols.image("house.fill", pointSize: 20, color: colors.accent, appearance: appearance, scale: scale) {
       icon.contents = g.image
       icon.contentsScale = g.scale
       icon.frame = CGRect(x: inner.minX + (30 - g.size.width) / 2, y: inner.minY + (32 - g.size.height) / 2, width: g.size.width, height: g.size.height)
@@ -569,7 +593,7 @@ final class TwinAddressDetail: NSView, NSTextFieldDelegate {
         let th = max(16, ceil(f.text.sizeThatFits(NSSize(width: cw - 16 + 4, height: .greatestFiniteMagnitude)).height))
         let h = th + 12
         f.chrome.frame = CGRect(x: fx, y: y, width: cw, height: h)
-        f.chrome.backgroundColor = app.palette.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
+        f.chrome.backgroundColor = colors.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
         f.text.frame = CGRect(x: fx + 8 - 2, y: y + 6, width: cw - 16 + 4, height: th)
         lineHeight = max(lineHeight, h)
         x += fieldWidth + 6

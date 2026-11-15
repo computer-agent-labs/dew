@@ -118,10 +118,14 @@ final class TwinAutofillTab: NSView {
   private let label = TwinLabel(labelWithString: "")
   private let action: () -> Void
   var isSelected = false { didSet { needsLayout = true } }
+  /// The theme's accent, read by `paletteObservation` (the port rule: not in `layout()`).
+  private var accent: NSColor
+  private var paletteObservation: TwinObservation?
 
   init(app: AppState, title: String, action: @escaping () -> Void) {
     self.app = app
     self.action = action
+    accent = app.palette.accent
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 7
@@ -132,6 +136,11 @@ final class TwinAutofillTab: NSView {
     setAccessibilityElement(true)
     setAccessibilityLabel(title)
     TwinPointer.button(self)
+    paletteObservation = TwinObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.accent = self.app.palette.accent
+      self.needsLayout = true
+    })
   }
 
   @available(*, unavailable)
@@ -149,7 +158,7 @@ final class TwinAutofillTab: NSView {
     super.layout()
     label.font = .systemFont(ofSize: 13, weight: isSelected ? .semibold : .regular)
     label.textColor = isSelected ? .labelColor : .secondaryLabelColor
-    layer?.backgroundColor = app.palette.accent.opacity(isSelected ? 0.14 : 0).cgColor(in: effectiveAppearance)
+    layer?.backgroundColor = accent.opacity(isSelected ? 0.14 : 0).cgColor(in: effectiveAppearance)
     let s = label.intrinsicContentSize
     label.frame = CGRect(x: 12 - 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
   }
@@ -184,14 +193,19 @@ final class TwinPasswordManager: NSView {
   private var creating = false
   private var detail: TwinCredentialDetail?
   private var observation: TwinObservation?
-  /// The theme's background, read by `paletteObservation` (the port rule: not in `layout()`).
-  private var background: NSColor
+  /// The theme's colours, read by `paletteObservation` (the port rule: not in `layout()`); its rows and card get them
+  /// from here.
+  private var colors: TwinPaletteColors
+  private var background: NSColor { colors.background }
   private var paletteObservation: TwinObservation?
+  /// The commands' favicon cache (read once: the rows draw from it).
+  private let imageCache: CommandImageCache?
 
   init(app: AppState, system: PasswordsSystem) {
     self.app = app
     self.system = system
-    background = app.palette.background
+    colors = TwinPaletteColors(app.palette)
+    imageCache = app.commandSystem?.imageCache
     lockView = TwinPasswordsLock(app: app)
     search = TwinPrefSearchField(app: app, placeholder: "Search credentials by website, username, label…")
     super.init(frame: .zero)
@@ -240,11 +254,13 @@ final class TwinPasswordManager: NSView {
       if let s = self.selection, !self.all.contains(where: { $0.id == s.id }) { self.close(animated: true) }
       self.rebuildList()
     })
-    paletteObservation = TwinObservation(value: { [weak app] in app?.palette.background }, changed: { [weak self] _ in
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
       guard let self else { return }
-      self.background = self.app.palette.background
+      self.colors = colors
+      for row in self.rows { row.accent = colors.accent }
+      self.detail?.colors = colors
       self.needsLayout = true
-    })
+    }
     rebuildList()
     showLocked()
     DispatchQueue.main.async { [weak self] in self?.unlock() }
@@ -298,7 +314,8 @@ final class TwinPasswordManager: NSView {
     empty.isHidden = !shown.isEmpty
     empty.stringValue = all.isEmpty ? "No saved passwords yet. Sign in to websites, or import passwords from another browser." : "No matches"
     rows = shown.map { credential in
-      TwinCredentialRow(app: app, credential: credential, isSelected: selection == credential && !creating) { [weak self] in self?.pick(credential) }
+      TwinCredentialRow(credential: credential, isSelected: selection == credential && !creating, accent: colors.accent,
+                        imageCache: imageCache) { [weak self] in self?.pick(credential) }
     }
     for r in rows { listColumn.addSubview(r) }
     needsLayout = true
@@ -326,7 +343,7 @@ final class TwinPasswordManager: NSView {
   private func open(original: SavedCredential?) {
     let wasOpen = detail != nil
     detail?.removeFromSuperview()
-    let view = TwinCredentialDetail(app: app, system: system, original: original) { [weak self] saved in
+    let view = TwinCredentialDetail(app: app, system: system, original: original, colors: colors, imageCache: imageCache) { [weak self] saved in
       guard let self else { return }
       self.creating = false
       self.selection = saved
@@ -439,6 +456,9 @@ final class TwinPasswordsLock: NSView {
   private let symbol: String
   private let symbolSize: CGFloat
   private var button: TwinPromptCard.ActionButton?
+  /// The theme's colours, read by `paletteObservation` (the port rule: not in `layout()`).
+  private var colors: TwinPaletteColors
+  private var paletteObservation: TwinObservation?
   var unlock: (() -> Void)?
   var authenticating = false { didSet { button?.alphaValue = authenticating ? 0.5 : 1; button?.isEnabled = !authenticating } }
 
@@ -450,6 +470,7 @@ final class TwinPasswordsLock: NSView {
     self.symbolSize = symbolSize
     self.title = TwinLabel(labelWithString: title)
     self.text = TwinWrapLabel(wrappingLabelWithString: text)
+    colors = TwinPaletteColors(app.palette)
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 10
@@ -469,6 +490,10 @@ final class TwinPasswordsLock: NSView {
     })
     addSubview(b)
     button = b
+    paletteObservation = TwinPaletteColors.observe({ [weak app] in app?.palette }) { [weak self] colors in
+      self?.colors = colors
+      self?.needsLayout = true
+    }
   }
 
   @available(*, unavailable)
@@ -480,9 +505,9 @@ final class TwinPasswordsLock: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
-    key.backgroundColor = app.palette.accent.cgColor(in: appearance)
-    if let g = TwinSymbols.image(symbol, pointSize: symbolSize, color: app.palette.background, appearance: appearance, scale: scale) {
+    layer?.backgroundColor = colors.background.cgColor(in: appearance)
+    key.backgroundColor = colors.accent.cgColor(in: appearance)
+    if let g = TwinSymbols.image(symbol, pointSize: symbolSize, color: colors.background, appearance: appearance, scale: scale) {
       key.contents = g.image
       key.contentsScale = g.scale
     }
@@ -511,21 +536,24 @@ final class TwinPasswordsLock: NSView {
 /// username (caption, grey), 10 pt in; the accent at 40 % when picked, 24 % while hovered, r6.
 @MainActor
 final class TwinCredentialRow: NSView {
-  private let app: AppState
   private let credential: SavedCredential
   private let isSelected: Bool
   private let action: () -> Void
+  /// The theme's accent, set by the list (the port rule: `layout()` reads no palette).
+  var accent: NSColor { didSet { if accent != oldValue { needsLayout = true } } }
+  private let imageCache: CommandImageCache?
   private let icon = TwinStillLayer()
   private let site = TwinLabel(labelWithString: "")
   private let user = TwinLabel(labelWithString: "")
   private var hovering = false
   private var tracking: NSTrackingArea?
 
-  init(app: AppState, credential: SavedCredential, isSelected: Bool, action: @escaping () -> Void) {
-    self.app = app
+  init(credential: SavedCredential, isSelected: Bool, accent: NSColor, imageCache: CommandImageCache?, action: @escaping () -> Void) {
     self.credential = credential
     self.isSelected = isSelected
     self.action = action
+    self.accent = accent
+    self.imageCache = imageCache
     super.init(frame: .zero)
     wantsLayer = true
     layer?.cornerRadius = 6
@@ -556,9 +584,9 @@ final class TwinCredentialRow: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    layer?.backgroundColor = app.palette.accent.opacity((isSelected ? 1 : hovering ? 0.6 : 0) * 0.4).cgColor(in: appearance)
+    layer?.backgroundColor = accent.opacity((isSelected ? 1 : hovering ? 0.6 : 0) * 0.4).cgColor(in: appearance)
     let spec: IconSpec = URL(string: "https://\(credential.host)").map { .favicon(page: $0, fallback: "key.fill") } ?? .symbol("key.fill")
-    if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 13, size: 20, height: 20), cache: app.commandSystem?.imageCache, offline: false,
+    if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 13, size: 20, height: 20), cache: imageCache, offline: false,
                                       appearance: appearance, scale: scale) {
       icon.contents = drawn.image
       icon.contentsScale = scale
@@ -621,6 +649,15 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
   private let generatorFill = TwinStillLayer()
   private var buttons: [TwinStandardButton] = []
   private var popover: NSPopover?
+  /// The theme's colours, set by the manager (the port rule: `layout()` reads no palette); Edit | Save takes the accent.
+  var colors: TwinPaletteColors {
+    didSet {
+      guard colors != oldValue else { return }
+      if let save = buttons.last { save.color = colors.accent.opacity(0.3); save.hoveredColor = colors.accent.opacity(0.2) }
+      needsLayout = true
+    }
+  }
+  private let imageCache: CommandImageCache?
 
   private struct Field {
     let key: String
@@ -630,11 +667,14 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     let copy: TwinBasicButton
   }
 
-  init(app: AppState, system: PasswordsSystem, original: SavedCredential?, onSaved: @escaping (SavedCredential?) -> Void) {
+  init(app: AppState, system: PasswordsSystem, original: SavedCredential?, colors: TwinPaletteColors, imageCache: CommandImageCache?,
+       onSaved: @escaping (SavedCredential?) -> Void) {
     self.app = app
     self.system = system
     self.original = original
     self.onSaved = onSaved
+    self.colors = colors
+    self.imageCache = imageCache
     editing = original == nil
     host = original?.host ?? ""
     username = original?.username ?? ""
@@ -741,7 +781,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
       }
       buttons.append(button("Cancel", color: .secondaryLabelColor) { [weak self] in self?.cancel() })
     }
-    buttons.append(button(editing ? "Save" : "Edit", color: app.palette.accent) { [weak self] in self?.save() })
+    buttons.append(button(editing ? "Save" : "Edit", color: colors.accent) { [weak self] in self?.save() })
     needsLayout = true
   }
 
@@ -835,7 +875,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
 
   private func toggleGenerator() {
     if let popover { popover.performClose(nil); return }
-    let view = TwinPasswordGenerator(app: app) { [weak self] generated in
+    let view = TwinPasswordGenerator(app: app, accent: colors.accent) { [weak self] generated in
       guard let self else { return }
       if let generated {
         self.password = generated
@@ -852,7 +892,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     popover.behavior = .transient
     popover.animates = app.preferences.enableAnimations
     popover.delegate = self
-    popover.appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+    popover.appearance = NSAppearance(named: colors.resolvedColorScheme == .dark ? .darkAqua : .aqua)
     self.popover = popover
     popover.show(relativeTo: generator.bounds, of: generator, preferredEdge: .maxX)
   }
@@ -863,14 +903,14 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     super.layout()
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
-    layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
+    layer?.backgroundColor = colors.background.cgColor(in: appearance)
     layer?.borderColor = NSColor.labelColor.opacity(0.1).cgColor(in: appearance)
     layer?.shadowColor = NSColor.black.opacity(0.15).cgColor
     let inner = bounds.insetBy(dx: 20, dy: 20)
     var y = inner.minY
     // The header: 32 pt high, 7 pt under it.
     let spec: IconSpec = URL(string: "https://\(host.isEmpty ? "example.com" : host)").map { .favicon(page: $0, fallback: "key.fill") } ?? .symbol("key.fill")
-    if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 20, size: 30, height: 30), cache: app.commandSystem?.imageCache, offline: false,
+    if let drawn = TwinIconGlyph.draw(spec, .init(color: nil, fontSize: 20, size: 30, height: 30), cache: imageCache, offline: false,
                                       appearance: appearance, scale: scale) {
       icon.contents = drawn.image
       icon.contentsScale = scale
@@ -898,13 +938,13 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
         let box = CGSize(width: gs.width + 16, height: gs.height + 12)
         let rect = CGRect(x: end - box.width, y: y + (h - box.height) / 2, width: box.width, height: box.height)
         generatorFill.frame = rect
-        generatorFill.backgroundColor = app.palette.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
+        generatorFill.backgroundColor = colors.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
         generator.frame = rect
         end = rect.minX - 6
       }
       let chrome = CGRect(x: inner.minX + 20 + 8, y: y, width: max(0, end - inner.minX - 28), height: h)
       f.chrome.frame = chrome
-      f.chrome.backgroundColor = app.palette.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
+      f.chrome.backgroundColor = colors.background.highlighted(.low).opacity(0.7).cgColor(in: appearance)
       let hasValue = !value(f.key).isEmpty
       f.copy.isHidden = !hasValue
       var textEnd = chrome.maxX - 8
@@ -952,6 +992,8 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
 @MainActor
 final class TwinPasswordGenerator: NSView {
   private let app: AppState
+  /// The accent as the card had it when it opened the popover (the port rule: `layout()` reads no palette).
+  private let accent: NSColor
   private var generator = PasswordGenerator()
   private var generated: String?
   private let done: (String?) -> Void
@@ -966,8 +1008,9 @@ final class TwinPasswordGenerator: NSView {
   private let cancel = TwinStandardButton()
   private let save = TwinStandardButton()
 
-  init(app: AppState, done: @escaping (String?) -> Void) {
+  init(app: AppState, accent: NSColor, done: @escaping (String?) -> Void) {
     self.app = app
+    self.accent = accent
     self.done = done
     super.init(frame: .zero)
     wantsLayer = true
@@ -989,7 +1032,7 @@ final class TwinPasswordGenerator: NSView {
     slider.target = sliderTarget
     slider.action = #selector(TwinSettingsRowView.ActionTarget.run)
     objc_setAssociatedObject(slider, "twin.action", sliderTarget, .OBJC_ASSOCIATION_RETAIN)
-    slider.trackFillColor = app.palette.accent
+    slider.trackFillColor = accent
     addSubview(slider)
     for l in [minLabel, maxLabel] {
       l.font = .systemFont(ofSize: 13)
@@ -1099,7 +1142,7 @@ final class TwinPasswordGenerator: NSView {
     y += os.height + 5
     var bx = 15 + inner
     var bh: CGFloat = 0
-    for (b, color) in [(save, app.palette.accent), (cancel, NSColor.secondaryLabelColor)] {
+    for (b, color) in [(save, accent), (cancel, NSColor.secondaryLabelColor)] {
       guard let l = b.content.subviews.first as? NSTextField else { continue }
       let s = l.intrinsicContentSize
       let size = CGSize(width: s.width - 4 + 20, height: s.height + 16)
