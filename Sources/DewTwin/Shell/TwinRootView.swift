@@ -515,17 +515,21 @@ final class TwinRootView: NSView {
 
   // MARK: State (RootView's modifiers)
 
+  /// The shell state's observation (`observeState`); its `flags` give the change's transaction.
+  private var stateObservation: TwinObservation?
+
   private func observeState() {
     let app = self.app
     // What the geometry reads: a change lays the shell out again, under the change's animation, or RootView's implicit
     // ones (`implicitMotion`).
-    var stateObservation: TwinObservation?
+    // Stored on self, not in a local the closure captures: a local kept the observation (and this window's AppState)
+    // alive after the window closed.
     stateObservation = TwinObservation(value: { ShellState(app) }, changed: { [weak self] motion in
       guard let self else { return }
       let old = self.state
       let new = ShellState(app)
       self.state = new
-      self.nextMotion = Self.implicitMotion(motion, flags: stateObservation?.flags ?? [], old: ImplicitKeys(old), new: ImplicitKeys(new))
+      self.nextMotion = Self.implicitMotion(motion, flags: self.stateObservation?.flags ?? [], old: ImplicitKeys(old), new: ImplicitKeys(new))
       // RootView's `onChange(of: ShellMotionKey)`: the shell is about to move, so the window holds its cursor rects and
       // the pages' engine windows until it has settled (`MainWindow.holdCursorRects`); not for the divider dragged.
       let shellMotion = MotionKey(old), moved = MotionKey(new)
@@ -540,7 +544,6 @@ final class TwinRootView: NSView {
       self.prepareSideView()
       self.needsLayout = true
     })
-    observations.append(stateObservation!)
     // The not-key dim, faded in and out (RootView's `animationWrapper(.easeInOut(duration: 0.2), value: isKeyWindow)`);
     // the command modal layer's presence.
     keyDim.layer?.opacity = app.isKeyWindow ? 0 : 1
