@@ -170,6 +170,8 @@ final class TwinLazySearch: NSView {
     setAccessibilityIdentifier("lazySearch")
     // Today's `.e2eFrame("lazySearch.card")`: the card's frame as laid out, not its press.
     E2EViewFramesTwin.tag(self, "lazySearch.card")
+    E2EViewFramesTwin.anchor(self, "commandBar.panel")  // `.uiAnchor("commandBar.panel")`: field and results, as tall as they are
+    E2EViewFramesTwin.anchor(field.field, "commandBar.field")  // `.uiAnchor("commandBar.field")`
     observation = TwinObservation(value: { [weak self] in self?.readState() ?? TwinReads() }, changed: { [weak self] _ in self?.update() })
     blockHoverBriefly()
     update()

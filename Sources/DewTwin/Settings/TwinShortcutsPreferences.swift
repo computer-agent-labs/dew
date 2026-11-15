@@ -43,6 +43,7 @@ final class TwinShortcutsPage: NSView {
     scroll.wantsLayer = true
     scroll.layer?.mask = fade
     search.changed = { [weak self] in self?.rebuild() }
+    E2EViewFramesTwin.anchor(search, "preferences.shortcuts.search")  // `.uiAnchor("preferences.shortcuts.search")`
     resetLabel.font = .systemFont(ofSize: NSFont.systemFontSize)
     reset.content.addSubview(resetLabel)
     reset.action = { [weak self] in self?.confirmReset() }
@@ -536,6 +537,7 @@ final class TwinShortcutRemapRow: NSView {
     title.stringValue = command.row.title
     title.lineBreakMode = .byTruncatingTail
     addSubview(title)
+    E2EViewFramesTwin.anchor(self, "preferences.shortcuts.row.\(command.id.rawValue)")  // `.uiAnchor` on ShortcutRemapRow
     let env = page.envForRows
     let store = env.shortcuts
     revert.action = { store.resetToDefault(command.id) }
