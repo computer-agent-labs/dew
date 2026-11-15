@@ -622,7 +622,7 @@ final class NewWorkspaceTile: NSView {
   /// The palette's colours it draws in.
   struct Colors: Equatable {
     var frameHighlight = NSColor.clear
-    var accentComplement = NSColor.accentComplement
+    var accentComplement = NSColor.clear
     init() {}
     @MainActor init(_ palette: Palette) {
       frameHighlight = palette.frameHighlight
