@@ -223,7 +223,7 @@ final class TwinPasswordManager: NSView {
       glyph.name = icon
       button.content.layer?.addSublayer(glyph)
       button.setAccessibilityLabel(label)
-      toolbarTips.append(TwinToolTip(on: button, app: app) { [DewToolTip(label)] })  // `.dewToolTip(help)`
+      toolbarTips.append(TwinToolTip(on: button, app: app, text: { label }))  // `.dewToolTip(help)`
       toolbar.append(button)
       addSubview(button)
     }
@@ -702,7 +702,7 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
     layer?.addSublayer(generatorFill)
     generator.action = { [weak self] in self?.toggleGenerator() }
     generator.setAccessibilityLabel("Generate secure password")
-    generatorTip = TwinToolTip(on: generator, app: app) { [DewToolTip("Generate secure password")] }
+    generatorTip = TwinToolTip(on: generator, app: app, text: { "Generate secure password" })
     addSubview(generator)
     rebuild()
   }
@@ -764,11 +764,11 @@ final class TwinCredentialDetail: NSView, NSTextFieldDelegate, NSPopoverDelegate
       copy.action = { [weak self] in self?.copyValue(title) }
       copy.setAccessibilityLabel("Copy \(title.lowercased())")
       addSubview(copy)
-      fieldTips.append(TwinToolTip(on: copy, app: app) { [DewToolTip("Copy \(title.lowercased())")] })
+      fieldTips.append(TwinToolTip(on: copy, app: app, text: { "Copy \(title.lowercased())" }))
       let host = NSView()
       addSubview(host)
       iconHosts[title] = host
-      fieldTips.append(TwinToolTip(on: host, app: app, side: .leading) { [DewToolTip(title)] })
+      fieldTips.append(TwinToolTip(on: host, app: app, text: { title }, side: .leading))
       fields.append(Field(key: title, icon: iconLayer, chrome: chrome, text: text, copy: copy))
     }
     generator.isHidden = !editing

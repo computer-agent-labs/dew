@@ -109,10 +109,11 @@ final class TwinNowPlayingCard: NSView {
     }
     titleButton.onKeyboardFocus = { [weak self] _ in self?.keyboardFocusMoved() }
     for control in [firstControl, previous, play, next, mute, close] {
-      let tip = TwinToolTip(on: control, app: app, text: { [weak self, weak control] in
-        guard let self, let control, control.isEnabled else { return "" }
-        return self.labels[ObjectIdentifier(control)] ?? ""
-      }, side: .above)
+      // Rows, as today's `dewToolTip(enabled ? [DewToolTip(label)] : [])`: no VoiceOver help.
+      let tip = TwinToolTip(on: control, app: app, side: .above) { [weak self, weak control] in
+        guard let self, let control, control.isEnabled, let label = self.labels[ObjectIdentifier(control)], !label.isEmpty else { return [] }
+        return [DewToolTip(label)]
+      }
       // `.dewToolTipLane()`: above the whole card, not over its own title row or ✕ (as the Update card's).
       tip.lane = self
       tips.append(tip)

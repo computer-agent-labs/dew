@@ -171,10 +171,12 @@ final class TwinToolTip: NSResponder {
     }
   }
 
-  /// One row, or none for an empty text.
+  /// One row, or none for an empty text (`dewToolTip(_ text:shortcut:side:kind:)`): the only form whose text is also the
+  /// control's VoiceOver help, as today's only text form adds `accessibilityHint`. A rows tooltip (`dewToolTip([…])`) sets
+  /// none, even with one row.
   convenience init(on host: NSView, app: AppState?, text: @escaping () -> String, shortcut: @escaping () -> [String] = { [] },
-                   side: DewToolTipSide = .below) {
-    self.init(on: host, app: app, side: side) {
+                   side: DewToolTipSide = .below, kind: DewToolTipKind = .hint, layer: DewToolTipLayer = .base) {
+    self.init(on: host, app: app, side: side, kind: kind, layer: layer) {
       let title = text()
       return title.isEmpty ? [] : [DewToolTip(title, shortcut: shortcut())]
     }

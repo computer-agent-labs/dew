@@ -152,7 +152,7 @@ final class TwinPermissionGuideView: NSView {
     E2EViewFramesTwin.tag(back, "permissionGuide.backFrame")
     strip.addSubview(back)
     let name = Self.appName
-    backTip = TwinToolTip(on: back, app: TwinPermissionGuideContent.app, layer: .standalone) { [DewToolTip("Back to \(name)")] }
+    backTip = TwinToolTip(on: back, app: TwinPermissionGuideContent.app, text: { "Back to \(name)" }, layer: .standalone)
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
     setAccessibilityIdentifier("permissionGuide")
@@ -1192,7 +1192,7 @@ final class TwinDewRow: NSView, TwinGuidePiece {
       self.drag = drag
     }
     handle.isHidden = state != .draggable
-    tip = TwinToolTip(on: self, app: TwinPermissionGuideContent.app, layer: .standalone) { [DewToolTip("Drag into the list in System Settings")] }
+    tip = TwinToolTip(on: self, app: TwinPermissionGuideContent.app, text: { "Drag into the list in System Settings" }, layer: .standalone)
   }
 
   @available(*, unavailable)

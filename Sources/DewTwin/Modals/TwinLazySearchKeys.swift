@@ -307,10 +307,10 @@ extension TwinLazySearch {
       xmark.opacity = 0
       layer?.addSublayer(xmark)
       pointer = TwinPointer(on: self)
-      tip = TwinToolTip(on: self, app: app, layer: .modal) { [weak self] in
-        guard let self, !self.name.isEmpty else { return [] }
-        return [DewToolTip("Leave \(self.name)", shortcut: ["\u{7F}"])]
-      }
+      tip = TwinToolTip(on: self, app: app, text: { [weak self] in
+        guard let self, !self.name.isEmpty else { return "" }
+        return "Leave \(self.name)"
+      }, shortcut: { ["\u{7F}"] }, layer: .modal)
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
       setAccessibilityIdentifier("lazySearch.modeChip")
@@ -588,10 +588,8 @@ extension TwinLazySearch {
       layer?.addSublayer(plate)
       layer?.addSublayer(glyph)
       pointer = TwinPointer(on: self)
-      tip = TwinToolTip(on: self, app: app, layer: .modal) { [weak self] in
-        guard let self, !self.help.isEmpty else { return [] }
-        return [DewToolTip(self.help, shortcut: self.shortcut)]
-      }
+      tip = TwinToolTip(on: self, app: app, text: { [weak self] in self?.help ?? "" }, shortcut: { [weak self] in self?.shortcut ?? [] },
+                        layer: .modal)
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
       setAccessibilityIdentifier("lazySearch.removeSuggestion")

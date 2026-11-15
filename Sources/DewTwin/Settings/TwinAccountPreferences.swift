@@ -261,7 +261,7 @@ final class TwinCopyField: NSView {
 
   init(text: String, app: AppState? = nil) {
     super.init(frame: .zero)
-    tip = TwinToolTip(on: self, app: app) { [DewToolTip("Copy")] }  // `.dewToolTip("Copy")`
+    tip = TwinToolTip(on: self, app: app, text: { "Copy" })  // `.dewToolTip("Copy")`
     wantsLayer = true
     fill.cornerRadius = 5
     fill.cornerCurve = .continuous

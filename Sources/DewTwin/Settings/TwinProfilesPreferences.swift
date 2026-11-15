@@ -440,9 +440,9 @@ final class TwinProfileRow: NSView, TwinListRow {
       addSubview(host)
       iconHosts.append(host)
       let title = ws.displayTitle
-      tips.append(TwinToolTip(on: host, app: app) { [DewToolTip(title)] })
+      tips.append(TwinToolTip(on: host, app: app, text: { title }))
     }
-    tips.append(TwinToolTip(on: chip, app: app) { [DewToolTip("New workspaces start in this profile")] })
+    tips.append(TwinToolTip(on: chip, app: app, text: { "New workspaces start in this profile" }))
     more.action = { [weak self] in
       guard let self else { return }
       TwinMenus.menu(self.menuItems()).popUp(positioning: nil, at: CGPoint(x: 0, y: self.more.bounds.maxY + 2), in: self.more)

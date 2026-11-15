@@ -548,7 +548,7 @@ final class TwinShortcutRemapRow: NSView {
         let remove = TwinBasicButton(symbol: "multiply.circle.fill", color: .secondaryLabelColor)
         remove.action = { store.clear(shortcut, for: command.id) }
         remove.setAccessibilityLabel("Remove shortcut")
-        removeTips.append(TwinToolTip(on: remove, app: page.app) { [DewToolTip("Remove shortcut")] })
+        removeTips.append(TwinToolTip(on: remove, app: page.app, text: { "Remove shortcut" }))
         removes.append(remove)
         addSubview(remove)
       } else {

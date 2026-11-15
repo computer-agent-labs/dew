@@ -86,7 +86,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
     addBox.addSubview(addPrompt)
     addBox.addSubview(addField)
     E2EViewFramesTwin.tag(addBox, "preferences.linkRules.new.text")
-    tips.append(TwinToolTip(on: addBox, app: app) { [DewToolTip("“Is exactly” wins over “contains”, then the longest text")] })
+    tips.append(TwinToolTip(on: addBox, app: app, text: { "“Is exactly” wins over “contains”, then the longest text" }))
     layer?.addSublayer(addArrow)
     addWorkspace.addItems(withTitles: choices.map { IconText.titleWithIcon($0) })
     addWorkspace.target = makeTarget { [weak self] in
@@ -314,7 +314,7 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
       removeHit.setAccessibilityLabel("Remove this rule")
       removeHit.setAccessibilityIdentifier("preferences.linkRules.remove.\(rule.text)")
       E2EViewFramesTwin.tag(removeHit, "preferences.linkRules.remove.\(rule.text)")
-      tip = TwinToolTip(on: removeHit, app: app) { [DewToolTip("Remove this rule")] }
+      tip = TwinToolTip(on: removeHit, app: app, text: { "Remove this rule" })
       TwinPointer.button(removeHit)
       line.layer?.addSublayer(arrow)
       line.layer?.addSublayer(remove)
