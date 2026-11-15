@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import DewCore
 
@@ -201,6 +202,10 @@ final class TwinExtensionIconButton: NSView {
     var isOpen = false
     var needsApproval = false
     var reportsFrame = false
+    /// Runs for this workspace's pages (today's `ExtensionIconButton.isActive`): Chrome has it on
+    /// (`ExtensionInfo.isEnabled`, read live from the model, not waiting on new permissions) and Dew's scope has it on here
+    /// (`ExtensionsModel.isActive`, all workspaces or this one). Its accessibility value, interactive buttons only.
+    var isActive = false
   }
 
   init(app: AppState, system: ExtensionsSystem, workspaceID: UUID?, interactive: Bool = true) {
@@ -245,12 +250,37 @@ final class TwinExtensionIconButton: NSView {
     state.isOpen = interactive && workspaceID.flatMap(system.openExtensionID(in:)) == info.id
     state.needsApproval = system.model.info(info.id)?.needsPermissionApproval == true
     state.reportsFrame = interactive && app.isActiveWindow && workspaceID != nil && workspaceID == system.currentWorkspaceID
+    if interactive, let live = system.model.info(info.id), live.isEnabled, !live.needsPermissionApproval {
+      state.isActive = system.model.isActive(info.id, in: workspaceID)
+    }
     return state
   }
 
   private func takeState() {
+    let old = state
     state = readState()
+    badgeContent = Self.badgeContent(state.action?.badgeText ?? "")
+    if info != nil, old.isActive != state.isActive || old.action?.badgeText != state.action?.badgeText {
+      NSAccessibility.post(element: self, notification: .valueChanged)
+    }
     needsLayout = true
+  }
+
+  // MARK: Accessibility (today's ExtensionIconButton)
+
+  /// For the speed runner outside the app, which reads only ids and a few set values: whether it runs here, in two words
+  /// (`.accessibilityValue(interactive ? (isActive ? "active" : "inactive") : "")`). The ghost's has none.
+  override func accessibilityValue() -> Any? { interactive ? (state.isActive ? "active" : "inactive") : "" }
+
+  /// The badge VoiceOver used to read as the value, now the button's custom content ("Badge", importance high; none
+  /// without a badge). Kept from `takeState`, read by accessibility.
+  private nonisolated(unsafe) var badgeContent: [AXCustomContent] = []
+
+  private static func badgeContent(_ text: String) -> [AXCustomContent] {
+    guard !text.isEmpty else { return [] }
+    let content = AXCustomContent(label: "Badge", value: text)
+    content.importance = .high
+    return [content]
   }
 
   @available(*, unavailable)
@@ -273,6 +303,8 @@ final class TwinExtensionIconButton: NSView {
     observe()
     if changed, interactive {
       for view in subviews where view !== icon && view !== badge { view.removeFromSuperview() }
+      // By the extension's id, never its name (the runner's check: how many are known, how many active).
+      setAccessibilityIdentifier("extension.\(info.id)")
       E2EViewFramesTwin.tag(self, "extension.pinned.\(workspaceID?.uuidString ?? "global").\(info.id)")
     }
     needsLayout = true
@@ -308,7 +340,6 @@ final class TwinExtensionIconButton: NSView {
     guard let info, !leaving else { return }
     let appearance = effectiveAppearance
     let action = state.action
-    setAccessibilityValue(action?.badgeText ?? "")
     icon.image = action?.icon
     icon.frame = CGRect(x: (bounds.width - 17) / 2, y: (bounds.height - 17) / 2, width: 17, height: 17)
     // The open popup's icon: primary 10 % (r7) under the hover fill.
@@ -469,6 +500,13 @@ enum TwinG3Images {
 /// 8.5 pt semibold, monospaced digits, 2.5 pt in, at least 12 × 11 pt, r3.5, in the extension's colours (drawn opaque),
 /// else a neutral one with the most contrasting text.
 @MainActor
+extension TwinExtensionIconButton: AXCustomContentProvider {
+  nonisolated var accessibilityCustomContent: [AXCustomContent]! {
+    get { badgeContent }
+    set { badgeContent = newValue ?? [] }
+  }
+}
+
 final class TwinExtensionBadge: NSView {
   private let label = NSTextField(labelWithString: "")
   private var background: RGBA?

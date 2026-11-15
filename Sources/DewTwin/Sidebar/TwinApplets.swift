@@ -299,6 +299,8 @@ final class TwinApplets: NSView {
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
       setAccessibilityLabel(tab.titleForTabRow)
+      // A page's place in the sidebar, by its id as its row's is (`tabRow.<id>`), for clients outside the app.
+      setAccessibilityIdentifier("appletTile.\(tab.id.uuidString)")
       toolTip2 = TwinToolTip(on: self, app: app, text: { [weak tab] in tab?.titleForTabRow ?? "" })
       TwinPointer.button(self)
     }

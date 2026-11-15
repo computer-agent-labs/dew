@@ -135,6 +135,11 @@ final class TwinFolderRow: NSView {
     app.actions.toggleCollapse(folder)
     return true
   }
+  /// A click opens or closes it: VoiceOver says which it is, as the create menu's "+" does (today's
+  /// `.accessibilityValue(folder.isCollapsed ? "Collapsed" : "Expanded")`).
+  override func accessibilityValue() -> Any? { shown.collapsed ? "Collapsed" : "Expanded" }
+  /// The value last told to accessibility (`sync`): a change is posted, as SwiftUI posts its value's.
+  private var toldCollapsed: Bool?
 
   override func viewDidMoveToWindow() {
     let launchTally = TwinLaunchTally.begin()
@@ -262,6 +267,10 @@ final class TwinFolderRow: NSView {
   /// Outside layout, after each change: the peek and Change Icon…'s picker beside the row open or close; the rename's
   /// field comes or goes.
   private func sync() {
+    if toldCollapsed != shown.collapsed {
+      if toldCollapsed != nil { NSAccessibility.post(element: self, notification: .valueChanged) }
+      toldCollapsed = shown.collapsed
+    }
     peek.update(anchor: self, id: folder.id, isPresented: shown.peekShown, app: app)
     let item = folder
     iconPicker.update(anchor: self, id: item.id, app: app, selected: { [weak item] in item?.icon }, pick: { [weak self, weak item] icon in
