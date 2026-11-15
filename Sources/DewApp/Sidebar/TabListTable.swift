@@ -27,8 +27,7 @@ struct TabListTable: NSViewRepresentable {
     controller.table = table
     controller.sideTable = sideTable
     controller.container = container
-    controller.trackPointer(in: table)
-    controller.trackPointer(in: sideTable)
+    controller.trackPointer(in: container)
     app.dragController.tabList = controller
     controller.setWorkspace(workspace)
     return container
@@ -107,7 +106,8 @@ final class TabListNSTableView: NSTableView {
 
   /// While set, nothing of the table is in view, so inserting, scrolling and resizing make no rows
   /// (`TabListController.setWorkspace`: the list swaps its rows and scrolls to the active page, then prepares the rows
-  /// in view once).
+  /// in view once). A pointer area on the table (`.inVisibleRect`) would go empty too: the list's is on its container
+  /// (`TabListController.trackPointer`).
   var holdsContent = false
   override var visibleRect: NSRect { holdsContent && !SidebarSwitchFixes.off.contains("hide") ? .zero : super.visibleRect }
   override func prepareContent(in rect: NSRect) {
@@ -1328,9 +1328,13 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private weak var uncoveredTab: BrowserTab?
   private var coverRecheckScheduled = false
 
-  /// Pointer moves over a table (in its visible part, whatever window is key) sample the hover.
-  func trackPointer(in table: NSTableView) {
-    table.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+  /// Pointer moves over the list (in its visible part, whatever window is key) sample the hover. The area is the
+  /// list's, not its tables': while a switch holds a table's rows its `visibleRect` is empty (`TabListNSTableView`), so
+  /// AppKit works the table's area out as empty and sends "exited"; the hold ends without the table changing size, so
+  /// the area could stay empty with the pointer back over the rows, the moves over the list went unseen and the hover
+  /// stayed where it was. Don't move it back onto the tables, or give the container a like `visibleRect`.
+  func trackPointer(in list: NSView) {
+    list.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
                                          owner: pointer))
   }
 
@@ -1966,7 +1970,7 @@ private final class RowHostingView: NSHostingView<AnyView> {
 }
 
 /// Forwards the list's pointer moves (`TabListController.trackPointer`); the controller samples the pointer itself, so
-/// it doesn't matter which area an event came from, or whether an "exited" is missed.
+/// an event's own place doesn't matter, only that the list's moves reach it.
 private final class PointerTracker: NSResponder {
   /// `true` for a move (inside the list), `false` for entering or leaving it.
   var onEvent: (@MainActor (_ moved: Bool) -> Void)?
