@@ -300,8 +300,7 @@ struct ModalLayer: View {
         // next click on a workspace tile or page row (it only answered the question). A hidden sidebar is still laid out
         // past the window's edge or over the page: no hole there.
         let size = geometry.input.windowSize
-        let sidebar = geometry.sidebarPanelShown ? geometry.sidebarPanel ?? geometry.sidebar : geometry.sidebar
-        let open = app.modals.isPageQuestion(modal) && geometry.input.sidebarVisible ? sidebar : .zero
+        let open = Self.clickThrough(modal, geometry: geometry, app: app)
         if Self.isPeek(modal, app: app) {
           // Peek: the page behind it blurred and dimmed, only the page cards, not the sidebar. A click anywhere beside
           // it closes it.
@@ -336,6 +335,13 @@ struct ModalLayer: View {
       .frame(width: geometry.input.windowSize.width, height: geometry.input.windowSize.height)
       .transition(.opacity)
     }
+  }
+
+  /// The part of the window a click goes through `modal`'s backdrop to what's under it: the shown sidebar under a page's
+  /// question, else none (`.zero`). Top-left coordinates, the window's.
+  static func clickThrough(_ modal: ModalPresenter.Modal, geometry: ShellGeometry, app: AppState) -> CGRect {
+    let sidebar = geometry.sidebarPanelShown ? geometry.sidebarPanel ?? geometry.sidebar : geometry.sidebar
+    return app.modals.isPageQuestion(modal) && geometry.input.sidebarVisible ? sidebar : .zero
   }
 
   private static func isPeek(_ modal: ModalPresenter.Modal, app: AppState) -> Bool {
