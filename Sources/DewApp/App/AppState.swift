@@ -573,6 +573,11 @@ final class AppState {
   /// perf comparison). Also on with `DEW_ROOT_ANIMATIONS_WHOLE=1` and the switches below it.
   static let dropFramesAlways = ProcessInfo.processInfo.environment["DEW_DROP_FRAMES_ALWAYS"] == "1" || rootAnimationsWhole
 
+  /// `DEW_PEEK_IN_ROOT=1` (read once): Peek, the pages' questions and pop-ups (`ModalLayer`) are drawn in the root view as
+  /// before, not in their own layer (`ModalLayerHost`; perf comparison). Also on
+  /// with `DEW_DROP_FRAMES_ALWAYS=1` and the switches below it.
+  static let peekInRoot = ProcessInfo.processInfo.environment["DEW_PEEK_IN_ROOT"] == "1" || dropFramesAlways
+
   /// A workspace switch showed its pages in its turn; hiding the pages left behind waits for the window's commit
   /// (`finishSwitchAfterCommit`). Every engine sync until then only shows.
   @ObservationIgnored private var switchFinishPending = false

@@ -1181,6 +1181,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: The workspace column's drop frames follow layout and scroll during a drag only (UISidebarDropFramesTests.swift)
       addSidebarDropFramesTests(s)
 
+      // MARK: Peek, the pages' questions and pop-ups drawn in their own layer (UIModalLayerHostTests.swift)
+      addModalLayerHostTests(s)
+
       // MARK: ⌘K, Lazy Search and the ⌘T card drawn in a layer beside the root (UICommandLayerTests.swift)
       addCommandLayerTests(s)
 
