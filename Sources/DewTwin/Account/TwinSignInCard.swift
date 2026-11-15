@@ -203,9 +203,15 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     }
   }
 
-  private func setColumn(key: String, _ view: NSView) {
+  /// The step's column, made only when what it shows changed (`key`): making it moves the step's field into it (out of the
+  /// window, which takes the keyboard from it), so a column made and then not used took the field off the card.
+  private func setColumn(key: String, _ make: @autoclosure () -> NSView) {
     guard key != columnKey else { return }
-    let firstResponder = window?.firstResponder
+    // Before the new column takes the field: who has the keyboard, and where the caret is in it.
+    let editor = window?.firstResponder as? NSText
+    let editing = editor?.delegate as? NSTextField
+    let selection = editor?.selectedRange
+    let view = make()
     columnKey = key
     column?.removeFromSuperview()
     column = view
@@ -213,9 +219,13 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     needsLayout = true
     layoutSubtreeIfNeeded()
     applyIntro()
-    // The field that had the keyboard keeps it.
-    if let fr = firstResponder as? NSText, let owner = fr.delegate as? NSTextField, owner.window == nil || owner.isDescendant(of: view) {
-      window?.makeFirstResponder(owner)
+    // The field that had the keyboard keeps it, its caret where it was (as today's TextField, which stays put): taking the
+    // keyboard again selects all of a field's text, and the next key typed replaced it.
+    if let editing, editing.isDescendant(of: view), editing.currentEditor() == nil, window?.makeFirstResponder(editing) == true,
+       let selection, let restored = editing.currentEditor() {
+      let length = (editing.stringValue as NSString).length
+      let location = min(selection.location, length)
+      restored.selectedRange = NSRange(location: location, length: min(selection.length, length - location))
     }
   }
 
@@ -361,15 +371,16 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
 
   func controlTextDidChange(_ obj: Notification) {
     guard let field = obj.object as? NSTextField else { return }
+    // Only the arrow's greying follows the typing (`.disabled(…)` on today's button): the column isn't made again, which
+    // took the keyboard from the field at each key (account/welcome "Name on screen": the code never reached six digits).
     if field === code.field {
       let digits = String(code.value.filter(\.isNumber).prefix(6))
       if digits != code.value { code.value = digits }
-      columnKey = ""
-      rebuild()
+      (code.superview as? TwinSignInFieldRow)?.disabled = digits.count != 6
       if digits.count == 6, let account { submitCode(account) }
-    } else if field === name.field {
-      columnKey = ""
-      rebuild()
+    } else if field === name.field, let account {
+      let hasName = !name.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      (name.superview as? TwinSignInFieldRow)?.disabled = !hasName || account.isSavingName
     }
   }
 
@@ -1170,7 +1181,14 @@ final class TwinSignInFieldRow: NSView, TwinListRow {
   private let fieldView: TwinSignInField
   private let arrow = TwinStillLayer()
   private let glyph = TwinStillLayer()
-  private let disabled: Bool
+  /// Greyed (50 %), with no pointing hand, and a click does nothing.
+  var disabled: Bool {
+    didSet {
+      guard disabled != oldValue else { return }
+      needsLayout = true
+      TwinPointer.refresh(arrowBox)
+    }
+  }
   private let submit: () -> Void
   private let arrowBox = NSView()
   private var pressed = false
