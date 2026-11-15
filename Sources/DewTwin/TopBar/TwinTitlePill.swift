@@ -79,6 +79,8 @@ final class TwinTitlePill: NSView {
   private var zones: (left: CGRect, center: CGRect, right: CGRect) = (.zero, .zero, .zero)
   private var tracking: NSTrackingArea?
   private var observation: TwinObservation?
+  /// Whether an agent's mark or Dew Agent's notice is on the page (`agentLabelsShown`), the only time the title's gap is read.
+  private var agentObservation: TwinObservation?
   private var toolTips: [TwinToolTip] = []
   /// What it shows, as last read (`readShown`).
   private var shown = Shown()
@@ -109,8 +111,9 @@ final class TwinTitlePill: NSView {
     var canForward = false
     /// Stop, else Reload (`displaysLoading`): the load's phase only, not its progress.
     var displaysLoading = false
+    /// The focus indicator's symbol ("text.cursor" while typing, else the pane's), nil without one: a script moving the
+    /// focus between fields, or on and off one in a pill with no indicator, lays nothing out.
     var focusSymbol: String?
-    var showsTyping = false
     var showsSummary = false
     var isPrivate = false
     var showsTranslator = false
@@ -191,6 +194,14 @@ final class TwinTitlePill: NSView {
 
   private func observe() {
     observation?.cancel()
+    agentObservation?.cancel()
+    agentLabels = agentLabelsShown()
+    agentObservation = TwinObservation(value: { [weak self] in self?.agentLabelsShown() ?? false }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.agentLabels = self.agentLabelsShown()
+      // A mark or notice came: the gap as last laid out goes to it now, in this update, before its label is placed.
+      if self.agentLabels { self.publishLaidTitleGap() }
+    })
     shown = readShown()
     laidCanGoBack = shown.pageCanGoBack
     observation = TwinObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
@@ -212,6 +223,9 @@ final class TwinTitlePill: NSView {
 
   /// `showsWorkspace` or `miniWindow` changed: what it shows is read again.
   private func refresh() {
+    // A mini-window's pill places no agent label.
+    agentLabels = agentLabelsShown()
+    agentObservation?.resync()
     shown = readShown()
     applyShown()
     needsLayout = true
@@ -230,11 +244,14 @@ final class TwinTitlePill: NSView {
     s.pageCanGoBack = live.canGoBack
     s.canForward = live.canGoForward
     s.displaysLoading = live.displaysLoading
-    s.showsTyping = live.isEditableFocused && app.showsTypingIndicator
-    // The focused page's pill only (split screen has one per pane): its pane, or "Currently typing".
-    if !miniWindow, let ws = tab.workspace, ws.liveState.focusedOn != .app, (ws.liveState.focusedOn == .secondary) == side,
-       app.splitScreenShowsSideTab || s.showsTyping {
-      s.focusSymbol = s.showsTyping ? "text.cursor" : (side ? "rectangle.righthalf.inset.fill" : "rectangle.lefthalf.inset.fill")
+    // The focused page's pill only (split screen has one per pane): its pane, or "Currently typing". The page's focus is
+    // read only here, and only with the indicator on (`showsTypingIndicator` first): a pill that can't show it (a
+    // mini-window's, the other pane's) isn't told of every focus change a page's scripts make.
+    if !miniWindow, let ws = tab.workspace, ws.liveState.focusedOn != .app, (ws.liveState.focusedOn == .secondary) == side {
+      let typing = app.showsTypingIndicator && live.isEditableFocused
+      if app.splitScreenShowsSideTab || typing {
+        s.focusSymbol = typing ? "text.cursor" : (side ? "rectangle.righthalf.inset.fill" : "rectangle.lefthalf.inset.fill")
+      }
     }
     s.isPrivate = app.runtime.isPrivate(tab)
     // TitleBarPill's `showsSummaryButton`: not in a mini-window, not on a private page (its incognito tag's place); a
@@ -358,6 +375,10 @@ final class TwinTitlePill: NSView {
   private var laidCanGoBack: Bool?
   /// The row between the left-hand controls and the title, as last published for an agent's marker label.
   private var publishedGap: (tab: UUID, gap: ClosedRange<CGFloat>?)?
+  /// The title's x in the pill and what it was laid out from, at the last layout (for a gap published outside layout).
+  private var laidTitle: (x: CGFloat, shown: Shown)?
+  /// An agent's mark or Dew Agent's notice is on this pill's page (`agentObservation`).
+  private var agentLabels = false
 
   private func put(_ view: NSView, _ frame: CGRect) {
     TwinLayerMotion.set(view, frame: frame, animation: layoutMotion)
@@ -514,20 +535,46 @@ final class TwinTitlePill: NSView {
     }
   }
 
+  /// Where `AgentEdgeLabel.room` reads the title's gap: PaneCards' `agentLabelOnEdge` and the edge labels, only while
+  /// the page has an agent's mark or Dew Agent's notice (PaneCards.swift's gate).
+  private func agentLabelsShown() -> Bool {
+    guard !miniWindow, let tab else { return false }
+    return AppExtras.topBar?.agentLabelShows(on: tab.id) == true
+  }
+
+  /// The gap as last laid out, published now (a mark or notice just came).
+  private func publishLaidTitleGap() {
+    guard let laid = laidTitle, laid.shown.tabID == shown.tabID, let found = titleGap(titleX: laid.x, laid.shown) else { return }
+    let (tabID, gap) = found
+    if let last = publishedGap, last.tab == tabID, last.gap == gap { return }
+    publishedGap = (tabID, gap)
+    AppExtras.topBar?.setTitleGap(gap, for: tabID)
+  }
+
   /// The row between the left-hand controls and the title (window x), for an agent's marker label on the card's edge
-  /// (`publishTitleGap`); not a mini-window's (its page has no card). Published after the layout, only when it changed.
+  /// (`publishTitleGap`); not a mini-window's (its page has no card). Published after the layout, only when it changed
+  /// and only while the page has a mark or notice to place by it (no one reads it otherwise): the focus indicator coming
+  /// and going with each focus change a page's scripts make moves the gap, and each write placed the agent's overlays
+  /// again. A mark or notice coming publishes the gap as last laid out (`publishLaidTitleGap`).
   private func publishTitleGap(titleX: CGFloat, _ s: Shown) {
-    guard !miniWindow, window != nil, let tabID = s.tabID else { return }
+    laidTitle = (titleX, s)
+    guard agentLabels, let found = titleGap(titleX: titleX, s) else { return }
+    let (tabID, gap) = found
+    if let last = publishedGap, last.tab == tabID, last.gap == gap { return }
+    publishedGap = (tabID, gap)
+    DispatchQueue.main.async { MainActor.assumeIsolated { AppExtras.topBar?.setTitleGap(gap, for: tabID) } }
+  }
+
+  /// The gap for a title at `titleX` in the pill, laid out from `s`; nil in a mini-window or out of a window.
+  private func titleGap(titleX: CGFloat, _ s: Shown) -> (UUID, ClosedRange<CGFloat>?)? {
+    guard !miniWindow, window != nil, let tabID = s.tabID else { return nil }
     let pillMinX = convert(CGPoint.zero, to: nil).x
     // `leftControlsWidth`: one icon's width, the focus indicator's, the summary's, the incognito tag's, and back / forward.
     let controls = CGFloat(1 + (s.focusSymbol != nil ? 1 : 0) + (s.showsSummary ? 1 : 0)) * Self.iconWidth
       + CGFloat([s.canBack, s.canForward].filter { $0 }.count) * 28
       + (s.isPrivate ? TwinIncognitoTag.width + TwinIncognitoTag.leading : 0)
     let leading = pillMinX + controls + 5, titleMinX = pillMinX + titleX
-    let gap = titleMinX > leading ? leading...titleMinX : nil
-    if let last = publishedGap, last.tab == tabID, last.gap == gap { return }
-    publishedGap = (tabID, gap)
-    DispatchQueue.main.async { MainActor.assumeIsolated { AppExtras.topBar?.setTitleGap(gap, for: tabID) } }
+    return (tabID, titleMinX > leading ? leading...titleMinX : nil)
   }
 
   // MARK: Hover and click
