@@ -101,7 +101,8 @@ enum E2EViewFramesTwin {
     }
 
     /// Its view's whole bounds, always: an NSScrollView tiles its own subviews and never resizes others by their
-    /// autoresizing mask, so a probe on one (the Workspaces sheet's strip) stayed as wide as the view was when tagged.
+    /// autoresizing mask, so a probe on one (the Workspaces sheet's strip, a Settings page's `preferences.<page>.list`)
+    /// stayed as wide as the view was when tagged, or zero, and was never found.
     override func viewDidMoveToSuperview() {
       super.viewDidMoveToSuperview()
       if let sizeObserver { NotificationCenter.default.removeObserver(sizeObserver) }
