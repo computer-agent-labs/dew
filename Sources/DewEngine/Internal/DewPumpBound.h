@@ -52,9 +52,10 @@ inline void PumpArmFallback(PumpDeadlines& d, double now_ms, double since_activi
   d.fallback = std::min(d.fallback, now_ms + static_cast<double>(PumpFallbackBoundMs(since_activity_ms, last_full)));
 }
 
-// A turn starting at `now_ms` services Chromium's deadline if it has come: true, and it is cleared. Before it, it stays.
+// A turn starting at `now_ms` services Chromium's deadline if it has come: true, and it is cleared. Before it, even by
+// less than the timer's slack, it stays (Chromium won't ask again; the timer fires again for it).
 inline bool PumpTakeDueChromium(PumpDeadlines& d, double now_ms) {
-  if (d.chromium > now_ms + kPumpTimerSlackMs) {
+  if (d.chromium > now_ms) {
     return false;
   }
   d.chromium = kPumpNoDeadline;

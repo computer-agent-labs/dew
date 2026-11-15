@@ -110,6 +110,8 @@ const int64_t kDelays[] = {1, 5, 16, 32, 33, 34, 100, 249, 250, 251, 1000, 5000}
   PumpArmChromium(d, 0, 100);
   XCTAssertFalse(PumpTakeDueChromium(d, 40));
   XCTAssertEqual(d.chromium, 100);
+  XCTAssertFalse(PumpTakeDueChromium(d, 100 - kPumpTimerSlackMs / 2));  // just before it, within the timer's slack
+  XCTAssertEqual(d.chromium, 100);
   XCTAssertTrue(PumpTakeDueChromium(d, 100));
   XCTAssertEqual(d.chromium, kPumpNoDeadline);
 }
@@ -248,9 +250,9 @@ const int64_t kDelays[] = {1, 5, 16, 32, 33, 34, 100, 249, 250, 251, 1000, 5000}
     p.RunUntil(asked + delay + 300);
     XCTAssertEqual(p.deadline_turns.size(), 1u, @"delay %lld", delay);
     if (!p.deadline_turns.empty()) {
-      // At the deadline (a turn within the timer's slack before it services it too), never after it.
+      // At the deadline, never before or after it.
       XCTAssertLessThanOrEqual(p.deadline_turns[0], asked + delay + 1e-6, @"delay %lld", delay);
-      XCTAssertGreaterThanOrEqual(p.deadline_turns[0], asked + delay - kPumpTimerSlackMs, @"delay %lld", delay);
+      XCTAssertGreaterThanOrEqual(p.deadline_turns[0], asked + delay - 1e-6, @"delay %lld", delay);
     }
   }
 }
