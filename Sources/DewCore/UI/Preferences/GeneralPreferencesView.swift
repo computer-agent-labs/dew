@@ -58,9 +58,8 @@ struct GeneralPreferencesView: View {
 
       SettingsGroup("Search") {
         SettingsPicker("Search engine", subtitle: "Where Lazy Search sends a search.",
-                       selection: Binding(get: { settings.settings.preferredSearchEngine }, set: { settings.settings.preferredSearchEngine = $0 })) {
-          ForEach(SearchEngine.allCases.filter(\.usableAsInitialDefault), id: \.self) { Text($0.displayTitle).tag($0) }
-        }
+                       selection: Binding(get: { settings.settings.preferredSearchEngine }, set: { settings.settings.preferredSearchEngine = $0 }),
+                       choices: SearchEngine.allCases.filter(\.usableAsInitialDefault).map { DewChoice($0.displayTitle, $0) })
         SettingsLinkRow("Site Search", subtitle: "Type a keyword, then Tab, to search one site: “yt” for YouTube.",
                         value: Self.siteSearchValue(settings.settings.siteSearchShortcuts.count), id: "general.siteSearch") {
           navigate(.siteSearch)

@@ -242,30 +242,31 @@ public struct SettingsToggle: View {
   }
 }
 
-/// A menu row: the picker sits on the right edge at the one shared width.
-public struct SettingsPicker<Selection: Hashable, Options: View>: View {
+/// A menu row: the picker sits on the right edge at the one shared width. Its choices are data (`DewChoice`), so `dew ui`
+/// can list and pick them with Dew in the background (`DewPicker`).
+public struct SettingsPicker<Selection: Hashable>: View {
   private let title: String
   private let subtitle: String?
   private let id: String?
   private let width: CGFloat
   @Binding private var selection: Selection
-  private let options: Options
+  private let choices: [DewChoice<Selection>]
 
   public init(_ title: String, subtitle: String? = nil, id: String? = nil, width: CGFloat = SettingsMetrics.pickerWidth,
-              selection: Binding<Selection>, @ViewBuilder options: () -> Options) {
+              selection: Binding<Selection>, choices: [DewChoice<Selection>]) {
     self.title = title
     self.subtitle = subtitle
     self.id = id
     self.width = width
     _selection = selection
-    self.options = options()
+    self.choices = choices
   }
 
   public var body: some View {
     SettingsRow(title, subtitle: subtitle) {
       // Right-aligned in its slot, so every control in a card ends on the same edge.
       // Neutral, like a system menu: the accent is kept for switches, the selected tab and one primary button.
-      Picker("", selection: $selection) { options }
+      DewPicker(selection: $selection, choices: choices)
         .pickerStyle(.menu)
         .labelsHidden()
         .fixedSize()
