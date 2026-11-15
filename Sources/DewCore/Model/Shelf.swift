@@ -26,16 +26,22 @@ public struct ShelfItem: Identifiable, Hashable, Sendable {
   public var addedAt: Date
   /// The browser an imported row came from ("chrome", "safari"…); nil for one saved in Dew.
   public var source: String?
+  /// That browser's own lasting id for it (`ImportedBookmarkNode`): a re-import finds it by this first, wherever it was
+  /// moved and whatever it's called now. Nil for one saved in Dew.
+  public var sourceID: String?
 
   public init(id: String = UUID().uuidString, parentID: String?, sortKey: Double, kind: Kind, title: String, url: URL? = nil,
-              icon: String? = nil, addedAt: Date = Date(), source: String? = nil) {
+              icon: String? = nil, addedAt: Date = Date(), source: String? = nil, sourceID: String? = nil) {
     self.id = id; self.parentID = parentID; self.sortKey = sortKey; self.kind = kind; self.title = title; self.url = url
-    self.icon = icon; self.addedAt = addedAt; self.source = source
+    self.icon = icon; self.addedAt = addedAt; self.source = source; self.sourceID = sourceID
   }
 
-  /// How deep folders go: a shelf is 0, its folders 1. Deeper rows load as shelves of their own (`restoreShelves`), a
-  /// folder isn't made deeper (`addShelfFolder`), and the walks over the tree stop there.
+  /// How deep rows go: a shelf is 0, its folders and pages 1. Deeper rows load elsewhere (`restoreShelves`: a page to
+  /// Unsorted, a folder as a shelf of its own), and the walks over the tree stop there.
   public static let maxDepth = 64
+  /// How deep folders go: one less, so the deepest folder can still hold pages. `addShelfFolder` and import
+  /// (`ShelfImportPlan`) make none deeper.
+  public static let maxFolderDepth = maxDepth - 1
 
   /// When two addresses are the same page for Shelves: the scheme and host lowercased, the path and query as they are
   /// (a case-sensitive server's /Docs and /docs are two pages), a trailing slash dropped.

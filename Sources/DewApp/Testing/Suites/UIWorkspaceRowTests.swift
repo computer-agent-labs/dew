@@ -714,7 +714,7 @@ extension UISuites {
 
     // The adaptive grid. Opened by the icon's own action, not a hover, so it runs with another app
     // in front.
-    s.test("workspace row grid: many workspaces fill balanced rows, Shared with me and + stand in a column beside them, the current one's row scrolls into view",
+    s.test("workspace row grid: many workspaces fill balanced rows, Shared with me stands in a column beside them (no +), the current one's row scrolls into view",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -741,25 +741,33 @@ extension UISuites {
         if case .workspace(let id) = cell.item { return frames.visibleWorkspaceFrame(id) }
         return nil
       }
+      // The "+" moved out of the row (the sidebar's bottom-right corner, `SidebarCreateButton`).
+      ctx.expect(!plan.block.contains { $0.item == .create } && !plan.flow.contains { $0.item == .create }, "no \"+\" in the row")
       let block = plan.block.compactMap { cell -> CGRect? in
-        switch cell.item {
-        case .workspace(let id): return frames.workspaces[id]
-        case .create: return frames.newWorkspaceButton
-        }
+        guard case .workspace(let id) = cell.item else { return nil }
+        return frames.workspaces[id]
       }
       ctx.expectEqual(block.count, plan.block.count, "every tile of the block has its frame")
-      ctx.expect(Set(block.map { Int($0.midX.rounded()) }).count == 1, "the block is one column")
-      ctx.expect(block.allSatisfy { tile in flow.allSatisfy { $0.maxX <= tile.minX } }, "the block is to the right of every workspace")
-      ctx.expect(zip(block, block.dropFirst()).allSatisfy { $0.midY < $1.midY }, "its tiles one under the other")
-      ctx.expect(frames.newWorkspaceButton.map { plus in block.allSatisfy { $0.maxY <= plus.maxY } } ?? false, "\"+\" ends the block")
+      if !block.isEmpty {
+        ctx.expect(Set(block.map { Int($0.midX.rounded()) }).count == 1, "the block is one column")
+        ctx.expect(block.allSatisfy { tile in flow.allSatisfy { $0.maxX <= tile.minX } }, "the block is to the right of every workspace")
+        ctx.expect(zip(block, block.dropFirst()).allSatisfy { $0.midY < $1.midY }, "its tiles one under the other")
+      } else {
+        ctx.log("no special workspace in this profile: no block")
+      }
       ctx.expect(Set(flow.map { Int($0.minY.rounded()) }).count >= 3, "at least three rows of workspaces in view")
       ctx.expect(flow.indices.allSatisfy { i in flow.indices.allSatisfy { j in i == j || !flow[i].intersects(flow[j]) } }, "no two tiles share a slot")
-      // Where "+" is in the row (the row itself moves with the title: workspaces have their own applets above it).
-      @MainActor func plusInRow() -> [Int]? {
-        guard let plus = app.sidebar.dropFrames.newWorkspaceButton, let rowFrame = row.rowFrameInWindow else { return nil }
-        return [Int((plus.minX - rowFrame.minX).rounded()), Int((plus.minY - rowFrame.minY).rounded())]
+      // Where the block's last tile is in the row (the row itself moves with the title: workspaces have their own applets
+      // above it).
+      let anchorID: UUID? = plan.block.last.flatMap { cell in
+        guard case .workspace(let id) = cell.item else { return nil }
+        return id
       }
-      let plusBefore = plusInRow()
+      @MainActor func anchorInRow() -> [Int]? {
+        guard let anchorID, let tile = app.sidebar.dropFrames.workspaces[anchorID], let rowFrame = row.rowFrameInWindow else { return nil }
+        return [Int((tile.minX - rowFrame.minX).rounded()), Int((tile.minY - rowFrame.minY).rounded())]
+      }
+      let anchorBefore = anchorInRow()
       // The last workspace's row is below the rows in view; with it current, the row opens scrolled to it.
       let last = try ctx.unwrap(WorkspaceRowSlots.regular(app).last, "a last workspace")
       ctx.expect((frames.visibleWorkspaceFrame(last.id)?.height ?? 0) < WorkspaceRowSlots.cell - 1, "the last workspace's row starts out of view")
@@ -774,7 +782,10 @@ extension UISuites {
       frames = app.sidebar.dropFrames
       ctx.expect((frames.visibleWorkspaceFrame(last.id)?.height ?? 0) > WorkspaceRowSlots.cell - 1, "the current workspace's row is in view")
       ctx.expect((frames.visibleWorkspaceFrame(first.id)?.height ?? 0) < WorkspaceRowSlots.cell - 1, "the first row scrolled out of view")
-      ctx.expect(plusBefore != nil && plusInRow() == plusBefore, "the block did not move in the row", "\(String(describing: plusBefore)) then \(String(describing: plusInRow()))")
+      if anchorID != nil {
+        ctx.expect(anchorBefore != nil && anchorInRow() == anchorBefore, "the block did not move in the row",
+                   "\(String(describing: anchorBefore)) then \(String(describing: anchorInRow()))")
+      }
       _ = ctx.capture(w, "workspace-row-grid-scrolled")
       row.iconClicked()
       try await ctx.waitUntil("the row closes again", timeout: 4) { !row.isVisible }
@@ -812,7 +823,6 @@ extension UISuites {
       /// The tooltip the tile under the pointer shows (none: the pointer is on no tile).
       @MainActor func expected() -> [String] {
         guard let id = row.hoveredTile else { return [] }
-        if id == WorkspaceRowController.createFocusID { return ["New workspace"] }
         return WorkspaceRowSlots.byID(app)[id].map { [$0.displayTitle] } ?? []
       }
 
@@ -847,11 +857,6 @@ extension UISuites {
       await ctx.sleep(0.9)
       ctx.expectEqual(tips(), expected(), "open again: only the tile under the pointer shows a tooltip")
 
-      // On to the block's "+": its tooltip alone.
-      let plus = try ctx.unwrap(d.e2eNewWorkspaceButtonFrame(), "the row's +")
-      await E2EInput.hover(to: NSPoint(x: plus.midX, y: plus.midY), in: w)
-      try await ctx.waitUntil("only +'s tooltip shows", timeout: 3) { tips() == ["New workspace"] }
-      ctx.expectEqual(row.hoveredTile, WorkspaceRowController.createFocusID, "the pointer is on +")
       await E2EInput.hover(to: away, in: w)
       try await ctx.waitUntil("no tooltip with the pointer away", timeout: 3) { tips().isEmpty && row.hoveredTile == nil }
       row.iconClicked()

@@ -32,6 +32,13 @@ enum ToolTipGate {
       // A folder's peek is out beside the sidebar, where its rows' tooltips go.
       return !coveredByModal(app) && app.sidebar.peekItemID == nil
     }
+    // The floating sidebar shown over the top bar and the page: the pointer on it isn't on their buttons.
+    DewToolTipCenter.shared.coveredByPanel = { [weak services = app.services] window, point in
+      guard let app = services?.windows.open.first(where: { $0.window === window }),
+            app.layout.leftPanelFloatingEnabled, app.layout.sidebarVisible else { return false }
+      let width = app.sidebar.liveResizeWidth ?? app.layout.savedLeftPanelWidth
+      return point.x <= ShellGeometry.floatingSidebarPanelMaxX(sidebarWidth: width)
+    }
     track(app)
   }
 
