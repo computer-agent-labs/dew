@@ -640,7 +640,14 @@ final class TwinSidebar: NSView {
     // With the Locked section (Classic sidebar off) the line is the list's row (`.actions`), and the title keeps
     // `titleToList` from the list; with it on, as before: 2 pt to the fixed row above the list.
     let lockedSection = shown.lockedSection
-    actionsRow.isHidden = lockedSection
+    // No workspace at all (SidebarView's `if let workspace … else`): no page column (title, line, list, card), only the
+    // row's pinned "+" or nothing. (`hasWorkspace` is kept by `updateWorkspace`; the column's workspace is nil only then.)
+    let lists = hasWorkspace
+    workspaceTitle.isHidden = !lists
+    rowTitle?.isHidden = !lists
+    list.isHidden = !lists
+    updateCard?.isHidden = !lists
+    actionsRow.isHidden = lockedSection || !lists
     if lockedSection {
       y += shown.titleToList
     } else {
