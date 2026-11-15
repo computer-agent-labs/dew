@@ -128,7 +128,7 @@ final class TwinWorkspaceOverview: NSView {
     // The archived workspaces.
     archivedButton.app = app
     archivedButton.action = { [weak env] in env?.modals.present(.archivedWorkspaces) }
-    archivedTip = TwinToolTip(on: archivedButton, app: app, layer: .modal) { [DewToolTip("Show archived workspaces")] }
+    archivedTip = TwinToolTip(on: archivedButton, app: app, text: { "Show archived workspaces" }, layer: .modal)
     addSubview(archivedButton)
     E2EViewFramesTwin.tag(archivedButton, "workspaceOverview.archived")
     // The search.
@@ -1370,7 +1370,7 @@ extension TwinWorkspaceOverview {
       label.textColor = .secondaryLabelColor
       label.isSelectable = false
       addSubview(label)
-      if let tip { self.tip = TwinToolTip(on: self, app: app, layer: .modal) { [DewToolTip(tip)] } }
+      if let tip { self.tip = TwinToolTip(on: self, app: app, text: { tip }, layer: .modal) }
     }
 
     @available(*, unavailable)
@@ -1529,7 +1529,7 @@ extension TwinWorkspaceOverview {
         return (cut || shown != text) && !text.isEmpty ? [DewToolTip(text)] : []
       }
       titleTip?.lines = 3
-      pipTip = TwinToolTip(on: pipHost, app: app, layer: .modal) { [DewToolTip("In a mini-window")] }
+      pipTip = TwinToolTip(on: pipHost, app: app, text: { "In a mini-window" }, layer: .modal)
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
       E2EViewFramesTwin.tag(self, "workspaceOverview.page.\(tab.id.uuidString)")

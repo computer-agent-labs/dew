@@ -132,11 +132,11 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     incognito.target = self
     incognito.action = #selector(toggleIncognito)
     tips = [
-      TwinToolTip(on: iconButton, app: app, text: { "Change icon" }),
+      TwinToolTip(on: iconButton, app: app) { [DewToolTip("Change icon")] },  // rows: no VoiceOver help, as today
       TwinToolTip(on: profileHelp, app: app, text: { [weak workspace] in
         workspace?.isPrivate == true ? WorkspaceProfileTexts.profileWhileIncognitoHint : WorkspaceProfileTexts.profileHint
-      }),
-      TwinToolTip(on: incognitoHelp, app: app, text: { WorkspaceProfileTexts.incognitoHint }),
+      }, kind: .info),
+      TwinToolTip(on: incognitoHelp, app: app, text: { WorkspaceProfileTexts.incognitoHint }, kind: .info),
     ]
     shown = Shown(self)
     observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } ?? Shown() }, changed: { [weak self] _ in

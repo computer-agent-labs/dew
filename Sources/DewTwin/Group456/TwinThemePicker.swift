@@ -1039,7 +1039,7 @@ final class TwinThemePickerView: NSView {
       setAccessibilityRole(.slider)
       setAccessibilityLabel("Grain")
       setAccessibilityIdentifier("themePicker.grain")
-      tip = TwinToolTip(on: self, app: app) { [DewToolTip("Grain")] }
+      tip = TwinToolTip(on: self, app: app, text: { "Grain" })
     }
 
     @available(*, unavailable)

@@ -62,7 +62,7 @@ final class TwinAccountInfoRow: NSView {
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
     setAccessibilityLabel("Copy \(text)")
-    tip = TwinToolTip(on: self, app: app) { [DewToolTip("Copy")] }
+    tip = TwinToolTip(on: self, app: app, text: { "Copy" })
   }
 
   @available(*, unavailable)

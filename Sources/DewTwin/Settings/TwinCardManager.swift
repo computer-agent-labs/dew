@@ -43,7 +43,7 @@ final class TwinCardManager: NSView {
                                  text: "Authorize access with Touch ID or your password to manage cards saved in Dew.")
     super.init(frame: .zero)
     wantsLayer = true
-    newTip = TwinToolTip(on: newButton, app: app) { [DewToolTip("New card")] }
+    newTip = TwinToolTip(on: newButton, app: app, text: { "New card" })
     lockView.unlock = { [weak self] in self?.unlock() }
     addSubview(lockView)
     caption.font = .systemFont(ofSize: 10)
@@ -362,13 +362,13 @@ final class TwinCardDetail: NSView, NSTextFieldDelegate {
         copy.setAccessibilityLabel("Copy \(title.lowercased())")
         copy.isHidden = editing || v.isEmpty
         addSubview(copy)
-        fieldTips.append(TwinToolTip(on: copy, app: app) { [DewToolTip("Copy \(title.lowercased())")] })
+        fieldTips.append(TwinToolTip(on: copy, app: app, text: { "Copy \(title.lowercased())" }))
         if field.icon != nil {
           let host = NSView()
           host.identifier = NSUserInterfaceItemIdentifier("icon.\(title)")
           addSubview(host)
           iconHosts.append(host)
-          fieldTips.append(TwinToolTip(on: host, app: app, side: .leading) { [DewToolTip(title)] })
+          fieldTips.append(TwinToolTip(on: host, app: app, text: { title }, side: .leading))
         } else {
           fieldTips.append(TwinToolTip(on: text, app: app, side: .leading) { [DewToolTip(title)] })
         }
