@@ -15,6 +15,20 @@ final class TwinEmbossedCard: NSView {
   /// A circle's (the restart button's): its accent wash and hover light over the glass.
   private let wash = TwinStillShapeLayer()
   var washColor: NSColor? { didSet { if washColor != oldValue { needsLayout = true } } }
+  /// The palette's part of the look, kept from its observation: `layout()` reads only this.
+  private struct Shown: Equatable {
+    var glassFrame = false
+    var background = NSColor.clear
+    var incognito = false
+    init() {}
+    @MainActor init(_ palette: Palette) {
+      glassFrame = palette.glassFrame
+      background = palette.background
+      incognito = palette.incognito
+    }
+  }
+  private var shown = Shown()
+  private var observation: TwinObservation?
 
   init(app: AppState) {
     self.app = app
@@ -26,6 +40,28 @@ final class TwinEmbossedCard: NSView {
     layer?.addSublayer(chip)
     layer?.addSublayer(wash)
     layer?.addSublayer(emboss.light)
+    sync(Shown(app.palette))
+    observation = TwinObservation(value: { [weak self] in self.map { Shown($0.app.palette) } ?? Shown() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.sync(Shown(self.app.palette))
+    })
+  }
+
+  /// The glass comes or goes with the palette here, not in layout.
+  private func sync(_ new: Shown) {
+    shown = new
+    if new.glassFrame, #available(macOS 26, *) {
+      if !(glass is NSGlassEffectView) {
+        let view = NSGlassEffectView()
+        view.contentView = fill
+        addSubview(view, positioned: .below, relativeTo: nil)
+        glass = view
+      }
+    } else {
+      glass?.removeFromSuperview()
+      glass = nil
+    }
+    needsLayout = true
   }
 
   @available(*, unavailable)
@@ -38,16 +74,9 @@ final class TwinEmbossedCard: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
-    let palette = app.palette
+    let palette = shown
     let path = TwinShapes.continuous(bounds, radius: min(cornerRadius, bounds.height / 2))
-    if palette.glassFrame, #available(macOS 26, *) {
-      let view = (glass as? NSGlassEffectView) ?? {
-        let view = NSGlassEffectView()
-        view.contentView = fill
-        addSubview(view, positioned: .below, relativeTo: nil)
-        glass = view
-        return view
-      }()
+    if #available(macOS 26, *), let view = glass as? NSGlassEffectView {
       view.frame = bounds
       view.cornerRadius = min(cornerRadius, bounds.height / 2)
       fill.frame = view.bounds
@@ -55,8 +84,6 @@ final class TwinEmbossedCard: NSView {
       fill.alphaValue = palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
       chip.isHidden = true
     } else {
-      glass?.removeFromSuperview()
-      glass = nil
       chip.isHidden = false
       chip.frame = bounds
       chip.path = path
@@ -368,6 +395,9 @@ final class TwinUpdateReadyCard: NSView {
     private let arrow = TwinStillLayer()
     private var hovering = false
     private var tracking: NSTrackingArea?
+    /// The accent, kept from its observation: `layout()` reads only this.
+    private var accent = NSColor.clear
+    private var observation: TwinObservation?
 
     init(app: AppState) {
       self.app = app
@@ -382,6 +412,12 @@ final class TwinUpdateReadyCard: NSView {
       setAccessibilityLabel("Restart now")
       setAccessibilityIdentifier("sidebar.updateReady.restart")
       TwinPointer.button(self)
+      accent = app.palette.accent
+      observation = TwinObservation(value: { [weak self] in self?.app.palette.accent }, changed: { [weak self] _ in
+        guard let self else { return }
+        self.accent = self.app.palette.accent
+        self.needsLayout = true
+      })
     }
 
     @available(*, unavailable)
@@ -396,9 +432,9 @@ final class TwinUpdateReadyCard: NSView {
       circle.frame = bounds
       circle.cornerRadius = bounds.height / 2
       // The accent's wash, and hovered a little more light: one layer of their sum (white over the wash).
-      let accent = app.palette.accent.opacity(0.22)
-      circle.washColor = hovering ? NSColor.white.opacity(dark ? 0.08 : 0.3).flattened(over: accent) : accent
-      if let image = TwinSymbols.image(symbol, pointSize: 12, weight: .bold, color: app.palette.accent, appearance: appearance,
+      let wash = self.accent.opacity(0.22)
+      circle.washColor = hovering ? NSColor.white.opacity(dark ? 0.08 : 0.3).flattened(over: wash) : wash
+      if let image = TwinSymbols.image(symbol, pointSize: 12, weight: .bold, color: self.accent, appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
         arrow.contents = image.image
         arrow.contentsScale = image.scale
