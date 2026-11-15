@@ -452,10 +452,13 @@ final class AppState {
   /// When the first side-pane refresh after a hover mode was asked for (system uptime).
   @ObservationIgnored private var sideHoverEndedAt: TimeInterval = -1
 
-  /// The split screen's side page or side view opened, closed or changed (`DisplayedTabsTriggers`): shown on the next
-  /// main-loop turn, with the focus and the engine (the first key typed reaches the side page), not 100 ms later.
+  /// The split screen's side page or side view opened or changed (`DisplayedTabsTriggers`): shown on the next main-loop
+  /// turn, with the focus and the engine (the first key typed reaches the side page), not 100 ms later.
   /// Requests under 0.1 s apart are still debounced (`refreshDisplayedTabs(nextTurn:)`), and drag "hover mode" keeps the
   /// debounce: the drop target opening and closing during a drag, and the requests of its end (0.1 s), as before.
+  /// Only while the panel is showing: a close keeps the debounce (the page stays in the card as it slides shut, as
+  /// before), and so does a request during the open's 10 ms step (`toggleSplitScreen` setting the side view type first),
+  /// so the `showing` change that follows gets the next turn rather than the burst rule.
   func refreshSidePane() {
     let now = ProcessInfo.processInfo.systemUptime
     if rightPanel.showHover {
@@ -465,7 +468,7 @@ final class AppState {
       sideHoverEndedAt = now
     }
     let nearHover = rightPanel.showHover || now - sideHoverEndedAt < 0.1
-    refreshDisplayedTabs(nextTurn: !Self.sidePaneDebounces && !nearHover)
+    refreshDisplayedTabs(nextTurn: !Self.sidePaneDebounces && !nearHover && rightPanel.showing)
   }
 
   /// Tab-change notifications follow the model at once (not the 100 ms display debounce): a key pressed right after
