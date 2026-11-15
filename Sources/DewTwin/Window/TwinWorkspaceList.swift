@@ -27,6 +27,21 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
   private var lastFocus: Int
   private var lastReset: Int
 
+  /// What it lays out, from its session, the library and the palette, made in its observation: `layout()` reads only
+  /// this (port rule 1).
+  private struct Listed {
+    var list: [(workspace: Workspace, title: String, icon: WorkspaceIcon)] = []
+    weak var current: Workspace?
+    var filtering = false
+    var remember = false
+    var site = "this website"
+    var background: NSColor = .windowBackgroundColor
+    var fillOpacity = (light: 1.0, dark: 1.0)
+    var accent: NSColor = .accentMain
+  }
+
+  private var listed = Listed()
+
   init(app: AppState, tab: BrowserTab, session: WorkspaceListSession, go: @escaping (Workspace, Bool) -> Void, cancel: @escaping () -> Void) {
     self.app = app
     self.tab = tab
@@ -38,9 +53,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     super.init(frame: NSRect(origin: .zero, size: M.contentSize))
     wantsLayer = true
     layer?.addSublayer(fill)
-    if let image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil) {
-      glass.contents = image
-    }
+    // The magnifying glass: drawn in layout, in its appearance (`TwinSymbols`).
     layer?.addSublayer(glass)
     field.isBordered = false
     field.drawsBackground = false
@@ -64,16 +77,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     addSubview(toggle)
     setAccessibilityIdentifier("miniWindow.openIn.popover")
     E2EViewFramesTwin.tag(self, "miniWindow.openIn.popover")
-    observation = TwinObservation(read: { [weak self] in
-      guard let self else { return }
-      _ = self.session.query
-      _ = self.session.remember
-      _ = self.session.focusRequest
-      _ = self.session.scrollResetRequest
-      _ = self.app.library.workspacesArray.map(\.id)
-      _ = self.app.palette.background
-      _ = self.app.palette.accent
-    }, changed: { [weak self] _ in self?.update() })
+    observation = TwinObservation(value: { [weak self] in self?.read() ?? TwinReads() }, changed: { [weak self] _ in self?.update() })
     update()
   }
 
@@ -93,7 +97,39 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     return trimmed.isEmpty ? all : all.filter { $0.displayTitle.localizedCaseInsensitiveContains(trimmed) }
   }
 
+  /// What the list shows, compared as a whole: a workspace renamed or given another icon is laid out again.
+  private func read() -> TwinReads {
+    var r = TwinReads()
+    r.add(session.query)
+    r.add(session.remember)
+    r.add(session.focusRequest)
+    r.add(session.scrollResetRequest)
+    for workspace in shown {
+      r.same(workspace)
+      r.add(workspace.displayTitle)
+      r.add(workspace.workspaceIcon)
+    }
+    r.same(tab.workspace)
+    r.add(tab.url)
+    r.add(app.palette.background)
+    r.add(app.palette.frameGlassFillOpacity(dark: false))
+    r.add(app.palette.frameGlassFillOpacity(dark: true))
+    r.add(app.palette.accent)
+    return r
+  }
+
   private func update() {
+    defer { observation?.resync() }
+    var m = Listed()
+    m.list = shown.map { ($0, $0.displayTitle, $0.workspaceIcon) }
+    m.current = tab.workspace
+    m.filtering = !session.query.trimmingCharacters(in: .whitespaces).isEmpty
+    m.remember = session.remember
+    m.site = LinkRule.siteText(for: tab.url) ?? "this website"
+    m.background = app.palette.background
+    m.fillOpacity = (app.palette.frameGlassFillOpacity(dark: false), app.palette.frameGlassFillOpacity(dark: true))
+    m.accent = app.palette.accent
+    listed = m
     if field.stringValue != session.query, field.currentEditor() == nil { field.stringValue = session.query }
     toggle.state = session.remember ? .on : .off
     TwinAccent.apply(app.palette.accent, to: toggle)  // `.tint(palette.accent)`
@@ -134,9 +170,10 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     let dark = ColorMath.isDark(appearance)
     // `popoverFill`: the theme's background at the frame's glass fill, past the popover's edges.
     fill.frame = bounds.insetBy(dx: -60, dy: -60)
+    let listed = listed
     let opacity: Double
-    if #available(macOS 26, *) { opacity = app.palette.frameGlassFillOpacity(dark: dark) } else { opacity = 1 }
-    fill.backgroundColor = app.palette.background.opacity(opacity).cgColor(in: appearance)
+    if #available(macOS 26, *) { opacity = dark ? listed.fillOpacity.dark : listed.fillOpacity.light } else { opacity = 1 }
+    fill.backgroundColor = listed.background.opacity(opacity).cgColor(in: appearance)
     let inner = bounds.insetBy(dx: M.inset, dy: M.inset)
     var y = inner.minY
     // The search row: the glass (secondary), 6 pt, the field; 10 pt in.
@@ -152,9 +189,8 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     y += M.searchHeight + M.spacing
     // The rows.
     scroll.frame = CGRect(x: inner.minX, y: y, width: inner.width, height: M.rowsHeight)
-    let list = shown
-    let current = tab.workspace
-    let trimmed = session.query.trimmingCharacters(in: .whitespaces)
+    let list = listed.list
+    let current = listed.current
     while rows.count < list.count {
       let row = Row(app: app)
       rowsView.addSubview(row)
@@ -162,10 +198,11 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     }
     while rows.count > list.count { rows.removeLast().removeFromSuperview() }
     rowsView.frame = CGRect(x: 0, y: 0, width: inner.width, height: CGFloat(list.count) * M.rowHeight)
-    for (k, (row, workspace)) in zip(rows, list).enumerated() {
+    for (k, (row, entry)) in zip(rows, list).enumerated() {
+      let workspace = entry.workspace
       row.frame = CGRect(x: 0, y: CGFloat(k) * M.rowHeight, width: inner.width, height: M.rowHeight)
-      row.show(workspace, isDefault: !session.remember && workspace === current, remember: session.remember,
-               highlighted: !trimmed.isEmpty && k == 0) { [weak self] in
+      row.show(workspace, title: entry.title, icon: entry.icon, accent: listed.accent, isDefault: !listed.remember && workspace === current,
+               remember: listed.remember, highlighted: listed.filtering && k == 0) { [weak self] in
         guard let self else { return }
         self.go(workspace, self.session.remember)
       }
@@ -175,7 +212,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     divider.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor(in: appearance)
     y += M.dividerHeight + M.spacing
     // "Remember for <site>" (caption, the site medium; secondary 70 %) and its switch (60 %, the accent).
-    let site = LinkRule.siteText(for: tab.url) ?? "this website"
+    let site = listed.site
     let text = NSMutableAttributedString(string: "Remember for ", attributes: [.font: NSFont.systemFont(ofSize: 10)])
     text.append(NSAttributedString(string: site, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .medium)]))
     text.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor.opacity(0.7), range: NSRange(location: 0, length: text.length))
@@ -200,7 +237,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
   /// hovered or lit, on the accent at 10 % (r6); 10 pt in.
   final class Row: NSView {
     private let app: AppState
-    private let icon = TwinStillLayer()
+    private let iconLayer = TwinStillLayer()
     private let name = TwinLabel(labelWithString: "")
     private let goLabel = TwinLabel(labelWithString: "")
     private let arrow = TwinStillLayer()
@@ -208,6 +245,9 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
     var hovering = false { didSet { if hovering != oldValue { needsLayout = true } } }
     private var action: (() -> Void)?
     private var workspace: Workspace?
+    private var title = ""
+    private var icon: WorkspaceIcon?
+    private var accent: NSColor = .accentMain
     private var isDefault = false
     private var remember = false
     private var highlighted = false
@@ -218,7 +258,7 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
       wantsLayer = true
       layer?.cornerRadius = 6
       layer?.cornerCurve = .continuous
-      for l in [icon, arrow] {
+      for l in [iconLayer, arrow] {
         l.actions = ["contents": NSNull(), "frame": NSNull(), "bounds": NSNull(), "position": NSNull()]
         layer?.addSublayer(l)
       }
@@ -238,36 +278,38 @@ final class TwinWorkspaceList: NSView, NSTextFieldDelegate {
 
     override var isFlipped: Bool { true }
 
-    func show(_ workspace: Workspace, isDefault: Bool, remember: Bool, highlighted: Bool, action: @escaping () -> Void) {
+    func show(_ workspace: Workspace, title: String, icon: WorkspaceIcon, accent: NSColor, isDefault: Bool, remember: Bool,
+              highlighted: Bool, action: @escaping () -> Void) {
       self.workspace = workspace
+      self.title = title
+      self.icon = icon
+      self.accent = accent
       self.isDefault = isDefault
       self.remember = remember
       self.highlighted = highlighted
       self.action = action
       E2EViewFramesTwin.tag(self, "miniWindow.openIn.workspace.\(workspace.id.uuidString)")
-      setAccessibilityLabel(workspace.displayTitle)
+      setAccessibilityLabel(title)
       needsLayout = true
     }
 
     override func layout() {
       super.layout()
-      guard let workspace else { return }
+      guard workspace != nil, let shown = icon else { return }
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
       let lit = hovering || highlighted
-      let accent = app.palette.accent
       layer?.backgroundColor = accent.opacity(lit ? 0.1 : 0).cgColor(in: appearance)
-      let shown = workspace.workspaceIcon
       var box: CGFloat = 15
       if case .symbolOrEmoji = shown { box = 18 }
       if let drawn = TwinWorkspaceIcon.draw(shown, color: nil, fontSize: 15, weight: .regular, box: box, imageCornerRadius: 3, maxGlyphWidth: nil,
                                             appearance: appearance, scale: scale) {
-        icon.contents = drawn.image
-        icon.contentsScale = scale
-        icon.frame = drawn.frame.offsetBy(dx: 10 + (18 - box) / 2, dy: (bounds.height - box) / 2)
+        iconLayer.contents = drawn.image
+        iconLayer.contentsScale = scale
+        iconLayer.frame = drawn.frame.offsetBy(dx: 10 + (18 - box) / 2, dy: (bounds.height - box) / 2)
       }
       let font = NSFont.systemFont(ofSize: 13, weight: .medium)
-      let text = NSMutableAttributedString(string: workspace.displayTitle, attributes: [
+      let text = NSMutableAttributedString(string: title, attributes: [
         .font: font, .foregroundColor: isDefault || lit ? NSColor.labelColor : NSColor.secondaryLabelColor,
       ])
       if isDefault { text.append(NSAttributedString(string: " – default", attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor])) }

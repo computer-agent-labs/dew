@@ -41,6 +41,10 @@ final class TwinMiniWindowRoot: NSView {
   private var observation: TwinObservation?
   private var wasFullscreen: Bool?
   private var wasQuestion = false
+  /// What `layout` shows, read outside layout by `update` (port rule 1).
+  private var fullscreen = false
+  private var windowRadius: CGFloat = ShellGeometry.defaultWindowCornerRadius
+  private var popupFront: (handle: any BrowserHandle, sourceID: UUID)?
 
   init(app: AppState, controller: MiniWindowController, tab: BrowserTab) {
     self.app = app
@@ -112,6 +116,10 @@ final class TwinMiniWindowRoot: NSView {
 
   override var isFlipped: Bool { true }
 
+  // Today's mini-window content is a SwiftUI hosting view too: one AXGroup holding its elements (the main window's root).
+  override func isAccessibilityElement() -> Bool { true }
+  override func accessibilityRole() -> NSAccessibility.Role? { .group }
+
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     if window != nil {
@@ -132,6 +140,9 @@ final class TwinMiniWindowRoot: NSView {
     // The chrome, toasts and lists follow the theme like the main window.
     appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
     let fullscreen = tab.liveState.isFullscreen
+    self.fullscreen = fullscreen
+    windowRadius = app.layout.windowCornerRadius
+    if case .popup(let handle, let sourceID)? = controller.modals.current { popupFront = (handle, sourceID) } else { popupFront = nil }
     if wasFullscreen != nil, wasFullscreen != fullscreen, let window = controller.window, window.styleMask.contains(.fullScreen) != fullscreen {
       window.toggleFullScreen(nil)
     }
@@ -143,7 +154,41 @@ final class TwinMiniWindowRoot: NSView {
     }
     updateFindBar(fullscreen: fullscreen)
     updateQuestion()
+    updateSlowPage()
+    updateTip(question: question)
     needsLayout = true
+  }
+
+  /// "Still waiting…" while the page isn't stuck or crashed (made here, never in a layout pass).
+  private func updateSlowPage() {
+    if tab.liveState.trouble == nil {
+      if slowPage == nil {
+        let view = TwinSlowPageOverlay(app: app, tab: tab)
+        view.wantsLayer = true
+        view.layer?.cornerCurve = .continuous
+        view.layer?.masksToBounds = true
+        if trouble.superview == nil { addSubview(trouble, positioned: .above, relativeTo: host) }
+        addSubview(view, positioned: .below, relativeTo: trouble)
+        slowPage = view
+      }
+    } else if let view = slowPage {
+      view.removeFromSuperview()
+      slowPage = nil
+    }
+  }
+
+  /// The first link from another app: under the header's right end, pointing at its ways out.
+  private func updateTip(question: Bool) {
+    let state = controller.state
+    let showsTip = state.showsTip && !fullscreen && !question && !state.showWorkspaceList
+    if showsTip, tip == nil {
+      let view = TwinMiniWindowTip(app: app, tab: tab) { [weak state] in state?.showsTip = false }
+      addSubview(view)
+      tip = view
+    } else if !showsTip, let view = tip {
+      view.removeFromSuperview()
+      tip = nil
+    }
   }
 
   /// The find bar slides in from under the header (0.2 s, easing in and out) and back.
@@ -152,6 +197,11 @@ final class TwinMiniWindowRoot: NSView {
     let motion = AnimationPolicy.app(.easeInOut(duration: 0.2))
     if shows, findBar == nil {
       let bar = TwinFindBar(app: app, tab: tab, inMiniWindow: true)
+      // MiniWindowContentView's `.dewToolTipsHidden(pageQuestionShowing || commandModalShowing)`.
+      bar.tipsHiddenWhen = { [weak self] in
+        guard let self else { return false }
+        return self.pageQuestionShowing || self.commandModalShowing
+      }
       addSubview(bar, positioned: .above, relativeTo: host)
       findBar = bar
       bar.frame = CGRect(x: host.frame.minX, y: host.frame.minY - TwinFindBar.height, width: host.frame.width, height: TwinFindBar.height)
@@ -247,8 +297,8 @@ final class TwinMiniWindowRoot: NSView {
     needsLayout = true
   }
 
-  /// The page card's corner (the window's rule).
-  private var cardRadius: CGFloat { ShellGeometry.cardCornerRadius(windowCornerRadius: app.layout.windowCornerRadius) }
+  /// The page card's corner (the window's rule; stored, as layout reads it).
+  private var cardRadius: CGFloat { ShellGeometry.cardCornerRadius(windowCornerRadius: windowRadius) }
 
   /// Where the page card is (8 pt in, under the header).
   private var cardFrame: CGRect {
@@ -276,8 +326,9 @@ final class TwinMiniWindowRoot: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let fullscreen = tab.liveState.isFullscreen
-    let windowRadius = app.layout.windowCornerRadius
+    // Stored state only (`update`).
+    let fullscreen = self.fullscreen
+    let windowRadius = self.windowRadius
     layer?.cornerRadius = fullscreen ? 0 : windowRadius
     layer?.backgroundColor = fullscreen ? NSColor.black.cgColor : nil
     background.isHidden = fullscreen
@@ -297,21 +348,8 @@ final class TwinMiniWindowRoot: NSView {
     trouble.layer?.cornerRadius = max(0, radius - inset)
     trouble.layer?.cornerCurve = .continuous
     trouble.layer?.masksToBounds = true
-    if tab.liveState.trouble == nil {
-      if slowPage == nil {
-        let view = TwinSlowPageOverlay(app: app, tab: tab)
-        view.wantsLayer = true
-        view.layer?.cornerCurve = .continuous
-        view.layer?.masksToBounds = true
-        addSubview(view, positioned: .below, relativeTo: trouble)
-        slowPage = view
-      }
-      slowPage?.frame = page
-      slowPage?.layer?.cornerRadius = max(0, radius - inset)
-    } else if let view = slowPage {
-      view.removeFromSuperview()
-      slowPage = nil
-    }
+    slowPage?.frame = page
+    slowPage?.layer?.cornerRadius = max(0, radius - inset)
     ground.isHidden = fullscreen
     ground.frame = page
     ground.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: page.size), radius: max(0, radius - inset))
@@ -329,26 +367,15 @@ final class TwinMiniWindowRoot: NSView {
       commandModals.frame = page
       commandModals.layer?.cornerRadius = max(0, radius - inset)
     }
-    if let popups = question as? TwinPopupStack, case .popup(let handle, let sourceID)? = controller.modals.current {
+    if let popups = question as? TwinPopupStack, let front = popupFront {
       popups.frame = questionLayer.bounds
-      popups.show(front: handle, sourceTabID: sourceID)
+      popups.show(front: front.handle, sourceTabID: front.sourceID)
     } else if let question {
       let size = question.fittingSize
       question.frame = CGRect(x: ((page.width - size.width) / 2).rounded(), y: ((page.height - size.height) / 2).rounded(), width: size.width,
                               height: size.height)
     }
     layoutPeek()
-    // The first link from another app: under the header's right end, pointing at its ways out.
-    let state = controller.state
-    let showsTip = state.showsTip && !fullscreen && !pageQuestionShowing && !commandModalShowing && !state.showWorkspaceList
-    if showsTip, tip == nil {
-      let view = TwinMiniWindowTip(app: app, tab: tab) { [weak state] in state?.showsTip = false }
-      addSubview(view)
-      tip = view
-    } else if !showsTip, let view = tip {
-      view.removeFromSuperview()
-      tip = nil
-    }
     if let tip {
       let size = tip.fittingSize
       tip.frame = CGRect(x: bounds.width - 10 - size.width, y: headerHeight + 4, width: size.width, height: size.height)
@@ -365,6 +392,7 @@ final class TwinMiniWindowBackground: NSView {
   private let fill = NSView()
   private var glass: NSView?
   var cornerRadius: CGFloat = 16 { didSet { needsLayout = true } }
+  private var observation: TwinObservation?
 
   init(app: AppState) {
     self.app = app
@@ -385,6 +413,25 @@ final class TwinMiniWindowBackground: NSView {
       glass = blur
       addSubview(fill)
     }
+    observation = TwinObservation(value: { [weak app] in app?.showsStandInDesktop ?? false }, changed: { [weak self] _ in
+      self?.updateStandIn()
+    })
+    updateStandIn()
+  }
+
+  /// The stand-in desktop under it, made and gone on a change (never in a layout pass).
+  private func updateStandIn() {
+    if app.showsStandInDesktop {
+      if standIn == nil {
+        let view = TwinStandInDesktop()
+        view.frame = bounds
+        addSubview(view, positioned: .below, relativeTo: nil)
+        standIn = view
+      }
+    } else {
+      standIn?.removeFromSuperview()
+      standIn = nil
+    }
   }
 
   @available(*, unavailable)
@@ -396,18 +443,7 @@ final class TwinMiniWindowBackground: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    if app.showsStandInDesktop {
-      let view = standIn ?? {
-        let view = TwinStandInDesktop()
-        addSubview(view, positioned: .below, relativeTo: nil)
-        standIn = view
-        return view
-      }()
-      view.frame = bounds
-    } else {
-      standIn?.removeFromSuperview()
-      standIn = nil
-    }
+    standIn?.frame = bounds
     glass?.frame = bounds
     if #available(macOS 26, *), let view = glass as? NSGlassEffectView {
       view.cornerRadius = cornerRadius
@@ -459,21 +495,32 @@ final class TwinMiniWindowHeader: NSView {
     pill.miniWindow = true
     pill.showsWorkspace = !state.external
     pill.tab = tab
-    observation = TwinObservation(read: { [weak self] in _ = self?.state.isFullScreen }, changed: { [weak self] _ in self?.needsLayout = true })
+    observation = TwinObservation(value: { [weak state] in state?.isFullScreen ?? false }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.isFullScreen = self.state.isFullScreen
+      self.needsLayout = true
+    })
+    isFullScreen = state.isFullScreen
   }
+
+  /// The window is in full screen (read outside layout: port rule 1).
+  private var isFullScreen = false
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+  override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
+  /// Out of the accessibility tree while it isn't drawn (hidden, or faded out), as today's.
+  override func accessibilityChildren() -> [Any]? { TwinAccessibility.isDrawn(self) ? super.accessibilityChildren() : [] }
 
   override func layout() {
     super.layout()
     chrome.frame = bounds
     let row = CGRect(x: 12, y: 5, width: max(0, bounds.width - 24), height: Metrics.tabPillHeight)
     var x = row.minX
-    lights.isHidden = state.isFullScreen
-    if !state.isFullScreen {
+    lights.isHidden = isFullScreen
+    if !isFullScreen {
       let size = lights.intrinsicContentSize
       lights.frame = CGRect(x: x, y: row.midY - size.height / 2, width: size.width, height: size.height)
       x = lights.frame.maxX + 10
@@ -506,6 +553,12 @@ final class TwinMiniWindowActions: NSView {
   private var observation: TwinObservation?
   /// ✓ hovered (the header strikes the title through).
   var onDoneHover: ((Bool) -> Void)?
+  /// ⌄ pressed, or the list opened: its tip stays away until the pointer leaves ⌄ (`WorkspaceListChevron.tipDismissed`).
+  private var tipDismissed = false
+  /// What `layout` (and `fittingSize`, asked in the header's) shows, read outside layout (port rule 1).
+  private var locked = false
+  private weak var workspace: Workspace?
+  private var listShown = false
 
   init(app: AppState, tab: BrowserTab, state: MiniWindowState, workspaceList: MiniWindowWorkspaceList?) {
     self.app = app
@@ -565,9 +618,12 @@ final class TwinMiniWindowActions: NSView {
     chevronSurface.onHover = { [weak self] on in
       guard let self else { return }
       if on { self.hovered.insert(ObjectIdentifier(self.chevron)) } else { self.hovered.remove(ObjectIdentifier(self.chevron)) }
-      self.chevron.forcedHover = on || self.state.showWorkspaceList
+      self.chevron.forcedHover = on || self.listShown
+      // Back on ⌄ while the list shows: still dismissed, or closing the list would bring the tip up under the pointer.
+      self.tipDismissed = on && self.listShown
       self.updateDividers()
     }
+    chevronSurface.onPress = { [weak self] pressed in if pressed { self?.tipDismissed = true } }
     tips = [
       TwinToolTip(on: done, app: app) { [weak self] in
         guard let self else { return [] }
@@ -583,7 +639,7 @@ final class TwinMiniWindowActions: NSView {
         return [DewToolTip("Keep it in the main window", shortcut: self.app.keycaps(.toggleMainPagePopOut))]
       },
       TwinToolTip(on: chevronSurface, app: app) { [weak self] in
-        guard let self, !self.state.showWorkspaceList else { return [] }
+        guard let self, !self.state.showWorkspaceList, !self.tipDismissed else { return [] }
         return [DewToolTip("Another workspace", shortcut: self.app.keycaps(.moveMainPage))]
       },
     ]
@@ -596,10 +652,22 @@ final class TwinMiniWindowActions: NSView {
       _ = self.state.showWorkspaceList
     }, changed: { [weak self] _ in
       guard let self else { return }
-      self.chevron.forcedHover = self.state.showWorkspaceList || self.hovered.contains(ObjectIdentifier(self.chevron))
+      self.readState()
+      self.chevron.forcedHover = self.listShown || self.hovered.contains(ObjectIdentifier(self.chevron))
       self.needsLayout = true
       self.superview?.needsLayout = true
     })
+    readState()
+  }
+
+  /// The page's lock and workspace and the list, for `layout`; the Keep button's words (outside layout).
+  private func readState() {
+    locked = tab.locked
+    workspace = tab.workspace
+    let shown = state.showWorkspaceList
+    if shown, !listShown { tipDismissed = true }
+    listShown = shown
+    if state.external, let workspace { keep.show(workspace) }
   }
 
   @available(*, unavailable)
@@ -607,7 +675,7 @@ final class TwinMiniWindowActions: NSView {
 
   override var isFlipped: Bool { true }
 
-  private var external: Bool { state.external && tab.workspace != nil }
+  private var external: Bool { state.external && workspace != nil }
 
   override var fittingSize: NSSize {
     let w = Metrics.leftIconWidth
@@ -619,7 +687,7 @@ final class TwinMiniWindowActions: NSView {
     let lit = { (view: NSView) in self.hovered.contains(ObjectIdentifier(view)) }
     let doneLit = lit(done)
     let hidden: [Bool] = external
-      ? [doneLit || lit(keep), lit(keep) || lit(chevron) || state.showWorkspaceList]
+      ? [doneLit || lit(keep), lit(keep) || lit(chevron) || listShown]
       : [doneLit || lit(popIn), true]
     for (d, hide) in zip(dividers, hidden) {
       TwinLayerMotion.set(d, "opacity", to: hide ? 0 : 1, animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
@@ -634,7 +702,7 @@ final class TwinMiniWindowActions: NSView {
     let box = CGRect(x: Metrics.tabPadding, y: Metrics.tabPadding, width: bounds.width - 2 * Metrics.tabPadding,
                      height: Metrics.tabPillHeight - 2 * Metrics.tabPadding)
     var x = box.minX
-    done.shownSymbol = tab.locked ? "lock.fill" : "checkmark"
+    done.shownSymbol = locked ? "lock.fill" : "checkmark"
     done.frame = CGRect(x: x, y: box.minY, width: w, height: box.height)
     x += w
     for d in dividers { d.backgroundColor = NSColor.labelColor.opacity(0.12).cgColor(in: appearance) }
@@ -648,8 +716,7 @@ final class TwinMiniWindowActions: NSView {
     chevronSurface.isHidden = chevron.isHidden
     dividers[1].isHidden = !external
     divider(0)
-    if external, let workspace = tab.workspace {
-      keep.show(workspace)
+    if external {
       let kw = keep.fittingSize.width
       keep.frame = CGRect(x: x, y: box.minY, width: kw, height: box.height)
       x += kw
@@ -707,9 +774,12 @@ final class TwinMiniWindowActions: NSView {
     override var isFlipped: Bool { true }
 
     private var workspace: Workspace?
+    /// The workspace's icon, taken in `show` (layout reads only this: port rule 1).
+    private var shownIcon: WorkspaceIcon?
 
     func show(_ workspace: Workspace) {
       self.workspace = workspace
+      shownIcon = workspace.workspaceIcon
       name.stringValue = workspace.displayTitle
       setAccessibilityLabel("Keep in \(workspace.displayTitle)")
       needsLayout = true
@@ -730,8 +800,7 @@ final class TwinMiniWindowActions: NSView {
       name.textColor = ink
       content.frame = bounds
       // `OpenInWorkspaceIcon`: the workspace's icon at the text's size (glyphs 3 pt larger), images r3.
-      if let workspace {
-        let shown = workspace.workspaceIcon
+      if let shown = shownIcon {
         var box: CGFloat = 13
         if case .symbolOrEmoji = shown { box = 16 }
         if let drawn = TwinWorkspaceIcon.draw(shown, color: nil, fontSize: 13, weight: .regular, box: box, imageCornerRadius: 3,
@@ -840,7 +909,17 @@ final class TwinMiniWindowTip: NSView {
     setAccessibilityIdentifier("miniWindow.tip")
     E2EViewFramesTwin.tag(self, "miniWindow.tip.\(tab.id.uuidString)")
     E2EViewFramesTwin.tag(close, "miniWindow.tip.dismiss")
+    accent = app.palette.accent
+    accentObservation = TwinObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.accent = self.app.palette.accent
+      self.needsLayout = true
+    })
   }
+
+  /// The accent it's drawn on, read outside layout (port rule 1).
+  private var accent: NSColor = .clear
+  private var accentObservation: TwinObservation?
 
   private let wide = TwinStillLayer()
   private let wideShape = TwinStillLayer()
@@ -879,7 +958,7 @@ final class TwinMiniWindowTip: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let accent = app.palette.accent
+    let accent = self.accent
     layer?.backgroundColor = accent.cgColor(in: appearance)
     layoutWideShadow()
     let ink = NSColor.white.readable(on: accent)

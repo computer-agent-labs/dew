@@ -36,6 +36,32 @@ final class TwinFrameBackground: NSView {
   private var glassChanged = false
   private var observation: TwinObservation?
 
+  /// The palette's frame, read in its observation: `layout()` reads only this (port rule 1).
+  struct Look: Equatable {
+    var glassFrame = false
+    var background: NSColor = .windowBackgroundColor
+    var accent: NSColor = .accentMain
+    /// `frameGlassFillOpacity(dark:)`, light and dark (incognito's and a bold Custom theme's boost in it).
+    var lightFill = 0.65
+    var darkFill = 0.85
+    var gradient: [NSColor]?
+    var grain: Double = 0
+
+    init() {}
+
+    @MainActor init(_ palette: Palette) {
+      glassFrame = palette.glassFrame
+      background = palette.background
+      accent = palette.accent
+      lightFill = palette.frameGlassFillOpacity(dark: false)
+      darkFill = palette.frameGlassFillOpacity(dark: true)
+      gradient = palette.frameGradient
+      grain = palette.frameGrain
+    }
+  }
+
+  private var look = Look()
+
   init(app: AppState) {
     self.app = app
     super.init(frame: .zero)
@@ -46,9 +72,14 @@ final class TwinFrameBackground: NSView {
     focusAccent.wantsLayer = true
     glassContent.wantsLayer = true
     glassContent.layer?.addSublayer(accent)
-    observation = TwinObservation(read: { [weak self] in self?.readInputs() }, changed: { [weak self] _ in
-      self?.needsLayout = true
+    look = Look(app.palette)
+    observation = TwinObservation(value: { [weak self] in self.map { Look($0.app.palette) } ?? Look() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.look = Look(self.app.palette)
+      self.arrange()
+      self.needsLayout = true
     })
+    arrange()
   }
 
   @available(*, unavailable)
@@ -74,15 +105,28 @@ final class TwinFrameBackground: NSView {
     if changed { needsLayout = true }
   }
 
-  private func readInputs() {
-    let palette = app.palette
-    _ = palette.glassFrame
-    _ = palette.background
-    _ = palette.incognito
-    _ = palette.frameGradient
-    _ = palette.frameGrain
-    _ = palette.frameGlassBoost
-    _ = palette.accent
+  /// The glass frame or the solid one (`look.glassFrame`), and the Custom theme's gradient and grain in the frame colour
+  /// (`TwinThemeFrameFill`, which reads the palette): on a change of the palette or the appearance, not in layout.
+  private func arrange() {
+    if look.glassFrame, !Self.bare, #available(macOS 26, *) {
+      if !(glass is NSGlassEffectView) {
+        glass?.removeFromSuperview()
+        fill.removeFromSuperview()
+        let glassView = NSGlassEffectView()
+        glassContent.addSubview(fill)
+        glassView.contentView = glassContent
+        addSubview(glassView, positioned: .above, relativeTo: focusGlassView)
+        glass = glassView
+      }
+    } else {
+      if glass != nil {
+        glass?.removeFromSuperview()
+        glass = nil
+      }
+      if fill.superview !== self { addSubview(fill) }
+    }
+    // Once `fill` is in its place: which way its sublayers run depends on it.
+    TwinThemeFrameFill.apply(app.palette, to: fill.layer, appearance: effectiveAppearance)
   }
 
   /// The size it was last laid out at (a window resized lays it out again).
@@ -91,50 +135,38 @@ final class TwinFrameBackground: NSView {
   override func layout() {
     super.layout()
     laidSize = bounds.size
-    let palette = app.palette
+    let look = look
     let dark = ColorMath.isDark(effectiveAppearance)
-    if palette.glassFrame, !Self.bare, #available(macOS 26, *) {
-      let glassView: NSGlassEffectView
-      if let existing = glass as? NSGlassEffectView {
-        glassView = existing
-      } else {
-        glass?.removeFromSuperview()
-        fill.removeFromSuperview()
-        glassView = NSGlassEffectView()
-        glassContent.addSubview(fill)
-        glassView.contentView = glassContent
-        addSubview(glassView, positioned: .above, relativeTo: focusGlassView)
-        glass = glassView
-      }
+    if #available(macOS 26, *), let glassView = glass as? NSGlassEffectView {
       glassView.frame = bounds
       glassView.cornerRadius = cornerRadius
       glassContent.frame = glassView.bounds
       fill.frame = glassContent.bounds
       fill.layer?.cornerRadius = cornerRadius
       fill.layer?.cornerCurve = WindowCorners.layerCurve
-      fill.layer?.backgroundColor = palette.background.cgColor(in: effectiveAppearance)
+      fill.layer?.backgroundColor = look.background.cgColor(in: effectiveAppearance)
       accent.zPosition = 1
       accent.frame = glassContent.bounds
       accent.cornerRadius = cornerRadius
       accent.cornerCurve = WindowCorners.layerCurve
-      accent.backgroundColor = palette.accent.opacity(0.35).cgColor(in: effectiveAppearance)
-      TwinLayerMotion.set(fill.layer!, "opacity", to: focusGlass ? 0 : palette.frameGlassFillOpacity(dark: dark), animation: motion)
+      accent.backgroundColor = look.accent.opacity(0.35).cgColor(in: effectiveAppearance)
+      TwinLayerMotion.set(fill.layer!, "opacity", to: focusGlass ? 0 : (dark ? look.darkFill : look.lightFill), animation: motion)
       TwinLayerMotion.set(accent, "opacity", to: focusGlass ? 1 : 0, animation: motion)
       removeFocusGlassView()
     } else {
-      if glass != nil {
-        glass?.removeFromSuperview()
-        glass = nil
-      }
-      if fill.superview !== self { addSubview(fill) }
       fill.frame = bounds
       fill.layer?.cornerRadius = 0
-      fill.layer?.backgroundColor = palette.background.cgColor(in: effectiveAppearance)
-      layOutSolidFocusGlass(palette)
+      fill.layer?.backgroundColor = look.background.cgColor(in: effectiveAppearance)
+      layOutSolidFocusGlass(look)
       TwinLayerMotion.set(fill.layer!, "opacity", to: focusGlass ? 0 : 1, animation: motion)
     }
-    // Once `fill` is in its place and frame: the gradient and grain lay out in its bounds.
-    TwinThemeFrameFill.apply(palette, to: fill.layer, appearance: effectiveAppearance)
+    // Once `fill` is in its frame: the theme's gradient and grain (`TwinThemeFrameFill`'s sublayers, made by `arrange`)
+    // fill its bounds.
+    if let layer = fill.layer {
+      for sub in layer.sublayers ?? [] where sub.name?.hasPrefix("twin.themeFrame.") == true && sub.frame != layer.bounds {
+        sub.frame = layer.bounds
+      }
+    }
     motion = nil
     glassMotion = nil
     glassChanged = false
@@ -142,7 +174,7 @@ final class TwinFrameBackground: NSView {
 
   /// A solid frame's focus glass: the accent at 35 % in Liquid Glass behind the frame colour, faded in with it, gone once
   /// faded out.
-  private func layOutSolidFocusGlass(_ palette: Palette) {
+  private func layOutSolidFocusGlass(_ look: Look) {
     guard focusGlass || focusGlassView != nil else { return }
     guard !Self.bare, #available(macOS 26, *) else {
       if focusGlass { TwinStub.notBuilt("focus glass before macOS 26") }
@@ -161,7 +193,7 @@ final class TwinFrameBackground: NSView {
     view.frame = bounds
     view.cornerRadius = cornerRadius
     focusAccent.frame = view.bounds
-    focusAccent.layer?.backgroundColor = palette.accent.opacity(0.35).cgColor(in: effectiveAppearance)
+    focusAccent.layer?.backgroundColor = look.accent.opacity(0.35).cgColor(in: effectiveAppearance)
     TwinLayerMotion.set(view.layer!, "opacity", to: focusGlass ? 1 : 0, animation: glassMotion)
     if !focusGlass, glassChanged {
       let duration = glassMotion?.duration ?? 0
@@ -177,8 +209,16 @@ final class TwinFrameBackground: NSView {
     focusGlassView = nil
   }
 
+  /// Which way the theme fill's sublayers run depends on the layers above it: set again once it's in the window.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil { TwinThemeFrameFill.apply(app.palette, to: fill.layer, appearance: effectiveAppearance) }
+  }
+
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
+    // The gradient's colours resolve in the appearance.
+    TwinThemeFrameFill.apply(app.palette, to: fill.layer, appearance: effectiveAppearance)
     needsLayout = true
   }
 }

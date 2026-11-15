@@ -15,6 +15,8 @@ final class TwinSplitHandle: NSView {
   private var dragStart: (width: CGFloat, x: CGFloat)?
   private var tracking: NSTrackingArea?
   private var observation: TwinObservation?
+  /// The pill's two fills, read outside layout (`place` runs in the root's layout pass: port rule 1).
+  private var fills: (accent: NSColor, rest: NSColor) = (.clear, .clear)
   private static let hiddenDesktopTest = ProcessInfo.processInfo.arguments.contains("--e2e-background")
 
   init(app: AppState) {
@@ -25,10 +27,21 @@ final class TwinSplitHandle: NSView {
     pill.path = TwinShapes.continuous(pill.bounds, radius: 2)
     pill.actions = ["position": NSNull(), "bounds": NSNull(), "fillColor": NSNull(), "transform": NSNull(), "opacity": NSNull()]
     layer?.addSublayer(pill)
-    observation = TwinObservation(read: { [weak self] in
-      _ = self?.app.palette.accent
-      _ = self?.app.palette.background
-    }, changed: { [weak self] _ in self?.update(animated: false) })
+    observation = TwinObservation(value: { [weak self] () -> TwinReads in
+      var r = TwinReads()
+      r.add(self?.app.palette.accent)
+      r.add(self?.app.palette.background)
+      return r
+    }, changed: { [weak self] _ in
+      self?.readFills()
+      self?.update(animated: false)
+    })
+    readFills()
+  }
+
+  /// The accent and the frame's medium highlight, as dynamic colours (each resolves in the view's appearance).
+  private func readFills() {
+    fills = (app.palette.accent, app.palette.background.highlighted(.medium))
   }
 
   @available(*, unavailable)
@@ -48,7 +61,7 @@ final class TwinSplitHandle: NSView {
     let active = hovering || dragStart != nil
     let appearance = effectiveAppearance
     let spring = animated ? AnimationPolicy.app(.interactiveSpring()) : nil
-    TwinLayerMotion.replace(pill, "fillColor", to: (active ? app.palette.accent : app.palette.background.highlighted(.medium)).cgColor(in: appearance),
+    TwinLayerMotion.replace(pill, "fillColor", to: (active ? fills.accent : fills.rest).cgColor(in: appearance),
                             animation: spring)
     TwinLayerMotion.replace(pill, "transform.scale.y", to: active ? 1.15 : 0.99, animation: spring)
     // The drag's own change isn't animated (only the hover is, `animationWrapper(_:value: hovering)`).

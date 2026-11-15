@@ -18,6 +18,14 @@ final class TwinBrowserHost: NSView {
   var cornerRadius: CGFloat = 0 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   /// Behind a Peek: the page cut back by this on every side.
   var cutBack: CGFloat = 0 { didSet { if cutBack != oldValue { needsLayout = true } } }
+  /// Whether it shows the page (not closing, and this host owns it), and the page's browser's generation (a new browser
+  /// is shown again): read outside layout (port rule 1).
+  private var shown = Shown(showsPage: false, browserGeneration: 0)
+
+  private struct Shown: Equatable {
+    var showsPage: Bool
+    var browserGeneration: Int
+  }
 
   init(app: AppState, tab: BrowserTab, role: Role) {
     self.app = app
@@ -26,13 +34,16 @@ final class TwinBrowserHost: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     addSubview(container)
-    observation = TwinObservation(read: { [weak self] in
+    observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in
       guard let self else { return }
-      _ = self.tab.liveState.pendingDeletion
-      _ = self.tab.liveState.miniWindowID
-      _ = self.tab.liveState.inFullscreenWindow
-      _ = self.tab.liveState.browserGeneration
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+      self.shown = self.readShown()
+      self.needsLayout = true
+    })
+    shown = readShown()
+  }
+
+  private func readShown() -> Shown {
+    Shown(showsPage: !tab.liveState.pendingDeletion && owns, browserGeneration: tab.liveState.browserGeneration)
   }
 
   @available(*, unavailable)
@@ -58,7 +69,7 @@ final class TwinBrowserHost: NSView {
     let frame = CGRect(origin: .zero, size: bounds.size)
     container.layer?.cornerRadius = cornerRadius
     container.cutBack(by: cutBack, cornerRadius: cornerRadius)
-    guard !tab.liveState.pendingDeletion, owns else {
+    guard shown.showsPage else {
       container.show(nil, frame: frame)
       return
     }
@@ -100,6 +111,8 @@ final class TwinHTMLFullscreenRoot: NSView {
   private let trouble: TwinPageTroubleOverlay
   private var observation: TwinObservation?
   private weak var hostWindow: NSWindow?
+  /// The page is on its way out (read outside layout: port rule 1).
+  private var isEnding = false
 
   init(app: AppState, tab: BrowserTab, state: HTMLFullscreenWindowState, window: NSWindow) {
     self.app = app
@@ -113,12 +126,13 @@ final class TwinHTMLFullscreenRoot: NSView {
     layer?.backgroundColor = NSColor.black.cgColor
     addSubview(host)
     setAccessibilityIdentifier("htmlFullscreen")
-    appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.state.isEnding
       _ = self.tab.titleForWindow
       _ = self.tab.liveState.trouble
+      // `.preferredColorScheme(palette.resolvedColorScheme)`: a theme change while it's up is followed.
+      _ = self.app.palette.resolvedColorScheme
     }, changed: { [weak self] _ in self?.update() })
     update()
   }
@@ -130,20 +144,23 @@ final class TwinHTMLFullscreenRoot: NSView {
 
   private func update() {
     hostWindow?.title = tab.titleForWindow
+    appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
+    isEnding = state.isEnding
     needsLayout = true
   }
 
   override func layout() {
     super.layout()
-    host.isHidden = state.isEnding
-    if state.isEnding {
+    // Stored state only (`isEnding`).
+    host.isHidden = isEnding
+    if isEnding {
       if host.superview != nil { host.removeFromSuperview() }
     } else {
       if host.superview == nil { addSubview(host) }
       host.frame = bounds
     }
     // `if !state.isEnding { … PageTroubleOverlay }`.
-    if state.isEnding {
+    if isEnding {
       trouble.removeFromSuperview()
     } else {
       if trouble.superview == nil { addSubview(trouble, positioned: .above, relativeTo: host) }
@@ -168,6 +185,8 @@ final class TwinQuickSearchPanelView: NSView {
   private var observation: TwinObservation?
   private var wasShown = false
   private var reported: CGSize?
+  /// The bar's modal, read outside layout (port rule 1).
+  private var shownModal: Modal?
 
   init(system: CommandSystem, app: AppState, maxHeight: CGFloat, resized: @escaping @MainActor (CGSize) -> Void,
        closed: @escaping @MainActor () -> Void) {
@@ -197,6 +216,7 @@ final class TwinQuickSearchPanelView: NSView {
     // The panel follows the palette while the bar stays open.
     appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
     let modals = system.env.modals
+    shownModal = modals.modal
     if let modal = modals.modal, modal.isQuickSearch, case .lazySearch(let request) = modal {
       wasShown = true
       if barModalID != modals.modalID {
@@ -223,7 +243,7 @@ final class TwinQuickSearchPanelView: NSView {
   override func layout() {
     super.layout()
     barShadow.frame = bounds
-    guard let bar, let modal = system.env.modals.modal else {
+    guard let bar, let modal = shownModal else {
       barShadow.isHidden = true
       return
     }

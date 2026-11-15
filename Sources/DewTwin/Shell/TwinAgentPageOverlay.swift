@@ -1,6 +1,57 @@
 import AppKit
 import DewCore
 
+/// What a page's agent parts show of the agents' state (marks, questions, pauses, title gaps), read in an observation
+/// (outside layout) and compared as a whole: `place` (the root's layout pass) and `layout()` read only this.
+struct TwinAgentPageMarks: Equatable {
+  var mark: AgentPresence.PageMark?
+  var questionID: UUID?
+  var questionIsNotice = false
+  var paused = false
+  var titleGap: ClosedRange<CGFloat>?
+
+  init() {}
+
+  @MainActor init(_ tabID: UUID) {
+    let presence = AgentPresence.shared
+    mark = presence.marks[tabID]
+    let question = presence.questions[tabID]
+    questionID = question?.id
+    questionIsNotice = question?.isNotice == true
+    paused = presence.pauses[tabID] != nil
+    // Only with an agent's mark or Dew Agent's notice on the page, as today's (PaneCards' `agentLabelOnEdge`): the room is
+    // only asked for then, and the title's gap moves with every focus flip and title change, which re-ran both
+    // observations for nothing.
+    if mark != nil || questionIsNotice { titleGap = presence.titleGaps[tabID] }
+  }
+
+  /// The marker: not beside a question (the page is the person's then), beside a notice.
+  var shownMark: AgentPresence.PageMark? { questionID == nil || questionIsNotice ? mark : nil }
+
+  /// `AgentEdgeLabel.room` from what was read.
+  @MainActor func room(for tabID: UUID, card: CGRect, band: CGFloat) -> ClosedRange<CGFloat>? {
+    AgentEdgeLabel.room(for: tabID, card: card, band: band, paused: paused, titleGap: titleGap)
+  }
+}
+
+/// The palette's colours the agent's parts draw with, read in an observation (outside layout).
+struct TwinAgentLook: Equatable {
+  var accent: NSColor = .controlAccentColor
+  var background: NSColor = .windowBackgroundColor
+  var dark = false
+
+  init() {}
+
+  @MainActor init(_ palette: Palette) {
+    accent = palette.accent
+    background = palette.background
+    dark = palette.resolvedColorScheme == .dark
+  }
+
+  /// `onAgentGlass`: the parts are drawn in the palette's appearance.
+  @MainActor var appearance: NSAppearance? { NSAppearance(named: dark ? .darkAqua : .aqua) }
+}
+
 /// What a page shows of the agent driving it (Content/Feedback/AgentPageOverlay.swift's `AgentPageOverlay`, in AppKit),
 /// over the page in its card: the marker label at the page's top left where the card's edge has no room for it
 /// (`AgentEdgeLabel.room`), Dew Agent's notice beside it, and a question's banner, at the page's top or off a corner of the
@@ -25,12 +76,32 @@ final class TwinAgentPageOverlay: NSView {
   /// The page view's frame here.
   var contentFrame: CGRect = .zero { didSet { if contentFrame != oldValue { needsLayout = true } } }
 
+  /// What it shows, read in its observation (port rule 1: `place` runs in the root's layout pass and `layout()` after it,
+  /// and both read only this).
+  struct Shown: Equatable {
+    var marks = TwinAgentPageMarks()
+    var markersHidden = 0
+    /// The question marks a place on the page (`pointedQuestions`), and that place once the page said where it is.
+    var questionPointed = false
+    var questionPointing: AgentPresence.PointingBook.Entry?
+    var look = TwinAgentLook()
+  }
+
+  private var shown = Shown()
+  /// The page's question (not comparable: `shown.marks.questionID` says when it's another).
+  private var question: AgentPresence.Question?
+
   init(app: AppState, tab: BrowserTab) {
     self.app = app
     self.tab = tab
     super.init(frame: .zero)
     wantsLayer = true
-    observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in self?.refresh(animated: true) })
+    observation = TwinObservation(value: { [weak self] in self?.read() ?? Shown() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.take()
+      self.refresh(animated: true)
+    })
+    take()
     refresh(animated: false)
   }
 
@@ -51,21 +122,24 @@ final class TwinAgentPageOverlay: NSView {
     super.removeFromSuperview()
   }
 
-  private var presence: AgentPresence { AgentPresence.shared }
-
-  private func readState() {
-    _ = presence.marks[tab.id]
-    _ = presence.questions[tab.id]?.id
-    _ = presence.pauses[tab.id]
-    _ = presence.markersHidden
-    _ = presence.titleGaps[tab.id]
-    _ = presence.pointedQuestions
-    _ = presence.pointings(on: tab.id).count
-    _ = app.palette.accent
-    _ = app.palette.background
+  private func read() -> Shown {
+    let presence = AgentPresence.shared
+    var s = Shown()
+    s.marks = TwinAgentPageMarks(tab.id)
+    s.markersHidden = presence.markersHidden
+    if let id = s.marks.questionID { s.questionPointed = presence.pointedQuestions.contains(id) }
+    s.questionPointing = AgentQuestionPlace.pointing(on: tab.id)
+    s.look = TwinAgentLook(app.palette)
+    return s
   }
 
-  /// The card's place in the root and its band (the label is on the card's edge when that has room).
+  private func take() {
+    shown = read()
+    question = AgentPresence.shared.questions[tab.id]
+  }
+
+  /// The card's place in the root and its band (the label is on the card's edge when that has room). In the root's layout
+  /// pass: reads only what's stored.
   func place(card: CGRect, band: CGFloat) {
     guard card != self.card || band != self.band else { return }
     self.card = card
@@ -75,24 +149,25 @@ final class TwinAgentPageOverlay: NSView {
 
   /// PaneCards' `agentLabelOnEdge`.
   private var labelOnEdge: Bool {
-    guard presence.marks[tab.id] != nil || presence.questions[tab.id]?.isNotice == true else { return false }
-    return AgentEdgeLabel.room(for: tab.id, card: card, band: band) != nil
+    guard shown.marks.mark != nil || shown.marks.questionIsNotice else { return false }
+    return shown.marks.room(for: tab.id, card: card, band: band) != nil
   }
 
+  /// Shows what's stored (`shown`, `question`): from its observation, and from `place` in the root's layout pass.
   private func refresh(animated: Bool) {
-    let mark = presence.marks[tab.id]
-    let question = presence.questions[tab.id]
+    let marks = shown.marks
+    let look = shown.look
     let noticeQuestion = question.flatMap { $0.isNotice ? $0 : nil }
     let onEdge = labelOnEdge
     let motion = animated ? AnimationPolicy.app(.easeOut(duration: 0.2)) : nil
-    appearance = TwinAgentGlass.appearance(app)
+    appearance = look.appearance
     // The marker: not beside a question (the page is the person's then), beside a notice.
-    if let mark, question == nil || noticeQuestion != nil, presence.markersHidden == 0, !onEdge {
-      let colour = TwinAgentColour.of(mark.key, mark.colour, else: app.palette.accent)
+    if let mark = marks.shownMark, shown.markersHidden == 0, !onEdge {
+      let colour = TwinAgentColour.of(mark.key, mark.colour, else: look.accent)
       if let marker {
-        marker.update(mark: mark, colour: colour)
+        marker.update(mark: mark, colour: colour, paused: marks.paused, look: look)
       } else {
-        let view = TwinAgentMarkerLabel(app: app, tab: tab, mark: mark, colour: colour)
+        let view = TwinAgentMarkerLabel(app: app, tabID: tab.id, mark: mark, colour: colour, paused: marks.paused, look: look)
         E2EViewFramesTwin.tag(view, "agent.marker.page.\(tab.id.uuidString)")
         addSubview(view)
         marker = view
@@ -107,8 +182,16 @@ final class TwinAgentPageOverlay: NSView {
     if let noticeQuestion, !onEdge {
       if notice?.question.id != noticeQuestion.id {
         if let old = notice { fadeOut(old, motion: motion, dy: -4) }
-        // Dew Agent's, made by Dew's own build (`ShellExtras.agentNotice`); none without it.
-        notice = nil
+        // Dew Agent's, made by Dew's own build (`ShellExtras.agentNotice`).
+        if let view = AppExtras.shell?.agentNotice(app: app, question: noticeQuestion, dense: false, look: look) {
+          addSubview(view)
+          notice = view
+          fadeIn(view, motion: motion, dy: -4)
+        } else {
+          notice = nil
+        }
+      } else {
+        notice?.look = look
       }
     } else if let old = notice {
       notice = nil
@@ -122,6 +205,8 @@ final class TwinAgentPageOverlay: NSView {
         // Answered: what was typed for it goes.
         replies = replies.filter { $0.key == question.id }
         makeBanner(question, motion: motion)
+      } else {
+        banner?.look = look
       }
     } else if let old = banner {
       banner = nil
@@ -135,7 +220,7 @@ final class TwinAgentPageOverlay: NSView {
 
   private func makeBanner(_ question: AgentPresence.Question, motion: Animation?) {
     let id = question.id
-    let view = TwinAgentQuestionBanner(app: app, question: question, reply: replies[id] ?? "") { [weak self] text in
+    let view = TwinAgentQuestionBanner(app: app, question: question, reply: replies[id] ?? "", look: shown.look) { [weak self] text in
       self?.replies[id] = text
     }
     addSubview(view)
@@ -193,16 +278,15 @@ final class TwinAgentPageOverlay: NSView {
 
   private func layoutBanner() {
     guard let banner else { return }
-    let question = banner.question
     // By the place it marks, off a corner, `AgentQuestionPlace.width` wide; else at the top, 16 pt in, at most 440.
     let pointedSize = banner.fittingSize(width: AgentQuestionPlace.width)
-    if let place = AgentQuestionPlace.frame(question, tab: tab.id, banner: pointedSize, contentFrame: contentFrame) {
+    if let place = AgentQuestionPlace.frame(pointing: shown.questionPointing, banner: pointedSize, contentFrame: contentFrame) {
       banner.pointsOut = true
       banner.frame = CGRect(x: place.midX - pointedSize.width / 2, y: place.midY - pointedSize.height / 2,
                             width: pointedSize.width, height: pointedSize.height)
       bannerPointed = true
     } else {
-      banner.pointsOut = presence.pointedQuestions.contains(question.id)
+      banner.pointsOut = shown.questionPointed
       let width = min(440, max(0, bounds.width - 32))
       let size = banner.fittingSize(width: width)
       banner.frame = CGRect(x: (bounds.width - size.width) / 2, y: topInset + 12, width: size.width, height: size.height)
@@ -211,16 +295,51 @@ final class TwinAgentPageOverlay: NSView {
     report("question", banner.frame)
   }
 
-  /// `keepsAgentDrawingClear`: where Dew's own things over the page are, for what agents draw there.
+  // MARK: Keeping agents' drawing clear
+
+  /// `keepsAgentDrawingClear`: where Dew's own things over the page are, for what agents draw there. Reported from layout
+  /// and written to the agents' state just after it (`publishKeepClear`): a write in a layout pass reads what it writes,
+  /// and the observations it wakes would wait for the next turn.
   private func report(_ name: String, _ frame: CGRect) {
-    if presence.keepClear[tab.id]?[name] != frame { presence.keepClear[tab.id, default: [:]][name] = frame }
-    presence.keepClearOwners[tab.id, default: [:]][name] = ownerToken
+    if published[name] == frame { pending.removeValue(forKey: name) } else { pending.updateValue(frame, forKey: name) }
+    publishKeepClear()
   }
 
   private func clearKeepClear(_ name: String) {
-    guard presence.keepClearOwners[tab.id]?[name] == ownerToken else { return }
-    presence.keepClear[tab.id]?[name] = nil
-    presence.keepClearOwners[tab.id]?[name] = nil
+    if published[name] == nil { pending.removeValue(forKey: name) } else { pending.updateValue(nil, forKey: name) }
+    publishKeepClear()
+  }
+
+  /// What it last wrote to `AgentPresence.keepClear`, and what it's still to write (nil: take its place back).
+  private var published: [String: CGRect] = [:]
+  private var pending: [String: CGRect?] = [:]
+  private var publishQueued = false
+
+  private func publishKeepClear() {
+    guard !pending.isEmpty, !publishQueued else { return }
+    publishQueued = true
+    // Holds the overlay for that turn: one that left its card still takes its places back.
+    DispatchQueue.main.async { [self] in
+      MainActor.assumeIsolated {
+        publishQueued = false
+        let presence = AgentPresence.shared
+        let tabID = tab.id
+        for (name, frame) in pending {
+          if let frame {
+            if presence.keepClear[tabID]?[name] != frame { presence.keepClear[tabID, default: [:]][name] = frame }
+            presence.keepClearOwners[tabID, default: [:]][name] = ownerToken
+            published[name] = frame
+          } else {
+            if presence.keepClearOwners[tabID]?[name] == ownerToken {
+              presence.keepClear[tabID]?[name] = nil
+              presence.keepClearOwners[tabID]?[name] = nil
+            }
+            published[name] = nil
+          }
+        }
+        pending = [:]
+      }
+    }
   }
 
   private let ownerToken = UUID()
@@ -235,11 +354,34 @@ final class TwinAgentEdgeLabels: NSView {
   private var observation: TwinObservation?
   private var cards: (main: CGRect, side: CGRect?, band: CGFloat) = (.zero, nil, 0)
 
+  /// What the labels show, read in its observation: `place` (the root's layout pass) reads only this (port rule 1).
+  struct Shown: Equatable {
+    var main: Page?
+    var side: Page?
+    var markersHidden = 0
+    var peek = false
+    var look = TwinAgentLook()
+  }
+
+  struct Page: Equatable {
+    var tab: UUID
+    var marks: TwinAgentPageMarks
+  }
+
+  private var shown = Shown()
+  /// The pages' questions, by page (not comparable: `Page.marks.questionID` says when one is another).
+  private var questions: [UUID: AgentPresence.Question] = [:]
+
   init(app: AppState) {
     self.app = app
     super.init(frame: .zero)
     wantsLayer = true
-    observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in self?.refresh() })
+    observation = TwinObservation(value: { [weak self] in self?.read() ?? Shown() }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.take()
+      self.refresh()
+    })
+    take()
   }
 
   @available(*, unavailable)
@@ -252,20 +394,25 @@ final class TwinAgentEdgeLabels: NSView {
     return hit === self ? nil : hit
   }
 
-  private func readState() {
-    let presence = AgentPresence.shared
-    for tab in [app.displayedPrimaryTab, app.displayedSecondaryTab].compactMap({ $0 }) {
-      _ = presence.marks[tab.id]
-      _ = presence.questions[tab.id]?.id
-      _ = presence.pauses[tab.id]
-      _ = presence.titleGaps[tab.id]
-    }
-    _ = presence.markersHidden
-    _ = ModalLayerTwin.peekShown(app)
-    _ = app.palette.accent
+  private func read() -> Shown {
+    var s = Shown()
+    s.main = app.displayedPrimaryTab.map { Page(tab: $0.id, marks: TwinAgentPageMarks($0.id)) }
+    s.side = app.displayedSecondaryTab.map { Page(tab: $0.id, marks: TwinAgentPageMarks($0.id)) }
+    s.markersHidden = AgentPresence.shared.markersHidden
+    s.peek = ModalLayerTwin.peekShown(app)
+    s.look = TwinAgentLook(app.palette)
+    return s
   }
 
-  /// The cards (the shell's geometry, window coordinates) and the toolbar band.
+  private func take() {
+    shown = read()
+    let presence = AgentPresence.shared
+    questions = [:]
+    for page in [shown.main, shown.side].compactMap({ $0 }) { questions[page.tab] = presence.questions[page.tab] }
+  }
+
+  /// The cards (the shell's geometry, window coordinates) and the toolbar band. In the root's layout pass: reads only
+  /// what's stored.
   func place(main: CGRect, side: CGRect?, band: CGFloat) {
     guard cards.main != main || cards.side != side || cards.band != band else { return }
     cards = (main, side, band)
@@ -275,10 +422,10 @@ final class TwinAgentEdgeLabels: NSView {
   private func refresh() {
     let old = parts
     parts = []
-    appearance = TwinAgentGlass.appearance(app)
-    if !ModalLayerTwin.peekShown(app) {
-      add(app.displayedPrimaryTab, card: cards.main, old: old)
-      if let side = cards.side { add(app.displayedSecondaryTab, card: side, old: old) }
+    appearance = shown.look.appearance
+    if !shown.peek {
+      add(shown.main, card: cards.main, old: old)
+      if let side = cards.side { add(shown.side, card: side, old: old) }
     }
     // Gone ones fade out.
     let kept = Set(parts.flatMap { [$0.marker as NSView?, $0.notice as NSView?] }.compactMap { $0.map(ObjectIdentifier.init) })
@@ -287,26 +434,28 @@ final class TwinAgentEdgeLabels: NSView {
     }
   }
 
-  private func add(_ tab: BrowserTab?, card: CGRect, old: [(tab: UUID, marker: TwinAgentMarkerLabel?, notice: (any AgentQuestionNoticeView)?, frame: CGRect)]) {
-    let presence = AgentPresence.shared
-    guard let tab, presence.markersHidden == 0 else { return }
-    let noticeQuestion = presence.questions[tab.id].flatMap { $0.isNotice ? $0 : nil }
-    let mark = presence.questions[tab.id] == nil || noticeQuestion != nil ? presence.marks[tab.id] : nil
-    guard mark != nil || noticeQuestion != nil, let room = AgentEdgeLabel.room(for: tab.id, card: card, band: cards.band) else { return }
-    let previous = old.first { $0.tab == tab.id }
+  private func add(_ page: Page?, card: CGRect, old: [(tab: UUID, marker: TwinAgentMarkerLabel?, notice: (any AgentQuestionNoticeView)?, frame: CGRect)]) {
+    guard let page, shown.markersHidden == 0 else { return }
+    let tabID = page.tab
+    let marks = page.marks
+    let look = shown.look
+    let noticeQuestion = marks.questionIsNotice ? questions[tabID] : nil
+    let mark = marks.shownMark
+    guard mark != nil || noticeQuestion != nil, let room = marks.room(for: tabID, card: card, band: cards.band) else { return }
+    let previous = old.first { $0.tab == tabID }
     let roomWidth = room.upperBound - room.lowerBound
     var x = room.lowerBound
     let y = AgentEdgeLabel.top(of: card)
     var marker: TwinAgentMarkerLabel?
     if let mark {
-      let colour = TwinAgentColour.of(mark.key, mark.colour, else: app.palette.accent)
+      let colour = TwinAgentColour.of(mark.key, mark.colour, else: look.accent)
       let view = previous?.marker ?? {
-        let view = TwinAgentMarkerLabel(app: app, tab: tab, mark: mark, colour: colour, dense: true)
+        let view = TwinAgentMarkerLabel(app: app, tabID: tabID, mark: mark, colour: colour, paused: marks.paused, look: look, dense: true)
         addSubview(view)
         fade(view, in: true)
         return view
       }()
-      view.update(mark: mark, colour: colour)
+      view.update(mark: mark, colour: colour, paused: marks.paused, look: look)
       // `ViewThatFits`: the name (not beside a notice), then the dot and Stop with Paused, then without it.
       let tries: [(showsName: Bool, showsPaused: Bool)] = (noticeQuestion == nil ? [(true, true)] : []) + [(false, true), (false, false)]
       for (i, t) in tries.enumerated() {
@@ -316,7 +465,7 @@ final class TwinAgentEdgeLabels: NSView {
       }
       let width = min(view.fittingSize.width, roomWidth)
       view.frame = CGRect(x: x, y: y, width: width, height: AgentEdgeLabel.height)
-      E2EViewFramesTwin.tag(view, "agent.marker.edge.\(tab.id.uuidString)")
+      E2EViewFramesTwin.tag(view, "agent.marker.edge.\(tabID.uuidString)")
       x += width + 6
       marker = view
     }
@@ -325,16 +474,21 @@ final class TwinAgentEdgeLabels: NSView {
       let view: any AgentQuestionNoticeView
       if let kept = previous?.notice, kept.question.id == noticeQuestion.id {
         view = kept
+        view.look = look
+      } else if let made = AppExtras.shell?.agentNotice(app: app, question: noticeQuestion, dense: true, look: look) {
+        // Dew Agent's, made by Dew's own build (`ShellExtras.agentNotice`).
+        view = made
+        addSubview(view)
+        fade(view, in: true)
       } else {
-        // Dew Agent's, made by Dew's own build (`ShellExtras.agentNotice`); none without it.
-        parts.append((tab.id, marker, nil, card))
+        parts.append((tabID, marker, nil, card))
         return
       }
       let size = view.fittingSize(maxWidth: max(0, room.upperBound - x))
       view.frame = CGRect(x: x, y: y, width: size.width, height: size.height)
       notice = view
     }
-    parts.append((tab.id, marker, notice, card))
+    parts.append((tabID, marker, notice, card))
   }
 
   private func fade(_ view: NSView, in: Bool) {
@@ -387,7 +541,8 @@ final class TwinAgentGlass: NSView {
   private let fill = NSView()
   private let tint = TwinStillLayer()
   private let emboss = TwinEmboss()
-  /// Its palette's background (a Magic page's colours): laid out again, the parent setting the same `colour`.
+  /// Its palette's background (a Magic page's colours), read in its observation: `layout()` reads only this.
+  private var background: NSColor
   private var observation: TwinObservation?
 
   /// A colour equal across appearances (a dynamic one) resolves again in the new one: its setter compares first.
@@ -396,15 +551,12 @@ final class TwinAgentGlass: NSView {
     needsLayout = true
   }
 
-  static func appearance(_ app: AppState) -> NSAppearance? {
-    NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
-  }
-
   convenience init(app: AppState) { self.init(palette: app.palette) }
 
   init(palette: Palette, still: Bool = false) {
     self.palette = palette
     self.still = still
+    background = palette.background
     super.init(frame: .zero)
     wantsLayer = true
     fill.wantsLayer = true
@@ -423,7 +575,11 @@ final class TwinAgentGlass: NSView {
     tint.zPosition = 4
     layer?.insertSublayer(emboss.shadow, at: 0)
     layer?.addSublayer(emboss.light)
-    observation = TwinObservation(value: { [weak self] in self?.palette.background }, changed: { [weak self] _ in self?.needsLayout = true })
+    observation = TwinObservation(value: { [weak self] in self?.palette.background }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.background = self.palette.background
+      self.needsLayout = true
+    })
   }
 
   @available(*, unavailable)
@@ -436,7 +592,7 @@ final class TwinAgentGlass: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
-    let background = palette.background.cgColor(in: appearance)
+    let background = background.cgColor(in: appearance)
     if #available(macOS 26, *), let glass = glass as? NSGlassEffectView {
       glass.frame = bounds
       glass.cornerRadius = cornerRadius
@@ -505,9 +661,12 @@ final class TwinAgentWordButton: NSView {
 @MainActor
 final class TwinAgentMarkerLabel: NSView {
   private let app: AppState
-  let tab: BrowserTab
+  let tabID: UUID
   private(set) var mark: AgentPresence.PageMark
   private var colour: NSColor
+  /// The page is paused (the person has it) and the palette's look, from its overlay's observation.
+  private var paused: Bool
+  private var look: TwinAgentLook
   let dense: Bool
   var showsName = true { didSet { if showsName != oldValue { needsLayout = true } } }
   var showsPaused = true { didSet { if showsPaused != oldValue { needsLayout = true } } }
@@ -519,14 +678,16 @@ final class TwinAgentMarkerLabel: NSView {
   private let stop: TwinAgentWordButton
   private let resume: TwinAgentWordButton
 
-  private var paused: Bool { AgentPresence.shared.pauses[tab.id] != nil }
   private var fontSize: CGFloat { dense ? 11 : 11.5 }
 
-  init(app: AppState, tab: BrowserTab, mark: AgentPresence.PageMark, colour: NSColor, dense: Bool = false) {
+  init(app: AppState, tabID: UUID, mark: AgentPresence.PageMark, colour: NSColor, paused: Bool, look: TwinAgentLook,
+       dense: Bool = false) {
     self.app = app
-    self.tab = tab
+    self.tabID = tabID
     self.mark = mark
     self.colour = colour
+    self.paused = paused
+    self.look = look
     self.dense = dense
     glass = TwinAgentGlass(app: app)
     let size: CGFloat = dense ? 11 : 11.5
@@ -553,15 +714,16 @@ final class TwinAgentMarkerLabel: NSView {
     }
     stop.action = { [weak self] in if let self { AgentPresence.shared.stop(self.mark.key) } }
     stop.setAccessibilityIdentifier("agent.marker.stop")
-    E2EViewFramesTwin.tag(stop, "agent.marker.stop.\(tab.id.uuidString)")
-    resume.action = { [weak self] in if let self { AgentPresence.shared.resumePage(self.tab.id) } }
+    E2EViewFramesTwin.tag(stop, "agent.marker.stop.\(tabID.uuidString)")
+    resume.action = { [weak self] in if let self { AgentPresence.shared.resumePage(self.tabID) } }
     resume.setAccessibilityIdentifier("agent.marker.resume")
-    E2EViewFramesTwin.tag(resume, "agent.marker.resume.\(tab.id.uuidString)")
+    E2EViewFramesTwin.tag(resume, "agent.marker.resume.\(tabID.uuidString)")
     addSubview(stop)
     addSubview(resume)
     setAccessibilityIdentifier("agent.marker")
-    E2EViewFramesTwin.tag(self, "agent.marker.\(tab.id.uuidString)")
-    update(mark: mark, colour: colour)
+    E2EViewFramesTwin.tag(self, "agent.marker.\(tabID.uuidString)")
+    name.stringValue = mark.label
+    resume.label.textColor = colour
   }
 
   @available(*, unavailable)
@@ -575,10 +737,13 @@ final class TwinAgentMarkerLabel: NSView {
     return hit === stop || hit === resume || hit?.isDescendant(of: stop) == true || hit?.isDescendant(of: resume) == true ? hit : nil
   }
 
-  func update(mark: AgentPresence.PageMark, colour: NSColor) {
+  func update(mark: AgentPresence.PageMark, colour: NSColor, paused: Bool, look: TwinAgentLook) {
+    guard mark != self.mark || colour != self.colour || paused != self.paused || look != self.look else { return }
     self.mark = mark
     self.colour = colour
-    name.stringValue = mark.label
+    self.paused = paused
+    self.look = look
+    if name.stringValue != mark.label { name.stringValue = mark.label }
     resume.label.textColor = colour
     needsLayout = true
   }
@@ -609,7 +774,7 @@ final class TwinAgentMarkerLabel: NSView {
 
   override func layout() {
     super.layout()
-    appearance = TwinAgentGlass.appearance(app)
+    appearance = look.appearance
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     glass.colour = colour
@@ -670,18 +835,22 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
   private var buttons: [TwinAgentBannerButton] = []
   private var keyMonitor: Any?
   private let replied: (String) -> Void
+  /// The palette's look, from its overlay's observation: `layout()` reads only this.
+  var look: TwinAgentLook { didSet { if look != oldValue { needsLayout = true } } }
   static let messageMaxHeight: CGFloat = 240
   private static let messageFont = NSFont.systemFont(ofSize: 15, weight: .semibold)
 
-  private var colour: NSColor { TwinAgentColour.of(question.key, question.colour, else: app.palette.accent) }
+  private var colour: NSColor { TwinAgentColour.of(question.key, question.colour, else: look.accent) }
   private var ink: NSColor {
     if DewCaller.isDewAgent(question.key) { return .white }
-    return question.colour.map(TwinAgentColour.ink) ?? app.palette.background
+    return question.colour.map(TwinAgentColour.ink) ?? look.background
   }
 
-  init(app: AppState, question: AgentPresence.Question, reply text: String, replied: @escaping (String) -> Void) {
+  init(app: AppState, question: AgentPresence.Question, reply text: String, look: TwinAgentLook,
+       replied: @escaping (String) -> Void) {
     self.app = app
     self.question = question
+    self.look = look
     self.replied = replied
     glass = TwinAgentGlass(app: app)
     reply = question.allowsReply ? NSTextField(string: text) : nil
@@ -802,7 +971,7 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
 
   override func layout() {
     super.layout()
-    appearance = TwinAgentGlass.appearance(app)
+    appearance = look.appearance
     let appearance = effectiveAppearance
     let scale = window?.backingScaleFactor ?? 2
     glass.colour = colour

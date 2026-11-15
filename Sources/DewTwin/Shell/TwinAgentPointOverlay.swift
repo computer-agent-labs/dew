@@ -16,6 +16,16 @@ final class TwinAgentPointOverlay: NSView {
   /// The page view's top left in the card, where Dew's own things over the page are measured (`keepClear`).
   var origin: CGPoint = .zero { didSet { if origin != oldValue { refresh() } } }
 
+  /// What it draws, read in its observation and compared as a whole: `refresh` (from `origin` and `layout()`, in the root's
+  /// and the card's layout passes) reads only this (port rule 1).
+  struct Shown: Equatable {
+    var entries: [AgentPresence.PointingBook.Entry] = []
+    var keepClear: [String: CGRect] = [:]
+    var look = TwinAgentLook()
+  }
+
+  private var shown = Shown()
+
   init(app: AppState, tab: BrowserTab) {
     self.app = app
     self.tab = tab
@@ -24,15 +34,12 @@ final class TwinAgentPointOverlay: NSView {
     layer?.masksToBounds = true
     setAccessibilityElement(false)
     E2EViewFramesTwin.tag(self, "agent.point.\(tab.id.uuidString)")
-    observation = TwinObservation(read: { [weak self] in
+    observation = TwinObservation(value: { [weak self] in self?.read() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
-      let presence = AgentPresence.shared
-      _ = presence.markersHidden
-      _ = presence.pointings(on: self.tab.id)
-      _ = presence.keepClear[self.tab.id]
-      _ = self.app.palette.accent
-      _ = self.app.palette.background
-    }, changed: { [weak self] _ in self?.refresh() })
+      self.shown = self.read()
+      self.refresh()
+    })
+    shown = read()
   }
 
   @available(*, unavailable)
@@ -46,6 +53,16 @@ final class TwinAgentPointOverlay: NSView {
     super.removeFromSuperview()
   }
 
+  /// The page's pointings (none while markers are hidden), where Dew's own things are over it, and the palette's look.
+  private func read() -> Shown {
+    let presence = AgentPresence.shared
+    var s = Shown()
+    s.entries = presence.markersHidden == 0 ? presence.pointings(on: tab.id).filter { !$0.item.pending } : []
+    s.keepClear = presence.keepClear[tab.id] ?? [:]
+    s.look = TwinAgentLook(app.palette)
+    return s
+  }
+
   private var lastSize: CGSize = .zero
 
   override func layout() {
@@ -57,11 +74,11 @@ final class TwinAgentPointOverlay: NSView {
 
   private func refresh() {
     lastSize = bounds.size
-    let presence = AgentPresence.shared
     let size = bounds.size
-    appearance = TwinAgentGlass.appearance(app)
-    let entries = presence.markersHidden == 0 ? presence.pointings(on: tab.id).filter { !$0.item.pending } : []
-    let clear = (presence.keepClear[tab.id] ?? [:]).mapValues { $0.offsetBy(dx: -origin.x, dy: -origin.y) }
+    let look = shown.look
+    appearance = look.appearance
+    let entries = shown.entries
+    let clear = shown.keepClear.mapValues { $0.offsetBy(dx: -origin.x, dy: -origin.y) }
     let along = TwinAgentPointPlaces.edgeSigns(entries, viewSize: size)
     let boxes = entries.compactMap { entry -> (id: String, box: CGRect)? in
       entry.item.rect.map { (entry.id, AgentPointingLayout.box(AgentCursorGeometry.viewRect($0, facts: entry.item.facts, viewWidth: size.width))) }
@@ -70,7 +87,7 @@ final class TwinAgentPointOverlay: NSView {
     var seen = Set<String>()
     for entry in entries {
       seen.insert(entry.id)
-      let colour = TwinAgentColour.of(entry.key, entry.item.colour, else: app.palette.accent)
+      let colour = TwinAgentColour.of(entry.key, entry.item.colour, else: look.accent)
       let fresh = views[entry.id]?.serial != entry.serial
       if fresh {
         views[entry.id]?.removeFromSuperview()

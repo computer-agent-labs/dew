@@ -17,6 +17,9 @@ final class TwinErrorPage: NSView {
   private let text = TwinWrapLabel(wrappingLabelWithString: "")
   private let button: TwinContentNavigationButton
   private var content: ErrorPageContent?
+  /// The palette's background, read in its observation: `layout()` reads only this (port rule 1).
+  private var background: NSColor
+  private var observation: TwinObservation?
   var topInset: CGFloat = 0 { didSet { if topInset != oldValue { needsLayout = true } } }
 
   init(app: AppState, tab: BrowserTab, error: LoadError) {
@@ -25,8 +28,14 @@ final class TwinErrorPage: NSView {
     self.error = error
     content = ErrorPageContent.make(code: error.code, url: error.failedURL ?? tab.url, canGoBack: app.runtime.canGoBack(tab), seed: seed)
     button = TwinContentNavigationButton(app: app, title: content?.action.rawValue ?? "", style: tab.displayInSideView ? .mainAlt : .main)
+    background = app.palette.background
     super.init(frame: .zero)
     wantsLayer = true
+    observation = TwinObservation(value: { [weak app] in app?.palette.background }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.background = self.app.palette.background
+      self.needsLayout = true
+    })
     column.wantsLayer = true
     addSubview(column)
     emoji.font = .systemFont(ofSize: 50, weight: .bold)
@@ -79,7 +88,7 @@ final class TwinErrorPage: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
+    layer?.backgroundColor = background.cgColor(in: appearance)
     guard let content else { column.isHidden = true; return }
     column.isHidden = false
     emoji.stringValue = content.icon

@@ -22,17 +22,25 @@ enum AgentEdgeLabel {
   /// The part of the card's top edge (window x) the label may use, or nil: no title row (`band` 0) or no frame above the
   /// card. The title row's empty part when it has room for the dot and Stop, else the edge's left end.
   @MainActor static func room(for tabID: UUID, card: CGRect, band: CGFloat) -> ClosedRange<CGFloat>? {
-    if E2EViewFrames.enabled { lastCheck[tabID] = "card \(card) band \(band) gap \(String(describing: AgentPresence.shared.titleGaps[tabID]))" }
+    room(for: tabID, card: card, band: band, paused: AgentPresence.shared.pauses[tabID] != nil,
+         titleGap: AgentPresence.shared.titleGaps[tabID])
+  }
+
+  /// `room(for:card:band:)` from the page's pause and title gap as read already (the AppKit twin reads them in its
+  /// observations, not in a layout pass).
+  @MainActor static func room(for tabID: UUID, card: CGRect, band: CGFloat, paused: Bool,
+                              titleGap: ClosedRange<CGFloat>?) -> ClosedRange<CGFloat>? {
+    if E2EViewFrames.enabled { lastCheck[tabID] = "card \(card) band \(band) gap \(String(describing: titleGap))" }
     guard band > 0, card.minY >= leastMargin else { return nil }
-    let least = AgentPresence.shared.pauses[tabID] == nil ? compactWidth : pausedCompactWidth
-    if let gap = AgentPresence.shared.titleGaps[tabID] {
+    let least = paused ? pausedCompactWidth : compactWidth
+    if let gap = titleGap {
       let lower = max(gap.lowerBound, card.minX + 8) + 4
       let upper = min(gap.upperBound, card.maxX) - 10
       if upper - lower >= least { return lower...upper }
     }
     // Up to where the title starts, clear of it.
     let lower = card.minX + 12
-    let upper = min(card.maxX - 12, (AgentPresence.shared.titleGaps[tabID]?.upperBound).map { $0 - 6 } ?? lower + leftEndWidth)
+    let upper = min(card.maxX - 12, (titleGap?.upperBound).map { $0 - 6 } ?? lower + leftEndWidth)
     guard upper - lower >= compactWidth else { return nil }
     return lower...upper
   }
@@ -50,9 +58,18 @@ enum AgentQuestionPlace {
   static let width: CGFloat = 320
 
   static func frame(_ question: AgentPresence.Question, tab: UUID, banner: CGSize, contentFrame: CGRect) -> CGRect? {
-    guard banner.width > 0, contentFrame.width > 0,
-          let entry = AgentPresence.shared.pointings(on: tab).first(where: { $0.item.fromQuestion && !$0.item.pending }),
-          let rect = entry.item.rect else { return nil }
+    frame(pointing: pointing(on: tab), banner: banner, contentFrame: contentFrame)
+  }
+
+  /// What the question marks on the page: its pointing, once the page has said where it is.
+  static func pointing(on tab: UUID) -> AgentPresence.PointingBook.Entry? {
+    AgentPresence.shared.pointings(on: tab).first(where: { $0.item.fromQuestion && !$0.item.pending })
+  }
+
+  /// `frame(_:tab:banner:contentFrame:)` from the pointing as read already (`pointing(on:)`; the AppKit twin reads it in
+  /// its observation, not in a layout pass).
+  static func frame(pointing entry: AgentPresence.PointingBook.Entry?, banner: CGSize, contentFrame: CGRect) -> CGRect? {
+    guard banner.width > 0, contentFrame.width > 0, let entry, let rect = entry.item.rect else { return nil }
     let view = contentFrame.size
     let box = AgentPointingLayout.box(AgentCursorGeometry.viewRect(rect, facts: entry.item.facts, viewWidth: view.width))
     guard AgentPointingLayout.offView(box, view: view) == nil else { return nil }

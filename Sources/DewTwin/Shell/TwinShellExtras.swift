@@ -18,7 +18,7 @@ protocol ShellExtras: AnyObject {
   /// One overlay for `tab`: `kind` is a single one of its `PageOverlayKinds`.
   func pageOverlay(_ kind: PageOverlayKinds, app: AppState, tab: BrowserTab) -> (any PageOverlay)?
   /// Dew Agent's question while its chat is closed, beside its marker on the page or the card's edge.
-  func agentNotice(app: AppState, question: AgentPresence.Question, dense: Bool) -> (any AgentQuestionNoticeView)?
+  func agentNotice(app: AppState, question: AgentPresence.Question, dense: Bool, look: TwinAgentLook) -> (any AgentQuestionNoticeView)?
   /// The hub's middle: a setup started there over a chat with words draws its own chat (that chat's id) for now.
   func hubLiveChat(_ app: AppState) -> UUID?
   /// What else names an agent page beyond its address (the thread, or which agents page), compared by the card.
@@ -86,6 +86,8 @@ protocol PageReportOverlay: NSView {
 @MainActor
 protocol AgentQuestionNoticeView: NSView {
   var question: AgentPresence.Question { get }
+  /// The palette's look, from its overlay's observation.
+  var look: TwinAgentLook { get set }
   /// Hugs its words, cut at `maxWidth`.
   func fittingSize(maxWidth: CGFloat) -> NSSize
 }

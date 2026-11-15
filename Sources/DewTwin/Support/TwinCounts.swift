@@ -105,6 +105,8 @@ enum TwinCounts {
     case is TwinModalSearchList: "ModalList"
     case is TwinShelves: "Shelves"
     case is TwinReportSheet: "Report"
+    case is TwinPageCard: "Card"
+    case is TwinMiniWindowRoot: "MiniRoot"
     default: nil
     }
   }

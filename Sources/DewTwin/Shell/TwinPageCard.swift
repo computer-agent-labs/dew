@@ -120,6 +120,44 @@ final class TwinPageCard: NSView {
   /// of today's, to fix there and mirror here; one to one meanwhile).
   private let cover = PresentationCoverView()
   private var coverObservation: TwinObservation?
+  /// What `place` (the root's layout pass) draws from, read outside layout by the card's observations (port rule 1: a
+  /// read in a layout pass laid the whole shell out again on every write of it, a page's load progress too, through the
+  /// band's tint): the page and its state, the band's tint, the cover's inputs, the typing ring.
+  private var page = PageInputs()
+  private var tint = PaneToolbarTint(color: .clear, colorScheme: nil)
+  private var coverInputs = CoverInputs(hold: nil, fades: true, background: nil)
+  private var edgeInputs = EdgeInputs(typing: false, accent: nil)
+  /// A Peek is open (the root's say, from its own stored state).
+  private var peek = false
+
+  /// The page and what the card shows of it (`readPageInputs`).
+  private struct PageInputs {
+    weak var tab: BrowserTab?
+    var isNativePage = true
+    var dewPage: DewPage?
+    var incognito = false
+    var isFinding = false
+    var miniWindow = false
+    var fullscreenWindow = false
+    var pendingDeletion = false
+    var error: LoadError?
+    var startedFirstLoad = true
+    var hasTrouble = false
+    var titleBar: NSColor?
+    weak var extensions: ExtensionsSystem?
+    var away: Bool { miniWindow || fullscreenWindow }
+  }
+
+  private struct CoverInputs {
+    var hold: AppState.PresentationHold?
+    var fades: Bool
+    var background: NSColor?
+  }
+
+  private struct EdgeInputs {
+    var typing: Bool
+    var accent: NSColor?
+  }
 
   init(app: AppState, pane: Pane) {
     self.app = app
@@ -143,20 +181,31 @@ final class TwinPageCard: NSView {
       r.add(self.app.presentationRevealFades)
       r.add(self.app.palette.background)
       return r
-    }, changed: { [weak self] _ in self?.updateCover() })
+    }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.coverInputs = self.readCoverInputs()
+      self.updateCover()
+    })
     // Over the page and the band: its own layer on top, above the subviews' layers.
     outline.layer.zPosition = 10
     layer?.addSublayer(outline.layer)
     observation = TwinObservation(value: { [weak self] in self?.readPage() ?? TwinReads() }, changed: { [weak self] motion in
       self?.updatePage(animated: motion != nil)
     })
+    page = readPageInputs()
     // The band's tint, re-measured from the page while it runs: laid out again only when it's another tint.
     bandObservation = TwinObservation(value: { [weak self] () -> PaneToolbarTint? in
       guard let self else { return nil }
       return self.pane == .main ? PaneToolbarTint.main(self.app, palette: self.app.palette) : PaneToolbarTint.side(self.app, palette: self.app.palette)
-    }, changed: { [weak self] _ in self?.updateBand() })
+    }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.tint = self.readTint()
+      self.updateBand(pageID: self.liveTab?.id)
+    })
+    tint = readTint()
     prePaintObservation = TwinObservation(value: { [weak self] in self?.app.palette.titleBar }, changed: { [weak self] _ in
       guard let self else { return }
+      self.page.titleBar = self.app.palette.titleBar
       self.prePaint?.color = self.app.palette.titleBar
     })
     edgesObservation = TwinObservation(value: { [weak self] in
@@ -164,7 +213,13 @@ final class TwinPageCard: NSView {
       r.add(self?.isTyping)
       r.add(self?.app.palette.accent)
       return r
-    }, changed: { [weak self] _ in self?.updateEdges() })
+    }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.edgeInputs = self.readEdgeInputs()
+      self.updateEdges()
+    })
+    coverInputs = readCoverInputs()
+    edgeInputs = readEdgeInputs()
   }
 
   @available(*, unavailable)
@@ -172,10 +227,44 @@ final class TwinPageCard: NSView {
 
   override var isFlipped: Bool { true }
 
-  private var tab: BrowserTab? { pane == .main ? app.displayedPrimaryTab : app.displayedSecondaryTab }
+  /// The pane's page as the app has it now: read only outside layout (`page.tab` is what's shown).
+  private var liveTab: BrowserTab? { pane == .main ? app.displayedPrimaryTab : app.displayedSecondaryTab }
 
-  /// Lays the card out (PaneCard's frame maths): `card` and `content` in the root's coordinates.
-  func place(card: CGRect, content: CGRect, cornerRadius: CGFloat, band: CGFloat, motion: Animation?) {
+  private func readTint() -> PaneToolbarTint {
+    pane == .main ? PaneToolbarTint.main(app, palette: app.palette) : PaneToolbarTint.side(app, palette: app.palette)
+  }
+
+  private func readCoverInputs() -> CoverInputs {
+    CoverInputs(hold: app.presentationHold, fades: app.presentationRevealFades, background: app.palette.background)
+  }
+
+  private func readEdgeInputs() -> EdgeInputs { EdgeInputs(typing: isTyping, accent: app.palette.accent) }
+
+  /// What `applyPage` shows, read from the app (outside layout).
+  private func readPageInputs() -> PageInputs {
+    var p = PageInputs()
+    p.tab = liveTab
+    p.incognito = app.palette.incognito
+    p.titleBar = app.palette.titleBar
+    p.extensions = app.commandSystem?.extensions
+    guard let tab = liveTab else { return p }
+    p.isNativePage = tab.isNativePage
+    p.dewPage = tab.dewPage
+    let live = tab.liveState
+    p.isFinding = live.isFinding
+    p.miniWindow = live.miniWindowID != nil
+    p.fullscreenWindow = live.inFullscreenWindow
+    p.pendingDeletion = live.pendingDeletion
+    p.error = live.loadState.error
+    p.startedFirstLoad = live.startedFirstLoad
+    p.hasTrouble = live.trouble != nil
+    return p
+  }
+
+  /// Lays the card out (PaneCard's frame maths): `card` and `content` in the root's coordinates; `peek`, a Peek is open.
+  /// Called in the root's layout pass: reads only what the card stored (port rule 1).
+  func place(card: CGRect, content: CGRect, cornerRadius: CGFloat, band: CGFloat, peek: Bool, motion: Animation?) {
+    self.peek = peek
     let inset: CGFloat = cornerRadius > 0 ? ShellGeometry.cardOutlineInset : 0
     let clip = card.insetBy(dx: inset, dy: inset)
     let oldTop = contentInClip.minY, oldBand = bandHeight
@@ -198,7 +287,7 @@ final class TwinPageCard: NSView {
       DispatchQueue.main.asyncAfter(deadline: .now() + motion.duration) { [weak self] in
         guard let self, self.shrinkHold?.generation == generation else { return }
         self.shrinkHold = nil
-        self.updatePage(animated: false)
+        self.applyPage(animated: false)
       }
     } else if motion == nil || inside.width > before.size.width + 0.5 || inside.height > before.size.height + 0.5 {
       // A direct change, or the card growing again (a growing card fits at once, as today's): no hold.
@@ -208,7 +297,7 @@ final class TwinPageCard: NSView {
     // Behind a Peek its edges close in by a gutter on the Peek's spring (PaneCard's `peekInset`): the page's view and the
     // band by their own masks (shared, `BrowserContainerView.cutBack`, `ToolbarBandFillView.cutBack`), the fill and the
     // outline here, the new page with them.
-    let peekInset = ModalLayerTwin.peekShown(app) ? ShellGeometry.margin : 0
+    let peekInset = peek ? ShellGeometry.margin : 0
     let peekMotion = peekInset != self.peekInset ? AnimationPolicy.app(.spring(response: PeekSpring.response, dampingFraction: PeekSpring.dampingFraction)) : motion
     self.peekInset = peekInset
     newPage?.place(inside.insetBy(dx: peekInset, dy: peekInset), cornerRadius: contentRadius, animation: peekMotion)
@@ -255,25 +344,27 @@ final class TwinPageCard: NSView {
     let coverFrame = CGRect(x: 0, y: bandHeight, width: inside.width, height: max(0, inside.height - bandHeight))
     TwinLayerMotion.set(cover, frame: coverFrame, animation: motion)
     updateCover()
-    updateBand()
+    updateBand(pageID: self.band.pageID)
     updateEdges()
-    updatePage(animated: motion != nil)
+    applyPage(animated: motion != nil)
   }
 
   /// PaneContent's `PresentationCover`: shown at once while a swipe chain holds the page, in the landed page's colour (its
   /// background without one); it goes on a 0.12 s fade when the chain settles, at once for a click or key or with Reduce Motion.
   private func updateCover() {
-    let color = app.presentationHold.map { hold in
-      hold.cover?.nsColor ?? NSColor(cgColor: app.palette.background.cgColor(in: effectiveAppearance)) ?? .windowBackgroundColor
+    let background = coverInputs.background
+    let color = coverInputs.hold.map { hold in
+      hold.cover?.nsColor ?? background.flatMap { NSColor(cgColor: $0.cgColor(in: effectiveAppearance)) } ?? .windowBackgroundColor
     }
-    cover.update(color: color, fade: app.presentationRevealFades && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    cover.update(color: color, fade: coverInputs.fades && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
   }
 
-  private func updateBand() {
-    let tint = pane == .main ? PaneToolbarTint.main(app, palette: app.palette) : PaneToolbarTint.side(app, palette: app.palette)
+  /// The band in the stored tint (`tint`); `pageID`, the page it's for (a band re-tinted for the same page fades).
+  private func updateBand(pageID: UUID?) {
+    let tint = self.tint
     let width = max(1, bounds.width)
-    let samePage = band.pageID == tab?.id
-    band.pageID = tab?.id
+    let samePage = band.pageID == pageID
+    band.pageID = pageID
     band.show(ToolbarBandFillView.Look(tint: tint, start: contentInClip.minX / width, end: contentInClip.maxX / width),
               fade: samePage && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
     band.showDivider(tint.overBackdrop ? nil : ToolbarBandDivider.color(tint.colorScheme, in: effectiveAppearance),
@@ -283,7 +374,7 @@ final class TwinPageCard: NSView {
 
   /// The page has the keyboard in a text field (PaneCard's `typing`): not in Traditional with single keys off.
   private var isTyping: Bool {
-    guard let tab, tab.liveState.isEditableFocused, app.showsTypingIndicator, let ws = tab.workspace else { return false }
+    guard let tab = liveTab, tab.liveState.isEditableFocused, app.showsTypingIndicator, let ws = tab.workspace else { return false }
     return (ws.liveState.focusedOn == .secondary) == tab.displayInSideView
   }
 
@@ -291,12 +382,13 @@ final class TwinPageCard: NSView {
     let appearance = effectiveAppearance
     fill.show(PeekCardEdgesView.Look(filled: true, color: NSColor(white: 0.1, alpha: 0.03).cgColor, lineWidth: 0,
                                      glow: NSColor.clear.cgColor, cornerRadius: cornerRadius))
-    let typing = isTyping
-    let accent = app.palette.accent
+    // (Both stored, read outside layout: `place` calls this in the root's layout pass.)
+    let accent = edgeInputs.accent
+    let typing = edgeInputs.typing && accent != nil
     outline.show(PeekCardEdgesView.Look(filled: false,
-                                        color: typing ? accent.cgColor(in: appearance) : NSColor.labelColor.opacity(0.05).cgColor(in: appearance),
+                                        color: typing ? accent!.cgColor(in: appearance) : NSColor.labelColor.opacity(0.05).cgColor(in: appearance),
                                         lineWidth: typing ? 2 : 1,
-                                        glow: typing ? accent.opacity(0.12).cgColor(in: appearance) : NSColor.clear.cgColor,
+                                        glow: typing ? accent!.opacity(0.12).cgColor(in: appearance) : NSColor.clear.cgColor,
                                         cornerRadius: cornerRadius))
   }
 
@@ -311,9 +403,12 @@ final class TwinPageCard: NSView {
   /// (a page running) redoes nothing.
   private func readPage() -> TwinReads {
     var r = TwinReads()
-    r.same(tab)
-    guard let tab else { return r }
+    r.same(liveTab)
+    // Dew's own page (unpacked extensions) needs the command system's extensions.
+    r.same(app.commandSystem?.extensions)
+    guard let tab = liveTab else { return r }
     r.add(tab.isNewPage)
+    r.add(tab.dewPage)
     // A settled page going to a native one (dew://…) changes nothing else here (its address alone, a pushState, isn't
     // read by `updatePage`).
     r.add(tab.isNativePage)
@@ -331,7 +426,7 @@ final class TwinPageCard: NSView {
 
   /// PaneContent's find bar: over the page while it's finding, under the band.
   private func showFindBar(_ tab: BrowserTab) {
-    if tab.liveState.isFinding {
+    if page.isFinding {
       if findBar == nil || findBar.map({ $0.tab !== tab }) == true {
         findBar?.removeFromSuperview()
         let bar = TwinFindBar(app: app, tab: tab)
@@ -347,7 +442,7 @@ final class TwinPageCard: NSView {
 
   /// PaneContent's slow-page overlay (`.id(tab.id)`: a new one per page), over the page and under the find bar.
   private func showSlowPage(_ tab: BrowserTab, frame: CGRect) {
-    guard tab.liveState.trouble == nil else {
+    guard !page.hasTrouble else {
       slowPage?.removeFromSuperview()
       slowPage = nil
       return
@@ -488,7 +583,7 @@ final class TwinPageCard: NSView {
   /// PaneContent's cover before the first load (`if !tab.liveState.startedFirstLoad { palette.titleBar }`): the whole
   /// card (`pageOverlays` fills it; the band is over it), cut back behind a Peek with the rest; at once both ways.
   private func showPrePaint(_ tab: BrowserTab?) {
-    guard let tab, !tab.liveState.startedFirstLoad else {
+    guard tab != nil, !page.startedFirstLoad else {
       prePaint?.removeFromSuperview()
       prePaint = nil
       return
@@ -499,15 +594,15 @@ final class TwinPageCard: NSView {
       prePaint = view
       return view
     }()
-    view.color = app.palette.titleBar
+    if let titleBar = page.titleBar { view.color = titleBar }
     view.layer?.cornerRadius = contentRadius
     view.frame = CGRect(origin: .zero, size: bounds.size).insetBy(dx: peekInset, dy: peekInset)
   }
 
   /// PaneContent's `page` for a new page (or none): the backdrop, or in incognito its own new page (not built yet).
   private func showNewPage(_ shown: Bool, dewPage: Bool = false) {
-    let wanted = shown && (dewPage || !app.palette.incognito)
-    if shown, !dewPage, app.palette.incognito {
+    let wanted = shown && (dewPage || !page.incognito)
+    if shown, !dewPage, page.incognito {
       let view = incognitoPage ?? {
         let view = TwinIncognitoNewPage()
         addSubview(view, positioned: .below, relativeTo: cover)
@@ -535,7 +630,7 @@ final class TwinPageCard: NSView {
   /// PaneContent's `page` for one of Dew's own pages: `DewPageView` over New Page's backdrop, under the band
   /// (`.padding(.top, topInset)`), cut back behind a Peek as the backdrop is.
   private func showDewPage(_ page: DewPage?) {
-    guard page == .unpackedExtensions, let extensions = app.commandSystem?.extensions else {
+    guard page == .unpackedExtensions, let extensions = self.page.extensions else {
       dewPageView?.removeFromSuperview()
       dewPageView = nil
       return
@@ -551,22 +646,31 @@ final class TwinPageCard: NSView {
     view.cut(inset: peekInset, radius: contentRadius, animation: nil)
   }
 
-  /// BrowserHostView's `updateBrowser`.
+  /// BrowserHostView's `updateBrowser`, for a change of the page or its state (outside layout): reads it, then shows it.
   private func updatePage(animated: Bool) {
+    page = readPageInputs()
     // What it shows from now is what it compares the next change with (`TwinObservation.resync`).
     defer { observation?.resync() }
+    applyPage(animated: animated)
+  }
+
+  /// Shows the stored page (`page`) at the card's frames: also from `place`, in the root's layout pass, so it reads only
+  /// what's stored. (A view it makes for a page starts its observations: only on the page's change, outside layout, but
+  /// for the card's first layout.)
+  private func applyPage(animated: Bool) {
+    let tab = page.tab
     updateGeneration &+= 1
     let generation = updateGeneration
     container.layer?.cornerRadius = contentRadius
     if let report = reportLayer as? any PageReportOverlay, report.followedTab !== tab { report.follow(tab) }
     // A New Page or one of Dew's own pages (`isNativePage`): drawn here, never loaded in the engine.
-    guard let tab, !tab.isNativePage else {
+    guard let tab, !page.isNativePage else {
       container.show(nil, frame: contentInClip)
       poppedOut?.removeFromSuperview()
       poppedOut = nil
       // Dew's own page sits on New Page's backdrop, in incognito too (`NewPageBackgroundView`).
-      showNewPage(true, dewPage: tab?.dewPage != nil)
-      showDewPage(tab?.dewPage)
+      showNewPage(true, dewPage: page.dewPage != nil)
+      showDewPage(page.dewPage)
       findBar?.removeFromSuperview()
       findBar = nil
       slowPage?.removeFromSuperview()
@@ -598,7 +702,7 @@ final class TwinPageCard: NSView {
     showNewPage(false)
     showDewPage(nil)
     showFindBar(tab)
-    let away = tab.liveState.miniWindowID != nil || tab.liveState.inFullscreenWindow
+    let away = page.away
     if away {
       let view = poppedOut.flatMap { $0.tab === tab ? $0 : nil } ?? {
         poppedOut?.removeFromSuperview()
@@ -614,7 +718,7 @@ final class TwinPageCard: NSView {
       poppedOut = nil
     }
     // A load error: the error page in the page's place (not for a page that's away or closing).
-    if !away, !tab.liveState.pendingDeletion, let error = tab.liveState.loadState.error {
+    if !away, !page.pendingDeletion, let error = page.error {
       if errorPage?.tab != ObjectIdentifier(tab) || errorPage?.code != error.code {
         errorPage?.view.removeFromSuperview()
         let view = TwinErrorPage(app: app, tab: tab, error: error)
@@ -638,11 +742,11 @@ final class TwinPageCard: NSView {
     showComeback(tab, frame: contentInClip)
     showSlowPage(tab, frame: contentInClip)
     showTrouble(tab, frame: contentInClip)
-    showDewAgentOverlays(tab, shown: !away && tab.liveState.loadState.error == nil, frame: contentInClip)
+    showDewAgentOverlays(tab, shown: !away && page.error == nil, frame: contentInClip)
     showLinkPreview(away ? nil : tab)
     if !away { showAgentPick(tab, frame: contentInClip) }
     showAgentCursor(tab, frame: contentInClip)
-    guard !tab.liveState.pendingDeletion, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow else {
+    guard !page.pendingDeletion, !page.miniWindow, !page.fullscreenWindow else {
       container.show(nil, frame: contentInClip)
       return
     }
@@ -662,7 +766,7 @@ final class TwinPageCard: NSView {
       let frame = contentInClip, size = bounds.size
       DispatchQueue.main.async { [weak self] in
         MainActor.assumeIsolated {
-          guard let self, self.updateGeneration == generation, let tab = self.tab, !tab.liveState.pendingDeletion,
+          guard let self, self.updateGeneration == generation, let tab = self.liveTab, !tab.liveState.pendingDeletion,
                 tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow,
                 let browser = SwitchCost.measure("browser.create", { runtime.ensureBrowser(for: tab) }) else { return }
           LaunchMarks.mark("page.firstEngineView")
@@ -705,12 +809,24 @@ final class TwinPoppedOutPlaceholder: NSView {
     stack.addSubview(label)
     setAccessibilityIdentifier("content.poppedOutPlaceholder")
     E2EViewFramesTwin.tag(self, "content.poppedOutPlaceholder.\(tab.id.uuidString)")
-    observation = TwinObservation(read: { [weak self] in
+    observation = TwinObservation(value: { [weak self] in self?.readShown() }, changed: { [weak self] _ in
       guard let self else { return }
-      _ = self.tab.liveState.inFullscreenWindow
-      _ = self.tab.displayInSideView
-      _ = self.app.palette.background
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+      self.shown = self.readShown()
+      self.needsLayout = true
+    })
+    shown = readShown()
+  }
+
+  /// What it shows, read outside layout (port rule 1).
+  private struct Shown: Equatable {
+    var fullscreen = false
+    var side = false
+    var background: NSColor = .clear
+  }
+  private var shown = Shown()
+
+  private func readShown() -> Shown {
+    Shown(fullscreen: tab.liveState.inFullscreenWindow, side: tab.displayInSideView, background: app.palette.background)
   }
 
   @available(*, unavailable)
@@ -718,14 +834,14 @@ final class TwinPoppedOutPlaceholder: NSView {
 
   override var isFlipped: Bool { true }
 
-  private var fullscreen: Bool { tab.liveState.inFullscreenWindow }
+  private var fullscreen: Bool { shown.fullscreen }
 
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    layer?.backgroundColor = app.palette.background.cgColor(in: appearance)
+    layer?.backgroundColor = shown.background.cgColor(in: appearance)
     tint.frame = bounds
-    tint.backgroundColor = (tab.displayInSideView ? NSColor.accentSide : NSColor.accentMain).opacity(0.3).cgColor(in: appearance)
+    tint.backgroundColor = (shown.side ? NSColor.accentSide : NSColor.accentMain).opacity(0.3).cgColor(in: appearance)
     let color = NSColor.secondaryLabelColor.opacity(hovering ? 0.8 : 0.4)
     let symbol = fullscreen ? (hovering ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") : (hovering ? "pip.exit" : "pip")
     let words = fullscreen ? (hovering ? "Exit full screen" : "Playing in full screen") : (hovering ? "Bring back page" : "Page open in mini-window")
