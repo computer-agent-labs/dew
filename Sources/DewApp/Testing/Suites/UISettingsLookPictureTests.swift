@@ -146,7 +146,8 @@ extension UISuites {
       if let a = stills[.light]?[.magic], let b = stills[.dark]?[.magic] {
         let apart = a.fractionDiffering(from: b, by: 10)
         ctx.log(String(format: "magic: Light and Dark stills differ by %.2f %% of pixels", apart * 100))
-        ctx.expect(apart > limit, "Magic's Light and Dark stills differ", String(format: "%.2f %%", apart * 100))
+        ctx.expect(a.count == b.count && apart > limit, "Magic's Light and Dark stills differ",
+                   String(format: "%.2f %% (%d vs %d pixels)", apart * 100, a.count, b.count))
       } else {
         ctx.expect(false, "Magic's Light and Dark stills were captured", "missing")
       }
