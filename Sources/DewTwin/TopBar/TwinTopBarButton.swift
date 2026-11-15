@@ -21,6 +21,11 @@ final class TwinTopBarButton: NSView {
 
   private func updatePulse() { TwinPulse.set(pulsing, on: glyph, intensity: .strong) }
 
+  /// A button, not the title bar under it (today's top bar is a hosting view over `TopBarChromeNSView`, neither of which
+  /// moves the window): AppKit otherwise takes a press here for the title bar's, so two quick presses zoomed the window
+  /// (its double-click), and the second press's release then fell outside the moved button and did nothing.
+  override var mouseDownCanMoveWindow: Bool { false }
+
   /// A colour of its own instead of the band's ink (Dew Agent's while the chat shows); nil: the ink.
   var tint: NSColor? { didSet { if tint != oldValue { updateLook(animated: true) } } }
   /// The curve a new symbol or ink moves on (LayerSymbol's: the change's own animation); nil: at once.
