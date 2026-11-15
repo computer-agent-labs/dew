@@ -20,11 +20,12 @@ final class TwinSidebar: NSView {
   /// Its controls are in the accessibility tree only while it shows (`place`).
   private var accessibilityShown = false
   override func isAccessibilityElement() -> Bool { false }
-  /// Nothing from the page list either (its tables, the pinned New Page row's and stuck labels' copies): today's tree shows
-  /// no page list.
+  /// The page list with them, as today's once VoiceOver has it built (probed: a scroll area, its table, the
+  /// rows and their cells, in them the page, folder and New Page buttons); the pinned New Page row's and stuck labels'
+  /// copies stay out (`TwinAnchoredCopy`).
   override func accessibilityChildren() -> [Any]? {
     guard accessibilityShown else { return [] }
-    return super.accessibilityChildren()?.filter { !((($0 as? NSView)?.isDescendant(of: list)) ?? false) }
+    return super.accessibilityChildren()
   }
   private let app: AppState
   private let controller: TabListController
@@ -673,11 +674,8 @@ final class TwinSidebar: NSView {
     scroll.contentInsets = NSEdgeInsets(top: 0, left: TabListContainerView.bleed, bottom: 0, right: TabListContainerView.bleed)
     scroll.verticalScrollElasticity = .allowed
     let table = TabListNSTableView()
-    // Today's sidebar shows no table to accessibility: the table, its rows and cells leave the tree, their texts and buttons
-    // stay reachable.
-    table.flattensAccessibility = true
-    // No scroll area either: today's tree has none.
-    scroll.setAccessibilityElement(false)
+    // The table, its rows and cells, and the scroll area round it in the accessibility tree, as today's (the same
+    // `TabListNSTableView`, not flattened; probed: ScrollArea > Table > Row > Cell > the row's buttons).
     table.wantsLayer = true
     table.headerView = nil
     table.backgroundColor = .clear

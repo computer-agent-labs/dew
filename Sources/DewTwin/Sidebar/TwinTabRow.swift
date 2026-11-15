@@ -1287,6 +1287,28 @@ final class TwinTabRow: NSView {
     needsLayout = true
   }
 
+  // MARK: Accessibility
+
+  /// As today's row (`TabRowView`'s Button over the pill, `.accessibilityIdentifier("tabRow.<id>")`): a button named by
+  /// its title (with "(N pages)" and the rename nudge while they show, the texts inside today's button), whose press is
+  /// the click. Its texts and favicon aren't elements of their own (they're the button's label); the drawn actions (✓, ⋯,
+  /// the lock, the speaker, the slot's caret and way back) and the rename field are its children. Dragged (an outline in
+  /// its place, the title hidden): no button, as today's is at opacity 0.
+  override func isAccessibilityElement() -> Bool { !title.isHidden }
+  override func accessibilityRole() -> NSAccessibility.Role? { .button }
+  override func accessibilityLabel() -> String? {
+    [title.stringValue, count.isHidden ? "" : count.stringValue, nudge.isHidden ? "" : nudge.stringValue]
+      .filter { !$0.isEmpty }.joined(separator: ", ")
+  }
+  override func accessibilityChildren() -> [Any]? {
+    let label: [NSView] = [title, count, nudge, favicon]
+    return (super.accessibilityChildren() ?? []).filter { child in !label.contains { $0 === child as AnyObject } }
+  }
+  override func accessibilityPerformPress() -> Bool {
+    app.clickTabRow(tab, appletOpen: appletOpen)
+    return true
+  }
+
   // MARK: Click
 
   override func mouseDragged(with event: NSEvent) {

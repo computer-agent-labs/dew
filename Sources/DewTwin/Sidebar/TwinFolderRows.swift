@@ -119,6 +119,23 @@ final class TwinFolderRow: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// As today's row (`FolderRowView`'s Button, `.accessibilityIdentifier("folderRow.<id>")`): a button named by the
+  /// folder's name and its count while it shows (the texts inside today's button), whose press opens or closes it. Its
+  /// texts aren't elements of their own; the drawn ⋯ and ✓ and the rename field are its children.
+  override func isAccessibilityElement() -> Bool { true }
+  override func accessibilityRole() -> NSAccessibility.Role? { .button }
+  override func accessibilityLabel() -> String? {
+    [title.stringValue, count.isHidden ? "" : count.attributedStringValue.string].filter { !$0.isEmpty }.joined(separator: ", ")
+  }
+  override func accessibilityChildren() -> [Any]? {
+    let label: [NSView] = [title, count]
+    return (super.accessibilityChildren() ?? []).filter { child in !label.contains { $0 === child as AnyObject } }
+  }
+  override func accessibilityPerformPress() -> Bool {
+    app.actions.toggleCollapse(folder)
+    return true
+  }
+
   override func viewDidMoveToWindow() {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("folderRow.moveToWindow", launchTally) }
