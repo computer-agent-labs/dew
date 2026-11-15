@@ -30,7 +30,7 @@ enum AgentEdgeLabel {
   /// observations, not in a layout pass).
   @MainActor static func room(for tabID: UUID, card: CGRect, band: CGFloat, paused: Bool,
                               titleGap: ClosedRange<CGFloat>?) -> ClosedRange<CGFloat>? {
-    if E2EViewFrames.enabled { lastCheck[tabID] = "card \(card) band \(band) gap \(String(describing: titleGap))" }
+    if UIAnchors.underE2E { lastCheck[tabID] = "card \(card) band \(band) gap \(String(describing: titleGap))" }
     guard band > 0, card.minY >= leastMargin else { return nil }
     let least = paused ? pausedCompactWidth : compactWidth
     if let gap = titleGap {

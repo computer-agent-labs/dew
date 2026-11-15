@@ -141,7 +141,7 @@ struct WorkspaceOverviewModalView: View {
         .fill(Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.035))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5))
     )
-    .e2eFrame("workspaceOverview.search")
+    .uiAnchor("workspaceOverview.search")
   }
 
   // MARK: Strip

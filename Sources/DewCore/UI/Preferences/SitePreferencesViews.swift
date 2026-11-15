@@ -52,6 +52,7 @@ struct WebsitePreferencesView: View {
         SettingsPicker("Notifications from workspaces", subtitle: "Every workspace, only the one you're in, or none. Each website still asks first.",
                        selection: Binding(get: { _ = revision; return ctx.notificationSetting }, set: { ctx.notificationSetting = $0; revision += 1 }),
                        choices: WebNotificationSetting.allCases.map { DewChoice(Self.workspacesTitle($0), $0) })
+        .uiAnchor("settings.notifications")
         SettingsToggle("Third-party cookies", subtitle: "Some sites need them, like Microsoft Teams. Takes effect after a restart.",
                        isOn: Binding(get: { _ = revision; return ctx.boolPreference(.allowThirdPartyCookies) }, set: { value in
                          ctx.setBoolPreference(.allowThirdPartyCookies, value)
@@ -59,6 +60,7 @@ struct WebsitePreferencesView: View {
                          env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .websiteSettings(.settings)),
                                                         large: false))
                        }))
+          .uiAnchor("settings.third-party-cookies")
       }
       SettingsGroup("Each website") {
         if let sites {
