@@ -539,9 +539,9 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     }
   }
 
-  /// A username step focused while the watch is letting go of the page, then taken away: the username is reported at
-  /// once, not when the watch looks again (focusing a field makes the watch hold on).
-  func testAStepFocusedWhileTheWatchRestsIsSavedAtOnceWhenTakenAway() async throws {
+  /// A username step filled in right after the page changed, then taken away: the username is reported at once (the
+  /// login script's watch never rests, so it sees the step go as it happens).
+  func testAUsernameStepTakenAwayRightAfterAChangeIsSavedAtOnce() async throws {
     try await load("""
       <div id="app"><form id="f" action="javascript:void(0)"><label>Email <input id="e" type="email" name="email" \(Self.field)></label><button type="button">Next</button></form></div>
       <div id="noise"></div>
@@ -556,7 +556,7 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     try await until { self.recorder.last("username") != nil }
     XCTAssertEqual(recorder.last("username")?["username"] as? String, "me@example.com")
     let delay = try await js("window.__posted.filter(function (m) { return m[1] === 'username'; })[0][2] - window.__removedAt") as? Double
-    XCTAssertLessThan(try XCTUnwrap(delay), 50, "reported in the same turn, not after the watch's 100 ms rest")
+    XCTAssertLessThan(try XCTUnwrap(delay), 50, "reported in the same turn, not after a 100 ms rest")
   }
 
   // MARK: No rest for the login script (what a 100 ms rest would lose)
