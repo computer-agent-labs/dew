@@ -287,6 +287,8 @@ final class TwinToolTip: NSResponder {
       observe(parent)
       watchPointer()
       if animates {
+        // The window's own alpha (as `DewToolTipCenter.fadeOut` fades it out): a window has no layer to animate in Core
+        // Animation, and fading the bubble's layer instead would flatten the glass inside it (group opacity).
         NSAnimationContext.runAnimationGroup { context in
           context.duration = 0.12
           window.animator().alphaValue = 1
