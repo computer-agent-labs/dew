@@ -974,7 +974,8 @@ struct BrowserHostView: NSViewRepresentable {
           guard let view, coordinator.updateGeneration == generation,
                 !tab.liveState.pendingDeletion, Self.owns(tab, isMiniWindow: isMiniWindow, isFullscreenWindow: isFullscreenWindow),
                 let b = SwitchCost.measure("browser.create", { runtime.ensureBrowser(for: tab) }) else { return }
-          SwitchCost.measure("pane.show") { view.show(b.view, frame: frame, containerSize: containerSize) }
+          // The probe may not have moved yet (an animated update's page still starts at its top.
+          SwitchCost.measure("pane.show") { view.show(b.view, frame: frame, containerSize: containerSize, inAnimatedUpdate: animated) }
         }
       }
     }
@@ -1047,7 +1048,9 @@ final class BrowserContainerView: NSView {
   ///   - frame: the page's frame for the container's final size.
   ///   - containerSize: that final size (defaults to the frame filling the container).
   ///   - animated: SwiftUI animates the container to that size (the page is held meanwhile); else the page just fits.
-  func show(_ browserView: NSView?, frame: CGRect, containerSize: CGSize? = nil, animated: Bool = false) {
+  ///   - inAnimatedUpdate: shown a turn after an animated update (a browser made then): the top may move, so a page
+  ///     attached now starts at the probe's top, but without `animated`'s hold.
+  func show(_ browserView: NSView?, frame: CGRect, containerSize: CGSize? = nil, animated: Bool = false, inAnimatedUpdate: Bool = false) {
     for sub in subviews where sub !== browserView { sub.removeFromSuperview() }
     guard let browserView else {
       liveTop = nil
@@ -1077,7 +1080,7 @@ final class BrowserContainerView: NSView {
     // than its card (`reach`, rounded up) and resized it a turn later (the settle pass), which held the window's frames
     // until the page had drawn again. A page shown on a switch is resized at most once, at attach.
     // Focus mode, split and Peek motions keep the hold: they are animated, or the probe is moving.
-    let topMovesNow = animated || topLink?.isMoving == true
+    let topMovesNow = animated || inAnimatedUpdate || topLink?.isMoving == true
     if !wasHere, ShellPerfCounters.enabled, let top = topLink?.top, abs(frame.minY - top) > 0.5 {
       ShellPerfCounters.attachesAtOtherTop += 1
       ShellPerfCounters.touch()
