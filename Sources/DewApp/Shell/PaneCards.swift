@@ -1034,6 +1034,9 @@ final class BrowserContainerView: NSView {
   static let liveResizeInterval: TimeInterval = 0.1
   /// How far ahead of the window the page grows during a live resize (points).
   static let liveResizeSlack: CGFloat = 120
+  /// `DEW_PANE_ATTACH_OLD=1` (read once at launch): a page from elsewhere joins the container first and is framed after,
+  /// as before (the engine then syncs its page at window entry with the frame it brought). Kill switch for `show`.
+  static let attachesBeforeFraming = ProcessInfo.processInfo.environment["DEW_PANE_ATTACH_OLD"] == "1"
 
   /// - Parameters:
   ///   - frame: the page's frame for the container's final size.
@@ -1047,9 +1050,13 @@ final class BrowserContainerView: NSView {
       return
     }
     let wasHere = browserView.superview === self
+    // A page from elsewhere (another workspace's pane, a mini-window) is framed before it joins: the engine syncs the
+    // page's surface as it enters the window, there and then, and the frame it brought (its last pane's) was one more
+    // resize a turn later, which holds the window's frames until the page has drawn again. Added at the end of `show`.
+    var framedBeforeAttach: NSView?
     if browserView.superview !== self {
       browserView.removeFromSuperview()
-      addSubview(browserView)
+      if Self.attachesBeforeFraming { addSubview(browserView) } else { framedBeforeAttach = browserView }
       if ShellPerfCounters.enabled { ShellPerfCounters.browserAttaches += 1; ShellPerfCounters.touch() }
       // Its frame is from where it was before (another pane, a mini-window): not a size to keep.
       heldSize = nil
@@ -1083,7 +1090,9 @@ final class BrowserContainerView: NSView {
     // end of the animation: it keeps the hold.
     if animated || targetSize != container { holdsThroughAnimation = animated }
     targetSize = container
-    placePage()
+    placePage(page: framedBeforeAttach)
+    // At the frame `placePage` gives it now: nothing left to write once it is here.
+    if let framedBeforeAttach { addSubview(framedBeforeAttach) }
   }
 
   override func setFrameSize(_ newSize: NSSize) {
@@ -1112,14 +1121,15 @@ final class BrowserContainerView: NSView {
   }
 
   /// Frames the page from the container's current bounds (flipped: y from the top).
-  private func placePage(settled: Bool = false) {
+  /// - Parameter pending: a page `show` frames before adding it; else the page here.
+  private func placePage(settled: Bool = false, page pending: NSView? = nil) {
     // Settled: the probe stood still for the timer's while (or never moved), so the top is where the layout says;
     // cleared first, so this pass ends the hold (it armed one more timer), with no page here too.
     if settled {
       liveTop = nil
       attachedMidMotion = false
     }
-    guard let page = subviews.first else { return }
+    guard let page = pending ?? subviews.first else { return }
     // A spring's last frames wobble within half a point of its end: the page fits the end (each sub-point refit was a
     // page resize, several per sidebar toggle).
     let atTarget = targetSize.map { abs($0.width - bounds.width) < 0.5 && abs($0.height - bounds.height) < 0.5 } ?? true
@@ -1180,6 +1190,7 @@ final class BrowserContainerView: NSView {
       if page.frame.size != size { lastResize = ProcessInfo.processInfo.systemUptime }
       if ShellPerfCounters.enabled {
         ShellPerfCounters.pageFrameWrites += 1
+        if page.window != nil { ShellPerfCounters.pageFrameWritesInWindow += 1 }
         if page.frame.size != size { ShellPerfCounters.pageResizes += 1 }
         ShellPerfCounters.touch()
       }
