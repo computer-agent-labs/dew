@@ -120,6 +120,9 @@ final class TwinWorkspaceTitle: NSView {
     /// Its image once loaded (`TwinWorkspaceIcon.loadedImage`): drawn again then, and handed to the drawing.
     var loadedIcon: NSImage?
     var editing = false
+    /// What's edited: the icon picker grows the popover (`fittingSize`), which follows only when the presenter is asked
+    /// again (the 🚀 cell sat below a popover still the settings' size, and a click there closed it).
+    var editingAttribute: WorkspaceLiveState.EditingAttribute?
     var frameHighlight = NSColor.clear
     var dragging = false
     /// The sidebar on screen (`\.sidebarShown`): the settings open only then.
@@ -145,6 +148,7 @@ final class TwinWorkspaceTitle: NSView {
     shown.incognitoIcon = ws.icon == Workspace.incognitoIcon
     shown.loadedIcon = TwinWorkspaceIcon.loadedImage(ws.workspaceIcon)
     shown.editing = ws.liveState.editingAttribute != nil
+    shown.editingAttribute = ws.liveState.editingAttribute
     if let extensions = app.extensions {
       shown.extraIconWidth = extensions.titleExtraIconWidth(in: ws.id)
       shown.inlineLimits = (0...3).map { extensions.titleInlineLimit(fit: $0, in: ws.id) }
