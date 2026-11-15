@@ -148,6 +148,9 @@ final class TwinTabDragPreview: NSView {
   private let badgeView = NSView()
   private let mini = NSView()
   private let stackMini = TwinStillLayer()
+  /// The mini-window mock and the card behind it, together: `.scale(scale: 0.3, anchor: .top)` with `.opacity` grows and
+  /// fades them as one (today's `miniWindowStack` holds both).
+  private let miniGroup = TwinRowGroup()
   private let favicon: TwinFavicon
   private let miniFavicon: TwinFavicon
   private let title = TwinLabel(labelWithString: "")
@@ -196,7 +199,8 @@ final class TwinTabDragPreview: NSView {
     miniTitle.maximumNumberOfLines = 2
     rowGroup.wantsLayer = true
     rowGroup.layer?.addSublayer(stackRow)
-    layer?.addSublayer(stackMini)
+    miniGroup.wantsLayer = true
+    miniGroup.layer?.addSublayer(stackMini)
     rowMask.backgroundColor = NSColor.black.cgColor
     row.wantsLayer = true
     mini.wantsLayer = true
@@ -212,7 +216,8 @@ final class TwinTabDragPreview: NSView {
     mini.addSubview(miniTitle)
     rowGroup.addSubview(row)
     addSubview(rowGroup)
-    addSubview(mini)
+    miniGroup.addSubview(mini)
+    addSubview(miniGroup)
     badgeView.wantsLayer = true
     badge.font = .systemFont(ofSize: 14)
     badge.alignment = .center
@@ -337,11 +342,26 @@ final class TwinTabDragPreview: NSView {
       DispatchQueue.main.asyncAfter(deadline: .now() + spring.duration, execute: off)
     }
     TwinLayerMotion.set(rowGroup.layer!, "opacity", to: isOutside ? 0 : 1, animation: spring)
-    TwinLayerMotion.set(mini.layer!, "opacity", to: isOutside ? 1 : 0, animation: spring)
-    TwinLayerMotion.replace(mini.layer!, "transform.scale", to: isOutside ? 1 : 0.3, animation: spring)
+    // The mini-window's `.scale(scale: 0.3, anchor: .top).combined(with: .opacity)`: its group (the mock and the card
+    // behind it) grows from 30 % about the top middle of its padded stack (the panel's top, the mock's middle) and fades
+    // in, or back, on the same spring.
+    miniGroup.frame = bounds
+    if let group = miniGroup.layer {
+      var small = CATransform3DIdentity
+      if !isOutside {
+        let dx = miniFrame.midX - miniGroup.bounds.width * group.anchorPoint.x
+        let dy = 0 - miniGroup.bounds.height * group.anchorPoint.y
+        small = CATransform3DMakeTranslation(dx, dy, 0)
+        small = CATransform3DScale(small, 0.3, 0.3, 1)
+        small = CATransform3DTranslate(small, -dx, -dy, 0)
+      }
+      TwinLayerMotion.set(group, "opacity", to: isOutside ? 1 : 0, animation: spring)
+      TwinLayerMotion.replace(group, "transform", to: NSValue(caTransform3D: small), animation: spring)
+    }
     // (Outside, the group's opacity hides the card behind as it fades with the row.)
     stackRow.isHidden = !multi
-    stackMini.isHidden = !multi || !isOutside
+    // (Inside, the mini group's opacity hides the card behind as it fades with the mock.)
+    stackMini.isHidden = !multi
     badgeView.isHidden = !multi
     badgeView.frame = badgeFrame
     if multi, first {
@@ -363,7 +383,8 @@ final class TwinTabDragPreview: NSView {
   }
 }
 
-/// `TwinTabDragPreview`'s row group: flipped like the panel, so the row and its stack keep the panel's coordinates.
+/// `TwinTabDragPreview`'s groups (the row's, the mini-window's): flipped like the panel, so a card and its stack keep the
+/// panel's coordinates.
 @MainActor
 private final class TwinRowGroup: NSView {
   override var isFlipped: Bool { true }
