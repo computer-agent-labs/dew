@@ -199,6 +199,14 @@ final class WorkspaceRowController {
         MainActor.assumeIsolated { self?.menuEnded() }
       },
     ]
+    // Any window covered or uncovered, minimised, closing or made key (the windows' order changed): the window under the
+    // pointer is asked for again on the next sample (`uncovered`).
+    for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSWindow.willCloseNotification,
+                 NSWindow.didBecomeKeyNotification] {
+      menuObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.forgetCover() }
+      })
+    }
     observing = true
     observeLiveState()
     startStallLog()
@@ -270,6 +278,9 @@ final class WorkspaceRowController {
     pendingOpen = nil
     keyboardFocus = nil
     if hoveredTile != nil { hoveredTile = nil }
+    uncovered = nil
+    coverRecheck?.cancel()
+    coverRecheck = nil
     let wasVisible = state.isVisible
     state.reset()
     sampleSuppressions()
@@ -394,14 +405,64 @@ final class WorkspaceRowController {
   /// (no tooltips over another app's work), with this window the one under the pointer (not one lying over the row),
   /// key or not.
   private func updateHoveredTile(at p: CGPoint?) {
+    Self.tileSamples += 1
     var tile: UUID?
     if let p, isSettledIdle, !swipe.isActive, swipeSession == nil, CACurrentMediaTime() - tilesMovedAt >= Self.hoverSettle,
        NSApp.isActive, let view, let window = view.window,
        let under = view.tile(at: CGPoint(x: p.x - rowFrame.minX, y: p.y - rowFrame.minY)),
-       NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber {
+       isUnderPointer(window, over: under) {
       tile = under
     }
     if hoveredTile != tile { hoveredTile = tile }
+  }
+
+  // MARK: The window under the pointer, once per 0.1 s
+
+  /// The tile the window server last found this window uncovered over (the one under the pointer), and when it asked.
+  /// Samples over the same tile within 0.1 s reuse that answer instead of asking again on every move and every tick of
+  /// the row's poll (the window server can take milliseconds to answer, and the pointer moves at 120 Hz), as the page
+  /// list's rows do (`TabListController.uncoveredTab`). A window coming over the row ends the tile's hover by the next
+  /// ask, at most 0.1 s later (`scheduleCoverRecheck`); a window covered, minimised, closed or made key forgets the answer
+  /// at once (`forgetCover`).
+  @ObservationIgnored private var uncovered: (tile: UUID, at: CFTimeInterval)?
+  @ObservationIgnored private var coverRecheck: Task<Void, Never>?
+  private static let coverReuse: CFTimeInterval = 0.1
+  /// `DEW_ROW_POINTER_QUERY_EACH=1`: every sample asks the window server again, as before (a kill switch).
+  static let queriesEachSample = ProcessInfo.processInfo.environment["DEW_ROW_POINTER_QUERY_EACH"] == "1"
+  /// Samples of the tile under the pointer (moves and the row's poll), and the window server's answers they asked for
+  /// (perf harness; a provisional diagnostic, never a score).
+  static var tileSamples = 0
+  static var windowQueries = 0
+
+  /// This window is the one under the pointer over `tile`: the window server's answer, or the last one for this tile if
+  /// it's under 0.1 s old.
+  private func isUnderPointer(_ window: NSWindow, over tile: UUID) -> Bool {
+    let now = CACurrentMediaTime()
+    if !Self.queriesEachSample, let last = uncovered, last.tile == tile, now - last.at < Self.coverReuse {
+      scheduleCoverRecheck()
+      return true
+    }
+    Self.windowQueries += 1
+    let front = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber
+    uncovered = front ? (tile, now) : nil
+    return front
+  }
+
+  /// A sample that asks again once a reused answer is 0.1 s old, for a pointer that stopped moving (the poll does the
+  /// same while it runs): a window that came over the tile since ends its hover then.
+  private func scheduleCoverRecheck() {
+    guard coverRecheck == nil else { return }
+    coverRecheck = after(.milliseconds(100)) { [weak self] in
+      guard let self else { return }
+      self.coverRecheck = nil
+      guard self.hoveredTile != nil else { return }
+      self.updateHoveredTile(at: self.app.sidebar.isDragging ? nil : self.livePointer())
+    }
+  }
+
+  /// The windows' order or cover changed: the next sample asks the window server again.
+  private func forgetCover() {
+    uncovered = nil
   }
 
   /// The title, and the gap under it and the row while it's out: where the pointer keeps the hover.
