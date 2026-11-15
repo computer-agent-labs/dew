@@ -12,13 +12,35 @@ is checked too: a chosen public URL can redirect to a private workspace host in 
 """
 import os
 import json
+import shutil
+import signal
 import sqlite3
 import sys
-from urllib.parse import quote, urlsplit
+import tempfile
+from urllib.parse import urlsplit
 
 
 def secrets(db_path):
-    con = sqlite3.connect(f"file:{quote(db_path)}?mode=ro", uri=True)
+    # Read a private copy of the database and its write-ahead log: a snapshot folder that is read-only and holds a -wal
+    # without its -shm can't be opened in place (SQLite must create the -shm beside it), and opening in place could write
+    # into the snapshot. The copy keeps the log's rows, so nothing only in it is missed. The copy sits in a folder only
+    # this user can open (mkdtemp makes it 0700) in this Mac's own temp folder, and is removed when the read ends, also on
+    # an error or a stop signal (main turns SIGTERM and SIGHUP into an exit).
+    with tempfile.TemporaryDirectory(prefix="dew-leak-check-") as tmp:
+        copy = os.path.join(tmp, "Dew.sqlite")
+        shutil.copyfile(db_path, copy)   # a missing database raises here: never let SQLite make an empty one
+        for side in ("-wal", "-journal"):
+            try:
+                shutil.copyfile(db_path + side, copy + side)
+            except FileNotFoundError:
+                continue
+        for name in os.listdir(tmp):
+            os.chmod(os.path.join(tmp, name), 0o600)
+        return read_secrets(copy)
+
+
+def read_secrets(db_path):
+    con = sqlite3.connect(db_path)
     try:
         rows = con.execute("SELECT title FROM workspace").fetchall()
         rows += con.execute("SELECT url, title, overriddenTitle, faviconURL, lockedURL FROM tab").fetchall()
@@ -65,7 +87,13 @@ def files(paths):
                     yield os.path.join(root, n)
 
 
+def stop(signum, frame):
+    raise SystemExit(2)   # unwinds through secrets(), so its private copy is removed; 2 = the check could not run
+
+
 def main():
+    for signum in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(signum, stop)
     redact = "--redact" in sys.argv
     if redact:
         sys.argv.remove("--redact")
@@ -74,7 +102,7 @@ def main():
         return 2
     try:
         needles = secrets(sys.argv[1])
-    except sqlite3.Error as e:
+    except (sqlite3.Error, OSError) as e:
         print(f"leak check: cannot read the profile copy ({e.__class__.__name__})", file=sys.stderr)
         return 2
     scanned, hit_files, hits = 0, 0, 0
