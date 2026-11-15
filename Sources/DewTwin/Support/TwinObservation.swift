@@ -127,22 +127,33 @@ final class TwinUpdateCycle {
   private var queue: [@MainActor () -> Void] = []
   private var observer: CFRunLoopObserver?
   private var turnObserver: CFRunLoopObserver?
-  /// This turn's flush has run: what's queued from now on waits for another turn.
+  /// This turn's `beforeWaiting` flush has run: what's queued from now on waits for another turn.
   private var flushedThisTurn = false
+  /// For each run loop running inside another (a modal, a pump's `CFRunLoopRunInMode`, and each event AppKit waits
+  /// for): the outer one's `flushedThisTurn` as it entered, put back as it exits. The exit's flush marked the turn
+  /// flushed, so after a nested run loop ended each enqueue in the outer callout woke one turn its own `beforeWaiting`
+  /// would have flushed anyway; an outer turn that had flushed still wakes for late work.
+  private var outerFlushed: [Bool] = []
   /// A wake-up is posted for this turn's late work (one is enough).
   private var wakePosted = false
 
   private init() {
     // AppKit's display cycle (layout, display) and CA's commit observe beforeWaiting at orders ~1,999,000 / 2,000,000.
     observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue,
-                                                  true, 1_000_000) { _, _ in
-      MainActor.assumeIsolated { TwinUpdateCycle.shared.flushForTurn() }
+                                                  true, 1_000_000) { _, activity in
+      MainActor.assumeIsolated {
+        if activity == .exit { TwinUpdateCycle.shared.flushOnExit() } else { TwinUpdateCycle.shared.flushForTurn() }
+      }
     }
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
     // A new turn (or one woken): what's queued now is flushed before it sleeps.
     let starts = CFRunLoopActivity.entry.rawValue | CFRunLoopActivity.beforeTimers.rawValue | CFRunLoopActivity.afterWaiting.rawValue
-    turnObserver = CFRunLoopObserverCreateWithHandler(nil, starts, true, 0) { _, _ in
-      MainActor.assumeIsolated { TwinUpdateCycle.shared.flushedThisTurn = false }
+    turnObserver = CFRunLoopObserverCreateWithHandler(nil, starts, true, 0) { _, activity in
+      MainActor.assumeIsolated {
+        let cycle = TwinUpdateCycle.shared
+        if activity == .entry { cycle.outerFlushed.append(cycle.flushedThisTurn) }
+        cycle.flushedThisTurn = false
+      }
     }
     CFRunLoopAddObserver(CFRunLoopGetMain(), turnObserver, .commonModes)
   }
@@ -170,13 +181,21 @@ final class TwinUpdateCycle {
   /// Turns in a row woken for work the turn before left.
   private var chainedWakes = 0
 
-  /// The `beforeWaiting` (or exit) flush: after it, work queued this turn needs another turn.
+  /// The `beforeWaiting` flush: after it, work queued this turn needs another turn.
   private func flushForTurn() {
     // A turn the last one didn't wake for its work: a chain of woken turns has ended.
     if !wakePosted { chainedWakes = 0 }
     wakePosted = false
     flush()
     flushedThisTurn = true
+  }
+
+  /// The run loop exits (it may not have reached `beforeWaiting`): what's queued runs now, and the loop it ran inside
+  /// is back as it was, flushed or not. A wake posted stays posted (its message wakes the next sleep), so the chain
+  /// count and the 16-wake cap carry on from the next `beforeWaiting`.
+  private func flushOnExit() {
+    flush()
+    flushedThisTurn = outerFlushed.popLast() ?? false
   }
 
   /// Runs every pending update now (also those queued while flushing), up to 8 rounds of them: what's queued past that

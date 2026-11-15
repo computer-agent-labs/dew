@@ -421,6 +421,12 @@ final class TwinWorkspaceColumn: NSView {
 
     override var isFlipped: Bool { true }
 
+    /// Another display's scale: the pressed-in glass's picture (and the icon) drawn again for its pixels; layout's `glass.update` redraws only when the scale changed.
+    override func viewDidChangeBackingProperties() {
+      super.viewDidChangeBackingProperties()
+      needsLayout = true
+    }
+
     override func layout() {
       let launchTally = TwinLaunchTally.begin()
       defer { TwinLaunchTally.end("workspaceTile.layout", launchTally) }

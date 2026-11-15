@@ -46,6 +46,10 @@ final class TwinFolderRow: NSView {
   /// Its field going while the rename goes on (the row hidden): that end of editing renames nothing.
   private var droppingField = false
   private var renameText = ""
+  /// What was typed when the field went mid-rename (the row hidden), and for which folder: the field made when it shows
+  /// again starts from it, as today's `@State` text lives as long as the row.
+  private weak var keptRenameOf: PageFolder?
+  private var keptRenameText: String?
   private let save = TwinRenameButton()
   private var doneTip: TwinToolTip?
   private var nameTip: TwinToolTip?
@@ -463,16 +467,25 @@ final class TwinFolderRow: NSView {
     field.frame = CGRect(x: x - 2, y: midY - 8, width: max(0, width - saveSize.width - Metrics.tabPadding + 2), height: 16)
   }
 
-  /// The rename started or ended (`shown.renaming`): its field comes, from the folder's own name, or goes. Only on a row
-  /// on screen: a row the table keeps hidden for reuse, still showing this folder, made a second field, which could take
-  /// the keys (and was the first one a search of the window found); hidden, its field goes without ending the rename.
+  /// The rename started or ended (`shown.renaming`): its field comes, from the folder's own name (or what was typed when it
+  /// went mid-rename), or goes. Only on a row on screen: a row the table keeps hidden for reuse, still showing this
+  /// folder, made a second field, which could take the keys (and was the first one a search of the window found);
+  /// hidden, its field goes without ending the rename.
   private func syncRename() {
     guard shown.renaming, window != nil, !isHiddenOrHasHiddenAncestor else {
       if let field = renameField {
         droppingField = shown.renaming
+        if shown.renaming {
+          keptRenameOf = folder
+          keptRenameText = renameText
+        }
         TwinRenameFocus.release(field)
         field.removeFromSuperview()
         droppingField = false
+      }
+      if !shown.renaming {
+        keptRenameOf = nil
+        keptRenameText = nil
       }
       renameField = nil
       return
@@ -488,7 +501,13 @@ final class TwinFolderRow: NSView {
     field.usesSingleLineMode = true
     field.cell?.isScrollable = true
     field.placeholderString = PageFolder.defaultName
-    renameText = folder.name
+    if keptRenameOf === folder, let kept = keptRenameText {
+      renameText = kept
+    } else {
+      renameText = folder.name
+    }
+    keptRenameOf = nil
+    keptRenameText = nil
     field.stringValue = renameText
     field.delegate = self
     addSubview(field)
