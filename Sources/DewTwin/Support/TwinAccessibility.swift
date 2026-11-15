@@ -5,8 +5,15 @@ import AppKit
 /// so the twin's tree had 594 nodes against today's 216 (accessibility dumps, 14 Nov).
 @MainActor
 enum TwinAccessibility {
-  /// Drawn: not hidden (with its ancestors), and neither it nor its layer faded out.
+  /// Drawn: not hidden, and neither it nor its layer faded out, nor any view it's in (SwiftUI drops what's under an
+  /// opacity 0 too: a faded-out card's buttons and texts).
   static func isDrawn(_ view: NSView) -> Bool {
-    !view.isHiddenOrHasHiddenAncestor && view.alphaValue > 0.01 && (view.layer?.opacity ?? 1) > 0.01
+    guard !view.isHiddenOrHasHiddenAncestor else { return false }
+    var next: NSView? = view
+    while let current = next {
+      if current.alphaValue <= 0.01 || (current.layer?.opacity ?? 1) <= 0.01 { return false }
+      next = current.superview
+    }
+    return true
   }
 }
