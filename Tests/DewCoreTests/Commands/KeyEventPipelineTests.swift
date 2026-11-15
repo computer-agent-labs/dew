@@ -115,6 +115,93 @@ final class KeyEventPipelineTests: XCTestCase {
     env.keyboard.overrideMode = false
   }
 
+  /// Step 16 (override pass-through) reads the shortcut mode only while the override key is held, and gives the same
+  /// key to the page as the old order (mode first) for the main block's keys and the navigation keys with the usual
+  /// modifier sets, in every focus, mapping mode, preference, focus mode, popup modal, override key and override state.
+  /// (A peeking sidebar or toolbar counts only for the panel override, which step 16's mode doesn't ask for.)
+  func testOverrideReplacementIsTheSameWithTheModeReadAfterTheOverrideKey() {
+    let keyCodes = KeyboardLayoutCharacters.mainBlockKeyCodes + [36, 48, 49, 51, 53, 115, 116, 119, 121, 123, 124, 125, 126]
+    let flagSets: [NSEvent.ModifierFlags] = [[], .shift, .option, .control, .command, .function, [.function, .shift],
+                                             [.control, .shift], [.command, .control], [.function, .numericPad]]
+    let snapshots: [(String, KeyboardFocusSnapshot)] = [
+      ("page", page), ("typing in page", typingInPage), ("app chrome", appChrome),
+      ("popup field", popup(editable: true)), ("popup", popup(editable: false)),
+      ("Lazy Search field", KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: false))),
+      ("mini-window page", KeyboardFocusSnapshot(window: .miniWindow(tabID: UUID()), responder: .webContent(.primary), editableFocused: false)),
+      ("mini-window field", KeyboardFocusSnapshot(window: .miniWindow(tabID: UUID()), responder: .webContent(.primary), editableFocused: true)),
+      ("other window", KeyboardFocusSnapshot(window: .other(htmlFullscreenTabID: nil), responder: .window)),
+    ]
+    let us = KeyboardLayoutCharacters(sourceID: "com.apple.keylayout.US")
+    let keyEvents: [KeyEvent] = keyCodes.flatMap { keyCode in
+      flagSets.map { flags in
+        let characters = us?.eventCharacters(forKeyCode: keyCode, flags: ShortcutModifiers(rawValue: flags.rawValue))
+          ?? USKeyLayout.eventCharacters(forKeyCode: keyCode) ?? ""
+        return event(.keyDown, keyCode: keyCode, characters: characters, flags: flags)
+      }
+    }
+    var replaced = 0
+    for mode in [ShortcutMappingMode.modern, .traditional] {
+      for preference in [ShortcutModePreference.preferDew, .preferWebsite, .preferWebsiteInFocusMode] {
+        for overrideModifier in [OverrideModifier.function, .control] {
+          env.setMappingMode(mode)
+          env.settings.settings.shortcutPreference = preference
+          env.settings.settings.overrideModifier = overrideModifier
+          env.shortcuts.rebuild()
+          for focusMode in preference == .preferWebsiteInFocusMode ? [false, true] : [false] {
+            context.chrome.focusMode = focusMode
+            for popupModal in [nil, UUID()] {
+              context.popupModalTabID = popupModal
+              for override in [false, true] {
+                env.keyboard.overrideMode = override
+                for (name, snapshot) in snapshots {
+                  env.focusSnapshotProvider = { snapshot }
+                  for key in keyEvents {
+                    pipeline.usesKeyFastPaths = true
+                    let fast = pipeline.overrideReplacement(key)
+                    pipeline.usesKeyFastPaths = false
+                    let before = pipeline.overrideReplacement(key)
+                    if fast != nil { replaced += 1 }
+                    XCTAssertEqual(fast, before, "\(mode) \(preference) \(overrideModifier) focus mode \(focusMode) popup modal \(popupModal != nil) "
+                                   + "override \(override) \(name) key \(key.keyCode) flags \(key.modifiers.rawValue)")
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    env.focusSnapshotProvider = nil
+    context.popupModalTabID = nil
+    env.keyboard.overrideMode = false
+    pipeline.usesKeyFastPaths = true
+    // The comparison isn't vacuous: with the override key held many keys do go to the page changed.
+    XCTAssertGreaterThan(replaced, 1000)
+  }
+
+  /// Without the override key, step 16 doesn't look up the focus (the old order did, on every key); with it held over a
+  /// page in "Always Dew" (inverted: the website first) it does, and the page gets the plain key.
+  func testStepSixteenLooksUpTheFocusOnlyWithTheOverrideKeyHeld() {
+    env.settings.settings.shortcutPreference = .preferDew
+    env.settings.settings.overrideModifier = .control
+    var lookups = 0
+    env.focusSnapshotProvider = { [unowned self] in lookups += 1; return self.page }
+    let letter = down("d")
+    XCTAssertNil(pipeline.overrideReplacement(letter))
+    XCTAssertEqual(lookups, 0, "override key not held: no focus lookup")
+    pipeline.usesKeyFastPaths = false
+    XCTAssertNil(pipeline.overrideReplacement(letter))
+    XCTAssertEqual(lookups, 1, "the old order looked it up")
+    pipeline.usesKeyFastPaths = true
+    lookups = 0
+    env.keyboard.overrideMode = true
+    let held = down("d", .control)
+    XCTAssertEqual(pipeline.overrideReplacement(held)?.modifiers, [], "override held: the plain key goes to the page")
+    XCTAssertEqual(lookups, 1, "override key held: the mode is looked up")
+    env.keyboard.overrideMode = false
+    env.focusSnapshotProvider = nil
+  }
+
   private func keys(_ key: KeyEvent) -> ShortcutKeyCharacters {
     translator.shortcutCharacters(forKeyCode: key.keyCode, command: key.modifiers.contains(.command))
   }

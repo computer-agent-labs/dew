@@ -255,7 +255,7 @@ public final class KeyEventPipeline {
     // 15. Extension `chrome.commands` shortcuts are dispatched by Chromium itself once the key reaches the page.
 
     // 16. Override pass-through: holding the override key in prefer-website mode delivers the plain key to the page.
-    if env.currentShortcutMode == .preferWebsite, keyboard.overrideMode, let replacement = overridePassThrough(event), replacement != event {
+    if let replacement = overrideReplacement(event) {
       return .replace(replacement)
     }
     // A key going to the page that Dew runs only if the page passes on it (layer-behind ones, ⌘ ones in a page's
@@ -712,6 +712,17 @@ public final class KeyEventPipeline {
   }
 
   /// Old step 16: strip the override flag (fn: PageUp/PageDown/Home/End → arrows).
+  /// Step 16: the plain key the page gets while the override key is held in prefer-website mode (nil: the key as typed).
+  /// The override key is checked first: without it nothing is replaced, so the shortcut mode (a fresh focus lookup) is
+  /// read only while it is held. Fast paths off: the mode first, as before (the tests compare the two).
+  func overrideReplacement(_ event: KeyEvent) -> KeyEvent? {
+    let applies = usesKeyFastPaths
+      ? keyboard.overrideMode && env.currentShortcutMode == .preferWebsite
+      : env.currentShortcutMode == .preferWebsite && keyboard.overrideMode
+    guard applies, let replacement = overridePassThrough(event), replacement != event else { return nil }
+    return replacement
+  }
+
   private func overridePassThrough(_ event: KeyEvent) -> KeyEvent? {
     guard var characters = event.characters, var ignoring = event.charactersIgnoringModifiers else { return nil }
     var modifiers = event.modifiers
