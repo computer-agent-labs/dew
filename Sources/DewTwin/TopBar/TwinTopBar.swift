@@ -345,6 +345,29 @@ final class TwinTopBar: NSView {
       ? .wipe(TwinTopBarSegment.wipeRange(fullScreen: shown.fullScreen, edgeToEdge: geometry.input.edgeToEdge)) : .moveLeading
   }
 
+  /// Each segment's liveness as its tooltips last followed it (`tipsFollowSegments`).
+  private var tipsLeftLive = false
+  private var tipsMainLive = false
+
+  /// A tooltip already up goes when its segment is covered or starts leaving (its gate is only read as one opens; the
+  /// page row's buttons stay drawn under the wipe until it ends): `.onChange(of: hidden)`'s dismiss, once per change.
+  /// The dismiss reads and writes the tooltips' observable state, so it runs after the layout, not in it (port rule).
+  private func tipsFollowSegments() {
+    let left = leftSegment.isLive, main = mainSegment.isLive
+    let leftWent = tipsLeftLive && !left, mainWent = tipsMainLive && !main
+    tipsLeftLive = left
+    tipsMainLive = main
+    guard leftWent || mainWent else { return }
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        // Still gone (not back within the turn).
+        if leftWent, !self.leftSegment.isLive { self.toolTips.prefix(2).forEach { $0.dismiss() } }
+        if mainWent, !self.mainSegment.isLive { self.toolTips.dropFirst(2).forEach { $0.dismiss() } }
+      }
+    }
+  }
+
   override func layout() {
     super.layout()
     guard let geometry else { return }
@@ -424,10 +447,6 @@ final class TwinTopBar: NSView {
     // Under the panel or leaving, it stops asking for the system zoom button (`.nativeZoomButtonActive(!covered)`; a light
     // on its way out lets go at once), its tooltips, and accessibility: the panel's own header has them.
     lights.zoomActive = leftSegment.isLive
-    // A tooltip already up goes when the segment is covered or starts leaving (its gate is only read as one opens).
-    if !leftSegment.isLive { toolTips.prefix(2).forEach { $0.dismiss() } }
-    // The same for the page row's buttons as their row is wiped away (they stay drawn under the wipe until it ends).
-    if !mainSegment.isLive { toolTips.dropFirst(2).forEach { $0.dismiss() } }
     // A cut left by a wipe that outlasted the arrival that turned it back goes once nothing moves it.
     leftSegment.settle()
     mainSegment.settle()
@@ -435,6 +454,7 @@ final class TwinTopBar: NSView {
     // their last layout under the wipe.
     let wipe = TwinTopBarSegment.wipeRange(fullScreen: s.fullScreen, edgeToEdge: geometry.input.edgeToEdge)
     mainSegment.show(geometry.showsTopBarMainSegment, way: .wipe(wipe), width: bounds.width, motion: layoutMotion)
+    tipsFollowSegments()
     for chrome in [leftChrome, mainChrome] { chrome.alwaysShowTopBar = s.alwaysShowTopBar }
     guard geometry.showsTopBarMainSegment else { return }
     layoutMotion = mainArriving ? nil : motion
