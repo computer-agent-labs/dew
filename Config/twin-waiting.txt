@@ -1,7 +1,6 @@
 # Today's files the AppKit twin leaves out for now (scripts/twin-sources.py): E2E suites for
 # surfaces the twin hasn't built yet. Each comes back when its surface is built; until then those tests count as not done.
 
-Sources/DewApp/Autofill/E2E/AutofillSuites.swift
 Sources/DewApp/CommandBar/E2E/CommandBarDogfoodSuites.swift
 Sources/DewApp/CommandBar/E2E/CommandBarFieldSuites.swift
 Sources/DewApp/CommandBar/E2E/KeyboardTypingSuites.swift
@@ -17,7 +16,6 @@ Sources/DewApp/Testing/Suites/UICrashNoteComebackTests.swift
 Sources/DewApp/Testing/Suites/UIDewAgentPageTests.swift
 Sources/DewApp/Testing/Suites/UIDewAgentPermissionTests.swift
 Sources/DewApp/Testing/Suites/UIDewAgentSwitchTests.swift
-Sources/DewApp/Testing/Suites/UIDewCallers.swift
 Sources/DewApp/Testing/Suites/UIDewConnectTests.swift
 Sources/DewApp/Testing/Suites/UIDragPerfSuite.swift
 Sources/DewApp/Testing/Suites/UIEmptyWorkspaceTests.swift

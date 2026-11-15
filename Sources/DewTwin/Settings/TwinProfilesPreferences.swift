@@ -420,6 +420,7 @@ final class TwinProfileRow: NSView, TwinListRow {
       guard let self else { return }
       TwinMenus.menu(self.menuItems()).popUp(positioning: nil, at: CGPoint(x: 0, y: self.more.bounds.maxY + 2), in: self.more)
     }
+    more.opensMenu { [weak self] in self?.menuItems() ?? [] }
     more.setAccessibilityLabel("\(profile.name) options")
     more.setAccessibilityIdentifier("preferences.profiles.menu.\(profile.name)")
     E2EViewFramesTwin.tag(more, "preferences.profiles.menu.\(profile.name)")
@@ -529,6 +530,7 @@ final class TwinProfileWorkspaceRow: NSView, TwinListRow {
     title.lineBreakMode = .byTruncatingTail
     addSubview(title)
     picker.action = { [weak self] in self?.openMenu() }
+    picker.opensMenu { [weak self] in self?.menuItems ?? [] }
     picker.setAccessibilityIdentifier("profilePicker.\(workspace.id.uuidString)")
     E2EViewFramesTwin.tag(picker, "profilePicker.\(workspace.id.uuidString)")
     addSubview(picker)
@@ -543,6 +545,10 @@ final class TwinProfileWorkspaceRow: NSView, TwinListRow {
   func height(width: CGFloat) -> CGFloat { max(20, picker.fittingSize.height, ceil(title.intrinsicContentSize.height)) + 12 }
 
   private func openMenu() {
+    TwinMenus.menu(menuItems).popUp(positioning: nil, at: CGPoint(x: 0, y: picker.bounds.maxY + 2), in: picker)
+  }
+
+  private var menuItems: [DewMenuItem] {
     let current = app.library.profile(of: workspace)
     var items: [DewMenuItem] = app.library.profiles.map { profile in
       .button(profile.name, checked: profile.id == current.id) { [weak self] in
@@ -554,7 +560,7 @@ final class TwinProfileWorkspaceRow: NSView, TwinListRow {
       guard let self else { return }
       self.app.actions.createProfile(for: self.workspace)
     }]
-    TwinMenus.menu(items).popUp(positioning: nil, at: CGPoint(x: 0, y: picker.bounds.maxY + 2), in: picker)
+    return items
   }
 
   override func layout() {

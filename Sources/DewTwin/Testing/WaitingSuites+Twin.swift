@@ -6,9 +6,6 @@ import DewCore
 extension UISuites {
   func addPreferencesTests(_ s: E2ESuite) {}
   func addTweaksTests(_ s: E2ESuite) {}
-  func addDewCoveredWindowTests(_ s: E2ESuite) {}
-  func addDewCommandLineTests(_ s: E2ESuite) {}
-  func addDewPageTextTests(_ s: E2ESuite) {}
   func addAgentTests(_ s: E2ESuite) {}
   func addMiniWindowReturnTests(_ s: E2ESuite) {}
   func addSidebarFolderTests(_ s: E2ESuite) {}

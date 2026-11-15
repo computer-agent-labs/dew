@@ -409,6 +409,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     card.addSubview(openButton)
     more.app = app
     more.onOpen = { [weak self] in self?.showMenu() }
+    more.opensMenu { [weak self] in self?.menuItems ?? [] }
     card.addSubview(more)
     border.fillColor = nil
     border.lineWidth = 0.5
@@ -816,6 +817,10 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   /// ⋯ (`Menu`, its items as today's): Unsorted's Clear faded (n) and Clear all; a shelf's Rename, Change icon and Delete
   /// shelf (Undo in its toast puts it back).
   private func showMenu() {
+    TwinMenus.menu(menuItems).popUp(positioning: nil, at: CGPoint(x: 0, y: more.bounds.maxY + 2), in: more)
+  }
+
+  private var menuItems: [DewMenuItem] {
     let env = self.env
     let title = shownTitle
     var items: [DewMenuItem] = []
@@ -839,7 +844,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
         env.context.removeFromShelves([shelfID], toastTitle: "Deleted shelf", subtitle: title)
       })
     }
-    TwinMenus.menu(items).popUp(positioning: nil, at: CGPoint(x: 0, y: more.bounds.maxY + 2), in: more)
+    return items
   }
 
   // MARK: Parts

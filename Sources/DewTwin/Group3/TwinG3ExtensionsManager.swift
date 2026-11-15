@@ -188,6 +188,7 @@ final class TwinExtensionsManager: NSView {
       plus.action = { [weak self] in self?.add?() }
       more.setAccessibilityLabel("More")
       more.action = { [weak self] in self?.openMore() }
+      more.opensMenu { [weak self] in self?.moreItems ?? [] }
       infoButton.style = .plain
       infoButton.action = { [weak self] in self?.info?() }
       E2EViewFramesTwin.tag(infoButton, "extensions.info.toggle")
@@ -199,11 +200,14 @@ final class TwinExtensionsManager: NSView {
 
     override var isFlipped: Bool { true }
 
-    private func openMore() {
-      let items: [DewMenuItem] = [.section("Advanced", [
+    private var moreItems: [DewMenuItem] {
+      [.section("Advanced", [
         .button("Load unpacked extension", systemImage: "puzzlepiece.extension.fill") { [weak self] in self?.loadUnpacked?() },
       ])]
-      TwinMenus.menu(items).popUp(positioning: nil, at: CGPoint(x: 0, y: more.bounds.maxY + 2), in: more)
+    }
+
+    private func openMore() {
+      TwinMenus.menu(moreItems).popUp(positioning: nil, at: CGPoint(x: 0, y: more.bounds.maxY + 2), in: more)
     }
 
     func height(width: CGFloat) -> CGFloat {

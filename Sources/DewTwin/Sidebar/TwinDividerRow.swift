@@ -97,6 +97,7 @@ final class TwinDividerRow: NSView {
       TwinMenus.menu(TwinDividerMenu.items(for: self.divider, folder: self.folder, app: self.app))
         .popUp(positioning: nil, at: CGPoint(x: 0, y: self.more.bounds.maxY + 2), in: self.more)
     }
+    more.opensMenu { [weak self] in self.map { TwinDividerMenu.items(for: $0.divider, folder: $0.folder, app: $0.app) } ?? [] }
     caret.action = { [weak self] in
       guard let self else { return }
       self.app.actions.toggleCollapse(self.divider)

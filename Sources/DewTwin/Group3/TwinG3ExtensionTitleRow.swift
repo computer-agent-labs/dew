@@ -466,6 +466,7 @@ final class TwinExtensionOverflowButton: NSView {
     addSubview(button)
     button.setAccessibilityLabel("More extensions")
     button.action = { [weak self] in self?.open() }
+    opensMenu { [weak self] in self?.items ?? [] }
     E2EViewFramesTwin.tag(self, "extension.menu.\(workspaceID.uuidString)")
   }
 
@@ -1132,6 +1133,7 @@ final class TwinAddExtensionTile: NSView {
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
     setAccessibilityLabel("Add extensions")
+    opensMenu { [weak self] in self?.items ?? [] }
     E2EViewFramesTwin.tag(self, "workspaceSettings.addExtension")
   }
 
