@@ -24,6 +24,9 @@ enum AgentGlowLook {
 /// perf E2E sets it between two marks).
 @MainActor enum AgentGlowDrawing {
   static var swiftUI = ProcessInfo.processInfo.environment["DEW_AGENT_GLOW_SWIFTUI"] == "1"
+  /// Both kinds held still at the breath's start, for the perf E2E's same-look capture (the app's own animation switch
+  /// doesn't reach this view's environment).
+  static var stillForTests = false
 }
 
 /// The glow round a card (`AgentEdgeGlows`) as one Core Animation layer: the band, blurred and clipped once into a
@@ -42,7 +45,8 @@ struct AgentEdgeGlowLayer: NSViewRepresentable {
 
   func updateNSView(_ view: AgentGlowLayerView, context: Context) {
     view.update(colour: NSColor(colour), cornerRadius: cornerRadius,
-                breathes: context.environment.animationPolicy.enabled && !context.environment.accessibilityReduceMotion)
+                breathes: context.environment.animationPolicy.enabled && !context.environment.accessibilityReduceMotion
+                  && !AgentGlowDrawing.stillForTests)
   }
 }
 
@@ -108,16 +112,18 @@ final class AgentGlowLayerView: NSView {
     if breathes { glow.add(Self.breath(), forKey: Self.breathKey) }
   }
 
-  /// The picture again when what it shows changed: colour, corner, scale, or (only for a card too small for the stretched
-  /// picture) size.
+  /// The picture again when what it shows changed: colour, corner, scale, or (only along a side too short for the stretched
+  /// picture, in whole points) size.
   private func redrawIfNeeded() {
     guard let colour, cornerRadius >= 0, bounds.width > 0, bounds.height > 0 else { return }
     let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
     var resolved = colour.cgColor
     effectiveAppearance.performAsCurrentDrawingAppearance { resolved = colour.cgColor }
     let side = AgentGlowPicture.side(cornerRadius)
-    let stretches = bounds.width >= side && bounds.height >= side
-    let size = stretches ? CGSize(width: side, height: side) : bounds.size
+    // Each axis on its own: a long side stretches, a short one is drawn at its own length (rounded up to a whole point, so
+    // a resize within the point draws nothing new).
+    let stretchesX = bounds.width >= side, stretchesY = bounds.height >= side
+    let size = CGSize(width: stretchesX ? side : ceil(bounds.width), height: stretchesY ? side : ceil(bounds.height))
     let key = AgentGlowPicture.Key(colour: resolved, cornerRadius: cornerRadius, scale: scale, size: size)
     guard key != drawn, let image = AgentGlowPicture.image(key, colour: resolved) else { return }
     CATransaction.begin()
@@ -125,10 +131,11 @@ final class AgentGlowLayerView: NSView {
     glow.contents = image
     glow.contentsScale = scale
     // Stretched: the corners as drawn, each edge's middle one point long, drawn out along the card (far enough from the
-    // corners that the blur is the same all along it, and from the other edges that none of theirs reaches it).
+    // corners that the blur is the same all along it, and from the other edges that none of theirs reaches it). Only along
+    // the band's length: across it, the picture is as drawn.
     let margin = AgentGlowPicture.margin(cornerRadius)
-    glow.contentsCenter = stretches ? CGRect(x: margin / side, y: margin / side, width: 1 / side, height: 1 / side)
-                                    : CGRect(x: 0, y: 0, width: 1, height: 1)
+    glow.contentsCenter = CGRect(x: stretchesX ? margin / side : 0, y: stretchesY ? margin / side : 0,
+                                 width: stretchesX ? 1 / side : 1, height: stretchesY ? 1 / side : 1)
     CATransaction.commit()
     drawn = key
   }
@@ -192,9 +199,10 @@ final class AgentGlowLayerView: NSView {
 
   static func image(_ key: Key, colour: CGColor) -> CGImage? {
     if let hit = cache[key] { return hit }
-    let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
-    let space = colour.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? srgb
-    guard let colour = space === colour.colorSpace ? colour : colour.converted(to: srgb, intent: .defaultIntent, options: nil) else { return nil }
+    // One 8-bit space for every colour (palette colours come in extended sRGB, which an 8-bit bitmap doesn't take): Display
+    // P3 holds every sRGB colour as it is.
+    let space = CGColorSpace(name: CGColorSpace.displayP3)!
+    guard let colour = colour.converted(to: space, intent: .defaultIntent, options: nil) else { return nil }
     let size = CGSize(width: key.width, height: key.height)
     let rect = CGRect(origin: .zero, size: size)
     let pixelsWide = Int(ceil(size.width * key.scale)), pixelsHigh = Int(ceil(size.height * key.scale))

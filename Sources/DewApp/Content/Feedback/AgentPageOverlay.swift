@@ -131,7 +131,7 @@ private struct AgentEdgeGlow: View {
       .clipShape(shape)
       .allowsHitTesting(false)
       .onAppear {
-        guard policy.enabled, !reduceMotion else { return }
+        guard policy.enabled, !reduceMotion, !AgentGlowDrawing.stillForTests else { return }
         withAnimation(.easeInOut(duration: AgentGlowLook.breathDuration).repeatForever(autoreverses: true)) { breathing = true }
       }
   }
