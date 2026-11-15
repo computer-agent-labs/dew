@@ -77,12 +77,17 @@ extension UISuites {
       }
       /// Settings' Agent access row (`AgentAccessE2E`), then the page of answers (`AgentAccessView`).
       @MainActor func openAgentAccess(capturingRow shot: String? = nil) async throws {
-        env.modals.present(.accountPreferences(.dewAgent))
-        let link = try await ctx.visibleControl("preferences.link.advanced.agentAccess", in: w, "the Agent access row",
-                                                scrollingIn: "preferences.dewAgent.list")
+        try await AgentAccessE2E.open(ctx, env, in: w)
+        let id = "preferences.link.advanced.agentAccess"
+        let link = try await ctx.visibleControl(id, in: w, "the Agent access row", scrollingIn: AgentAccessE2E.list)
         if let shot { ctx.capture(w, shot) }
         await E2EInput.click(at: NSPoint(x: link.midX, y: link.midY), in: w)
-        try await ctx.waitUntil("Agent access opens", timeout: 3) { E2EViewFrames.frame("preferences.agentAccess.back", in: w) != nil }
+        do {
+          try await ctx.waitUntil("Agent access opens", timeout: 3) { E2EViewFrames.frame("preferences.agentAccess.back", in: w) != nil }
+        } catch {
+          ctx.log("clicked the row at \(link); now \(String(describing: E2EViewFrames.visibleFrame(id, in: w))), modal \(String(describing: env.modals.modal))")
+          throw error
+        }
       }
       @MainActor func click(_ id: String, _ what: String, in window: NSWindow? = nil) async throws {
         let target = window ?? w
