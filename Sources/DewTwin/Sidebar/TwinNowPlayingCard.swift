@@ -109,24 +109,51 @@ final class TwinNowPlayingCard: NSView {
     setAccessibilityRole(.group)
     setAccessibilityIdentifier("sidebar.nowPlaying")
     E2EViewFramesTwin.tag(self, "sidebar.nowPlaying")
-    observation = TwinObservation(read: { [weak self] in
+    shown = readShown()
+    // What the card shows, read here and kept: `layout()` and `height` (the sidebar's layout reads it) read only `shown`.
+    observation = TwinObservation(value: { [weak self] in self?.readShown() ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
-      let session = self.app.nowPlaying.card?.session
-      _ = session?.isPlaying
-      _ = session?.title
-      _ = session?.artist
-      _ = session?.canGoNext
-      _ = session?.canGoPrevious
-      _ = session?.hasVideo
-      _ = self.tab.liveState.isMuted
-      _ = self.tab.liveState.isInPictureInPicture
-      _ = self.tab.titleForTabRow
-      _ = self.tab.url
-      _ = self.app.layout.showLeftPanel
-      _ = self.app.palette.glassFrame
-      _ = self.app.palette.background
-      _ = self.app.palette.incognito
-    }, changed: { [weak self] _ in self?.needsLayout = true })
+      self.shown = self.readShown()
+      self.needsLayout = true
+    })
+  }
+
+  /// NowPlayingCard's inputs, worked out as it uses them.
+  private struct Shown: Equatable {
+    var hasSession = false
+    var isPlaying = false
+    var hasVideo = false
+    var canGoNext = false
+    var canGoPrevious = false
+    var muted = false
+    var inPictureInPicture = false
+    var title = ""
+    var subtitle = ""
+    var glassFrame = false
+    var background = NSColor.clear
+    var incognito = false
+  }
+
+  private var shown = Shown()
+
+  private func readShown() -> Shown {
+    var shown = Shown()
+    let palette = app.palette
+    shown.glassFrame = palette.glassFrame
+    shown.background = palette.background
+    shown.incognito = palette.incognito
+    shown.muted = tab.liveState.isMuted
+    shown.inPictureInPicture = tab.liveState.isInPictureInPicture
+    shown.title = title
+    shown.subtitle = subtitle
+    _ = app.layout.showLeftPanel
+    guard let session else { return shown }
+    shown.hasSession = true
+    shown.isPlaying = session.isPlaying
+    shown.hasVideo = session.hasVideo
+    shown.canGoNext = session.canGoNext
+    shown.canGoPrevious = session.canGoPrevious
+    return shown
   }
 
   @available(*, unavailable)
@@ -157,7 +184,7 @@ final class TwinNowPlayingCard: NSView {
 
   /// Its height: at rest, 6 + 26 + 6; grown, with who plays it and the title's line.
   var height: CGFloat {
-    hovering ? 6 + (subtitle.isEmpty ? 0 : Self.captionHeight) + Self.titleRowHeight + Self.controlsRowHeight + 6 : Self.restHeight
+    hovering ? 6 + (shown.subtitle.isEmpty ? 0 : Self.captionHeight) + Self.titleRowHeight + Self.controlsRowHeight + 6 : Self.restHeight
   }
 
   override func layout() {
@@ -166,10 +193,10 @@ final class TwinNowPlayingCard: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
-    let palette = app.palette
+    let shown = self.shown
     let radius = Metrics.tabRowCornerRadius
     // `EmbossedCardBackground`: the frame's glass in the card's corners, else the applet tiles' light chip; embossed.
-    if palette.glassFrame, #available(macOS 26, *) {
+    if shown.glassFrame, #available(macOS 26, *) {
       let view = (glass as? NSGlassEffectView) ?? {
         let view = NSGlassEffectView()
         view.contentView = glassFill
@@ -180,8 +207,8 @@ final class TwinNowPlayingCard: NSView {
       put(view, bounds)
       view.cornerRadius = radius
       glassFill.frame = view.bounds
-      glassFill.layer?.backgroundColor = palette.background.cgColor(in: appearance)
-      glassFill.alphaValue = palette.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
+      glassFill.layer?.backgroundColor = shown.background.cgColor(in: appearance)
+      glassFill.alphaValue = shown.incognito ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
       chip.isHidden = true
     } else {
       glass?.removeFromSuperview()
@@ -192,8 +219,9 @@ final class TwinNowPlayingCard: NSView {
       chip.fillColor = NSColor.white.withAlphaComponent(dark ? 0.06 : 0.42).cgColor
     }
     emboss.update(rect: bounds, cornerRadius: radius, dark: dark, isOn: true)
-    guard let session else { return }
+    guard shown.hasSession else { return }
     let grown = hovering
+    let title = shown.title, subtitle = shown.subtitle
     let inner = bounds.insetBy(dx: Self.sideInset, dy: 0)
     // The row both sizes have, 6 pt over the card's bottom: five places, play / pause in the card's middle.
     let rowY = bounds.height - 6 - Self.controlsRowHeight
@@ -209,8 +237,8 @@ final class TwinNowPlayingCard: NSView {
     fade(firstControl, shown: grown, motion: swap)
     restIcon.isOff = grown
     firstControl.isEnabled = grown
-    if session.hasVideo {
-      let pip = tab.liveState.isInPictureInPicture
+    if shown.hasVideo {
+      let pip = shown.inPictureInPicture
       firstControl.shownSymbol = pip ? "pip.exit" : "pip.enter"
       labels[ObjectIdentifier(firstControl)] = pip ? "Back from Picture in Picture" : "Picture in Picture"
       firstControl.setAccessibilityIdentifier("sidebar.nowPlaying.\(pip ? "pipExit" : "pip")")
@@ -220,11 +248,11 @@ final class TwinNowPlayingCard: NSView {
       firstControl.setAccessibilityIdentifier("sidebar.nowPlaying.page")
     }
     firstControl.setAccessibilityLabel(labels[ObjectIdentifier(firstControl)])
-    let muted = tab.liveState.isMuted
+    let muted = shown.muted
     let controls: [(TwinTabActionButton, String, String, Bool)] = [
-      (previous, "backward.fill", "Previous track", session.canGoPrevious),
-      (play, session.isPlaying ? "pause.fill" : "play.fill", session.isPlaying ? "Pause" : "Play", true),
-      (next, "forward.fill", "Next track", session.canGoNext),
+      (previous, "backward.fill", "Previous track", shown.canGoPrevious),
+      (play, shown.isPlaying ? "pause.fill" : "play.fill", shown.isPlaying ? "Pause" : "Play", true),
+      (next, "forward.fill", "Next track", shown.canGoNext),
       (mute, muted ? "speaker.slash.fill" : "speaker.wave.2.fill", muted ? "Unmute page" : "Mute page", true),
     ]
     for (k, (control, symbol, label, enabled)) in controls.enumerated() {
@@ -252,7 +280,7 @@ final class TwinNowPlayingCard: NSView {
     let size = NowPlayingNotesView.size
     notes.frame = CGRect(x: Self.sideInset + Self.controlWidth / 2 - NowPlayingNotesView.origin.x, y: iconTop - NowPlayingNotesView.origin.y,
                          width: size.width, height: size.height)
-    let playsMusic = session.isPlaying && !session.hasVideo && !muted
+    let playsMusic = shown.isPlaying && !shown.hasVideo && !muted
     notes.update(rising: playsMusic && sidebarShown && AnimationPolicy.app.enabled && !reduceMotion,
                  ink: NSColor.labelColor.cgColor(in: appearance))
     setAccessibilityLabel(subtitle.isEmpty ? "Now playing, \(title)" : "Now playing, \(title), \(subtitle)")

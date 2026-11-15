@@ -23,7 +23,17 @@ final class TwinSidebarDivider: NSView {
     bar.opacity = 0
     bar.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "opacity": NSNull(), "cornerRadius": NSNull()]
     layer?.addSublayer(bar)
+    // The accent, kept: `place` runs in the window's layout and reads only stored state.
+    accent = app.palette.accent
+    accentWatch = TwinObservation(value: { [weak self] in self?.app.palette.accent ?? .clear }, changed: { [weak self] _ in
+      guard let self else { return }
+      self.accent = self.app.palette.accent
+      self.paint()
+    })
   }
+
+  private var accent = NSColor.clear
+  private var accentWatch: TwinObservation?
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -39,7 +49,7 @@ final class TwinSidebarDivider: NSView {
   }
 
   private func paint() {
-    let color = dragStart != nil ? app.palette.accent : NSColor.secondaryLabelColor.opacity(0.5)
+    let color = dragStart != nil ? accent : NSColor.secondaryLabelColor.opacity(0.5)
     bar.backgroundColor = color.cgColor(in: effectiveAppearance)
   }
 

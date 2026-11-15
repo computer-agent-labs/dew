@@ -205,6 +205,8 @@ final class TwinSidebar: NSView {
     /// The Locked section (Classic sidebar off), and then the room under the title to the list.
     var lockedSection = false
     var titleToList: CGFloat = 2  // `titleToActions`
+    /// Full screen (the floating panel's header has no stoplights' room to slide from).
+    var fullScreen = false
   }
 
   private var shown = Shown()
@@ -213,6 +215,7 @@ final class TwinSidebar: NSView {
     let workspace = Self.columnWorkspace(app)
     let locked = app.preferences.lockedSectionEnabled
     var shown = Shown(rowOn: app.workspaceRow.isOn, rowFrame: app.workspaceRow.rowFrame, lockedSection: locked)
+    shown.fullScreen = app.isFullScreen
     if let workspace, app.actions.showsApplets(in: workspace) {
       shown.showsApplets = true
       shown.appletCount = app.library.applets(for: workspace).count
@@ -325,11 +328,17 @@ final class TwinSidebar: NSView {
     // `onChange(of: shown)`.
     if wasShown != shown {
       if !shown {
-        if let window, frameContainsPointer(window) { DewToolTipCenter.shared.dismissAll() }
-        app.sidebar.renamingTabID = nil
-        app.sidebar.hoveringCleanUp = false
-        // No exit comes when the sidebar slides away from under a still pointer: it would come back grown.
-        nowPlaying?.setHovering(false)
+        // `place` runs in the window's layout: what hiding changes runs just after it (`onChange(of: shown)`), so nothing
+        // it reads joins that layout's tracking.
+        let pointerOn = window.map { frameContainsPointer($0) } ?? false
+        DispatchQueue.main.async { [weak self] in
+          guard let self, !self.wasShown else { return }
+          if pointerOn { DewToolTipCenter.shared.dismissAll() }
+          self.app.sidebar.renamingTabID = nil
+          self.app.sidebar.hoveringCleanUp = false
+          // No exit comes when the sidebar slides away from under a still pointer: it would come back grown.
+          self.nowPlaying?.setHovering(false)
+        }
       }
     }
     wasShown = shown
@@ -377,7 +386,7 @@ final class TwinSidebar: NSView {
     let first = headerShown == nil
     headerShown = shows
     panelHeader.isHidden = false
-    let away = app.isFullScreen ? 0 : TwinTopBar.stoplightsInset - TwinTopBar.cardStoplightsInset
+    let away = shown.fullScreen ? 0 : TwinTopBar.stoplightsInset - TwinTopBar.cardStoplightsInset
     let animation = first ? nil : motion
     TwinLayerMotion.set(panelHeader.layer!, "opacity", to: shows ? 1 : 0, animation: animation)
     TwinLayerMotion.replace(panelHeader.layer!, "transform.translation.x", to: shows ? 0 : away, animation: animation)
@@ -491,8 +500,6 @@ final class TwinSidebar: NSView {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("sidebar.relayout", launchTally) }
     layoutMotion = motion
-    // A change still waiting this turn lays out with this one, on its curve, not after it at once.
-    lockedObservation?.fireNow()
     needsLayout = true
     layoutSubtreeIfNeeded()
     layoutMotion = nil
