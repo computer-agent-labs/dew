@@ -344,6 +344,8 @@ final class TwinToasts: NSView {
     private let progressTrack = TwinStillLayer()
     private let progressBar = TwinStillLayer()
     private var caps: [CALayer] = []
+    /// Where the key caps' row is (they are layers): its E2E frame, `toast.keys.<id>`, as today's row has.
+    private let keysFrame = NSView()
     private var scale: CGFloat = 1
 
     init(app: AppState) {
@@ -358,7 +360,7 @@ final class TwinToasts: NSView {
       struck.lineBreakMode = .byTruncatingMiddle
       text.maximumNumberOfLines = 3
       text.isSelectable = false
-      for view in [title, text, struck, keysLabel, dismiss, primary, secondary] as [NSView] { content.addSubview(view) }
+      for view in [title, text, struck, keysLabel, dismiss, primary, secondary, keysFrame] as [NSView] { content.addSubview(view) }
       for l in [progressTrack, progressBar] { l.cornerRadius = 1.5; content.layer?.addSublayer(l) }
       dismiss.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.dismiss(id: id) } }
       primary.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.performAction(id: id) } }
@@ -418,6 +420,12 @@ final class TwinToasts: NSView {
       self.toast = toast
       setAccessibilityIdentifier("toast.\(toast.id)")
       E2EViewFramesTwin.tag(self, "toast.\(toast.id)")
+      // Today's per-toast ids (ToastStackView): its ✕ and its key caps' row.
+      dismiss.setAccessibilityIdentifier("toast.dismiss.\(toast.id)")
+      E2EViewFramesTwin.untag(dismiss)
+      E2EViewFramesTwin.tag(dismiss, "toast.dismiss.\(toast.id)")
+      E2EViewFramesTwin.untag(keysFrame)
+      E2EViewFramesTwin.tag(keysFrame, "toast.keys.\(toast.id)")
       let palette = app.palette
       let scale = window?.backingScaleFactor ?? 2
       let iconColor: NSColor = switch toast.iconColorRole {
@@ -543,8 +551,10 @@ final class TwinToasts: NSView {
       }
       caps.forEach { $0.removeFromSuperlayer() }
       caps = []
+      keysFrame.isHidden = toast.keys.isEmpty
       if !toast.keys.isEmpty {
         y += 5
+        keysFrame.frame = CGRect(x: left, y: y, width: inner, height: 20)
         var cx = left
         if !keysLabel.isHidden {
           let s = keysLabel.intrinsicContentSize
