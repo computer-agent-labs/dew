@@ -83,6 +83,21 @@ final class TwinTrafficLights: NSView {
 
   override var isFlipped: Bool { true }
 
+  // `.contentShape(RoundedRectangle(cornerRadius: (stoplightSize + 10) / 2))`: the gaps between the lights are theirs, so
+  // a click or double-click there neither drags nor zooms the window; outside that rounded shape the pointer passes on.
+  override var mouseDownCanMoveWindow: Bool { false }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard let hit = super.hitTest(point) else { return nil }
+    guard hit === self else { return hit }
+    let local = convert(point, from: superview)
+    // SwiftUI's rounded rectangle clamps its corners to half the shorter side (a capsule here).
+    let radius = min((Metrics.stoplightSize + 10) / 2, min(bounds.width, bounds.height) / 2)
+    return CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil).contains(local) ? self : nil
+  }
+
+  override func mouseDown(with event: NSEvent) {}
+
   override var intrinsicContentSize: NSSize {
     let size = Metrics.stoplightSize
     return NSSize(width: 3 * size + 2 * Metrics.stoplightSpacing, height: size)
