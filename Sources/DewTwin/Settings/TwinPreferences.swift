@@ -335,7 +335,7 @@ enum TwinGeneralPreferences {
                   }
                 }
               }
-            })),
+            }), pickerDividersBefore: [2], pickerSymbols: [0: "folder"]),
           TwinSettings.Row(title: "Ask before quitting", subtitle: "⌘Q asks first, so you don't quit by accident.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { !settings.settings.blockAccidentalQuitProtection },
                                             set: { settings.settings.blockAccidentalQuitProtection = !$0 })),

@@ -43,6 +43,10 @@ enum TwinSettings {
     var unavailable = false
     /// The row's frame for E2E (`.e2eFrame(_:)` on today's row), when it has one.
     var frameID: String?
+    /// A picker's dividers: a divider above each of these choices (`DewChoice.dividerBefore`).
+    var pickerDividersBefore: Set<Int> = []
+    /// A picker's SF Symbols, by choice (`DewChoice.systemImage`).
+    var pickerSymbols: [Int: String] = [:]
   }
 
   struct Group {
@@ -67,7 +71,8 @@ enum TwinSettings {
         case let .link(value, id, _): kind = "link:\(value ?? ""):\(id ?? "")"
         case .spinner: kind = "spinner"
         }
-        return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")"
+        let menu = "\(r.pickerDividersBefore.sorted())\(r.pickerSymbols.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" })"
+        return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")|\(menu)"
       }.joined(separator: ";")
     }.joined(separator: "\n")
   }
@@ -279,11 +284,11 @@ final class TwinSettingsRowView: NSView {
       objc_setAssociatedObject(toggle, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
     case let .picker(_, _, selected, pick):
       guard let popup = control as? NSPopUpButton else { return }
-      if popup.indexOfSelectedItem != selected() { popup.selectItem(at: selected()) }
+      if popup.selectedTag() != selected() { _ = popup.selectItem(withTag: selected()) }
       let changed = self.changed
       let target = ActionTarget { [weak popup] in
         guard let popup else { return }
-        pick(popup.indexOfSelectedItem)
+        pick(popup.selectedTag())
         changed()
       }
       popup.target = target
@@ -347,11 +352,11 @@ final class TwinSettingsRowView: NSView {
       let popup = NSPopUpButton(frame: .zero, pullsDown: false)
       popup.isBordered = true
       popup.controlSize = .regular
-      popup.addItems(withTitles: titles)
-      popup.selectItem(at: selected())
+      Self.fill(popup, titles: titles, dividersBefore: row.pickerDividersBefore, symbols: row.pickerSymbols)
+      _ = popup.selectItem(withTag: selected())
       let target = ActionTarget { [weak popup] in
         guard let popup else { return }
-        pick(popup.indexOfSelectedItem)
+        pick(popup.selectedTag())
         changed()
       }
       popup.target = target
@@ -414,6 +419,21 @@ final class TwinSettingsRowView: NSView {
       alphaValue = 0.45
       Self.disable(self)
       (control as? TwinStandardButton)?.isEnabled = false
+    }
+  }
+
+  /// A picker's menu, as `DewPicker` draws its choices: each title tagged with its index (what `selected` and `pick`
+  /// count), a divider above the ones `dividersBefore` names, an SF Symbol before the ones `symbols` names. A real pop-up
+  /// button, so `dew ui click` lists its choices (dividers left out, the chosen one checked) and `dew ui pick` chooses
+  /// one with Dew in the background, on macOS 27 too.
+  static func fill(_ popup: NSPopUpButton, titles: [String], dividersBefore: Set<Int>, symbols: [Int: String]) {
+    popup.removeAllItems()
+    for (index, title) in titles.enumerated() {
+      if dividersBefore.contains(index) { popup.menu?.addItem(.separator()) }
+      popup.addItem(withTitle: title)
+      guard let item = popup.lastItem else { continue }
+      item.tag = index
+      if let symbol = symbols[index] { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
     }
   }
 
