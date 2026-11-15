@@ -115,11 +115,11 @@ final class TwinShortcutsPage: NSView {
     parts.append(searchRow())
     for (category, commands) in sections(conflicting: conflictingSet) {
       parts.append(TwinPrefSectionLabel(category.sectionTitle, top: 12))
+      // Each row made once (the row's size closure is called at its making, for its height and at each layout: it made
+      // three of every shortcut's row).
       let rows = commands.map { command in
-        TwinSettings.Row(title: command.row.title, custom: { [weak self] _ in
-          guard let self else { return (NSView(), 44) }
-          return (TwinShortcutRemapRow(page: self, command: command, conflicting: conflictingSet), 44)
-        })
+        let row = TwinShortcutRemapRow(page: self, command: command, conflicting: conflictingSet)
+        return TwinSettings.Row(title: command.row.title, custom: { _ in (row, 44) })
       }
       parts.append(TwinSettingsGroupView(app: app, group: TwinSettings.Group(title: nil, footer: nil, rows: rows)) {})
     }

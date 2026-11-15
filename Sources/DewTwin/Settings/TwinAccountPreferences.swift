@@ -36,10 +36,9 @@ enum TwinAccountPreferences {
 
   private static func signedIn(_ profile: DewAccount.Profile, account: DewAccount, backend: DewBackend, env: CommandEnvironment,
                                app: AppState) -> [TwinSettings.Group] {
+    let profileRow = TwinAccountProfileRow(app: app, profile: profile) { confirmLogOut(account, env: env) }
     var groups = [TwinSettings.Group(title: nil, footer: nil, rows: [
-      TwinSettings.Row(title: profile.name, custom: { _ in
-        (TwinAccountProfileRow(app: app, profile: profile) { confirmLogOut(account, env: env) }, 60)
-      }),
+      TwinSettings.Row(title: profile.name, custom: { _ in (profileRow, 60) }),
     ])]
     if SigmaOSOffer.hasSomethingToBringOver(backend) {
       groups.append(TwinSettings.Group(title: nil, footer: nil, rows: [
@@ -72,10 +71,9 @@ enum TwinAccountPreferences {
   // MARK: Sync
 
   private static func syncGroup(_ sync: SyncService, signedIn: Bool, app: AppState) -> TwinSettings.Group {
-    var rows = [TwinSettings.Row(title: "Sync", custom: { width in
-      let grid = TwinAutoSyncGrid(app: app, selection: sync.autoSync, idPrefix: "preferences.sync.tile") { sync.setAutoSync($0, showNotification: false) }
-      return (grid, grid.height(width: width))
-    })]
+    // Made once per build, not on each call of the row's size closure.
+    let grid = TwinAutoSyncGrid(app: app, selection: sync.autoSync, idPrefix: "preferences.sync.tile") { sync.setAutoSync($0, showNotification: false) }
+    var rows = [TwinSettings.Row(title: "Sync", custom: { width in (grid, grid.height(width: width)) })]
     if signedIn {
       let title: String
       if sync.status.isSyncing {
@@ -153,8 +151,11 @@ final class TwinAccountProfileRow: NSView {
     let size: CGFloat = 40
     avatar.frame = CGRect(x: 14, y: (bounds.height - size) / 2, width: size, height: size)
     if let url = profile.profileURL, let image = TwinAvatarImages.cached(url) {
+      // The picture fills the circle (a first layout before it came drew the letter, unclipped).
       avatar.contents = image
       avatar.contentsScale = scale
+      avatar.contentsGravity = .resizeAspectFill
+      avatar.masksToBounds = true
     } else if let letter = TwinSymbols.image(profile.initialSymbol, pointSize: size, weight: .regular,
                                              color: Self.tint(for: profile.email), appearance: appearance, scale: scale) {
       // The letter keeps its own size, centred in the 40 pt frame (unclipped).

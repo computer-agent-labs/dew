@@ -32,6 +32,10 @@ enum TwinSettings {
     var control: Control = .none
     /// A row made by hand (the theme's tiles), its height at a width.
     var custom: ((CGFloat) -> (view: NSView, height: CGFloat))?
+    /// The hand-made row is made once and keeps itself up to date (it observes what it shows: Theme's and App icon's
+    /// cards), its `custom` handing back that same view each time: a change elsewhere on the page refreshes the other rows
+    /// in place (a clicked switch slides) instead of building every group again.
+    var customIsLive = false
     /// A row that belongs to the one above it, 20 pt further in (`SettingsMetrics.nestedIndent`).
     var indent: CGFloat = 0
     /// The button is greyed (`.disabled`, `StandardButtonStyle.disabledOpacity`) and does nothing.
@@ -81,7 +85,7 @@ enum TwinSettings {
         case .spinner: kind = "spinner"
         }
         let menu = "\(r.pickerDividersBefore.sorted())\(r.pickerSymbols.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" })"
-        return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")|\(r.accessibilityID ?? "")|\(r.controlFrameID ?? "")|\(r.controlAccessibilityID ?? "")|\(menu)"
+        return "\(r.title)|\(r.subtitle ?? "")|\(kind)|\(r.custom == nil ? "" : r.customIsLive ? "live" : "custom")|\(r.indent)|\(r.controlDisabled)|\(r.controlWidth ?? -1)|\(r.unavailable)|\(r.frameID ?? "")|\(r.accessibilityID ?? "")|\(r.controlFrameID ?? "")|\(r.controlAccessibilityID ?? "")|\(menu)"
       }.joined(separator: ";")
     }.joined(separator: "\n")
   }
@@ -149,7 +153,7 @@ final class TwinSettingsPage: NSView {
   private func show() {
     // The accent is part of it: buttons and menus take it when made (a new accent rebuilds them).
     let shape = TwinSettings.shape(built) + "\n" + String(describing: app.palette.accent)
-    if shape == shownShape, !shape.contains("custom"), groups.count == built.count {
+    if shape == shownShape, !shape.contains("|custom|"), groups.count == built.count {
       for (view, group) in zip(groups, built) { view.refresh(group) }
       needsLayout = true
       return
@@ -322,6 +326,15 @@ final class TwinSettingsRowView: NSView {
       button.action = { action(); changed() }
     case .none, .link, .spinner:
       break
+    }
+    // A live hand-made row hands back the view it made; one that made another takes its place.
+    if let make = newRow.custom {
+      let made = make(max(1, bounds.width - newRow.indent)).view
+      if made !== custom {
+        custom?.removeFromSuperview()
+        custom = made
+        addSubview(made)
+      }
     }
     needsLayout = true
   }

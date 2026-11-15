@@ -360,6 +360,17 @@ enum TwinGeneralPreferences {
     let ctx = env.context
     let settings = env.settings
     weak var page: TwinSettingsPage?
+    // `ThemePickerRow`: the setup's pictures of each look, on its example app; Custom's card opens the theme picker.
+    // `AppIconPickerRow`: Dew's Dock icon, light or dark with the Mac. Each made once for the page (they observe what they
+    // show), not on each call of the rows' size closures: a layout made three of each, each Theme row five setup
+    // pictures.
+    let theme = TwinThemePickerRow(app: app, selection: .init(get: { ctx.colorScheme }, set: { ctx.colorScheme = $0 }),
+                                   thumbnail: { look, w in
+                                     TwinSetupLookThumbnail(app: app, look: look, spec: .example,
+                                                            magicTint: TwinSetupLookThumbnail.defaultMagicTint, width: w)
+                                   },
+                                   editCustom: { ctx.showThemePicker() })
+    let appIcon = TwinAppIconPickerRow(app: app, choices: AppIconController.shared.choices)
     let built = TwinSettingsPage(app: app, id: "general") {
       let status = ctx.defaultBrowserStatus
       let folder = ctx.downloadsFolder
@@ -414,21 +425,8 @@ enum TwinGeneralPreferences {
                                             set: { settings.settings.allowBlurBehindModals = $0 })),
         ]),
         TwinSettings.Group(title: "Look", footer: nil, rows: [
-          // `ThemePickerRow`: the setup's pictures of each look, on its example app; Custom's card opens the theme picker.
-          TwinSettings.Row(title: "Theme", custom: { width in
-            let row = TwinThemePickerRow(app: app, selection: .init(get: { ctx.colorScheme }, set: { ctx.colorScheme = $0 }),
-                                         thumbnail: { look, w in
-                                           TwinSetupLookThumbnail(app: app, look: look, spec: .example,
-                                                                  magicTint: TwinSetupLookThumbnail.defaultMagicTint, width: w)
-                                         },
-                                         editCustom: { ctx.showThemePicker() })
-            return (row, row.height(width: width))
-          }),
-          // `AppIconPickerRow`: Dew's Dock icon, light or dark with the Mac.
-          TwinSettings.Row(title: "App icon", custom: { width in
-            let row = TwinAppIconPickerRow(app: app, choices: AppIconController.shared.choices)
-            return (row, row.height(width: width))
-          }),
+          TwinSettings.Row(title: "Theme", custom: { width in (theme, theme.height(width: width)) }, customIsLive: true),
+          TwinSettings.Row(title: "App icon", custom: { width in (appIcon, appIcon.height(width: width)) }, customIsLive: true),
           TwinSettings.Row(title: "Animations", subtitle: "Turn them off to make Dew feel snappier.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.enableAnimations) },
                                             set: { ctx.setBoolPreference(.enableAnimations, $0) })),
