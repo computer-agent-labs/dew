@@ -953,6 +953,16 @@ final class TwinLazySearch: NSView {
     private var duplicateHint: RowDuplicateHint?
     private var removeButton: PageRemoveButton?
     private let shelfChip = RowShelfChip()
+    /// The chips VoiceOver reads (they're layers): each tag chip a button "#name" (`PageTagChip`'s `Button`), the shelf
+    /// chip one element "On <path>" (`ShelfPathChip`'s `.accessibilityElement(children: .ignore)`), with their frames as
+    /// last shown. The elements are made when VoiceOver asks (`accessibilityChildren`), never while typing.
+    private var chipItems: [ChipItem] = [] { didSet { if chipItems != oldValue { chipElements = nil } } }
+    private var chipElements: [NSAccessibilityElement]?
+    private struct ChipItem: Equatable {
+      var label: String
+      var button: Bool
+      var frame: CGRect
+    }
     private var tracking: NSTrackingArea?
     private var rowHovered = false
 
@@ -1203,6 +1213,31 @@ final class TwinLazySearch: NSView {
       } else {
         shelfChip.layer.isHidden = true
       }
+      var items: [ChipItem] = []
+      if let shelfPath = option.shelfPath, !shelfChip.layer.isHidden {
+        items.append(ChipItem(label: "On \(shelfPath)", button: false, frame: shelfChip.layer.frame))
+      }
+      chipItems = items
+    }
+
+    /// The labels and buttons (views) with the tag chips and the shelf chip after the text, in the row's order.
+    override func accessibilityChildren() -> [Any]? {
+      let views = super.accessibilityChildren() ?? []
+      guard !chipItems.isEmpty else { return views }
+      let elements = chipElements ?? chipItems.map { item in
+        let element = NSAccessibilityElement()
+        element.setAccessibilityRole(item.button ? .button : .group)
+        element.setAccessibilityLabel(item.label)
+        element.setAccessibilityParent(self)
+        element.setAccessibilityFrameInParentSpace(item.frame)
+        return element
+      }
+      chipElements = elements
+      // After the title and the subtitle, before the hints on the right (the SwiftUI row's order).
+      var children = views
+      let after = children.lastIndex { ($0 as AnyObject) === subtitle || ($0 as AnyObject) === title }.map { $0 + 1 } ?? 0
+      children.insert(contentsOf: elements as [Any], at: after)
+      return children
     }
 
     override func updateTrackingAreas() {
