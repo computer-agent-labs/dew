@@ -41,7 +41,8 @@ final class TwinPageAttach {
 
   /// `updateBrowser`: `tab`'s page at `frame` in the container, when `owned` (`shows(tab)` as the host has it stored);
   /// otherwise nothing. `show` puts an existing browser's view in the container itself (default: at `frame` and
-  /// `containerSize`, moving with the container when `animated`).
+  /// `containerSize`, moving with the container when `animated`). A browser made a turn later is shown at `frame`, as
+  /// part of an animated update when `animated` (`inAnimatedUpdate`: its top may still move).
   func update(_ tab: BrowserTab, runtime: TabRuntime, owned: Bool, frame: CGRect, containerSize: CGSize? = nil,
               animated: Bool = false, show: ((any BrowserHandle) -> Void)? = nil) {
     generation &+= 1
@@ -66,7 +67,11 @@ final class TwinPageAttach {
           guard let self, self.generation == generation, self.shows(tab), self.stillShows?(tab) ?? true,
                 let browser = SwitchCost.measure("browser.create", { runtime.ensureBrowser(for: tab) }) else { return }
           LaunchMarks.mark("page.firstEngineView")
-          SwitchCost.measure("pane.show") { self.container.show(browser.view, frame: frame, containerSize: containerSize) }
+          // The probe may not have moved yet (as PaneCards' deferred show): an animated update's page still
+          // starts at its top.
+          SwitchCost.measure("pane.show") {
+            self.container.show(browser.view, frame: frame, containerSize: containerSize, inAnimatedUpdate: animated)
+          }
         }
       }
     }

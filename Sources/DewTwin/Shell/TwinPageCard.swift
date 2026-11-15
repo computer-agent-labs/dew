@@ -762,7 +762,9 @@ final class TwinPageCard: NSView {
     // Stored state only (this runs in layout): the deferred creation checks the tab's own.
     let owned = !page.pendingDeletion && !page.miniWindow && !page.fullscreenWindow
     // `show` runs at once, inside this call (an optional closure counts as escaping, hence the explicit self).
-    attach.update(tab, runtime: app.runtime, owned: owned, frame: contentInClip, containerSize: bounds.size) { browser in
+    // `animated` reaches only a browser made a turn later (`inAnimatedUpdate`): `show` shows an existing one.
+    attach.update(tab, runtime: app.runtime, owned: owned, frame: contentInClip, containerSize: bounds.size,
+                  animated: animated) { browser in
       LaunchMarks.mark("page.firstEngineView")
       if let hold = self.shrinkHold {
         SwitchCost.measure("pane.show") { self.container.show(browser.view, frame: hold.frame, containerSize: hold.size, animated: true) }
