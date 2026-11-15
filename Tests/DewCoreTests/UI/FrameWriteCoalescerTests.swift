@@ -9,11 +9,13 @@ final class FrameWriteCoalescerTests: XCTestCase {
   private var scheduled: [(at: TimeInterval, work: @MainActor () -> Void)] = []
   private var written: [Int] = []
   private let frame: TimeInterval = 1.0 / 120
+  /// How late a scheduled save runs (the main thread busy repainting).
+  private var lateness: TimeInterval = 0
 
   private func makeCoalescer() -> FrameWriteCoalescer<Int> {
     FrameWriteCoalescer(now: { [unowned self] in clock },
                         frameInterval: { [unowned self] in frame },
-                        schedule: { [unowned self] delay, work in scheduled.append((clock + delay, work)) })
+                        schedule: { [unowned self] delay, work in scheduled.append((clock + delay + lateness, work)) })
   }
 
   private func submit(_ coalescer: FrameWriteCoalescer<Int>, _ value: Int) {
@@ -60,6 +62,18 @@ final class FrameWriteCoalescerTests: XCTestCase {
     XCTAssertEqual(written.last, 119, "the last move is saved")
     XCTAssertLessThanOrEqual(written.count, 32, "about one save a frame, not one a move")
     XCTAssertEqual(written, written.sorted(), "saves keep the moves' order")
+  }
+
+  func testLateFrameSavesStillKeepOneSaveAFrame() {
+    lateness = frame * 0.3
+    let coalescer = makeCoalescer()
+    // 4 moves a frame for 60 frames, every scheduled save running 0.3 frame late.
+    for value in 0..<240 {
+      submit(coalescer, value)
+      advance(frame / 4)
+    }
+    XCTAssertGreaterThanOrEqual(written.count, 58, "the lateness mustn't add up: still about one save a frame")
+    XCTAssertLessThanOrEqual(written.count, 62)
   }
 
   func testLettingGoSavesTheLastMoveAtOnceAndTheFrameSaveDoesNothingMore() {

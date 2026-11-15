@@ -78,7 +78,7 @@ public struct ThemePickerView: View {
     draft = nil
   }
 
-  /// A one-off change (a click, a preset, + or −, VoiceOver): saved now, over any step still waiting.
+  /// A one-off change (a click, a preset, + or −, the appearance): saved now, over any step still waiting.
   private func change(_ edit: (inout CustomTheme) -> Void) {
     var next = shown
     edit(&next)
@@ -536,19 +536,19 @@ final class FrameWriteCoalescer<Value> {
     self.schedule = schedule
   }
 
-  /// Whether a value waits for the next frame.
+  /// Whether a value waits for the next frame (for the tests).
   var isWaiting: Bool { pending != nil }
 
-  /// Saves `value` with `write` now, or keeps it for the next frame. Returns true when it saved now.
-  @discardableResult
-  func submit(_ value: Value, write: @escaping (Value) -> Void) -> Bool {
+  /// Saves `value` with `write` now, or keeps it for the next frame.
+  func submit(_ value: Value, write: @escaping (Value) -> Void) {
     let time = now()
     let interval = frameInterval()
-    if !scheduled, time - lastWrite >= interval {
+    // A little under a frame counts as a frame: moves come about once a frame, a hair early or late.
+    if !scheduled, time - lastWrite >= 0.75 * interval {
       pending = nil
       lastWrite = time
       write(value)
-      return true
+      return
     }
     pending = (value, write)
     if !scheduled {
@@ -557,10 +557,11 @@ final class FrameWriteCoalescer<Value> {
       schedule(max(0, lastWrite + interval - time)) { [weak self] in
         guard let self, self.generation == wanted else { return }
         self.scheduled = false
-        self.writePending()
+        // Counted from the frame it was meant for, not from when the timer got to run (it runs late while the
+        // window repaints): else every wait would add the lateness and a long drag would save less than once a frame.
+        self.writePending(at: max(self.lastWrite + interval, self.now() - interval))
       }
     }
-    return false
   }
 
   /// Saves the waiting value now, if there is one.
@@ -580,10 +581,10 @@ final class FrameWriteCoalescer<Value> {
     scheduled = false
   }
 
-  private func writePending() {
+  private func writePending(at time: TimeInterval? = nil) {
     guard let pending else { return }
     self.pending = nil
-    lastWrite = now()
+    lastWrite = time ?? now()
     pending.write(pending.value)
   }
 
