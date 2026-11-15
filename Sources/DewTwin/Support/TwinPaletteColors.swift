@@ -30,7 +30,7 @@ struct TwinPaletteColors: Equatable {
   var frameFill: NSColor { glassFrame ? .clear : background }
 
   /// `Palette.frameGlassFillOpacity(dark:)`.
-  func frameGlassFillOpacity(dark: Bool) -> Double {
+  @MainActor func frameGlassFillOpacity(dark: Bool) -> Double {
     incognito ? InkGlass.glassFillOpacity : min(1, Palette.glassFillOpacity(dark: dark) + frameGlassBoost)
   }
 
