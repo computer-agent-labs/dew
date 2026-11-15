@@ -501,8 +501,8 @@ final class MainWindow: NSWindow {
   /// At rest: the stale regions are rebuilt once, when the main run loop is about to wait after this turn's Core Animation
   /// commit (2,000,000), the after-commit engine sync (2,000,001) and a switch's timing (`SwitchCost`, 3,000,000), so not
   /// before the turn's frame. Asked for inside that pass (AppKit's layout in the commit), the observer misses it: the run
-  /// loop is woken so the next pass rebuilds them, rather than whenever something else wakes it. A motion starting
-  /// meanwhile keeps them held until it settles.
+  /// loop is woken so the next pass rebuilds them, rather than whenever something else wakes it (an arm made before the
+  /// loop waits costs one empty pass more, accepted). A motion starting meanwhile keeps them held until it settles.
   private func scheduleDragRegionFlush() {
     guard dragRegionFlush == nil else { return }
     let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, false, 4_000_000) {
@@ -510,8 +510,7 @@ final class MainWindow: NSWindow {
       MainActor.assumeIsolated {
         guard let self else { return }
         self.dragRegionFlush = nil
-        // A closed (or minimized) window waits: a click, or AppKit asking again once it's back, rebuilds them.
-        if !self.holdsDragRegions, self.isVisible { self.flushDragRegions() }
+        if !self.holdsDragRegions { self.flushDragRegions() }
       }
     }
     guard let observer else {

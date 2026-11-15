@@ -18,7 +18,7 @@ extension UISuites {
       let editable = try ctx.fixture("/focus/editable.html")
       let b = try await ctx.workspace(d, "Regions B", tree: [("b", [])], urls: [editable])
       try await ctx.clickRow(d, w, b["b"])
-      let brB = try await ctx.readyBrowser(d, w, b["b"])
+      _ = try await ctx.readyBrowser(d, w, b["b"])
       let a = try await ctx.workspace(d, "Regions A", tree: [("a", []), ("a2", [])], urls: [editable, editable])
       let wasSync = MainWindow.dragRegionsSyncAtRest
       ctx.onCleanup {
@@ -120,7 +120,6 @@ extension UISuites {
         steps.append("Tab: \(responder())")
         return steps
       }
-      MainWindow.dragRegionsSyncAtRest = false
       let deferred = try await trail()
       MainWindow.dragRegionsSyncAtRest = true
       let sync = try await trail()
@@ -128,7 +127,6 @@ extension UISuites {
       ctx.log("focus, rebuilt after the frame: \(deferred)")
       ctx.log("focus, rebuilt at once (before): \(sync)")
       ctx.expectEqual(deferred, sync, "the keyboard focus lands on the same views as when the regions were rebuilt at once")
-      _ = brB
     }
   }
 }
