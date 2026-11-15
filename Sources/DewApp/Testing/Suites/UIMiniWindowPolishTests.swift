@@ -769,6 +769,11 @@ extension UISuites {
       let (d, w) = try await ctx.shell()
       let (app, tab, mini) = try await ctx.externalMiniWindow(d, "/theme/blue.html")
       let id = tab.id.uuidString
+      // The first page in first: a mini-window that shows its page at once gets here before it has committed, and a
+      // second load then takes its place in the history, with nothing to go back to.
+      try await ctx.waitUntil("the first page loaded", timeout: 10) {
+        d.e2eBrowser(tabID: id).map { $0.state.url?.path == "/theme/blue.html" && !$0.state.isLoading } == true
+      }
       // A second page, so back shows.
       let next = try ctx.fixture("/theme/red.html", ["via": "pointer-\(UUID().uuidString.prefix(8))"])
       app.runtime.navigate(tab, to: next)

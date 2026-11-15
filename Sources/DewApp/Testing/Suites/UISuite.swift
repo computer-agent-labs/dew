@@ -482,6 +482,9 @@ final class UISuites: E2ESuiteProvider {
           let back = signInPopup.view.convert(signInPopup.view.bounds, to: nil), front = ext.view.convert(ext.view.bounds, to: nil)
           return back.maxY - front.maxY >= PopupModalContainer.behindOffset - 4
         }
+        // The card shows as soon as Chrome makes the window, before the engine reports its address: wait for it (an app
+        // that places the card at once gets here first; the check itself is the same).
+        _ = await waitUntil(3) { ext.state.url?.query?.contains("chrome-windows-create") == true }
         ctx.expect(ext.state.url?.query?.contains("chrome-windows-create") == true, "it's the extension's window",
                    ext.state.url?.absoluteString ?? "nil")
         ctx.expectEqual(ctx.order(d, ws), tabsBefore, "not a page in the sidebar")
