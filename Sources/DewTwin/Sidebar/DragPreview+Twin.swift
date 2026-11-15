@@ -137,6 +137,12 @@ final class TwinTabDragPreview: NSView {
   private let session: TabDragSession
   private let rowWidth: CGFloat
   private let row = NSView()
+  /// The row card and the card behind it, together: `maskedScaleY(anchor: .top)` with `.opacity` reveals and hides them as
+  /// one (today's `row` view holds both).
+  private let rowGroup = TwinRowGroup()
+  /// The group's mask while it squashes or opens (40 pt past it all round, `MaskedScaleY.bleed`), off at rest.
+  private let rowMask = TwinStillLayer()
+  private var rowMaskOff: DispatchWorkItem?
   private let stackRow = TwinStillLayer()
   private let badge = TwinLabel(labelWithString: "")
   private let badgeView = NSView()
@@ -188,7 +194,10 @@ final class TwinTabDragPreview: NSView {
     miniTitle.font = .systemFont(ofSize: 10)
     miniTitle.alignment = .center
     miniTitle.maximumNumberOfLines = 2
-    for card in [stackRow, stackMini] { layer?.addSublayer(card) }
+    rowGroup.wantsLayer = true
+    rowGroup.layer?.addSublayer(stackRow)
+    layer?.addSublayer(stackMini)
+    rowMask.backgroundColor = NSColor.black.cgColor
     row.wantsLayer = true
     mini.wantsLayer = true
     row.addSubview(favicon)
@@ -201,7 +210,8 @@ final class TwinTabDragPreview: NSView {
     row.addSubview(self.title)
     mini.addSubview(miniFavicon)
     mini.addSubview(miniTitle)
-    addSubview(row)
+    rowGroup.addSubview(row)
+    addSubview(rowGroup)
     addSubview(mini)
     badgeView.wantsLayer = true
     badge.font = .systemFont(ofSize: 14)
@@ -303,10 +313,34 @@ final class TwinTabDragPreview: NSView {
     let changed = outside != nil && outside != isOutside
     outside = isOutside
     let spring = changed ? AnimationPolicy.app(.spring(response: 0.5, dampingFraction: 0.825)) : nil
-    TwinLayerMotion.set(row.layer!, "opacity", to: isOutside ? 0 : 1, animation: spring)
+    // The row's `.maskedScaleY(anchor: .top).combined(with: .opacity)`: a mask from 40 pt above the group, as wide as the
+    // panel and 40 pt past it, scales its height from 0.0001 to 1 (in) or back (out) on the switch's spring, its top
+    // fixed; the group fades with it. The mask is on only while it moves.
+    rowGroup.frame = bounds
+    if let spring, let group = rowGroup.layer {
+      let height = TabDragPreviewLayout.rowTopInset + TabDragPreviewLayout.rowHeight
+      let full = CGRect(x: -40, y: -40, width: bounds.width + 80, height: height + 80)
+      let none = CGRect(x: full.minX, y: full.minY, width: full.width, height: full.height * 0.0001)
+      rowMaskOff?.cancel()
+      if group.mask !== rowMask {
+        // From where it rests: open inside, squashed outside.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        rowMask.frame = isOutside ? full : none
+        group.mask = rowMask
+        CATransaction.commit()
+      }
+      TwinLayerMotion.set(rowMask, frame: isOutside ? none : full, animation: spring)
+      // Settled: open, or squashed with the group faded out (nothing of it draws).
+      let off = DispatchWorkItem { [weak self] in self?.rowGroup.layer?.mask = nil }
+      rowMaskOff = off
+      DispatchQueue.main.asyncAfter(deadline: .now() + spring.duration, execute: off)
+    }
+    TwinLayerMotion.set(rowGroup.layer!, "opacity", to: isOutside ? 0 : 1, animation: spring)
     TwinLayerMotion.set(mini.layer!, "opacity", to: isOutside ? 1 : 0, animation: spring)
     TwinLayerMotion.replace(mini.layer!, "transform.scale", to: isOutside ? 1 : 0.3, animation: spring)
-    stackRow.isHidden = !multi || isOutside
+    // (Outside, the group's opacity hides the card behind as it fades with the row.)
+    stackRow.isHidden = !multi
     stackMini.isHidden = !multi || !isOutside
     badgeView.isHidden = !multi
     badgeView.frame = badgeFrame
@@ -327,4 +361,10 @@ final class TwinTabDragPreview: NSView {
       stackMini.frame = miniFrame.offsetBy(dx: TabDragPreviewLayout.miniWindowStackOffset, dy: TabDragPreviewLayout.miniWindowStackOffset)
     }
   }
+}
+
+/// `TwinTabDragPreview`'s row group: flipped like the panel, so the row and its stack keep the panel's coordinates.
+@MainActor
+private final class TwinRowGroup: NSView {
+  override var isFlipped: Bool { true }
 }
