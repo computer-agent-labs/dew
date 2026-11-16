@@ -188,6 +188,9 @@ final class TwinExtensionIconButton: NSView {
   private let icon: TwinExtensionIcon
   private var badge: TwinExtensionBadge?
   private var hovering = false
+  /// The hover as last laid out: only a change of it eases the fill, as today's `tabActionStyle`
+  /// (`.animationWrapper(.easeInOut(duration: 0.1), value: hovering)`).
+  private var shownHovering: Bool?
   private var pressed = false
   private var tracking: NSTrackingArea?
   private var tip: TwinToolTip?
@@ -347,8 +350,11 @@ final class TwinExtensionIconButton: NSView {
     layer?.cornerCurve = .continuous
     layer?.backgroundColor = isOpen ? NSColor.labelColor.opacity(0.1).cgColor(in: appearance) : nil
     hover.frame = bounds
+    // Only when the hover changed: a theme switch or any other layout gives the new colour at once, as does the first.
+    let hoverChanged = shownHovering.map { $0 != hovering } ?? false
+    shownHovering = hovering
     TwinLayerMotion.replace(hover, "backgroundColor", to: NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: appearance),
-                            animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
+                            animation: hoverChanged ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
     // `tabActionStyle(.text)`: the label at primary 50 % (60 % hovered); a picture icon isn't tinted.
     icon.fallbackColor = NSColor.labelColor.opacity(hovering ? 0.6 : 0.5)
     icon.needsLayout = true
@@ -1096,6 +1102,8 @@ final class TwinExtensionSettingsTile: NSView {
   private let pin = PinBadge()
   private var info: ExtensionInfo?
   private var hovered = false
+  /// The hover as last laid out: only a change of it eases the plate, as today's `value: hovered`.
+  private var shownHovered: Bool?
   private var tracking: NSTrackingArea?
   private var tip: TwinToolTip?
   /// Whether it's pinned here and the theme's colours, read by `observation` (the port rule: not in `layout()`).
@@ -1166,8 +1174,11 @@ final class TwinExtensionSettingsTile: NSView {
     let appearance = effectiveAppearance
     let tile = CGRect(origin: .zero, size: TwinPinnedExtensionsSection.tile)
     plate.frame = tile
+    // Only when the hover changed: a theme switch or any other layout gives the new colour at once, as does the first.
+    let hoverChanged = shownHovered.map { $0 != hovered } ?? false
+    shownHovered = hovered
     TwinLayerMotion.replace(plate, "backgroundColor", to: NSColor.labelColor.opacity(hovered ? 0.1 : 0.06).cgColor(in: appearance),
-                            animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
+                            animation: hoverChanged ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
     icon.frame = CGRect(x: (tile.width - 18) / 2, y: (tile.height - 18) / 2, width: 18, height: 18)
     pin.show(pinned: look.pinned, accent: look.colors.accent, background: look.colors.background, name: info.name)
     pin.frame = CGRect(x: tile.maxX - 15 + 5, y: tile.maxY - 15 + 5, width: 15, height: 15)
@@ -1272,6 +1283,8 @@ final class TwinAddExtensionTile: NSView {
   private let plate = TwinStillLayer()
   private let glyph = TwinStillLayer()
   private var hovered = false
+  /// The hover as last laid out: only a change of it eases the plate, as today's `value: hovered`.
+  private var shownHovered: Bool?
   private var tracking: NSTrackingArea?
 
   init(app: AppState, system: ExtensionsSystem, workspaceID: UUID) {
@@ -1303,8 +1316,11 @@ final class TwinAddExtensionTile: NSView {
     let appearance = effectiveAppearance
     let tile = CGRect(origin: .zero, size: TwinPinnedExtensionsSection.tile)
     plate.frame = tile
+    // Only when the hover changed: a theme switch or any other layout gives the new colour at once, as does the first.
+    let hoverChanged = shownHovered.map { $0 != hovered } ?? false
+    shownHovered = hovered
     TwinLayerMotion.replace(plate, "backgroundColor", to: NSColor.labelColor.opacity(hovered ? 0.1 : 0.06).cgColor(in: appearance),
-                            animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
+                            animation: hoverChanged ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
     if let g = TwinSymbols.image("plus", pointSize: 14, weight: .medium, color: NSColor.labelColor.opacity(0.75), appearance: appearance,
                                  scale: window?.backingScaleFactor ?? 2) {
       glyph.contents = g.image

@@ -775,6 +775,9 @@ final class TwinMiniWindowActions: NSView {
     private let name = TwinLabel(labelWithString: "")
     private var iconSize = CGSize(width: 13, height: 13)
     private var hovering = false
+    /// The hover as last laid out: only a change of it eases, as today's `tabActionStyle`
+    /// (`.animationWrapper(.easeInOut(duration: 0.1), value: hovering)`).
+    private var shownHovering: Bool?
     private var pressed = false
     private var tracking: NSTrackingArea?
     private let content = NSView()
@@ -830,7 +833,21 @@ final class TwinMiniWindowActions: NSView {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      layer?.backgroundColor = NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: appearance)
+      // The fill and the words ease on the hover's 0.1 s only when the hover changed: a theme switch or any other layout
+      // gives the new colours at once, as does the first layout.
+      let hoverChanged = shownHovering.map { $0 != hovering } ?? false
+      shownHovering = hovering
+      let motion = hoverChanged ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil
+      if let layer {
+        TwinLayerMotion.replace(layer, "backgroundColor", to: NSColor.labelColor.opacity(hovering ? 0.08 : 0).cgColor(in: appearance), animation: motion)
+      }
+      // Primary 50 → 60 %: the words crossfade on the same curve.
+      if let motion, let layer = content.layer {
+        let fade = CATransition()
+        fade.duration = motion.duration
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(fade, forKey: "twin.hover")
+      }
       let ink = NSColor.labelColor.opacity(hovering ? 0.6 : 0.5)
       lead.textColor = ink
       name.textColor = ink
