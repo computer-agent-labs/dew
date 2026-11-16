@@ -2090,7 +2090,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   /// The window's current workspace changed (`TabListTable.updateNSView`, after the list took its workspace): the cells
   /// in the tables take it, before the frame; a cell waiting for reuse, which shows nothing, takes it when it's given a
-  /// row again (`configure`). A switch's new rows have it already, so on a switch this writes nothing.
+  /// row again (`configure`). A switch's new rows have it already, so on a switch this writes nothing (with
+  /// `SidebarSwitchFixes.reusesCells`, the default).
   func rowsTakeCurrentWorkspace(_ current: Workspace?) {
     guard !SidebarDragFixes.rowsAfterSwitchOld else { return }
     for table in tables {
