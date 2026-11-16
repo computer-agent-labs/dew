@@ -208,6 +208,44 @@ final class MaxGlassDesktopTests: XCTestCase {
     XCTAssertEqual(resolve(choices), .unreadable("several choices"))
   }
 
+  /// A shuffle shows one still picture at a time, and the system names it: that picture is right only until the next
+  /// change, which nothing tells Dew about. So a shuffled or rotating entry is live glass even while the system names a
+  /// still picture, as the docs and the toast say.
+  func testAShuffleStaysLiveWhileTheSystemNamesItsCurrentPicture() {
+    let file = "file:///System/Library/Desktop%20Pictures/Solid%20Colors/Stone.png"
+    let named = URL(string: file)!
+    let shuffled: [String: Any] = ["Displays": [display: entry("com.apple.wallpaper.choice.image", files: [["relative": file]],
+                                                               shuffle: ["type": "everyHour"])]]
+    XCTAssertEqual(resolve(shuffled, workspace: named), .unreadable("shuffle"))
+    let several: [String: Any] = ["Displays": [display: entry("com.apple.wallpaper.choice.image",
+                                                              files: [["relative": file], ["relative": file]])]]
+    XCTAssertEqual(resolve(several, workspace: named), .unreadable("several pictures"))
+    // A still picture with no shuffle is still the system's named one.
+    let still: [String: Any] = ["Displays": [display: entry("com.apple.wallpaper.choice.image", files: [["relative": file]])]]
+    XCTAssertEqual(resolve(still, workspace: named), .swatch(named))
+  }
+
+  /// Two displays, each with its own desktop: each screen's window reads its own display's entry (the Mac route has no
+  /// second display).
+  func testEachDisplayReadsItsOwnDesktop() {
+    let second = "9A1B2C3D-0000-4000-8000-00000000D15B"
+    let file = "file:///Users/me/Pictures/coast.jpg"
+    let store: [String: Any] = ["Displays": [display: colour("electricBlue"),
+                                             second: entry("com.apple.wallpaper.choice.image", files: [["relative": file]])]]
+    let blue = swatch("Electric Blue")
+    XCTAssertEqual(MaxGlassDesktop.resolve(store: store, display: display, space: nil, workspaceURL: stock,
+                                           fileExists: { $0 == blue }, imageCount: { _ in 1 }),
+                   .swatch(URL(fileURLWithPath: blue)))
+    // The system names only the stock picture here, so the second display's own entry decides (not the named fast path).
+    XCTAssertEqual(MaxGlassDesktop.resolve(store: store, display: second, space: nil, workspaceURL: stock,
+                                           fileExists: { $0 == blue }, imageCount: { _ in 1 }),
+                   .file(URL(string: file)!))
+    // A display with no entry of its own and no screen-wide one: no guess from the other display.
+    XCTAssertEqual(MaxGlassDesktop.resolve(store: ["Displays": [display: colour("electricBlue")]], display: second, space: nil,
+                                           workspaceURL: stock, fileExists: { $0 == blue }, imageCount: { _ in 1 }),
+                   .unreadable("no desktop choice"))
+  }
+
   func testAnEntryItCantReadNeverFallsThroughToAnOlderOne() {
     let swatch = "\(MaxGlassDesktop.solidColours)/Electric Blue.png"
     let store: [String: Any] = ["Displays": [display: ["Type": "linked"]],
