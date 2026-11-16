@@ -700,6 +700,7 @@ public final class TabRuntime {
   /// pages ask "Open subpage?" there.
   private func opensInPeek(_ disposition: OpenDisposition, from browser: any BrowserHandle, source: BrowserTab) -> Bool {
     guard tab(for: browser) === source, !source.liveState.pendingDeletion else { return false }
+    // Pointer action: link-peek
     let modifiers = linkClickModifiers().intersection([.command, .option, .shift, .control])
     switch disposition {
     case .newWindow, .newBackgroundTab:
@@ -721,6 +722,7 @@ public final class TabRuntime {
   private func peeksLinkClick(_ request: NavigationRequest, in browser: any BrowserHandle, source: BrowserTab) -> Bool {
     guard request.userGesture, request.transition == "link", !source.liveState.pendingDeletion,
           source.isApplet ? preferences.peekAppletLinks : source.locked && preferences.peekLockedPageLinks,
+          // Pointer action: link-peek
           linkClickModifiers().intersection([.command, .option, .shift, .control]).isEmpty,
           let from = SiteMatching.host(of: browser.state.url ?? source.url), let to = SiteMatching.host(of: request.url),
           !SiteMatching.sameSite(from, to),
@@ -1539,6 +1541,7 @@ public final class TabRuntime {
     // click's, to a web address: a script's own window (an ad's) or a blank one it fills in later (a sign-in's) opens as
     // before. A form sent to a new page is loaded by its address (the engine doesn't tell it from a link).
     if peeks.contains(id), userGesture, disposition == .newForegroundTab, let url, url.scheme == "http" || url.scheme == "https",
+       // Pointer action: link-peek
        !LeftoverPages.isAuthorizationPage(url), linkClickModifiers().intersection([.command, .option, .shift, .control]).isEmpty {
       browser.load(url)
       return .handled
@@ -1619,6 +1622,7 @@ public final class TabRuntime {
     case .newPictureInPicture:
       child.delegate = delegateProxy
       host?.presentPictureInPictureWindow(child, for: source)
+    // Pointer action: link-shift-click
     case .newWindow:
       // ⇧-click: new tab in the other pane, switched to, no parent.
       let inSide = !(source?.displayInSideView ?? false)
@@ -1629,6 +1633,7 @@ public final class TabRuntime {
         tab.liveState.opener = source
         didOpenPage(tab, from: source, foreground: true)
       }
+    // Pointer action: link-command-click
     case .newBackgroundTab, .newForegroundTab, .offTheRecord, .other, .currentTab, .saveToDisk:
       if let source, source.liveState.miniWindowID != nil, disposition == .newForegroundTab || disposition == .newBackgroundTab,
          askBeforeOpeningSubpage(child, from: source) { return }
@@ -2469,6 +2474,7 @@ public final class TabRuntime {
     func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason) { runtime?.activationRequested(browser, reason) }
     func browser(_ browser: any BrowserHandle, didHoverLink url: URL?) {
       let tab = runtime?.tab(for: browser)
+      // Pointer action: link-hover
       if let tab, tab.liveState.hoveredLinkURL != url { tab.liveState.hoveredLinkURL = url }
       runtime?.host?.linkHovered(url, in: tab)
     }

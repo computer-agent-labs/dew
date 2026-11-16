@@ -93,6 +93,7 @@ struct ProfilesPreferencesView: View {
             Text(profile.name).fontWeight(.medium).lineLimit(1)
             if isDefault { defaultChip }
           }
+          // Pointer action: profile-double-click
           .onTapGesture(count: 2) { startRenaming(profile) }
         }
         Text(workspaceSummary(workspaces, profile: profile))
