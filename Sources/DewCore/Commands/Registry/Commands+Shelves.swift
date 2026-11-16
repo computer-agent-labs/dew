@@ -32,14 +32,15 @@ extension Commands {
 
   /// The page a Save command keeps, with its address and title; nil when there's none Shelves can keep (`ShelfItem.canSave`).
   @MainActor
-  static func savablePage(_ context: any CommandContext, _ target: CommandTarget) -> (url: URL, title: String)? {
-    let id: UUID? = switch target {
+  /// `named`: the page a run names (`CommandInvocation.target`), in place of the window's.
+  static func savablePage(_ context: any CommandContext, _ target: CommandTarget, named: UUID? = nil) -> (url: URL, title: String)? {
+    let windowID: UUID? = switch target {
     case .activeTab: context.activeTabID
     case .miniWindowAndPrimaryTab: context.miniWindowOrPrimaryTabID
     case .primaryTab: context.primaryTabID
     case .secondaryTab: context.secondaryTabID
     }
-    guard let id, let tab = context.tab(id), let url = tab.url, ShelfItem.canSave(url) else { return nil }
+    guard let id = named ?? windowID, let tab = context.tab(id), let url = tab.url, ShelfItem.canSave(url) else { return nil }
     return (url, tab.overriddenTitle ?? tab.title)
   }
 
@@ -51,7 +52,8 @@ extension Commands {
   /// The first press keeps the page at the top of Unsorted; on a page already on Shelves it opens the shelf picker.
   @MainActor
   private static func save(_ inv: CommandInvocation, _ target: CommandTarget) {
-    guard let library = inv.context.shelfLibrary, let page = savablePage(inv.context, target) else { return }
+    let named: UUID? = if case .page(let id)? = inv.target { id } else { nil }
+    guard let library = inv.context.shelfLibrary, let page = savablePage(inv.context, target, named: named) else { return }
     if library.isShelved(page.url) {
       inv.modals.present(.shelfPicker(ShelfPickerRequest(url: page.url, title: page.title)), keyboardShortcut: inv.keyboardShortcut)
       return
