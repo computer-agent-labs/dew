@@ -180,10 +180,12 @@ final class MaxGlassKeyLookTests: XCTestCase {
   }
 
   @MainActor func testColourToastSaysC3IsC2OutsideTheDesktopPicture() {
-    for set in C.Constants.allCases { XCTAssertEqual(MaxGlassColourSet.title(set, in: .wallpaper), set.title) }
-    for style in [MaxGlass.Backdrop.live, .apple, .plain] {
-      XCTAssertEqual(MaxGlassColourSet.title(.run4Spatial, in: style), "1 new: same as 2 in this style")
-      for set in [C.Constants.run4, .run4Exact, .before] { XCTAssertEqual(MaxGlassColourSet.title(set, in: style), set.title) }
+    for set in C.Constants.allCases { XCTAssertEqual(MaxGlassColourSet.title(set, shows: "wallpaper"), set.title) }
+    // Another style, or the desktop picture's style where the window's desktop can't be drawn (live glass) or Reduce
+    // Transparency is on (solid): what the window shows decides.
+    for shows in ["live", "apple", "plain", "solid"] {
+      XCTAssertEqual(MaxGlassColourSet.title(.run4Spatial, shows: shows), "1 new: same as 2 in this style")
+      for set in [C.Constants.run4, .run4Exact, .before] { XCTAssertEqual(MaxGlassColourSet.title(set, shows: shows), set.title) }
     }
   }
 

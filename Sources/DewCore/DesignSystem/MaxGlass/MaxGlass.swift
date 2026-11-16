@@ -23,8 +23,8 @@ import Observation
 ///   style alike (Apple's, live and desktop picture), in place of Dew's 85 % dark / 65 % light (`Palette.glassFillOpacity`),
 ///   so a compare is glass against glass at one fill. Incognito keeps its Ink fill.
 /// - `--dew-glass-colour=c3|c2|c1|old`: the colour constants the glass starts with (`MaxGlassColour.Constants`;
-///   default `c3`, `c2` with the desktop picture's two blurs; `old` also by `--dew-glass-test=oldcolour`). ⌃⌥⌘C cycles them while Dew runs (`MaxGlassColourSet`), so the
-///   sets can be compared by eye in one copy.
+///   default `c3` (`c2` plus the desktop picture's two blurs); `old` also by `--dew-glass-test=oldcolour`). ⌃⌥⌘C
+///   cycles them while Dew runs (`MaxGlassColourSet`), so they can be compared by eye in one copy.
 /// Each is also read from the environment (`DEW_GLASS=system`, `DEW_GLASS_SCALE`, `DEW_GLASS_AREA`, `DEW_GLASS_FILTER`;
 /// `open --env`), as the measuring rig sets its switches; a launch argument wins over the environment.
 public enum MaxGlass {
@@ -222,19 +222,24 @@ public enum MaxGlassColourSet {
 
   /// `c3`, `c2`, `c1` or `old`.
   public static var code: String { MaxGlassColour.constants.rawValue }
-  /// "1 new", "2 flat fit", "3 first fit" or "4 old"; c3 in a style other than the desktop picture's (where it
-  /// looks as 2): "1 new: same as 2 in this style".
-  public static var title: String { title(MaxGlassColour.constants, in: MaxGlassBackdrop.shared.backdrop) }
-
-  /// A set's toast name in a style: c3 differs from c2 only on the desktop picture, so in live, Apple's or the plain
-  /// style its toast says it looks the same as 2.
-  static func title(_ set: MaxGlassColour.Constants, in backdrop: MaxGlass.Backdrop) -> String {
-    set == .run4Spatial && backdrop != .wallpaper ? "1 new: same as 2 in this style" : set.title
+  /// "1 new", "2 flat fit", "3 first fit" or "4 old"; c3 where main window `window` (the active one) doesn't
+  /// show the desktop picture: "1 new: same as 2 in this style". What it shows is its proof line's (a desktop that
+  /// can't be drawn falls back to live glass); no line yet (no window, or it hasn't drawn), the style asked for.
+  public static func title(window: Int?) -> String {
+    let shown = window.flatMap { MaxGlassWallpaperView.shown[$0]?.shows }
+    return title(MaxGlassColour.constants, shows: shown ?? MaxGlassBackdrop.shared.backdrop.rawValue)
   }
 
-  public static func next() {
+  /// A set's toast name for what a window shows (`MaxGlassWallpaperView.Shown.shows`): c3 differs from c2 only on the
+  /// desktop picture, so over live, Apple's, plain or solid glass its toast says it looks the same as 2.
+  static func title(_ set: MaxGlassColour.Constants, shows: String) -> String {
+    set == .run4Spatial && shows != MaxGlass.Backdrop.wallpaper.rawValue ? "1 new: same as 2 in this style" : set.title
+  }
+
+  /// The next set; `window`: the active main window, for the log line's name (`title(window:)`).
+  public static func next(window: Int? = nil) {
     MaxGlassColour.use(MaxGlassColour.constants.next)
-    MaxGlass.log("colour=\(code) (\(title), switched)")
+    MaxGlass.log("colour=\(code) (\(title(window: window)), switched)")
     NotificationCenter.default.post(name: didChange, object: nil)
   }
 }

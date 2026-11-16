@@ -3,11 +3,12 @@ import CoreImage
 import Foundation
 import simd
 
-/// A spatial trial (2026-11-16): Apple's pure glass blurs with a
-/// sharp core and a wide tail (σ ≈ 9 pt plus σ ≈ 68 pt at about 0.38 of the weight, the same in light and dark; the
-/// spatial refit on the colour rig's step and patch captures), where ours is one gaussian (σ 12.4 / 12.9 pt). A key
-/// window's glass takes that shape, with maps fitted to it (`MaxGlassSpatialMaps`, written by the rig's
-/// `spatialtrial.py`); a window that isn't key keeps `c2`'s look.
+/// The spatial trial (2026-11-16): Apple's pure glass blurs with a sharp core and a wide tail, where ours is one
+/// gaussian (σ 12.4 / 12.9 pt). The spatial refit on the colour rig's step and patch captures (each fit in
+/// `MaxGlassSpatialMaps`' header): the desktop picture's dark look σ 9.5 pt plus σ 109.5 pt at 0.17 of the weight, its
+/// light look σ 9.0 pt plus σ 68.2 pt at 0.36; live glass's trial σ 8.9 pt plus σ 68.7 pt at 0.39 in dark, the light
+/// picture's in light. A key window's glass takes that shape, with maps fitted to it (`MaxGlassSpatialMaps`, written
+/// by the rig's `spatialtrial.py`); a window that isn't key keeps `c2`'s look.
 ///
 /// - Desktop picture (`MaxGlassWallpaper.glaze`), colour set `c3` (the default): both blurs once, at glaze time, no
 ///   per-frame cost. `mix`: the two blurs mixed (1 − w : w), then one colour cube; `sep`: each blur through its own
@@ -29,7 +30,7 @@ enum MaxGlassSpatial {
   /// it before the two blurs are mixed: each cube is stored as (v + 1) / 3 (−1…2 → 0…1) and decoded after the mix.
   static let cubeLow: Float = -1, cubeSpan: Float = 3
 
-  struct Picture: @unchecked Sendable {
+  struct Picture: Sendable {
     /// One cube: the blurs mixed, then the cube (`mix`); two: each blur through its own cube, then mixed (`sep`).
     let sigmas: [Double]
     let weight: Double

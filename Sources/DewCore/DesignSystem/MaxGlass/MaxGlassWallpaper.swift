@@ -180,6 +180,15 @@ public enum MaxGlassWallpaper {
     /// The colour set it's glazed in (`MaxGlassColourSet`): a switch asks for new pictures, from the same laid-out desktop.
     let colour: MaxGlassColour.Constants
     var otherLook: Key { Key(base: base, dark: dark, key: !key, colour: colour) }
+    /// The set whose pixels it has: `c3` draws its non-key look as `c2` (byte for byte), so the two share one picture
+    /// (and one glaze: a switch between them glazes only the key look again).
+    nonisolated private var drawn: MaxGlassColour.Constants { key || !colour.twoBlurPicture ? colour : colour.maps }
+    nonisolated static func == (a: Key, b: Key) -> Bool {
+      a.base == b.base && a.dark == b.dark && a.key == b.key && a.drawn == b.drawn
+    }
+    nonisolated func hash(into hasher: inout Hasher) {
+      hasher.combine(base); hasher.combine(dark); hasher.combine(key); hasher.combine(drawn)
+    }
     var description: String {
       "screen \(base.screen) \(Int(base.size.width))×\(Int(base.size.height)) pt \(dark ? "dark" : "light") \(key ? "key" : "non-key") colour=\(colour.rawValue)"
     }
@@ -239,8 +248,8 @@ public enum MaxGlassWallpaper {
     case failed(String)
   }
 
-  /// The pictures made, kept per screen, source, appearance and key look: the ones a window shows (and their other key
-  /// look) always, the rest least recently used first beyond 16.
+  /// The pictures made, kept per screen, source, appearance, key look and colour set (`c3` and `c2` share the non-key
+  /// one): the ones a window shows (and their other key look) always, the rest least recently used first beyond 16.
   private static var book = MaxGlassPictureBook<Key, Entry>(cap: 16, sibling: \.otherLook, family: { AnyHashable($0.base) })
 
   /// What a glaze is made from, read on the main thread (the screen, the desktop's placement), used off it.
@@ -495,8 +504,10 @@ public enum MaxGlassWallpaper {
       lock.lock()
       defer { lock.unlock() }
       if let hit = made.first(where: { CFEqual($0.space, space) }) { return hit.context }
-      // One-shot pictures: no intermediate kept for a next render that won't come.
-      let context = CIContext(options: [.workingColorSpace: space, .outputColorSpace: space, .cacheIntermediates: false])
+      // One-shot pictures: no intermediate kept for a next render that won't come. Half-float steps, pinned: `c3`'s
+      // cubes are stored 3 values to 1 (`MaxGlassSpatial.cubeSpan`), which 8-bit steps would band.
+      let context = CIContext(options: [.workingColorSpace: space, .outputColorSpace: space, .cacheIntermediates: false,
+                                        .workingFormat: CIFormat.RGBAh])
       made.append((space, context))
       return context
     }
@@ -505,11 +516,11 @@ public enum MaxGlassWallpaper {
   /// Our glass's blur and colour, once, with Core Image, in the screen's own (gamma-encoded) colour space, where the
   /// fit was made: the gaussian, then `MaxGlassColour`'s mapping as a colour cube (in colour set `c3` with the key
   /// look, `MaxGlassSpatial`'s two blurs and their cubes instead). Any thread; never called on the
-  /// main one by the app (the colour rig calls it directly).
+  /// main one by the app (the colour rig calls it directly). `context`: the shared one for `space` (tests pass another).
   nonisolated static func glaze(_ image: CGImage, dark: Bool, key: Bool,
                                 colour set: MaxGlassColour.Constants = MaxGlassColour.constants,
-                                space: CGColorSpace) -> CGImage? {
-    let context = contexts.context(for: space)
+                                space: CGColorSpace, context: CIContext? = nil) -> CGImage? {
+    let context = context ?? contexts.context(for: space)
     let input = CIImage(cgImage: image)
     if let spatial = MaxGlassSpatial.picture(dark: dark, key: key, set) {
       // c3: both blurs and their cubes, once, here.

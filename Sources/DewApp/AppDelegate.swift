@@ -1009,10 +1009,12 @@ extension AppDelegate {
         let letter = e.charactersIgnoringModifiers?.lowercased()
         if letter == "c" {
           if e.isARepeat { return true }
-          MaxGlassColourSet.next()
-          _ = self?.appState?.activeApp.toasts.post(Toast(title: MaxGlassColourSet.title, text: MaxGlassColourSet.code,
-                                                          icon: "paintpalette", keys: ["control", "option", "command", "c"],
-                                                          keysLabel: "Next"))
+          // Named for what the active window really shows (c3 draws as c2 where it doesn't show the desktop picture).
+          let window = self?.appState?.activeApp.window?.windowNumber
+          MaxGlassColourSet.next(window: window)
+          let toast = Toast(title: MaxGlassColourSet.title(window: window), text: MaxGlassColourSet.code,
+                            icon: "paintpalette", keys: ["control", "option", "command", "c"], keysLabel: "Next")
+          _ = self?.appState?.activeApp.toasts.post(toast)
           return true
         }
         guard letter == "g" else { return false }
