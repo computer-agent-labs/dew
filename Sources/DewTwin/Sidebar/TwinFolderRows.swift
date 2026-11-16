@@ -526,6 +526,7 @@ final class TwinFolderRow: NSView {
   }
 
   private func commitRename() {
+    TwinRenameFocus.session &+= 1
     app.actions.renameFolder(folder, as: renameText)
     let app = self.app
     DispatchQueue.main.async { app.sidebar.renamingFolderItemID = nil }
@@ -906,6 +907,7 @@ final class TwinCardedTabRow: NSView {
 
 extension TwinFolderRow: NSTextFieldDelegate {
   func controlTextDidBeginEditing(_ notification: Notification) {
+    TwinRenameFocus.session &+= 1
     (notification.object as? SidebarNSTextField)?.configureEditor()
   }
 
@@ -920,9 +922,9 @@ extension TwinFolderRow: NSTextFieldDelegate {
           let field = notification.object as? NSTextField, field === renameField else { return }
     // This session's folder and words, taken now: by the next turn the row may show another folder (reused), and only a
     // session still open for this folder saves (Esc, Return or a newer rename have ended it).
-    let app = app, item = folder, text = renameText
+    let app = app, item = folder, text = renameText, session = TwinRenameFocus.session
     TwinRenameFocus.endUnlessRefocused(field) {
-      guard app.sidebar.renamingFolderItemID == item.id else { return }
+      guard TwinRenameFocus.session == session, app.sidebar.renamingFolderItemID == item.id else { return }
       app.actions.renameFolder(item, as: text)
       app.sidebar.renamingFolderItemID = nil
     }
@@ -934,6 +936,7 @@ extension TwinFolderRow: NSTextFieldDelegate {
       commitRename()
       return true
     case #selector(NSResponder.cancelOperation(_:)):
+      TwinRenameFocus.session &+= 1
       renameText = folder.name
       app.sidebar.renamingFolderItemID = nil
       return true

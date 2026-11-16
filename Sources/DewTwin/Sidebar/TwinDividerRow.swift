@@ -477,6 +477,7 @@ final class TwinDividerRow: NSView {
   }
 
   private func commitRename() {
+    TwinRenameFocus.session &+= 1
     app.actions.renameDivider(divider, as: renameText)
     let app = self.app
     DispatchQueue.main.async { app.sidebar.renamingFolderItemID = nil }
@@ -544,6 +545,7 @@ final class TwinDividerRow: NSView {
 
 extension TwinDividerRow: NSTextFieldDelegate {
   func controlTextDidBeginEditing(_ notification: Notification) {
+    TwinRenameFocus.session &+= 1
     (notification.object as? SidebarNSTextField)?.configureEditor()
   }
 
@@ -556,9 +558,9 @@ extension TwinDividerRow: NSTextFieldDelegate {
     guard isRenaming, !droppingField, let field = notification.object as? NSTextField, field === renameField else { return }
     // This session's divider and words, taken now (the row may show another item by the next turn); only a session still
     // open for this divider saves.
-    let app = app, item = divider, text = renameText
+    let app = app, item = divider, text = renameText, session = TwinRenameFocus.session
     TwinRenameFocus.endUnlessRefocused(field) {
-      guard app.sidebar.renamingFolderItemID == item.id else { return }
+      guard TwinRenameFocus.session == session, app.sidebar.renamingFolderItemID == item.id else { return }
       app.actions.renameDivider(item, as: text)
       app.sidebar.renamingFolderItemID = nil
     }
@@ -570,6 +572,7 @@ extension TwinDividerRow: NSTextFieldDelegate {
       commitRename()
       return true
     case #selector(NSResponder.cancelOperation(_:)):
+      TwinRenameFocus.session &+= 1
       renameText = divider.name
       app.sidebar.renamingFolderItemID = nil
       return true
@@ -584,6 +587,9 @@ extension TwinDividerRow: NSTextFieldDelegate {
 /// go nowhere, and a check for "an editor has the keys" passes on the old one.
 @MainActor
 enum TwinRenameFocus {
+  /// The rename session: a new one on each field's editing start, Return and Esc, so a click-away
+  /// save from an older session of the same item finds it moved on and does nothing.
+  @MainActor static var session = 0
   /// `field` (or its editor) has the keys: the window's first responder goes before the field does.
   static func release(_ field: NSTextField) {
     guard let window = field.window else { return }
