@@ -77,6 +77,11 @@ extension UISuites {
       if walk.count != 4 { try ctx.skip("the workspace lists \(walk.count) pages, not four") }
       try await ctx.clickRow(d, w, walk[0])
       try await ctx.waitUntil("on the first page", timeout: 5) { ctx.isDisplayed(d, w, walk[0]) }
+      // The keys printing j and k on the active layout (HID posts carry a key, not a character).
+      let layoutID = try ctx.unwrap(E2EInputSources.currentID(), "current keyboard layout")
+      let layout = try ctx.unwrap(KeyboardLayoutCharacters(sourceID: layoutID), "\(layoutID)'s key data")
+      let jCode = try ctx.unwrap(E2EInputSources.key(printing: "j", on: layout, flags: []), "the key printing j").keyCode
+      let kCode = try ctx.unwrap(E2EInputSources.key(printing: "k", on: layout, flags: []), "the key printing k").keyCode
 
       for backToBack in [true, false] {
         let kind = backToBack ? "back to back" : "held"
@@ -88,16 +93,19 @@ extension UISuites {
           let to = walk[key == "j" ? i + 1 : i - 1]
           let label = "round \(round + 1) (\(key), \(kind))"
           await ctx.sleep(0.4)   // past the 0.1 s burst rule and the focus pass
+          // HID keys go to the app in front at that moment: never type into another app.
+          if !(NSApp.isActive && w.isKeyWindow) { try ctx.skip("\(label): Dew isn't in front with its window key") }
           let recorder = PassRecorder(app: app, window: w, runtime: app.runtime)
           recorder.start()
           defer { recorder.stop() }
           let posted = ProcessInfo.processInfo.systemUptime
           if backToBack {
             // At the HID level, down and up with nothing between (dewprobe's hold 0). Posted to the app's queue instead,
-            // the up overtakes the down's trip through the page and the key is lost (front run, 16 Nov).
+            // the key was lost (front run, 16 Nov): the up seems to overtake the down's trip through the page (a guess;
+            // whether a real key that fast can hit it is a follow-up).
             let source = CGEventSource(stateID: .hidSystemState)
             for down in [true, false] {
-              CGEvent(keyboardEventSource: source, virtualKey: key == "j" ? 38 : 40, keyDown: down)?.post(tap: .cghidEventTap)
+              CGEvent(keyboardEventSource: source, virtualKey: key == "j" ? jCode : kCode, keyDown: down)?.post(tap: .cghidEventTap)
             }
           } else {
             await E2EInput.press(Character(key), in: w)
@@ -112,7 +120,8 @@ extension UISuites {
         }
         let tag = backToBack ? "key_b2b" : "key"
         ctx.metric("page_switch_turn.\(tag)_passes", samples: passes, unit: "passes")
-        // In-app diagnostic only (posted → the commit carrying the page), never a score.
+        // In-app diagnostic only (posted → the commit carrying the page), never a score. Back to back: from the HID post,
+        // so it includes the WindowServer's delivery; held: from the app-queue post.
         ctx.metric("page_switch_turn.\(tag)_to_page_commit_ms", samples: toPage)
       }
 
@@ -147,8 +156,8 @@ extension UISuites {
 
 /// Checks the passes `recorder` saw: the input's first pass is the first whose model shows another page than `from`.
 /// New order: by that pass's commit, the page is the main pane's, attached, not hidden and visible to the engine. Old
-/// order (`DEW_PAGE_SWITCH_NEXT_TURN=1`): only logged. Returns the number of
-/// passes from the input's first to the one whose commit carries the page (1 = the input's own).
+/// order (`DEW_PAGE_SWITCH_NEXT_TURN=1`): only logged. Returns the number of passes from the input's first to the one
+/// whose commit carries the page (1 = the input's own).
 @MainActor private func checkPasses(_ ctx: E2EContext, _ recorder: PassRecorder, from: String, label: String) throws -> Int {
   let after = recorder.samples.filter(\.afterCommit)
   let first = try ctx.unwrap(after.firstIndex { $0.model != nil && $0.model != from }, "\(label): a pass with the switch")
@@ -157,9 +166,8 @@ extension UISuites {
   let count = shownAt.map { $0 - first + 1 } ?? 0
   let s = after[first]
   ctx.log("\(label): the input's pass: displayed \(s.displayed == target), attached \(s.attached), engine \(s.engine); page in pass \(count)")
-  if AppState.pageSwitchNextTurn {
-    // Old order: logged only (the pass count is in the line above and the metrics).
-  } else {
+  // Old order: logged only (the pass count is in the line above and the metrics).
+  if !AppState.pageSwitchNextTurn {
     ctx.expect(s.displayed == target, "\(label): by the input's own commit, the page is the main pane's")
     ctx.expect(s.attached, "\(label): by the input's own commit, the page is attached in the window and not hidden")
     ctx.expect(s.engine, "\(label): by the input's own commit, the engine has the page on screen")
