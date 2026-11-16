@@ -13,13 +13,23 @@ final class TwinSideViews: NSView {
   /// Fading out on its close (`TwinRootView.fadeOutSidePanel`): still drawn, but the pointer goes through it and
   /// VoiceOver doesn't find it, as today's card leaving the tree. Keys are left alone: the
   /// chat's field keeps the keyboard until the fade ends on purpose.
-  var leaving = false
+  var leaving = false {
+    didSet { if !leaving { reshownWhileLeaving = false } }
+  }
+  /// The cheat sheet was put back in as a new showing during this fade (`prepare`): once per fade.
+  private var reshownWhileLeaving = false
   override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
   override func accessibilityChildren() -> [Any]? { leaving ? [] : super.accessibilityChildren() }
   override func accessibilityHitTest(_ point: NSPoint) -> Any? { leaving ? nil : super.accessibilityHitTest(point) }
 
   private let app: AppState
   private var current: (type: String, view: NSView)?
+  /// The window's kept cheat sheet while it's `current` (`KeptCheatSheet`): put back as a new one starts when it
+  /// leaves (`releaseCurrent`).
+  private var heldSheet: KeptCheatSheet?
+  /// A release asked for in the root's layout pass, run right after its commit (`releaseAfterCommit`).
+  private var pendingRelease: ScheduledWork?
+  private static let cheatSheetType = String(describing: SideViewType.cheatSheet)
   /// The band's hairline over the view (`ToolbarBandDivider`): primary at 5 %, one pixel, at the band's edge (and the
   /// card's outline inset) as it opens or closes, never fading.
   private let divider = TwinStillLayer()
@@ -47,12 +57,33 @@ final class TwinSideViews: NSView {
   /// Makes the view for the panel's type (outside layout: the root asks on each change of its state while the panel
   /// shows a side view; a view made in a layout pass starts its observations inside it).
   func prepare() {
+    pendingRelease?.cancel()
+    pendingRelease = nil
+    // The cheat sheet asked for again while the closing panel still fades out: today's makes a second card with a
+    // sheet that starts as a new one (no search, Side Page off, at the top, its rows worked out again). Here the same
+    // panel fades back in, so its sheet is let go and put back in as a new showing.
+    if leaving, !reshownWhileLeaving, current?.type == Self.cheatSheetType {
+      reshownWhileLeaving = true
+      releaseCurrent()
+    }
     let type = String(describing: app.rightPanel.sideViewType)
     guard current?.type != type else { return }
-    current?.view.removeFromSuperview()
+    releaseCurrent()
     let view: NSView
     if app.rightPanel.sideViewType == .cheatSheet, let commands = app.commandSystem {
-      view = TwinCheatSheet(env: commands.env, palette: app.palette)
+      // Kept built after its first showing (`KeptCheatSheet`), its rows worked out again for this showing;
+      // `DEW_RIGHT_PANEL_OPEN_OLD=1` (read at every showing): a new one each time, as today's `PaneCards` does.
+      if RightPanelOpen.old {
+        view = TwinCheatSheet(env: commands.env, palette: app.palette)
+      } else {
+        let kept = KeptCheatSheet.kept(in: app, commands: commands)
+        // Today's slot takes a sheet of its own when the kept one is still in another card (a reopen during the
+        // close's fade); here only this view holds it and lets go of it first, so this keeps today's rule only.
+        let sheet = kept.host.superview == nil ? kept : KeptCheatSheet(commands: commands, palette: app.palette)
+        heldSheet = sheet
+        sheet.host.shown()
+        view = sheet.host
+      }
     } else if app.rightPanel.sideViewType == .downloadManager {
       view = TwinDownloadsSide(app: app)
     } else if app.rightPanel.sideViewType == .home {
@@ -69,6 +100,43 @@ final class TwinSideViews: NSView {
     }
     addSubview(view)
     current = (type, view)
+  }
+
+  /// The panel has gone (its fade ended, or it hid at once): the cheat sheet leaves it, as today's slot lets go of it
+  /// after the card's own removal (`KeptCheatSheetSlotView.release`): the kept one goes back to the window, put back as a
+  /// new one starts, and with `DEW_RIGHT_PANEL_OPEN_OLD=1` the next showing makes a new one. Other side views stay as they
+  /// were (made again only for another type, as before).
+  func release() {
+    pendingRelease?.cancel()
+    pendingRelease = nil
+    guard current?.type == Self.cheatSheetType else { return }
+    releaseCurrent()
+  }
+
+  /// `release()` from the root's layout pass (the panel hidden at once): right after the commit that hides it, so the
+  /// layout pass reads and writes no state. Nothing to do (the usual case: every layout while the panel is shut) costs no
+  /// observer.
+  func releaseAfterCommit() {
+    guard current?.type == Self.cheatSheetType, pendingRelease == nil else { return }
+    pendingRelease = ScheduledWork.afterCommit { [weak self] in
+      guard let self else { return }
+      self.pendingRelease = nil
+      self.release()
+    }
+    // The after-commit observer runs on the run loop's next pass: wake it, or with nothing else to do the release would
+    // wait for the next event.
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+  }
+
+  /// Takes the current view out; a held kept sheet is put back as a new one starts (`CheatSheetModel.reset()`).
+  private func releaseCurrent() {
+    guard let current else { return }
+    self.current = nil
+    current.view.removeFromSuperview()
+    if let sheet = heldSheet {
+      heldSheet = nil
+      if sheet.host === current.view { sheet.model.reset() }
+    }
   }
 
   @available(*, unavailable)

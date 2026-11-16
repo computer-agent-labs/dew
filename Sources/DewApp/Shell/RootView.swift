@@ -61,13 +61,18 @@ struct RootView: View {
         }
         // Modal layers take clicks only while a modal is presented: a dismissed modal fades out, SwiftUI still
         // hit-tests views in a removal transition, and the fading backdrop swallowed the first click into the page for
-        // ~150 ms after Esc / ⏎ / auto-dismiss. The shell's layer is gated here; the command layer lives in its own
-        // hosting view, which is click- and hover-transparent while no command modal shows
-        // (`CommandModalHostingView.hitTest`).
+        // ~150 ms after Esc / ⏎ / auto-dismiss. The shell's layer (Peek, the pages' questions, pop-ups) lives in its own
+        // hosting view, so a change in a modal doesn't lay out the whole shell (`ModalLayerHost`), as the command layer
+        // does; each is click- and hover-transparent while none of its modals shows (`ModalLayerHostingView.hitTest`,
+        // `CommandModalHostingView.hitTest`). In the root (`DEW_PEEK_IN_ROOT=1`) the shell's layer is gated here.
         if !app.requiresSignIn {
-          ModalLayer(geometry: geo)
-            .allowsHitTesting(app.modals.current != nil)
-            .dewToolTipLayer(.modal)
+          if AppState.peekInRoot {
+            ModalLayer(geometry: geo)
+              .allowsHitTesting(app.modals.current != nil)
+              .dewToolTipLayer(.modal)
+          } else {
+            ModalLayerHost(app: app, geometry: geo)
+          }
         }
         if !app.requiresSignIn, app.isActiveWindow, let commands = app.commandSystem {
           // Modals sit below the top bar strip's laid-out height whether or not the URL row shows.

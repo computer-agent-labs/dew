@@ -9,8 +9,12 @@ import DewCore
 ///
 /// Built so far: Peek, pop-ups (`TwinPopupStack`), the page questions on today's card (`TwinPrompts`). Not built yet:
 /// Peek's find bar, the rest of the page questions (a placeholder says so; `TwinStub`).
+///
+/// A change in a modal lays out only this layer, never the root (as today's `ModalLayerHost`): the root makes a
+/// `ModalLayerHostingView` (below). With `AppState.peekInRoot` (`DEW_PEEK_IN_ROOT=1` and the ladder) it makes this class
+/// itself, whose changes also lay out the whole root (`asksForLayout`), as today's layer drawn in the root.
 @MainActor
-final class TwinShellModalLayer: NSView {
+class TwinShellModalLayer: NSView {
   private let app: AppState
   private let backdrop = Backdrop()
   private var blurs: [TwinPeekBlur] = []
@@ -33,6 +37,9 @@ final class TwinShellModalLayer: NSView {
   /// presenter has none) while the layer fades out.
   private var leaving: Shown?
   private var leaveGeneration = 0
+  /// The root's layout, asked for on each change of what the layer shows: set only with `AppState.peekInRoot` (the
+  /// layer drawn with the shell, as before).
+  var asksForLayout: (() -> Void)?
 
   init(app: AppState) {
     self.app = app
@@ -89,10 +96,10 @@ final class TwinShellModalLayer: NSView {
           guard let self, self.leaveGeneration == generation else { return }
           self.leaving = nil
           self.syncViews()
-          self.needsLayout = true
+          self.askLayout()
         }
         shown = next
-        needsLayout = true
+        askLayout()
         return
       }
       if next.modal != nil, !was {
@@ -110,7 +117,13 @@ final class TwinShellModalLayer: NSView {
     }
     shown = next
     syncViews()
+    askLayout()
+  }
+
+  /// This layer's layout, and with `AppState.peekInRoot` the root's (`asksForLayout`).
+  func askLayout() {
     needsLayout = true
+    asksForLayout?()
   }
 
   /// What `layout()` and the views show: a going modal's until its fade ends.
@@ -158,7 +171,14 @@ final class TwinShellModalLayer: NSView {
 
   override var isFlipped: Bool { true }
 
-  override func hitTest(_ point: NSPoint) -> NSView? { app.modals.current != nil ? super.hitTest(point) : nil }
+  /// Clicks only while a modal shows, and then never on the layer itself: where nothing in it takes a click (the
+  /// backdrop's hole over the shown sidebar under a page's question, beside that question's card) it reaches what's
+  /// under it, as today's `ModalLayer.clickThrough` with `ModalCardArea` and the root's backdrop with its hole.
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard app.modals.current != nil else { return nil }
+    let hit = super.hitTest(point)
+    return hit === self ? nil : hit
+  }
 
   func place(_ geometry: ShellGeometry) {
     self.geometry = geometry
@@ -273,6 +293,31 @@ final class TwinShellModalLayer: NSView {
 
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) { tap?() }
+  }
+}
+
+/// The shell's modal layer in a layer of its own (Shell/ModalLayerHost.swift's `ModalLayerHostingView`, in
+/// AppKit): Peek, the pages' questions and pop-ups, laid out by themselves, so a change in one doesn't lay out the shell
+/// The root only gives it the shell's geometry. It takes clicks as
+/// `TwinShellModalLayer` does. Not made with `AppState.peekInRoot` (`DEW_PEEK_IN_ROOT=1` and the ladder): the root holds
+/// a plain `TwinShellModalLayer` then, which lays the root out with it.
+@MainActor
+final class ModalLayerHostingView: TwinShellModalLayer {
+  /// Layout passes of the modal layer (perf harness: what the root's `SidebarCellCounters.rootLayouts` no longer counts).
+  static var layouts = 0
+
+  override func layout() {
+    super.layout()
+    Self.layouts += 1
+  }
+
+  /// The modal layer in `view`'s tree (the window's content view), if it has one (tests).
+  static func find(in view: NSView) -> ModalLayerHostingView? {
+    if let host = view as? ModalLayerHostingView { return host }
+    for subview in view.subviews {
+      if let host = find(in: subview) { return host }
+    }
+    return nil
   }
 }
 
@@ -391,7 +436,7 @@ final class TwinPeek: NSView {
     paletteObservation = TwinObservation(value: { [weak app] in app?.palette.background }, changed: { [weak self] _ in
       guard let self else { return }
       self.groundColor = self.app.palette.background
-      self.superview?.needsLayout = true
+      self.askLayout()
     })
     wantsLayer = true
     ground.actions = ["bounds": NSNull(), "position": NSNull(), "backgroundColor": NSNull(), "shadowPath": NSNull()]
@@ -437,12 +482,18 @@ final class TwinPeek: NSView {
                                       changed: { [weak self] _ in
       guard let self else { return }
       self.held = self.presenter.holds(self.handle)
-      self.superview?.needsLayout = true
+      self.askLayout()
     })
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  /// Its holder's layout: the shell's modal layer (and with `AppState.peekInRoot` the root, `TwinShellModalLayer.askLayout`)
+  /// or a mini-window's.
+  private func askLayout() {
+    if let layer = superview as? TwinShellModalLayer { layer.askLayout() } else { superview?.needsLayout = true }
+  }
 
   override var isFlipped: Bool { true }
 

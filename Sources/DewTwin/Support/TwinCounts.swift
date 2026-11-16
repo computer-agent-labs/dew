@@ -78,6 +78,8 @@ enum TwinCounts {
     case is TwinTopBar: "TopBar"
     case is TwinTitlePill: "Pill"
     // Shell, window, page content
+    case is ModalLayerHostingView: "ShellModalLayer"
+    case is TwinShellModalLayer: "ShellModals"
     // Sidebar and workspaces
     // Top bar
     // Command modals, sheets, command bar
@@ -123,6 +125,8 @@ enum TwinCounts {
     case is TwinWorkspaceRowTile: "WorkspaceRowTile"
     case is TwinNowPlayingCard: "NowPlaying"
     case is TwinFolderPeekList: "FolderPeek"
+    // The kept cheat sheet.
+    case is TwinCheatSheet: "CheatSheet"
     default: nil
     }
   }

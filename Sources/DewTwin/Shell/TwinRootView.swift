@@ -101,7 +101,9 @@ final class TwinRootView: NSView {
     let toastStack = TwinToasts(app: app)
     toasts = toastStack
     toastLayer = AppState.toastsInRoot ? nil : ToastHostingView(stack: toastStack)
-    shellModals = TwinShellModalLayer(app: app)
+    // Peek, the pages' questions and pop-ups in their own layer (`ModalLayerHostingView`); with
+    // `AppState.peekInRoot` the layer is drawn with the shell, as before.
+    shellModals = AppState.peekInRoot ? TwinShellModalLayer(app: app) : ModalLayerHostingView(app: app)
     extensionPopups = Group3Shell.anchoredPopupLayer(app: app)
     themePicker = TwinThemePickerPanel(app: app)
     state = ShellState(app)
@@ -135,6 +137,9 @@ final class TwinRootView: NSView {
     addSubview(keyDim)
     // `DEW_TOASTS_IN_ROOT=1` (and the ladder): a toast's change lays out the whole root, as before the toast layer.
     if toastLayer == nil { toasts.asksForLayout = { [weak self] in self?.needsLayout = true } }
+    // `DEW_PEEK_IN_ROOT=1` (and the ladder): a change in Peek, a page's question or a pop-up lays out the whole root, as
+    // earlier.
+    if AppState.peekInRoot { shellModals.asksForLayout = { [weak self] in self?.needsLayout = true } }
     observeState()
     // What's in the shell's place, made here and on each change, never in a layout pass (a view made there starts its
     // observations inside it, and their reads join the root's).
@@ -270,6 +275,8 @@ final class TwinRootView: NSView {
         self.sidePanel.isHidden = true
         self.sideViews.isHidden = true
         for view in [self.sidePanel, self.sideViews] { view.layer.map { TwinLayerMotion.set($0, "opacity", to: 1, animation: nil) } }
+        // The card is gone, so the cheat sheet leaves it (`TwinSideViews.release`).
+        self.sideViews.release()
       }
     }
     for view in [sidePanel, sideViews] { view.layer.map { TwinLayerMotion.set($0, "opacity", to: 0, animation: motion) } }
@@ -420,6 +427,8 @@ final class TwinRootView: NSView {
       sideCard.isHidden = !sideShowsPage
       sidePanel.isHidden = sideShowsPage
       sideViews.isHidden = sideShowsPage
+      // A side page in the panel's place: the cheat sheet leaves it, right after this commit (stored state only here).
+      if sideShowsPage { sideViews.releaseAfterCommit() }
       if sideShowsPage {
         sideCard.place(card: card, content: content, cornerRadius: geo.cornerRadius, band: geo.toolbarBand, peek: peek,
                        motion: cardComes ? nil : motion)
@@ -443,6 +452,8 @@ final class TwinRootView: NSView {
         sidePanelLeaving = false
         sidePanel.isHidden = true
         sideViews.isHidden = true
+        // Hidden at once: the cheat sheet leaves the panel right after this commit (stored state only here).
+        sideViews.releaseAfterCommit()
       }
     }
     // SidePaneCard's hover mode: the drop target over the side card's place, fading in and out.

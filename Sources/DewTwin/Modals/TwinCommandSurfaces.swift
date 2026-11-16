@@ -105,13 +105,15 @@ enum TwinCommandSurfaces {
     return NSColor(srgbRed: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: 1)
   }
 
-  /// How the command modals' backdrop tone is drawn (`-TwinBackdropBlend2`, measuring only). The old measuring key
+  /// How the command modals' backdrop tone is drawn: `direct` by default (re-checked on a test Mac, 16 Nov:
+  /// max |Δ| 2 against today over 48 samples, saturated colours too; the veil was 25-34 off on colours, `direct-a` 11-20
+  /// too bright). `-TwinBackdropBlend2 veil|direct-a` still pick the others, for measuring. The old measuring key
   /// `TwinBackdropBlend` (a|b|c|d, the blend layers inside the backdrop's holder layer, which blended with nothing) is
   /// read nowhere now, so a Mac that still has it set gets the veil, not the old wash.
   enum BackdropBlend: Equatable {
-    /// One plain veil fitted to today's chain (the default).
+    /// One plain veil fitted to today's chain (greys right, saturated colours 25-34 off).
     case veil
-    /// `direct`: today's three blend layers straight on the backdrop view's own layer, no holder, the luminosity layers
+    /// `direct` (the default): today's three blend layers straight on the backdrop view's own layer, no holder, the luminosity layers
     /// with Core Animation's own `luminosityBlendMode` (as `TwinShellModals.Backdrop`'s tone, measured blending
     /// to ±2 from the same level of the window).
     case direct
@@ -121,9 +123,9 @@ enum TwinCommandSurfaces {
 
   static var backdropBlend: BackdropBlend {
     switch UserDefaults.standard.string(forKey: "TwinBackdropBlend2") {
-    case "direct": return .direct
+    case "veil": return .veil
     case "direct-a": return .directA
-    default: return .veil
+    default: return .direct
     }
   }
 

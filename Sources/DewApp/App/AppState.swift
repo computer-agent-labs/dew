@@ -101,6 +101,8 @@ final class AppState {
   let layout: LayoutState
   let focus: AppFocusState
   let rightPanel: RightPanelState
+  /// This window's shortcuts cheat sheet, kept built after its first showing (`KeptCheatSheet`).
+  @ObservationIgnored var keptCheatSheet: KeptCheatSheet?
   let toasts: ToastCenter
   let modals: ModalPresenter
   let sidebar: SidebarUIState
@@ -176,7 +178,10 @@ final class AppState {
     palette = Palette(setting: preferences.colorScheme, systemIsDark: NSApp.effectiveAppearance.isDark)
     layout = LayoutState(defaults: services.defaults, autoHideTopBar: preferences.enableAutoHideTopBar)
     focus = AppFocusState(layout: layout, scheduler: services.scheduler)
-    rightPanel = RightPanelState(defaults: services.defaults, scheduler: services.scheduler)
+    let rightPanel = RightPanelState(defaults: services.defaults, scheduler: services.scheduler)
+    // The open's width step right after the commit that carries its first step, not 10 ms later on a timer (`RightPanelOpen`).
+    rightPanel.openStepRunner = { action in RightPanelOpen.old ? nil : ScheduledWork.afterCommit(action) }
+    self.rightPanel = rightPanel
     toasts = ToastCenter(scheduler: services.scheduler)
     modals = ModalPresenter()
     sidebar = SidebarUIState()
@@ -241,6 +246,7 @@ final class AppState {
     if sidebar.isDragging { dragController.finish() }
     isClosed = true
     isActiveWindow = false
+    keptCheatSheet = nil
     displayDebounce?.cancel()
     nextTurnRefreshPending = false
     focusTask?.cancel()
@@ -516,6 +522,16 @@ final class AppState {
   /// custom stoplights and the toast layer (perf comparison). Also on with `DEW_TOASTS_IN_ROOT=1` and the switches below
   /// it.
   static let rootAnimationsWhole = ProcessInfo.processInfo.environment["DEW_ROOT_ANIMATIONS_WHOLE"] == "1" || toastsInRoot
+
+  /// `DEW_PEEK_IN_ROOT=1` (read once): Peek, the pages' questions and pop-ups (`ModalLayer`) are drawn in the root view as
+  /// before, not in their own layer (`ModalLayerHost`; perf comparison). Also on
+  /// with `DEW_DROP_FRAMES_ALWAYS=1` and the switches below it. The twin carries the top change without the two
+  /// under it, so the two rungs between (`DEW_DROP_FRAMES_ALWAYS`, `DEW_RESIZE_WRITE_EVERY_EVENT`) are read here by name.
+  static let peekInRoot: Bool = {
+    let env = ProcessInfo.processInfo.environment
+    return env["DEW_PEEK_IN_ROOT"] == "1" || env["DEW_DROP_FRAMES_ALWAYS"] == "1"
+      || env["DEW_RESIZE_WRITE_EVERY_EVENT"] == "1" || rootAnimationsWhole
+  }()
 
   /// A workspace switch showed its pages in its turn; hiding the pages left behind waits for the window's commit
   /// (`finishSwitchAfterCommit`). Every engine sync until then only shows.
