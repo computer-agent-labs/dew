@@ -28,9 +28,22 @@ enum TwinSymbols {
   static func spokenName(_ name: String) -> (isSymbol: Bool, name: String?) {
     if let known = spoken[name] { return known }
     let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
-    let found = (isSymbol: image != nil, name: image?.accessibilityDescription)
+    let found = (isSymbol: image != nil, name: image?.accessibilityDescription.map(titleCased))
     spoken[name] = found
     return found
+  }
+
+  /// A symbol's description with each word capitalised, as SwiftUI's `Image(systemName:)` speaks it: AppKit says "split
+  /// view horizontally left", "report", "link", SwiftUI "Split View Horizontally Left", "Report", "Link" (axdump at
+  /// 16011266d). A name SwiftUI has of its own ("Paste" for doc.on.clipboard) still differs.
+  static func titleCased(_ text: String) -> String {
+    var out = ""
+    var upper = true
+    for character in text {
+      out += upper ? character.uppercased() : String(character)
+      upper = character == " " || character == "-"
+    }
+    return out
   }
 
   /// `name` at `pointSize` in `color`, resolved in `appearance`; nil for an unknown symbol.

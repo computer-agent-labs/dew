@@ -255,6 +255,11 @@ final class TwinCopyField: NSView {
   private let icon = TwinStillLayer()
   private let fill = TwinStillLayer()
   private var hovering = false
+  /// The hover as last laid out: only a change of it eases, as today's `.animationWrapper(.fastSnap, value: hovered)`.
+  private var shownHovering: Bool?
+  /// The clipboard's symbol as last laid out, nil while it's hidden: a new one, or showing or hiding it, crossfades (on a
+  /// hover change).
+  private var shownSymbol: String?
   private var copied = false
   private var tracking: NSTrackingArea?
   private var tip: TwinToolTip?
@@ -281,8 +286,10 @@ final class TwinCopyField: NSView {
 
   override var isFlipped: Bool { true }
 
+  private var symbol: String { copied ? "checkmark" : hovering ? "clipboard.fill" : "clipboard" }
+
   private var glyph: TwinSymbols.Rendered? {
-    TwinSymbols.image(copied ? "checkmark" : hovering ? "clipboard.fill" : "clipboard", pointSize: 10, weight: .medium, color: .secondaryLabelColor,
+    TwinSymbols.image(symbol, pointSize: 10, weight: .medium, color: .secondaryLabelColor,
                       appearance: effectiveAppearance, scale: window?.backingScaleFactor ?? 2)
   }
 
@@ -297,19 +304,42 @@ final class TwinCopyField: NSView {
   override func layout() {
     super.layout()
     let appearance = effectiveAppearance
-    let motion = AnimationPolicy.app(.fastSnap)
+    // Only when the hover changed: a theme switch or any other layout gives the new colour at once (today's ease is
+    // tied to the hover alone), as does the first layout.
+    let hoverChanged = shownHovering.map { $0 != hovering } ?? false
+    shownHovering = hovering
+    let motion = hoverChanged ? AnimationPolicy.app(.fastSnap) : nil
     TwinLayerMotion.replace(fill, "backgroundColor", to: NSColor.secondaryLabelColor.opacity(hovering ? 0.1 : 0).cgColor(in: appearance), animation: motion)
     fill.frame = bounds
     label.textColor = TwinSettings.secondaryText
     let ls = label.intrinsicContentSize
     label.frame = CGRect(x: -2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
-    icon.isHidden = !showsIcon
-    if showsIcon, let g = glyph {
+    let shows = showsIcon
+    let g = shows ? glyph : nil
+    let now = g == nil ? nil : symbol
+    let opacity: CGFloat = hovering ? 0.4 : 0.2
+    let icon = self.icon, size = bounds.size
+    let place = {
+      icon.isHidden = g == nil
+      guard let g else { return }
       icon.contents = g.image
       icon.contentsScale = g.scale
-      icon.frame = CGRect(x: bounds.width - g.size.width, y: (bounds.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
-      TwinLayerMotion.set(icon, "opacity", to: hovering ? 0.4 : 0.2, animation: motion)
+      icon.frame = CGRect(x: size.width - g.size.width, y: (size.height - g.size.height) / 2, width: g.size.width, height: g.size.height)
     }
+    // The clipboard coming (and filling) as it's hovered fades in on the hover's fast snap, as today's (`if hovered ||
+    // copied` inside that spring: an opacity insertion and removal): the icon's layer fades in, out (a copy of it as it
+    // showed) or across to the new symbol on the spring itself; the fill and the label keep their own changes. The same
+    // symbol (the ✓) only moves its opacity.
+    if let motion, now != shownSymbol {
+      TwinLayerMotion.crossfade(icon, animation: motion) {
+        place()
+        icon.opacity = Float(opacity)
+      }
+    } else {
+      place()
+      if g != nil { TwinLayerMotion.set(icon, "opacity", to: opacity, animation: motion) }
+    }
+    shownSymbol = now
   }
 
   private func resize() {

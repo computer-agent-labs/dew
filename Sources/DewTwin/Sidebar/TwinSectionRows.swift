@@ -265,6 +265,12 @@ final class TwinCreatePageRow: NSView {
 
   /// Its words are the button's name (today's Button combines its label): no text element of their own.
   override func accessibilityChildren() -> [Any]? { [] }
+  /// Today's button is the pill, 2 pt in from the row's top (axdump at 16011266d: `[60,417 247x36]` in a 40 pt row; the
+  /// twin's was the whole row).
+  override func accessibilityFrame() -> NSRect {
+    guard let window else { return super.accessibilityFrame() }
+    return window.convertToScreen(convert(CGRect(x: 0, y: 2, width: bounds.width, height: Metrics.tabPillHeight), to: nil))
+  }
   /// VoiceOver's press: the click's New Page.
   override func accessibilityPerformPress() -> Bool {
     guard !isHiddenForFreshPage else { return false }

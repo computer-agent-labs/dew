@@ -479,13 +479,14 @@ final class TwinSignInWelcomeButton: NSView {
   override func mouseEntered(with event: NSEvent) { hover(true) }
   override func mouseExited(with event: NSEvent) { hover(false) }
 
-  /// `.animation(.easeOut(duration: 0.15), value: hovering)`: the paper whitens, the arrow leans on.
+  /// `.animation(.easeOut(duration: 0.15), value: hovering)`: the paper whitens, the arrow leans on. A raw `.animation`
+  /// never reads Enable animations, so it isn't gated (`gated: false`), as today's.
   private func hover(_ on: Bool) {
     guard on != hovering else { return }
     hovering = on
-    let motion = AnimationPolicy.app(.easeOut(duration: 0.15))
-    TwinLayerMotion.replace(fill, "fillColor", to: NSColor.white.withAlphaComponent(on ? 1 : 0.9).cgColor, animation: motion)
-    TwinLayerMotion.set(arrow, "position.x", to: arrow.position.x + (on ? 2 : -2), animation: motion)
+    let motion: Animation = .easeOut(duration: 0.15)
+    TwinLayerMotion.replace(fill, "fillColor", to: NSColor.white.withAlphaComponent(on ? 1 : 0.9).cgColor, animation: motion, gated: false)
+    TwinLayerMotion.set(arrow, "position.x", to: arrow.position.x + (on ? 2 : -2), animation: motion, gated: false)
   }
 
   override func mouseDown(with event: NSEvent) {

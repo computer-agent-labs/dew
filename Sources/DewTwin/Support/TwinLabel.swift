@@ -4,9 +4,37 @@ import AppKit
 /// labels out from that (framed 2 pt left of the text, its glyphs `width − 4` wide), as `TwinLabel(labelWithString:)`
 /// measured up to macOS 26; from macOS 27 its intrinsic width is the bare text's, which cut the last letter to "…".
 class TwinLabel: NSTextField {
+  /// Its cell is what VoiceOver reads (`TwinLabelCell`).
+  override class var cellClass: AnyClass? {
+    get { TwinLabelCell.self }
+    set { super.cellClass = newValue }
+  }
+
   /// Out of the accessibility tree while it isn't drawn (faded to 0, itself or with what it's in), as SwiftUI leaves a
-  /// `Text` at opacity 0 out.
+  /// `Text` at opacity 0 out. The cell decides for VoiceOver (`TwinLabelCell`); this answers in-process callers.
   override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
+
+  // What's set on the label goes to its cell too, the element VoiceOver reads (`TwinLabelCell`).
+  override func setAccessibilityElement(_ accessibilityElement: Bool) {
+    super.setAccessibilityElement(accessibilityElement)
+    cell?.setAccessibilityElement(accessibilityElement)
+  }
+  override func setAccessibilityRole(_ accessibilityRole: NSAccessibility.Role?) {
+    super.setAccessibilityRole(accessibilityRole)
+    cell?.setAccessibilityRole(accessibilityRole)
+  }
+  override func setAccessibilityLabel(_ accessibilityLabel: String?) {
+    super.setAccessibilityLabel(accessibilityLabel)
+    cell?.setAccessibilityLabel(accessibilityLabel)
+  }
+  override func setAccessibilityIdentifier(_ accessibilityIdentifier: String?) {
+    super.setAccessibilityIdentifier(accessibilityIdentifier)
+    cell?.setAccessibilityIdentifier(accessibilityIdentifier)
+  }
+  override func setAccessibilityHelp(_ accessibilityHelp: String?) {
+    super.setAccessibilityHelp(accessibilityHelp)
+    cell?.setAccessibilityHelp(accessibilityHelp)
+  }
 
   /// In a popover, vibrant, as SwiftUI's `.primary` and `.secondary` are there (measured: 57 grey against 29 on the
   /// light popover).
@@ -28,8 +56,36 @@ class TwinLabel: NSTextField {
 /// A wrapping label that breaks lines as SwiftUI's `Text` does: `lineBreakStrategy` `.standard` (it includes `.pushOut`,
 /// which keeps a lone word off a last line). An `NSTextField`'s default is none, which broke a word later than today's.
 final class TwinWrapLabel: NSTextField {
+  /// Its cell is what VoiceOver reads (`TwinLabelCell`).
+  override class var cellClass: AnyClass? {
+    get { TwinLabelCell.self }
+    set { super.cellClass = newValue }
+  }
+
   /// Out of the accessibility tree while it isn't drawn (`TwinLabel`'s).
   override func isAccessibilityElement() -> Bool { super.isAccessibilityElement() && TwinAccessibility.isDrawn(self) }
+
+  // What's set on the label goes to its cell too (`TwinLabel`'s).
+  override func setAccessibilityElement(_ accessibilityElement: Bool) {
+    super.setAccessibilityElement(accessibilityElement)
+    cell?.setAccessibilityElement(accessibilityElement)
+  }
+  override func setAccessibilityRole(_ accessibilityRole: NSAccessibility.Role?) {
+    super.setAccessibilityRole(accessibilityRole)
+    cell?.setAccessibilityRole(accessibilityRole)
+  }
+  override func setAccessibilityLabel(_ accessibilityLabel: String?) {
+    super.setAccessibilityLabel(accessibilityLabel)
+    cell?.setAccessibilityLabel(accessibilityLabel)
+  }
+  override func setAccessibilityIdentifier(_ accessibilityIdentifier: String?) {
+    super.setAccessibilityIdentifier(accessibilityIdentifier)
+    cell?.setAccessibilityIdentifier(accessibilityIdentifier)
+  }
+  override func setAccessibilityHelp(_ accessibilityHelp: String?) {
+    super.setAccessibilityHelp(accessibilityHelp)
+    cell?.setAccessibilityHelp(accessibilityHelp)
+  }
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
@@ -64,5 +120,18 @@ final class TwinWrapLabel: NSTextField {
       }
       super.attributedStringValue = m
     }
+  }
+}
+
+/// A label's element to VoiceOver. AppKit reads an NSTextField through its cell (the control is ignored, its cell stands
+/// in its place), so what was set on the label alone never reached VoiceOver: the axdump md walk at 16011266d listed
+/// texts set out of the tree (the applets box's lines, Clear's word, Settings' tab names, the workspace title's name) and
+/// read Settings' group headings as plain texts. `TwinLabel` and `TwinWrapLabel` pass their settings on to it, and it
+/// leaves the tree while its label isn't drawn, as SwiftUI leaves a `Text` at opacity 0 out.
+final class TwinLabelCell: NSTextFieldCell {
+  override func isAccessibilityElement() -> Bool {
+    guard super.isAccessibilityElement() else { return false }
+    nonisolated(unsafe) let label = controlView
+    return MainActor.assumeIsolated { label.map(TwinAccessibility.isDrawn) ?? true }
   }
 }

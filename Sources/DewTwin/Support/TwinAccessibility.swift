@@ -20,17 +20,18 @@ enum TwinAccessibility {
 
   /// VoiceOver's "show menu" (AXShowMenu) on an element whose context menu `host` builds (`menu(for:)`): the menu pops up
   /// on the element as a right-click there would. SwiftUI's `.contextMenu` gives every element under it the action
-  /// (today's page, folder and divider rows, workspace tiles and title, and each part of the title pill). It opens after
-  /// the accessibility call has returned: the menu's tracking runs until it closes.
+  /// (today's page, folder and divider rows, workspace tiles and title, and each part of the title pill). The menu is
+  /// built now, so an element with none (the title pill without a page, the title without a shown workspace) answers
+  /// false; it opens after the accessibility call has returned: the menu's tracking runs until it closes.
   static func showContextMenu(of host: NSView, at element: NSView? = nil) -> Bool {
     let view = element ?? host
-    guard view.window != nil else { return false }
-    DispatchQueue.main.async { [weak host, weak view] in
-      guard let host, let view, let window = view.window,
-            let event = NSEvent.mouseEvent(with: .rightMouseDown, location: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil),
-                                           modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                           windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1),
-            let menu = host.menu(for: event) else { return }
+    guard let window = view.window,
+          let event = NSEvent.mouseEvent(with: .rightMouseDown, location: view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil),
+                                         modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                         windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1),
+          let menu = host.menu(for: event) else { return false }
+    DispatchQueue.main.async { [weak view] in
+      guard let view, view.window != nil else { return }
       NSMenu.popUpContextMenu(menu, with: event, for: view)
     }
     return true
@@ -41,10 +42,37 @@ enum TwinAccessibility {
   /// field stays.
   static func withoutTexts(_ children: [Any]) -> [Any] {
     children.flatMap { child -> [Any] in
-      if let field = child as? NSTextField, !field.isEditable { return [] }
+      if let field = view(of: child) as? NSTextField, !field.isEditable { return [] }
+      if let cell = child as? NSCell, !cell.isAccessibilityElement() { return [] }
       if let view = child as? NSView, !view.isAccessibilityElement() { return withoutTexts(view.accessibilityChildren() ?? []) }
       return [child]
     }
+  }
+
+  /// The view a child in an `accessibilityChildren()` list stands for: itself, or a cell's control. AppKit reads an
+  /// NSControl (an NSTextField, NSPopUpButton, NSButton) through its cell, so a list holds the label's cell, not the
+  /// label (axdump md walk at 16011266d: the texts a button folded by the field's identity were still its children, and
+  /// the title's cell sorted last in the top bar).
+  static func view(of child: Any) -> NSView? {
+    if let view = child as? NSView { return view }
+    if let cell = child as? NSCell { return cell.controlView }
+    return nil
+  }
+
+  /// `child` is `view` or `view`'s cell.
+  static func stands(_ child: Any, for view: NSView) -> Bool { Self.view(of: child) === view }
+
+  /// An accessibility id on `view` and, for a control, on its cell too (the cell is what VoiceOver and the md walk read:
+  /// a popup's id and name set on the button alone never reached it).
+  static func setIdentifier(_ identifier: String?, on view: NSView) {
+    view.setAccessibilityIdentifier(identifier)
+    (view as? NSControl)?.cell?.setAccessibilityIdentifier(identifier)
+  }
+
+  /// An accessibility name on `view` and, for a control, on its cell too (`setIdentifier`'s).
+  static func setLabel(_ label: String?, on view: NSView) {
+    view.setAccessibilityLabel(label)
+    (view as? NSControl)?.cell?.setAccessibilityLabel(label)
   }
 
   /// The words a button's label shows, in order: its drawn, not editable texts under `view`.
@@ -63,7 +91,7 @@ enum TwinAccessibility {
   static func iconElement(_ icon: IconSpec, parent: NSView, frame: CGRect, reuse: NSAccessibilityElement?) -> NSAccessibilityElement? {
     let element: NSAccessibilityElement
     if let reuse { element = reuse } else {
-      element = NSAccessibilityElement()
+      element = TwinViewRectElement()
       switch icon {
       case .symbol(let name):
         let symbol = TwinSymbols.spokenName(name)
@@ -86,6 +114,7 @@ enum TwinAccessibility {
     }
     element.setAccessibilityParent(parent)
     element.setAccessibilityFrameInParentSpace(frame)
+    (element as? TwinViewRectElement)?.rectInParent = frame
     return element
   }
 
@@ -93,6 +122,7 @@ enum TwinAccessibility {
   static func unignored(_ children: [Any]) -> [Any] {
     children.flatMap { child -> [Any] in
       if let view = child as? NSView, !view.isAccessibilityElement() { return unignored(view.accessibilityChildren() ?? []) }
+      if let cell = child as? NSCell, !cell.isAccessibilityElement() { return [] }
       return [child]
     }
   }
@@ -103,9 +133,30 @@ enum TwinAccessibility {
     unignored(children).enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
   }
 
-  /// `view` is `container` or inside it.
-  static func isIn(_ view: Any, _ container: NSView) -> Bool {
-    guard let view = view as? NSView else { return false }
+  /// `child` (a view, or a control's cell) is `container` or inside it.
+  static func isIn(_ child: Any, _ container: NSView) -> Bool {
+    guard let view = Self.view(of: child) else { return false }
     return view === container || view.isDescendant(of: container)
+  }
+}
+
+/// An element framed by a rect in its parent view's own coordinates, flipped or not.
+/// `setAccessibilityFrameInParentSpace` takes its rect from the parent's bottom edge, whatever the parent's
+/// `isFlipped`: in a flipped view a rect off the middle lands mirrored (Lazy Search's magnifier 141 pt low, over the
+/// results, and moving with the list's height). This one converts its rect through the parent view and its window each
+/// time it's asked, so it follows the window too. A row's glyphs, centred top to bottom, came out the same either way.
+final class TwinViewRectElement: NSAccessibilityElement {
+  /// The rect in the parent view's coordinates (its `isFlipped` respected).
+  var rectInParent: CGRect = .zero
+
+  override func accessibilityFrame() -> NSRect {
+    // Only the parent view and the rect go into the main-actor part (a view is Sendable; the element isn't).
+    let rect = rectInParent
+    guard let parent = accessibilityParent() as? NSView else { return super.accessibilityFrame() }
+    let frame: NSRect? = MainActor.assumeIsolated {
+      guard let window = parent.window else { return nil }
+      return window.convertToScreen(parent.convert(rect, to: nil))
+    }
+    return frame ?? super.accessibilityFrame()
   }
 }

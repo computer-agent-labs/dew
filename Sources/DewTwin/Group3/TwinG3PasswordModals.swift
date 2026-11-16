@@ -359,6 +359,9 @@ final class TwinImportPasswordsModal: TwinG3Modal {
     /// The theme's accent, set by the row (the port rule: `layout()` reads no palette).
     var accent: NSColor { didSet { if accent != oldValue { needsLayout = true } } }
     private var hovered = false
+    /// Chosen and hovered as last laid out: only a change of them eases the plate, as today's
+    /// `.animationWrapper(.easeInOut(duration: 0.1), value: hovered)` and `value: source` on the row.
+    private var shownState: (chosen: Bool, hovered: Bool)?
     private var tooltip: TwinToolTip?
     private var tracking: NSTrackingArea?
 
@@ -404,7 +407,12 @@ final class TwinImportPasswordsModal: TwinG3Modal {
       super.layout()
       let appearance = effectiveAppearance
       let fill = chosen ? accent.opacity(0.3) : hovered ? accent.opacity(0.1) : NSColor.clear
-      TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: appearance), animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
+      // Only when the choice or the hover changed: a theme switch, a new accent or any other layout gives the new colour
+      // at once, as does the first layout.
+      let changed = shownState.map { $0.chosen != chosen || $0.hovered != hovered } ?? false
+      shownState = (chosen, hovered)
+      TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: appearance),
+                              animation: changed ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
       if let drawn = TwinIconGlyph.draw(.symbol(icon), .init(color: nil, fontSize: 20, size: 23, height: 23), cache: nil, offline: true,
                                         appearance: appearance, scale: window?.backingScaleFactor ?? 2) {
         glyph.contents = drawn.image

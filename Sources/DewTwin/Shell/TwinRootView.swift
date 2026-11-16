@@ -33,7 +33,9 @@ final class TwinRootView: NSView {
   private let sideViews: TwinSideViews
   /// The side panel closing on a motion (`fadeOutSidePanel`): its glass and side view fade where they were, and hide
   /// only once the fade ends. `sidePanelFade` counts the fades, so one a show cut short hides nothing.
-  private var sidePanelLeaving = false
+  private var sidePanelLeaving = false {
+    didSet { if sidePanelLeaving != oldValue { sidePanel.leaving = sidePanelLeaving; sideViews.leaving = sidePanelLeaving } }
+  }
   private var sidePanelFade = 0
   /// Hover mode: where a dragged main page opens the split screen.
   private let splitDropTarget: TwinSplitDropTarget
@@ -110,7 +112,7 @@ final class TwinRootView: NSView {
     TwinRootView.announceOnce()
     wantsLayer = true
     #if DEW_MAX_GLASS
-    installMaxGlassWallpaper()
+    followMaxGlassBackdrop()
     #endif
     addSubview(frameBackground)
     addSubview(incognitoOutline)
@@ -328,19 +330,35 @@ final class TwinRootView: NSView {
   /// the window opaque over it, or see-through with live glass when the desktop can't be drawn); the window's glass views
   /// hear when that changes (`TwinMaxGlass.backingDidChange`, today's `maxGlassWallpaperWindow`); and the plain backdrop
   /// (⌃⌥⌘G, `--dew-glass-backdrop=plain`) is Dew's own solid frame (`AppState.forcesSolidFrame`).
-  private func installMaxGlassWallpaper() {
+  private func followMaxGlassBackdrop() {
     guard MaxGlass.mode == .own else { return }
-    let wallpaper = MaxGlassWallpaperView(frame: bounds)
-    wallpaper.onBacked = { [weak self] _ in
-      guard let window = self?.window else { return }
-      NotificationCenter.default.post(name: TwinMaxGlass.backingDidChange, object: window)
-    }
-    addSubview(wallpaper)
-    maxGlassWallpaper = wallpaper
     // A selector observer: the notification centre drops it when the view goes.
     NotificationCenter.default.addObserver(self, selector: #selector(maxGlassBackdropChanged), name: MaxGlassBackdrop.didChange,
                                            object: nil)
     maxGlassBackdropChanged()
+  }
+
+  /// The picture's view goes in once the root is in its window, on the next turn of the main loop, under everything
+  /// (the stand-in desktops go over it). Made in `init`, it reached its window inside AppKit's `setContentView`, and its
+  /// first refresh made the window opaque with the system's window colour right there: AppKit then painted that colour
+  /// over the whole shell (every desktop-picture capture a plain white or dark-grey window;
+  /// `clearbg` and `seethrough` drew). Today's RootView makes its picture view in SwiftUI's first update, after that.
+  private var maxGlassWallpaperPending = false
+  private func installMaxGlassWallpaperSoon() {
+    guard MaxGlass.mode == .own, maxGlassWallpaper == nil, !maxGlassWallpaperPending, window != nil else { return }
+    maxGlassWallpaperPending = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.maxGlassWallpaperPending = false
+      guard self.maxGlassWallpaper == nil, self.window != nil else { return }
+      let wallpaper = MaxGlassWallpaperView(frame: self.bounds)
+      wallpaper.onBacked = { [weak self] _ in
+        guard let window = self?.window else { return }
+        NotificationCenter.default.post(name: TwinMaxGlass.backingDidChange, object: window)
+      }
+      self.addSubview(wallpaper, positioned: .below, relativeTo: nil)
+      self.maxGlassWallpaper = wallpaper
+    }
   }
 
   @objc private func maxGlassBackdropChanged() {
@@ -369,6 +387,10 @@ final class TwinRootView: NSView {
     let geo: ShellGeometry = geoMade
     let motion = nextMotion
     nextMotion = nil
+    if pendingFocusHold {
+      pendingFocusHold = false
+      if let motion { submitFocusHold(Self.focusMotionHold(motion)) }
+    }
     geometry = geo
     standInDesktop?.frame = bounds
     setupDesktop?.frame = bounds
@@ -620,6 +642,17 @@ final class TwinRootView: NSView {
     }
   }
 
+  /// A focus-mode toggle's first hold: its motion's own end. Today's is slowSmooth's end in SwiftUI (0.6 s,
+  /// `MainWindow.focusMotionHold`); the twin's slowSmooth is a `CASpringAnimation` that runs for its own settling time
+  /// (`Animation.caAnimation`), so the hold is the later of the two: never shorter than today's. The twin's root lays out
+  /// once per change (Core Animation draws the frames), so it's this end, not the layouts, that ends the motion here,
+  /// counted from the commit that starts the motion (`focusHoldTurn`), not from the change. `DEW_FOCUS_SETTLE_OLD=1`: today's
+  /// old 1.4 s guess, exactly, from the change.
+  static func focusMotionHold(_ motion: Animation?) -> TimeInterval {
+    guard !MainWindow.focusSettlesOld, let motion else { return MainWindow.focusMotionHold }
+    return max(MainWindow.focusMotionHold, motion.duration)
+  }
+
   /// RootView's transaction for the shell: a changed value's implicit animation takes over the change's own (`fastSnap`
   /// for the sidebar shown or docked and the split's width; the inner one wins when several change), unless the change
   /// disables animations; a focus-mode toggle keeps its slowSmooth over them all.
@@ -656,6 +689,84 @@ final class TwinRootView: NSView {
   /// The shell state's observation (`observeState`); its `flags` give the change's transaction.
   private var stateObservation: TwinObservation?
 
+  /// A focus toggle's hold waits for the layout that submits its motion (`layoutShell`, with `nextMotion`): the change
+  /// holds from its own time, but the spring starts only when that layout's transaction commits, which a busy turn or a
+  /// hidden window (its layout waits until it's shown) can put well after.
+  private var pendingFocusHold = false
+  /// The hold the layout submitted (the longest, with toggles overlapping), waiting for the commit that starts it.
+  private var submittedFocusHold: TimeInterval?
+  /// Submitted after this turn's commit (a layout run after `focusHoldCommit` saw it): the next commit starts it, so
+  /// the wake's `afterWaiting` is too early for it.
+  private var submittedFocusHoldWaits = false
+  /// `focusHoldCommit` last ran after a commit (`beforeWaiting` / `exit`) and the run loop hasn't slept since.
+  private var focusHoldCommitSeen = false
+  /// Runs after the main run loop's Core Animation commit, from the toggle until its hold is armed
+  /// (`watchFocusHoldCommit`).
+  private var focusHoldCommit: CFRunLoopObserver?
+
+  /// Watches the main run loop for the commit that starts a pending focus motion: an observer at order 2,000,001 on
+  /// `beforeWaiting` and `exit`, after Core Animation's commit at 2,000,000 (as `AppState.syncEngineVisibilityAfterCommit`
+  /// relies on), and on `afterWaiting`, which only follows a `beforeWaiting` pass, so its commit. Set at the toggle,
+  /// before the layout, so a hidden window's layout when it's shown is caught in its own turn, right after its commit;
+  /// one made during the turn misses that turn's pass (CFRunLoop takes a pass's observers as it starts), so the layout
+  /// wakes the run loop and the hold is armed as it wakes, before any timer, the hold's own end included.
+  private func watchFocusHoldCommit() {
+    guard focusHoldCommit == nil else { return }
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+      | CFRunLoopActivity.afterWaiting.rawValue
+    let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 2_000_001) { [weak self] observer, activity in
+      MainActor.assumeIsolated {
+        guard let self else {
+          CFRunLoopObserverInvalidate(observer)
+          return
+        }
+        self.focusHoldTurn(activity)
+      }
+    }
+    guard let observer else { return }
+    focusHoldCommit = observer
+    focusHoldCommitSeen = false
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+  }
+
+  /// The layout submits the focus motion: its hold is armed after the commit that starts it (`focusHoldTurn`).
+  private func submitFocusHold(_ seconds: TimeInterval) {
+    submittedFocusHold = max(submittedFocusHold ?? 0, seconds)
+    if focusHoldCommitSeen { submittedFocusHoldWaits = true }
+    watchFocusHoldCommit()
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+  }
+
+  /// After a commit: the submitted hold runs `seconds` from now, so to at least the commit (the springs' begin time) plus
+  /// their settling time, the motion's last frame. A later deadline wins (`holdCursorRects` only extends), so overlapping
+  /// toggles keep the latest one's end; a hold already over (a hidden window shown later) starts again, with the pages'
+  /// engine windows. Not in the layout: the hold's callbacks reach the engine. A window closed, or no longer this root's,
+  /// starts nothing (`MainWindow.close` ended its holds).
+  private func focusHoldTurn(_ activity: CFRunLoopActivity) {
+    guard let window = window as? MainWindow, window.contentView === self, !app.isClosed else { return endFocusHoldWatch() }
+    let afterWait = activity == .afterWaiting
+    focusHoldCommitSeen = !afterWait
+    guard let seconds = submittedFocusHold else {
+      if !pendingFocusHold { endFocusHoldWatch() }
+      return
+    }
+    if afterWait, submittedFocusHoldWaits { return }
+    submittedFocusHold = nil
+    submittedFocusHoldWaits = false
+    window.holdCursorRects(for: seconds, tail: MainWindow.focusMotionTail)
+    if !pendingFocusHold { endFocusHoldWatch() }
+  }
+
+  private func endFocusHoldWatch() {
+    pendingFocusHold = false
+    submittedFocusHold = nil
+    submittedFocusHoldWaits = false
+    focusHoldCommitSeen = false
+    guard let observer = focusHoldCommit else { return }
+    focusHoldCommit = nil
+    CFRunLoopObserverInvalidate(observer)
+  }
+
   private func observeState() {
     let app = self.app
     // What the geometry reads: a change lays the shell out again, under the change's animation, or RootView's implicit
@@ -675,7 +786,20 @@ final class TwinRootView: NSView {
         var widthOnly = moved
         widthOnly.rightWidth = shellMotion.rightWidth
         if !(app.rightPanel.dividerDragging && widthOnly == shellMotion) {
-          (self.window as? MainWindow)?.holdCursorRects(for: shellMotion.focus != moved.focus ? 1.4 : 0.6)
+          if shellMotion.focus != moved.focus {
+            // A focus toggle holds until its motion's own end, then while the shell lays out, with a short tail
+            // (`MainWindow.focusMotionHold`/`focusMotionTail`), not the old 1.4 s guess (`DEW_FOCUS_SETTLE_OLD=1` brings it
+            // back exactly).
+            // The twin: the hold starts now and is armed again right after the commit that starts the spring
+            // (`pendingFocusHold`, `watchFocusHoldCommit`); the old switch keeps the old guess from now alone.
+            (self.window as? MainWindow)?.holdCursorRects(for: Self.focusMotionHold(self.nextMotion), tail: MainWindow.focusMotionTail)
+            if !MainWindow.focusSettlesOld, self.window is MainWindow {
+              self.pendingFocusHold = true
+              self.watchFocusHoldCommit()
+            }
+          } else {
+            (self.window as? MainWindow)?.holdCursorRects(for: 0.6)
+          }
         }
       }
       if old.showsStandInDesktop != new.showsStandInDesktop { self.updateStandInDesktops() }
@@ -821,5 +945,8 @@ final class TwinRootView: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     applyAppearance()
+    #if DEW_MAX_GLASS
+    installMaxGlassWallpaperSoon()
+    #endif
   }
 }

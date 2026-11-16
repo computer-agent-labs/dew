@@ -131,13 +131,16 @@ final class TwinPanelHeader: NSView {
       put(lights, CGRect(x: x, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
       x += size.width + 5 + 10
     }
-    let toggleSize = sidebarToggle.intrinsicContentSize
+    // Both 35 pt, as the top bar's (`TwinTopBar.buttonSize`): today's `TopBarButtonStyle` frame takes its whole width.
+    var toggleSize = TwinTopBar.buttonSize(sidebarToggle)
+    var searchSize = TwinTopBar.buttonSize(lazySearch)
+    // Today's ViewThatFits row, as the top bar's (`TwinTopBar.leftRow`): search at the panel's end, or left out.
+    let row = TwinTopBar.leftRow(toggle: sidebarToggle, search: lazySearch, x: x, width: bounds.width)
+    toggleSize.width = row.toggleWidth
+    searchSize.width = row.searchWidth
+    lazySearch.isHidden = row.searchHidden
     put(sidebarToggle, CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
-    // At the panel's end; left out when it no longer fits a panel narrower than a sidebar's least width.
-    // 35 pt, as the top bar's (`TwinTopBar.searchSize`): today's flexible frame next to a Spacer takes its whole width.
-    let searchSize = TwinTopBar.searchSize(lazySearch)
-    let searchX = max(sidebarToggle.frame.maxX + 10, bounds.width - Metrics.appMargin - searchSize.width)
-    lazySearch.isHidden = bounds.width < Metrics.sidebarMinWidth && searchX + searchSize.width + Metrics.appMargin > bounds.width
+    let searchX = row.searchX
     put(lazySearch, CGRect(x: searchX, y: rowTop + (rowHeight - searchSize.height) / 2, width: searchSize.width, height: searchSize.height))
     chrome.frame = bounds
   }

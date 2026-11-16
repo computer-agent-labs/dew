@@ -16,9 +16,10 @@ imports SwiftUI (or Swift Charts, which is SwiftUI), plus its own Sources/DewTwi
   --merges    (on by default with --check; --no-merges skips it) the merge guard: every merge in <ledger main:>..HEAD
               against git's own recomputed merge; each difference needs a "merge-note:" line (MergeGuard below).
               It also fails when a merge's ledger lacks a "main-ahead: <PR> ..." line one of its parents' ledgers had,
-              unless that PR's line is back in today's ledger (the same head or a newer one holding it), its head is
-              in the ledger's "main:" (landed), a "main-ahead-reverted:" line names it, or the ledger says it went on
-              purpose: "main-ahead-dropped: <PR> <head sha> in <merge sha>  # why".
+              unless that PR's line is back in today's ledger (the same head or a newer one holding it), it landed
+              in the ledger's "main:" (its head is in it, or every commit of it is there by patch: a rebased landing),
+              a "main-ahead-reverted:" line names it, or the ledger says it went on purpose: "main-ahead-dropped:
+              <PR> <head sha> in <merge sha>  # why".
 
 Config/twin-main-ledger.txt keeps the twin in step with main. Every main
 commit since the fork that touches a file the twin leaves out has a line: "ported in <twin sha>", "n/a: <why>" or
@@ -207,6 +208,24 @@ def git(*args: str, check: bool = True, stdin: str | None = None) -> str:
 
 def is_ancestor(a: str, b: str) -> bool:
     return subprocess.run(["git", "-C", str(ROOT), "merge-base", "--is-ancestor", a, b], capture_output=True).returncode == 0
+
+
+_LANDED: dict[tuple[str, str], bool] = {}
+
+
+def landed_in(head: str, main: str) -> bool:
+    # A PR head landed in main: the head is in main, or (a rebased or cherry-picked landing)
+    # every commit of it since its merge base with main is in main by patch (`git cherry` shows no "+"; merges
+    # are not listed). A head with only merges past the base is not counted landed. Fixed for a (head, main) pair.
+    key = (head, main)
+    if key not in _LANDED:
+        landed = is_ancestor(head, main)
+        if not landed:
+            base = git("merge-base", head, main, check=False).strip()
+            marks = git("cherry", main, head, base, check=False).splitlines() if base else []
+            landed = bool(marks) and all(m.startswith("-") for m in marks)
+        _LANDED[key] = landed
+    return _LANDED[key]
 
 
 class Ledger:
@@ -456,8 +475,9 @@ class Ledger:
             if head not in parents[1:] or not is_ancestor(merge, "HEAD"):
                 self.problems.append(f"ledger line {n}: 'main-ahead: {pr} {head[:9]} merged in {merge[:9]}': "
                                      f"{merge[:9]} is not a merge of {head[:9]} in this tree")
-            elif is_ancestor(head, main):
-                self.notes.append(f"main-ahead {pr} {head[:9]} is in main: drop the line once its landing is verified "
+            elif landed_in(head, main):
+                how = "is in main" if is_ancestor(head, main) else "is in main by patch (landed rebased)"
+                self.notes.append(f"main-ahead {pr} {head[:9]} {how}: drop the line once its landing is verified "
                                   f"(patch equivalence or the PR's landed commit)")
         later_heads = [head for _, _, head, _ in self.main_ahead] + [main]
         for n, pr, old, revert in self.main_ahead_reverted:
@@ -527,14 +547,18 @@ class Ledger:
 #
 # The ledger's own lines, read two-sided: a merge whose ledger lacks a `main-ahead: <PR> …` line one of its parents'
 # ledgers had (no line for that PR whose head is that head or holds it, no `main-ahead-reverted:` for it, its head not
-# in that ledger's `main:`) has dropped it. A merge-note on the ledger file does not cover that: it fails until today's
-# ledger has the PR's line back (that head or a newer one holding it), its head is in today's `main:` (landed), a
-# `main-ahead-reverted: <PR> <that head> …` line names it, or `main-ahead-dropped: <PR> <head> in <merge>  # why` says
-# it went on purpose. Results (a merge's items and its dropped lines) are cached per merge sha in the clone's git dir
-# (a merge's content never changes); the cache key carries MERGE_GUARD_VERSION, so a merge cached by an older guard is
-# read again.
+# in that ledger's `main:`, as its head or by patch: `landed_in`) has dropped it. A merge-note on the ledger file does
+# not cover that: it fails until today's ledger has the PR's line back (that head or a newer one holding it), it landed
+# in today's `main:` (its head, or every commit of it by patch: a rebased landing), a `main-ahead-reverted: <PR> <that
+# head> …` line names it, or `main-ahead-dropped: <PR> <head> in <merge>  # why` says it went on purpose (a squashed
+# landing: "# landed as <sha>"). That line also covers a later merge that drops the same PR head again from a branch
+# that forked before <merge> (it still carries the line; its merge keeps the drop), but not one from a branch that put
+# the line back after <merge>. Results (a merge's items and its dropped lines) are cached per merge sha in the clone's
+# git dir (a merge's content never changes, and neither does whether a head landed in that merge's own `main:`); the
+# cache key carries MERGE_GUARD_VERSION, so a merge cached by an older guard is read again (v4: a rebased landing in
+# the merge's own `main:` is no drop).
 
-MERGE_GUARD_VERSION = 3
+MERGE_GUARD_VERSION = 4
 SPLIT_SUFFIX = re.compile(r"^(?P<stem>.+)\+(?:SwiftUI|Twin)\.swift$")
 KIND_TEXT = {
     "conflict": "git's merge conflicts here; the resolution needs reading",
@@ -741,7 +765,7 @@ class MergeGuard:
 
     def _dropped_lines(self, merge: str, parents: list[str]) -> list[dict]:
         # Every main-ahead line a parent's ledger had that the merge's ledger lost (no line for that PR whose head is
-        # that head or holds it, not reverted there, not landed in that ledger's main:).
+        # that head or holds it, not reverted there, not landed in that ledger's main:, as its head or by patch).
         path = rel(LEDGER)
         texts = self.ledger._blobs([f"{c}:{path}" for c in (merge, *parents)])
         main, ahead, reverted = self._ledger_at(texts.get(f"{merge}:{path}", ""))
@@ -754,7 +778,7 @@ class MergeGuard:
                 seen.add((pr, head))
                 if any(p == pr and self._holds(h, head) for p, h in ahead) or (pr, head) in reverted:
                     continue
-                if main and is_ancestor(head, main):
+                if main and landed_in(head, main):
                     continue
                 out.append({"pr": pr, "head": head, "parent": parent})
         return out
@@ -763,6 +787,9 @@ class MergeGuard:
         led = self.ledger
         main = led.header["main"]
         on_purpose = {(pr.lstrip("#"), head, merge): n for n, pr, head, merge in led.main_ahead_dropped}
+        dropped_in: dict[tuple[str, str], list[str]] = {}
+        for pr, head, merge in on_purpose:
+            dropped_in.setdefault((pr, head), []).append(merge)
         used: set[tuple[str, str, str]] = set()
         back = [(pr.lstrip("#"), head) for _, pr, head, _ in led.main_ahead]
         reverted = {(pr.lstrip("#"), old) for _, pr, old, _ in led.main_ahead_reverted}
@@ -773,9 +800,14 @@ class MergeGuard:
                 if key in on_purpose:
                     used.add(key)
                     continue
+                # Dropped on purpose in an earlier merge this one holds; the side that still had the line forked
+                # before that merge (a stale branch, not one that put the line back).
+                if any(m != merge and is_ancestor(m, merge) and not is_ancestor(m, d["parent"])
+                       for m in dropped_in.get((d["pr"], d["head"]), [])):
+                    continue
                 if any(p == d["pr"] and self._holds(h, d["head"]) for p, h in back):
                     continue
-                if (d["pr"], d["head"]) in reverted or is_ancestor(d["head"], main):
+                if (d["pr"], d["head"]) in reverted or landed_in(d["head"], main):
                     continue
                 self.unaccounted.append((merge, d))
         in_scope = set(self.merges)
@@ -840,7 +872,8 @@ class MergeGuard:
             out.append(f"# {self.describe(merge, item)}")
             out.append(f"merge-note: {merge[:9]} {item['paths'][0]}  #")
         for merge, d in self.unaccounted:
-            out.append(f"# {self.describe_dropped(merge, d)}: put the line back, or say why it went")
+            out.append(f"# {self.describe_dropped(merge, d)}: put the line back, or say why it went (landed under "
+                       f"another sha, e.g. squashed: '# landed as <main sha>')")
             out.append(f"main-ahead-dropped: {d['pr']} {d['head'][:9]} in {merge[:9]}  #")
         return out
 
@@ -936,9 +969,11 @@ def main() -> int:
                       f"{item['paths'][0]}  # why' (what was kept, or where it went)", file=sys.stderr)
                 ok = False
             for merge, d in guard.unaccounted:
-                print(f"error: {guard.describe_dropped(merge, d)}: put the line back in the ledger, or, if it was "
-                      f"reverted or dropped on purpose, add 'main-ahead-dropped: {d['pr']} {d['head'][:9]} in "
-                      f"{merge[:9]}  # why'", file=sys.stderr)
+                print(f"error: {guard.describe_dropped(merge, d)}, and it is not in main: by its head or by patch: "
+                      f"put the line back in the ledger; if it landed under another sha (squashed, or edited on "
+                      f"landing), add 'main-ahead-dropped: {d['pr']} {d['head'][:9]} in {merge[:9]}  # landed as "
+                      f"<main sha>'; if it was reverted or dropped on purpose, the same line with '# why'",
+                      file=sys.stderr)
                 ok = False
         if args.strict and ledger.pending:
             print(f"error: {len(ledger.pending)} main commits are 'pending' in the ledger (the parity gate)",

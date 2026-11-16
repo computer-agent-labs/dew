@@ -1232,6 +1232,12 @@ final class TwinPreviewCanvas: NSView {
 /// the fill alone. Sizes are the window's, scaled by `place`.
 @MainActor
 final class TwinPreviewGlassPane: NSView {
+  /// `TwinPreviewFlipped`'s face (flipped, no hits) on a glass content view.
+  private final class Fill: TwinGlassFillView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  }
+
   struct Shadow: Equatable {
     var opacity: Float
     var radius: CGFloat
@@ -1241,7 +1247,8 @@ final class TwinPreviewGlassPane: NSView {
   private let shadowView = TwinPreviewFlipped()
   private let shadowLayer = TwinStillLayer()
   private var glass: NSView?
-  private let fill = TwinPreviewFlipped()
+  /// The glass's content: a `TwinGlassFillView`, so a theme switch changes it at once (the glass would crossfade it 0.6 s).
+  private let fill = Fill()
   let canvas = TwinPreviewCanvas()
   private var cornerRadius: CGFloat = 0
   private var fillColor: NSColor = .clear

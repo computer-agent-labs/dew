@@ -1597,7 +1597,7 @@ final class TwinTabRow: NSView {
   }
   override func accessibilityChildren() -> [Any]? {
     let label: [NSView] = [title, count, nudge, favicon]
-    return (super.accessibilityChildren() ?? []).filter { child in !label.contains { $0 === child as AnyObject } }
+    return (super.accessibilityChildren() ?? []).filter { child in !label.contains { TwinAccessibility.stands(child, for: $0) } }
   }
   override func accessibilityPerformPress() -> Bool {
     app.clickTabRow(tab, appletOpen: appletOpen)
@@ -1640,8 +1640,6 @@ final class TwinTabRow: NSView {
     dragBlocked = activatingPress != nil && activatingPress == event.eventNumber  // only that press
     activatingPress = nil
     press(true)
-    // A double click renames (TabRowView's `startRename`), not in select mode.
-    if event.clickCount == 2, tab.workspace?.isSelectMode != true { app.sidebar.renamingTabID = tab.id }
   }
 
   /// The page's context menu (`TabRowMenuContent`).
@@ -1652,8 +1650,14 @@ final class TwinTabRow: NSView {
   override func mouseUp(with event: NSEvent) {
     press(false)
     defer { mouseDownPoint = nil }
-    guard mouseDownPoint != nil, bounds.contains(convert(event.locationInWindow, from: nil)), event.clickCount == 1 else { return }
+    guard mouseDownPoint != nil, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+    // Every click of a double-click is a click, as today's Button fires on each release.
     app.clickTabRow(tab, appletOpen: appletOpen)
+    // A double click renames (TabRowView's `startRename`), not in select mode, as its second click is let go, after that
+    // click's own click (today's `TapGesture(count: 2).onEnded`), not on its second press: there the title hid and the
+    // field came in under the pointer before the release, and a second press that moves 10 pt couldn't pick the page up
+    // (today's drag starts then and the tap never ends). A third click lands on the field, or on a row already renaming.
+    if event.clickCount >= 2, tab.workspace?.isSelectMode != true { app.sidebar.renamingTabID = tab.id }
   }
 
 }

@@ -135,7 +135,7 @@ final class TwinFolderRow: NSView {
   }
   override func accessibilityChildren() -> [Any]? {
     let label: [NSView] = [title, count]
-    return (super.accessibilityChildren() ?? []).filter { child in !label.contains { $0 === child as AnyObject } }
+    return (super.accessibilityChildren() ?? []).filter { child in !label.contains { TwinAccessibility.stands(child, for: $0) } }
   }
   override func accessibilityPerformPress() -> Bool {
     app.actions.toggleCollapse(folder)
@@ -964,6 +964,8 @@ class TwinTabActionButton: NSView {
   /// The glyph, for a row that turns it itself (a caret).
   var glyphLayer: TwinStillLayer { glyph }
   private(set) var hovering = false
+  /// Lit (hovered or forced) as last laid out: only a change of it eases, as today's `value: hovering`.
+  private var shownLit: Bool?
   private var tracking: NSTrackingArea?
 
   /// The glyph's size (`.font(.system(size:, weight: .bold))` on the label; 13 pt by the style).
@@ -1022,8 +1024,11 @@ class TwinTabActionButton: NSView {
     let appearance = effectiveAppearance
     let lit = hovering || forcedHover
     // `.animationWrapper(.easeInOut(duration: 0.1), value: hovering)`: the fill and the glyph's 85 % → 100 % ease (they
-    // were set at once).
-    let hoverMotion = AnimationPolicy.app(.easeInOut(duration: 0.1))
+    // were set at once: the ⋮ menu row). Only when the hover changed: a theme switch gives the fill its new
+    // appearance's colour at once (today's animation is tied to the hover alone), as does the first layout.
+    let litChanged = shownLit.map { $0 != lit } ?? false
+    shownLit = lit
+    let hoverMotion = litChanged ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil
     if let layer {
       TwinLayerMotion.replace(layer, "backgroundColor", to: NSColor.labelColor.opacity(lit ? 0.08 : 0).cgColor(in: appearance), animation: hoverMotion)
     }

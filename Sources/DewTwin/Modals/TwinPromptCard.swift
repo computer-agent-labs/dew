@@ -105,6 +105,11 @@ final class TwinPromptCard: NSView {
     // `smoothCornerRadius(18, insetBy: 1)` clips the card, its glass included, 1 pt in (r17); the rim is on that edge.
     glass.cornerRadius = 17
     glass.rimInset = 0
+    // The clip itself (`smoothCornerRadius` is a clip): Apple's Liquid Glass draws its own dark edge and drop shadow
+    // outside its shape, which today's clip cuts away (the confirmation under Apple's glass).
+    glass.layer?.cornerRadius = 17
+    glass.layer?.cornerCurve = .continuous
+    glass.layer?.masksToBounds = true
     addSubview(glass)
     layer?.addSublayer(self.icon)
     // Over the glass subview's layer (a sublayer of the card's own layer is drawn under its subviews').
@@ -377,6 +382,10 @@ final class TwinPromptCard: NSView {
     private let glyph = TwinStillLayer()
     private var hovering = false
     private var pressed = false
+    /// Hovered and pressed as last laid out: only a change of them eases the fill, as today's
+    /// `.animationWrapper(.interactiveSpring(), value: hovered)` and the press's `value: animatableIsPressed`.
+    private var shownHovering: Bool?
+    private var shownPressed: Bool?
     private var tracking: NSTrackingArea?
     /// Its key caps after the title (`ContentModalActionButton.shortcuts`): ↩ and esc always on Done and Cancel, other
     /// keys while hovered; the same width mirrored (invisibly) before it, keeping the title centred.
@@ -440,7 +449,15 @@ final class TwinPromptCard: NSView {
       let c = colors()
       // `currentColor(pressed:hovered:)`.
       let fill = pressed ? c.hovered.highlighted(.low) : hovering ? c.hovered : c.fill
-      TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: appearance), animation: AnimationPolicy.app(.interactiveSpring()))
+      // Only when the hover or the press changed: a theme switch, a new accent or any other layout gives the new colour
+      // at once (today's eases are tied to those two alone), as does the first layout.
+      let hoverChanged = shownHovering.map { $0 != hovering } ?? false
+      let pressChanged = shownPressed.map { $0 != pressed } ?? false
+      shownHovering = hovering
+      shownPressed = pressed
+      let fillMotion: Animation? = hoverChanged ? .interactiveSpring()
+        : pressChanged ? (pressed ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)) : nil
+      TwinLayerMotion.replace(layer!, "backgroundColor", to: fill.cgColor(in: appearance), animation: AnimationPolicy.app(fillMotion))
       label.textColor = hovering ? c.hoveredInk : c.ink
       label.stringValue = spec.title
       let s = label.intrinsicContentSize

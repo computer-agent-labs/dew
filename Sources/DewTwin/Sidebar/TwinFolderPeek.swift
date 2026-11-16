@@ -84,6 +84,9 @@ final class TwinFolderPeekPresenter {
   /// The bubble's frame on screen (its window is that with the shadow's room around it).
   private var bubbleFrame = CGRect.zero
   private var pointerMonitor: Any?
+  /// The pointer's moves outside Dew's windows while the peek is up (where the bubble hangs past the main window's
+  /// edge, its moves go to the app or desktop below while the peek lets the pointer through).
+  private var globalPointerMonitor: Any?
 
   func update(anchor: NSView, id: UUID, isPresented: Bool, app: AppState) {
     guard isPresented, let item = FolderPeek.item(id, in: app), let parent = anchor.window else {
@@ -100,14 +103,24 @@ final class TwinFolderPeekPresenter {
     if shown?.id != id { forget() }
     shown = (id, app)
     let bubble = TwinFolderPeekBubble(app: app, item: item) { [weak self] in self?.place() }
+    // The pointer crossing the bubble's or the window's edge: whether the window takes the pointer is checked again.
+    bubble.pointerCrossed = { [weak self] in self?.checkPointer() }
     let window = FolderPeekWindow()
-    window.contentView = bubble
+    // The bubble in a holder the size of the window: the window stops at the row's edge (`place`), the bubble keeps its
+    // whole shadow's room and is moved within the holder to stay where it was.
+    let holder = NSView()
+    holder.wantsLayer = true
+    holder.addSubview(bubble)
+    window.contentView = holder
     window.appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
     window.level = parent.level
     // Only the bubble takes the pointer, as today's window does: its shadow's room (40 pt around it, reaching over the
     // row's ✓ beside it) lets the pointer through to the main window. Taken there, the ✓ under a still pointer lost its
     // hover as the peek opened, and the peek closed as if the pointer had left the row (`watchPointer`).
     window.ignoresMouseEvents = true
+    // Once the pointer was on the bubble the window takes the pointer, margin included: its own moves reach the
+    // monitor, so leaving the bubble for the margin (onto the row's ✓) lets the pointer through again.
+    window.acceptsMouseMovedEvents = true
     self.window = window
     self.bubble = bubble
     let row = parent.convertToScreen(anchor.convert(anchor.bounds, to: nil))
@@ -142,9 +155,30 @@ final class TwinFolderPeekPresenter {
     let layout = TwinPeekBubble.place(body: size, anchor: row, screen: screen.visibleFrame, cornerRadius: TwinFolderPeekList.cornerRadius)
     bubble.layoutBubble = layout
     bubbleFrame = layout.frame
-    let frame = layout.frame.insetBy(dx: -TwinPeekBubble.margin, dy: -TwinPeekBubble.margin)
+    let room = layout.frame.insetBy(dx: -TwinPeekBubble.margin, dy: -TwinPeekBubble.margin)
+    // The window stops at the row's edge: its shadow's room reached back over the row's ✓, and the window server's
+    // "which window is here" (`NSWindow.windowNumber(at:)`, which the list's hover cover check and the tooltips' pointer
+    // check ask) answered the peek there, its pointer pass-through (`ignoresMouseEvents`) notwithstanding. The list's
+    // cover re-check 0.1 s after the pointer came onto the ✓ took the row's hover away under the open peek, the ✓ went
+    // with it, and its tooltip never came once the peek stepped aside. Today's window is let through there. The
+    // shadow on the row's side is cut at the row's edge (2 pt from the tip).
+    let edge = parent.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+    var frame = room
+    switch layout.side {
+    case .leading:  // Beside the row's trailing edge.
+      let cut = min(max(0, edge.maxX - room.minX), max(0, layout.frame.minX - room.minX))
+      frame.origin.x += cut
+      frame.size.width -= cut
+    case .trailing:  // Beside its leading edge.
+      frame.size.width -= min(max(0, room.maxX - edge.minX), max(0, room.maxX - layout.frame.maxX))
+    }
     if window.frame != frame { window.setFrame(frame, display: true) }
+    // In the holder (y up, the window's size): the bubble's own frame is its whole room, where it was.
+    let inHolder = CGRect(x: room.minX - frame.minX, y: room.minY - frame.minY, width: room.width, height: room.height)
+    if bubble.frame != inHolder { bubble.frame = inHolder }
     if !window.isVisible, window.parent != nil { window.orderFront(nil) }
+    // The bubble moved or resized under a still pointer.
+    checkPointer()
   }
 
   func forget() {
@@ -155,33 +189,54 @@ final class TwinFolderPeekPresenter {
     }
   }
 
-  /// The pointer's moves in Dew's windows while the peek is up: on the bubble its window takes the pointer, anywhere
-  /// else (its shadow's room) the pointer goes through to what's under it.
+  /// The pointer's moves while the peek is up (in Dew's windows, the peek's own included, and outside them): on the
+  /// bubble its window takes the pointer, anywhere else (its shadow's room) the pointer goes through to what's under
+  /// it. Also checked when the pointer crosses the bubble's or the window's edge and when the bubble is placed. Nothing
+  /// watches while the peek is closed.
   private func watchPointer() {
-    guard pointerMonitor == nil else { return }
-    pointerMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]) { [weak self] event in
-      nonisolated(unsafe) let e = event
-      MainActor.assumeIsolated { self?.pointerMoved(e) }
-      return event
+    let moves: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+    if pointerMonitor == nil {
+      pointerMonitor = NSEvent.addLocalMonitorForEvents(matching: moves) { [weak self] event in
+        nonisolated(unsafe) let e = event
+        MainActor.assumeIsolated { self?.pointerMoved(e) }
+        return event
+      }
     }
+    if globalPointerMonitor == nil {
+      globalPointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: moves) { [weak self] _ in
+        MainActor.assumeIsolated { self?.checkPointer() }
+      }
+    }
+    checkPointer()
   }
 
   private func pointerMoved(_ event: NSEvent) {
-    guard let window else { return }
     let point = event.window.map { $0.convertPoint(toScreen: event.locationInWindow) } ?? event.locationInWindow
-    let onBubble = bubbleFrame.contains(point)
+    setTakesPointer(bubbleFrame.contains(point))
+  }
+
+  /// From where the pointer is now (no event to read it from).
+  private func checkPointer() {
+    setTakesPointer(bubbleFrame.contains(NSEvent.mouseLocation))
+  }
+
+  private func setTakesPointer(_ onBubble: Bool) {
+    guard let window else { return }
     if window.ignoresMouseEvents == onBubble { window.ignoresMouseEvents = !onBubble }
   }
 
   private func stopWatchingPointer() {
     if let pointerMonitor { NSEvent.removeMonitor(pointerMonitor) }
     pointerMonitor = nil
+    if let globalPointerMonitor { NSEvent.removeMonitor(globalPointerMonitor) }
+    globalPointerMonitor = nil
   }
 
   func close(animated: Bool) {
     for observer in observers { NotificationCenter.default.removeObserver(observer) }
     observers = []
     stopWatchingPointer()
+    bubble?.pointerCrossed = nil
     bubble = nil
     guard let window else { return }
     self.window = nil
@@ -231,6 +286,10 @@ final class TwinFolderPeekBubble: NSView {
   private let emboss = TwinEmboss()
   private let resized: () -> Void
   var layoutBubble: TwinPeekBubble.Layout? { didSet { if layoutBubble != oldValue { needsLayout = true } } }
+  /// The pointer entered or left the bubble or the window (its shadow's room included): the presenter checks again
+  /// whether the window takes the pointer.
+  var pointerCrossed: (() -> Void)?
+  private var crossings: [NSTrackingArea] = []
   /// The frame's colour and whether the window is private, kept from their observation: `layout()` reads only these.
   private struct Shown: Equatable {
     var background = NSColor.clear
@@ -286,6 +345,20 @@ final class TwinFolderPeekBubble: NSView {
   var bodySize: CGSize { list.fittingSize }
 
   func focus() { list.focus() }
+
+  /// One area on the whole window and one on the bubble (the window less the shadow's room around it).
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    for area in crossings { removeTrackingArea(area) }
+    let options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways]
+    crossings = [bounds, bounds.insetBy(dx: TwinPeekBubble.margin, dy: TwinPeekBubble.margin)]
+      .filter { !$0.isEmpty }
+      .map { NSTrackingArea(rect: $0, options: options, owner: self) }
+    for area in crossings { addTrackingArea(area) }
+  }
+
+  override func mouseEntered(with event: NSEvent) { pointerCrossed?() }
+  override func mouseExited(with event: NSEvent) { pointerCrossed?() }
 
   override func layout() {
     super.layout()
