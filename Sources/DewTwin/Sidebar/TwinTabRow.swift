@@ -50,6 +50,11 @@ final class TwinTabRow: NSView {
   /// `fed` unless the page's own name changed since the feed took it (`TabRowTitle`'s): a rename shows at once, and the
   /// next frame's reading has it too.
   private var titleFed: RowShownFields? { fed.flatMap { $0.overriddenTitle == tab.overriddenTitle ? $0 : nil } }
+  /// The window's current workspace as the list's cell last gave it (`RowCellCurrentWorkspace`; today's
+  /// `@Environment(RowCellCurrentWorkspace.self) cellCurrent`): a cell waiting for reuse keeps the one it was shown with,
+  /// so a switch doesn't draw its row again. Nil outside the list's cells and with `DEW_ROWS_AFTER_SWITCH_OLD=1`: the
+  /// row reads the window's.
+  private var cellCurrent: RowCellCurrentWorkspace?
   /// The pill's fill: a plain rounded layer (its continuous corners Core Animation's own), whose width grows with the
   /// loading from its leading edge; no path is built or sprung per step.
   private let fill = TwinStillLayer()
@@ -133,7 +138,8 @@ final class TwinTabRow: NSView {
   /// Takes the title's hover filter off once it has eased back to zero.
   private var titleFilterOff: DispatchWorkItem?
 
-  init(app: AppState, tab: BrowserTab, section: TabListSection, isSubTab: Bool, feed: RowShownFields? = nil) {
+  init(app: AppState, tab: BrowserTab, section: TabListSection, isSubTab: Bool, feed: RowShownFields? = nil,
+       cellCurrent: RowCellCurrentWorkspace? = nil) {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("tabRow.init", launchTally) }
     self.app = app
@@ -141,6 +147,7 @@ final class TwinTabRow: NSView {
     self.section = section
     self.isSubTab = isSubTab
     self.feed = feed
+    self.cellCurrent = cellCurrent
     favicon = TwinFavicon(app: app)
     super.init(frame: .zero)
     TwinToolTipLane.mark(self)  // `TabRowView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
@@ -458,12 +465,18 @@ final class TwinTabRow: NSView {
     }
   }
 
-  func show(_ tab: BrowserTab, section: TabListSection, isSubTab: Bool, feed: RowShownFields? = nil) {
+  func show(_ tab: BrowserTab, section: TabListSection, isSubTab: Bool, feed: RowShownFields? = nil,
+            cellCurrent: RowCellCurrentWorkspace? = nil) {
     guard tab !== self.tab || section != self.section || isSubTab != self.isSubTab else {
-      // The same row, its page's fields now in another feed's (the cell left its table and came back): read from it.
-      guard feed !== self.feed else { return }
-      self.feed = feed
-      favicon.show(tab, feed: feed)
+      // The same row, its page's fields now in another feed's (the cell left its table and came back), or the cell's
+      // current workspace a new one (its cell was given the row in another current workspace, `current(for:)`): read
+      // from them.
+      guard feed !== self.feed || cellCurrent !== self.cellCurrent else { return }
+      if feed !== self.feed {
+        self.feed = feed
+        favicon.show(tab, feed: feed)
+      }
+      self.cellCurrent = cellCurrent
       observe()
       return
     }
@@ -475,6 +488,7 @@ final class TwinTabRow: NSView {
     self.section = section
     self.isSubTab = isSubTab
     self.feed = feed
+    self.cellCurrent = cellCurrent
     favicon.show(tab, feed: feed)
     faviconActive = nil
     setAccessibilityIdentifier("tabRow.\(tab.id.uuidString)")
@@ -741,10 +755,10 @@ final class TwinTabRow: NSView {
       let appletOpen = row.appletOpen
       self.hovered = hovered
       gripHovered = hovered && tab.liveState.sidebarHover == .grip
-      // A swipe's preview shows its workspace as it will look once current (`shownCurrentWorkspace`, `sideShown`), without
-      // reading the window's switch state.
+      // A swipe's preview shows its workspace as it will look once current (`inCurrentWorkspace`, `sideShown`), without
+      // reading the window's switch state; a list row reads it from its cell (`cellCurrent`).
       let preview = row.isPreview
-      pill = TabRowPill(tab: tab, currentWorkspace: preview ? tab.workspace : app.currentWorkspace,
+      pill = TabRowPill(tab: tab, inCurrentWorkspace: row.inCurrentWorkspace,
                         appletOpen: !preview && app.activeApplet != nil,
                         sideShown: preview ? tab.workspace?.secondaryTab != nil : app.splitScreenShowsSideTab, hovered: hovered,
                         isDragPlaceholder: dragged)
@@ -824,7 +838,15 @@ final class TwinTabRow: NSView {
 
   // MARK: State (TabRowView's)
 
-  private var appletOpen: Bool { !isPreview && app.activeApplet != nil && tab.workspace === app.currentWorkspace }
+  private var appletOpen: Bool { !isPreview && app.activeApplet != nil && inCurrentWorkspace }
+  /// Its page's workspace is the window's current one (today's `TabRowView.inCurrentWorkspace`): a swipe's preview's
+  /// always is; a list row's as its cell gives it (`cellCurrent`, value-compared in `Shown`: a parked cell's row isn't
+  /// told of a switch); else the window's (`DEW_ROWS_AFTER_SWITCH_OLD=1`, outside the list).
+  private var inCurrentWorkspace: Bool {
+    if isPreview { return true }
+    if let cellCurrent { return tab.workspace?.id == cellCurrent.id }
+    return tab.workspace === app.currentWorkspace
+  }
   private var isHighlighted: Bool {
     (tab.isPrimary && !appletOpen) || (tab.isSecondary && (isPreview ? tab.workspace?.secondaryTab != nil : app.splitScreenShowsSideTab))
   }

@@ -2048,7 +2048,38 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     cell.rowID = row.id
     // A page's row reads its title, address, favicon and load as the feed last took them: now, as it's given the cell.
     let shown = rowFeed?.cell(cell, shows: Self.page(of: row))
-    cell.set(makeRowContent(for: row, atTop: atTop, shown: shown))
+    // Its page rows read the window's current workspace from the cell (`RowCellCurrentWorkspace`), as it is now: a
+    // new one when it differs, so the row the cell showed until now isn't drawn again for it before it's replaced.
+    let current = SidebarDragFixes.rowsAfterSwitchOld ? nil : cell.current(for: app.currentWorkspace)
+    cell.set(makeRowContent(for: row, atTop: atTop, shown: shown, current: current))
+  }
+
+  /// The window's current workspace changed (`TabListTable.updateNSView`, after the list took its workspace): the cells
+  /// in the tables take it, before the frame; a cell waiting for reuse, which shows nothing, gets a new one when it's
+  /// given a row again and it differs (`HostingCellView.current(for:)`). A switch's new rows have it already, so on a switch this writes nothing (with
+  /// `SidebarSwitchFixes.reusesCells`, the default).
+  func rowsTakeCurrentWorkspace(_ current: Workspace?) {
+    guard !SidebarDragFixes.rowsAfterSwitchOld else { return }
+    for table in tables {
+      table.enumerateAvailableRowViews { rowView, _ in
+        guard rowView.numberOfColumns > 0, let cell = rowView.view(atColumn: 0) as? HostingCellView else { return }
+        cell.current.take(current)
+      }
+    }
+  }
+
+  /// The rows in view whose cell holds another current workspace than the window's (tests: none).
+  func rowsCurrentWorkspaceMismatch() -> [String] {
+    guard !SidebarDragFixes.rowsAfterSwitchOld else { return [] }
+    var out: [String] = []
+    for table in tables {
+      table.enumerateAvailableRowViews { rowView, i in
+        guard rowView.numberOfColumns > 0, let cell = rowView.view(atColumn: 0) as? HostingCellView,
+              cell.current.id != app.currentWorkspace?.id else { return }
+        out.append("\(table === sideTable ? "side" : "main") row \(i)")
+      }
+    }
+    return out
   }
 
   /// The page of a page's row.
@@ -2141,6 +2172,29 @@ enum SidebarDragFixes {
   /// `DEW_ROW_UPDATES_EACH=1` (or an earlier one): a page row draws its page's title, address, favicon and load start or
   /// stop as each comes, as before, instead of once per display frame at most (`SidebarRowFeed`).
   static let rowUpdatesEach = classicSwitchReloads || on("DEW_ROW_UPDATES_EACH")
+  /// `DEW_ROWS_AFTER_SWITCH_OLD=1` (or an earlier one): a page row reads the window's current workspace itself, as
+  /// before, so every row the list holds draws again on a switch, the cells waiting for reuse too (after the switch's
+  /// frame, as they're hidden), instead of reading it from its cell (`RowCellCurrentWorkspace`).
+  static let rowsAfterSwitchOld = rowUpdatesEach || on("DEW_ROWS_AFTER_SWITCH_OLD")
+}
+
+/// The window's current workspace as a list cell's page rows read it (`TabRowView`'s pill: its page's workspace current
+/// or not). Read from the window, every page row the list holds drew again on each switch: the ones in view, which are
+/// given the new workspace's rows anyway, and the cells waiting for reuse, which show nothing and still held the
+/// workspaces shown before (measured: 11 to 13 such rows after each ⌘↓, drawn again after the switch's first
+/// frame, 4.6 ms of the main thread in Debug before the next one). A cell given a row gets a new one when it differs
+/// (`HostingCellView.current(for:)`) and, while in a table, takes it when it changes (`rowsTakeCurrentWorkspace`).
+@MainActor @Observable
+final class RowCellCurrentWorkspace {
+  /// The current workspace's id (nil: none).
+  private(set) var id: UUID?
+
+  init(_ workspace: Workspace? = nil) { id = workspace?.id }
+
+  /// Writes only a change: an equal write would draw the cell's rows again.
+  func take(_ workspace: Workspace?) {
+    if id != workspace?.id { id = workspace?.id }
+  }
 }
 
 /// One table's rows across Classic sidebar's flip (`TabListController.keepRowsAcrossSwitch`): its pages, folders,
