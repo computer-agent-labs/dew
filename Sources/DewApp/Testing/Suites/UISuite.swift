@@ -1659,12 +1659,17 @@ extension E2EContext {
     try await env.ensureForeground(w)
     let before = d.e2eWorkspaces()
     let src = try unwrap(await rowFrame(d, id), "source row frame")
-    let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
+    let press = NSPoint(x: src.minX + src.width * 0.3, y: src.midY)
+    // What the press lands on (the view AppKit gives the mouse-down), said only when the drag doesn't start.
+    let pressedView = w.contentView?.superview?.hitTest(press).map { String(describing: type(of: $0)) } ?? "nothing"
+    let g = await E2EDragGesture.begin(at: press, in: w)
     let dstGuess = d.e2eSidebarRowFrame(tabID: target) ?? src
     await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y + (dstGuess.midY > src.midY ? 14 : -14)), duration: 0.06)
     let started = await poll(timeout: 1.0, interval: 0.01) { d.e2eDragProjection() != nil }
     if !started {
       await g.release()
+      log("drag not started: the press at \(press) hit \(pressedView); the row now at \(String(describing: d.e2eSidebarRowFrame(tabID: id))) "
+          + "(was \(src)); key=\(w.isKeyWindow) active=\(NSApp.isActive)")
       try fail("posted mouse drag of row \(name(d, id)) did not start a sidebar drag")
     }
     var matched = false
