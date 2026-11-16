@@ -181,7 +181,7 @@ public enum MaxGlassWallpaper {
     let colour: MaxGlassColour.Constants
     var otherLook: Key { Key(base: base, dark: dark, key: !key, colour: colour) }
     var description: String {
-      "screen \(base.screen) \(Int(base.size.width))×\(Int(base.size.height)) pt \(dark ? "dark" : "light") \(key ? "key" : "non-key")"
+      "screen \(base.screen) \(Int(base.size.width))×\(Int(base.size.height)) pt \(dark ? "dark" : "light") \(key ? "key" : "non-key") colour=\(colour.rawValue)"
     }
   }
 

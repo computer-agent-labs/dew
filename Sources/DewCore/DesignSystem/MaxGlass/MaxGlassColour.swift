@@ -51,13 +51,14 @@ enum MaxGlassColour {
       }
     }
 
-    /// The toast's name for it.
+    /// The toast's name for it, numbered as ⌃⌥⌘C steps: c3 "1 new", c2 "2 flat fit", c1 "3 first fit",
+    /// old "4 old".
     var title: String {
       switch self {
-      case .run4Spatial: "Colour: new (two blurs on the desktop picture)"
-      case .run4: "Colour: new (balanced)"
-      case .run4Exact: "Colour: new (exact on flat colour)"
-      case .before: "Colour: before"
+      case .run4Spatial: "1 new"
+      case .run4: "2 flat fit"
+      case .run4Exact: "3 first fit"
+      case .before: "4 old"
       }
     }
   }

@@ -174,10 +174,17 @@ final class MaxGlassKeyLookTests: XCTestCase {
     for _ in 0..<4 { set = set.next; seen.append(set) }
     XCTAssertEqual(seen.map(\.rawValue), ["c3", "c2", "c1", "old", "c3"])
     XCTAssertEqual(C.Constants.allCases.map(\.rawValue), ["c3", "c2", "c1", "old"])
-    XCTAssertEqual(C.Constants.run4Spatial.title, "Colour: new (two blurs on the desktop picture)")
-    XCTAssertEqual(C.Constants.run4.title, "Colour: new (balanced)")
-    XCTAssertEqual(C.Constants.run4Exact.title, "Colour: new (exact on flat colour)")
-    XCTAssertEqual(C.Constants.before.title, "Colour: before")
+    // The toasts, numbered as the keys step: c3's says it's the same as 2 outside the desktop
+    // picture, where it draws as c2.
+    XCTAssertEqual(C.Constants.allCases.map(\.title), ["1 new", "2 copy 3's", "3 middle: your pick", "4 old"])
+  }
+
+  @MainActor func testColourToastSaysC3IsC2OutsideTheDesktopPicture() {
+    for set in C.Constants.allCases { XCTAssertEqual(MaxGlassColourSet.title(set, in: .wallpaper), set.title) }
+    for style in [MaxGlass.Backdrop.live, .apple, .plain] {
+      XCTAssertEqual(MaxGlassColourSet.title(.run4Spatial, in: style), "1 new: same as 2 in this style")
+      for set in [C.Constants.run4, .run4Exact, .before] { XCTAssertEqual(MaxGlassColourSet.title(set, in: style), set.title) }
+    }
   }
 
   /// c2's constants as committed in 4a64e1bcf, c1's in bb97dfe47 (first rows and last values): each set's map and live

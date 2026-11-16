@@ -222,9 +222,15 @@ public enum MaxGlassColourSet {
 
   /// `c3`, `c2`, `c1` or `old`.
   public static var code: String { MaxGlassColour.constants.rawValue }
-  /// "Colour: new (two blurs on the desktop picture)", "Colour: new (balanced)", "Colour: new (exact on flat colour)"
-  /// or "Colour: before".
-  public static var title: String { MaxGlassColour.constants.title }
+  /// "1 new", "2 flat fit", "3 first fit" or "4 old"; c3 in a style other than the desktop picture's (where it
+  /// looks as 2): "1 new: same as 2 in this style".
+  public static var title: String { title(MaxGlassColour.constants, in: MaxGlassBackdrop.shared.backdrop) }
+
+  /// A set's toast name in a style: c3 differs from c2 only on the desktop picture, so in live, Apple's or the plain
+  /// style its toast says it looks the same as 2.
+  static func title(_ set: MaxGlassColour.Constants, in backdrop: MaxGlass.Backdrop) -> String {
+    set == .run4Spatial && backdrop != .wallpaper ? "1 new: same as 2 in this style" : set.title
+  }
 
   public static func next() {
     MaxGlassColour.use(MaxGlassColour.constants.next)
