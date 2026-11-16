@@ -615,14 +615,27 @@ final class TwinWorkspaceColumn: NSView {
     }
 
     private let press = TwinPress.workspace
+    /// Today's tile is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
+    /// (`allowsWindowActivationEvents`): with a workspace's settings open (their popover holds the keyboard), a click on
+    /// another tile closes them and switches there (UISidebarCreateMenuTests' last step). Not taken, the press only made
+    /// the window key and nothing switched. As the page rows': that press clicks but never starts a drag (today's drag is
+    /// a separate `DragGesture`, which doesn't take it).
+    private var activatingPress: Int?  // the activating press's event number
+    private var dragBlocked = false
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+      activatingPress = (!(window?.isKeyWindow ?? true) || !NSApp.isActive) ? event?.eventNumber : nil
+      return true
+    }
     override func mouseDown(with event: NSEvent) {
       mouseDownPoint = convert(event.locationInWindow, from: nil)
+      dragBlocked = activatingPress != nil && activatingPress == event.eventNumber  // only that press
+      activatingPress = nil
       press.down(self)
     }
     /// 10 pt from where it went down, the tile is picked up (not a special workspace's).
     override func mouseDragged(with event: NSEvent) {
       press.dragged(event, in: self)
-      guard isSidebarTile, let start = mouseDownPoint, !workspace.isSpecial, !app.sidebar.isDragging else { return }
+      guard !dragBlocked, isSidebarTile, let start = mouseDownPoint, !workspace.isSpecial, !app.sidebar.isDragging else { return }
       let at = convert(event.locationInWindow, from: nil)
       if hypot(at.x - start.x, at.y - start.y) >= 10 {
         mouseDownPoint = nil
@@ -804,6 +817,8 @@ final class NewWorkspaceTile: NSView {
     return true
   }
   private let press = TwinPress.workspace
+  /// A SwiftUI `Button` today: it takes the click that makes its window key (`allowsWindowActivationEvents`), as the tiles.
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func mouseDown(with event: NSEvent) { press.down(self) }
   override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
   override func mouseUp(with event: NSEvent) {
