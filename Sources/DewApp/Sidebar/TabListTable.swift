@@ -30,6 +30,7 @@ struct TabListTable: NSViewRepresentable {
     controller.trackPointer(in: container)
     app.dragController.tabList = controller
     controller.setWorkspace(workspace)
+    TabListController.listen(controller)
     return container
   }
 
@@ -88,6 +89,7 @@ final class TabListNSTableView: NSTableView {
 
   /// Right-click where there's no page, folder or divider (a section's label, the New Page row, a drop area): New Page,
   /// New Folder (`SidebarEmptySpaceMenu`).
+  // Pointer action: list-right-click
   override func menu(for event: NSEvent) -> NSMenu? {
     let index = row(at: convert(event.locationInWindow, from: nil))
     if let controller = delegate as? TabListController, controller.isEmptySpace(row: index, in: self) {
@@ -315,6 +317,7 @@ final class TabListContainerView: NSView {
 
   /// The pinned rows aren't inside the scroll views: wheel and trackpad scrolls over one (passed up from its view)
   /// scroll its part.
+  // Pointer action: none — a scroll over the pinned rows goes to the list
   override func scrollWheel(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
     let part = sideTop.map { point.y >= $0 } == true ? side : main
@@ -463,6 +466,26 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard i >= 0, i < rows.count else { return nil }
     if i < sideStart { return table.map { ($0, i) } }
     return sideTable.map { ($0, i - sideStart) }
+  }
+
+  private final class Weak { weak var controller: TabListController?; init(_ c: TabListController) { controller = c } }
+  private static var live: [Weak] = []
+
+  /// `tabRow.row.<page>` (`UIAnchors.resolvers`): a page's row, from the window's own list, without a probe on every row.
+  /// It answers with the table and the row's rect in it, so `UIAnchors` checks it as it does a probe (in the window,
+  /// shown, not past the left edge with the sidebar hidden) and clips it to the list's scroll view.
+  static func listen(_ controller: TabListController) {
+    live = live.filter { $0.controller != nil } + [Weak(controller)]
+    guard UIAnchors.resolvers["tabRow.row."] == nil else { return }
+    UIAnchors.resolvers["tabRow.row."] = { id, window in
+      guard let uuid = UUID(uuidString: id) else { return nil }
+      for entry in live {
+        guard let list = entry.controller, let i = list.rowIndex(ofTab: uuid), let (table, row) = list.place(ofRow: i),
+              table.window === window, row < table.numberOfRows else { continue }
+        return (table, table.rect(ofRow: row))
+      }
+      return nil
+    }
   }
 
   /// Row `i` of `rows` in window coordinates (the table's rect, not clipped to what's in view).
@@ -1369,6 +1392,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// the area could stay empty with the pointer back over the rows, the moves over the list went unseen and the hover
   /// stayed where it was. Don't move it back onto the tables, or give the container a like `visibleRect`.
   func trackPointer(in list: NSView) {
+    // Pointer action: page-hover-card, folder-peek
     list.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
                                          owner: pointer))
   }
@@ -2100,8 +2124,11 @@ private final class RowHostingView: NSHostingView<AnyView> {
 private final class PointerTracker: NSResponder {
   /// `true` for a move (inside the list), `false` for entering or leaving it.
   var onEvent: (@MainActor (_ moved: Bool) -> Void)?
+  // Pointer action: page-hover-card, folder-peek
   override func mouseEntered(with event: NSEvent) { onEvent?(false) }
+  // Pointer action: page-hover-card, folder-peek
   override func mouseMoved(with event: NSEvent) { onEvent?(true) }
+  // Pointer action: page-hover-card, folder-peek
   override func mouseExited(with event: NSEvent) { onEvent?(false) }
 }
 
@@ -2114,6 +2141,7 @@ private final class TabListClipView: NSClipView {
   }
 
   /// Under the last row: the list's empty space (`SidebarEmptySpaceMenu`).
+  // Pointer action: list-right-click
   override func menu(for event: NSEvent) -> NSMenu? {
     if let table = documentView as? TabListNSTableView, let controller = table.delegate as? TabListController {
       return controller.emptySpaceMenu()

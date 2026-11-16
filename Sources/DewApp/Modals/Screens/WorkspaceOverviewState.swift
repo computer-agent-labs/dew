@@ -51,6 +51,9 @@ final class WorkspaceOverviewState {
   /// is read too.
   @ObservationIgnored var stripFrame: CGRect = .zero
   @ObservationIgnored var sheetFrame: CGRect = .zero
+  /// The strip has scrolled to this window's workspace, as it opens: from then on the cards near the view draw their
+  /// pages (before, the strip still shows its start for a moment).
+  var stripPlaced = false
   /// Each card's own view (`WorkspaceOverviewCardProbe`): where a card is, is read from it when asked.
   @ObservationIgnored private var cardViews: [UUID: WeakView] = [:]
 
@@ -139,6 +142,7 @@ final class WorkspaceOverviewState {
     startEdgeScroll()
     // A mouse-down too: with the button held none comes, so one means the mouse-up went elsewhere; the drag ends there
     // with no drop.
+    // Pointer action: page-drag-to-workspace
     dragMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .leftMouseDown]) { [weak self] event in
       nonisolated(unsafe) let event = event
       MainActor.assumeIsolated { self?.process(event) }
