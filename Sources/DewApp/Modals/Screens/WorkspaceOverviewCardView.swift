@@ -26,7 +26,11 @@ struct WorkspaceOverviewCardView: View {
   static let fadeTop: CGFloat = 20
   static let fadeBottom: CGFloat = 32
 
+  /// How many times a card's body has been evaluated (the speed test counts them while the strip moves).
+  static var bodies = 0
+
   var body: some View {
+    let _ = Self.bodies += 1
     let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: state.app.layout.windowCornerRadius)
     let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
     let verdict = state.verdict(for: workspace)
@@ -49,6 +53,7 @@ struct WorkspaceOverviewCardView: View {
       .contentShape(shape)
     }
     .buttonStyle(WorkspaceOverviewCardButtonStyle())
+    .onChange(of: drawsRows, initial: true) { _, draws in if draws { state.rowsShown.insert(workspace.id) } }
     // The window's own workspace is the raised card, as the page a workspace shows is the raised row in the sidebar
     // (no ring; "embossed or raised similar to page rows"): its fill whole and the rows' emboss
     // around it, the other cards a step back.

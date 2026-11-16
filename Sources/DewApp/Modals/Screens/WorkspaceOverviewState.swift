@@ -86,6 +86,20 @@ final class WorkspaceOverviewState {
   /// The sheet showing now, for the UI scenarios (`wsoverviewdrag` holds a page over a card).
   static weak var shown: WorkspaceOverviewState?
 
+  /// The cards that have drawn their pages (or their placeholder) this showing, for the speed test (`wso-speed`): a
+  /// card the strip shows that isn't in it is seen empty.
+  @ObservationIgnored var rowsShown: Set<UUID> = []
+
+  /// How often the card under the pointer changed (the speed test counts them while the strip moves).
+  @ObservationIgnored var hoverChanges = 0
+
+  /// The cards the strip shows now (any part of them).
+  func cardsInView() -> [UUID] {
+    let strip = stripFrame
+    guard strip.width > 0 else { return [] }
+    return cardFrames.filter { $0.value.maxX > strip.minX + 1 && $0.value.minX < strip.maxX - 1 }.map(\.key)
+  }
+
   init(app: AppState, modals: ModalCenter) {
     self.app = app
     self.modals = modals
@@ -248,7 +262,10 @@ final class WorkspaceOverviewState {
       let pointer = NSEvent.mouseLocation
       if let resting = restingPointer, abs(pointer.x - resting.x) < 1, abs(pointer.y - resting.y) < 1 { return }
       restingPointer = nil
-      if hoveredCard != id { hoveredCard = id }
+      if hoveredCard != id {
+        hoveredCard = id
+        hoverChanges += 1
+      }
     } else if !isOn, hoveredCard == id {
       hoveredCard = nil
     }

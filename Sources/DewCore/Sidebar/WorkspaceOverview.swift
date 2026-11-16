@@ -74,8 +74,12 @@ public enum WorkspaceOverview {
     workspaces(in: library).compactMap { card(for: $0, current: current, query: query) }
   }
 
+  /// How many cards `card(for:)` has built since launch (the Workspaces sheet's speed test reads it).
+  public static var cardsBuilt = 0
+
   /// `workspace`'s card; nil when a `query` leaves nothing of it.
   public static func card(for workspace: Workspace, current: Workspace?, query: String = "") -> Card? {
+    cardsBuilt += 1
     let query = Query(query)
     let listed = workspace.tabs.filter(lists)
     let isCurrent = workspace === current
