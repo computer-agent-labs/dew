@@ -660,6 +660,7 @@ struct TabRowTitle: View {
 
   var body: some View {
     let _ = SidebarRowRenderCounters.note(.title, tab.id)
+    let _ = SidebarCellCounters.noteTitle(tab.id, struck: strikethrough)
     // The row's fields as last taken (`RowShownFields`), unless the page's own name changed since: a rename shows at
     // once, as before, and the next frame's reading has it too.
     let shown = feedShown?.tabID == tab.id && feedShown?.overriddenTitle == tab.overriddenTitle ? feedShown : nil
