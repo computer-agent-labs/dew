@@ -67,21 +67,15 @@ final class MaxGlassAerialTests: XCTestCase {
     XCTAssertEqual(resolve(desktop, mac: mac()), .unreadable("aerial not downloaded Golden Gate Sunset"))
   }
 
-  /// The macOS dynamic Aerial (Golden Gate, light and dark): the one for the Mac's appearance, whichever is named.
-  func testTheDynamicAerialFollowsTheMacsAppearance() {
+  /// The "macOS" light/dark Aerial pair: picked by asset id, which of the two macOS draws isn't proven, so live glass;
+  /// named by its video file (the one the system draws now), that file.
+  func testTheLightDarkAerialPairStaysLiveUnlessItsVideoIsNamed() {
     let lightVideo = "\(userVideos)/\(light.id).mov", darkVideo = "\(userVideos)/\(dark.id).mov"
-    let desktop = entry("com.apple.wallpaper.choice.aerials", config: ["assetID": light.id])
     let both: Set<String> = [lightVideo, darkVideo]
-    XCTAssertEqual(resolve(desktop, mac: mac(existing: both)), .aerial(URL(fileURLWithPath: lightVideo), name: "Golden Gate"))
-    XCTAssertEqual(resolve(desktop, mac: mac(existing: both, dark: true)), .aerial(URL(fileURLWithPath: darkVideo), name: "Golden Gate"))
-    // Named by its file: the same.
+    XCTAssertEqual(resolve(entry("com.apple.wallpaper.choice.aerials", config: ["assetID": light.id]), mac: mac(existing: both, dark: true)),
+                   .unreadable("aerial follows light and dark macOS"))
     let named = entry("default", config: ["SystemWallpaperURL": URL(fileURLWithPath: darkVideo).absoluteString])
-    XCTAssertEqual(resolve(named, mac: mac(existing: both)), .aerial(URL(fileURLWithPath: lightVideo), name: "Golden Gate"))
-    // Set to the dark look: dark, whatever the Mac's.
-    let fixed = entry("com.apple.wallpaper.choice.aerials", config: ["assetID": light.id, "appearance": "dark"])
-    XCTAssertEqual(resolve(fixed, mac: mac(existing: both)), .aerial(URL(fileURLWithPath: darkVideo), name: "Golden Gate"))
-    // The other look not downloaded: never the wrong look.
-    XCTAssertEqual(resolve(desktop, mac: mac(existing: [lightVideo], dark: true)), .unreadable("aerial not downloaded macOS"))
+    XCTAssertEqual(resolve(named, mac: mac(existing: both)), .aerial(URL(fileURLWithPath: darkVideo), name: "Golden Gate"))
   }
 
   /// A bare "default" entry (the test Mac's, 2026-11-16): macOS 27's own default Aerial, Golden Gate, when the stock
@@ -138,17 +132,25 @@ final class MaxGlassAerialTests: XCTestCase {
     entry("com.apple.wallpaper.choice.image", config: ["type": "imageFile", "url": ["relative": sonoma.absoluteString]], options: options)
   }
 
-  func testALightDarkPictureShowsTheMacsLook() {
+  /// No look set (the test Mac, 2026-11-16: Sonoma.heic in Dark showed image 0): the file's primary image.
+  func testALightDarkPictureWithNoLookSetShowsItsPrimaryImage() {
     let info = MaxGlassDesktop.Dynamic(light: 0, dark: 1)
-    XCTAssertEqual(resolve(picture(), mac: mac(images: 2, dynamic: info)), .image(sonoma, index: 0, look: "light"))
-    XCTAssertEqual(resolve(picture(), mac: mac(images: 2, dynamic: info, dark: true)), .image(sonoma, index: 1, look: "dark"))
+    XCTAssertEqual(resolve(picture(), mac: mac(images: 2, dynamic: info, dark: true)), .image(sonoma, index: 0, look: "as set"))
+    XCTAssertEqual(resolve(picture(), mac: mac(images: 1)), .file(sonoma), "a still picture stays a file")
+  }
+
+  func testALightDarkPictureSetToAutomaticShowsTheMacsLook() {
+    let info = MaxGlassDesktop.Dynamic(light: 0, dark: 1)
+    let auto = picture(options: ["values": ["appearance": "automatic"]])
+    XCTAssertEqual(resolve(auto, mac: mac(images: 2, dynamic: info)), .image(sonoma, index: 0, look: "light"))
+    XCTAssertEqual(resolve(auto, mac: mac(images: 2, dynamic: info, dark: true)), .image(sonoma, index: 1, look: "dark"))
     // Set to one look in System Settings: that one, whatever the Mac's.
     XCTAssertEqual(resolve(picture(options: ["values": ["appearance": "light"]]), mac: mac(images: 2, dynamic: info, dark: true)),
                    .image(sonoma, index: 0, look: "light"))
     // No metadata to say which: never a guess.
-    XCTAssertEqual(resolve(picture(), mac: mac(images: 2)), .unreadable("dynamic picture Sonoma.heic"))
+    XCTAssertEqual(resolve(auto, mac: mac(images: 2)), .unreadable("dynamic picture Sonoma.heic"))
     // An index past the file's images: unreadable.
-    XCTAssertEqual(resolve(picture(), mac: mac(images: 2, dynamic: .init(light: 5, dark: 1))), .unreadable("dynamic picture Sonoma.heic"))
+    XCTAssertEqual(resolve(auto, mac: mac(images: 2, dynamic: .init(light: 5, dark: 1))), .unreadable("dynamic picture Sonoma.heic"))
   }
 
   func testATimeOfDayPictureShowsTheImageForNow() {
@@ -168,7 +170,8 @@ final class MaxGlassAerialTests: XCTestCase {
     let info = MaxGlassDesktop.Dynamic(light: 3, dark: 9, solar: true)
     XCTAssertEqual(resolve(picture(options: ["values": ["appearance": "dynamic"]]), mac: mac(images: 16, dynamic: info)),
                    .unreadable("dynamic picture Sonoma.heic follows the sun"))
-    XCTAssertEqual(resolve(picture(), mac: mac(images: 16, dynamic: info, dark: true)), .image(sonoma, index: 9, look: "dark"))
+    XCTAssertEqual(resolve(picture(options: ["values": ["appearance": "automatic"]]), mac: mac(images: 16, dynamic: info, dark: true)),
+                   .image(sonoma, index: 9, look: "dark"))
   }
 
   func testTheMetadataIsRead() {
@@ -258,6 +261,8 @@ final class MaxGlassAerialTests: XCTestCase {
     XCTAssertEqual(fallback("default").detail, "Because your desktop is a moving Aerial that can't be drawn as a picture")
     XCTAssertEqual(fallback("shuffle").detail, "Because your desktop changes by itself (shuffle)")
     XCTAssertEqual(fallback("several choices").detail, "Because your desktop changes by itself (shuffle)")
+    XCTAssertEqual(fallback("aerial follows light and dark macOS").detail,
+                   "Because your desktop is an Aerial that changes with light and dark")
     XCTAssertEqual(fallback("aerial not downloaded Golden Gate").detail,
                    "Because your desktop is an Aerial macOS hasn't downloaded yet")
     XCTAssertEqual(fallback("dynamic picture Sonoma.heic follows the sun").detail, "Because your desktop picture follows the sun")

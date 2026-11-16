@@ -75,6 +75,7 @@ public enum MaxGlassDesktop {
     if why.hasPrefix("unreadable colour") || why.hasPrefix("colour") || why == "custom colour" {
       return "Dew couldn't read your desktop colour"
     }
+    if why.hasPrefix("aerial follows light and dark") { return "your desktop is an Aerial that changes with light and dark" }
     if why.hasPrefix("aerial not downloaded") { return "your desktop is an Aerial macOS hasn't downloaded yet" }
     if why.hasPrefix("aerial") || why.contains("aerials") || why == "default" {
       return "your desktop is a moving Aerial that can't be drawn as a picture"
@@ -140,6 +141,8 @@ public enum MaxGlassDesktop {
     public var now: Date
     /// Where the stock picture (`stockPicture`, a link) points: macOS 27's is the default Aerial's still.
     public var stockTarget: String?
+    /// A picture file's primary image (what macOS shows when no look is set).
+    public var primaryImage: (URL) -> Int = { _ in 0 }
     public init(fileExists: @escaping (String) -> Bool, imageCount: @escaping (URL) -> Int,
                 dynamic: @escaping (URL) -> Dynamic? = { _ in nil }, aerials: @escaping () -> [Aerial] = { [] },
                 dark: Bool = false, now: Date = Date(), stockTarget: String? = nil) {
@@ -151,7 +154,10 @@ public enum MaxGlassDesktop {
       Mac(fileExists: { FileManager.default.fileExists(atPath: $0) }, imageCount: MaxGlassDesktop.imageCount,
           dynamic: MaxGlassDesktop.dynamic, aerials: MaxGlassDesktop.loadAerials, dark: macIsDark,
           stockTarget: try? FileManager.default.destinationOfSymbolicLink(atPath: stockPicture))
+        .with { $0.primaryImage = { url in CGImageSourceCreateWithURL(url as CFURL, nil).map(CGImageSourceGetPrimaryImageIndex) ?? 0 } }
     }
+
+    func with(_ change: (inout Mac) -> Void) -> Mac { var copy = self; change(&copy); return copy }
   }
 
   /// The Mac's own appearance (the global `AppleInterfaceStyle`), whatever Dew's theme.
@@ -292,18 +298,24 @@ public enum MaxGlassDesktop {
   // MARK: Dynamic pictures
 
   /// How a dynamic picture is set to show (System Settings › Wallpaper's menu): `automatic` (light or dark with the
-  /// Mac), `light`, `dark` (each one still image) or `dynamic` (through the day). Not stated: automatic, as macOS shows it.
+  /// Mac), `light`, `dark` (each one still image) or `dynamic` (through the day). Not stated: `primary`: macOS shows the
+  /// file's primary image whatever the Mac's look (a test Mac, 2026-11-16: Sonoma.heic, no option, Dark: image 0, mean
+  /// difference 0.26 of 255; image 1 57.2).
   static func appearanceMode(_ options: [String: Any]) -> String {
     for value in strings(in: options, under: "appearance") {
       let word = value.lowercased()
       if ["automatic", "light", "dark", "dynamic"].contains(word) { return word }
     }
-    return "automatic"
+    return "primary"
   }
 
   /// The image of `url` (`count` images) macOS shows now: by appearance, by time of day, or unreadable (the sun).
   static func dynamicImage(_ url: URL, count: Int, mode: String, mac: Mac) -> Source {
     let name = url.lastPathComponent
+    if mode == "primary" {
+      let i = mac.primaryImage(url)
+      return count > 1 && (0..<count).contains(i) ? .image(url, index: i, look: "as set") : .unreadable("dynamic picture \(name)")
+    }
     guard count > 1, let info = mac.dynamic(url) else { return .unreadable("dynamic picture \(name)") }
     func valid(_ i: Int?) -> Int? { i.flatMap { (0..<count).contains($0) ? $0 : nil } }
     let byLook: (Int, String)? = mac.dark ? valid(info.dark).map { ($0, "dark") } : valid(info.light).map { ($0, "light") }
@@ -387,17 +399,10 @@ public enum MaxGlassDesktop {
       }
       if asset == nil, let found = list.first(where: { $0.id.caseInsensitiveCompare(value) == .orderedSame }) { asset = found }
     }
-    // A dynamic Aerial (light and dark, the macOS default): the one for the Mac's appearance.
-    if let chosen = asset, chosen.appearance != nil {
-      // Set to one look in System Settings, that one; else the Mac's.
-      let mode = appearanceMode(everything)
-      let look = mode == "light" || mode == "dark" ? mode : mac.dark ? "dark" : "light"
-      if chosen.appearance != look, let pair = list.first(where: { $0.group == chosen.group && $0.appearance == look
-                                                                 && $0.orientation == chosen.orientation }) {
-        asset = pair
-        video = nil
-      }
-    }
+    // A light/dark Aerial pair ("macOS"), picked by its asset id: which of the two macOS draws for a look isn't proven
+    // (a test Mac, 2026-11-16, never downloaded the pair and kept drawing Golden Gate Sunset): live glass. Named by its
+    // video file (`SystemWallpaperURL`, the one the system draws now), that file.
+    if video == nil, let chosen = asset, chosen.appearance != nil { return .unreadable("aerial follows light and dark \(chosen.name)") }
     if video == nil, let asset {
       video = aerialFolders.map { "\($0)/\(asset.id).mov" }.first(where: mac.fileExists)
       if video == nil { return .unreadable("aerial not downloaded \(asset.name)") }
