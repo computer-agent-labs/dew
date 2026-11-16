@@ -94,7 +94,7 @@ extension UISuites {
       let finding = report("find_bar", since: start)
       if !inRoot {
         ctx.expect(finding.bodies == 0, "the Peek's find bar doesn't re-render the root", "\(finding.bodies) root bodies")
-        ctx.expect(finding.hostLayouts >= 1, "the find bar is laid out in the modal layer", "\(finding.hostLayouts) layer layouts")
+        Self.expectFindBarInModalLayer(ctx, window: w, layerLayouts: finding.hostLayouts)
       }
       await E2EInput.press(.escape, in: w)
       try await ctx.waitUntil("Esc: the Peek's bar closes", timeout: 3) { !find.isFinding }
