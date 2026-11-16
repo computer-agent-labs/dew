@@ -1,7 +1,8 @@
 import DewCore
 import SwiftUI
 
-/// Dim overlay while the override key is held: which areas dim is `OverrideDim`'s.
+/// Dim overlay over a web area while the override key is held and that is what gives Dew the keys,
+/// with the sidebar showing: when is `OverrideDim`'s.
 struct OverrideDimView: View {
   typealias Area = OverrideDim.Area
   let env: CommandEnvironment
