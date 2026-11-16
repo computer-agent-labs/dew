@@ -53,6 +53,8 @@ extension UISuites {
       // A folder of five near the top, three Side pages at the end, and the page in front far down.
       _ = app.actions.group(try (8..<13).map { try page(long, $0) })
       for i in 67..<70 { app.actions.toggleTabInSideView(try page(long, i)) }
+      // The short one has a Side section too, right under its short Main.
+      for i in 12..<14 { app.actions.toggleTabInSideView(try page(short, i)) }
       _ = try await check.go(to: long, "to the long one (setup)")
       app.actions.goToTab(try page(long, 55))
       await ctx.sleep(0.5)
@@ -148,6 +150,11 @@ extension UISuites {
     await ctx.sleep(0.3)   // past the list's tidy-up after a change
     let joined = SidebarCellCounters.rowHostsJoinedWindow - joined0
     ctx.expectEqual(list.rowsMismatchFreshReading(), [], "\(label): every row shows its own row")
+    ctx.expect(list.stickyMatchesFreshReading(), "\(label): the pinned New Page row and the stuck label are the right ones")
+    // The Side section where its placement puts it, read afresh (placing it again moves nothing).
+    let sideTop = list.container?.sideTop
+    list.placeSideSection(animated: false)
+    ctx.expectEqual(list.container?.sideTop, sideTop, "\(label): the Side section's top as placed afresh")
     // (A setup switch, the first into a list, doesn't check accessibility.)
     guard !label.contains("(setup)") else { return joined }
     var read = 0

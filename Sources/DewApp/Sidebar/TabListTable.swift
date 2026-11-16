@@ -564,10 +564,6 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     pendingSwitchScroll = false
     let held = tables.compactMap { $0 as? TabListNSTableView }.filter(\.holdsContent)
     if held.contains(where: { keptRowViews.contains(ObjectIdentifier($0)) }) {
-      // Kept views still have their old rows' heights at their places: the list ends up by the new ones.
-      for table in held where keptRowViews.contains(ObjectIdentifier(table)) {
-        Self.withoutAnimation { table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<table.numberOfRows)) }
-      }
       // The kept views go to the rows in view where the list will be scrolled to, before it scrolls: a held table's
       // scroll would put every view it has out of view (its visible rect is empty while held) and into the reuse queue.
       let target = container?.window != nil && app.sidebar.tabDrag == nil
@@ -577,7 +573,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         var visible = clip.documentVisibleRect
         if let target, target.table === table {
           let content = table.numberOfRows > 0 ? table.rect(ofRow: table.numberOfRows - 1).maxY : 0
-          visible.origin.y = max(0, min(target.y, content - visible.height))
+          visible.origin.y = max(0, min(target.y, content - clip.bounds.height))
         }
         placeKeptRowViews(in: table, visible: visible)
       }
@@ -991,6 +987,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         if now < after { part.insertRows(at: IndexSet(integersIn: now..<after), withAnimation: []) }
       }
       if held {
+        // The new rows' heights at once: the Side section and the pinned row are placed right after (`rebuild`). Nothing
+        // is made while the table is held.
+        Self.withoutAnimation { part.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<part.numberOfRows)) }
         keptRowViews.insert(ObjectIdentifier(part))
         continue
       }
@@ -1010,8 +1009,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let target = part.rows(in: visible)
     var first = Int.max
     part.enumerateAvailableRowViews { _, i in if i >= 0 { first = min(first, i) } }
+    var shiftedAny = false
     if first != .max, target.length > 0, target.location != first {
       let shift = target.location - first
+      shiftedAny = true
       Self.withoutAnimation {
         if shift > 0 {
           part.insertRows(at: IndexSet(integersIn: 0..<shift), withAnimation: [])
@@ -1022,11 +1023,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         }
       }
     }
-    giveKeptRowViews(in: part, upTo: count)
+    giveKeptRowViews(in: part, upTo: count, notingHeights: shiftedAny)
   }
 
   /// The row views `part` has below `limit` are given the rows of their places (and their heights noted).
-  private func giveKeptRowViews(in part: NSTableView, upTo limit: Int) {
+  private func giveKeptRowViews(in part: NSTableView, upTo limit: Int, notingHeights: Bool = true) {
     guard limit > 0 else { return }
     let partRows = part === table ? Array(rows[..<sideStart]) : Array(rows[sideStart...])
     var given = 0
@@ -1041,8 +1042,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       given += 1
     }
     SidebarCellCounters.switchRowsGivenInPlace += given
-    // The places' heights are the new rows' (a title, a line, a folder's card).
-    Self.withoutAnimation { part.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<min(limit, part.numberOfRows))) }
+    // The places' heights are the new rows' (a title, a line, a folder's card); rows moved by a shift take theirs too.
+    if notingHeights {
+      Self.withoutAnimation { part.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<min(limit, part.numberOfRows))) }
+    }
   }
 
   private static func withoutAnimation(_ body: () -> Void) {
