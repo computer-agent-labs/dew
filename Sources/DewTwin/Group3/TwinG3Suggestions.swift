@@ -188,7 +188,10 @@ final class TwinSuggestionList: NSView {
   var keepAlive: (() -> Void)?
   private let glass: TwinPanelGlass
   private var oldPanel: TwinG3OnboardingGlassPanel?
-  private let clip = NSView()
+  /// Flipped, as the list: its frames (the rows' scroll at the top, the divider and the last row under them) are laid out
+  /// top-down. A plain view put the import row at the top and the logins under it (cmd/passwords' click on the
+  /// first row chose Import).
+  private let clip = FlippedView()
   private let scroll = NSScrollView()
   private let document = FlippedView()
   private var rowViews: [RowView] = []
