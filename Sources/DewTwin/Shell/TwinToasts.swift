@@ -46,6 +46,12 @@ final class TwinToasts: NSView {
   private var showsClearAll = false
   private var colors = TwinPaletteColors()
   private var shown = false
+  /// The stack's pointer showed the hand last (`pointsAtButton` said so for its region). No cursor update comes when the
+  /// stack stops owning the hit under the pointer (a card leaves or the stack goes down under a still pointer, the pointer
+  /// moves through the clip's margin onto what's under it, or leaves the clip), so the stack puts the cursor back itself
+  /// then (`checkHand`, `releaseHand`).
+  private var showsHand = false
+  private var handRelease: HandRelease?
 
   static let width: CGFloat = 350
   static let clipMargin: CGFloat = 20
@@ -88,8 +94,12 @@ final class TwinToasts: NSView {
     setAccessibilityIdentifier("content.toastStack")
     TwinPointer.region(clip) { [weak self] point in
       guard let self else { return false }
-      return self.pointsAtButton(self.convert(point, from: self.clip))
+      let hand = self.pointsAtButton(self.convert(point, from: self.clip))
+      self.showsHand = hand
+      return hand
     }
+    handRelease = HandRelease(on: clip, moved: { [weak self] in self?.checkHand() }, exited: { [weak self] in self?.releaseHand() })
+    clearAll.enabledChanged = { [weak self] in self?.checkHand() }
     take()
     observation = TwinObservation(value: { [weak self] in self?.reads() ?? TwinReads() }, changed: { [weak self] _ in
       guard let self else { return }
@@ -348,9 +358,76 @@ final class TwinToasts: NSView {
       let gone = card.frame.offsetBy(dx: 0, dy: clipFrame.height - card.frame.minY)
       TwinLayerMotion.set(card, frame: gone, animation: motion)
       TwinLayerMotion.set(card.layer!, "opacity", to: 0, animation: motion)
-      DispatchQueue.main.asyncAfter(deadline: .now() + (motion?.duration ?? 0)) { card.removeFromSuperview() }
+      DispatchQueue.main.asyncAfter(deadline: .now() + (motion?.duration ?? 0)) { [weak self] in
+        card.removeFromSuperview()
+        self?.checkHand()
+      }
     }
     holdShadows(for: moves)
+    // A card gone (it takes no clicks as it leaves) or the stack hidden under a still pointer.
+    checkHand()
+  }
+
+  /// The hand stays only while the pointer is on a button of the stack as drawn now, with the stack owning the hit there.
+  private func checkHand() {
+    guard showsHand else { return }
+    if let window, !isHiddenOrHasHiddenAncestor {
+      let windowPoint = window.mouseLocationOutsideOfEventStream
+      if pointsAtButton(convert(windowPoint, from: nil)), let hit = Self.windowHit(window, at: windowPoint), hit.isDescendant(of: self) {
+        return
+      }
+    }
+    releaseHand()
+  }
+
+  /// The stack no longer owns the pointer: the arrow, then the cursor of what's under it now (its pointer, `TwinPointer`,
+  /// from the view hit up; its cursor rects), as a cursor update on entering it would have set.
+  private func releaseHand() {
+    guard showsHand else { return }
+    showsHand = false
+    NSCursor.arrow.set()
+    guard let window else { return }
+    guard var view = Self.windowHit(window, at: window.mouseLocationOutsideOfEventStream), !view.isDescendant(of: self) else { return }
+    window.invalidateCursorRects(for: view)
+    while true {
+      TwinPointer.refresh(view)
+      guard let up = view.superview else { break }
+      view = up
+    }
+  }
+
+  /// The view the window hits at `windowPoint` (as AppKit's own event routing finds it).
+  private static func windowHit(_ window: NSWindow, at windowPoint: NSPoint) -> NSView? {
+    guard let content = window.contentView else { return nil }
+    let root = content.superview ?? content
+    return root.hitTest(root.superview?.convert(windowPoint, from: nil) ?? windowPoint)
+  }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    super.viewWillMove(toWindow: newWindow)
+    if newWindow == nil { showsHand = false }
+  }
+
+  /// The clip's moves and exit, for `checkHand` and `releaseHand` (the region's own area sets the cursor only where the
+  /// stack owns the hit).
+  @MainActor
+  private final class HandRelease: NSResponder {
+    private let moved: () -> Void
+    private let exited: () -> Void
+
+    init(on view: NSView, moved: @escaping () -> Void, exited: @escaping () -> Void) {
+      self.moved = moved
+      self.exited = exited
+      super.init()
+      view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInActiveApp, .inVisibleRect],
+                                          owner: self))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func mouseMoved(with event: NSEvent) { moved() }
+    override func mouseExited(with event: NSEvent) { exited() }
   }
 
   /// A motion of `duration` starts: until every motion started has ended, the shadows are cast from what's drawn (cards
@@ -379,8 +456,10 @@ final class TwinToasts: NSView {
   /// shadows meet they lay over each other instead of adding (under 1 %, and only within a shadow's radius of the seam).
   private func rest() {
     restWork = nil
-    // A still pointer over what just moved: the hand where a button came to rest under it (or went).
+    // A still pointer over what just moved: the hand where a button came to rest under it (or went, when the stack no
+    // longer owns the hit there: `checkHand`).
     TwinPointer.refresh(clip)
+    checkHand()
     if toasts.isEmpty {
       for view in shadows { view.layer?.shadowOpacity = 0 }
       setShadowPaths { _ in [] }
@@ -535,6 +614,8 @@ final class TwinToasts: NSView {
     var action: (() -> Void)?
     /// Its hover grow starts, running this long (the stack's shadows follow it).
     var grew: ((Double) -> Void)?
+    /// Its `isEnabled` changed (the stack's hand goes if it was on it).
+    var enabledChanged: (() -> Void)?
     /// Its hover scale, about its middle.
     private(set) var scale: CGFloat = 1
     /// Shown: it takes clicks and has its e2e frame (today's capsule is there only while it shows; `.e2eFrame`).
@@ -543,6 +624,7 @@ final class TwinToasts: NSView {
         guard isEnabled != oldValue else { return }
         // The stack's pointer (`TwinToasts.pointsAtButton`, on the clip) reads it.
         superview.map { TwinPointer.refresh($0) }
+        enabledChanged?()
         if isEnabled { E2EViewFramesTwin.tag(self, "toastStack.clearAll") } else { E2EViewFramesTwin.untag(self) }
       }
     }
