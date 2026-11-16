@@ -127,8 +127,11 @@ public enum MaxGlassDesktop {
   }
 
   /// Why a desktop can't be drawn, in words for the toast ("your desktop …").
+  /// The reasons that mean the desktop changes by itself (a shuffle or several pictures): never drawn as one picture.
+  static func rotates(_ why: String) -> Bool { why == "shuffle" || why == "several choices" || why == "several pictures" }
+
   public static func plainReason(_ why: String) -> String {
-    if why == "shuffle" || why == "several choices" || why == "several pictures" {
+    if rotates(why) {
       return "your desktop changes by itself (shuffle)"
     }
     if why == "default" { return "your desktop is macOS's default, and Dew can't find its video" }
@@ -455,6 +458,10 @@ public enum MaxGlassDesktop {
     // leave an older or "default" entry newer in it: seen on a test machine). The file is needed only when the
     // system names its stock stand-in (a colour, a system-drawn wallpaper).
     if let named = workspaceURL?.standardizedFileURL, named.path != stockPicture, mac.imageCount(named) == 1 {
+      // A shuffle also names a still picture: the one showing until its next change, which nothing tells Dew about
+      // It stays live glass, as any rotating desktop.
+      if let store, case let .unreadable(why) = pick(store: store, display: display, space: space, workspaceURL: nil, mac: mac),
+         rotates(why) { return .unreadable(why) }
       return named.path.hasPrefix(solidColours + "/") ? .swatch(named) : .file(named)
     }
     let source = pick(store: store, display: display, space: space, workspaceURL: workspaceURL, mac: mac)
