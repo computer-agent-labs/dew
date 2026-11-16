@@ -767,6 +767,14 @@ extension UISuites {
       // of what's drawn: the look is checked by hand.
       if E2EBackground.enabled { try ctx.skip("the pointer can't be read in a background run") }
       let (d, w) = try await ctx.shell()
+      // The main window shows a page of its own: its pill is probed last, and the top bar has a pill only over a page. A
+      // test before this one can leave the current workspace with no page shown (`ctx.workspace` closes the seed page that
+      // was; the workspace title test's workspace was left so), in both apps.
+      let mainPage = try await ctx.workspace(d, "Pointer", tree: [("main", [])])["main"]
+      await d.e2eSelectTab(id: mainPage)
+      try await ctx.waitUntil("the main window shows a page, with its title pill", timeout: 5) {
+        d.e2eActiveTabID() == mainPage && E2EViewFrames.frame("topbar.titleBar", in: w) != nil
+      }
       let (app, tab, mini) = try await ctx.externalMiniWindow(d, "/theme/blue.html")
       let id = tab.id.uuidString
       // The first page in first: a mini-window that shows its page at once gets here before it has committed, and a
