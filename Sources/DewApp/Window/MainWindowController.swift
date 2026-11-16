@@ -87,8 +87,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     launchFrame = (saved, window.frame)
     if !contentFirst { window.contentView = rootView }
     // Once the root is in the window (the layer goes beside it, in the frame view), outside any SwiftUI update.
-    toastLayer = Self.makeToastLayer(above: rootView, app: app)
     LaunchMarks.mark("controller.frameRestored")
+    toastLayer = Self.makeToastLayer(above: rootView, app: app)
+    LaunchMarks.mark("controller.toastLayer")
     followSignInGate()
     LaunchMarks.mark("controller.gateFollowed")
   }

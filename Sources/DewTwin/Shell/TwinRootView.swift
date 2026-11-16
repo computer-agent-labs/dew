@@ -143,8 +143,15 @@ final class TwinRootView: NSView {
     if let extensionPopups { addSubview(extensionPopups) }
     addSubview(themePicker)
     addSubview(shellModals)
-    addSubview(toastsView)
-    addSubview(keyDim)
+    // The toast layer above the not-key dim, as today's (its layer sits beside the root, over everything in it); in the
+    // `DEW_TOASTS_IN_ROOT` arm the toasts stay under the dim, as before.
+    if toastLayer != nil {
+      addSubview(keyDim)
+      addSubview(toastsView)
+    } else {
+      addSubview(toastsView)
+      addSubview(keyDim)
+    }
     // `DEW_TOASTS_IN_ROOT=1` (and the ladder): a toast's change lays out the whole root, as before the toast layer.
     if toastLayer == nil { toasts.asksForLayout = { [weak self] in self?.needsLayout = true } }
     // `DEW_PEEK_IN_ROOT=1` (and the ladder): a change in Peek, a page's question or a pop-up lays out the whole root, as
