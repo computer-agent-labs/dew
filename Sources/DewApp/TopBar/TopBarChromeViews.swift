@@ -41,8 +41,10 @@ final class TopBarChromeNSView: TopBarTrackingNSView {
   override var mouseDownCanMoveWindow: Bool { false }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+  // Pointer action: top-bar-drag
   override func mouseDown(with event: NSEvent) {
     guard let window else { return }
+    // Pointer action: top-bar-drag
     if event.clickCount >= 2 {
       window.zoom(nil)
       return
@@ -51,6 +53,7 @@ final class TopBarChromeNSView: TopBarTrackingNSView {
     window.performDrag(with: event)
   }
 
+  // Pointer action: top-bar-menu
   override func menu(for event: NSEvent) -> NSMenu? {
     guard setAlwaysShowTopBar != nil else { return nil }
     return TopBarMenus.alwaysShowTopBarMenu(isOn: alwaysShowTopBar, target: self, action: #selector(toggleAlwaysShowTopBar))
@@ -107,6 +110,7 @@ class TopBarTrackingNSView: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let trackingArea { removeTrackingArea(trackingArea) }
+    // Pointer action: none — the buttons' hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     trackingArea = area
@@ -134,7 +138,9 @@ class TopBarTrackingNSView: NSView {
     }
   }
 
+  // Pointer action: none — the buttons' hover look
   override func mouseEntered(with event: NSEvent) { setHovering(true) }
+  // Pointer action: none — the buttons' hover look
   override func mouseExited(with event: NSEvent) { setHovering(false) }
 
   func setHovering(_ hovering: Bool) {
@@ -182,6 +188,7 @@ final class TopBarHistoryButtonNSView: TopBarTrackingNSView {
 
   override var mouseDownCanMoveWindow: Bool { false }
 
+  // Pointer action: history-hold
   override func mouseDown(with event: NSEvent) {
     longPressFired = false
     pressEvent = event
@@ -199,11 +206,13 @@ final class TopBarHistoryButtonNSView: TopBarTrackingNSView {
   }
 
   /// Dragged out: no longer looks held (a release there doesn't click; holding still opens the history menu, as before).
+  // Pointer action: history-hold
   override func mouseDragged(with event: NSEvent) {
     guard pressEvent != nil else { return }
     setPressed(contains(event) && !longPressFired)
   }
 
+  // Pointer action: history-hold
   override func mouseUp(with event: NSEvent) {
     let wasLongPress = longPressFired
     setPressed(false)

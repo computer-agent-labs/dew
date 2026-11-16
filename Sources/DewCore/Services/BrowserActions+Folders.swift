@@ -111,6 +111,7 @@ extension BrowserActions {
     move([tab], into: folder, divider: divider)
     if folder.isCollapsed { folder.isCollapsed = false }
     if divider?.isCollapsed == true { divider?.isCollapsed = false }
+    if url == nil { rememberShownBefore(tab, in: workspace, inSide: false) }
     endAppletForMainPage(in: workspace)
     setPrimary(tab, in: workspace)
     workspace.liveState.focusedOn = .primary
@@ -166,9 +167,9 @@ extension BrowserActions {
       if let previous, previous.workspace === workspace, !previous.liveState.pendingDeletion { self.setPrimary(previous, in: workspace) }
       // …then the pages go the way any page closes (`removingTab`): unloaded, and the next page shown if one of them
       // still was. (Not into "recently closed": ⇧⌘T keeps reopening what the person closed.)
-      let closedBefore = self.recentlyClosed
-      for tab in created where tab.workspace === workspace { self.removingTab(tab, userInitiated: false, canUndo: false) }
-      self.restoreRecentlyClosed(closedBefore)
+      self.keepingRecentlyClosed {
+        for tab in created where tab.workspace === workspace { self.removingTab(tab, userInitiated: false, canUndo: false) }
+      }
       if workspace.folders.contains(folder) { workspace.removeFolder(folder) }
       FolderLayout.normalize(workspace)
     }, cleanup: nil)
@@ -469,18 +470,24 @@ extension BrowserActions {
     guard let workspace = folder.workspace else { return }
     var stacked = false
     // A page takes its unlocked subpages with it (those are gone by their turn).
+    var closed: [BrowserTab] = []
     for page in FolderLayout.pages(in: folder) where !page.locked && page.workspace === workspace {
+      closed.append(page)
       removingTab(page, userInitiated: false, canUndo: true, stackUndo: stacked)
       stacked = true
     }
     // Locked subpages of a closed page stay, out of their page: they keep the folder too.
     if FolderLayout.pages(in: folder).isEmpty, workspace.folders.contains(folder) {
       workspace.removeFolder(folder)
-      fx.registerUndo(title: "Marked as done", stack: stacked, undo: { [weak workspace] in
+      // (Also when the folder is back already: one of its pages was picked from Recent Pages, see below.)
+      let putBack: @MainActor () -> Void = { [weak workspace] in
         guard let workspace else { return }
         workspace.insertFolder(folder)
         FolderLayout.normalize(workspace)
-      }, cleanup: nil)
+      }
+      fx.registerUndo(title: Self.markedAsDoneTitle, stack: stacked, undo: putBack, cleanup: nil)
+      // One of its pages picked from Recent Pages comes back in its folder: the folder first, as in the Undo.
+      closedPages(closed, comeBackAfter: putBack)
       stacked = true
     }
     guard stacked else { return }

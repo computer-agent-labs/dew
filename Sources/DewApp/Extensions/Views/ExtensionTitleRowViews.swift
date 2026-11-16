@@ -135,6 +135,7 @@ struct ExtensionIconButton: View {
     if interactive {
       // By the extension's id, never its name (the runner's check: how many are known, how many active).
       button.accessibilityIdentifier("extension.\(info.id)")
+      // Pointer action: extension-menu
         .e2eFrame("extension.pinned.\(workspaceID?.uuidString ?? "global").\(info.id)").contextMenu {
         Button {} label: {
           if let icon = system.icon(info.id) { Image(nsImage: icon.resized(to: 16)) }
@@ -436,6 +437,7 @@ private struct ExtensionSettingsTile: View {
         .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
+    // Pointer action: none — the hover look
     .onHover { hovered = $0 }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
     .dewPointerStyle(.link)
@@ -520,6 +522,7 @@ private struct AddExtensionTile: View {
     .buttonStyle(.dewPlain)
     .fixedSize()
     .opensMenu(items)
+    // Pointer action: none — the hover look
     .onHover { hovered = $0 }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
     .dewPointerStyle(.link)

@@ -258,6 +258,7 @@ struct FolderRowView: View {
 
   var body: some View {
     Button { app.actions.toggleCollapse(folder) } label: {
+      // Pointer action: folder-drag
       label.gesture(DragGesture(minimumDistance: 10).onChanged { _ in
         if !isRenaming { app.dragController.beginFolderDrag(folder) }
       })
@@ -293,7 +294,9 @@ struct FolderRowView: View {
       .onDisappear { if app.sidebar.folderButtonHoverID == folder.id { app.sidebar.folderButtonHoverID = nil } }
       // A reused cell handed another folder with the pointer on the ✓.
       .onChange(of: folder.id) { old, _ in if app.sidebar.folderButtonHoverID == old { app.sidebar.folderButtonHoverID = nil } }
+      // Pointer action: folder-double-click
       .simultaneousGesture(TapGesture(count: 2).onEnded { app.sidebar.renamingFolderItemID = folder.id })
+      // Pointer action: folder-menu
       .contextMenu { FolderMenuContent(folder: folder) }
       .dewPointerStyle(.link)
       .popover(isPresented: iconPicker, arrowEdge: .trailing) {
@@ -440,6 +443,7 @@ struct DividerRowView: View {
 
   var body: some View {
     Button { app.actions.toggleCollapse(divider) } label: {
+      // Pointer action: folder-drag
       label.gesture(DragGesture(minimumDistance: 10).onChanged { _ in
         if !isRenaming { app.dragController.beginDividerDrag(divider) }
       })
@@ -453,7 +457,9 @@ struct DividerRowView: View {
             .allowsHitTesting(false)
         }
       }
+      // Pointer action: folder-double-click
       .simultaneousGesture(TapGesture(count: 2).onEnded { app.sidebar.renamingFolderItemID = divider.id })
+      // Pointer action: folder-menu
       .contextMenu { DividerMenuContent(divider: divider, folder: folder) }
       .dewPointerStyle(.link)
       .padding(.leading, card != nil ? FolderMetrics.indent : 0)
@@ -602,6 +608,7 @@ struct FolderDropAreaRowView: View {
       .padding(.top, card.paddingTop)
       .padding(.bottom, card.paddingBottom)
       .background { FolderCardSlice(edges: card) }
+      // Pointer action: folder-menu
       .contextMenu { FolderMenuContent(folder: folder) }
       .accessibilityIdentifier("folderDropArea.\(folder.id.uuidString)")
       .e2eFrame("folderDropArea.\(folder.id.uuidString)")
@@ -660,7 +667,8 @@ struct FolderMenuContent: View {
     // Up into the Locked section with its pages locked, or back down under the hairline with them unlocked
     // (`LockedSection`).
     // (Not with Classic sidebar on: no Locked section.)
-    if LockedSection.isEnabled {
+    // (Nor in Quick: nothing is locked there.)
+    if LockedSection.isEnabled, folder.workspace?.isQuick != true {
       Button { app.actions.setLocked(!folder.isLocked, for: folder) } label: {
         Label(folder.isLocked ? "Unlock Folder" : "Lock Folder", systemImage: folder.isLocked ? "lock.open" : "lock")
       }
