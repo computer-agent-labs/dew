@@ -126,10 +126,10 @@ public enum MaxGlassDesktop {
     }
   }
 
-  /// Why a desktop can't be drawn, in words for the toast ("your desktop …").
   /// The reasons that mean the desktop changes by itself (a shuffle or several pictures): never drawn as one picture.
   static func rotates(_ why: String) -> Bool { why == "shuffle" || why == "several choices" || why == "several pictures" }
 
+  /// Why a desktop can't be drawn, in words for the toast ("your desktop …").
   public static func plainReason(_ why: String) -> String {
     if rotates(why) {
       return "your desktop changes by itself (shuffle)"
@@ -293,7 +293,9 @@ public enum MaxGlassDesktop {
       memo.keep(display: d, spaces: place.spaces)
     }
     var setting = ""
-    if let shown = named?.standardizedFileURL, shown.path != stockPicture, mac.imageCount(shown) == 1 {
+    let drawsNamed: Bool
+    switch source { case .file, .swatch: drawsNamed = true; default: drawsNamed = false }
+    if drawsNamed, let shown = named?.standardizedFileURL, shown.path != stockPicture, mac.imageCount(shown) == 1 {
       setting = "named by the system"
     } else if let store, case let .chosen(_, label) = choose(store: store, display: place.display, space: place.space) {
       setting = label

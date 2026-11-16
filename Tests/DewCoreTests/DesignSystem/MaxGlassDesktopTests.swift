@@ -236,7 +236,8 @@ final class MaxGlassDesktopTests: XCTestCase {
     XCTAssertEqual(MaxGlassDesktop.resolve(store: store, display: display, space: nil, workspaceURL: stock,
                                            fileExists: { $0 == blue }, imageCount: { _ in 1 }),
                    .swatch(URL(fileURLWithPath: blue)))
-    XCTAssertEqual(MaxGlassDesktop.resolve(store: store, display: second, space: nil, workspaceURL: URL(string: file)!,
+    // The system names only the stock picture here, so the second display's own entry decides (not the named fast path).
+    XCTAssertEqual(MaxGlassDesktop.resolve(store: store, display: second, space: nil, workspaceURL: stock,
                                            fileExists: { $0 == blue }, imageCount: { _ in 1 }),
                    .file(URL(string: file)!))
     // A display with no entry of its own and no screen-wide one: no guess from the other display.
