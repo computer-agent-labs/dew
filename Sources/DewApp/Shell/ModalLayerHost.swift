@@ -40,6 +40,7 @@ extension ModalLayer {
     guard !AppState.peekInRoot, let frameView = content.superview, let host = ModalLayerHostingView.make(app: app) else { return nil }
     host.frame = content.frame
     host.autoresizingMask = [.width, .height]
+    host.identifier = .dewLayerOverContent   // the engine asks it what a page's mouse event is over (Peek's page)
     frameView.addSubview(host, positioned: .above, relativeTo: content)
     return host
   }
