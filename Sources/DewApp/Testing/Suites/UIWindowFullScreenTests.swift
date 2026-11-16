@@ -754,6 +754,85 @@ extension UISuites {
       await E2EInput.hover(to: away, in: w)
       _ = await ctx.poll(timeout: 3) { menuWindows().isEmpty }
     }
+
+    // While the fig light's button is hidden behind a modal it's still the window's zoom button
+    // (`standardWindowButton(.zoomButton)` answers with it), and it's disabled: Window ▸ Zoom must still zoom, and the
+    // window losing and taking the keyboard back must not enable it again.
+    s.test("window: behind a modal Window ▸ Zoom still zooms, and a key change leaves the hidden fig light's button off",
+           timeout: 60, requires: [.shellDriver, .foreground]) { ctx in
+      let (_, w) = try await ctx.shell()
+      try await ctx.env.ensureForeground(w)
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let system = try ctx.unwrap(app.commandSystem, "command system")
+      let start = w.frame
+      let other = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 240, height: 160), styleMask: [.titled],
+                           backing: .buffered, defer: false)
+      other.isReleasedWhenClosed = false
+      ctx.onCleanup {
+        other.orderOut(nil)
+        system.env.modals.dismiss()
+        if w.frame != start {
+          w.setFrame(start, display: true)
+          await ctx.sleep(0.3)
+        }
+        w.makeKeyAndOrderFront(nil)
+      }
+      @MainActor func surfaces() -> [NativeZoomButtonNSView] {
+        var found: [NativeZoomButtonNSView] = []
+        func walk(_ view: NSView) {
+          if let surface = view as? NativeZoomButtonNSView { found.append(surface) }
+          view.subviews.forEach(walk)
+        }
+        if let root = w.contentView?.superview { walk(root) }
+        return found
+      }
+      // Window ▸ Zoom (`MenuBarBuilder`) sends `performZoom(_:)` to the key window; the frame changes when it zooms.
+      @MainActor func zoomChanges() async -> Bool {
+        let before = w.frame
+        w.performZoom(nil)
+        return await ctx.poll(timeout: 3) { w.frame != before }
+      }
+      try await ctx.waitUntil("a fig light's button is in the window", timeout: 5) { surfaces().contains { !$0.isHiddenOrHasHiddenAncestor } }
+      // Control, no modal: Window ▸ Zoom zooms here, and back.
+      guard await zoomChanges() else { try ctx.skip("Window ▸ Zoom changes nothing on this screen without a modal") }
+      await ctx.sleep(0.6)
+      w.performZoom(nil)
+      _ = await ctx.poll(timeout: 3) { w.frame == start }
+      await ctx.sleep(0.6)
+
+      system.env.presentLazySearch()
+      try await ctx.waitUntil("the command bar is up", timeout: 3) { app.isAnyModalShowing }
+      try await ctx.waitUntil("behind it the fig light's button is hidden", timeout: 3) {
+        surfaces().allSatisfy(\.isHiddenOrHasHiddenAncestor)
+      }
+      let buttons = surfaces().compactMap(\.systemButton)
+      ctx.expect(!buttons.isEmpty && buttons.allSatisfy { !$0.isEnabled }, "hidden, the fig light's buttons are off")
+
+      // The keyboard goes to another window and comes back, the command bar still up.
+      other.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("the other window has the keyboard", timeout: 3) { other.isKeyWindow }
+      w.makeKeyAndOrderFront(nil)
+      try await ctx.waitUntil("the browser window has the keyboard again", timeout: 3) { w.isKeyWindow }
+      other.orderOut(nil)
+      await ctx.sleep(0.3)
+      ctx.expect(app.isAnyModalShowing, "the command bar is still up")
+      ctx.expect(surfaces().allSatisfy(\.isHiddenOrHasHiddenAncestor), "after the key change the buttons are still hidden")
+      ctx.expect(buttons.allSatisfy { !$0.isEnabled }, "after the key change the hidden buttons are still off")
+
+      // Window ▸ Zoom behind the command bar.
+      let zoomed = await zoomChanges()
+      ctx.expect(zoomed, "behind the command bar Window ▸ Zoom still zooms the window")
+      if zoomed {
+        await ctx.sleep(0.6)
+        w.performZoom(nil)
+        _ = await ctx.poll(timeout: 3) { w.frame == start }
+      }
+
+      system.env.modals.dismiss()
+      try await ctx.waitUntil("the command bar is gone", timeout: 3) { !app.isAnyModalShowing }
+      try await ctx.waitUntil("the fig light's button shows again", timeout: 3) { surfaces().contains { !$0.isHiddenOrHasHiddenAncestor } }
+      ctx.expect(buttons.allSatisfy(\.isEnabled), "shown again, the buttons are on again")
+    }
   }
 }
 
