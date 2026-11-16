@@ -85,6 +85,9 @@ public final class TabRuntime {
   public let preferences: Preferences
   public let history: HistoryStore?
   public weak var host: (any TabRuntimeHost)?
+  /// Set once the app's quit starts: a page Chromium brings forward as it closes it (Picture in Picture's "back to
+  /// tab", `window.focus`) no longer goes to that page, so the current workspace stays the one at the quit.
+  public var quitting = false
   /// Called before every main-frame navigation with the navigating page's tab (nil for browsers without one); returning
   /// true cancels it (the app handled the URL, e.g. a Dew sign-in link).
   public var navigationInterceptor: (@MainActor (URL, UUID?) -> Bool)?
@@ -2036,7 +2039,7 @@ public final class TabRuntime {
   }
 
   fileprivate func activationRequested(_ browser: any BrowserHandle, _ reason: ActivationReason) {
-    guard let tab = tab(for: browser) else { return }
+    guard !quitting, let tab = tab(for: browser) else { return }
     actions.goToTab(tab, userInitiated: false)
   }
 
