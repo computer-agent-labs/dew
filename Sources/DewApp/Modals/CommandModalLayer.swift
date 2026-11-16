@@ -41,6 +41,14 @@ struct CommandModalLayer: View {
         let dimensions = ModalLayout.dimensions(for: bar.modal)
         let ownShadow = !LazySearchView.layoutEveryKey && LiquidGlass.isAvailable
         LazySearchView(model: bar.model, sessionID: bar.id, isShown: shown)
+          // A link in the bar (a rates credit's licence) opens as a Dew page and the bar closes, as on the modal path
+          // (`CommandModalContent`): the kept bar isn't on main yet.
+          .barLinks { [env = system.env] url in
+            guard let app = env.context as? AppState, let web = DewAgentLinkPolicy.webURL(url) else { return .discarded }
+            env.modals.dismiss()
+            _ = app.actions.createTab(in: app.currentWorkspace, url: web, switchToTab: true, displayInSideView: false)
+            return .handled
+          }
           .environment(\.lazySearchDrawsOwnShadow, ownShadow)
           .frame(width: dimensions.width.map { min($0, windowSize.width) }, height: dimensions.height)
           .compositingGroup()
@@ -351,6 +359,14 @@ struct CommandModalContent: View {
     switch modal {
     case .lazySearch(let request):
       LazySearchView(model: system.lazySearchModel(modalID: modalID, request: request), sessionID: modalID)
+        // A link in the bar (a rates credit's licence) opens as a Dew page, as Dew Agent's links do, and the bar closes
+        // (not the default browser).
+        .barLinks { [env] url in
+          guard let app = env.context as? AppState, let web = DewAgentLinkPolicy.webURL(url) else { return .discarded }
+          env.modals.dismiss()
+          _ = app.actions.createTab(in: app.currentWorkspace, url: web, switchToTab: true, displayInSideView: false)
+          return .handled
+        }
 
     case .sensitiveOperation(let operation):
       ModalDialogView(title: operation.presentedTitle, icon: operation.presentedIcon, text: operation.message,
@@ -604,5 +620,12 @@ struct ModalStubView: View {
   var body: some View {
     ModalDialogView(title: title, icon: .symbol("hammer.fill"), text: "This screen isn't in this build.",
                     buttons: [ModalButton(title: "Got it!", style: .mainAction) { [env] in env?.modals.dismiss() }])
+  }
+}
+
+private extension View {
+  /// A link in the bar (a rates credit's licence) goes through `open` instead of the system URL handler.
+  func barLinks(_ open: @escaping @MainActor (URL) -> OpenURLAction.Result) -> some View {
+    environment(\.openURL, OpenURLAction { url in open(url) })
   }
 }

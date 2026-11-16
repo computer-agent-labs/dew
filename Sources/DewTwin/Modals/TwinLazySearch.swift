@@ -62,6 +62,8 @@ final class TwinLazySearch: NSView {
   private var historyRows: [String: HistoryRow] = [:]
   private var passageRows: [String: PassageRow] = [:]
   private var answerRows: [String: AnswerRow] = [:]
+  /// The answer row's height as laid out, its credit open or not (today's `answerHeights`), for `snappedMaxHeight`.
+  private var answerHeights: [String: CGFloat] = [:]
   private var lastHistoryEdits = 0
   private var lastLeavesFinished = 0
   private var headers: [String: NSTextField] = [:]
@@ -329,6 +331,7 @@ final class TwinLazySearch: NSView {
     r.add(model.siteSearch)
     r.add(model.omniboxExtension)
     r.add(model.selectedOption)
+    r.add(model.openCredit)
     let tab = model.tabTarget
     r.add(tab?.index)
     r.add(tab?.mode)
@@ -390,6 +393,8 @@ final class TwinLazySearch: NSView {
     var highlightTint: NSColor = .labelColor
     var slides: [CGFloat] = []
     var row = RowContext()
+    /// The answer row whose credit its ⓘ opened (`LazySearchModel.openCredit`).
+    var openCredit: String?
 
     struct Drawn { var image: CGImage; var frame: CGRect; var safari: Bool }
   }
@@ -498,6 +503,7 @@ final class TwinLazySearch: NSView {
     s.highlighted = model.leavingHistoryURLs.isEmpty ? model.highlightedIndex : model.highlightPastClosingRows
     s.highlightTint = highlightColor(for: model.flatOptions[safe: s.highlighted])
     s.slides = historySlides()
+    s.openCredit = model.openCredit
     var row = RowContext()
     row.revision = shown.row.revision &+ 1
     row.isPrivate = model.isPrivate
@@ -652,6 +658,22 @@ final class TwinLazySearch: NSView {
     if !option.disabled && !model.pickOnClick(option) { model.choose(at: index) }
   }
 
+  /// A click on an answer's line (`LazySearchAnswerRow.choose`): chooses it by id, as the index can move.
+  fileprivate func choseAnswer(_ option: LazySearchOption) {
+    if !option.disabled, let i = model.flatOptions.firstIndex(where: { $0.id == option.id }) { model.choose(at: i) }
+  }
+
+  /// The ⓘ on an answer's row (`LazySearchModel.toggleCredit`): the bar stays open and nothing is chosen.
+  fileprivate func toggledCredit(_ option: LazySearchOption) { model.toggleCredit(option) }
+
+  /// A link in the bar (a rates credit's licence) opens as a Dew page, as Dew Agent's links do, and the bar closes
+  /// (`CommandModalContent`'s `.dewAgentLinks`: not the default browser).
+  fileprivate func openCreditLink(_ url: URL) {
+    guard let web = DewAgentLinkPolicy.webURL(url) else { return }
+    model.env.modals.dismiss()
+    _ = app.actions.createTab(in: app.currentWorkspace, url: web, switchToTab: true, displayInSideView: false)
+  }
+
   /// A row's pointer came or went: its ✕ shows only under the pointer.
   fileprivate func rowHoverChanged() { layOutList(historyMotion: nil) }
 
@@ -694,14 +716,16 @@ final class TwinLazySearch: NSView {
   }
 
   /// `LazySearchView.snappedMaxHeight`: the list's tallest height that ends on a whole row, at most `maxContentHeight`
-  /// (45 pt a row, a group name's height above each named group when they show).
-  static func snappedMaxHeight(_ sections: [LazySearchSection], headers: Bool) -> (height: CGFloat, capped: Bool) {
+  /// (45 pt a row, an answer at its measured height, `heights` by option id, else 52; a group name's height above each
+  /// named group when they show). With its credit open an answer is taller: counting it short cut the last row.
+  static func snappedMaxHeight(_ sections: [LazySearchSection], headers: Bool,
+                               heights: [String: CGFloat] = [:]) -> (height: CGFloat, capped: Bool) {
     var height: CGFloat = 0
     var fits: CGFloat = 0
     for section in sections {
       if headers, !section.title.isEmpty { height += sectionHeaderHeight }
-      for _ in section.options {
-        height += rowHeight
+      for option in section.options {
+        height += heights[option.id] ?? (option.style == .answer ? AnswerRow.height : rowHeight)
         guard height <= maxContentHeight - 8 else { return (max(fits, rowHeight), true) }
         fits = height
       }
@@ -833,6 +857,7 @@ final class TwinLazySearch: NSView {
     let context = shown.row
     var y: CGFloat = 0
     var seenRows = Set<String>(), seenHeaders = Set<String>()
+    var answers: [String: CGFloat] = [:]
     var offset = 0
     let slides = shown.slides
     for section in sections {
@@ -858,7 +883,7 @@ final class TwinLazySearch: NSView {
       for (rowIndex, option) in section.options.enumerated() {
         let index = offset + rowIndex
         if option.style == .answer {
-          // An answer worked out on the Mac (`LazySearchAnswerRow`): 52 pt.
+          // An answer worked out on the Mac (`LazySearchAnswerRow`): 52 pt, and its credit under it while its ⓘ has it open.
           let row = answerRows[option.id] ?? {
             let row = AnswerRow(owner: self)
             list.addSubview(row)
@@ -867,10 +892,13 @@ final class TwinLazySearch: NSView {
           }()
           seenRows.insert(option.id)
           let isHighlighted = index == highlighted
-          row.frame = CGRect(x: 0, y: y, width: width, height: AnswerRow.height)
+          let answerHeight = row.prepareCredit(option, open: shown.openCredit == option.id, accent: context.accent, width: width)
+          // One answer at a time, as today's `answerHeights`.
+          answers = [option.id: answerHeight]
+          row.frame = CGRect(x: 0, y: y, width: width, height: answerHeight)
           row.show(option, index: index, highlighted: isHighlighted, actionText: isHighlighted ? actionText : "", context: context,
                    cache: system.imageCache, appearance: appearance, scale: scale)
-          y += AnswerRow.height
+          y += answerHeight
           continue
         }
         if option.style == .passage {
@@ -930,7 +958,8 @@ final class TwinLazySearch: NSView {
     for (id, header) in headers where !seenHeaders.contains(id) { header.removeFromSuperview(); headers[id] = nil }
     contentHeight = y
     // As tall as the rows, up to the tallest height that ends on a whole row; a capped list keeps 8 pt under it.
-    let snapped = Self.snappedMaxHeight(sections, headers: showsHeaders)
+    answerHeights = answers
+    let snapped = Self.snappedMaxHeight(sections, headers: showsHeaders, heights: answerHeights)
     listHeight = min(y, snapped.height)
     listCapped = snapped.capped
     // `.padding(.bottom, 12)` under the footer's line (its tallest button).
@@ -1767,13 +1796,20 @@ final class TwinLazySearch: NSView {
 }
 
 extension TwinLazySearch {
-  /// An answer worked out on the Mac (CommandBar/LazySearchRowViews.swift's `LazySearchAnswerRow`),
-  /// as Spotlight and Raycast show a sum: 52 pt, its kind's glyph in the 20 × 17 box, what it
-  /// answers (13 pt, secondary, cut at its tail) 12 pt on, then the answer at the end, large and bold (22 pt semibold,
+  /// An answer worked out on the Mac (CommandBar/LazySearchRowViews.swift's `LazySearchAnswerRow`), as Spotlight and
+  /// Raycast show a sum: a 52 pt line, its kind's glyph in the 20 × 17 box, what
+  /// it answers (13 pt, secondary, cut at its tail) 12 pt on, then the answer at the end, large and bold (22 pt semibold,
   /// monospaced digits, primary), shrinking to half its size rather than being cut (a cut number reads as another value);
   /// on the highlighted row "Copy ›" (13 pt medium, secondary, a 13 pt semibold chevron in 16 pt) 27 pt after it. 12 apart,
-  /// 24 pt in each side, on the rows' neutral pill (r8, black 7 % / white 9 % dark, 8 pt in) when highlighted. VoiceOver
-  /// hears one button, "answer, question", with what Enter does as its hint; pressing it chooses the row, as a click does.
+  /// 24 pt in each side, on the rows' neutral pill (r8, black 7 % / white 9 % dark, 8 pt in) when highlighted, round the
+  /// line and its open credit. VoiceOver hears the line as one button, `spoken` (else "answer, question"), with what Enter
+  /// does as its hint; pressing it chooses the row, as a click on the line does.
+  ///
+  /// A row with a credit (an answer's rates, cited) has the ⓘ 6 pt after what it answers (12 pt, `info.circle`, secondary
+  /// at 0.8; open, `info.circle.fill` at 1.0, in 18 × 18): its click opens or closes the credit under the line, the bar
+  /// stays and nothing is chosen. The credit: 12 pt secondary plain words, the app's own links on their words in Dew's
+  /// accent (`LazySearchLocalAnswer.creditText`), 48 pt in, 16 before the end, 10 under. Only the line takes the row's
+  /// click (Copy); a click on the credit's link opens it as a Dew page and the bar closes.
   final class AnswerRow: NSView {
     static let height: CGFloat = 52
 
@@ -1788,6 +1824,9 @@ extension TwinLazySearch {
     private let answer = TwinLabel(labelWithString: "")
     private let action = TwinLabel(labelWithString: "")
     private let chevron = TwinStillLayer()
+    private let info = CreditButton()
+    private let credit = CreditText()
+    private var creditOpen = false
     private var tracking: NSTrackingArea?
 
     init(owner: TwinLazySearch) {
@@ -1810,6 +1849,11 @@ extension TwinLazySearch {
       }
       question.font = .systemFont(ofSize: 13)
       action.font = .systemFont(ofSize: 13, weight: .medium)
+      info.isHidden = true
+      addSubview(info)
+      credit.isHidden = true
+      credit.open = { [weak self] url in self?.owner?.openCreditLink(url) }
+      addSubview(credit)
       setAccessibilityElement(true)
       setAccessibilityRole(.button)
       E2EViewFramesTwin.tag(self, "lazySearch.answer")
@@ -1822,14 +1866,28 @@ extension TwinLazySearch {
 
     private static func answerFont(_ size: CGFloat) -> NSFont { .monospacedDigitSystemFont(ofSize: size, weight: .semibold) }
 
+    /// The credit's words for `option` (open or not) and the row's height at `width`: 52, and with the credit open its
+    /// text and 10 under. Before `show`, so the list frames the row at its height.
+    func prepareCredit(_ option: LazySearchOption, open: Bool, accent: NSColor, width: CGFloat) -> CGFloat {
+      creditOpen = open && option.credit != nil
+      guard creditOpen, let words = option.credit else {
+        credit.isHidden = true
+        return Self.height
+      }
+      credit.set(words, links: option.creditLinks, accent: accent)
+      credit.isHidden = false
+      // The VStack's 8 pt each side, then 48 before the text and 16 after it.
+      return Self.height + credit.textHeight(width: max(1, width - 16 - 64)) + 10
+    }
+
     func show(_ option: LazySearchOption, index: Int, highlighted: Bool, actionText: String, context: RowContext,
               cache: CommandImageCache, appearance: NSAppearance, scale: CGFloat) {
       self.option = option
       self.index = index
-      let width = bounds.width, height = bounds.height
+      let width = bounds.width, height = Self.height
       let dark = ColorMath.isDark(appearance)
       pill.isHidden = !highlighted
-      pill.frame = CGRect(x: 8, y: 0, width: width - 16, height: height)
+      pill.frame = CGRect(x: 8, y: 0, width: width - 16, height: bounds.height)
       pill.backgroundColor = (dark ? NSColor.white.withAlphaComponent(0.09) : NSColor.black.withAlphaComponent(0.07)).cgColor
       // The glyph (`CommandRowIcon`, no tint).
       let x: CGFloat = 8 + 16
@@ -1868,10 +1926,14 @@ extension TwinLazySearch {
         action.frame = CGRect(x: end - 2, y: (height - s.height) / 2, width: s.width, height: s.height)
         end -= 15 + 12
       }
+      // The ⓘ after what it answers (`HStack(spacing: 6)`): 18 pt, always whole.
+      let hasCredit = option.credit != nil
+      let infoRoom: CGFloat = hasCredit ? 6 + 18 : 0
       // The answer first (`.layoutPriority(1)`): its whole width, shrunk (down to half its size) only past what the
-      // question leaves it at the least (its "…").
+      // question and its ⓘ leave it at the least (its "…" and the ⓘ).
       let questionText = option.subtitle ?? ""
-      let leastQuestion = questionText.isEmpty ? 0 : ceil(NSAttributedString(string: "…", attributes: [.font: NSFont.systemFont(ofSize: 13)]).size().width)
+      let leastQuestion = (questionText.isEmpty ? 0 : ceil(NSAttributedString(string: "…", attributes: [.font: NSFont.systemFont(ofSize: 13)]).size().width))
+        + (hasCredit ? (questionText.isEmpty ? 18 : infoRoom) : 0)
       let room = max(0, end - textX - 12 - leastQuestion)
       let natural = NSAttributedString(string: option.title, attributes: [.font: Self.answerFont(22)]).size().width
       let size: CGFloat = natural > room && natural > 0 ? max(11, 22 * room / natural) : 22
@@ -1882,15 +1944,34 @@ extension TwinLazySearch {
       let answerWidth = min(a.width - 4, room)
       let answerX = end - answerWidth
       answer.frame = CGRect(x: answerX - 2, y: (height - a.height) / 2, width: answerWidth + 4, height: a.height)
-      // What it answers, from the glyph to 12 pt before the answer, leading.
+      // What it answers, from the glyph to 12 pt before the answer (less the ⓘ's room), leading.
       question.stringValue = questionText
       question.textColor = .secondaryLabelColor
       let q = question.intrinsicContentSize
-      question.frame = CGRect(x: textX - 2, y: (height - q.height) / 2, width: max(0, min(q.width, answerX - 12 - textX + 4)), height: q.height)
+      let questionWidth = questionText.isEmpty ? 0 : max(0, min(q.width - 4, answerX - 12 - textX - infoRoom))
+      question.frame = CGRect(x: textX - 2, y: (height - q.height) / 2, width: questionWidth + 4, height: q.height)
       question.isHidden = questionText.isEmpty
-      setAccessibilityLabel("\(option.title), \(questionText)")
+      info.isHidden = !hasCredit
+      if hasCredit {
+        let infoX = questionText.isEmpty ? textX : textX + questionWidth + 6
+        info.frame = CGRect(x: infoX, y: (height - 18) / 2, width: 18, height: 18)
+        info.show(open: creditOpen, appearance: appearance, scale: scale)
+      }
+      // The credit under the line: the VStack's 8 pt in, its text 48 in from there.
+      if creditOpen {
+        credit.frame = CGRect(x: 8, y: height, width: max(0, width - 16), height: max(0, bounds.height - height))
+        credit.needsDisplay = true
+      }
+      setAccessibilityLabel(option.spoken ?? "\(option.title), \(questionText)")
       setAccessibilityHelp(option.action.verb)
     }
+
+    /// VoiceOver's button is the line; the open credit beside it (an element only for a link to reach).
+    override func accessibilityFrame() -> NSRect {
+      NSAccessibility.screenRect(fromView: self, rect: CGRect(x: 8, y: 0, width: max(0, bounds.width - 16), height: Self.height))
+    }
+
+    override func accessibilityChildren() -> [Any]? { creditOpen && credit.isAccessibilityElement() ? [credit] : [] }
 
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
@@ -1902,15 +1983,174 @@ extension TwinLazySearch {
 
     override func mouseEntered(with event: NSEvent) { owner?.hovered(index) }
     override func mouseDown(with event: NSEvent) {}
+    /// The ⓘ toggles the credit; the line (8 pt in each side) chooses the row; the credit takes clicks only on its link.
     override func mouseUp(with event: NSEvent) {
-      guard let option, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-      owner?.clicked(index, option: option)
+      let p = convert(event.locationInWindow, from: nil)
+      guard let option, bounds.contains(p) else { return }
+      if !info.isHidden, info.frame.contains(p) {
+        owner?.toggledCredit(option)
+      } else if p.y < Self.height {
+        if p.x >= 8, p.x <= bounds.width - 8 { owner?.choseAnswer(option) }
+      } else if creditOpen, credit.frame.contains(p), let url = credit.link(at: credit.convert(p, from: self)) {
+        owner?.openCreditLink(url)
+      }
     }
-    /// VoiceOver's press: what a click does (the list's tap).
+    /// VoiceOver's press: what a click on the line does.
     override func accessibilityPerformPress() -> Bool {
       guard let option else { return false }
-      owner?.clicked(index, option: option)
+      owner?.choseAnswer(option)
       return true
+    }
+  }
+
+  /// The ⓘ on an answer's row: its symbol on a layer, for the eye only (VoiceOver reads the credit with the row).
+  final class CreditButton: NSView {
+    private let glyph = TwinStillLayer()
+    private var drawnKey: [AnyHashable]?
+
+    init() {
+      super.init(frame: .zero)
+      wantsLayer = true
+      glyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      layer?.addSublayer(glyph)
+      setAccessibilityElement(false)
+      E2EViewFramesTwin.tag(self, "lazySearch.answer.creditButton")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    /// The row takes the click (`AnswerRow.mouseUp`).
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func show(open: Bool, appearance: NSAppearance, scale: CGFloat) {
+      let key: [AnyHashable] = [open, appearance.name, scale]
+      if key != drawnKey, let symbol = TwinSymbols.image(open ? "info.circle.fill" : "info.circle", pointSize: 12,
+                                                         // 0.8 closed: at 0.6 it fell under 3:1 in dark and in Magic.
+                                                         color: NSColor.secondaryLabelColor.opacity(open ? 1 : 0.8),
+                                                         appearance: appearance, scale: scale) {
+        drawnKey = key
+        glyph.contents = symbol.image
+        glyph.contentsScale = symbol.scale
+        glyph.bounds = CGRect(origin: .zero, size: symbol.size)
+      }
+      glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
+    }
+  }
+
+  /// An answer's credit as the ⓘ shows it (`Text(LazySearchLocalAnswer.creditText(...))`): plain words, 12 pt secondary,
+  /// the app's own links on their words in Dew's accent (`.tint`), wrapped as SwiftUI's Text wraps (`.standard`), 48 pt
+  /// in from its frame and 16 before its end. Laid out, drawn and hit-tested by one layout manager, so a click lands on
+  /// the link's words as drawn. VoiceOver: hidden unless it has a link to reach (the row says the credit already).
+  final class CreditText: NSView {
+    static let inset: CGFloat = 48
+    private let storage = NSTextStorage()
+    private let layoutManager = NSLayoutManager()
+    private let container = NSTextContainer(size: NSSize(width: 1, height: CGFloat.greatestFiniteMagnitude))
+    private var links: [(range: NSRange, url: URL, words: String)] = []
+    private var key: [AnyHashable]?
+    var open: (URL) -> Void = { _ in }
+
+    init() {
+      super.init(frame: .zero)
+      container.lineFragmentPadding = 0
+      layoutManager.addTextContainer(container)
+      storage.addLayoutManager(layoutManager)
+      setAccessibilityRole(.staticText)
+      E2EViewFramesTwin.tag(self, "lazySearch.answer.credit")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    /// The row takes the click (`AnswerRow.mouseUp`), and asks `link(at:)`.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func set(_ credit: String, links creditLinks: [LazySearchLocalAnswer.CreditLink], accent: NSColor) {
+      let key: [AnyHashable] = [credit, creditLinks.map { "\($0.words)|\($0.url.absoluteString)" }, accent]
+      guard key != self.key else { return }
+      self.key = key
+      let text = NSMutableAttributedString(LazySearchLocalAnswer.creditText(credit, links: creditLinks))
+      let all = NSRange(location: 0, length: text.length)
+      var found: [(NSRange, URL, String)] = []
+      text.enumerateAttribute(.link, in: all) { value, range, _ in
+        if let url = value as? URL { found.append((range, url, text.attributedSubstring(from: range).string)) }
+      }
+      text.removeAttribute(.link, range: all)
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.lineBreakMode = .byWordWrapping
+      paragraph.lineBreakStrategy = .standard
+      text.addAttributes([.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: paragraph],
+                         range: all)
+      for (range, _, _) in found { text.addAttribute(.foregroundColor, value: accent, range: range) }
+      storage.setAttributedString(text)
+      links = found.map { (range: $0.0, url: $0.1, words: $0.2) }
+      setAccessibilityElement(!links.isEmpty)
+      setAccessibilityValue(credit)
+      needsDisplay = true
+      window?.invalidateCursorRects(for: self)
+    }
+
+    func textHeight(width: CGFloat) -> CGFloat {
+      container.size = NSSize(width: width, height: .greatestFiniteMagnitude)
+      layoutManager.ensureLayout(for: container)
+      return ceil(layoutManager.usedRect(for: container).height)
+    }
+
+    private var textWidth: CGFloat { max(1, bounds.width - Self.inset - 16) }
+
+    override func draw(_ dirtyRect: NSRect) {
+      if container.size.width != textWidth { _ = textHeight(width: textWidth) }
+      layoutManager.drawGlyphs(forGlyphRange: layoutManager.glyphRange(for: container), at: NSPoint(x: Self.inset, y: 0))
+    }
+
+    private func rects(_ range: NSRange) -> [CGRect] {
+      if container.size.width != textWidth { _ = textHeight(width: textWidth) }
+      var rects: [CGRect] = []
+      let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+      layoutManager.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
+                                            in: container) { rect, _ in rects.append(rect.offsetBy(dx: Self.inset, dy: 0)) }
+      return rects
+    }
+
+    /// The link drawn at `point` (in this view), if any.
+    func link(at point: NSPoint) -> URL? {
+      links.first { link in rects(link.range).contains { $0.contains(point) } }?.url
+    }
+
+    override func resetCursorRects() {
+      for link in links { for rect in rects(link.range) { addCursorRect(rect, cursor: .pointingHand) } }
+    }
+
+    /// The credit's links to VoiceOver, each pressed as a click on it.
+    override func accessibilityChildren() -> [Any]? {
+      links.map { link in
+        let element = LinkElement(url: link.url, open: open)
+        element.setAccessibilityRole(.link)
+        element.setAccessibilityLabel(link.words)
+        element.setAccessibilityParent(self)
+        let box = rects(link.range).reduce(CGRect.null) { $0.union($1) }
+        // Parent space is measured from the parent's bottom edge, flipped or not (`TwinViewRectElement`'s note).
+        element.setAccessibilityFrameInParentSpace(box.isNull ? .zero
+                                                   : CGRect(x: box.minX, y: bounds.height - box.maxY, width: box.width, height: box.height))
+        return element
+      }
+    }
+
+    private final class LinkElement: NSAccessibilityElement {
+      let url: URL
+      let open: (URL) -> Void
+      init(url: URL, open: @escaping (URL) -> Void) {
+        self.url = url
+        self.open = open
+        super.init()
+      }
+      override func accessibilityPerformPress() -> Bool {
+        open(url)
+        return true
+      }
     }
   }
 }
@@ -2524,24 +2764,28 @@ enum LazySearchRow {
 enum LazySearchView {
   static let layoutEveryKey = ProcessInfo.processInfo.environment["DEW_LAZY_SEARCH_LAYOUT_EVERY_KEY"] == "1"
   static let rowHeight = TwinLazySearch.rowHeight
+  static let answerRowHeight = TwinLazySearch.AnswerRow.height
 
   static func showsHeaders(_ filter: LazySearchFilter?) -> Bool { TwinLazySearch.showsHeaders(filter) }
 
-  static func snappedMaxHeight(_ sections: [LazySearchSection], headers: Bool) -> (height: CGFloat, capped: Bool) {
-    TwinLazySearch.snappedMaxHeight(sections, headers: headers)
+  static func snappedMaxHeight(_ sections: [LazySearchSection], headers: Bool,
+                               heights: [String: CGFloat] = [:]) -> (height: CGFloat, capped: Bool) {
+    TwinLazySearch.snappedMaxHeight(sections, headers: headers, heights: heights)
   }
 
   /// The list's content height without measuring it: each row's fixed height (`LazySearchRow` 45, `LazySearchPassageRow`
-  /// 56, `LazySearchAnswerRow` 52, `LazySearchHistoryRow` 45) and the 8 pt spacer under the last. Nil where a group's
-  /// name shows (its text sets its height; there the list is measured as before). Today's, word for word.
-  static func rowsHeight(_ sections: [LazySearchSection], headers: Bool) -> CGFloat? {
+  /// 56, `LazySearchAnswerRow` 52 or as measured, its credit open or not (`heights`, by option id), `LazySearchHistoryRow`
+  /// 45) and the 8 pt spacer under the last. Nil where a group's name shows (its text sets its height; there the list is
+  /// measured as before). Today's, word for word.
+  static func rowsHeight(_ sections: [LazySearchSection], headers: Bool,
+                         heights: [String: CGFloat] = [:]) -> CGFloat? {
     if headers, sections.contains(where: { !$0.title.isEmpty }) { return nil }
     var height: CGFloat = 0
     for section in sections {
       for option in section.options {
         switch option.style {
         case .passage: height += 56
-        case .answer: height += 52
+        case .answer: height += heights[option.id] ?? answerRowHeight
         case .standard, .command, .history: height += rowHeight
         }
       }

@@ -26,7 +26,13 @@ final class TwinGuideMarkView: NSView {
   }
   private var shown = Shown()
   private var observation: TwinObservation?
-  /// The fill and brackets together, so the glow falls round both, as SwiftUI's shadow over the stroke and its background.
+  /// What the paths (and their shadow paths) were last made for, so a layout that doesn't move the box keeps them.
+  private var drawnBox: CGSize?
+  private var drawnArrow: (card: CGRect, box: CGRect)?
+  /// The fill and brackets together. SwiftUI's glow falls round both, from their alpha: each part carries its own
+  /// shadow with a `shadowPath` (the fill's at the fill's opacity, so the glow through its 6 % stays as faint), not the
+  /// group's, so Core Animation doesn't read the shapes' pixels back for it. The bracket's glow lies over the fill, but
+  /// both are Dew Agent's colour, so it looks the same.
   private let mark = TwinStillLayer()
   private let fill = TwinStillShapeLayer()
   private let brackets = TwinStillShapeLayer()
@@ -36,9 +42,11 @@ final class TwinGuideMarkView: NSView {
     self.model = model
     super.init(frame: .zero)
     wantsLayer = true
-    mark.shadowOpacity = 1
-    mark.shadowRadius = 4
-    mark.shadowOffset = .zero
+    for l in [fill, brackets] {
+      l.shadowRadius = 4
+      l.shadowOffset = .zero
+    }
+    brackets.shadowOpacity = 1
     mark.addSublayer(fill)
     mark.addSublayer(brackets)
     layer?.addSublayer(mark)
@@ -81,18 +89,35 @@ final class TwinGuideMarkView: NSView {
     let box = shown.box
     let radius = min(8, box.height / 2)
     let local = CGRect(origin: .zero, size: box.size)
+    let glow = NSColor.dewAgent.withAlphaComponent(0.35).cgColor(in: effectiveAppearance)
+    let fillOpacity: CGFloat = shown.done ? 0.18 : 0.06
     mark.frame = box
-    mark.shadowColor = NSColor.dewAgent.withAlphaComponent(0.35).cgColor(in: effectiveAppearance)
     fill.frame = local
-    fill.path = TwinShapes.continuous(local, radius: radius)
-    fill.fillColor = NSColor.dewAgent.withAlphaComponent(shown.done ? 0.18 : 0.06).cgColor(in: effectiveAppearance)
     brackets.frame = local
-    brackets.path = TwinAgentShapes.brackets(in: local, radius: radius)
+    if drawnBox != box.size {
+      drawnBox = box.size
+      let rounded = TwinShapes.continuous(local, radius: radius)
+      fill.path = rounded
+      fill.shadowPath = rounded
+      let corners = TwinAgentShapes.brackets(in: local, radius: radius)
+      brackets.path = corners
+      brackets.shadowPath = corners.copy(strokingWithWidth: brackets.lineWidth, lineCap: .round, lineJoin: .round, miterLimit: 10)
+        .normalized()
+    }
+    fill.fillColor = NSColor.dewAgent.withAlphaComponent(fillOpacity).cgColor(in: effectiveAppearance)
+    fill.shadowColor = glow
+    fill.shadowOpacity = Float(fillOpacity)
+    brackets.shadowColor = glow
     brackets.strokeColor = colour
     if let card = shown.card, !card.intersects(box) {
       arrow.isHidden = false
       arrow.frame = bounds
-      arrow.path = Self.arrowPath(from: card, to: box)
+      if drawnArrow?.card != card || drawnArrow?.box != box {
+        drawnArrow = (card, box)
+        let path = Self.arrowPath(from: card, to: box)
+        arrow.path = path
+        arrow.shadowPath = path.copy(strokingWithWidth: arrow.lineWidth, lineCap: .round, lineJoin: .round, miterLimit: 10).normalized()
+      }
       arrow.strokeColor = colour
     } else {
       arrow.isHidden = true
@@ -270,7 +295,25 @@ final class TwinGuideCardView: NSView {
     var height: CGFloat = 0
   }
 
+  /// What the card's places depend on: the words and parts shown, and the appearance and scale they're measured in (the
+  /// width is fixed). The player asks for the card's size every 0.15 s while a guide plays; it's measured again (text
+  /// layout, the buttons' sizes) only when one of these changes.
+  private struct PlacesKey: Equatable {
+    var shown: Shown
+    var appearance: NSAppearance.Name
+    var scale: CGFloat
+  }
+  private var measured: (key: PlacesKey, places: Places)?
+
   private func places() -> Places {
+    let key = PlacesKey(shown: shown, appearance: effectiveAppearance.name, scale: window?.backingScaleFactor ?? 2)
+    if let measured, measured.key == key { return measured.places }
+    let p = measure()
+    measured = (key, p)
+    return p
+  }
+
+  private func measure() -> Places {
     var p = Places()
     var y = Self.outside + Self.inset
     p.header = y
