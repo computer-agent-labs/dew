@@ -163,7 +163,8 @@ extension UISuites {
       try await ctx.waitUntil("c opened it again", timeout: 3) { panel.showing && panel.sideViewType == .cheatSheet }
       await ctx.sleep(1.0)
       let field2 = try ctx.unwrap(searchField(), "the search field again")
-      ctx.expect(field2 === field, "opened again, the same field (the kept sheet)")
+      // Kept closed, the same field; taken out of the window, it may be made again as it rejoins.
+      if keeps { ctx.expect(field2 === field, "opened again, the same field: none of its views left the window") }
       ctx.expect(!field2.isHiddenOrHasHiddenAncestor, "opened again, it shows")
       ctx.expect(field2.stringValue.isEmpty, "opened again, the search is empty", "'\(field2.stringValue)'")
       if let scroll2 = list(near: field2) {
