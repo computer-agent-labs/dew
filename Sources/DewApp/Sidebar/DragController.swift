@@ -172,7 +172,12 @@ final class DragController {
     let outside = point.x < 0 || point.y < 0 || point.x > size.width || point.y > size.height
     lastDragPoint = (point, outside)
     track(at: point, outside: outside)
+    onDragEventTracked?(point)
   }
+
+  /// E2E: told as each drag event has been tracked, with its point (window, top-left), so a test reads what that event
+  /// found before anything tracks again (`UISidebarDropFramesTests`).
+  var onDragEventTracked: (@MainActor (CGPoint) -> Void)?
 
   /// The pointer at `point` (window, top-left), from a move or with the list scrolled under it (`edgeScrollTick`).
   private func track(at point: CGPoint, outside: Bool) {
@@ -461,9 +466,8 @@ final class DragController {
 
   // MARK: Scrolling the list under the page
 
-  /// The pointer's last place in the drag (window, top-left) and whether it was outside the window. E2E: which posted
-  /// event has been handled (`UISidebarDropFramesTests`).
-  private(set) var lastDragPoint: (point: CGPoint, outside: Bool)?
+  /// The pointer's last place in the drag (window, top-left) and whether it was outside the window.
+  private var lastDragPoint: (point: CGPoint, outside: Bool)?
   private var edgeScroll = DragEdgeScroll.Tracker()
   /// The part of the list scrolling under the page held on its edge, and how fast (`DragEdgeScroll`).
   private var edgeScrollVelocity: (part: Int, velocity: CGFloat)?
