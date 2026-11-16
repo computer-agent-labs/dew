@@ -947,6 +947,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// and comes, as before.
   private func giveRowsInPlace(_ newRows: [SidebarRow]) {
     guard let table, let sideTable else { rows = newRows; return }
+    // A page's rename still open ends on the page it was for, as when its cell left the window (`resignRename` keeps
+    // what was typed): the cell is about to show another page.
+    if app.sidebar.renamingTabID != nil, let container, let window = container.window,
+       let responder = window.firstResponder as? NSView, responder.isDescendant(of: container) {
+      window.makeFirstResponder(nil)
+    }
     let newStart = SidebarRowsBuilder.sideSectionStart(in: newRows) ?? newRows.count
     rows = newRows
     lastSlides = [:]
@@ -965,7 +971,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       let partRows = part === table ? Array(rows[..<sideStart]) : Array(rows[sideStart...])
       var given = 0
       part.enumerateAvailableRowViews { rowView, i in
-        guard i < kept, rowView.numberOfColumns > 0, let cell = rowView.view(atColumn: 0) as? HostingCellView else { return }
+        // (A row view just removed past the end can still be listed, at -1.)
+        guard i >= 0, i < kept, rowView.numberOfColumns > 0, let cell = rowView.view(atColumn: 0) as? HostingCellView else { return }
         // A slide or fade of the row it showed doesn't carry over (as a recycled row view, `didRemove`).
         if let layer = rowView.layer {
           for key in layer.animationKeys() ?? [] where key.hasPrefix("dew.") { layer.removeAnimation(forKey: key) }

@@ -20,22 +20,37 @@ extension UISuites {
       let c = try await ctx.workspace(d, "Switch rows C", tree: (1...20).map { ("c\($0)", []) })
       let list = try ctx.unwrap(app.dragController.tabList, "tab list")
 
-      /// The page rows the app's accessibility tree lists, in its order (the rows' `tabRow.<page id>` identifiers).
-      func accessibleRows() -> [String] {
-        var out: [String] = []
-        var seen = 0
-        func walk(_ e: AXUIElement, _ depth: Int) {
-          seen += 1
-          guard depth < 40, seen < 20000 else { return }
-          var v: CFTypeRef?
-          if AXUIElementCopyAttributeValue(e, kAXIdentifierAttribute as CFString, &v) == .success, let id = v as? String,
-             id.hasPrefix("tabRow."), let page = UUID(uuidString: String(id.dropFirst("tabRow.".count))) {
-            out.append(page.uuidString)
+      func axChildren(_ o: NSObject) -> [NSObject] {
+        let sel = #selector(NSView.accessibilityChildren)
+        guard o.responds(to: sel), let kids = o.perform(sel)?.takeUnretainedValue() as? [Any] else { return [] }
+        return kids.compactMap { $0 as? NSObject }
+      }
+      func axIdentifier(_ o: NSObject) -> String? {
+        let sel = #selector(NSView.accessibilityIdentifier)
+        guard o.responds(to: sel) else { return nil }
+        return o.perform(sel)?.takeUnretainedValue() as? String
+      }
+      /// The pages each row in view gives accessibility (its `tabRow.<page id>` elements), by row, top to bottom: what
+      /// VoiceOver reads, in the table's order.
+      @MainActor func accessiblePagesByRow() throws -> [(row: Int, pages: [String])] {
+        let table = try ctx.unwrap(list.table, "Main's table")
+        let range = table.rows(in: table.visibleRect)
+        var out: [(Int, [String])] = []
+        for i in range.location..<(range.location + range.length) {
+          guard let rowView = table.rowView(atRow: i, makeIfNecessary: false) else { continue }
+          var pages: [String] = []
+          var seen = 0
+          func walk(_ o: NSObject, _ depth: Int) {
+            seen += 1
+            guard depth < 30, seen < 2000 else { return }
+            if let id = axIdentifier(o), id.hasPrefix("tabRow."), let page = UUID(uuidString: String(id.dropFirst("tabRow.".count))) {
+              pages.append(page.uuidString)
+            }
+            for k in axChildren(o) { walk(k, depth + 1) }
           }
-          guard AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &v) == .success, let kids = v as? [AXUIElement] else { return }
-          for k in kids { walk(k, depth + 1) }
+          walk(rowView, 0)
+          out.append((i, pages))
         }
-        walk(AXUIElementCreateApplication(getpid()), 0)
         return out
       }
 
@@ -48,36 +63,59 @@ extension UISuites {
         await ctx.sleep(0.3)   // past the list's tidy-up after a change
         let joined = SidebarCellCounters.rowHostsJoinedWindow - joined0
         ctx.expectEqual(list.rowsMismatchFreshReading(), [], "\(label): every row shows its own row")
-        // Accessibility: the page rows it lists are this workspace's, in its order, none of the last one's.
-        let read = accessibleRows()
+        // Accessibility: each page row in view reads its own page (the one the list has there), nothing else; together
+        // they're this workspace's pages in its order.
         let order = t.order.map { $0.uppercased() }
-        ctx.expect(!read.isEmpty, "\(label): accessibility lists page rows")
-        ctx.expect(read.allSatisfy(order.contains), "\(label): accessibility lists only this workspace's pages: \(read.count) listed")
+        var read: [String] = []
+        for (row, pages) in try accessiblePagesByRow() {
+          let expected = list.rows.indices.contains(row) ? list.rows[row].id.tabID?.uuidString : nil
+          ctx.expectEqual(pages, expected.map { [$0] } ?? [], "\(label): row \(row) reads its own page and only it")
+          read += pages
+        }
+        ctx.expect(!read.isEmpty, "\(label): accessibility reads page rows")
         let positions = read.compactMap { order.firstIndex(of: $0) }
-        ctx.expect(positions == positions.sorted(), "\(label): accessibility lists them in the list's order")
-        ctx.expect(Set(read).count == read.count, "\(label): each page once")
-        ctx.log("\(label): \(joined) row hosting view(s) joined the window, \(read.count) page rows in accessibility")
+        ctx.expect(positions.count == read.count && positions == positions.sorted() && Set(read).count == read.count,
+                   "\(label): accessibility reads only this workspace's pages, each once, in the list's order")
+        ctx.log("\(label): \(joined) row hosting view(s) joined the window, \(read.count) page rows read by accessibility")
         return joined
       }
 
+      // As an assistive app does: read the app's accessibility tree, so SwiftUI keeps its elements from here on (it makes
+      // none without a client).
+      var axSeen = 0
+      func axWalk(_ e: AXUIElement, _ depth: Int) {
+        axSeen += 1
+        guard depth < 40, axSeen < 20000 else { return }
+        var v: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &v) == .success, let kids = v as? [AXUIElement] else { return }
+        for k in kids { axWalk(k, depth + 1) }
+      }
+      axWalk(AXUIElementCreateApplication(getpid()), 0)
+      await ctx.sleep(0.2)
       _ = try await go(to: a, "to A (setup)")
-      _ = accessibleRows()   // accessibility on from here, as with an assistive app
+      let given0 = SidebarCellCounters.switchRowsGivenInPlace
       var sameCount = 0
       for round in 1...3 {
         sameCount += try await go(to: b, "round \(round), A → B")
         sameCount += try await go(to: a, "round \(round), B → A")
       }
       let toLonger = try await go(to: c, "A → C (more pages)")
+      let table = try ctx.unwrap(list.table, "Main's table")
+      let cFits = table.rows(in: table.visibleRect).length >= table.numberOfRows
       let toShorter = try await go(to: a, "C → A")
       ctx.metric("ui.switch_row_hosts_joined", Double(sameCount), unit: "count")
       if SidebarDragFixes.switchRowsReattach {
         // As before: every row in view leaves the window and joins it again.
         ctx.expect(sameCount > 0, "with DEW_SWITCH_ROWS_REATTACH, the rows' views join the window again on every switch: \(sameCount)")
       } else {
+        ctx.expect(SidebarCellCounters.switchRowsGivenInPlace > given0, "the switches gave the rows in view their new rows in place")
         ctx.expectEqual(sameCount, 0, "between two 12-page workspaces, no row's view leaves the window and joins it again")
-        // To a longer list only the rows past the shorter one's end (in view) are made; back, none.
-        ctx.expect(toLonger <= 8, "to a longer workspace, only the rows past the shorter list's end join: \(toLonger)")
-        ctx.expectEqual(toShorter, 0, "to a shorter workspace, none joins")
+        // To a longer list only the rows past the shorter one's end (in view) are made; back, none (when C's rows all
+        // fit: otherwise scrolling to its active page recycles A's top rows, as before).
+        if cFits {
+          ctx.expect(toLonger <= 8, "to a longer workspace, only the rows past the shorter list's end join: \(toLonger)")
+          ctx.expectEqual(toShorter, 0, "to a shorter workspace, none joins")
+        }
       }
     }
   }
