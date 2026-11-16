@@ -711,6 +711,12 @@ final class EngineSuites: E2ESuiteProvider {
       }
 
       s.test("media: getDisplayMedia denied → NotAllowedError", requires: web) { ctx in
+        // With Screen Recording granted, macOS 27 answers getDisplayMedia with its own "bypass the system private window
+        // picker" prompt before Dew's decision is asked; only a click answers it, and it takes the front, so every later
+        // test would run behind it. The denial path is the one a Mac without the grant takes: test it there only.
+        if CGPreflightScreenCaptureAccess() {
+          try ctx.envBlocked("Screen Recording is granted: macOS 27 shows its own picker prompt before Dew can deny")
+        }
         let br = try await ctx.openBrowser(try ctx.fixture("/media/gdm.html"))
         br.probe.mediaDecision = { _ in [] }
         try await ctx.click("#share", in: br)
