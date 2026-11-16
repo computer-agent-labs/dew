@@ -96,6 +96,14 @@ final class TwinAccountInfoRow: NSView {
     let hoverChanged = shownHovering.map { $0 != hovering } ?? false
     shownHovering = hovering
     let motion = hoverChanged ? AnimationPolicy.app(.fastSnap) : nil
+    // The clipboard filling as it's hovered crossfades on the same curve: today's swaps the image under the hover's
+    // animation; the twin's still layer takes no implicit fade (it had CA's 0.25 s one until the NSNull change).
+    if let motion {
+      let fade = CATransition()
+      fade.duration = motion.duration
+      fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      icon.add(fade, forKey: "twin.hover")
+    }
     fill.frame = field
     TwinLayerMotion.replace(fill, "backgroundColor", to: NSColor.secondaryLabelColor.opacity(hovering ? 0.1 : 0.05).cgColor(in: appearance), animation: motion)
     var end = field.maxX - 5
