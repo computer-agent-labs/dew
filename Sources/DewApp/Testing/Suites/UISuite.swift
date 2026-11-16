@@ -955,6 +955,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: First click into the page after a reload / command bar / modal (UIFirstClickTests.swift)
       addFirstClickTests(s)
 
+      // MARK: The window's drag regions at rest (UIDragRegionTests.swift)
+      addDragRegionTests(s)
+
       // MARK: Sidebar row animations (UISidebarAnimationTests.swift)
       addSidebarAnimationTests(s)
       // MARK: Closing the shown page shows the next one before the row pass (UISidebarCloseTests.swift)
@@ -1125,6 +1128,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: ⌥[ / ⌥] walk the recently used pages (UILastAccessedTests.swift)
       addLastAccessedTests(s)
+
+      // MARK: The controls guides point at are tagged where they show (UIAnchorsTests.swift)
+      addAnchorsTests(s)
 
       // MARK: The Undo pill takes a click anywhere (UIToastUndoTests.swift)
       addToastUndoTests(s)
