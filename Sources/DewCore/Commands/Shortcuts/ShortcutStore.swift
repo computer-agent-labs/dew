@@ -285,8 +285,16 @@ public final class ShortcutStore {
       // shortcut the remap keeps gets this mapping's flags (Chrome's order in Traditional, Modern's layer-behind
       // aliases), any other shortcut none.
       let defaults = mapping[id] ?? []
+      // ⇧⌘T was Undo's in Traditional until Reopen closed page took it (2026-11-16): a remap of Undo saved before then
+      // lists it. The key is Reopen closed page's now (it runs first), so Undo no longer holds it or shows it as its
+      // hint; in Modern, where that command has no key, the saved ⇧⌘T stays Undo's. A person who gives Reopen closed
+      // page other keys keeps their Undo list as they saved it.
+      var kept = shortcuts
+      if id == .undoLastAction, remaps[CommandID.reopenClosedPage.rawValue] == nil, let taken = mapping[.reopenClosedPage] {
+        kept.removeAll { saved in taken.contains { $0 == saved } }
+      }
       mapping.remove(id)
-      mapping.set(shortcuts.map { shortcut in defaults.first { $0 == shortcut } ?? Shortcut(shortcut.key, shortcut.modifiers) }, for: id)
+      mapping.set(kept.map { shortcut in defaults.first { $0 == shortcut } ?? Shortcut(shortcut.key, shortcut.modifiers) }, for: id)
     }
     // Defaults added after people had remapped (`DefaultShortcuts.givingWayToRemaps`: `b` and ⌘S for Save page) give way
     // to a key the person added to another command: a new Dew never takes a key they already use. Only keys they added,
