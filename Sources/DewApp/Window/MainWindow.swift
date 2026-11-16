@@ -300,6 +300,7 @@ final class MainWindow: NSWindow {
   /// returns the event to deliver, nil = consumed.
   var keyEventFallback: (@MainActor (NSEvent) -> NSEvent?)?
 
+  // Pointer action: none — a right-click makes its window key first, for its menu
   override func sendEvent(_ event: NSEvent) {
     ExitKeyKeeper.noteInput(event, in: self)
     // More windows: a right-click here (a page's or a row's menu) while another browser window is key (or a mini-window,

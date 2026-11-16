@@ -222,6 +222,7 @@ struct ExtensionsManagerView: View {
           }
         } else {
           Color.clear.frame(height: 60)
+            // Pointer action: extension-drag
             .onDrop(of: [UTType.plainText, UTType.utf8PlainText], delegate: dropDelegate(.disabled))
         }
       }
@@ -274,6 +275,7 @@ struct ExtensionsManagerView: View {
     .background(color.opacity(over || (isEmpty && tintWhenIdle) ? 0.1 : 0))
     .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).stroke(color, lineWidth: dragging && over ? 4 : 0))
     .smoothCornerRadius(5)
+    // Pointer action: extension-drag
     .onDrop(of: [UTType.plainText, UTType.utf8PlainText], delegate: dropDelegate(target))
   }
 
@@ -304,6 +306,7 @@ struct ExtensionsManagerView: View {
   @ViewBuilder private func tile(_ info: ExtensionInfo, scope: ExtensionScope, draggable: Bool) -> some View {
     let tile = ExtensionManagerTile(system: system, info: info, scope: scope, workspaceID: workspaceID)
     if draggable {
+      // Pointer action: extension-drag
       tile.onDrag {
         dragging = true
         return NSItemProvider(object: info.id as NSString)
@@ -403,6 +406,7 @@ struct ExtensionManagerTile: View {
       }
     }
     .e2eFrame("extension.tile.\(info.id)")
+    // Pointer action: extension-menu
     .contextMenu { ExtensionTileMenu(system: system, info: info, scope: scope, workspaceID: workspaceID) }
   }
 }

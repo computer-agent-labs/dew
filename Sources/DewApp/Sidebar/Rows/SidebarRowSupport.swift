@@ -247,6 +247,7 @@ struct MiddleClickView: NSViewRepresentable {
 
   func makeNSView(context: Context) -> PassthroughView {
     let view = PassthroughView(frame: .zero)
+    // Pointer action: page-middle-click
     let recognizer = NSClickGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.click(_:)))
     recognizer.buttonMask = 0x4
     view.addGestureRecognizer(recognizer)
@@ -448,7 +449,9 @@ final class RowMenuAreaView: NSView {
     return hit
   }
 
+  // Pointer action: page-menu, folder-menu
   override func mouseDown(with event: NSEvent) { open() }
+  // Pointer action: page-menu, folder-menu
   override func rightMouseDown(with event: NSEvent) { open() }
 
   private func open() {

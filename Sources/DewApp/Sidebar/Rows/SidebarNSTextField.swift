@@ -54,6 +54,7 @@ final class SidebarNSTextField: NSTextField {
   /// first; the click itself goes on as usual.
   private func watchClicksAway() {
     guard clickAwayMonitor == nil else { return }
+    // Pointer action: none — a click outside ends a rename
     clickAwayMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
       nonisolated(unsafe) let e = event
       MainActor.assumeIsolated {

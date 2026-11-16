@@ -165,6 +165,7 @@ final class WorkspaceRowController {
   init(app: AppState) { self.app = app }
 
   func install() {
+    // Pointer action: workspace-row-hover, workspace-swipe
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .mouseExited, .leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp, .scrollWheel,
                                                           .keyDown]) { [weak self] event in
       nonisolated(unsafe) let e = event
@@ -612,6 +613,7 @@ final class WorkspaceRowController {
     iconDwell?.cancel(); iconDwell = nil
   }
 
+  // Pointer action: workspace-row-hover
   private func hoverQualified() {
     cancelDwells()
     // Read now, not from cached flags (a late timer, a pointer that moved without an event).
@@ -960,6 +962,7 @@ final class WorkspaceRowController {
     workspaceRowLog.debug("swipe began")
     watchSwipe(session)
     // + (fingers right with natural scrolling): toward the previous workspace, as a page's back swipe.
+    // Pointer action: workspace-swipe
     event.trackSwipeEvent(options: [.lockDirection], dampenAmountThresholdMin: next == nil ? 0 : -1,
                           max: previous == nil ? 0 : 1) { [weak self] amount, phase, isComplete, stop in
       MainActor.assumeIsolated {

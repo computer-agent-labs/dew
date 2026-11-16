@@ -161,7 +161,9 @@ extension UISuites {
       // A closed divider takes a page dropped on it, at its end: the page shows there while it's dragged, as in any slot.
       app.actions.toggleCollapse(divider)
       try await ctx.waitUntil("its page hidden", timeout: 2) { d.e2eSidebarRowFrame(tabID: t.order[2]) == nil }
-      let r = try await ctx.dragOnto(d, w, t.order[3], tagged: "dividerRow.\(divider.id.uuidString)", lighting: nil)
+      // Its lower half: the upper half is right above the divider, loose in the folder (`TabDragSession.updateOverDivider`),
+      // and the row's middle is where the gap opening under the drag leaves it either side.
+      let r = try await ctx.dragOnto(d, w, t.order[3], tagged: "dividerRow.\(divider.id.uuidString)", fromTop: 0.75, lighting: nil)
       try await ctx.waitUntil("d under the divider", timeout: 3) { FolderLayout.divider(of: pages[3]) === divider }
       ctx.expectEqual(FolderLayout.pages(under: divider).map(\.id), [pages[2].id, pages[3].id], "at its end")
       ctx.expect(divider.isCollapsed, "it stays closed")

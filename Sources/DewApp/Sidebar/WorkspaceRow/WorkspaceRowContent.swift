@@ -95,6 +95,7 @@ struct WorkspaceRowTile: View {
           }
         }
         .contentShape(Rectangle())
+        // Pointer action: workspace-drag
         .gesture(DragGesture(minimumDistance: 10).onChanged { _ in
           guard controller.isInteractive, !workspace.isSpecial else { return }
           app.dragController.beginWorkspaceDrag(workspace)
@@ -104,6 +105,7 @@ struct WorkspaceRowTile: View {
     .dewPointerStyle(.link)
     // The row says which tile the pointer is on (`hoveredTile`), not SwiftUI's hover.
     .dewToolTip(controller.isSettledIdle ? [tooltip] : [], side: .below, externalHover: controller.hoveredTile == workspace.id)
+    // Pointer action: workspace-menu
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
     .frame(width: WorkspaceRowSlots.pitch, height: WorkspaceRowSlots.height)
     .accessibilityElement(children: .ignore)

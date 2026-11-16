@@ -581,9 +581,11 @@ struct LazySearchView: View {
           // History: ⌘-click picks; once something is picked, a click picks and ⇧-click picks the range.
           // An answer row takes its click on its line (`LazySearchAnswerRow.choose`): a click in its open credit, on the
           // licence's link, isn't the row's.
+          // Pointer action: lazy-search-click
           .modifier(LazySearchRowTap(enabled: option.style != .answer) {
             if !option.disabled && !model.pickOnClick(option) { model.choose(at: index) }
           })
+          // Pointer action: none — highlights the row
           .onHover { hovering in
             guard hovering, !highlight.blockHover, model.highlightedIndex != index else { return }
             highlight.byMouse = true
@@ -657,6 +659,7 @@ private struct CloseBarButton: View {
         .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     // No tooltip: this is ⌥⌘N's bar, where none shows (`ToolTipGate`).
     .accessibilityLabel("Close")

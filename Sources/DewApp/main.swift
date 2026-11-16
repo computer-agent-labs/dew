@@ -40,6 +40,7 @@ final class DewApplication: DewEngineApplication {
 
   private static let pointerInput: Set<NSEvent.EventType> = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown]
 
+  // Pointer action: new-workspace-click-outside
   override func sendEvent(_ event: NSEvent) {
     // The message pump's bound (DewPumpBound.h): the paths below that return before `super.sendEvent` count too.
     Self.notePumpActivity(for: event)

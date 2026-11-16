@@ -255,6 +255,7 @@ public struct AccountInfoRow: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
+    // Pointer action: none — the hover look
     .onHover { hovered = $0 }
     .dewPointerStyle(.link)
     .dewToolTip("Copy")

@@ -213,6 +213,7 @@ private struct OpenInWorkspaceRow: View {
       .background(palette.accent.opacity(hovering || highlighted ? 0.1 : 0))
       .smoothCornerRadius(6)
       .contentShape(Rectangle())
+      // Pointer action: none — the hover look
       .onHover { hovering = $0 }
       .onChange(of: hiddenCount) { hovering = false }
       .frame(minWidth: 200)
