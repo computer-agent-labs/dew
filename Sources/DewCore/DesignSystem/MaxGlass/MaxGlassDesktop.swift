@@ -138,16 +138,19 @@ public enum MaxGlassDesktop {
     /// The Mac's appearance (the desktop's light or dark picture follows it, not Dew's theme).
     public var dark: Bool
     public var now: Date
+    /// Where the stock picture (`stockPicture`, a link) points: macOS 27's is the default Aerial's still.
+    public var stockTarget: String?
     public init(fileExists: @escaping (String) -> Bool, imageCount: @escaping (URL) -> Int,
                 dynamic: @escaping (URL) -> Dynamic? = { _ in nil }, aerials: @escaping () -> [Aerial] = { [] },
-                dark: Bool = false, now: Date = Date()) {
+                dark: Bool = false, now: Date = Date(), stockTarget: String? = nil) {
       self.fileExists = fileExists; self.imageCount = imageCount; self.dynamic = dynamic; self.aerials = aerials
-      self.dark = dark; self.now = now
+      self.dark = dark; self.now = now; self.stockTarget = stockTarget
     }
 
     @MainActor public static var live: Mac {
       Mac(fileExists: { FileManager.default.fileExists(atPath: $0) }, imageCount: MaxGlassDesktop.imageCount,
-          dynamic: MaxGlassDesktop.dynamic, aerials: MaxGlassDesktop.loadAerials, dark: macIsDark)
+          dynamic: MaxGlassDesktop.dynamic, aerials: MaxGlassDesktop.loadAerials, dark: macIsDark,
+          stockTarget: try? FileManager.default.destinationOfSymbolicLink(atPath: stockPicture))
     }
   }
 
@@ -278,8 +281,9 @@ public enum MaxGlassDesktop {
     case "com.apple.wallpaper.choice.aerials":
       return aerial(choice: first, config: config, options: options, mac: mac) ?? .unreadable(provider)
     case "default":
-      // macOS's own default desktop: an Aerial on macOS 27 (Golden Gate), named by the entry's `SystemWallpaperURL`.
-      return aerial(choice: first, config: config, options: options, mac: mac) ?? .unreadable("default")
+      // macOS's own default desktop: an Aerial on macOS 27 (Golden Gate), named by the entry's `SystemWallpaperURL`
+      // when there is one, else the system's own default Aerial.
+      return aerial(choice: first, config: config, options: options, mac: mac) ?? defaultAerial(mac) ?? .unreadable("default")
     default:
       return .unreadable(provider)
     }
@@ -403,6 +407,18 @@ public enum MaxGlassDesktop {
     let url = URL(fileURLWithPath: video)
     let name = asset?.name ?? url.deletingPathExtension().lastPathComponent
     return .aerial(url, name: name == "macOS" ? "Golden Gate" : name)
+  }
+
+  /// The system's default Aerial (macOS 27): the stock picture points at `.default/DefaultAerial.heic`, and the video
+  /// beside it is what a "default" desktop draws. On a test Mac (a bare "default" entry, light
+  /// and dark alike) the bare desktop was its first frame: mean difference 0.22 of 255, 0 % of pixels off by more than
+  /// 24 (the frame one second in: 4.69). The downloaded Golden Gate Sunset Aerial starts on the same frame.
+  public static let defaultAerialVideo = "/System/Library/Wallpapers/.default/Golden Gate.mov"
+
+  static func defaultAerial(_ mac: Mac) -> Source? {
+    guard let target = mac.stockTarget, target.hasSuffix("DefaultAerial.heic"), mac.fileExists(defaultAerialVideo)
+    else { return nil }
+    return .aerial(URL(fileURLWithPath: defaultAerialVideo), name: "Golden Gate")
   }
 
   /// macOS's list of Aerials (`entries.json`), read again only when it changes.

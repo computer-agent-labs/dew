@@ -84,6 +84,20 @@ final class MaxGlassAerialTests: XCTestCase {
     XCTAssertEqual(resolve(desktop, mac: mac(existing: [lightVideo], dark: true)), .unreadable("aerial not downloaded macOS"))
   }
 
+  /// A bare "default" entry (the test Mac's, 2026-11-16): macOS 27's own default Aerial, Golden Gate, when the stock
+  /// picture points at its still; on another macOS, never a guess.
+  func testABareDefaultIsTheSystemsGoldenGate() {
+    let video = MaxGlassDesktop.defaultAerialVideo
+    var m = mac(existing: [video])
+    m.stockTarget = "/System/Library/Wallpapers/.default/DefaultAerial.heic"
+    XCTAssertEqual(resolve(entry("default"), mac: m), .aerial(URL(fileURLWithPath: video), name: "Golden Gate"))
+    m.stockTarget = "/System/Library/Desktop Pictures/Sequoia.heic"
+    XCTAssertEqual(resolve(entry("default"), mac: m), .unreadable("default"))
+    var missing = mac()
+    missing.stockTarget = "/System/Library/Wallpapers/.default/DefaultAerial.heic"
+    XCTAssertEqual(resolve(entry("default"), mac: missing), .unreadable("default"))
+  }
+
   func testAnAerialEntryNamingNothingFallsBack() {
     XCTAssertEqual(resolve(entry("com.apple.wallpaper.choice.aerials"), mac: mac()), .unreadable("com.apple.wallpaper.choice.aerials"))
     XCTAssertEqual(resolve(entry("default"), mac: mac()), .unreadable("default"))
