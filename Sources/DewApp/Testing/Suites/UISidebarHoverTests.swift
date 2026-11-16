@@ -128,7 +128,13 @@ extension UISuites {
       let p = try ctx.unwrap(await ctx.rowFrame(d, t["P"]), "P's row")
       await E2EInput.hover(to: NSPoint(x: p.midX, y: p.midY), in: w)
       try await ctx.waitUntil("P hovered", timeout: 2) { hoveredID() == t["P"] }
-      let done = try ctx.unwrap(E2EViewFrames.frame("tabRow.done.\(t["P"])", in: w), "P's ✓")
+      // The ✓ is drawn in the display pass after the hover is set: waited for, not read in the same instant.
+      var doneFrame: NSRect?
+      try await ctx.waitUntil("P's ✓", timeout: 2) {
+        doneFrame = E2EViewFrames.frame("tabRow.done.\(t["P"])", in: w)
+        return doneFrame != nil
+      }
+      let done = try ctx.unwrap(doneFrame, "P's ✓")
       await E2EInput.hover(to: NSPoint(x: done.midX, y: done.midY), in: w)
       try await ctx.waitUntil("P's ✓ strikes its sub-page through", timeout: 2) { parent.liveState.sidebarDonePreview }
       ctx.capture(w, "still-pointer-done-preview")
