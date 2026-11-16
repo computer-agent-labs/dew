@@ -1123,9 +1123,11 @@ extension AppState {
   /// A pane's page as the next refresh shows it (`refreshDisplayedTabs`' apply) is a blank New Page not shown yet (⌘T
   /// reusing the one the list kept: `goToTab` shows it next turn), and nothing holds the panes. Only for ⌘T's bar
   /// (`TwinRootView.catchUpForCommandBar`): a target that isn't a blank New Page (j's debounced switch) waits for its
-  /// own refresh. Twin only.
+  /// own refresh. Only when that refresh is due next turn (`nextTurnRefreshPending`): a reuse asked within 0.1 s of the
+  /// last switch is debounced on purpose (`refreshDisplayedTabs` turns its next turn into the 100 ms wait), and today's
+  /// shows the page j went to under the bar until then, so the twin waits too. Twin only.
   var twinFreshNewPageBehind: Bool {
-    guard !isClosed, presentationHold == nil else { return false }
+    guard !isClosed, presentationHold == nil, nextTurnRefreshPending else { return false }
     let main = mainPaneTab, side = splitScreenShowsSideTab ? currentWorkspace?.secondaryTab : nil
     return (displayedPrimaryTab !== main && main?.isFreshNewPage == true)
       || (displayedSecondaryTab !== side && side?.isFreshNewPage == true)
