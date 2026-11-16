@@ -180,6 +180,10 @@ final class TwinToasts: NSView {
   /// Only the cards and Clear all take the pointer.
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard shown else { return nil }
+    // The cards draw scaled (the card layer's sublayerTransform) but their views keep full width: only the drawn cards and
+    // Clear all take clicks, so the shoulders beside an older card reach the page.
+    let local = superview.map { convert(point, from: $0) } ?? point
+    guard hitRects(in: self).contains(where: { $0.contains(local) }) else { return nil }
     let hit = super.hitTest(point)
     return hit === self || hit === clip || shadows.contains(where: { $0 === hit }) ? nil : hit
   }
