@@ -10,7 +10,8 @@ import DewCore
 ///   where the main page's card has moved and the page's content is at the page's size. The sync (order 2,000,001) is
 ///   asked for when the page's frame changes, at the latest in the commit of the pass whose card first moved, so it has
 ///   run by the next pass's 2,000,001, in both arms: it sizes the content in the default arm and the ghost window in
-///   both. Both arms stop at the end of that next pass at the soonest (order 2,000,002), so they count the same passes;
+///   both. Both arms stop at the end of that next pass at the soonest (order 2,000,002), so they count the same passes
+///   (a sync asked before that commit, from an event handler, ran a pass sooner: both arms then count one pass more);
 ///   the in-layout arm's content is at its size a pass sooner;
 /// - through the motion, the page resizes per frame: the shell's (`ShellPerfCounters.pageResizes`, the page's view) and
 ///   the engine's (the page's content, the view's only subview, as each commit leaves it);
