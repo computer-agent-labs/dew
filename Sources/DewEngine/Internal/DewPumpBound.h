@@ -7,7 +7,10 @@
 // - The fallback (the watchdog), armed after every turn: the 33 ms busy bound while input, a shell motion, a load, a
 //   dew command or a link from another app happened in the last 2 s, or the last turn used its whole slice (a backlog
 //   Chromium won't ask for again); otherwise the rest bound. It is armed next to Chromium's deadline, never over
-//   it, and an armed fallback only ever moves earlier.
+//   it, and an armed fallback only moves earlier, except after a turn that serviced Chromium's deadline: that turn
+//   sets it afresh from its own end (as the old bound let Chromium's delay replace the watchdog), so Chromium's
+//   frequent delays don't bring an extra empty turn every 33 ms. Every turn is still followed by another within the
+//   bound.
 // The rest bound is 33 ms by default, so the pump still wakes 30 times a second at rest. 250 ms is opt-in
 // (DEW_PUMP_BOUND_REST=1), until the release engine carries CEF patch 0022: stock CEF's MessagePumpExternal drops the
 // next delayed run time DoWork returns, so delayed work Chromium posts during a turn is only picked up by the fallback.
@@ -50,6 +53,9 @@ inline int64_t PumpRestBoundMs(const char* rest_env) {
   return rest_env && rest_env[0] == '1' && rest_env[1] == '\0' ? kPumpIdleBoundMs : kPumpBusyBoundMs;
 }
 
+// The environment variable that opts into the 250 ms rest bound (read by PumpTimer::InstallForPump).
+constexpr const char* kPumpRestBoundEnv = "DEW_PUMP_BOUND_REST";
+
 // The fallback bound after a turn: 33 ms while busy, else the rest bound.
 inline int64_t PumpFallbackBoundMs(double since_activity_ms, bool last_full, int64_t rest_bound_ms) {
   return PumpIsBusy(since_activity_ms, last_full) ? kPumpBusyBoundMs : rest_bound_ms;
@@ -60,11 +66,12 @@ inline void PumpArmChromium(PumpDeadlines& d, double now_ms, int64_t delay_ms) {
   d.chromium = now_ms + static_cast<double>(delay_ms);
 }
 
-// A turn ended at `now_ms`: the fallback is armed (or moved earlier, never later); Chromium's deadline is untouched.
+// A turn ended at `now_ms`: the fallback is armed (or moved earlier, never later), or, after a turn that serviced
+// Chromium's deadline, set afresh from its end; Chromium's deadline is untouched.
 inline void PumpArmFallback(PumpDeadlines& d, double now_ms, double since_activity_ms, bool last_full,
-                            int64_t rest_bound_ms) {
-  d.fallback = std::min(d.fallback,
-                        now_ms + static_cast<double>(PumpFallbackBoundMs(since_activity_ms, last_full, rest_bound_ms)));
+                            bool serviced_chromium, int64_t rest_bound_ms) {
+  const double at = now_ms + static_cast<double>(PumpFallbackBoundMs(since_activity_ms, last_full, rest_bound_ms));
+  d.fallback = serviced_chromium ? at : std::min(d.fallback, at);
 }
 
 // A turn starting at `now_ms` services Chromium's deadline if it has come: true, and it is cleared. Before it, even by

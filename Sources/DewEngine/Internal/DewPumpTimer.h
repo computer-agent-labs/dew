@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 
 #include "DewPumpBound.h"
 
@@ -36,6 +37,11 @@ class PumpTimer {
     rest_bound_ms_ = rest_bound_ms;
   }
 
+  // The pump's install: the rest bound from DEW_PUMP_BOUND_REST (PumpRestBoundMs).
+  void InstallForPump(CFRunLoopRef loop, CFRunLoopTimerRef timer) {
+    Install(loop, timer, PumpRestBoundMs(getenv(kPumpRestBoundEnv)));
+  }
+
   int64_t rest_bound_ms() const { return rest_bound_ms_; }
   const PumpDeadlines& deadlines() const { return d_; }
 
@@ -58,7 +64,8 @@ class PumpTimer {
   void NoteChromium(double asked_ms, int64_t delay_ms) { PumpArmChromium(d_, asked_ms, delay_ms); }
 
   // The timer fired at `now_ms`: true if for Chromium's deadline. It has moved on by its interval, so it is set for no
-  // deadline now.
+  // deadline now: the turn's ArmFallback sets it again even when the earlier deadline is the one it fired for (a fire
+  // within the slack before Chromium's deadline leaves that deadline for the next fire).
   bool Fired(double now_ms) {
     timer_at_ = kPumpNoDeadline;
     return PumpTimerFiredForChromium(d_, now_ms);
@@ -67,9 +74,10 @@ class PumpTimer {
   // A turn starts at `now_ms`: true if it services Chromium's deadline (which is then cleared).
   bool TakeDueChromium(double now_ms) { return PumpTakeDueChromium(d_, now_ms); }
 
-  // A turn ended at `now_ms`: the fallback, next to Chromium's deadline (never over it).
-  void ArmFallback(double now_ms, double since_activity_ms, bool last_full) {
-    PumpArmFallback(d_, now_ms, since_activity_ms, last_full, rest_bound_ms_);
+  // A turn ended at `now_ms`: the fallback, next to Chromium's deadline (never over it); set afresh from the end of a
+  // turn that serviced Chromium's deadline (TakeDueChromium was true).
+  void ArmFallback(double now_ms, double since_activity_ms, bool last_full, bool serviced_chromium) {
+    PumpArmFallback(d_, now_ms, since_activity_ms, last_full, serviced_chromium, rest_bound_ms_);
     Rearm(now_ms);
   }
 

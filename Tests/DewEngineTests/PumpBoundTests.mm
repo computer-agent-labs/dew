@@ -4,8 +4,11 @@
 #import <XCTest/XCTest.h>
 
 #include <dispatch/dispatch.h>
+#include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
+#include <string>
 #include <vector>
 
 #include "DewPumpBound.h"
@@ -16,25 +19,31 @@ using namespace dew;
 namespace {
 
 // A pump on a simulated clock, scheduled only by DewPumpBound.h, as DewMessagePump.mm does with the bound that follows
-// activity and the 250 ms rest bound (DEW_PUMP_BOUND_REST=1): the timer fires at PumpTimerDelayMs, each turn takes
-// `turn_ms` and, after it, arms the fallback.
+// activity and (unless `rest_bound` says otherwise) the 250 ms rest bound (DEW_PUMP_BOUND_REST=1): the timer fires at
+// PumpTimerDelayMs, each turn takes `turn_ms` and, after it, arms the fallback.
 struct SimPump {
   PumpDeadlines d;
   double now = 0;
   double activity = -1e9;  // no activity yet
   bool last_full = false;
   double turn_ms = 0.05;
+  int64_t rest_bound = kPumpIdleBoundMs;
+  int64_t reask_ms = 0;                // > 0: each turn that services Chromium's deadline asks again for this delay
   std::vector<double> turns;           // when each turn started
   std::vector<double> deadline_turns;  // turns that serviced Chromium's deadline
 
   void Turn(bool full = false) {
     turns.push_back(now);
-    if (PumpTakeDueChromium(d, now)) {
+    const bool serviced = PumpTakeDueChromium(d, now);
+    if (serviced) {
       deadline_turns.push_back(now);
     }
     now += turn_ms;
+    if (serviced && reask_ms > 0) {
+      PumpArmChromium(d, now, reask_ms);
+    }
     last_full = full;
-    PumpArmFallback(d, now, now - activity, last_full, kPumpIdleBoundMs);
+    PumpArmFallback(d, now, now - activity, last_full, serviced, rest_bound);
   }
   void Chromium(int64_t delay_ms) { PumpArmChromium(d, now, delay_ms); }
   // Runs timer-driven turns until `until` (nothing else wakes the pump).
@@ -98,7 +107,8 @@ struct LoopPump {
   void Turn() {
     const double now = PumpClockMs();
     turns.push_back(now);
-    if (timer.TakeDueChromium(now)) {
+    const bool serviced = timer.TakeDueChromium(now);
+    if (serviced) {
       deadline_turns.push_back(now);
     }
     int posts = 0;
@@ -123,7 +133,7 @@ struct LoopPump {
       unreported.push_back(now + 16);
     }
     const double end = PumpClockMs();
-    timer.ArmFallback(end, end - activity, false);
+    timer.ArmFallback(end, end - activity, false, serviced);
   }
   static void Run(double ms, CFStringRef mode = kCFRunLoopDefaultMode) {
     CFRunLoopRunInMode(mode, ms / 1000.0, false);
@@ -166,11 +176,11 @@ constexpr double kLateMs = 25;
           PumpDeadlines d;
           const double now = 1000;
           if (fallback == 1) {
-            PumpArmFallback(d, now, since, full, kPumpIdleBoundMs);
+            PumpArmFallback(d, now, since, full, false, kPumpIdleBoundMs);
           }
           PumpArmChromium(d, now, delay);
           if (fallback == 2) {
-            PumpArmFallback(d, now, since, full, kPumpIdleBoundMs);
+            PumpArmFallback(d, now, since, full, false, kPumpIdleBoundMs);
           }
           XCTAssertLessThanOrEqual(PumpTimerDelayMs(d, now), (double)delay, @"delay %lld since %g full %d fallback %d",
                                    delay, since, full, fallback);
@@ -201,7 +211,7 @@ constexpr double kLateMs = 25;
     for (bool busy : {false, true}) {
       PumpDeadlines d;
       PumpArmChromium(d, 0, delay);
-      PumpArmFallback(d, 0, busy ? 0 : 1e9, false, kPumpIdleBoundMs);
+      PumpArmFallback(d, 0, busy ? 0 : 1e9, false, false, kPumpIdleBoundMs);
       XCTAssertEqual(d.chromium, (double)delay);
       XCTAssertEqual(PumpTimerDelayMs(d, 0), std::min((double)delay, busy ? 33.0 : 250.0));
       // The fallback fires first (a 1 s request at rest): Chromium's deadline is still there for the next timer.
@@ -225,7 +235,7 @@ constexpr double kLateMs = 25;
 // At rest: Chromium's own delay, up to 250 ms.
 - (void)testAtRestThePumpWaitsForChromiumsDelayUpTo250ms {
   PumpDeadlines d;
-  PumpArmFallback(d, 0, 1e9, false, kPumpIdleBoundMs);
+  PumpArmFallback(d, 0, 1e9, false, false, kPumpIdleBoundMs);
   XCTAssertEqual(PumpTimerDelayMs(d, 0), 250);
   PumpArmChromium(d, 0, 100);
   XCTAssertEqual(PumpTimerDelayMs(d, 0), 100);
@@ -237,12 +247,26 @@ constexpr double kLateMs = 25;
 // after a 33 ms fallback leaves it at 33 ms (it fires, and the one after it is 250 ms).
 - (void)testAnArmedFallbackOnlyMovesEarlier {
   PumpDeadlines d;
-  PumpArmFallback(d, 0, 1e9, false, kPumpIdleBoundMs);
+  PumpArmFallback(d, 0, 1e9, false, false, kPumpIdleBoundMs);
   XCTAssertEqual(d.fallback, 250);
-  PumpArmFallback(d, 10, 0, false, kPumpIdleBoundMs);
+  PumpArmFallback(d, 10, 0, false, false, kPumpIdleBoundMs);
   XCTAssertEqual(d.fallback, 43);
-  PumpArmFallback(d, 20, 1e9, false, kPumpIdleBoundMs);
+  PumpArmFallback(d, 20, 1e9, false, false, kPumpIdleBoundMs);
   XCTAssertEqual(d.fallback, 43);
+}
+
+// A turn that serviced Chromium's deadline sets the fallback afresh from its end, later too (the old bound let
+// Chromium's delay replace the watchdog): the next turn still comes within the bound of it.
+- (void)testATurnThatServicedChromiumsDeadlineSetsTheFallbackFromItsEnd {
+  PumpDeadlines d;
+  PumpArmFallback(d, 0, 0, false, false, kPumpIdleBoundMs);
+  XCTAssertEqual(d.fallback, 33);
+  PumpArmFallback(d, 16, 0, false, true, kPumpIdleBoundMs);
+  XCTAssertEqual(d.fallback, 49);
+  PumpArmFallback(d, 20, 1e9, false, true, kPumpIdleBoundMs);  // at rest: the rest bound from this end
+  XCTAssertEqual(d.fallback, 270);
+  PumpArmFallback(d, 30, 0, false, true, kPumpIdleBoundMs);  // busy again: earlier
+  XCTAssertEqual(d.fallback, 63);
 }
 
 // A deadline already passed fires at once; with nothing armed the timer is left alone.
@@ -257,7 +281,7 @@ constexpr double kLateMs = 25;
 - (void)testTheTimerFiringSaysWhoseDeadlineCame {
   PumpDeadlines d;
   PumpArmChromium(d, 0, 100);
-  PumpArmFallback(d, 0, 0, false, kPumpIdleBoundMs);  // 33
+  PumpArmFallback(d, 0, 0, false, false, kPumpIdleBoundMs);  // 33
   XCTAssertFalse(PumpTimerFiredForChromium(d, 33));
   XCTAssertEqual(d.fallback, kPumpNoDeadline);
   XCTAssertEqual(d.chromium, 100);
@@ -291,6 +315,30 @@ constexpr double kLateMs = 25;
   p.RunUntil(4000);
   XCTAssertGreaterThanOrEqual(p.TurnsBetween(0, 1990), 59u);  // ≈ every 33 ms
   XCTAssertLessThanOrEqual(p.TurnsBetween(2100, 4000), 8u);    // ≈ every 250 ms
+}
+
+// Chromium asking every 16 ms while busy (an animation, a page's timers) brings no empty fallback turn in between, as
+// with the old bound, where its delay replaced the watchdog; once it stops asking, the fallback comes 33 ms after its
+// last turn.
+- (void)testFrequentChromiumDelaysBringNoExtraFallbackTurns {
+  for (int64_t rest : {kPumpBusyBoundMs, kPumpIdleBoundMs}) {
+    SimPump p;
+    p.rest_bound = rest;
+    p.activity = 0;  // busy for 2 s: the 33 ms bound, whatever the rest bound
+    p.Turn();
+    p.reask_ms = 16;
+    p.Chromium(16);
+    p.RunUntil(1000);
+    // Only Chromium's turns after the first (before this change: an empty fallback turn about every 33 ms too).
+    XCTAssertGreaterThanOrEqual(p.deadline_turns.size(), 60u, @"rest %lld", rest);
+    XCTAssertEqual(p.turns.size(), p.deadline_turns.size() + 1, @"rest %lld", rest);
+    // Chromium stops asking: its last deadline is serviced, and the fallback follows 33 ms after that turn's end.
+    p.reask_ms = 0;
+    p.RunUntil(1100);
+    const double last = p.deadline_turns.back();
+    XCTAssertEqual(p.TurnsBetween(last + 1, last + 33), 0u, @"rest %lld", rest);
+    XCTAssertEqual(p.TurnsBetween(last + 33, last + 34), 1u, @"rest %lld", rest);
+  }
 }
 
 // A full-slice turn at rest gets its continuation within 33 ms, as without the bound.
@@ -347,6 +395,36 @@ constexpr double kLateMs = 25;
   XCTAssertEqual(PumpFallbackBoundMs(1e9, false, PumpRestBoundMs(nullptr)), 33);
 }
 
+// The pump's install (DewMessagePump.mm, InstallForPump) reads the rest bound through PumpRestBoundMs: 250 ms only for
+// DEW_PUMP_BOUND_REST=1 exactly. (perf-pump's idle test checks the running app's pump reports its arm's bound.)
+- (void)testThePumpsInstallReadsTheRestBoundFromTheEnvironment {
+  XCTAssertEqual(strcmp(kPumpRestBoundEnv, "DEW_PUMP_BOUND_REST"), 0);
+  const char* before = getenv(kPumpRestBoundEnv);
+  const std::string saved = before ? before : "";
+  CFRunLoopTimerRef cf = CFRunLoopTimerCreate(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 3600, 3600, 0, 0,
+                                              [](CFRunLoopTimerRef, void*) {}, nullptr);
+  auto rest_bound = [&](const char* value) {
+    if (value) {
+      setenv(kPumpRestBoundEnv, value, 1);
+    } else {
+      unsetenv(kPumpRestBoundEnv);
+    }
+    PumpTimer t;
+    t.InstallForPump(CFRunLoopGetMain(), cf);
+    return t.rest_bound_ms();
+  };
+  XCTAssertEqual(rest_bound(nullptr), 33);
+  XCTAssertEqual(rest_bound("0"), 33);
+  XCTAssertEqual(rest_bound("10"), 33);
+  XCTAssertEqual(rest_bound("1"), 250);
+  if (before) {
+    setenv(kPumpRestBoundEnv, saved.c_str(), 1);
+  } else {
+    unsetenv(kPumpRestBoundEnv);
+  }
+  CFRelease(cf);
+}
+
 // The timer is set again only when the earlier deadline moves; once it has fired it is set again by the next turn.
 - (void)testTheTimerIsSetOnlyWhenItsDeadlineMoves {
   LoopPump p(kPumpIdleBoundMs);
@@ -355,10 +433,10 @@ constexpr double kLateMs = 25;
   const CFAbsoluteTime set = CFRunLoopTimerGetNextFireDate(p.cf);
   XCTAssertLessThanOrEqual(set - CFAbsoluteTimeGetCurrent(), 0.100);
   // A fallback after it (at rest, 250 ms) leaves the timer exactly as it was.
-  p.timer.ArmFallback(PumpClockMs(), 1e9, false);
+  p.timer.ArmFallback(PumpClockMs(), 1e9, false, false);
   XCTAssertEqual(CFRunLoopTimerGetNextFireDate(p.cf), set);
   // A busy fallback (33 ms) before it moves the timer earlier; Chromium's deadline stays.
-  p.timer.ArmFallback(PumpClockMs(), 0, false);
+  p.timer.ArmFallback(PumpClockMs(), 0, false, false);
   XCTAssertLessThan(CFRunLoopTimerGetNextFireDate(p.cf), set);
   XCTAssertEqual(p.timer.deadlines().chromium, asked + 100);
   LoopPump::Run(150);
@@ -369,6 +447,51 @@ constexpr double kLateMs = 25;
   }
   // After firing, each turn set it again (never left at its 1 h interval).
   XCTAssertLessThan(CFRunLoopTimerGetNextFireDate(p.cf) - CFAbsoluteTimeGetCurrent(), 0.250 + kLateMs / 1000);
+}
+
+// A fire within the timer's slack before Chromium's deadline (the run loop's clock and the pump's are read apart): the
+// turn leaves the deadline (not come yet), and the timer, moved on by its 1 h interval, is set again for it, though the
+// earlier deadline is still the one it was set for (Fired forgets that).
+- (void)testAFireJustBeforeChromiumsDeadlineSetsTheTimerAgain {
+  PumpTimer timer;
+  PumpTimer* t = &timer;
+  __block double deadline = 0;
+  __block int fires = 0;
+  __block bool first_for_chromium = false;
+  __block bool first_took = true;
+  __block int serviced = 0;
+  CFRunLoopTimerRef cf = CFRunLoopTimerCreateWithHandler(
+      kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 3600, 3600, 0, 0, ^(CFRunLoopTimerRef) {
+        if (++fires == 1) {
+          const double now = deadline - kPumpTimerSlackMs / 2;
+          first_for_chromium = t->Fired(now);
+          first_took = t->TakeDueChromium(now);
+          t->ArmFallback(now, 1e9, false, first_took);
+          CFRunLoopStop(CFRunLoopGetMain());  // read the timer before CF moves it on again
+          return;
+        }
+        const double now = PumpClockMs();
+        t->Fired(now);
+        const bool took = t->TakeDueChromium(now);
+        serviced += took;
+        t->ArmFallback(PumpClockMs(), 1e9, false, took);
+      });
+  CFRunLoopAddTimer(CFRunLoopGetMain(), cf, kCFRunLoopCommonModes);
+  timer.Install(CFRunLoopGetMain(), cf, kPumpIdleBoundMs);
+  const double asked = PumpClockMs();
+  deadline = asked + 50;
+  timer.ScheduleChromium(asked, 50);
+  LoopPump::Run(1000);  // until the first fire stops it
+  XCTAssertEqual(fires, 1);
+  XCTAssertTrue(first_for_chromium);
+  XCTAssertFalse(first_took);
+  XCTAssertEqual(timer.deadlines().chromium, deadline);
+  // Set again for Chromium's deadline (now), not left at the 1 h its interval moved it to.
+  XCTAssertLessThan(CFRunLoopTimerGetNextFireDate(cf) - CFAbsoluteTimeGetCurrent(), 0.1);
+  LoopPump::Run(50);
+  XCTAssertEqual(serviced, 1);
+  CFRunLoopTimerInvalidate(cf);
+  CFRelease(cf);
 }
 
 // A delay Chromium asks for on another thread fires no later than asked, counted from when it asked, even when the

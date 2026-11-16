@@ -72,7 +72,7 @@ std::atomic<double> g_activity_ms{-kPumpBusyWindowMs};
 bool g_pending_before_running = false;
 
 void SetTimerOnMain(int64_t delay_ms);
-void ArmFallbackOnMain(double now_ms);
+void ArmFallbackOnMain(double now_ms, bool serviced_chromium);
 
 // MARK: Statistics (main thread only, except the schedule counter)
 
@@ -273,7 +273,7 @@ void DoWork(Wake wake) {
     CFRunLoopSourceSignal(g_source);
     CFRunLoopWakeUp(g_main_loop);
   } else if (!g_bound_old) {
-    ArmFallbackOnMain(MsFromTicks(end));
+    ArmFallbackOnMain(MsFromTicks(end), serviced_deadline);
   } else if (!g_timer_pending) {
     g_timer_wake = kWakeWatchdog;
     SetTimerOnMain(kWatchdogMs);
@@ -289,15 +289,16 @@ void SetTimerOnMain(int64_t delay_ms) {
   CFRunLoopTimerSetNextFireDate(g_timer, CFAbsoluteTimeGetCurrent() + delay_ms / 1000.0);
 }
 
-// After a turn: the fallback, next to Chromium's deadline (never over it).
-void ArmFallbackOnMain(double now_ms) {
+// After a turn: the fallback, next to Chromium's deadline (never over it); from this turn's end if it serviced
+// Chromium's deadline.
+void ArmFallbackOnMain(double now_ms, bool serviced_chromium) {
   const double since_activity = now_ms - g_activity_ms.load(std::memory_order_relaxed);
   if (PumpIsBusy(since_activity, g_last_full)) {
     ++g_stats.fallback_busy;
   } else {
     ++g_stats.fallback_idle;
   }
-  g_pump_timer.ArmFallback(now_ms, since_activity, g_last_full);
+  g_pump_timer.ArmFallback(now_ms, since_activity, g_last_full, serviced_chromium);
 }
 
 }  // namespace
@@ -332,7 +333,7 @@ void PumpInstall() {
                                               DoWork(chromium ? kWakeChromiumTimer : kWakeWatchdog);
                                             });
   CFRunLoopAddTimer(g_main_loop, g_timer, kCFRunLoopCommonModes);
-  g_pump_timer.Install(g_main_loop, g_timer, PumpRestBoundMs(getenv("DEW_PUMP_BOUND_REST")));
+  g_pump_timer.InstallForPump(g_main_loop, g_timer);
 }
 
 void PumpSetRunning(bool running) {
