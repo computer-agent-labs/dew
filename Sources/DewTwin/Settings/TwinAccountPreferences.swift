@@ -489,10 +489,15 @@ final class TwinAutoSyncGrid: NSView {
       self.title.font = .systemFont(ofSize: 14, weight: .medium)
       self.title.alignment = .center
       self.title.stringValue = title
+      // `wrappingLabelWithString` makes a selectable field: a press on the words (the tile's middle, where a click lands)
+      // started a text selection that kept the mouse-up, so the tile never toggled. Today's
+      // tile is a Button: its words aren't selectable, and the whole tile takes the click (`hitTest`).
+      self.title.isSelectable = false
       addSubview(self.title)
       self.text.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .light)
       self.text.alignment = .center
       self.text.stringValue = text
+      self.text.isSelectable = false
       addSubview(self.text)
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
@@ -506,6 +511,12 @@ final class TwinAutoSyncGrid: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+
+    /// The whole tile takes the press, as today's `Button`: its labels never do.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+      // `point` is in the superview's points, as `frame`.
+      !isHidden && frame.contains(point) ? self : nil
+    }
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
