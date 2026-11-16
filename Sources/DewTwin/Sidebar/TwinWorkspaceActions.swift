@@ -374,5 +374,12 @@ final class TwinWorkspaceActions: NSView {
       guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       action?()
     }
+    /// VoiceOver's press: the click's action (today's Tidy and Clear are `Button`s with AXPress; the twin's had no action
+    /// to VoiceOver, axdump md at 16011266d).
+    override func accessibilityPerformPress() -> Bool {
+      guard isEnabled, let action else { return false }
+      action()
+      return true
+    }
   }
 }

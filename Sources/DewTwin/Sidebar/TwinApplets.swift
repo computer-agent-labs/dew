@@ -463,6 +463,13 @@ final class TwinApplets: NSView {
       press.up(self)
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }
+    /// VoiceOver's press: the click's action (today's `Button` has AXPress; the twin's box had no action to VoiceOver,
+    /// axdump md at 16011266d).
+    override func accessibilityPerformPress() -> Bool {
+      guard let action else { return false }
+      action()
+      return true
+    }
   }
 
   /// A free place (`AppletSlot`): "+", 13 pt, primary at 28 % (50 % hovered).
