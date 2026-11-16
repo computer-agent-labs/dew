@@ -821,10 +821,19 @@ extension SelfTestRunner {
     // CEF's own --disable-features stay: Dew adds its list after CEF's instead of replacing it (156 and 158 both turn off
     // LensOverlay and AutofillActorMode; on 158 a replaced list turned AperitifHelpers back on and no page loaded).
     // KillOnInvalidNavigationHeaders, which CEF also turns off, stays on in Dew (DewEngineCore.mm).
-    let features = Set(disabled.split(separator: ",").map { String($0) })
+    // Each of CEF's own entries (whatever this engine's CEF turns off) must still be on the final list.
+    func names(_ list: String) -> Set<String> {
+      Set(list.split(separator: ",").map { entry -> String in
+        var name = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.hasPrefix("*") { name.removeFirst() }
+        return String(name.prefix { $0 != ":" && $0 != "<" })
+      }.filter { !$0.isEmpty })
+    }
+    let features = names(disabled)
+    let cefOwn = names(DewEngineBootstrap.cefOwnDisabledFeatures).subtracting(["KillOnInvalidNavigationHeaders"])
     check("cef-disabled-features-kept",
-          features.isSuperset(of: ["LensOverlay", "AutofillActorMode"]) && !features.contains("KillOnInvalidNavigationHeaders"),
-          "disable-features=\(disabled)")
+          !cefOwn.isEmpty && features.isSuperset(of: cefOwn) && !features.contains("KillOnInvalidNavigationHeaders"),
+          "cef=\(DewEngineBootstrap.cefOwnDisabledFeatures) disable-features=\(disabled)")
     // Chromium never asks accounts.google.com/ListAccounts which Google accounts the cookie jar holds: the switch
     // is on its command line, and the framework has patch 0020, without which the switch does nothing.
     if !noListAccountsPatchApplied {

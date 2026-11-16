@@ -10,11 +10,13 @@
 
 namespace dew {
 
+inline bool IsFeatureListSpace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'; }
+
 inline std::string_view TrimFeatureListEntry(std::string_view s) {
-  while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) {
+  while (!s.empty() && IsFeatureListSpace(s.front())) {
     s.remove_prefix(1);
   }
-  while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) {
+  while (!s.empty() && IsFeatureListSpace(s.back())) {
     s.remove_suffix(1);
   }
   return s;
