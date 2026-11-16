@@ -568,13 +568,8 @@ final class AppState {
 
   /// `DEW_PEEK_IN_ROOT=1` (read once): Peek, the pages' questions and pop-ups (`ModalLayer`) are drawn in the root view as
   /// before, not in their own layer (`ModalLayerHost`; perf comparison). Also on
-  /// with `DEW_DROP_FRAMES_ALWAYS=1` and the switches below it. The twin carries the top change without the two
-  /// under it, so the two rungs between (`DEW_DROP_FRAMES_ALWAYS`, `DEW_RESIZE_WRITE_EVERY_EVENT`) are read here by name.
-  static let peekInRoot: Bool = {
-    let env = ProcessInfo.processInfo.environment
-    return env["DEW_PEEK_IN_ROOT"] == "1" || env["DEW_DROP_FRAMES_ALWAYS"] == "1"
-      || env["DEW_RESIZE_WRITE_EVERY_EVENT"] == "1" || rootAnimationsWhole
-  }()
+  /// with `DEW_DROP_FRAMES_ALWAYS=1` and the switches below it.
+  static let peekInRoot = ProcessInfo.processInfo.environment["DEW_PEEK_IN_ROOT"] == "1" || dropFramesAlways
 
   /// `DEW_PALETTE_WRITE_ALWAYS=1` (read once): every palette update writes its inputs and outputs as before, even when
   /// they come out the same as the current ones (`Palette.writesEqualUpdates`; perf comparison). Also on with
@@ -583,9 +578,12 @@ final class AppState {
 
   /// `DEW_DROP_FRAMES_ALWAYS=1` (read once): the workspace column's drop targets (its tiles, its "+", its visible part)
   /// follow every layout and scroll as before, not only during a drag that can use them (`SidebarUIState.dropFramesLive`;
-  /// perf comparison). Also on with `DEW_RESIZE_WRITE_EVERY_EVENT=1` and the switches below it.
-  static let dropFramesAlways = ProcessInfo.processInfo.environment["DEW_DROP_FRAMES_ALWAYS"] == "1"
-    || ProcessInfo.processInfo.environment["DEW_RESIZE_WRITE_EVERY_EVENT"] == "1" || rootAnimationsWhole
+  /// perf comparison). Also on with `DEW_RESIZE_WRITE_EVERY_EVENT=1` and the switches below it. That rung
+  /// (`DEW_RESIZE_WRITE_EVERY_EVENT`, `resizeWritesEveryEvent`) is read here by name.
+  static let dropFramesAlways: Bool = {
+    let env = ProcessInfo.processInfo.environment
+    return env["DEW_DROP_FRAMES_ALWAYS"] == "1" || env["DEW_RESIZE_WRITE_EVERY_EVENT"] == "1" || rootAnimationsWhole
+  }()
 
   /// A workspace switch showed its pages in its turn; hiding the pages left behind waits for the window's commit
   /// (`finishSwitchAfterCommit`). Every engine sync until then only shows.
