@@ -3233,25 +3233,34 @@ extension SelfTestRunner {
 }
 
 extension SelfTestRunner {
-  /// Two RTCPeerConnections, data channel only (no media, no capture): "ping" when ICE connects over the host's
-  /// (mDNS) candidates, else "timeout:<ice>/<connection>" after 6 s.
+  /// Two RTCPeerConnections, data channel only (no media, no capture): "ping" when ICE connects over 127.0.0.1, else
+  /// "timeout:<ice>/<connection>" after 6 s.
   static let dataChannelLoopbackJS = """
   (async () => {
     const a = new RTCPeerConnection(), b = new RTCPeerConnection();
     const pendingA = [], pendingB = [], errors = [];
+    // Only 127.0.0.1 is signalled (IPv4 UDP host candidates, same port; none in the descriptions): checks to the Mac's
+    // LAN address make macOS ask for Local Network access. Why this connects: Tests/Fixtures/media/rtc-loopback.js.
+    function loopbackCandidate(c) {
+      const f = c.candidate.split(' ');
+      if (f.length < 8 || f[2].toLowerCase() !== 'udp' || f[7] !== 'host' || f[4].indexOf(':') >= 0) return null;
+      f[4] = '127.0.0.1';
+      return { candidate: f.join(' '), sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex, usernameFragment: c.usernameFragment };
+    }
     function relay(peer, pending, candidate) {
-      if (!candidate) return;
+      if (!candidate || !(candidate = loopbackCandidate(candidate))) return;
       if (!peer.remoteDescription) { pending.push(candidate); return; }
       peer.addIceCandidate(candidate).catch(e => errors.push(e.name));
     }
+    const bare = d => ({ type: d.type, sdp: d.sdp.replace(/^a=(candidate|end-of-candidates).*\\r\\n/gm, '') });
     a.onicecandidate = e => relay(b, pendingB, e.candidate);
     b.onicecandidate = e => relay(a, pendingA, e.candidate);
     const got = new Promise(r => { b.ondatachannel = e => { e.channel.onmessage = m => r(m.data); }; });
     const ch = a.createDataChannel('probe');
     ch.onopen = () => ch.send('ping');
-    await a.setLocalDescription(); await b.setRemoteDescription(a.localDescription);
+    await a.setLocalDescription(); await b.setRemoteDescription(bare(a.localDescription));
     for (const candidate of pendingB.splice(0)) await b.addIceCandidate(candidate);
-    await b.setLocalDescription(); await a.setRemoteDescription(b.localDescription);
+    await b.setLocalDescription(); await a.setRemoteDescription(bare(b.localDescription));
     for (const candidate of pendingA.splice(0)) await a.addIceCandidate(candidate);
     const res = await Promise.race([got, new Promise(r => setTimeout(() => r('timeout:' + a.iceConnectionState + '/' + a.connectionState + ';iceErrors=' + errors.join(',')), 6000))]);
     a.close(); b.close();

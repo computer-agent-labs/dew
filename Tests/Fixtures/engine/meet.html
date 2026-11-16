@@ -26,8 +26,16 @@
     document.getElementById('local').srcObject = stream;
     const pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection();
     const pending1 = [], pending2 = [], iceErrors = [];
+    // Only 127.0.0.1 is signalled (IPv4 UDP host candidates, same port): checks to the Mac's LAN address make macOS
+    // ask for Local Network access. Why this connects: Tests/Fixtures/media/rtc-loopback.js (loopbackCandidate).
+    function loopbackCandidate(c) {
+      const f = c.candidate.split(' ');
+      if (f.length < 8 || f[2].toLowerCase() !== 'udp' || f[7] !== 'host' || f[4].indexOf(':') >= 0) return null;
+      f[4] = '127.0.0.1';
+      return { candidate: f.join(' '), sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex, usernameFragment: c.usernameFragment };
+    }
     function relay(peer, pending, candidate) {
-      if (!candidate) return;
+      if (!candidate || !(candidate = loopbackCandidate(candidate))) return;
       if (!peer.remoteDescription) { pending.push(candidate); return; }
       peer.addIceCandidate(candidate).catch(e => iceErrors.push(e.name));
     }
