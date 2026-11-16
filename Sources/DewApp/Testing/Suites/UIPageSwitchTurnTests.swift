@@ -6,9 +6,9 @@ import DewCore
 /// (`applyBeforeCommit`), so the page is attached, shown and synced with the engine before the window lays out and
 /// commits: one frame with the sidebar's highlight. Inputs are posted two ways: held (the up comes later, as a
 /// person's) and back to back (the up queued behind the down, as a timing tool posts them with hold 0). Keys go to Dew
-/// with the keyboard off the page, as in the sidebar. The old main-actor task (`DEW_PAGE_SWITCH_NEXT_TURN=1`, or a switch earlier on the lane's ladder) is
-/// only logged: whether its pass commits before it runs depends on the Mac (a background run: a pass
-/// later for back-to-back clicks; a test Mac in front: in time).
+/// with the keyboard off the page, as in the sidebar. The old main-actor task (`DEW_PAGE_SWITCH_NEXT_TURN=1`, or a
+/// switch earlier on the lane's ladder) is only logged: whether its pass commits before it runs depends on the Mac (a
+/// background run on the build machine: a pass later for back-to-back clicks; a test Mac in front: in time).
 extension UISuites {
   func addPageSwitchTurnTests(_ s: E2ESuite) {
     // Clicks reach an inactive app: this one runs in the background too.
@@ -80,15 +80,15 @@ extension UISuites {
       ctx.log("j walks \(walk.compactMap { id in ws.byName.first { $0.value == id }?.key })")
       try await ctx.clickRow(d, w, walk[0])
       try await ctx.waitUntil("on the first page", timeout: 5) { ctx.isDisplayed(d, w, walk[0]) }
-      // Held and back-to-back keys are checked. If a back-to-back key doesn't switch, that is logged (with how many
-      // key-downs reached the app) and the rest is skipped: posted from the app, it is the test's input, not Dew's.
-      let keyDowns = PassedCount()
+      // Held and back-to-back keys are checked. A key that doesn't switch fails the test, after a line saying how many
+      // key-downs reached the app and where the keyboard was.
+      let keyDowns = KeyDownCount()
       let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
         MainActor.assumeIsolated { keyDowns.value += 1 }
         return event
       }
       defer { if let monitor { NSEvent.removeMonitor(monitor) } }
-      keys: for backToBack in [false, true] {
+      for backToBack in [false, true] {
         let kind = backToBack ? "back to back" : "held"
         var passes: [Double] = [], toPage: [Double] = []
         for (round, key) in ["j", "j", "k", "k", "j", "k"].enumerated() {
@@ -115,16 +115,12 @@ extension UISuites {
           } else {
             await E2EInput.press(Character(key), in: w)
           }
-          if backToBack {
-            guard await ctx.poll(timeout: 3, { ctx.isDisplayed(d, w, to) }) else {
-              let responder = w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
-              ctx.log("\(label): didn't switch (not checked): \(keyDowns.value - downsBefore) key-down(s) reached the app, active \(NSApp.isActive), first responder \(responder)")
-              break keys
-            }
-          } else {
-            try await ctx.waitUntil("\(label): it shows the \(key == "j" ? "next" : "previous") page", timeout: 3) {
-              ctx.isDisplayed(d, w, to)
-            }
+          if !(await ctx.poll(timeout: 3) { ctx.isDisplayed(d, w, to) }) {
+            let responder = w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
+            ctx.log("\(label): didn't switch: \(keyDowns.value - downsBefore) key-down(s) reached the app, active \(NSApp.isActive), first responder \(responder)")
+          }
+          try await ctx.waitUntil("\(label): it shows the \(key == "j" ? "next" : "previous") page", timeout: 0.1) {
+            ctx.isDisplayed(d, w, to)
           }
           await ctx.sleep(0.1)
           recorder.stop()
@@ -138,12 +134,12 @@ extension UISuites {
       }
 
       // A quick j j (under 0.1 s apart, a held j): the last page shows, the one passed on the way is never attached.
-      let from = try ctx.unwrap(d.e2eActiveTabID(), "page shown")
-      let i = try ctx.unwrap(walk.firstIndex(of: from), "the page shown is in the list")
-      if i + 2 >= walk.count { try ctx.skip("no two pages below the one shown") }
-      let (passed, last) = (walk[i + 1], walk[i + 2])
+      try await ctx.clickRow(d, w, walk[0])
+      try await ctx.waitUntil("j j: on the first page", timeout: 5) { ctx.isDisplayed(d, w, walk[0]) }
+      let (passed, last) = (walk[1], walk[2])
       let passedBrowser = try ctx.unwrap(d.e2eBrowser(tabID: passed), "browser of the page passed")
       await ctx.sleep(0.4)
+      w.makeFirstResponder(nil)
       let passedAttached = PassedFlag()
       let watch = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue,
                                                      true, 2_000_100) { _, _ in
@@ -191,7 +187,7 @@ extension UISuites {
   var value = false
 }
 
-@MainActor private final class PassedCount {
+@MainActor private final class KeyDownCount {
   var value = 0
 }
 
