@@ -110,7 +110,7 @@ final class TwinRootView: NSView {
     TwinRootView.announceOnce()
     wantsLayer = true
     #if DEW_MAX_GLASS
-    installMaxGlassWallpaper()
+    followMaxGlassBackdrop()
     #endif
     addSubview(frameBackground)
     addSubview(incognitoOutline)
@@ -328,19 +328,35 @@ final class TwinRootView: NSView {
   /// the window opaque over it, or see-through with live glass when the desktop can't be drawn); the window's glass views
   /// hear when that changes (`TwinMaxGlass.backingDidChange`, today's `maxGlassWallpaperWindow`); and the plain backdrop
   /// (⌃⌥⌘G, `--dew-glass-backdrop=plain`) is Dew's own solid frame (`AppState.forcesSolidFrame`).
-  private func installMaxGlassWallpaper() {
+  private func followMaxGlassBackdrop() {
     guard MaxGlass.mode == .own else { return }
-    let wallpaper = MaxGlassWallpaperView(frame: bounds)
-    wallpaper.onBacked = { [weak self] _ in
-      guard let window = self?.window else { return }
-      NotificationCenter.default.post(name: TwinMaxGlass.backingDidChange, object: window)
-    }
-    addSubview(wallpaper)
-    maxGlassWallpaper = wallpaper
     // A selector observer: the notification centre drops it when the view goes.
     NotificationCenter.default.addObserver(self, selector: #selector(maxGlassBackdropChanged), name: MaxGlassBackdrop.didChange,
                                            object: nil)
     maxGlassBackdropChanged()
+  }
+
+  /// The picture's view goes in once the root is in its window, on the next turn of the main loop, under everything
+  /// (the stand-in desktops go over it). Made in `init`, it reached its window inside AppKit's `setContentView`, and its
+  /// first refresh made the window opaque with the system's window colour right there: AppKit then painted that colour
+  /// over the whole shell (every desktop-picture capture a plain white or dark-grey window;
+  /// `clearbg` and `seethrough` drew). Today's RootView makes its picture view in SwiftUI's first update, after that.
+  private var maxGlassWallpaperPending = false
+  private func installMaxGlassWallpaperSoon() {
+    guard MaxGlass.mode == .own, maxGlassWallpaper == nil, !maxGlassWallpaperPending, window != nil else { return }
+    maxGlassWallpaperPending = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.maxGlassWallpaperPending = false
+      guard self.maxGlassWallpaper == nil, self.window != nil else { return }
+      let wallpaper = MaxGlassWallpaperView(frame: self.bounds)
+      wallpaper.onBacked = { [weak self] _ in
+        guard let window = self?.window else { return }
+        NotificationCenter.default.post(name: TwinMaxGlass.backingDidChange, object: window)
+      }
+      self.addSubview(wallpaper, positioned: .below, relativeTo: nil)
+      self.maxGlassWallpaper = wallpaper
+    }
   }
 
   @objc private func maxGlassBackdropChanged() {
@@ -927,5 +943,8 @@ final class TwinRootView: NSView {
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     applyAppearance()
+    #if DEW_MAX_GLASS
+    installMaxGlassWallpaperSoon()
+    #endif
   }
 }
