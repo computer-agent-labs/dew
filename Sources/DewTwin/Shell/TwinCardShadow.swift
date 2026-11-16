@@ -70,6 +70,9 @@ final class TwinCardShadow: NSView {
   private var settleGeneration = 0
   /// How long the cards stay put before the cut is baked (a split drag's pauses, a live resize's steps keep the mask).
   private static let settleQuiet: Double = 0.2
+  /// `DEW_TWIN_SHADOW_TIMING=1`: a measuring switch. Each bake prints its main-thread time and size to
+  /// stderr as `twin.shadow.bake ms=… px=… cards=…`.
+  private static let bakeTiming = ProcessInfo.processInfo.environment["DEW_TWIN_SHADOW_TIMING"] == "1"
 
   init(style: Style = .levitation) {
     self.style = style
@@ -187,7 +190,13 @@ final class TwinCardShadow: NSView {
       return
     }
     // Every picture or none: a piece that can't be made keeps the mask on.
+    let started = Self.bakeTiming ? CACurrentMediaTime() : 0
     guard let pictures = bakedPieces(shown) else { return }
+    if Self.bakeTiming {
+      let pixels = pictures.joined().reduce(0) { $0 + $1.width * $1.height }
+      let line = String(format: "twin.shadow.bake ms=%.3f px=%d cards=%d\n", (CACurrentMediaTime() - started) * 1000, pixels, pictures.count)
+      FileHandle.standardError.write(Data(line.utf8))
+    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     for (layers, images) in zip(pieceLayers, pictures) where images.count == layers.count {
@@ -223,13 +232,95 @@ final class TwinCardShadow: NSView {
   /// One piece as its layer shows it, with the covers cut out. Its pixels: a corner's are the slice's, 1:1; an edge's are
   /// stretched along the card as the layer stretches its slice (linear, edge pixels extended), to its frame's length in
   /// whole pixels. The covers are filled in the piece's own pixels, in this view's (top-down) points.
-  private static func cut(_ slice: Slice, piece index: Int, frame: CGRect, covers: [(rect: CGRect, path: CGPath)],
-                          scale: CGFloat) -> CGImage? {
+  ///
+  /// The work is the piece's size only where it must be: a corner is copied, and an edge whose slice
+  /// is the same all along it (`Slice.uniform`, every slice the cards use) is its slice's one row or column repeated, which
+  /// is exactly what the stretch gives there; the cut is worked out only in the pixels the covers can reach. An edge that
+  /// isn't uniform is stretched pixel by pixel (`stretched`). The same bytes either way.
+  static func cut(_ slice: Slice, piece index: Int, frame: CGRect, covers: [(rect: CGRect, path: CGPath)],
+                  scale: CGFloat) -> CGImage? {
     guard frame.width > 0, frame.height > 0 else { return slice.pieces[index] }
     let source = slice.rects[index]
-    let sx = Int(source.minX), sy = Int(source.minY), sw = Int(source.width), sh = Int(source.height)
+    let sx = Int(source.minX), sy = Int(source.minY), sw = Int(source.width)
     let width = index == 4 || index == 5 ? max(1, Int((frame.width * scale).rounded())) : sw
-    let height = index == 6 || index == 7 ? max(1, Int((frame.height * scale).rounded())) : sh
+    let height = index == 6 || index == 7 ? max(1, Int((frame.height * scale).rounded())) : Int(source.height)
+    let count = width * height
+    // The covers over this piece (one pixel's antialiasing past them included).
+    let near = covers.filter { $0.rect.insetBy(dx: -1, dy: -1).intersects(frame) }
+    var cover = [UInt8](repeating: 0, count: count)
+    if !near.isEmpty {
+      let drawn = cover.withUnsafeMutableBytes { bytes -> Bool in
+        guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
+        // Rows top-down (the slice's), in this view's points: the frame's top left at the first pixel.
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: CGFloat(width) / frame.width, y: -CGFloat(height) / frame.height)
+        context.translateBy(x: -frame.minX, y: -frame.minY)
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        for item in near { context.addPath(item.path) }
+        context.fillPath(using: .evenOdd)  // as the live mask's even-odd cut
+        return true
+      }
+      guard drawn else { return nil }
+    }
+    guard slice.uniform[index] else {
+      return stretched(slice, piece: index, width: width, height: height, cover: cover)
+    }
+    // Each cover's rect in the piece's pixels, two pixels wider each way: its fill and antialiasing lie inside.
+    let toX = CGFloat(width) / frame.width, toY = CGFloat(height) / frame.height
+    let boxes = near.compactMap { item -> (x: Range<Int>, y: Range<Int>)? in
+      let x0 = max(0, Int(((item.rect.minX - frame.minX) * toX).rounded(.down)) - 2)
+      let x1 = min(width, Int(((item.rect.maxX - frame.minX) * toX).rounded(.up)) + 2)
+      let y0 = max(0, Int(((item.rect.minY - frame.minY) * toY).rounded(.down)) - 2)
+      let y1 = min(height, Int(((item.rect.maxY - frame.minY) * toY).rounded(.up)) + 2)
+      return x0 < x1 && y0 < y1 ? (x0..<x1, y0..<y1) : nil
+    }
+    let pixels = slice.pixels
+    return slice.alpha.withUnsafeBufferPointer { alpha in
+      // The slice's alpha at a piece pixel: a corner's own; an edge's row (top, bottom) or column (left, right), the same
+      // all along it, so exactly the stretch's value.
+      func base(_ x: Int, _ y: Int) -> UInt8 {
+        switch index {
+        case 4, 5: alpha[(sy + y) * pixels + sx]
+        case 6, 7: alpha[sy * pixels + sx + x]
+        default: alpha[(sy + y) * pixels + sx + x]
+        }
+      }
+      return blackImage(width: width, height: height) { rgba in
+        switch index {
+        case 4, 5:
+          for y in 0..<height {
+            let row = rgba.baseAddress! + y * width
+            row.update(repeating: Self.black(alpha[(sy + y) * pixels + sx]), count: width)
+          }
+        case 6, 7:
+          for x in 0..<width { rgba[x] = Self.black(alpha[sy * pixels + sx + x]) }
+          for y in 1..<max(1, height) { (rgba.baseAddress! + y * width).update(from: rgba.baseAddress!, count: width) }
+        default:
+          for y in 0..<height {
+            for x in 0..<width { rgba[y * width + x] = Self.black(alpha[(sy + y) * pixels + sx + x]) }
+          }
+        }
+        // The cut, as `stretched` makes it: alpha × (1 − cover), from the slice's value (two boxes may share pixels).
+        for box in boxes {
+          for y in box.y {
+            for x in box.x {
+              let i = y * width + x
+              let c = cover[i]
+              guard c != 0 else { continue }
+              rgba[i] = Self.black(UInt8(max(0, min(255, (Float(base(x, y)) * (1 - Float(c) / 255)).rounded()))))
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /// An edge whose slice changes along it, stretched pixel by pixel (the layer's linear stretch, edge pixels extended), the
+  /// covers cut out.
+  private static func stretched(_ slice: Slice, piece index: Int, width: Int, height: Int, cover: [UInt8]) -> CGImage? {
+    let source = slice.rects[index]
+    let sx = Int(source.minX), sy = Int(source.minY), sw = Int(source.width), sh = Int(source.height)
     let count = width * height
     // Output pixel `i` of `to` over `from` source pixels: the two it reads and how far between them.
     func position(_ i: Int, _ to: Int, _ from: Int) -> (Int, Int, Float) {
@@ -251,35 +342,17 @@ final class TwinCardShadow: NSView {
         alpha[y * width + x] = top + (bottom - top) * ty
       }
     }
-    // The covers over this piece (one pixel's antialiasing past them included).
-    let near = covers.filter { $0.rect.insetBy(dx: -1, dy: -1).intersects(frame) }
-    var cover = [UInt8](repeating: 0, count: count)
-    if !near.isEmpty {
-      let drawn = cover.withUnsafeMutableBytes { bytes -> Bool in
-        guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
-                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
-        // Rows top-down (the slice's), in this view's points: the frame's top left at the first pixel.
-        context.translateBy(x: 0, y: CGFloat(height))
-        context.scaleBy(x: CGFloat(width) / frame.width, y: -CGFloat(height) / frame.height)
-        context.translateBy(x: -frame.minX, y: -frame.minY)
-        context.setFillColor(CGColor(gray: 0, alpha: 1))
-        for item in near { context.addPath(item.path) }
-        context.fillPath(using: .evenOdd)  // as the live mask's even-odd cut
-        return true
+    return blackImage(width: width, height: height) { rgba in
+      for i in 0..<count {
+        rgba[i] = black(UInt8(max(0, min(255, (alpha[i] * (1 - Float(cover[i]) / 255)).rounded()))))
       }
-      guard drawn else { return nil }
     }
-    var shadow = [UInt8](repeating: 0, count: count)
-    for i in 0..<count {
-      shadow[i] = UInt8(max(0, min(255, (alpha[i] * (1 - Float(cover[i]) / 255)).rounded())))
-    }
-    return blackImage(alpha: shadow, width: width, height: height)
   }
 
   /// The eight pieces' frames around `rect`, in the order of `Slice.pieces`: corners top left, top right, bottom left,
   /// bottom right (each `cap` square, reaching `cap − reach` into the card), then the edges top, bottom, left, right
   /// (`reach` thick, outside the card, between the corners).
-  private static func pieceFrames(_ rect: CGRect, reach: CGFloat, cap: CGFloat) -> [CGRect] {
+  static func pieceFrames(_ rect: CGRect, reach: CGFloat, cap: CGFloat) -> [CGRect] {
     let outer = rect.insetBy(dx: -reach, dy: -reach)
     let between = CGSize(width: max(0, outer.width - 2 * cap), height: max(0, outer.height - 2 * cap))
     return [
@@ -364,6 +437,9 @@ final class TwinCardShadow: NSView {
     var alpha: [UInt8]
     var pixels: Int
     var rects: [CGRect]
+    /// For each piece, whether it's the same all along the card (true for the corners, which aren't stretched): an edge
+    /// whose every row (top, bottom) or column (left, right) is one value, so its stretch is that value repeated.
+    var uniform: [Bool]
   }
 
   private static var slices: [SliceKey: Slice] = [:]
@@ -436,7 +512,15 @@ final class TwinCardShadow: NSView {
     ]
     let pieces = rects.compactMap { image.cropping(to: $0) }
     guard pieces.count == rects.count else { return nil }
-    let slice = Slice(pieces: pieces, extent: extent, reach: reach, alpha: alpha, pixels: pixels, rects: rects)
+    let uniform = rects.indices.map { index -> Bool in
+      let x0 = Int(rects[index].minX), y0 = Int(rects[index].minY), w = Int(rects[index].width), h = Int(rects[index].height)
+      switch index {
+      case 4, 5: return (y0..<y0 + h).allSatisfy { y in (x0..<x0 + w).allSatisfy { alpha[y * pixels + $0] == alpha[y * pixels + x0] } }
+      case 6, 7: return (x0..<x0 + w).allSatisfy { x in (y0..<y0 + h).allSatisfy { alpha[$0 * pixels + x] == alpha[y0 * pixels + x] } }
+      default: return true
+      }
+    }
+    let slice = Slice(pieces: pieces, extent: extent, reach: reach, alpha: alpha, pixels: pixels, rects: rects, uniform: uniform)
     slices[key] = slice
     return slice
   }
@@ -445,6 +529,22 @@ final class TwinCardShadow: NSView {
   private static func blackImage(alpha: [UInt8], width: Int, height: Int) -> CGImage? {
     var rgba = [UInt8](repeating: 0, count: alpha.count * 4)
     for i in 0..<alpha.count { rgba[i * 4 + 3] = alpha[i] }
+    return rgba.withUnsafeMutableBytes { bytes in
+      guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+      return context.makeImage()
+    }
+  }
+
+  /// A pixel of `blackImage`'s bytes as one word: premultiplied black, `alpha` in its alpha byte (the fourth).
+  private static func black(_ alpha: UInt8) -> UInt32 { (UInt32(alpha) << 24).littleEndian }
+
+  /// `blackImage`'s picture from its pixels as words (`black`), filled in place: the same bytes, made without the alpha
+  /// plane and its pass.
+  private static func blackImage(width: Int, height: Int, fill: (UnsafeMutableBufferPointer<UInt32>) -> Void) -> CGImage? {
+    var rgba = [UInt32](repeating: 0, count: width * height)
+    rgba.withUnsafeMutableBufferPointer { fill($0) }
     return rgba.withUnsafeMutableBytes { bytes in
       guard let space = CGColorSpace(name: CGColorSpace.sRGB),
             let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
