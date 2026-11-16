@@ -7,8 +7,8 @@ import DewCore
 /// (with a hole for a shown sidebar when a page asks a question), a click there answers no / closes / asks to close a
 /// pop-up (`backdropTapped`), then the modal's card.
 ///
-/// Built so far: Peek, pop-ups (`TwinPopupStack`), the page questions on today's card (`TwinPrompts`). Not built yet:
-/// Peek's find bar, the rest of the page questions (a placeholder says so; `TwinStub`).
+/// Built so far: Peek (and its find bar, `TwinFindBar`), pop-ups (`TwinPopupStack`), the page questions on today's card
+/// (`TwinPrompts`). Not built yet: the rest of the page questions (a placeholder says so; `TwinStub`).
 ///
 /// A change in a modal lays out only this layer, never the root (as today's `ModalLayerHost`): the root makes a
 /// `ModalLayerHostingView` (below). With `AppState.peekInRoot` (`DEW_PEEK_IN_ROOT=1` and the ladder) it makes this class
@@ -522,6 +522,9 @@ final class TwinPeek: NSView {
       TwinLayerMotion.set(bar, frame: above, animation: motion)
       DispatchQueue.main.asyncAfter(deadline: .now() + (motion?.duration ?? 0)) { bar.removeFromSuperview() }
     }
+    // With `AppState.peekInRoot` the bar's slide also lays out the root, as today's find bar drawn in the root re-renders
+    // it on ⌘F (the arm is the faithful "before"); in its own layer it lays out nothing (a Core Animation slide).
+    if let layer = superview as? TwinShellModalLayer, layer.asksForLayout != nil { layer.askLayout() }
   }
 
   func place(_ frames: (card: CGRect, buttons: CGRect), cornerRadius: CGFloat) {
