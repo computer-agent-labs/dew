@@ -31,6 +31,10 @@ final class TwinRootView: NSView {
   private let sideCard: TwinPageCard
   private let sidePanel: TwinPanelGlass
   private let sideViews: TwinSideViews
+  /// The side panel closing on a motion (`fadeOutSidePanel`): its glass and side view fade where they were, and hide
+  /// only once the fade ends. `sidePanelFade` counts the fades, so one a show cut short hides nothing.
+  private var sidePanelLeaving = false
+  private var sidePanelFade = 0
   /// Hover mode: where a dragged main page opens the split screen.
   private let splitDropTarget: TwinSplitDropTarget
   private let splitHandle: TwinSplitHandle
@@ -249,6 +253,30 @@ final class TwinRootView: NSView {
     TwinLayerMotion.set(layer, "opacity", to: 1, animation: motion)
   }
 
+  /// SidePaneCard's default removal (`.opacity`) on the close's curve (fastSnap): the panel's glass and side view fade
+  /// where they were, then hide. The chat's field keeps the keyboard until then, as today's does until its card is gone
+  /// (`DewAgentChatTextView.dismantleNSView`), so the close's focus pass (`AppState.focusDisplayedPage`, ~150 ms on) finds it
+  /// there and leaves the page alone, and the window holds the keyboard after. Hidden at once, the field let go first
+  /// and the pass gave the page the keyboard: a guide's Esc then went to the page. With no motion, hidden at once, as
+  /// today's.
+  private func fadeOutSidePanel(motion: Animation) {
+    sidePanelLeaving = true
+    sidePanelFade &+= 1
+    let fade = sidePanelFade
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.sidePanelLeaving, self.sidePanelFade == fade else { return }
+        self.sidePanelLeaving = false
+        self.sidePanel.isHidden = true
+        self.sideViews.isHidden = true
+        for view in [self.sidePanel, self.sideViews] { view.layer.map { TwinLayerMotion.set($0, "opacity", to: 1, animation: nil) } }
+      }
+    }
+    for view in [sidePanel, sideViews] { view.layer.map { TwinLayerMotion.set($0, "opacity", to: 0, animation: motion) } }
+    CATransaction.commit()
+  }
+
   /// With `DEW_LAUNCH_MARKS=1`, the first layout of the window says what it spent on each part (launch runs: the
   /// twin's ~1.3 s before its first window).
   private var timedFirstLayout = false
@@ -367,7 +395,12 @@ final class TwinRootView: NSView {
       // change's curve (it was shown at once: the first frame of a side panel or split opening already showed half the
       // move, the 120 Hz check).
       let cardComes = sideShowsPage && sideCard.isHidden
-      let panelComes = !sideShowsPage && sidePanel.isHidden
+      // Back while it was fading out: it fades in again.
+      let panelComes = !sideShowsPage && (sidePanel.isHidden || sidePanelLeaving)
+      if sidePanelLeaving {
+        sidePanelLeaving = false
+        for view in [sidePanel, sideViews] { view.layer.map { TwinLayerMotion.stop($0, "opacity") } }
+      }
       sideCard.isHidden = !sideShowsPage
       sidePanel.isHidden = sideShowsPage
       sideViews.isHidden = sideShowsPage
@@ -388,8 +421,13 @@ final class TwinRootView: NSView {
       }
     } else {
       sideCard.isHidden = true
-      sidePanel.isHidden = true
-      sideViews.isHidden = true
+      if geo.sideCard == nil, !sidePanel.isHidden, !sidePanelLeaving, let motion {
+        fadeOutSidePanel(motion: motion)
+      } else if !sidePanelLeaving || geo.sideCard != nil {
+        sidePanelLeaving = false
+        sidePanel.isHidden = true
+        sideViews.isHidden = true
+      }
     }
     // SidePaneCard's hover mode: the drop target over the side card's place, fading in and out.
     step("splitDropTarget") { splitDropTarget.show(state.showHover ? geo.sideCard : nil, cornerRadius: geo.cornerRadius) }
