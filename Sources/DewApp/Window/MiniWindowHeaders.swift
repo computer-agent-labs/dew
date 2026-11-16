@@ -262,6 +262,7 @@ private struct MiniWindowTrafficLightButton: View {
       if let action {
         Button(action: action) { light }
           .buttonStyle(.dewPlain)
+          // Pointer action: none — the hover look
           .onHover { hovered = $0 }
           .accessibilityLabel(label ?? "")
       } else {

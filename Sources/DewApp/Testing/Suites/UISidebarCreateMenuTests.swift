@@ -16,7 +16,8 @@ extension UISuites {
       _ = try await ctx.workspace(d, "Create menu", tree: [("c1", [])])
       try await ctx.env.ensureForeground(w)
       await ctx.sleep(0.4)
-      ctx.expect(!WorkspaceRowSlots.plan(app, width: app.workspaceRow.rowFrame.width).order.contains(.create), "no \"+\" in the row")
+      ctx.expectEqual(WorkspaceRowSlots.plan(app, width: app.workspaceRow.rowFrame.width).order, WorkspaceRowSlots.regular(app).map(\.id),
+                      "the row holds only the workspaces (no \"+\")")
       let plus = try await ctx.visibleControl("sidebar.create", in: w, "the sidebar's corner +")
       let allWorkspaces = try await ctx.visibleControl("sidebar.allWorkspaces", in: w, "All workspaces")
       ctx.expect(plus.minX > allWorkspaces.maxX && abs(plus.midY - allWorkspaces.midY) < 1, "in the bottom-right corner, level with All workspaces")
@@ -186,7 +187,7 @@ extension UISuites {
       let t = try await ctx.workspace(d, "Create windows", tree: [("w1", [])])
       let mine = try ctx.unwrap(first.library.workspaces.first { $0.id.uuidString == t.ws }, "the first window's workspace")
       // A workspace of its own for the second window, as File › New Window makes one when every one is shown.
-      let other = first.actions.createWorkspace(title: "", icon: "", goTo: false, editTitle: false)
+      let other = first.actions.createUntitledWorkspace(goTo: false, editTitle: false)
       ctx.onCleanup { first.actions.deleteWorkspace(other, undoable: false, userInitiated: false) }
       let second = windows.openWindow(showing: other, frame: nil)
       second.newPage(inSide: false)

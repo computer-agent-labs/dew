@@ -661,14 +661,22 @@ public final class BrowserActions {
   /// done since, as Reopen closed page (⇧⌘T) does for the last one, not opened as a new page in the workspace in front.
   /// A subpage that went with its page comes back with it. False, with nothing done or said, when it can't come back
   /// this way: closed without an Undo, or kept on its side of the private boundary (its address opens as a new page).
+  /// `show: false` leaves the window as it is (Dew Agent's Undo for a close it made: Dew Agent never switches the person's window).
   @discardableResult
-  public func restoreClosedPage(_ tab: BrowserTab) -> Bool {
+  public func restoreClosedPage(_ tab: BrowserTab, show: Bool = true) -> Bool {
     guard tab.liveState.pendingDeletion, let restore = closedPageRestores[tab.id], restore.allowed() else { return false }
     restore.prepare?()
     restore.undo()
     guard !tab.liveState.pendingDeletion, tab.workspace != nil else { return false }
-    goToTab(tab)
+    if show { goToTab(tab) }
     return true
+  }
+
+  /// A recently closed page, by id, back where it was without showing it (`restoreClosedPage`): Dew Agent's Undo for one
+  /// close brings back that page and its subpages, not the person's last close.
+  public func restoreClosedPage(_ id: UUID) -> Bool {
+    guard let tab = recentlyClosed.first(where: { $0.id == id }) else { return false }
+    return restoreClosedPage(tab, show: false)
   }
 
   /// What a close's Undo batch puts back before these pages comes back before one of them picked from Recent Pages
