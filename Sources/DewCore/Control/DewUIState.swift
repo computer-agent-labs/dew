@@ -144,8 +144,13 @@ public struct DewUIState: Codable, Equatable, Sendable {
     public var secure: Bool
     /// The view's class, for what the kinds above don't name.
     public var view: String?
-    public init(kind: String, area: String, label: String? = nil, value: String? = nil, secure: Bool = false, view: String? = nil) {
+    /// For a page: whether one of its text fields (an input, a text area, editable text) has the keyboard, as the engine
+    /// reports it. Nothing of the page is read for it. Nil for anything but a page.
+    public var editable: Bool?
+    public init(kind: String, area: String, label: String? = nil, value: String? = nil, secure: Bool = false, view: String? = nil,
+                editable: Bool? = nil) {
       self.kind = kind; self.area = area; self.label = label; self.value = value; self.secure = secure; self.view = view
+      self.editable = editable
     }
   }
 
@@ -337,7 +342,10 @@ public struct DewUIState: Codable, Equatable, Sendable {
     var focusText = focus.kind
     if let label = focus.label, !label.isEmpty { focusText += " \"\(label)\"" }
     if focus.secure { focusText += " (secure: its text isn't shown)" } else if let value = focus.value { focusText += " = \"\(value)\"" }
-    if focus.kind == "page" { focusText += " (\(focus.area))" } else if let view = focus.view, focus.kind == "other" { focusText += " (\(view))" }
+    if focus.kind == "page" {
+      focusText += " (\(focus.area))"
+      if focus.editable == true { focusText += ", in a text field" }
+    } else if let view = focus.view, focus.kind == "other" { focusText += " (\(view))" }
     add("focus", focusText)
     if let layout {
       func frame(_ r: Rect) -> String { "\(Int(r.x)),\(Int(r.y)) \(Int(r.width))×\(Int(r.height))" }

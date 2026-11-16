@@ -451,4 +451,19 @@ final class DewLogsTests: XCTestCase {
     let spinner = DewUIState.Layout.modalCard(for: .spinner(.syncing), windowSize: size, topBarBottom: 48)
     XCTAssertEqual(spinner, DewUIState.ModalCard(y: 0))
   }
+
+  /// A page's text field having the keyboard shows without reading the page (the engine reports it).
+  func testPageFocusSaysWhenATextFieldHasIt() {
+    let inField = DewUIState(appActive: true, windows: [], scale: 2, sidebar: "hidden",
+                             focus: DewUIState.Focus(kind: "page", area: "primary", editable: true))
+    XCTAssertTrue(inField.text.contains("focus       page (primary), in a text field"), inField.text)
+    XCTAssertTrue(inField.json.contains("\"editable\" : true"), inField.json)
+    let onBody = DewUIState(appActive: true, windows: [], scale: 2, sidebar: "hidden",
+                            focus: DewUIState.Focus(kind: "page", area: "primary", editable: false))
+    XCTAssertTrue(onBody.text.contains("focus       page (primary)"), onBody.text)
+    XCTAssertFalse(onBody.text.contains("text field"), onBody.text)
+    XCTAssertTrue(onBody.json.contains("\"editable\" : false"), onBody.json)
+    let field = DewUIState(appActive: true, windows: [], scale: 2, sidebar: "hidden", focus: DewUIState.Focus(kind: "field", area: "app"))
+    XCTAssertFalse(field.json.contains("\"editable\""), "only a page says it")
+  }
 }
