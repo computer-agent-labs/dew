@@ -46,8 +46,8 @@ final class LinkClickModifiers {
   private static func landed(_ down: (window: NSWindow?, location: NSPoint, time: TimeInterval), on view: NSView) -> Bool {
     guard let window = down.window, window === view.window, !view.isHiddenOrHasHiddenAncestor,
           view.bounds.contains(view.convert(down.location, from: nil)), let content = window.contentView else { return false }
-    let point = content.superview.map { $0.convert(down.location, from: nil) } ?? down.location
-    guard let hit = content.hitTest(point) else { return false }
+    // From the frame view, as the click went: the toast layer sits beside the content view there (`ToastLayerAnchor`).
+    guard let hit = (content.superview ?? content).hitTest(down.location) else { return false }
     return hit === view || hit.isDescendant(of: view)
   }
 
