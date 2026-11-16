@@ -362,7 +362,7 @@ final class TwinToolTip: NSResponder {
       // layer too (`TwinToolTipState.fadeOut`).
       if animates { Self.fadeIn(bubble) }
       TwinToolTipState.flushFading()
-      parent.addChildWindow(window, ordered: .above)
+      parent.addChildPanel(window, ordered: .above)
       self.window = window
       state.closeNow = { [weak self] in self?.close(animated: false) }
       state.presented = true
@@ -576,6 +576,10 @@ final class TwinToolTipWindow: NSPanel {
 @MainActor
 final class TwinToolTipBubble: NSView {
   private var glass: NSView?
+  #if DEW_MAX_GLASS
+  /// Apple's thin edge line over the glass's fill (`maxGlassRim`, the small glass); the max glass twin only.
+  private var rim: MaxGlassRimView?
+  #endif
   private let fill = TwinStillLayer()
   private let hairline = TwinStillShapeLayer()
   private let emboss = TwinEmboss()
@@ -684,9 +688,19 @@ final class TwinToolTipBubble: NSView {
       fillView.alphaValue = palette?.incognito == true ? InkGlass.glassFillOpacity : Palette.glassFillOpacity(dark: dark)
       fill.removeFromSuperlayer()
       hairline.removeFromSuperlayer()
+      #if DEW_MAX_GLASS
+      let rimView = rim ?? MaxGlassRimView()
+      if rim == nil { addSubview(rimView, positioned: .above, relativeTo: glassView); rim = rimView }
+      rimView.frame = bubble
+      rimView.shape = { TwinShapes.continuous($0, radius: radius) }
+      #endif
     } else {
       glass?.removeFromSuperview()
       glass = nil
+      #if DEW_MAX_GLASS
+      rim?.removeFromSuperview()
+      rim = nil
+      #endif
       fill.frame = bubble
       fill.cornerRadius = radius
       fill.cornerCurve = .continuous

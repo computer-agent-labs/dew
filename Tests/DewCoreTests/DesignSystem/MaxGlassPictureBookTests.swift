@@ -152,6 +152,26 @@ final class MaxGlassPictureBookTests: XCTestCase {
     XCTAssertEqual(b.count, 3)
   }
 
+  /// Pictures glazed ahead for other Spaces are stored but never pinned: past the cap they go least recently used first,
+  /// while the pair a window shows stays.
+  func testPicturesGlazedAheadObeyTheCap() {
+    var b = book(cap: 3)
+    b.want("show", by: "window")
+    for key in ["show", "show'"] { XCTAssertTrue(b.begin(key)); XCTAssertTrue(b.land(key, 0)) }
+    for (i, key) in ["a", "b", "c"].enumerated() {
+      b.want(key, by: "space \(key)", ahead: true)
+      XCTAssertTrue(b.begin(key))
+      XCTAssertTrue(b.land(key, i + 1), "a desktop wanted ahead is stored")
+    }
+    XCTAssertEqual(b.count, 3, "the cap holds: glazed-ahead pictures aren't pinned")
+    XCTAssertTrue(b.contains("show") && b.contains("show'"), "the pair a window shows is never evicted")
+    XCTAssertTrue(b.contains("c"), "the newest glazed ahead stays")
+    XCTAssertFalse(b.kept.contains("c"))
+    // Wanted for real (the window moved there): pinned from then on.
+    b.want("c", by: "space c")
+    XCTAssertTrue(b.kept.contains("c"))
+  }
+
   /// The glaze runs on background threads at once (the reused per-colour-space context is shared) and gives the
   /// picture back at its size.
   func testGlazeOffTheMainThreadInParallel() throws {

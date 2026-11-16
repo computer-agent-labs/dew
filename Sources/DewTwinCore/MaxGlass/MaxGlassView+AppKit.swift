@@ -43,8 +43,9 @@ public enum MaxGlassOutline {
 /// With Reduce Transparency on it draws no backdrop: the fills over it go opaque-looking on their own, as with the
 /// system's glass (`MaxGlassRecipe.reducedFill`).
 ///
-/// Like Apple's, it changes colour when its window stops being key (`MaxGlassKeyLook`): the filter chain is set again
-/// then, and only then (no per-frame cost).
+/// Like Apple's, it changes colour when its window stops being key (`MaxGlassKeyLook`; a child panel's glass follows its
+/// owner window): the filter chain is set again then, and only then (no per-frame cost). Apple's thin edge line on the
+/// small glass is drawn over the fill, by the surface (`MaxGlassRimOverlay`; the twin: `MaxGlassRimView`), not here.
 public final class MaxGlassView: NSView {
   /// SwiftUI hands the outline over on every update (each frame of a sidebar slide, for every tile): lay out again only
   /// when the cut really changed, so a glass that just moves costs no layer work.
@@ -55,7 +56,11 @@ public final class MaxGlassView: NSView {
   private var laidOutSize: CGSize?
   public var dark = false { didSet { if dark != oldValue { applyRecipe() } } }
   /// The window's key look (`MaxGlassKeyLook`).
-  private var keyLook = true { didSet { if keyLook != oldValue { applyRecipe() } } }
+  private(set) var keyLook = true { didSet { if keyLook != oldValue { applyRecipe() } } }
+  /// A child panel's top-level window, watched for its key and main changes (nil in a main window: its own are watched).
+  private(set) weak var watchedOwner: NSWindow?
+  /// The owner's observers, by token: removed when the owner changes, the view leaves its window, or the view goes.
+  let ownerObservers = MaxGlassObservers()
   /// Parked off the window (`maxGlassParked`): the backdrop goes off half a second later, once any slide out has surely
   /// ended, and back on at once when it's unparked (the same update that starts the slide in).
   public var parked = false {
@@ -84,6 +89,10 @@ public final class MaxGlassView: NSView {
 
   private let root = CALayer()
   private let backdrop: CALayer = MaxGlassRecipe.makeBackdrop()
+  /// The spatial trial's wide blur (`--dew-glass-test=spatial`, `MaxGlassSpatial.live`): a second backdrop in
+  /// `backdrop`'s group (one capture, shared), above it at the tail's weight; nil without the switch (the default).
+  /// Shown only with the key look while colour set `c3` shows.
+  private let tail: CALayer? = MaxGlassSpatial.liveTrial ? MaxGlassRecipe.makeBackdrop() : nil
   /// The light glass's milky veil over the blur (Apple's face fill colour), clear in dark glass; with Reduce
   /// Transparency, the solid stand-in for the whole glass.
   private let tone = CALayer()
@@ -97,6 +106,10 @@ public final class MaxGlassView: NSView {
     wantsLayer = true
     root.isGeometryFlipped = true   // the view is flipped; a hosted layer isn't by itself (the mask's path is top-left)
     root.addSublayer(backdrop)
+    if let tail {
+      tail.setValue(backdrop.value(forKey: "groupName"), forKey: "groupName")
+      root.addSublayer(tail)
+    }
     root.addSublayer(tone)
     applyRecipe()
     // A selector observer: the notification centre drops it when the view goes.
@@ -105,11 +118,35 @@ public final class MaxGlassView: NSView {
     for name in MaxGlassKeyLook.appNotifications {
       NotificationCenter.default.addObserver(self, selector: #selector(keyStateChanged), name: name, object: nil)
     }
+    // ⌃⌥⌘C (`MaxGlassColourSet`): the chain again in the new colour set, once.
+    NotificationCenter.default.addObserver(self, selector: #selector(colourSetChanged), name: MaxGlassColourSet.didChange,
+                                           object: nil)
   }
 
   @available(*, unavailable) public required init?(coder: NSCoder) { fatalError() }
 
-  @objc private func keyStateChanged() { keyLook = MaxGlassKeyLook.of(window) }
+  @objc private func keyStateChanged() {
+    watchOwner()
+    keyLook = MaxGlassKeyLook.of(window)
+  }
+
+  /// Watches a child panel's owner for key and main changes; a no-op while it's the same one.
+  private func watchOwner() {
+    let top: NSWindow? = window.map { MaxGlassKeyLook.owner(of: $0) }
+    let owner: NSWindow? = top === window ? nil : top
+    guard owner !== watchedOwner else { return }
+    watchedOwner = owner
+    // By token, so the window's own observers (the same names, `object:` the window) are never touched.
+    ownerObservers.replace(with: owner.map { owner in
+      MaxGlassKeyLook.windowNotifications.map { name in
+        NotificationCenter.default.addObserver(forName: name, object: owner, queue: nil) { [weak self] _ in
+          MainActor.assumeIsolated { self?.keyStateChanged() }
+        }
+      }
+    } ?? [])
+  }
+
+  @objc private func colourSetChanged() { applyRecipe() }
 
   @objc private func displayOptionsChanged() {
     reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
@@ -124,7 +161,9 @@ public final class MaxGlassView: NSView {
   public override func viewWillMove(toWindow newWindow: NSWindow?) {
     super.viewWillMove(toWindow: newWindow)
     if let window {
-      for name in MaxGlassKeyLook.windowNotifications { NotificationCenter.default.removeObserver(self, name: name, object: window) }
+      for name in MaxGlassKeyLook.windowNotifications + MaxGlassKeyLook.orderNotifications {
+        NotificationCenter.default.removeObserver(self, name: name, object: window)
+      }
     }
   }
 
@@ -132,7 +171,7 @@ public final class MaxGlassView: NSView {
     super.viewDidMoveToWindow()
     matchWindowOpacity()
     if let window {
-      for name in MaxGlassKeyLook.windowNotifications {
+      for name in MaxGlassKeyLook.windowNotifications + MaxGlassKeyLook.orderNotifications {
         NotificationCenter.default.addObserver(self, selector: #selector(keyStateChanged), name: name, object: window)
       }
     }
@@ -144,7 +183,10 @@ public final class MaxGlassView: NSView {
   public func matchWindowOpacity() {
     guard let window, MaxGlassRecipe.isSupported else { return }
     let aware = !window.isOpaque
-    if (backdrop.value(forKey: "windowServerAware") as? Bool) != aware { backdrop.setValue(aware, forKey: "windowServerAware") }
+    for layer in [backdrop] + [tail].compactMap({ $0 })
+    where (layer.value(forKey: "windowServerAware") as? Bool) != aware {
+      layer.setValue(aware, forKey: "windowServerAware")
+    }
   }
 
   public override func layout() {
@@ -158,6 +200,7 @@ public final class MaxGlassView: NSView {
     defer { CATransaction.commit() }
     let bounds = self.bounds
     backdrop.frame = bounds
+    tail?.frame = bounds
     tone.frame = bounds
     switch outline {
     case let .rect(radius, continuous): cut(radius: radius, curve: continuous ? .continuous : .circular)
@@ -177,7 +220,9 @@ public final class MaxGlassView: NSView {
   /// The backdrop on unless Reduce Transparency is on, the glass has no size or it's parked off the window.
   private func updateEnabled(transaction: Bool = true) {
     if transaction { CATransaction.begin(); CATransaction.setDisableActions(true) }
-    MaxGlassRecipe.setEnabled(backdrop, !reduceTransparency && !backdropOff && bounds.width >= 1 && bounds.height >= 1)
+    let on = !reduceTransparency && !backdropOff && bounds.width >= 1 && bounds.height >= 1
+    MaxGlassRecipe.setEnabled(backdrop, on)
+    if let tail { MaxGlassRecipe.setEnabled(tail, on && !tail.isHidden) }
     if transaction { CATransaction.commit() }
   }
 
@@ -189,9 +234,21 @@ public final class MaxGlassView: NSView {
   }
 
   private func applyRecipe() {
-    MaxGlassRecipe.apply(to: backdrop, tone: tone, dark: dark, key: keyLook, reduceTransparency: reduceTransparency)
+    MaxGlassRecipe.apply(to: backdrop, tail: tail, tone: tone, dark: dark, key: keyLook, reduceTransparency: reduceTransparency)
     cutChanged = true   // the backdrop's on/off follows Reduce Transparency, set in layout
     needsLayout = true
   }
+}
+
+/// Block observers held by token: removed when replaced, or when the holder (and so this) goes.
+final class MaxGlassObservers {
+  private(set) var tokens: [NSObjectProtocol] = []
+
+  func replace(with new: [NSObjectProtocol]) {
+    for token in tokens { NotificationCenter.default.removeObserver(token) }
+    tokens = new
+  }
+
+  deinit { for token in tokens { NotificationCenter.default.removeObserver(token) } }
 }
 #endif

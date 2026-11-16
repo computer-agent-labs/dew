@@ -22,6 +22,9 @@ import Observation
 /// - `--dew-glass-fill=<α>` or `=<dark>,<light>`: how much of the theme's frame colour fills the frame's glass, for every
 ///   style alike (Apple's, live and desktop picture), in place of Dew's 85 % dark / 65 % light (`Palette.glassFillOpacity`),
 ///   so a compare is glass against glass at one fill. Incognito keeps its Ink fill.
+/// - `--dew-glass-colour=c3|c2|c1|old`: the colour constants the glass starts with (`MaxGlassColour.Constants`;
+///   default `c3` (`c2` plus the desktop picture's two blurs); `old` also by `--dew-glass-test=oldcolour`). ⌃⌥⌘C
+///   cycles them while Dew runs (`MaxGlassColourSet`), so they can be compared by eye in one copy.
 /// Each is also read from the environment (`DEW_GLASS=system`, `DEW_GLASS_SCALE`, `DEW_GLASS_AREA`, `DEW_GLASS_FILTER`;
 /// `open --env`), as the measuring rig sets its switches; a launch argument wins over the environment.
 public enum MaxGlass {
@@ -72,6 +75,9 @@ public enum MaxGlass {
   public static let fill: Fill? = fillAsked.flatMap(Fill.parse)
   private static let fillAsked: String? = value("--dew-glass-fill=")
 
+  /// `--dew-glass-colour=` (`DEW_GLASS_COLOUR`), as given (`MaxGlassColour.launchConstants` reads it).
+  static let colourAsked: String? = value("--dew-glass-colour=")
+
   private static let requestedMode: Mode = value("--dew-glass=").flatMap(Mode.init(rawValue:)) ?? .own
 
   /// The AppKit blur materials (`MaxGlassMaterial`) are ours in the `own` arm (unless it shows Apple's glass now: a
@@ -84,7 +90,7 @@ public enum MaxGlass {
   @MainActor public static var arm: String {
     let glass = mode == requestedMode ? mode.rawValue : "\(mode.rawValue)(unsupported)"
     return "DewMaxGlass=1 glass=\(glass) scale=\(scale) filter=\(filter.rawValue)" + backdropLabel
-      + fillLabel + (glowAlways ? " glowAlways=1" : "") + (strict ? " strict=1" : "")
+      + fillLabel + colourLabel + (glowAlways ? " glowAlways=1" : "") + (strict ? " strict=1" : "")
       + (tests.isEmpty ? "" : " test=" + tests.sorted().joined(separator: ","))
   }
 
@@ -92,6 +98,12 @@ public enum MaxGlass {
   private static var fillLabel: String {
     if let fill { return " fill=\(fill.dark),\(fill.light)" }
     return fillAsked.map { " fill=\"\($0)\"(ignored)" } ?? ""
+  }
+
+  /// The colour part of `arm`: `colour=<set showing now>`, and the value given when it doesn't parse.
+  private static var colourLabel: String {
+    let ignored = colourAsked.flatMap { MaxGlassColour.Constants.parse($0) == nil ? "(\"\($0)\" ignored)" : nil } ?? ""
+    return " colour=\(MaxGlassColour.constants.rawValue)" + ignored
   }
 
   /// The backdrop part of `arm`: the one asked for and the main screen's desktop (each window then logs what it shows,
@@ -131,6 +143,9 @@ public enum MaxGlass {
   /// - `panelclear`: the system's window colour kept, cleared just before a command panel closes and back 0.6 s later;
   /// - `liveframe`: the desktop picture and the opaque window kept, but the frame's and sidebar's glass drawn live (as in
   ///   the real-glass arm), so the shell's view tree is the same as there.
+  /// - `dumplaid`: every desktop laid out (before blur and colour) saved next to the proof file (`MaxGlassWallpaper`);
+  /// - `allspaces`: main windows show on every Space (they follow a Space switch, as a window carried along does);
+  /// - `noprewarm`: other Spaces' desktops aren't glazed ahead (`MaxGlassWallpaperView.prewarmSpaces`; the A/B).
   /// Never set in normal use; the arm line names them.
   public static let tests: Set<String> = Set((value("--dew-glass-test=") ?? "").split(separator: ",").map(String.init))
 
@@ -169,26 +184,6 @@ public final class MaxGlassBackdrop {
 
   public private(set) var backdrop: MaxGlass.Backdrop = MaxGlass.initialBackdrop
 
-  /// Measured on a test Mac, a moving page, whole-Mac W (Apple's glass: 9.89).
-  public static func watts(_ backdrop: MaxGlass.Backdrop) -> String {
-    switch backdrop {
-    case .apple: "9.9 W"
-    case .wallpaper: "6.3 W"
-    case .live: "8.8 W"
-    case .plain: "about 5.8 W"
-    }
-  }
-
-  /// What each is known to do for speed so far (speed here: smoothness, reactiveness, page speed, loading); only what
-  /// was measured. The wallpaper's is the window worker's opaque-over-a-blurred-picture build.
-  public static func speed(_ backdrop: MaxGlass.Backdrop) -> String {
-    switch backdrop {
-    case .apple: "Apple's glass, as in the release"
-    case .wallpaper: "Speedometer +1.9 (opaque test build)"
-    case .live, .plain: "speed not measured yet"
-    }
-  }
-
   /// What ⌃⌥⌘G steps through: Apple's glass, then ours (the plain frame is a fallback, by launch argument only).
   public static let cycle: [MaxGlass.Backdrop] = [.apple, .wallpaper, .live]
 
@@ -197,6 +192,82 @@ public final class MaxGlassBackdrop {
     backdrop = cycle[((cycle.firstIndex(of: backdrop) ?? -1) + 1) % cycle.count]
     MaxGlass.log("backdrop switched to \(backdrop.rawValue)")
     NotificationCenter.default.post(name: Self.didChange, object: nil)
+  }
+}
+
+/// The ⌃⌥⌘G toast, in plain words: the title says what the window shows, the line under it where the picture is drawn
+/// from (or, after a fall back, why) and the style's speed. Two lines (the title is one line in the toast).
+public enum MaxGlassToast {
+  /// Speedometer 3.1, M2, page scripts off (provisional): what each style scored. The bare engine: 48.4.
+  public static func speedometer(_ backdrop: MaxGlass.Backdrop) -> Double? {
+    switch backdrop {
+    case .wallpaper: 48.2
+    case .live: 47.2
+    case .apple: 46.4
+    case .plain: nil
+    }
+  }
+
+  /// `shows`: what the active window draws (`MaxGlassWallpaperView.Shown.shows`: `wallpaper`, `live`, `apple`, `plain`,
+  /// `solid`); `asked`: the style chosen; `brief`: the window's `Shown.brief` (the desktop's name, or why it can't be
+  /// drawn).
+  public static func text(shows: String, asked: MaxGlass.Backdrop, brief: String) -> (title: String, detail: String) {
+    func speed(_ backdrop: MaxGlass.Backdrop) -> String {
+      guard let score = speedometer(backdrop) else { return "" }
+      let apple = speedometer(.apple)!
+      return backdrop == .apple ? String(format: "Speedometer %.1f", score)
+        : String(format: "Speedometer %.1f (Apple's %.1f)", score, apple)
+    }
+    func line(_ parts: String...) -> String { parts.filter { !$0.isEmpty }.joined(separator: " · ") }
+    switch shows {
+    case "wallpaper":
+      return ("Glass: desktop picture (fastest)", line(brief.isEmpty ? "" : "Drawn from \(brief)", speed(.wallpaper)))
+    case "apple":
+      return ("Glass: Apple's", line("As in the release", speed(.apple)))
+    case "plain":
+      return ("Glass: plain frame", "No glass: Dew's own frame colour")
+    case "solid":
+      return ("Glass: solid", "Because Reduce Transparency is on")
+    default:
+      if asked == .wallpaper {
+        // The desktop picture was chosen and can't be drawn: say so, and why.
+        let why = brief.isEmpty ? "the desktop can't be drawn as a picture" : brief
+        return ("Glass: live, not the desktop picture", "Because \(why)")
+      }
+      return ("Glass: live", line("Shows windows behind", speed(.live)))
+    }
+  }
+}
+
+/// The colour constants showing now, switchable while the twin runs (⌃⌥⌘C, `next()`): c3 → c2 → c1 → old → c3
+/// (`MaxGlassColour.Constants`). Every live glass re-applies its chain (`MaxGlassView`) and every desktop picture is
+/// glazed again off the main thread in the new set (`MaxGlassWallpaper`: the window keeps its picture until the new one
+/// lands, and the laid-out desktop is reused; c3 ↔ c2 reuses the non-key picture, `Key.drawn`). Nothing runs per frame.
+@MainActor
+public enum MaxGlassColourSet {
+  public static let didChange = Notification.Name("MaxGlassColourSetDidChange")
+
+  /// `c3`, `c2`, `c1` or `old`.
+  public static var code: String { MaxGlassColour.constants.rawValue }
+  /// "1 new", "2 flat fit", "3 first fit" or "4 old"; c3 where main window `window` (the active one) doesn't
+  /// show the desktop picture: "1 new: same as 2 in this style". What it shows is its proof line's (a desktop that
+  /// can't be drawn falls back to live glass); no line yet (no window, or it hasn't drawn), the style asked for.
+  public static func title(window: Int?) -> String {
+    let shown = window.flatMap { MaxGlassWallpaperView.shown[$0]?.shows }
+    return title(MaxGlassColour.constants, shows: shown ?? MaxGlassBackdrop.shared.backdrop.rawValue)
+  }
+
+  /// A set's toast name for what a window shows (`MaxGlassWallpaperView.Shown.shows`): c3 differs from c2 only on the
+  /// desktop picture, so over live, Apple's, plain or solid glass its toast says it looks the same as 2.
+  static func title(_ set: MaxGlassColour.Constants, shows: String) -> String {
+    set == .run4Spatial && shows != MaxGlass.Backdrop.wallpaper.rawValue ? "1 new: same as 2 in this style" : set.title
+  }
+
+  /// The next set; `window`: the active main window, for the log line's name (`title(window:)`).
+  public static func next(window: Int? = nil) {
+    MaxGlassColour.use(MaxGlassColour.constants.next)
+    MaxGlass.log("colour=\(code) (\(title(window: window)), switched)")
+    NotificationCenter.default.post(name: didChange, object: nil)
   }
 }
 

@@ -402,7 +402,33 @@ final class TwinRootView: NSView {
       }
       self.addSubview(wallpaper, positioned: .below, relativeTo: nil)
       self.maxGlassWallpaper = wallpaper
+      self.followMaxGlassTheme(wallpaper)
     }
+  }
+
+  /// What today's `MaxGlassWallpaperBackground` hands its view from the palette (2a9c615da): the theme's frame fill,
+  /// the stand-in under a picture being drawn (opaque, the solid frame, never AppKit's grey), and whether the theme
+  /// follows the Mac's look (the other look's picture is glazed ahead in it). Watched on its own, so a Magic frame colour
+  /// change touches only the picture's view, as there.
+  private struct MaxGlassTheme: Equatable {
+    var fill: MaxGlassWallpaper.FrameFill
+    var followsMac: Bool
+    @MainActor init(_ palette: Palette) {
+      fill = MaxGlassWallpaper.FrameFill(background: palette.background, gradient: palette.frameGradient)
+      followsMac = palette.preferredColorScheme == nil
+    }
+  }
+
+  private func followMaxGlassTheme(_ wallpaper: MaxGlassWallpaperView) {
+    let app = self.app
+    let apply: @MainActor () -> Void = { [weak wallpaper] in
+      guard let wallpaper else { return }
+      let theme = MaxGlassTheme(app.palette)
+      wallpaper.frameFill = theme.fill
+      wallpaper.followsMac = theme.followsMac
+    }
+    apply()
+    observations.append(TwinObservation(value: { MaxGlassTheme(app.palette) }, changed: { _ in apply() }))
   }
 
   @objc private func maxGlassBackdropChanged() {
