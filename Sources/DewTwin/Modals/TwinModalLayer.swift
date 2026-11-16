@@ -104,14 +104,15 @@ final class TwinModalLayer: NSView {
   }
 
   /// The key that opened the command bar lays it out at once (`KeyboardMonitor.layOutCommandBar`), so its field takes the
-  /// keys typed while it opens: the presentation is read now, not when the turn's updates run. A bar opened with a page
-  /// change (⌘T's New Page, a new one or a kept one it reuses) brings the whole window up to date first
-  /// (`TwinRootView.catchUpForCommandBar`), so the bar,
-  /// the page, the top bar and the sidebar's row go to the screen in one commit, as today's; over an unchanged window
-  /// only the bar is laid out, as before.
+  /// keys typed while it opens: the presentation is read now, not when the turn's updates run. ⌘T's bar, shown in this
+  /// (the main window's) layer (`opensNewPage`), brings the whole window up to date first
+  /// (`TwinRootView.catchUpForCommandBar`): its New Page, a new one or a kept one it reuses, the top bar and the sidebar's
+  /// row go to the screen in one commit with the bar, as today's. Every other bar (⌘K, Space, ⌘L, a mini-window's) lays
+  /// out only itself, as today's lays out only the modal host: a page switch still waiting (j's 100 ms debounce) shows
+  /// when its refresh runs, under the bar.
   override func layoutSubtreeIfNeeded() {
     let modals = system.env.modals
-    if miniWindowTabID == nil, modals.modal?.isLazySearch == true, modals.modalID != contentKey?.id,
+    if miniWindowTabID == nil, modals.modalID != contentKey?.id, Self.opensNewPage(modals),
        let root = superview as? TwinRootView, root.catchUpForCommandBar(), contentKey?.id == modals.modalID {
       // The catch-up's flush ran this layer's update (`sync`) and the root's pass laid it out: only what's left.
       super.layoutSubtreeIfNeeded()
@@ -119,6 +120,17 @@ final class TwinModalLayer: NSView {
     }
     sync()
     super.layoutSubtreeIfNeeded()
+  }
+
+  /// The modal is ⌘T's bar, shown in the main window. It's known by the modal itself, not by state kept for it:
+  /// `newPageCommand` (⌘T and "New page in side", which make or reuse the New Page first) and `openCommandBar(.newPage)`
+  /// are the only ones that present Lazy Search with `createLastTab`, and its request has no `tabID`, so it never shows
+  /// in a mini-window (`Modal.canShowInMiniWindow`); the check is that it isn't (`showingInMiniWindowTabID`). Read for
+  /// one opening only (its `modalID`, before this layer has synced it): a later bar is another modal with its own
+  /// request, so nothing carries over to it.
+  static func opensNewPage(_ modals: ModalCenter) -> Bool {
+    guard case .lazySearch(let request)? = modals.modal else { return false }
+    return request.createLastTab && modals.showingInMiniWindowTabID == nil
   }
 
   /// For the command bar's commit lines and first-commit check (`TwinCommandBarCommits`): the bar is this layer's
