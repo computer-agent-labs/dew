@@ -70,6 +70,9 @@ final class TwinCardShadow: NSView {
   private var settleGeneration = 0
   /// How long the cards stay put before the cut is baked (a split drag's pauses, a live resize's steps keep the mask).
   private static let settleQuiet: Double = 0.2
+  /// `DEW_TWIN_SHADOW_TIMING=1`: a measuring switch. Each bake prints its main-thread time and size to
+  /// stderr as `twin.shadow.bake ms=… px=… cards=…`.
+  private static let bakeTiming = ProcessInfo.processInfo.environment["DEW_TWIN_SHADOW_TIMING"] == "1"
 
   init(style: Style = .levitation) {
     self.style = style
@@ -187,7 +190,13 @@ final class TwinCardShadow: NSView {
       return
     }
     // Every picture or none: a piece that can't be made keeps the mask on.
+    let started = Self.bakeTiming ? CACurrentMediaTime() : 0
     guard let pictures = bakedPieces(shown) else { return }
+    if Self.bakeTiming {
+      let pixels = pictures.joined().reduce(0) { $0 + $1.width * $1.height }
+      let line = String(format: "twin.shadow.bake ms=%.3f px=%d cards=%d\n", (CACurrentMediaTime() - started) * 1000, pixels, pictures.count)
+      FileHandle.standardError.write(Data(line.utf8))
+    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     for (layers, images) in zip(pieceLayers, pictures) where images.count == layers.count {
