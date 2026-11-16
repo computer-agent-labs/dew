@@ -16,6 +16,7 @@
 #include <cmath>
 #import "DewClient.h"
 #import "DewPersonInput.h"
+#import "DewPumpActivity.h"
 #import "DewScrollInput.h"
 #include "DewTopSampleBackoff.h"
 #include <libproc.h>
@@ -52,6 +53,10 @@ static const bool kNoTopSample = getenv("DEW_ENGINE_NO_TOP_SAMPLE") != nullptr;
 // Measurement only: DEW_ENGINE_KEY_SEARCH_ON_HIDE=1 hides a focused page with the focus still in
 // it, as before, so AppKit picks the next key view itself (the old arm).
 static const bool kKeySearchOnHide = getenv("DEW_ENGINE_KEY_SEARCH_ON_HIDE") != nullptr;
+// Kill switch: DEW_PAGE_RESIZE_IN_LAYOUT=1 resizes a page's container (and the web contents and the page view's resize
+// under it) inside the layout that changed the page's frame, as before, instead of after that pass's commit
+// (`-[DewHostView resizeSubviewsWithOldSize:]`).
+static const bool kPageResizeInLayout = getenv("DEW_PAGE_RESIZE_IN_LAYOUT") != nullptr;
 
 static NSTimeInterval DewUptime() {
   return NSProcessInfo.processInfo.systemUptime;
@@ -829,6 +834,7 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 
 @interface DewBrowser (HostView)
 - (void)hostViewGeometryChanged;
+- (NSView*)containerHeldFromLayout;
 - (void)hostViewWindowChanged;
 - (void)hostViewVisibilityChanged;
 - (void)ghostContentChanged;
@@ -836,6 +842,7 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 
 @implementation DewHostView {
   NSMutableArray<NSView*>* _observedAncestors;
+  __weak NSView* _maskHeld;  // the container whose mask keeps its top-left (`containerHeldFromLayout`), if any
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -854,6 +861,28 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 - (void)setFrameSize:(NSSize)newSize {
   [super setFrameSize:newSize];
   [self.owner hostViewGeometryChanged];
+}
+
+// The page's frame changed (a layout pass: a shell motion's frame, a split divider, a window resize): its container
+// isn't resized with it here. Resizing it resized the web contents, and Chromium's page view resized its surface and told
+// the renderer, inside the root layout. `-[DewBrowser syncGeometry]` sizes it after
+// that commit, once per pass, to the last frame (`scheduleGeometrySync`), just before the ghost window it sizes there too. What the frame shows doesn't change: the
+// page's picture is drawn at the ghost's size (the window's compositor), and the ghost already followed after the commit;
+// the ghost's resize, not this one, is what holds Chromium's next commit until it has drawn (`CATransactionCoordinator`,
+// Chromium's window bridge only). The renderer hears of the new size that much later. The container keeps its top-left
+// meanwhile; where it's smaller than the page, the host's background shows, as it does until the ghost's picture grows.
+// The container's mask is read only here: it is set when the hold starts or ends, not twice per held resize.
+- (void)resizeSubviewsWithOldSize:(NSSize)oldSize {
+  NSView* held = [self.owner containerHeldFromLayout];
+  if (_maskHeld && _maskHeld != held) {
+    _maskHeld.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;  // as the container is made
+    _maskHeld = nil;
+  }
+  if (held && _maskHeld != held) {
+    held.autoresizingMask = NSViewMinYMargin;  // this view isn't flipped: a flexible bottom margin keeps its top
+    _maskHeld = held;
+  }
+  [super resizeSubviewsWithOldSize:oldSize];
 }
 
 - (void)setFrameOrigin:(NSPoint)newOrigin {
@@ -1586,6 +1615,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 }
 
 - (void)createWithURL:(NSURL*)url extraInfo:(CefRefPtr<CefDictionaryValue>)extraInfo {
+  DewPumpNoteActivity();  // a browser is created: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   std::string u = url ? ToStd(url.absoluteString) : std::string("about:blank");
   _url = url;
   _browserView = CefBrowserView::CreateBrowserView(_client, u, [self browserSettings], extraInfo, _requestContext,
@@ -2242,6 +2272,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 }
 
 + (void)setGhostMovesHeld:(BOOL)held forWindow:(NSWindow*)window {
+  DewPumpNoteActivity();  // a shell motion starts or ends: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   NSHashTable<NSWindow*>* windows = GhostMovesHeldWindows();
   if (held) {
     [windows addObject:window];
@@ -2346,12 +2377,25 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 
 // The host view's frame, its superview's and every ancestor's each notify here (origin and size apart): an animation
 // frame or a split divider step sent several per run-loop pass, each moving the ghost window and messaging the renderer.
-// The compositor container follows the host at once (it's what the window shows); the rest is synced once per pass,
-// after Core Animation's commit and before the next event is handled (input and IME coordinates stay current).
+// All of it is synced once per pass, after Core Animation's commit and before the next event is handled (input and IME
+// coordinates stay current); the compositor container too, unless it follows the host at once (not
+// `containerHeldFromLayout`, or the kill switch DEW_PAGE_RESIZE_IN_LAYOUT=1).
 - (void)hostViewGeometryChanged {
-  [self syncContainerFrame];
+  if (![self containerHeldFromLayout]) {
+    [self syncContainerFrame];
+  }
   [self scheduleGeometrySync];
   [self topEdgeGeometryChanged];
+}
+
+// The container follows the host after the pass's commit (`-[DewHostView resizeSubviewsWithOldSize:]`): a page shown in a
+// window, whose geometry sync sizes it (it has a ghost), and not one Chromium sizes or lays out itself (auto-resizing
+// extension popups, Chrome-created windows). Out of a window, or before the ghost exists, it follows at once, as before.
+- (NSView*)containerHeldFromLayout {
+  if (kPageResizeInLayout || _closed || !_ghostNSWindow || !_hostView.window || _autoResize || _foreignWindow) {
+    return nil;
+  }
+  return _container;
 }
 
 - (void)syncContainerFrame {
@@ -2944,6 +2988,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   if (!url) {
     return;
   }
+  DewPumpNoteActivity();  // a navigation starts: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   _url = url;
   [self clearError];
   [self endDiscard];
@@ -2957,6 +3002,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)goBack {
+  DewPumpNoteActivity();  // a navigation starts (DewPumpBound.h)
   [self clearError];
   [self endDiscard];
   if (_cefBrowser) {
@@ -2965,6 +3011,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)goForward {
+  DewPumpNoteActivity();  // a navigation starts (DewPumpBound.h)
   [self clearError];
   [self endDiscard];
   if (_cefBrowser) {
@@ -3123,6 +3170,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)reloadIgnoringCache:(BOOL)ignoringCache {
+  DewPumpNoteActivity();  // a navigation starts (DewPumpBound.h)
   [self clearError];
   [self endDiscard];
   if (_isCrashed) {

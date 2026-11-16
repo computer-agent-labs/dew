@@ -134,4 +134,11 @@ final class TwinLabelCell: NSTextFieldCell {
     nonisolated(unsafe) let label = controlView
     return MainActor.assumeIsolated { label.map(TwinAccessibility.isDrawn) ?? true }
   }
+
+  /// A heading (Settings' group titles) is named by its words and has no value, as today's `AXHeading label="Basics"`:
+  /// the cell answered its string as a value too (`AXHeading label="Basics" value=Basics`, axdump with the grant at
+  /// 546a498b0), which VoiceOver can read twice. A plain text keeps its words as its value.
+  override func accessibilityValue() -> Any? {
+    accessibilityRole() == NSAccessibility.Role(rawValue: "AXHeading") ? nil : super.accessibilityValue()
+  }
 }

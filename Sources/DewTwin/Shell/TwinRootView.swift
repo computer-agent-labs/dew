@@ -308,7 +308,7 @@ final class TwinRootView: NSView {
         guard let self, self.sideCardLeaving, self.sideCardFade == fade else { return }
         self.sideCard.isHidden = true
         self.sideCard.layer.map { TwinLayerMotion.set($0, "opacity", to: 1, animation: nil) }
-        // Last: the card then takes the app's page as it is now (none: its page goes), hidden.
+        // Last: the card then shows what it read during the fade (stored: `TwinPageCard.settle`), hidden.
         self.sideCardLeaving = false
       }
     }
@@ -460,6 +460,8 @@ final class TwinRootView: NSView {
       if sideShowsPage {
         if sideCardLeaving {
           sideCard.layer.map { TwinLayerMotion.stop($0, "opacity") }
+          // The card shows what its observations read during the fade, from stored values (`TwinPageCard.settle`: no app
+          // reads in this layout pass).
           sideCardLeaving = false
         }
         sideCard.isHidden = false

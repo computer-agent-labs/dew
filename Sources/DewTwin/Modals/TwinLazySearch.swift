@@ -1450,6 +1450,7 @@ final class TwinLazySearch: NSView {
           let element = NSAccessibilityElement()
           element.setAccessibilityRole(item.button ? .button : .group)
           element.setAccessibilityLabel(item.label)
+          element.setAccessibilityEnabled(true)  // not "dimmed" (TwinViewRectElement's)
           element.setAccessibilityParent(self)
           element.setAccessibilityFrameInParentSpace(item.frame)
           return element
@@ -2204,6 +2205,8 @@ extension TwinLazySearch {
         open(url)
         return true
       }
+      /// Not "dimmed" (TwinViewRectElement's).
+      override func isAccessibilityEnabled() -> Bool { true }
     }
   }
 }

@@ -145,9 +145,16 @@ enum TwinAccessibility {
 /// `isFlipped`: in a flipped view a rect off the middle lands mirrored (Lazy Search's magnifier 141 pt low, over the
 /// results, and moving with the list's height). This one converts its rect through the parent view and its window each
 /// time it's asked, so it follows the window too. A row's glyphs, centred top to bottom, came out the same either way.
+/// Every element the twin makes is enabled (`isAccessibilityEnabled`; `setAccessibilityEnabled(true)` on a plain
+/// NSAccessibilityElement), or VoiceOver says "dimmed" on it.
 final class TwinViewRectElement: NSAccessibilityElement {
   /// The rect in the parent view's coordinates (its `isFlipped` respected).
   var rectInParent: CGRect = .zero
+
+  /// Enabled, as today's SwiftUI image or text is: an NSAccessibilityElement answers AXEnabled false by default, so
+  /// VoiceOver read Lazy Search's magnifier, row glyphs, 🏠 and chevron "dimmed" (axdump with the grant, 546a498b0: the
+  /// only `disabled` nodes in the twin's ax-* walk, none in today's).
+  override func isAccessibilityEnabled() -> Bool { true }
 
   override func accessibilityFrame() -> NSRect {
     // Only the parent view and the rect go into the main-actor part (a view is Sendable; the element isn't).

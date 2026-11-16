@@ -19,17 +19,31 @@ final class TwinPageCard: NSView {
   /// The side card fading out on its close (`TwinRootView.hideSideCard`, SidePaneCard's `.opacity` removal): still
   /// drawn, but the pointer goes through it and VoiceOver doesn't find it, as today's card leaving the tree. It shows the
   /// page it had, as SwiftUI's removed view keeps its last state: a change of its page or band waits for the fade's end
-  /// (else a closed side page turned into New Page's backdrop mid-fade).
+  /// (`held`; else a closed side page turned into New Page's backdrop mid-fade). A closed page's browser has left the
+  /// card by then (`TabRuntime.unload` removes its view), so the card fades without it, as today's. Set and cleared in the
+  /// root's layout pass (a reopen mid-fade) and at the fade's end: both only apply what's stored (port rule 1).
   var leaving = false {
     didSet {
-      guard leaving != oldValue, !leaving, changedWhileLeaving else { return }
-      changedWhileLeaving = false
-      updatePage(animated: false)
-      tint = readTint()
-      updateBand(pageID: liveTab?.id)
+      guard leaving != oldValue, !leaving else { return }
+      settle()
     }
   }
-  private var changedWhileLeaving = false
+  /// What the card's observations read while it holds (`holdsChange`: it's fading out, or about to), shown as the hold
+  /// ends (`settle`). Read in the observation flush, before AppKit's layout; applied from stored values only.
+  private var held = Held()
+  private struct Held {
+    var page: PageInputs?
+    var band: (tint: PaneToolbarTint, pageID: UUID?)?
+    /// Held because the side card no longer shows a page (read in the flush): the root's layout pass fades it next.
+    var forLeave = false
+    var any: Bool { page != nil || band != nil || forLeave }
+  }
+  override func viewDidHide() {
+    super.viewDidHide()
+    // Hidden (at once, or at the fade's end): a hold not ended by a fade ends now (stored values only: the root hides it
+    // in its layout pass).
+    if !leaving, held.any { settle() }
+  }
   override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
   override func accessibilityChildren() -> [Any]? { leaving ? [] : super.accessibilityChildren() }
   override func accessibilityHitTest(_ point: NSPoint) -> Any? { leaving ? nil : super.accessibilityHitTest(point) }
@@ -231,7 +245,10 @@ final class TwinPageCard: NSView {
       return BandWatch(tint: tint, pageID: self.liveTab?.id)
     }, changed: { [weak self] _ in
       guard let self else { return }
-      guard !self.leaving else { self.changedWhileLeaving = true; return }
+      guard !self.holdsChange() else {
+        self.held.band = (self.readTint(), self.liveTab?.id)
+        return
+      }
       self.tint = self.readTint()
       self.updateBand(pageID: self.liveTab?.id)
     })
@@ -257,6 +274,37 @@ final class TwinPageCard: NSView {
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
+
+  /// Whether a change the observations read now waits (`held`): the card is fading out, or it's about to (the side card
+  /// shows no page any more: the root fades it in its layout pass, after this flush, and the change applied now would
+  /// fade New Page's backdrop or another page's card in its place). In the observation flush: reads the app.
+  private func holdsChange() -> Bool {
+    if leaving { return true }
+    guard pane == .side, !isHidden, window != nil else { return false }
+    let rightPanel = app.rightPanel
+    let showsPage = rightPanel.showing && rightPanel.width > 0 && !rightPanel.showHover && PaneToolbarTint.sideShowsPage(app)
+    guard !showsPage else { return false }
+    held.forLeave = true
+    // The root lays out (its shell state changed with this), and fades the card or, shown after all, ends the hold
+    // (`place`).
+    superview?.needsLayout = true
+    return true
+  }
+
+  /// Ends a hold: what the observations read meanwhile is what the card shows now. Stored values only (also from the
+  /// root's layout pass: a reopen mid-fade).
+  private func settle() {
+    let held = self.held
+    self.held = Held()
+    if let page = held.page {
+      self.page = page
+      applyPage(animated: false)
+    }
+    if let band = held.band {
+      tint = band.tint
+      updateBand(pageID: band.pageID)
+    }
+  }
 
   override var isFlipped: Bool { true }
 
@@ -377,6 +425,8 @@ final class TwinPageCard: NSView {
     let coverFrame = CGRect(x: 0, y: bandHeight, width: inside.width, height: max(0, inside.height - bandHeight))
     TwinLayerMotion.set(cover, frame: coverFrame, animation: motion)
     updateCover()
+    // Held for a fade the root didn't start (it shows the card after all): what was read is shown now (stored).
+    if !leaving, held.any { settle() }
     updateBand(pageID: self.band.pageID)
     updateEdges()
     applyPage(animated: motion != nil)
@@ -683,13 +733,13 @@ final class TwinPageCard: NSView {
 
   /// BrowserHostView's `updateBrowser`, for a change of the page or its state (outside layout): reads it, then shows it.
   private func updatePage(animated: Bool) {
-    guard !leaving else {
-      changedWhileLeaving = true
+    // What it shows from now (or once the hold ends) is what it compares the next change with (`TwinObservation.resync`).
+    defer { observation?.resync() }
+    guard !holdsChange() else {
+      held.page = readPageInputs()
       return
     }
     page = readPageInputs()
-    // What it shows from now is what it compares the next change with (`TwinObservation.resync`).
-    defer { observation?.resync() }
     applyPage(animated: animated)
   }
 
