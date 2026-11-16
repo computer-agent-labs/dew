@@ -888,6 +888,7 @@ private struct PillClick: View {
 
   var body: some View {
     configuration.label
+      // Pointer action: none — the pill button's own press (its click is the row's `Button`)
       .gesture(DragGesture(minimumDistance: 0)
         .updating($wentFar) { value, wentFar, _ in
           if !wentFar, hypot(value.translation.width, value.translation.height) >= 10 { wentFar = true }
