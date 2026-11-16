@@ -678,10 +678,24 @@ final class AppState {
 
   // MARK: Undo (⌘Z / z)
 
+  var undoChangeCount: Int { undoStack.changeCount }
+
   func undo() {
     if let title = undoStack.undo() {
       // Its toast may show in another window (it was made there).
       for app in allWindows { app.toasts.dismiss(id: "undo.\(title)") }
+    }
+  }
+
+  func reopenClosedPage() {
+    // A step whose page is back already (picked from Recent Pages) undoes nothing: it's passed over, and the closed
+    // page before it comes back.
+    // (Only such a step: one that brought something back, or refused to, an incognito workspace in between, ends it.)
+    while true {
+      let passedOver = actions.closeUndosPassedOver, run = actions.closeUndosRun
+      guard let title = undoStack.undoLast(where: { BrowserActions.closedPageTitles.contains($0.title) }) else { return }
+      for app in allWindows { app.toasts.dismiss(id: "undo.\(title)") }
+      if actions.closeUndosPassedOver == passedOver || actions.closeUndosRun != run { return }
     }
   }
 
