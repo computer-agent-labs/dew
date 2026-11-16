@@ -23,9 +23,10 @@ imports SwiftUI (or Swift Charts, which is SwiftUI), plus its own Sources/DewTwi
               when its head holds drafts that must not come in) have "main-ahead: <PR> <head sha> picked in
               <sha>,<sha>,..." instead: each pick is a twin commit that says which commit of that head it was picked from,
               and the picks' sources are the head's own newest commits, in order, none left out (its first-parent line,
-              merges skipped). Every other `git cherry-pick -x` in <ledger main:>..HEAD of a commit main lacks (not
-              brought in by a merged main-ahead head, not picked from the twin itself) must be named by such a line
-              or carry "picked-exempt: <twin sha>  # why".
+              merges skipped). A head this clone lacks is a problem, except on a local --no-merges build (a note;
+              the picks are still checked). Every other `git cherry-pick -x` in <ledger main:>..HEAD of a commit main
+              lacks (not brought in by a merged main-ahead head, not picked from the twin itself) must be named by
+              such a line or carry "picked-exempt: <twin sha>  # why" (a note says when it needs none any more).
 
 Config/twin-main-ledger.txt keeps the twin in step with main. Every main
 commit since the fork that touches a file the twin leaves out has a line: "ported in <twin sha>", "n/a: <why>" or
@@ -246,7 +247,10 @@ def landed_in(head: str, main: str) -> bool:
 class Ledger:
     """The ledger file read against the tree's history. `problems` fail --check; `pending` and `ahead` are counted."""
 
-    def __init__(self, plan: Plan, main_ref: str | None) -> None:
+    def __init__(self, plan: Plan, main_ref: str | None, merges: bool = True) -> None:
+        # merges: the full check (before every push). Off (--no-merges) only for a local build that is not
+        # shared, where a picked line's head this clone lacks is a note, not a problem.
+        self.merges = merges
         self.problems: list[str] = []
         self.notes: list[str] = []
         self.skipped: str | None = None
@@ -260,6 +264,7 @@ class Ledger:
         self.main_ahead: list[tuple[int, str, str, str]] = []  # (line, PR, head sha, merge sha)
         self.main_ahead_picked: list[tuple[int, str, str, list[str]]] = []  # (line, PR, head sha, picks)
         self.picked_exempt: dict[str, tuple[int, str]] = {}  # twin pick sha (full) -> (line, why)
+        self.picked_ok: set[str] = set()  # picks of picked lines that are twin commits saying where they came from
         self.main_ahead_reverted: list[tuple[int, str, str, str]] = []  # (line, PR, old head sha, revert sha)
         self.main_ahead_restored: list[tuple[int, str, str, str]] = []  # (line, PR, old head sha, restoring sha)
         self.main_ahead_dropped: list[tuple[int, str, str, str]] = []  # (line, PR, head sha, merge sha that dropped it)
@@ -507,12 +512,18 @@ class Ledger:
                                   f"(patch equivalence or the PR's landed commit)")
         for n, pr, head, picks in self.main_ahead_picked:
             where = f"ledger line {n}: 'main-ahead: {pr} {head[:9]} picked in ...'"
-            if not self._exists(head):
-                # A clone that has the picks but not the PR's branch (a bundle of this tree): the picks can't
-                # be traced to the head here; a full checkout, which has it, checks them before every push.
+            here = self._exists(head)
+            if not here:
+                # A clone that has the picks but not the PR's branch (a bundle of this tree, checked with
+                # --no-merges): the picks can't be traced to the head here, so the line is a note. With merges on (the
+                # full check, before every push) a head this clone lacks is a problem: mistyped, made up, or
+                # its branch not fetched. Either way each pick is still checked below.
                 self.problems = [p for p in self.problems if p != f"ledger line {n}: no commit {head}"]
-                self.notes.append(f"{where}: {head[:9]} isn't in this clone; its picks weren't traced")
-                continue
+                if self.merges:
+                    self.problems.append(f"{where}: {head[:9]} isn't in this clone: fetch its PR's branch or name the "
+                                         f"right head (only a local --no-merges build may skip it)")
+                else:
+                    self.notes.append(f"{where}: {head[:9]} isn't in this clone; its picks weren't traced")
             sources = []
             for pick in picks:
                 parents = git("rev-list", "--parents", "-n", "1", pick, check=False).split()[1:]
@@ -521,11 +532,14 @@ class Ledger:
                     continue
                 # A source already in main (the PR landed by its own shas) is fine: the landed note below says so.
                 m = PICKED_FROM.search(git("log", "-1", "--format=%B", pick))
-                if not m or not is_ancestor(m.group(1), head):
+                if not m or (here and not is_ancestor(m.group(1), head)):
                     self.problems.append(f"{where}: {pick[:9]} doesn't say it was picked from a commit of {head[:9]} "
                                          f"(`git cherry-pick -x`)")
                     continue
+                self.picked_ok.add(pick)
                 sources.append(m.group(1))
+            if not here:
+                continue
             if len(sources) != len(picks):
                 continue
             if len(set(sources)) != len(sources):
@@ -581,25 +595,33 @@ class Ledger:
         # or by "picked-exempt: <sha>  # why". Not counted: a pick of a commit the twin itself has (picked between
         # twin branches), a pick that came in with a merged main-ahead head (that PR's line tracks it), a pick whose
         # patch is in main. A pick's source this clone lacks (a bundle of this tree has no PR branches) counts as lacked.
-        named = {p for _, _, _, picks in self.main_ahead_picked for p in picks}
-        heads = [h for _, _, h, _ in self.main_ahead] + [o for _, _, o, _ in self.main_ahead_reverted]
+        named = self.picked_ok
+        # A merged (or reverted) main-ahead head and its merge: a pick inside the head that the merge's first parent
+        # lacks came in through that merge, not from the twin.
+        heads = [(h, m) for _, _, h, m in self.main_ahead]
+        for _, _, old, revert in self.main_ahead_reverted:
+            r = re.search(r"This reverts commit ([0-9a-f]{40})", git("log", "-1", "--format=%B", revert, check=False))
+            if r:
+                heads.append((old, r.group(1)))
         out = git("log", "--no-merges", "--format=%H%x00%B%x01", f"{main}..HEAD", "--grep=cherry picked from commit",
                   check=False)
         found: set[str] = set()
+        needs: set[str] = set()  # picks that still need a line: their source isn't in main or the twin
         for entry in out.split("\x01"):
             sha, _, body = entry.strip("\n").partition("\x00")
             if not sha:
                 continue
             found.add(sha)
-            if sha in named or sha in self.picked_exempt:
-                continue
             sources = PICKED_FROM.findall(body)
             if not sources or all(self._exists(x) and (is_ancestor(x, main) or is_ancestor(x, "HEAD")) for x in sources):
                 continue
-            if any(self._exists(h) and is_ancestor(sha, h) for h in heads):
+            if any(self._exists(h) and is_ancestor(sha, h) and not is_ancestor(sha, f"{m}^1") for h, m in heads):
                 continue
             marks = git("cherry", main, sha, f"{sha}^", check=False).splitlines()
             if marks and all(m.startswith("-") for m in marks):
+                continue
+            needs.add(sha)
+            if sha in named or sha in self.picked_exempt:
                 continue
             self.problems.append(f"{sha[:9]} ({git('log', '-1', '--format=%s', sha).strip()[:60]}) is a pick of "
                                  f"{sources[0][:9]}, which main lacks, and no 'main-ahead: <PR> <head> picked in ...' "
@@ -611,6 +633,9 @@ class Ledger:
             elif sha not in found:
                 self.problems.append(f"ledger line {n}: 'picked-exempt: {sha[:9]}' is not a `git cherry-pick -x` "
                                      f"commit (not a merge) in main..HEAD (drop the line)")
+            elif sha not in needs:
+                self.notes.append(f"ledger line {n}: 'picked-exempt: {sha[:9]}': the pick needs no line now (its source is in "
+                                  f"main by sha or patch, or in the twin): drop the exemption")
 
     @staticmethod
     def _picked_landed(commit: str, main: str) -> bool:
@@ -619,6 +644,16 @@ class Ledger:
             return True
         marks = git("cherry", main, commit, f"{commit}^", check=False).splitlines()
         return bool(marks) and all(m.startswith("-") for m in marks)
+
+    @staticmethod
+    def _picks_landed(picks: list[str], main: str) -> bool:
+        # A picked line's PR landed: every pick's source is in main (by sha or patch). The head itself may hold drafts
+        # that never land, so it isn't asked. A pick this clone lacks, or one that doesn't say its source, isn't landed.
+        for pick in picks:
+            m = PICKED_FROM.search(git("log", "-1", "--format=%B", pick, check=False))
+            if not m or not Ledger._picked_landed(m.group(1), main):
+                return False
+        return True
 
     def _revert_undone(self, revert: str, pr: str, old: str) -> bool:
         for _, rpr, rold, sha in self.main_ahead_restored:
@@ -670,9 +705,10 @@ class Ledger:
 # the line back after <merge>. Results (a merge's items and its dropped lines) are cached per merge sha in the clone's
 # git dir (a merge's content never changes, and neither does whether a head landed in that merge's own `main:`); the
 # cache key carries MERGE_GUARD_VERSION, so a merge cached by an older guard is read again (v4: a rebased landing in
-# the merge's own `main:` is no drop; v5: a merge's ledger reads 'main-ahead: <PR> <head> picked in …' lines as heads).
+# the merge's own `main:` is no drop; v5: a merge's ledger reads 'main-ahead: <PR> <head> picked in …' lines as heads; v6: a dropped picked line
+# carries its picks, and counts as landed when every pick's source is in main, not its head).
 
-MERGE_GUARD_VERSION = 5
+MERGE_GUARD_VERSION = 6
 SPLIT_SUFFIX = re.compile(r"^(?P<stem>.+)\+(?:SwiftUI|Twin)\.swift$")
 KIND_TEXT = {
     "conflict": "git's merge conflicts here; the resolution needs reading",
@@ -858,20 +894,31 @@ class MergeGuard:
             self._resolved[sha] = out.stdout.strip() if out.returncode == 0 else None
         return self._resolved[sha]
 
-    def _ledger_at(self, text: str) -> tuple[str | None, list[tuple[str, str]], set[tuple[str, str]]]:
-        # A ledger as one commit had it: its "main:", its main-ahead (PR, head) lines and its main-ahead-reverted
-        # (PR, old head) lines, shas made full (a sha this clone lacks stays as written: it then matches nothing).
-        main, ahead, reverted = None, [], set()
+    def _ledger_at(self, text: str) -> tuple[str | None, list[tuple[str, str]], set[tuple[str, str]],
+                                             dict[tuple[str, str], list[str]]]:
+        # A ledger as one commit had it: its "main:", its main-ahead (PR, head) lines, its main-ahead-reverted
+        # (PR, old head) lines and the picks of its "picked in" lines by (PR, head), shas made full (a sha this clone
+        # lacks stays as written: it then matches nothing).
+        main, ahead, reverted, picked = None, [], set(), {}
         for raw in text.splitlines():
             line = raw.strip()
             if m := HEADER_LINE.match(line):
                 if m["key"] == "main":
                     main = self._resolve(m["sha"])
             elif m := MAIN_AHEAD_LINE.match(line) or MAIN_AHEAD_PICKED_LINE.match(line):
-                ahead.append((m["pr"].lstrip("#"), self._resolve(m["head"]) or m["head"]))
+                key = (m["pr"].lstrip("#"), self._resolve(m["head"]) or m["head"])
+                ahead.append(key)
+                if "picks" in m.groupdict():
+                    picked[key] = [self._resolve(p) or p for p in m["picks"].split(",")]
             elif m := MAIN_AHEAD_REVERTED_LINE.match(line):
                 reverted.add((m["pr"].lstrip("#"), self._resolve(m["old"]) or m["old"]))
-        return main, ahead, reverted
+        return main, ahead, reverted, picked
+
+    @staticmethod
+    def _line_landed(d: dict, main: str) -> bool:
+        # A dropped line's PR is in main: a picked line's picks all landed (its head may hold drafts that never
+        # land), any other line's head landed (as its head or by patch).
+        return Ledger._picks_landed(d["picks"], main) if d.get("picks") else landed_in(d["head"], main)
 
     @staticmethod
     def _holds(new: str, old: str) -> bool:
@@ -882,19 +929,23 @@ class MergeGuard:
         # that head or holds it, not reverted there, not landed in that ledger's main:, as its head or by patch).
         path = rel(LEDGER)
         texts = self.ledger._blobs([f"{c}:{path}" for c in (merge, *parents)])
-        main, ahead, reverted = self._ledger_at(texts.get(f"{merge}:{path}", ""))
+        main, ahead, reverted, _ = self._ledger_at(texts.get(f"{merge}:{path}", ""))
         out: list[dict] = []
         seen: set[tuple[str, str]] = set()
         for parent in parents:
-            for pr, head in self._ledger_at(texts.get(f"{parent}:{path}", ""))[1]:
+            _, had, _, picked = self._ledger_at(texts.get(f"{parent}:{path}", ""))
+            for pr, head in had:
                 if (pr, head) in seen:
                     continue
                 seen.add((pr, head))
                 if any(p == pr and self._holds(h, head) for p, h in ahead) or (pr, head) in reverted:
                     continue
-                if main and landed_in(head, main):
+                d = {"pr": pr, "head": head, "parent": parent}
+                if (pr, head) in picked:
+                    d["picks"] = picked[(pr, head)]
+                if main and self._line_landed(d, main):
                     continue
-                out.append({"pr": pr, "head": head, "parent": parent})
+                out.append(d)
         return out
 
     def _match_dropped(self, drops: dict[str, list[dict]]) -> None:
@@ -921,7 +972,7 @@ class MergeGuard:
                     continue
                 if any(p == d["pr"] and self._holds(h, d["head"]) for p, h in back):
                     continue
-                if (d["pr"], d["head"]) in reverted or landed_in(d["head"], main):
+                if (d["pr"], d["head"]) in reverted or self._line_landed(d, main):
                     continue
                 self.unaccounted.append((merge, d))
         in_scope = set(self.merges)
@@ -1009,7 +1060,7 @@ def main() -> int:
     text = plan.yaml()
 
     if args.ledger or args.publishable:
-        ledger = Ledger(plan, args.main)
+        ledger = Ledger(plan, args.main, args.merges)
         print(ledger.summary())
         for p in ledger.problems:
             print(f"  problem: {p}")
@@ -1060,7 +1111,7 @@ def main() -> int:
         if plan.open and args.strict:
             print(f"error: {len(plan.open)} open types; see --report", file=sys.stderr)
             ok = False
-        ledger = Ledger(plan, args.main)
+        ledger = Ledger(plan, args.main, args.merges)
         print(ledger.summary())
         for n in ledger.notes:
             if not n.startswith("ledger line for"):
