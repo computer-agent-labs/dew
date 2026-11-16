@@ -386,10 +386,16 @@ struct ModifierChip: View {
   private var tint: Color { modifier == .side ? theme.accentAlt : theme.accentHereModifier }
   private var active: Bool { locked || pressed }
 
+  /// The key its chip shows.
+  static func token(_ modifier: LazySearchModifiers) -> String {
+    modifier == .side ? "shift" : modifier == .here ? "option" : "command"
+  }
+
   var body: some View {
     Button(action: toggle) {
-      ChipKeyLabel(token: modifier == .side ? "shift" : modifier == .here ? "option" : "command", word: modifier.shortText,
-                   down: active, tint: active ? tint : nil, locked: locked)
+      // (The tint shows on the key only while it's down: `BarKeys`.)
+      ChipKeyLabel(token: Self.token(modifier), word: modifier.shortText,
+                   down: active, tint: tint, locked: locked)
         .padding(.vertical, 4)
         .padding(.horizontal, 8)
         .background {
@@ -403,6 +409,26 @@ struct ModifierChip: View {
     .animationWrapper(.fastSnap, value: hovered)
     .accessibilityIdentifier("lazySearch.modifier.\(modifier.rawValue)")
     .accessibilityValue(locked ? "locked" : pressed ? "held" : "")
+  }
+}
+
+/// A modifier chip that doesn't apply here (Replace in ⌘K): its room only, nothing drawn, read or clicked, as
+/// `ModifierChip` at opacity 0 kept it, without the button, its keycap and its state (about 1 ms each per opening).
+/// `ModifierChip` with `DEW_COMMAND_ROWS_OLD=1`.
+struct ModifierChipRoom: View {
+  let modifier: LazySearchModifiers
+
+  var body: some View {
+    // `ChipKeyLabel`'s layout: the key (`BarKeys`, one token), 7 pt, the word; in the chip's padding.
+    HStack(spacing: 7) {
+      let glyph = CommandBarKeys.GlyphSizes.size(KeyGlyph.face(for: ModifierChip.token(modifier)))
+      let cap = CommandBarKeys.capSize(glyph)
+      Color.clear.frame(width: cap.width, height: cap.height + CommandBarKeys.travel)
+      ChipKeyLabel.word(modifier.shortText, down: false)
+    }
+    .padding(.vertical, 4)
+    .padding(.horizontal, 8)
+    .hidden()
   }
 }
 
@@ -606,17 +632,23 @@ struct BarKeys: View {
   let tokens: [String]
   var emphasized = false
   var pressed: Set<String> = []
-  /// A colour on the glass of the pressed keys (a locked or held modifier: the accent).
+  /// A colour on the glass of the pressed keys (a locked or held modifier: the accent); keys not in `pressed` never take
+  /// it.
   var tint: Color? = nil
 
   var body: some View {
-    HStack(spacing: 4) {
-      ForEach(Array(tokens.enumerated()), id: \.offset) { _, token in
-        BarKeycap(token: token, emphasized: emphasized, pressed: pressed.contains(token), tint: pressed.contains(token) ? tint : nil)
+    // Drawn in one pass (`DrawnBarKeys`), unless `DEW_COMMAND_ROWS_OLD=1`.
+    if CommandBarKeys.drawn {
+      DrawnBarKeys(tokens: tokens, emphasized: emphasized, pressed: pressed, tint: tint)
+    } else {
+      HStack(spacing: 4) {
+        ForEach(Array(tokens.enumerated()), id: \.offset) { _, token in
+          BarKeycap(token: token, emphasized: emphasized, pressed: pressed.contains(token), tint: pressed.contains(token) ? tint : nil)
+        }
       }
+      // A key keeps its shape however tight its row is ("tab" stood on end in a crowded field).
+      .fixedSize()
     }
-    // A key keeps its shape however tight its row is ("tab" stood on end in a crowded field).
-    .fixedSize()
   }
 }
 
@@ -700,7 +732,7 @@ struct DuplicateHint: View {
           .foregroundColor(active || hovered ? .primary : .secondary)
           .lineLimit(1)
           .fixedSize()
-        BarKeys(tokens: ["command", "\r"], emphasized: true, pressed: active ? ["command"] : [], tint: active ? theme.accent : nil)
+        BarKeys(tokens: ["command", "\r"], emphasized: true, pressed: active ? ["command"] : [], tint: theme.accent)
       }
       .padding(.vertical, 3)
       .padding(.horizontal, 6)
@@ -774,13 +806,18 @@ struct ChipKeyLabel: View {
             }
           }
         }
-      Text(word)
-        .kerning(0.3)
-        .font(.system(.body, design: .default).weight(.medium))
-        .lineLimit(1)
-        // Never cut short: the typed text gives way first.
-        .fixedSize()
-        .foregroundColor(down ? .primary : .secondary)
+      Self.word(word, down: down)
     }
+  }
+
+  /// The chip's word.
+  static func word(_ word: String, down: Bool) -> some View {
+    Text(word)
+      .kerning(0.3)
+      .font(.system(.body, design: .default).weight(.medium))
+      .lineLimit(1)
+      // Never cut short: the typed text gives way first.
+      .fixedSize()
+      .foregroundColor(down ? .primary : .secondary)
   }
 }

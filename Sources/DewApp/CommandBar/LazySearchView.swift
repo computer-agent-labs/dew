@@ -291,11 +291,16 @@ struct LazySearchView: View {
             if !model.modifierChips.isEmpty {
               ForEach(LazySearchModifiers.allCases, id: \.rawValue) { modifier in
                 let applies = model.modifierChips.contains(modifier)
-                ModifierChip(modifier: modifier, locked: model.lockedModifiers.contains(modifier),
-                             pressed: model.pressedModifiers.contains(modifier)) { model.toggleLock(modifier) }
-                  .opacity(applies ? 1 : 0)
-                  .allowsHitTesting(applies)
-                  .accessibilityHidden(!applies)
+                if !applies, CommandBarKeys.drawn {
+                  // Its room only (`ModifierChipRoom`).
+                  ModifierChipRoom(modifier: modifier)
+                } else {
+                  ModifierChip(modifier: modifier, locked: model.lockedModifiers.contains(modifier),
+                               pressed: model.pressedModifiers.contains(modifier)) { model.toggleLock(modifier) }
+                    .opacity(applies ? 1 : 0)
+                    .allowsHitTesting(applies)
+                    .accessibilityHidden(!applies)
+                }
               }
             }
           }
