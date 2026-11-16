@@ -273,27 +273,75 @@ final class MaxGlassAerialTests: XCTestCase {
                    .swatch(URL(fileURLWithPath: swatch)))
   }
 
-  /// What a window shows while its new picture is made: never another desktop's picture. A new look of
-  /// the same desktop keeps the old one up; a first show waits (bounded) behind its plain colour; a desktop change shows
-  /// live glass, the real desktop, until the picture lands; and only a first show waits on the main thread.
+  /// What a window shows while its new picture is made: never another desktop's picture. A new look of the same
+  /// desktop keeps the old one up; anything else (a first show, a desktop change, the same file laid out otherwise,
+  /// another screen) waits behind the stand-in, the window opaque throughout.
   @MainActor func testADesktopChangeNeverShowsTheOldSpacesPicture() {
     typealias Change = MaxGlassWallpaper.DesktopChange
-    let moved = Change(drawnBefore: true, inLayer: "aerial A", standingIn: nil, wanted: "colour Electric Blue",
-                       sameScreen: true, firstShow: false)
-    XCTAssertEqual(moved, .init(meanwhile: .live, waits: false), "no stale picture, no main-thread wait")
-    let look = Change(drawnBefore: true, inLayer: "aerial A", standingIn: nil, wanted: "aerial A", sameScreen: true, firstShow: false)
+    let moved = Change(inLayer: "aerial A", wanted: "colour Electric Blue", sameScreen: true, firstShow: false, visible: true)
+    XCTAssertEqual(moved, .init(meanwhile: .standIn, waits: false), "no stale picture, no live glass, no main-thread wait")
+    let look = Change(inLayer: "aerial A", wanted: "aerial A", sameScreen: true, firstShow: false, visible: true)
     XCTAssertEqual(look, .init(meanwhile: .old, waits: false))
-    let fromLive = Change(drawnBefore: true, inLayer: nil, standingIn: nil, wanted: "aerial A", sameScreen: true, firstShow: false)
-    XCTAssertEqual(fromLive, .init(meanwhile: .live, waits: false), "from live glass: stays live until it lands")
-    let first = Change(drawnBefore: false, inLayer: nil, standingIn: nil, wanted: "aerial A", sameScreen: false, firstShow: true)
+    let fromNothing = Change(inLayer: nil, wanted: "aerial A", sameScreen: true, firstShow: false, visible: true)
+    XCTAssertEqual(fromNothing, .init(meanwhile: .standIn, waits: false))
+    let first = Change(inLayer: nil, wanted: "aerial A", sameScreen: false, firstShow: true, visible: true)
     XCTAssertEqual(first, .init(meanwhile: .standIn, waits: true))
-    let stillWaiting = Change(drawnBefore: true, inLayer: nil, standingIn: "aerial A", wanted: "aerial A", sameScreen: true,
-                              firstShow: false)
-    XCTAssertEqual(stillWaiting, .init(meanwhile: .standIn, waits: false), "a refresh while it waits keeps its stand-in, not live")
-    let otherScreen = Change(drawnBefore: true, inLayer: "aerial A", standingIn: nil, wanted: "aerial A", sameScreen: false,
-                             firstShow: false)
+    let otherScreen = Change(inLayer: "aerial A", wanted: "aerial A", sameScreen: false, firstShow: false, visible: true)
     XCTAssertEqual(otherScreen.meanwhile, .standIn, "never another screen's picture")
-    XCTAssertEqual(MaxGlassDesktop.Source.unreadable("being drawn: aerial A").brief, "the new desktop picture is still being drawn")
+    // The same file laid out otherwise is another desktop: no stale layout kept up.
+    let fit = MaxGlassDesktop.Reading(source: .file(sonoma), placement: MaxGlassDesktop.Placement(
+      scaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue, clips: false, surround: [0, 0, 0, 1]))
+    let fill = MaxGlassDesktop.Reading(source: .file(sonoma), placement: .fill)
+    XCTAssertNotEqual(fit.desktop, fill.desktop)
+    XCTAssertEqual(Change(inLayer: fit.desktop, wanted: fill.desktop, sameScreen: true, firstShow: false, visible: true).meanwhile,
+                   .standIn)
+    // An Aerial or a colour isn't placed: its desktop doesn't depend on the placement read.
+    XCTAssertEqual(MaxGlassDesktop.Reading(source: .colour(red: 0, green: 0, blue: 1), placement: nil).desktop,
+                   MaxGlassDesktop.Reading(source: .colour(red: 0, green: 0, blue: 1), placement: .fill).desktop)
+  }
+
+  /// A desktop being drawn is still the desktop-picture backdrop: its line says stand-in, the window stays
+  /// opaque (no flip to live glass and back) and a strict measured run isn't voided by it.
+  @MainActor func testADesktopBeingDrawnStaysOpaqueAndIsNoStrictVoid() {
+    let source = MaxGlassDesktop.Source.aerial(URL(fileURLWithPath: MaxGlassDesktop.defaultAerialVideo), name: "Golden Gate")
+    let drawing = MaxGlassWallpaper.line(drawable: true, standsIn: true, source: source, from: " space=main")
+    XCTAssertEqual(drawing.shows, "wallpaper")
+    XCTAssertTrue(drawing.why.hasPrefix("stand-in until drawn: aerial Golden Gate"), drawing.why)
+    XCTAssertEqual(drawing.brief, "the Golden Gate Aerial")
+    XCTAssertTrue(MaxGlassWallpaper.backed(shows: drawing.shows), "the window stays opaque")
+    XCTAssertFalse(MaxGlassWallpaper.voids(shows: drawing.shows, asked: .wallpaper), "no strict void for a picture being drawn")
+    let landed = MaxGlassWallpaper.line(drawable: true, standsIn: false, source: source, from: "")
+    XCTAssertEqual(landed.why, "\(source)")
+    XCTAssertTrue(MaxGlassWallpaper.backed(shows: landed.shows))
+    // Only a desktop that can't be drawn at all goes live (and voids a strict run).
+    let undrawable = MaxGlassWallpaper.line(drawable: false, standsIn: false, source: .unreadable("shuffle"), from: "")
+    XCTAssertEqual(undrawable.shows, "live")
+    XCTAssertFalse(MaxGlassWallpaper.backed(shows: undrawable.shows))
+    XCTAssertTrue(MaxGlassWallpaper.voids(shows: undrawable.shows, asked: .wallpaper))
+  }
+
+  /// A first show blocks the main thread only on screen, and only for a glaze under way before it asked (the launch's
+  /// prewarm): never while hidden (the refresh before the theme's look, in the Mac's), never for a glaze it starts
+  /// itself.
+  @MainActor func testAFirstShowWaitsOnlyOnScreenForAGlazeAlreadyUnderWay() {
+    typealias Change = MaxGlassWallpaper.DesktopChange
+    XCTAssertFalse(Change(inLayer: nil, wanted: "aerial A", sameScreen: false, firstShow: true, visible: false).waits,
+                   "hidden: no wait")
+    XCTAssertTrue(Change(inLayer: nil, wanted: "aerial A", sameScreen: false, firstShow: true, visible: true).waits)
+    XCTAssertFalse(Change(inLayer: nil, wanted: "aerial A", sameScreen: false, firstShow: false, visible: true).waits)
+    XCTAssertEqual(MaxGlassWallpaper.budget(0.5, underWay: false), 0, "a glaze started now isn't waited for")
+    XCTAssertEqual(MaxGlassWallpaper.budget(0.5, underWay: true), 0.5)
+    XCTAssertEqual(MaxGlassWallpaper.budget(0.2, underWay: true), 0.2, "only what's left of the first show's budget")
+  }
+
+  /// A time-of-day picture's next image is known ahead, so it can be glazed before its time.
+  func testATimeOfDayPicturesNextImageIsKnownAhead() {
+    let info = MaxGlassDesktop.Dynamic(times: [0.25, 0.75], timeImages: [2, 7])
+    let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date(timeIntervalSince1970: 1_794_800_000))!
+    XCTAssertEqual(MaxGlassDesktop.nextImage(.image(sonoma, index: 2, look: "from 06:00"), after: noon, dynamic: { _ in info }),
+                   .image(sonoma, index: 7, look: "from 18:00"))
+    XCTAssertNil(MaxGlassDesktop.nextImage(.image(sonoma, index: 1, look: "dark"), after: noon, dynamic: { _ in info }))
+    XCTAssertNil(MaxGlassDesktop.nextImage(.file(sonoma), after: noon, dynamic: { _ in info }))
   }
 
   /// A Space not showing keeps the desktop seen there while the settings file says the same for it: a build
@@ -325,6 +373,64 @@ final class MaxGlassAerialTests: XCTestCase {
     // A Space gone is forgotten.
     memo.keep(display: display, spaces: [other])
     XCTAssertFalse(memo.hidden(display: display, space: space, storeOnly: goldenGate, storePlacement: nil).2)
+  }
+
+  /// A hidden Space's entry changed under the same picture (Fit → Fill for the same file, or another entry now naming the
+  /// same desktop): what was seen there isn't kept, so the picture is laid out again by the file's placement, or is
+  /// live while that's unknown; never the old layout. A re-dated entry alone changes nothing.
+  func testAPlacementOnlyChangeOnAHiddenSpaceIsNotTheOldLayout() {
+    let file = "/System/Library/Desktop Pictures/Mac Purple.heic"
+    func store(options: [String: Any]?, lastSet: Date? = nil, level: String = "Default") -> [String: Any] {
+      var desktop = entry("com.apple.wallpaper.choice.image", options: options,
+                          files: [["relative": URL(fileURLWithPath: file).absoluteString]])
+      if let lastSet, var part = desktop["Desktop"] as? [String: Any] { part["LastSet"] = lastSet; desktop["Desktop"] = part }
+      return level == "Default" ? ["Spaces": [space: ["Default": desktop]]] : ["Displays": [display: desktop]]
+    }
+    let fitOptions: [String: Any] = ["values": ["placement": ["fit": [String: Any]()]]]
+    let fitStore = store(options: fitOptions), fillStore = store(options: nil)
+    let fitStamp = MaxGlassDesktop.entryStamp(store: fitStore, display: display, space: space)
+    let fillStamp = MaxGlassDesktop.entryStamp(store: fillStore, display: display, space: space)
+    XCTAssertNotNil(fitStamp)
+    XCTAssertNotEqual(fitStamp, fillStamp, "a placement-only change is another entry")
+    XCTAssertEqual(MaxGlassDesktop.entryStamp(store: store(options: fitOptions, lastSet: Date(timeIntervalSince1970: 1)),
+                                              display: display, space: space),
+                   MaxGlassDesktop.entryStamp(store: store(options: fitOptions, lastSet: Date(timeIntervalSince1970: 2)),
+                                              display: display, space: space),
+                   "re-dated by the wallpaper agent: the same entry")
+    XCTAssertNotEqual(MaxGlassDesktop.entryStamp(store: store(options: nil, level: "Displays"), display: display, space: space),
+                      fillStamp, "another setting now naming the same desktop")
+
+    let purple = MaxGlassDesktop.Source.file(URL(fileURLWithPath: file))
+    let fit = MaxGlassDesktop.Placement(scaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue, clips: false,
+                                        surround: [0, 0, 0, 1])
+    var memo = MaxGlassDesktop.SpaceMemo()
+    memo.showing(display: display, space: space, source: purple, storeOnly: purple, placement: fit, entry: fitStamp)
+    // Unchanged while hidden: as seen, Fit.
+    let same = memo.hidden(display: display, space: space, storeOnly: purple, storePlacement: nil, entry: fitStamp)
+    XCTAssertEqual(same.1, fit)
+    XCTAssertTrue(same.2)
+    // Fill applied to the same picture while the Space is hidden: the file's Fill, not the Fit seen.
+    let refilled = memo.hidden(display: display, space: space, storeOnly: purple,
+                               storePlacement: MaxGlassDesktop.placementByStore(store: fillStore, display: display, space: space),
+                               entry: fillStamp)
+    XCTAssertEqual(refilled.0, purple)
+    XCTAssertEqual(refilled.1, .fill)
+    XCTAssertFalse(refilled.2)
+    // Changed to options it can't read (Centre, Tile…): placement unknown, so live glass, never the old layout.
+    let other = MaxGlassDesktop.entryStamp(store: store(options: ["values": ["placement": ["center": [String: Any]()]]]),
+                                           display: display, space: space)
+    XCTAssertNotEqual(other, fitStamp)
+    XCTAssertNil(memo.hidden(display: display, space: space, storeOnly: purple, storePlacement: nil, entry: other).1)
+  }
+
+  /// The colour around a Fit or Centre picture keeps a Display P3 colour sRGB can't hold: extended sRGB,
+  /// components past 0…1, not clamped.
+  @MainActor func testTheSurroundColourIsNotClampedToSRGB() {
+    let p3Green = NSColor(displayP3Red: 0, green: 1, blue: 0, alpha: 1)
+    let placement = MaxGlassDesktop.Placement([.imageScaling: NSNumber(value: NSImageScaling.scaleProportionallyUpOrDown.rawValue),
+                                               .allowClipping: NSNumber(value: false), .fillColor: p3Green])
+    guard let around = placement.surround else { return XCTFail("Fit with no clipping keeps its surround") }
+    XCTAssertLessThan(around[0], -0.01, "red past 0: P3 green outside sRGB, kept")
   }
 
   /// A Space not showing lays a picture out by its own placement: as seen there, Fill when its entry sets no options

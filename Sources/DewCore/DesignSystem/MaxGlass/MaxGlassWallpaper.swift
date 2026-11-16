@@ -19,9 +19,10 @@ import SwiftUI
 ///
 /// The main thread doesn't wait for a picture: a picture not made yet is laid out and
 /// glazed on a background queue, one glaze per picture at a time, and the window keeps what it shows until it lands
-/// (`didGlaze`). Only a window's first show waits, so its first frame has the picture: for the glaze `prewarm` started
-/// at launch, up to `firstShowWait`, then glazing it itself. Each glaze logs one `MaxGlass: glaze …` line with its time,
-/// its thread and any first-show wait.
+/// (`didGlaze`): the same desktop's picture in another look, else its stand-in colour, the window opaque throughout.
+/// Only a window's first show on screen waits, for the glaze `prewarm` started at launch, up to `firstShowWait`; never
+/// for one it starts itself. Each glaze logs one `MaxGlass: glaze …` line with its time, its thread and any first-show
+/// wait.
 @MainActor
 public enum MaxGlassWallpaper {
   /// Pixels per point of the rendered picture: it's blurred by ~14 pt, so a half-resolution picture loses nothing.
@@ -44,8 +45,9 @@ public enum MaxGlassWallpaper {
   /// The desktop for `screen` as `reading` gives it (`MaxGlassDesktop.read`), blurred and coloured for light or dark
   /// glass in a key window or not (`MaxGlassKeyLook`), as `viewer` wants it now, and what it was made from. A picture
   /// not made yet is glazed off the main thread and comes back `.glazing`, and `didGlaze` is posted when it lands. No
-  /// file or video is ever decoded on the main thread. Only a window's first show waits for its glaze (`wait`, its share
-  /// of `firstShowWait`), so its first frame has the picture; past that it draws when the glaze lands. `ahead`: glazed
+  /// file or video is ever decoded on the main thread. Only a window's first show on screen waits for its glaze (`wait`,
+  /// its share of `firstShowWait`), and only for one under way before it asked (`prewarm`'s): a glaze started now is
+  /// never waited for (`budget`); past that it draws when the glaze lands. `ahead`: glazed
   /// for another Space (`prewarmSpaces`): kept while there's room (least recently used first beyond the cap), never
   /// pinned, and its laid-out desktop isn't kept over the window's own.
   ///
@@ -76,11 +78,14 @@ public enum MaxGlassWallpaper {
       for key in [wanted, wanted.otherLook] where !book.contains(key) { _ = book.land(key, .failed("unreadable colour: \(source)")) }
       return (.undrawable, .unreadable("unreadable colour: \(source)"), 0)
     }
+    // Read before `begin` puts it in flight: only a glaze already under way is worth waiting for.
+    let underWay = book.inFlight.contains(wanted)
     // Glaze what isn't made or being made: the asked look first, then the other one from the same laid-out desktop.
     let jobs = [wanted, wanted.otherLook].filter { book.begin($0) }
     if !jobs.isEmpty { glaze(jobs, from: canvas, source: source, keepLaid: !ahead) }
     var waited: TimeInterval = 0
-    if entry == nil, wait > 0 { (entry, waited) = awaitGlaze(wanted, for: wait) }
+    let mayWait = budget(wait, underWay: underWay)
+    if entry == nil, mayWait > 0 { (entry, waited) = awaitGlaze(wanted, for: mayWait) }
     switch entry {
     case let .picture(image)?: return (.ready(image), source, waited)
     case let .failed(why)?: return (.undrawable, .unreadable(why), waited)
@@ -92,6 +97,11 @@ public enum MaxGlassWallpaper {
   /// ms on a test Mac, 2026-11-15; an Aerial's first frame in about as long). Past it the window shows its plain colour
   /// (or a colour desktop's exact glazed colour) and draws the picture when it lands: the main thread never hangs.
   static let firstShowWait: TimeInterval = 0.5
+
+  /// How long a first show may wait on the main thread for its picture (pure, for tests): its share of
+  /// `firstShowWait`, only for a glaze under way before it asked (the launch's `prewarm`). One it starts itself (a look
+  /// nobody prewarmed) isn't waited for: the window shows its plain colour, and the picture as soon as it lands.
+  static func budget(_ wait: TimeInterval, underWay: Bool) -> TimeInterval { underWay ? max(0, wait) : 0 }
 
   /// `key`'s background glaze waited for on the main thread, up to `seconds` (a first show only): what landed, and how
   /// long it waited. Nothing is decoded here.
@@ -158,8 +168,24 @@ public enum MaxGlassWallpaper {
   /// background glaze each); Spaces sharing a desktop share its picture. They're never pinned: beyond the book's cap
   /// they go least recently used first. Asked again on every Space, settings, screen or appearance change; every other
   /// want of this window's (another screen's, a Space gone or no longer drawable) is let go first.
-  static func prewarmSpaces(of screen: NSScreen, at place: MaxGlassDesktop.Where, dark: Bool, by window: AnyHashable) {
-    let others = MaxGlassDesktop.otherSpaces(of: screen, at: place)
+  ///
+  /// Also the window's own desktop's next changes, so they swap in at once instead of behind the stand-in:
+  /// the Mac's other look (`MaxGlassDesktop.otherLook`: a light/dark picture's other image, else the same desktop)
+  /// in the glass look the window will likely have then (flipped with the Mac's when it follows it now), and a
+  /// time-of-day picture's next image (`MaxGlassDesktop.nextImage`). The same rules: ahead, never pinned.
+  static func prewarmSpaces(of screen: NSScreen, at place: MaxGlassDesktop.Where, dark: Bool, by window: AnyHashable,
+                            reading: MaxGlassDesktop.Reading? = nil) {
+    var others = MaxGlassDesktop.otherSpaces(of: screen, at: place).map { (space: $0.space, reading: $0.reading, dark: dark) }
+    if let reading {
+      let macDark = MaxGlassDesktop.macIsDark
+      if let flipped = MaxGlassDesktop.otherLook(reading, at: place) {
+        others.append((space: "look", reading: flipped, dark: dark == macDark ? !dark : dark))
+      }
+      if let next = MaxGlassDesktop.nextImage(reading.source) {
+        others.append((space: "next", reading: MaxGlassDesktop.Reading(source: next, placement: reading.placement,
+                                                                         setting: reading.setting), dark: dark))
+      }
+    }
     let prefix = "space \(window) "
     let viewers = others.map { AnyHashable(prefix + "\(screen.displayID) " + $0.space) }
     for viewer in spaceViewers where (viewer.base as? String)?.hasPrefix(prefix) == true && !viewers.contains(viewer) {
@@ -168,7 +194,7 @@ public enum MaxGlassWallpaper {
     }
     for (viewer, other) in zip(viewers, others) {
       spaceViewers.insert(viewer)
-      _ = picture(for: screen, dark: dark, key: false, viewer: viewer, reading: other.reading, ahead: true)
+      _ = picture(for: screen, dark: other.dark, key: false, viewer: viewer, reading: other.reading, ahead: true)
     }
   }
 
@@ -182,28 +208,43 @@ public enum MaxGlassWallpaper {
   }
 
   /// What a window shows while the picture it wants now isn't made yet (pure, for tests). Never a picture of another
-  /// desktop: the old one stays up only for the same desktop on the same screen (another look: appearance, key), the
-  /// right desktop a moment ago. A window's first show (or one with nothing drawn yet, or another screen's picture of
-  /// the same desktop) waits behind its plain colour, or a colour desktop's exact glazed colour. A window whose desktop
-  /// changed (it moved to another Space not glazed ahead, the desktop changed, or it showed live glass) shows live glass
-  /// meanwhile, the real desktop, never the one it left. Only a first show waits on the main thread, and only for a
-  /// glaze already made off it (`firstShowWait`).
+  /// desktop (or of the same picture laid out otherwise: the desktop is named with its placement): the old one stays up
+  /// only for the same desktop on the same screen (another look: appearance, key), the right desktop a moment ago.
+  /// Anything else (a first show, another screen, a desktop change: another Space not glazed ahead, a new desktop, a
+  /// new look of a light/dark picture, the next image of a time-of-day one) waits behind the stand-in: the window's
+  /// plain colour, drawn opaque, or a colour desktop's exact glazed colour. The window stays opaque (backed) all along:
+  /// no flip to live glass and back, which rebuilt every glass surface in the shell twice. Only a first show
+  /// on screen (`visible`) may wait on the main thread, and only for a glaze under way before it asked (`budget`).
   struct DesktopChange: Equatable {
-    enum Meanwhile: Equatable { case old, standIn, live }
+    enum Meanwhile: Equatable { case old, standIn }
     let meanwhile: Meanwhile
-    /// The refresh waits (bounded) for the background glaze, as a first show does.
+    /// The refresh may wait (bounded) for a background glaze already under way, as a first show on screen does.
     let waits: Bool
 
     init(meanwhile: Meanwhile, waits: Bool) { self.meanwhile = meanwhile; self.waits = waits }
 
-    /// `inLayer`: the desktop of the picture in the layer; `standingIn`: the desktop a stand-in colour waits for.
-    init(drawnBefore: Bool, inLayer: String?, standingIn: String?, wanted: String, sameScreen: Bool, firstShow: Bool) {
-      if sameScreen, inLayer == wanted { meanwhile = .old }
-      else if firstShow || !drawnBefore || standingIn == wanted || inLayer == wanted { meanwhile = .standIn }
-      else { meanwhile = .live }
-      waits = firstShow
+    /// `inLayer`: the desktop of the picture in the layer. `visible`: the window is on screen (a hidden one, such as the
+    /// first refresh before SwiftUI applies the theme's look, never blocks the main thread).
+    init(inLayer: String?, wanted: String, sameScreen: Bool, firstShow: Bool, visible: Bool) {
+      meanwhile = sameScreen && inLayer == wanted ? .old : .standIn
+      waits = firstShow && visible
     }
   }
+
+  /// A wallpaper window's proof line (pure, for tests): `shows`, why, and the toast's words. A picture being drawn
+  /// (`standsIn`) is still the desktop-picture backdrop, said so in the line: its stand-in, then the picture.
+  static func line(drawable: Bool, standsIn: Bool, source: MaxGlassDesktop.Source, from: String)
+    -> (shows: String, why: String, brief: String) {
+    drawable
+      ? ("wallpaper", (standsIn ? "stand-in until drawn: " : "") + "\(source)\(from)", source.brief)
+      : ("live", "fallback, \(source)\(from)", source.brief)
+  }
+
+  /// A measured run (`--dew-glass-strict`) asked for `asked` and the window draws another backdrop: void.
+  static func voids(shows: String, asked: MaxGlass.Backdrop) -> Bool { shows != asked.rawValue }
+
+  /// The window lies over a picture (opaque) rather than see-through (live glass, Apple's).
+  static func backed(shows: String) -> Bool { shows != "live" && shows != "apple" }
 
   /// A window stopped wanting a picture (it shows another backdrop, or left its window): its pictures may be evicted.
   static func unwant(_ viewer: AnyHashable) { book.unwant(viewer) }
@@ -923,14 +964,12 @@ public final class MaxGlassWallpaperView: NSView {
 
   /// What the window shows or waits for (a picture being made counts as asked: it's not asked again meanwhile).
   private var shownKey: (screen: UInt32, dark: Bool, key: Bool)?
-  /// The desktop (`MaxGlassDesktop.Source`'s description) the picture in the layer was made from: a picture of another
-  /// desktop is never kept up while the new one is made.
+  /// The desktop (`MaxGlassDesktop.Reading.desktop`: source and placement) the picture in the layer was made from: a
+  /// picture of another desktop, or laid out otherwise, is never kept up while the new one is made.
   private var pictureSource: String?
-  /// What `prewarmSpaces` last glazed ahead for (screen, look, settings file, Spaces): asked again only when it changes.
+  /// What `prewarmSpaces` last glazed ahead for (screen, look, desktop, settings file, Spaces): asked again only when
+  /// it changes.
   private var prewarmed: String?
-  /// The desktop a stand-in colour waits for (no picture in the layer yet): a refresh for the same desktop keeps waiting
-  /// behind it, never switching to live glass.
-  private var standingIn: String?
   /// The Space the window's desktop was last read for: a window moved to another Space without a switch (Mission
   /// Control, Dock › Options › Assign To) is read again as it leaves the screen (`occlusionChanged`).
   private var readSpace: String??
@@ -941,8 +980,8 @@ public final class MaxGlassWallpaperView: NSView {
   /// The screen the picture in the layer was made for: while a new one is made, a picture of the same screen stays up
   /// (an appearance, key look or wallpaper change: the right desktop a moment ago), another screen's never does.
   private var pictureScreen: UInt32?
-  /// Not on screen yet (`MaxGlassWallpaper.picture(firstShow:)`): a hidden refresh waits only for a glaze already under
-  /// way; the first visible one waits for its picture, or makes it here. The first refresh comes from
+  /// Not on screen yet: only a visible refresh of it may wait, and only for a glaze under way before it asked
+  /// (`MaxGlassWallpaper.budget`); a hidden one never blocks the main thread. The first refresh comes from
   /// `viewDidMoveToWindow`, before SwiftUI applies the theme's look (`preferredColorScheme`), which can differ from the
   /// Mac's. Cleared at the first visible refresh, when the window first comes on screen, or 2 s after the first refresh.
   private var firstShow = true
@@ -994,7 +1033,6 @@ public final class MaxGlassWallpaperView: NSView {
       MaxGlassWallpaper.unwant(ObjectIdentifier(self))
       MaxGlassWallpaper.unwantSpaces(of: ObjectIdentifier(self))
       prewarmed = nil
-      standingIn = nil
       readSpace = nil
       nextChange?.cancel(); nextChange = nil
     }
@@ -1015,19 +1053,19 @@ public final class MaxGlassWallpaperView: NSView {
         readSpace = .some(place.space)
         let reading = MaxGlassDesktop.read(screen, at: place)
         let source = reading.source
-        // Another desktop than the one in the layer (the window moved to another Space, or the desktop changed): the old
-        // picture is never kept up while the new one is made (`DesktopChange`). Glazed ahead (`prewarmSpaces`), it's
-        // there at once.
-        let change = MaxGlassWallpaper.DesktopChange(drawnBefore: proof != nil, inLayer: pictureSource, standingIn: standingIn,
-                                                     wanted: "\(source)", sameScreen: pictureScreen == screen.displayID,
-                                                     firstShow: firstShow)
+        // Another desktop than the one in the layer (the window moved to another Space, the desktop or its placement
+        // changed): the old picture is never kept up while the new one is made (`DesktopChange`). Glazed ahead
+        // (`prewarmSpaces`), it's there at once.
+        let change = MaxGlassWallpaper.DesktopChange(inLayer: pictureSource, wanted: reading.desktop,
+                                                     sameScreen: pictureScreen == screen.displayID, firstShow: firstShow,
+                                                     visible: window.isVisible)
         let drawn = MaxGlassWallpaper.picture(for: screen, dark: dark, key: key, viewer: ObjectIdentifier(self),
                                               wait: change.waits ? firstShowBudget : 0, reading: reading)
         firstShowBudget = max(0, firstShowBudget - drawn.waited)
         scheduleNextChange(source)
-        shownSource = "\(source)"
+        shownSource = reading.desktop
         var drawable = true
-        var meanwhile = ""
+        var standsIn = false
         switch drawn.picture {
         case let .ready(made):
           image = made
@@ -1039,26 +1077,22 @@ public final class MaxGlassWallpaperView: NSView {
           }
         case let .glazing(solid):
           if waitingSince == nil { waitingSince = CACurrentMediaTime() }
-          // Being made off the main thread (`didGlaze` draws it). Meanwhile: this desktop's picture in another look; a
-          // colour desktop's exact glazed colour; at a first show the window's plain colour (as the `plain` backdrop
-          // shows, under the frame's fill); after a desktop change live glass, the real desktop. Never another
-          // desktop's picture.
+          // Being made off the main thread (`didGlaze` draws it). Meanwhile: this desktop's picture in another look;
+          // else the stand-in, a colour desktop's exact glazed colour or the window's plain colour (as the `plain`
+          // backdrop shows, under the frame's fill), with the window still opaque. Never another desktop's picture,
+          // and never a flip to live glass and back: it's still the desktop-picture backdrop, so a strict
+          // run isn't voided by it either.
           switch change.meanwhile {
           case .old where picture.contents != nil: image = (picture.contents as! CGImage)
-          case .live where solid == nil: drawable = false; meanwhile = "being drawn: "
-          default: standIn = solid ?? plainColour(); standingIn = "\(source)"
+          default: standIn = solid ?? plainColour(); standsIn = true
           }
         case .undrawable:
           drawable = false
         }
-        if image != nil || !drawable { standingIn = nil }
         let from = (reading.setting.isEmpty ? "" : " [\(reading.setting)]") + (place.label.map { " space=\($0)" } ?? "")
-        let shownAs: MaxGlassDesktop.Source = meanwhile.isEmpty ? drawn.source : .unreadable("being drawn: \(drawn.source)")
-        (shows, why, brief) = !drawable
-          ? ("live", "fallback, \(meanwhile)\(drawn.source)\(from)", shownAs.brief)
-          : ("wallpaper", "\(drawn.source)\(from)", drawn.source.brief)
-        if drawable || !meanwhile.isEmpty {
-          prewarmSpaces(screen: screen, place: place, dark: dark)
+        (shows, why, brief) = MaxGlassWallpaper.line(drawable: drawable, standsIn: standsIn, source: drawn.source, from: from)
+        if drawable {
+          prewarmSpaces(screen: screen, place: place, dark: dark, reading: reading)
         } else {
           // Its own desktop can't be drawn: nothing glazed ahead for it either.
           MaxGlassWallpaper.unwantSpaces(of: ObjectIdentifier(self))
@@ -1088,13 +1122,13 @@ public final class MaxGlassWallpaperView: NSView {
       proof = line
       MaxGlass.log("window \(window.windowNumber) \(line)")
     }
-    if MaxGlass.strict, shows != backdrop.rawValue {
+    if MaxGlass.strict, MaxGlassWallpaper.voids(shows: shows, asked: backdrop) {
       // A measured run asked for one backdrop and this window draws another: void, loudly (`MaxGlass.strict`).
       MaxGlass.log("VOID window \(window.windowNumber): asked backdrop=\(backdrop.rawValue), drew \(line)")
       fflush(stderr)
       _exit(78)   // not exit(): no teardown while WebKit, Metal and Core Animation threads still run
     }
-    let nowBacked = shows != "live" && shows != "apple"   // both see-through
+    let nowBacked = MaxGlassWallpaper.backed(shows: shows)
     if nowBacked != backed {
       backed = nowBacked
       let opaque = nowBacked && !MaxGlass.tests.contains("seethrough")
@@ -1127,13 +1161,16 @@ public final class MaxGlassWallpaperView: NSView {
 
   /// Glazes the desktops of the screen's other Spaces ahead (`MaxGlassWallpaper.prewarmSpaces`), when the screen, the
   /// look, the colour set, the settings file or the list of Spaces changed since the last time.
-  private func prewarmSpaces(screen: NSScreen, place: MaxGlassDesktop.Where, dark: Bool) {
+  private func prewarmSpaces(screen: NSScreen, place: MaxGlassDesktop.Where, dark: Bool, reading: MaxGlassDesktop.Reading) {
     guard !MaxGlass.tests.contains("noprewarm") else { return }
     let signature = "\(screen.displayID) \(dark) \(MaxGlassColour.constants.rawValue) \(MaxGlassDesktop.macIsDark) "
-      + "\(MaxGlassDesktop.storeStamp()) \(place.space ?? "-") \(place.current ?? "-") \(place.spaces.joined(separator: ","))"
+      + "\(reading.desktop) \(firstShow) \(MaxGlassDesktop.storeStamp()) \(place.space ?? "-") \(place.current ?? "-") "
+      + place.spaces.joined(separator: ",")
     guard signature != prewarmed else { return }
     prewarmed = signature
-    MaxGlassWallpaper.prewarmSpaces(of: screen, at: place, dark: dark, by: ObjectIdentifier(self))
+    // The desktop's own next looks only once on screen: before that they'd queue ahead of the look the theme gives it.
+    MaxGlassWallpaper.prewarmSpaces(of: screen, at: place, dark: dark, by: ObjectIdentifier(self),
+                                    reading: firstShow ? nil : reading)
   }
 
   /// A time-of-day picture: draw again when its next image is due (one timer per window, replaced on every refresh).

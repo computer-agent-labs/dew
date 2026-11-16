@@ -98,7 +98,8 @@ public enum MaxGlassDesktop {
     public static let fill = Placement(scaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue, clips: true, surround: nil)
 
     @MainActor public init(_ options: [NSWorkspace.DesktopImageOptionKey: Any]) {
-      let rgb = (options[.fillColor] as? NSColor)?.usingColorSpace(.sRGB)
+      // Extended sRGB: a Display P3 fill colour keeps its components outside 0…1, not clamped.
+      let rgb = (options[.fillColor] as? NSColor)?.usingColorSpace(.extendedSRGB)
       self.init(scaling: (options[.imageScaling] as? NSNumber)?.uintValue ?? NSImageScaling.scaleProportionallyUpOrDown.rawValue,
                 clips: (options[.allowClipping] as? NSNumber)?.boolValue ?? true,
                 surround: rgb.map { [Double($0.redComponent), Double($0.greenComponent), Double($0.blueComponent), Double($0.alphaComponent)] })
@@ -118,6 +119,11 @@ public enum MaxGlassDesktop {
     public init(source: Source, placement: Placement?, setting: String = "") {
       self.source = source; self.placement = placement; self.setting = setting
     }
+    /// The desktop as drawn: its source, and for a picture its placement (the same file laid out by Fill or Fit is
+    /// another desktop).
+    public var desktop: String {
+      source.placed ? "\(source) \(placement?.description ?? "placement unknown")" : "\(source)"
+    }
   }
 
   /// Why a desktop can't be drawn, in words for the toast ("your desktop …").
@@ -126,7 +132,6 @@ public enum MaxGlassDesktop {
       return "your desktop changes by itself (shuffle)"
     }
     if why == "default" { return "your desktop is macOS's default, and Dew can't find its video" }
-    if why.hasPrefix("being drawn") { return "the new desktop picture is still being drawn" }
     if why.hasPrefix("another Space") { return "Dew hasn't seen this Space's desktop yet" }
     if why.hasPrefix("placement unknown") { return "Dew can't tell how this Space lays out its picture" }
     if why.hasPrefix("picture look unreadable") { return "Dew can't tell which look of your desktop picture macOS shows" }
@@ -265,8 +270,9 @@ public enum MaxGlassDesktop {
     let storeOnly = resolve(store: store, display: place.display, space: place.space, workspaceURL: nil, mac: mac)
     guard place.showing else {
       let options = place.display.flatMap { d in place.space.flatMap { s in placementByStore(store: store, display: d, space: s) } }
+      let entry = entryStamp(store: store, display: place.display, space: place.space)
       let (source, placement, seen) = place.display.flatMap { d in place.space.map { s in
-        memo.hidden(display: d, space: s, storeOnly: storeOnly, storePlacement: options)
+        memo.hidden(display: d, space: s, storeOnly: storeOnly, storePlacement: options, entry: entry)
       } } ?? (storeOnly, options, false)
       let setting = store.flatMap { s -> String? in
         guard case let .chosen(_, label) = choose(store: s, display: place.display, space: place.space) else { return nil }
@@ -279,7 +285,8 @@ public enum MaxGlassDesktop {
     let source = resolve(store: store, display: place.display, space: place.space, workspaceURL: named, mac: mac)
     let placement = Placement(NSWorkspace.shared.desktopImageOptions(for: screen) ?? [:])
     if let d = place.display, let s = place.space {
-      memo.showing(display: d, space: s, source: source, storeOnly: storeOnly, placement: placement)
+      memo.showing(display: d, space: s, source: source, storeOnly: storeOnly, placement: placement,
+                   entry: entryStamp(store: store, display: d, space: s))
       memo.keep(display: d, spaces: place.spaces)
     }
     var setting = ""
@@ -295,14 +302,18 @@ public enum MaxGlassDesktop {
   @MainActor static var memo = SpaceMemo()
 
   /// What each Space's desktop was the last time it showed, checked against `NSWorkspace` (pure, for tests). A Space not
-  /// showing gets what was seen there while the settings file says the same for it as then; else the file's choice,
-  /// unless the file was out of step with what the display's showing Space really shows the last time it was checked
-  /// (its entries can't be trusted for a Space not seen): live glass then, never a guess.
+  /// showing gets what was seen there while the settings file says the same for it as then (the same source from the
+  /// same entry, options and all: `entryStamp`); else the file's choice, unless the file was out of step with what the
+  /// display's showing Space really shows the last time it was checked (its entries can't be trusted for a Space not
+  /// seen): live glass then, never a guess. So a placement changed for the same file (Fill → Fit) while the Space is
+  /// hidden is the file's placement (Fill: `$null`) or unknown (live), never the layout seen before.
   struct SpaceMemo {
     struct Seen: Equatable {
       let source: Source
       let storeOnly: Source
       let placement: Placement?
+      /// The settings entry it was read from (`entryStamp`).
+      let entry: String?
     }
     private(set) var seen: [String: Seen] = [:]
     /// Displays whose showing Space's settings disagreed with what the system shows, at its last check.
@@ -311,15 +322,19 @@ public enum MaxGlassDesktop {
     /// Two readings name the same desktop (by what they draw, not how the file's URL is spelt).
     static func same(_ a: Source, _ b: Source) -> Bool { a.description == b.description }
 
-    mutating func showing(display: String, space: String, source: Source, storeOnly: Source, placement: Placement?) {
-      seen["\(display) \(space)"] = Seen(source: source, storeOnly: storeOnly, placement: placement)
+    mutating func showing(display: String, space: String, source: Source, storeOnly: Source, placement: Placement?,
+                          entry: String? = nil) {
+      seen["\(display) \(space)"] = Seen(source: source, storeOnly: storeOnly, placement: placement, entry: entry)
       if Self.same(source, storeOnly) { behind.remove(display) } else { behind.insert(display) }
     }
 
     /// The desktop of `space` (not showing): what was seen there, the settings file's choice, or unreadable. `seen`:
     /// what was seen there.
-    func hidden(display: String, space: String, storeOnly: Source, storePlacement: Placement?) -> (Source, Placement?, Bool) {
-      if let last = seen["\(display) \(space)"], Self.same(last.storeOnly, storeOnly) { return (last.source, last.placement, true) }
+    func hidden(display: String, space: String, storeOnly: Source, storePlacement: Placement?,
+                entry: String? = nil) -> (Source, Placement?, Bool) {
+      if let last = seen["\(display) \(space)"], Self.same(last.storeOnly, storeOnly), last.entry == entry {
+        return (last.source, last.placement, true)
+      }
       if behind.contains(display) { return (.unreadable("another Space, not seen yet; the settings were behind"), nil, false) }
       return (storeOnly, storePlacement, false)
     }
@@ -342,6 +357,47 @@ public enum MaxGlassDesktop {
     case let d as Data where d.isEmpty: return .fill
     default: return nil
     }
+  }
+
+  /// The settings entry a Space's desktop comes from, as a stamp: which setting won (`choose`), its options as written
+  /// (placement, look) and its choices. Another stamp for the same source means the entry changed under it (a
+  /// placement changed for the same file, or another entry now resolving to the same Aerial). Not its date: the
+  /// wallpaper agent re-dates entries it didn't change. nil when no entry is chosen.
+  static func entryStamp(store: [String: Any]?, display: String?, space: String?) -> String? {
+    guard let store, case let .chosen(part, label) = choose(store: store, display: display, space: space) else { return nil }
+    let content = part["Content"] as? [String: Any] ?? [:]
+    let options: String
+    switch content["EncodedOptionValues"] {
+    case let data as Data: options = data.base64EncodedString()
+    case let other?: options = "\(other)"
+    case nil: options = "-"
+    }
+    let winner = label.split(separator: " ").first.map(String.init) ?? label
+    let choices = strings(in: content["Choices"] ?? ([] as [Any]), under: nil).joined(separator: "|")
+    return "\(winner) \(options) \(choices)"
+  }
+
+  /// The Mac's other look of a desktop: a light/dark picture's other image when the settings file's choice for the
+  /// Space is what was read, else the same desktop (one that doesn't change with the look, or a file out of step: no
+  /// guess); nil when the other look can't be drawn. Only to glaze ahead: what a window shows is always read
+  /// again, so a wrong guess here costs a glaze, never a wrong picture.
+  @MainActor public static func otherLook(_ reading: Reading, at place: Where) -> Reading? {
+    if case .unreadable = reading.source { return nil }
+    let store = loadStore(), mac = Mac.live
+    let now = resolve(store: store, display: place.display, space: place.space, workspaceURL: nil, mac: mac)
+    guard SpaceMemo.same(now, reading.source) else { return reading }
+    let flipped = resolve(store: store, display: place.display, space: place.space, workspaceURL: nil,
+                          mac: mac.with { $0.dark.toggle() })
+    if case .unreadable = flipped { return nil }
+    return Reading(source: flipped, placement: reading.placement, setting: reading.setting)
+  }
+
+  /// A time-of-day picture's next image (nil for any other desktop): glazed ahead, so the window swaps it in on time.
+  public static func nextImage(_ source: Source, after date: Date = Date(),
+                               dynamic: (URL) -> Dynamic? = MaxGlassDesktop.dynamic) -> Source? {
+    guard case let .image(url, index, _) = source, let when = nextChange(source, after: date, dynamic: dynamic),
+          let info = dynamic(url), let (next, time) = timeImage(info, at: when), next != index else { return nil }
+    return .image(url, index: next, look: time)
   }
 
   /// The settings file's size and date (what `loadStore` reads again on).
