@@ -918,10 +918,13 @@ extension TwinFolderRow: NSTextFieldDelegate {
   func controlTextDidEndEditing(_ notification: Notification) {
     guard app.sidebar.renamingFolderItemID == folder.id, !droppingField,
           let field = notification.object as? NSTextField, field === renameField else { return }
-    TwinRenameFocus.endUnlessRefocused(field) { [weak self] in
-      guard let self else { return }
-      self.app.actions.renameFolder(self.folder, as: self.renameText)
-      if self.app.sidebar.renamingFolderItemID == self.folder.id { self.app.sidebar.renamingFolderItemID = nil }
+    // This session's folder and words, taken now: by the next turn the row may show another folder (reused), and only a
+    // session still open for this folder saves (Esc, Return or a newer rename have ended it).
+    let app = app, item = folder, text = renameText
+    TwinRenameFocus.endUnlessRefocused(field) {
+      guard app.sidebar.renamingFolderItemID == item.id else { return }
+      app.actions.renameFolder(item, as: text)
+      app.sidebar.renamingFolderItemID = nil
     }
   }
 

@@ -554,10 +554,13 @@ extension TwinDividerRow: NSTextFieldDelegate {
   /// A click away keeps what was typed, as Return does: once the keys have really gone (`TwinRenameFocus.endUnlessRefocused`).
   func controlTextDidEndEditing(_ notification: Notification) {
     guard isRenaming, !droppingField, let field = notification.object as? NSTextField, field === renameField else { return }
-    TwinRenameFocus.endUnlessRefocused(field) { [weak self] in
-      guard let self else { return }
-      self.app.actions.renameDivider(self.divider, as: self.renameText)
-      if self.isRenaming { self.app.sidebar.renamingFolderItemID = nil }
+    // This session's divider and words, taken now (the row may show another item by the next turn); only a session still
+    // open for this divider saves.
+    let app = app, item = divider, text = renameText
+    TwinRenameFocus.endUnlessRefocused(field) {
+      guard app.sidebar.renamingFolderItemID == item.id else { return }
+      app.actions.renameDivider(item, as: text)
+      app.sidebar.renamingFolderItemID = nil
     }
   }
 
