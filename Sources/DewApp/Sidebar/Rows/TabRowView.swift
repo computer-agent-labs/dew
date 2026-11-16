@@ -151,10 +151,13 @@ struct TabRowView: View {
         }
         .buttonStyle(PillButtonStyle())
         .offset(pressed ? Self.pressTravel : .zero)
+        // Pointer action: none — the press look
         .simultaneousGesture(DragGesture(minimumDistance: 0).updating($mouseDown) { _, down, _ in down = true })
         .onChange(of: mouseDown) { _, down in press(down) }
+        // Pointer action: page-double-click
         .simultaneousGesture(TapGesture(count: 2).onEnded { startRename() })
         .opacity(isDragPlaceholder ? 0 : 1)
+        // Pointer action: page-menu
         .contextMenu { TabRowMenuContent(tab: tab) }
         .overlay(MiddleClickView { [weak tab] in
           guard let tab else { return }
@@ -272,6 +275,7 @@ struct TabRowView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         // The nudge also needs the row's hover (`showRenameNudge`), whose end cancels this.
         .applyingIf(!preview) {
+          // Pointer action: page-double-click
           $0.onHover { inside in
             titleHoverTask?.cancel()
             guard inside, !app.sidebar.isDragging else { longHoverTitle = false; return }
@@ -431,11 +435,13 @@ struct TabRowView: View {
   // MARK: Actions
 
   private func click() {
+    // Pointer action: page-command-click
     if NSApp.currentEvent?.modifierFlags.contains(.command) == true {
       app.actions.toggleSelection(tab)
       return
     }
     // ⇧-click: the pages from the last one picked to this one.
+    // Pointer action: page-shift-click
     if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
       app.actions.extendSelection(to: tab)
       return

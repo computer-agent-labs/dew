@@ -54,6 +54,8 @@ enum UIScenarios {
   static var pinnedByScenario: [String] = []
   /// The incognito workspace the `wsoverview…` scenarios add.
   static var overviewIncognito: Workspace?
+  /// The workspaces `wsoverviewlong…` adds, so the strip runs past the sheet (their reset deletes them).
+  static var overviewExtra: [Workspace] = []
   /// Expert Mode before `keycapscheatsheet*` turned it on (their reset puts it back).
   static var expertModeBefore: Bool?
   /// The sidebar's width before `appletsfournarrow` narrowed it (its reset puts it back).
@@ -242,7 +244,7 @@ enum UIScenarios {
       promptcam, promptcamdark, promptcammic, promptcammicdark, promptscreen, promptscreendark,
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
-      wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag,
+      wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewend, wsoverviewlong, wsoverviewlongkeys,
       shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported
 
     @MainActor
@@ -1233,6 +1235,15 @@ enum UIScenarios {
                                       windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) {
           app.dragController.handleDragged(e)
         }
+      case .wsoverviewend:
+        // The Workspaces sheet opened on the last of the demo's four workspaces (light): the strip a little wider than
+        // the sheet, centred on that card and so scrolled to its end, the first card cut at the sheet's left edge.
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        if let last = app.library.workspaces.last(where: { !$0.isPrivate }) { app.actions.goToWorkspace(last) }
+        try? await Task.sleep(for: .milliseconds(300))
+        app.commandSystem?.env.modals.present(.workspaceOverview)
+        try? await Task.sleep(for: .milliseconds(1000))
       case .wsoverview, .wsoverviewdark, .wsoverviewsearch, .wsoverviewdrag:
         // The Workspaces sheet over the demo's workspaces (folders and dividers in the first), an incognito one among
         // them (its pages kept back); `…search` with a search typed, `…drag` with a page held over another card.
@@ -1249,6 +1260,29 @@ enum UIScenarios {
         if self == .wsoverviewdrag, let state = WorkspaceOverviewState.shown, let page = ws?.primaryTabs.first,
            let target = app.library.workspaces.first(where: { $0 !== ws && !$0.isPrivate }), let frame = state.cardFrames[target.id] {
           state.beginDrag(page, at: CGPoint(x: frame.midX, y: frame.midY))
+        }
+        try? await Task.sleep(for: .milliseconds(600))
+      case .wsoverviewlong, .wsoverviewlongkeys:
+        // The Workspaces sheet with long lists and more cards than fit (light): `…long` as it opens (the lists fade at
+        // their bottoms, the strip at its right); `…longkeys` after → walked five cards on from this one, past the
+        // sheet's right edge (the strip scrolled, fading at both sides, the raised card clear of the fade).
+        app.preferences.colorScheme = .light
+        app.updatePalette()
+        guard let ws else { return }
+        DemoContent.seedLongList(app: app, in: ws, sidePages: 0)
+        for (index, (title, icon)) in [("Books", "📖"), ("Travel", "✈️"), ("Music", "🎧"), ("Errands", "🛒")].enumerated() {
+          let extra = app.actions.createWorkspace(title: title, icon: icon, goTo: false)
+          for i in 0..<(index.isMultiple(of: 2) ? 28 : 6) {
+            let tab = BrowserTab(url: URL(string: "https://example\(i % 23).com/\(title.lowercased())\(i)")!, title: "\(title) page \(i + 1)")
+            extra.addToTabs(tab)
+          }
+          UIScenarios.overviewExtra.append(extra)
+        }
+        app.refreshDisplayedTabs(immediately: true)
+        app.commandSystem?.env.modals.present(.workspaceOverview)
+        try? await Task.sleep(for: .milliseconds(700))
+        if self == .wsoverviewlongkeys, let state = WorkspaceOverviewState.shown {
+          for _ in 0..<6 { _ = state.moveCard(right: true); try? await Task.sleep(for: .milliseconds(300)) }
         }
         try? await Task.sleep(for: .milliseconds(600))
       case .appletpicker, .appletpickertyped:
@@ -1643,12 +1677,24 @@ enum UIScenarios {
         }
         UIScenarios.pinnedByScenario = []
         DemoContent.clearApplets(app: app)
+      case .wsoverviewend:
+        app.commandSystem?.env.modals.dismiss()
+        if let home = app.library.workspaces.first { app.actions.goToWorkspace(home) }
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
       case .wsoverview, .wsoverviewdark, .wsoverviewsearch, .wsoverviewdrag:
         WorkspaceOverviewState.shown?.cancelDrag()
         app.commandSystem?.env.modals.dismiss()
         if let incognito = UIScenarios.overviewIncognito { app.actions.deleteWorkspace(incognito, undoable: false, userInitiated: false) }
         UIScenarios.overviewIncognito = nil
         if let ws = app.currentWorkspace { DemoContent.clearFolderScene(app: app, in: ws) }
+        app.preferences.colorScheme = .magic
+        app.updatePalette()
+      case .wsoverviewlong, .wsoverviewlongkeys:
+        app.commandSystem?.env.modals.dismiss()
+        for extra in UIScenarios.overviewExtra { app.actions.deleteWorkspace(extra, undoable: false, userInitiated: false) }
+        UIScenarios.overviewExtra = []
+        DemoContent.clearLongList(app: app)
         app.preferences.colorScheme = .magic
         app.updatePalette()
       case .appletpicker, .appletpickertyped:

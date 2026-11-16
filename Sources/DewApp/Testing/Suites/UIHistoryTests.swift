@@ -60,8 +60,17 @@ extension UISuites {
       await ctx.sleep(0.3)
       ctx.capture(w, "history-row-dark")
 
+      // As if typed: the caret at the end, nothing selected. Set from the model, the field takes the text all selected (a
+      // text field's new value while it edits), and ⌘⌫ with text selected deletes it, as in any field.
+      @MainActor func search(_ text: String, in model: LazySearchModel) async {
+        model.searchText = text
+        _ = await ctx.poll(timeout: 2) { CommandBarFieldRegistry.field?.stringValue == text }
+        guard let editor = CommandBarFieldRegistry.field?.currentEditor() else { return }
+        editor.selectedRange = NSRange(location: (text as NSString).length, length: 0)
+      }
+
       // 2. ⌘⌫ removes the highlighted page at once; the toast's Undo brings it back, in the list too.
-      model.searchText = tag
+      await search(tag, in: model)
       try await ctx.waitUntil("the search finds our three pages, by address", timeout: 3) { model.flatOptions.count == 3 }
       ctx.expectEqual(model.flatOptions.first?.subtitle, "\(tag).example", "the site after the title")
       ctx.expectEqual(model.historyResultURLs.count, 3, "Remove all 3 results")
@@ -108,14 +117,15 @@ extension UISuites {
       await ctx.sleep(0.4)
       ctx.capture(w, "history-search-light")
       model.removeAllHistoryResults()
-      try await ctx.waitUntil("Remove all: the list is empty", timeout: 3) { model.flatOptions.isEmpty }
+      // With no history rows left, Hindsight's "Search page text" row can show (its Set up while it's off).
+      try await ctx.waitUntil("Remove all: no history rows left", timeout: 3) { !model.flatOptions.contains { $0.style == .history } }
       try await ctx.waitUntil("Remove all: none left in history", timeout: 3) {
         for url in urls { if await inHistory(url) { return false } }
         return true
       }
 
       // 6. Look-alikes share a row, and removing it removes both addresses.
-      model.searchText = twin
+      await search(twin, in: model)
       try await ctx.waitUntil("the twins show as one row", timeout: 3) { titles(model) == ["History E2E twin"] }
       ctx.expectEqual(model.historyResultCount, 1, "Remove all counts rows: 1 result")
       await E2EInput.press(.delete, modifiers: .command, in: w)
