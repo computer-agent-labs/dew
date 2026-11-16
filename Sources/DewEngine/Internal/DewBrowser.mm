@@ -762,7 +762,67 @@ static BOOL SkipsKeySearch(NSView* view) {
   }
   return NO;
 }
+// Chromium's `_hasOpenMouseDown` (a drag started in this page keeps its events); nil when the ivar isn't there.
+static NSNumber* RWHVHasOpenMouseDown(NSView* rwhv) {
+  Ivar iv = class_getInstanceVariable(rwhv.class, "_hasOpenMouseDown");
+  if (!iv) {
+    return nil;
+  }
+  return @(*(BOOL*)((uint8_t*)(__bridge void*)rwhv + ivar_getOffset(iv)));
+}
+
+// What Chromium's -shouldIgnoreMouseEvent: asks the window's content view, asked of what's over it: Dew's layers beside
+// the content view in the frame view (the command modals, the toasts, Peek and the pages' questions). Asked of the
+// content view, a page under a layer was what the pointer was over: a click into Peek's page was dropped as one for the
+// page under it, and a page under the command bar's backdrop took the pointer's moves. Nil when nothing over the content
+// view takes the point (Chromium's own answer stands).
+static NSView* HitOverContentView(NSWindow* w, NSPoint pointInWindow) {
+  NSView* content = w.contentView;
+  NSView* frame = content.superview;
+  if (!frame) {
+    return nil;
+  }
+  NSArray<NSView*>* subviews = frame.subviews;
+  NSUInteger own = [subviews indexOfObjectIdenticalTo:content];
+  if (own == NSNotFound) {
+    return nil;
+  }
+  for (NSUInteger i = subviews.count; i > own + 1; --i) {
+    if (NSView* hit = [subviews[i - 1] hitTest:pointInWindow]) {   // the frame view has no superview: window coordinates
+      return hit;
+    }
+  }
+  return nil;
+}
+
 static void InstallRWHVHooks(Class cls) {
+  SEL ignoreSel = NSSelectorFromString(@"shouldIgnoreMouseEvent:");
+  Hook(cls, ignoreSel, ^id(IMP orig) {
+    return ^BOOL(NSView* self, NSEvent* e) {
+      const BOOL ignore = ((BOOL (*)(id, SEL, id))orig)(self, ignoreSel, e);
+      NSWindow* w = self.window;
+      NSView* over = w ? HitOverContentView(w, e.locationInWindow) : nil;
+      NSNumber* openMouseDown = over ? RWHVHasOpenMouseDown(self) : nil;
+      if (!over || !openMouseDown) {
+        return ignore;
+      }
+      // A move in a window that doesn't take them is dropped before any hit test (Chromium's AcceptMouseEvents).
+      if (ignore && e.type == NSEventTypeMouseMoved && !w.isMainWindow && !w.isKeyWindow) {
+        return YES;
+      }
+      // Chromium's own walk, from that hit.
+      BOOL hitSelf = NO;
+      for (NSView* v = over; v; v = v.superview) {
+        if (v == self) {
+          hitSelf = YES;
+        }
+        if ([v isKindOfClass:self.class] && v != self && !openMouseDown.boolValue) {
+          return YES;
+        }
+      }
+      return !hitSelf && !openMouseDown.boolValue;
+    };
+  });
   for (NSString* name in @[ @"nextValidKeyView", @"previousValidKeyView" ]) {
     SEL keySel = NSSelectorFromString(name);
     Hook(cls, keySel, ^id(IMP orig) {
