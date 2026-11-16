@@ -27,6 +27,7 @@ enum ToastLayer {
     host.isShown = { [weak app] in app?.isKeyWindow == true }
     host.frame = content.frame
     host.autoresizingMask = [.width, .height]
+    host.identifier = .dewLayerOverContent   // the engine asks it what a page's mouse event is over
     frameView.addSubview(host, positioned: .above, relativeTo: content)
     return host
   }

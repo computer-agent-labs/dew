@@ -28,6 +28,7 @@ enum CommandLayer {
     }
     host.frame = content.frame
     host.autoresizingMask = [.width, .height]
+    host.identifier = .dewLayerOverContent
     frameView.addSubview(host, positioned: .above, relativeTo: content)
     app.commandLayerView = host
     return host
@@ -99,4 +100,11 @@ final class CommandLayerHostingView: NSHostingView<CommandLayerRoot> {
   override func hitTest(_ point: NSPoint) -> NSView? {
     receivesEvents() ? super.hitTest(point) : nil
   }
+}
+
+extension NSUserInterfaceItemIdentifier {
+  /// Dew's layers beside the window's content view in its frame view (`CommandLayer`, `ToastLayer`, the modal layer):
+  /// the engine asks them, not AppKit's title bar, what a page's mouse event is over (`HitOverContentView` in
+  /// DewBrowser.mm, which reads this name).
+  static let dewLayerOverContent = NSUserInterfaceItemIdentifier("dew.layerOverContent")
 }
