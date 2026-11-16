@@ -304,6 +304,15 @@ final class TwinCopyField: NSView {
     let hoverChanged = shownHovering.map { $0 != hovering } ?? false
     shownHovering = hovering
     let motion = hoverChanged ? AnimationPolicy.app(.fastSnap) : nil
+    // The clipboard coming (and filling) as it's hovered fades in on the same curve, as today's (`if hovered || copied`
+    // inside the hover's animation: an opacity insertion and removal). On the icon's own layer, which a transition also
+    // fades in and out as it shows and hides; the fill and the label keep their own changes.
+    if let motion {
+      let fade = CATransition()
+      fade.duration = motion.duration
+      fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      icon.add(fade, forKey: "twin.hover")
+    }
     TwinLayerMotion.replace(fill, "backgroundColor", to: NSColor.secondaryLabelColor.opacity(hovering ? 0.1 : 0).cgColor(in: appearance), animation: motion)
     fill.frame = bounds
     label.textColor = TwinSettings.secondaryText
