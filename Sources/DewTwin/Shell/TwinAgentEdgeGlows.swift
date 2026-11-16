@@ -97,7 +97,6 @@ final class TwinAgentEdgeGlow: NSView {
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
-    layerUsesCoreImageFilters = true
     band.fillColor = nil
     band.lineWidth = AgentGlowLook.lineWidth
     band.actions = ["path": NSNull(), "bounds": NSNull(), "position": NSNull(), "filters": NSNull()]
@@ -221,11 +220,16 @@ final class TwinAgentEdgeGlow: NSView {
     drawsPicture = nil
   }
 
-  /// `strokeBorder(…).blur(radius: 14.5)`: a Core Image blur on the band (off with `DEW_TWIN_CI=0`).
+  /// `strokeBorder(…).blur(radius: 14.5)`: a Core Image blur on the band (off with `DEW_TWIN_CI=0`). The view asks for
+  /// in-process Core Image only while the blur is on: switched on before the filter goes on, in the same
+  /// transaction as the glow's first frame, and off once the filter is gone with the glow. The shared layer has no
+  /// filter, so it never asks.
   private func setBlur(_ on: Bool) {
     guard TwinMeasure.coreImage, on != (band.filters?.isEmpty == false) else { return }
+    if on, !layerUsesCoreImageFilters { layerUsesCoreImageFilters = true }
     let blur = on ? CIFilter(name: "CIGaussianBlur") : nil
     blur?.setValue(AgentGlowLook.blurRadius, forKey: kCIInputRadiusKey)
     band.filters = blur.map { [$0] }
+    if !on, layerUsesCoreImageFilters { layerUsesCoreImageFilters = false }
   }
 }
