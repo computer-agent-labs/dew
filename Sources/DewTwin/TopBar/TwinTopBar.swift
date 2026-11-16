@@ -471,19 +471,31 @@ final class TwinTopBar: NSView {
     CGSize(width: Metrics.topBarButtonMaxWidth, height: button.intrinsicContentSize.height)
   }
 
-  /// The sidebar toggle's and Lazy Search's widths in a row `room` wide (the two buttons plus nothing else): today's
-  /// buttons are `.frame(maxWidth: 35)` round their glyph, so in a row short of room (a sidebar dragged narrower) they give
-  /// width back down to their own ideal, the shortfall shared between them, before anything overflows; the row was picked
-  /// by ViewThatFits on those ideal widths.
-  static func fittedWidths(toggle: TwinTopBarButton, search: TwinTopBarButton, room: CGFloat) -> (toggle: CGFloat, search: CGFloat) {
-    var t = Metrics.topBarButtonMaxWidth, s = Metrics.topBarButtonMaxWidth
-    var over = t + s - room
-    guard over > 0 else { return (t, s) }
-    let idealT = min(t, toggle.intrinsicContentSize.width), idealS = min(s, search.intrinsicContentSize.width)
-    let cutT = min(over / 2, t - idealT); t -= cutT; over -= cutT
-    let cutS = min(over, s - idealS); s -= cutS; over -= cutS
-    if over > 0 { t -= min(over, t - idealT) }
-    return (t, s)
+  /// The sidebar toggle and Lazy Search over a sidebar `width` wide, the toggle at `x` (the top bar's left segment and the
+  /// floating panel's header both use it). Today's TopBarView.swift:214-267 below 210 pt: ViewThatFits between
+  /// `HStack(spacing: 10) { toggle; Spacer(minLength: 0); search }` (two 10 pt gaps, the spacer can go to nothing) and the
+  /// toggle alone, measured on the buttons' ideal (glyph) widths; the picked row then lays its `.frame(maxWidth: 35)`
+  /// buttons out at up to 35 pt, giving width back down to their ideal when the row is short, the shortfall shared
+  ///.
+  struct LeftRow { var toggleWidth: CGFloat; var searchWidth: CGFloat; var searchHidden: Bool; var searchX: CGFloat }
+  static let leftRowGap: CGFloat = 20
+  static func leftRow(toggle: TwinTopBarButton, search: TwinTopBarButton, x: CGFloat, width: CGFloat) -> LeftRow {
+    let full = Metrics.topBarButtonMaxWidth
+    let idealT = min(full, toggle.intrinsicContentSize.width), idealS = min(full, search.intrinsicContentSize.width)
+    let hidden = width < Metrics.sidebarMinWidth && x + idealT + leftRowGap + idealS + Metrics.appMargin > width
+    if hidden {
+      let t = max(idealT, min(full, width - Metrics.appMargin - x))
+      return LeftRow(toggleWidth: t, searchWidth: full, searchHidden: true, searchX: x + t + leftRowGap)
+    }
+    var t = full, s = full
+    var over = t + s - (width - Metrics.appMargin - leftRowGap - x)
+    if over > 0 {
+      let cutT = min(over / 2, t - idealT); t -= cutT; over -= cutT
+      let cutS = min(over, s - idealS); s -= cutS; over -= cutS
+      if over > 0 { t -= min(over, t - idealT) }
+    }
+    return LeftRow(toggleWidth: t, searchWidth: s, searchHidden: false,
+                   searchX: max(x + t + leftRowGap, width - Metrics.appMargin - s))
   }
 
   static func rowTop(_ geometry: ShellGeometry) -> CGFloat {
@@ -576,25 +588,17 @@ final class TwinTopBar: NSView {
       for view in [lights, sidebarToggle, lazySearch] as [NSView] { Self.look(view, sidebarVisible ? nil : mainLook) }
       var toggleSize = Self.buttonSize(sidebarToggle)
       var searchSize = Self.buttonSize(lazySearch)
-      if let width = geometry.topBarLeftSegmentWidth {
-        // Hidden when it no longer fits (a sidebar dragged narrower), measured on the ideal widths (ViewThatFits);
-        // when it fits, both buttons give back width so the row ends at the segment's end, not past it.
-        let idealSearch = min(searchSize.width, lazySearch.intrinsicContentSize.width)
-        let toggleEnd = x + min(toggleSize.width, sidebarToggle.intrinsicContentSize.width)
-        lazySearch.isHidden = width < Metrics.sidebarMinWidth
-          && max(toggleEnd + 10, width - Metrics.appMargin - idealSearch) + idealSearch + Metrics.appMargin > width
-        if !lazySearch.isHidden {
-          let fitted = Self.fittedWidths(toggle: sidebarToggle, search: lazySearch, room: width - Metrics.appMargin - 10 - x)
-          toggleSize.width = fitted.toggle
-          searchSize.width = fitted.search
-        }
-      }
-      put(sidebarToggle, CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
       let searchX: CGFloat
       if let width = geometry.topBarLeftSegmentWidth {
-        // At the segment's end, over a sidebar.
-        searchX = max(sidebarToggle.frame.maxX + 10, width - Metrics.appMargin - searchSize.width)
+        // Over a sidebar: today's ViewThatFits row (`leftRow`), search at the segment's end.
+        let row = Self.leftRow(toggle: sidebarToggle, search: lazySearch, x: x, width: width)
+        toggleSize.width = row.toggleWidth
+        searchSize.width = row.searchWidth
+        lazySearch.isHidden = row.searchHidden
+        searchX = row.searchX
+        put(sidebarToggle, CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
       } else {
+        put(sidebarToggle, CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
         searchX = sidebarToggle.frame.maxX + 10
       }
       put(lazySearch, CGRect(x: searchX, y: rowTop + (rowHeight - searchSize.height) / 2, width: searchSize.width, height: searchSize.height))
