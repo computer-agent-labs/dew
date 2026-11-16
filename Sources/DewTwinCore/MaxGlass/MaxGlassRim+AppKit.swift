@@ -29,6 +29,9 @@ public final class MaxGlassRimView: NSView {
 
   private let line = CAShapeLayer()
   private let clip = CAShapeLayer()
+  /// Whether the rim shows, read from the observable backdrop only in init and on a backdrop change, never in
+  /// `layout()` (port rule 1).
+  private var drawn = MaxGlassRim.drawn(mode: MaxGlass.mode, backdrop: MaxGlassBackdrop.shared.backdrop)
 
   public override init(frame: NSRect) {
     super.init(frame: frame)
@@ -51,7 +54,10 @@ public final class MaxGlassRimView: NSView {
   public override func hitTest(_ point: NSPoint) -> NSView? { nil }
   public override func isAccessibilityElement() -> Bool { false }
 
-  @objc private func backdropChanged() { needsLayout = true }
+  @objc private func backdropChanged() {
+    drawn = MaxGlassRim.drawn(mode: MaxGlass.mode, backdrop: MaxGlassBackdrop.shared.backdrop)
+    needsLayout = true
+  }
 
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
@@ -68,7 +74,6 @@ public final class MaxGlassRimView: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    let drawn = MaxGlassRim.drawn(mode: MaxGlass.mode, backdrop: MaxGlassBackdrop.shared.backdrop)
     guard drawn, let shape, bounds.width > 0, bounds.height > 0 else {
       line.isHidden = true
       return
