@@ -142,6 +142,7 @@ final class WorkspaceOverviewState {
     startEdgeScroll()
     // A mouse-down too: with the button held none comes, so one means the mouse-up went elsewhere; the drag ends there
     // with no drop.
+    // Pointer action: page-drag-to-workspace
     dragMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp, .leftMouseDown]) { [weak self] event in
       nonisolated(unsafe) let event = event
       MainActor.assumeIsolated { self?.process(event) }

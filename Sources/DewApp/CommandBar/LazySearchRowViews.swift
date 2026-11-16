@@ -107,6 +107,7 @@ struct LazySearchRow: View {
     }
     .padding(.horizontal, 8)
     .contentShape(Rectangle())
+    // Pointer action: none — the hover look
     .onHover { rowHovered = $0 }
   }
 
@@ -447,6 +448,7 @@ struct ModeChip: View {
         .embossed(cornerRadius: 8)
     }
     .contentShape(Rectangle())
+    // Pointer action: none — the hover look
     .onHover { over in
       withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.86)) {
         hovering = over
@@ -593,6 +595,7 @@ private struct RemoveSuggestionButton: View {
         .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
     .buttonStyle(.dewPlain)
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .dewToolTip(help, shortcut: shortcut)
     .accessibilityLabel(help)

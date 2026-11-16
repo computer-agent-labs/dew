@@ -143,6 +143,7 @@ final class AppServices {
     runtime.host = windows
     // Watching clicks from the start: the session's first ⌘⌥-click is known by its keys too, not by those still held.
     _ = LinkClickModifiers.shared
+    // Pointer action: link-command-click, link-shift-click, link-peek
     runtime.linkClickModifiers = { LinkClickModifiers.shared.current() }
     runtime.onVisitRecorded = { [weak self] result, tabID in
       self?.historyIndex.noteVisit(result, tabID: tabID)
@@ -223,6 +224,7 @@ final class AppServices {
     // The account's last active day (its other Macs read it: `Tips`): a key pressed, a click or a scroll in Dew by the
     // person, not a launch (macOS reopens Dew after a restart, an update relaunches it), coming to the front, or `dew ui`
     // driving Dew (`AutofillSystem.isPersonEvent`). Once a day: the check until then is one comparison.
+    // Pointer action: none — notes the account was used today
     activityMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) {
       [weak tips] event in
       MainActor.assumeIsolated { if AutofillSystem.isPersonEvent(event) { tips?.noteActive() } }
