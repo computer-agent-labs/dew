@@ -12,6 +12,8 @@ struct WorkspaceOverviewCardView: View {
   let card: WorkspaceOverview.Card
   /// The workspaces its pages' menus offer (its own kind's; its own is left out there).
   let moveTargets: [Workspace]
+  /// Its pages are drawn; a card the strip doesn't show yet keeps only its frame (`WorkspaceOverviewCardSlot`).
+  var drawsRows = true
   @Environment(Palette.self) private var palette: Palette?
   @Environment(\.colorScheme) private var colorScheme
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -92,7 +94,7 @@ struct WorkspaceOverviewCardView: View {
     .animationWrapper(.easeOut(duration: 0.15), value: raised)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(accessibilityTitle)
-    .e2eFrame("workspaceOverview.card.\(workspace.id.uuidString)")
+    .uiAnchor("workspaceOverview.card.\(workspace.id.uuidString)")
   }
 
   private var accessibilityTitle: String {
@@ -173,7 +175,9 @@ struct WorkspaceOverviewCardView: View {
   // MARK: Pages
 
   @ViewBuilder private var list: some View {
-    if card.hidesPages {
+    if !drawsRows {
+      Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+    } else if card.hidesPages {
       placeholder(title: "\(card.pageCount) incognito \("page".pluralize(count: card.pageCount))",
                   text: "Open this workspace to see its pages", custom: .incognito)
     } else if card.rows.isEmpty {

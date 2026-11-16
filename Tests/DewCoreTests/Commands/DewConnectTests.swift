@@ -666,6 +666,10 @@ final class DewConnectTests: XCTestCase {
     XCTAssertEqual(DewConnect.Agent(named: "claude"), .claudeCode)
     XCTAssertEqual(DewConnect.Agent(named: "Gemini-CLI"), .gemini)
     XCTAssertEqual(DewConnect.Agent(named: "desktop"), .claudeDesktop)
+    XCTAssertEqual(DewConnect.Agent(named: "Devin"), .windsurf)
+    XCTAssertEqual(DewConnect.Agent(named: "windsurf"), .windsurf)
+    XCTAssertEqual(DewConnect.Agent.windsurf.displayName, "Devin")
+    XCTAssertEqual(DewConnect.Agent.names, "claude-code, codex, cursor, gemini, opencode, devin (or windsurf), vscode, claude-desktop")
     XCTAssertNil(DewConnect.Agent(named: "emacs"))
   }
 }
