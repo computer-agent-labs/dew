@@ -11,11 +11,20 @@ import DewCore
 ///
 /// From macOS 26 the list fades out under the search field once it's scrolled (`.softTopScrollEdge()`): a plain gradient
 /// mask on the scroll, the top `softEdgeHeight` clear to opaque, set only while it's scrolled (no blur, no filter).
+///
+/// Its search and Side Page switch are a `CheatSheetModel`: a kept sheet's (`KeptCheatSheet`), put back as a new
+/// one starts each time it leaves the panel, or its own.
 @MainActor
 final class TwinCheatSheet: NSView {
   private let env: CommandEnvironment
   private let palette: Palette
+  /// A kept cheat sheet's choices (`KeptCheatSheet`); nil: its own, new with the view (`model`).
+  private let kept: CheatSheetModel?
+  private let model: CheatSheetModel
+  /// The Side Page switch as `takeState()` last read it (layout reads only this).
   private var includeSplitScreen = false
+  /// The model's resets this view has acted on (a new one scrolls the list back to its top).
+  private var seenResets = 0
   private let expert = NSSwitch()
   private let split = NSSwitch()
   private let expertLabel = TwinLabel(labelWithString: "Expert Mode")
@@ -35,12 +44,19 @@ final class TwinCheatSheet: NSView {
   private var expertOn = false
   private var shownSections: [(title: String, entries: [Entry])] = []
   private var listWidth: CGFloat = -1
+  /// The backing scale the list was last laid out at (a kept sheet can come back in another window's).
+  private var listScale: CGFloat = 0
 
-  private struct Entry { var title: String; var keycaps: [String] }
+  private struct Entry: Equatable { var id: String; var title: String; var keycaps: [String] }
 
-  init(env: CommandEnvironment, palette: Palette) {
+  /// - Parameter kept: a kept cheat sheet's choices (`KeptCheatSheet`); nil: a new sheet's own.
+  init(env: CommandEnvironment, palette: Palette, kept: CheatSheetModel? = nil) {
     self.env = env
     self.palette = palette
+    self.kept = kept
+    let model = kept ?? CheatSheetModel()
+    self.model = model
+    seenResets = model.resets
     colors = TwinPaletteColors(palette)
     super.init(frame: .zero)
     wantsLayer = true
@@ -86,18 +102,52 @@ final class TwinCheatSheet: NSView {
       r.add(self.env.shortcuts.revision)
       r.add(self.env.settings.settings.expertMode)
       r.add(TwinPaletteColors(self.palette))
+      // The search and the switch (typed here, or set on the model: a kept sheet's reset, a test), and a kept sheet's
+      // resets and showings (its rows are worked out again at each showing, as a new sheet's were: some of what
+      // they read isn't observed, the active window's context, the account, time).
+      r.add(self.model.searchText)
+      r.add(self.model.includeSplitScreen)
+      r.add(self.model.resets)
+      r.add(self.model.showings)
       return r
     }, changed: { [weak self] _ in self?.takeState() })
     takeState()
   }
 
+  /// The sheet shows again (`TwinSideViews.prepare`): its rows worked out again now, as a new sheet's were, and redrawn
+  /// only if they changed (a kept sheet's are kept built).
+  func shown() {
+    model.shown()
+    takeState()
+    observation?.resync()
+  }
+
   /// Reads what the sheet shows (outside layout): the colours, Expert Mode, the sections for what's typed and the switches.
+  /// The rows are laid out again only when what they draw changed (a kept sheet shown again with the same rows keeps
+  /// them).
   private func takeState() {
-    colors = TwinPaletteColors(palette)
+    let newColors = TwinPaletteColors(palette)
+    let newSplit = model.includeSplitScreen
+    let newSections = sections
     expertOn = env.settings.settings.expertMode
-    shownSections = sections
-    listWidth = -1
+    // A search set on the model (a reset, a test) shows in the field, as today's field bound to it.
+    if search.stringValue != model.searchText { search.stringValue = model.searchText }
+    // A reset (the sheet left the panel): the list back at its top, as a new sheet starts.
+    if model.resets != seenResets {
+      seenResets = model.resets
+      scroll.contentView.scroll(to: .zero)
+      scroll.reflectScrolledClipView(scroll.contentView)
+    }
+    let rowsChanged = newColors != colors || newSplit != includeSplitScreen || !Self.same(newSections, shownSections)
+    colors = newColors
+    includeSplitScreen = newSplit
+    shownSections = newSections
+    if rowsChanged { listWidth = -1 }
     needsLayout = true
+  }
+
+  private static func same(_ a: [(title: String, entries: [Entry])], _ b: [(title: String, entries: [Entry])]) -> Bool {
+    a.count == b.count && zip(a, b).allSatisfy { $0.title == $1.title && $0.entries == $1.entries }
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -112,8 +162,19 @@ final class TwinCheatSheet: NSView {
   override var isFlipped: Bool { true }
 
   @objc private func toggleExpert() { env.settings.settings.expertMode = expert.state == .on }
-  @objc private func toggleSplit() { includeSplitScreen = split.state == .on; takeState() }
-  @objc private func searchChanged() { takeState() }
+  @objc private func toggleSplit() {
+    let on = split.state == .on
+    guard model.includeSplitScreen != on else { return }
+    model.includeSplitScreen = on
+    takeState()
+    observation?.resync()
+  }
+  @objc private func searchChanged() {
+    guard model.searchText != search.stringValue else { return }
+    model.searchText = search.stringValue
+    takeState()
+    observation?.resync()
+  }
   @objc private func scrolled() { updateTopEdge() }
 
   /// The soft top edge while the list is scrolled (macOS 26, as today's); none at its top.
@@ -134,10 +195,11 @@ final class TwinCheatSheet: NSView {
     CATransaction.commit()
   }
 
-  /// Today's sections, filtered and ordered the same way.
+  /// Today's sections, filtered and ordered the same way; a kept sheet notes the keycaps it draws (`drawnKeycaps`).
   private var sections: [(title: String, entries: [Entry])] {
     let expertMode = env.settings.settings.expertMode
-    let terms = search.stringValue.lowercased().split(separator: " ", omittingEmptySubsequences: true)
+    let includeSplitScreen = model.includeSplitScreen
+    let terms = model.searchText.lowercased().split(separator: " ", omittingEmptySubsequences: true)
     let commands = env.paletteCommands().filter { command in
       let haystack = (command.row.title.lowercased() + " " + (command.row.keywords ?? "")).split(separator: " ", omittingEmptySubsequences: true)
       guard let last = terms.last else { return true }
@@ -149,16 +211,22 @@ final class TwinCheatSheet: NSView {
       return includeSplitScreen || !keys.contains("shift")
     }
     let sections = CommandCategory.sections(commands, by: \.row.category).map { category, commands in
-      (category, commands.map { Entry(title: $0.row.title, keycaps: $0.shortcutStrings) })
+      (category, commands.map { Entry(id: $0.id.rawValue, title: $0.row.title, keycaps: $0.shortcutStrings) })
     }
     let byCategory = Dictionary(uniqueKeysWithValues: sections)
     let keyActions: [Entry] = [
-      Entry(title: "Search all Dew Commands", keycaps: env.shortcuts.keycaps(for: .lazySearchCommands)),
+      Entry(id: "showAllCommands", title: "Search all Dew Commands", keycaps: env.shortcuts.keycaps(for: .lazySearchCommands)),
       byCategory[.lazySearch]?.first { $0.title.contains("Lazy") },
       byCategory[.navigation]?.first { $0.title.contains("Undo") },
       byCategory[.help]?.first { $0.title.contains("cheat") },
     ].compactMap { $0 }
-    return [("Key Actions", keyActions)] + sections.filter { $0.0 != .help }.map { ($0.0.sectionTitle, $0.1) }
+    let shown: [(title: String, entries: [Entry])] = [("Key Actions", keyActions)]
+      + sections.filter { $0.0 != .help }.map { ($0.0.sectionTitle, $0.1) }
+    // What a kept sheet last drew, for its test (`right-panel-open`): its rows follow a shortcut change.
+    if let kept {
+      kept.drawnKeycaps = Dictionary(shown.flatMap(\.entries).map { ($0.id, $0.keycaps) }, uniquingKeysWith: { first, _ in first })
+    }
+    return shown
   }
 
   override func layout() {
@@ -196,11 +264,14 @@ final class TwinCheatSheet: NSView {
     search.frame = CGRect(x: textX, y: 8 + (contentHeight - fieldHeight) / 2, width: max(0, width - textX - 5), height: fieldHeight)
     y = searchBox.frame.maxY
     scroll.frame = CGRect(x: inset + 10, y: y, width: width - 10, height: max(0, bounds.height - y))
-    // The rows again only when what they show or their width changed (today's list isn't rebuilt per layout pass).
-    if scroll.bounds.width != listWidth {
+    // The rows again only when what they show, their width or the screen's scale changed (today's list isn't rebuilt per
+    // layout pass).
+    let scale = window?.backingScaleFactor ?? 2
+    if scroll.bounds.width != listWidth || scale != listScale {
       listWidth = scroll.bounds.width
+      listScale = scale
       list.layout(sections: shownSections.map { ($0.title, $0.entries.map { ($0.title, $0.keycaps) }) }, includeSplit: includeSplitScreen,
-                  width: scroll.bounds.width, colors: colors, appearance: appearance, scale: window?.backingScaleFactor ?? 2)
+                  width: scroll.bounds.width, colors: colors, appearance: appearance, scale: scale)
     }
     updateTopEdge()
   }
