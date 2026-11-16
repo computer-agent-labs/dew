@@ -86,6 +86,10 @@ final class TwinToasts: NSView {
     clearAll.grew = { [weak self] duration in self?.holdShadows(for: duration) }
     clip.addSubview(clearAll)
     setAccessibilityIdentifier("content.toastStack")
+    TwinPointer.region(clip) { [weak self] point in
+      guard let self else { return false }
+      return self.pointsAtButton(self.convert(point, from: self.clip))
+    }
     take()
     observation = TwinObservation(value: { [weak self] in self?.reads() ?? TwinReads() }, changed: { [weak self] _ in
       guard let self else { return }
@@ -182,8 +186,25 @@ final class TwinToasts: NSView {
   /// depth scale shrinks its click targets with it (the shoulders beside an older card reach the page, and its ✕ and pills
   /// take clicks where they're drawn), mid-motion too, as SwiftUI hit-tests what its `scaleEffect` draws. AppKit's own walk would test the views' frames, which know nothing of the scale.
   override func hitTest(_ point: NSPoint) -> NSView? {
+    drawnHit(superview.map { convert(point, from: $0) } ?? point)
+  }
+
+  /// The pointing hand where a click goes to a button as drawn now (`drawnHit`): an older card's scaled ✕ and pills, and
+  /// Undo or Clear all mid-motion, as SwiftUI's pointer style follows its `scaleEffect`. One region
+  /// on the clip, set as the pointer enters and moves (`TwinPointer.region`), and again once a motion ends (`rest`) for a
+  /// still pointer: nothing per frame. The buttons carry no pointer of their own: theirs followed their unscaled frames.
+  private func pointsAtButton(_ local: CGPoint) -> Bool {
+    var view = drawnHit(local)
+    while let current = view, current !== clip {
+      if current is PillButton || current is ClearAllButton { return true }
+      view = current.superview
+    }
+    return false
+  }
+
+  /// `hitTest`'s walk, from a point in the stack's coordinates.
+  private func drawnHit(_ local: CGPoint) -> NSView? {
     guard shown else { return nil }
-    let local = superview.map { convert(point, from: $0) } ?? point
     // The clip shows only what's inside it, where it's drawn (it comes up with the stack).
     guard clip.bounds.contains(drawnPoint(local, in: clip)) else { return nil }
     for view in clip.subviews.reversed() {
@@ -358,6 +379,8 @@ final class TwinToasts: NSView {
   /// shadows meet they lay over each other instead of adding (under 1 %, and only within a shadow's radius of the seam).
   private func rest() {
     restWork = nil
+    // A still pointer over what just moved: the hand where a button came to rest under it (or went).
+    TwinPointer.refresh(clip)
     if toasts.isEmpty {
       for view in shadows { view.layer?.shadowOpacity = 0 }
       setShadowPaths { _ in [] }
@@ -518,7 +541,8 @@ final class TwinToasts: NSView {
     var isEnabled = false {
       didSet {
         guard isEnabled != oldValue else { return }
-        TwinPointer.refresh(self)
+        // The stack's pointer (`TwinToasts.pointsAtButton`, on the clip) reads it.
+        superview.map { TwinPointer.refresh($0) }
         if isEnabled { E2EViewFramesTwin.tag(self, "toastStack.clearAll") } else { E2EViewFramesTwin.untag(self) }
       }
     }
@@ -534,7 +558,6 @@ final class TwinToasts: NSView {
       setAccessibilityIdentifier("toastStack.clearAll")
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
-      TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
     }
 
     @available(*, unavailable)
@@ -932,7 +955,6 @@ final class TwinToasts: NSView {
       layer?.addSublayer(glyph)
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
-      TwinPointer.button(self)
     }
 
     @available(*, unavailable)
