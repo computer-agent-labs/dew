@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import os
 import DewCore
+import DewEngine
 import SwiftUI
 
 /// Builds the shared `AppServices` with the engine it is given (CEF or mock), restores the
@@ -887,6 +888,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   /// External link (Dew as default browser): `AppEffects.openLinkFromOtherApp`.
   func open(_ url: URL) {
+    // A link from another app (an Apple Event, never through `sendEvent:`): the message pump keeps its 33 ms bound.
+    notePumpActivity()
     // A SigmaOS `sigma://` link opens as its `dew://` page (never kept as it came).
     let url = BrowserTab.internalURL(url) ?? url
     NotificationCenter.default.post(name: ExitKeyKeeper.windowChosen, object: nil)  // a link from another app chose a window

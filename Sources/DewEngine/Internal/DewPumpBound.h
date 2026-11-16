@@ -1,14 +1,17 @@
-// When the message pump's timer fires (DewMessagePump.mm): the bound between turns follows activity. Header-only, so the
+// When the message pump's timer fires (DewMessagePump.mm, DewPumpTimer.h): the bound between turns. Header-only, so the
 // engine's unit tests run it without the framework (Tests/DewEngineTests/PumpBoundTests.mm).
 //
 // Two deadlines share the pump's one timer, which fires at the earlier of them:
 // - Chromium's own: the delay it asked for (OnScheduleMessagePumpWork with a positive delay), kept exactly. Only a new
 //   positive delay from Chromium replaces it; nothing of the pump's moves it later.
-// - The fallback (the watchdog), armed after every turn: the 33 ms busy bound while input, a shell motion or a page load
-//   happened in the last 2 s, or the last turn used its whole slice (a backlog Chromium won't ask for again);
-//   otherwise 250 ms. It is armed next to Chromium's deadline, never over it, and an armed fallback only ever moves
-//   earlier.
-// At rest the pump therefore waits for Chromium's own deadline, up to 250 ms, instead of waking 30 times a second.
+// - The fallback (the watchdog), armed after every turn: the 33 ms busy bound while input, a shell motion, a load, a
+//   dew command or a link from another app happened in the last 2 s, or the last turn used its whole slice (a backlog
+//   Chromium won't ask for again); otherwise the rest bound. It is armed next to Chromium's deadline, never over
+//   it, and an armed fallback only ever moves earlier.
+// The rest bound is 33 ms by default, so the pump still wakes 30 times a second at rest. 250 ms is opt-in
+// (DEW_PUMP_BOUND_REST=1), until the release engine carries CEF patch 0022: stock CEF's MessagePumpExternal drops the
+// next delayed run time DoWork returns, so delayed work Chromium posts during a turn is only picked up by the fallback.
+// At 250 ms such a task can wait up to 250 ms at rest instead of 33 ms.
 // Immediate work (a delay of 0 or less) never goes through the timer: it signals the pump's source at once.
 // DEW_PUMP_BOUND_OLD=1 keeps the old fixed 33 ms bound (DewMessagePump.mm's own path; nothing here is used then).
 #pragma once
@@ -20,7 +23,7 @@
 namespace dew {
 
 constexpr int64_t kPumpBusyBoundMs = 1000 / 30;  // 33, cefclient's bound and the only one before this
-constexpr int64_t kPumpIdleBoundMs = 250;
+constexpr int64_t kPumpIdleBoundMs = 250;  // the rest bound with DEW_PUMP_BOUND_REST=1 (opt-in)
 constexpr double kPumpBusyWindowMs = 2000;  // input, motion or a load this recently keeps the busy bound (a hypothesis)
 constexpr double kPumpNoDeadline = std::numeric_limits<double>::infinity();
 // The timer counts as firing for a deadline this close (the run loop's clock and the pump's clock are read apart).
@@ -37,9 +40,14 @@ inline bool PumpWakesAtOnce(int64_t delay_ms) {
   return delay_ms <= 0;
 }
 
-// The fallback bound after a turn: 33 ms while busy (activity in the last 2 s, or a full-slice turn), else 250 ms.
-inline int64_t PumpFallbackBoundMs(double since_activity_ms, bool last_full) {
-  return (last_full || since_activity_ms < kPumpBusyWindowMs) ? kPumpBusyBoundMs : kPumpIdleBoundMs;
+// Busy: activity in the last 2 s, or the last turn used its whole slice.
+inline bool PumpIsBusy(double since_activity_ms, bool last_full) {
+  return last_full || since_activity_ms < kPumpBusyWindowMs;
+}
+
+// The fallback bound after a turn: 33 ms while busy, else the rest bound (250 ms here; the pump passes its own).
+inline int64_t PumpFallbackBoundMs(double since_activity_ms, bool last_full, int64_t rest_bound_ms = kPumpIdleBoundMs) {
+  return PumpIsBusy(since_activity_ms, last_full) ? kPumpBusyBoundMs : rest_bound_ms;
 }
 
 // Chromium asked for its work in `delay_ms` (> 0): its deadline, replacing its own earlier one; the fallback is untouched.
@@ -48,8 +56,10 @@ inline void PumpArmChromium(PumpDeadlines& d, double now_ms, int64_t delay_ms) {
 }
 
 // A turn ended at `now_ms`: the fallback is armed (or moved earlier, never later); Chromium's deadline is untouched.
-inline void PumpArmFallback(PumpDeadlines& d, double now_ms, double since_activity_ms, bool last_full) {
-  d.fallback = std::min(d.fallback, now_ms + static_cast<double>(PumpFallbackBoundMs(since_activity_ms, last_full)));
+inline void PumpArmFallback(PumpDeadlines& d, double now_ms, double since_activity_ms, bool last_full,
+                            int64_t rest_bound_ms = kPumpIdleBoundMs) {
+  d.fallback = std::min(d.fallback,
+                        now_ms + static_cast<double>(PumpFallbackBoundMs(since_activity_ms, last_full, rest_bound_ms)));
 }
 
 // A turn starting at `now_ms` services Chromium's deadline if it has come: true, and it is cleared. Before it, even by
@@ -85,7 +95,8 @@ enum PumpWatchdogTurn : int {
   kPumpWatchdogEmpty = 0,         // found nothing to do
   kPumpWatchdogDeadline,          // serviced an explicit Chromium deadline that had come
   kPumpWatchdogContinuation,      // went on after a turn that used its whole slice
-  kPumpWatchdogUnexplained,       // found work with neither: a possible missed wake, to investigate
+  kPumpWatchdogUnexplained,       // found work with neither: a possible missed wake, to investigate. A lower bound:
+                                  // a missed wake that another wake (the source, input) serviced first isn't counted
   kPumpWatchdogTurnCount,
 };
 

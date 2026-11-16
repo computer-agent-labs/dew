@@ -18,13 +18,16 @@
 // Freeze heartbeat (DewPumpWatch.mm): each turn also publishes its id and start time, which a background watchdog reads
 // to report a turn stuck for seconds. It doesn't change what is scheduled either.
 //
-// The bound between turns follows activity (DewPumpBound.h): the
+// The bound between turns (DewPumpBound.h, DewPumpTimer.h): the
 // timer fires at the earlier of Chromium's own deadline, kept exactly, and a fallback armed after each turn, 33 ms
-// while input, a shell motion or a page load happened in the last 2 s (DewPumpNoteActivity) or the last turn used its
-// whole slice, else 250 ms. DEW_PUMP_BOUND_OLD=1 keeps the fixed 33 ms bound below, as before.
+// while input, a shell motion, a load, a dew command or a link from another app happened in the last 2 s
+// (DewPumpNoteActivity) or the last turn used its whole slice, else the rest bound: 33 ms by default, 250 ms with
+// DEW_PUMP_BOUND_REST=1 (opt-in until CEF patch 0022 is in the release engine; see DewPumpBound.h).
+// DEW_PUMP_BOUND_OLD=1 keeps the fixed 33 ms bound below, as before (it wins over DEW_PUMP_BOUND_REST).
 #import "DewInternal.h"
 #import "DewPumpActivity.h"
 #include "DewPumpBound.h"
+#include "DewPumpTimer.h"
 
 #include <mach/mach_time.h>
 
@@ -56,18 +59,20 @@ double g_last_schedule = 0;
 constexpr int64_t kWatchdogMs = kPumpBusyBoundMs;
 bool g_timer_pending = false;  // main thread only (the old bound's)
 
-// DEW_PUMP_BOUND_OLD=1: the fixed 33 ms bound (read once, at install). Otherwise the bound follows activity.
+// DEW_PUMP_BOUND_OLD=1: the fixed 33 ms bound (read once, at install). Otherwise the bound follows activity, with the
+// rest bound DEW_PUMP_BOUND_REST=1 opts into (250 ms; 33 ms without it).
 bool g_bound_old = false;
-PumpDeadlines g_deadlines;  // main thread only. Chromium's is also kept with the old bound, for the statistics only
-// The deadline the timer is set for (main thread only, the bound that follows activity); none once it has fired.
-double g_timer_at = kPumpNoDeadline;
-// The last input, shell motion or page load, on the pump's clock (DewPumpNoteActivity).
+// Chromium's deadline and the fallback on g_timer (main thread only, except ScheduleChromium). Chromium's deadline is
+// also kept with the old bound, for the statistics only.
+PumpTimer g_pump_timer;
+// The last input, shell motion, load, navigation, dew command or link from another app, on the pump's clock
+// (DewPumpNoteActivity).
 std::atomic<double> g_activity_ms{-kPumpBusyWindowMs};
 
 bool g_pending_before_running = false;
 
 void SetTimerOnMain(int64_t delay_ms);
-void ArmFallbackOnMain();
+void ArmFallbackOnMain(double now_ms);
 
 // MARK: Statistics (main thread only, except the schedule counter)
 
@@ -82,7 +87,7 @@ enum Wake : int {
   kWakeSource = 0,     // Chromium's ScheduleWork (the source, signalled from any thread)
   kWakeSelf,           // a deferred nested call (the source, signalled again by DoWork)
   kWakeChromiumTimer,  // Chromium's delayed work
-  kWakeWatchdog,       // the fallback bound (33 ms; with the bound that follows activity, 250 ms at rest)
+  kWakeWatchdog,       // the fallback bound (33 ms; 250 ms at rest with DEW_PUMP_BOUND_REST=1)
   kWakeCount,
 };
 NSString* const kWakeNames[kWakeCount] = {@"source", @"self", @"chromiumTimer", @"watchdog"};
@@ -102,7 +107,7 @@ double MsFromTicks(uint64_t ticks) {
 
 // The pump's clock (ms): mach_absolute_time, the clock of Chromium's TimeTicks on macOS.
 double PumpNowMs() {
-  return MsFromTicks(mach_absolute_time());
+  return PumpClockMs();
 }
 
 struct Histogram {
@@ -140,8 +145,8 @@ struct Stats {
   double wake_turn_ms[kWakeCount] = {};      // the turns' time by what woke them
   double wake_turn_max_ms[kWakeCount] = {};
   uint64_t watchdog_turns[kPumpWatchdogTurnCount] = {};  // by what the turn found (PumpClassifyWatchdogTurn)
-  uint64_t fallback_busy = 0;  // fallbacks armed at the busy bound
-  uint64_t fallback_idle = 0;  // ... and at the idle bound
+  uint64_t fallback_busy = 0;  // fallbacks armed while busy (PumpIsBusy), whatever the rest bound
+  uint64_t fallback_idle = 0;  // ... and at rest
   uint64_t full = 0;
   // After a full turn: the wait until the next turn and what started it.
   Histogram after_full_gap{0.5, 1, 2, 5, 10, 20, 30, 36, 50, 100};
@@ -250,7 +255,7 @@ void DoWork(Wake wake) {
   const uint64_t start = mach_absolute_time();
   const bool after_full = g_last_full;
   // This turn services Chromium's deadline if it has come; one still ahead stays (a new positive delay replaces it).
-  const bool serviced_deadline = PumpTakeDueChromium(g_deadlines, MsFromTicks(start));
+  const bool serviced_deadline = g_pump_timer.TakeDueChromium(MsFromTicks(start));
   RecordStart(wake, start);
   PumpWatchTurnBegin(start, kWakeNamesC[wake]);
   @autoreleasepool {
@@ -268,7 +273,7 @@ void DoWork(Wake wake) {
     CFRunLoopSourceSignal(g_source);
     CFRunLoopWakeUp(g_main_loop);
   } else if (!g_bound_old) {
-    ArmFallbackOnMain();
+    ArmFallbackOnMain(MsFromTicks(end));
   } else if (!g_timer_pending) {
     g_timer_wake = kWakeWatchdog;
     SetTimerOnMain(kWatchdogMs);
@@ -284,32 +289,15 @@ void SetTimerOnMain(int64_t delay_ms) {
   CFRunLoopTimerSetNextFireDate(g_timer, CFAbsoluteTimeGetCurrent() + delay_ms / 1000.0);
 }
 
-// The bound that follows activity: the timer fires at the earlier of Chromium's deadline and the fallback.
-// Most turns leave both deadlines as they were: the timer, already set for that one, is left alone (as the old bound
-// re-armed only once per 33 ms).
-void RearmTimerOnMain() {
-  const double at = std::min(g_deadlines.chromium, g_deadlines.fallback);
-  if (at == g_timer_at) {
-    return;
-  }
-  const double delay_ms = PumpTimerDelayMs(g_deadlines, PumpNowMs());
-  if (delay_ms != kPumpNoDeadline) {
-    g_timer_at = at;
-    CFRunLoopTimerSetNextFireDate(g_timer, CFAbsoluteTimeGetCurrent() + delay_ms / 1000.0);
-  }
-}
-
 // After a turn: the fallback, next to Chromium's deadline (never over it).
-void ArmFallbackOnMain() {
-  const double now = PumpNowMs();
-  const double since_activity = now - g_activity_ms.load(std::memory_order_relaxed);
-  if (PumpFallbackBoundMs(since_activity, g_last_full) == kPumpBusyBoundMs) {
+void ArmFallbackOnMain(double now_ms) {
+  const double since_activity = now_ms - g_activity_ms.load(std::memory_order_relaxed);
+  if (PumpIsBusy(since_activity, g_last_full)) {
     ++g_stats.fallback_busy;
   } else {
     ++g_stats.fallback_idle;
   }
-  PumpArmFallback(g_deadlines, now, since_activity, g_last_full);
-  RearmTimerOnMain();
+  g_pump_timer.ArmFallback(now_ms, since_activity, g_last_full);
 }
 
 }  // namespace
@@ -321,6 +309,8 @@ void PumpInstall() {
   g_main_loop = CFRunLoopGetMain();
   const char* old_bound = getenv("DEW_PUMP_BOUND_OLD");
   g_bound_old = old_bound && strcmp(old_bound, "1") == 0;
+  const char* rest_bound = getenv("DEW_PUMP_BOUND_REST");
+  const bool rest = rest_bound && strcmp(rest_bound, "1") == 0;
   PumpWatchInstall(g_main_loop);
   CFRunLoopSourceContext ctx = {};
   ctx.perform = [](void*) {
@@ -339,13 +329,12 @@ void PumpInstall() {
                                                 return;
                                               }
                                               // Chromium's deadline (kept until a turn services it) or the fallback;
-                                              // DoWork arms the next fallback. The timer has moved on by its 1 h
-                                              // interval, so it is set for no deadline now.
-                                              g_timer_at = kPumpNoDeadline;
-                                              const bool chromium = PumpTimerFiredForChromium(g_deadlines, PumpNowMs());
+                                              // DoWork arms the next fallback.
+                                              const bool chromium = g_pump_timer.Fired(PumpNowMs());
                                               DoWork(chromium ? kWakeChromiumTimer : kWakeWatchdog);
                                             });
   CFRunLoopAddTimer(g_main_loop, g_timer, kCFRunLoopCommonModes);
+  g_pump_timer.Install(g_main_loop, g_timer, rest ? kPumpIdleBoundMs : kPumpBusyBoundMs);
 }
 
 void PumpSetRunning(bool running) {
@@ -363,8 +352,7 @@ void PumpSetRunning(bool running) {
       g_timer_wake = kWakeWatchdog;
       SetTimerOnMain(kWatchdogMs);
     } else {
-      g_deadlines.fallback = std::min(g_deadlines.fallback, PumpNowMs() + kWatchdogMs);
-      RearmTimerOnMain();
+      g_pump_timer.ArmStart(PumpNowMs());
     }
   }
 }
@@ -383,29 +371,20 @@ void PumpScheduleWork(int64_t delay_ms) {
   // Chromium's deadline counts from now, on whichever thread it asked: never later than requested.
   const double now = PumpNowMs();
   if (!g_bound_old) {
-    if (pthread_main_np()) {
-      PumpArmChromium(g_deadlines, now, delay_ms);
-      RearmTimerOnMain();
-      return;
-    }
-    CFRunLoopPerformBlock(g_main_loop, kCFRunLoopCommonModes, ^{
-      PumpArmChromium(g_deadlines, now, delay_ms);
-      RearmTimerOnMain();
-    });
-    CFRunLoopWakeUp(g_main_loop);
+    g_pump_timer.ScheduleChromium(now, delay_ms);
     return;
   }
   // The old bound. A delay past the bound is clamped to it (SetTimerOnMain): that turn comes when the watchdog's would.
   const Wake wake = delay_ms > kWatchdogMs ? kWakeWatchdog : kWakeChromiumTimer;
   if (pthread_main_np()) {
     g_timer_wake = wake;
-    PumpArmChromium(g_deadlines, now, delay_ms);  // statistics only
+    g_pump_timer.NoteChromium(now, delay_ms);  // statistics only
     SetTimerOnMain(delay_ms);
     return;
   }
   CFRunLoopPerformBlock(g_main_loop, kCFRunLoopCommonModes, ^{
     g_timer_wake = wake;
-    PumpArmChromium(g_deadlines, now, delay_ms);  // statistics only
+    g_pump_timer.NoteChromium(now, delay_ms);  // statistics only
     SetTimerOnMain(delay_ms);
   });
   CFRunLoopWakeUp(g_main_loop);
@@ -453,7 +432,7 @@ NSDictionary* PumpStats() {
     @"fullSliceMs" : @(kFullSliceMs),
     @"watchdogMs" : @(kWatchdogMs),
     @"bound" : g_bound_old ? @"old" : @"activity",
-    @"idleBoundMs" : @(g_bound_old ? kWatchdogMs : kPumpIdleBoundMs),
+    @"idleBoundMs" : @(g_bound_old ? kWatchdogMs : g_pump_timer.rest_bound_ms()),
     @"busyWindowMs" : @(kPumpBusyWindowMs),
     @"foundWorkMs" : @(kFoundWorkMs),
     @"fallbackArms" : @{@"busy" : @(s.fallback_busy), @"idle" : @(s.fallback_idle)},

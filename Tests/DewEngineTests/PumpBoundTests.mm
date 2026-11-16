@@ -1,10 +1,15 @@
-// The message pump's bound that follows activity (Sources/DewEngine/Internal/DewPumpBound.h): the policy, and a
-// simulated pump driven by it, for each of its invariants.
+// The message pump's bound that follows activity (Sources/DewEngine/Internal/DewPumpBound.h, DewPumpTimer.h): the
+// policy, a simulated pump driven by it, for each of the bound's invariants, and
+// the pump's own timer code on the real main run loop (across threads, in a nested mode, at rest).
 #import <XCTest/XCTest.h>
+
+#include <dispatch/dispatch.h>
+#include <unistd.h>
 
 #include <vector>
 
 #include "DewPumpBound.h"
+#include "DewPumpTimer.h"
 
 using namespace dew;
 
@@ -54,6 +59,78 @@ struct SimPump {
 };
 
 const int64_t kDelays[] = {1, 5, 16, 32, 33, 34, 100, 249, 250, 251, 1000, 5000};
+
+// A pump on the real main run loop, scheduled by DewPumpTimer.h as DewMessagePump.mm does with the bound that follows
+// activity: the timer fires, a turn runs (servicing Chromium's deadline if it has come, and the unreported tasks that
+// have), and the turn arms the fallback. Unreported tasks are delayed work stock CEF never tells the pump about
+// (MessagePumpExternal drops DoWork's next delayed run time): only a turn that happens to come after one runs it.
+struct LoopPump {
+  PumpTimer timer;
+  CFRunLoopTimerRef cf = nullptr;
+  double activity = -1e9;  // no activity yet
+  std::vector<double> turns;           // when each turn started
+  std::vector<double> deadline_turns;  // turns that serviced Chromium's deadline
+  std::vector<double> unreported;      // due times of unreported tasks
+  std::vector<double> ran;             // when each unreported task ran
+  int chain_left = 0;                  // a task that runs posts the next unreported 16 ms task, this many more times
+  bool post_on_next_turn = false;      // the next turn posts an unreported 16 ms task
+  double posted_at = 0;
+
+  explicit LoopPump(int64_t rest_bound_ms) {
+    LoopPump* self = this;
+    cf = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 3600, 3600, 0, 0,
+                                         ^(CFRunLoopTimerRef) {
+                                           self->timer.Fired(PumpClockMs());
+                                           self->Turn();
+                                         });
+    CFRunLoopAddTimer(CFRunLoopGetMain(), cf, kCFRunLoopCommonModes);
+    timer.Install(CFRunLoopGetMain(), cf, rest_bound_ms);
+  }
+  ~LoopPump() {
+    CFRunLoopTimerInvalidate(cf);
+    CFRelease(cf);
+  }
+  LoopPump(const LoopPump&) = delete;
+  LoopPump& operator=(const LoopPump&) = delete;
+
+  // A turn (the timer's, or the source's when called directly).
+  void Turn() {
+    const double now = PumpClockMs();
+    turns.push_back(now);
+    if (timer.TakeDueChromium(now)) {
+      deadline_turns.push_back(now);
+    }
+    int posts = 0;
+    for (auto it = unreported.begin(); it != unreported.end();) {
+      if (*it <= now) {
+        ran.push_back(now);
+        if (chain_left > 0) {
+          --chain_left;
+          ++posts;
+        }
+        it = unreported.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (post_on_next_turn) {
+      post_on_next_turn = false;
+      posted_at = now;
+      ++posts;
+    }
+    for (int i = 0; i < posts; ++i) {
+      unreported.push_back(now + 16);
+    }
+    const double end = PumpClockMs();
+    timer.ArmFallback(end, end - activity, false);
+  }
+  static void Run(double ms, CFStringRef mode = kCFRunLoopDefaultMode) {
+    CFRunLoopRunInMode(mode, ms / 1000.0, false);
+  }
+};
+
+// How late a real run-loop timer may fire on a loaded machine.
+constexpr double kLateMs = 25;
 
 }  // namespace
 
@@ -255,6 +332,143 @@ const int64_t kDelays[] = {1, 5, 16, 32, 33, 34, 100, 249, 250, 251, 1000, 5000}
       XCTAssertGreaterThanOrEqual(p.deadline_turns[0], asked + delay - 1e-6, @"delay %lld", delay);
     }
   }
+}
+
+// MARK: The pump's timer on the real run loop (DewPumpTimer.h)
+
+// The default rest bound is 33 ms: at rest the fallback is the busy bound's; 250 ms only with DEW_PUMP_BOUND_REST=1.
+- (void)testTheDefaultRestBoundIs33ms {
+  XCTAssertEqual(PumpFallbackBoundMs(1e9, false, kPumpBusyBoundMs), 33);
+  XCTAssertEqual(PumpFallbackBoundMs(1e9, false, kPumpIdleBoundMs), 250);
+  XCTAssertEqual(PumpTimer().rest_bound_ms(), 33);
+}
+
+// The timer is set again only when the earlier deadline moves; once it has fired it is set again by the next turn.
+- (void)testTheTimerIsSetOnlyWhenItsDeadlineMoves {
+  LoopPump p(kPumpIdleBoundMs);
+  const double asked = PumpClockMs();
+  p.timer.ScheduleChromium(asked, 40);
+  const CFAbsoluteTime set = CFRunLoopTimerGetNextFireDate(p.cf);
+  XCTAssertEqualWithAccuracy(set - CFAbsoluteTimeGetCurrent(), 0.040, 0.005);
+  // A fallback after it (at rest, 250 ms) leaves the timer exactly as it was.
+  p.timer.ArmFallback(PumpClockMs(), 1e9, false);
+  XCTAssertEqual(CFRunLoopTimerGetNextFireDate(p.cf), set);
+  // A busy fallback (33 ms) before it moves the timer earlier; Chromium's deadline stays.
+  p.timer.ArmFallback(PumpClockMs(), 0, false);
+  XCTAssertLessThan(CFRunLoopTimerGetNextFireDate(p.cf), set);
+  XCTAssertEqual(p.timer.deadlines().chromium, asked + 40);
+  LoopPump::Run(120);
+  XCTAssertEqual(p.deadline_turns.size(), 1u);
+  if (!p.deadline_turns.empty()) {
+    XCTAssertGreaterThanOrEqual(p.deadline_turns[0], asked + 40 - kPumpTimerSlackMs);
+    XCTAssertLessThanOrEqual(p.deadline_turns[0], asked + 40 + kLateMs);
+  }
+  // After firing, each turn set it again (never left at its 1 h interval).
+  XCTAssertLessThan(CFRunLoopTimerGetNextFireDate(p.cf) - CFAbsoluteTimeGetCurrent(), 0.250 + kLateMs / 1000);
+}
+
+// A delay Chromium asks for on another thread fires no later than asked, counted from when it asked, even when the
+// main thread takes the request late.
+- (void)testADelayFromAnotherThreadFiresNoLaterThanAsked {
+  LoopPump p(kPumpIdleBoundMs);
+  p.Turn();  // at rest: the fallback is 250 ms away
+  LoopPump* pp = &p;
+  __block double asked = 0;
+  dispatch_semaphore_t sent = dispatch_semaphore_create(0);
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    asked = PumpClockMs();
+    pp->timer.ScheduleChromium(asked, 30);
+    dispatch_semaphore_signal(sent);
+  });
+  dispatch_semaphore_wait(sent, DISPATCH_TIME_FOREVER);
+  usleep(15000);  // the main thread is busy: the request's block runs late
+  LoopPump::Run(100);
+  XCTAssertEqual(p.deadline_turns.size(), 1u);
+  if (!p.deadline_turns.empty()) {
+    XCTAssertGreaterThanOrEqual(p.deadline_turns[0], asked + 30 - kPumpTimerSlackMs);
+    XCTAssertLessThanOrEqual(p.deadline_turns[0], asked + 30 + kLateMs);
+  }
+}
+
+// In a nested run loop in another common mode (a menu or a live resize's tracking loop), the timer fires, and a delay
+// asked from another thread meanwhile reaches it.
+- (void)testTheTimerFiresInANestedRunLoopMode {
+  CFStringRef mode = CFSTR("DewPumpTestTracking");
+  CFRunLoopAddCommonMode(CFRunLoopGetMain(), mode);
+  LoopPump p(kPumpIdleBoundMs);
+  p.Turn();
+  LoopPump* pp = &p;
+  __block double asked = 0;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC),
+                 dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                   asked = PumpClockMs();
+                   pp->timer.ScheduleChromium(asked, 20);
+                 });
+  __block bool nested = false;
+  CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{
+    nested = true;
+    LoopPump::Run(120, mode);
+  });
+  LoopPump::Run(5);  // runs the block, and the nested loop inside it
+  XCTAssertTrue(nested);
+  XCTAssertEqual(p.deadline_turns.size(), 1u);
+  if (!p.deadline_turns.empty()) {
+    XCTAssertGreaterThanOrEqual(p.deadline_turns[0], asked + 20 - kPumpTimerSlackMs);
+    XCTAssertLessThanOrEqual(p.deadline_turns[0], asked + 20 + kLateMs);
+  }
+  // With 250 ms at rest the nested loop's 120 ms saw only Chromium's turn.
+  XCTAssertEqual(p.turns.size(), 2u);
+}
+
+// An unreported 16 ms task posted during a turn at rest runs at the next fallback: within 33 ms by default; up to
+// 250 ms with DEW_PUMP_BOUND_REST=1 (why that bound is opt-in until CEF patch 0022 reports such tasks).
+- (void)testAnUnreportedTaskAtRestWaitsForTheFallback {
+  for (int64_t rest : {kPumpBusyBoundMs, kPumpIdleBoundMs}) {
+    LoopPump p(rest);
+    p.Turn();
+    LoopPump::Run(300);  // at rest
+    p.post_on_next_turn = true;
+    LoopPump::Run(2 * rest + 100);  // the next turn posts it; the one after runs it
+    XCTAssertEqual(p.ran.size(), 1u, @"rest %lld", rest);
+    if (p.ran.empty()) {
+      continue;
+    }
+    const double late = p.ran[0] - (p.posted_at + 16);
+    XCTAssertGreaterThanOrEqual(late, -kPumpTimerSlackMs);
+    if (rest == kPumpBusyBoundMs) {
+      XCTAssertLessThanOrEqual(late, 33 - 16 + kLateMs, @"by default");
+    } else {
+      XCTAssertGreaterThanOrEqual(late, 200, @"with the 250 ms rest bound");
+    }
+  }
+}
+
+// A background tab opened at rest (`dew open --background`: no input), modelled as a chain of six unreported 16 ms
+// tasks after the open's own turn. The open marks activity (the dew command, the browser's creation), so with the
+// 250 ms rest bound it takes no longer than with the default; without that mark it would take about 250 ms a step.
+- (void)testABackgroundTabOpenWithTheRestBoundOnAndOff {
+  auto open = [](int64_t rest, bool marks_activity) {
+    LoopPump p(rest);
+    p.Turn();
+    LoopPump::Run(300);  // at rest
+    const double start = PumpClockMs();
+    if (marks_activity) {
+      p.activity = start;
+    }
+    p.chain_left = 5;
+    p.post_on_next_turn = true;
+    p.Turn();  // the open's own turn (its source)
+    for (int i = 0; i < 40 && p.ran.size() < 6; ++i) {
+      LoopPump::Run(50);
+    }
+    return p.ran.size() == 6 ? p.ran.back() - start : kPumpNoDeadline;
+  };
+  const double off = open(kPumpBusyBoundMs, true);
+  const double on = open(kPumpIdleBoundMs, true);
+  const double on_unmarked = open(kPumpIdleBoundMs, false);
+  XCTAssertLessThan(off, 6 * (33 + kLateMs));
+  XCTAssertLessThanOrEqual(on, off + 2 * kLateMs, @"off %.0f on %.0f", off, on);
+  XCTAssertGreaterThan(on_unmarked, 5 * 200.0, @"on without the activity mark %.0f", on_unmarked);
 }
 
 @end

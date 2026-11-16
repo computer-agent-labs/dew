@@ -299,6 +299,7 @@ bool Client::OnBeforePopup(CefRefPtr<CefBrowser> browser,
                            CefBrowserSettings& settings,
                            CefRefPtr<CefDictionaryValue>& extra_info,
                            bool* no_javascript_access) {
+  DewPumpNoteActivity();  // a page opens a browser: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   DewBrowser* b = Resolve(browser);
   Log("OnBeforePopup url=%s disp=%d gesture=%d popup_id=%d", LogAddress(IsOffTheRecord(b, browser), target_url).c_str(),
       target_disposition, user_gesture, popup_id);
@@ -614,6 +615,9 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
                             CefRefPtr<CefRequest> request,
                             bool user_gesture,
                             bool is_redirect) {
+  if (frame->IsMain()) {
+    DewPumpNoteActivity();  // a page's navigation starts: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
+  }
   DewBrowser* b = Resolve(browser);
   if (!b) {
     return false;

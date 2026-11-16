@@ -41,6 +41,8 @@ final class DewApplication: DewEngineApplication {
   private static let pointerInput: Set<NSEvent.EventType> = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown]
 
   override func sendEvent(_ event: NSEvent) {
+    // The message pump's bound (DewPumpBound.h): the paths below that return before `super.sendEvent` count too.
+    Self.notePumpActivity(for: event)
     if [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type),
        MainActor.assumeIsolated({ takesPress?(event) }) == true { return }
     if event.type == .keyDown || event.type == .keyUp, MainActor.assumeIsolated({ dropsKeyEvent?(event) }) == true { return }

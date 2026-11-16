@@ -20,7 +20,7 @@
   _handlingSendEvent = handlingSendEvent;
 }
 
-- (void)sendEvent:(NSEvent*)event {
++ (void)notePumpActivityForEvent:(NSEvent*)event {
   switch (event.type) {
     case NSEventTypeAppKitDefined:
     case NSEventTypeSystemDefined:
@@ -31,6 +31,10 @@
       DewPumpNoteActivity();  // input: the message pump keeps its 33 ms busy bound for 2 s (DewPumpBound.h)
       break;
   }
+}
+
+- (void)sendEvent:(NSEvent*)event {
+  [DewEngineApplication notePumpActivityForEvent:event];
   if (event.type == NSEventTypeScrollWheel) {
     DewNoteScrollInput(event);  // the page's top colour waits for scrolling (and a rubber-band) to settle
   }
