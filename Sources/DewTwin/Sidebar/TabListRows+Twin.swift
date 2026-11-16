@@ -131,6 +131,12 @@ final class RowHost: NSView {
   /// Before it's added: sized by the list, not by its content.
   func prepare() {}
 
+  /// Counted as today's (a `RowHostingView` there): `rowHostsJoinedWindow`.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil { SidebarCellCounters.rowHostsJoinedWindow += 1 }
+  }
+
   /// Shows `content` afresh (a copy never starts out hovered).
   func setFresh(_ row: RowContent) {
     content?.removeFromSuperview()
@@ -188,10 +194,14 @@ final class HostingCellView: NSTableCellView {
   }
 
   // Launch tally: the cell and its row joining the window (layers, tracking areas, tooltips), and its tracking areas.
+  // Counted as today's row hosting view counts its joins (`rowHostsJoinedWindow`, UISidebarSwitchRowsTests): the cell
+  // is what stays in the window when a switch gives it its new row in place (`giveRowsInPlace`), as today's hosting
+  // view does; its row view inside may be another (`set`), which has no accessibility focus to render.
   override func viewDidMoveToWindow() {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("cell.moveToWindow", launchTally) }
     super.viewDidMoveToWindow()
+    if window != nil { SidebarCellCounters.rowHostsJoinedWindow += 1 }
   }
 
   override func updateTrackingAreas() {
