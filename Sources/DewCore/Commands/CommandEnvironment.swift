@@ -117,10 +117,50 @@ public final class CommandEnvironment {
   /// Keeps the shortcut store's user command ids (`ShortcutStore.extraRemappableOrder`) to those that are commands here
   /// now (`userCommands`): one for another workspace, or an AI one with Ask Dew off, holds no key, which goes to the
   /// page. Cheap when nothing changed (no rebuild).
+  ///
+  /// Runs on every key (`KeyEventPipeline`), so the ids are kept (`userCommandIDs`) for as long as everything they are
+  /// worked out from stays the same: the library (`tweakLibrary`, and its `tweaksRevision`, bumped by every change to
+  /// the tweaks, whether added, edited, removed, restored or synced in, all through `tweaks`' didSet, and by their
+  /// switches, "Turn off all tweaks", the ⌥ start, pauses and the workspaces), the workspace in front and Ask Dew.
+  /// Those are read fresh on each call, so the result is the one a fresh build gives.
+  /// `DEW_KEY_PATH_FULL=1`: builds them every time, as before.
   public func followUserCommands() {
-    let ids = userCommands().map(\.id)
+    let ids = userCommandIDs()
     if shortcuts.extraRemappableOrder != ids { shortcuts.extraRemappableOrder = ids }
   }
+
+  /// The ids of `userCommands()`, kept while what they come from is unchanged (`followUserCommands`).
+  func userCommandIDs() -> [CommandID] {
+    guard cachesUserCommandIDs else { return userCommands().map(\.id) }
+    let library = context.tweakLibrary
+    let key = UserCommandIDsKey(revision: library?.tweaksRevision ?? 0, workspaceID: context.currentWorkspaceID, askDewOn: askDewOn)
+    if let kept = keptUserCommandIDs, kept.key == key, kept.library === library, (kept.library == nil) == kept.hadNoLibrary {
+      return kept.ids
+    }
+    let ids = UserCommands.definitions(library, workspaceID: key.workspaceID, askDewOn: key.askDewOn).map(\.id)
+    keptUserCommandIDs = KeptUserCommandIDs(library: library, hadNoLibrary: library == nil, key: key, ids: ids)
+    return ids
+  }
+
+  /// Off with `DEW_KEY_PATH_FULL=1` (and in tests comparing the two): `userCommandIDs` builds every time.
+  var cachesUserCommandIDs = !KeyPathSwitch.full
+
+  struct UserCommandIDsKey: Equatable {
+    var revision: Int
+    var workspaceID: UUID?
+    var askDewOn: Bool
+  }
+
+  /// The library is held weakly and compared by identity: another library (a new profile) is a fresh build even with
+  /// the same revision. `hadNoLibrary` tells "there was none" from "it went away".
+  private struct KeptUserCommandIDs {
+    weak var library: BrowserLibrary?
+    var hadNoLibrary: Bool
+    var key: UserCommandIDsKey
+    var ids: [CommandID]
+  }
+
+  private var keptUserCommandIDs: KeptUserCommandIDs?
 
   /// Last command run through `run(_:)` (shortcut pipeline, command bar, menus) — E2E / diagnostics.
   public private(set) var lastExecutedCommandID: CommandID?
