@@ -86,10 +86,9 @@ extension UISuites {
 
     // The flip keeps the rows, and an unlocked subpage of a locked page becomes a page Clear
     // closes with nothing of its own changed (`LockedSection.isClearTarget` goes by the switch). Hovering Clear right
-    // after the flip strikes its title through, the pointer never on it. Here every row reads Clear's hover first, so it
-    // holds as is; a row that reads the hover only once it is a target (Clean up's hover read) needs every row to
-    // read the switch whatever its lock (`TabRowView.struckByCleanUp` there). The titles as drawn:
-    // `SidebarCellCounters.titlesStruck`.
+    // after the flip strikes its title through, the pointer never on it. With every row reading Clear's hover first it
+    // holds as is; with rows that read the hover only once they are a target, every row reads
+    // the switch whatever its lock (`TabRowView.struckByCleanUp`). The titles as drawn: `SidebarCellCounters.titlesStruck`.
     s.test("sidebar: right after Classic sidebar's flip, hovering Clean up strikes through an unlocked subpage of a locked page",
            requires: [.shellDriver, .fixtures]) { ctx in
       let (d, w) = try await ctx.shell()
