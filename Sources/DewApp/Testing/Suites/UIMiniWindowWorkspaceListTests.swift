@@ -140,7 +140,9 @@ extension UISuites {
       ctx.expect(!tipShown(), "the tip went with the click")
       await ctx.sleep(0.6)
       ctx.expect(!tipShown(), "and doesn't come back while the list shows")
-      if let screen = mini.screen { ctx.captureScreen(screen, "chevron-list-open-no-tip") }
+      // Dew's own windows, drawn in-process: a whole-screen capture raised macOS 27's Screen Recording prompt. Not read.
+      ctx.capture(mini, "chevron-list-open-no-tip", drawn: true)
+      if let listWindow = list.window { ctx.capture(listWindow, "chevron-list-open-no-tip-list", drawn: true) }
       // Off ⌄ and back while the list shows.
       let away = NSPoint(x: mini.frame.width / 2, y: mini.frame.height / 3)
       await E2EInput.hover(to: away, in: mini)
