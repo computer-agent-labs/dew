@@ -1008,7 +1008,7 @@ struct LazySearchOptionsBuilder {
     let row = command.row
     // "Lock page – <the page's whole title>": the page is the one in front, its title a long grey line that says
     // nothing. The command alone.
-    let pageTitles = [snapshot.primaryTabID, snapshot.secondaryTabID].compactMap { $0.flatMap { snapshot.tabByID[$0] }?.title }
+    let pageTitles = [snapshot.primaryTabID, snapshot.secondaryTabID].compactMap { snapshot.frontTab($0)?.title }
     // (Some commands shorten the title, "… workflows / X": the start is what's compared.)
     let repeatsPage = row.subtitle.map { subtitle in
       let start = subtitle.trimmingCharacters(in: CharacterSet(charactersIn: "–- ")).prefix(24)
