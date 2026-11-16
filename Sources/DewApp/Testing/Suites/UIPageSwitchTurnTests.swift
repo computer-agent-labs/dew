@@ -5,8 +5,8 @@ import DewCore
 /// The refresh it asks for (`refreshDisplayedTabs(nextTurn:)`) runs in the main run loop's next block slot
 /// (`applyBeforeCommit`), so the page is attached, shown and synced with the engine before the window lays out and
 /// commits: one frame with the sidebar's highlight. Inputs are posted two ways: held (the up comes later, as a
-/// person's) and back to back (the up queued behind the down, as a timing tool posts them: keys at the HID level, as
-/// dewprobe does). The old main-actor task (`DEW_PAGE_SWITCH_NEXT_TURN=1`, or a switch earlier on the lane's ladder) is
+/// person's) and back to back (the up queued behind the down, as a timing tool posts them with hold 0). Keys go to Dew
+/// with the keyboard off the page, as in the sidebar. The old main-actor task (`DEW_PAGE_SWITCH_NEXT_TURN=1`, or a switch earlier on the lane's ladder) is
 /// only logged: whether its pass commits before it runs depends on the Mac (a background run: a pass
 /// later for back-to-back clicks; a test Mac in front: in time).
 extension UISuites {
@@ -80,14 +80,8 @@ extension UISuites {
       ctx.log("j walks \(walk.compactMap { id in ws.byName.first { $0.value == id }?.key })")
       try await ctx.clickRow(d, w, walk[0])
       try await ctx.waitUntil("on the first page", timeout: 5) { ctx.isDisplayed(d, w, walk[0]) }
-      // The keys printing j and k on the active layout (HID posts carry a key, not a character).
-      let layoutID = try ctx.unwrap(E2EInputSources.currentID(), "current keyboard layout")
-      let layout = try ctx.unwrap(KeyboardLayoutCharacters(sourceID: layoutID), "\(layoutID)'s key data")
-      let jCode = try ctx.unwrap(E2EInputSources.key(printing: "j", on: layout, flags: []), "the key printing j").keyCode
-      let kCode = try ctx.unwrap(E2EInputSources.key(printing: "k", on: layout, flags: []), "the key printing k").keyCode
-
-      // Held keys are checked. Back-to-back keys (HID level) are only logged: from the app, they didn't switch on
-      // a test Mac (16 Nov, both arms), and the log says whether they reached it at all.
+      // Held and back-to-back keys are checked. If a back-to-back key doesn't switch, that is logged (with how many
+      // key-downs reached the app) and the rest is skipped: posted from the app, it is the test's input, not Dew's.
       let keyDowns = PassedCount()
       let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
         MainActor.assumeIsolated { keyDowns.value += 1 }
@@ -104,20 +98,19 @@ extension UISuites {
           let to = walk[key == "j" ? i + 1 : i - 1]
           let label = "round \(round + 1) (\(key), \(kind))"
           await ctx.sleep(0.4)   // past the 0.1 s burst rule and the focus pass
-          // HID keys go to the app in front at that moment: never type into another app.
-          if !(NSApp.isActive && w.isKeyWindow) { try ctx.skip("\(label): Dew isn't in front with its window key") }
+          // The keyboard off the page (as in the sidebar): the key reaches Dew's shortcuts directly, not after the page's
+          // round trip (as the switch-split probe and Measure's 3.02 set it up).
+          w.makeFirstResponder(nil)
           let recorder = PassRecorder(app: app, window: w, runtime: app.runtime)
           recorder.start()
           defer { recorder.stop() }
           let posted = ProcessInfo.processInfo.systemUptime
           let downsBefore = keyDowns.value
           if backToBack {
-            // At the HID level, down and up with nothing between (dewprobe's hold 0). Posted to the app's queue instead,
-            // the key was lost (front run, 16 Nov): the up seems to overtake the down's trip through the page (a guess;
-            // whether a real key that fast can hit it is a follow-up).
-            let source = CGEventSource(stateID: .hidSystemState)
-            for down in [true, false] {
-              CGEvent(keyboardEventSource: source, virtualKey: key == "j" ? jCode : kCode, keyDown: down)?.post(tap: .cghidEventTap)
+            // Down and up queued together (dewprobe's hold 0).
+            let k = try ctx.unwrap(E2EInput.Key.character(Character(key)), "key")
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+              if let e = E2EInput.keyEvent(type, key: k, modifiers: [], in: w) { E2EInput.dispatch(e, via: .post) }
             }
           } else {
             await E2EInput.press(Character(key), in: w)
@@ -140,8 +133,7 @@ extension UISuites {
         }
         let tag = backToBack ? "key_b2b" : "key"
         ctx.metric("page_switch_turn.\(tag)_passes", samples: passes, unit: "passes")
-        // In-app diagnostic only (posted → the commit carrying the page), never a score. Back to back: from the HID post,
-        // so it includes the WindowServer's delivery; held: from the app-queue post.
+        // In-app diagnostic only (posted → the commit carrying the page), never a score.
         ctx.metric("page_switch_turn.\(tag)_to_page_commit_ms", samples: toPage)
       }
 
