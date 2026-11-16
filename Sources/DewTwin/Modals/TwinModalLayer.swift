@@ -104,10 +104,27 @@ final class TwinModalLayer: NSView {
   }
 
   /// The key that opened the command bar lays it out at once (`KeyboardMonitor.layOutCommandBar`), so its field takes the
-  /// keys typed while it opens: the presentation is read now, not when the turn's updates run.
+  /// keys typed while it opens: the presentation is read now, not when the turn's updates run. A bar opened with a page
+  /// change (⌘T's New Page) brings the whole window up to date first (`TwinRootView.catchUpForCommandBar`), so the bar,
+  /// the page, the top bar and the sidebar's row go to the screen in one commit, as today's; over an unchanged window
+  /// only the bar is laid out, as before.
   override func layoutSubtreeIfNeeded() {
+    let modals = system.env.modals
+    if miniWindowTabID == nil, modals.modal?.isLazySearch == true, modals.modalID != contentKey?.id,
+       let root = superview as? TwinRootView, root.catchUpForCommandBar(), contentKey?.id == modals.modalID {
+      // The catch-up's flush ran this layer's update (`sync`) and the root's pass laid it out: only what's left.
+      super.layoutSubtreeIfNeeded()
+      return
+    }
     sync()
     super.layoutSubtreeIfNeeded()
+  }
+
+  /// For the command bar's commit lines and first-commit check (`TwinCommandBarCommits`): the bar is this layer's
+  /// content, in the window and shown, and laid out (this layer and the bar have no layout pending).
+  var commandBarCommitState: (bar: Bool, barLaidOut: Bool) {
+    guard let bar = content as? TwinLazySearch, bar.window != nil, !bar.isHiddenOrHasHiddenAncestor else { return (false, false) }
+    return (true, !needsLayout && !bar.needsLayout)
   }
 
   /// Where the layer is: the window's size, and the top bar's bottom (modals sit below it).
@@ -208,6 +225,8 @@ final class TwinModalLayer: NSView {
         }
         if view.superview !== self { addSubview(view) }
         content = view
+        // The main window's command bar opening: what its first commit holds (and, with DEW_TWIN_COUNTS=1, each commit's).
+        if miniWindowTabID == nil, view is TwinLazySearch { TwinCommandBarCommits.opened(session: modals.modalID, layer: self) }
       }
     }
     needsLayout = true

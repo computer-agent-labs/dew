@@ -338,7 +338,49 @@ final class TwinRootView: NSView {
   /// twin's ~1.3 s before its first window).
   private var timedFirstLayout = false
 
+  /// The root's layout pass is running (`catchUpForCommandBar` doesn't start another inside it).
+  private var layingOut = false
+  /// A catch-up is running (it lays the root out, which could reach the modal layer's `layoutSubtreeIfNeeded` again).
+  private static var catchingUp = false
+
+  /// A key opening the command bar while a pane's page changes with it (⌘T's New Page; any command that makes or shows a
+  /// page and opens the bar) brings the whole window up to date before the bar is laid out, all inside the key's handler
+  /// (`TwinModalLayer.layoutSubtreeIfNeeded`, from `KeyboardMonitor.layOutCommandBar`): the twin's pending updates (the
+  /// page card takes the page, the New Page writes the palette, the top bar and sidebar take their state), the sidebar's
+  /// row pass (the new page's row), the root's layout (the New Page joins its card, the band, top bar and frame are
+  /// placed), then the updates that layout left and what they marked. Today's app ships all of it in one SwiftUI
+  /// transaction. Laid out only the bar, a commit before AppKit's own layout pass (the run loop's exit after the event)
+  /// showed the bar alone over the old page and the rest ~100-160 ms later (two screen updates).
+  ///
+  /// Only when a pane's page changes: a bar opened over an unchanged window (⌘K, Space, ⌘L over a page) lays out only the
+  /// bar, as before, so it pays no root layout in its handler. The work isn't extra: it ran at the turn's end anyway.
+  /// - Returns: whether it did (false: no page change, no window, or a root layout already running).
+  @discardableResult
+  func catchUpForCommandBar() -> Bool {
+    guard !layingOut, !Self.catchingUp, window != nil, mainCard.awaitsPage || sideCard.awaitsPage else { return false }
+    Self.catchingUp = true
+    defer { Self.catchingUp = false }
+    let t0 = CACurrentMediaTime()
+    let cycle = TwinUpdateCycle.shared
+    cycle.flush()
+    sidebar.flushPendingRows()
+    layoutSubtreeIfNeeded()
+    cycle.flush()
+    // What that flush marked (a reader of a value the layout wrote again): laid out now too; nothing when it's clean.
+    layoutSubtreeIfNeeded()
+    TwinCommandBarCommits.caughtUp(ms: (CACurrentMediaTime() - t0) * 1000)
+    return true
+  }
+
+  /// For the command bar's first commit (`TwinCommandBarCommits`): whether the main card shows the pane's page as the app
+  /// has it, and New Page's backdrop with it; whether the root and its sidebar still have a pass to run. Outside layout.
+  var commandBarCommitState: (pageLive: Bool, newPage: Bool, rootNeedsLayout: Bool, rowsPending: Bool) {
+    (!mainCard.awaitsPage, mainCard.showsNewPageBackdrop, needsLayout, sidebar.hasPendingRows)
+  }
+
   override func layout() {
+    layingOut = true
+    defer { layingOut = false }
     // RootHostingView.layout's (only with DEW_LAUNCH_MARKS=1; the first call prints).
     LaunchMarks.mark("root.firstLayoutStart")
     let t0 = CACurrentMediaTime()
