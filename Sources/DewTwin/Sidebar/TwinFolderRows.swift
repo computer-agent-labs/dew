@@ -503,6 +503,7 @@ final class TwinFolderRow: NSView {
     }
     guard renameField == nil else { return }
     TwinRenameFocus.dropLeftoverEditor(in: window)
+    TwinRenameFocus.session &+= 1  // a new rename session as its field is made
     let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 13, weight: .semibold), autoFocus: true, accent: app.palette.accent)
     field.endsOnClickAway = true
     field.drawsBackground = false
