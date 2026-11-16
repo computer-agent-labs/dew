@@ -352,12 +352,15 @@ final class TwinNowPlayingCard: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     guard tracking == nil else { return }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { setHovering(true) }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { setHovering(false) }
 
   /// With the list above it, which gives the card its room: one animation for both.
@@ -422,7 +425,9 @@ final class TwinNowPlayingCard: NSView {
     /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
     /// (`allowsWindowActivationEvents`).
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }
@@ -557,7 +562,9 @@ final class TwinNowPlayingCard: NSView {
     /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
     /// (`allowsWindowActivationEvents`).
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }

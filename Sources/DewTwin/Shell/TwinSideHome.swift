@@ -118,12 +118,15 @@ class TwinStandardButton: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { pointerInside = true; hoverUpdated() }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { pointerInside = false; hoverUpdated() }
   private func hoverUpdated() {
     let shown = pointerInside && isEnabled
@@ -134,10 +137,12 @@ class TwinStandardButton: NSView {
   }
   /// A subclass's hover look.
   func hoverChanged() {}
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {
     guard isEnabled else { return }
     pressed = true; refill(animated: true); scale(true)
   }
+  // Pointer action: none — a button
   override func mouseDragged(with event: NSEvent) {
     guard isEnabled else { return }
     let inside = bounds.contains(convert(event.locationInWindow, from: nil))
@@ -146,6 +151,7 @@ class TwinStandardButton: NSView {
     refill(animated: true)
     scale(inside)
   }
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     guard isEnabled else { return }
     let inside = bounds.contains(convert(event.locationInWindow, from: nil))
@@ -683,14 +689,19 @@ final class TwinDownloadsSide: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { openOrShow() }
     }

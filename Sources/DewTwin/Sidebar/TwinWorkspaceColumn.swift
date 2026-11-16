@@ -668,11 +668,13 @@ final class TwinWorkspaceColumn: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) {
       hovering = true
       needsLayout = true
@@ -685,6 +687,7 @@ final class TwinWorkspaceColumn: NSView {
       needsLayout = true
     }
 
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) {
       hovering = false
       needsLayout = true
@@ -702,6 +705,7 @@ final class TwinWorkspaceColumn: NSView {
       activatingPress = (!(window?.isKeyWindow ?? true) || !NSApp.isActive) ? event?.eventNumber : nil
       return true
     }
+    // Pointer action: workspace-drag
     override func mouseDown(with event: NSEvent) {
       mouseDownPoint = convert(event.locationInWindow, from: nil)
       dragBlocked = activatingPress != nil && activatingPress == event.eventNumber  // only that press
@@ -709,6 +713,7 @@ final class TwinWorkspaceColumn: NSView {
       press.down(self)
     }
     /// 10 pt from where it went down, the tile is picked up (not a special workspace's).
+    // Pointer action: workspace-drag
     override func mouseDragged(with event: NSEvent) {
       press.dragged(event, in: self)
       guard !dragBlocked, isSidebarTile, let start = mouseDownPoint, !workspace.isSpecial, !app.sidebar.isDragging else { return }
@@ -730,6 +735,7 @@ final class TwinWorkspaceColumn: NSView {
       let r = convert(bounds, to: nil)
       app.sidebar.dropFrames.realignScrolling(pickedUp: workspace.id, actualMinY: content.bounds.height - r.maxY)
     }
+    // Pointer action: workspace-drag
     override func mouseUp(with event: NSEvent) {
       press.up(self)
       mouseDownPoint = nil
@@ -752,6 +758,7 @@ final class TwinWorkspaceColumn: NSView {
       addCursorRect(bounds, cursor: .pointingHand)
     }
 
+    // Pointer action: workspace-menu
     override func menu(for event: NSEvent) -> NSMenu? {
       isSidebarTile ? TwinMenus.menu(TwinWorkspaceMenu.items(for: workspace, app: app)) : nil
     }
@@ -883,11 +890,13 @@ final class NewWorkspaceTile: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) {
     hovering = true
     needsLayout = true
@@ -896,6 +905,7 @@ final class NewWorkspaceTile: NSView {
       first(event)
     }
   }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
   /// A SwiftUI `Button`: VoiceOver's press runs it.
   override func accessibilityPerformPress() -> Bool {
@@ -906,8 +916,11 @@ final class NewWorkspaceTile: NSView {
   private let press = TwinPress.workspace
   /// A SwiftUI `Button` today: it takes the click that makes its window key (`allowsWindowActivationEvents`), as the tiles.
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { press.down(self) }
+  // Pointer action: none — a button
   override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     press.up(self)
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }

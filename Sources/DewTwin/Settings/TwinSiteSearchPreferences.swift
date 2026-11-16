@@ -329,8 +329,11 @@ final class TwinSiteSearchPreferences: NSView {
 
     /// "Add": disabled, a click does nothing to it (no pressed fill), as a disabled SwiftUI button.
     final class AddButton: TwinStandardButton {
+      // Pointer action: none — a button
       override func mouseDown(with event: NSEvent) { if isEnabled { super.mouseDown(with: event) } }
+      // Pointer action: none — a button
       override func mouseDragged(with event: NSEvent) { if isEnabled { super.mouseDragged(with: event) } }
+      // Pointer action: none — a button
       override func mouseUp(with event: NSEvent) { if isEnabled { super.mouseUp(with: event) } }
     }
 
@@ -489,6 +492,7 @@ final class TwinSiteSearchPreferences: NSView {
 
     func focus() { window?.makeFirstResponder(field) }
 
+    // Pointer action: none — a click focuses the field
     override func mouseDown(with event: NSEvent) { focus() }
 
     /// Whether a blur may still commit when the field left for good (its row still the page's: not removed or replaced).
@@ -708,7 +712,9 @@ final class TwinG3PlainGlyph: NSView {
     }
   }
 
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }

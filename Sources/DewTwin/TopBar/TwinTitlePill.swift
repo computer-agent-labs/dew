@@ -746,13 +746,17 @@ final class TwinTitlePill: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { setHover(event) }
+  // Pointer action: none — the hover look
   override func mouseMoved(with event: NSEvent) { setHover(event) }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) {
     guard hoveringPill || hoverZone != nil else { return }
     let zoneChanged = hoverZone != nil
@@ -800,18 +804,21 @@ final class TwinTitlePill: NSView {
   /// The press began on the title.
   private var pressBegan = false
 
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {
     // Only the title takes a click (its zone); the rest of the pill around the controls does nothing.
     pressBegan = zones.center.contains(convert(event.locationInWindow, from: nil))
     pressingTitle = pressBegan
   }
 
+  // Pointer action: none — a button
   override func mouseDragged(with event: NSEvent) {
     guard pressBegan else { return }
     // Dragged off the title it no longer looks held (a release there doesn't edit).
     pressingTitle = zones.center.contains(convert(event.locationInWindow, from: nil))
   }
 
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     let began = pressBegan
     pressBegan = false
@@ -847,6 +854,7 @@ final class TwinTitlePill: NSView {
   /// The page and site the popover is about: another page or site closes it (`.onChange(of: tab.url?.host())`, `tab.id`).
   private var sitePopoverFor: (tab: UUID, host: String?)?
 
+  // Pointer action: top-bar-menu
   override func menu(for event: NSEvent) -> NSMenu? {
     guard let tab else { return nil }
     let host = tab.url?.host()
@@ -1297,15 +1305,21 @@ final class TwinPillIconButton: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { press.down(self) }
+  // Pointer action: none — a button
   override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     press.up(self)
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
@@ -1421,8 +1435,11 @@ final class TwinBreadcrumb: NSView {
     name.frame = CGRect(x: nameX - 2, y: (h - ns.height) / 2, width: max(0, min(ns.width, slashX + 2 - 1 - 4 - nameX + 4)), height: ns.height)
   }
 
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { press.down(self) }
+  // Pointer action: none — a button
   override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     press.up(self)
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }

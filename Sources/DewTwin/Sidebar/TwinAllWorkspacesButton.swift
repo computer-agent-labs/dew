@@ -92,19 +92,25 @@ final class TwinAllWorkspacesButton: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovering = true }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false }
 
   /// Not hovered any more (its sidebar hid under the pointer: a hidden view's area gets no exit).
   func resetHover() { hovering = false }
 
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { press.down(self) }
+  // Pointer action: none — a button
   override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     press.up(self)
     guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }

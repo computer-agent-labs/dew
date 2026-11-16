@@ -142,6 +142,7 @@ final class TwinG3Field: NSView, NSTextFieldDelegate {
     field.frame = CGRect(x: inset.width - 2, y: (bounds.height - fh) / 2, width: max(0, bounds.width - inset.width * 2 + 4), height: fh)
   }
 
+  // Pointer action: none — a click focuses the field
   override func mouseDown(with event: NSEvent) { focus() }
 }
 

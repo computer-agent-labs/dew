@@ -494,6 +494,7 @@ final class TwinWorkspaceRowView: NSView {
   }
 
   /// Nothing reaches the pages under the row (the controller sends the row's gestures to `scrollRow` anyway).
+  // Pointer action: none — scrolls over the row stay off the page
   override func scrollWheel(with event: NSEvent) {}
 
   /// A scroll gesture that began over the row, wherever the pointer is now: its workspaces' rows move up and down.
@@ -846,6 +847,7 @@ private final class TwinRowDisplayLinkProxy: NSObject {
 
 /// The workspaces' rows: they scroll up and down only (a sideways swipe over the row moves nothing).
 final class TwinWorkspaceRowScrollView: NSScrollView {
+  // Pointer action: none — the row scrolls up and down only
   override func scrollWheel(with event: NSEvent) {
     guard abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) || event.phase == [] && event.momentumPhase != [] else { return }
     super.scrollWheel(with: event)

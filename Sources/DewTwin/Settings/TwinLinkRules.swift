@@ -381,7 +381,9 @@ final class TwinLinkRulesView: NSView, NSTextFieldDelegate {
       }
     }
 
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       let p = convert(event.locationInWindow, from: nil)
       if removeHit.frame.contains(p), line.alphaValue > 0 { context.removeLinkRule(id: rule.id) }

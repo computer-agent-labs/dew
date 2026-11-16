@@ -92,5 +92,6 @@ final class TwinFloatingPanel: NSView {
   }
 
   // The panel takes its clicks (nothing falls through to the page under it).
+  // Pointer action: none — the panel takes its clicks
   override func mouseDown(with event: NSEvent) {}
 }

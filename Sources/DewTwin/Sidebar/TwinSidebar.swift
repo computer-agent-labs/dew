@@ -184,6 +184,7 @@ final class TwinSidebar: NSView {
     E2EViewFramesTwin.tag(self, "sidebar")
     // A link or a file dropped on the page list from another app (or a page) opens it as a page (`TabListTable`'s
     // `.onDrop(of: [.url, .fileURL])`).
+    // Pointer action: sidebar-drop
     registerForDraggedTypes([.URL, .fileURL])
   }
 
@@ -200,6 +201,7 @@ final class TwinSidebar: NSView {
   override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { externalDrop(sender) }
 
   /// Each link or file a page in the listed workspace, shown.
+  // Pointer action: sidebar-drop
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     guard externalDrop(sender) != [] else { return false }
     let workspace = Self.columnWorkspace(app)
@@ -588,12 +590,15 @@ final class TwinSidebar: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     guard hoverArea == nil else { return }
+    // Pointer action: none — notes the pointer is over the sidebar
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     hoverArea = area
   }
 
+  // Pointer action: none — notes the pointer is over the sidebar
   override func mouseEntered(with event: NSEvent) { app.layout.hoveringLeftPanel = true }
+  // Pointer action: none — notes the pointer is over the sidebar
   override func mouseExited(with event: NSEvent) { app.layout.hoveringLeftPanel = false }
 
   /// `onDisappear`: the window's sidebar gone, it has no frame.

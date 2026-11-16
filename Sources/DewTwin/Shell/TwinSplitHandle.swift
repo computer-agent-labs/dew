@@ -76,12 +76,15 @@ final class TwinSplitHandle: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: split-resize
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: split-resize
   override func mouseEntered(with event: NSEvent) { hovering = true; update(animated: true) }
+  // Pointer action: split-resize
   override func mouseExited(with event: NSEvent) { hovering = false; update(animated: true) }
 
   override func resetCursorRects() {
@@ -90,7 +93,9 @@ final class TwinSplitHandle: NSView {
     addCursorRect(bounds, cursor: .frameResize(position: .left, directions: .all))
   }
 
+  // Pointer action: split-resize
   override func mouseDown(with event: NSEvent) {
+    // Pointer action: split-resize
     if event.clickCount == 2 {
       withAppAnimation(.fastSnap) { app.rightPanel.toggleShowing() }
       app.refreshDisplayedTabs()
@@ -100,6 +105,7 @@ final class TwinSplitHandle: NSView {
     update(animated: false)
   }
 
+  // Pointer action: split-resize
   override func mouseDragged(with event: NSEvent) {
     guard let start = dragStart else { return }
     app.rightPanel.dividerDragging = true
@@ -110,6 +116,7 @@ final class TwinSplitHandle: NSView {
     }
   }
 
+  // Pointer action: split-resize
   override func mouseUp(with event: NSEvent) {
     guard dragStart != nil else { return }
     dragStart = nil

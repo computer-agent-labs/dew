@@ -348,12 +348,15 @@ final class TwinApplets: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) { hovered = true; needsLayout = true }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovered = false; needsLayout = true }
     private let press = TwinPress(scale: 0.95)
     /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
@@ -366,12 +369,14 @@ final class TwinApplets: NSView {
       activatingPress = (!(window?.isKeyWindow ?? true) || !NSApp.isActive) ? event?.eventNumber : nil
       return true
     }
+    // Pointer action: applet-drag
     override func mouseDown(with event: NSEvent) {
       mouseDownPoint = convert(event.locationInWindow, from: nil)
       dragBlocked = activatingPress != nil && activatingPress == event.eventNumber  // only that press
       activatingPress = nil
       press.down(self)
     }
+    // Pointer action: applet-drag
     override func mouseDragged(with event: NSEvent) {
       press.dragged(event, in: self)
       guard !dragBlocked, let start = mouseDownPoint, !app.sidebar.isDragging else { return }
@@ -382,12 +387,14 @@ final class TwinApplets: NSView {
         app.dragController.beginAppletDrag(tab)
       }
     }
+    // Pointer action: applet-drag
     override func mouseUp(with event: NSEvent) {
       press.up(self)
       guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       app.actions.goToApplet(tab)
     }
 
+    // Pointer action: applet-menu
     override func menu(for event: NSEvent) -> NSMenu? {
       var items: [DewMenuItem] = []
       if app.actions.editsApplets(in: workspace) {
@@ -440,12 +447,15 @@ final class TwinApplets: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) { hovered = true; ease() }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovered = false; ease() }
 
     private func ease() {
@@ -461,8 +471,11 @@ final class TwinApplets: NSView {
     /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
     /// (`allowsWindowActivationEvents`).
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { press.down(self) }
+    // Pointer action: none — a button
     override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       press.up(self)
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }

@@ -615,7 +615,9 @@ final class TwinGuideLink: NSView, TwinGuidePiece {
   }
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { label.alphaValue = 0.5 }
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     label.alphaValue = 1
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
@@ -796,16 +798,22 @@ final class TwinGuideActionButton: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { setPressed(true) }
+  // Pointer action: none — a button
   override func mouseDragged(with event: NSEvent) { setPressed(bounds.contains(convert(event.locationInWindow, from: nil))) }
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     let inside = bounds.contains(convert(event.locationInWindow, from: nil))
     setPressed(false)
@@ -861,7 +869,9 @@ final class TwinGuideBackButton: NSView {
   }
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { layer?.opacity = 0.6 }
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     layer?.opacity = 1
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
@@ -1298,12 +1308,15 @@ final class TwinDewRow: NSView, TwinGuidePiece {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovering = true; updateLift() }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; updateLift() }
 }
 
@@ -1316,8 +1329,10 @@ final class TwinAppDragView: NSView, NSDraggingSource {
   override var mouseDownCanMoveWindow: Bool { false }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+  // Pointer action: permission-drag
   override func mouseDown(with event: NSEvent) {}
 
+  // Pointer action: permission-drag
   override func mouseDragged(with event: NSEvent) {
     // As Finder writes an app it drags: the file URL, the old filenames list and the path (System Settings' lists take
     // a Finder-like drag most reliably, PermissionFlow, MIT).
@@ -1332,6 +1347,7 @@ final class TwinAppDragView: NSView, NSDraggingSource {
     item.setDraggingFrame(NSRect(x: point.x - side / 2, y: point.y - side / 2, width: side, height: side),
                           contents: NSWorkspace.shared.icon(forFile: url.path))
     onDragging?(true)
+    // Pointer action: permission-drag
     beginDraggingSession(with: [item], event: event, source: self)
   }
 

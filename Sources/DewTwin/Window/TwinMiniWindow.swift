@@ -348,7 +348,9 @@ final class TwinMiniWindowRoot: NSView {
   /// A click beside the Peek (on the page) closes it, as in the main window.
   final class PeekCatcher: NSView {
     var tap: (() -> Void)?
+    // Pointer action: backdrop-click
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: backdrop-click
     override func mouseUp(with event: NSEvent) { tap?() }
   }
 
@@ -876,6 +878,7 @@ final class TwinMiniWindowActions: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
@@ -893,10 +896,15 @@ final class TwinMiniWindowActions: NSView {
                               animation: AnimationPolicy.app(on ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)))
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) { hovering = true; onHover?(true); needsLayout = true }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovering = false; onHover?(false); needsLayout = true }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { setPressed(true) }
+    // Pointer action: none — a button
     override func mouseDragged(with event: NSEvent) { setPressed(bounds.contains(convert(event.locationInWindow, from: nil))) }
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       setPressed(false)
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
@@ -1049,7 +1057,9 @@ extension TwinMiniWindowRoot {
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { takesClicks ? super.hitTest(point) : nil }
+    // Pointer action: none — a click beside the question answers no
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a click beside the question answers no
     override func mouseUp(with event: NSEvent) { tap?() }
   }
 }

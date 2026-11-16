@@ -471,12 +471,15 @@ final class TwinSignInWelcomeButton: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hover(true) }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hover(false) }
 
   /// `.animation(.easeOut(duration: 0.15), value: hovering)`: the paper whitens, the arrow leans on. A raw `.animation`
@@ -489,11 +492,13 @@ final class TwinSignInWelcomeButton: NSView {
     TwinLayerMotion.set(arrow, "position.x", to: arrow.position.x + (on ? 2 : -2), animation: motion, gated: false)
   }
 
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {
     pressed = true
     press()
   }
 
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     guard pressed else { return }
     pressed = false

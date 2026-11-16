@@ -450,7 +450,9 @@ final class TwinTabRow: NSView {
   }
 
   // A middle click closes the page (`MiddleClickView`).
+  // Pointer action: page-middle-click
   override func otherMouseDown(with event: NSEvent) { if event.buttonNumber != 2 { super.otherMouseDown(with: event) } }
+  // Pointer action: page-middle-click
   override func otherMouseUp(with event: NSEvent) {
     guard event.buttonNumber == 2, bounds.contains(convert(event.locationInWindow, from: nil)) else { super.otherMouseUp(with: event); return }
     app.actions.removeTab(tab)
@@ -1786,6 +1788,7 @@ final class TwinTabRow: NSView {
 
   // MARK: Click
 
+  // Pointer action: page-drag, page-drag-to-workspace, page-drag-lock, page-drag-split, page-drag-applets, page-drag-new-workspace, page-drag-out
   override func mouseDragged(with event: NSEvent) {
     // 10 pt from where it went down: the page is picked up (`tabDragSource`); the drag controller takes it from there.
     guard !dragBlocked, let start = mouseDownPoint, !app.sidebar.isDragging, renameField == nil else { return }
@@ -1807,6 +1810,7 @@ final class TwinTabRow: NSView {
     activatingPress = (!(window?.isKeyWindow ?? true) || !NSApp.isActive) ? event?.eventNumber : nil
     return true
   }
+  // Pointer action: page-drag, page-drag-to-workspace, page-drag-lock, page-drag-split, page-drag-applets, page-drag-new-workspace, page-drag-out
   override func mouseDown(with event: NSEvent) {
     mouseDownPoint = convert(event.locationInWindow, from: nil)
     dragBlocked = activatingPress != nil && activatingPress == event.eventNumber  // only that press
@@ -1815,10 +1819,12 @@ final class TwinTabRow: NSView {
   }
 
   /// The page's context menu (`TabRowMenuContent`).
+  // Pointer action: page-menu
   override func menu(for event: NSEvent) -> NSMenu? {
     TwinMenus.menu(TwinTabRowMenu.items(for: tab, app: app))
   }
 
+  // Pointer action: page-double-click, page-command-click, page-shift-click
   override func mouseUp(with event: NSEvent) {
     press(false)
     defer { mouseDownPoint = nil }
@@ -1829,6 +1835,7 @@ final class TwinTabRow: NSView {
     // click's own click (today's `TapGesture(count: 2).onEnded`), not on its second press: there the title hid and the
     // field came in under the pointer before the release, and a second press that moves 10 pt couldn't pick the page up
     // (today's drag starts then and the tap never ends). A third click lands on the field, or on a row already renaming.
+    // Pointer action: page-double-click
     if event.clickCount >= 2, tab.workspace?.isSelectMode != true { app.sidebar.renamingTabID = tab.id }
   }
 
@@ -1886,11 +1893,13 @@ private final class SlotHand: NSResponder {
   init(on row: TwinTabRow) {
     self.row = row
     super.init()
+    // Pointer action: none — the pointer's look
     row.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .activeInActiveApp, .inVisibleRect], owner: self))
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
+  // Pointer action: none — the pointer's look
   override func mouseMoved(with event: NSEvent) { row?.movedPointer(at: event.locationInWindow) }
 }

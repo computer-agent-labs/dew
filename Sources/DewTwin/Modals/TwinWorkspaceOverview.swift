@@ -211,6 +211,7 @@ final class TwinWorkspaceOverview: NSView {
   /// The layer sizes the sheet from the window (`frame(in:topBarHeight:top:)`); this is only a stand-in, the window's
   /// room less no top bar.
   override var fittingSize: NSSize { WorkspaceOverviewLayout.size(in: superview?.bounds.size ?? .zero, topBarHeight: 0) }
+  // Pointer action: none — the sheet takes its clicks
   override func mouseDown(with event: NSEvent) {}
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
@@ -514,7 +515,9 @@ final class TwinWorkspaceOverview: NSView {
     private var down = false
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { down = bounds.contains(convert(event.locationInWindow, from: nil)) }
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       defer { down = false }
       guard down, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
@@ -1000,13 +1003,17 @@ extension TwinWorkspaceOverview {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — raises the card under the pointer
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — raises the card under the pointer
     override func mouseEntered(with event: NSEvent) { state.hover(workspace.id, true) }
+    // Pointer action: none — raises the card under the pointer
     override func mouseMoved(with event: NSEvent) { state.hover(workspace.id, true) }
+    // Pointer action: none — raises the card under the pointer
     override func mouseExited(with event: NSEvent) { state.hover(workspace.id, false) }
 
     @available(*, unavailable)
@@ -1251,6 +1258,7 @@ extension TwinWorkspaceOverview {
       onScroll?()
     }
 
+    // Pointer action: none — a scroll goes sideways or up the sheet
     override func scrollWheel(with event: NSEvent) {
       // A gesture's axis is its first move's; a mouse wheel's, each tick's.
       if event.phase == .began || event.phase == .mayBegin { decided = false }
@@ -1399,11 +1407,14 @@ extension TwinWorkspaceOverview {
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { pressed = true; needsLayout = true }
+    // Pointer action: none — a button
     override func mouseDragged(with event: NSEvent) {
       let inside = bounds.contains(convert(event.locationInWindow, from: nil))
       if inside != pressed { pressed = inside; needsLayout = true }
     }
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       let inside = bounds.contains(convert(event.locationInWindow, from: nil))
       pressed = false
@@ -1741,11 +1752,13 @@ extension TwinWorkspaceOverview {
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    // Pointer action: page-drag-to-workspace
     override func mouseDown(with event: NSEvent) {
       downAt = event.locationInWindow
       didDrag = false
     }
 
+    // Pointer action: page-drag-to-workspace
     override func mouseDragged(with event: NSEvent) {
       guard let downAt, !didDrag else { return }
       let p = event.locationInWindow
@@ -1760,6 +1773,7 @@ extension TwinWorkspaceOverview {
       }
     }
 
+    // Pointer action: page-drag-to-workspace
     override func mouseUp(with event: NSEvent) {
       let inside = bounds.contains(convert(event.locationInWindow, from: nil))
       let click = downAt != nil && !didDrag && inside
@@ -1769,6 +1783,7 @@ extension TwinWorkspaceOverview {
     }
 
     /// Only "Move to" (a page that can't move has no menu): the sheet opens no page.
+    // Pointer action: page-drag-to-workspace
     override func menu(for event: NSEvent) -> NSMenu? {
       let state = self.state
       let tab = self.tab

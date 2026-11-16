@@ -196,6 +196,7 @@ final class TwinFolderPeekPresenter {
   private func watchPointer() {
     let moves: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
     if pointerMonitor == nil {
+      // Pointer action: folder-peek
       pointerMonitor = NSEvent.addLocalMonitorForEvents(matching: moves) { [weak self] event in
         nonisolated(unsafe) let e = event
         MainActor.assumeIsolated { self?.pointerMoved(e) }
@@ -203,6 +204,7 @@ final class TwinFolderPeekPresenter {
       }
     }
     if globalPointerMonitor == nil {
+      // Pointer action: folder-peek
       globalPointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: moves) { [weak self] _ in
         MainActor.assumeIsolated { self?.checkPointer() }
       }
@@ -362,11 +364,14 @@ final class TwinFolderPeekBubble: NSView {
     let options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeAlways]
     crossings = [bounds, bounds.insetBy(dx: TwinPeekBubble.margin, dy: TwinPeekBubble.margin)]
       .filter { !$0.isEmpty }
+      // Pointer action: folder-peek
       .map { NSTrackingArea(rect: $0, options: options, owner: self) }
     for area in crossings { addTrackingArea(area) }
   }
 
+  // Pointer action: folder-peek
   override func mouseEntered(with event: NSEvent) { pointerCrossed?() }
+  // Pointer action: folder-peek
   override func mouseExited(with event: NSEvent) { pointerCrossed?() }
 
   override func layout() {
@@ -646,12 +651,15 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: folder-peek
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: folder-peek
   override func mouseEntered(with event: NSEvent) { FolderPeek.pointerInPeek(true, app: app) }
+  // Pointer action: folder-peek
   override func mouseExited(with event: NSEvent) { FolderPeek.pointerInPeek(false, app: app) }
 
   final class Flipped: NSView { override var isFlipped: Bool { true } }
@@ -854,14 +862,19 @@ final class TwinFolderPeekList: NSView, NSTextFieldDelegate {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — highlights the row
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — highlights the row
     override func mouseEntered(with event: NSEvent) { onHover?(true) }
+    // Pointer action: none — highlights the row
     override func mouseExited(with event: NSEvent) { onHover?(false) }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
     }

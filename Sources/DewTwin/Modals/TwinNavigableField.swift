@@ -340,6 +340,7 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
         let typed = Self.length(currentPrefix), whole = Self.length(suggestion)
         return field.stringValue == suggestion && whole > typed && selected == NSRange(location: typed, length: whole - typed)
       } ?? false
+      // Pointer action: none — keys, not a click
       if selector != #selector(NSResponder.deleteBackward(_:)), NSApp.currentEvent?.modifierFlags.contains(.command) == true,
          selected.length == 0 || completionRemainder, parent.onCommandDelete?() == true {
         return true

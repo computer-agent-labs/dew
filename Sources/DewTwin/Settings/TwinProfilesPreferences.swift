@@ -542,7 +542,9 @@ final class TwinProfileRow: NSView, TwinListRow {
     summary.frame = CGRect(x: lead - 2, y: top + ns.height + 2, width: min(ss.width, textWidth + 4), height: ss.height)
   }
 
+  // Pointer action: profile-double-click
   override func mouseDown(with event: NSEvent) {
+    // Pointer action: profile-double-click
     guard event.clickCount == 2, field == nil, name.frame.insetBy(dx: -2, dy: -2).contains(convert(event.locationInWindow, from: nil)) else { return }
     rename()
   }

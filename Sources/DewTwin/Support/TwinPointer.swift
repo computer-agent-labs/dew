@@ -13,6 +13,7 @@ final class TwinPointer: NSResponder {
     defer { TwinLaunchTally.end("pointer.init", launchTally) }
     self.wants = wants
     super.init()
+    // Pointer action: none — the pointer's look
     view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.cursorUpdate, .activeInActiveApp, .inVisibleRect], owner: self))
   }
 
@@ -80,6 +81,7 @@ final class TwinPointer: NSResponder {
       self.view = view
       self.contains = contains
       super.init()
+      // Pointer action: none — the pointer's look
       view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.cursorUpdate, .mouseMoved, .activeInActiveApp, .inVisibleRect], owner: self))
     }
 
@@ -87,6 +89,7 @@ final class TwinPointer: NSResponder {
     required init?(coder: NSCoder) { fatalError() }
 
     override func cursorUpdate(with event: NSEvent) { set(event) }
+    // Pointer action: none — the pointer's look
     override func mouseMoved(with event: NSEvent) { set(event) }
 
     private func set(_ event: NSEvent) {

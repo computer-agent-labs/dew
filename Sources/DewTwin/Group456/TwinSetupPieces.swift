@@ -374,16 +374,19 @@ class TwinSetupButton: TwinSetupBox {
     return true
   }
 
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {
     guard isEnabledButton else { return }
     setPressed(true)
   }
 
+  // Pointer action: none — a button
   override func mouseDragged(with event: NSEvent) {
     guard isEnabledButton else { return }
     setPressed(bounds.contains(convert(event.locationInWindow, from: nil)))
   }
 
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     let inside = bounds.contains(convert(event.locationInWindow, from: nil))
     setPressed(false)

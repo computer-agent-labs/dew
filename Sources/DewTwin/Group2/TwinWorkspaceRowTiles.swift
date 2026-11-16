@@ -266,11 +266,13 @@ class TwinWorkspaceRowTileBase: NSView {
   var draggable: Bool { false }
   func beginDrag() {}
 
+  // Pointer action: workspace-drag
   override func mouseDown(with event: NSEvent) {
     mouseDownPoint = convert(event.locationInWindow, from: nil)
     press.down()
   }
 
+  // Pointer action: workspace-drag
   override func mouseDragged(with event: NSEvent) {
     // `DragGesture(minimumDistance: 10)`: the press ends as the drag starts.
     guard let start = mouseDownPoint else { return }
@@ -282,6 +284,7 @@ class TwinWorkspaceRowTileBase: NSView {
     }
   }
 
+  // Pointer action: workspace-drag
   override func mouseUp(with event: NSEvent) {
     let wasDown = mouseDownPoint != nil
     mouseDownPoint = nil
@@ -579,6 +582,7 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     return drawn.map { ($0, size) }
   }
 
+  // Pointer action: workspace-menu
   override func menu(for event: NSEvent) -> NSMenu? {
     TwinMenus.menu(TwinWorkspaceMenu.items(for: workspace, app: app))
   }

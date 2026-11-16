@@ -10,6 +10,7 @@ final class TwinLockedWebView: WKWebView {
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+  // Pointer action: none — passes scrolls through a locked view
   override func scrollWheel(with event: NSEvent) {
     if scrollsInside { super.scrollWheel(with: event) } else { nextResponder?.scrollWheel(with: event) }
   }

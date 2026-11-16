@@ -189,6 +189,7 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the pointer's look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
                               owner: self)
     addTrackingArea(area)
@@ -198,13 +199,16 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
   // The hand in any window, the popover's key or not (`HeldPointingHand`): set as the pointer comes onto or moves over
   // the button; with the menu open, the arrow as it goes (the hand set here would stay over the sidebar; closed, the
   // button's own pointer, `TwinPointer.button`, has it).
+  // Pointer action: none — the pointer's look
   override func mouseEntered(with event: NSEvent) {
     hovering = true
     setHand()
   }
 
+  // Pointer action: none — the pointer's look
   override func mouseMoved(with event: NSEvent) { setHand() }
 
+  // Pointer action: none — the pointer's look
   override func mouseExited(with event: NSEvent) {
     hovering = false
     if isOpen, !E2EBackground.enabled { NSCursor.arrow.set() }
@@ -231,8 +235,11 @@ final class SidebarCreateButton: NSView, NSPopoverDelegate {
   /// Not hovered any more (its sidebar hid under the pointer: a hidden view's area gets no exit).
   func resetHover() { hovering = false }
 
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { press.down(self) }
+  // Pointer action: none — a button
   override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     press.up(self)
     guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
@@ -678,14 +685,19 @@ final class SidebarCreateMenu: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — highlights the item
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — highlights the item
     override func mouseEntered(with event: NSEvent) { onHover?(true) }
+    // Pointer action: none — highlights the item
     override func mouseExited(with event: NSEvent) { onHover?(false) }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       onClick?()

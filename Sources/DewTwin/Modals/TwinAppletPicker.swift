@@ -472,14 +472,19 @@ final class TwinAppletPicker: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — highlights the applet
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — highlights the applet
     override func mouseEntered(with event: NSEvent) { onHover?() }
+    // Pointer action: none — highlights the applet
     override func mouseMoved(with event: NSEvent) { onHover?() }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
     }

@@ -61,11 +61,13 @@ final class TwinSidebarDivider: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: sidebar-resize
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: sidebar-resize
   override func mouseEntered(with event: NSEvent) {
     hoverWork?.cancel()
     let work = DispatchWorkItem { [weak self] in self?.setBar(true, animation: .easeIn(duration: 0.2)) }
@@ -73,6 +75,7 @@ final class TwinSidebarDivider: NSView {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: work)
   }
 
+  // Pointer action: sidebar-resize
   override func mouseExited(with event: NSEvent) {
     hoverWork?.cancel()
     setBar(false, animation: .easeIn(duration: 0.1))
@@ -84,7 +87,9 @@ final class TwinSidebarDivider: NSView {
     addCursorRect(bounds, cursor: .frameResize(position: .right, directions: .all))
   }
 
+  // Pointer action: sidebar-resize
   override func mouseDown(with event: NSEvent) {
+    // Pointer action: sidebar-resize
     if event.clickCount == 2 {
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel.toggle() }
       return
@@ -94,11 +99,13 @@ final class TwinSidebarDivider: NSView {
     setBar(showBar, animation: nil)
   }
 
+  // Pointer action: sidebar-resize
   override func mouseDragged(with event: NSEvent) {
     guard let start = dragStart else { return }
     app.sidebar.liveResizeWidth = LayoutState.rubberBandedWidth(start.width + event.locationInWindow.x - start.x)
   }
 
+  // Pointer action: sidebar-resize
   override func mouseUp(with event: NSEvent) {
     guard let start = dragStart else { return }
     dragStart = nil

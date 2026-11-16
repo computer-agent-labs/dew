@@ -112,6 +112,7 @@ final class TwinToolTip: NSResponder {
     self.kind = kind
     self.layer = layer
     super.init()
+    // Pointer action: none — shows a control's tooltip
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     host.addTrackingArea(area)
     tracking = area
@@ -214,11 +215,13 @@ final class TwinToolTip: NSResponder {
     writtenHelp = text
   }
 
+  // Pointer action: none — shows a control's tooltip
   override func mouseEntered(with event: NSEvent) {
     droppedByRow = false
     state.hover(true, kind: kind, layer: shownLayer, inLane: inLane, hidden: hiddenWhen?() == true)
   }
 
+  // Pointer action: none — shows a control's tooltip
   override func mouseExited(with event: NSEvent) {
     droppedByRow = false
     state.hover(false, kind: kind, layer: shownLayer, inLane: inLane, hidden: false)
