@@ -138,6 +138,8 @@ final class RowHost: NSView {
 /// Reusable table cell holding a row's view.
 final class HostingCellView: NSTableCellView {
   private var content: NSView?
+  /// The row it was last given (tests: `rowsMismatchFreshReading`; TabListTable+SwiftUI.swift's has it too).
+  var rowID: SidebarRow.RowID?
 
   init(identifier: NSUserInterfaceItemIdentifier) {
     let launchTally = TwinLaunchTally.begin()

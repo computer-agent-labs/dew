@@ -686,7 +686,7 @@ final class TwinTabRow: NSView {
     /// A page that closes by itself or a new page, unlocked.
     var italic = false
     var locked = false
-    /// Locked, and its lock shows without the pointer: a page not above its list's line.
+    /// Locked, and its lock shows without the pointer: Classic sidebar (no line), a page not above its list's line.
     var lockAtRest = false
     var audible = false
     var muted = false
@@ -761,7 +761,11 @@ final class TwinTabRow: NSView {
       loaded = tab.isNativePage || !notLoaded
       locked = tab.locked
       italic = !tab.locked && tab.isNewPage
-      lockAtRest = tab.locked && !LockedSection.contains(tab)
+      // The switch is read from the preferences too, which the row observes (`TabRowView.showsLock`): Classic sidebar's
+      // flip keeps the rows' cells (`RowUpdate.keep`, no new page handed to the row), so the row draws again for it by
+      // itself, value-compared (`LockedSection.isEnabled` is a plain static, and the same by the time this reads it).
+      lockAtRest = tab.locked
+        && (!app.preferences.lockedSectionEnabled || !LockedSection.contains(tab))
       audible = tab.liveState.isAudible
       muted = tab.liveState.isMuted
       inMiniWindow = tab.liveState.miniWindowID != nil

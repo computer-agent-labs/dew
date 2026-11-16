@@ -967,6 +967,8 @@ final class UISuites: E2ESuiteProvider {
       addSidebarCloseTests(s)
       // MARK: A closed page's browser closes after the commit that shows the next page (UICloseUnloadAfterCommitTests.swift)
       addCloseUnloadAfterCommitTests(s)
+      // MARK: Classic sidebar's flip keeps the rows both sidebars have (UISidebarClassicSwitchTests.swift)
+      addSidebarClassicSwitchTests(s)
 
       // MARK: Empty workspace: New Page row + wallpaper from the first frames (UIEmptyWorkspaceTests.swift)
       addEmptyWorkspaceTests(s)

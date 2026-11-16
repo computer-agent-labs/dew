@@ -145,6 +145,9 @@ enum TwinTabRowMenu {
     } else if tab.isSubTab {
       items.append(.button("Remove indent", systemImage: "chevron.left") { app.actions.removeSubtab(tab) })
     } else {
+      // Indent's "not across the hairline" (`SubtabUseCase.attachmentParent`) reads `LockedSection.isEnabled`: today's
+      // `TabRowMenuContent` observes the preferences for it, as Classic sidebar's flip keeps the row (`RowUpdate.keep`);
+      // the twin makes the menu as it opens, so a kept row's Indent is read afresh.
       items.append(.button("Indent", systemImage: "chevron.right",
                            enabled: !(workspace?.primaryTabs.first === tab || SubtabUseCase.attachmentParent(for: tab) == nil)) {
         app.actions.makeSubtab(tab)
@@ -280,8 +283,10 @@ enum TwinFolderMenu {
       },
     ]
     // Up into the Locked section with its pages locked, or back down under the hairline with them unlocked
-    // (`LockedSection`). Not with Classic sidebar on: no Locked section.
-    if LockedSection.isEnabled {
+    // (`LockedSection`). Not with Classic sidebar on: no Locked section. Read from the preferences, as today's
+    // `FolderMenuContent` does since a flip keeps the folder's row (`RowUpdate.keep`); the twin makes the menu as it opens,
+    // so a kept row's menu is read afresh anyway.
+    if app.preferences.lockedSectionEnabled {
       items.append(.button(folder.isLocked ? "Unlock Folder" : "Lock Folder", systemImage: folder.isLocked ? "lock.open" : "lock") {
         app.actions.setLocked(!folder.isLocked, for: folder)
       })

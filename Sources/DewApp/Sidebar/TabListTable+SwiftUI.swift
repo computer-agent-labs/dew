@@ -255,6 +255,8 @@ extension RowHostingView {
 /// Reusable table cell hosting a SwiftUI row.
 final class HostingCellView: NSTableCellView {
   private let hosting = RowHostingView(rootView: AnyView(EmptyView()))
+  /// The row it was last given (tests: `rowsMismatchFreshReading`).
+  var rowID: SidebarRow.RowID?
 
   init(identifier: NSUserInterfaceItemIdentifier) {
     super.init(frame: .zero)
