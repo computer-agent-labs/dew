@@ -214,15 +214,7 @@ final class TwinPromptCard: NSView {
   }
 
   /// `Text(LocalizedStringKey(text))`'s markdown that the prompts use: **bold** and *italic*, 13 pt secondary, centred.
-  ///
-  /// **Bold** is semibold: a `Text`'s strong emphasis on the body style is the bold trait, which for a text style is
-  /// semibold, not `.title.bold()`'s bold (the confirmation's "9 pages" and "Home" about
-  /// 10 % lighter and 1-2 px narrower in today's than in a bold system font, while its bold title matched to the pixel;
-  /// the wider bold wrapped "will be / marked as done." a word early).
-  static let strongFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
-
-  /// `strong`: **bold**'s font, where the `Text` isn't on the body style (a fixed size's bold is bold).
-  static func markdown(_ text: String, link: NSColor? = nil, strong: NSFont = strongFont) -> NSAttributedString {
+  static func markdown(_ text: String, link: NSColor? = nil) -> NSAttributedString {
     let paragraph = NSMutableParagraphStyle()
     paragraph.alignment = .center
     let base: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor,
@@ -243,7 +235,7 @@ final class TwinPromptCard: NSView {
         rest = rest[rest.index(after: end)...]
       } else if rest.hasPrefix("**"), let end = rest.dropFirst(2).range(of: "**") {
         out.append(NSAttributedString(string: String(rest[rest.index(rest.startIndex, offsetBy: 2)..<end.lowerBound]),
-                                      attributes: base.merging([.font: strong]) { $1 }))
+                                      attributes: base.merging([.font: NSFont.boldSystemFont(ofSize: 13)]) { $1 }))
         rest = rest[end.upperBound...]
       } else if rest.hasPrefix("*"), let end = rest.dropFirst().firstIndex(of: "*") {
         let italic = NSFontManager.shared.convert(.systemFont(ofSize: 13), toHaveTrait: .italicFontMask)

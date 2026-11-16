@@ -703,8 +703,7 @@ final class TwinModalSearchList: NSView {
       addSubview(glass)
       layer?.addSublayer(icon)
       label.font = .systemFont(ofSize: 14)
-      // `.font(.system(size: 14))`: a fixed size, so its **bold** is bold, not the body style's semibold.
-      label.attributedStringValue = TwinPromptCard.markdown(hint.title, strong: .boldSystemFont(ofSize: 13))
+      label.attributedStringValue = TwinPromptCard.markdown(hint.title)
       label.textColor = .labelColor
       addSubview(label)
       layer?.opacity = 0
