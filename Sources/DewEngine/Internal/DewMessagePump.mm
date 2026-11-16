@@ -309,8 +309,6 @@ void PumpInstall() {
   g_main_loop = CFRunLoopGetMain();
   const char* old_bound = getenv("DEW_PUMP_BOUND_OLD");
   g_bound_old = old_bound && strcmp(old_bound, "1") == 0;
-  const char* rest_bound = getenv("DEW_PUMP_BOUND_REST");
-  const bool rest = rest_bound && strcmp(rest_bound, "1") == 0;
   PumpWatchInstall(g_main_loop);
   CFRunLoopSourceContext ctx = {};
   ctx.perform = [](void*) {
@@ -334,7 +332,7 @@ void PumpInstall() {
                                               DoWork(chromium ? kWakeChromiumTimer : kWakeWatchdog);
                                             });
   CFRunLoopAddTimer(g_main_loop, g_timer, kCFRunLoopCommonModes);
-  g_pump_timer.Install(g_main_loop, g_timer, rest ? kPumpIdleBoundMs : kPumpBusyBoundMs);
+  g_pump_timer.Install(g_main_loop, g_timer, PumpRestBoundMs(getenv("DEW_PUMP_BOUND_REST")));
 }
 
 void PumpSetRunning(bool running) {

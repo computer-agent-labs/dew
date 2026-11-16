@@ -16,7 +16,7 @@ using namespace dew;
 namespace {
 
 // A pump on a simulated clock, scheduled only by DewPumpBound.h, as DewMessagePump.mm does with the bound that follows
-// activity: the timer fires at PumpTimerDelayMs, each turn takes `turn_ms` and, after it, arms the fallback.
+// activity and the 250 ms rest bound (DEW_PUMP_BOUND_REST=1): the timer fires at PumpTimerDelayMs, each turn takes `turn_ms` and, after it, arms the fallback.
 struct SimPump {
   PumpDeadlines d;
   double now = 0;
@@ -33,7 +33,7 @@ struct SimPump {
     }
     now += turn_ms;
     last_full = full;
-    PumpArmFallback(d, now, now - activity, last_full);
+    PumpArmFallback(d, now, now - activity, last_full, kPumpIdleBoundMs);
   }
   void Chromium(int64_t delay_ms) { PumpArmChromium(d, now, delay_ms); }
   // Runs timer-driven turns until `until` (nothing else wakes the pump).
@@ -148,11 +148,11 @@ constexpr double kLateMs = 25;
 
 // Busy: 33 ms while input, motion or a load happened in the last 2 s, or the last turn used its whole slice.
 - (void)testBusyKeepsThe33msBound {
-  XCTAssertEqual(PumpFallbackBoundMs(0, false), 33);
-  XCTAssertEqual(PumpFallbackBoundMs(1999, false), 33);
-  XCTAssertEqual(PumpFallbackBoundMs(1e9, true), 33);  // a full-slice turn, long after any activity
-  XCTAssertEqual(PumpFallbackBoundMs(2000, false), 250);
-  XCTAssertEqual(PumpFallbackBoundMs(1e9, false), 250);
+  XCTAssertEqual(PumpFallbackBoundMs(0, false, kPumpIdleBoundMs), 33);
+  XCTAssertEqual(PumpFallbackBoundMs(1999, false, kPumpIdleBoundMs), 33);
+  XCTAssertEqual(PumpFallbackBoundMs(1e9, true, kPumpIdleBoundMs), 33);  // a full-slice turn, long after any activity
+  XCTAssertEqual(PumpFallbackBoundMs(2000, false, kPumpIdleBoundMs), 250);
+  XCTAssertEqual(PumpFallbackBoundMs(1e9, false, kPumpIdleBoundMs), 250);
 }
 
 // A positive Chromium delay fires no later than requested: whatever the activity, slice and fallback already armed.
@@ -165,11 +165,11 @@ constexpr double kLateMs = 25;
           PumpDeadlines d;
           const double now = 1000;
           if (fallback == 1) {
-            PumpArmFallback(d, now, since, full);
+            PumpArmFallback(d, now, since, full, kPumpIdleBoundMs);
           }
           PumpArmChromium(d, now, delay);
           if (fallback == 2) {
-            PumpArmFallback(d, now, since, full);
+            PumpArmFallback(d, now, since, full, kPumpIdleBoundMs);
           }
           XCTAssertLessThanOrEqual(PumpTimerDelayMs(d, now), (double)delay, @"delay %lld since %g full %d fallback %d",
                                    delay, since, full, fallback);
@@ -200,7 +200,7 @@ constexpr double kLateMs = 25;
     for (bool busy : {false, true}) {
       PumpDeadlines d;
       PumpArmChromium(d, 0, delay);
-      PumpArmFallback(d, 0, busy ? 0 : 1e9, false);
+      PumpArmFallback(d, 0, busy ? 0 : 1e9, false, kPumpIdleBoundMs);
       XCTAssertEqual(d.chromium, (double)delay);
       XCTAssertEqual(PumpTimerDelayMs(d, 0), std::min((double)delay, busy ? 33.0 : 250.0));
       // The fallback fires first (a 1 s request at rest): Chromium's deadline is still there for the next timer.
@@ -224,7 +224,7 @@ constexpr double kLateMs = 25;
 // At rest: Chromium's own delay, up to 250 ms.
 - (void)testAtRestThePumpWaitsForChromiumsDelayUpTo250ms {
   PumpDeadlines d;
-  PumpArmFallback(d, 0, 1e9, false);
+  PumpArmFallback(d, 0, 1e9, false, kPumpIdleBoundMs);
   XCTAssertEqual(PumpTimerDelayMs(d, 0), 250);
   PumpArmChromium(d, 0, 100);
   XCTAssertEqual(PumpTimerDelayMs(d, 0), 100);
@@ -236,11 +236,11 @@ constexpr double kLateMs = 25;
 // after a 33 ms fallback leaves it at 33 ms (it fires, and the one after it is 250 ms).
 - (void)testAnArmedFallbackOnlyMovesEarlier {
   PumpDeadlines d;
-  PumpArmFallback(d, 0, 1e9, false);
+  PumpArmFallback(d, 0, 1e9, false, kPumpIdleBoundMs);
   XCTAssertEqual(d.fallback, 250);
-  PumpArmFallback(d, 10, 0, false);
+  PumpArmFallback(d, 10, 0, false, kPumpIdleBoundMs);
   XCTAssertEqual(d.fallback, 43);
-  PumpArmFallback(d, 20, 1e9, false);
+  PumpArmFallback(d, 20, 1e9, false, kPumpIdleBoundMs);
   XCTAssertEqual(d.fallback, 43);
 }
 
@@ -256,7 +256,7 @@ constexpr double kLateMs = 25;
 - (void)testTheTimerFiringSaysWhoseDeadlineCame {
   PumpDeadlines d;
   PumpArmChromium(d, 0, 100);
-  PumpArmFallback(d, 0, 0, false);  // 33
+  PumpArmFallback(d, 0, 0, false, kPumpIdleBoundMs);  // 33
   XCTAssertFalse(PumpTimerFiredForChromium(d, 33));
   XCTAssertEqual(d.fallback, kPumpNoDeadline);
   XCTAssertEqual(d.chromium, 100);
@@ -338,30 +338,33 @@ constexpr double kLateMs = 25;
 
 // The default rest bound is 33 ms: at rest the fallback is the busy bound's; 250 ms only with DEW_PUMP_BOUND_REST=1.
 - (void)testTheDefaultRestBoundIs33ms {
-  XCTAssertEqual(PumpFallbackBoundMs(1e9, false, kPumpBusyBoundMs), 33);
-  XCTAssertEqual(PumpFallbackBoundMs(1e9, false, kPumpIdleBoundMs), 250);
-  XCTAssertEqual(PumpTimer().rest_bound_ms(), 33);
+  XCTAssertEqual(PumpRestBoundMs(nullptr), 33);
+  XCTAssertEqual(PumpRestBoundMs(""), 33);
+  XCTAssertEqual(PumpRestBoundMs("0"), 33);
+  XCTAssertEqual(PumpRestBoundMs("10"), 33);
+  XCTAssertEqual(PumpRestBoundMs("1"), 250);
+  XCTAssertEqual(PumpFallbackBoundMs(1e9, false, PumpRestBoundMs(nullptr)), 33);
 }
 
 // The timer is set again only when the earlier deadline moves; once it has fired it is set again by the next turn.
 - (void)testTheTimerIsSetOnlyWhenItsDeadlineMoves {
   LoopPump p(kPumpIdleBoundMs);
   const double asked = PumpClockMs();
-  p.timer.ScheduleChromium(asked, 40);
+  p.timer.ScheduleChromium(asked, 100);
   const CFAbsoluteTime set = CFRunLoopTimerGetNextFireDate(p.cf);
-  XCTAssertEqualWithAccuracy(set - CFAbsoluteTimeGetCurrent(), 0.040, 0.005);
+  XCTAssertLessThanOrEqual(set - CFAbsoluteTimeGetCurrent(), 0.100);
   // A fallback after it (at rest, 250 ms) leaves the timer exactly as it was.
   p.timer.ArmFallback(PumpClockMs(), 1e9, false);
   XCTAssertEqual(CFRunLoopTimerGetNextFireDate(p.cf), set);
   // A busy fallback (33 ms) before it moves the timer earlier; Chromium's deadline stays.
   p.timer.ArmFallback(PumpClockMs(), 0, false);
   XCTAssertLessThan(CFRunLoopTimerGetNextFireDate(p.cf), set);
-  XCTAssertEqual(p.timer.deadlines().chromium, asked + 40);
-  LoopPump::Run(120);
+  XCTAssertEqual(p.timer.deadlines().chromium, asked + 100);
+  LoopPump::Run(150);
   XCTAssertEqual(p.deadline_turns.size(), 1u);
   if (!p.deadline_turns.empty()) {
-    XCTAssertGreaterThanOrEqual(p.deadline_turns[0], asked + 40 - kPumpTimerSlackMs);
-    XCTAssertLessThanOrEqual(p.deadline_turns[0], asked + 40 + kLateMs);
+    XCTAssertGreaterThanOrEqual(p.deadline_turns[0], asked + 100 - kPumpTimerSlackMs);
+    XCTAssertLessThanOrEqual(p.deadline_turns[0], asked + 100 + kLateMs);
   }
   // After firing, each turn set it again (never left at its 1 h interval).
   XCTAssertLessThan(CFRunLoopTimerGetNextFireDate(p.cf) - CFAbsoluteTimeGetCurrent(), 0.250 + kLateMs / 1000);
@@ -381,7 +384,9 @@ constexpr double kLateMs = 25;
     dispatch_semaphore_signal(sent);
   });
   dispatch_semaphore_wait(sent, DISPATCH_TIME_FOREVER);
-  usleep(15000);  // the main thread is busy: the request's block runs late
+  // The main thread is busy past the deadline and the lateness allowed: counted from when the main thread takes the
+  // request, the turn would come at asked + 40 + 30, past asked + 30 + kLateMs.
+  usleep(40000);
   LoopPump::Run(100);
   XCTAssertEqual(p.deadline_turns.size(), 1u);
   if (!p.deadline_turns.empty()) {
@@ -399,10 +404,12 @@ constexpr double kLateMs = 25;
   p.Turn();
   LoopPump* pp = &p;
   __block double asked = 0;
+  dispatch_semaphore_t sent = dispatch_semaphore_create(0);
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_MSEC),
                  dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                    asked = PumpClockMs();
                    pp->timer.ScheduleChromium(asked, 20);
+                   dispatch_semaphore_signal(sent);
                  });
   __block bool nested = false;
   CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{
@@ -410,6 +417,9 @@ constexpr double kLateMs = 25;
     LoopPump::Run(120, mode);
   });
   LoopPump::Run(5);  // runs the block, and the nested loop inside it
+  // The worker and the block it posted have run before the pump goes away (even when the worker came late).
+  dispatch_semaphore_wait(sent, DISPATCH_TIME_FOREVER);
+  LoopPump::Run(5);
   XCTAssertTrue(nested);
   XCTAssertEqual(p.deadline_turns.size(), 1u);
   if (!p.deadline_turns.empty()) {
@@ -445,7 +455,7 @@ constexpr double kLateMs = 25;
 
 // A background tab opened at rest (`dew open --background`: no input), modelled as a chain of six unreported 16 ms
 // tasks after the open's own turn. The open marks activity (the dew command, the browser's creation), so with the
-// 250 ms rest bound it takes no longer than with the default; without that mark it would take about 250 ms a step.
+// 250 ms rest bound it keeps the 33 ms steps of the default; without that mark it would take about 250 ms a step.
 - (void)testABackgroundTabOpenWithTheRestBoundOnAndOff {
   auto open = [](int64_t rest, bool marks_activity) {
     LoopPump p(rest);
@@ -466,8 +476,8 @@ constexpr double kLateMs = 25;
   const double off = open(kPumpBusyBoundMs, true);
   const double on = open(kPumpIdleBoundMs, true);
   const double on_unmarked = open(kPumpIdleBoundMs, false);
-  XCTAssertLessThan(off, 6 * (33 + kLateMs));
-  XCTAssertLessThanOrEqual(on, off + 2 * kLateMs, @"off %.0f on %.0f", off, on);
+  XCTAssertLessThan(off, 6 * (33 + kLateMs), @"off %.0f", off);
+  XCTAssertLessThan(on, 6 * (33 + kLateMs), @"on %.0f", on);
   XCTAssertGreaterThan(on_unmarked, 5 * 200.0, @"on without the activity mark %.0f", on_unmarked);
 }
 

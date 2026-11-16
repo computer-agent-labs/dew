@@ -45,8 +45,13 @@ inline bool PumpIsBusy(double since_activity_ms, bool last_full) {
   return last_full || since_activity_ms < kPumpBusyWindowMs;
 }
 
-// The fallback bound after a turn: 33 ms while busy, else the rest bound (250 ms here; the pump passes its own).
-inline int64_t PumpFallbackBoundMs(double since_activity_ms, bool last_full, int64_t rest_bound_ms = kPumpIdleBoundMs) {
+// The rest bound for DEW_PUMP_BOUND_REST's value: 250 ms for "1", else 33 ms (the default).
+inline int64_t PumpRestBoundMs(const char* rest_env) {
+  return rest_env && rest_env[0] == '1' && rest_env[1] == '\0' ? kPumpIdleBoundMs : kPumpBusyBoundMs;
+}
+
+// The fallback bound after a turn: 33 ms while busy, else the rest bound.
+inline int64_t PumpFallbackBoundMs(double since_activity_ms, bool last_full, int64_t rest_bound_ms) {
   return PumpIsBusy(since_activity_ms, last_full) ? kPumpBusyBoundMs : rest_bound_ms;
 }
 
@@ -57,7 +62,7 @@ inline void PumpArmChromium(PumpDeadlines& d, double now_ms, int64_t delay_ms) {
 
 // A turn ended at `now_ms`: the fallback is armed (or moved earlier, never later); Chromium's deadline is untouched.
 inline void PumpArmFallback(PumpDeadlines& d, double now_ms, double since_activity_ms, bool last_full,
-                            int64_t rest_bound_ms = kPumpIdleBoundMs) {
+                            int64_t rest_bound_ms) {
   d.fallback = std::min(d.fallback,
                         now_ms + static_cast<double>(PumpFallbackBoundMs(since_activity_ms, last_full, rest_bound_ms)));
 }
