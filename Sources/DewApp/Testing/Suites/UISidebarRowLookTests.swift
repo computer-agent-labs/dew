@@ -255,6 +255,15 @@ extension UISuites {
         await E2EInput.click(at: pr, in: w, clickCount: 2)
         try await ctx.waitUntil("a double-click on c's row renames it (\(arm))", timeout: 3) { app.sidebar.renamingTabID?.uuidString == t["c"] }
         ctx.expect(shown() == t["c"], "its first click showed c (\(arm))", shown() ?? "nil")
+        // A click on the renamed row's icon ends the rename and is a click (it shows c again after b was put in front).
+        await d.e2eSelectTab(id: t["b"])
+        try await ctx.waitUntil("b shown during c's rename (\(arm))", timeout: 3) { shown() == t["b"] }
+        ctx.log("c still renaming after b was shown (\(arm)): \(app.sidebar.renamingTabID?.uuidString == t["c"])")
+        let fc = try ctx.unwrap(await ctx.rowFrame(d, t["c"]), "row c")
+        await E2EInput.click(at: NSPoint(x: fc.minX + 22, y: fc.midY), in: w)
+        try await ctx.waitUntil("a click on c's icon ends the rename and shows c (\(arm))", timeout: 3) {
+          app.sidebar.renamingTabID == nil && shown() == t["c"]
+        }
         app.sidebar.renamingTabID = nil
         await ctx.sleep(0.6)
       }
@@ -272,7 +281,9 @@ extension UISuites {
         try await ctx.waitUntil("the workspace in front (\(arm), keyboard access)", timeout: 5) { app.currentWorkspace === workspace }
         await ctx.sleep(0.3)
         let drawn = TabRowView.pillStylesDrawn ?? [:]
-        ctx.expect(drawn[true, default: 0] >= 3 && drawn[false] == nil,
+        // Rows that drew again drew the old button, none the tap one (with keyboard navigation on, the arm changes nothing,
+        // so a row may not draw again at all).
+        ctx.expect(drawn[true, default: 0] >= 1 && drawn[false] == nil,
                    "with Full Keyboard Access on, the rows' pills are the keyboard-stop ButtonStyle button (\(arm))", "\(drawn)")
       }
       // Turned off and on again while the rows are shown: they follow it at once.

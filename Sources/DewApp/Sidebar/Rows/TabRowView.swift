@@ -44,6 +44,8 @@ struct TabRowView: View {
   /// least `minPress`, so a tap, its mouse up a few ms after its mouse down, shows it too.
   @State private var pressed = false
   @State private var pressStart = Date.distantPast
+  /// The pill's keyboard stop as it was when this rename started; nil when not renaming (`pillButton`).
+  @State private var keyboardStopAtRename: Bool?
   @State private var pressRelease: Task<Void, Never>?
   private static let minPress: TimeInterval = 0.09
   /// How far the key travels: onto its shadow's offset.
@@ -184,6 +186,7 @@ struct TabRowView: View {
     // Every way into rename (double-click, the context menu, commands) starts from the page's own custom title — empty
     // when it has none, so the title shows as the placeholder.
     .onChange(of: isRenaming) { _, renaming in
+      keyboardStopAtRename = renaming ? FullKeyboardAccess.shared.isOn : nil
       renameWithDew = false
       guard renaming else { return }
       renameText = tab.overriddenTitle ?? ""
@@ -201,6 +204,7 @@ struct TabRowView: View {
     // A recycled table cell hands this view another page while keeping its @State (the list keeps row views across
     // pages for scroll / drag performance): drop the previous page's rename text, hover and press, and its ✓ preview.
     .onChange(of: tab.id) { old, _ in
+      keyboardStopAtRename = isRenaming ? FullKeyboardAccess.shared.isOn : nil
       app.sidebar.hover.dropDonePreview(ofTabID: old)
       if app.sidebar.pageButtonHoverID == old { app.sidebar.pageButtonHoverID = nil }
       endHover()
@@ -228,12 +232,13 @@ struct TabRowView: View {
   /// tap and keeps no press state of its own (`PillTapButtonStyle`): the row draws its press itself (`pressed`), so
   /// `ButtonStyle`'s press tracking was never seen, and it was about a quarter of each row's layout in a workspace
   /// switch's frame. While keyboard navigation is on, the pill is the `ButtonStyle` button, as before: Tab stops on it,
-  /// with its focus ring, and Space presses it (`FullKeyboardAccess`). So it is while the page is being renamed: the
-  /// setting changing then doesn't build the rename field again (its caret and selection stay). `DEW_ROW_LAYOUT_OLD=1`
-  /// (or an earlier switch of the lane): the `ButtonStyle` always, as before.
+  /// with its focus ring, and Space presses it (`FullKeyboardAccess`). During a rename the pill stays the one it was when
+  /// the rename started (`keyboardStopAtRename`): the setting changing then doesn't build the rename field again, and a
+  /// rename's start or end never swaps the pill (a click that ends a rename isn't lost to it). `DEW_ROW_LAYOUT_OLD=1` (or
+  /// an earlier switch of the lane): the `ButtonStyle` always, as before.
   @ViewBuilder
   private var pillButton: some View {
-    if Self.pillPressTracking || isRenaming || FullKeyboardAccess.shared.isOn {
+    if Self.pillPressTracking || (keyboardStopAtRename ?? FullKeyboardAccess.shared.isOn) {
       Button(action: click) { label.tabDragSource(tab) }
         .buttonStyle(PillButtonStyle())
     } else {
@@ -817,7 +822,7 @@ struct MiniWindowButton: View {
 }
 
 /// The page row's button: just its label (the row draws its own press, `TabRowView.pressed`). With keyboard navigation
-/// on, during a rename, or `DEW_ROW_LAYOUT_OLD=1` (`TabRowView.pillButton`).
+/// on, or `DEW_ROW_LAYOUT_OLD=1` (`TabRowView.pillButton`).
 private struct PillButtonStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     let _ = TabRowView.pillStylesDrawn?[true, default: 0] += 1
