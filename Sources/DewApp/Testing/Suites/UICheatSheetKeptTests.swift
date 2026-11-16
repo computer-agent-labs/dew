@@ -93,7 +93,7 @@ extension UISuites {
         try await ctx.waitUntil(open ? "the cheat sheet opened" : "the panel closed", timeout: 3) {
           open ? panel.showing && panel.sideViewType == .cheatSheet : !panel.isShowingOrOpening
         }
-        // Past the open / close and the kept card's move off the window (`SidePaneCard.stowDelay`).
+        // Past the open / close and the kept card's move off the window (`KeptCheatSheetSlotView.hideDelay`).
         await ctx.sleep(1.0)
       }
 
@@ -145,6 +145,16 @@ extension UISuites {
       if keeps {
         ctx.expect(field.window === w, "closed, its field stays in the window")
         ctx.expect(field.isHiddenOrHasHiddenAncestor, "closed, it's hidden (no drawing, clicks or cursor over the page)")
+        // The page under its place takes the clicks and scrolls again.
+        let slot = sequence(first: field as NSView, next: { $0.superview }).first { $0 is KeptCheatSheetSlotView }
+        if let content = w.contentView, let slot {
+          let r = slot.convert(slot.bounds, to: nil)
+          let hit = content.superview?.hitTest(NSPoint(x: r.midX, y: r.midY))
+          ctx.expect(hit.map { !$0.isDescendant(of: slot) } ?? true, "closed, a click at its place doesn't reach it",
+                     hit.map { String(describing: type(of: $0)) } ?? "none")
+        } else {
+          ctx.expect(false, "its slot is found")
+        }
       } else {
         ctx.expect(field.window == nil, "closed, its field left the window (switch on)")
       }

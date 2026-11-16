@@ -81,7 +81,9 @@ struct KeptCheatSheetSlot: NSViewRepresentable {
   func makeNSView(context: Context) -> KeptCheatSheetSlotView {
     let slot = KeptCheatSheetSlotView()
     let kept = KeptCheatSheet.kept(in: app, commands: commands)
-    slot.hold(kept.host.superview == nil ? kept : KeptCheatSheet(commands: commands))
+    // A card that comes in kept closed (the sheet asked for while the panel opens on it): held hidden, its showing
+    // counted when it opens.
+    slot.hold(kept.host.superview == nil ? kept : KeptCheatSheet(commands: commands), parked: context.environment.sideViewParked)
     return slot
   }
 
@@ -109,12 +111,19 @@ final class KeptCheatSheetSlotView: NSView {
 
   override var isFlipped: Bool { true }
 
-  func hold(_ sheet: KeptCheatSheet) {
+  func hold(_ sheet: KeptCheatSheet, parked: Bool = false) {
     self.sheet = sheet
-    sheet.host.isHidden = false
-    sheet.model.shown()
+    self.parked = parked
+    sheet.host.isHidden = parked
+    sheet.host.setAccessibilityHidden(parked)
+    if !parked { sheet.model.shown() }
     sheet.host.frame = bounds
     addSubview(sheet.host)
+  }
+
+  /// Kept closed, it takes no clicks or scrolls over the page under its place (not left to SwiftUI's hit testing).
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    parked ? nil : super.hitTest(point)
   }
 
   /// The card closed (`true`, the sheet kept here) or opened again (`false`).
@@ -127,6 +136,8 @@ final class KeptCheatSheetSlotView: NSView {
       if let window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: sheet.host) {
         window.makeFirstResponder(nil)
       }
+      // Out of VoiceOver's reach at once, not only once hidden.
+      sheet.host.setAccessibilityHidden(true)
       startsOver = true
       let generation = parkGeneration
       Task { @MainActor [weak self] in
@@ -138,7 +149,9 @@ final class KeptCheatSheetSlotView: NSView {
         sheet.model.reset()
       }
     } else {
+      sheet.host.frame = bounds
       sheet.host.isHidden = false
+      sheet.host.setAccessibilityHidden(false)
       if startsOver {
         startsOver = false
         sheet.model.reset()
@@ -149,7 +162,9 @@ final class KeptCheatSheetSlotView: NSView {
 
   override func layout() {
     super.layout()
-    sheet?.host.frame = bounds
+    // Hidden while kept closed: not laid out at every step of a window resize (placed again as it opens).
+    guard let host = sheet?.host, !host.isHidden else { return }
+    host.frame = bounds
   }
 
   /// The sheet goes back to the window, put back to how a new one starts.
@@ -160,6 +175,7 @@ final class KeptCheatSheetSlotView: NSView {
     guard sheet.host.superview === self else { return }
     sheet.host.removeFromSuperview()
     sheet.host.isHidden = false
+    sheet.host.setAccessibilityHidden(false)
     sheet.model.reset()
   }
 }

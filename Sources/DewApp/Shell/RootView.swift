@@ -146,6 +146,8 @@ struct RootView: View {
       SidePaneCard(card: side.card, band: side.band, content: side.content, cornerRadius: geo.cornerRadius,
                    isOverlay: !side.parked && app.rightPanel.showHover, parked: side.parked)
         .dewToolTipUnderPanel()
+        // Kept closed, it goes at once when another side view takes the panel (nothing of it is drawn to fade out).
+        .transition(side.parked ? .identity : .opacity)
     }
     // Hover mode (a page dragged with the panel closed) over a kept cheat sheet: the drop target in a card of its own, the
     // cheat sheet's staying as it is (it would be made again at the drop).
