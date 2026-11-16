@@ -217,6 +217,11 @@ extension AppState: CommandContext {
     actions.removeTab(tab, userInitiated: userInitiated, canUndo: canUndo, stackUndo: stackUndo)
   }
 
+  func reopenClosedTab(_ tabID: UUID) -> Bool {
+    guard let tab = actions.recentlyClosed.first(where: { $0.id == tabID }) else { return false }
+    return actions.restoreClosedPage(tab)
+  }
+
   func discardNewPage(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
     actions.discardNewPage(tab)
