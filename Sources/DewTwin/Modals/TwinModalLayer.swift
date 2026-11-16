@@ -312,11 +312,15 @@ final class TwinModalLayer: NSView {
   }
 
   /// The backdrop (`ModalBackdrop`): the luminosity tone and the darker surface, drawn as the one plain veil they come to
-  /// (`TwinCommandSurfaces.backdropTone`); a click on it clicks out.
+  /// (`TwinCommandSurfaces.backdropTone`); a click on it clicks out. `-TwinBackdropBlend2 direct` (measuring only): the
+  /// three blend layers straight on this view's own layer, as `TwinShellModals.Backdrop`'s tone, with group opacity off
+  /// so the fade doesn't draw them as a group over clear either.
   final class Backdrop: NSView {
     var tap: (() -> Void)?
     weak var app: AppState?
     private let surface = TwinSurfaceLayer()
+    /// The blend layers of `-TwinBackdropBlend2 direct` on this view's own layer (empty for the veil).
+    private var directTone: [CALayer] = []
     /// `PageFrost` (blur behind the modal, macOS 26): the frame's glass over the whole window, the theme's frame colour at
     /// its glass fill, no rim (it was the tone instead: the rename modal's backdrop 182 against today's 189).
     private var frost: TwinPanelGlass?
@@ -324,7 +328,8 @@ final class TwinModalLayer: NSView {
     override init(frame: NSRect) {
       super.init(frame: frame)
       wantsLayer = true
-      // `-TwinBackdropCI YES` (a measuring switch with `-TwinBackdropBlend`): the blend layers drawn through Core Image.
+      // `-TwinBackdropCI YES` (a measuring switch with `-TwinBackdropBlend2 direct`): the blend layers drawn through Core
+      // Image.
       if UserDefaults.standard.bool(forKey: "TwinBackdropCI") { layerUsesCoreImageFilters = true }
       layer?.addSublayer(surface)
     }
@@ -347,6 +352,7 @@ final class TwinModalLayer: NSView {
         }()
         view.isHidden = false
         surface.isHidden = true
+        removeDirectTone()
         needsLayout = true
         // Each showing starts afresh: the frost back, the peek allowed 0.1 s in (`.task`).
         blurred = true
@@ -364,14 +370,53 @@ final class TwinModalLayer: NSView {
       blurred = false
       if blur { TwinStub.notBuilt("blurred backdrop before macOS 26") }
       frost?.isHidden = true
-      surface.isHidden = false
-      surface.show(TwinCommandSurfaces.backdropTone(appearance: effectiveAppearance))
+      showTone()
+    }
+
+    /// The tone for the current appearance: the veil in the holder, or (`direct`) the blend layers on this view's layer.
+    private func showTone() {
+      let blend = TwinCommandSurfaces.backdropBlend
+      let layers = TwinCommandSurfaces.backdropTone(appearance: effectiveAppearance, blend: blend)
+      removeDirectTone()
+      guard blend != .veil, let layer else {
+        surface.isHidden = false
+        surface.show(layers)
+        return
+      }
+      surface.isHidden = true
+      surface.show([])
+      // Each layer's opacity on its own during the fade: a group would be drawn over clear, where the blends see nothing.
+      layer.allowsGroupOpacity = false
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      for tone in layers {
+        tone.frame = bounds
+        layer.addSublayer(tone)
+      }
+      CATransaction.commit()
+      directTone = layers
+    }
+
+    private func removeDirectTone() {
+      guard !directTone.isEmpty else { return }
+      for tone in directTone { tone.removeFromSuperlayer() }
+      directTone = []
+      layer?.allowsGroupOpacity = true
+    }
+
+    /// Today's `Color.dynamic` follows a light/dark flip while the modal is up: the tone is made again for the new
+    /// appearance (the frost follows on its own). Not in `layout()`.
+    override func viewDidChangeEffectiveAppearance() {
+      super.viewDidChangeEffectiveAppearance()
+      guard !blurred, !isHidden else { return }
+      showTone()
     }
 
     override func layout() {
       super.layout()
       surface.frame = bounds
       frost?.frame = bounds
+      for tone in directTone { tone.frame = bounds }
     }
 
     /// A click out is a press and a release both on the backdrop (today's `.onTapGesture`): a mouse-up whose mouse-down
