@@ -33,6 +33,9 @@ struct RowContent {
   /// The window's current workspace as the cell gives it to a page row (`RowCellCurrentWorkspace`; today's
   /// `.environment(current)`); nil for other rows and with `DEW_ROWS_AFTER_SWITCH_OLD=1` (the row reads the window's).
   var cellCurrent: RowCellCurrentWorkspace?
+  /// The window's inputs as the list watches them for its page rows (`TwinRowInputs`, the same object for every row);
+  /// nil for other rows and with `DEW_ROW_INPUTS_EACH=1` (the row reads the window's).
+  var inputs: TwinRowInputs?
   /// A row with the same identity in every workspace (a section's title, the line, New Page, a drop area) starts afresh
   /// in another workspace's list (TabListTable+SwiftUI.swift's `.id(switchKey)`): a different key, no view reused.
   var switchKey = 0
@@ -45,18 +48,20 @@ struct RowContent {
     case let .page(tab, section, isSubTab, card):
       if let card {
         if let carded = current as? TwinCardedTabRow {
-          carded.row.show(tab, section: section, isSubTab: isSubTab, feed: shown, cellCurrent: cellCurrent)
+          carded.row.show(tab, section: section, isSubTab: isSubTab, feed: shown, cellCurrent: cellCurrent, inputs: inputs)
           carded.show(card)
           return carded
         }
-        let row = TwinTabRow(app: app, tab: tab, section: section, isSubTab: isSubTab, feed: shown, cellCurrent: cellCurrent)
+        let row = TwinTabRow(app: app, tab: tab, section: section, isSubTab: isSubTab, feed: shown, cellCurrent: cellCurrent,
+                             inputs: inputs)
         return TwinCardedTabRow(app: app, row: row, edges: card)
       }
       if let row = current as? TwinTabRow {
-        row.show(tab, section: section, isSubTab: isSubTab, feed: shown, cellCurrent: cellCurrent)
+        row.show(tab, section: section, isSubTab: isSubTab, feed: shown, cellCurrent: cellCurrent, inputs: inputs)
         return row
       }
-      return TwinTabRow(app: app, tab: tab, section: section, isSubTab: isSubTab, feed: shown, cellCurrent: cellCurrent)
+      return TwinTabRow(app: app, tab: tab, section: section, isSubTab: isSubTab, feed: shown, cellCurrent: cellCurrent,
+                        inputs: inputs)
     case let .folder(folder, card):
       if let card {
         if let carded = current as? TwinCardedFolderRow {
@@ -240,13 +245,15 @@ extension TabListController {
   /// Page, a drop area) starts afresh in another workspace's list, as a new cell did: no state or hover carried over
   /// from the last workspace's row in the cell it reuses (today's `.id(switchKey)`). `shown`: a page row's fields as the
   /// feed last took them (today's `.environment(\.sidebarRowShown, shown)`). `current`: the window's current workspace as
-  /// the cell gives it to its page rows (today's `.environment(current)`), nil with `DEW_ROWS_AFTER_SWITCH_OLD=1`.
+  /// the cell gives it to its page rows (today's `.environment(current)`), nil with `DEW_ROWS_AFTER_SWITCH_OLD=1`. A page
+  /// row also gets the window's inputs, watched once for all of them (`TwinRowInputs`).
   func makeRowContent(for row: SidebarRow, atTop: Bool, shown: RowShownFields?,
                       current: RowCellCurrentWorkspace?) -> RowContent {
     var content = makeRowContentKind(for: row, atTop: atTop)
     content.switchKey = row.id.tabID == nil ? generation : 0
     content.shown = shown
     content.cellCurrent = current
+    if case .page = content.kind { content.inputs = TwinRowInputs.of(app) }
     return content
   }
 
