@@ -818,6 +818,13 @@ extension SelfTestRunner {
     check("chromium-ui-switches",
           silentDebugger != nil && disabled.split(separator: ",").contains("FedCm") && blinkDisabled.split(separator: ",").contains("FedCm"),
           "silent-debugger-extension-api=\(silentDebugger != nil) disable-features=\(disabled) disable-blink-features=\(blinkDisabled)")
+    // CEF's own --disable-features stay: Dew adds its list after CEF's instead of replacing it (156 and 158 both turn off
+    // LensOverlay and AutofillActorMode; on 158 a replaced list turned AperitifHelpers back on and no page loaded).
+    // KillOnInvalidNavigationHeaders, which CEF also turns off, stays on in Dew (DewEngineCore.mm).
+    let features = Set(disabled.split(separator: ",").map { String($0) })
+    check("cef-disabled-features-kept",
+          features.isSuperset(of: ["LensOverlay", "AutofillActorMode"]) && !features.contains("KillOnInvalidNavigationHeaders"),
+          "disable-features=\(disabled)")
     // Chromium never asks accounts.google.com/ListAccounts which Google accounts the cookie jar holds: the switch
     // is on its command line, and the framework has patch 0020, without which the switch does nothing.
     if !noListAccountsPatchApplied {
