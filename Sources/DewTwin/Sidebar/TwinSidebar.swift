@@ -116,6 +116,10 @@ final class TwinSidebar: NSView {
   /// Made while the option is on; shown while there's a workspace.
   private var cornerAllWorkspaces: TwinAllWorkspacesButton?
   private var cornerCreate: SidebarCreateButton?
+  /// The special workspaces (Shared with me) between the two corners, as one centred group (`SidebarBottomWorkspaceButton`,
+  /// 2026-11-16): they come and go, and there may be more than one.
+  private var bottomWorkspaces: [TwinSidebarBottomWorkspaceButton] = []
+  private var bottomObservation: TwinObservation?
   /// This window has a workspace to list (`updateWorkspace`): the corner buttons show only then.
   private var hasWorkspace = false
   /// The workspace row on with no workspace yet (SidebarView's `else if row`): the column's "+" was the way to make one, so
@@ -339,12 +343,20 @@ final class TwinSidebar: NSView {
       addSubview(create, positioned: .below, relativeTo: panelHeader)
       cornerAllWorkspaces = all
       cornerCreate = create
+      bottomObservation = TwinObservation(value: { [weak self] in self?.readBottomWorkspaces() ?? [] }, changed: { [weak self] _ in
+        self?.syncBottomWorkspaces()
+      })
+      syncBottomWorkspaces()
     } else {
       // Gone: the create menu closes and the "+" lets go of its drop target (its `viewDidMoveToWindow`).
       cornerAllWorkspaces?.removeFromSuperview()
       cornerCreate?.removeFromSuperview()
       cornerAllWorkspaces = nil
       cornerCreate = nil
+      bottomObservation?.cancel()
+      bottomObservation = nil
+      for button in bottomWorkspaces { button.stop(); button.removeFromSuperview() }
+      bottomWorkspaces = []
       rowView?.uninstall()
       rowView?.removeFromSuperview()
       swipeView?.uninstall()
@@ -419,6 +431,7 @@ final class TwinSidebar: NSView {
     if !shown {
       cornerCreate?.resetHover()
       cornerAllWorkspaces?.resetHover()
+      for button in bottomWorkspaces { button.resetHover() }
     }
     if shown { shownPlacement = current }
     // SidebarView's frame and the column in it move on the change's curve (locking or floating the panel on screen), with
@@ -536,6 +549,40 @@ final class TwinSidebar: NSView {
   }
 
   /// The corner buttons show (the workspace row on, with a workspace).
+  /// What the bottom bar's special workspaces show, read under observation: which, and each one's name, news and whether
+  /// it's the current one (its accessibility).
+  private struct BottomWorkspace: Equatable {
+    var id: UUID
+    var title: String
+    var badge: Bool
+    var current: Bool
+  }
+
+  private func readBottomWorkspaces() -> [BottomWorkspace] {
+    WorkspaceRowSlots.special(app).map {
+      BottomWorkspace(id: $0.id, title: $0.displayTitle, badge: $0.showBadge, current: $0 === app.currentWorkspace)
+    }
+  }
+
+  /// One button per special workspace this window draws, kept by id, in their order.
+  private func syncBottomWorkspaces() {
+    let special = WorkspaceRowSlots.special(app)
+    var old = Dictionary(bottomWorkspaces.map { ($0.workspace.id, $0) }, uniquingKeysWith: { first, _ in first })
+    var next: [TwinSidebarBottomWorkspaceButton] = []
+    for workspace in special {
+      let button = old.removeValue(forKey: workspace.id) ?? {
+        let made = TwinSidebarBottomWorkspaceButton(app: app, workspace: workspace)
+        addSubview(made, positioned: .below, relativeTo: panelHeader)
+        return made
+      }()
+      button.refreshAccessibility()
+      next.append(button)
+    }
+    for gone in old.values { gone.stop(); gone.removeFromSuperview() }
+    bottomWorkspaces = next
+    needsLayout = true
+  }
+
   private var showsCorners: Bool { cornerAllWorkspaces != nil && hasWorkspace }
 
   /// Where the column and the player card under it end: 6 pt above the workspace row's corner buttons (their 35 pt row,
@@ -696,6 +743,17 @@ final class TwinSidebar: NSView {
     if let create = cornerCreate {
       create.isHidden = !showsCorners
       TwinLayerMotion.set(create, frame: CGRect(x: left + columnWidth - side, y: cornerY, width: side, height: side), animation: layoutMotion)
+    }
+    // The special workspaces between them, one group 4 pt apart, centred in the room the two corners leave.
+    if !bottomWorkspaces.isEmpty {
+      let count = CGFloat(bottomWorkspaces.count)
+      let group = count * side + (count - 1) * 4
+      var x = left + side + (columnWidth - 2 * side - group) / 2
+      for button in bottomWorkspaces {
+        button.isHidden = !showsCorners
+        TwinLayerMotion.set(button, frame: CGRect(x: x, y: cornerY, width: side, height: side), animation: layoutMotion)
+        x += side + 4
+      }
     }
     // No workspace with the row on: the "+" with its 3 pt padding at the top-left, 8 pt in and 1 pt down (SidebarView's
     // leading `VStack`).
