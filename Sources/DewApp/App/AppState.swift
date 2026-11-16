@@ -155,9 +155,10 @@ final class AppState {
   private(set) var displayedPrimaryTab: BrowserTab?
   private(set) var displayedSecondaryTab: BrowserTab?
   @ObservationIgnored private var displayDebounce: Task<Void, Never>?
-  /// A next-turn refresh is waiting (`refreshDisplayedTabs(nextTurn:)`): in this pass's observer, or `displayDebounce`.
+  /// A next-turn refresh is waiting (`refreshDisplayedTabs(nextTurn:)`): in the queued run-loop block
+  /// (`applyBeforeCommit`), or `displayDebounce`.
   @ObservationIgnored private var nextTurnRefreshPending = false
-  /// The latest next-turn refresh asked for: an observer of an earlier one that is still registered does nothing.
+  /// The latest next-turn refresh asked for: the queued run-loop block of an earlier one does nothing.
   @ObservationIgnored private var nextTurnRefreshGeneration = 0
   /// When a next-turn refresh was last asked for: switches closer together than the debounce are a burst (a held j).
   @ObservationIgnored private var lastNextTurnRequest: TimeInterval = 0

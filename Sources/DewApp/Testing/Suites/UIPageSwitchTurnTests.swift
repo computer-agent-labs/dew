@@ -26,6 +26,8 @@ extension UISuites {
       let rounds = [(ids[2], ids[0]), (ids[0], ids[1]), (ids[1], ids[2]), (ids[2], ids[0])]
       for backToBack in [false, true] {
         let kind = backToBack ? "back-to-back click" : "click"
+        // Each way starts on the page its first round switches from (the held rounds end elsewhere).
+        try await ctx.clickRow(d, w, rounds[0].0)
         var passes: [Double] = []
         for (round, (from, to)) in rounds.enumerated() {
           let label = "round \(round + 1) (\(kind))"
