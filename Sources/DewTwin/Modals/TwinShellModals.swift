@@ -792,10 +792,21 @@ final class TwinPeekButtons: NSView {
     }
 
     private func setPressed(_ on: Bool) {
+      let changed = on != pressed
       pressed = on
+      let motion = AnimationPolicy.app(.interactiveSpring())
       let scale: CGFloat = on ? 0.95 : 1
       let transform = PeekSpring.transform(scale: CGSize(width: scale, height: scale), of: layer!, size: bounds.size)
-      TwinLayerMotion.replace(layer!, "transform", to: NSValue(caTransform3D: transform), animation: AnimationPolicy.app(.interactiveSpring()))
+      TwinLayerMotion.replace(layer!, "transform", to: NSValue(caTransform3D: transform), animation: motion)
+      // The face swaps on the press's own spring, as today's (`animationWrapper(.interactiveSpring(), value: isPressed)`
+      // around the overlay's `if pressed … else if hovering` and the emboss): the hover fill and the emboss fade out as
+      // the pressed-in glass fades in, and back. Only a change of the press: a theme switch or a hover changes at once.
+      if changed, let motion, let layer {
+        let fade = CATransition()
+        fade.duration = motion.duration
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(fade, forKey: "twin.press")
+      }
       needsLayout = true
     }
 
