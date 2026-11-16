@@ -105,6 +105,11 @@ final class TwinPromptCard: NSView {
     // `smoothCornerRadius(18, insetBy: 1)` clips the card, its glass included, 1 pt in (r17); the rim is on that edge.
     glass.cornerRadius = 17
     glass.rimInset = 0
+    // The clip itself (`smoothCornerRadius` is a clip): Apple's Liquid Glass draws its own dark edge and drop shadow
+    // outside its shape, which today's clip cuts away (the confirmation under Apple's glass).
+    glass.layer?.cornerRadius = 17
+    glass.layer?.cornerCurve = .continuous
+    glass.layer?.masksToBounds = true
     addSubview(glass)
     layer?.addSublayer(self.icon)
     // Over the glass subview's layer (a sublayer of the card's own layer is drawn under its subviews').
