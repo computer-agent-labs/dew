@@ -428,17 +428,16 @@ final class TwinSettingsRowView: NSView {
     needsLayout = true
   }
 
-  /// The colour the button was last given (`String(describing:)` of it): `opacity` makes a new dynamic colour each time,
-  /// which never compares equal, so the button is recoloured (and laid out) only when its colour really changed.
-  private var buttonTint: String?
+  /// The colour the button was last given, before `opacity` (which makes a new dynamic colour each time, never equal), so
+  /// the button is recoloured (and laid out) only when its colour really changed.
+  private var buttonTint: NSColor?
 
   /// `.simple(…, slim: true)`: the colour at 30 %, at 20 % while hovered; a prominent button's colour is the accent, so
   /// a new accent recolours it in place (`refresh`).
   private func tintButton(_ button: TwinStandardButton, prominent: Bool) {
     let color = prominent ? app.palette.accent : NSColor.secondaryLabelColor
-    let key = String(describing: color)
-    guard key != buttonTint else { return }
-    buttonTint = key
+    guard buttonTint.map({ $0 === color || $0 == color }) != true else { return }
+    buttonTint = color
     button.color = color.opacity(0.3)
     button.hoveredColor = color.opacity(0.2)
   }
