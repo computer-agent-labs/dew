@@ -1,6 +1,7 @@
 // DewEngineCore: Chromium lifecycle, command line, profiles (request contexts), downloads, shutdown.
 #import "DewInternal.h"
 #import "DewClient.h"
+#include "DewFeatureSwitches.h"
 
 #import <objc/runtime.h>
 #include <CommonCrypto/CommonDigest.h>
@@ -500,6 +501,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // the browser process. Without them pages ask the usual way (getUserMedia → the Dew media prompt).
     // FedCm: also the page-side API (IdentityCredential, navigator.credentials.get({identity})), so sites see no FedCM.
     std::string blinkDisabled = "UserMediaElement,CameraAndMicrophoneElements,GeolocationElement,FedCm";
+    std::string blinkEnabled;  // none of Dew's own; tests may add some (extraSwitches)
     // An extension's process runs at user-blocking priority while any of its workers runs (Chromium's
     // ExtensionServiceWorkerVoter, off by default in 154 and 156). Without it Chromium's process priority policy leaves an
     // extension's process at the lowest (background) priority while none of its pages shows,
@@ -555,6 +557,10 @@ class App : public CefApp, public CefBrowserProcessHandler {
       }
       if ([key isEqualToString:@"enable-features"]) {
         enabled += (enabled.empty() ? "" : ",") + ToStd(value);
+        continue;
+      }
+      if ([key isEqualToString:@"enable-blink-features"]) {
+        blinkEnabled += (blinkEnabled.empty() ? "" : ",") + ToStd(value);
         continue;
       }
       if ([key isEqualToString:@"js-flags"]) {
@@ -645,6 +651,19 @@ class App : public CefApp, public CefBrowserProcessHandler {
         enabled += std::string(enabled.empty() ? "" : ",") + feature;
       }
     }
+    // CEF has already written --disable-features: Chromium features it turns off because they crash or break in an
+    // embedder (on the 156 release engine GlicActorUi, AutofillActorMode, LensOverlay and KillOnInvalidNavigationHeaders;
+    // 158 adds AperitifHelpers, whose helper apps Dew doesn't build, so no child process starts). Chromium keeps a
+    // repeated switch's last value, so Dew's lists go after CEF's, never in their place (MergeFeatureList; CEF writes
+    // none of the other three today, merged the same way in case it does). KillOnInvalidNavigationHeaders stays on, as
+    // it was while Dew's list replaced CEF's: CEF turns it off for CefFrame::LoadRequest with custom headers, which Dew
+    // never sends, and it is Chrome's check against a renderer adding headers to a navigation.
+    const std::string cefDisabled = command_line->GetSwitchValue("disable-features").ToString();
+    disabled = MergeFeatureList(cefDisabled, disabled, {"KillOnInvalidNavigationHeaders"});
+    enabled = MergeFeatureList(command_line->GetSwitchValue("enable-features").ToString(), enabled);
+    blinkDisabled = MergeFeatureList(command_line->GetSwitchValue("disable-blink-features").ToString(), blinkDisabled);
+    blinkEnabled = MergeFeatureList(command_line->GetSwitchValue("enable-blink-features").ToString(), blinkEnabled);
+    Log("engine: disable-features %s (CEF's: %s)", disabled.c_str(), cefDisabled.empty() ? "none" : cefDisabled.c_str());
     {
       // Which way extension workers get priority, for diagnostics and A/B runs (a test's control arm passes
       // --disable-features=DewExtensionLease: Chromium applies disabled features over enabled ones).
@@ -653,11 +672,17 @@ class App : public CefApp, public CefBrowserProcessHandler {
       SetExtensionPriorityMode(mode);
       Log("engine: extension priority %s", mode.UTF8String);
     }
-    command_line->AppendSwitchWithValue("disable-features", disabled);
-    command_line->AppendSwitchWithValue("disable-blink-features", blinkDisabled);
-    if (!enabled.empty()) {
-      command_line->AppendSwitchWithValue("enable-features", enabled);
-    }
+    // Each written once (CEF's value is in the merged list).
+    const auto put = [&](const char* name, const std::string& value) {
+      command_line->RemoveSwitch(name);
+      if (!value.empty()) {
+        command_line->AppendSwitchWithValue(name, value);
+      }
+    };
+    put("disable-features", disabled);
+    put("disable-blink-features", blinkDisabled);
+    put("enable-features", enabled);
+    put("enable-blink-features", blinkEnabled);
     std::string js;
     for (const std::string& piece : jsFlags) {
       if (!piece.empty()) {
