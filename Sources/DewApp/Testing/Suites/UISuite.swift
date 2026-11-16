@@ -963,6 +963,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Sidebar row animations (UISidebarAnimationTests.swift)
       addSidebarAnimationTests(s)
+      // MARK: Closing the shown page shows the next one before the row pass (UISidebarCloseTests.swift)
+      addSidebarCloseTests(s)
 
       // MARK: Empty workspace: New Page row + wallpaper from the first frames (UIEmptyWorkspaceTests.swift)
       addEmptyWorkspaceTests(s)

@@ -593,6 +593,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       }
     }
     let gen = generation
+    // The shown page was closed: the next one shows before this pass makes the rows and starts the closed row's fade.
+    showNextIfShownClosed()
+    if shownClosed() != nil { SidebarCellCounters.rowPassesBeforeNextShown += 1 }
     let state = signposter.beginInterval("buildRows")
     // Model mutations happen on the main actor, so the change handlers fire synchronously there; mark dirty now and
     // coalesce the rebuild to the end of the current runloop turn.
@@ -600,7 +603,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       if Thread.isMainThread {
         MainActor.assumeIsolated {
           guard let self, self.generation == gen else { return }
-          if modelChanged { self.base = nil }
+          if modelChanged {
+            self.base = nil
+            self.queueCloseShow()
+          }
           self.scheduleRebuild()
         }
       } else {
@@ -650,6 +656,50 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // The drag's rows came in (the Side section's drop area, the lift) under the pointer: the drag tracks
     // it again, so what shows under a pointer held still from the pick-up is what a release does.
     if dragStarted { app.dragController.retrackAfterListMoved() }
+  }
+
+  // MARK: Closing the shown page
+
+  /// A `showNextIfShownClosed` waits for the end of the event that changed the rows (`queueCloseShow`).
+  private var closeShowQueued = false
+
+  /// The rows changed in the model (a page closed, among others): right after the event that did it, ahead of the run
+  /// loop's dispatch queue (the row pass, the app's next-turn refresh), its timers and the window's commit.
+  private func queueCloseShow() {
+    guard !SidebarDragFixes.closeRowFirst, !closeShowQueued else { return }
+    closeShowQueued = true
+    RunLoop.main.perform(inModes: [.common]) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.closeShowQueued = false
+        self.showNextIfShownClosed()
+      }
+    }
+  }
+
+  /// The main pane still shows a page that was closed (D, ⌘W, a row's ✓) and the workspace already has its next page
+  /// (`BrowserActions.goToSubsequentTabAfterRemoving`, the same choice as ever): that page is shown now, its engine
+  /// visibility with it (`refreshDisplayedTabs(immediately:)`, the refresh the close asked for on the next turn), not
+  /// after the row pass that fades the closed row out and redraws the folder cards. Nothing else changes: no next page
+  /// (the workspace's last page closed), the side page closed (its panel's own close), a swipe chain's hold (the
+  /// refresh keeps it), another workspace in the list. Only the next-turn refresh the app already has waiting
+  /// (`AppState.nextTurnRefreshPending`) runs sooner: within 0.1 s of the last switch or close (a held D), the app waits
+  /// for them to stop (`AppState.refreshDisplayedTabs`, its 0.1 s rule), and so does the list, so the pages closed past
+  /// aren't each shown on the way. `DEW_CLOSE_ROW_FIRST=1` turns it off.
+  private func showNextIfShownClosed() {
+    guard !SidebarDragFixes.closeRowFirst, !stopped, app.nextTurnRefreshPending, let closed = shownClosed() else { return }
+    app.refreshDisplayedTabs(immediately: true)
+    if app.displayedPrimaryTab === closed.next { SidebarCellCounters.closeShowsFirst += 1 }
+  }
+
+  /// The main pane's page, closed, and the page the workspace has instead, when this list's workspace is the one shown.
+  /// Not while a swipe chain holds the panes: its landing shows the pages (a closed page has no workspace any more, so a
+  /// pass of the workspace landed on could otherwise end the hold early).
+  private func shownClosed() -> (shown: BrowserTab, next: BrowserTab)? {
+    guard let workspace, app.currentWorkspace === workspace, app.presentationHold == nil,
+          let shown = app.displayedPrimaryTab, shown.liveState.pendingDeletion,
+          let next = app.mainPaneTab, next !== shown, !next.liveState.pendingDeletion else { return nil }
+    return (shown, next)
   }
 
   /// Runs a pending rebuild now (perf harness: measure a whole "frame" synchronously).
@@ -1950,6 +2000,10 @@ enum SidebarDragFixes {
   /// `DEW_STUCK_LABELS_EVERY_STEP=1` (or an earlier one): the pinned row and the stuck labels are read again on every
   /// scroll step, as before, not only when the offset crosses an edge where they change (`listScrolled`).
   static let stuckLabelsEveryStep = hoverQueriesEachMove || on("DEW_STUCK_LABELS_EVERY_STEP")
+  /// `DEW_CLOSE_ROW_FIRST=1` (or an earlier one): closing the shown page leaves the next page to the app's next-turn
+  /// refresh, which can come after the list's row pass (the closed row's fade, the folder cards), as before
+  /// (`showNextIfShownClosed`).
+  static let closeRowFirst = stuckLabelsEveryStep || on("DEW_CLOSE_ROW_FIRST")
 }
 
 /// The scroll offsets around a part's offset for which its pinned row or stuck label, read at that offset, comes out the
@@ -2042,6 +2096,11 @@ final class DragFrameGate: NSObject {
   /// them without one (no edge crossed, `stickyHolds`).
   static var stickyUpdates = 0
   static var stickySkips = 0
+  /// Closes of the shown page whose next page the list showed before its row pass (`showNextIfShownClosed`).
+  static var closeShowsFirst = 0
+  /// Row passes that started with the main pane still showing a closed page while the workspace had its next one (none
+  /// with the change on, but within 0.1 s of the last switch or close).
+  static var rowPassesBeforeNextShown = 0
   static var layouts = 0
   static var configures = 0
   /// Row cells made (`HostingCellView`s).
