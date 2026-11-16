@@ -178,14 +178,14 @@ extension UISuites {
         let pa1 = try await point(t["a"])
         if let e = E2EInput.mouseEvent(.leftMouseDown, at: pa1, in: w) { E2EInput.dispatch(e) }
         await E2EInput.settle(0.03)
-        for x in [4.0, 8, 12, 15, 10, 6, 2] {
+        for x in [4.0, 8, 12, 15, 10, 6, 0, 2] {
           if let e = E2EInput.mouseEvent(.leftMouseDragged, at: NSPoint(x: pa1.x + x, y: pa1.y), in: w) { E2EInput.dispatch(e) }
           await E2EInput.settle(0.02)
         }
         if let e = E2EInput.mouseEvent(.leftMouseUp, at: NSPoint(x: pa1.x + 2, y: pa1.y), in: w, pressure: 0) { E2EInput.dispatch(e) }
         await ctx.sleep(0.5)
         if app.dragController.isDragging { app.dragController.finish() }
-        ctx.expect(shown() == t["c"], "a drag of a's row out 15 pt and back to 2 pt doesn't show a (\(arm))", shown() ?? "nil")
+        ctx.expect(shown() == t["c"], "a drag of a's row out 15 pt, back to its start and on to 2 pt doesn't show a (\(arm))", shown() ?? "nil")
         await ctx.sleep(0.6)
 
         // ⌘-click picks without showing; ⇧-click picks a range (the rows top to bottom: locking b in the old arm's turn may

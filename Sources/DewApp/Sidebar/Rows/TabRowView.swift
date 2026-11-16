@@ -839,21 +839,21 @@ private struct PillTapButtonStyle: PrimitiveButtonStyle {
 /// `PillTapButtonStyle`'s press: one drag gesture from the mouse down, triggering on its mouse up unless it went 10 pt.
 private struct PillClick: View {
   let configuration: PrimitiveButtonStyleConfiguration
-  /// This press went 10 pt from where it started (it stays no click, even back where it started).
-  @State private var wentFar = false
+  /// Where the press that went 10 pt started: it stays no click, even back where it started. A press is told by its start
+  /// (one cut short by the page drag's session sends no end, and the next one starts elsewhere).
+  @State private var wentFarFrom: CGPoint?
 
   var body: some View {
     configuration.label
       .gesture(DragGesture(minimumDistance: 0)
         .onChanged { value in
-          let distance = hypot(value.translation.width, value.translation.height)
-          // A press starts at no distance (its mouse down): one cut short by the page drag's session sent no end.
-          if distance == 0, wentFar { wentFar = false }
-          if !wentFar, distance >= 10 { wentFar = true }
+          if wentFarFrom != value.startLocation, hypot(value.translation.width, value.translation.height) >= 10 {
+            wentFarFrom = value.startLocation
+          }
         }
         .onEnded { value in
-          let far = wentFar || hypot(value.translation.width, value.translation.height) >= 10
-          wentFar = false
+          let far = wentFarFrom == value.startLocation || hypot(value.translation.width, value.translation.height) >= 10
+          wentFarFrom = nil
           if !far { configuration.trigger() }
         })
       .allowsWindowActivationEvents(true)
