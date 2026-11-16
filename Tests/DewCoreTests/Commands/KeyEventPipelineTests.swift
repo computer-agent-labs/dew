@@ -890,7 +890,7 @@ final class KeyEventPipelineTests: XCTestCase {
     let cases: [(key: Character, flags: NSEvent.ModifierFlags, ran: (String) -> Bool)] = [
       // New Page, or back to the empty one the first ⌘T made (`newPageCommand` reuses it).
       ("t", .command, { $0 == "newPage(side:false)" || $0.hasPrefix("goToTab(") }),
-      ("t", [.command, .shift], { $0 == "undo" }),
+      ("t", [.command, .shift], { $0 == "reopenClosedPage" }),
       ("]", [.command, .shift], { $0 == "goToNextTab(primary:true)" }),
       ("[", [.command, .shift], { $0 == "goToPreviousTab(primary:true)" }),
       ("w", .command, { $0.hasPrefix("closeTab(") }),
