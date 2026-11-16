@@ -164,24 +164,38 @@ extension CommandTrackSuites {
           guard AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &kids) == .success, let list = kids as? [AXUIElement] else { return }
           for k in list { walk(k, depth + 1) }
         }
-        walk(AXUIElementCreateApplication(getpid()), 0)
+        // The main window only (a toast or another panel over the card isn't the card).
+        var windows: CFTypeRef?
+        let appElement = AXUIElementCreateApplication(getpid())
+        guard AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windows) == .success,
+              let list = windows as? [AXUIElement] else { return [] }
+        let windowArea = CGRect(x: w.frame.minX, y: top - w.frame.maxY, width: w.frame.width, height: w.frame.height)
+        for window in list where frame(window).map({ abs($0.minX - windowArea.minX) < 1 && abs($0.minY - windowArea.minY) < 1 && abs($0.width - windowArea.width) < 1 }) == true {
+          walk(window, 0)
+        }
         return lines
       }
 
       var trees: [String: [String]] = [:]
       var keys: [String: [String]] = [:]
-      for drawn in [true, false] {
-        CommandBarKeys.drawn = drawn
-        try await ctx.step("\(arm(drawn)): VoiceOver tree and keys") {
-          for opener in ["⌘K", "Space"] {
+      for opener in ["⌘K", "Space"] {
+        for drawn in [true, false] {
+          CommandBarKeys.drawn = drawn
+          try await ctx.step("\(opener), \(arm(drawn)): VoiceOver tree and keys") {
             let model = try await open(opener)
             await ctx.sleep(0.4)
+            // Read twice: the first read makes some of SwiftUI's elements (a lazy list's), the second has them all.
+            _ = try axTree()
+            await ctx.sleep(0.3)
             trees["\(opener) \(drawn)"] = try axTree()
             var seen: [String] = []
             for key in [WindowInput.Key.downArrow, .downArrow, .upArrow] {
               await E2EInput.press(key, in: w)
               await ctx.sleep(0.15)
-              seen.append("\(model.highlightedIndex) \(model.selectedOption?.id ?? "-")")
+              let index = model.highlightedIndex
+              ctx.expectEqual(model.selectedOption?.id, model.flatOptions.indices.contains(index) ? model.flatOptions[index].id : nil,
+                              "\(opener), \(arm(drawn)): the highlighted row is the selected one")
+              seen.append("\(index)")
             }
             await E2EInput.press(.tab, in: w)
             await ctx.sleep(0.3)
@@ -189,7 +203,11 @@ extension CommandTrackSuites {
             keys["\(opener) \(drawn)"] = seen
             try await closeBar()
           }
-          // Return on a typed address goes to it, in the page in front.
+        }
+      }
+      for drawn in [true, false] {
+        CommandBarKeys.drawn = drawn
+        try await ctx.step("\(arm(drawn)): Return on a typed address goes to it") {
           let target = try ctx.fixture("/perf/shell-static.html", ["n": drawn ? "return-drawn" : "return-views"])
           let model = try await open("Space")
           let editor = try ctx.unwrap(w.firstResponder as? NSTextView, "the field editor")
@@ -203,7 +221,6 @@ extension CommandTrackSuites {
             return tab?.url?.absoluteString.contains(drawn ? "n=return-drawn" : "n=return-views") == true
           }
           try await closeBar()
-          // Back to the page the other openings use.
           await d.e2eSelectTab(id: pageID)
           _ = try await ctx.readyBrowser(d, w, pageID)
         }
@@ -218,7 +235,7 @@ extension CommandTrackSuites {
 
       // MARK: Timing (a reading, not a score)
 
-      let region = try card()
+      let region = try ctx.unwrap(cardRects.values.first, "the card's frame")
       struct Reading { var layOut: Double; var commit: Double?; var frame: Double? }
       var readings: [String: [Reading]] = [:]
       for press in 0..<8 {
