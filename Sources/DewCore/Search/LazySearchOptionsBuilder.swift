@@ -314,7 +314,8 @@ struct LazySearchOptionsBuilder {
     // A saved page that's open is offered as its tab above; one also in history is one row (the same destination).
     // At most 40 matches a keystroke, inside words only in the first 3,000, as history.
     var fromShelves = 0
-    for (index, candidate) in snapshot.shelf.candidates.enumerated() where snapshot.openTabByKey[snapshot.shelf.candidateKeys[index]] == nil {
+    let openTabByKey = snapshot.openTabByKey
+    for (index, candidate) in snapshot.shelf.candidates.enumerated() where openTabByKey[snapshot.shelf.candidateKeys[index]] == nil {
       let match = LazySearchScoring.pageMatch(candidate, terms: terms, compact: compact, compactUTF8: compactUTF8, termsUTF8: termsUTF8,
                                               allowInside: index < 3000)
       guard match != .none else { continue }

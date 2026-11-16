@@ -205,6 +205,12 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
   func testOpeningListsAreTheSameWithIndexesWorkedOutLater() {
     makeLargeState()
     context.primaryTabID = context.tabs[4].id
+    // An agent at work on a listed page, one on a page the bar doesn't list (shown without it).
+    let unlisted = UUID()
+    env.lazySearchAgents = {
+      [LazySearchAgent(id: "a", name: "Agent A", status: "on a page", tabID: self.context.tabs[6].id, isAsking: false),
+       LazySearchAgent(id: "b", name: "Agent B", status: "on a page", tabID: unlisted, isAsking: true)]
+    }
     let was = LazySearchSnapshot.buildsTabIndexesLater
     defer { LazySearchSnapshot.buildsTabIndexesLater = was }
     func results(_ text: String, _ filter: LazySearchFilter?, later: Bool) -> (options: [String], made: Bool) {
@@ -225,6 +231,8 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
     }
     LazySearchSnapshot.buildsTabIndexesLater = true
     let model = LazySearchModel(env: env, request: LazySearchRequest())
+    XCTAssertEqual(model.snapshot.agents.map(\.tabID), [context.tabs[6].id, nil], "the agent on a page the bar doesn't list, without it")
+    XCTAssertFalse(model.snapshot.tabIndexesMade, "agents on pages don't work them out")
     model.makeSnapshotIndexes()
     XCTAssertTrue(model.snapshot.tabIndexesMade)
     XCTAssertNotNil(model.snapshotIndexesMs)

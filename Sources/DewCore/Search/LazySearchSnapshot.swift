@@ -375,8 +375,10 @@ public struct LazySearchSnapshot: Sendable {
     snapshot.applets = ctx.appletIDs.compactMap { ctx.tab($0) }
     // An agent on a page this bar doesn't list (a private page, from a normal workspace) says neither the page nor its
     // question: either could tell what's on it.
+    // (Found in the lists, not `tabByID`: that would work the page indexes out before the card.)
     snapshot.agents = (env.lazySearchAgents?() ?? []).map { agent in
-      guard let tabID = agent.tabID, snapshot.tabByID[tabID] == nil else { return agent }
+      guard let tabID = agent.tabID, !snapshot.tabs.contains(where: { $0.id == tabID }),
+            !snapshot.recentlyClosedTabs.contains(where: { $0.id == tabID }) else { return agent }
       var hidden = agent
       hidden.tabID = nil
       hidden.status = agent.isAsking ? "asks you something on a private page" : "working on a private page"
@@ -549,8 +551,9 @@ public struct LazySearchSnapshot: Sendable {
     // when they were worked out here).
     let (tabs, recentlyClosedTabs, history, currentWorkspaceID) = (tabs, recentlyClosedTabs, history, currentWorkspaceID)
     let positions = precomputed?.positions
-    knownTabTokens = precomputed?.tabTokens ?? [:]
-    let knownTokens = knownTabTokens
+    let knownTokens = precomputed?.tabTokens ?? [:]
+    // Kept only while they're to be worked out: what the next snapshot starts from meanwhile (`TabTokenSource`).
+    knownTabTokens = tabIndexesLater ? knownTokens : [:]
     tabIndexes = Later(now: !tabIndexesLater) {
       Self.tabIndexes(tabs: tabs, recentlyClosedTabs: recentlyClosedTabs, history: history,
                       positions: positions ?? HistoryPositions(history: history), knownTokens: knownTokens,

@@ -21,6 +21,7 @@ extension CommandTrackSuites {
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
       let laterWas = LazySearchSnapshot.buildsTabIndexesLater
+      let historyWas = system.env.syntheticHistory
       var made: [String] = []
       for i in 0..<20 {
         let ws = await d.e2eCreateWorkspace(title: "E2E Open \(i)")
@@ -34,7 +35,7 @@ extension CommandTrackSuites {
       let workspacesMade = made
       ctx.onCleanup {
         LazySearchSnapshot.buildsTabIndexesLater = laterWas
-        system.env.syntheticHistory = []
+        system.env.syntheticHistory = historyWas
         for id in workspacesMade { await d.e2eDeleteWorkspace(id: id) }
       }
       await d.e2eSelectWorkspace(id: front)

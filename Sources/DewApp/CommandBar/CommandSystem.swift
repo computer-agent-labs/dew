@@ -129,14 +129,10 @@ final class CommandSystem {
         guard let field = CommandBarFieldRegistry.field, field.commandBarSession == session, field.window != nil else { return }
         CFRunLoopObserverInvalidate(observer)
         model.makeSnapshotIndexes()
-        CommandSystem.lastSnapshotIndexesAt = ProcessInfo.processInfo.systemUptime
       }
     }
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
   }
-
-  /// When the last opening's indexes were worked out after its commit (E2E).
-  static var lastSnapshotIndexesAt: TimeInterval?
 
   private let viewWarmUp = DelayedAction()
   /// Set by the first Lazy Search presentation or warm-up.
@@ -154,6 +150,8 @@ final class CommandSystem {
       .frame(width: ModalLayout.dimensions(for: .lazySearch(LazySearchRequest())).width ?? 822))
     host.frame = CGRect(x: 0, y: 0, width: 822, height: 600)
     host.layoutSubtreeIfNeeded()
+    // Its page indexes too: the first opening starts from their tokens (`LazySearchIndexCache.tabTokenSource`).
+    model.makeSnapshotIndexes()
   }
 
   private let historyRewarm = DelayedAction()
