@@ -1071,8 +1071,9 @@ final class TwinTabRow: NSView {
   private func updateStrike(appearance: NSAppearance) {
     let struck = (hoveringDone && showsDone) || shown.parentDonePreview || shown.cleanUpStrikes
     let dim: CGFloat = shown.loaded && !shown.highlighted ? 0.7 : 1
-    strike.update(struck && !shown.dragged && !shown.renaming, over: title, color: .secondaryLabelColor, baseOpacity: dim,
-                  appearance: appearance)
+    let drawn = struck && !shown.dragged && !shown.renaming
+    SidebarCellCounters.noteTitle(tab.id, struck: drawn)
+    strike.update(drawn, over: title, color: .secondaryLabelColor, baseOpacity: dim, appearance: appearance)
   }
 
   private var isRenaming: Bool { app.sidebar.renamingTabID == tab.id }
