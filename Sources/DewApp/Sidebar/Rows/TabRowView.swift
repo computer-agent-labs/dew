@@ -227,12 +227,13 @@ struct TabRowView: View {
   /// The pill's button. Clicked, it runs `click`; VoiceOver's press too (it stays a `Button`). Its style triggers on a
   /// tap and keeps no press state of its own (`PillTapButtonStyle`): the row draws its press itself (`pressed`), so
   /// `ButtonStyle`'s press tracking was never seen, and it was about a quarter of each row's layout in a workspace
-  /// switch's frame. While Full Keyboard Access is on, the pill is the `ButtonStyle` button, as before: Tab stops on it,
-  /// with its focus ring, and Space presses it (`FullKeyboardAccess`). `DEW_ROW_LAYOUT_OLD=1` (or an earlier switch of
-  /// the lane): the `ButtonStyle` always, as before.
+  /// switch's frame. While keyboard navigation is on, the pill is the `ButtonStyle` button, as before: Tab stops on it,
+  /// with its focus ring, and Space presses it (`FullKeyboardAccess`). So it is while the page is being renamed: the
+  /// setting changing then doesn't build the rename field again (its caret and selection stay). `DEW_ROW_LAYOUT_OLD=1`
+  /// (or an earlier switch of the lane): the `ButtonStyle` always, as before.
   @ViewBuilder
   private var pillButton: some View {
-    if Self.pillPressTracking || FullKeyboardAccess.shared.isOn {
+    if Self.pillPressTracking || isRenaming || FullKeyboardAccess.shared.isOn {
       Button(action: click) { label.tabDragSource(tab) }
         .buttonStyle(PillButtonStyle())
     } else {
@@ -815,8 +816,8 @@ struct MiniWindowButton: View {
   }
 }
 
-/// The page row's button: just its label (the row draws its own press, `TabRowView.pressed`). `DEW_ROW_LAYOUT_OLD=1`
-/// only (`TabRowView.pillButton`).
+/// The page row's button: just its label (the row draws its own press, `TabRowView.pressed`). With keyboard navigation
+/// on, during a rename, or `DEW_ROW_LAYOUT_OLD=1` (`TabRowView.pillButton`).
 private struct PillButtonStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     let _ = TabRowView.pillStylesDrawn?[true, default: 0] += 1

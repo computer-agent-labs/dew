@@ -186,9 +186,11 @@ struct SaveFromTextFieldButton: View {
 
 // MARK: - Full Keyboard Access
 
-/// Whether Full Keyboard Access is on (System Settings › Keyboard › Keyboard navigation), followed live: read again when
-/// the system says the keyboard mode changed, and when the app becomes active. A page row's pill is then a keyboard stop,
-/// as it always was (`TabRowView.pillButton`).
+/// Whether keyboard navigation is on (System Settings › Keyboard › Keyboard navigation, `AppleKeyboardUIMode`: AppKit's
+/// `isFullKeyboardAccessEnabled`, what makes buttons Tab stops), followed live: read again when the system says the
+/// keyboard mode changed (and once more on the next turn, after AppKit's own observer of it), and when the app becomes
+/// active. A page row's pill is then a keyboard stop, as it always was (`TabRowView.pillButton`). Not the separate
+/// Accessibility › Full Keyboard Access, which moves through accessibility elements: the pill stays a `Button` for those.
 @MainActor @Observable
 final class FullKeyboardAccess {
   static let shared = FullKeyboardAccess()
@@ -200,8 +202,12 @@ final class FullKeyboardAccess {
   private init() {
     isOn = NSApplication.shared.isFullKeyboardAccessEnabled
     let refresh: @Sendable (Notification) -> Void = { _ in MainActor.assumeIsolated { FullKeyboardAccess.shared.refresh() } }
+    let modeChanged: @Sendable (Notification) -> Void = { _ in
+      MainActor.assumeIsolated { FullKeyboardAccess.shared.refresh() }
+      DispatchQueue.main.async { MainActor.assumeIsolated { FullKeyboardAccess.shared.refresh() } }
+    }
     observers.append(DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.KeyboardUIModeDidChange"), object: nil,
-                                                                         queue: .main, using: refresh))
+                                                                         queue: .main, using: modeChanged))
     observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main,
                                                             using: refresh))
   }
