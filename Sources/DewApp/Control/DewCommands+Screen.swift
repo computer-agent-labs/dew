@@ -130,7 +130,8 @@ extension DewCommands {
       params["captureBeyondViewport"] = true
       params["clip"] = ["x": 0, "y": 0, "width": width, "height": min(height, 16_000), "scale": 1] as [String: any Sendable]
     }
-    // A page behind another has no window to draw for, awake or not (tried: `fromSurface` either way gets no frame).
+    // A page behind another has no window, and Chromium 156 draws it for the capture all the same (154 gave no frame);
+    // waking is for a page in a window that's hidden.
     if browser.view.window != nil {
       guard try await withTimeout(seconds: 6, { [self] in try await wake(summary, browser); return "" }) != nil else {
         throw Failure("the page isn't answering (a script still running?), so it can't draw")

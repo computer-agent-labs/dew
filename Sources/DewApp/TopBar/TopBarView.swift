@@ -610,6 +610,7 @@ struct TitleBarPill: View {
       HStack(alignment: .top, spacing: 0) {
         BackForwardButtons(tab: tab, side: side, miniWindow: miniWindow)
           .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { navigationWidth = $0 }
+        // Pointer action: none — the hover look
         Color.clear.frame(width: 5).contentShape(Rectangle()).onHover { hoverZone(.left, $0) }
         if showFocusIndicator {
           Image(systemName: showsTyping ? "text.cursor" : (side ? "rectangle.righthalf.inset.fill" : "rectangle.lefthalf.inset.fill"))
@@ -627,12 +628,14 @@ struct TitleBarPill: View {
         ForEach(rightButtons, id: \.self) { button in
           iconButton(button)
         }
+        // Pointer action: none — the hover look
         Color.clear.frame(width: 5).contentShape(Rectangle()).onHover { hoverZone(.right, $0) }
       }
       .layoutPriority(-1)
     }
     .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .global).minX }) { edges.pillMinX = $0; publishTitleGap() }
     .modifier(MiniWindowPillHover(on: miniWindow, hovering: hoveringTitle == .center, pressing: pressingTitle))
+    // Pointer action: none — the hover look
     .onHover { hoveringButtons = $0 }
     .dewToolTip([DewToolTip(side ? "Replace current page in side" : "Replace current page", icon: "magnifyingglass",
                             shortcut: app.keycaps(side ? .editSidePageLink : .editMainPageLink))],
@@ -640,6 +643,7 @@ struct TitleBarPill: View {
                 // (crossing one on the way to a button flashed it).
                 showWhen: hoveringTitle == .center)
     .animationWrapper(app.preferences.showURLInTitleBar ? .slowSmooth : .fastSnap, value: hoveringTitle)
+    // Pointer action: top-bar-menu
     .contextMenu {
       Button("Copy link" + (side ? " (side)" : "")) { copyLink() }
       Button("Edit link" + (side ? " (side)" : "")) { app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id))) }
@@ -713,6 +717,7 @@ struct TitleBarPill: View {
     // Gone while held: no let-go comes.
     .onDisappear { pressingTitle = false }
     .accessibilityLabel("Edit address")
+    // Pointer action: none — the hover look
     .onHover { hoverZone(.center, $0) }
     .dewPointerStyle(.link)
   }
@@ -787,6 +792,7 @@ private struct TitleBarIconButton: View {
     }
     .buttonStyle(PressShrinkButtonStyle())
     .dewPointerStyle(.link)
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
   }
 }

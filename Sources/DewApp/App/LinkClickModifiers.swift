@@ -18,6 +18,7 @@ final class LinkClickModifiers {
   private var monitor: Any?
 
   private init() {
+    // Pointer action: link-command-click, link-shift-click, link-peek
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] event in
       nonisolated(unsafe) let e = event
       MainActor.assumeIsolated {
