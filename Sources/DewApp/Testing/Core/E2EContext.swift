@@ -113,9 +113,6 @@ final class E2EContext {
       log("capture \(name) suppressed (private run)")
       return nil
     }
-    // A whole-screen capture without the Screen Recording grant makes macOS ask for it in the middle of the screen, and that
-    // request (and the Dictation panel after it) takes the keys from every later test: no capture then, only a log line.
-    guard CGPreflightScreenCaptureAccess() else { log("capture \(name): skipped (no Screen Recording grant)"); return nil }
     guard let image = E2ECapture.screenImage(screen) else { log("capture \(name): no image"); return nil }
     if let png = E2ECapture.pngData(image) { attach(png, name: E2EContext.slug(name) + ".png", allowedWhenPrivate: E2EPrivacy.keepsCaptures) }
     return image
