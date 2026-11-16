@@ -2391,6 +2391,13 @@ final class DragFrameGate: NSObject {
   static var rootLayoutMs = 0.0
   /// Distinct row views laid out since the last reset (perf harness only).
   static var distinct: Set<ObjectIdentifier>?
+  /// The page rows' titles as last drawn, struck through or not, by page (E2E only: nil, as shipped, costs one check per
+  /// title drawn). A row that missed a change it depends on keeps its old entry.
+  static var titlesStruck: [UUID: Bool]?
+  static func noteTitle(_ id: UUID, struck: Bool) {
+    guard titlesStruck != nil else { return }
+    titlesStruck?[id] = struck
+  }
   /// What marked row views as needing layout, by the call stack that did, since the last reset (perf harness only;
   /// nil, as shipped, costs one check per invalidation).
   static var invalidations: [String: Int]?

@@ -639,6 +639,7 @@ struct TabRowTitle: View {
   @Environment(AppState.self) private var app
 
   var body: some View {
+    let _ = SidebarCellCounters.noteTitle(tab.id, struck: strikethrough)
     let loaded = tab.isNativePage || tab.liveState.loadState != .notLoaded
     let fade = animationPolicy(.easeInOut(duration: 0.1))
     let dim = loaded && !isHighlighted ? 0.7 : 1.0
