@@ -261,6 +261,8 @@ struct WorkspaceTitleView: View {
       .dewPointerStyle(.link)
       .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
       .accessibilityIdentifier("workspaceTitle.settings")
+      // It toggles the settings, as the ⋯ does: a click on either that cancels a new workspace goes through.
+      .background(NewWorkspaceClickCancel.SettingsToggleArea())
       // ≤ 3 pinned icons, as many as fit beside the whole title; the rest are in the settings' extensions (no ⋮ menu).
       ExtensionsTitleRowCluster(workspace: workspace, rowWidth: width, rowHovered: hovering || editing != nil,
                                 overflowMenu: false, inlineLimit: inlineExtensions)
@@ -276,7 +278,8 @@ struct WorkspaceTitleView: View {
           // Beside it, not below it over Tidy and Clear.
           .dewToolTip(moreHovered && editing == nil ? [DewToolTip("Workspace settings")] : [], side: .trailing)
           .accessibilityLabel("Workspace settings")
-          .e2eFrame("workspaceTitle.more")
+          .background(NewWorkspaceClickCancel.SettingsToggleArea())
+          .uiAnchor("workspaceTitle.more")
           .transition(.opacity.combined(with: .offset(x: 6)))
       }
     }
@@ -296,7 +299,7 @@ struct WorkspaceTitleView: View {
       // Still editing: closed by a click outside, maybe on this title (Return / Esc / Delete clear the attribute first).
       guard !shown, editing != nil else { return }
       closedAt = Date()
-      workspace.liveState.editingAttribute = nil
+      WorkspaceSettingsPopover.closedByClickOutside(workspace, app: app)
     }), arrowEdge: .trailing) {
       WorkspaceSettingsPopover(workspace: workspace)
         .environment(\.dewToolTipInLane, false)
@@ -307,12 +310,14 @@ struct WorkspaceTitleView: View {
     // Closed by its attribute (an extension opened from its tiles), it can go without its content hearing onDisappear:
     // it stayed counted as open, and the sidebar's swipes stopped (E2E, 2026-11-10).
     .onChange(of: editing == nil) { _, closed in if closed { app.layout.showingLeftPanelPopover = false } }
-    .e2eFrame("sidebar.workspaceTitle")
+    .uiAnchor("sidebar.workspaceTitle")
     // The column shows another workspace in this view (a switch): the popover closes without its
     // binding being told, so the workspace it was open for is cleared, and a click that closed it doesn't swallow the
-    // next workspace's.
+    // next workspace's. Unless that click cancelled it (`closedByClickOutside`): its release on this title or ⋯ would
+    // open the previous workspace's settings.
     .onChange(of: workspace.id) { old, _ in
-      app.library.workspace(withID: old)?.liveState.editingAttribute = nil
+      guard let old = app.library.workspace(withID: old) else { return }
+      old.liveState.editingAttribute = nil
       closedAt = nil
     }
   }
@@ -335,9 +340,13 @@ private struct PillPressButtonStyle: ButtonStyle {
 /// being changed the icon picker takes that section's place (2026-09-29).
 struct WorkspaceSettingsPopover: View {
   let workspace: Workspace
+  /// The name being typed, kept on the workspace (`WorkspaceLiveState.typedTitle`): a click outside reads it.
+  private var newTitle: String {
+    get { workspace.liveState.typedTitle }
+    nonmutating set { workspace.liveState.typedTitle = newValue }
+  }
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
-  @State private var newTitle = ""
 
   private var editing: WorkspaceLiveState.EditingAttribute? { workspace.liveState.editingAttribute }
   private var showsIconPicker: Bool { editing == .icon }
@@ -404,7 +413,7 @@ struct WorkspaceSettingsPopover: View {
                            pressedColor: .primary.opacity(0.05), radius: 10, horizontalPadding: 0, verticalPadding: 0, clipsLabel: false))
     .dewToolTip([DewToolTip("Change icon")])
     .accessibilityIdentifier("workspaceTitle.icon")
-    .e2eFrame("workspaceSettings.icon")
+    .uiAnchor("workspaceSettings.icon")
   }
 
   private var showCancel: Bool { newTitle.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -417,7 +426,7 @@ struct WorkspaceSettingsPopover: View {
   /// deleting a workspace that was never named, as when a new one is cancelled.
   private var nameField: some View {
     HStack(spacing: 5) {
-      SidebarTextField(placeholder: "Enter title…", text: $newTitle,
+      SidebarTextField(placeholder: "Enter title…", text: Bindable(workspace.liveState).typedTitle,
                        font: .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .title3).pointSize, weight: .medium), kerning: 0.1,
                        accent: NSColor(palette.accent), autoFocus: editing == .title, focusOnDemand: true, onSubmit: mainAction,
                        onCancel: exitAction)
@@ -433,7 +442,7 @@ struct WorkspaceSettingsPopover: View {
     .background(palette.background.highlighted(.low))
     .smoothCornerRadius(10)
     .accessibilityIdentifier("workspaceTitle.rename")
-    .e2eFrame("workspaceSettings.name")
+    .uiAnchor("workspaceSettings.name")
   }
 
   private func mainAction() {
@@ -461,6 +470,31 @@ struct WorkspaceSettingsPopover: View {
     if workspace.title?.isEmpty != false { app.actions.deleteWorkspace(workspace, undoable: false) }
   }
 
+  /// A click outside the settings cancels the workspace: they're still open since it was created to be named, and nothing
+  /// was put in it (never named, no name typed, icon, Incognito and profile as created, nothing in it but a fresh New
+  /// Page). An unnamed workspace's settings opened later never do. Beyond Esc's rule (`exitAction`): a click can land
+  /// anywhere, so it never deletes a workspace in use.
+  static func cancelsOnClickOutside(_ workspace: Workspace) -> Bool {
+    let live = workspace.liveState
+    guard live.editingAttribute != nil, let created = live.untouchedSinceCreated else { return false }
+    return created == .init(workspace) && workspace.title?.isEmpty != false
+      && live.typedTitle.trimmingCharacters(in: .whitespaces).isEmpty && workspace.onlyContainsFreshNewPage
+  }
+
+  /// The popover closed for a click outside it: a new workspace nothing was put in (`cancelsOnClickOutside`) is cancelled
+  /// as Esc cancels it, deleted, and the previous workspace comes back (click-out kept it); the click
+  /// does nothing else (`NewWorkspaceClickCancel`). Anything else just closes; a typed name is kept by `onDisappear`.
+  /// Called for a press in its browser window before AppKit's close (`NewWorkspaceClickCancel`), else by that close (the
+  /// popover binding's setter). True: cancelled.
+  @discardableResult
+  static func closedByClickOutside(_ workspace: Workspace, app: AppState) -> Bool {
+    let cancels = cancelsOnClickOutside(workspace)
+    workspace.liveState.editingAttribute = nil
+    guard cancels else { return false }
+    app.actions.deleteWorkspace(workspace, undoable: false)
+    return true
+  }
+
   private var profileRow: some View {
     HStack {
       Text("Profile").fontWeight(.medium).foregroundColor(.primary).opacity(workspace.isPrivate ? 0.5 : 1)
@@ -475,7 +509,7 @@ struct WorkspaceSettingsPopover: View {
       .disabled(workspace.isPrivate)
       .opacity(workspace.isPrivate ? 0.5 : 1)
     }
-    .e2eFrame("workspaceSettings.profile")
+    .uiAnchor("workspaceSettings.profile")
   }
 
   private func toggle(_ title: String, help: String, disabled: Bool = false, isOn: Binding<Bool>) -> some View {

@@ -54,7 +54,7 @@ struct SidebarContainer: View {
     .nativeZoomButtonHost()
     // Not clipped: the docked column's applets reach 1 pt above it, and the panel's insets keep its rows off its corners.
     .frame(width: frame.width, height: frame.height, alignment: .top)
-    .e2eFrame("sidebar")
+    .uiAnchor("sidebar")
     .background {
       if panel != nil { FloatingSidebarBackground(cornerRadius: geometry.sidebarPanelCornerRadius) }
     }
@@ -393,7 +393,7 @@ struct AllWorkspacesButton: View {
     .onHover { hovering = $0 }
     .accessibilityLabel("All workspaces")
     .dewToolTip([DewToolTip("All workspaces", shortcut: app.keycaps(.showAllWorkspaces))], side: .trailing)
-    .e2eFrame("sidebar.allWorkspaces")
+    .uiAnchor("sidebar.allWorkspaces")
     .padding(compact ? 0 : 3)
   }
 }
@@ -501,6 +501,7 @@ struct NewWorkspaceButton: View {
     .accessibilityLabel(hasWorkspaces ? "New workspace" : "Create your first workspace")
     .dewToolTip([DewToolTip("\(hasWorkspaces ? "New" : "Create your first") workspace", shortcut: app.keycaps(.createWorkspace))],
                 side: .trailing)
+    .uiAnchor("sidebar.newWorkspace")
     // E2E: the column's "+" as it is now, outside a drag too (`SidebarUIState.e2eDropFrames`).
     .e2eFrame(pinned ? "sidebar.newWorkspaceButton.pinned" : "sidebar.newWorkspaceButton")
     .padding(3)
