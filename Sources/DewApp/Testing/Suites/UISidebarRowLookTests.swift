@@ -156,10 +156,10 @@ extension UISuites {
         let pb = try await point(t["b"])
         let clicked = CACurrentMediaTime()
         await E2EInput.click(at: pb, in: w)
-        let atOnce = await ctx.poll(timeout: 0.25) { shown() == t["b"] }
-        ctx.expect(atOnce, "a click on b's row shows b at once (\(arm))",
-                   String(format: "%.0f ms, shown %@", (CACurrentMediaTime() - clicked) * 1000, shown() ?? "nil"))
         try await ctx.waitUntil("b shown (\(arm))", timeout: 3) { shown() == t["b"] }
+        let took = CACurrentMediaTime() - clicked
+        ctx.expect(took < NSEvent.doubleClickInterval * 0.7, "a click on b's row shows b without a double-click's wait (\(arm))",
+                   String(format: "%.0f ms (double-click time %.0f ms)", took * 1000, NSEvent.doubleClickInterval * 1000))
         await ctx.sleep(0.6)
 
         // A click that moves 5 pt between its down and up is still a click.
@@ -168,27 +168,59 @@ extension UISuites {
         try await ctx.waitUntil("a click on c's row that moved 5 pt shows c (\(arm))", timeout: 2) { shown() == t["c"] }
         await ctx.sleep(0.6)
 
-        // A drag past 10 pt is the page's drag, not a click.
+        // A drag past 10 pt is the page's drag, not a click; nor one that goes out past it and comes back.
         let pa = try await point(t["a"])
         await press(from: pa, to: NSPoint(x: pa.x + 13, y: pa.y), steps: 6)
         await ctx.sleep(0.5)
         if app.dragController.isDragging { app.dragController.finish() }
         ctx.expect(shown() == t["c"], "a 13 pt drag of a's row doesn't show a (\(arm))", shown() ?? "nil")
         await ctx.sleep(0.6)
+        let pa1 = try await point(t["a"])
+        if let e = E2EInput.mouseEvent(.leftMouseDown, at: pa1, in: w) { E2EInput.dispatch(e) }
+        await E2EInput.settle(0.03)
+        for x in [4.0, 8, 12, 15, 10, 6, 2] {
+          if let e = E2EInput.mouseEvent(.leftMouseDragged, at: NSPoint(x: pa1.x + x, y: pa1.y), in: w) { E2EInput.dispatch(e) }
+          await E2EInput.settle(0.02)
+        }
+        if let e = E2EInput.mouseEvent(.leftMouseUp, at: NSPoint(x: pa1.x + 2, y: pa1.y), in: w, pressure: 0) { E2EInput.dispatch(e) }
+        await ctx.sleep(0.5)
+        if app.dragController.isDragging { app.dragController.finish() }
+        ctx.expect(shown() == t["c"], "a drag of a's row out 15 pt and back to 2 pt doesn't show a (\(arm))", shown() ?? "nil")
+        await ctx.sleep(0.6)
 
-        // ⌘-click picks without showing; ⇧-click picks a range.
-        let pa2 = try await point(t["a"])
-        await E2EInput.click(at: pa2, in: w, modifiers: .command)
-        try await ctx.waitUntil("⌘-click on a's row picks a (\(arm))", timeout: 3) { workspace.liveState.selection.contains { $0.id.uuidString == t["a"] } }
+        // ⌘-click picks without showing; ⇧-click picks a range (the rows top to bottom: locking b in the old arm's turn may
+        // have moved it).
+        var rows: [(id: String, y: CGFloat)] = []
+        for id in [t["a"], t["b"], t["c"]] { rows.append((id, try ctx.unwrap(await ctx.rowFrame(d, id), "row").midY)) }
+        let top = rows.max { $0.y < $1.y }!.id, bottom = rows.min { $0.y < $1.y }!.id
+        let pTop = try await point(top)
+        await E2EInput.click(at: pTop, in: w, modifiers: .command)
+        try await ctx.waitUntil("⌘-click on the top row picks it (\(arm))", timeout: 3) { workspace.liveState.selection.contains { $0.id.uuidString == top } }
         ctx.expect(shown() == t["c"], "⌘-click doesn't show the page (\(arm))", shown() ?? "nil")
-        let pc2 = try await point(t["c"])
-        await E2EInput.click(at: pc2, in: w, modifiers: .shift)
-        try await ctx.waitUntil("⇧-click on c's row picks a to c (\(arm))", timeout: 3) { workspace.liveState.selection.count == 3 }
+        let pBottom = try await point(bottom)
+        await E2EInput.click(at: pBottom, in: w, modifiers: .shift)
+        try await ctx.waitUntil("⇧-click on the bottom row picks all three (\(arm))", timeout: 3) { workspace.liveState.selection.count == 3 }
         await clearSelection()
+
+        // A press on a control inside the row (its lock, on the hovered row) is that control's only: b isn't shown.
+        let fb = try ctx.unwrap(await ctx.rowFrame(d, t["b"]), "row b")
+        await E2EInput.hover(to: NSPoint(x: fb.midX, y: fb.midY), in: w)
+        try await ctx.waitUntil("b's lock shows on the hovered row (\(arm))", timeout: 3) { E2EViewFrames.frame("tabRow.lock.\(t["b"])", in: w) != nil }
+        await ctx.sleep(0.3)
+        let pageB = try ctx.unwrap(workspace.tabs.first { $0.id.uuidString == t["b"] }, "page b")
+        let lock = try ctx.unwrap(E2EViewFrames.frame("tabRow.lock.\(t["b"])", in: w), "b's lock")
+        await E2EInput.click(at: NSPoint(x: lock.midX, y: lock.midY), in: w)
+        try await ctx.waitUntil("clicking b's lock locks b (\(arm))", timeout: 3) { pageB.locked }
+        await ctx.sleep(0.4)
+        ctx.expect(shown() == t["c"], "clicking b's lock doesn't show b (\(arm))", shown() ?? "nil")
+        app.actions.toggleLock(pageB)
+        try await ctx.waitUntil("b unlocked (\(arm))", timeout: 2) { !pageB.locked }
+        await ctx.sleep(0.6)
 
         // A click into the window while another window has the keys.
         let front = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 200, height: 120), styleMask: [.titled], backing: .buffered, defer: false)
         front.isReleasedWhenClosed = false
+        ctx.onCleanup { front.close() }
         front.makeKeyAndOrderFront(nil)
         try await ctx.waitUntil("another window has the keys (\(arm))", timeout: 2) { !w.isKeyWindow }
         let pb2 = try await point(t["b"])

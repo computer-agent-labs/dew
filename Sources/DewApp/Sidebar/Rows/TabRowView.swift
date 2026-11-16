@@ -225,7 +225,7 @@ struct TabRowView: View {
   }
 
   /// The pill's button. Clicked, it runs `click`; VoiceOver's press too (it stays a `Button`). Its style triggers on a
-  /// mouse up and keeps no press state of its own (`PillTapButtonStyle`): the row draws its press itself (`pressed`), so
+  /// tap and keeps no press state of its own (`PillTapButtonStyle`): the row draws its press itself (`pressed`), so
   /// `ButtonStyle`'s press tracking was never seen, and it was about a quarter of each row's layout in a workspace
   /// switch's frame. Not a keyboard control any more: Full Keyboard Access's Tab no longer stops on a page row's pill.
   /// `DEW_ROW_LAYOUT_OLD=1` (or an earlier switch of the lane): the `ButtonStyle`, as before.
@@ -823,17 +823,17 @@ private struct PillButtonStyle: ButtonStyle {
   }
 }
 
-/// The page row's button: its label, triggered on the mouse up of a click that moved under 10 pt (a drag of 10 pt is
-/// the label's page drag, `TabDragSourceModifier`), as the `ButtonStyle`'s click was; a click into an inactive window
-/// counts too, as it did. No press state, pressable gesture or focus ring of SwiftUI's button behaviour, which a
-/// `ButtonStyle` brings and the row never showed (`TabRowView.pillButton`).
+/// The page row's button: its label, triggered by a tap, as the `ButtonStyle`'s click was. The controls inside the label
+/// (✓, lock, mute, the caret, the select box) and its page drag (10 pt, `TabDragSourceModifier`) take their own presses
+/// first: the tap is the label's own gesture, under theirs, not a simultaneous one. A click into an inactive window
+/// counts too, as it did (and so for the controls inside, which are buttons that took it already). No press state,
+/// pressable gesture or focus ring of SwiftUI's button behaviour, which a `ButtonStyle` brings and the row never showed
+/// (`TabRowView.pillButton`).
 private struct PillTapButtonStyle: PrimitiveButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     let _ = TabRowView.pillStylesDrawn?[false, default: 0] += 1
     return configuration.label
-      .simultaneousGesture(DragGesture(minimumDistance: 0).onEnded { value in
-        if hypot(value.translation.width, value.translation.height) < 10 { configuration.trigger() }
-      })
+      .onTapGesture { configuration.trigger() }
       .allowsWindowActivationEvents(true)
       .dewButtonPointer()
   }
