@@ -21,6 +21,11 @@ struct WorkspaceOverviewCardView: View {
   @State private var listHeight: CGFloat = 0
   private var workspace: Workspace { card.workspace }
 
+  /// The list's fades: about two thirds of a row at the top, a row at the bottom (the sidebar's 12 and 16 pt, at the
+  /// cards' size).
+  static let fadeTop: CGFloat = 20
+  static let fadeBottom: CGFloat = 32
+
   var body: some View {
     let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: state.app.layout.windowCornerRadius)
     let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -83,6 +88,7 @@ struct WorkspaceOverviewCardView: View {
     .contentShape(shape)
     .dewPointerStyle(state.dragging == nil ? .link : nil)
     // Every move, not only its entry: a hover held back while the pointer rested counts once it moves on the card.
+    // Pointer action: none — raises the card under the pointer
     .onContinuousHover { phase in
       if case .active = phase { state.hover(workspace.id, true) } else { state.hover(workspace.id, false) }
     }
@@ -183,7 +189,7 @@ struct WorkspaceOverviewCardView: View {
     } else if card.rows.isEmpty {
       placeholder(title: "No pages yet", text: nil, custom: nil)
     } else {
-      ScrollView(.vertical, showsIndicators: false) {
+      WorkspaceOverviewFadingScroll(axis: .vertical, leading: Self.fadeTop, trailing: Self.fadeBottom) {
         LazyVStack(alignment: .leading, spacing: 2) {
           ForEach(card.rows) { row in
             rowView(row)
@@ -307,11 +313,13 @@ struct WorkspaceOverviewPageRow: View {
      // No fill of its own, hovered or shown: the card is what rises.
      .contentShape(shape)
      // Only starts the drag: the state follows the pointer from there (`WorkspaceOverviewState.beginDrag`).
+     // Pointer action: page-drag-to-workspace
      .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global).onChanged { state.beginDrag(tab, at: $0.location) },
               isEnabled: canMove)
     }
     .buttonStyle(WorkspaceOverviewLabelButtonStyle(dims: false))
     .opacity(dragged ? 0.35 : 1)
+    // Pointer action: page-drag-to-workspace
     .contextMenu {
       if canMove {
         let targets = moveTargets.filter { $0 !== tab.workspace }

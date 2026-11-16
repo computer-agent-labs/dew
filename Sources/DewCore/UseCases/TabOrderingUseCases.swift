@@ -95,11 +95,18 @@ public enum TabRemovalUseCase {
     return min(max(0, newIndex), workspace.tabsArray.count)
   }
 
-  /// Re-inserts the captured subtree (reversed, so order survives insertion at one index) and the tab.
-  /// Side-view/locked children were only detached, so they're re-attached.
-  public static func restoreSubtree(_ children: [BrowserTab], and tab: BrowserTab, in workspace: Workspace, at newIndex: Int) {
+  /// Re-inserts the captured subtree (reversed, so order survives insertion at one index) and the tab. `removed` are the
+  /// children that went with the page (`BrowserActions.removingTab`: the unlocked ones of its pane): they are pages
+  /// again. The others were only detached (the other pane's, locked ones): they're re-attached while they are still
+  /// loose pages of this workspace; one marked as done, moved to another workspace or made another page's subpage since
+  /// stays where it is (an undo out of order, Reopen closed page, would take that later move back). Which is
+  /// which was read off the child ("in Side or locked: detached"), so a Side page's Side subpages came back still
+  /// pending deletion, in the list but with no browser to load.
+  public static func restoreSubtree(_ children: [BrowserTab], removed: [BrowserTab], and tab: BrowserTab, in workspace: Workspace,
+                                    at newIndex: Int) {
     for child in children.reversed() {
-      if child.displayInSideView || child.locked {
+      guard removed.contains(where: { $0 === child }) else {
+        guard !child.liveState.pendingDeletion, child.workspace === workspace, child.parent == nil else { continue }
         workspace.removeFromTabs(child)
         workspace.insertIntoTabs(child, at: newIndex)
         child.parent = tab

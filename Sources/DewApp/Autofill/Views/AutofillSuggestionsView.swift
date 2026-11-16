@@ -91,6 +91,7 @@ struct AutofillListView: View {
     .environment(\.colorScheme, .dark)
     .frame(maxWidth: 300)
     .glassPanelShadow(else: .low)
+    // Pointer action: none — keeps the suggestions up
     .onHover { hovering in if hovering { system.controller.cancelHide(tabID) } }
   }
 
@@ -120,7 +121,9 @@ struct AutofillListView: View {
     }
     .buttonStyle(.dewPlain)
     // A press keeps the list alive through the field's blur.
+    // Pointer action: none — keeps the suggestions up while pressed
     .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in system.controller.cancelHide(tabID) })
+    // Pointer action: none — highlights the suggestion
     .onHover { hovering in if hovering { system.controller.highlight(tabID: tabID, index: index) } }
   }
 }
