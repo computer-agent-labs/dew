@@ -105,15 +105,28 @@ enum TwinCommandSurfaces {
     return NSColor(srgbRed: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: 1)
   }
 
-  /// `ModalBackdrop` without the blur: grey (0.6 light, 0.4 dark) at 30 % in luminosity, then `DarkerSurface`.
+  /// `ModalBackdrop` without the blur (CommandModalLayer.swift:313-314): grey (0.6 light, 0.4 dark) at 30 % in
+  /// luminosity, then `DarkerSurface` (black 8 % luminosity, #D6D6D6 45 % colour burn), as one plain veil.
+  ///
+  /// In the twin's modal layer those blend layers had nothing under them to blend with (the
+  /// dark shell came out a flat light grey, (25,38,50) → (96,101,105) where today's gives (24,36,49); the twin's numbers
+  /// are the three layers composited on clear, alpha 0.646, then laid over the window). Today's chain worked out on a
+  /// neutral grey x is nearly a straight line, so a plain grey at an opacity redraws it with no blending at all:
+  /// light y = 0.700 x + 0.094 (exact), dark y = 0.693 x + 0.038 (within 1/255 above 10 % grey, 6/255 at black). Least
+  /// squares over x in 0…1 of today's chain: light grey 0.312 at 30.0 %, dark grey 0.124 at 30.7 %. A coloured shell keeps
+  /// a little less of its colour than today's luminosity blend keeps (a pure orange 230,120,40 in dark: 169,93,38 here,
+  /// 195,85,14 today); a greyish one is the same.
+  /// `-TwinBackdropBlend a|b|c|d` (measuring only): the old blend layers (a: grey luminosity, black colour · b: both
+  /// luminosity · c: both colour · d: grey colour, black luminosity).
   static func backdropTone(appearance: NSAppearance) -> [CALayer] {
-    let grey = NSColor(white: ColorMath.isDark(appearance) ? 0.4 : 0.6, alpha: 1)
+    let dark = ColorMath.isDark(appearance)
+    guard let variant = UserDefaults.standard.string(forKey: "TwinBackdropBlend"), ["a", "b", "c", "d"].contains(variant) else {
+      let level: CGFloat = dark ? 0.124 : 0.312
+      return [fill(NSColor(srgbRed: level, green: level, blue: level, alpha: 1), dark ? 0.307 : 0.300, blend: nil, appearance: appearance)]
+    }
+    let grey = NSColor(white: dark ? 0.4 : 0.6, alpha: 1)
     // Over the whole window Core Image's own luminosity reproduces today's `.blendMode(.luminosity)` (the shell prompts'
     // identical tone matched it exactly); the swapped name washed the window light where today's dims it (in Settings).
-    // `-TwinBackdropBlend a|b|c|d` (a measuring switch while the dark Settings dim is matched; a is today's choice):
-    // which Core Animation names stand for SwiftUI's luminosity on the grey and the black 8 %.
-    // a: grey luminosity, black colour · b: both luminosity · c: both colour · d: grey colour, black luminosity.
-    let variant = UserDefaults.standard.string(forKey: "TwinBackdropBlend") ?? "a"
     let greyName = variant == "c" || variant == "d" ? "colorBlendMode" : "luminosityBlendMode"
     let blackName = variant == "b" || variant == "d" ? "luminosityBlendMode" : "colorBlendMode"
     let burn = NSColor(srgbRed: 0xD6 / 255, green: 0xD6 / 255, blue: 0xD6 / 255, alpha: 1)

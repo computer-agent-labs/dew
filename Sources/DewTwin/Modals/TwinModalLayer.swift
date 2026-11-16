@@ -310,7 +310,8 @@ final class TwinModalLayer: NSView {
     }
   }
 
-  /// The backdrop (`ModalBackdrop`): the luminosity tone and the darker surface; a click on it clicks out.
+  /// The backdrop (`ModalBackdrop`): the luminosity tone and the darker surface, drawn as the one plain veil they come to
+  /// (`TwinCommandSurfaces.backdropTone`); a click on it clicks out.
   final class Backdrop: NSView {
     var tap: (() -> Void)?
     weak var app: AppState?
