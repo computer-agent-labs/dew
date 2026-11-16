@@ -862,6 +862,90 @@ extension UISuites {
       row.iconClicked()
       try await ctx.waitUntil("the row closes again", timeout: 4) { !row.isVisible }
     }
+
+    // Samples over a tile (pointer moves and the row's 30 Hz poll) reuse the window server's "this window is under the
+    // pointer" answer for 0.1 s, as the page list's rows do, instead of asking on every one. A window over the tile
+    // still ends its hover; gone again, the tile is hovered again. `DEW_ROW_POINTER_QUERY_EACH=1` asks on every
+    // sample. Counts are a provisional diagnostic.
+    s.test("workspace row: moves over a tile ask the window server once per 0.1 s, not per move; a window over the row still ends the hover",
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      try workspaceRowOn(ctx, app)
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      let start = try ctx.unwrap(app.currentWorkspace, "a current workspace")
+      if WorkspaceRowSlots.regular(app).count < 2 { _ = try await ctx.workspace(d, "Row asks", tree: [("q1", [])]) }
+      await d.e2eSelectWorkspace(id: start.id.uuidString)
+      try await ctx.waitUntil("on the first workspace", timeout: 3) { app.currentWorkspace === start }
+      let other = try ctx.unwrap(WorkspaceRowSlots.regular(app).first { $0 !== start }, "another workspace's tile")
+      ctx.onCleanup {
+        if row.isVisible { row.dismiss() }
+        app.actions.goToWorkspace(start)
+      }
+      try await ctx.env.ensureForeground(w)
+      let away = try awayFromSidebar(ctx, w)
+      await E2EInput.hover(to: away, in: w)
+      await ctx.sleep(0.4)
+      row.iconClicked()
+      try await ctx.waitUntil("the row opens", timeout: 4) { row.isInteractive }
+      let tile = try ctx.unwrap(rowTile(d, other.id.uuidString), "the other workspace's tile")
+      await E2EInput.hover(to: NSPoint(x: tile.minX + tile.width * 0.3, y: tile.midY), in: w)
+      try await ctx.waitUntil("the tile is hovered", timeout: 3) { row.hoveredTile == other.id }
+
+      // 1. Thirty moves across the tile, ~8 ms apart (as a hand moves, at 120 Hz).
+      let samples0 = WorkspaceRowController.tileSamples, asks0 = WorkspaceRowController.windowQueries
+      let began = CACurrentMediaTime()
+      var lost = 0
+      for i in 0..<30 {
+        await E2EInput.hover(to: NSPoint(x: tile.minX + tile.width * (0.3 + 0.013 * Double(i)), y: tile.midY), in: w)
+        await ctx.sleep(0.008)
+        if row.hoveredTile != other.id { lost += 1 }
+      }
+      let seconds = CACurrentMediaTime() - began
+      let samples = WorkspaceRowController.tileSamples - samples0, asks = WorkspaceRowController.windowQueries - asks0
+      ctx.metric("workspace_row.tile_30_moves.samples", Double(samples), unit: "count")
+      ctx.metric("workspace_row.tile_30_moves.window_queries", Double(asks), unit: "count")
+      ctx.log("workspace row tile: \(samples) samples, \(asks) window-server asks in \(String(format: "%.2f", seconds)) s"
+              + (WorkspaceRowController.queriesEachSample ? " (DEW_ROW_POINTER_QUERY_EACH: one per sample)" : ""))
+      ctx.expectEqual(lost, 0, "the tile stays hovered while the pointer moves across it")
+      ctx.expect(samples >= 20, "the moves reached the row", "\(samples) samples")
+      if WorkspaceRowController.queriesEachSample {
+        ctx.expect(asks >= samples, "with the switch on, one ask per sample", "\(asks) asks, \(samples) samples")
+      } else {
+        // One per 0.1 s (and the first sample); twice that is slack for a poll tick and a move landing together.
+        let allowed = 2 * (Int(seconds / 0.1) + 1)
+        ctx.expect(asks <= allowed, "at most one ask per 0.1 s, not one per move", "\(asks) asks, \(samples) samples, allowed \(allowed)")
+      }
+
+      // 1b. The pointer held still: the row's poll asks again once the answer is 0.1 s old (it doesn't keep it for good).
+      let asksStill = WorkspaceRowController.windowQueries
+      await ctx.sleep(0.3)
+      ctx.expect(WorkspaceRowController.windowQueries > asksStill, "a still pointer still gets asked again after 0.1 s",
+                 "\(WorkspaceRowController.windowQueries - asksStill) asks in 0.3 s")
+
+      // 2. A window over the row (over the tile and a little round it): the tile's hover ends by the next ask. This one is
+      // Dew's own, so its occlusion change forgets the answer at once; another app's window waits out the 0.1 s instead.
+      let cover = NSWindow(contentRect: w.convertToScreen(tile.insetBy(dx: -4, dy: -4)), styleMask: .borderless, backing: .buffered, defer: false)
+      cover.isReleasedWhenClosed = false
+      cover.backgroundColor = .gray
+      cover.level = .floating
+      cover.orderFront(nil)
+      ctx.onCleanup { cover.orderOut(nil) }
+      for i in 0..<4 {
+        await E2EInput.hover(to: NSPoint(x: tile.minX + tile.width * (0.5 + 0.02 * Double(i)), y: tile.midY), in: w)
+        await ctx.sleep(0.008)
+      }
+      try await ctx.waitUntil("a window over the row ends the tile's hover", timeout: 0.5) { row.hoveredTile == nil }
+
+      // 3. Gone again: the tile is hovered again.
+      cover.orderOut(nil)
+      await E2EInput.hover(to: NSPoint(x: tile.minX + tile.width * 0.4, y: tile.midY), in: w)
+      try await ctx.waitUntil("the tile hovered again once the window is gone", timeout: 2) { row.hoveredTile == other.id }
+
+      await E2EInput.hover(to: away, in: w)
+      row.iconClicked()
+      try await ctx.waitUntil("the row closes", timeout: 4) { !row.isVisible }
+    }
   }
 }
 
