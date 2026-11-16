@@ -323,7 +323,7 @@ public protocol CommandContext: AnyObject {
   /// A `window.open` popup shown in the `.popup` modal: close it, or adopt it as a split-screen tab / mini-window.
   func handlePopup(_ popupID: UUID, action: PopupAction)
   /// The override key (fn/⌃) was pressed/released: mirror into `AppFocusState.overrideMode` (whose sidebar peek asks
-  /// `CommandEnvironment.currentShortcutMode`) and the dim overlay.
+  /// `CommandEnvironment.overrideGivesDewTheKeys`) and the dim overlay.
   func overrideModeDidChange(_ on: Bool)
   /// An app modal (page prompt, confirmation, popup) is showing: app shortcuts are off like for any modal.
   var isShowingUIModal: Bool { get }
