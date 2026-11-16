@@ -6,7 +6,7 @@ import Observation
 @MainActor
 @Observable
 public final class KeyboardModeState {
-  /// Override modifier (fn/🌐 or ⌃) held: inverts the shortcut preference.
+  /// Override modifier (fn/🌐 or ⌃) held: Dew has the keys, whatever the shortcut preference.
   public internal(set) var overrideMode = false
 
   /// Currently held modifiers (∩ flagsThatMatter).
