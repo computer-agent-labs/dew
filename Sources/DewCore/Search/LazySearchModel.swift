@@ -20,6 +20,9 @@ public final class LazySearchModel {
   @ObservationIgnored public var suggestionsDebounce: TimeInterval = 0.08
   @ObservationIgnored public private(set) var snapshot: LazySearchSnapshot
   @ObservationIgnored private var visits: [HistoryVisitEntry]?
+  /// `undoChangeCount` right after the last page closed from the list (`closePage`): unchanged at the next close, nothing
+  /// else was registered or undone in between, and the two are one Undo.
+  @ObservationIgnored private var undoCountAfterLastClose: Int?
   @ObservationIgnored private var visitInputs: [LazySearchRanking.HistoryVisitInput] = []
   @ObservationIgnored private var suggestionsTask: Task<Void, Never>?
   @ObservationIgnored private var omniboxTask: Task<Void, Never>?
@@ -763,6 +766,12 @@ public final class LazySearchModel {
       return
     }
     let mayOpenAddress = !tab.isPrivate || opensIntoPrivate
+    // A closed page (Recent Pages) comes back where it was, as Undo and ⇧⌘T bring it, whatever pane, folder or
+    // workspace it was closed in, not as a new page here. With a modifier (here, in Side, a copy), or when it can't
+    // come back that way, its address opens as any address would. In an incognito workspace only a page closed in that
+    // workspace comes back: any other opens here (`opensHere`: nothing jumps out of it).
+    let staysIn = !opensIntoPrivate || tab.privateWorkspaceID == destinationWorkspaceID
+    if tab.isPendingDeletion, !side, !here, !duplicate, mayOpenAddress, staysIn, ctx.reopenClosedTab(id) { return }
     if tab.isPendingDeletion || tab.workspaceID == nil || snapshot.pendingTabIDs.contains(id) || opensHere(tab) {
       guard let url = tab.url, mayOpenAddress else { return }
       open(url.absoluteString, engine: snapshot.searchEngine, forceSearch: false, here: here && !duplicate, side: side)
@@ -1479,7 +1488,14 @@ extension LazySearchModel {
   /// Closes an open page from its row's ✕ (Undo: ⌘Z, as any closed page); the list then shows the pages left.
   @discardableResult public func closePage(_ option: LazySearchOption) -> Bool {
     guard let id = option.closableTabID else { return false }
-    env.context.closeTab(id, source: .app, stackUndo: true, userInitiated: true, canUndo: true)
+    // Pages closed one after the other from the list come back with one Undo. The first of them starts that batch: with
+    // `stackUndo` always on, it stacked onto whatever was undoable before it (a move), and Undo took that back
+    // too.
+    let count = env.context.undoChangeCount
+    env.context.closeTab(id, source: .app, stackUndo: count == undoCountAfterLastClose, userInitiated: true, canUndo: true)
+    // Only a close that registered its Undo can be stacked onto (an applet is left, not closed).
+    let after = env.context.undoChangeCount
+    undoCountAfterLastClose = after > count ? after : nil
     refreshSnapshot()
     return true
   }
