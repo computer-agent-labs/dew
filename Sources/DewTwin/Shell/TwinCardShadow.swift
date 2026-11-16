@@ -8,7 +8,8 @@ import QuartzCore
 /// drawn once per radius, appearance and scale for a card just big enough for both corners (the slice), and each card's
 /// layer stretches it between the corners (eight pieces: four corners, four edges), so a card that resizes or slides is
 /// never blurred again. Each card's cut-out is baked into its pieces; a mask cutting out every card is put on only while
-/// one card's shadow can fall on its neighbour (split screen).
+/// one card's shadow can fall on its neighbour (split screen), and there only while the cards move: once they have
+/// settled, every card's cut-out is baked into each piece's own picture and the mask comes off.
 ///
 /// The numbers are today's (`lift`: 7 % light / 22 % dark, blur 6, 3 down; `contact`: 4 % / 14 %, blur 1.5, 0.5 down).
 /// The blur is Core Image's Gaussian with SwiftUI's radius as its sigma; checked against today's pixels.
@@ -53,6 +54,23 @@ final class TwinCardShadow: NSView {
   private let maskLayer = TwinStillShapeLayer()
   private var cards: [Card] = []
 
+  /// What the pieces were last laid out for: a `show` of the same changes nothing.
+  private struct Shown: Equatable {
+    var cards: [Card]
+    var dark: Bool
+    var scale: CGFloat
+    var size: CGSize
+  }
+  private var shown: Shown?
+  /// The mask's path is where the cards are now (it's kept while the pieces carry the cut themselves, so the next motion
+  /// starts the mask from there).
+  private var maskPathCurrent = false
+  /// When the last motion of a piece or the mask ends (media time).
+  private var motionEnds: CFTimeInterval = 0
+  private var settleGeneration = 0
+  /// How long the cards stay put before the cut is baked (a split drag's pauses, a live resize's steps keep the mask).
+  private static let settleQuiet: Double = 0.2
+
   init(style: Style = .levitation) {
     self.style = style
     super.init(frame: .zero)
@@ -71,7 +89,8 @@ final class TwinCardShadow: NSView {
   /// Each card's own cut-out (its cover shape) is baked into its pieces, and the pieces never cover the card past its
   /// corners: nothing is masked while one card shows, and the page's frames never reach a layer of this view. Only where
   /// a card's shadow can fall on another card (split screen: the gap is narrower than the shadow's reach) does one mask
-  /// cut every card out, as it did for every window.
+  /// cut every card out, as it did for every window, and only while the cards move: `settleQuiet` after the last motion
+  /// each piece carries that cut in a picture of its own and the mask comes off (`settle`).
   ///
   /// `gated`: whether "Enable animations" off makes the move instant (`TwinLayerMotion`'s rule). A shadow following a raw
   /// `withAnimation` of today's (the command bar's Tab press) passes false, so it keeps moving with its card.
@@ -81,6 +100,10 @@ final class TwinCardShadow: NSView {
     guard let layer else { return }
     let dark = ColorMath.isDark(effectiveAppearance)
     let scale = window?.backingScaleFactor ?? 2
+    // Nothing new: every set below would change nothing (a motion under way goes on), and baked pieces stay baked.
+    let now = Shown(cards: cards, dark: dark, scale: scale, size: bounds.size)
+    guard now != shown else { return }
+    shown = now
     while pieceLayers.count < cards.count {
       let pieces = (0..<8).map { _ -> CALayer in
         let piece = TwinStillLayer()
@@ -111,6 +134,8 @@ final class TwinCardShadow: NSView {
       cards.indices.contains { j in i != j && cards[i].rect.insetBy(dx: -reach, dy: -reach).intersects(cards[j].rect) }
     }
     guard overlaps else {
+      settleGeneration &+= 1
+      maskPathCurrent = false
       if layer.mask != nil { layer.mask = nil }
       return
     }
@@ -119,10 +144,129 @@ final class TwinCardShadow: NSView {
     for card in cards {
       path.addPath(TwinShapes.roundedRect(card.rect, radius: card.coverRadius))
     }
-    // Put on now: where the cards are going, at once (its last path is out of date).
+    // Put on now. Its path moves with the cards from where they were when it was on, or the pieces carried the cut (it was
+    // kept there); otherwise it's out of date and takes where the cards are going, at once.
     let attached = layer.mask === maskLayer
     if !attached { layer.mask = maskLayer }
-    TwinLayerMotion.set(maskLayer, path: path, animation: attached ? animation : nil, gated: gated)
+    TwinLayerMotion.set(maskLayer, path: path, animation: attached || maskPathCurrent ? animation : nil, gated: gated)
+    maskPathCurrent = true
+    if let animation, !gated || AnimationPolicy.app.enabled {
+      motionEnds = max(motionEnds, CACurrentMediaTime() + animation.duration)
+    }
+    scheduleSettle()
+  }
+
+  /// Bakes the cut once the cards have stood still for `settleQuiet` after their last motion (a later change starts over).
+  private func scheduleSettle() {
+    settleGeneration &+= 1
+    let generation = settleGeneration
+    let wait = max(0, motionEnds - CACurrentMediaTime()) + Self.settleQuiet
+    Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(wait))
+      guard let self, self.settleGeneration == generation else { return }
+      self.settle()
+    }
+  }
+
+  /// The cards are at rest in split screen: each piece gets its own picture with every card's cover cut out, exactly what
+  /// the mask cut from it, and the mask comes off, so the running pages' frames no longer pay its offscreen pass. In one
+  /// transaction with no actions: the same pixels before and after. The next change gives the pieces their slices again
+  /// and puts the mask back, moving from here.
+  private func settle() {
+    guard let layer, layer.mask === maskLayer, let shown else { return }
+    // Still moving (a motion that began later, a live resize): later.
+    if inLiveResize || CACurrentMediaTime() < motionEnds {
+      scheduleSettle()
+      return
+    }
+    // Every picture or none: a piece that can't be made keeps the mask on.
+    guard let pictures = bakedPieces(shown) else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for (layers, images) in zip(pieceLayers, pictures) where images.count == layers.count {
+      for (piece, image) in zip(layers, images) { piece.contents = image }
+    }
+    layer.mask = nil
+    CATransaction.commit()
+  }
+
+  /// Each card's eight pieces with every card's cover shape cut out (the mask's even-odd cut: one minus the covers'
+  /// antialiased coverage), as `show` laid them out; an empty list for a card whose pieces are hidden.
+  private func bakedPieces(_ shown: Shown) -> [[CGImage]]? {
+    let covers = shown.cards.map { (rect: $0.rect, path: TwinShapes.roundedRect($0.rect, radius: $0.coverRadius)) }
+    var result: [[CGImage]] = []
+    for card in shown.cards {
+      guard let slice = Self.slice(style, cornerRadius: card.cornerRadius, coverRadius: card.coverRadius, dark: shown.dark,
+                                   scale: shown.scale),
+            card.rect.width >= 2 * slice.extent, card.rect.height >= 2 * slice.extent else {
+        result.append([])
+        continue
+      }
+      let frames = Self.pieceFrames(card.rect, reach: slice.reach, cap: slice.reach + slice.extent)
+      var images: [CGImage] = []
+      for (index, frame) in frames.enumerated() {
+        guard let image = Self.cut(slice, piece: index, frame: frame, covers: covers, scale: shown.scale) else { return nil }
+        images.append(image)
+      }
+      result.append(images)
+    }
+    return result
+  }
+
+  /// One piece as its layer shows it, with the covers cut out. Its pixels: a corner's are the slice's, 1:1; an edge's are
+  /// stretched along the card as the layer stretches its slice (linear, edge pixels extended), to its frame's length in
+  /// whole pixels. The covers are filled in the piece's own pixels, in this view's (top-down) points.
+  private static func cut(_ slice: Slice, piece index: Int, frame: CGRect, covers: [(rect: CGRect, path: CGPath)],
+                          scale: CGFloat) -> CGImage? {
+    guard frame.width > 0, frame.height > 0 else { return slice.pieces[index] }
+    let source = slice.rects[index]
+    let sx = Int(source.minX), sy = Int(source.minY), sw = Int(source.width), sh = Int(source.height)
+    let width = index == 4 || index == 5 ? max(1, Int((frame.width * scale).rounded())) : sw
+    let height = index == 6 || index == 7 ? max(1, Int((frame.height * scale).rounded())) : sh
+    let count = width * height
+    // Output pixel `i` of `to` over `from` source pixels: the two it reads and how far between them.
+    func position(_ i: Int, _ to: Int, _ from: Int) -> (Int, Int, Float) {
+      guard to != from else { return (i, i, 0) }
+      let p = min(max((Float(i) + 0.5) * Float(from) / Float(to) - 0.5, 0), Float(from - 1))
+      let low = Int(p.rounded(.down))
+      return (low, min(low + 1, from - 1), p - Float(low))
+    }
+    let xs = (0..<width).map { position($0, width, sw) }
+    var alpha = [Float](repeating: 0, count: count)
+    for y in 0..<height {
+      let (y0, y1, ty) = position(y, height, sh)
+      let row0 = (sy + y0) * slice.pixels + sx, row1 = (sy + y1) * slice.pixels + sx
+      for x in 0..<width {
+        let (x0, x1, tx) = xs[x]
+        let a0 = Float(slice.alpha[row0 + x0]), a1 = Float(slice.alpha[row0 + x1])
+        let b0 = Float(slice.alpha[row1 + x0]), b1 = Float(slice.alpha[row1 + x1])
+        let top = a0 + (a1 - a0) * tx, bottom = b0 + (b1 - b0) * tx
+        alpha[y * width + x] = top + (bottom - top) * ty
+      }
+    }
+    // The covers over this piece (one pixel's antialiasing past them included).
+    let near = covers.filter { $0.rect.insetBy(dx: -1, dy: -1).intersects(frame) }
+    var cover = [UInt8](repeating: 0, count: count)
+    if !near.isEmpty {
+      let drawn = cover.withUnsafeMutableBytes { bytes -> Bool in
+        guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
+        // Rows top-down (the slice's), in this view's points: the frame's top left at the first pixel.
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: CGFloat(width) / frame.width, y: -CGFloat(height) / frame.height)
+        context.translateBy(x: -frame.minX, y: -frame.minY)
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        for item in near { context.addPath(item.path) }
+        context.fillPath()
+        return true
+      }
+      guard drawn else { return nil }
+    }
+    var shadow = [UInt8](repeating: 0, count: count)
+    for i in 0..<count {
+      shadow[i] = UInt8(max(0, min(255, (alpha[i] * (1 - Float(cover[i]) / 255)).rounded())))
+    }
+    return blackImage(alpha: shadow, width: width, height: height)
   }
 
   /// The eight pieces' frames around `rect`, in the order of `Slice.pieces`: corners top left, top right, bottom left,
@@ -208,6 +352,11 @@ final class TwinCardShadow: NSView {
     var extent: CGFloat
     /// The style's reach in whole pixels.
     var reach: CGFloat
+    /// The whole slice's alpha (top-down rows, `pixels` square) and each piece's pixels in it (`pieces`' order): what a
+    /// baked piece is made from.
+    var alpha: [UInt8]
+    var pixels: Int
+    var rects: [CGRect]
   }
 
   private static var slices: [SliceKey: Slice] = [:]
@@ -261,16 +410,8 @@ final class TwinCardShadow: NSView {
     guard let cover = coverage(TwinShapes.roundedRect(CGRect(x: reach, y: reach, width: inner, height: inner), radius: coverRadius), alpha: 1)
     else { return nil }
     for i in 0..<count { total[i] *= 1 - cover[i] }
-    // Premultiplied black: only the alpha byte carries anything.
-    var rgba = [UInt8](repeating: 0, count: count * 4)
-    for i in 0..<count { rgba[i * 4 + 3] = UInt8(max(0, min(255, (total[i] * 255).rounded()))) }
-    let image: CGImage? = rgba.withUnsafeMutableBytes { bytes in
-      guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-            let context = CGContext(data: bytes.baseAddress, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: pixels * 4,
-                                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-      return context.makeImage()
-    }
-    guard let image else { return nil }
+    let alpha = total.map { UInt8(max(0, min(255, ($0 * 255).rounded()))) }
+    guard let image = blackImage(alpha: alpha, width: pixels, height: pixels) else { return nil }
     // The pieces, in the image's pixels (top-down rows, as it shows).
     let r = Int((reach * scale).rounded())
     let c = Int(((reach + extent) * scale).rounded())
@@ -288,9 +429,21 @@ final class TwinCardShadow: NSView {
     ]
     let pieces = rects.compactMap { image.cropping(to: $0) }
     guard pieces.count == rects.count else { return nil }
-    let slice = Slice(pieces: pieces, extent: extent, reach: reach)
+    let slice = Slice(pieces: pieces, extent: extent, reach: reach, alpha: alpha, pixels: pixels, rects: rects)
     slices[key] = slice
     return slice
+  }
+
+  /// Premultiplied black in sRGB: only the alpha byte carries anything.
+  private static func blackImage(alpha: [UInt8], width: Int, height: Int) -> CGImage? {
+    var rgba = [UInt8](repeating: 0, count: alpha.count * 4)
+    for i in 0..<alpha.count { rgba[i * 4 + 3] = alpha[i] }
+    return rgba.withUnsafeMutableBytes { bytes in
+      guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+      return context.makeImage()
+    }
   }
 
   /// A separable Gaussian of `sigma` pixels over a square plane, 3 sigma each way, the edge pixels extended past the edges.
