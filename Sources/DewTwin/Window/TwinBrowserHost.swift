@@ -134,6 +134,26 @@ final class TwinBrowserHost: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// A new mini-window's page joins it a turn after the window is ordered in, as today's does (its hosting view puts the
+  /// container in the window ~30 ms after the window is key). Shown in the window's first layout instead, the page was in
+  /// it when AppKit set up the window's first responder as it ordered it front (`_setUpFirstResponder`, picking the first
+  /// key view): a popped-out page then held the keyboard, not the window, and D or ⌘W went to the page.
+  private var waitsForOrderIn = false
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard role == .miniWindow, let window, !window.isVisible, !waitsForOrderIn else { return }
+    waitsForOrderIn = true
+    // `MiniWindowRegistry.open` shows the window in the same turn it's made (`showWindow`), so this runs after.
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.waitsForOrderIn else { return }
+        self.waitsForOrderIn = false
+        self.needsLayout = true
+      }
+    }
+  }
+
   override func layout() {
     super.layout()
     container.frame = bounds
@@ -145,6 +165,7 @@ final class TwinBrowserHost: NSView {
     let frame = CGRect(origin: .zero, size: bounds.size)
     container.layer?.cornerRadius = cornerRadius
     container.cutBack(by: cutBack, cornerRadius: cornerRadius)
+    guard !waitsForOrderIn else { return }
     attach.update(tab, runtime: app.runtime, owned: shown.showsPage, frame: frame)
   }
 
