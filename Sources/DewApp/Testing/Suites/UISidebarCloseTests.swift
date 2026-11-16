@@ -65,6 +65,8 @@ extension UISuites {
       CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
       ctx.onCleanup { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
       let showsBefore = SidebarCellCounters.closeShowsFirst, lateBefore = SidebarCellCounters.rowPassesBeforeNextShown
+      // Each refresh that changed what the panes show (`AppState.refreshDisplayedTabs`): the next page is shown once.
+      let panesBefore = SwitchCost.stats["refresh.changedPanes"]?.count ?? 0
       LagInput.pressNow(done, in: w)   // D, handled before anything else of the app runs
       try await ctx.waitUntil("the row pass ran", timeout: 3, poll: 0.002) { list.rowIndex(ofTab: shown.id) == nil }
       ctx.expect(shown.liveState.pendingDeletion, "D marked the shown page as done")
@@ -74,13 +76,19 @@ extension UISuites {
       try await ctx.waitUntil("the next page shown", timeout: 3, poll: 0.002) { turns.shownAt != nil }
       CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
       let first = !SidebarDragFixes.closeRowFirst
+      let byList = SidebarCellCounters.closeShowsFirst - showsBefore
+      let panesChanged = (SwitchCost.stats["refresh.changedPanes"]?.count ?? 0) - panesBefore
       ctx.log("next page shown at commit \(turns.shownAt.map(String.init) ?? "-"), rows at commit \(turns.rowsAt.map(String.init) ?? "-"); "
               + "row passes with the closed page still shown: \(SidebarCellCounters.rowPassesBeforeNextShown - lateBefore); shown first by "
-              + "the list: \(SidebarCellCounters.closeShowsFirst - showsBefore)" + (first ? "" : " (DEW_CLOSE_ROW_FIRST: the old order)"))
+              + "the list: \(byList); refreshes that changed the panes: \(panesChanged)" + (first ? "" : " (DEW_CLOSE_ROW_FIRST: the old order)"))
       if first {
         ctx.expectEqual(turns.shownAt, 1, "the next page is selected, displayed and attached at the key's own commit")
         ctx.expectEqual(SidebarCellCounters.rowPassesBeforeNextShown - lateBefore, 0, "every row pass ran with the next page already shown")
-        ctx.expectEqual(SidebarCellCounters.closeShowsFirst - showsBefore, 1, "the list showed it, once")
+        // Shown by the list's block, or by the app's own refresh when that already runs before the commit (a page switch's
+        // in-pass refresh: its block can run first in the same slot, and the list's then has nothing left to do).
+        // Either way once, at the key's commit, ahead of the row pass.
+        ctx.expect(byList <= 1, "the list showed it at most once", "\(byList)")
+        ctx.expectEqual(panesChanged, 1, "the next page shown once, by one refresh")
       }
       ctx.expect(drawn > 1, "the closed row still fades out in its place", "\(drawn) row views there at most")
 
