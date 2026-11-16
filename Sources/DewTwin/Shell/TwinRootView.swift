@@ -582,9 +582,6 @@ final class TwinRootView: NSView {
     }
   }
 
-  /// RootView's transaction for the shell: a changed value's implicit animation takes over the change's own (`fastSnap`
-  /// for the sidebar shown or docked and the split's width; the inner one wins when several change), unless the change
-  /// disables animations; a focus-mode toggle keeps its slowSmooth over them all.
   /// A focus-mode toggle's first hold: its motion's own end. Today's is slowSmooth's end in SwiftUI (0.6 s,
   /// `MainWindow.focusMotionHold`); the twin's slowSmooth is a `CASpringAnimation` that runs for its own settling time
   /// (`Animation.caAnimation`), so the hold is the later of the two: never shorter than today's, and never ended before
@@ -595,6 +592,9 @@ final class TwinRootView: NSView {
     return max(MainWindow.focusMotionHold, motion.duration)
   }
 
+  /// RootView's transaction for the shell: a changed value's implicit animation takes over the change's own (`fastSnap`
+  /// for the sidebar shown or docked and the split's width; the inner one wins when several change), unless the change
+  /// disables animations; a focus-mode toggle keeps its slowSmooth over them all.
   static func implicitMotion(_ motion: Animation?, flags: TwinMotion.Flags, old: ImplicitKeys, new: ImplicitKeys) -> Animation? {
     if flags.contains(.focusModeToggle) { return AnimationPolicy.app(.slowSmooth) }
     if flags.contains(.disablesAnimations) { return motion }
