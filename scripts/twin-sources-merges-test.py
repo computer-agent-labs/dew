@@ -218,6 +218,47 @@ def test_t1_rebase(tmp: Path) -> None:
     expect("revert of the revert passes", r, True, "0 unread")
 
 
+def test_main_ahead_picked(tmp: Path) -> None:
+    # PR 7's head holds a draft under its own commit: only its own commit is picked (`git cherry-pick -x`), no merge.
+    r = Repo(tmp / "picked")
+    branch_from(r, "pr", r.fork)
+    r.write("pr/draft.txt", "draft\n")
+    r.commit_all("draft PR under 7")
+    r.write("pr/own.txt", "own\n")
+    head = r.commit_all("PR 7's own commit")
+    r.git("checkout", "-q", "twin")
+    r.git("cherry-pick", "-x", head)
+    pick = r.sha("HEAD")
+    r.add_ledger(f"main-ahead: 7 {head[:9]} picked in {pick[:9]}  # PR 7's own commit, not the draft")
+    expect("picked: a PR's own commits picked without a merge pass --check", r, True, "1 main-ahead PR heads")
+    rc, out = r.run_script("--publishable")
+    good = rc == 1 and "main-ahead" in out
+    print(f"{'ok  ' if good else 'FAIL'} picked: main-ahead (picked) blocks --publishable (exit {rc})")
+    if not good:
+        FAILED.append("picked publishable")
+        print(out)
+    # A pick that doesn't say where it came from fails.
+    r.write("lib/c.txt", "c twin\n")
+    plain = r.commit_all("twin edit, not a pick")
+    r.ledger_extra = [f"main-ahead: 7 {head[:9]} picked in {pick[:9]},{plain[:9]}"]
+    r.write_ledger()
+    r.commit_all("ledger: a wrong pick")
+    expect("picked: a commit that is no pick of the head fails", r, False, "doesn't say it was picked from a commit of")
+    r.ledger_extra = [f"main-ahead: 7 {head[:9]} picked in {pick[:9]}"]
+    r.write_ledger()
+    r.commit_all("ledger: the pick alone")
+    # A merge that drops the picked line fails like one that drops a merged head's line.
+    branch_from(r, "drop", "twin")
+    r.ledger_extra = []
+    r.write_ledger()
+    r.commit_all("ledger without PR 7")
+    r.git("checkout", "-q", "twin")
+    r.write("lib/b.txt", "b twin\n")
+    r.commit_all("twin edit")
+    r.merge("drop")
+    expect("picked: a merge that drops the picked line fails", r, False, f"lacks 'main-ahead: 7 {head[:9]}")
+
+
 def test_shallow(tmp: Path) -> None:
     r = Repo(tmp / "full")
     branch_from(r, "x", "twin")
@@ -442,7 +483,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="twin-merges-test-") as d:
         tmp = Path(d)
         for t in (test_clean, test_overwrite, test_conflict_and_note, test_merge_only_edit, test_criss_cross,
-                  test_t1_rebase, test_shallow, test_dropped_second_parent, test_main_ahead_dropped,
+                  test_t1_rebase, test_main_ahead_picked, test_shallow, test_dropped_second_parent, test_main_ahead_dropped,
                   test_main_ahead_dropped_stale_branch, test_main_ahead_dropped_landed, test_main_ahead_dropped_rebased,
                   test_main_ahead_landed_rebased_share, test_main_ahead_dropped_cache):
             t(tmp)
