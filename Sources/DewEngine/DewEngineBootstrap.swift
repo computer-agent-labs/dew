@@ -186,6 +186,9 @@ public enum DewEngineBootstrap {
   /// Tests: a switch on the browser process's Chromium command line (nil: absent, "": no value).
   @MainActor public static func chromiumSwitch(_ name: String) -> String? { DewEngineCore.chromiumSwitchValue(name) }
 
+  /// Tests: CEF's own --disable-features as CEF wrote it, before Dew merged its list in.
+  @MainActor public static var cefOwnDisabledFeatures: String { DewEngineCore.cefOwnDisabledFeatures() }
+
   /// Message pump statistics (cumulative; see `-[DewEngineCore pumpStats]`) for perf runs. `recentMaxMs` covers the time since
   /// the previous read, so one reader at a time.
   @MainActor public static func pumpStats(_ engine: any BrowserEngine) -> [String: Any] {
