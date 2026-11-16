@@ -58,6 +58,75 @@ final class LastAccessedHistoryTests: XCTestCase {
     }
   }
 
+  /// ⌥[ back, then ⌘T and Esc: the blank New Page isn't a page used, so the walk goes on and ⌥] comes forward again
+  /// (it settled the walk as it was shown, and the pages walked back over were gone from the history).
+  func testANewPageGivenUpDuringAWalkLeavesTheWalkAsItWas() {
+    back(); back()
+    XCTAssertTrue(active === d)
+    let fresh = actions.newPage(openCommandBar: false)!
+    XCTAssertTrue(active === fresh)
+    XCTAssertEqual(c.lastAccessed, stamps[c.id], "showing the New Page drops nothing")
+    XCTAssertEqual(e.lastAccessed, stamps[e.id])
+    actions.discardNewPage(fresh)
+    refresh()
+    XCTAssertTrue(active === d, "back on the page the walk had reached")
+    for tab in [a, b, c, d, e] { XCTAssertEqual(tab!.lastAccessed, stamps[tab!.id], "the history is as it was") }
+    forward()
+    XCTAssertTrue(active === c, "⌥] goes forward again")
+    forward()
+    XCTAssertTrue(active === e)
+  }
+
+  /// The New Page used instead (its first address): that settles the walk, as using any page does.
+  func testANewPageThatGetsAnAddressDuringAWalkSettlesIt() {
+    back(); back()
+    XCTAssertTrue(active === d)
+    let fresh = actions.newPage(openCommandBar: false)!
+    runtime.navigate(fresh, to: URL(string: "https://new.test/")!)
+    refresh()
+    XCTAssertNil(c.lastAccessed, "walked back over: gone from the history once the New Page is used")
+    XCTAssertNil(e.lastAccessed)
+    XCTAssertEqual(d.lastAccessed, stamps[d.id])
+    XCTAssertGreaterThan(fresh.lastAccessed!, d.lastAccessed!, "the page used is the newest")
+    back()
+    XCTAssertTrue(active === d)
+  }
+
+  /// ⌥[ and ⌥] on the blank New Page itself, during the walk: it stands just after the page the walk had reached.
+  func testTheWalkGoesOnFromABlankNewPage() {
+    back(); back()
+    XCTAssertTrue(active === d)
+    _ = actions.newPage(openCommandBar: false)
+    back()
+    XCTAssertTrue(active === d, "⌥[: back to the page the walk had reached, not to the newest page")
+    XCTAssertEqual(d.lastAccessed, stamps[d.id])
+    XCTAssertEqual(e.lastAccessed, stamps[e.id], "nothing walked back over is dropped")
+    _ = actions.newPage(openCommandBar: false)
+    forward()
+    XCTAssertTrue(active === c, "⌥]: forward from the page the walk had reached")
+    XCTAssertTrue(w2.primaryTab === d, "the New Page left behind is gone, back to its page")
+    for tab in [a, b, c, d, e] { XCTAssertEqual(tab!.lastAccessed, stamps[tab!.id]) }
+  }
+
+  /// With no walk going on, a New Page that gets its address keeps the stamp it got when it was shown.
+  func testANewPageThatGetsAnAddressWithoutAWalkKeepsItsStamp() {
+    let fresh = actions.newPage(openCommandBar: false)!
+    let shown = Date(timeIntervalSinceNow: -5)
+    fresh.lastAccessed = shown
+    runtime.navigate(fresh, to: URL(string: "https://new.test/")!)
+    XCTAssertEqual(fresh.lastAccessed, shown)
+  }
+
+  /// With no walk going on, ⌘T and Esc are as before: back on the page, which is the newest of the history.
+  func testANewPageGivenUpWithoutAWalkLeavesThePageTheNewest() {
+    let fresh = actions.newPage(openCommandBar: false)!
+    actions.discardNewPage(fresh)
+    refresh()
+    XCTAssertTrue(active === e)
+    back()
+    XCTAssertTrue(active === c)
+  }
+
   func testUsingAnotherPageSettlesTheWalkAndDropsThePagesWalkedBackOver() {
     back(); back()
     XCTAssertTrue(active === d)
