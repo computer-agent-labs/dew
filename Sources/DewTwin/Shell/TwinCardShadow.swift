@@ -135,6 +135,8 @@ final class TwinCardShadow: NSView {
     }
     guard overlaps else {
       settleGeneration &+= 1
+      settleTask?.cancel()
+      settleTask = nil
       maskPathCurrent = false
       if layer.mask != nil { layer.mask = nil }
       return
@@ -157,13 +159,18 @@ final class TwinCardShadow: NSView {
   }
 
   /// Bakes the cut once the cards have stood still for `settleQuiet` after their last motion (a later change starts over).
+  private var settleTask: Task<Void, Never>?
+
   private func scheduleSettle() {
     settleGeneration &+= 1
     let generation = settleGeneration
     let wait = max(0, motionEnds - CACurrentMediaTime()) + Self.settleQuiet
-    Task { @MainActor [weak self] in
+    // One sleeper at a time: a split drag changes the cards every frame.
+    settleTask?.cancel()
+    settleTask = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(wait))
-      guard let self, self.settleGeneration == generation else { return }
+      guard !Task.isCancelled, let self, self.settleGeneration == generation else { return }
+      self.settleTask = nil
       self.settle()
     }
   }
@@ -257,7 +264,7 @@ final class TwinCardShadow: NSView {
         context.translateBy(x: -frame.minX, y: -frame.minY)
         context.setFillColor(CGColor(gray: 0, alpha: 1))
         for item in near { context.addPath(item.path) }
-        context.fillPath()
+        context.fillPath(using: .evenOdd)  // as the live mask's even-odd cut
         return true
       }
       guard drawn else { return nil }
