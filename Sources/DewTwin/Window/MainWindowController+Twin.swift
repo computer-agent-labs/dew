@@ -17,6 +17,10 @@ extension MainWindowController {
     return root
   }
 
+  /// None: the twin's toast layer is in its root (`TwinRootView.toastLayer`, an AppKit view whose layout never lays out
+  /// the root; today's frame-view layer is for SwiftUI's sake, see TwinRootView's toast note).
+  static func makeToastLayer(above root: NSView, app: AppState) -> ToastHostingView? { nil }
+
   /// Runs `body` with the shell's animations off (a live resize follows the window's edge instead of a spring).
   func withoutShellAnimation(_ body: () -> Void) {
     TwinMotion.withoutAnimations(body)

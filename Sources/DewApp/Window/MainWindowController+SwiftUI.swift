@@ -20,6 +20,12 @@ extension MainWindowController {
     return hosting
   }
 
+  /// The toast stack's own layer, beside the root in the window's frame view, made here, outside any SwiftUI update
+  /// (`ToastLayer`); nil with `DEW_TOASTS_IN_ROOT=1`.
+  static func makeToastLayer(above root: NSView, app: AppState) -> ToastHostingView? {
+    ToastLayer.install(above: root, app: app)
+  }
+
   /// Runs `body` with the shell's animations off (a live resize follows the window's edge instead of a spring).
   func withoutShellAnimation(_ body: () -> Void) {
     var transaction = Transaction()

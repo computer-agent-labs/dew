@@ -1643,7 +1643,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     SidebarCellCounters.hoverWindowQueries += 1
     guard NSWindow.windowNumber(at: window.convertPoint(toScreen: point), belowWindowWithWindowNumber: 0) == window.windowNumber,
           let content = window.contentView else { return false }
-    return content.hitTest(content.superview?.convert(point, from: nil) ?? point)?.isDescendant(of: table) == true
+    // From the frame view, as a click goes: the toast layer sits beside the content view there (`ToastLayer`).
+    return (content.superview ?? content).hitTest(point)?.isDescendant(of: table) == true
   }
 
   /// A full sample once pointer moves have reused the cover check for 0.1 s: a window or a panel that came over the row
