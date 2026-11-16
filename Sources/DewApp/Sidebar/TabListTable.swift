@@ -562,10 +562,16 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private func finishSwitchScroll() {
     guard pendingSwitchScroll else { return }
     pendingSwitchScroll = false
+    let held = tables.compactMap { $0 as? TabListNSTableView }.filter(\.holdsContent)
+    // Kept views still have their old rows' heights at their new places: the list scrolls by the new ones.
+    for table in held where keptRowViews.contains(ObjectIdentifier(table)) {
+      Self.withoutAnimation { table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<table.numberOfRows)) }
+    }
     if container?.window != nil {
       scrollToActive()
     }
-    for table in tables.compactMap({ $0 as? TabListNSTableView }) where table.holdsContent {
+    for table in held {
+      placeKeptRowViews(in: table)
       table.holdsContent = false
       table.prepareContent(in: table.visibleRect)
     }
@@ -937,14 +943,14 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     return true
   }
 
-  /// Another workspace's rows (a switch): the row views the tables have keep their places and are given the new rows
-  /// there, and only the rows past the shorter list's end come or go. Removing every row and inserting the new ones sent
-  /// each cell through the reuse queue: out of the window and back in, and a row's hosting view joining the window, with
-  /// an assistive app on (Raycast, a password manager, a window manager), asks SwiftUI for its accessibility focus, which
-  /// draws the row there and then (3-14, a real profile: 72 % of the rows' ~28 ms there). The rows in view where the list
-  /// ends up keep their views; the others are made or reused as the list's layout pass prepares them
-  /// (`finishSwitchScroll`), as before. `DEW_SWITCH_ROWS_REATTACH=1` (or an earlier one): every row goes
-  /// and comes, as before.
+  /// Another workspace's rows (a switch): the row views the tables have stay in the window and show the new workspace's
+  /// rows where the list ends up. Removing every row and inserting the new ones sent each cell through the reuse queue:
+  /// out of the window and back in, and with an assistive app on (Raycast, a password manager, a window manager) those
+  /// joins took 72 % of the rows' ~28 ms (3-14, a real profile).
+  /// A table held for the list's layout pass (`setWorkspace`) keeps its views, first one at row 0, and only gets the
+  /// new row count here; once the list has scrolled to where it ends up, the views move to the rows in view and are
+  /// given them there (`placeKeptRowViews`), each once. A table not held gives them their rows at their places now.
+  /// `DEW_SWITCH_ROWS_REATTACH=1` (or an earlier one): every row goes and comes, as before.
   private func giveRowsInPlace(_ newRows: [SidebarRow]) {
     guard let table, let sideTable else { rows = newRows; return }
     // A page's rename still open ends on the page it was for, as when its cell left the window (`resignRename` keeps
@@ -958,35 +964,77 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     lastSlides = [:]
     for (part, after) in [(table, newStart), (sideTable, newRows.count - newStart)] {
       let before = part.numberOfRows
-      let kept = min(before, after)
-      NSAnimationContext.runAnimationGroup { ctx in
-        ctx.duration = 0
-        ctx.allowsImplicitAnimation = false
-        part.beginUpdates()
-        if before > after { part.removeRows(at: IndexSet(integersIn: after..<before), withAnimation: []) }
-        if after > before { part.insertRows(at: IndexSet(integersIn: before..<after), withAnimation: []) }
-        part.endUpdates()
+      let held = (part as? TabListNSTableView)?.holdsContent == true
+      // (A row view just removed can still be listed, at -1.)
+      var first = before
+      if held { part.enumerateAvailableRowViews { _, i in if i >= 0 { first = min(first, i) } } }
+      let top = held && first < before ? first : 0
+      Self.withoutAnimation {
+        if top > 0 { part.removeRows(at: IndexSet(integersIn: 0..<top), withAnimation: []) }
+        let now = before - top
+        if now > after { part.removeRows(at: IndexSet(integersIn: after..<now), withAnimation: []) }
+        if now < after { part.insertRows(at: IndexSet(integersIn: now..<after), withAnimation: []) }
       }
-      guard kept > 0 else { continue }
-      let partRows = part === table ? Array(rows[..<sideStart]) : Array(rows[sideStart...])
-      var given = 0
-      part.enumerateAvailableRowViews { rowView, i in
-        // (A row view just removed past the end can still be listed, at -1.)
-        guard i >= 0, i < kept, rowView.numberOfColumns > 0, let cell = rowView.view(atColumn: 0) as? HostingCellView else { return }
-        // A slide or fade of the row it showed doesn't carry over (as a recycled row view, `didRemove`).
-        if let layer = rowView.layer {
-          for key in layer.animationKeys() ?? [] where key.hasPrefix("dew.") { layer.removeAnimation(forKey: key) }
+      if held {
+        keptRowViews.insert(ObjectIdentifier(part))
+        continue
+      }
+      giveKeptRowViews(in: part, upTo: min(before, after))
+    }
+  }
+
+  /// Tables whose views a switch kept, to be placed and given their rows in the list's layout pass.
+  private var keptRowViews: Set<ObjectIdentifier> = []
+
+  /// A held table's kept views (`giveRowsInPlace`) move to the rows in view where the list has scrolled to, and are
+  /// given them there; the rest of the rows in view are made or reused as the table prepares them.
+  private func placeKeptRowViews(in part: NSTableView) {
+    guard keptRowViews.remove(ObjectIdentifier(part)) != nil else { return }
+    let count = part.numberOfRows
+    guard count > 0, let clip = part.enclosingScrollView?.contentView else { return }
+    let target = part.rows(in: clip.documentVisibleRect)
+    var first = Int.max
+    part.enumerateAvailableRowViews { _, i in if i >= 0 { first = min(first, i) } }
+    if first != .max, target.length > 0, target.location != first {
+      let shift = target.location - first
+      Self.withoutAnimation {
+        if shift > 0 {
+          part.insertRows(at: IndexSet(integersIn: 0..<shift), withAnimation: [])
+          part.removeRows(at: IndexSet(integersIn: count..<(count + shift)), withAnimation: [])
+        } else {
+          part.removeRows(at: IndexSet(integersIn: 0..<(-shift)), withAnimation: [])
+          part.insertRows(at: IndexSet(integersIn: (count + shift)..<count), withAnimation: [])
         }
-        configure(cell, for: partRows[i], atTop: isListTop(i, in: part))
-        given += 1
       }
-      SidebarCellCounters.switchRowsGivenInPlace += given
-      // The kept places' heights are the new rows' (a title, a line, a folder's card).
-      NSAnimationContext.runAnimationGroup { ctx in
-        ctx.duration = 0
-        ctx.allowsImplicitAnimation = false
-        part.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<kept))
+    }
+    giveKeptRowViews(in: part, upTo: count)
+  }
+
+  /// The row views `part` has below `limit` are given the rows of their places (and their heights noted).
+  private func giveKeptRowViews(in part: NSTableView, upTo limit: Int) {
+    guard limit > 0 else { return }
+    let partRows = part === table ? Array(rows[..<sideStart]) : Array(rows[sideStart...])
+    var given = 0
+    part.enumerateAvailableRowViews { rowView, i in
+      guard i >= 0, i < limit, i < partRows.count, rowView.numberOfColumns > 0,
+            let cell = rowView.view(atColumn: 0) as? HostingCellView else { return }
+      // A slide or fade of the row it showed doesn't carry over (as a recycled row view, `didRemove`).
+      if let layer = rowView.layer {
+        for key in layer.animationKeys() ?? [] where key.hasPrefix("dew.") { layer.removeAnimation(forKey: key) }
       }
+      configure(cell, for: partRows[i], atTop: isListTop(i, in: part))
+      given += 1
+    }
+    SidebarCellCounters.switchRowsGivenInPlace += given
+    // The places' heights are the new rows' (a title, a line, a folder's card).
+    Self.withoutAnimation { part.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<min(limit, part.numberOfRows))) }
+  }
+
+  private static func withoutAnimation(_ body: () -> Void) {
+    NSAnimationContext.runAnimationGroup { ctx in
+      ctx.duration = 0
+      ctx.allowsImplicitAnimation = false
+      body()
     }
   }
 
