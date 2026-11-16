@@ -51,6 +51,7 @@ struct CommandCheatSheetView: View {
       HStack(spacing: 5) {
         CheatSheetToggle(title: "Expert Mode", tint: theme.accent,
                          isOn: Binding(get: { env.settings.settings.expertMode }, set: { env.settings.settings.expertMode = $0 }))
+          .uiAnchor("settings.expert-mode")
         CheatSheetToggle(title: "Side Page", tint: .accentSide, isOn: $includeSplitScreen)
       }
       .padding(.bottom, 10)
