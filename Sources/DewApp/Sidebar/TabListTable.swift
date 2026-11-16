@@ -2089,8 +2089,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   }
 
   /// The window's current workspace changed (`TabListTable.updateNSView`, after the list took its workspace): the cells
-  /// in the tables take it, before the frame; a cell waiting for reuse, which shows nothing, takes it when it's given a
-  /// row again (`configure`). A switch's new rows have it already, so on a switch this writes nothing (with
+  /// in the tables take it, before the frame; a cell waiting for reuse, which shows nothing, gets a new one when it's
+  /// given a row again and it differs (`HostingCellView.current(for:)`). A switch's new rows have it already, so on a switch this writes nothing (with
   /// `SidebarSwitchFixes.reusesCells`, the default).
   func rowsTakeCurrentWorkspace(_ current: Workspace?) {
     guard !SidebarDragFixes.rowsAfterSwitchOld else { return }
@@ -2296,8 +2296,8 @@ enum SidebarDragFixes {
 /// or not). Read from the window, every page row the list holds drew again on each switch: the ones in view, which are
 /// given the new workspace's rows anyway, and the cells waiting for reuse, which show nothing and still held the
 /// workspaces shown before (measured: 11 to 13 such rows after each ⌘↓, drawn again after the switch's first
-/// frame, 4.6 ms of the main thread in Debug before the next one). A cell takes it when it's given a row
-/// (`TabListController.configure`) and, while in a table, when it changes (`rowsTakeCurrentWorkspace`).
+/// frame, 4.6 ms of the main thread in Debug before the next one). A cell given a row gets a new one when it differs
+/// (`HostingCellView.current(for:)`) and, while in a table, takes it when it changes (`rowsTakeCurrentWorkspace`).
 @MainActor @Observable
 final class RowCellCurrentWorkspace {
   /// The current workspace's id (nil: none).
