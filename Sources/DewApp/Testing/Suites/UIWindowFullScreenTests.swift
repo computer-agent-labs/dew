@@ -638,7 +638,15 @@ extension UISuites {
       let screen = try ctx.unwrap(window.screen, "\(name): the window's screen")
       await E2EInput.hover(to: window.convertPoint(fromScreen: NSPoint(x: screen.frame.midX, y: screen.frame.maxY - 1)), in: window)
       await ctx.sleep(1.5)
-      ctx.captureScreen(screen, "\(name)-full-screen-title-bar")
+      // Own-window captures only (`WindowServerCapture.windowImage`): a whole-screen shot raises macOS 27's Screen
+      // Recording "bypass the private window picker" prompt, which only a person can answer, and seals the run INVALID.
+      // In full screen the window covers the screen; the title bar macOS reveals there is a window of ours of its own.
+      ctx.capture(window, "\(name)-full-screen")
+      if let titleBarWindow = zoom.window, titleBarWindow !== window {
+        ctx.capture(titleBarWindow, "\(name)-full-screen-title-bar")
+      } else {
+        ctx.log("\(name): the title bar is in the window itself, captured with it")
+      }
       await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: window)
     }
 
