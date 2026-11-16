@@ -48,7 +48,7 @@ extension UISuites {
       system.env.setMappingMode(.modern)
       _ = try await ctx.js(b, "(window.__downs = 0, document.addEventListener('mousedown', () => { window.__downs++ }, true), true)")
 
-      @MainActor func counts() -> (layouts: Int, layer: Int) { (SidebarCellCounters.rootLayouts, CommandLayerHostingView.layouts) }
+      @MainActor func counts() -> (layouts: Int, layer: Int) { (SidebarCellCounters.rootLayouts, CommandModalHostingView.layouts) }
       @MainActor @discardableResult
       func report(_ step: String, since start: (layouts: Int, layer: Int), per: Int = 1) -> (layouts: Int, layer: Int) {
         let now = counts()
