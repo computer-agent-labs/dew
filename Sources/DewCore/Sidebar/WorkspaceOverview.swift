@@ -74,6 +74,13 @@ public enum WorkspaceOverview {
     workspaces(in: library).compactMap { card(for: $0, current: current, query: query) }
   }
 
+  /// `workspace`'s card without its rows: its name, how many pages, whether they're kept back. What a card in view shows
+  /// before its pages are drawn (building every card's rows is what made the sheet slow to open on a big profile).
+  public static func header(for workspace: Workspace, current: Workspace?) -> Card {
+    Card(workspace: workspace, isCurrent: workspace === current, hidesPages: hidesPages(of: workspace, current: current),
+         pageCount: workspace.tabs.filter(lists).count, rows: [])
+  }
+
   /// How many cards `card(for:)` has built since launch (the Workspaces sheet's speed test reads it).
   public static var cardsBuilt = 0
 
@@ -208,7 +215,12 @@ public enum WorkspaceOverview {
   /// The workspaces a page's menu offers ("Move to"), for a normal or an incognito page, in the sidebar's order: the
   /// ones with a card that `verdict` allows for such a page (its own is left out where the menu is built).
   public static func moveTargets(in library: BrowserLibrary, incognito: Bool) -> [Workspace] {
-    workspaces(in: library).filter { $0.isPrivate == incognito && !$0.isSpecial }
+    moveTargets(among: workspaces(in: library), incognito: incognito)
+  }
+
+  /// `moveTargets(in:incognito:)` from the cards' workspaces already listed (`workspaces(in:)`).
+  public static func moveTargets(among workspaces: [Workspace], incognito: Bool) -> [Workspace] {
+    workspaces.filter { $0.isPrivate == incognito && !$0.isSharedWithMe }
   }
 
   /// The pages a move of `tab` takes: itself and its open subpages in the same part of the list (`BrowserActions.moveTab`
@@ -218,6 +230,69 @@ public enum WorkspaceOverview {
     guard let workspace = tab.workspace else { return [tab] + subpages }
     let order = Dictionary(workspace.tabs.enumerated().map { (ObjectIdentifier($0.element), $0.offset) }, uniquingKeysWith: { a, _ in a })
     return [tab] + subpages.sorted { (order[ObjectIdentifier($0)] ?? 0) < (order[ObjectIdentifier($1)] ?? 0) }
+  }
+
+  // MARK: The strip's opening
+
+  /// Where the sheet's strip opens: scrolled to `offset` (its content's x at the strip's left edge) so the card at
+  /// `current` is centred, clamped at both ends as a scroll view clamps; and the cards it shows there, by index.
+  public struct StripOpening: Equatable, Sendable {
+    public var offset: CGFloat
+    public var inView: [Int]
+    /// The scrollable room (content less strip); 0 when everything fits.
+    public var room: CGFloat
+    /// `offset` as a fraction of `room` (0 when there's none): the x of a unit point the strip opens anchored at.
+    public var anchorX: CGFloat { room > 0 ? offset / room : 0 }
+  }
+
+  /// `count` cards of `cardWidth`, `spacing` apart, `inset` inside the strip's content at each end, in a strip
+  /// `stripWidth` wide, opening on the card at `current`.
+  public static func stripOpening(count: Int, current: Int, stripWidth: CGFloat, inset: CGFloat, cardWidth: CGFloat,
+                                  spacing: CGFloat) -> StripOpening {
+    guard count > 0, stripWidth > 0 else { return StripOpening(offset: 0, inView: [], room: 0) }
+    let pitch = cardWidth + spacing
+    let content = inset * 2 + CGFloat(count) * cardWidth + CGFloat(count - 1) * spacing
+    let room = max(0, content - stripWidth)
+    let index = min(max(current, 0), count - 1)
+    let centre = inset + CGFloat(index) * pitch + cardWidth / 2
+    let offset = min(max(0, centre - stripWidth / 2), room)
+    return StripOpening(offset: offset, inView: inView(count: count, offset: offset, stripWidth: stripWidth, inset: inset,
+                                                       cardWidth: cardWidth, spacing: spacing), room: room)
+  }
+
+  /// The cards (by index) a strip scrolled to `offset` shows, any part of them.
+  public static func inView(count: Int, offset: CGFloat, stripWidth: CGFloat, inset: CGFloat, cardWidth: CGFloat,
+                            spacing: CGFloat) -> [Int] {
+    guard count > 0, stripWidth > 0 else { return [] }
+    let pitch = cardWidth + spacing
+    return (0..<count).filter { i in
+      let x = inset + CGFloat(i) * pitch - offset
+      return x + cardWidth > 0 && x < stripWidth
+    }
+  }
+
+  /// The cards the sheet wants drawn while its strip moves: the ones in view, the two after
+  /// them in the direction of travel (`towardEnd`: toward the strip's end) and the one before them on the other side.
+  public struct StripDemand: Equatable, Sendable {
+    public var inView: [Int]
+    public var ahead: [Int]
+    public var behind: [Int]
+    public init(inView: [Int], ahead: [Int], behind: [Int]) {
+      self.inView = inView
+      self.ahead = ahead
+      self.behind = behind
+    }
+  }
+
+  public static func stripDemand(count: Int, offset: CGFloat, stripWidth: CGFloat, inset: CGFloat, cardWidth: CGFloat,
+                                 spacing: CGFloat, towardEnd: Bool) -> StripDemand {
+    let shown = inView(count: count, offset: offset, stripWidth: stripWidth, inset: inset, cardWidth: cardWidth, spacing: spacing)
+    guard let first = shown.first, let last = shown.last else { return StripDemand(inView: [], ahead: [], behind: []) }
+    let after = [last + 1, last + 2].filter { $0 < count }
+    let before = [first - 1, first - 2].filter { $0 >= 0 }
+    return towardEnd
+      ? StripDemand(inView: shown, ahead: after, behind: Array(before.prefix(1)))
+      : StripDemand(inView: shown, ahead: before, behind: Array(after.prefix(1)))
   }
 
   // MARK: The drag, in the sheet

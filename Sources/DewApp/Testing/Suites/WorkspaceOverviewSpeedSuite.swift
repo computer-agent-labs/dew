@@ -118,11 +118,17 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
 
         // Each card's first page row (or nil: its pages kept back, or none), to see on the view when its pages show.
         var firstRow: [UUID: String] = [:]
+        var firstPages: Set<UUID> = []
         for workspace in strip {
           if let page = WorkspaceOverview.card(for: workspace, current: workspace)?.pages.first {
             firstRow[workspace.id] = "workspaceOverview.page.\(page.id.uuidString)"
+            firstPages.insert(page.id)
           }
         }
+        // Only the rows read here carry a probe view, as the shipped app has none.
+        WorkspaceOverviewPageRow.probedPages = firstPages
+        defer { WorkspaceOverviewPageRow.probedPages = nil }
+        ctx.metric("wso.probed_rows", Double(firstPages.count), unit: "count")
         let privateCards = Set(strip.filter(\.isPrivate).map(\.id))
         @MainActor func showsRows(_ id: UUID, _ state: WorkspaceOverviewState) -> Bool {
           // A card that keeps its pages back (or has none) shows its placeholder: drawn when its rows would be.
@@ -329,6 +335,12 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
           var hoverChanges = 0
           var onScreen: (share: Double, longestGap: Double, valid: Bool)?
           var paceOK = true
+          /// The longest frame: when it ended (ms after the motion's first event), and the card fills and pointer-hold
+          /// changes the state traced inside it.
+          var longestAt: Double = 0
+          var longestFills = 0
+          var longestHolds = 0
+          var fills = 0
         }
         /// Follows the cards entering the view during a motion: when each enters, when its first row shows on the view.
         @MainActor final class Watch {
@@ -357,6 +369,7 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
           }
           let sampler = E2EScreenSampler(window: w, rect: band, thumbnails: true)
           timer.start(on: content, capacity: 4096)
+          WorkspaceOverviewState.trace = []
           let built = WorkspaceOverview.cardsBuilt, bodies = WorkspaceOverviewCardView.bodies, hovers = state.hoverChanges
           let startOffset = position()
           let duration = abs(distance) / pace
@@ -377,6 +390,17 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
           let samples = sampler?.stop() ?? []
           noteInterval(samples)
           motion.frames = timer.intervals(from: from, to: to)
+          let trace = WorkspaceOverviewState.trace ?? []
+          WorkspaceOverviewState.trace = nil
+          motion.fills = trace.filter { $0.event == "fill" }.count
+          if let longest = timer.endTimes.indices.filter({ timer.endTimes[$0] > from && timer.endTimes[$0] <= to })
+            .max(by: { timer.intervalsMs[$0] < timer.intervalsMs[$1] }) {
+            let end = timer.endTimes[longest], start = end - timer.intervalsMs[longest] / 1000
+            let inside = trace.filter { $0.at >= start && $0.at < end }
+            motion.longestAt = (end - from) * 1000
+            motion.longestFills = inside.filter { $0.event == "fill" }.count
+            motion.longestHolds = inside.filter { $0.event != "fill" }.count
+          }
           motion.emptyMs = watch.emptyMs
           motion.seenEmpty = watch.seenEmpty + watch.entered.keys.filter { !watch.shown.contains($0) }.count
           motion.built = WorkspaceOverview.cardsBuilt - built
@@ -411,6 +435,10 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
           ctx.metric("\(name).cards_built", samples: motions.map { Double($0.built) }, unit: "count")
           ctx.metric("\(name).card_bodies", samples: motions.map { Double($0.bodies) }, unit: "count")
           ctx.metric("\(name).hover_changes", samples: motions.map { Double($0.hoverChanges) }, unit: "count")
+          ctx.metric("\(name).fills", samples: motions.map { Double($0.fills) }, unit: "count")
+          ctx.metric("\(name).longest_frame_at_ms", samples: motions.map(\.longestAt))
+          ctx.metric("\(name).longest_frame_fills", samples: motions.map { Double($0.longestFills) }, unit: "count")
+          ctx.metric("\(name).longest_frame_holds", samples: motions.map { Double($0.longestHolds) }, unit: "count")
           let valid = motions.compactMap { $0.onScreen }.filter { $0.valid }
           if valid.isEmpty {
             ctx.log("\(name): on-screen frames below the rig's floor (captures not twice as frequent as the refresh)")
