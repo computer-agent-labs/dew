@@ -431,6 +431,86 @@ final class MaxGlassAerialTests: XCTestCase {
                                                .allowClipping: NSNumber(value: false), .fillColor: p3Green])
     guard let around = placement.surround else { return XCTFail("Fit with no clipping keeps its surround") }
     XCTAssertLessThan(around[0], -0.01, "red past 0: P3 green outside sRGB, kept")
+    // As drawn: filled as `layOut` fills a Display P3 screen's canvas, it's P3 green, not the clamped sRGB
+    // green (about 117, 251, 75 in P3).
+    let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
+    let pixel = drawn(MaxGlassWallpaper.surroundColour(around, in: p3), in: p3)
+    XCTAssertLessThanOrEqual(pixel[0], 2, "red ≈ 0: \(pixel)")
+    XCTAssertGreaterThanOrEqual(pixel[1], 253, "green ≈ 1: \(pixel)")
+    XCTAssertLessThanOrEqual(pixel[2], 2, "blue ≈ 0: \(pixel)")
+    // No surround: black.
+    XCTAssertEqual(drawn(MaxGlassWallpaper.surroundColour(nil, in: p3), in: p3), [0, 0, 0, 255])
+  }
+
+  /// `colour` filled into a 1×1 8-bit canvas in `space`, as `MaxGlassWallpaper.layOut` fills the screen's canvas: RGBA.
+  private func drawn(_ colour: CGColor, in space: CGColorSpace) -> [UInt8] {
+    guard let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+          let image = { ctx.setFillColor(colour); ctx.fill(CGRect(x: 0, y: 0, width: 1, height: 1)); return ctx.makeImage() }(),
+          let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return [] }
+    return (0..<4).map { bytes[$0] }
+  }
+
+  /// A picture being drawn stands in with the frame's own fill, opaque, in the window's look: the frame's glass
+  /// composites that fill (65 % light, 85 % dark) over it, so the window shows exactly its solid frame, never AppKit's
+  /// window grey under a coloured frame. A gradient frame stands in with its stops' mean.
+  @MainActor func testTheStandInIsTheFramesOwnFillOpaque() {
+    let lightFrame = NSColor(srgbRed: 0.95, green: 0.80, blue: 0.70, alpha: 1)
+    let darkFrame = NSColor(srgbRed: 0.10, green: 0.15, blue: 0.30, alpha: 1)
+    let frame = NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? darkFrame : lightFrame }
+    let fill = MaxGlassWallpaper.FrameFill(background: frame, gradient: nil)
+    func standIn(_ name: NSAppearance.Name, _ fill: MaxGlassWallpaper.FrameFill) -> [CGFloat] {
+      var colour: CGColor?
+      NSAppearance(named: name)!.performAsCurrentDrawingAppearance { colour = MaxGlassWallpaper.standInFill(fill) }
+      let srgb = CGColorSpace(name: CGColorSpace.extendedSRGB)!
+      return colour?.converted(to: srgb, intent: .defaultIntent, options: nil)?.components ?? []
+    }
+    for (name, want, dark) in [(NSAppearance.Name.aqua, lightFrame, false), (.darkAqua, darkFrame, true)] {
+      let got = standIn(name, fill)
+      XCTAssertEqual(got.count, 4)
+      XCTAssertEqual(got[3], 1, "drawn opaque")
+      XCTAssertEqual(Double(got[0]), Double(want.redComponent), accuracy: 0.002)
+      XCTAssertEqual(Double(got[1]), Double(want.greenComponent), accuracy: 0.002)
+      XCTAssertEqual(Double(got[2]), Double(want.blueComponent), accuracy: 0.002)
+      // The frame's fill over it, at the glass's opacity for that look: the solid frame colour, unchanged.
+      let a = Palette.glassFillOpacity(dark: dark)
+      XCTAssertEqual(a * Double(want.redComponent) + (1 - a) * Double(got[0]), Double(want.redComponent), accuracy: 0.002)
+      let grey = NSColor.windowBackgroundColor
+      var greyRed: CGFloat = -1
+      NSAppearance(named: name)!.performAsCurrentDrawingAppearance { greyRed = grey.usingColorSpace(.extendedSRGB)?.redComponent ?? -1 }
+      XCTAssertNotEqual(Double(got[0]), Double(greyRed), accuracy: 0.01, "not AppKit's window grey")
+    }
+    // A Custom theme's gradient: the mean of its stops, opaque.
+    let top = NSColor(srgbRed: 0.2, green: 0.4, blue: 0.6, alpha: 1), bottom = NSColor(srgbRed: 0.6, green: 0.2, blue: 0.0, alpha: 1)
+    let gradient = standIn(.aqua, MaxGlassWallpaper.FrameFill(background: frame, gradient: [top, bottom]))
+    XCTAssertEqual(Double(gradient[0]), 0.4, accuracy: 0.002)
+    XCTAssertEqual(Double(gradient[1]), 0.3, accuracy: 0.002)
+    XCTAssertEqual(Double(gradient[2]), 0.3, accuracy: 0.002)
+    XCTAssertEqual(gradient[3], 1)
+  }
+
+  /// The desktop's other look is glazed ahead in the glass look the window will really show after the Mac flips:
+  /// the theme's own when it's fixed (Light, Dark, a page's colour in Magic), the Mac's new one only when the theme
+  /// follows the Mac.
+  func testTheOtherLookIsGlazedInTheThemesLookNotTheMacs() {
+    // A fixed Light theme on a light Mac: the window stays light after the Mac goes dark.
+    XCTAssertFalse(MaxGlassWallpaper.lookAfterFlip(dark: false, macDark: false, followsMac: false))
+    // A fixed Dark theme on a light Mac: stays dark.
+    XCTAssertTrue(MaxGlassWallpaper.lookAfterFlip(dark: true, macDark: false, followsMac: false))
+    // Following the Mac: the Mac's new look.
+    XCTAssertTrue(MaxGlassWallpaper.lookAfterFlip(dark: false, macDark: false, followsMac: true))
+    XCTAssertFalse(MaxGlassWallpaper.lookAfterFlip(dark: true, macDark: true, followsMac: true))
+    // Not known yet: guessed from the window's look matching the Mac's.
+    XCTAssertTrue(MaxGlassWallpaper.lookAfterFlip(dark: false, macDark: false, followsMac: nil))
+    XCTAssertTrue(MaxGlassWallpaper.lookAfterFlip(dark: true, macDark: false, followsMac: nil))
+  }
+
+  /// The pictures kept scale with the screens: one screen's window can want 12 at once, so two screens'
+  /// pictures glazed ahead don't push each other out.
+  func testThePictureBookCapScalesWithScreens() {
+    XCTAssertEqual(MaxGlassWallpaper.cap(screens: 1), 16)
+    XCTAssertEqual(MaxGlassWallpaper.cap(screens: 2), 24)
+    XCTAssertEqual(MaxGlassWallpaper.cap(screens: 3), 36)
   }
 
   /// A Space not showing lays a picture out by its own placement: as seen there, Fill when its entry sets no options
