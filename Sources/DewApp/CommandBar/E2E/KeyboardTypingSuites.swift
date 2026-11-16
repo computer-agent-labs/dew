@@ -12,6 +12,29 @@ import DewCore
 /// same events go straight to the main window while it reports itself key, so Chromium re-dispatches exactly as it
 /// does in the foreground; the log says which path ran.
 extension CommandTrackSuites {
+  /// What the app recorded of a command bar opening's first Core Animation commit (each renderer's
+  /// `commandBarFirstCommit(session:)`: KeyboardTypingSuites+Twin / +SwiftUI).
+  enum CommandBarFirstCommit: Equatable {
+    /// Not recorded in this run (why): today's app (one SwiftUI transaction; the screen check "⌘T's first frame has the
+    /// New Page" covers it), or the twin with its trace off (a perf run's `--e2e-frames=off`).
+    case unavailable(String)
+    /// Recorded, but that opening's first commit hasn't come yet.
+    case pending
+    /// That opening's first commit: nil when it held the bar and its New Page together, else what it held.
+    case recorded(problem: String?)
+  }
+
+  /// The opening `session`'s first commit, waited for (up to 1 s, a run-loop turn between looks): the keys can all be
+  /// handled before the commit's observer runs (`--e2e-delivery=send` delivers them at once, and the bar's text is then
+  /// whole at the first look). The first record is the one judged, never a later commit.
+  @MainActor
+  static func awaitCommandBarFirstCommit(session: UUID, ctx: E2EContext) async -> CommandBarFirstCommit {
+    let first = commandBarFirstCommit(session: session)
+    guard first == .pending else { return first }
+    _ = await ctx.poll(timeout: 1) { commandBarFirstCommit(session: session) != .pending }
+    return commandBarFirstCommit(session: session)
+  }
+
   static func keyboardTests(_ s: E2ESuite) {
     let web: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine]
 
@@ -542,6 +565,7 @@ extension CommandTrackSuites {
       let (d, w, _) = try await ctx.commandTrackShell()
       let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let savedMode = system.env.settings.settings.shortcutMappingMode
       defer { system.env.setMappingMode(savedMode) }
       await c.e2eSeedHistory(count: 300)
@@ -561,6 +585,8 @@ extension CommandTrackSuites {
       ctx.onCleanup { if let logger { NSEvent.removeMonitor(logger) } }
 
       var dropped: [String] = [], notDirect: [String] = [], split: [String] = []
+      // Why the first-commit check can't tell in this run, if it can't (`CommandBarFirstCommit.unavailable`).
+      var firstCommitOff: String?
       let heldBefore = system.monitor.heldForCommandBar, handedBefore = system.monitor.releasedForCommandBar
       for round in 0..<16 {
         // Even rounds from the web page, odd ones from the fresh New Page ⌘T left open. The first key right after ⌘T's
@@ -587,6 +613,8 @@ extension CommandTrackSuites {
         }
         let mode = delay.map { "\(Int($0 * 1000)) ms after the release" } ?? "queued"
         let complete = await ctx.poll(timeout: 3) { c.e2eCommandBarText == typed }
+        // This opening, before anything else can open another.
+        let session = system.env.modals.modalID
         if !complete {
           ctx.log("round \(round) (\(mapping), \(fromPage ? "page" : "new page"), \(mode)): bar has \"\(c.e2eCommandBarText)\", modal \(system.env.modals.modal?.screenName ?? "none"); keys: \(landed.joined(separator: ", "))")
           dropped.append("\(mapping) \(mode): \(c.e2eCommandBarText)")
@@ -599,9 +627,12 @@ extension CommandTrackSuites {
         } else {
           notDirect.append("\(mapping) \(mode): no opening recorded")
         }
-        // The bar and the New Page it opened with went out in one commit (from inside the app; today's: one transaction).
-        if let problem = Self.commandBarFirstCommitProblem(session: system.env.modals.modalID) {
-          split.append("\(mapping) \(mode) \(fromPage ? "page" : "new page"): \(problem)")
+        // The bar and the New Page it opened with went out in one commit (from inside the app, where it's recorded).
+        switch await Self.awaitCommandBarFirstCommit(session: session, ctx: ctx) {
+        case .unavailable(let why): firstCommitOff = why
+        case .pending: split.append("\(mapping) \(mode) \(fromPage ? "page" : "new page"): no commit recorded for the opening within 1 s")
+        case .recorded(problem: .none): break
+        case .recorded(problem: let problem?): split.append("\(mapping) \(mode) \(fromPage ? "page" : "new page"): \(problem)")
         }
         await E2EInput.press(.escape, in: w)
         try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
@@ -609,10 +640,80 @@ extension CommandTrackSuites {
       }
       ctx.expect(dropped.isEmpty, "every round kept every typed letter", dropped.joined(separator: " | "))
       ctx.expect(notDirect.isEmpty, "⌘T's handler focused the field: typed keys went straight in", notDirect.joined(separator: " | "))
-      ctx.expect(split.isEmpty, "⌘T's first commit had the bar and its New Page together", split.joined(separator: " | "))
+      if let firstCommitOff {
+        ctx.log("⌘T's first commit not checked: \(firstCommitOff)")
+      } else {
+        ctx.expect(split.isEmpty, "⌘T's first commit had the bar and its New Page together", split.joined(separator: " | "))
+      }
       let held = system.monitor.heldForCommandBar - heldBefore, handed = system.monitor.releasedForCommandBar - handedBefore
       ctx.expectEqual(held, 0, "no key typed after ⌘T had to wait")
       ctx.expectEqual(handed, held, "every held key went to the bar's field")
+
+      // ⌘T with a blank New Page already in the list reuses it (`newPageCommand`, through `goToTab`), where the rounds
+      // above each made a new one (Esc gives an unused one up). One the person locked stays when left, so it's there to
+      // reuse. `goToTab` shows it on the turn after the key (its panes' refresh), not at once as a new one is: the
+      // opening must still put that New Page in the bar's first commit.
+      try await ctx.step("⌘T reusing a blank New Page the list kept: every letter lands, and the first commit has the bar and that New Page") {
+        await d.e2eSelectTab(id: pageID)
+        try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+        await ctx.sleep(0.3)
+        await E2EInput.press("t", modifiers: .command, in: w)
+        try await ctx.waitUntil("⌘T opened its bar on a New Page", timeout: 3) {
+          c.e2eIsCommandBarOpen && app.currentWorkspace?.primaryTab?.isFreshNewPage == true
+        }
+        let kept = try ctx.unwrap(app.currentWorkspace?.primaryTab, "⌘T's New Page")
+        if !kept.locked { app.actions.toggleLock(kept, notify: false) }
+        ctx.onCleanup {
+          guard kept.workspace != nil, !kept.liveState.pendingDeletion else { return }
+          if kept.locked { app.actions.toggleLock(kept, notify: false) }
+          app.actions.removeTab(kept, userInitiated: false, canUndo: false)
+        }
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+
+        var problems: [String] = []
+        var checkedCommits = false
+        for round in 0..<4 {
+          await d.e2eSelectTab(id: pageID)
+          try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, pageID) }
+          try ctx.require(kept.workspace != nil && !kept.liveState.pendingDeletion && kept.isFreshNewPage,
+                          "the locked New Page stayed in the list, blank")
+          await ctx.sleep(0.3)
+          let typed = "https://e2e-reuse-\(round).test/first-letter"
+          let mode = round % 2 == 0 ? "right after the release" : "queued"
+          if round % 2 == 0 {
+            await E2EInput.press("t", modifiers: .command, in: w)
+            await E2EInput.type(typed, in: w)
+          } else {
+            for event in Self.keyEvents("t", modifiers: .command, in: w) + typed.flatMap({ Self.keyEvents($0, in: w) }) {
+              E2EInput.dispatch(event)
+            }
+          }
+          let complete = await ctx.poll(timeout: 3) { c.e2eCommandBarText == typed }
+          let session = system.env.modals.modalID
+          if !complete { problems.append("\(mode): the bar has \"\(c.e2eCommandBarText)\"") }
+          if app.currentWorkspace?.primaryTab !== kept { problems.append("\(mode): ⌘T didn't show the kept New Page") }
+          if let opening = system.monitor.lastCommandBarOpening, opening.session == session {
+            if !opening.focusedInHandler || opening.heldForField > 0 || opening.heldForPage > 0 {
+              problems.append("\(mode): focused in handler \(opening.focusedInHandler), held for the page \(opening.heldForPage), for the field \(opening.heldForField)")
+            }
+          } else {
+            problems.append("\(mode): no opening recorded")
+          }
+          switch await Self.awaitCommandBarFirstCommit(session: session, ctx: ctx) {
+          case .unavailable(let why): firstCommitOff = why
+          case .pending: checkedCommits = true; problems.append("\(mode): no commit recorded for the opening within 1 s")
+          case .recorded(problem: .none): checkedCommits = true
+          case .recorded(problem: let problem?): checkedCommits = true; problems.append("\(mode) first commit: \(problem)")
+          }
+          await E2EInput.press(.escape, in: w)
+          try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
+          await ctx.sleep(0.2)
+        }
+        if !checkedCommits, let firstCommitOff { ctx.log("the reused New Page's first commit not checked: \(firstCommitOff)") }
+        ctx.expect(problems.isEmpty, "⌘T reused the kept New Page, every letter landed in its bar, and its first commit had both",
+                   problems.joined(separator: " | "))
+      }
 
       for mapping in [ShortcutMappingMode.modern, .traditional] {
         try await ctx.step("\(mapping), ⌘L, typing at once: the keys wait for the page, then replace the address, and it stays so") {

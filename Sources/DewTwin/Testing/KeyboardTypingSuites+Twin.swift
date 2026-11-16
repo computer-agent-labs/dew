@@ -6,13 +6,18 @@ import DewCore
 // the bar, shown and laid out, and the main card already showing the New Page it opened with, with no pass of the root or
 // the sidebar's rows left for a later commit. Before, the key's handler laid out only the bar, and the page came a
 // commit later (two screen updates ~100-160 ms apart, where today's app has one).
+//
+// The New Page is the window's own: New Page's backdrop in a regular window, the incognito New Page (no backdrop, no
+// wallpaper) in an incognito one, so the check holds in whichever workspace the test runs.
 extension CommandTrackSuites {
-  /// nil when ⌘T's first commit held the bar and its New Page together; else what it held.
+  /// The opening `session`'s first commit as recorded; `.unavailable` when the twin records none in this run (a perf
+  /// run's `--e2e-frames=off`, without `DEW_TWIN_COUNTS=1`: no observer is installed there).
   @MainActor
-  static func commandBarFirstCommitProblem(session: UUID) -> String? {
-    guard let first = TwinCommandBarCommits.firstCommit, first.session == session else {
-      return "no commit recorded for the opening"
+  static func commandBarFirstCommit(session: UUID) -> CommandBarFirstCommit {
+    guard TwinCommandBarCommits.records else {
+      return .unavailable("the twin's first-commit trace is off in this run (--e2e-frames=off)")
     }
-    return first.isWhole && first.newPage ? nil : first.summary
+    guard let first = TwinCommandBarCommits.firstCommit, first.session == session else { return .pending }
+    return .recorded(problem: first.isWhole && first.showsItsNewPage ? nil : first.summary)
   }
 }
