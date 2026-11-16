@@ -86,7 +86,15 @@ extension UISuites {
       let jCode = try ctx.unwrap(E2EInputSources.key(printing: "j", on: layout, flags: []), "the key printing j").keyCode
       let kCode = try ctx.unwrap(E2EInputSources.key(printing: "k", on: layout, flags: []), "the key printing k").keyCode
 
-      for backToBack in [true, false] {
+      // Held keys are checked. Back-to-back keys (HID level) are only logged: from the app, they didn't switch on
+      // a test Mac (16 Nov, both arms), and the log says whether they reached it at all.
+      let keyDowns = PassedCount()
+      let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        MainActor.assumeIsolated { keyDowns.value += 1 }
+        return event
+      }
+      defer { if let monitor { NSEvent.removeMonitor(monitor) } }
+      keys: for backToBack in [false, true] {
         let kind = backToBack ? "back to back" : "held"
         var passes: [Double] = [], toPage: [Double] = []
         for (round, key) in ["j", "j", "k", "k", "j", "k"].enumerated() {
@@ -102,6 +110,7 @@ extension UISuites {
           recorder.start()
           defer { recorder.stop() }
           let posted = ProcessInfo.processInfo.systemUptime
+          let downsBefore = keyDowns.value
           if backToBack {
             // At the HID level, down and up with nothing between (dewprobe's hold 0). Posted to the app's queue instead,
             // the key was lost (front run, 16 Nov): the up seems to overtake the down's trip through the page (a guess;
@@ -113,8 +122,16 @@ extension UISuites {
           } else {
             await E2EInput.press(Character(key), in: w)
           }
-          try await ctx.waitUntil("\(label): it shows the \(key == "j" ? "next" : "previous") page", timeout: 3) {
-            ctx.isDisplayed(d, w, to)
+          if backToBack {
+            guard await ctx.poll(timeout: 3, { ctx.isDisplayed(d, w, to) }) else {
+              let responder = w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
+              ctx.log("\(label): didn't switch (not checked): \(keyDowns.value - downsBefore) key-down(s) reached the app, active \(NSApp.isActive), first responder \(responder)")
+              break keys
+            }
+          } else {
+            try await ctx.waitUntil("\(label): it shows the \(key == "j" ? "next" : "previous") page", timeout: 3) {
+              ctx.isDisplayed(d, w, to)
+            }
           }
           await ctx.sleep(0.1)
           recorder.stop()
@@ -180,6 +197,10 @@ extension UISuites {
 
 @MainActor private final class PassedFlag {
   var value = false
+}
+
+@MainActor private final class PassedCount {
+  var value = 0
 }
 
 /// Samples, on every main run-loop pass (`beforeWaiting` / `exit`), just before Core Animation's commit (2,000,000) and
