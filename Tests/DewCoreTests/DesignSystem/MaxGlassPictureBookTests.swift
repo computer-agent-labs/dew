@@ -264,7 +264,7 @@ final class MaxGlassPictureBookTests: XCTestCase {
   /// released when the last one is done; the setup time goes to the batch that set it up.
   func testQueuedBatchesShareOneRendererReleasedWhenIdle() {
     let (r, made) = renderers()
-    for _ in 0..<4 { r.enqueue() }
+    for _ in 0..<4 { r.enqueue(space: sRGB) }
     XCTAssertEqual(r.count, 4)
     var seen: [ObjectIdentifier] = [], setups: [Double] = []
     for i in 0..<4 {
@@ -279,7 +279,7 @@ final class MaxGlassPictureBookTests: XCTestCase {
     XCTAssertTrue(setups[0] >= 0 && setups.dropFirst().allSatisfy { $0 == 0 }, "\(setups)")
     XCTAssertEqual(made.counts, [1, 1])
     // Idle, then a new batch: a fresh renderer, released again.
-    r.enqueue()
+    r.enqueue(space: sRGB)
     r.batch(space: sRGB, needed: true) { renderer, _ in XCTAssertNotNil(renderer) }
     XCTAssertEqual(made.counts, [2, 2])
     XCTAssertFalse(r.holds)
@@ -288,8 +288,8 @@ final class MaxGlassPictureBookTests: XCTestCase {
   /// A batch queued while another runs (a flip and its flip-back) keeps the renderer for it.
   func testABatchQueuedMeanwhileKeepsTheRenderer() {
     let (r, made) = renderers()
-    r.enqueue()
-    r.batch(space: sRGB, needed: true) { _, _ in r.enqueue() }
+    r.enqueue(space: sRGB)
+    r.batch(space: sRGB, needed: true) { _, _ in r.enqueue(space: sRGB) }
     XCTAssertTrue(r.holds)
     r.batch(space: sRGB, needed: true) { _, setup in XCTAssertEqual(setup, 0) }
     XCTAssertEqual(made.counts, [1, 1])
@@ -297,21 +297,47 @@ final class MaxGlassPictureBookTests: XCTestCase {
     XCTAssertEqual(r.count, 0)
   }
 
-  /// A batch in another colour space (another screen) releases the held renderer and sets one up for its space.
-  func testAnotherColourSpaceSetsUpAnotherRenderer() {
+  /// Two screens with their own colour spaces (a MacBook and an external display) queue their batches interleaved
+  /// (A, B, A, B: every screen's likely look first): each space keeps its own renderer while its batches are pending, so
+  /// 2 setups, not one at every switch, and each is released when its own last batch is done.
+  func testTwoColourSpacesInterleavedSetUpOneRendererEach() {
     let (r, made) = renderers()
-    for _ in 0..<3 { r.enqueue() }
-    var spaces: [CGColorSpace] = []
-    for space in [sRGB, p3, p3] { r.batch(space: space, needed: true) { renderer, _ in spaces.append(renderer!.space) } }
-    XCTAssertEqual(spaces.map { $0 === p3 }, [false, true, true])
+    let order = [sRGB, p3, sRGB, p3]
+    for space in order { r.enqueue(space: space) }
+    var spaces: [CGColorSpace] = [], ids: [ObjectIdentifier] = [], setups: [Double] = []
+    for space in order {
+      r.batch(space: space, needed: true) { renderer, setup in
+        spaces.append(renderer!.space); ids.append(ObjectIdentifier(renderer!)); setups.append(setup)
+      }
+    }
+    XCTAssertEqual(spaces.map { $0 === p3 }, [false, true, false, true], "each batch gets its own space's renderer")
+    XCTAssertEqual(ids[0], ids[2]); XCTAssertEqual(ids[1], ids[3])
+    XCTAssertEqual(Array(setups.dropFirst(2)), [0, 0], "the second batch of each space sets nothing up: \(setups)")
+    XCTAssertEqual(made.counts, [2, 2], "2 setups, not 4; both released at the end")
+    XCTAssertEqual(r.count, 0)
+    XCTAssertFalse(r.holds)
+  }
+
+  /// A space's renderer goes when its own batches are done, while another space's still pending keeps its own.
+  func testAColourSpaceDoneReleasesOnlyItsRenderer() {
+    let (r, made) = renderers()
+    r.enqueue(space: sRGB); r.enqueue(space: p3); r.enqueue(space: p3)
+    r.batch(space: p3, needed: true) { _, _ in }
+    XCTAssertEqual(r.held, 1)
+    r.batch(space: sRGB, needed: true) { _, _ in }
+    XCTAssertEqual(made.counts, [2, 1], "sRGB's released, p3's kept for its pending batch")
+    XCTAssertEqual(r.held, 1)
+    r.batch(space: p3, needed: true) { _, setup in XCTAssertEqual(setup, 0) }
     XCTAssertEqual(made.counts, [2, 2])
+    XCTAssertEqual(r.count, 0)
+    XCTAssertEqual(r.held, 0)
   }
 
   /// A desktop that couldn't be read (`needed` false) sets up no renderer, but its batch still counts down: its keys
   /// still land as failed, for the retry.
   func testAnUnreadableDesktopSetsUpNoRenderer() {
     let (r, made) = renderers()
-    r.enqueue(); r.enqueue()
+    r.enqueue(space: sRGB); r.enqueue(space: sRGB)
     var ran = 0
     r.batch(space: sRGB, needed: false) { renderer, setup in XCTAssertNil(renderer); XCTAssertEqual(setup, 0); ran += 1 }
     XCTAssertEqual(made.counts, [0, 0])

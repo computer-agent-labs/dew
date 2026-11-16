@@ -485,10 +485,10 @@ public enum MaxGlassWallpaper {
   private static func glaze(_ keys: [Key], from canvas: Canvas, source: MaxGlassDesktop.Source, keepLaid: Bool) {
     let failed = "unreadable file: \(source)"
     // Counted here, on the main thread, before the batch is queued: a batch finishing meanwhile keeps the renderer.
-    renderers.enqueue()
+    renderers.enqueue(space: canvas.space)
     queue.async {
       // The pictures are finished here: what Core Image left to autorelease drains with the batch, and with the last
-      // pending batch the renderer too (`renderers`). The CGImages don't need it.
+      // pending batch of its colour space the renderer too (`renderers`). The CGImages don't need it.
       autoreleasepool {
         let start = DispatchTime.now()
         let laid = laidOut(keys[0].base, canvas, keep: keepLaid)
@@ -516,8 +516,9 @@ public enum MaxGlassWallpaper {
     }
   }
 
-  /// The glaze queue's renderer: one while batches are queued (a Space change or a Light/Dark flip queues several in
-  /// one turn), cleared and released when the last one is done. Kept, Core Image's shader archives hold ~153 MiB.
+  /// The glaze queue's renderers: one per colour space while batches for it are queued (a Space change or a Light/Dark
+  /// flip queues several in one turn; two screens alternate), cleared and released when its last one is done. Kept,
+  /// Core Image's shader archives hold ~153 MiB.
   nonisolated private static let renderers = MaxGlassRenderers(make: { makeContext(for: $0) },
                                                                     release: { $0.clearCaches() })
 
@@ -712,8 +713,8 @@ public enum MaxGlassWallpaper {
   }
 
   /// A Core Image renderer for `space`. Costly: setting one up loads Core Image's Metal shader archives (~153 MiB, some
-  /// ms), held until it's released; the app keeps one only while glazes are queued (`renderers`). Half-float steps stay
-  /// pinned: c3's cubes store 3 values to 1 (`MaxGlassSpatial.cubeSpan`).
+  /// ms), held until it's released; the app keeps one per colour space only while glazes for it are queued
+  /// (`renderers`). Half-float steps stay pinned: c3's cubes store 3 values to 1 (`MaxGlassSpatial.cubeSpan`).
   nonisolated static func makeContext(for space: CGColorSpace) -> CIContext {
     CIContext(options: [.workingColorSpace: space, .outputColorSpace: space, .cacheIntermediates: false,
                         .workingFormat: CIFormat.RGBAh])
@@ -744,51 +745,76 @@ public enum MaxGlassWallpaper {
   }
 }
 
-/// The renderer a queue of batches shares (`MaxGlassWallpaper.renderers`; tests): `enqueue` counts a batch before it's
-/// queued, `batch` runs it with the renderer for its colour space, set up on first need or when the space changes, and
-/// once no batch is left pending clears and releases it, so none is held idle. A batch with nothing to render
-/// (`needed` false: the desktop couldn't be read) sets none up. Batches run one at a time (one serial queue).
+/// The renderers a queue of batches shares (`MaxGlassWallpaper.renderers`; tests): `enqueue` counts a batch for its
+/// colour space before it's queued, `batch` runs it with the renderer for that space, set up on its first need, and once
+/// no batch for that space is left pending clears and releases it, so none is held idle. One per colour space: two
+/// screens with their own profiles (a MacBook and an external display) queue A, B, A, B, and each keeps its own while
+/// its batches are pending, rather than one set up again at every switch. A batch with nothing to render (`needed`
+/// false: the desktop couldn't be read) sets none up. Batches run one at a time (one serial queue).
+/// Launch on one screen makes two setups (~60 ms each, on the glaze queue): the light pair's batch, the one a first show
+/// waits for, then the dark pair's, queued only once the light pair has landed, by when the first was released. Left
+/// so: the second is off the main thread and off the waited path, and holding the first longer (a grace) would keep
+/// ~153 MiB for every later burst too.
 final class MaxGlassRenderers<Renderer: AnyObject>: @unchecked Sendable {
   private let make: @Sendable (CGColorSpace) -> Renderer
   private let release: @Sendable (Renderer) -> Void
   private let lock = NSLock()
-  private var pending = 0
-  /// Touched by `batch` only, one at a time.
-  private var current: (space: CGColorSpace, renderer: Renderer)?
+  /// Under `lock`. Per colour space with a batch pending: how many, and its renderer once one is set up (by `batch`
+  /// only, one at a time).
+  private var spaces: [(space: CGColorSpace, pending: Int, renderer: Renderer?)] = []
 
   init(make: @escaping @Sendable (CGColorSpace) -> Renderer, release: @escaping @Sendable (Renderer) -> Void) {
     self.make = make
     self.release = release
   }
 
-  /// Batches counted and not finished.
-  var count: Int { lock.lock(); defer { lock.unlock() }; return pending }
+  /// Batches counted and not finished, all colour spaces.
+  var count: Int { lock.lock(); defer { lock.unlock() }; return spaces.reduce(0) { $0 + $1.pending } }
+  /// Renderers held now.
+  var held: Int { lock.lock(); defer { lock.unlock() }; return spaces.filter { $0.renderer != nil }.count }
   /// Whether a renderer is held now.
-  var holds: Bool { current != nil }
+  var holds: Bool { held > 0 }
 
-  func enqueue() { lock.lock(); pending += 1; lock.unlock() }
+  func enqueue(space: CGColorSpace) {
+    lock.lock()
+    defer { lock.unlock() }
+    if let i = index(space) { spaces[i].pending += 1 } else { spaces.append((space, 1, nil)) }
+  }
 
   /// Runs one counted batch: `work` gets the renderer (nil when not `needed`) and the ms spent setting it up (0 when
   /// one already set up served).
   func batch(space: CGColorSpace, needed: Bool, _ work: (Renderer?, Double) -> Void) {
-    defer { finish() }
+    var unkept: Renderer?   // set up for a batch that wasn't counted (a bug: `finish` asserts), released after it
+    defer { finish(space, unkept) }
     guard needed else { work(nil, 0); return }
-    if let held = current, CFEqual(held.space, space) { work(held.renderer, 0); return }
-    if let old = current { current = nil; release(old.renderer) }
+    lock.lock()
+    let held = index(space).flatMap { spaces[$0].renderer }
+    lock.unlock()
+    if let held { work(held, 0); return }
     let start = DispatchTime.now()
     let renderer = make(space)
-    current = (space, renderer)
+    lock.lock()
+    if let i = index(space) { spaces[i].renderer = renderer } else { unkept = renderer }
+    lock.unlock()
     work(renderer, Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e6)
   }
 
-  private func finish() {
+  private func finish(_ space: CGColorSpace, _ unkept: Renderer?) {
     lock.lock()
-    pending -= 1
-    let idle = pending <= 0
-    if idle { pending = 0 }
+    var done = unkept
+    if let i = index(space) {
+      assert(spaces[i].pending > 0, "a batch without its enqueue")
+      spaces[i].pending -= 1
+      if spaces[i].pending <= 0 { done = spaces.remove(at: i).renderer ?? done }
+    } else {
+      assertionFailure("a batch without its enqueue")
+    }
     lock.unlock()
-    if idle, let held = current { current = nil; release(held.renderer) }
+    if let done { release(done) }
   }
+
+  /// Under `lock`.
+  private func index(_ space: CGColorSpace) -> Int? { spaces.firstIndex { CFEqual($0.space, space) } }
 }
 
 /// The wallpaper pictures' bookkeeping, apart from Core Image and the screens (tests): what's made, what's being made,
