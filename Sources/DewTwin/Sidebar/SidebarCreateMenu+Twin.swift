@@ -635,6 +635,8 @@ final class SidebarCreateMenu: NSView {
       label.lineBreakMode = .byTruncatingTail
       label.maximumNumberOfLines = 1
       label.setAccessibilityElement(false)
+      // VoiceOver reads a text field through its cell (`TwinLabelCell`): out of the tree there too.
+      label.cell?.setAccessibilityElement(false)
       return label
     }
 

@@ -41,10 +41,37 @@ enum TwinAccessibility {
   /// field stays.
   static func withoutTexts(_ children: [Any]) -> [Any] {
     children.flatMap { child -> [Any] in
-      if let field = child as? NSTextField, !field.isEditable { return [] }
+      if let field = view(of: child) as? NSTextField, !field.isEditable { return [] }
+      if let cell = child as? NSCell, !cell.isAccessibilityElement() { return [] }
       if let view = child as? NSView, !view.isAccessibilityElement() { return withoutTexts(view.accessibilityChildren() ?? []) }
       return [child]
     }
+  }
+
+  /// The view a child in an `accessibilityChildren()` list stands for: itself, or a cell's control. AppKit reads an
+  /// NSControl (an NSTextField, NSPopUpButton, NSButton) through its cell, so a list holds the label's cell, not the
+  /// label (axdump md walk at 16011266d: the texts a button folded by the field's identity were still its children, and
+  /// the title's cell sorted last in the top bar).
+  static func view(of child: Any) -> NSView? {
+    if let view = child as? NSView { return view }
+    if let cell = child as? NSCell { return cell.controlView }
+    return nil
+  }
+
+  /// `child` is `view` or `view`'s cell.
+  static func stands(_ child: Any, for view: NSView) -> Bool { Self.view(of: child) === view }
+
+  /// An accessibility id on `view` and, for a control, on its cell too (the cell is what VoiceOver and the md walk read:
+  /// a popup's id and name set on the button alone never reached it).
+  static func setIdentifier(_ identifier: String?, on view: NSView) {
+    view.setAccessibilityIdentifier(identifier)
+    (view as? NSControl)?.cell?.setAccessibilityIdentifier(identifier)
+  }
+
+  /// An accessibility name on `view` and, for a control, on its cell too (`setIdentifier`'s).
+  static func setLabel(_ label: String?, on view: NSView) {
+    view.setAccessibilityLabel(label)
+    (view as? NSControl)?.cell?.setAccessibilityLabel(label)
   }
 
   /// The words a button's label shows, in order: its drawn, not editable texts under `view`.
@@ -93,6 +120,7 @@ enum TwinAccessibility {
   static func unignored(_ children: [Any]) -> [Any] {
     children.flatMap { child -> [Any] in
       if let view = child as? NSView, !view.isAccessibilityElement() { return unignored(view.accessibilityChildren() ?? []) }
+      if let cell = child as? NSCell, !cell.isAccessibilityElement() { return [] }
       return [child]
     }
   }
@@ -103,9 +131,9 @@ enum TwinAccessibility {
     unignored(children).enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
   }
 
-  /// `view` is `container` or inside it.
-  static func isIn(_ view: Any, _ container: NSView) -> Bool {
-    guard let view = view as? NSView else { return false }
+  /// `child` (a view, or a control's cell) is `container` or inside it.
+  static func isIn(_ child: Any, _ container: NSView) -> Bool {
+    guard let view = Self.view(of: child) else { return false }
     return view === container || view.isDescendant(of: container)
   }
 }
