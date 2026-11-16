@@ -98,54 +98,6 @@ public final class BrowserActions {
     if let quickSource { returnFromQuick(to: quickSource) }
   }
 
-  /// Esc on Q's New Page: back to the workspace Q was pressed in, and the applet that was open over it (as Esc on
-  /// ⌘T's New Page).
-  private func returnFromQuick(to source: TabLiveState.QuickSource) {
-    guard let workspace = source.workspace, workspace.archivedTimestamp == nil, library.workspaces.contains(workspace) else { return }
-    goToWorkspace(workspace, userInitiated: false)
-    if let applet = source.applet, applet.isApplet, library.currentWorkspace === workspace, workspace.appletScope == applet.appletScope {
-      goToApplet(applet)
-    }
-  }
-
-  /// A drop on "+", Move › Create new workspace: a new workspace with these pages (their families with them), named for
-  /// them (their first page's site, then Dew Agent's name when Names is on), gone to. Each move is its own Undo, stacked.
-  @discardableResult
-  public func createWorkspace(movingIn pages: [BrowserTab], goTo: Bool = true) -> Workspace {
-    // On the pages' profile, so they keep their sign-ins (as `CreateWorkspaceUseCase` does for pages it's made with).
-    let profile = pages.first?.workspace.flatMap { $0.isPrivate ? nil : ($0.profileID ?? BrowserProfile.personalID) }
-    let ws = createWorkspace(title: Self.provisionalTitle(for: pages), icon: "", profileID: profile, goTo: false)
-    for (i, page) in pages.enumerated() { moveTab(page, to: ws, stackUndo: i != 0) }
-    if goTo {
-      goToWorkspace(ws)
-      if let first = pages.first, first.workspace === ws { goToTab(first, userInitiated: false) }
-      // Its name field open, as W's (a name typed there wins over Dew Agent's, which comes only while it's the site's).
-      ws.liveState.editingAttribute = .title
-    }
-    onWorkspaceMadeForPages?(ws)
-    return ws
-  }
-
-  /// A name for a workspace made for `pages` until Dew Agent names it: the first web page's site ("github.com"), else "New
-  /// workspace" (a New Page's address is no site).
-  static func provisionalTitle(for pages: [BrowserTab]) -> String {
-    let host = pages.lazy.compactMap { page -> String? in
-      guard let url = page.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
-      return url.host()
-    }.first { !$0.isEmpty }
-    guard var host else { return "New workspace" }
-    if host.hasPrefix("www.") { host.removeFirst(4) }
-    return host
-  }
-
-  /// A new workspace in the person's own style, holding nothing yet: a drop on "+", Move › Create new workspace and a new
-  /// window with every workspace shown make it as W does, never a throwaway quick workspace. Named
-  /// by the caller, or left for the person to name.
-  @discardableResult
-  public func createUntitledWorkspace(tabs: [BrowserTab] = [], goTo: Bool = true, editTitle: Bool = true) -> Workspace {
-    createWorkspace(title: "", icon: "", tabs: tabs, goTo: goTo, editTitle: editTitle && goTo)
-  }
-
   private func switchWorkspace(to workspace: Workspace) {
     let previous = library.currentWorkspace
     guard previous !== workspace else { return }
@@ -342,6 +294,13 @@ public final class BrowserActions {
     let unusedNewPage = action == .remove && tab.isFreshNewPage
     let appletBefore = unusedNewPage ? tab.liveState.appletBeforeNewPage : nil
     let focusBefore = unusedNewPage ? tab.liveState.focusBeforeNewPage : nil
+    // The right panel goes back as it was only while the Side New Page still has it: the window shows its workspace and
+    // the panel is still out on the split screen. On something else since (the person's choice, Dew Agent's), it's left as
+    // it is: not put back, and not closed with the pane's last page either.
+    let splitScreen = RightPanelShown(showing: true, view: .sideWebView)
+    let panelNow = unusedNewPage && !primary && workspace === library.currentWorkspace ? fx.rightPanelShown : nil
+    var panelBefore = panelNow == splitScreen ? tab.liveState.panelBeforeNewPage : nil
+    let panelTakenSince = panelNow != nil && panelNow != splitScreen
     if unusedNewPage, let before = pageBefore(tab, in: workspace) {
       if primary { setPrimary(before, in: workspace) } else { setSecondary(before, in: workspace) }
     } else if voluntaryChange || unusedNewPage {
@@ -364,12 +323,18 @@ public final class BrowserActions {
         workspace.primaryTab = nil
       } else {
         workspace.secondaryTab = nil
+        // The split screen it was taken from has no Side page left to show: it closes, as for any last Side page.
+        if panelBefore == splitScreen { panelBefore = nil }
         // The window's split screen is the current workspace's: a workspace left behind (its unused Side New Page
-        // pruned as the window leaves it) or closed into from outside doesn't shut the one now shown.
-        if workspace === library.currentWorkspace { fx.setSplitScreen(open: false) }
+        // pruned as the window leaves it) or closed into from outside doesn't shut the one now shown. And a panel about
+        // to go back to what it showed isn't closed first (it would shut and open again).
+        if panelBefore == nil, !panelTakenSince, workspace === library.currentWorkspace { fx.setSplitScreen(open: false) }
       }
     }
     if unusedNewPage { restoreView(applet: appletBefore, focus: focusBefore, after: tab, in: workspace) }
+    // A Side New Page took the right panel from Dew Agent, Downloads or nothing (the panel hidden): given up, the panel is
+    // as it was, not left on the split screen (or closed, when no Side page was there to show).
+    if let panelBefore { fx.restoreRightPanel(panelBefore) }
     return continuation
   }
 
@@ -385,6 +350,8 @@ public final class BrowserActions {
     if shown !== newPage {
       newPage.liveState.shownBeforeNewPage = shown
       newPage.liveState.focusBeforeNewPage = workspace.liveState.focusedOn
+      // The right panel is the window's: only the workspace it shows can say what the Side New Page takes it from.
+      newPage.liveState.panelBeforeNewPage = inSide && workspace === library.currentWorkspace ? fx.rightPanelShown : nil
     }
     newPage.liveState.appletBeforeNewPage = applet
   }
@@ -1175,6 +1142,54 @@ public final class BrowserActions {
     page.liveState.quickSource = source === quick ? (page === waiting ? waitingSource : nil)
       : source.map { TabLiveState.QuickSource(workspace: $0, applet: applet) }
     return page
+  }
+
+  /// Esc on Q's New Page: back to the workspace Q was pressed in (its window comes forward when another one shows it),
+  /// and the applet that was open over it (as Esc on ⌘T's New Page).
+  private func returnFromQuick(to source: TabLiveState.QuickSource) {
+    guard let workspace = source.workspace, workspace.archivedTimestamp == nil, library.workspaces.contains(workspace) else { return }
+    goToWorkspace(workspace, userInitiated: false)
+    if let applet = source.applet, applet.isApplet, library.currentWorkspace === workspace, workspace.appletScope == applet.appletScope {
+      goToApplet(applet)
+    }
+  }
+
+  /// A drop on "+", Move › Create new workspace: a new workspace with these pages (their families with them), named for
+  /// them (their first page's site, then Dew Agent's name when Names is on), gone to. Each move is its own Undo, stacked.
+  @discardableResult
+  public func createWorkspace(movingIn pages: [BrowserTab], goTo: Bool = true) -> Workspace {
+    // On the pages' profile, so they keep their sign-ins (as `CreateWorkspaceUseCase` does for pages it's made with).
+    let profile = pages.first?.workspace.flatMap { $0.isPrivate ? nil : ($0.profileID ?? BrowserProfile.personalID) }
+    let ws = createWorkspace(title: Self.provisionalTitle(for: pages), icon: "", profileID: profile, goTo: false)
+    for (i, page) in pages.enumerated() { moveTab(page, to: ws, stackUndo: i != 0) }
+    if goTo {
+      goToWorkspace(ws)
+      if let first = pages.first, first.workspace === ws { goToTab(first, userInitiated: false) }
+      // Its name field open, as W's (a name typed there wins over Dew Agent's, which comes only while it's the site's).
+      ws.liveState.editingAttribute = .title
+    }
+    onWorkspaceMadeForPages?(ws)
+    return ws
+  }
+
+  /// A name for a workspace made for `pages` until Dew Agent names it: the first web page's site ("github.com"), else "New
+  /// workspace" (a New Page's `dew://newpage` is no site).
+  static func provisionalTitle(for pages: [BrowserTab]) -> String {
+    let host = pages.lazy.compactMap { page -> String? in
+      guard let url = page.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+      return url.host()
+    }.first { !$0.isEmpty }
+    guard var host else { return "New workspace" }
+    if host.hasPrefix("www.") { host.removeFirst(4) }
+    return host
+  }
+
+  /// A new workspace in the person's own style, holding nothing yet: a drop on "+", Move › Create new workspace and a new
+  /// window with every workspace shown make it as W does, never a throwaway quick workspace. Named
+  /// by the caller, or left for the person to name.
+  @discardableResult
+  public func createUntitledWorkspace(tabs: [BrowserTab] = [], goTo: Bool = true, editTitle: Bool = true) -> Workspace {
+    createWorkspace(title: "", icon: "", tabs: tabs, goTo: goTo, editTitle: editTitle && goTo)
   }
 
   /// ⇧W / ⌃W / ⇧⌘N, "New incognito workspace", the move modal: an incognito workspace (private + auto-closing) with a

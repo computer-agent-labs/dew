@@ -180,6 +180,8 @@ public final class TabLiveState {
   @ObservationIgnored public var quickSource: QuickSource?
   public weak var appletBeforeNewPage: BrowserTab?
   public var focusBeforeNewPage: FocusedPane?
+  /// A Side New Page: what the window's right panel showed when it took it (Dew Agent, Downloads, hidden…).
+  public var panelBeforeNewPage: RightPanelShown?
   /// The page closed itself after opening another app and Undo brought it back: it stays this time (it opens the app
   /// again as it reloads), `LeftoverPages`.
   public var keptAfterAppHandoff = false

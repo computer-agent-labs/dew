@@ -42,6 +42,32 @@ extension UISuites {
       ctx.checkTree(d, "after cancelling Q")
     }
 
+    // Q from an applet, cancelled: back on the applet, not the page under it (as Esc on ⌘T's New Page). Runs
+    // what Q and Esc run (the command, Lazy Search's click-out), not the keys, so it needs no key window.
+    s.test("Quick: cancelling Q pressed on an applet returns to the applet", requires: [.shellDriver, .commandDriver, .fixtures]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let before = Set(app.library.allApplets.map(\.id))
+      ctx.onCleanup { Self.removeApplets(app, except: before) }
+      let home = try await ctx.workspace(d, "Q from an applet", tree: [("home", [])])
+      await d.e2eSelectTab(id: home["home"])
+      try ctx.require(app.actions.appletPlacesLeft >= 1, "a free place in the applet set", "\(app.library.allApplets.count) applets")
+      let applet = try ctx.unwrap(app.actions.addApplet(url: try ctx.fixture("/tab", ["n": "91"]), open: true), "applet")
+      try ctx.require(app.library.activeApplet === applet, "the applet is open")
+      env.run(.goToQuick, keyboardShortcut: true)   // Q
+      try await ctx.waitUntil("Q goes to Quick and opens Lazy Search", timeout: 3) {
+        app.currentWorkspace?.isQuick == true && commands.e2eIsCommandBarOpen
+      }
+      ctx.expect(app.library.activeApplet == nil, "the applet closes as the window leaves its workspace")
+      env.modals.clickOut(keyboardShortcut: true)   // Esc
+      try await ctx.waitUntil("cancel returns to the applet", timeout: 4) {
+        d.e2eCurrentWorkspaceID() == home.ws && app.library.activeApplet === applet
+      }
+      ctx.expect(!commands.e2eIsCommandBarOpen, "Lazy Search closed")
+    }
+
     s.test("browser host: queued creation cannot replace a newer page or a dismantled pane", requires: [.shellDriver]) { ctx in
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let library = BrowserLibrary()
