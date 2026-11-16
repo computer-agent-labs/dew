@@ -22,7 +22,7 @@ import DewCore
 ///   unignored children AppKit hands an assistive client), without the accessibility server in between.
 /// - `md-<state>.json` / `.txt`: through the modern NSAccessibility getters (`accessibilityRole()`, `accessibilityLabel()`,
 ///   `accessibilityChildren()`…), as the accessibility server reads a view that sets or overrides them. The legacy
-///   attribute API (`ns-*`) doesn't see those on an AppKit view: in the twin's first run (aa15a7e10, untrusted) its buttons
+///   attribute API (`ns-*`) doesn't see those on an AppKit view: in the twin's first run (untrusted) its buttons
 ///   came out AXUnknown with no label or id, today's `TopBarChromeNSView` group too. A view that isn't an element stands for
 ///   its own children; an action is listed where the object has its legacy name or overrides the modern performer. Without
 ///   trust (no `ax-*`), this is the walk to diff; with it, `ax-*` stays the one VoiceOver reads.
@@ -87,7 +87,7 @@ private final class AXDumpRun {
       w.setFrame(NSRect(x: v.minX + (v.width - size.width) / 2, y: v.minY + (v.height - size.height) / 2,
                         width: size.width, height: size.height), display: true)
     }
-    // The first walk turns the app's accessibility on (SwiftUI builds its elements for an assistive client).
+    // The first walk turns the app's accessibility on.
     if axTrusted {
       let first = AXDumpWalker.axWindows(main: w, names: names)
       ctx.log("first walk (accessibility on): \(first.nodes) nodes, AX error \(first.error ?? "none")")
@@ -166,7 +166,7 @@ private final class AXDumpRun {
     return ws
   }
 
-  /// The sidebar docked; `reshow`: slid away and back first, so today's column is built with accessibility on.
+  /// The sidebar docked; `reshow`: slid away and back first, so the column is built with accessibility on.
   func dock(_ app: AppState, reshow: Bool) async {
     if reshow {
       app.setLeftPanel(showing: false, floating: true)
@@ -538,9 +538,9 @@ enum AXDumpWalker {
   // MARK: The NSAccessibility protocol
 
   /// The legacy attribute API, as the accessibility server asks: AppKit bridges its views' and elements' properties to
-  /// it, SwiftUI's and Chromium's elements implement it. A child that doesn't (an object answering only part of the
-  /// protocol) is read through its modern getters, each only if it has it: the walk never sends a selector an object
-  /// doesn't answer (an unrecognized selector is an uncaught exception, the app's end).
+  /// it, Chromium's elements implement it. A child that doesn't (an object answering only part of the protocol) is read
+  /// through its modern getters, each only if it has it: the walk never sends a selector an object doesn't answer (an
+  /// unrecognized selector is an uncaught exception, the app's end).
   static func ns(_ node: NSObject, _ attribute: NSAccessibility.Attribute) -> Any? {
     if node.responds(to: legacyValue) { return node.accessibilityAttributeValue(attribute) }
     guard let getter = modernGetters[attribute], node.responds(to: NSSelectorFromString(getter.selector)) else { return nil }
@@ -599,7 +599,7 @@ enum AXDumpWalker {
     node.identifier = nonEmpty(ns(e, .identifier) as? String).map(names.text)
     node.value = plain(ns(e, .value), names)
     node.enabled = (ns(e, .enabled) as? NSNumber)?.boolValue
-    // What it lacks (every check is false for a full implementor: today's tree reads as before).
+    // What it lacks (every check is false for a full implementor, whose tree reads as before).
     let hasLegacy = e.responds(to: legacyValue)
     let hasFrame = e.responds(to: frameGetter)
     let conforms = e is NSAccessibilityProtocol
@@ -670,26 +670,28 @@ enum AXDumpWalker {
     }
   }
 
-  /// The legacy action names it has, and each standard action whose modern performer its class overrides (an NSView's,
-  /// an NSAccessibilityElement's or an NSObject's own default doesn't count: AppKit lists those only when overridden).
   private static let allowedSelector = NSSelectorFromString("isAccessibilitySelectorAllowed:")
 
+  /// The legacy action names it has, and each standard action whose modern performer its class overrides (an NSView's,
+  /// an NSAccessibilityElement's or an NSObject's own default doesn't count: AppKit lists those only when overridden).
+  /// An action whose performer the element refuses (`isAccessibilitySelectorAllowed(_:)` false) isn't one, even when the
+  /// legacy list names it.
   static func mdActions(_ e: NSObject) -> [String] {
     var names = Set<String>()
+    var refused = Set<String>()
     if e.responds(to: legacyActions) { names.formUnion(e.accessibilityActionNames().map(\.rawValue)) }
     let base: AnyClass = e is NSView ? NSView.self : e is NSAccessibilityElement ? NSAccessibilityElement.self : NSObject.self
     for (name, performer) in modernActions {
       let selector = NSSelectorFromString(performer)
       guard e.responds(to: selector) else { continue }
-      // An element can refuse a performer it overrides (`isAccessibilitySelectorAllowed(_:)`): then it isn't an action.
       if e.responds(to: allowedSelector) {
         typealias Allowed = @convention(c) (AnyObject, Selector, Selector) -> Bool
         let allowed = unsafeBitCast(e.method(for: allowedSelector), to: Allowed.self)
-        if !allowed(e, allowedSelector, selector) { continue }
+        if !allowed(e, allowedSelector, selector) { refused.insert(name); continue }
       }
       if class_getInstanceMethod(type(of: e), selector) != class_getInstanceMethod(base, selector) { names.insert(name) }
     }
-    return names.filter { !commonActions.contains($0) }.sorted()
+    return names.subtracting(refused).filter { !commonActions.contains($0) }.sorted()
   }
 
   static func mdNode(_ e: NSObject, depth: Int, window: CGRect, names: AXDumpNormalizer, budget: inout Int) -> AXDumpNode {
