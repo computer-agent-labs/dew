@@ -31,6 +31,7 @@ struct TabListTable: NSViewRepresentable {
     controller.trackPointer(in: container)
     app.dragController.tabList = controller
     controller.setWorkspace(workspace)
+    TabListController.listen(controller)
     return container
   }
 
@@ -465,6 +466,26 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard i >= 0, i < rows.count else { return nil }
     if i < sideStart { return table.map { ($0, i) } }
     return sideTable.map { ($0, i - sideStart) }
+  }
+
+  private final class Weak { weak var controller: TabListController?; init(_ c: TabListController) { controller = c } }
+  private static var live: [Weak] = []
+
+  /// `tabRow.row.<page>` (`UIAnchors.resolvers`): a page's row, from the window's own list, without a probe on every row.
+  /// It answers with the table and the row's rect in it, so `UIAnchors` checks it as it does a probe (in the window,
+  /// shown, not past the left edge with the sidebar hidden) and clips it to the list's scroll view.
+  static func listen(_ controller: TabListController) {
+    live = live.filter { $0.controller != nil } + [Weak(controller)]
+    guard UIAnchors.resolvers["tabRow.row."] == nil else { return }
+    UIAnchors.resolvers["tabRow.row."] = { id, window in
+      guard let uuid = UUID(uuidString: id) else { return nil }
+      for entry in live {
+        guard let list = entry.controller, let i = list.rowIndex(ofTab: uuid), let (table, row) = list.place(ofRow: i),
+              table.window === window, row < table.numberOfRows else { continue }
+        return (table, table.rect(ofRow: row))
+      }
+      return nil
+    }
   }
 
   /// Row `i` of `rows` in window coordinates (the table's rect, not clipped to what's in view).
