@@ -85,7 +85,7 @@ struct WorkspaceRowTitleView: View {
       guard !shown, editing != nil else { return }
       workspaceRowLog.info("settings popover closed by AppKit")
       closedAt = Date()
-      workspace.liveState.editingAttribute = nil
+      WorkspaceSettingsPopover.closedByClickOutside(workspace, app: app)
     }), arrowEdge: .trailing) {
       WorkspaceSettingsPopover(workspace: workspace)
         .environment(\.dewToolTipInLane, false)
@@ -96,9 +96,12 @@ struct WorkspaceRowTitleView: View {
     // Closed by its attribute (an extension opened from its tiles), it can go without its content hearing onDisappear:
     // it stayed counted as open, and the sidebar's swipes stopped (E2E, 2026-11-10).
     .onChange(of: editing == nil) { _, closed in if closed { app.layout.showingLeftPanelPopover = false } }
-    .e2eFrame("sidebar.workspaceTitle")
+    .uiAnchor("sidebar.workspaceTitle")
+    // Another workspace shown here: its settings' close isn't this one's, unless the click that closed them cancelled
+    // the workspace (`closedByClickOutside`): its release on the ⋯ would open the previous workspace's settings.
     .onChange(of: workspace.id) { old, _ in
-      app.library.workspace(withID: old)?.liveState.editingAttribute = nil
+      guard let old = app.library.workspace(withID: old) else { return }
+      old.liveState.editingAttribute = nil
       closedAt = nil
     }
   }
@@ -148,7 +151,7 @@ struct WorkspaceRowTitleView: View {
     .accessibilityAction(named: "Workspace settings") { workspace.liveState.editingAttribute = .settings }
     .accessibilityHint(othersUnread ? "Another workspace has something new." : "")
     .accessibilityIdentifier("workspaceRow.toggle")
-    .e2eFrame("workspaceRow.toggle")
+    .uiAnchor("workspaceRow.toggle")
   }
 
   /// In a page row's favicon column: the workspace's icon, its circle centred on the glyph.
@@ -190,6 +193,8 @@ struct WorkspaceRowTitleView: View {
     .buttonStyle(.tabIcon)
     .frame(width: Self.moreWidth)
     .padding(.vertical, Metrics.tabPadding)
+    // It toggles the settings: a click on it that cancels a new workspace goes through.
+    .background(NewWorkspaceClickCancel.SettingsToggleArea())
     .onHover { settingsHovered = $0 }
     // Gone from under the pointer (the settings closed with the title unhovered): no exit comes.
     .onDisappear { settingsHovered = false }
@@ -197,7 +202,7 @@ struct WorkspaceRowTitleView: View {
     .dewToolTip(settingsHovered && editing == nil ? [DewToolTip("Workspace settings")] : [], side: .trailing)
     .accessibilityLabel("Workspace settings")
     .accessibilityIdentifier("workspaceTitle.settings")
-    .e2eFrame("workspaceRow.settings")
+    .uiAnchor("workspaceRow.settings")
   }
 
   private func report() {
