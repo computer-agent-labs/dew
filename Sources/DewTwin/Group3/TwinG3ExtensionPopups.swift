@@ -1188,6 +1188,9 @@ final class TwinExtensionAnchoredPopupLayer: NSView {
   }
 
   private func handle(_ event: NSEvent) -> NSEvent? {
+    // Esc is its only key: any other goes on before the window and modal checks (`DEW_KEY_PATH_FULL=1`: after them),
+    // as today's `ExtensionPopoverEventMonitor`.
+    if !KeyPathSwitch.full, event.type == .keyDown, event.keyCode != 53 { return event }
     guard let window, event.window === window, let layout = layoutNow,
           !(system.env.modals.modal != nil || system.context.isShowingUIModal) else { return event }
     if event.type == .keyDown {

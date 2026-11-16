@@ -926,6 +926,9 @@ final class TwinAgentQuestionBanner: NSView, NSTextFieldDelegate {
 
   /// ↩ and esc in its window, unless the person is typing in the page or a field.
   private func key(_ event: NSEvent) -> Bool {
+    // Any key but ↩, keypad Enter and esc is never the card's: it goes on before the window and the typing walk up the
+    // first responder's views (`DEW_KEY_PATH_FULL=1`: after them, as before).
+    if !KeyPathSwitch.full, ![36, 76, 53].contains(event.keyCode) { return false }
     guard let window, event.window === window, !AgentAskCard.personIsTyping(in: window),
           event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function]).isEmpty else { return false }
     switch event.keyCode {
