@@ -789,8 +789,11 @@ final class TwinTabRow: NSView {
       // The switch is read from the preferences too, which the row observes (`TabRowView.showsLock`): Classic sidebar's
       // flip keeps the rows' cells (`RowUpdate.keep`, no new page handed to the row), so the row draws again for it by
       // itself, value-compared (`LockedSection.isEnabled` is a plain static, and the same by the time this reads it).
-      lockAtRest = tab.locked
-        && (!app.preferences.lockedSectionEnabled || !LockedSection.contains(tab))
+      // Read on every row, locked or not: Clear's targets below go by the switch too (`LockedSection.isClearTarget`), and
+      // an unlocked subpage of a locked page becomes one with Classic sidebar, with nothing of its own changed
+      // (`TabRowView.struckByCleanUp`).
+      let lockedSectionOn = app.preferences.lockedSectionEnabled
+      lockAtRest = tab.locked && (!lockedSectionOn || !LockedSection.contains(tab))
       audible = tab.liveState.isAudible
       muted = tab.liveState.isMuted
       inMiniWindow = tab.liveState.miniWindowID != nil
