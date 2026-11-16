@@ -55,15 +55,14 @@ struct RootView: View {
           // Modals sit below the top bar strip's laid-out height whether or not the URL row shows.
           commands.modalLayer(windowSize: proxy.size, topBarHeight: geo.topBar.maxY)
         }
-        // The toast stack is drawn in a layer of its own, so a toast posted, dismissed or updated (a download's progress)
-        // doesn't lay out the whole shell (`ToastLayerHost`); it fades with the window's key state on the same curve.
+        // The toast stack is drawn in a layer of its own beside this view, so a toast posted, dismissed or updated (a
+        // download's progress) doesn't lay out the whole shell (`ToastLayer`); it fades with the window's key state on the
+        // same curve. `DEW_TOASTS_IN_ROOT=1`: here, as before.
         if AppState.toastsInRoot {
           ToastStackView()
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)
             .opacity(app.isKeyWindow ? 1 : 0)
             .allowsHitTesting(true)
-        } else {
-          ToastLayerHost(app: app, windowSize: proxy.size)
         }
         if !app.isKeyWindow {
           Color(white: 0.37).opacity(0.12).allowsHitTesting(false)
@@ -109,23 +108,12 @@ struct RootView: View {
         app.refreshDisplayedTabs(immediately: true)
       }
     }
-    .preferredColorScheme(app.showsWelcomeCard ? signInColorScheme : palette.resolvedColorScheme)
+    .preferredColorScheme(app.showsWelcomeCard ? palette.signInColorScheme : palette.resolvedColorScheme)
     .modifier(DisplayedTabsTriggers(app: app))
     .modifier(PaletteInputs(app: app))
     .onChange(of: app.modals.current?.id) { _, _ in app.updateMouseShield() }
     .onChange(of: app.currentWorkspace?.displayTitle, initial: true) { _, _ in app.updateWindowTitle() }
     .onChange(of: app.htmlFullscreenChanges) { _, _ in app.updateHTMLFullscreen() }
-  }
-
-  /// The sign-in and setup card's appearance: the theme's when it's Light or Dark, else the Mac's (there's no page for
-  /// Magic to take one from). Setup's Look changes it as it's picked.
-  private var signInColorScheme: ColorScheme {
-    switch palette.setting {
-    case .light: return .light
-    case .dark: return .dark
-    case .system, .magic: return palette.systemIsDark ? .dark : .light
-    case .custom: return palette.customTheme.appearance.isDark(systemIsDark: palette.systemIsDark) ? .dark : .light
-    }
   }
 
   /// Frame, content holes, chrome and sidebar overlays.
@@ -296,4 +284,17 @@ func withFocusModeToggle<Result>(_ body: () throws -> Result) rethrows -> Result
   var transaction = Transaction(animation: AnimationPolicy.app(.slowSmooth))
   transaction.isFocusModeToggle = true
   return try withTransaction(transaction, body)
+}
+
+extension Palette {
+  /// The sign-in and setup card's appearance: the theme's when it's Light or Dark, else the Mac's (there's no page for
+  /// Magic to take one from). Setup's Look changes it as it's picked.
+  var signInColorScheme: ColorScheme {
+    switch setting {
+    case .light: return .light
+    case .dark: return .dark
+    case .system, .magic: return systemIsDark ? .dark : .light
+    case .custom: return customTheme.appearance.isDark(systemIsDark: systemIsDark) ? .dark : .light
+    }
+  }
 }

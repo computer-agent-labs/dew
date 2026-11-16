@@ -1358,7 +1358,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private func isFrontmost(_ table: NSTableView, at point: NSPoint, in window: NSWindow) -> Bool {
     guard NSWindow.windowNumber(at: window.convertPoint(toScreen: point), belowWindowWithWindowNumber: 0) == window.windowNumber,
           let content = window.contentView else { return false }
-    // From the frame view, as a click goes: the toast layer sits beside the content view there (`ToastLayerAnchor`).
+    // From the frame view, as a click goes: the toast layer sits beside the content view there (`ToastLayer`).
     return (content.superview ?? content).hitTest(point)?.isDescendant(of: table) == true
   }
 

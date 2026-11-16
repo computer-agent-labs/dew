@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// The main window's toast stack is drawn in a layer of its own
-/// (`ToastLayerHost`), so a toast posted, dismissed or updated doesn't lay out the whole shell, and a download's toast
+/// (`ToastLayer`), so a toast posted, dismissed or updated doesn't lay out the whole shell, and a download's toast
 /// takes at most 4 progress updates a second. The layer takes clicks only on a card (its Undo works) and lets a click
 /// beside one through to the page. `DEW_TOASTS_IN_ROOT=1` (or `DEW_SWITCH_SYNC_SAME_TURN=1` / `DEW_SIDE_PAGE_DEBOUNCE=1`,
 /// the ladder) keeps the stack in the root: the root then lays out on the download's ticks, and its count is higher.

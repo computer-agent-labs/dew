@@ -10,96 +10,37 @@ import SwiftUI
 /// on a card or the "Clear all" capsule (`ToastHitArea`); beside them they reach what's under it, as before.
 /// `DEW_TOASTS_IN_ROOT=1` keeps the stack in the root (`AppState.toastsInRoot`).
 ///
-/// The layer's hosting view is not in the root's view tree: a hosting view anywhere inside it (as a representable's view,
-/// or inside a plain view that is one) still laid out the root on every toast change, one root layout per progress write
-/// (the toast layer test on a test Mac, 16 Nov; SwiftUI's `AppKitPlatformViewHost` invalidating the root's layout). So
-/// this representable is only an anchor in the root: it puts the hosting view in the window's frame view, just above the
-/// root hosting view (the content view), keeps its frame on the content view's, and hands it the root's colour scheme and
-/// animation policy. With the layer there, the root doesn't lay out for a toast (0 for 120 writes).
-struct ToastLayerHost: NSViewRepresentable {
-  let app: AppState
-  let windowSize: CGSize
-  @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.animationPolicy) private var animationPolicy
-
-  private func root(_ hitArea: ToastHitBox) -> ToastLayerRoot {
-    ToastLayerRoot(app: app, windowSize: windowSize, colorScheme: colorScheme, animationPolicy: animationPolicy, hitArea: hitArea)
-  }
-
-  func makeCoordinator() -> ToastHitBox { ToastHitBox() }
-
-  func makeNSView(context: Context) -> ToastLayerAnchor {
-    let host = ToastHostingView(rootView: root(context.coordinator))
+/// The layer sits beside the root hosting view, in the window's frame view right above it, and is made by the window's
+/// controller, outside any SwiftUI update. A hosting view made during the root's update (a representable's
+/// `makeNSView`, whatever it was put in, even moved out to the frame view) still laid the root out on every toast change,
+/// one root layout per progress write (the toast layer test on a test Mac, 16 Nov); made here, none (0 for 120).
+@MainActor
+enum ToastLayer {
+  /// Puts a toast layer above `content` (the window's root hosting view) in its frame view, on its frame.
+  static func install(above content: NSView, app: AppState) -> ToastHostingView? {
+    guard !AppState.toastsInRoot, let frameView = content.superview else { return nil }
+    let hitArea = ToastHitBox()
+    let host = ToastHostingView(rootView: ToastLayerRoot(app: app, hitArea: hitArea))
     host.sizingOptions = []
     host.safeAreaRegions = []
-    host.hitArea = context.coordinator
+    host.hitArea = hitArea
     host.isShown = { [weak app] in app?.isKeyWindow == true }
-    return ToastLayerAnchor(host: host)
-  }
-
-  func updateNSView(_ anchor: ToastLayerAnchor, context: Context) {
-    anchor.host.rootView = root(context.coordinator)
-    anchor.placeHost()
-  }
-
-  static func dismantleNSView(_ anchor: ToastLayerAnchor, coordinator: ToastHitBox) {
-    anchor.host.removeFromSuperview()
-  }
-
-  func sizeThatFits(_ proposal: ProposedViewSize, nsView: ToastLayerAnchor, context: Context) -> CGSize? { windowSize }
-}
-
-/// `ToastLayerHost`'s view in the root: draws nothing and takes no click. It keeps the toast layer's hosting view in its
-/// window's frame view, right above the content view and on its frame (the root lays it out at the window's size, so a
-/// resize or full screen reaches it), and takes the layer out when it leaves the window.
-final class ToastLayerAnchor: NSView {
-  let host: ToastHostingView
-
-  init(host: ToastHostingView) {
-    self.host = host
-    super.init(frame: .zero)
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-  override func viewDidMoveToWindow() {
-    super.viewDidMoveToWindow()
-    placeHost()
-  }
-
-  override func setFrameSize(_ newSize: NSSize) {
-    super.setFrameSize(newSize)
-    placeHost()
-  }
-
-  /// Above the content view in its frame view, on its frame; out of the window when the anchor is.
-  func placeHost() {
-    guard let content = window?.contentView, let frameView = content.superview else {
-      host.removeFromSuperview()
-      return
-    }
-    if host.superview !== frameView {
-      frameView.addSubview(host, positioned: .above, relativeTo: content)
-    }
-    if host.frame != content.frame { host.frame = content.frame }
+    host.frame = content.frame
+    host.autoresizingMask = [.width, .height]
+    frameView.addSubview(host, positioned: .above, relativeTo: content)
+    return host
   }
 }
 
-/// `ToastLayerHost`'s root view: what the root drew for the stack, with the environment the stack reads forwarded (the
-/// app, its palette and library, colour scheme, animation policy).
+/// The toast layer's root view: what the root drew for the stack, with the environment the root gives it (the app, its
+/// palette and library, the colour scheme the root prefers, the animation policy).
 struct ToastLayerRoot: View {
   let app: AppState
-  let windowSize: CGSize
-  let colorScheme: ColorScheme
-  let animationPolicy: AnimationPolicy
   let hitArea: ToastHitBox
 
   var body: some View {
     ToastStackView()
-      .frame(width: windowSize.width, height: windowSize.height, alignment: .bottom)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
       .opacity(app.isKeyWindow ? 1 : 0)
       // The root animates its key-window dimming on this curve; its transaction doesn't reach another hosting view.
       .animationWrapper(.easeInOut(duration: 0.2), value: app.isKeyWindow)
@@ -107,11 +48,11 @@ struct ToastLayerRoot: View {
       .onPreferenceChange(ToastHitArea.Key.self) { [hitArea] rects in
         MainActor.assumeIsolated { hitArea.rects = rects }
       }
+      .environment(\.colorScheme, app.showsWelcomeCard ? app.palette.signInColorScheme : app.palette.resolvedColorScheme)
+      .sidebarAnimationPolicy(app)
       .environment(app)
       .environment(app.palette)
       .environment(app.library)
-      .environment(\.colorScheme, colorScheme)
-      .environment(\.animationPolicy, animationPolicy)
       .ignoresSafeArea()
   }
 }
