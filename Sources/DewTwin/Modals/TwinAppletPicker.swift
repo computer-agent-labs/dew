@@ -30,6 +30,8 @@ final class TwinAppletPicker: NSView {
   private var headers: [NSTextField] = []
   private let empty = TwinLabel(labelWithString: "")
   private var observation: TwinObservation?
+  /// The accent, apart from what builds the tiles (`recolour`).
+  private var accentObservation: TwinObservation?
   /// What `layout()` shows, as `rebuild()` last read it: the sections, the places left, the accent.
   private var shownSections: [AppletPickerSection] = []
   private var accent: NSColor = .accentMain
@@ -84,9 +86,9 @@ final class TwinAppletPicker: NSView {
       guard let self else { return r }
       r.add(self.env.context.appletPlacesLeft)
       r.add(self.env.context.appletURLs)
-      r.add(self.app.palette.accent)
       return r
     }, changed: { [weak self] _ in self?.rebuild() })
+    accentObservation = TwinObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in self?.recolour() })
     rebuild()
   }
 
@@ -98,6 +100,15 @@ final class TwinAppletPicker: NSView {
   override func viewDidChangeBackingProperties() {
     super.viewDidChangeBackingProperties()
     drawTitle()
+  }
+
+  /// A new accent (Magic following the page in front): the glyph, the caret and each tile take it where they are. It made
+  /// every tile again, so a tile pressed as the accent changed was gone before the release and the pick was lost.
+  private func recolour() {
+    accent = app.palette.accent
+    drawTitle()
+    for tile in tiles { tile.accent = accent }
+    navigable?.update(config())
   }
 
   /// The title's grid glyph in the accent (placed by `layout()`).
@@ -341,8 +352,9 @@ final class TwinAppletPicker: NSView {
     private var tracking: NSTrackingArea?
     private var observation: TwinObservation?
     private var tip: TwinToolTip?
-    /// The accent as the picker last read it, and the favicon as it loaded (layout reads only these).
-    private let accent: NSColor
+    /// The accent as the picker last read it (`recolour`: a new one recolours the tile where it is), and the favicon as
+    /// it loaded (layout reads only these).
+    var accent: NSColor { didSet { if accent != oldValue { needsLayout = true } } }
     private var faviconImage: NSImage?
 
     init(app: AppState, choice: AppletChoice, address: Bool, accent: NSColor) {
