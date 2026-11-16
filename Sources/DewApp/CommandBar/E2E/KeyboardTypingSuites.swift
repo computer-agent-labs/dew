@@ -22,6 +22,10 @@ extension CommandTrackSuites {
     case pending
     /// That opening's first commit: nil when it held the bar and its New Page together, else what it held.
     case recorded(problem: String?)
+    /// Recorded, but it can't tell (why, with what it held): keys typed after ⌘T reached the bar before its first commit,
+    /// and the bar was left for layout. Their edits mark the bar too, so the record can't say whether the opening's own
+    /// layout was done. That round isn't checked; the rounds whose typing comes after the commit are.
+    case unattributable(String)
   }
 
   /// The opening `session`'s first commit, waited for (up to 1 s, a run-loop turn between looks): the keys can all be
@@ -587,6 +591,8 @@ extension CommandTrackSuites {
       var dropped: [String] = [], notDirect: [String] = [], split: [String] = []
       // Why the first-commit check can't tell in this run, if it can't (`CommandBarFirstCommit.unavailable`).
       var firstCommitOff: String?
+      // Rounds whose first commit was judged, and those it couldn't judge (keys typed before it, `.unattributable`).
+      var checkedRounds = 0, notAttributable: [String] = []
       let heldBefore = system.monitor.heldForCommandBar, handedBefore = system.monitor.releasedForCommandBar
       for round in 0..<16 {
         // Even rounds from the web page, odd ones from the fresh New Page ⌘T left open. The first key right after ⌘T's
@@ -631,8 +637,9 @@ extension CommandTrackSuites {
         switch await Self.awaitCommandBarFirstCommit(session: session, ctx: ctx) {
         case .unavailable(let why): firstCommitOff = why
         case .pending: split.append("\(mapping) \(mode) \(fromPage ? "page" : "new page"): no commit recorded for the opening within 1 s")
-        case .recorded(problem: .none): break
-        case .recorded(problem: let problem?): split.append("\(mapping) \(mode) \(fromPage ? "page" : "new page"): \(problem)")
+        case .recorded(problem: .none): checkedRounds += 1
+        case .recorded(problem: let problem?): checkedRounds += 1; split.append("\(mapping) \(mode) \(fromPage ? "page" : "new page"): \(problem)")
+        case .unattributable(let why): notAttributable.append("\(mapping) \(mode) \(fromPage ? "page" : "new page"): \(why)")
         }
         await E2EInput.press(.escape, in: w)
         try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
@@ -643,6 +650,10 @@ extension CommandTrackSuites {
       if let firstCommitOff {
         ctx.log("⌘T's first commit not checked: \(firstCommitOff)")
       } else {
+        if !notAttributable.isEmpty {
+          ctx.log("⌘T's first commit not checked in \(notAttributable.count) round(s), keys typed before it: \(notAttributable.joined(separator: " | "))")
+        }
+        ctx.expect(checkedRounds > 0, "⌘T's first commit was checked in at least one round", "every round's typing came before its first commit")
         ctx.expect(split.isEmpty, "⌘T's first commit had the bar and its New Page together", split.joined(separator: " | "))
       }
       let held = system.monitor.heldForCommandBar - heldBefore, handed = system.monitor.releasedForCommandBar - handedBefore
@@ -719,6 +730,7 @@ extension CommandTrackSuites {
           case .pending: checkedCommits = true; problems.append("\(mode): no commit recorded for the opening within 1 s")
           case .recorded(problem: .none): checkedCommits = true
           case .recorded(problem: let problem?): checkedCommits = true; problems.append("\(mode) first commit: \(problem)")
+          case .unattributable(let why): ctx.log("\(mode): the reused New Page's first commit not checked, keys typed before it: \(why)")
           }
           await E2EInput.press(.escape, in: w)
           try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }

@@ -29,10 +29,10 @@ import QuartzCore
 /// the E2E's queued rounds) are taken from the queue one after another with no run-loop pass between them, and the pass
 /// that finally exits commits at its `exit`, before AppKit's layout pass (which runs at `beforeWaiting`). Each letter
 /// changes the bar's text and results and marks it for layout, so that commit holds the bar as the opening laid it out,
-/// with the letters' layout still to come: the typing's own next update, not a second one for the opening. The record
-/// tells the two apart: whether the bar was still laid out when the first letter reached its field
-/// (`laidOutBeforeTyping`, `barTyped`). The opening is whole when the bar was laid out at the commit, or was when the
-/// typing started; anything else that leaves it unlaid (a deferred update of the opening's own) still fails.
+/// with the letters' layout still to come. The record notes that keys were typed before the commit (`laidOutBeforeTyping`,
+/// `barTyped`), but nothing says which mark on the bar is whose, so such a commit with the bar left for layout is
+/// `typedOverBar`: not judged (the E2E logs it), never counted as whole. The opening is whole only when the bar was laid
+/// out at the commit.
 @MainActor
 enum TwinCommandBarCommits {
   struct FirstCommit {
@@ -58,9 +58,16 @@ enum TwinCommandBarCommits {
     /// A key reached the bar's field before this commit, and whether the bar was laid out then (nil: none typed).
     let laidOutBeforeTyping: Bool?
 
-    /// The bar and the page it opened with went out together, with no pass of the window left behind. The bar's own
-    /// layout may be pending only from keys typed into it after it was laid out (see the type's comment).
-    var isWhole: Bool { bar && (barLaidOut || laidOutBeforeTyping == true) && pageLive && !rootNeedsLayout && !rowsPending }
+    /// The bar and the page it opened with went out together, laid out, with no pass of the window left behind.
+    var isWhole: Bool { bar && barLaidOut && pageLive && !rootNeedsLayout && !rowsPending }
+
+    /// It can't tell whether the bar's own layout was done: keys typed after ⌘T reached the bar before this commit and the
+    /// bar was left for layout, with everything else whole. Their edits (text, results) mark the bar too, and nothing
+    /// says which mark is whose, so that commit is neither a pass nor a failure (a snapshot taken at the
+    /// first key can't excuse a later mark). The rounds whose typing comes after the commit are judged.
+    var typedOverBar: Bool {
+      laidOutBeforeTyping != nil && bar && !barLaidOut && pageLive && !rootNeedsLayout && !rowsPending
+    }
 
     /// The New Page this window shows went out with it: the backdrop in a regular window, the incognito New Page (and no
     /// backdrop) in an incognito one.

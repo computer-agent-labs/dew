@@ -7,9 +7,9 @@ import DewCore
 // the sidebar's rows left for a later commit. Before, the key's handler laid out only the bar, and the page came a
 // commit later (two screen updates ~100-160 ms apart, where today's app has one).
 //
-// The bar counts as laid out when it was at the commit, or when the first key typed after ⌘T reached its field (keys
-// queued behind ⌘T are all handled before that commit, and each marks the bar for its own layout: the typing's next
-// update, not the opening's; `TwinCommandBarCommits`). A bar left unlaid by anything else still fails.
+// Keys queued behind ⌘T can all be handled before that commit, and each marks the bar for layout too, so a commit with
+// typed keys and the bar left for layout can't say whose layout is pending: that round is reported unattributable (not
+// checked, logged), never passed. A bar left unlaid with no key typed before the commit fails.
 //
 // The New Page is the window's own: New Page's backdrop in a regular window, the incognito New Page (no backdrop, no
 // wallpaper) in an incognito one, so the check holds in whichever workspace the test runs.
@@ -22,6 +22,8 @@ extension CommandTrackSuites {
       return .unavailable("the twin's first-commit trace is off in this run (--e2e-frames=off)")
     }
     guard let first = TwinCommandBarCommits.firstCommit, first.session == session else { return .pending }
-    return .recorded(problem: first.isWhole && first.showsItsNewPage ? nil : first.summary)
+    if first.isWhole && first.showsItsNewPage { return .recorded(problem: nil) }
+    if first.typedOverBar && first.showsItsNewPage { return .unattributable(first.summary) }
+    return .recorded(problem: first.summary)
   }
 }
