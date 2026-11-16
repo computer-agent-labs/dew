@@ -8,7 +8,9 @@
 //
 // Areas (one module each, so tracks don't collide): account.mjs (sign-in, /v1/me, app status), sync.mjs (live sync's records),
 // dewAgent.mjs (chat, models, transcribe, search),
-// reports.mjs (problems and ideas from Help, with their threads), google.mjs (the Google suggestion and S2 favicon endpoints the iOS app calls natively, at /mock-api/__google/…).
+// reports.mjs (problems and ideas from Help, with their threads), rates.mjs (the day's currency rates), google.mjs (the Google suggestion and S2 favicon endpoints the iOS app calls natively, at /mock-api/__google/…).
+// More areas come from the repository's Private/scripts/mock-dew when it's there (`optionalAreas`); without them, their
+// routes answer 404 like any unknown one.
 // presets.mjs builds deterministic desktop sessions for the iOS app's runs: `POST /__mock/records {email, preset:
 // "baseline"|"large"|"heavy", options?}` plants one as the Mac's records (sync.mjs documents it).
 //
@@ -27,6 +29,7 @@ import {createAccountRoutes} from './account.mjs';
 import {createSyncRoutes} from './sync.mjs';
 import {createGoogleRoutes, newGoogleState} from './google.mjs';
 import {createReportsRoutes} from './reports.mjs';
+import {createRatesRoutes} from './rates.mjs';
 
 /// The areas Dew's own build adds (Private/scripts/mock-dew/areas.mjs: its `create…Routes(ctx)` functions, in the order
 /// they answer). A checkout without it has none.
@@ -84,7 +87,8 @@ export function createDewMock(helpers) {
     },
   };
 
-  const areas = [createAccountRoutes(ctx), createSyncRoutes(ctx), createDewAgentRoutes(ctx), createLegacyRoutes(ctx), createGoogleRoutes(ctx), createReportsRoutes(ctx)];
+  const areas = [createAccountRoutes(ctx), createSyncRoutes(ctx), createDewAgentRoutes(ctx), createLegacyRoutes(ctx), createGoogleRoutes(ctx), createReportsRoutes(ctx),
+                 createRatesRoutes(ctx)];
 
   async function control(req, res, path, q, body) {
     if (path === '/__mock/state') {
