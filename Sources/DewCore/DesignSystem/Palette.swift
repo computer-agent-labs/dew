@@ -551,9 +551,9 @@ public final class Palette {
   }
 }
 
-/// Incognito's look, "Ink glass" (pick, 2026-10-12: look C, its `ink` theme):
-/// the Liquid Glass frame kept but almost opaque ink, with a thin fig line around the whole window; neutral white
-/// selections; the toolbar bands ink too. Dark whatever the theme and the Mac's appearance are (`Palette.incognito`).
+/// Incognito's look, "Ink glass": the Liquid Glass frame kept but almost opaque ink; neutral white selections; the
+/// toolbar bands ink too. Dark whatever the theme and the Mac's appearance are (`Palette.incognito`). No line around the
+/// window: the ink frame, the top bar's tag and the hat-and-glasses icon say incognito.
 public enum InkGlass {
   /// The frame (`#121216`); on glass it fills `glassFillOpacity` of it.
   public static let frame = Color(hexLiteral: "121216")
@@ -566,10 +566,7 @@ public enum InkGlass {
   /// The selected page's pill (white 9 %) and the selected workspace tile (white 12 %).
   public static let selection = Color.white.opacity(0.09)
   public static let tileSelection = Color.white.opacity(0.12)
-  /// The line around the window: fig's dark shade (`#c1b4ff`) at 85 %, 2 pt.
-  public static let outline = Color(hexLiteral: "c1b4ff").opacity(0.85)
-  public static let outlineWidth: CGFloat = 2
-  /// The top bar's "Incognito" tag: fig at 16 % under `#d9d1ff`.
+  /// The top bar's "Incognito" tag: fig's dark shade (`#c1b4ff`) at 16 % under `#d9d1ff`.
   public static let tag = Color(hexLiteral: "c1b4ff").opacity(0.16)
   public static let tagText = Color(hexLiteral: "d9d1ff")
   /// Lazy Search's "Incognito" banner: fig at 14 % (`IncognitoSearchBanner`).

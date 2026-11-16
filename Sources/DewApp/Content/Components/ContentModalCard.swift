@@ -242,6 +242,7 @@ struct ContentModalActionButton: View {
     }
     .frame(minWidth: minWidth, maxWidth: .infinity)
     .buttonStyle(ActionButtonStyle(button.role))
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .accessibilityIdentifier(button.testID ?? "promptModal.button.\(button.title)")
     .e2eFrame(button.testID ?? "promptModal.button.\(button.title)")

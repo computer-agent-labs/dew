@@ -6,19 +6,6 @@ public enum ShortcutMode: Hashable, Sendable {
   case preferDew
   case preferWebsite
 
-  /// The other mode.
-  public var inverse: ShortcutMode {
-    switch self {
-    case .preferDew: return .preferWebsite
-    case .preferWebsite: return .preferDew
-    }
-  }
-
-  /// `inverse` when `condition` is true (holding the override modifier), otherwise `self`.
-  public func invert(if condition: Bool) -> ShortcutMode {
-    condition ? inverse : self
-  }
-
   /// The user's persisted shortcut preference. Raw values are stored: they never change.
   public enum Preference: Int, CaseIterable, Hashable, Sendable {
     case preferDew = 1

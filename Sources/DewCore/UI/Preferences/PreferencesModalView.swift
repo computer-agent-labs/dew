@@ -96,7 +96,7 @@ public struct PreferencesModalView: View {
     .smoothCornerRadius(8)
     .cmdHover { hovered = $0 ? category : nil }
     .accessibilityIdentifier("preferences.category.\(category.name)")
-    .e2eFrame("preferences.category.\(category.name)")
+    .uiAnchor("preferences.category.\(category.name)")
   }
 
   /// Passwords and Profiles come from the app; a build (or test) without them has no tab for them. Tweaks shows once
@@ -367,10 +367,13 @@ struct PagesAndLinksPreferencesView: View {
       SettingsGroup("Hover and peek") {
         SettingsToggle("Show a link's address on hover", subtitle: "The address shows at the bottom of the page.", id: "Preview URL",
                        isOn: pref(.showLinksOnHover))
+          .uiAnchor("settings.preview-links")
         SettingsToggle("Peek links from applets", subtitle: "Links to other sites show over the applet. ⌘-click opens them as a page.",
                        isOn: pref(.peekAppletLinks))
+          .uiAnchor("settings.peek-applet-links")
         SettingsToggle("Peek links from locked pages", subtitle: "Links to other sites show over the locked page. ⌘-click opens them as a page.",
                        isOn: pref(.peekLockedPageLinks))
+          .uiAnchor("settings.peek-locked-page-links")
       }
       // Only with Classic sidebar on: off, the Locked section keeps locked pages on top (`LockedSection`).
       if ctx.boolPreference(.classicSidebar) {
@@ -384,6 +387,7 @@ struct PagesAndLinksPreferencesView: View {
                              revision += 1
                            }
                          }))
+            .uiAnchor("settings.locked-pages-first")
         }
       }
     }

@@ -669,6 +669,7 @@ extension DewCommands {
     nativeListGuards.append(progress)
     guard nativeListObserver == nil else { return }
     // The person's own presses and releases while the watch is on (DevTools input never reaches a local monitor).
+    // Pointer action: none — the person's input stops what `dew` is doing
     personInputMonitor = NSEvent.addLocalMonitorForEvents(matching: DewNativeLists.personEvents) { [weak self] event in
       if event.windowNumber != 0 { MainActor.assumeIsolated { self?.personInputAt = event.timestamp } }
       return event
