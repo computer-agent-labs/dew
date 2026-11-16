@@ -1194,7 +1194,8 @@ final class ToastHostingView: NSView {
     return hit === self ? nil : hit
   }
 
-  /// The toast layer in `view`'s tree (the window's content view), if it has one (tests).
+  /// The toast layer in `view`'s tree (the window's frame view or content view: the twin's layer is in the root), if
+  /// it has one (tests).
   static func find(in view: NSView) -> ToastHostingView? {
     if let host = view as? ToastHostingView { return host }
     for subview in view.subviews {

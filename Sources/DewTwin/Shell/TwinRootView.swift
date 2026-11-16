@@ -53,6 +53,10 @@ final class TwinRootView: NSView {
   private let keyDim = KeyDim()
   private let toasts: TwinToasts
   /// The toast stack's own layer (`ToastHostingView`), nil with `AppState.toastsInRoot` (the root holds it then).
+  /// It stays in the root, under the not-key dim: today's app puts its layer beside the root in the frame view
+  /// (dcf769fd6) as a SwiftUI hosting view made during the root's update lays the root out on every toast write; an
+  /// AppKit subview's `needsLayout` lays out only the layer (the twin's toast test: 0 root layouts for 120 writes), and
+  /// every what's-under-the-pointer check reaches it through the root (they start at the frame view, as today's).
   private let toastLayer: ToastHostingView?
   /// What the root holds for the toasts: their layer, or the stack itself.
   private var toastsView: NSView { toastLayer ?? toasts }
@@ -581,7 +585,7 @@ final class TwinRootView: NSView {
     if !presence.requiresSignIn { step("shellModals") { shellModals.place(geo) } }
     step("modalLayer") { modalLayer?.place(size: bounds.size, topBarHeight: geo.topBar.maxY) }
     // ToastStackView, over the modal layer, under the not-key dim: in its own layer, which lays its changes out itself
-    // (`ToastLayerHost`); with `AppState.toastsInRoot` here, with the shell.
+    // (`ToastLayer`, kept in the root: see `toastLayer`); with `AppState.toastsInRoot` here, with the shell.
     step("toasts") {
       if let toastLayer {
         toastLayer.place(size: bounds.size)

@@ -449,9 +449,10 @@ final class TwinToolTip: NSResponder {
     guard hitTest else { return true }
     // A list cell's control (SwiftUI's check is per hosting view, and each list cell is one): what the window hits there
     // is in that cell, not a card laid over the list. Elsewhere the twin's controls are a few views each with their own
-    // hit routing (a sibling takes the clicks), so a finer check would refuse controls nothing covers.
+    // hit routing (a sibling takes the clicks), so a finer check would refuse controls nothing covers. From the frame
+    // view, as a click goes (today's DewToolTipAnchor).
     guard let cell = Self.listCell(around: host), let content = window.contentView,
-          let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point) else { return true }
+          let hit = (content.superview ?? content).hitTest(point) else { return true }
     return hit === cell || hit.isDescendant(of: cell) || cell.isDescendant(of: hit) ? true : refuse("hit \(type(of: hit)), the control's cell \(type(of: cell))")
   }
 
