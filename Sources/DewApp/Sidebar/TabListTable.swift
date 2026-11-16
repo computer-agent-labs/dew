@@ -950,7 +950,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // A page's rename still open ends on the page it was for, as when its cell left the window (`resignRename` keeps
     // what was typed): the cell is about to show another page.
     if app.sidebar.renamingTabID != nil, let container, let window = container.window,
-       let responder = window.firstResponder as? NSView, responder.isDescendant(of: container) {
+       let responder = window.firstResponder as? NSText, responder.isDescendant(of: container) {
       window.makeFirstResponder(nil)
     }
     let newStart = SidebarRowsBuilder.sideSectionStart(in: newRows) ?? newRows.count

@@ -101,7 +101,7 @@ extension UISuites {
       }
       let toLonger = try await go(to: c, "A → C (more pages)")
       let table = try ctx.unwrap(list.table, "Main's table")
-      let cFits = table.rows(in: table.visibleRect).length >= table.numberOfRows
+      let cFits = table.numberOfRows > 0 && table.rect(ofRow: table.numberOfRows - 1).maxY <= table.visibleRect.maxY
       let toShorter = try await go(to: a, "C → A")
       ctx.metric("ui.switch_row_hosts_joined", Double(sameCount), unit: "count")
       if SidebarDragFixes.switchRowsReattach {
