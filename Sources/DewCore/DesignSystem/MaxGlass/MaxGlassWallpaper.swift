@@ -256,8 +256,8 @@ public enum MaxGlassWallpaper {
 
     init(meanwhile: Meanwhile, waits: Bool) { self.meanwhile = meanwhile; self.waits = waits }
 
-    /// `inLayer`: the desktop of the picture in the layer. `visible`: the window is on screen (a hidden one, such as
-    /// the first refresh before the theme's look is applied, never blocks the main thread).
+    /// `inLayer`: the desktop of the picture in the layer. `visible`: the window is on screen (a hidden one, such as the
+    /// first refresh before SwiftUI applies the theme's look, never blocks the main thread).
     init(inLayer: String?, wanted: String, sameScreen: Bool, firstShow: Bool, visible: Bool) {
       meanwhile = sameScreen && inLayer == wanted ? .old : .standIn
       waits = firstShow && visible
@@ -485,19 +485,27 @@ public enum MaxGlassWallpaper {
   private static func glaze(_ keys: [Key], from canvas: Canvas, source: MaxGlassDesktop.Source, keepLaid: Bool) {
     let failed = "unreadable file: \(source)"
     queue.async {
-      let start = DispatchTime.now()
-      let laid = laidOut(keys[0].base, canvas, keep: keepLaid)
-      let layOutMs = milliseconds(since: start)
-      for key in keys {
-        let began = DispatchTime.now()
-        let made = laid.flatMap { glaze($0, dark: key.dark, key: key.key, colour: key.colour, space: canvas.space) }
-        let timing = Timing(layOut: key == keys[0] ? layOutMs : 0, glaze: milliseconds(since: began),
-                            onMain: Thread.isMainThread)
-        // Into the mailbox first: a first show blocked on the main thread takes it from there (`awaitGlaze`).
-        mailbox.put(key, made.map(Entry.picture) ?? .failed(failed), timing)
-        DispatchQueue.main.async {
-          MainActor.assumeIsolated {
-            if case let (entry, timing)? = mailbox.take(key) { landed(key, entry, timing) }   // else a first show took it
+      // These pictures are finished in this batch. Drain temporary render objects and the context together;
+      // keeping the CGImages does not need a persistent Core Image renderer or its idle caches.
+      autoreleasepool {
+        let context = makeContext(for: canvas.space)
+        defer { context.clearCaches() }
+        let start = DispatchTime.now()
+        let laid = laidOut(keys[0].base, canvas, keep: keepLaid)
+        let layOutMs = milliseconds(since: start)
+        for key in keys {
+          let began = DispatchTime.now()
+          let made = laid.flatMap {
+            glaze($0, dark: key.dark, key: key.key, colour: key.colour, space: canvas.space, context: context)
+          }
+          let timing = Timing(layOut: key == keys[0] ? layOutMs : 0, glaze: milliseconds(since: began),
+                              onMain: Thread.isMainThread)
+          // Into the mailbox first: a first show blocked on the main thread takes it from there (`awaitGlaze`).
+          mailbox.put(key, made.map(Entry.picture) ?? .failed(failed), timing)
+          DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+              if case let (entry, timing)? = mailbox.take(key) { landed(key, entry, timing) }   // else a first show took it
+            }
           }
         }
       }
@@ -692,35 +700,21 @@ public enum MaxGlassWallpaper {
     return ctx.makeImage()
   }
 
-  /// One Core Image context per colour space, made once and shared: a `CIContext` is safe to use from several threads
-  /// at once, and making one per glaze cost its setup every time.
-  nonisolated private static let contexts = Contexts()
-
-  private final class Contexts: @unchecked Sendable {
-    private let lock = NSLock()
-    private var made: [(space: CGColorSpace, context: CIContext)] = []
-
-    func context(for space: CGColorSpace) -> CIContext {
-      lock.lock()
-      defer { lock.unlock() }
-      if let hit = made.first(where: { CFEqual($0.space, space) }) { return hit.context }
-      // One-shot pictures: no intermediate kept for a next render that won't come. Half-float steps, pinned: `c3`'s
-      // cubes are stored 3 values to 1 (`MaxGlassSpatial.cubeSpan`), which 8-bit steps would band.
-      let context = CIContext(options: [.workingColorSpace: space, .outputColorSpace: space, .cacheIntermediates: false,
-                                        .workingFormat: CIFormat.RGBAh])
-      made.append((space, context))
-      return context
-    }
+  /// A renderer for one glaze batch, released once its finished pictures have reached the mailbox.
+  /// Half-float steps stay pinned: c3's cubes store 3 values to 1 (`MaxGlassSpatial.cubeSpan`).
+  nonisolated private static func makeContext(for space: CGColorSpace) -> CIContext {
+    CIContext(options: [.workingColorSpace: space, .outputColorSpace: space, .cacheIntermediates: false,
+                        .workingFormat: CIFormat.RGBAh])
   }
 
   /// Our glass's blur and colour, once, with Core Image, in the screen's own (gamma-encoded) colour space, where the
   /// fit was made: the gaussian, then `MaxGlassColour`'s mapping as a colour cube (in colour set `c3` with the key
   /// look, `MaxGlassSpatial`'s two blurs and their cubes instead). Any thread; never called on the
-  /// main one by the app (the colour rig calls it directly). `context`: the shared one for `space` (tests pass another).
+  /// main one by the app (the colour rig calls it directly). `context`: the batch renderer for `space` (tests may pass another).
   nonisolated static func glaze(_ image: CGImage, dark: Bool, key: Bool,
                                 colour set: MaxGlassColour.Constants = MaxGlassColour.constants,
                                 space: CGColorSpace, context: CIContext? = nil) -> CGImage? {
-    let context = context ?? contexts.context(for: space)
+    let context = context ?? makeContext(for: space)
     let input = CIImage(cgImage: image)
     if let spatial = MaxGlassSpatial.picture(dark: dark, key: key, set) {
       // c3: both blurs and their cubes, once, here.
@@ -741,9 +735,9 @@ public enum MaxGlassWallpaper {
 /// The wallpaper pictures' bookkeeping, apart from Core Image and the screens (tests): what's made, what's being made,
 /// and what each window wants. One glaze per key at a time (`begin`); a result is stored while its `family` (screen,
 /// desktop, size, colour space) is one a window wants, whatever the look, and dropped once none does (`land`): a window
-/// whose appearance flickers (dark → light → dark as the theme is applied) keeps the glaze it started. Beyond `cap`,
-/// the least recently used go first, never one a window wants or its `sibling` (its other key look), so the pair a
-/// window shows survives any number of other screens and appearances.
+/// whose appearance flickers (dark → light → dark as SwiftUI applies it) keeps the glaze it started. Beyond `cap`, the
+/// least recently used go first, never one a window wants or its `sibling` (its other key look), so the pair a window
+/// shows survives any number of other screens and appearances.
 struct MaxGlassPictureBook<Key: Hashable, Value> {
   /// Beyond it the least recently used go (at the next `land`).
   var cap: Int
@@ -998,7 +992,7 @@ public final class MaxGlassWallpaperView: NSView {
 
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    // The appearance is set again as the shell changes (a workspace switch): redraw only when light or dark changed.
+    // SwiftUI sets the appearance again as the shell changes (a workspace switch): redraw only when light or dark changed.
     let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     if shownKey?.dark != dark { refresh() }
   }
@@ -1032,9 +1026,8 @@ public final class MaxGlassWallpaperView: NSView {
   private var pictureScreen: UInt32?
   /// Not on screen yet: only a visible refresh of it may wait, and only for a glaze under way before it asked
   /// (`MaxGlassWallpaper.budget`); a hidden one never blocks the main thread. The first refresh comes from
-  /// `viewDidMoveToWindow`, before the theme's look is applied (`preferredColorScheme`), which can differ from the
-  /// Mac's. Cleared at the first visible refresh, when the window first comes on screen, or 2 s after the first
-  /// refresh.
+  /// `viewDidMoveToWindow`, before SwiftUI applies the theme's look (`preferredColorScheme`), which can differ from the
+  /// Mac's. Cleared at the first visible refresh, when the window first comes on screen, or 2 s after the first refresh.
   private var firstShow = true
   private var firstRefresh: CFTimeInterval?
 
@@ -1284,8 +1277,8 @@ public final class MaxGlassWallpaperView: NSView {
     return found
   }
 
-  /// The frame's fill, opaque, in the window's look (`MaxGlassWallpaper.standInFill`): the stand-in for a picture being
-  /// drawn. Before the root hands the theme over (`frameFill` nil), the window's plain colour.
+  /// The frame's fill, opaque, in the window's look (`MaxGlassWallpaper.standInFill`): the stand-in for a picture
+  /// being drawn. Before SwiftUI hands the theme over (`frameFill` nil), the window's plain colour.
   private func frameStandIn() -> CGColor {
     var colour = CGColor(gray: 0.5, alpha: 1)
     effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -1294,14 +1287,14 @@ public final class MaxGlassWallpaperView: NSView {
     return colour
   }
 
-  /// The theme's frame fill (`Palette.background`, the Custom theme's gradient), from the app's root (`RootView`). A
-  /// stand-in showing takes the new one at once.
+  /// The theme's frame fill (`Palette.background`, the Custom theme's gradient), from SwiftUI
+  /// (`MaxGlassWallpaperBackground`). A stand-in showing takes the new one at once.
   var frameFill: MaxGlassWallpaper.FrameFill? {
     didSet { if frameFill != oldValue, picture.contents == nil, picture.backgroundColor != nil { refresh() } }
   }
   /// The window's theme follows the Mac's look (`Palette.preferredColorScheme` nil): its glass look flips with the
-  /// Mac's (`MaxGlassWallpaper.lookAfterFlip`). nil until the root says. A change glazes ahead again for the desktop
-  /// last read (no new read, no redraw: a Magic page colour can change it on a page switch).
+  /// Mac's (`MaxGlassWallpaper.lookAfterFlip`). nil until SwiftUI says. A change glazes ahead again for the desktop last
+  /// read (no new read, no redraw: a Magic page colour can change it on a page switch).
   var followsMac: Bool? {
     didSet {
       guard followsMac != oldValue, prewarmed != nil, let last = lastPrewarm else { return }
