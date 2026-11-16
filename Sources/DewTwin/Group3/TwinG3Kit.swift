@@ -13,6 +13,13 @@ class TwinG3Modal: NSView {
   /// How much further down than the layer's usual top the card goes (the centred extension popup's own top padding).
   func extraTop(windowHeight: CGFloat) -> CGFloat { 0 }
 
+  /// The prompt card this modal shows (`ModalDialogView` skinny), if it wraps one: the modal layer frames it as that card.
+  var promptCard: TwinPromptCard? { nil }
+
+  /// Whether its glass is the r18 panel's, 1 pt in (`ModalDialogView`'s and `SignInModalView`'s `PanelGlass(cornerRadius: 18,
+  /// rimInset: 1)`): the modal layer's shadow goes round it at r17, as round a bare `TwinPromptCard`.
+  var isR18Panel: Bool { promptCard != nil }
+
   /// Asks whoever places this view to place it again (its size changed with its state).
   func sizeChanged() {
     needsLayout = true
@@ -40,6 +47,7 @@ final class TwinG3CardHost: TwinG3Modal {
   private let content: NSView?
   private let spec: () -> Spec
   private(set) var card: TwinPromptCard?
+  override var promptCard: TwinPromptCard? { card }
   private var observation: TwinObservation?
 
   init(app: AppState, identifier: String, content: NSView? = nil, spec: @escaping () -> Spec) {

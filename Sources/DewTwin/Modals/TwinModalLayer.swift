@@ -303,7 +303,9 @@ final class TwinModalLayer: NSView {
       let radius: CGFloat = content is TwinSyncBrowserModalView ? TwinSyncBrowserModalView.cornerRadius - 1
         : content is TwinPreferencesListModal ? TwinPreferencesListModal.cornerRadius - 1
         : content is TwinWorkspaceOverview ? TwinWorkspaceOverview.cornerRadius - 1
-        : content is TwinPromptCard || wide ? 17 : 13  // a prompt card is r18, its glass 1 pt in (today's panelOverlay)
+        // A prompt card is r18, its glass 1 pt in (today's panelOverlay), bare or wrapped (`TwinG3Modal.isR18Panel`: import
+        // passwords, save card, save address, add card, sign-in).
+        : content is TwinPromptCard || (content as? TwinG3Modal)?.isR18Panel == true || wide ? 17 : 13
       panelShadow.show([TwinCardShadow.Card(rect: content.frame.insetBy(dx: 1, dy: 1), cornerRadius: radius, coverRadius: radius)], animation: placeMotion)
     } else {
       panelShadow.isHidden = true

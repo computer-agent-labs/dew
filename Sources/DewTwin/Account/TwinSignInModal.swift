@@ -22,6 +22,8 @@ final class TwinSignInModal: TwinG3Modal {
   static let width: CGFloat = 432
   private static let padding: CGFloat = 30
   private var columnWidth: CGFloat { Self.width - 2 * Self.padding }
+  /// `PanelGlass(cornerRadius: 18, rimInset: 1)` with its r18 `panelOverlay`, as the dialogs' (`ModalDialogView`).
+  override var isR18Panel: Bool { true }
 
   /// A view of the column, `spacing` under the one before: full width (`.frame(maxWidth: .infinity)`, a field), else
   /// centred at its own width.

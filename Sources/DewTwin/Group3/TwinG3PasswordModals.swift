@@ -149,6 +149,7 @@ final class TwinImportPasswordsModal: TwinG3Modal {
   private var errorMessage: String?
   private var host: TwinG3CardHost!
   private let content: Content
+  override var promptCard: TwinPromptCard? { host?.card }
 
   init(app: AppState, system: PasswordsSystem) {
     self.app = app
@@ -495,6 +496,7 @@ final class TwinCardFace: NSView {
 @MainActor
 final class TwinSaveCardModal: TwinG3Modal {
   private var host: TwinG3CardHost?
+  override var promptCard: TwinPromptCard? { host?.card }
   private var watch: TwinObservation?
   private var nickname: TwinG3Field?
   private var face: TwinG3Swap?
@@ -567,6 +569,7 @@ final class TwinSaveCardModal: TwinG3Modal {
 @MainActor
 final class TwinSaveAddressModal: TwinG3Modal {
   private var host: TwinG3CardHost?
+  override var promptCard: TwinPromptCard? { host?.card }
   private var watch: TwinObservation?
   private var lines: TwinG3Swap?
 
@@ -674,6 +677,7 @@ final class TwinAddCardModal: TwinG3Modal {
   private let nickname: TwinG3Field
   private let error = twinG3Label("", font: .systemFont(ofSize: 10), color: .mildDanger)
   private var card: TwinPromptCard!
+  override var promptCard: TwinPromptCard? { card }
 
   init(app: AppState, system: AutofillSystem?) {
     self.system = system
