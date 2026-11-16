@@ -13,6 +13,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// The command modals' layer with the inactive window's dim, beside the root hosting view under the toasts' layer
   /// (`CommandLayer`); nil with `DEW_COMMAND_LAYER_IN_ROOT=1`.
   private var commandLayer: CommandLayerHostingView?
+  /// Peek, the pages' questions and pop-ups, beside the root hosting view under the command layer (`ModalLayer.install`);
+  /// nil with `DEW_PEEK_IN_ROOT=1`.
+  private var modalLayer: ModalLayerHostingView?
   /// The active window's frame and full screen: where the next launch's first window opens (the other windows are in
   /// `BrowserWindows.savedWindowsKey`).
   static let frameKey = "mainWindowFrame"
@@ -85,6 +88,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     toastLayer = ToastLayer.install(above: hosting, app: app)
     // Right above the root, so under the toasts' layer (it went in right above the root first).
     commandLayer = CommandLayer.install(above: hosting, app: app)
+    // Right above the root too, so under the command layer (Lazy Search opens over a Peek).
+    modalLayer = ModalLayer.install(above: hosting, app: app)
     restoreFrame(frame ?? app.defaults.string(forKey: Self.frameKey).map(NSRectFromString))
     followSignInGate()
   }
@@ -212,12 +217,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// sidebar row, on sign-out) loses its graph when SwiftUI's update drops the branch it's in, but stays in the window,
   /// and hears, until the root's next layout takes it out; the write then crashes (EXC_BAD_ACCESS in
   /// `AG::Graph::value_set_internal`). So that layout first. Setting the flag earlier doesn't help: the update may have
-  /// run before `followSignInGate`'s task. The command layer beside the root too: its modals' backdrop has a hosting view
-  /// of its own (`ModalBackdropNSView`), dropped on sign-out with them.
+  /// run before `followSignInGate`'s task. The layers beside the root too: the command modals' backdrop has a hosting view
+  /// of its own (`ModalBackdropNSView`), dropped on sign-out with them, and the modal layer's modals go then too.
   private func setMovableByBackground(_ movable: Bool) {
     guard let window else { return }
     window.contentView?.layoutSubtreeIfNeeded()
     commandLayer?.layoutSubtreeIfNeeded()
+    modalLayer?.layoutSubtreeIfNeeded()
     window.isMovableByWindowBackground = movable
   }
 
@@ -275,6 +281,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     if let content = window.contentView {
       toastLayer?.frame = content.frame
       commandLayer?.frame = content.frame
+      modalLayer?.frame = content.frame
     }
     app.windowWidth = window.frame.width
     // Not the sign-in card's frame (940 pt): it isn't a small window the person chose. Taken for one, it hid the sidebar
@@ -329,6 +336,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     toastLayer = nil
     commandLayer?.removeFromSuperview()
     commandLayer = nil
+    modalLayer?.removeFromSuperview()
+    modalLayer = nil
     if app.isActiveWindow { app.extensions?.mainWindowWillClose() }
     app.services.windows.windowWillClose(app)
   }
