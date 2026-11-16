@@ -271,6 +271,8 @@ final class TwinSettingsGroupView: NSView {
     label.isHidden = group.title == nil
     // `.accessibilityAddTraits(.isHeader)`: VoiceOver reads it as the group's heading.
     label.setAccessibilityRole(NSAccessibility.Role(rawValue: "AXHeading"))
+    // Today's heading is named by its words (`AXHeading label="Basics"`).
+    label.setAccessibilityLabel(group.title)
     addSubview(label)
     card.cornerRadius = 10
     card.cornerCurve = .continuous
@@ -429,7 +431,7 @@ final class TwinSettingsRowView: NSView {
     case .none:
       break
     case let .toggle(id, disabled, disabledValue, get, set):
-      let toggle = NSSwitch()
+      let toggle = TwinSettingsSwitch()
       toggle.controlSize = .small
       // `SettingsToggle`'s `.tint(disabled || !isEnabled ? .secondary : CommandTheme(palette).accent)`: a row that can't
       // be used (`settingsUnavailable`'s `.disabled`) is `!isEnabled` too.
@@ -445,8 +447,6 @@ final class TwinSettingsRowView: NSView {
       toggle.action = #selector(ActionTarget.run)
       objc_setAssociatedObject(toggle, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
       toggle.setAccessibilityLabel(row.title)
-      // SwiftUI's switch `Toggle` is a checkbox of subrole AXToggle to VoiceOver (NSSwitch's own: AXSwitch).
-      toggle.setAccessibilitySubrole(.toggle)
       toggle.setAccessibilityIdentifier("preferences.toggle.\(id ?? row.title)")
       E2EViewFramesTwin.tag(toggle, "preferences.toggle.\(id ?? row.title)")
       control = toggle
@@ -464,8 +464,9 @@ final class TwinSettingsRowView: NSView {
       popup.target = target
       popup.action = #selector(ActionTarget.run)
       objc_setAssociatedObject(popup, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
-      popup.setAccessibilityLabel(row.title)
-      popup.setAccessibilityIdentifier("preferences.picker.\(id ?? row.title)")
+      // On its cell too: VoiceOver reads a popup through its cell.
+      TwinAccessibility.setLabel(row.title, on: popup)
+      TwinAccessibility.setIdentifier("preferences.picker.\(id ?? row.title)", on: popup)
       control = popup
     case .spinner:
       let spinner = NSProgressIndicator()
@@ -512,7 +513,7 @@ final class TwinSettingsRowView: NSView {
     }
     if let control {
       addSubview(control)
-      if let id = row.controlAccessibilityID { control.setAccessibilityIdentifier(id) }
+      if let id = row.controlAccessibilityID { TwinAccessibility.setIdentifier(id, on: control) }
       if let id = row.controlFrameID { E2EViewFramesTwin.tag(control, id) }
     }
     if let frameID = row.frameID { E2EViewFramesTwin.tag(self, frameID) }
@@ -685,4 +686,11 @@ final class TwinSettingsRowView: NSView {
     init(_ perform: @escaping () -> Void) { self.perform = perform }
     @objc func run() { perform() }
   }
+}
+
+/// SwiftUI's switch `Toggle` to VoiceOver: a checkbox of subrole AXToggle. NSSwitch answers AXButton / AXSwitch from its
+/// own getters, which a role or subrole set on it doesn't change (axdump md walk at 16011266d: `AXButton/AXSwitch`).
+final class TwinSettingsSwitch: NSSwitch {
+  override func accessibilityRole() -> NSAccessibility.Role? { .checkBox }
+  override func accessibilitySubrole() -> NSAccessibility.Subrole? { .toggle }
 }
