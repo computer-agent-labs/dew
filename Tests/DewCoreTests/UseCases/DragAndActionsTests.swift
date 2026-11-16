@@ -524,6 +524,70 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(ws.primaryTab === a)
   }
 
+  /// A closed page picked from Recent Pages comes back where it was (here: the Side pane of a workspace the window has
+  /// left) and is shown, whatever was done since; its Undo step then has nothing left to do.
+  func testRestoringAClosedPagePutsItBackWhereItWasAndShowsIt() {
+    let a = tab("a")
+    actions.goToTab(a)
+    let side = actions.createTab(in: ws, url: URL(string: "https://side.com")!, displayInSideView: true)!
+    let other = Fixture.workspace("Other", in: library)
+    let there = Fixture.tab("https://there.com", in: other)
+    actions.removeTab(side)
+    actions.toggleLock(a, notify: false)   // done since
+    actions.goToWorkspace(other)
+    actions.goToTab(there)
+    XCTAssertTrue(actions.restoreClosedPage(side))
+    XCTAssertTrue(library.currentWorkspace === ws, "shown: its workspace is in front")
+    XCTAssertTrue(side.workspace === ws)
+    XCTAssertTrue(side.displayInSideView)
+    XCTAssertTrue(ws.secondaryTab === side)
+    XCTAssertFalse(side.liveState.pendingDeletion)
+    XCTAssertTrue(a.locked, "what was done since stays done")
+    XCTAssertFalse(actions.recentlyClosed.contains { $0 === side })
+    XCTAssertEqual(other.tabs.count, 1, "no copy was opened in the workspace that was in front")
+
+    // Its own Undo step, when its turn comes, undoes nothing more, and says so to ⇧⌘T (which passes over it): also
+    // when the page was closed again since (that close has its own step).
+    XCTAssertEqual([actions.closeUndosPassedOver, actions.closeUndosRun], [0, 1])
+    XCTAssertFalse(actions.restoreClosedPage(side), "it isn't closed any more")
+    actions.removingTab(side, userInitiated: false, canUndo: false)
+    let order = ws.tabs.map(\.id)
+    effects.undoStack.first?.undo()
+    XCTAssertEqual(ws.tabs.map(\.id), order)
+    XCTAssertTrue(side.liveState.pendingDeletion)
+    XCTAssertEqual([actions.closeUndosPassedOver, actions.closeUndosRun], [1, 1])
+  }
+
+  /// Undo of a shelf's Open leaves Recent Pages as it was (`keepingRecentlyClosed`): a page its pages pushed out is
+  /// back in the list, and still comes back where it was.
+  func testRecentPagesKeptAsTheyWereStillBringTheirPagesBack() {
+    let a = tab("a"); _ = tab("b")
+    actions.removeTab(a)
+    actions.keepingRecentlyClosed {
+      for i in 0..<BrowserActions.recentlyClosedLimit { actions.removingTab(tab("t\(i)"), userInitiated: false, canUndo: false) }
+    }
+    XCTAssertEqual(actions.recentlyClosed.map(\.id), [a.id])
+    XCTAssertTrue(actions.restoreClosedPage(a))
+    XCTAssertEqual(order.first, "a")
+  }
+
+  /// A subpage that went with its page comes back with it, and is the one shown. A page closed without an Undo can't
+  /// come back this way.
+  func testRestoringAClosedSubpageBringsItsPageBackToo() {
+    let a = tab("a"); let a1 = tab("a1", parent: a); let b = tab("b")
+    actions.goToTab(b)
+    actions.removeTab(a)
+    XCTAssertTrue(a1.liveState.pendingDeletion)
+    XCTAssertTrue(actions.restoreClosedPage(a1))
+    XCTAssertEqual(order, ["a", "a1", "b"])
+    XCTAssertTrue(a1.parent === a)
+    XCTAssertTrue(ws.primaryTab === a1, "the page picked is the one shown")
+
+    actions.removeTab(b, userInitiated: false, canUndo: false)
+    XCTAssertFalse(actions.restoreClosedPage(b), "closed without an Undo: its address opens instead")
+    XCTAssertTrue(b.liveState.pendingDeletion)
+  }
+
   func testFreshNewPageIsPrunedWhenLeavingIt() {
     let a = tab("a")
     actions.goToTab(a)

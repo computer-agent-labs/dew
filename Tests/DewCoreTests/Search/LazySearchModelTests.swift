@@ -1136,6 +1136,19 @@ final class LazySearchModelTests: XCTestCase {
     let row = rows(model, "Recent pages").first { $0.title == "The Verge" }!
     XCTAssertTrue(row.subtitle!.hasPrefix("– done "))
     model.perform(row)
+    XCTAssertEqual(lastAction, "reopenClosedTab(\(verge))", "it comes back where it was, not as a new page here")
+    XCTAssertTrue(context.tabs.contains { $0.id == verge })
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("createTab(") })
+  }
+
+  /// A closed page that can't come back where it was (closed without an Undo) opens its address, as before.
+  func testAClosedTabThatCannotComeBackOpensItsAddress() {
+    let verge = context.tabs[4].id
+    context.closeTab(verge, source: .app, stackUndo: true, userInitiated: true, canUndo: true)
+    context.unrestorableTabIDs = [verge]
+    let model = makeModel()
+    let row = rows(model, "Recent pages").first { $0.title == "The Verge" }!
+    model.perform(row)
     XCTAssertEqual(lastAction, "createTab(https://theverge.com,side:false,last:false)")
   }
 
