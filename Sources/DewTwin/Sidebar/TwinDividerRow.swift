@@ -551,11 +551,14 @@ extension TwinDividerRow: NSTextFieldDelegate {
     renameText = (notification.object as? NSTextField)?.stringValue ?? renameText
   }
 
-  /// A click away keeps what was typed, as Return does.
+  /// A click away keeps what was typed, as Return does: once the keys have really gone (`TwinRenameFocus.endUnlessRefocused`).
   func controlTextDidEndEditing(_ notification: Notification) {
-    guard isRenaming, !droppingField, (notification.object as AnyObject?) === renameField else { return }
-    app.actions.renameDivider(divider, as: renameText)
-    app.sidebar.renamingFolderItemID = nil
+    guard isRenaming, !droppingField, let field = notification.object as? NSTextField, field === renameField else { return }
+    TwinRenameFocus.endUnlessRefocused(field) { [weak self] in
+      guard let self else { return }
+      self.app.actions.renameDivider(self.divider, as: self.renameText)
+      if self.isRenaming { self.app.sidebar.renamingFolderItemID = nil }
+    }
   }
 
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -583,6 +586,19 @@ enum TwinRenameFocus {
     guard let window = field.window else { return }
     if window.firstResponder === field || (field.currentEditor().map { window.firstResponder === $0 } ?? false) {
       window.makeFirstResponder(nil)
+    }
+  }
+
+  /// A rename's field ended its editing: `end` (keep what was typed, end the rename) runs on the next turn unless the
+  /// field has the keys again by then. A field focused again while it's being edited ends its editing and starts it
+  /// again at once: a divider's second rename after a click away to a page ended there, ~20 ms in (`renaming` gone with
+  /// the field's own editor still first responder), and its field went before a key came. That's no click away.
+  static func endUnlessRefocused(_ field: NSTextField, _ end: @escaping @MainActor () -> Void) {
+    DispatchQueue.main.async { [weak field] in
+      MainActor.assumeIsolated {
+        if let field, let window = field.window, let editor = field.currentEditor(), window.firstResponder === editor { return }
+        end()
+      }
     }
   }
 
