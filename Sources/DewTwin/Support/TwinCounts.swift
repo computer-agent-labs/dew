@@ -123,6 +123,8 @@ enum TwinCounts {
     case is TwinWorkspaceRowTile: "WorkspaceRowTile"
     case is TwinNowPlayingCard: "NowPlaying"
     case is TwinFolderPeekList: "FolderPeek"
+    // The kept cheat sheet.
+    case is TwinCheatSheet: "CheatSheet"
     default: nil
     }
   }

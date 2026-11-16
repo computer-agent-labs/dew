@@ -270,6 +270,8 @@ final class TwinRootView: NSView {
         self.sidePanel.isHidden = true
         self.sideViews.isHidden = true
         for view in [self.sidePanel, self.sideViews] { view.layer.map { TwinLayerMotion.set($0, "opacity", to: 1, animation: nil) } }
+        // The card is gone, so the cheat sheet leaves it (`TwinSideViews.release`).
+        self.sideViews.release()
       }
     }
     for view in [sidePanel, sideViews] { view.layer.map { TwinLayerMotion.set($0, "opacity", to: 0, animation: motion) } }
@@ -420,6 +422,8 @@ final class TwinRootView: NSView {
       sideCard.isHidden = !sideShowsPage
       sidePanel.isHidden = sideShowsPage
       sideViews.isHidden = sideShowsPage
+      // A side page in the panel's place: the cheat sheet leaves it, right after this commit (stored state only here).
+      if sideShowsPage { sideViews.releaseAfterCommit() }
       if sideShowsPage {
         sideCard.place(card: card, content: content, cornerRadius: geo.cornerRadius, band: geo.toolbarBand, peek: peek,
                        motion: cardComes ? nil : motion)
@@ -443,6 +447,8 @@ final class TwinRootView: NSView {
         sidePanelLeaving = false
         sidePanel.isHidden = true
         sideViews.isHidden = true
+        // Hidden at once: the cheat sheet leaves the panel right after this commit (stored state only here).
+        sideViews.releaseAfterCommit()
       }
     }
     // SidePaneCard's hover mode: the drop target over the side card's place, fading in and out.
