@@ -279,7 +279,7 @@ struct WorkspaceTitleView: View {
           .dewToolTip(moreHovered && editing == nil ? [DewToolTip("Workspace settings")] : [], side: .trailing)
           .accessibilityLabel("Workspace settings")
           .background(NewWorkspaceClickCancel.SettingsToggleArea())
-          .e2eFrame("workspaceTitle.more")
+          .uiAnchor("workspaceTitle.more")
           .transition(.opacity.combined(with: .offset(x: 6)))
       }
     }
@@ -310,7 +310,7 @@ struct WorkspaceTitleView: View {
     // Closed by its attribute (an extension opened from its tiles), it can go without its content hearing onDisappear:
     // it stayed counted as open, and the sidebar's swipes stopped (E2E, 2026-11-10).
     .onChange(of: editing == nil) { _, closed in if closed { app.layout.showingLeftPanelPopover = false } }
-    .e2eFrame("sidebar.workspaceTitle")
+    .uiAnchor("sidebar.workspaceTitle")
     // The column shows another workspace in this view (a switch): the popover closes without its
     // binding being told, so the workspace it was open for is cleared, and a click that closed it doesn't swallow the
     // next workspace's. Unless that click cancelled it (`closedByClickOutside`): its release on this title or ⋯ would
@@ -413,7 +413,7 @@ struct WorkspaceSettingsPopover: View {
                            pressedColor: .primary.opacity(0.05), radius: 10, horizontalPadding: 0, verticalPadding: 0, clipsLabel: false))
     .dewToolTip([DewToolTip("Change icon")])
     .accessibilityIdentifier("workspaceTitle.icon")
-    .e2eFrame("workspaceSettings.icon")
+    .uiAnchor("workspaceSettings.icon")
   }
 
   private var showCancel: Bool { newTitle.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -442,7 +442,7 @@ struct WorkspaceSettingsPopover: View {
     .background(palette.background.highlighted(.low))
     .smoothCornerRadius(10)
     .accessibilityIdentifier("workspaceTitle.rename")
-    .e2eFrame("workspaceSettings.name")
+    .uiAnchor("workspaceSettings.name")
   }
 
   private func mainAction() {
@@ -509,7 +509,7 @@ struct WorkspaceSettingsPopover: View {
       .disabled(workspace.isPrivate)
       .opacity(workspace.isPrivate ? 0.5 : 1)
     }
-    .e2eFrame("workspaceSettings.profile")
+    .uiAnchor("workspaceSettings.profile")
   }
 
   private func toggle(_ title: String, help: String, disabled: Bool = false, isOn: Binding<Bool>) -> some View {
