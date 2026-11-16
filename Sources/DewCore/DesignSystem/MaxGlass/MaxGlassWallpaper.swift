@@ -408,7 +408,7 @@ public enum MaxGlassWallpaper {
       return nil
     }
     let rgb = SIMD3(Double(c[0]), Double(c[1]), Double(c[2]))
-    let out = MaxGlassSpatial.picture(dark: dark, key: key)?.flat(rgb) ?? MaxGlassColour.map(rgb, dark: dark, key: key, set)
+    let out = MaxGlassSpatial.picture(dark: dark, key: key, set)?.flat(rgb) ?? MaxGlassColour.map(rgb, dark: dark, key: key, set)
     return CGColor(colorSpace: space, components: [CGFloat(out.x), CGFloat(out.y), CGFloat(out.z), 1])
   }
 
@@ -437,8 +437,8 @@ public enum MaxGlassWallpaper {
   /// The colour cubes, per colour set, appearance and key look (`MaxGlassColour`'s fit sampled 17 steps a channel):
   /// [dark][key]. Each set's four are made the first time a glaze needs that set (⌃⌥⌘C, `MaxGlassColourSet`), once.
   nonisolated private static func cubes(_ set: MaxGlassColour.Constants) -> [Bool: [Bool: Data]] {
-    switch set {
-    case .run4: cubesRun4
+    switch set.maps {
+    case .run4Spatial, .run4: cubesRun4
     case .run4Exact: cubesRun4Exact
     case .before: cubesBefore
     }
@@ -503,16 +503,16 @@ public enum MaxGlassWallpaper {
   }
 
   /// Our glass's blur and colour, once, with Core Image, in the screen's own (gamma-encoded) colour space, where the
-  /// fit was made: the gaussian, then `MaxGlassColour`'s mapping as a colour cube (with `--dew-glass-test=spatial` and
-  /// the key look, `MaxGlassSpatial`'s two blurs and their cubes instead). Any thread; never called on the
+  /// fit was made: the gaussian, then `MaxGlassColour`'s mapping as a colour cube (in colour set `c3` with the key
+  /// look, `MaxGlassSpatial`'s two blurs and their cubes instead). Any thread; never called on the
   /// main one by the app (the colour rig calls it directly).
   nonisolated static func glaze(_ image: CGImage, dark: Bool, key: Bool,
                                 colour set: MaxGlassColour.Constants = MaxGlassColour.constants,
                                 space: CGColorSpace) -> CGImage? {
     let context = contexts.context(for: space)
     let input = CIImage(cgImage: image)
-    if let spatial = MaxGlassSpatial.picture(dark: dark, key: key) {
-      // The spatial trial (`--dew-glass-test=spatial`): both blurs and their cubes, once, here.
+    if let spatial = MaxGlassSpatial.picture(dark: dark, key: key, set) {
+      // c3: both blurs and their cubes, once, here.
       return context.createCGImage(spatial.glaze(input, resolution: resolution, space: space), from: input.extent,
                                    format: .RGBA8, colorSpace: space)
     }

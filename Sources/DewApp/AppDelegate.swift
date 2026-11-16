@@ -999,7 +999,7 @@ private final class SidePanelWindowBox {
 extension AppDelegate {
   /// The max glass lab: ⌃⌥⌘G cycles the frame's backdrop (wallpaper, live, plain) while Dew runs, to
   /// compare them by eye; a toast names the one now showing and what it measured. ⌃⌥⌘C cycles the glass's colour
-  /// constants (c2 → c1 → old, `MaxGlassColourSet`) the same way, with a toast naming the set.
+  /// constants (c3 → c2 → c1 → old, `MaxGlassColourSet`) the same way, with a toast naming the set.
   func installMaxGlassBackdropKey() {
     _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
       nonisolated(unsafe) let e = event

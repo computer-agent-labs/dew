@@ -12,37 +12,49 @@ enum MaxGlassColour {
   static let darkBlur = 12.4
 
   /// Which constants the glass draws with, for comparing by eye (⌃⌥⌘C cycles them while the twin runs,
-  /// `MaxGlassColourSet`; `--dew-glass-colour=c2|c1|old` picks the first):
-  /// - `run4` (`c2`, the default): run 4's, fitted over flat colours, the key looks also held to today's mean error and
+  /// `MaxGlassColourSet`; `--dew-glass-colour=c3|c2|c1|old` picks the first):
+  /// - `run4Spatial` (`c3`, the default): `c2`, except the desktop picture's key look, which
+  ///   blurs as Apple's does, a sharp core plus a wide tail, each with its own fitted cube (`MaxGlassSpatial.picture`;
+  ///   the spatial trial: it passes the colour gate at fills 0.85 / 0.6 / 0.4 in dark and costs nothing per frame).
+  ///   Live glass draws exactly as `c2` (`maps`);
+  /// - `run4` (`c2`): run 4's, fitted over flat colours, the key looks also held to `before`'s mean error and
   ///   murk on run 1's patches;
   /// - `run4Exact` (`c1`): run 4's first fit, exact on flat colours; only its key looks differ from `c2`'s;
   /// - `before` (`old`, also `--dew-glass-test=oldcolour`): the ones before run 4.
   enum Constants: String, Sendable, CaseIterable {
-    case run4 = "c2", run4Exact = "c1", before = "old"
+    case run4Spatial = "c3", run4 = "c2", run4Exact = "c1", before = "old"
 
-    /// `c2`, `c1` or `old` (any case); nil for anything else.
+    /// The set whose per-colour maps (live chains, cubes, flat colours) this one draws with: `c3` has `c2`'s.
+    var maps: Constants { self == .run4Spatial ? .run4 : self }
+
+    /// The desktop picture's key look takes the two blurs (`MaxGlassSpatial.picture`): `c3` only.
+    var twoBlurPicture: Bool { self == .run4Spatial }
+
+    /// `c3`, `c2`, `c1` or `old` (any case); nil for anything else.
     static func parse(_ text: String) -> Constants? {
       Constants(rawValue: text.trimmingCharacters(in: .whitespaces).lowercased())
     }
 
     /// The set a launch starts with: `--dew-glass-colour=` when it parses, else `old` for `--dew-glass-test=oldcolour`,
-    /// else `c2`.
+    /// else `c3`.
     static func launch(asked: String?, tests: Set<String>) -> Constants {
-      asked.flatMap(parse) ?? (tests.contains("oldcolour") ? .before : .run4)
+      asked.flatMap(parse) ?? (tests.contains("oldcolour") ? .before : .run4Spatial)
     }
 
-    /// What ⌃⌥⌘C steps to: c2 → c1 → old → c2.
+    /// What ⌃⌥⌘C steps to: c3 → c2 → c1 → old → c3.
     var next: Constants {
       switch self {
+      case .run4Spatial: .run4
       case .run4: .run4Exact
       case .run4Exact: .before
-      case .before: .run4
+      case .before: .run4Spatial
       }
     }
 
     /// The toast's name for it.
     var title: String {
       switch self {
+      case .run4Spatial: "Colour: new (two blurs on the desktop picture)"
       case .run4: "Colour: new (balanced)"
       case .run4Exact: "Colour: new (exact on flat colour)"
       case .before: "Colour: before"
@@ -87,7 +99,8 @@ enum MaxGlassColour {
   }
 
   static func light(key: Bool, _ set: Constants = constants) -> LightMap {
-    switch (set, key) {
+    switch (set.maps, key) {
+    case (.run4Spatial, _): preconditionFailure("maps is never c3")
     case (.before, true): Before.lightKey
     case (.before, false): Before.lightNonKey
     case (.run4, true): Run4.lightKey
@@ -104,7 +117,7 @@ enum MaxGlassColour {
   /// `c2`'s: `map` takes the luma form for it).
   static func channel(dark: Bool, key: Bool, _ set: Constants = constants) -> LightMap {
     guard dark else { return light(key: key, set) }
-    return set == .run4Exact ? (key ? Run4Exact.darkKey : Run4Exact.darkNonKey) : (key ? Run4.darkKey : Run4.darkNonKey)
+    return set.maps == .run4Exact ? (key ? Run4Exact.darkKey : Run4Exact.darkNonKey) : (key ? Run4.darkKey : Run4.darkNonKey)
   }
 
   /// The saturation step as a 3×4 matrix (r, g, b weights and a bias per row): luma + s·(colour − luma).
@@ -118,7 +131,7 @@ enum MaxGlassColour {
 
   /// The colour behind → our glass's colour, before the fill, for a key window's look or not (`MaxGlassKeyLook`).
   static func map(_ rgb: SIMD3<Double>, dark: Bool, key: Bool = true, _ set: Constants = constants) -> SIMD3<Double> {
-    if dark, set == .before {
+    if dark, set.maps == .before {
       let m = beforeDark(key: key)
       let z = affine(rgb, m.matrix)
       let luma = min(1, max(0, 0.2126 * z.x + 0.7152 * z.y + 0.0722 * z.z))

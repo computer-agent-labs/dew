@@ -128,9 +128,10 @@ final class MaxGlassView: NSView {
 
   private let root = CALayer()
   private let backdrop: CALayer = MaxGlassRecipe.makeBackdrop()
-  /// The spatial trial's wide blur (`--dew-glass-test=spatial`, `MaxGlassSpatial`): a second backdrop in `backdrop`'s
-  /// group (one capture, shared), above it at the tail's weight; nil with the switch off. Shown only with the key look.
-  private let tail: CALayer? = MaxGlassSpatial.isOn ? MaxGlassRecipe.makeBackdrop() : nil
+  /// The spatial trial's wide blur (`--dew-glass-test=spatial`, `MaxGlassSpatial.live`): a second backdrop in
+  /// `backdrop`'s group (one capture, shared), above it at the tail's weight; nil without the switch (the default).
+  /// Shown only with the key look while colour set `c3` shows.
+  private let tail: CALayer? = MaxGlassSpatial.liveTrial ? MaxGlassRecipe.makeBackdrop() : nil
   /// The light glass's milky veil over the blur (Apple's face fill colour), clear in dark glass; with Reduce
   /// Transparency, the solid stand-in for the whole glass.
   private let tone = CALayer()

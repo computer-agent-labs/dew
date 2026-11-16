@@ -22,8 +22,8 @@ import Observation
 /// - `--dew-glass-fill=<α>` or `=<dark>,<light>`: how much of the theme's frame colour fills the frame's glass, for every
 ///   style alike (Apple's, live and desktop picture), in place of Dew's 85 % dark / 65 % light (`Palette.glassFillOpacity`),
 ///   so a compare is glass against glass at one fill. Incognito keeps its Ink fill.
-/// - `--dew-glass-colour=c2|c1|old`: the colour constants the glass starts with (`MaxGlassColour.Constants`; default
-///   `c2`, `old` also by `--dew-glass-test=oldcolour`). ⌃⌥⌘C cycles them while Dew runs (`MaxGlassColourSet`), so the
+/// - `--dew-glass-colour=c3|c2|c1|old`: the colour constants the glass starts with (`MaxGlassColour.Constants`;
+///   default `c3`, `c2` with the desktop picture's two blurs; `old` also by `--dew-glass-test=oldcolour`). ⌃⌥⌘C cycles them while Dew runs (`MaxGlassColourSet`), so the
 ///   sets can be compared by eye in one copy.
 /// Each is also read from the environment (`DEW_GLASS=system`, `DEW_GLASS_SCALE`, `DEW_GLASS_AREA`, `DEW_GLASS_FILTER`;
 /// `open --env`), as the measuring rig sets its switches; a launch argument wins over the environment.
@@ -212,7 +212,7 @@ public final class MaxGlassBackdrop {
   }
 }
 
-/// The colour constants showing now, switchable while the twin runs (⌃⌥⌘C, `next()`): c2 → c1 → old → c2
+/// The colour constants showing now, switchable while the twin runs (⌃⌥⌘C, `next()`): c3 → c2 → c1 → old → c3
 /// (`MaxGlassColour.Constants`). Every live glass re-applies its chain (`MaxGlassView`) and every desktop picture is
 /// glazed again off the main thread in the new set (`MaxGlassWallpaper`: the window keeps its picture until the new one
 /// lands, and the laid-out desktop is reused). Nothing runs per frame.
@@ -220,9 +220,10 @@ public final class MaxGlassBackdrop {
 public enum MaxGlassColourSet {
   public static let didChange = Notification.Name("MaxGlassColourSetDidChange")
 
-  /// `c2`, `c1` or `old`.
+  /// `c3`, `c2`, `c1` or `old`.
   public static var code: String { MaxGlassColour.constants.rawValue }
-  /// "Colour: new (balanced)", "Colour: new (exact on flat colour)" or "Colour: before".
+  /// "Colour: new (two blurs on the desktop picture)", "Colour: new (balanced)", "Colour: new (exact on flat colour)"
+  /// or "Colour: before".
   public static var title: String { MaxGlassColour.constants.title }
 
   public static func next() {

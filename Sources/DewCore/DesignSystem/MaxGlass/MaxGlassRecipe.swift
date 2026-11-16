@@ -35,7 +35,8 @@ enum MaxGlassRecipe {
   /// flat colours, one colour behind the whole frame panel, key and non-key, `MaxGlassColour.Run4`), or the ones
   /// before it with `--dew-glass-test=oldcolour` (one face per appearance, the same key or not).
   static func face(dark: Bool, key: Bool, _ set: MaxGlassColour.Constants = MaxGlassColour.constants) -> Face {
-    switch (set, dark, key) {
+    switch (set.maps, dark, key) {
+    case (.run4Spatial, _, _): preconditionFailure("maps is never c3")
     case (.before, false, _): Before.lightFace
     case (.before, true, _): Before.darkFace
     case (.run4, false, true): Run4.lightKeyFace
@@ -153,7 +154,8 @@ enum MaxGlassRecipe {
   /// key window, the dark saturation step in a window that isn't key. Run 4: the same stages, a full matrix in each (light key, dark non-key), none in the
   /// others.
   static func afterCurves(dark: Bool, key: Bool, _ set: MaxGlassColour.Constants = MaxGlassColour.constants) -> [[Double]]? {
-    switch (set, dark, key) {
+    switch (set.maps, dark, key) {
+    case (.run4Spatial, _, _): preconditionFailure("maps is never c3")
     case (.before, false, true): MaxGlassColour.liftMatrix(MaxGlassColour.Before.lightLift)
     case (.before, true, false): MaxGlassColour.saturationMatrix(Before.nonKeyDarkSaturationLive)
     case (.before, _, _): nil
@@ -169,9 +171,9 @@ enum MaxGlassRecipe {
   }
 
   /// Our filter chain on `backdrop` and the tone over it, for light or dark glass, in a key window or not. `tail`: the
-  /// spatial trial's second backdrop (`MaxGlassSpatial`, `--dew-glass-test=spatial`), in `backdrop`'s group above it:
-  /// with the switch on and the key look, the core and the tail each take their own chain; otherwise it's hidden and
-  /// `backdrop` draws today's.
+  /// spatial trial's second backdrop (`MaxGlassSpatial.live`, `--dew-glass-test=spatial`, never by default), in
+  /// `backdrop`'s group above it: with the switch on, `c3` and the key look, the core and the tail each take their own
+  /// chain; otherwise it's hidden and `backdrop` draws the set's chain (`c3`: `c2`'s).
   static func apply(to backdrop: CALayer, tail: CALayer? = nil, tone: CALayer, dark: Bool, key: Bool = true,
                     reduceTransparency: Bool) {
     CATransaction.begin()

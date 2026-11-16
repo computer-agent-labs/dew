@@ -5,8 +5,8 @@ import XCTest
 
 /// Max glass's colour constants and key look (`MaxGlassColour`, `MaxGlassRecipe`, `MaxGlassKeyLook`): run 4's
 /// constants by default, and `--dew-glass-test=oldcolour` (`.before`) exactly the formulas before run 4 (the key map
-/// lifted 0.065 in light, a non-key window's dark glass saturated 1.085, the light one without the lift), and the three
-/// colour sets ⌃⌥⌘C cycles (c2, c1, old).
+/// lifted 0.065 in light, a non-key window's dark glass saturated 1.085, the light one without the lift), and the four
+/// colour sets ⌃⌥⌘C cycles (c3, c2, c1, old).
 /// Runs with `make test GLASS=max`.
 final class MaxGlassKeyLookTests: XCTestCase {
   private let samples: [SIMD3<Double>] = [[0, 0, 0], [1, 1, 1], [0.5, 0.5, 0.5], [0.9, 0.2, 0.1], [0.1, 0.6, 0.3],
@@ -41,8 +41,9 @@ final class MaxGlassKeyLookTests: XCTestCase {
                       .zero, .one)
   }
 
-  func testRun4IsTheDefault() {
-    XCTAssertEqual(C.constants, .run4)   // unit tests run without --dew-glass-test=oldcolour
+  func testC3IsTheDefault() {
+    XCTAssertEqual(C.constants, .run4Spatial)   // unit tests run without --dew-glass-test=oldcolour
+    XCTAssertEqual(C.constants.maps, .run4)     // drawing c2's maps
   }
 
   func testOldColourIsExactlyTheMapBefore() {
@@ -132,34 +133,48 @@ final class MaxGlassKeyLookTests: XCTestCase {
         XCTAssertEqual(Double(floats[i + 2]), expected.z, accuracy: 1e-6)
       }
     }
-    XCTAssertEqual(C.cube(size: size, dark: true), C.cube(size: size, dark: true, key: true, .run4))
+    XCTAssertEqual(C.cube(size: size, dark: true), C.cube(size: size, dark: true, key: true, .run4))   // c3's are c2's
     XCTAssertNotEqual(C.cube(size: size, dark: false, key: true, .run4), C.cube(size: size, dark: false, key: true, .before))
   }
 
   // MARK: The colour sets (⌃⌥⌘C, `--dew-glass-colour=`)
 
   func testColourSetParsing() {
+    XCTAssertEqual(C.Constants.parse("c3"), .run4Spatial)
+    XCTAssertEqual(C.Constants.parse(" C3 "), .run4Spatial)
     XCTAssertEqual(C.Constants.parse("c2"), .run4)
     XCTAssertEqual(C.Constants.parse("c1"), .run4Exact)
     XCTAssertEqual(C.Constants.parse("old"), .before)
     XCTAssertEqual(C.Constants.parse(" OLD "), .before)
     XCTAssertEqual(C.Constants.parse("C1"), .run4Exact)
-    for bad in ["", "c3", "run4", "before", "c2,c1"] { XCTAssertNil(C.Constants.parse(bad), bad) }
-    XCTAssertEqual(C.Constants.launch(asked: nil, tests: []), .run4)
+    for bad in ["", "c4", "c0", "run4", "spatial", "before", "c3,c2"] { XCTAssertNil(C.Constants.parse(bad), bad) }
+    XCTAssertEqual(C.Constants.launch(asked: nil, tests: []), .run4Spatial)
+    XCTAssertEqual(C.Constants.launch(asked: "c3", tests: []), .run4Spatial)
+    XCTAssertEqual(C.Constants.launch(asked: "c2", tests: []), .run4)
     XCTAssertEqual(C.Constants.launch(asked: "c1", tests: []), .run4Exact)
     XCTAssertEqual(C.Constants.launch(asked: "old", tests: []), .before)
     XCTAssertEqual(C.Constants.launch(asked: nil, tests: ["oldcolour"]), .before)   // --dew-glass-test=oldcolour = old
     XCTAssertEqual(C.Constants.launch(asked: "c2", tests: ["oldcolour"]), .run4)    // the colour argument wins
-    XCTAssertEqual(C.Constants.launch(asked: "nonsense", tests: []), .run4)
+    XCTAssertEqual(C.Constants.launch(asked: "c3", tests: ["oldcolour"]), .run4Spatial)
+    XCTAssertEqual(C.Constants.launch(asked: "nonsense", tests: []), .run4Spatial)
     XCTAssertEqual(C.Constants.launch(asked: "nonsense", tests: ["oldcolour", "closetrace"]), .before)
-    XCTAssertEqual(C.launchConstants, .run4)   // unit tests run with neither argument
+    // --dew-glass-test=spatial (live glass's trial backdrop) doesn't pick a set: c3 stays the default, c2 still asked.
+    XCTAssertEqual(C.Constants.launch(asked: nil, tests: ["spatial"]), .run4Spatial)
+    XCTAssertEqual(C.Constants.launch(asked: "c2", tests: ["spatial"]), .run4)
+    XCTAssertEqual(C.launchConstants, .run4Spatial)   // unit tests run with neither argument
   }
 
   func testColourSetCycleAndNames() {
+    XCTAssertEqual(C.Constants.run4Spatial.next, .run4)
     XCTAssertEqual(C.Constants.run4.next, .run4Exact)
     XCTAssertEqual(C.Constants.run4Exact.next, .before)
-    XCTAssertEqual(C.Constants.before.next, .run4)
-    XCTAssertEqual(C.Constants.allCases.map(\.rawValue), ["c2", "c1", "old"])
+    XCTAssertEqual(C.Constants.before.next, .run4Spatial)
+    // From the default, four presses: c3 → c2 → c1 → old → c3, every set once.
+    var seen = [C.launchConstants], set = C.launchConstants
+    for _ in 0..<4 { set = set.next; seen.append(set) }
+    XCTAssertEqual(seen.map(\.rawValue), ["c3", "c2", "c1", "old", "c3"])
+    XCTAssertEqual(C.Constants.allCases.map(\.rawValue), ["c3", "c2", "c1", "old"])
+    XCTAssertEqual(C.Constants.run4Spatial.title, "Colour: new (two blurs on the desktop picture)")
     XCTAssertEqual(C.Constants.run4.title, "Colour: new (balanced)")
     XCTAssertEqual(C.Constants.run4Exact.title, "Colour: new (exact on flat colour)")
     XCTAssertEqual(C.Constants.before.title, "Colour: before")
@@ -215,10 +230,44 @@ final class MaxGlassKeyLookTests: XCTestCase {
       }
     }
     XCTAssertEqual(C.map([0.9, 0.2, 0.1], dark: false, key: true, .before), beforeMap([0.9, 0.2, 0.1], dark: false, key: true))
-    // The three sets draw three different key looks.
+    // c2, c1 and old draw three different key looks (c3's per-colour maps are c2's).
     for dark in [false, true] {
-      let looks = C.Constants.allCases.map { C.cube(size: 3, dark: dark, key: true, $0) }
+      let looks = [C.Constants.run4, .run4Exact, .before].map { C.cube(size: 3, dark: dark, key: true, $0) }
       XCTAssertEqual(Set(looks).count, 3, "dark \(dark)")
+    }
+  }
+
+  /// c3 = c2 + the desktop picture's two blurs: live glass (every look) and the per-colour maps are c2's exactly, so
+  /// its pixels can't change; only the desktop picture's key look takes `MaxGlassSpatial.picture`.
+  func testC3IsC2PlusTheDesktopPicturesTwoBlurs() {
+    XCTAssertEqual(C.Constants.allCases.map(\.maps), [.run4, .run4, .run4Exact, .before])
+    XCTAssertEqual(C.Constants.allCases.filter(\.twoBlurPicture), [.run4Spatial])
+    for dark in [false, true] {
+      for key in [false, true] {
+        let c3 = MaxGlassRecipe.face(dark: dark, key: key, .run4Spatial), c2 = MaxGlassRecipe.face(dark: dark, key: key, .run4)
+        XCTAssertEqual(c3.blurRadius, c2.blurRadius)
+        XCTAssertEqual(c3.matrix, c2.matrix)
+        XCTAssertEqual(c3.curves, c2.curves)
+        XCTAssertEqual(MaxGlassRecipe.afterCurves(dark: dark, key: key, .run4Spatial),
+                       MaxGlassRecipe.afterCurves(dark: dark, key: key, .run4))
+        XCTAssertEqual(C.cube(size: 5, dark: dark, key: key, .run4Spatial), C.cube(size: 5, dark: dark, key: key, .run4))
+        for c in samples { XCTAssertEqual(C.map(c, dark: dark, key: key, .run4Spatial), C.map(c, dark: dark, key: key, .run4)) }
+        // Live glass's second backdrop: never without --dew-glass-test=spatial (unit tests run without it).
+        for set in C.Constants.allCases { XCTAssertNil(MaxGlassSpatial.live(dark: dark, key: key, set)) }
+        // The desktop picture: two blurs in c3's key look only.
+        for set in [C.Constants.run4, .run4Exact, .before] { XCTAssertNil(MaxGlassSpatial.picture(dark: dark, key: key, set)) }
+        XCTAssertEqual(MaxGlassSpatial.picture(dark: dark, key: key, .run4Spatial) != nil, key, "dark \(dark) key \(key)")
+      }
+    }
+    XCTAssertFalse(MaxGlassSpatial.liveTrial)
+    // Light glazes each blur through its own cube, dark mixes the blurs into one (the trial's shapes).
+    XCTAssertEqual(MaxGlassSpatial.picture(dark: false, key: true, .run4Spatial)?.cubes.count, 2)
+    XCTAssertEqual(MaxGlassSpatial.picture(dark: true, key: true, .run4Spatial)?.cubes.count, 1)
+    // A flat colour behind (a yellow): c3's key look is its own fit, not c2's map.
+    let yellow = SIMD3<Double>(0.98, 0.84, 0.22)
+    for dark in [false, true] {
+      let two = MaxGlassSpatial.picture(dark: dark, key: true, .run4Spatial)!.flat(yellow)
+      XCTAssertNotEqual(two, C.map(yellow, dark: dark, key: true, .run4), "dark \(dark)")
     }
   }
 

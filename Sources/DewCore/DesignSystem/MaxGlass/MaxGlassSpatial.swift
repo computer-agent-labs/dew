@@ -3,20 +3,24 @@ import CoreImage
 import Foundation
 import simd
 
-/// A spatial trial (`--dew-glass-test=spatial`, off by default, 2026-11-16): Apple's pure glass blurs with a
+/// A spatial trial (2026-11-16): Apple's pure glass blurs with a
 /// sharp core and a wide tail (σ ≈ 9 pt plus σ ≈ 68 pt at about 0.38 of the weight, the same in light and dark; the
-/// spatial refit on the colour rig's step and patch captures), where ours is one gaussian (σ 12.4 / 12.9 pt). With the
-/// switch on, a key window's glass takes that shape, each with maps fitted to it (`MaxGlassSpatialMaps`, written by the
-/// rig's `spatialtrial.py`); a window that isn't key keeps today's look.
+/// spatial refit on the colour rig's step and patch captures), where ours is one gaussian (σ 12.4 / 12.9 pt). A key
+/// window's glass takes that shape, with maps fitted to it (`MaxGlassSpatialMaps`, written by the rig's
+/// `spatialtrial.py`); a window that isn't key keeps `c2`'s look.
 ///
-/// - Desktop picture (`MaxGlassWallpaper.glaze`): both blurs once, at glaze time, no per-frame cost. `mix`: the two
-///   blurs mixed (1 − w : w), then one colour cube; `sep`: each blur through its own cube, then mixed. 9³ cubes.
-/// - Live glass (`MaxGlassView`): `sep`, as two backdrop layers in one `groupName` (one WindowServer capture, shared):
+/// - Desktop picture (`MaxGlassWallpaper.glaze`), colour set `c3` (the default): both blurs once, at glaze time, no
+///   per-frame cost. `mix`: the two blurs mixed (1 − w : w), then one colour cube; `sep`: each blur through its own
+///   cube, then mixed. 9³ cubes.
+/// - Live glass (`MaxGlassView`), trial only: with `--dew-glass-test=spatial` and `c3` showing (never by default: in
+///   the trial it drew further from Apple than `c2` and cost WindowServer GPU +4–7 %); without it, live glass in `c3`
+///   draws exactly as in `c2`. `sep`, as two backdrop layers in one `groupName` (one WindowServer capture, shared):
 ///   the core at scale 0.25 with the small blur, opacity 1; the tail above it at scale 0.0625 with the wide blur, at
 ///   opacity w. Each runs its own colour matrix and curves.
 enum MaxGlassSpatial {
-  /// On for this launch (a launch switch: a view never changes kind while it shows).
-  static let isOn = MaxGlass.tests.contains("spatial")
+  /// Live glass's second backdrop, for this launch (`--dew-glass-test=spatial`; a launch switch: a view never changes
+  /// kind while it shows). Off by default.
+  static let liveTrial = MaxGlass.tests.contains("spatial")
 
   // MARK: Desktop picture
 
@@ -88,9 +92,9 @@ enum MaxGlassSpatial {
   static let lightPicture = Picture(sigmas: MaxGlassSpatialMaps.lightPictureSigmas, weight: MaxGlassSpatialMaps.lightPictureWeight,
                                     cubes: MaxGlassSpatialMaps.lightPictureCubes)
 
-  /// The desktop picture's two-blur look, when the switch is on and the glass takes the key look.
-  static func picture(dark: Bool, key: Bool) -> Picture? {
-    guard isOn, key else { return nil }
+  /// The desktop picture's two-blur look, in colour set `c3` (`twoBlurPicture`) with the key look.
+  static func picture(dark: Bool, key: Bool, _ set: MaxGlassColour.Constants) -> Picture? {
+    guard set.twoBlurPicture, key else { return nil }
     return dark ? darkPicture : lightPicture
   }
 
@@ -148,9 +152,9 @@ enum MaxGlassSpatial {
   static let lightLive = makeLive(sigmas: MaxGlassSpatialMaps.lightLiveSigmas, weight: MaxGlassSpatialMaps.lightLiveWeight,
                                   maps: MaxGlassSpatialMaps.lightLiveMaps)
 
-  /// Live glass's two backdrops, when the switch is on and the glass takes the key look.
-  static func live(dark: Bool, key: Bool) -> Live? {
-    guard isOn, key else { return nil }
+  /// Live glass's two backdrops, with the trial's switch (`liveTrial`), `c3` showing and the key look.
+  static func live(dark: Bool, key: Bool, _ set: MaxGlassColour.Constants = MaxGlassColour.constants) -> Live? {
+    guard liveTrial, set.twoBlurPicture, key else { return nil }
     return dark ? darkLive : lightLive
   }
 }
