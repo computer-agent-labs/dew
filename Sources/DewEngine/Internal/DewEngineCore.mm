@@ -215,6 +215,9 @@ NSDictionary* LaunchEngineStats() {
 }
 
 namespace {
+// CEF's own --disable-features as it was before Dew merged its list in (OnBeforeCommandLineProcessing); the
+// self-test `cef-disabled-features-kept` checks that each of its entries is still on the final list.
+std::string g_cef_own_disabled_features;
 
 CefScopedLibraryLoader* g_library_loader = nullptr;
 
@@ -659,6 +662,7 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // it was while Dew's list replaced CEF's: CEF turns it off for CefFrame::LoadRequest with custom headers, which Dew
     // never sends, and it is Chrome's check against a renderer adding headers to a navigation.
     const std::string cefDisabled = command_line->GetSwitchValue("disable-features").ToString();
+    g_cef_own_disabled_features = cefDisabled;
     disabled = MergeFeatureList(cefDisabled, disabled, {"KillOnInvalidNavigationHeaders"});
     enabled = MergeFeatureList(command_line->GetSwitchValue("enable-features").ToString(), enabled);
     blinkDisabled = MergeFeatureList(command_line->GetSwitchValue("disable-blink-features").ToString(), blinkDisabled);
@@ -3357,6 +3361,10 @@ static NSInteger DewFileDescriptorLimit() {
   dew::Log("test: %s = %d in %s (exempt %d): %s", name.UTF8String, value, DewProfileContextKey(kind, profileID).UTF8String,
           exempt, ok ? "set" : error.ToString().c_str());
   return ok;
+}
+
++ (NSString*)cefOwnDisabledFeatures {
+  return dew::ToNS(dew::g_cef_own_disabled_features);
 }
 
 + (NSString*)chromiumSwitchValue:(NSString*)name {
