@@ -556,8 +556,12 @@ public final class TabRuntime {
       return
     }
     crashReloads[tab.id] = nil
+    let wasBlank = tab.isFreshNewPage
     tab.url = url
     tab.liveState.lastErrorCleared()
+    // A New Page shown during a ⌥[ walk leaves the walk as it is while it's blank (`BrowserActions.setPrimary`): its
+    // first address is when it's used, and what settles the walk.
+    if wasBlank, !tab.isNewPage, tab.isPrimary || tab.isSecondary { actions.newPageGotItsAddress(tab) }
     // Dew's own pages (New Page, a `DewPage`) are drawn by Dew: the page they replace goes, with its sound and history.
     if BrowserTab.isNewPageAddress(url.absoluteString) || DewPage.page(url) != nil { unload(tab); return }
     if let b = browsers[tab.id] { b.load(url) } else { ensureBrowser(for: tab) }

@@ -687,8 +687,14 @@ final class AppState {
   }
 
   func reopenClosedPage() {
-    if let title = undoStack.undoLast(where: { BrowserActions.closedPageTitles.contains($0.title) }) {
+    // A step whose page is back already (picked from Recent Pages) undoes nothing: it's passed over, and the closed
+    // page before it comes back.
+    // (Only such a step: one that brought something back, or refused to, an incognito workspace in between, ends it.)
+    while true {
+      let passedOver = actions.closeUndosPassedOver, run = actions.closeUndosRun
+      guard let title = undoStack.undoLast(where: { BrowserActions.closedPageTitles.contains($0.title) }) else { return }
       for app in allWindows { app.toasts.dismiss(id: "undo.\(title)") }
+      if actions.closeUndosPassedOver == passedOver || actions.closeUndosRun != run { return }
     }
   }
 
