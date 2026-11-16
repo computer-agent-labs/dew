@@ -1589,8 +1589,12 @@ extension E2EContext {
   /// Fresh workspace with a tree given as [(name, [child names])] created through the normal use cases. Tab URLs are
   /// fixture pages (`/tab?n=<name>`) unless `urls` is given. `order` is the resulting MODEL order (creation rules
   /// decide positions, e.g. top-level tabs go first when the workspace has no active tab).
+  /// The workspace goes when the test ends (after the test's own cleanups): left behind, one per test, a spec of a few
+  /// suites filled the workspace column until the "+" scrolled out of it (the guides' New workspace step then had
+  /// nothing to point at).
   func workspace(_ d: any E2EShellDriving, _ title: String, tree: [(String, [String])], urls: [URL]? = nil) async throws -> E2ETree {
     let ws = await d.e2eCreateWorkspace(title: "E2E \(title) \(Int.random(in: 100...999))")
+    onCleanup { await d.e2eDeleteWorkspace(id: ws) }
     await d.e2eSelectWorkspace(id: ws)
     try await waitUntil("workspace \(title) current", timeout: 3) { d.e2eCurrentWorkspaceID() == ws }
     var list: [URL] = [], parents: [Int?] = [], names: [String] = []
