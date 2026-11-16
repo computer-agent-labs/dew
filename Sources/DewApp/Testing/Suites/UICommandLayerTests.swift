@@ -29,7 +29,7 @@ extension UISuites {
          let l = frameView.subviews.firstIndex(of: layer), let t = frameView.subviews.firstIndex(of: toasts) {
         ctx.expect(l < t, "the command layer is under the toasts' layer")
       }
-      ctx.expect(system.modalHostingView == nil || inRoot || system.modalHostingView === layer, "the bar's layout-at-once goes to this window's layer")
+      if !inRoot { ctx.expect(system.modalHostingView === layer, "the bar's layout-at-once goes to this window's layer") }
 
       let t = try await ctx.workspace(d, "Command layer", tree: [("page", [])])
       let page = t["page"]

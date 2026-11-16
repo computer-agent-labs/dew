@@ -212,10 +212,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// sidebar row, on sign-out) loses its graph when SwiftUI's update drops the branch it's in, but stays in the window,
   /// and hears, until the root's next layout takes it out; the write then crashes (EXC_BAD_ACCESS in
   /// `AG::Graph::value_set_internal`). So that layout first. Setting the flag earlier doesn't help: the update may have
-  /// run before `followSignInGate`'s task.
+  /// run before `followSignInGate`'s task. The command layer beside the root too: its modals' backdrop has a hosting view
+  /// of its own (`ModalBackdropNSView`), dropped on sign-out with them.
   private func setMovableByBackground(_ movable: Bool) {
     guard let window else { return }
     window.contentView?.layoutSubtreeIfNeeded()
+    commandLayer?.layoutSubtreeIfNeeded()
     window.isMovableByWindowBackground = movable
   }
 
