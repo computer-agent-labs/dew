@@ -140,7 +140,7 @@ final class AppServices {
     actions = BrowserActions(library: library, preferences: preferences)
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: preferences, history: history)
     undoStack = UndoStack()
-    downloads = DownloadsModel()
+    downloads = DownloadsModel(scheduler: scheduler)
     LaunchMarks.mark("services.beforeWindows")
     windows = BrowserWindows(services: self)
     AppExtras.core?.runtimeReady(self)

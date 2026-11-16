@@ -1104,6 +1104,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Toasts take hover and clicks (UIToastTests.swift)
       addToastTests(s)
 
+      // MARK: The top bar's downloads glyph takes progress 4 times a second (UIDownloadsGlyphTests.swift)
+      addDownloadsGlyphTests(s)
+
       // MARK: History (⌘Y): the clock, rows with the site, Remove with Undo, picks (UIHistoryTests.swift)
       addHistoryTests(s)
 

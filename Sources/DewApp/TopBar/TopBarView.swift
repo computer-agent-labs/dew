@@ -860,23 +860,27 @@ private struct URLTitle: View {
 }
 
 /// Downloads glyph (`DownloadProgressBar.swift`): arrow.down.circle with a 25×2 progress bar (track gray, fill accent)
-/// while downloads run; toggles the Downloads side view.
+/// while downloads run; toggles the Downloads side view. Its bar reads `DownloadsModel.glyphProgress`, written at most 4
+/// times a second, not each download's bytes: it isn't laid out again on every engine tick (with
+/// `DEW_DOWNLOADS_GLYPH_EVERY_TICK=1` it reads them live, as before).
 struct DownloadsGlyph: View {
   @Environment(\.toolbarInk) private var ink
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
   var body: some View {
+    let _ = DownloadsModel.glyphBodies += 1
     let showingDownloads = app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
     Button {
       app.toggleSideView(.downloadManager)
     } label: {
       VStack(spacing: 2) {
         Image(systemName: showingDownloads && app.currentWorkspace?.secondaryTabs.isEmpty == false ? "globe" : "arrow.down.circle")
-        if let progress = app.downloads.aggregateProgress {
+        if let progress = DownloadsModel.glyphEveryTick ? app.downloads.aggregateProgress : app.downloads.glyphProgress {
           ZStack(alignment: .leading) {
             Capsule().fill(Color.gray.opacity(0.4)).frame(width: 25, height: 2)
             Capsule().fill(ink?.accent(palette.accent) ?? palette.accent).frame(width: 25 * progress, height: 2)
+              .e2eFrame("topbar.downloads.progress")
           }
         }
       }
@@ -884,6 +888,7 @@ struct DownloadsGlyph: View {
     .buttonStyle(TopBarButtonStyle())
     .dewToolTip([DewToolTip(showingDownloads ? "Hide downloads" : "Show downloads")])
     .accessibilityIdentifier("topbar.downloads")
+    .e2eFrame("topbar.downloads")
   }
 }
 
