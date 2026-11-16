@@ -38,6 +38,11 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
   /// (`closedByClickOutside`). Layout reads this stored copy, never the observable one.
   private var newTitle: String { didSet { workspace.liveState.typedTitle = newTitle } }
   private var observation: TwinObservation?
+  /// Told after the settings took a change of what they show (their `fittingSize` may have changed with it): the presenter
+  /// sizes the popover to it, as SwiftUI's popover follows its content. The title's own observation asks the presenter
+  /// too, but it can run before this one has taken the change (both see the same write, in no set order): the popover
+  /// then kept the settings' size under the icon picker, and the 🚀 cell sat below it (6 of 7 runs).
+  var fittingSizeChanged: (() -> Void)?
   static let width: CGFloat = 310
 
   /// What the settings show (WorkspaceSettingsPopover's inputs), read in its observation: `layout()` and the size read
@@ -152,6 +157,7 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
       guard let self else { return }
       self.shown = Shown(self)
       self.update()
+      self.fittingSizeChanged?()
     })
     update()
   }
@@ -611,6 +617,12 @@ final class TwinWorkspaceSettingsPresenter: NSObject, NSPopoverDelegate {
       popover.appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
       self.popover = popover
       settings = view
+      // The settings' own change (the icon picker opening or closing) sizes the popover, whichever observation runs first.
+      view.fittingSizeChanged = { [weak self, weak view] in
+        guard let self, let view, self.settings === view, let popover = self.popover, popover.isShown else { return }
+        let size = view.fittingSize
+        if popover.contentSize != size { popover.contentSize = size }
+      }
       popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxX)
       app.layout.showingLeftPanelPopover = true
       // `popoverFill`: the theme's background at the frame's glass fill, over the popover's arrow too.
