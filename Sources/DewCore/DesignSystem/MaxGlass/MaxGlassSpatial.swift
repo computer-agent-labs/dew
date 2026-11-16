@@ -21,6 +21,9 @@ enum MaxGlassSpatial {
   // MARK: Desktop picture
 
   static let cubeSize = 9
+  /// Core Image clamps a colour cube's output to 0…1 (seen in the first captures, 2026-11-16), but the maps step past
+  /// it before the two blurs are mixed: each cube is stored as (v + 1) / 3 (−1…2 → 0…1) and decoded after the mix.
+  static let cubeLow: Float = -1, cubeSpan: Float = 3
 
   struct Picture: @unchecked Sendable {
     /// One cube: the blurs mixed, then the cube (`mix`); two: each blur through its own cube, then mixed (`sep`).
@@ -36,7 +39,8 @@ enum MaxGlassSpatial {
       cubeData = cubes.map { rgb in
         var rgba = [Float]()
         rgba.reserveCapacity(rgb.count / 3 * 4)
-        for i in stride(from: 0, to: rgb.count, by: 3) { rgba += [rgb[i], rgb[i + 1], rgb[i + 2], 1] }
+        let e = { (v: Float) in (v - MaxGlassSpatial.cubeLow) / MaxGlassSpatial.cubeSpan }
+        for i in stride(from: 0, to: rgb.count, by: 3) { rgba += [e(rgb[i]), e(rgb[i + 1]), e(rgb[i + 2]), 1] }
         return rgba.withUnsafeBufferPointer { Data(buffer: $0) }
       }
     }
@@ -57,8 +61,17 @@ enum MaxGlassSpatial {
       func mix(_ core: CIImage, _ tail: CIImage) -> CIImage {
         tail.applyingFilter("CIMix", parameters: [kCIInputBackgroundImageKey: core, kCIInputAmountKey: weight])
       }
-      let out = separate ? mix(cube(blurs[0], cubeData[0]), cube(blurs[1], cubeData[1]))
-                         : cube(mix(blurs[0], blurs[1]), cubeData[0])
+      // The cubes' encoding undone: v = 3·e − 1 (the final picture is clamped to 0…1 as it's made).
+      func decode(_ image: CIImage) -> CIImage {
+        let s = CGFloat(MaxGlassSpatial.cubeSpan), b = CGFloat(MaxGlassSpatial.cubeLow)
+        return image.applyingFilter("CIColorMatrix", parameters: [
+          "inputRVector": CIVector(x: s, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: 0, y: s, z: 0, w: 0),
+          "inputBVector": CIVector(x: 0, y: 0, z: s, w: 0), "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+          "inputBiasVector": CIVector(x: b, y: b, z: b, w: 0),
+        ])
+      }
+      let out = separate ? decode(mix(cube(blurs[0], cubeData[0]), cube(blurs[1], cubeData[1])))
+                         : decode(cube(mix(blurs[0], blurs[1]), cubeData[0]))
       return out.cropped(to: input.extent)
     }
 
