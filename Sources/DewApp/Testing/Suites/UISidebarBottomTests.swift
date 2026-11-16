@@ -2,8 +2,8 @@ import AppKit
 import DewCore
 
 /// The sidebar's bottom (2026-11-05): no footer. Sync went (auto-sync does it) and ⌘ went to the top bar, then
-/// into Lazy Search (the top bar over the sidebar is the magnifier only): its "Search all Dew Commands"
-/// row and ⌘K open the Command Line on the cheat sheet and feedback. What's last in the page column ends level with
+/// into Lazy Search (the top bar over the sidebar is the magnifier only): its "Commands" row (once
+/// "Search all Dew Commands"; 2026-11-11) and ⌘K open the Command Line on the cheat sheet and feedback. What's last in the page column ends level with
 /// the workspace column's last tile (All workspaces, under Shared with me): a pinned New Page row, Main's or the split screen's, or the update card,
 /// which pushes the list up. The workspace title, in the footer from 09-29, is back above the first page
 /// (at a page row's size, more space to the applets and the first page than between pages, the pinned
@@ -50,7 +50,9 @@ extension UISuites {
       await E2EInput.click(at: NSPoint(x: search.midX, y: search.midY), in: w)
       try await ctx.waitUntil("Lazy Search opens", timeout: 3) { c.e2eIsCommandBarOpen && !c.e2eCommandBarResults().isEmpty }
       ctx.onCleanup { E2ECommandDriver.system?.env.modals.dismiss() }
-      ctx.expect(c.e2eCommandBarResults().contains { $0.title == "Search all Dew Commands" }, "Lazy Search offers the Command Line",
+      // The empty bar's "Commands" row (every Dew command; 2026-11-11: it took the "Search all Dew Commands" row's
+      // place, `LazySearchOptionsBuilder.emptyBarCommands`), which Tab opens too.
+      ctx.expect(c.e2eCommandBarResults().contains { $0.id == "Start|commands" && $0.title == "Commands" }, "Lazy Search offers the Command Line",
                  "\(c.e2eCommandBarResults().map(\.title))")
       _ = ctx.capture(w, "topbar-lazy-search")
       try await close("Lazy Search")
