@@ -16,6 +16,8 @@ struct LazySearchView: View {
   /// bar's nor takes focus.
   var isWarmUp = false
   @State private var highlight = HighlightState()
+  /// The answer row's height as laid out (its credit open or not), for `snappedMaxHeight`: one answer at a time.
+  @State private var answerHeights: [String: CGFloat] = [:]
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   /// Entering a mode by Tab: the bar presses in and springs back, as a button does (`BouncyButtonStyle`); into a site's
   /// search, a halo of the site's colour also ripples out round it, like a coloured shadow (`SiteSearchHalo`).
@@ -315,18 +317,23 @@ struct LazySearchView: View {
   // MARK: List
 
   static let rowHeight: CGFloat = 45
+  /// An answer's row (`LazySearchAnswerRow`) before it's measured: 52 pt, its credit closed.
+  static let answerRowHeight: CGFloat = 52
   /// A group name's height: 12 pt medium's line, 10 above and 4 below (`LazySearchSectionHeader`).
   static let headerHeight: CGFloat = 14 + ceil(NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: 12, weight: .medium)))
 
   /// The list's tallest height that ends on a whole row, at most `maxContentHeight`: a long list ends on a full row, as
   /// Arc's and Figma's do (an early try cut rows in half; a fade in their place still showed half a row).
-  static func snappedMaxHeight(_ sections: [LazySearchSection], headers: Bool = true) -> (height: CGFloat, capped: Bool) {
+  /// Rows count at `rowHeight`, an answer at its measured height (`heights`, by option id): with its credit open it's
+  /// taller, and counting it short cut the last row.
+  static func snappedMaxHeight(_ sections: [LazySearchSection], headers: Bool = true,
+                               heights: [String: CGFloat] = [:]) -> (height: CGFloat, capped: Bool) {
     var height: CGFloat = 0
     var fits: CGFloat = 0
     for section in sections {
       if headers, !section.title.isEmpty { height += headerHeight }
-      for _ in section.options {
-        height += rowHeight
+      for option in section.options {
+        height += heights[option.id] ?? (option.style == .answer ? answerRowHeight : rowHeight)
         guard height <= maxContentHeight - 8 else { return (max(fits, rowHeight), true) }
         fits = height
       }
@@ -337,7 +344,7 @@ struct LazySearchView: View {
   private var list: some View {
     let sections = model.sections
     let lazy = model.flatOptions.count > 20
-    let snapped = Self.snappedMaxHeight(sections, headers: headers)
+    let snapped = Self.snappedMaxHeight(sections, headers: headers, heights: answerHeights)
     return ScrollViewReader { proxy in
       // As tall as the rows, up to `maxContentHeight`, sized in the same layout pass as the rows.
       ContentHeightCappedLayout(maxHeight: snapped.height) {
@@ -442,8 +449,16 @@ struct LazySearchView: View {
               .offset(y: slides.isEmpty ? 0 : -slides[index])
           } else if option.style == .answer {
             LazySearchAnswerRow(option: option, highlighted: isHighlighted, actionText: isHighlighted ? actionText : "",
-                                wantsAccent: theme.isMagic)
+                                wantsAccent: theme.isMagic, creditOpen: model.openCredit == option.id,
+                                toggleCredit: { model.toggleCredit(option) },
+                                choose: { [model] in
+                                  // By id: an equal row keeps its first closure, and the index can move.
+                                  if !option.disabled, let i = model.flatOptions.firstIndex(where: { $0.id == option.id }) {
+                                    model.choose(at: i)
+                                  }
+                                })
               .equatable()
+              .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { answerHeights = [option.id: $0] }
           } else if option.style == .passage {
             LazySearchPassageRow(model: model, option: option, highlighted: isHighlighted,
                                  highlightColor: isHighlighted ? highlightColor(for: option) : .clear,
@@ -458,7 +473,11 @@ struct LazySearchView: View {
         }
           .id(option.id)
           // History: ⌘-click picks; once something is picked, a click picks and ⇧-click picks the range.
-          .onTapGesture { if !option.disabled && !model.pickOnClick(option) { model.choose(at: index) } }
+          // An answer row takes its click on its line (`LazySearchAnswerRow.choose`): a click in its open credit, on the
+          // licence's link, isn't the row's.
+          .modifier(LazySearchRowTap(enabled: option.style != .answer) {
+            if !option.disabled && !model.pickOnClick(option) { model.choose(at: index) }
+          })
           .onHover { hovering in
             guard hovering, !highlight.blockHover, model.highlightedIndex != index else { return }
             highlight.byMouse = true
@@ -589,5 +608,15 @@ nonisolated private struct SiteSearchHaloSpread: ViewModifier, Animatable {
       .blur(radius: 6 + 18 * progress)
       // In quickly as it leaves the edge, then out.
       .opacity(peak * min(1, p * 5) * (1 - p))
+  }
+}
+
+/// The list's click on a row, off for a row that takes its own (an answer's, on its line only).
+private struct LazySearchRowTap: ViewModifier {
+  let enabled: Bool
+  let action: () -> Void
+
+  func body(content: Content) -> some View {
+    if enabled { content.onTapGesture(perform: action) } else { content }
   }
 }
