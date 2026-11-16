@@ -2004,6 +2004,9 @@ enum SidebarDragFixes {
   /// refresh, which can come after the list's row pass (the closed row's fade, the folder cards), as before
   /// (`showNextIfShownClosed`).
   static let closeRowFirst = stuckLabelsEveryStep || on("DEW_CLOSE_ROW_FIRST")
+  /// `DEW_CLOSE_UNLOAD_NOW=1` (or an earlier one): a closed page's browser closes in the close itself, as before, not
+  /// after the window's commit that shows the next page (`TabRuntime.unload(_:afterCommit:)`).
+  static let closeUnloadsNow = closeRowFirst || on("DEW_CLOSE_UNLOAD_NOW")
 }
 
 /// The scroll offsets around a part's offset for which its pinned row or stuck label, read at that offset, comes out the
