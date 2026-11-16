@@ -42,6 +42,8 @@ final class TwinTopBarButton: NSView {
   private var glyphSize = CGSize(width: 16, height: 16)
   private var hovering = false
   private var tracking: NSTrackingArea?
+  /// The asset name `updateImage` gave as the name (a caller's own name stays).
+  private var assetLabel: String?
 
   init(symbol: String, identifier: String, action: (() -> Void)? = nil) {
     self.symbol = symbol
@@ -81,10 +83,16 @@ final class TwinTopBarButton: NSView {
   }
 
   private func updateImage(animated: Bool = false) {
-    // SwiftUI's `Button { } label: { Image(systemName:) }` reads as the symbol's own name ("Left Sidebar"); Dew's own
-    // symbols have none (the label set by its caller stands).
-    if let name = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.accessibilityDescription {
+    // SwiftUI's `Button { } label: { Image(systemName:) }` reads as the symbol's own name ("Split View Horizontally
+    // Left"); one of Dew's own symbols (`Image("dew.sparkle")`) as its asset's name ("dew.sparkle": the twin's had none, axdump at
+    // 16011266d), unless its caller named it.
+    let spoken = TwinSymbols.spokenName(symbol)
+    if let name = spoken.name {
       setAccessibilityLabel(name)
+      assetLabel = nil
+    } else if !spoken.isSymbol, (accessibilityLabel() ?? "").isEmpty || accessibilityLabel() == assetLabel {
+      setAccessibilityLabel(symbol)
+      assetLabel = symbol
     }
     updateLook(animated: animated)
     invalidateIntrinsicContentSize()

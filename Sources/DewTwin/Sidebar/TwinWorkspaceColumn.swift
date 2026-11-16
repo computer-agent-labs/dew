@@ -34,7 +34,7 @@ final class TwinWorkspaceColumn: NSView {
   private let allWorkspaces: TwinAllWorkspacesButton
   /// `ScrollView(.vertical, showsIndicators: false)` round the regular tiles and the "+".
   private let scroll = NSScrollView()
-  private let column = TwinSettingsPage.Flipped()
+  private let column = Column()
   private var observation: TwinObservation?
 
   /// What the column shows (WorkspaceListView's inputs), read in its observation: `layout()` reads only this and the
@@ -266,6 +266,19 @@ final class TwinWorkspaceColumn: NSView {
       frames.unregisterNewWorkspaceButton(owner: plusOwner)
     }
     app.sidebar.dropFrames = frames
+  }
+
+  /// The scrolled column of tiles and the "+": read top to bottom, as today's VStack (the tiles, then "New workspace";
+  /// the "+", added first, was read first: axdump md at 16011266d).
+  final class Column: NSView {
+    override var isFlipped: Bool { true }
+
+    override func accessibilityChildren() -> [Any]? {
+      TwinAccessibility.ordered(super.accessibilityChildren() ?? []) { [self] child in
+        guard let view = TwinAccessibility.view(of: child) else { return Int.max }
+        return Int(view.convert(view.bounds, to: self).minY.rounded())
+      }
+    }
   }
 
   /// One workspace's tile.
