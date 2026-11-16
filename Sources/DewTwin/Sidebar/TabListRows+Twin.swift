@@ -27,6 +27,9 @@ struct RowContent {
 
   let app: AppState
   let kind: Kind
+  /// A page row's title, address, favicon and load as the list's feed last took them (`SidebarRowFeed`); nil for other
+  /// rows and with `DEW_ROW_UPDATES_EACH=1` (the row reads its page itself).
+  var shown: RowShownFields?
   /// A row with the same identity in every workspace (a section's title, the line, New Page, a drop area) starts afresh
   /// in another workspace's list (TabListTable+SwiftUI.swift's `.id(switchKey)`): a different key, no view reused.
   var switchKey = 0
@@ -220,10 +223,12 @@ extension TabListController {
 
   /// A cell's row. A row with the same identity in every workspace (a section's title, the line with Tidy and Clear, New
   /// Page, a drop area) starts afresh in another workspace's list, as a new cell did: no state or hover carried over
-  /// from the last workspace's row in the cell it reuses (today's `.id(switchKey)`).
-  func makeRowContent(for row: SidebarRow, atTop: Bool) -> RowContent {
+  /// from the last workspace's row in the cell it reuses (today's `.id(switchKey)`). `shown`: a page row's fields as the
+  /// feed last took them (today's `.environment(\.sidebarRowShown, shown)`).
+  func makeRowContent(for row: SidebarRow, atTop: Bool, shown: RowShownFields?) -> RowContent {
     var content = makeRowContentKind(for: row, atTop: atTop)
     content.switchKey = row.id.tabID == nil ? generation : 0
+    content.shown = shown
     return content
   }
 

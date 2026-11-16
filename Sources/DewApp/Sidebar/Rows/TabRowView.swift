@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import Observation
 import SwiftUI
 
 /// One page row: 40 pt pitch (constant, a dragged sub-page's too), 36 pt pill (r10 continuous) that doubles as
@@ -20,6 +21,9 @@ struct TabRowView: View {
   @Environment(\.animationPolicy) private var animationPolicy
   @Environment(Palette.self) private var palette
   @Environment(\.sidebarPreview) private var preview
+  /// The page's title, address, favicon and load as its row shows them, once a frame at most (`RowShownFields`); nil
+  /// with `DEW_ROW_UPDATES_EACH=1` and outside the list: the row reads the page itself.
+  @Environment(\.sidebarRowShown) private var feedShown
 
   /// The row has been hovered for 0.3 s: ⋯ and the lock show.
   @State private var isLongHovered = false
@@ -49,6 +53,7 @@ struct TabRowView: View {
   private let tabPadding: CGFloat = Metrics.tabPadding
 
   private var workspace: Workspace? { tab.workspace }
+  private var shown: RowShownFields? { feedShown?.tabID == tab.id ? feedShown : nil }
   private var isRenaming: Bool { app.sidebar.renamingTabID == tab.id }
   private var isSelectMode: Bool { workspace?.isSelectMode ?? false }
   private var isHighlighted: Bool { (tab.isPrimary && !appletOpen) || (tab.isSecondary && sideShown) }
@@ -110,7 +115,7 @@ struct TabRowView: View {
   private var showCaretIcon: Bool {
     // A page with a Dew Agent report shows its emoji; the caret only on hover.
     tab.collapseChildren && tab.liveState.pageReport == nil
-      || (hovered || tab.urlString == "about:blank")
+      || (hovered || (shown?.isBlank ?? (tab.urlString == "about:blank")))
       && tab.childTabs.contains { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }
   }
 
@@ -156,7 +161,8 @@ struct TabRowView: View {
   }
 
   private var interactiveBody: some View {
-    ZStack(alignment: .leading) {
+    let _ = SidebarRowRenderCounters.note(.row, tab.id)
+    return ZStack(alignment: .leading) {
       HStack(spacing: 0) {
         if isSubTab {
           SubTabIndicator(highlighted: isActiveRow || (isDragPlaceholder && isDragPlaceholderLit), isHovered: hovered,
@@ -568,13 +574,16 @@ struct TabRowIcon: View {
   @Environment(\.animationPolicy) private var animationPolicy
   @Environment(Palette.self) private var palette
   @State private var firstLoad = true
+  @Environment(\.sidebarRowShown) private var feedShown
 
   private var showActive: Bool {
-    let notLoaded = tab.liveState.isNotLoaded
-    return !app.preferences.onlyColorLoadedTabIcons || isHighlighted || (!notLoaded && !tab.isNativePage)
+    let shown = feedShown?.tabID == tab.id ? feedShown : nil
+    let notLoaded = shown?.notLoaded ?? tab.liveState.isNotLoaded
+    return !app.preferences.onlyColorLoadedTabIcons || isHighlighted || (!notLoaded && !(shown?.isNativePage ?? tab.isNativePage))
   }
 
   var body: some View {
+    let _ = SidebarRowRenderCounters.note(.icon, tab.id)
     Group {
       if isRenaming && renameWithDew {
         DewImage.symbol(.dewAgentFilled)
@@ -602,7 +611,7 @@ struct TabRowIcon: View {
         // A page with a Dew Agent report shows the report's emoji.
         Text(verbatim: emoji).font(.system(size: 13)).frame(width: 15, height: 15)
       } else {
-        TabFaviconView(tab: tab, size: Metrics.faviconSize, firstLoad: $firstLoad)
+        TabFaviconView(tab: tab, size: Metrics.faviconSize, firstLoad: $firstLoad, countsRenders: true)
       }
     }
     .transition(firstLoad ? .asymmetric(insertion: .identity, removal: .simplePivotY(reversed: isRenaming || hoveringLeftHalf, policy: animationPolicy))
@@ -622,18 +631,28 @@ struct TabFaviconView: View {
   var size: CGFloat = 15
   var cornerRadius: CGFloat = 3.2
   var firstLoad: Binding<Bool>?
+  /// A page row's (`SidebarRowRenderCounters`).
+  var countsRenders = false
   @Environment(\.faviconLoader) private var loader
-  @Environment(Palette.self) private var palette
+  /// In a page row of the list: that page's fields as the row shows them (`RowShownFields`), else none.
+  @Environment(\.sidebarRowShown) private var feedShown
+
+  private var shown: RowShownFields? { feedShown?.tabID == tab.id ? feedShown : nil }
+  private var url: URL? { if let shown { shown.url } else { tab.url } }
 
   /// The engine's favicon, else the page's favicon URL's (a `data:` URL, the disk cache, the network: shown at launch
   /// before the page loads), else Google's S2 service for the site
   /// (`FaviconLoader.rowImage`). A private page's row asks no server, Google or the site: the engine's image (kept in
   /// memory) or an icon already on this Mac, else the fallback.
   private var image: NSImage? {
-    loader.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url, isPrivate: tab.isPrivatePage)
+    if let shown {
+      return loader.rowImage(engineImage: shown.faviconImage, faviconURL: shown.faviconURL, pageURL: shown.url, isPrivate: shown.isPrivate)
+    }
+    return loader.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url, isPrivate: tab.isPrivatePage)
   }
 
   var body: some View {
+    let _ = countsRenders ? SidebarRowRenderCounters.note(.favicon, tab.id) : ()
     if let image {
       Image(nsImage: image)
         .resizable()
@@ -661,22 +680,29 @@ struct TabRowTitle: View {
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.animationPolicy) private var animationPolicy
   @Environment(AppState.self) private var app
+  @Environment(\.sidebarRowShown) private var feedShown
 
   var body: some View {
-    let loaded = tab.isNativePage || !tab.liveState.isNotLoaded
+    let _ = SidebarRowRenderCounters.note(.title, tab.id)
+    // The row's fields as last taken (`RowShownFields`), unless the page's own name changed since: a rename shows at
+    // once, as before, and the next frame's reading has it too.
+    let shown = feedShown?.tabID == tab.id && feedShown?.overriddenTitle == tab.overriddenTitle ? feedShown : nil
+    let loaded = shown.map { $0.isNativePage || !$0.notLoaded } ?? (tab.isNativePage || !tab.liveState.isNotLoaded)
+    let rowTitle = shown?.title ?? tab.titleForTabRow
+    let isNewPage = shown?.isNewPage ?? tab.isNewPage
     let fade = animationPolicy(.easeInOut(duration: 0.1))
     let dim = loaded && !isHighlighted ? 0.7 : 1.0
     let children = tab.collapseChildren
       ? tab.childTabs.filter { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }.count : 0
     HStack {
-      Text(tab.liveState.pageReport?.title ?? tab.titleForTabRow)   // the report's title first
+      Text(tab.liveState.pageReport?.title ?? rowTitle)   // the report's title
         .truncationMode(.tail)
         .transaction { $0.animation = nil }
         .animation(fade) { $0.opacity(dim) }
         .animatedStrikethrough(strikethrough, color: .secondary)
         // On the title's own text (its width is the title's alone): the page's title while the row cuts it off or shows
         // another name; not next to the "double-click to rename" nudge (two hints at once).
-        .dewToolTipReveal(revealsTitle ? tab.title ?? tab.urlString : "", shown: tab.liveState.pageReport?.title ?? tab.titleForTabRow,
+        .dewToolTipReveal(revealsTitle ? shown?.fullTitle ?? tab.title ?? tab.urlString : "", shown: tab.liveState.pageReport?.title ?? rowTitle,
                           side: .trailing)
       Text(tab.collapseChildren ? "(\(children) page\(children == 1 ? "" : "s"))" : "")
         .truncationMode(.tail)
@@ -696,7 +722,7 @@ struct TabRowTitle: View {
     .transaction { $0.animation = nil }
     .foregroundColor(loaded ? .primary : .secondary)
     .animation(fade) { $0.brightness(!isHighlighted && hovered ? (colorScheme == .dark ? 0.2 : -0.2) : 0) }
-    .font(!tab.locked && tab.isNewPage ? .body.italic() : .body)
+    .font(!tab.locked && isNewPage ? .body.italic() : .body)
     .lineLimit(1)
     .padding(.trailing, 2)
   }
@@ -796,4 +822,153 @@ struct MiniWindowButton: View {
 /// The page row's button: just its label (the row draws its own press, `TabRowView.pressed`).
 private struct PillButtonStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View { configuration.label.dewButtonPointer() }
+}
+
+// MARK: - The fields a page's loads change, as its row shows them
+
+/// What a page's row shows of the fields its loads change: its title, address, favicon and whether it's loaded.
+/// Read from the page when the list gives the row its cell, and then once per display frame at
+/// most, as the page changes (`SidebarRowFeed`): a page sending its address, title, favicon and load start in four run
+/// loop turns of one frame draws its row once, with what it sent last. Each field is set only when it changed, so only
+/// what reads it draws again. A row not in the list's tables isn't read at all until it's shown again.
+/// `DEW_ROW_UPDATES_EACH=1` (or an earlier switch of the lane): none, the rows read their pages as before.
+@MainActor @Observable
+final class RowShownFields {
+  /// The page's fields, as read at once (`init(_:)` under the feed's observation).
+  struct Values: Equatable {
+    var title: String
+    var fullTitle: String
+    var overriddenTitle: String?
+    var url: URL?
+    var isNativePage: Bool
+    var isNewPage: Bool
+    var isBlank: Bool
+    var faviconURL: URL?
+    var faviconImage: NSImage?
+    var notLoaded: Bool
+    var isPrivate: Bool
+
+    @MainActor init(_ tab: BrowserTab) {
+      title = tab.titleForTabRow
+      fullTitle = tab.title ?? tab.urlString
+      overriddenTitle = tab.overriddenTitle
+      url = tab.url
+      isNativePage = tab.isNativePage
+      isNewPage = tab.isNewPage
+      isBlank = tab.urlString == "about:blank"
+      faviconURL = tab.faviconURL
+      faviconImage = tab.liveState.faviconImage
+      // The stored flag, not `loadState`: a load's progress steps don't wake the feed.
+      notLoaded = tab.liveState.isNotLoaded
+      isPrivate = tab.isPrivatePage
+    }
+
+    /// The fields that differ from `other`'s (tests).
+    func differences(from other: Values) -> [String] {
+      var out: [String] = []
+      if title != other.title { out.append("title") }
+      if fullTitle != other.fullTitle { out.append("full title") }
+      if overriddenTitle != other.overriddenTitle { out.append("own name") }
+      if url != other.url { out.append("address") }
+      if isNativePage != other.isNativePage || isNewPage != other.isNewPage || isBlank != other.isBlank { out.append("kind") }
+      if faviconURL != other.faviconURL { out.append("favicon address") }
+      if faviconImage !== other.faviconImage { out.append("favicon") }
+      if notLoaded != other.notLoaded { out.append("loaded") }
+      if isPrivate != other.isPrivate { out.append("private") }
+      return out
+    }
+  }
+
+  @ObservationIgnored let tabID: UUID
+  @ObservationIgnored private(set) weak var tab: BrowserTab?
+  /// The values last taken.
+  @ObservationIgnored private(set) var taken: Values
+
+  private(set) var title: String
+  private(set) var fullTitle: String
+  private(set) var overriddenTitle: String?
+  private(set) var url: URL?
+  private(set) var isNativePage: Bool
+  private(set) var isNewPage: Bool
+  private(set) var isBlank: Bool
+  private(set) var faviconURL: URL?
+  private(set) var faviconImage: NSImage?
+  private(set) var notLoaded: Bool
+  private(set) var isPrivate: Bool
+
+  init(_ tab: BrowserTab, _ v: Values) {
+    tabID = tab.id
+    self.tab = tab
+    taken = v
+    title = v.title
+    fullTitle = v.fullTitle
+    overriddenTitle = v.overriddenTitle
+    url = v.url
+    isNativePage = v.isNativePage
+    isNewPage = v.isNewPage
+    isBlank = v.isBlank
+    faviconURL = v.faviconURL
+    faviconImage = v.faviconImage
+    notLoaded = v.notLoaded
+    isPrivate = v.isPrivate
+  }
+
+  /// Takes the page's fields as read now: only those that changed are set (only what reads them draws again). Whether
+  /// any did.
+  @discardableResult
+  func take(_ v: Values) -> Bool {
+    guard v != taken else { return false }
+    taken = v
+    if title != v.title { title = v.title }
+    if fullTitle != v.fullTitle { fullTitle = v.fullTitle }
+    if overriddenTitle != v.overriddenTitle { overriddenTitle = v.overriddenTitle }
+    if url != v.url { url = v.url }
+    if isNativePage != v.isNativePage { isNativePage = v.isNativePage }
+    if isNewPage != v.isNewPage { isNewPage = v.isNewPage }
+    if isBlank != v.isBlank { isBlank = v.isBlank }
+    if faviconURL != v.faviconURL { faviconURL = v.faviconURL }
+    if faviconImage !== v.faviconImage { faviconImage = v.faviconImage }
+    if notLoaded != v.notLoaded { notLoaded = v.notLoaded }
+    if isPrivate != v.isPrivate { isPrivate = v.isPrivate }
+    return true
+  }
+}
+
+extension EnvironmentValues {
+  /// A page row's `RowShownFields` (`TabListController.configure`); nil outside the list's page rows, and with
+  /// `DEW_ROW_UPDATES_EACH=1`. Readers check its `tabID`: a view of another page inside the row reads its own page.
+  @Entry var sidebarRowShown: RowShownFields?
+}
+
+/// How often each page row, its title and its favicon worked out their views, by display frame (`UISidebarRowUpdateTests`).
+/// Off (nil rate, one check each) unless a run starts it.
+@MainActor enum SidebarRowRenderCounters {
+  enum Part: Hashable { case row, title, icon, favicon }
+  private struct Key: Hashable { let id: UUID; let part: Part }
+  private static var rate: Double?
+  private static var last: [Key: (frame: Int, count: Int)] = [:]
+  /// Renders since `start`, by part.
+  private(set) static var renders: [Part: Int] = [:]
+  /// The most renders one row's part had in one display frame (frames counted at the display's rate from
+  /// `CACurrentMediaTime`, so a frame here may straddle two of the display's by its phase), by part.
+  private(set) static var mostInOneFrame: [Part: Int] = [:]
+
+  static func start(frameRate: Double) {
+    rate = max(1, frameRate)
+    last = [:]
+    renders = [:]
+    mostInOneFrame = [:]
+  }
+
+  static func stop() { rate = nil }
+
+  static func note(_ part: Part, _ id: UUID) {
+    guard let rate else { return }
+    renders[part, default: 0] += 1
+    let frame = Int(CACurrentMediaTime() * rate)
+    let key = Key(id: id, part: part)
+    let count = last[key].map { $0.frame == frame ? $0.count + 1 : 1 } ?? 1
+    last[key] = (frame, count)
+    if count > mostInOneFrame[part, default: 0] { mostInOneFrame[part] = count }
+  }
 }

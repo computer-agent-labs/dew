@@ -12,7 +12,8 @@ typealias RowContent = AnyView
 /// The sidebar tab list: `NSTableView`s (cell reuse, O(log n) row hit-testing, single-row move animations) whose cells
 /// host the SwiftUI rows. Rows come from `SidebarRowsBuilder` (with the drag projection); the builder runs inside
 /// `withObservationTracking`, so only structural changes (order, sections, nesting, collapse, drag slot) rebuild the row
-/// list — titles/favicons/progress update inside the SwiftUI rows directly. The Side section has its own table under
+/// list — titles/favicons/progress update inside the SwiftUI rows directly (a page's title, address, favicon and load
+/// start or stop once per display frame at most, `SidebarRowFeed`). The Side section has its own table under
 /// the Main one: it follows Main, or sits on the list's bottom edge as tall as its pages, up to 70 % of the window's
 /// height (`SideSectionPlacement`; 2026-10-07 and 2026-10-08). Main's rows are the Locked section, the hairline
 /// with Tidy and Clear, the New Page button, then the rest (`LockedSection`; 2026-11-11); a section's New Page
@@ -123,8 +124,9 @@ extension TabListController {
   }
 
   /// A cell's row. A reused cell (scrolling, or a drag move handing the cell another row) must not animate from the
-  /// previous row's values (indent, progress pill, hover) to this row's.
-  func makeRowContent(for row: SidebarRow, atTop: Bool) -> RowContent {
+  /// previous row's values (indent, progress pill, hover) to this row's. `shown`: a page row's fields as the feed last
+  /// took them (`SidebarRowFeed`), nil for other rows and with `DEW_ROW_UPDATES_EACH=1`.
+  func makeRowContent(for row: SidebarRow, atTop: Bool, shown: RowShownFields?) -> RowContent {
     // A row with the same identity in every workspace (a section's title, the line with Tidy and Clear, New Page, a drop
     // area) starts afresh in another workspace's list, as a new cell did: no state, hover or animation carried over
     // from the last workspace's row in the cell it reuses.
@@ -132,6 +134,7 @@ extension TabListController {
     return AnyView(content(for: row, atTop: atTop)
       .id(switchKey)
       .transaction(value: TabListRowKey(id: row.id, switchKey: switchKey)) { $0.disablesAnimations = true }
+      .environment(\.sidebarRowShown, shown)
       .environment(app).environment(palette).environment(app.library).sidebarAnimationPolicy(app))
   }
 

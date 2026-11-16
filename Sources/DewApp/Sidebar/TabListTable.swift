@@ -444,6 +444,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private var builtDuringDrag = false
   /// A page drag's row passes, one per display frame at most (`DragFrameGate`).
   let dragFrames = DragFrameGate()
+  /// The page rows' title, address, favicon and load, taken once per display frame at most (`SidebarRowFeed`); none with
+  /// `DEW_ROW_UPDATES_EACH=1` (or an earlier one, `SidebarDragFixes`): the rows read their pages, as before.
+  let rowFeed: SidebarRowFeed? = SidebarDragFixes.rowUpdatesEach ? nil : SidebarRowFeed()
   private let signposter = OSSignposter(subsystem: "com.dewbrowser.macos", category: "sidebar")
   /// Perf instrumentation: durations (ms) of row rebuild+apply passes.
   var recordTimings = false
@@ -462,6 +465,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       NotificationCenter.default.addObserver(self, selector: #selector(windowChanged), name: name, object: nil)
     }
     trackHoverInputs()
+    rowFeed?.linkView = { [weak self] in self?.container }
   }
 
   func setWorkspace(_ ws: Workspace) {
@@ -551,6 +555,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     container = nil
     stopped = true
     dragFrames.stop()
+    rowFeed?.stop()
     // Not during the update that takes the list down.
     DispatchQueue.main.async { [app] in MainActor.assumeIsolated { app.sidebar.hover.clear() } }
   }
@@ -595,6 +600,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("tabList.rebuild", launchTally) }
     let t0 = CACurrentMediaTime()
+    SidebarCellCounters.rowPasses += 1
     defer {
       if recordTimings { rebuildDurations.append((CACurrentMediaTime() - t0) * 1000) }
       SwitchCost.add("sidebar.rebuild", ms: (CACurrentMediaTime() - t0) * 1000)
@@ -2011,6 +2017,12 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   /// Recycled row views must not carry a slide / fade that belonged to their previous row.
   func tableView(_ tableView: NSTableView, didRemove rowView: NSTableRowView, forRow row: Int) {
+    // Out of the table: its page's fields aren't read again until it's shown. Not when its cell is in the table again by
+    // now (reused for another row before this call came): it shows that row, and stays read.
+    if let rowFeed, rowView.numberOfColumns > 0, let cell = rowView.view(atColumn: 0) as? HostingCellView,
+       tableView.row(for: cell) < 0 {
+      rowFeed.cellLeft(cell)
+    }
     guard let layer = rowView.layer else { return }
     for key in layer.animationKeys() ?? [] where key.hasPrefix("dew.") { layer.removeAnimation(forKey: key) }
   }
@@ -2034,7 +2046,31 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // A reused cell (scrolling, or a drag move handing the cell another row) must not animate from the previous
     // row's values (indent, progress pill, hover) to this row's.
     cell.rowID = row.id
-    cell.set(makeRowContent(for: row, atTop: atTop))
+    // A page's row reads its title, address, favicon and load as the feed last took them: now, as it's given the cell.
+    let shown = rowFeed?.cell(cell, shows: Self.page(of: row))
+    cell.set(makeRowContent(for: row, atTop: atTop, shown: shown))
+  }
+
+  /// The page of a page's row.
+  private static func page(of row: SidebarRow) -> BrowserTab? {
+    if case .tab(let tab, _) = row.kind { return tab }
+    return nil
+  }
+
+  /// The page rows in view whose title, address, favicon or load differ from their pages' now (tests: none once the
+  /// pages are still for a frame). Empty with `DEW_ROW_UPDATES_EACH=1`: the rows read their pages.
+  func rowFieldsMismatchFreshReading() -> [String] {
+    guard let rowFeed else { return [] }
+    var out: [String] = []
+    for table in tables {
+      let range = table.rows(in: table.visibleRect)
+      guard range.length > 0 else { continue }
+      for i in range.location..<(range.location + range.length) {
+        guard let listRow = row(i, in: table), let tab = Self.page(of: listRow) else { continue }
+        if let why = rowFeed.mismatch(of: tab) { out.append("\(table === sideTable ? "side" : "main") row \(i): \(why)") }
+      }
+    }
+    return out
   }
 
   // MARK: Empty space
@@ -2102,6 +2138,9 @@ enum SidebarDragFixes {
   /// `DEW_CLASSIC_SWITCH_RELOAD=1` (or an earlier one): Classic sidebar's flip makes every row of the list again, as before,
   /// instead of keeping the rows both sidebars have (`TabListController.keepRowsAcrossSwitch`).
   static let classicSwitchReloads = closeRowFirst || on("DEW_CLASSIC_SWITCH_RELOAD")
+  /// `DEW_ROW_UPDATES_EACH=1` (or an earlier one): a page row draws its page's title, address, favicon and load start or
+  /// stop as each comes, as before, instead of once per display frame at most (`SidebarRowFeed`).
+  static let rowUpdatesEach = classicSwitchReloads || on("DEW_ROW_UPDATES_EACH")
 }
 
 /// One table's rows across Classic sidebar's flip (`TabListController.keepRowsAcrossSwitch`): its pages, folders,
@@ -2226,6 +2265,218 @@ final class DragFrameGate: NSObject {
   }
 }
 
+/// The page rows' title, address, favicon and load start or stop, once per display frame at most.
+/// A page that loads sends them in several run loop turns, often several in one frame (its address, its title as
+/// the page sets it, its favicon, its load starting and ending), and each one drew its row again; with many pages
+/// loading at once (a launch, a switch to a workspace whose pages load), every row drew several times a frame. The feed
+/// reads each shown row's page under observation (`RowShownFields.Values`) and, when one of those fields changes, reads
+/// it again at the end of that run loop turn if no reading ran since the display's last frame began, else on the next
+/// frame's tick (`RowFieldsFrameGate`): every change within one frame is taken in one reading, the last value of each,
+/// never more than a frame late. A row is read at once when the list gives it its cell (`cell(_:shows:)`), so a row
+/// coming into view never shows anything older; one out of the tables is read no more until it's shown again.
+/// The load's progress isn't one of these fields: the pill's fill reads it itself.
+@MainActor
+final class SidebarRowFeed {
+  private var fields: [UUID: RowShownFields] = [:]
+  /// The page each cell shows, and the number of cells showing each page (one, but a cell handed another row can be
+  /// given it before the one it left is reused).
+  private var cellPage: [ObjectIdentifier: UUID] = [:]
+  private var cells: [UUID: Int] = [:]
+  /// The page each page's one live observation watches (`withObservationTracking` holds it on the page until a field
+  /// changes): a page is observed again only once its observation's change came, so a row shown again and again adds
+  /// none. One of a page that's gone, or of an earlier page object, is ignored.
+  private var armed: [UUID: Armed] = [:]
+  private struct Armed { weak var page: BrowserTab? }
+  private var pending: Set<UUID> = []
+  private let gate = RowFieldsFrameGate()
+  /// The list is gone (`stop`): its rows read their pages.
+  private var stopped = false
+  /// A view in the list's window, for the display's frames.
+  var linkView: () -> NSView? = { nil }
+
+  /// `cell` shows `page`'s row now (nil: no page's): the page's fields, read now, and observed from now on.
+  func cell(_ cell: HostingCellView, shows page: BrowserTab?) -> RowShownFields? {
+    guard !stopped else { return nil }
+    let key = ObjectIdentifier(cell)
+    let previous = cellPage[key]
+    if previous != page?.id {
+      if let previous { left(previous) }
+      cellPage[key] = page?.id
+      if let page { cells[page.id, default: 0] += 1 }
+    }
+    guard let page else { return nil }
+    let values = read(page)
+    if let shown = fields[page.id], shown.tab === page {
+      shown.take(values)
+      return shown
+    }
+    let shown = RowShownFields(page, values)
+    fields[page.id] = shown
+    return shown
+  }
+
+  /// `cell` left its table (`tableView(_:didRemove:forRow:)`).
+  func cellLeft(_ cell: NSView?) {
+    guard let cell, let id = cellPage.removeValue(forKey: ObjectIdentifier(cell)) else { return }
+    left(id)
+  }
+
+  /// Why `page`'s row doesn't show its page's fields as they are now, if it doesn't (tests).
+  func mismatch(of page: BrowserTab) -> String? {
+    guard cells[page.id] != nil, let shown = fields[page.id], shown.tab === page else { return "not fed" }
+    let differences = shown.taken.differences(from: RowShownFields.Values(page))
+    return differences.isEmpty ? nil : differences.joined(separator: ", ")
+  }
+
+  /// The list is gone: nothing is read any more.
+  func stop() {
+    stopped = true
+    gate.stop()
+    pending = []
+    fields = [:]
+    cells = [:]
+    cellPage = [:]
+    armed = [:]
+  }
+
+  private func left(_ id: UUID) {
+    let n = (cells[id] ?? 1) - 1
+    guard n <= 0 else { cells[id] = n; return }
+    cells[id] = nil
+    fields[id] = nil
+    pending.remove(id)
+  }
+
+  /// The page's fields now, observed unless its live observation still waits for a change: the first change after this
+  /// asks for a reading (if the page's row is still shown by then).
+  private func read(_ page: BrowserTab) -> RowShownFields.Values {
+    let id = page.id
+    if let watched = armed[id]?.page, watched === page { return RowShownFields.Values(page) }
+    armed[id] = Armed(page: page)
+    return withObservationTracking {
+      RowShownFields.Values(page)
+    } onChange: { [weak self, weak page] in
+      if Thread.isMainThread {
+        MainActor.assumeIsolated { self?.changed(id, page) }
+      } else {
+        Task { @MainActor [weak self, weak page] in self?.changed(id, page) }
+      }
+    }
+  }
+
+  private func changed(_ id: UUID, _ page: BrowserTab?) {
+    guard !stopped, let page, let watched = armed[id]?.page, watched === page else { return }
+    armed[id] = nil
+    guard cells[id] != nil else { return }
+    SidebarCellCounters.rowFieldChanges += 1
+    pending.insert(id)
+    gate.request(on: linkView()) { [weak self] in self?.flush() }
+  }
+
+  private func flush() {
+    guard !pending.isEmpty else { return }
+    let ids = pending
+    pending = []
+    SidebarCellCounters.rowFieldFlushes += 1
+    for id in ids {
+      guard cells[id] != nil, let shown = fields[id], let page = shown.tab else { continue }
+      if shown.take(read(page)) { SidebarCellCounters.rowFieldsTaken += 1 }
+    }
+  }
+}
+
+/// When the page rows' fields are read (`SidebarRowFeed`): at the end of the run loop turn that asked, when no reading
+/// ran since the display's last frame began; else on the next frame's tick. The link ticks only while readings come: after
+/// a quiet frame it rests, and the next ask, a frame having begun, is read in its own turn (as `DragFrameGate`). A tick
+/// that doesn't come in 50 ms (the window off screen, no display) lets the reading run anyway.
+@MainActor
+final class RowFieldsFrameGate: NSObject {
+  private var link: CADisplayLink?
+  private weak var view: NSView?
+  /// A frame began since the last reading: the next one runs in its own turn.
+  private var frameBegan = true
+  private var waiting: (@MainActor () -> Void)?
+  /// The reading queued for the end of this turn.
+  private var queued: (@MainActor () -> Void)?
+  private var heldCount = 0
+  private var readingsThisFrame = 0
+
+  /// Asks for `read` to run: one asked for and not run yet takes this ask too.
+  func request(on view: NSView?, _ read: @escaping @MainActor () -> Void) {
+    guard waiting == nil, queued == nil else { return }
+    if let view { self.view = view }
+    if !frameBegan, let link {
+      waiting = read
+      link.isPaused = false
+      heldCount &+= 1
+      let held = heldCount
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+        MainActor.assumeIsolated {
+          guard let self, self.heldCount == held, let read = self.waiting else { return }
+          self.waiting = nil
+          self.frameBegan = true
+          self.readingsThisFrame = 0
+          self.run(read)
+        }
+      }
+      return
+    }
+    queued = read
+    RunLoop.main.perform(inModes: [.common]) { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, let read = self.queued else { return }
+        self.queued = nil
+        self.run(read)
+      }
+    }
+    // Asked from a run loop observer (an update flush, a CA commit), the block alone doesn't wake the loop before it
+    // sleeps.
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+  }
+
+  /// Nothing waits any more, and the link goes.
+  func stop() {
+    link?.invalidate()
+    link = nil
+    waiting = nil
+    queued = nil
+    frameBegan = true
+    heldCount &+= 1
+  }
+
+  private func run(_ read: @MainActor () -> Void) {
+    if makeLink() {
+      frameBegan = false
+      link?.isPaused = false
+    }
+    readingsThisFrame += 1
+    SidebarCellCounters.rowFieldFlushesMostInOneFrame = max(SidebarCellCounters.rowFieldFlushesMostInOneFrame, readingsThisFrame)
+    read()
+  }
+
+  /// On the display's frames, in every run loop mode (AppKit may be tracking the mouse). No window: none.
+  private func makeLink() -> Bool {
+    if link != nil { return true }
+    guard let view, view.window != nil else { return false }
+    let link = view.displayLink(target: self, selector: #selector(tick(_:)))
+    link.add(to: .main, forMode: .common)
+    self.link = link
+    return true
+  }
+
+  @objc private func tick(_ link: CADisplayLink) {
+    frameBegan = true
+    readingsThisFrame = 0
+    if let read = waiting {
+      waiting = nil
+      heldCount &+= 1
+      run(read)
+    } else {
+      link.isPaused = true
+    }
+  }
+}
+
 /// Perf counters (read by `UIPerf`): row layouts and row-view configurations.
 @MainActor enum SidebarCellCounters {
   /// Row hover samples (`TabListController.reconcileHover`) and their main-thread time (ms).
@@ -2250,6 +2501,15 @@ final class DragFrameGate: NSObject {
   static var classicSwitchKeeps = 0
   static var classicSwitchReloads = 0
   static var classicSwitchRowsChanged = 0
+  /// List row passes (`TabListController.rebuild`), in every build (`ShellPerfCounters.tableRebuilds` only in perf runs).
+  static var rowPasses = 0
+  /// The page rows' fields (`SidebarRowFeed`): changes of a shown row's page seen (one per row until it's read again),
+  /// the passes that took them (at most one per display frame), the rows whose fields changed in them, and the most
+  /// passes in one display frame.
+  static var rowFieldChanges = 0
+  static var rowFieldFlushes = 0
+  static var rowFieldsTaken = 0
+  static var rowFieldFlushesMostInOneFrame = 0
   static var layouts = 0
   static var configures = 0
   /// Row cells made (`HostingCellView`s).
