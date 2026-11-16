@@ -2745,6 +2745,9 @@ static NSArray<NSWindow*>* DewChromiumWidgetWindows();
     _quitting = YES;
     _quitStartedMs = now;
     _quiescentSinceMs = 0;
+    if (!dew::QuitFixedWaits()) {
+      dew::PumpWatchQuit();
+    }
     _downloadCancellationDrained = _webStoreDownloads.empty();
     if (!_downloadCancellationDrained) {
       dew::Log("shutdown: cancelling %zu pending Web Store downloads before closing browser tabs", _webStoreDownloads.size());

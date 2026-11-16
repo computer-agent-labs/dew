@@ -129,6 +129,8 @@ uint64_t g_commit_gap_start = 0;
 
 // Quit (PumpQueueLooksEmpty): whether the last turn, from DoWork or PumpDrain, ended inside its slice (Chromium had no
 // immediate task left) and the immediate-schedule count at its end. Main thread only; apart from the statistics.
+// Kept only once the quit asks for it (PumpWatchQuit): browsing does no extra work per turn.
+bool g_quit_watch = false;
 bool g_turn_ended_full = true;
 uint64_t g_immediate_at_turn_end = 0;
 
@@ -210,7 +212,7 @@ void DoWork(Wake wake) {
     return;
   }
   g_in_work = true;
-  const uint64_t immediate_at_start = g_immediate_schedule_count.load(std::memory_order_relaxed);
+  const uint64_t immediate_at_start = g_quit_watch ? g_immediate_schedule_count.load(std::memory_order_relaxed) : 0;
   const uint64_t start = mach_absolute_time();
   RecordStart(wake, start);
   PumpWatchTurnBegin(start, kWakeNamesC[wake]);
@@ -222,7 +224,9 @@ void DoWork(Wake wake) {
   const uint64_t end = mach_absolute_time();
   PumpWatchTurnEnd(start, end);
   RecordEnd(start, end);
-  NoteTurnEnd(start, end, immediate_at_start);
+  if (g_quit_watch) {
+    NoteTurnEnd(start, end, immediate_at_start);
+  }
   if (g_reentered) {
     g_reentered = false;
     g_source_self = true;
@@ -318,7 +322,7 @@ bool PumpDrainUntil(double seconds, bool (^done)(void)) {
   while (CFAbsoluteTimeGetCurrent() < end) {
     if (!g_in_work) {
       g_in_work = true;
-      const uint64_t immediate_at_start = g_immediate_schedule_count.load(std::memory_order_relaxed);
+      const uint64_t immediate_at_start = g_quit_watch ? g_immediate_schedule_count.load(std::memory_order_relaxed) : 0;
       const uint64_t start = mach_absolute_time();
       PumpWatchTurnBegin(start, "drain");
       @autoreleasepool {
@@ -327,7 +331,9 @@ bool PumpDrainUntil(double seconds, bool (^done)(void)) {
       g_in_work = false;
       const uint64_t turnEnd = mach_absolute_time();
       PumpWatchTurnEnd(start, turnEnd);
-      NoteTurnEnd(start, turnEnd, immediate_at_start);
+      if (g_quit_watch) {
+        NoteTurnEnd(start, turnEnd, immediate_at_start);
+      }
     }
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, true);
     // After the run-loop pass: Chromium closes windows with -performSelector:afterDelay: (default mode).
@@ -338,8 +344,15 @@ bool PumpDrainUntil(double seconds, bool (^done)(void)) {
   return false;
 }
 
+void PumpWatchQuit() {
+  if (!g_quit_watch) {
+    g_quit_watch = true;
+    g_turn_ended_full = true;  // no turn watched yet
+  }
+}
+
 bool PumpQueueLooksEmpty() {
-  return !g_in_work && !g_turn_ended_full &&
+  return g_quit_watch && !g_in_work && !g_turn_ended_full &&
          g_immediate_schedule_count.load(std::memory_order_relaxed) == g_immediate_at_turn_end;
 }
 
