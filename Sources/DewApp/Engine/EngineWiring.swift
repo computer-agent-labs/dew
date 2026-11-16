@@ -100,7 +100,9 @@ enum EngineWiring {
       nativeMessagingHosts = hosts
       NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
         MainActor.assumeIsolated {
+          QuitMarks.mark("engine.safetyNetStart")
           if let e = EngineWiring.liveEngine { DewEngineBootstrap.shutdownNow(e) }
+          QuitMarks.mark("engine.safetyNetDone")
         }
       }
       if case let .some(.some(spec)) = options.passthroughSwitches["engine-quit-test"] { scheduleQuitTest(spec, output: options.e2eOutput) }

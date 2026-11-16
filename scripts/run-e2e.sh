@@ -6,6 +6,11 @@
 #                   (default: all)
 #                   relaunch = three launches on one profile: persist-write, persist-verify, quit-clean (real ⌘Q;
 #                   the script asserts exit ≤ 10 s and no crash report for the pid)
+#                   quit-marks = the quit timing pass: seven launches on one profile with DEW_QUIT_MARKS=1, a seed with
+#                   ten live pages, then six that find them back and quit via ⌘Q (Tests/E2E/tools/quit-split.mjs reads them)
+#                   quit-stress = fifty launches, a fresh profile each, quit via ⌘Q with two DevTools windows,
+#                   Picture in Picture, a page loading, a download and an extension's service worker under way; odd
+#                   ones with quit-clean's windows, even ones with quit-two-windows' (each checked as those are)
 #                   account-migration = two launches on one profile: account-migration-seed (data as a build from
 #                   before accounts keeps it, --account-data=off), then account-migration-verify (this build's update
 #                   with --account-data: everything is in the account's folder and profiles)
@@ -103,7 +108,14 @@ run_app() {
   local -a app_env=()
   for kv in ${=DEW_E2E_APP_ENV:-}; do app_env+=(--env "$kv"); done
   [[ -n "${DEW_E2E_APP_ENV:-}" ]] && log "app environment: $DEW_E2E_APP_ENV"
-  open -n "${app_env[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
+  # Launch or quit marks on: the app's stderr (their `dew launch:` / `dew quit:` lines) is kept with the launch's output.
+  local -a app_out=() helpers=()
+  local quit_marks=0 quit_seen=0
+  [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_QUIT_MARKS=1 "* ]] && quit_marks=1
+  if [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_"(QUIT|LAUNCH)"_MARKS=1 "* ]]; then
+    : > "$out/app-stderr.txt"; app_out=(--stderr "$out/app-stderr.txt")
+  fi
+  open -n "${app_env[@]}" "${app_out[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
   # Wait for the runner to write its pid.
   local pid=""
   for i in {1..600}; do [[ -s "$out/pid" ]] && { pid="$(<"$out/pid")"; break; }; sleep 0.1; done
@@ -118,6 +130,13 @@ run_app() {
       echo timeout > "$out/killed"
       break
     fi
+    # Quit marks: once the real quit is requested, the exit is watched closely (nothing else runs meanwhile); before,
+    # the app's helpers are noted each turn, so the quit's are known.
+    if (( quit_marks )) && [[ -s "$out/quit-requested" ]]; then
+      (( quit_seen )) || { quit_seen=1; print -r -- "${#helpers}" > "$out/quit-helpers"; }
+      sleep 0.02; continue
+    fi
+    (( quit_marks )) && helpers=($(pgrep -P "$pid"))
     if [[ -s "$out/progress.json" ]]; then
       local cur="$(node -e 'const p=JSON.parse(require("fs").readFileSync(process.argv[1]));console.log(`${p.index}/${p.total} ${p.current}`)' "$out/progress.json" 2>/dev/null)"
       [[ "$cur" != "$last" ]] && { log "  $cur"; last="$cur"; }
@@ -125,6 +144,20 @@ run_app() {
     sleep 0.5
   done
   local exit_ms=$(( int(EPOCHREALTIME * 1000) ))
+  if (( quit_marks )); then
+    print -r -- "$exit_ms" > "$out/quit-exit-epoch-ms"
+    # The process tree: the helpers seen last before the quit, until every one has gone (at most 10 s more).
+    if (( quit_seen && ${#helpers} )); then
+      local alive h
+      for i in {1..500}; do
+        alive=0; for h in $helpers; do kill -0 "$h" 2>/dev/null && { alive=1; break; }; done
+        (( alive )) || break
+        sleep 0.02
+      done
+      (( alive )) && print -r -- "still running" > "$out/quit-tree-gone-epoch-ms" \
+        || print -r -- "$(( int(EPOCHREALTIME * 1000) ))" > "$out/quit-tree-gone-epoch-ms"
+    fi
+  fi
   # Helpers exit with the browser process; ReportCrash writes .ips files a few seconds after a crash.
   local crash_wait=10; [[ -s "$out/quit-requested" ]] && crash_wait=12   # ReportCrash can take several seconds
   mkdir -p "$out/crash-external"
@@ -334,6 +367,10 @@ typeset -a PHASES
 typeset -A PHASE_EXTRA   # spec → app arguments for that launch alone
 case "$SPEC" in
   relaunch) PHASES=("persist-write:1" "persist-verify:0" "quit-clean:0") ;;
+  quit-marks)
+    PHASES=("quit-marks-seed:1" "quit-marks-1:0" "quit-marks-2:0" "quit-marks-3:0" "quit-marks-4:0" "quit-marks-5:0" "quit-marks-6:0")
+    [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_QUIT_MARKS=1 "* ]] || export DEW_E2E_APP_ENV="${DEW_E2E_APP_ENV:+$DEW_E2E_APP_ENV }DEW_QUIT_MARKS=1" ;;
+  quit-stress) PHASES=(); for n in {1..50}; do PHASES+=("quit-stress-$n:1"); done ;;   # QuitSuites.quitStressLaunches
   all) PHASES=("all:1" "covered-windows:1") ;;   # A launch of its own: see keep_showing.
   account-migration)
     PHASES=("account-migration-seed:1" "account-migration-verify:0")
