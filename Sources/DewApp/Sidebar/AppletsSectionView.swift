@@ -174,14 +174,17 @@ private struct AppletTile: View {
         }
         .contentShape(shape)
         .opacity(isDragPlaceholder ? 0.35 : 1)
+        // Pointer action: applet-drag
         .gesture(DragGesture(minimumDistance: 10).onChanged { _ in app.dragController.beginAppletDrag(tab) })
     }
     .buttonStyle(BouncyButtonStyle(scale: 0.95))
+    // Pointer action: none — the hover look
     .onHover { hovered = $0 }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered || active)
     .dewToolTip(tab.titleForTabRow)
     // Only a favicon on the tile: VoiceOver reads the page's name.
     .accessibilityLabel(tab.titleForTabRow)
+    // Pointer action: applet-menu
     .contextMenu {
       // Not from a private workspace (`BrowserActions.editsApplets(in:)`).
       if app.actions.editsApplets(in: workspace) {
@@ -277,6 +280,7 @@ private struct AppletSlot: View {
         .contentShape(Rectangle())
     }
     .buttonStyle(BouncyButtonStyle(scale: 0.95))
+    // Pointer action: none — the hover look
     .onHover { hovered = $0 }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
     .dewToolTip("Add an applet")
@@ -324,6 +328,7 @@ private struct AppletAddBox: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(BouncyButtonStyle(scale: 0.98))
+    // Pointer action: none — the hover look
     .onHover { hovered = $0 }
     .animationWrapper(.easeInOut(duration: 0.1), value: hovered)
     .dewToolTip(ownProfile ? "Pin web apps for this workspace (it has its own profile, so its own applets)"

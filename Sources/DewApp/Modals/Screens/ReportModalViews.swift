@@ -433,6 +433,7 @@ private struct ReportRow: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .accessibilityIdentifier("reports.row.\(report.code)")
     .e2eFrame("reports.row.\(report.code)")

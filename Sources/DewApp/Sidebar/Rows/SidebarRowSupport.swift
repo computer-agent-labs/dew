@@ -247,6 +247,7 @@ struct MiddleClickView: NSViewRepresentable {
 
   func makeNSView(context: Context) -> PassthroughView {
     let view = PassthroughView(frame: .zero)
+    // Pointer action: page-middle-click
     let recognizer = NSClickGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.click(_:)))
     recognizer.buttonMask = 0x4
     view.addGestureRecognizer(recognizer)
@@ -409,6 +410,7 @@ final class SidebarNSTextField: NSTextField {
   /// first; the click itself goes on as usual.
   private func watchClicksAway() {
     guard clickAwayMonitor == nil else { return }
+    // Pointer action: none — a click outside ends a rename
     clickAwayMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
       nonisolated(unsafe) let e = event
       MainActor.assumeIsolated {
@@ -542,7 +544,9 @@ final class RowMenuAreaView: NSView {
     return hit
   }
 
+  // Pointer action: page-menu, folder-menu
   override func mouseDown(with event: NSEvent) { open() }
+  // Pointer action: page-menu, folder-menu
   override func rightMouseDown(with event: NSEvent) { open() }
 
   private func open() {
