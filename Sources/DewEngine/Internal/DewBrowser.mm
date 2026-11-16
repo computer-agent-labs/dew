@@ -16,6 +16,7 @@
 #include <cmath>
 #import "DewClient.h"
 #import "DewPersonInput.h"
+#import "DewPumpActivity.h"
 #import "DewScrollInput.h"
 #include "DewTopSampleBackoff.h"
 #include <libproc.h>
@@ -1586,6 +1587,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 }
 
 - (void)createWithURL:(NSURL*)url extraInfo:(CefRefPtr<CefDictionaryValue>)extraInfo {
+  DewPumpNoteActivity();  // a browser is created: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   std::string u = url ? ToStd(url.absoluteString) : std::string("about:blank");
   _url = url;
   _browserView = CefBrowserView::CreateBrowserView(_client, u, [self browserSettings], extraInfo, _requestContext,
@@ -2242,6 +2244,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
 }
 
 + (void)setGhostMovesHeld:(BOOL)held forWindow:(NSWindow*)window {
+  DewPumpNoteActivity();  // a shell motion starts or ends: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   NSHashTable<NSWindow*>* windows = GhostMovesHeldWindows();
   if (held) {
     [windows addObject:window];
@@ -2944,6 +2947,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   if (!url) {
     return;
   }
+  DewPumpNoteActivity();  // a navigation starts: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   _url = url;
   [self clearError];
   [self endDiscard];
@@ -2957,6 +2961,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)goBack {
+  DewPumpNoteActivity();  // a navigation starts (DewPumpBound.h)
   [self clearError];
   [self endDiscard];
   if (_cefBrowser) {
@@ -2965,6 +2970,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)goForward {
+  DewPumpNoteActivity();  // a navigation starts (DewPumpBound.h)
   [self clearError];
   [self endDiscard];
   if (_cefBrowser) {
@@ -3123,6 +3129,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)reloadIgnoringCache:(BOOL)ignoringCache {
+  DewPumpNoteActivity();  // a navigation starts (DewPumpBound.h)
   [self clearError];
   [self endDiscard];
   if (_isCrashed) {
