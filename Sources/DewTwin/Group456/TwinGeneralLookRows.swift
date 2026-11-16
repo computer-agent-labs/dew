@@ -258,7 +258,10 @@ extension TwinSettings.Row {
 @MainActor
 final class TwinSettingsRowText: NSView {
   private let title = TwinLabel(labelWithString: "")
-  private let subtitle = NSTextField(wrappingLabelWithString: "")
+  /// As the kit's rows' subtitle (TwinSettingsKit): SwiftUI's line breaks, and not selectable as today's `Text` isn't
+  /// (the plain wrapping field was: VoiceOver had "show menu" on Theme's and App icon's subtitles, axdump with the
+  /// grant at 546a498b0).
+  private let subtitle = TwinWrapLabel(wrappingLabelWithString: "")
 
   init(title: String, subtitle: String?) {
     super.init(frame: .zero)
@@ -266,6 +269,7 @@ final class TwinSettingsRowText: NSView {
     self.title.stringValue = title
     addSubview(self.title)
     self.subtitle.font = TwinSettings.subtitleFont
+    self.subtitle.isSelectable = false
     self.subtitle.stringValue = subtitle ?? ""
     self.subtitle.isHidden = (subtitle ?? "").isEmpty
     addSubview(self.subtitle)
