@@ -563,15 +563,30 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard pendingSwitchScroll else { return }
     pendingSwitchScroll = false
     let held = tables.compactMap { $0 as? TabListNSTableView }.filter(\.holdsContent)
-    // Kept views still have their old rows' heights at their new places: the list scrolls by the new ones.
-    for table in held where keptRowViews.contains(ObjectIdentifier(table)) {
-      Self.withoutAnimation { table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<table.numberOfRows)) }
+    if held.contains(where: { keptRowViews.contains(ObjectIdentifier($0)) }) {
+      // Kept views still have their old rows' heights at their places: the list ends up by the new ones.
+      for table in held where keptRowViews.contains(ObjectIdentifier(table)) {
+        Self.withoutAnimation { table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<table.numberOfRows)) }
+      }
+      // The kept views go to the rows in view where the list will be scrolled to, before it scrolls: a held table's
+      // scroll would put every view it has out of view (its visible rect is empty while held) and into the reuse queue.
+      let target = container?.window != nil && app.sidebar.tabDrag == nil
+        ? workspace?.activeTab.flatMap { rowIndex(ofTab: $0.id) }.flatMap(scrollTarget(forRow:)) : nil
+      for table in held {
+        guard let clip = table.enclosingScrollView?.contentView else { continue }
+        var visible = clip.documentVisibleRect
+        if let target, target.table === table {
+          let content = table.numberOfRows > 0 ? table.rect(ofRow: table.numberOfRows - 1).maxY : 0
+          visible.origin.y = max(0, min(target.y, content - visible.height))
+        }
+        placeKeptRowViews(in: table, visible: visible)
+      }
+      for table in held { table.holdsContent = false }
     }
     if container?.window != nil {
       scrollToActive()
     }
     for table in held {
-      placeKeptRowViews(in: table)
       table.holdsContent = false
       table.prepareContent(in: table.visibleRect)
     }
@@ -988,11 +1003,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   /// A held table's kept views (`giveRowsInPlace`) move to the rows in view where the list has scrolled to, and are
   /// given them there; the rest of the rows in view are made or reused as the table prepares them.
-  private func placeKeptRowViews(in part: NSTableView) {
+  private func placeKeptRowViews(in part: NSTableView, visible: NSRect) {
     guard keptRowViews.remove(ObjectIdentifier(part)) != nil else { return }
     let count = part.numberOfRows
-    guard count > 0, let clip = part.enclosingScrollView?.contentView else { return }
-    let target = part.rows(in: clip.documentVisibleRect)
+    guard count > 0 else { return }
+    let target = part.rows(in: visible)
     var first = Int.max
     part.enumerateAvailableRowViews { _, i in if i >= 0 { first = min(first, i) } }
     if first != .max, target.length > 0, target.location != first {
@@ -1576,14 +1591,24 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// Scrolls row `i` of `rows` into view in its part, above the New Page row that pins under it
   /// (`NSTableView.scrollRowToVisible` put a row on the bottom edge, where that row then covered it).
   func scrollRowToVisible(_ i: Int, animated: Bool = false) {
+    guard let (table, y) = scrollTarget(forRow: i), let clip = table.enclosingScrollView?.contentView else { return }
+    guard animated, app.preferences.enableAnimations else { table.scroll(NSPoint(x: 0, y: max(0, y))); return }
+    NSAnimationContext.runAnimationGroup { ctx in
+      ctx.duration = 0.2
+      clip.animator().setBoundsOrigin(NSPoint(x: 0, y: max(0, y)))
+    }
+  }
+
+  /// Where `scrollRowToVisible(_:)` scrolls row `i`'s part to (its clip view's top), nil when the row is in view.
+  private func scrollTarget(forRow i: Int) -> (table: NSTableView, y: CGFloat)? {
     guard let container, let (table, row) = place(ofRow: i), row < table.numberOfRows,
-          let clip = table.enclosingScrollView?.contentView else { return }
+          let clip = table.enclosingScrollView?.contentView else { return nil }
     let part = table === sideTable ? container.side : container.main
     let rect = table.rect(ofRow: row)
     let visible = clip.documentVisibleRect
     // Under its section's label stuck on the part's top edge, a row is out of view: it goes right under the label.
     let labelRoom = stuckRoom(over: row, in: table)
-    guard !visible.contains(rect) || rect.minY < visible.minY + labelRoom - 0.5 else { return }
+    guard !visible.contains(rect) || rect.minY < visible.minY + labelRoom - 0.5 else { return nil }
     var y = rect.minY < visible.minY + labelRoom ? rect.minY - labelRoom : rect.maxY - (part.frame.height - pinnedRowHeight(under: i))
     // The first page under a section's anchored unit, with no locked page above its line (only its label): the list
     // goes to its top, the label in view too.
@@ -1592,11 +1617,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
        (0..<anchor.row).allSatisfy({ i in if case .header? = self.row(i, in: table)?.kind { return true } else { return false } }) {
       y = 0
     }
-    guard animated, app.preferences.enableAnimations else { table.scroll(NSPoint(x: 0, y: max(0, y))); return }
-    NSAnimationContext.runAnimationGroup { ctx in
-      ctx.duration = 0.2
-      clip.animator().setBoundsOrigin(NSPoint(x: 0, y: max(0, y)))
-    }
+    return (table, y)
   }
 
   // MARK: Row hover
