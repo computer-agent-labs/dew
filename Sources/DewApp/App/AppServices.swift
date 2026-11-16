@@ -189,7 +189,8 @@ final class AppServices {
   }
 
   /// Classic sidebar flipped: the Locked section comes in (its one-time update of older data the first time, locked pages
-  /// above the line) or goes (nothing moves: the pages stay in the order they have). Every window's list is made again.
+  /// above the line) or goes (nothing moves: the pages stay in the order they have). Every window's list keeps the rows
+  /// both sidebars have, and only the rest come or go (`TabListController.keepRowsAcrossSwitch`).
   func lockedSectionSwitched() {
     guard LockedSection.isEnabled != preferences.lockedSectionEnabled else { return }
     LockedSection.isEnabled = preferences.lockedSectionEnabled
