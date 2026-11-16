@@ -1,6 +1,5 @@
 import AppKit
 import DewCore
-import Observation
 
 /// A page card (PaneCards.swift's `PaneCard` + `PaneContent` + `BrowserHostView`, in AppKit): the card's clip, 1 pt inside
 /// its outline and concentric with it, and in it the engine's page view, framed at the pane's content frame by the shared
@@ -20,19 +19,13 @@ final class TwinPageCard: NSView {
   /// The side card fading out on its close (`TwinRootView.hideSideCard`, SidePaneCard's `.opacity` removal): still
   /// drawn, but the pointer goes through it and VoiceOver doesn't find it, as today's card leaving the tree. It shows the
   /// page it had, as SwiftUI's removed view keeps its last state: a change of its page or band waits for the fade's end
-  /// (`held`; else a closed side page turned into New Page's backdrop mid-fade), and a page whose browser went before the
-  /// fade began (closed, or taken by another host) shows as it last looked (`outgoing`). Set and cleared in the root's
-  /// layout pass (a reopen mid-fade) and at the fade's end: both only apply what's stored (port rule 1).
+  /// (`held`; else a closed side page turned into New Page's backdrop mid-fade). A closed page's browser has left the
+  /// card by then (`TabRuntime.unload` removes its view), so the card fades without it, as today's. Set and cleared in the
+  /// root's layout pass (a reopen mid-fade) and at the fade's end: both only apply what's stored (port rule 1).
   var leaving = false {
     didSet {
-      guard leaving != oldValue else { return }
-      if leaving {
-        updateOutgoing()
-      } else {
-        // Back (or gone): never the still over the live page.
-        dropOutgoing()
-        settle()
-      }
+      guard leaving != oldValue, !leaving else { return }
+      settle()
     }
   }
   /// What the card's observations read while it holds (`holdsChange`: it's fading out, or about to), shown as the hold
@@ -45,16 +38,10 @@ final class TwinPageCard: NSView {
     var forLeave = false
     var any: Bool { page != nil || band != nil || forLeave }
   }
-  /// The side page's last look, taken as its page is about to go (`captureOutgoing`, as the change is made: a closed page's
-  /// browser leaves the card in the same call, `TabRuntime.unload`, before any observation or layout), shown over the card's
-  /// page area while it holds and released as the hold or the fade ends. A still of the browser's layers (their contents
-  /// shared, nothing drawn again), never the browser itself: the browser may be closing, or another host's by then.
-  private var outgoing: (still: TwinPageStill, tab: ObjectIdentifier, at: CFTimeInterval)?
   override func viewDidHide() {
     super.viewDidHide()
-    // Hidden (at once, or at the fade's end): no still; a hold not ended by a fade ends now (stored values only: the root
-    // hides it in its layout pass).
-    dropOutgoing()
+    // Hidden (at once, or at the fade's end): a hold not ended by a fade ends now (stored values only: the root hides it
+    // in its layout pass).
     if !leaving, held.any { settle() }
   }
   override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
@@ -283,43 +270,14 @@ final class TwinPageCard: NSView {
     })
     coverInputs = readCoverInputs()
     edgeInputs = readEdgeInputs()
-    if pane == .side { watchOutgoing() }
   }
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
 
-  /// Takes the side page's still (`captureOutgoing`) as what can take its page away is about to change: the page shown,
-  /// it being closed or popped out, the split's state. Observation's `onChange` runs before the change is made, so the
-  /// browser is still in the card here; armed again in the next update flush (a change fires it once).
-  private func watchOutgoing() {
-    withObservationTracking {
-      let tab = app.displayedSecondaryTab
-      _ = tab?.liveState.pendingDeletion
-      _ = tab?.liveState.miniWindowID
-      _ = tab?.liveState.inFullscreenWindow
-      _ = app.rightPanel.showing
-      _ = app.rightPanel.showHover
-      _ = app.rightPanel.sideViewType
-    } onChange: { [weak self] in
-      MainActor.assumeIsolated {
-        guard let self else { return }
-        self.captureOutgoing()
-        TwinUpdateCycle.shared.enqueue { [weak self] in self?.watchOutgoing() }
-      }
-    }
-  }
-
-  /// The browser shown in the card, as it looks now, unless a still is already up (it shows the page from before).
-  private func captureOutgoing() {
-    guard !isHidden, window != nil, outgoing?.still.superview == nil, let tab = page.tab,
-          let browser = container.subviews.first, let source = browser.layer else { return }
-    outgoing = (TwinPageStill(page: source, clip: container), ObjectIdentifier(tab), CACurrentMediaTime())
-  }
-
   /// Whether a change the observations read now waits (`held`): the card is fading out, or it's about to (the side card
   /// shows no page any more: the root fades it in its layout pass, after this flush, and the change applied now would
-  /// fade New Page's backdrop or an empty card). In the observation flush: reads the app.
+  /// fade New Page's backdrop or another page's card in its place). In the observation flush: reads the app.
   private func holdsChange() -> Bool {
     if leaving { return true }
     guard pane == .side, !isHidden, window != nil else { return false }
@@ -346,37 +304,6 @@ final class TwinPageCard: NSView {
       tint = band.tint
       updateBand(pageID: band.pageID)
     }
-    updateOutgoing()
-  }
-
-  /// Shows the still while the card holds or fades with its page gone, or while it still shows the page that's closing
-  /// (same page, marked for deletion: its browser has left); else lets it go. Stored values only.
-  private func updateOutgoing() {
-    guard let outgoing else { return }
-    let closing = page.tab.map { ObjectIdentifier($0) == outgoing.tab } == true && page.pendingDeletion
-    guard leaving || held.forLeave || closing else {
-      dropOutgoing()
-      return
-    }
-    guard outgoing.still.superview == nil else { return }
-    // A still from a change that took nothing away (the card went on showing its page) is stale by now: every way out
-    // takes a new one as it starts, and shows it in the same turn (or the next 0.1 s, the side page's refresh).
-    guard CACurrentMediaTime() - outgoing.at < 0.5 else {
-      dropOutgoing()
-      return
-    }
-    // Over the page and what's drawn on it, under the cover and the band, where the page's clip is. (Over a browser
-    // still here too: the same picture, and no race with another host taking it later in the flush.)
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    outgoing.still.frame = container.frame
-    addSubview(outgoing.still, positioned: .below, relativeTo: cover)
-    CATransaction.commit()
-  }
-
-  private func dropOutgoing() {
-    outgoing?.still.removeFromSuperview()
-    outgoing = nil
   }
 
   override var isFlipped: Bool { true }
@@ -810,12 +737,10 @@ final class TwinPageCard: NSView {
     defer { observation?.resync() }
     guard !holdsChange() else {
       held.page = readPageInputs()
-      updateOutgoing()
       return
     }
     page = readPageInputs()
     applyPage(animated: animated)
-    updateOutgoing()
   }
 
   /// Shows the stored page (`page`) at the card's frames: also from `place`, in the root's layout pass, so it reads only
@@ -1062,58 +987,6 @@ final class TwinPoppedOutPlaceholder: NSView {
   override func mouseUp(with event: NSEvent) {
     guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     if fullscreen { app.runtime.browser(for: tab)?.exitFullscreen() } else { app.effects.returnFromMiniWindow(tab) }
-  }
-}
-
-/// A side page's last look while its card holds or fades out without it (`TwinPageCard.outgoing`), in the page clip's
-/// place: a copy of the browser view's layers sharing their contents (the engine's last frame; nothing is drawn or read
-/// back), clipped as the page's container is. Takes no clicks and isn't in the accessibility tree.
-@MainActor
-final class TwinPageStill: NSView {
-  init(page source: CALayer, clip: NSView) {
-    super.init(frame: clip.frame)
-    wantsLayer = true
-    layer?.masksToBounds = true
-    layer?.cornerRadius = clip.layer?.cornerRadius ?? 0
-    layer?.cornerCurve = clip.layer?.cornerCurve ?? .circular
-    var budget = 512
-    layer?.addSublayer(Self.copy(source, budget: &budget))
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  /// As the page's container (`BrowserContainerView`): the copy sits where the page's layer sat in it.
-  override var isFlipped: Bool { true }
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
-  override func isAccessibilityElement() -> Bool { false }
-  override func accessibilityChildren() -> [Any]? { [] }
-
-  /// The layer and its sublayers (up to `budget` of them), as they're set now: geometry, contents, colour, clip.
-  private static func copy(_ source: CALayer, budget: inout Int) -> CALayer {
-    budget -= 1
-    let layer = CALayer()
-    layer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
-    layer.anchorPoint = source.anchorPoint
-    layer.bounds = source.bounds
-    layer.position = source.position
-    layer.zPosition = source.zPosition
-    layer.transform = source.transform
-    layer.sublayerTransform = source.sublayerTransform
-    layer.isGeometryFlipped = source.isGeometryFlipped
-    layer.contents = source.contents
-    layer.contentsRect = source.contentsRect
-    layer.contentsCenter = source.contentsCenter
-    layer.contentsGravity = source.contentsGravity
-    layer.contentsScale = source.contentsScale
-    layer.backgroundColor = source.backgroundColor
-    layer.opacity = source.opacity
-    layer.isHidden = source.isHidden
-    layer.isOpaque = source.isOpaque
-    layer.masksToBounds = source.masksToBounds
-    layer.cornerRadius = source.cornerRadius
-    for sub in source.sublayers ?? [] where budget > 0 { layer.addSublayer(copy(sub, budget: &budget)) }
-    return layer
   }
 }
 
