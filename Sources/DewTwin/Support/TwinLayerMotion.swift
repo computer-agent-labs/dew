@@ -174,8 +174,14 @@ enum TwinLayerMotion {
       ghost.frame = layer.frame
       ghost.opacity = 0
       superlayer.insertSublayer(ghost, above: layer)
+      // Gone when its own fade ends: the fade's group completes after the outer commit has started it
+      // and it has run its course, or as soon as it's removed (the copy taken out, or a fade that couldn't be made).
+      CATransaction.begin()
+      CATransaction.setCompletionBlock { [weak ghost] in
+        MainActor.assumeIsolated { ghost?.removeFromSuperlayer() }
+      }
       add(animation, to: ghost, keyPath: "opacity", delta: shownOpacity, zero: CGFloat(0))
-      DispatchQueue.main.asyncAfter(deadline: .now() + animation.duration) { [weak ghost] in ghost?.removeFromSuperlayer() }
+      CATransaction.commit()
     }
     change()
     CATransaction.commit()

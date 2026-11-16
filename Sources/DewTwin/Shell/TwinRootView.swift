@@ -343,7 +343,7 @@ final class TwinRootView: NSView {
     nextMotion = nil
     if pendingFocusHold {
       pendingFocusHold = false
-      if let motion { armFocusHold(Self.focusMotionHold(motion)) }
+      if let motion { submitFocusHold(Self.focusMotionHold(motion)) }
     }
     geometry = geo
     standInDesktop?.frame = bounds
@@ -590,7 +590,7 @@ final class TwinRootView: NSView {
   /// `MainWindow.focusMotionHold`); the twin's slowSmooth is a `CASpringAnimation` that runs for its own settling time
   /// (`Animation.caAnimation`), so the hold is the later of the two: never shorter than today's. The twin's root lays out
   /// once per change (Core Animation draws the frames), so it's this end, not the layouts, that ends the motion here,
-  /// counted from when the motion is submitted (`armFocusHold`), not from the change. `DEW_FOCUS_SETTLE_OLD=1`: today's
+  /// counted from the commit that starts the motion (`focusHoldTurn`), not from the change. `DEW_FOCUS_SETTLE_OLD=1`: today's
   /// old 1.4 s guess, exactly, from the change.
   static func focusMotionHold(_ motion: Animation?) -> TimeInterval {
     guard !MainWindow.focusSettlesOld, let motion else { return MainWindow.focusMotionHold }
@@ -637,16 +637,78 @@ final class TwinRootView: NSView {
   /// holds from its own time, but the spring starts only when that layout's transaction commits, which a busy turn or a
   /// hidden window (its layout waits until it's shown) can put well after.
   private var pendingFocusHold = false
+  /// The hold the layout submitted (the longest, with toggles overlapping), waiting for the commit that starts it.
+  private var submittedFocusHold: TimeInterval?
+  /// Submitted after this turn's commit (a layout run after `focusHoldCommit` saw it): the next commit starts it, so
+  /// the wake's `afterWaiting` is too early for it.
+  private var submittedFocusHoldWaits = false
+  /// `focusHoldCommit` last ran after a commit (`beforeWaiting` / `exit`) and the run loop hasn't slept since.
+  private var focusHoldCommitSeen = false
+  /// Runs after the main run loop's Core Animation commit, from the toggle until its hold is armed
+  /// (`watchFocusHoldCommit`).
+  private var focusHoldCommit: CFRunLoopObserver?
 
-  /// Holds the window again for `seconds` from the commit that starts the focus motion: the block runs on the main queue
-  /// after this turn's Core Animation commit (the animations' begin time), so the hold never ends before the spring's last
-  /// frame. A later deadline wins (`holdCursorRects` only extends), so overlapping toggles keep the latest one's end; a
-  /// hold already over (a hidden window shown later) starts again, with the pages' engine windows. Set after the layout,
-  /// not in it: the hold's callbacks reach the engine.
-  private func armFocusHold(_ seconds: TimeInterval) {
-    DispatchQueue.main.async { [weak self] in
-      (self?.window as? MainWindow)?.holdCursorRects(for: seconds, tail: MainWindow.focusMotionTail)
+  /// Watches the main run loop for the commit that starts a pending focus motion: an observer at order 2,000,001 on
+  /// `beforeWaiting` and `exit`, after Core Animation's commit at 2,000,000 (as `AppState.syncEngineVisibilityAfterCommit`
+  /// relies on), and on `afterWaiting`, which only follows a `beforeWaiting` pass, so its commit. Set at the toggle,
+  /// before the layout, so a hidden window's layout when it's shown is caught in its own turn, right after its commit;
+  /// one made during the turn misses that turn's pass (CFRunLoop takes a pass's observers as it starts), so the layout
+  /// wakes the run loop and the hold is armed as it wakes, before any timer, the hold's own end included.
+  private func watchFocusHoldCommit() {
+    guard focusHoldCommit == nil else { return }
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+      | CFRunLoopActivity.afterWaiting.rawValue
+    let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 2_000_001) { [weak self] observer, activity in
+      MainActor.assumeIsolated {
+        guard let self else {
+          CFRunLoopObserverInvalidate(observer)
+          return
+        }
+        self.focusHoldTurn(activity)
+      }
     }
+    guard let observer else { return }
+    focusHoldCommit = observer
+    focusHoldCommitSeen = false
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+  }
+
+  /// The layout submits the focus motion: its hold is armed after the commit that starts it (`focusHoldTurn`).
+  private func submitFocusHold(_ seconds: TimeInterval) {
+    submittedFocusHold = max(submittedFocusHold ?? 0, seconds)
+    if focusHoldCommitSeen { submittedFocusHoldWaits = true }
+    watchFocusHoldCommit()
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+  }
+
+  /// After a commit: the submitted hold runs `seconds` from now, so to at least the commit (the springs' begin time) plus
+  /// their settling time, the motion's last frame. A later deadline wins (`holdCursorRects` only extends), so overlapping
+  /// toggles keep the latest one's end; a hold already over (a hidden window shown later) starts again, with the pages'
+  /// engine windows. Not in the layout: the hold's callbacks reach the engine. A window closed, or no longer this root's,
+  /// starts nothing (`MainWindow.close` ended its holds).
+  private func focusHoldTurn(_ activity: CFRunLoopActivity) {
+    guard let window = window as? MainWindow, window.contentView === self, !app.isClosed else { return endFocusHoldWatch() }
+    let afterWait = activity == .afterWaiting
+    focusHoldCommitSeen = !afterWait
+    guard let seconds = submittedFocusHold else {
+      if !pendingFocusHold { endFocusHoldWatch() }
+      return
+    }
+    if afterWait, submittedFocusHoldWaits { return }
+    submittedFocusHold = nil
+    submittedFocusHoldWaits = false
+    window.holdCursorRects(for: seconds, tail: MainWindow.focusMotionTail)
+    if !pendingFocusHold { endFocusHoldWatch() }
+  }
+
+  private func endFocusHoldWatch() {
+    pendingFocusHold = false
+    submittedFocusHold = nil
+    submittedFocusHoldWaits = false
+    focusHoldCommitSeen = false
+    guard let observer = focusHoldCommit else { return }
+    focusHoldCommit = nil
+    CFRunLoopObserverInvalidate(observer)
   }
 
   private func observeState() {
@@ -672,10 +734,13 @@ final class TwinRootView: NSView {
             // A focus toggle holds until its motion's own end, then while the shell lays out, with a short tail
             // (`MainWindow.focusMotionHold`/`focusMotionTail`), not the old 1.4 s guess (`DEW_FOCUS_SETTLE_OLD=1` brings it
             // back exactly).
-            // The twin: the hold starts now and is armed again from the commit that starts the spring
-            // (`pendingFocusHold`); the old switch keeps the old guess from now alone.
+            // The twin: the hold starts now and is armed again right after the commit that starts the spring
+            // (`pendingFocusHold`, `watchFocusHoldCommit`); the old switch keeps the old guess from now alone.
             (self.window as? MainWindow)?.holdCursorRects(for: Self.focusMotionHold(self.nextMotion), tail: MainWindow.focusMotionTail)
-            self.pendingFocusHold = !MainWindow.focusSettlesOld
+            if !MainWindow.focusSettlesOld, self.window is MainWindow {
+              self.pendingFocusHold = true
+              self.watchFocusHoldCommit()
+            }
           } else {
             (self.window as? MainWindow)?.holdCursorRects(for: 0.6)
           }
