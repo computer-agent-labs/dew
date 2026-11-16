@@ -42,8 +42,12 @@ enum E2EHooks {
     // All dev builds share one bundle id: after any of them crashed or was killed, AppKit asks "reopen windows?" at the
     // next launch — a modal that blocks the runner until the launch times out. E2E launches never restore windows
     // (same as passing `-ApplePersistenceIgnoreState YES`, which Chromium would read as a switch + a URL).
+    // Nor does AppKit add Edit › Start Dictation… (fn-D): a test's plain D sent to a window that has just closed reached
+    // the menu bar, matched it and left DictationIM's empty window holding the keyboard for every later suite
+    // (a test Mac, 2026-11-16, the ⌥⌘N pick test's "D twice").
     UserDefaults.standard.setVolatileDomain(
-      UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain).merging(["ApplePersistenceIgnoreState": true]) { _, new in new },
+      UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        .merging(["ApplePersistenceIgnoreState": true, "NSDisabledDictationMenuItem": true]) { _, new in new },
       forName: UserDefaults.argumentDomain)
     let timeline = E2ELaunchTimeline()
     timeline.mark("hooksInstalled")
