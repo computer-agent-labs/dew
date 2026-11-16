@@ -488,13 +488,15 @@ public enum MaxGlassWallpaper {
       // These pictures are finished in this batch. Drain temporary render objects and the context together;
       // keeping the CGImages does not need a persistent Core Image renderer or its idle caches.
       autoreleasepool {
-        let context = makeContext(for: canvas.space)
-        defer { context.clearCaches() }
+        var context: CIContext?
+        defer { context?.clearCaches() }
         let start = DispatchTime.now()
         let laid = laidOut(keys[0].base, canvas, keep: keepLaid)
         let layOutMs = milliseconds(since: start)
         for key in keys {
           let began = DispatchTime.now()
+          // Keep renderer setup after source decoding, as before, and include it in the first glaze's timing.
+          if context == nil { context = makeContext(for: canvas.space) }
           let made = laid.flatMap {
             glaze($0, dark: key.dark, key: key.key, colour: key.colour, space: canvas.space, context: context)
           }
