@@ -35,17 +35,5 @@ public enum PageLoadDisplay {
   }
 }
 
-public extension TabLiveState {
-  /// The page's pill fill (`PageLoadDisplay.progress`). Reads the progress only while it shows: once the page looks
-  /// loaded, the load's further steps leave the pill alone.
-  var displayedLoadProgress: Double {
-    PageLoadDisplay.looksLoaded(isLoading: isLoading, mainContentLoadedAt: mainContentLoadedAt, navigationPendingSince: navigationPendingSince)
-      ? 1 : loadState.progress
-  }
-
-  /// The top bar's reload button shows Stop (`PageLoadDisplay.showsStop`), from the load's phase alone: the button
-  /// doesn't update at each progress step.
-  var displaysLoading: Bool {
-    PageLoadDisplay.showsStop(isLoading: isLoading, mainContentLoadedAt: mainContentLoadedAt, navigationPendingSince: navigationPendingSince)
-  }
-}
+// `TabLiveState.displayedLoadProgress` and `displaysLoading` are stored on the page's live state from these rules, each
+// written only when it changes (`TabLiveState.updateLoadDisplay`).

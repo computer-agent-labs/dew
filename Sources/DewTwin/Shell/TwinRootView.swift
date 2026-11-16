@@ -120,6 +120,7 @@ final class TwinRootView: NSView {
     presence = Presence(app)
     super.init(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
     TwinRootView.announceOnce()
+    TwinCountsWrites.watch(app)
     wantsLayer = true
     #if DEW_MAX_GLASS
     followMaxGlassBackdrop()

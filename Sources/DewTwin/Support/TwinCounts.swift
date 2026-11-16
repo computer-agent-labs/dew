@@ -13,7 +13,7 @@ private func swift_demangle(_ mangled: UnsafePointer<CChar>, _ length: Int, _ ou
 /// redrawn (`CALayer.display`), every observation that fired (`TwinObservation`, by where it was made, `File:line`) and
 /// every one that fired for a write of the same value and so did nothing (`init(value:…)`), and prints the busiest every 5 s
 /// to stderr as `twin.counts <seconds> layout … | draw … | display … | fires … | unchanged … | changed … | laid out for … |
-/// intrinsic …`. A Speedometer run with it says which of the twin's views redo work while a page runs: what makes each
+/// intrinsic … | writes …` (`TwinCountsWrites`). A Speedometer run with it says which of the twin's views redo work while a page runs: what makes each
 /// commit heavier than today's. Off, nothing is swapped.
 @MainActor
 enum TwinCounts {
@@ -45,6 +45,8 @@ enum TwinCounts {
   nonisolated(unsafe) private static var names: [UInt: String?] = [:]
   /// `invalidateIntrinsicContentSize` by class (a label's words set again lays its superviews out).
   nonisolated(unsafe) static var intrinsic: [String: Int] = [:]
+  /// Writes of the state the shell's views read, by property (`TwinCountsWrites`).
+  nonisolated(unsafe) static var writes: [String: Int] = [:]
   private static var started = false
   private static var timer: Timer?
   private static let start = CACurrentMediaTime()
@@ -250,7 +252,7 @@ enum TwinCounts {
     let seconds = Int(CACurrentMediaTime() - start)
     let line = "twin.counts \(seconds)s layout \(top(layouts)) | draw \(top(draws)) | display \(top(displays))"
       + " | fires \(top(fires)) | unchanged \(top(unchangedFires)) | changed \(top(changedFields))"
-      + " | laid out for \(top(laidOutFor)) | intrinsic \(top(intrinsic))\n"
+      + " | laid out for \(top(laidOutFor)) | intrinsic \(top(intrinsic)) | writes \(top(writes))\n"
     FileHandle.standardError.write(line.data(using: .utf8)!)
     layouts.removeAll(keepingCapacity: true)
     draws.removeAll(keepingCapacity: true)
@@ -260,6 +262,7 @@ enum TwinCounts {
     changedFields.removeAll(keepingCapacity: true)
     laidOutFor.removeAll(keepingCapacity: true)
     intrinsic.removeAll(keepingCapacity: true)
+    writes.removeAll(keepingCapacity: true)
   }
 }
 

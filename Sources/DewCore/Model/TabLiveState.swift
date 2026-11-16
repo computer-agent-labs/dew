@@ -81,10 +81,18 @@ public final class TabLiveState {
   }
   /// When the page's main content came in (`BrowserState.mainContentLoadedAt`: its document reached DOMContentLoaded);
   /// nil until then. Dew Agent reads a page once it's in (`DewAgentPageReadiness`); `loadState` is unchanged by it.
-  public var mainContentLoadedAt: Date?
+  public var mainContentLoadedAt: Date? { didSet { if oldValue != mainContentLoadedAt { updateLoadDisplay() } } }
   /// A main-frame navigation started and nothing has committed yet, since then (`BrowserState.navigationPendingSince`).
   /// After `SlowPage.threshold` the page says it's still waiting (`slowPage`).
-  public var navigationPendingSince: Date?
+  public var navigationPendingSince: Date? { didSet { if oldValue != navigationPendingSince { updateLoadDisplay() } } }
+  /// The page's pill fill, 0…1 (`PageLoadDisplay.progress`): the load's progress until the page looks loaded, then full.
+  /// Stored, and written only when it changes (`updateLoadDisplay`): a page's iframes flip its load's phase loading <->
+  /// loaded many times a second (about 20 on Speedometer) with the pill full both ways, and each flip told every reader of
+  /// a value made from `loadPhase` again (the row's fill, the top bar's Stop / Reload and its tooltip), for nothing.
+  public private(set) var displayedLoadProgress: Double = 0
+  /// The top bar's reload button shows Stop (`PageLoadDisplay.showsStop`), from the load's phase alone: it doesn't change
+  /// at each progress step. Stored and written only when it changes, as `displayedLoadProgress`.
+  public private(set) var displaysLoading = false
   /// The "Still waiting for <host>…" / "Stopped loading <host>" the page shows (`SlowPage`, `slowPagePhase`); stale once
   /// a document commits.
   public var slowPage: SlowPage.Record?
@@ -241,6 +249,18 @@ public final class TabLiveState {
     update(\.loadProgress, to: state.progress)
     update(\.loadError, to: phase.error)
     update(\.isNotLoaded, to: phase == .notLoaded)
+    updateLoadDisplay()
+  }
+
+  /// `displayedLoadProgress` and `displaysLoading` from the load and the page's main content, each written only when it
+  /// changes. Runs at each write of what they're made of (`setLoadState`, `mainContentLoadedAt`, `navigationPendingSince`).
+  private func updateLoadDisplay() {
+    let isLoading = loadPhase.isLoading
+    let looksLoaded = PageLoadDisplay.looksLoaded(isLoading: isLoading, mainContentLoadedAt: mainContentLoadedAt,
+                                                  navigationPendingSince: navigationPendingSince)
+    update(\.displayedLoadProgress, to: looksLoaded ? 1 : loadProgress)
+    update(\.displaysLoading, to: PageLoadDisplay.showsStop(isLoading: isLoading, mainContentLoadedAt: mainContentLoadedAt,
+                                                             navigationPendingSince: navigationPendingSince))
   }
   public var isPlayingAudio: Bool { isAudible && !isMuted }
 
