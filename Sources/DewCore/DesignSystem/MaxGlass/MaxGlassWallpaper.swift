@@ -177,7 +177,8 @@ public enum MaxGlassWallpaper {
     let base: Base
     let dark: Bool
     let key: Bool
-    /// The colour set it's glazed in (`MaxGlassColourSet`): a switch asks for new pictures, from the same laid-out desktop.
+    /// The colour set it's glazed in (`MaxGlassColourSet`): a switch asks for new pictures, from the same laid-out desktop
+    /// (c3 ↔ c2 reuses the non-key picture: `drawn`).
     let colour: MaxGlassColour.Constants
     var otherLook: Key { Key(base: base, dark: dark, key: !key, colour: colour) }
     /// The set whose pixels it has: `c3` draws its non-key look as `c2` (byte for byte), so the two share one picture

@@ -159,7 +159,8 @@ final class MaxGlassSpatialGlazeTests: XCTestCase {
   }
 
   /// The shared context's half-float steps (pinned for `c3`'s encoded cubes) draw `c3` and `c2` within 1 of 255 of a
-  /// context with Core Image's default working format.
+  /// context with Core Image's default working format. A no-change check only: macOS's default is already half float,
+  /// so this can't catch the pin being removed.
   func testTheSharedContextDrawsAsTheDefaultFormat() throws {
     let input = try varied()
     let plain = CIContext(options: [.workingColorSpace: space, .outputColorSpace: space, .cacheIntermediates: false])

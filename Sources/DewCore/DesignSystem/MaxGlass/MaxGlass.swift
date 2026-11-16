@@ -215,7 +215,7 @@ public final class MaxGlassBackdrop {
 /// The colour constants showing now, switchable while the twin runs (⌃⌥⌘C, `next()`): c3 → c2 → c1 → old → c3
 /// (`MaxGlassColour.Constants`). Every live glass re-applies its chain (`MaxGlassView`) and every desktop picture is
 /// glazed again off the main thread in the new set (`MaxGlassWallpaper`: the window keeps its picture until the new one
-/// lands, and the laid-out desktop is reused). Nothing runs per frame.
+/// lands, and the laid-out desktop is reused; c3 ↔ c2 reuses the non-key picture, `Key.drawn`). Nothing runs per frame.
 @MainActor
 public enum MaxGlassColourSet {
   public static let didChange = Notification.Name("MaxGlassColourSetDidChange")
