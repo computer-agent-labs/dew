@@ -429,7 +429,9 @@ final class TwinPageCard: NSView {
     if !leaving, held.any { settle() }
     updateBand(pageID: self.band.pageID)
     updateEdges()
+    topBeforePlace = oldTop
     applyPage(animated: motion != nil)
+    topBeforePlace = nil
   }
 
   /// PaneContent's `PresentationCover`: shown at once while a swipe chain holds the page, in the landed page's colour (its
@@ -739,9 +741,20 @@ final class TwinPageCard: NSView {
       held.page = readPageInputs()
       return
     }
-    page = readPageInputs()
+    let incoming = readPageInputs()
+    let comesIn = incoming.tab !== page.tab
+    page = incoming
+    // Another page comes in while the root lays out this turn (a workspace switch, which may move the page's top too: the
+    // top bar docked on one and floating on the other): it joins at the root's `place`, at the frame of the layout it
+    // comes in with, as today's BrowserHostView is updated after SwiftUI's layout. Shown here, it joined at the old
+    // layout's frame and was moved and resized in the window a moment later, in the root's pass (UIPaneAttachTests' "a page shown at another page top", 1 frame write in the window). The main card only: the
+    // root's pass always places it (the side card's `place` is conditional).
+    if comesIn, pane == .main, window != nil, superview?.needsLayout == true { return }
     applyPage(animated: animated)
   }
+
+  /// In the root's `place`: the card's page top before this pass (`ShellPerfCounters.attachesAtOtherTop`).
+  private var topBeforePlace: CGFloat?
 
   /// Shows the stored page (`page`) at the card's frames: also from `place`, in the root's layout pass, so it reads only
   /// what's stored. (A view it makes for a page starts its observations: only on the page's change, outside layout, but
@@ -840,6 +853,14 @@ final class TwinPageCard: NSView {
     attach.update(tab, runtime: app.runtime, owned: owned, frame: contentInClip, containerSize: bounds.size,
                   animated: animated) { browser in
       LaunchMarks.mark("page.firstEngineView")
+      // Today's count (BrowserContainerView.show, from its `PageTopProbe`): a page joining while the top it is shown under
+      // still stood elsewhere. The twin has no probe; its equivalent is a page joining in the root's pass that moves the
+      // card's top (`topBeforePlace`).
+      if ShellPerfCounters.enabled, browser.view.superview !== self.container, let before = self.topBeforePlace,
+         abs(before - self.contentInClip.minY) > 0.5 {
+        ShellPerfCounters.attachesAtOtherTop += 1
+        ShellPerfCounters.touch()
+      }
       if let hold = self.shrinkHold {
         SwitchCost.measure("pane.show") { self.container.show(browser.view, frame: hold.frame, containerSize: hold.size, animated: true) }
       } else {
