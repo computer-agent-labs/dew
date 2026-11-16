@@ -116,6 +116,7 @@ final class KeptCheatSheetSlotView: NSView {
     self.parked = parked
     sheet.host.isHidden = parked
     sheet.host.setAccessibilityHidden(parked)
+    autoresizesSubviews = !parked
     if !parked { sheet.model.shown() }
     sheet.host.frame = bounds
     addSubview(sheet.host)
@@ -144,12 +145,15 @@ final class KeptCheatSheetSlotView: NSView {
         try? await Task.sleep(for: Self.hideDelay)
         guard let self, self.parkGeneration == generation, self.parked, let sheet = self.sheet else { return }
         sheet.host.isHidden = true
+        // Not resized with its card while hidden (a window resize): placed again as it opens.
+        self.autoresizesSubviews = false
         // As a new sheet starts, unseen.
         self.startsOver = false
         sheet.model.reset()
       }
     } else {
       sheet.host.frame = bounds
+      autoresizesSubviews = true
       sheet.host.isHidden = false
       sheet.host.setAccessibilityHidden(false)
       if startsOver {
@@ -173,6 +177,7 @@ final class KeptCheatSheetSlotView: NSView {
     self.sheet = nil
     parkGeneration &+= 1
     guard sheet.host.superview === self else { return }
+    autoresizesSubviews = true
     sheet.host.removeFromSuperview()
     sheet.host.isHidden = false
     sheet.host.setAccessibilityHidden(false)
