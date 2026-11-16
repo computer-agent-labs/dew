@@ -2053,10 +2053,10 @@ extension TwinLazySearch {
     var open: (URL) -> Void = { _ in }
 
     init() {
+      super.init(frame: .zero)
       container.lineFragmentPadding = 0
       layoutManager.addTextContainer(container)
       storage.addLayoutManager(layoutManager)
-      super.init(frame: .zero)
       setAccessibilityRole(.staticText)
       E2EViewFramesTwin.tag(self, "lazySearch.answer.credit")
     }
