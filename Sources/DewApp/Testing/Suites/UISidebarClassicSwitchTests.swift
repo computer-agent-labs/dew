@@ -32,7 +32,15 @@ extension UISuites {
       ctx.expectEqual(list.rowsMismatchFreshReading(), [], "with the Locked section: the right rows")
       // A kept cell draws the sidebar it's in: the first locked page's lock shows without the pointer under Classic
       // sidebar, and only with it in the Locked section (`TabRowView.showsLock`). The pointer stays off the list.
+      // The row is the active one: a row's lock is tagged for this test only on the row in front or under the pointer
+      // (`.uiAnchor(…, when: isActiveRow || hovered)`), and the pointer stays off the list. Being active doesn't show the
+      // lock (`showsLock` reads the hover and the section, not the selection).
       let firstLocked = try ctx.unwrap(t.order.first, "first page")
+      let firstTab = try ctx.unwrap(UUID(uuidString: firstLocked).flatMap(app.findTab), "first page")
+      app.actions.goToTab(firstTab)
+      try await ctx.waitUntil("the first locked page is the active row", timeout: 3) {
+        firstTab.isActiveInTabList(appletOpen: false)
+      }
       let lockID = "tabRow.lock.\(firstLocked)"
       await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)
 
