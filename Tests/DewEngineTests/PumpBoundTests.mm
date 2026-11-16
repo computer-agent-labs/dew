@@ -467,7 +467,7 @@ constexpr double kLateMs = 25;
           first_for_chromium = t->Fired(now);
           first_took = t->TakeDueChromium(now);
           t->ArmFallback(now, 1e9, false, first_took);
-          CFRunLoopStop(CFRunLoopGetMain());  // read the timer before CF moves it on again
+          CFRunLoopStop(CFRunLoopGetMain());  // stop before a second fire: the timer is read as this turn left it
           return;
         }
         const double now = PumpClockMs();
