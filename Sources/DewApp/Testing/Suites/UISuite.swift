@@ -1170,6 +1170,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: A palette update with the same outputs writes nothing (UIPaletteEqualUpdatesTests.swift)
       addPaletteEqualUpdatesTests(s)
 
+      // MARK: The workspace column's drop frames follow layout and scroll during a drag only (UISidebarDropFramesTests.swift)
+      addSidebarDropFramesTests(s)
+
       // MARK: macOS puts the one-time code bubble under the caret (UIAutofillAnchorTests.swift)
       addAutofillAnchorTests(s)
 

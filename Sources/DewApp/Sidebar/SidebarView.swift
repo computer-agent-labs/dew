@@ -306,6 +306,7 @@ struct WorkspaceListView: View {
     let regular = visible.filter { !$0.isSpecial }
     let special = visible.filter(\.isSpecial)
     let projected = app.sidebar.workspaceDrag?.projected(regular) ?? regular
+    let liveFrames = app.sidebar.dropFramesLive
     VStack(spacing: 0) {
       ScrollView(.vertical, showsIndicators: false) {
         VStack(spacing: 0) {
@@ -320,12 +321,18 @@ struct WorkspaceListView: View {
         .animationWrapper(.easeInOut(duration: 0.1), value: projected.map(\.id))
       }
       .padding(.horizontal, -3)
+      // E2E: the column as it is now, outside a drag too (`SidebarUIState.e2eDropFrames`).
+      .e2eFrame("sidebar.workspaceColumn")
       // The visible part of the scrolling column: tiles scrolled out of it keep frames inside the window (under the
-      // special tiles / below the column) but can't be clicked or dropped on.
+      // special tiles / below the column) but can't be clicked or dropped on. Followed during a drag only
+      // (`SidebarUIState.dropFramesLive`).
       .background(GeometryReader { g in
         Color.clear
           .onAppear { app.sidebar.dropFrames.workspaceListViewport = g.frame(in: .global) }
-          .onChange(of: g.frame(in: .global)) { _, f in app.sidebar.dropFrames.workspaceListViewport = f }
+          .onChange(of: liveFrames ? g.frame(in: .global) : nil) { _, f in
+            SidebarDropFrameClosures.runs &+= 1
+            if let f { app.sidebar.dropFrames.workspaceListViewport = f }
+          }
       })
       Spacer(minLength: 0)
       VStack(spacing: 0) {
@@ -339,6 +346,12 @@ struct WorkspaceListView: View {
     }
     .padding(.bottom, 7)
   }
+}
+
+/// Runs of the workspace column's drop-frame closures on a layout or scroll since launch (perf harness: none while the
+/// column scrolls with no drag on, `SidebarUIState.dropFramesLive`).
+enum SidebarDropFrameClosures {
+  @MainActor static var runs = 0
 }
 
 /// The two buttons in the sidebar's bottom corners with the workspace row on (All workspaces, the "+" with its create
@@ -400,6 +413,7 @@ struct WorkspaceTileButton: View {
   var body: some View {
     let drag = app.sidebar.workspaceDrag
     let isDropTarget = workspace.liveState.isTabDropTarget
+    let liveFrames = app.sidebar.dropFramesLive
     Button {
       app.actions.goToWorkspace(workspace)
     } label: {
@@ -410,8 +424,9 @@ struct WorkspaceTileButton: View {
                         number: number)
         .frame(width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)
         .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 10).onChanged { _ in
+        .gesture(DragGesture(minimumDistance: 10).onChanged { value in
           guard !workspace.isSpecial else { return }
+          if !app.sidebar.isDragging { realignFramesForPickUp(pointerInTile: value.location) }
           app.dragController.beginWorkspaceDrag(workspace)
         })
     }
@@ -426,12 +441,19 @@ struct WorkspaceTileButton: View {
     .dewPointerStyle(.link)
     // Inside the padding: the tip sits by the tile.
     .dewToolTip([tooltip], side: .trailing)
+    // E2E: the tile as it is now, outside a drag too (`SidebarUIState.e2eDropFrames`), without the press's bounce.
+    .e2eFrame("sidebar.workspaceTile.\(workspace.id.uuidString)")
     .padding(3)
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
+    // Registered as it appears; followed through layout and scroll during a drag only (`SidebarUIState.dropFramesLive`),
+    // and once as one starts.
     .background(GeometryReader { g in
       Color.clear
         .onAppear { register(g.frame(in: .global)) }
-        .onChange(of: g.frame(in: .global)) { _, f in register(f) }
+        .onChange(of: liveFrames ? g.frame(in: .global) : nil) { _, f in
+          SidebarDropFrameClosures.runs &+= 1
+          if let f { register(f) }
+        }
     })
     .onDisappear {
       app.sidebar.dropFrames.workspaces[workspace.id] = nil
@@ -442,6 +464,18 @@ struct WorkspaceTileButton: View {
   private func register(_ frame: CGRect) {
     app.sidebar.dropFrames.workspaces[workspace.id] = frame.insetBy(dx: 3, dy: 3)
     if inScrollingList { app.sidebar.dropFrames.scrollingWorkspaceIDs.insert(workspace.id) }
+  }
+
+  /// Picked up with the frames not followed (no drag was on): they show the column as it was before any scroll since.
+  /// The drag's first event is tracked before SwiftUI writes them again (`DragController.beginWorkspaceDrag`), so this
+  /// tile's real place, from the pointer, moves the scrolling ones by that scroll first
+  /// (`SidebarDropFrames.realignScrolling`). `pointerInTile`: the drag's location in the tile (its 38 pt label).
+  private func realignFramesForPickUp(pointerInTile: CGPoint) {
+    guard !app.sidebar.dropFramesLive, inScrollingList, let window = app.window, let content = window.contentView,
+          let event = NSApp.currentEvent, event.type == .leftMouseDragged, event.window === window else { return }
+    // Window top-left (SwiftUI's `.global` here), as the frames are.
+    let pointerY = content.bounds.height - event.locationInWindow.y
+    app.sidebar.dropFrames.realignScrolling(pickedUp: workspace.id, actualMinY: pointerY - pointerInTile.y)
   }
 
   private var tooltip: DewToolTip {
@@ -460,6 +494,7 @@ struct NewWorkspaceButton: View {
 
   var body: some View {
     let highlighted = app.sidebar.tabDrag?.hoveredTarget == .newWorkspaceButton
+    let liveFrames = app.sidebar.dropFramesLive
     Button {
       app.actions.createWorkspace(title: "", icon: "", editTitle: true)
     } label: {
@@ -474,12 +509,16 @@ struct NewWorkspaceButton: View {
     .dewToolTip([DewToolTip("\(hasWorkspaces ? "New" : "Create your first") workspace", shortcut: app.keycaps(.createWorkspace))],
                 side: .trailing)
     .uiAnchor("sidebar.newWorkspace")
+    // E2E: the column's "+" as it is now, outside a drag too (`SidebarUIState.e2eDropFrames`).
+    .e2eFrame(pinned ? "sidebar.newWorkspaceButton.pinned" : "sidebar.newWorkspaceButton")
     .padding(3)
     .background(GeometryReader { g in
       Color.clear
         .onAppear { app.sidebar.dropFrames.registerNewWorkspaceButton(g.frame(in: .global).insetBy(dx: 3, dy: 3), pinned: pinned, owner: owner) }
-        .onChange(of: g.frame(in: .global)) { _, f in
-          app.sidebar.dropFrames.registerNewWorkspaceButton(f.insetBy(dx: 3, dy: 3), pinned: pinned, owner: owner)
+        // Followed during a drag only, as the tiles are (`SidebarUIState.dropFramesLive`).
+        .onChange(of: liveFrames ? g.frame(in: .global) : nil) { _, f in
+          SidebarDropFrameClosures.runs &+= 1
+          if let f { app.sidebar.dropFrames.registerNewWorkspaceButton(f.insetBy(dx: 3, dy: 3), pinned: pinned, owner: owner) }
         }
     })
     .onDisappear { app.sidebar.dropFrames.unregisterNewWorkspaceButton(owner: owner) }

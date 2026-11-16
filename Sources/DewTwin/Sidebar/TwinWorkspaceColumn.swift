@@ -22,6 +22,10 @@ import DewCore
 ///
 /// The column's last tile, in the sidebar's bottom-left corner under the special ones: All workspaces
 /// (`TwinAllWorkspacesButton`; 2026-11-12, after Arc's Library button there).
+///
+/// Its drop targets (the tiles, the "+", the visible part) are handed to the drag controller as they appear, then follow
+/// layout and scroll only during a drag, and once as one starts (`SidebarUIState.dropFramesLive`;
+/// `DEW_DROP_FRAMES_ALWAYS=1`: every layout and scroll, as before).
 @MainActor
 final class TwinWorkspaceColumn: NSView {
   private let app: AppState
@@ -51,6 +55,8 @@ final class TwinWorkspaceColumn: NSView {
     /// WorkspaceCreateButtonView's `isHighlighted`: a dragged page over the "+" (`hoveredTarget == .newWorkspaceButton`).
     var plusLit = false
     var sidebarDragging = false
+    /// `SidebarUIState.dropFramesLive`: a drag is on (or `DEW_DROP_FRAMES_ALWAYS=1`), so the drop frames follow.
+    var framesLive = false
     var plusColors = NewWorkspaceTile.Colors()
 
     init() {}
@@ -67,6 +73,7 @@ final class TwinWorkspaceColumn: NSView {
       sidebarVisible = app.layout.sidebarVisible
       plusLit = app.sidebar.tabDrag?.hoveredTarget == .newWorkspaceButton
       sidebarDragging = app.sidebar.isDragging
+      framesLive = app.sidebar.dropFramesLive
       plusColors = NewWorkspaceTile.Colors(app.palette)
     }
   }
@@ -90,14 +97,21 @@ final class TwinWorkspaceColumn: NSView {
     scroll.documentView = column
     addSubview(scroll)
     addSubview(allWorkspaces)
-    // A scroll lays nothing out: the tiles' drop frames follow it here (today's geometry readers' `onChange` see a scroll),
-    // or a tile scrolled into sight kept the frame it had below the column (`revealInWorkspaceColumn` scrolled 20 times
-    // and never saw it there).
+    // A scroll lays nothing out: during a drag the tiles' drop frames follow it here (today's geometry readers' `onChange`
+    // see a scroll), or a tile scrolled into sight kept the frame it had below the column. Outside one a scroll writes
+    // nothing (`SidebarUIState.dropFramesLive`): the tests' helpers read the tagged tiles then (`AppState.e2eDropFrames`).
     scroll.contentView.postsBoundsChangedNotifications = true
     scrollWatch = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView,
                                                          queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated { self?.scheduleDropFrames() }
+      MainActor.assumeIsolated {
+        guard let self, self.app.sidebar.dropFramesLive else { return }
+        self.scheduleDropFrames()
+      }
     }
+    // E2E: the column's visible part and its "+" as they are now, outside a drag too (today's `.e2eFrame`s on the
+    // ScrollView and NewWorkspaceButton, read by `AppState.e2eDropFrames`).
+    E2EViewFramesTwin.tag(scroll, "sidebar.workspaceColumn")
+    E2EViewFramesTwin.tag(plus, "sidebar.newWorkspaceButton")
     column.addSubview(plus)
     plus.action = { [weak app] in app?.actions.createWorkspace(title: "", icon: "", editTitle: true) }
     plusTip = TwinToolTip(on: plus, app: app, side: .trailing) { [weak self] in
@@ -109,7 +123,14 @@ final class TwinWorkspaceColumn: NSView {
     sync()
     observation = TwinObservation(value: { [weak self] in self.map { Shown($0.app) } ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
+      let wasLive = self.shown.framesLive
       self.shown = Shown(self.app)
+      // A drag starts: every frame is written once, moved or not (today's `onChange(of: live ? frame : nil)` sees nil
+      // become the frame), then they follow.
+      if self.shown.framesLive, !wasLive {
+        self.writeAllOnce = true
+        self.scheduleDropFrames()
+      }
       self.sync()
       self.needsLayout = true
     })
@@ -124,11 +145,14 @@ final class TwinWorkspaceColumn: NSView {
       guard let ws = byID[id] else { continue }
       let tile = Tile(app: app, workspace: ws)
       tile.isNew = true
+      // E2E: the tile as it is now, outside a drag too (today's `.e2eFrame` outside the label: no press bounce).
+      E2EViewFramesTwin.tag(tile, "sidebar.workspaceTile.\(id.uuidString)")
       tiles[id] = tile
     }
     for (id, tile) in tiles where !wanted.contains(id) {
       tile.removeFromSuperview()
       tiles[id] = nil
+      reportedTiles[id] = nil
       app.sidebar.dropFrames.workspaces[id] = nil
       app.sidebar.dropFrames.scrollingWorkspaceIDs.remove(id)
     }
@@ -149,7 +173,13 @@ final class TwinWorkspaceColumn: NSView {
   override var isHidden: Bool {
     didSet {
       guard isHidden != oldValue else { return }
-      if isHidden { releasePlus() } else { needsLayout = true }
+      if isHidden {
+        releasePlus()
+        // Gone from sight, as today's views go: shown again, each target registers as it appears.
+        forgetReported()
+      } else {
+        needsLayout = true
+      }
     }
   }
 
@@ -172,7 +202,11 @@ final class TwinWorkspaceColumn: NSView {
       tile.isNew = false
       // A regular tile scrolls with the column; a special one is pinned under it.
       let container: NSView = special ? self : column
-      if tile.superview !== container { container.addSubview(tile) }
+      if tile.superview !== container {
+        container.addSubview(tile)
+        // Another place is another view in today's column: it registers as it appears there.
+        reportedTiles[id] = nil
+      }
       // A new tile comes in at its place, fading in (ForEach's insertion under the column's 0.1 s), not grown from its zero
       // frame.
       TwinLayerMotion.set(tile, frame: CGRect(x: Self.tileInset, y: y, width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize),
@@ -233,39 +267,81 @@ final class TwinWorkspaceColumn: NSView {
     }
   }
 
-  /// What was last handed to the drag controller: written again only when it moved.
-  private var reported: (workspaces: [UUID: CGRect], scrolling: Set<UUID>, viewport: CGRect, plus: CGRect?)?
+  /// What was last handed to the drag controller, each target's frame (window top-left): a target without one hasn't
+  /// appeared yet. During a drag a frame is written again only when it moved.
+  private var reportedTiles: [UUID: CGRect] = [:]
+  private var reportedViewport: CGRect?
+  private var reportedPlus: CGRect?
+  /// A drag that can use the frames has just started: every frame is written once, moved or not.
+  private var writeAllOnce = false
+
+  private func forgetReported() {
+    reportedTiles = [:]
+    reportedViewport = nil
+    reportedPlus = nil
+  }
 
   /// The drag controller's targets (WorkspaceTileButton's, WorkspaceListView's and NewWorkspaceButton's geometry
-  /// readers): each tile's frame, the "+" tile's, the column's visible part, in the window's top-left coordinates.
+  /// readers): each tile's frame, the "+" tile's, the column's visible part, in the window's top-left coordinates. Each is
+  /// written as it appears (`onAppear`); after that only while `SidebarUIState.dropFramesLive` (a drag, or
+  /// `DEW_DROP_FRAMES_ALWAYS=1`) when it moved, and once as the drag starts (`onChange(of: live ? frame : nil)`, counted
+  /// in `SidebarDropFrameClosures.runs` as today's are). Outside a drag a scroll or layout writes nothing for a target
+  /// already there.
   private func registerDropFrames() {
     // Hidden (the workspace row on), its tiles are no targets: the row's are (`WorkspaceRowView.registerDropFrames`).
-    guard !isHidden, let window, let content = window.contentView else { reported = nil; return }
+    guard !isHidden, let window, let content = window.contentView else { forgetReported(); return }
     func global(_ view: NSView, _ rect: CGRect) -> CGRect {
       let r = view.convert(rect, to: nil)
       return CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
     }
-    var workspaces: [UUID: CGRect] = [:]
-    for (id, tile) in tiles where tile.superview != nil { workspaces[id] = global(tile, tile.bounds) }
-    let scrolling = Set(shown.regular)
-    let viewport = global(scroll, scroll.bounds)
-    let plusFrame = plus.isHidden ? nil : global(plus, plus.bounds)
-    if let last = reported, last.workspaces == workspaces, last.scrolling == scrolling, last.viewport == viewport,
-       last.plus == plusFrame, plusFrame == nil || app.sidebar.dropFrames.newWorkspaceButtonOwner == plusOwner {
-      return
-    }
-    reported = (workspaces, scrolling, viewport, plusFrame)
+    let live = app.sidebar.dropFramesLive
+    let all = writeAllOnce && live
+    writeAllOnce = false
     var frames = app.sidebar.dropFrames
-    for (id, frame) in workspaces { frames.workspaces[id] = frame }
-    frames.scrollingWorkspaceIDs = scrolling
-    frames.workspaceListViewport = viewport
-    // The column's "+" scrolls with its tiles; hidden, it lets go of the target only while it's its own.
-    if let plusFrame {
-      frames.registerNewWorkspaceButton(plusFrame, pinned: false, owner: plusOwner)
-    } else {
-      frames.unregisterNewWorkspaceButton(owner: plusOwner)
+    var changed = false
+    var runs = 0
+    for (id, tile) in tiles where tile.superview != nil {
+      let last = reportedTiles[id]
+      guard live || last == nil else { continue }
+      let frame = global(tile, tile.bounds)
+      guard last == nil || all || frame != last else { continue }
+      if last != nil { runs += 1 }
+      reportedTiles[id] = frame
+      frames.workspaces[id] = frame
+      changed = true
     }
-    app.sidebar.dropFrames = frames
+    let scrolling = Set(shown.regular)
+    if frames.scrollingWorkspaceIDs != scrolling {
+      frames.scrollingWorkspaceIDs = scrolling
+      changed = true
+    }
+    if live || reportedViewport == nil {
+      let viewport = global(scroll, scroll.bounds)
+      if reportedViewport == nil || all || viewport != reportedViewport {
+        if reportedViewport != nil { runs += 1 }
+        reportedViewport = viewport
+        frames.workspaceListViewport = viewport
+        changed = true
+      }
+    }
+    // The column's "+" scrolls with its tiles; hidden, it lets go of the target only while it's its own.
+    if plus.isHidden {
+      reportedPlus = nil
+      if frames.newWorkspaceButtonOwner == plusOwner {
+        frames.unregisterNewWorkspaceButton(owner: plusOwner)
+        changed = true
+      }
+    } else if live || reportedPlus == nil {
+      let plusFrame = global(plus, plus.bounds)
+      if reportedPlus == nil || all || plusFrame != reportedPlus || frames.newWorkspaceButtonOwner != plusOwner {
+        if reportedPlus != nil { runs += 1 }
+        reportedPlus = plusFrame
+        frames.registerNewWorkspaceButton(plusFrame, pinned: false, owner: plusOwner)
+        changed = true
+      }
+    }
+    if runs > 0 { SidebarDropFrameClosures.runs &+= runs }
+    if changed { app.sidebar.dropFrames = frames }
   }
 
   /// The scrolled column of tiles and the "+": read top to bottom, as today's VStack (the tiles, then "New workspace";
@@ -640,8 +716,19 @@ final class TwinWorkspaceColumn: NSView {
       if hypot(at.x - start.x, at.y - start.y) >= 10 {
         mouseDownPoint = nil
         press.up(self)
+        realignFramesForPickUp()
         app.dragController.beginWorkspaceDrag(workspace)
       }
+    }
+    /// Picked up with the frames not followed (no drag was on): they show the column as it was before any scroll since.
+    /// The drag's first event is tracked at once (`DragController.beginWorkspaceDrag`), before the column writes them
+    /// again, so this tile's real place moves the scrolling ones by that scroll first (`SidebarDropFrames.realignScrolling`,
+    /// today's `realignFramesForPickUp`). Today's works the place out from the pointer; here it's the tile's own frame
+    /// (the press's bounce is a layer transform, not in it).
+    private func realignFramesForPickUp() {
+      guard !app.sidebar.dropFramesLive, superview is Column, let window, let content = window.contentView else { return }
+      let r = convert(bounds, to: nil)
+      app.sidebar.dropFrames.realignScrolling(pickedUp: workspace.id, actualMinY: content.bounds.height - r.maxY)
     }
     override func mouseUp(with event: NSEvent) {
       press.up(self)
@@ -830,4 +917,11 @@ final class NewWorkspaceTile: NSView {
     super.resetCursorRects()
     addCursorRect(bounds, cursor: .pointingHand)
   }
+}
+
+/// Runs of the workspace column's drop-frame writes on a layout or scroll since launch, one per target that moved (perf
+/// harness: none while the column scrolls with no drag on, `SidebarUIState.dropFramesLive`). SidebarView.swift's, which
+/// the twin leaves out (SwiftUI); `UISidebarDropFramesTests` reads it in both apps.
+enum SidebarDropFrameClosures {
+  @MainActor static var runs = 0
 }
