@@ -1973,6 +1973,20 @@ extension TwinLazySearch {
 
     override func accessibilityChildren() -> [Any]? { creditOpen && credit.isAccessibilityElement() ? [credit] : [] }
 
+    /// VoiceOver's pointer on the open credit lands on it, and on its link's words on the link, as today's credit beside
+    /// the row's button (the credit's view takes no clicks, so the view hit test alone would give the row).
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+      if creditOpen, !credit.isHidden, credit.isAccessibilityElement(), let window {
+        let p = credit.convert(window.convertPoint(fromScreen: point), from: nil)
+        if credit.bounds.contains(p) {
+          // The index crosses (an Int), the element is read from the credit's own list (Swift 6: an element isn't Sendable).
+          if let index = credit.linkIndex(at: p), index < credit.linkElements.count { return credit.linkElements[index] }
+          return credit
+        }
+      }
+      return super.accessibilityHitTest(point)
+    }
+
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
@@ -2049,6 +2063,9 @@ extension TwinLazySearch {
     private let layoutManager = NSLayoutManager()
     private let container = NSTextContainer(size: NSSize(width: 1, height: CGFloat.greatestFiniteMagnitude))
     private var links: [(range: NSRange, url: URL, words: String)] = []
+    /// The links' elements, one per link in `links`' order: made in `set` when the links change, kept until they do.
+    /// Read from the accessibility hit test, which isn't main-actor isolated (only ever called on the main thread).
+    nonisolated(unsafe) fileprivate var linkElements: [LinkElement] = []
     private var key: [AnyHashable]?
     var open: (URL) -> Void = { _ in }
 
@@ -2086,7 +2103,20 @@ extension TwinLazySearch {
                          range: all)
       for (range, _, _) in found { text.addAttribute(.foregroundColor, value: accent, range: range) }
       storage.setAttributedString(text)
-      links = found.map { (range: $0.0, url: $0.1, words: $0.2) }
+      let next = found.map { (range: $0.0, url: $0.1, words: $0.2) }
+      let same = next.count == links.count && zip(next, links).allSatisfy { $0.range == $1.range && $0.url == $1.url && $0.words == $1.words }
+      links = next
+      if !same || linkElements.count != links.count {
+        linkElements = links.map { link in
+          let element = LinkElement(url: link.url, open: open)
+          element.setAccessibilityRole(.link)
+          element.setAccessibilityLabel(link.words)
+          element.setAccessibilityParent(self)
+          return element
+        }
+      }
+      // Framed now at the width it has; a new width frames them again (`setFrameSize`).
+      if bounds.width > 0 { placeLinkElements() }
       setAccessibilityElement(!links.isEmpty)
       setAccessibilityValue(credit)
       needsDisplay = true
@@ -2100,6 +2130,21 @@ extension TwinLazySearch {
     }
 
     private var textWidth: CGFloat { max(1, bounds.width - Self.inset - 16) }
+
+    /// The words wrap with the width: the links' frames follow it.
+    override func setFrameSize(_ newSize: NSSize) {
+      let widthChanged = newSize.width != frame.width
+      super.setFrameSize(newSize)
+      if widthChanged { placeLinkElements() }
+    }
+
+    /// Each link's element round its words as drawn (in this view, top-down).
+    private func placeLinkElements() {
+      for (link, element) in zip(links, linkElements) {
+        let box = rects(link.range).reduce(CGRect.null) { $0.union($1) }
+        element.rectInParent = box.isNull ? .zero : box
+      }
+    }
 
     override func draw(_ dirtyRect: NSRect) {
       if container.size.width != textWidth { _ = textHeight(width: textWidth) }
@@ -2117,35 +2162,42 @@ extension TwinLazySearch {
 
     /// The link drawn at `point` (in this view), if any.
     func link(at point: NSPoint) -> URL? {
-      links.first { link in rects(link.range).contains { $0.contains(point) } }?.url
+      linkIndex(at: point).map { links[$0].url }
+    }
+
+    /// The element of the link drawn at `point` (in this view), if any (VoiceOver's pointer, `AnswerRow.accessibilityHitTest`).
+    func linkIndex(at point: NSPoint) -> Int? {
+      links.firstIndex { link in rects(link.range).contains { $0.contains(point) } }
     }
 
     override func resetCursorRects() {
       for link in links { for rect in rects(link.range) { addCursorRect(rect, cursor: .pointingHand) } }
     }
 
-    /// The credit's links to VoiceOver, each pressed as a click on it.
-    override func accessibilityChildren() -> [Any]? {
-      links.map { link in
-        let element = LinkElement(url: link.url, open: open)
-        element.setAccessibilityRole(.link)
-        element.setAccessibilityLabel(link.words)
-        element.setAccessibilityParent(self)
-        let box = rects(link.range).reduce(CGRect.null) { $0.union($1) }
-        // Parent space is measured from the parent's bottom edge, flipped or not (`TwinViewRectElement`'s note).
-        element.setAccessibilityFrameInParentSpace(box.isNull ? .zero
-                                                   : CGRect(x: box.minX, y: bounds.height - box.maxY, width: box.width, height: box.height))
-        return element
-      }
-    }
+    /// The credit's links to VoiceOver, each pressed as a click on it: the same elements until the links change.
+    override func accessibilityChildren() -> [Any]? { linkElements }
 
-    private final class LinkElement: NSAccessibilityElement {
+    /// A link of the credit, framed on its words in the credit's own coordinates and converted through the credit and its
+    /// window each time it's asked (as `TwinViewRectElement`), so it follows the row and the window.
+    fileprivate final class LinkElement: NSAccessibilityElement {
       let url: URL
       let open: (URL) -> Void
+      /// The link's words in the credit's coordinates (top-down).
+      var rectInParent: CGRect = .zero
       init(url: URL, open: @escaping (URL) -> Void) {
         self.url = url
         self.open = open
         super.init()
+      }
+      override func accessibilityFrame() -> NSRect {
+        // Only the parent view and the rect go into the main-actor part (a view is Sendable; the element isn't).
+        let rect = rectInParent
+        guard let parent = accessibilityParent() as? NSView else { return super.accessibilityFrame() }
+        let frame: NSRect? = MainActor.assumeIsolated {
+          guard let window = parent.window else { return nil }
+          return window.convertToScreen(parent.convert(rect, to: nil))
+        }
+        return frame ?? super.accessibilityFrame()
       }
       override func accessibilityPerformPress() -> Bool {
         open(url)
