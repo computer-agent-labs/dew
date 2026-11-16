@@ -75,6 +75,8 @@ struct KeptCheatSheetSlot: NSViewRepresentable {
   @Environment(Palette.self) private var palette: Palette?
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.animationPolicy) private var animationPolicy
+  /// Its side card is kept closed (`SidePaneCard.parked`).
+  @Environment(\.sideViewParked) private var parked
 
   func makeNSView(context: Context) -> KeptCheatSheetSlotView {
     let slot = KeptCheatSheetSlotView()
@@ -85,6 +87,7 @@ struct KeptCheatSheetSlot: NSViewRepresentable {
 
   func updateNSView(_ slot: KeptCheatSheetSlotView, context: Context) {
     slot.sheet?.update(palette: palette, colorScheme: colorScheme, animationPolicy: animationPolicy)
+    slot.park(parked)
   }
 
   static func dismantleNSView(_ slot: KeptCheatSheetSlotView, coordinator: ()) {
@@ -94,14 +97,54 @@ struct KeptCheatSheetSlot: NSViewRepresentable {
 
 final class KeptCheatSheetSlotView: NSView {
   private(set) var sheet: KeptCheatSheet?
+  /// Its side card is kept closed (`SidePaneCard.parked`): the sheet stays in the window, its hosting view hidden once
+  /// the close has faded (no drawing, clicks, keyboard, cursor rects or accessibility), put back to how a new one starts
+  /// then, and shown again at the next opening: it never leaves the window, so it never joins it again.
+  private var parked = false
+  private var startsOver = false
+  private var parkGeneration = 0
+  /// How long a closed sheet stays visible to its card's fade (fastSnap, 0.2 s) before it's hidden, with room for slow
+  /// frames.
+  static let hideDelay: Duration = .milliseconds(600)
 
   override var isFlipped: Bool { true }
 
   func hold(_ sheet: KeptCheatSheet) {
     self.sheet = sheet
+    sheet.host.isHidden = false
     sheet.model.shown()
     sheet.host.frame = bounds
     addSubview(sheet.host)
+  }
+
+  /// The card closed (`true`, the sheet kept here) or opened again (`false`).
+  func park(_ now: Bool) {
+    guard now != parked, let sheet else { return }
+    parked = now
+    parkGeneration &+= 1
+    if now {
+      // A hidden field keeps no keyboard (its field editor is inside the hosting view while it edits).
+      if let window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: sheet.host) {
+        window.makeFirstResponder(nil)
+      }
+      startsOver = true
+      let generation = parkGeneration
+      Task { @MainActor [weak self] in
+        try? await Task.sleep(for: Self.hideDelay)
+        guard let self, self.parkGeneration == generation, self.parked, let sheet = self.sheet else { return }
+        sheet.host.isHidden = true
+        // As a new sheet starts, unseen.
+        self.startsOver = false
+        sheet.model.reset()
+      }
+    } else {
+      sheet.host.isHidden = false
+      if startsOver {
+        startsOver = false
+        sheet.model.reset()
+      }
+      sheet.model.shown()
+    }
   }
 
   override func layout() {
@@ -113,8 +156,10 @@ final class KeptCheatSheetSlotView: NSView {
   func release() {
     guard let sheet else { return }
     self.sheet = nil
+    parkGeneration &+= 1
     guard sheet.host.superview === self else { return }
     sheet.host.removeFromSuperview()
+    sheet.host.isHidden = false
     sheet.model.reset()
   }
 }

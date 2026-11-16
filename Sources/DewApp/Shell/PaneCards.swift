@@ -376,20 +376,54 @@ struct SidePaneCard: View {
   let content: CGRect
   let cornerRadius: CGFloat
   let isOverlay: Bool
+  /// The closed cheat sheet kept in the window (`RootView.sidePlace`), at the place it opens at: not drawn, no clicks, out
+  /// of the accessibility tree; its kept sheet's hosting view hidden once its fade has run (`KeptCheatSheetSlotView`).
+  /// Opening it shows the same views again, which no longer leave and join the window at every close and open: with an
+  /// assistive app running (an AX client: VoiceOver, window managers, launchers, password managers), SwiftUI updates its
+  /// accessibility focus for each hosting view joining the window.
+  var parked = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
 
+  /// Where `RootView` puts the card.
+  struct Place {
+    let card: CGRect
+    let content: CGRect
+    let band: CGFloat
+    let parked: Bool
+  }
+
+  /// `DEW_PANEL_VIEWS_REATTACH=1`: a closed cheat sheet's card leaves the window, as before (its kept sheet's hosting view
+  /// taken out of the window, put back at the next opening).
+  static let reattaches = ProcessInfo.processInfo.environment["DEW_PANEL_VIEWS_REATTACH"] == "1"
+
+  /// The side view stays in the window while closed: the kept cheat sheet (`KeptCheatSheet`; not with
+  /// `DEW_RIGHT_PANEL_OPEN_OLD=1`, which makes a new one each time). Not the other side views (a page, downloads, Dew Agent,
+  /// extensions: they read live state or start work as they appear).
+  @MainActor static func keepsClosed(_ app: AppState) -> Bool {
+    !reattaches && !RightPanelOpen.old && app.rightPanel.sideViewType == .cheatSheet && app.commandSystem != nil
+  }
+
   var body: some View {
-    if isOverlay {
-      // Hover mode (a main page dragged while the panel was closed): the side content is hidden
-      // and only the drop target shows, blurring the main card under it (0.2 s fade — run
-      // by Core Animation in `SplitScreenDropTargetOverlay`).
-      SplitScreenDropTargetOverlay(cornerRadius: cornerRadius)
-        .frame(width: max(0, card.width), height: max(0, card.height))
-        .offset(x: card.minX, y: card.minY)
-    } else {
-      sideContent
+    Group {
+      if isOverlay {
+        // Hover mode (a main page dragged while the panel was closed): the side content is hidden
+        // and only the drop target shows, blurring the main card under it (0.2 s fade — run
+        // by Core Animation in `SplitScreenDropTargetOverlay`).
+        SplitScreenDropTargetOverlay(cornerRadius: cornerRadius)
+          .frame(width: max(0, card.width), height: max(0, card.height))
+          .offset(x: card.minX, y: card.minY)
+      } else {
+        sideContent
+      }
     }
+    .environment(\.sideViewParked, parked)
+    // Kept, closing or opening: everything in it at its place at once; only its opacity moves, as the fade a new card
+    // came in with (`.opacity` insertion) or a removed one left with.
+    .animation(nil, value: parked)
+    .opacity(parked ? 0 : 1)
+    .allowsHitTesting(!parked)
+    .accessibilityHidden(parked)
   }
 
   /// The side card as it casts the levitation shadow: a page card's (`PaneCard.shadowCard`), a side view's own frame, none
@@ -439,6 +473,17 @@ struct SidePaneCard: View {
       .offset(x: card.minX, y: card.minY)
     }
   }
+}
+
+/// `RootView`'s box: the cheat sheet has been shown in this window (not observed: only the body sets it, as it shows).
+@MainActor
+final class KeptSidePanel {
+  var kept = false
+}
+
+extension EnvironmentValues {
+  /// The side view is kept closed (`SidePaneCard.parked`).
+  @Entry var sideViewParked = false
 }
 
 /// The toolbar band's look for a card (unified top bar): the page's own top colour, or the gradient along its top edge,

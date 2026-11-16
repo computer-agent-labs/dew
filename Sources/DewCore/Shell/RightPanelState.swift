@@ -185,6 +185,10 @@ public final class RightPanelState {
     set { applyWidth(newValue, updatesContent: true) }
   }
 
+  /// The width an open goes to now: `savedWidth`, capped at the window's share for the side view (`maxWidth`); 0 when that
+  /// is under `minWidth` (it wouldn't open). Where a closed side view kept in the window waits (`SidePaneCard.parked`).
+  public var openWidth: CGFloat { clampedWidth(savedWidth) }
+
   /// Frame width of the side content. Leads `width` when opening and trails it when closing.
   public private(set) var contentWidth: CGFloat
 
