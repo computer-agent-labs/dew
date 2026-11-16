@@ -22,9 +22,10 @@ extension UISuites {
 
       let t = try await ctx.workspace(d, "Toast layer", tree: [("page", []), ("gone", [])])
       try await ctx.clickRow(d, w, t["page"])
-      let browser = try await ctx.readyBrowser(d, w, t["page"], fixtureReady: false)
-      _ = try await ctx.js(browser, "(() => { window.__downs = 0; document.addEventListener('mousedown', () => window.__downs++, true); return true })()")
-      @MainActor func downs() async -> Int { Int((try? await ctx.js(browser, "String(window.__downs)"))?.string ?? "") ?? -1 }
+      let countDowns = "(() => { window.__downs = 0; document.addEventListener('mousedown', () => window.__downs++, true); return true })()"
+      var counted = try await ctx.readyBrowser(d, w, t["page"], fixtureReady: false)
+      _ = try await ctx.js(counted, countDowns)
+      @MainActor func downs() async -> Int { Int((try? await ctx.js(counted, "String(window.__downs)"))?.string ?? "") ?? -1 }
 
       // A toast with Undo: removing a page. Its Undo, clicked in the pill's middle, brings the page back.
       let gone = try ctx.unwrap(UUID(uuidString: t["gone"]).flatMap(app.findTab), "the page to remove")
@@ -46,6 +47,12 @@ extension UISuites {
       await E2EInput.click(at: NSPoint(x: pill.midX, y: pill.midY), in: w)
       try await ctx.waitUntil("Undo brings the page back", timeout: 3) {
         !gone.liveState.pendingDeletion && (app.currentWorkspace?.tabs.contains(gone) ?? false)
+      }
+      // Undo shows the page it brought back (the undo ends with goToTab), so a click beside a card lands on that page:
+      // count mouse-downs on the page shown now.
+      if let shown = d.e2eActiveTabID(), shown != t["page"] {
+        counted = try await ctx.readyBrowser(d, w, shown, fixtureReady: false)
+        _ = try await ctx.js(counted, countDowns)
       }
 
       // A click beside a card, inside the stack's transparent margin, reaches the page under it.
