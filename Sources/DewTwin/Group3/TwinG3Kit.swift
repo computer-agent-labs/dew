@@ -247,7 +247,9 @@ func twinG3Markdown(_ text: String, font: NSFont = .systemFont(ofSize: 13), colo
   centred.addAttribute(.foregroundColor, value: color, range: whole)
   centred.enumerateAttribute(.font, in: whole) { value, range, _ in
     let traits = (value as? NSFont)?.fontDescriptor.symbolicTraits ?? []
-    var resized = NSFont.systemFont(ofSize: font.pointSize, weight: traits.contains(.bold) ? .bold : .regular)
+    // The card's **bold** is semibold (`TwinPromptCard.strongFont`, the body style's); here it stays bold, as before.
+    let strong = traits.contains(.bold) || (value as? NSFont) == TwinPromptCard.strongFont
+    var resized = NSFont.systemFont(ofSize: font.pointSize, weight: strong ? .bold : .regular)
     if traits.contains(.italic) { resized = NSFontManager.shared.convert(resized, toHaveTrait: .italicFontMask) }
     centred.addAttribute(.font, value: resized, range: range)
   }

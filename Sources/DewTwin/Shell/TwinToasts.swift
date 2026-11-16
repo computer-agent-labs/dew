@@ -673,13 +673,24 @@ final class TwinToasts: NSView {
                           animation: animation)
     }
 
-    /// Scaled from its top edge, about its middle (`scaleEffect(anchor: .top)`).
+    /// Scaled from its top edge, about its middle (`scaleEffect(anchor: .top)`, `ToastStackLayout.scale`: 5 % less per
+    /// card behind the front one), its glass, mask and all.
+    ///
+    /// On the card's own layer's `sublayerTransform`, not the content's `transform`: AppKit owns a view layer's
+    /// `transform` and set the content's back, so the cards behind the front one were drawn at full width (their top
+    /// edges as wide as the front card's, in every style). The sublayer transform turns
+    /// about the layer's anchor point `a`: a point p draws at a + s (p − a) + t, and it should draw at f + s (p − f),
+    /// f the top edge's middle, so t = (1 − s)(f − a).
     func setScale(_ scale: CGFloat, animation: Animation?) {
       self.scale = scale
-      guard let layer = content.layer else { return }
-      let w = bounds.width
-      let transform = CATransform3DConcat(CATransform3DMakeScale(scale, scale, 1), CATransform3DMakeTranslation(w * (1 - scale) / 2, 0, 0))
-      TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: transform), animation: animation)
+      guard let layer else { return }
+      let size = layer.bounds.size
+      let a = CGPoint(x: layer.bounds.minX + layer.anchorPoint.x * size.width, y: layer.bounds.minY + layer.anchorPoint.y * size.height)
+      // A flipped view's layer may still be bottom-up (`restingParts`): its top edge is where its own coordinates put it.
+      let f = CGPoint(x: layer.bounds.midX, y: layer.contentsAreFlipped() ? layer.bounds.minY : layer.bounds.maxY)
+      let transform = CATransform3DConcat(CATransform3DMakeScale(scale, scale, 1),
+                                          CATransform3DMakeTranslation((1 - scale) * (f.x - a.x), (1 - scale) * (f.y - a.y), 0))
+      TwinLayerMotion.replace(layer, "sublayerTransform", to: NSValue(caTransform3D: transform), animation: animation)
     }
 
     private var inner: CGFloat { TwinToasts.width - 36 - 30 }
