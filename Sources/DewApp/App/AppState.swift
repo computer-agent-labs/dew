@@ -155,8 +155,10 @@ final class AppState {
   private(set) var displayedPrimaryTab: BrowserTab?
   private(set) var displayedSecondaryTab: BrowserTab?
   @ObservationIgnored private var displayDebounce: Task<Void, Never>?
-  /// `displayDebounce` is a next-turn refresh (`refreshDisplayedTabs(nextTurn:)`).
+  /// A next-turn refresh is waiting (`refreshDisplayedTabs(nextTurn:)`): in this pass's observer, or `displayDebounce`.
   @ObservationIgnored private var nextTurnRefreshPending = false
+  /// The latest next-turn refresh asked for: an observer of an earlier one that is still registered does nothing.
+  @ObservationIgnored private var nextTurnRefreshGeneration = 0
   /// When a next-turn refresh was last asked for: switches closer together than the debounce are a burst (a held j).
   @ObservationIgnored private var lastNextTurnRequest: TimeInterval = 0
   @ObservationIgnored private var focusTask: Task<Void, Never>?
@@ -371,11 +373,16 @@ final class AppState {
   /// `refreshDisplayedTabs(engineAfterCommit:)` defers as asked (false: in place; perf comparison).
   static var defersEngineUntilCommitted = true
 
-  /// Shows the panes' pages and syncs the engine: `immediately`, on the next main-loop turn (`nextTurn`: a page the user
-  /// switched to, with whatever else the same input changed — the focused pane, a split screen opening), or after 100 ms
-  /// (background changes, coalesced). The pages are read when it applies: rapid switching shows the last one asked for.
-  /// Switches less than 100 ms apart (a held j, a burst of clicks) are debounced as before: the pages passed on the way
-  /// aren't shown, so they aren't loaded either.
+  /// Shows the panes' pages and syncs the engine: `immediately`, at the end of the input's turn (`nextTurn`: a page the
+  /// user switched to, with whatever else the same input changed — the focused pane, a split screen opening), or after
+  /// 100 ms (background changes, coalesced). The pages are read when it applies: rapid switching shows the last one asked
+  /// for. Switches less than 100 ms apart (a held j, a burst of clicks) are debounced as before: the pages passed on the
+  /// way aren't shown, so they aren't loaded either.
+  ///
+  /// `nextTurn` applies first thing in the run-loop pass that follows the input (`applyBeforeCommit`): before the
+  /// window's layout and its Core Animation commit, so the new page is in the same frame as the sidebar's highlight.
+  /// It waited for that commit before (a main-actor task runs once the pass has committed and the
+  /// main queue is served), and the page came a frame later. `DEW_PAGE_SWITCH_NEXT_TURN=1` brings that back.
   func refreshDisplayedTabs(immediately: Bool = false, nextTurn: Bool = false, engineAfterCommit: Bool = false) {
     noteActiveTabChange()
     // A swipe chain holds the panes: nothing is shown, created or focused until it settles (`releasePresentation`).
@@ -431,6 +438,13 @@ final class AppState {
     }
     if nextTurn {
       nextTurnRefreshPending = true
+      nextTurnRefreshGeneration &+= 1
+      // A workspace switch showed its pages at once (`didSwitchWorkspace`), and its turn hides the pages left behind
+      // after the commit: its own follow-up refresh stays after that commit, as before (no work added to its frame).
+      if !Self.pageSwitchNextTurn, !switchFinishPending {
+        applyBeforeCommit(generation: nextTurnRefreshGeneration, apply)
+        return
+      }
       displayDebounce = Task { @MainActor [weak self] in
         guard !Task.isCancelled, let self else { return }
         self.nextTurnRefreshPending = false
@@ -442,6 +456,36 @@ final class AppState {
       do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
       apply()
     }
+  }
+
+  /// `DEW_PAGE_SWITCH_NEXT_TURN=1` (read once): a page switched to (j/k, a row click) shows after the window's commit of
+  /// the switch's pass, from a main-actor task, as before (for perf comparison). Also on with
+  /// `DEW_SWITCH_SYNC_SAME_TURN=1` or `DEW_SIDE_PAGE_DEBOUNCE=1`: a switch turned off turns off the later ones of its
+  /// lane.
+  static let pageSwitchNextTurn = ProcessInfo.processInfo.environment["DEW_PAGE_SWITCH_NEXT_TURN"] == "1" || switchSyncSameTurn
+
+  /// Run-loop order of `applyBeforeCommit`'s observer: ahead of the window's layout and Core Animation's commit
+  /// (2,000,000), on the same activities.
+  static let pageSwitchApplyOrder: CFIndex = 0
+
+  /// Runs a next-turn refresh at the start of the next `beforeWaiting` / `exit` of the main run loop. Asked from an input
+  /// (an event handled outside the run loop) that is this pass's: the pages are shown, attached and synced with the
+  /// engine before the window lays out and commits, in one frame with the rest of the input's changes. Asked from inside
+  /// a run-loop callout (a SwiftUI update), the observer is added too late for that pass: the loop is woken, and it runs
+  /// first thing in the next one (as the task did). The refresh is dropped if another was asked for or a cancel came
+  /// since (`nextTurnRefreshPending`, the generation).
+  private func applyBeforeCommit(generation: Int, _ apply: @escaping @MainActor () -> Void) {
+    SwitchCost.count("refresh.inPass")
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    let observer = CFRunLoopObserverCreateWithHandler(nil, activities, false, Self.pageSwitchApplyOrder) { [weak self] _, _ in
+      MainActor.assumeIsolated {
+        guard let self, self.nextTurnRefreshPending, self.nextTurnRefreshGeneration == generation else { return }
+        self.nextTurnRefreshPending = false
+        apply()
+      }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    CFRunLoopWakeUp(CFRunLoopGetMain())
   }
 
   /// `DEW_SIDE_PAGE_DEBOUNCE=1` (read once): the side pane's refreshes wait the 100 ms debounce as before (perf
