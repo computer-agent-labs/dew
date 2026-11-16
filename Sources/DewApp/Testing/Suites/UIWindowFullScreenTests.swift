@@ -614,7 +614,15 @@ extension UISuites {
       let titleBar = [window.standardWindowButton(.closeButton), window.standardWindowButton(.miniaturizeButton), window.titleBarZoomButton]
       ctx.expect(titleBar.allSatisfy { $0?.isHidden == true }, "\(name): the title bar's stoplights are hidden")
       ctx.expect(window.standardWindowButton(.zoomButton)?.isHidden == false, "\(name): the fig light's button isn't")
-      ctx.capture(window, "\(name)-fig-light-only")
+      // Its pictures are only saved, never checked, and wait for `DEW_E2E_SCREEN_CAPTURE=1` like the other window-server
+      // captures: where the app holds Screen Recording (macOS 27), even a capture of our own window raises the "bypass
+      // the private window picker" prompt, which only a person can answer, and seals the run INVALID (test Macs, 16 Nov).
+      let captures = ProcessInfo.processInfo.environment["DEW_E2E_SCREEN_CAPTURE"] == "1"
+      if captures {
+        ctx.capture(window, "\(name)-fig-light-only")
+      } else {
+        ctx.log("\(name): no captures (DEW_E2E_SCREEN_CAPTURE=1 turns them on)")
+      }
       let fig = try ctx.unwrap(window.standardWindowButton(.zoomButton), "\(name): the fig light's button")
       let light = fig.convert(fig.bounds, to: nil)
       let centre = NSPoint(x: light.midX, y: light.midY)
@@ -638,14 +646,16 @@ extension UISuites {
       let screen = try ctx.unwrap(window.screen, "\(name): the window's screen")
       await E2EInput.hover(to: window.convertPoint(fromScreen: NSPoint(x: screen.frame.midX, y: screen.frame.maxY - 1)), in: window)
       await ctx.sleep(1.5)
-      // Own-window captures only (`WindowServerCapture.windowImage`): a whole-screen shot raises macOS 27's Screen
-      // Recording "bypass the private window picker" prompt, which only a person can answer, and seals the run INVALID.
-      // In full screen the window covers the screen; the title bar macOS reveals there is a window of ours of its own.
-      ctx.capture(window, "\(name)-full-screen")
-      if let titleBarWindow = zoom.window, titleBarWindow !== window {
-        ctx.capture(titleBarWindow, "\(name)-full-screen-title-bar")
-      } else {
-        ctx.log("\(name): the title bar is in the window itself, captured with it")
+      // Own-window captures only (`WindowServerCapture.windowImage`), and only with `captures`: a whole-screen shot always
+      // raises the prompt above. In full screen the window covers the screen; the title bar macOS reveals there is a
+      // window of ours of its own.
+      if captures {
+        ctx.capture(window, "\(name)-full-screen")
+        if let titleBarWindow = zoom.window, titleBarWindow !== window {
+          ctx.capture(titleBarWindow, "\(name)-full-screen-title-bar")
+        } else {
+          ctx.log("\(name): the title bar is in the window itself, captured with it")
+        }
       }
       await E2EInput.hover(to: NSPoint(x: content.bounds.midX, y: content.bounds.midY), in: window)
     }
