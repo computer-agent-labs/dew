@@ -443,24 +443,38 @@ extension UISuites {
         await ctx.sleep(0.4)
         // Measured once the rows are still: the first page of a workspace brings the line in above New Page, then the
         // folder's row comes in, and while its page slides down under it the page's favicon is within the 6 pt.
-        var real = CGSize.zero, whole = CGSize.zero
-        for attempt in 0..<12 {
-          if attempt > 0 { await ctx.sleep(0.15) }
+        // The window as AppKit draws it, in-process: the row is native, so no window server is needed (no grant, no
+        // macOS prompt). A run with DEW_E2E_SCREEN_CAPTURE=1 also checks the window server's picture holds the same ink.
+        @MainActor func ink(_ image: CGImage) throws -> (real: CGSize?, whole: CGSize) {
           let box = try ctx.unwrap(E2EViewFrames.frame("folderRow.icon.\(folder.id.uuidString)", in: w), "the folder's icon")
-          let image = try ctx.unwrap(E2ECapture.windowImage(w), "a capture of the window")
           let scale = CGFloat(image.width) / w.frame.width
           // Top-left window points, 6 pt of room around the 17 pt box (more than the line's overflow).
           let area = CGRect(x: box.minX - 6, y: w.frame.height - box.maxY - 6, width: box.width + 12, height: box.height + 12)
           let background = try ctx.unwrap(E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: area.minX + 1, y: area.minY + 1), scale: scale),
                                            "the row's background")
-          real = try ctx.unwrap(Self.inkSize(image, area: area, scale: scale, background: background), "\(emoji)'s ink on screen")
-          whole = try ctx.unwrap(Self.wholeEmojiInkSize(emoji, size: Metrics.faviconSize + 1, background: background),
-                                 "\(emoji)'s ink drawn with room")
-          if abs(real.width - whole.width) <= 1 && abs(real.height - whole.height) <= 1 { break }
+          let whole = try ctx.unwrap(Self.wholeEmojiInkSize(emoji, size: Metrics.faviconSize + 1, background: background),
+                                     "\(emoji)'s ink drawn with room")
+          return (Self.inkSize(image, area: area, scale: scale, background: background), whole)
         }
-        ctx.capture(w, "folder-emoji-icon-\(emoji)")
-        ctx.expect(abs(real.width - whole.width) <= 1 && abs(real.height - whole.height) <= 1, "\(emoji) on screen as big as drawn whole",
-                   "on screen \(real), whole \(whole)")
+        func same(_ a: CGSize, _ b: CGSize) -> Bool { abs(a.width - b.width) <= 1 && abs(a.height - b.height) <= 1 }
+        var real: CGSize?, whole = CGSize.zero
+        for attempt in 0..<12 {
+          if attempt > 0 { await ctx.sleep(0.15) }
+          (real, whole) = try ink(try ctx.unwrap(E2ECapture.drawnWindowImage(w), "the window drawn in-process"))
+          if let real, same(real, whole) { break }
+        }
+        ctx.capture(w, "folder-emoji-icon-\(emoji)", drawn: true)
+        // No ink at all: the in-process picture doesn't hold the row (drawn outside AppKit: glass, a hosted layer), so it
+        // can't tell; not a verdict on the icon.
+        guard let real else {
+          try ctx.envBlocked("\(emoji): the folder's row isn't in the window drawn in-process; DEW_E2E_SCREEN_CAPTURE=1 measures it from the window server")
+        }
+        ctx.expect(same(real, whole), "\(emoji) on screen as big as drawn whole", "on screen \(real), whole \(whole)")
+        if E2ECapture.screenCaptureRequested, let image = E2ECapture.windowImage(w) {
+          let server = try ink(image)
+          ctx.expect(server.real.map { same($0, real) } ?? false, "\(emoji): the window server's picture has the same ink as the in-process one",
+                     "window server \(server.real.map { "\($0)" } ?? "no ink"), in-process \(real)")
+        }
       }
     }
 
@@ -505,9 +519,9 @@ extension UISuites {
       }
       ctx.expectEqual(FolderDropIn.shownCount(FolderLayout.pages(in: folder).count, of: folder.id, app), 3, "then 3")
       try await ctx.waitUntil("the preview swallowed and gone", timeout: 1) { !previewShown() }
-      await burst?.finish(ctx, name: "folders-drop-in-frame")
+      if let burst { await burst.finish(ctx, name: "folders-drop-in-frame") } else { ctx.log("folders-drop-in-frame: \(E2EFrameBurst.skipReason)") }
       // Once it's all over: a capture holds the main thread for a few hundred ms.
-      ctx.capture(w, "folders-drop-in")
+      ctx.capture(w, "folders-drop-in", drawn: true)
       await ctx.afterDrop(d, r, "onto a closed folder", persisted: true)
 
       // 2. Animations off: it goes in, nothing plays, the preview goes at once.
@@ -869,7 +883,10 @@ extension E2EContext {
 }
 
 /// E2E only: frames of a screen region, captured off the main thread at up to 60 a second for `seconds` (the drop-in's
-/// clip). Nothing in background mode (the user's desktop is on screen there) or a private run without captures.
+/// clip). Nothing in background mode (the user's desktop is on screen there), a private run without captures, or unless
+/// the run asks for screen captures (`E2ECapture.screenCaptureAllowed`): a region of the screen with no window id takes in
+/// other apps' windows, and on macOS 27 with the Screen Recording grant that asks a person to let Dew "bypass the system
+/// private window picker" (without the grant, the Screen Recording request), a window that takes the keyboard.
 final class E2EFrameBurst: @unchecked Sendable {
   private let lock = NSLock()
   private var frames: [(at: Double, image: CGImage)] = []
@@ -878,9 +895,17 @@ final class E2EFrameBurst: @unchecked Sendable {
   /// When the first frame was asked for (`CACurrentMediaTime`).
   private(set) var startedAt = 0.0
 
+  /// Why `start` gives no burst (for the log).
+  @MainActor
+  static var skipReason: String {
+    if E2EBackground.enabled { return "no frames in background mode" }
+    if E2EPrivacy.enabled && !E2EPrivacy.keepsCaptures { return "no frames (private run)" }
+    return "no frames: " + (E2ECapture.screenCaptureSkipReason ?? "no capture")
+  }
+
   @MainActor
   static func start(rect: NSRect, seconds: Double) -> E2EFrameBurst? {
-    guard !E2EBackground.enabled, !E2EPrivacy.enabled || E2EPrivacy.keepsCaptures, let fn = E2ECapture.createImage,
+    guard !E2EBackground.enabled, !E2EPrivacy.enabled || E2EPrivacy.keepsCaptures, E2ECapture.screenCaptureAllowed, let fn = E2ECapture.createImage,
           let primary = NSScreen.screens.first else { return nil }
     // Window-server coordinates: top-left origin on the primary screen.
     let flipped = CGRect(x: rect.minX, y: primary.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
