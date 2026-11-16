@@ -189,6 +189,9 @@ public enum DewEngineBootstrap {
   /// Launch marks (DEW_LAUNCH_MARKS=1): pump turns since the process started and the request contexts made (`+[DewEngineCore launchStats]`).
   @MainActor public static func launchStats() -> [String: Any] { DewEngineCore.launchStats() }
 
+  /// Tests: CEF's own --disable-features as CEF wrote it, before Dew merged its list in.
+  @MainActor public static var cefOwnDisabledFeatures: String { DewEngineCore.cefOwnDisabledFeatures() }
+
   /// Message pump statistics (cumulative; see `-[DewEngineCore pumpStats]`) for perf runs. `recentMaxMs` covers the time since
   /// the previous read, so one reader at a time.
   @MainActor public static func pumpStats(_ engine: any BrowserEngine) -> [String: Any] {

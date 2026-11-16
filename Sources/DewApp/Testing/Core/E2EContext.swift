@@ -113,7 +113,7 @@ final class E2EContext {
       log("capture \(name) suppressed (private run)")
       return nil
     }
-    guard E2ECapture.screenCaptureGranted else { log("capture \(name) skipped: no Screen Recording grant"); return nil }
+    if let why = E2ECapture.screenCaptureSkipReason { log("capture \(name) skipped: \(why)"); return nil }
     guard let image = E2ECapture.screenImage(screen) else { log("capture \(name): no image"); return nil }
     if let png = E2ECapture.pngData(image) { attach(png, name: E2EContext.slug(name) + ".png", allowedWhenPrivate: E2EPrivacy.keepsCaptures) }
     return image
