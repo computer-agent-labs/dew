@@ -202,7 +202,8 @@ final class GuidePlayer {
     let found = id.flatMap(locate)
     if let found {
       missingSince = nil
-      card.missing = false
+      // The card is observed: write only a change, or its view runs again on every 0.15 s tick.
+      if card.missing { card.missing = false }
       pointedAt = (found.id, found.screen)
       // The card first: the arrow starts from where it is now.
       layoutCard(near: found.screen)
@@ -211,7 +212,8 @@ final class GuidePlayer {
       pointedAt = nil
       markWindow?.orderOut(nil)
       if missingSince == nil { missingSince = Date() }
-      card.missing = Date().timeIntervalSince(missingSince ?? Date()) > 1.2
+      let missing = Date().timeIntervalSince(missingSince ?? Date()) > 1.2
+      if card.missing != missing { card.missing = missing }
       layoutCard(near: nil)
     }
   }
