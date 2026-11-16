@@ -55,7 +55,7 @@ struct WorkspaceActionsRow: View {
     .frame(height: Self.height)
     .dewToolTipLane()
     // (The hairline's own 22 pt, without the row's room above and below.)
-    .e2eFrame("sidebar.workspaceActions")
+    .uiAnchor("sidebar.workspaceActions")
     .padding(.top, atTop ? 0 : Self.roomBelow)
     .padding(.bottom, Self.roomBelow)
     .accessibilityElement(children: .contain)
@@ -291,7 +291,7 @@ struct TidyBroomButton: View {
         ? "Proposes which pages are done, which go in a folder or another workspace, and which start a new one. You pick, and can undo it."
         : "Puts this workspace's related pages together, and a big group in a folder. You can undo it.")
       .accessibilityIdentifier("sidebar.tidy")
-      .e2eFrame("sidebar.tidy")
+      .uiAnchor("sidebar.tidy")
     }
   }
 
@@ -360,7 +360,7 @@ struct ClearWorkspaceButton: View {
     .accessibilityHint(app.preferences.lockedSectionEnabled ? "Closes this workspace's unlocked pages. Locked pages, above the line, stay."
                                                             : "Closes this workspace's unlocked pages.")
     .accessibilityIdentifier("sidebar.cleanUp")
-    .e2eFrame("sidebar.cleanUp")
+    .uiAnchor("sidebar.cleanUp")
   }
 
   private var underRow: Bool { app.workspaceRow.coversActionsRow }

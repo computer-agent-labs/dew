@@ -200,12 +200,15 @@ public struct KnownAgent: Sendable {
   /// An app that runs other programs for its agent (the Claude app's MCP servers, a shell in Cursor's terminal): what it
   /// started is the session, as for any app. Otherwise the agent's own process is.
   var runsOthers = false
+  /// What it's called when found by its app, when that isn't `name`: the Codex app is ChatGPT since OpenAI folded ChatGPT
+  /// into it (2026-07-09; its bundle id stayed `com.openai.codex`), while the `codex` command is still Codex.
+  var appName: String?
 
   public static let all: [KnownAgent] = [
     KnownAgent(key: "claude-code", name: "Claude Code", executables: ["claude"], markers: ["@anthropic-ai/claude-code", "/claude/versions/"],
                bundleIdentifiers: ["com.anthropic.claude-code"]),
     KnownAgent(key: "codex", name: "Codex", executables: ["codex"], markers: ["@openai/codex"], bundleIdentifiers: ["com.openai.codex"],
-               runsOthers: true),
+               runsOthers: true, appName: "ChatGPT"),
     KnownAgent(key: "gemini-cli", name: "Gemini CLI", executables: ["gemini"], markers: ["@google/gemini-cli"]),
     KnownAgent(key: "cursor", name: "Cursor", executables: ["cursor-agent"], bundleIdentifiers: ["com.todesktop.230313mzl4w4u92"],
                runsOthers: true),
@@ -223,8 +226,12 @@ public struct KnownAgent: Sendable {
     KnownAgent(key: "openclaw", name: "OpenClaw", executables: ["openclaw"], markers: ["openclaw"]),
     KnownAgent(key: "hermes-agent", name: "Hermes Agent", executables: ["hermes"], markers: ["hermes-agent"]),
     KnownAgent(key: "claude", name: "Claude", bundleIdentifiers: ["com.anthropic.claudefordesktop"], runsOthers: true),
-    KnownAgent(key: "chatgpt", name: "ChatGPT", bundleIdentifiers: ["com.openai.chat"], runsOthers: true),
-    KnownAgent(key: "windsurf", name: "Windsurf", bundleIdentifiers: ["com.exafunction.windsurf"], runsOthers: true),
+    // The ChatGPT app from before OpenAI's new one (the Codex app, above) is ChatGPT Classic since 2026-07-09
+    // (help.openai.com, "Moving to the new ChatGPT desktop app"); both can be installed.
+    KnownAgent(key: "chatgpt", name: "ChatGPT Classic", bundleIdentifiers: ["com.openai.chat"], runsOthers: true),
+    // Windsurf is Devin now (the name in its official download's Info.plist, 3.12.59, 2026-11); the key stays, so
+    // answers given to it as Windsurf hold.
+    KnownAgent(key: "windsurf", name: "Devin", bundleIdentifiers: ["com.exafunction.windsurf"], runsOthers: true),
     KnownAgent(key: "kiro", name: "Kiro", bundleIdentifiers: ["dev.kiro.desktop"], runsOthers: true),
   ]
 
@@ -265,6 +272,18 @@ public struct KnownAgent: Sendable {
   /// name, it's `key` alone: an npm install runs as `node`, with nothing signed to check.
   func key(signer: CodeSigner) -> String {
     signer.team.map { key + "@" + $0 } ?? key
+  }
+
+  /// What it's called when found by its app (`appName`), else by its program.
+  var nameByApp: String { appName ?? name }
+
+  /// What the answers under an agent's key are listed as now: a known agent's current name, so a rename (Windsurf's to
+  /// Devin) reaches answers given before it. Nil for any other key (an app's, a program's).
+  static func name(forKey key: String) -> String? {
+    if let agent = all.first(where: { $0.key == key }) { return agent.name }
+    guard let at = key.firstIndex(of: "@"), let agent = all.first(where: { $0.key == key[..<at] }), !agent.bundleIdentifiers.isEmpty
+    else { return nil }
+    return agent.nameByApp
   }
 
   /// Agents only ever found by their app (the Claude app, ChatGPT): their keys always carry a team now, so an answer under
@@ -361,7 +380,7 @@ extension AgentIdentity {
       guard let agent = byApp ?? KnownAgent.all.first(where: { $0.matchesByName(process) }) else { continue }
       let runsOthers = byApp?.runsOthers == true
       let sessionProcess = runsOthers ? process.app.map { session(below: $0, from: index, in: chain) } ?? process : process
-      return AgentIdentity(name: agent.name, key: signer.map(agent.key(signer:)) ?? agent.key, kind: .agent,
+      return AgentIdentity(name: byApp?.nameByApp ?? agent.name, key: signer.map(agent.key(signer:)) ?? agent.key, kind: .agent,
                            session: sessionProcess.sessionValue,
                            sessionKind: runsOthers && sessionProcess.pid != process.pid ? .started : .own,
                            bundleIdentifier: process.app?.identifier, signer: signer ?? signerOf(process))
@@ -372,7 +391,10 @@ extension AgentIdentity {
       // shell). Never the Shortcuts app above it, were it there: that would outlast the run.
       let sessionProcess = app.isRunner && index == 0 ? chain[index] : session(below: app, from: index, in: chain)
       let signer = runSigner(from: index).signer
-      var identity = AgentIdentity(name: app.name, key: appKey(app, signer: signer), kind: .app,
+      // Its name as the person reads it: any app names itself, with whatever characters it likes.
+      let name = [app.name, ((app.path as NSString).lastPathComponent as NSString).deletingPathExtension].lazy
+        .map(shown(name:)).first { !$0.isEmpty } ?? "an unknown app"
+      var identity = AgentIdentity(name: name, key: appKey(app, signer: signer), kind: .app,
                                    session: sessionProcess.sessionValue, sessionKind: index > 0 ? .started : .own,
                                    bundleIdentifier: app.identifier, signer: signer)
       identity.sessionIsShortcutRun = app.isRunner
@@ -450,12 +472,30 @@ extension AgentIdentity {
   }
 
   /// A path as the person reads it: the home folder as `~`, and anything that could hide or reorder what it says
-  /// (newlines, control and direction characters, zero-width ones) shown as "?", since any app can choose its path.
+  /// (`isHidden`, and the blank Braille pattern) shown as "?", since any app can choose its path.
   public static func shown(path: String) -> String {
     let path = (path as NSString).abbreviatingWithTildeInPath
-    let hidden: Set<Unicode.GeneralCategory> = [.control, .format, .lineSeparator, .paragraphSeparator]
-    return String(String.UnicodeScalarView(path.unicodeScalars.map { hidden.contains($0.properties.generalCategory) ? "?" : $0 }))
+    return String(String.UnicodeScalarView(path.unicodeScalars.map { isHidden($0) || $0 == blank ? "?" : $0 }))
   }
+
+  /// A name from a signature (a developer's certificate) as the person reads it: what `shown(path:)` hides is left out,
+  /// the blank Braille pattern is a space, runs of spaces are one, and it's trimmed. A free Apple Development
+  /// certificate carries any name its owner types.
+  public static func shown(name: String) -> String {
+    let visible = String(String.UnicodeScalarView(name.unicodeScalars.compactMap { isHidden($0) ? nil : $0 == blank ? " " : $0 }))
+    return visible.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+  }
+
+  /// A character that could hide or reorder what a path or name says: newlines, control and direction characters, and
+  /// everything Unicode says draws nothing (zero-width ones, variation selectors, the combining grapheme joiner, Hangul
+  /// fillers).
+  static func isHidden(_ scalar: Unicode.Scalar) -> Bool {
+    scalar.properties.isDefaultIgnorableCodePoint
+      || [.control, .format, .lineSeparator, .paragraphSeparator].contains(scalar.properties.generalCategory)
+  }
+
+  /// U+2800, a Braille pattern with no dots: a letter to Unicode, a space to the eye.
+  static let blank: Unicode.Scalar = "\u{2800}"
 
   /// A shell, or the `login` a terminal starts each tab's shell with.
   static func isShell(_ process: ProcessRecord) -> Bool {

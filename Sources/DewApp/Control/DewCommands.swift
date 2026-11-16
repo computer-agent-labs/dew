@@ -181,7 +181,11 @@ final class DewCommands {
   var refBook = DewRefBook()
   /// The page call giving out refs now (`givingRefs`), which the next waits for.
   var refsBeingGiven: Task<Void, Never>?
-  var lastSnapshots: [UUID: DewSnapshot] = [:]
+  /// Each page's last snapshot, per agent and run (`--diff`'s baseline: what that agent saw, not another's later look).
+  var lastSnapshots: [String: DewSnapshot] = [:]
+  /// Per agent and per run (each Dew Agent chat is a run of its own, `AgentIdentity.dewAgent(chat:)`): one chat's look doesn't
+  /// move another's baseline.
+  static func snapshotKey(_ page: UUID) -> String { page.uuidString + "|" + (caller?.key ?? "") + "|" + (caller?.run ?? "") }
   /// Pages whose engine didn't answer for their frames in time: until when `snapshot` doesn't ask it again, for which
   /// document (a navigation asks again).
   var engineFramesQuietUntil: [UUID: (until: Date, document: String)] = [:]
@@ -593,7 +597,7 @@ extension DewCommands {
     Command(name: "skill", usage: "skill [print | install [claude | codex]… [--project] [--force] | agents-md]",
             summary: "The skill that teaches Claude Code and Codex to use dew: prints it, installs it (~/.claude/skills, ~/.agents/skills; the project's with --project), or prints lines for an AGENTS.md.") { dew, args in try dew.skill(args) },
     Command(name: "connect", usage: "connect [<agent>…] [--project] [--dry-run] [--yes] [--replace]",
-            summary: "Connects your AI agents to Dew: puts dew on the PATH and links Dew's skill into ~/.claude/skills (Claude Code) and ~/.agents/skills (the others read it). Shows the plan first. Agents: claude-code, codex, cursor, gemini, opencode, windsurf, vscode; the ones on this Mac by default.") { dew, args in try await dew.connect(args, remove: false) },
+            summary: "Connects your AI agents to Dew: puts dew on the PATH and links Dew's skill into ~/.claude/skills (Claude Code) and ~/.agents/skills (the others read it). Shows the plan first. Agents: claude-code, codex, cursor, gemini, opencode, devin (or windsurf), vscode; the ones on this Mac by default.") { dew, args in try await dew.connect(args, remove: false) },
     Command(name: "disconnect", usage: "disconnect [<agent>…] [--project] [--dry-run] [--yes]",
             summary: "Takes out what dew connect added: Dew's skill links, nothing else.") { dew, args in try await dew.connect(args, remove: true) },
     // Page content and input (DewCommands+Page.swift)
@@ -613,7 +617,7 @@ extension DewCommands {
             summary: "The links, buttons and fields on screen in a page, with the refs dew snapshot gives them, for click / type (@3).") { dew, args in try await dew.elements(args) },
     Command(name: "click", usage: "click <@n | css | text=… | x,y> [--tab <page>] [--right] [--double] [--wait] [--settled] [--timeout s]",
             summary: "Clicks in a page: a ref from `dew snapshot` (refused if stale or covered), a CSS selector, a text, or a point (CSS pixels). --wait: and waits for the page it leads to; --settled: until the page is quiet.") { dew, args in try await dew.click(args) },
-    Command(name: "select", usage: "select <@n | css | text=… | x,y> <option> [--tab <page>] [--wait] [--timeout s]",
+    Command(name: "select", usage: "select <@n | css | text=… | x,y> <option> [--tab <page>] [--wait] [--settled] [--timeout s]",
             summary: "Picks an option of a drop-down list (<select>) by its text or value, as dew snapshot lists them on the list's line; the page sees input and change, as when a person picks it.") { dew, args in try await dew.select(args) },
     Command(name: "type", usage: "type <text> [--into <@n | css>] [--tab <page>] [--submit] [--wait] [--settled] [--timeout s]",
             summary: "Types text into a page's focused field (or the one given); --submit presses Return after. --wait: and waits for the page it leads to; --settled: until the page is quiet.") { dew, args in try await dew.type(args) },

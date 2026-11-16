@@ -185,9 +185,19 @@ public final class LazySearchModel {
     }
   }
 
+  /// The row whose credit its ⓘ has opened (an answer's rates, cited), by id; closed again when the text changes.
+  public private(set) var openCredit: String?
+
+  /// The ⓘ on a row with a credit: opens it under the row, or closes it. The bar stays open, and nothing is chosen.
+  public func toggleCredit(_ option: LazySearchOption) {
+    guard option.credit != nil else { return }
+    openCredit = openCredit == option.id ? nil : option.id
+  }
+
   private func setSearchText(_ newValue: String) {
     guard newValue != text else { return }
     text = newValue
+    if openCredit != nil { openCredit = nil }
     textNotTypedByPerson = AgentInput.isActive
     if maxHistoryOptions != Self.historyPageSize { maxHistoryOptions = Self.historyPageSize }
     highlightedIndex = 0
@@ -502,7 +512,7 @@ public final class LazySearchModel {
     let now = env.now()
     let minute = Int(now.timeIntervalSince1970 / 60)
     if let cached = localAnswerCache, cached.text == text, cached.minute == minute { return cached.value }
-    let value = filterValue == nil && omniboxExtension == nil ? LazySearchLocalAnswer.answer(for: text, now: now) : nil
+    let value = filterValue == nil && omniboxExtension == nil ? LazySearchLocalAnswer.answer(for: text, now: now, rates: snapshot.currencyRates) : nil
     localAnswerCache = (text, minute, value)
     if value?.kind == .time { scheduleAnswerRefresh(after: 60 - now.timeIntervalSince1970.truncatingRemainder(dividingBy: 60)) }
     return value
