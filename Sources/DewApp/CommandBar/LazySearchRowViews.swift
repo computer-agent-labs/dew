@@ -239,20 +239,76 @@ extension LazySearchPassageRow: Equatable {
 /// An answer worked out on the Mac, as Spotlight and Raycast show a sum: 52 pt,
 /// its kind's glyph, what it answers small and muted, then the answer large and bold at the end, before Copy.
 struct LazySearchAnswerRow: View {
+  @Environment(Palette.self) private var palette: Palette?
   let option: LazySearchOption
   let highlighted: Bool
   let actionText: String
   var wantsAccent = false
+  /// Its credit (`option.credit`) is open under it (`LazySearchModel.openCredit`).
+  var creditOpen = false
+  /// The ⓘ: opens or closes the credit (`LazySearchModel.toggleCredit`).
+  var toggleCredit: () -> Void = {}
+  /// A click on the line chooses the row (Copy); the credit under it keeps its clicks for its link.
+  var choose: () -> Void = {}
 
   var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      line
+        .padding(.horizontal, 16)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: choose)
+      if creditOpen, let credit = option.credit {
+        // The credit as the source asks: names and days, and a licence's link where it asks for one (OGL's), in Dew's
+        // accent so it reads as a link.
+        let text = LazySearchLocalAnswer.creditText(credit, links: option.creditLinks)
+        Text(text)
+          .font(.system(size: 12))
+          .foregroundColor(.secondary)
+          .tint(CommandTheme(palette).accent)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.leading, 48)
+          .padding(.trailing, 16)
+          .padding(.bottom, 10)
+          // VoiceOver already reads the credit with the row (`spoken`): the open credit only for a link to reach.
+          .accessibilityHidden(!text.runs.contains { $0.link != nil })
+          .e2eFrame("lazySearch.answer.credit")
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background {
+      if highlighted { LazySearchHighlight(tint: nil) }
+    }
+    .padding(.horizontal, 8)
+    .e2eFrame("lazySearch.answer")
+  }
+
+  private var line: some View {
     HStack(spacing: 12) {
       CommandRowIcon(icon: option.icon, color: nil, wantsAccent: wantsAccent)
-      Text(verbatim: option.subtitle ?? "")
-        .lineLimit(1)
-        .truncationMode(.tail)
-        .font(.system(size: 13))
-        .foregroundColor(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
+      HStack(spacing: 6) {
+        Text(verbatim: option.subtitle ?? "")
+          .lineLimit(1)
+          .truncationMode(.tail)
+          .font(.system(size: 13))
+          .foregroundColor(.secondary)
+        if option.credit != nil {
+          // Quiet, beside what was asked, clear of the result: where the rates are from. Its own click: the row isn't
+          // chosen and the bar stays.
+          Button(action: toggleCredit) {
+            Image(systemName: creditOpen ? "info.circle.fill" : "info.circle")
+              .font(.system(size: 12))
+              // 0.8 closed: at 0.6 it fell under 3:1 in dark and in the Magic theme.
+              .foregroundColor(.secondary.opacity(creditOpen ? 1 : 0.8))
+              .frame(width: 18, height: 18)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityHidden(true)
+          .e2eFrame("lazySearch.answer.creditButton")
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
       Text(verbatim: option.title)
         .lineLimit(1)
         .font(.system(size: 22, weight: .semibold).monospacedDigit())
@@ -271,18 +327,11 @@ struct LazySearchAnswerRow: View {
     }
     .padding(.vertical, 4)
     .frame(height: 52)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(.horizontal, 16)
-    .background {
-      if highlighted { LazySearchHighlight(tint: nil) }
-    }
-    .padding(.horizontal, 8)
-    .contentShape(Rectangle())
+    // VoiceOver says the row and its credit (`spoken`) as one button; the ⓘ is for the eye.
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel("\(option.title), \(option.subtitle ?? "")")
+    .accessibilityLabel(option.spoken ?? "\(option.title), \(option.subtitle ?? "")")
     .accessibilityAddTraits(.isButton)
     .accessibilityHint(option.action.verb)
-    .e2eFrame("lazySearch.answer")
   }
 }
 
@@ -290,7 +339,7 @@ extension LazySearchAnswerRow: Equatable {
   nonisolated static func == (lhs: LazySearchAnswerRow, rhs: LazySearchAnswerRow) -> Bool {
     MainActor.assumeIsolated {
       lhs.option == rhs.option && lhs.highlighted == rhs.highlighted && lhs.actionText == rhs.actionText
-        && lhs.wantsAccent == rhs.wantsAccent
+        && lhs.wantsAccent == rhs.wantsAccent && lhs.creditOpen == rhs.creditOpen
     }
   }
 }
