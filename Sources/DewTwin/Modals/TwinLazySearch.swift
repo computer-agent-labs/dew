@@ -2132,8 +2132,9 @@ extension TwinLazySearch {
         element.setAccessibilityLabel(link.words)
         element.setAccessibilityParent(self)
         let box = rects(link.range).reduce(CGRect.null) { $0.union($1) }
-        // In this (flipped) view's coordinates, as `TwinAccessibility.iconElement` gives its frame.
-        element.setAccessibilityFrameInParentSpace(box.isNull ? .zero : box)
+        // Parent space is measured from the parent's bottom edge, flipped or not (`TwinViewRectElement`'s note).
+        element.setAccessibilityFrameInParentSpace(box.isNull ? .zero
+                                                   : CGRect(x: box.minX, y: bounds.height - box.maxY, width: box.width, height: box.height))
         return element
       }
     }
