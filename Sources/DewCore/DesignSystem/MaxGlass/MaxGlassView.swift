@@ -87,8 +87,9 @@ private struct MaxGlassRepresentable: NSViewRepresentable {
 /// With Reduce Transparency on it draws no backdrop: the fills over it go opaque-looking on their own, as with the
 /// system's glass (`MaxGlassRecipe.reducedFill`).
 ///
-/// Like Apple's, it changes colour when its window stops being key (`MaxGlassKeyLook`): the filter chain is set again
-/// then, and only then (no per-frame cost).
+/// Like Apple's, it changes colour when its window stops being key (`MaxGlassKeyLook`; a child panel's glass follows its
+/// owner window): the filter chain is set again then, and only then (no per-frame cost). In a child panel (a tooltip, a
+/// page's hover card, a folder peek) it has Apple's thin edge line (`MaxGlassRim`), a static border.
 final class MaxGlassView: NSView {
   /// SwiftUI hands the outline over on every update (each frame of a sidebar slide, for every tile): lay out again only
   /// when the cut really changed, so a glass that just moves costs no layer work.
@@ -100,6 +101,10 @@ final class MaxGlassView: NSView {
   var dark = false { didSet { if dark != oldValue { applyRecipe() } } }
   /// The window's key look (`MaxGlassKeyLook`).
   private var keyLook = true { didSet { if keyLook != oldValue { applyRecipe() } } }
+  /// In a child panel: the edge line (`MaxGlassRim`), set in layout.
+  private var rimShown = false { didSet { if rimShown != oldValue { cutChanged = true; needsLayout = true } } }
+  /// A child panel's top-level window, watched for its key and main changes (nil in a main window: its own are watched).
+  private weak var watchedOwner: NSWindow?
   /// Parked off the window (`maxGlassParked`): the backdrop goes off half a second later, once any slide out has surely
   /// ended, and back on at once when it's unparked (the same update that starts the slide in).
   var parked = false {
@@ -136,6 +141,8 @@ final class MaxGlassView: NSView {
   /// Transparency, the solid stand-in for the whole glass.
   private let tone = CALayer()
   private var shapeMask: CAShapeLayer?
+  /// The rim along a free path (`MaxGlassOutline.path`, the folder peek's bubble and tip); a layer border otherwise.
+  private var rimStroke: CAShapeLayer?
   private var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
 
   override init(frame: NSRect) {
@@ -164,7 +171,27 @@ final class MaxGlassView: NSView {
 
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-  @objc private func keyStateChanged() { keyLook = MaxGlassKeyLook.of(window) }
+  @objc private func keyStateChanged() {
+    watchOwner()
+    keyLook = MaxGlassKeyLook.of(window)
+    rimShown = MaxGlassRim.applies(to: window)
+  }
+
+  /// Watches a child panel's owner for key and main changes; a no-op while it's the same one.
+  private func watchOwner() {
+    let top: NSWindow? = window.map { MaxGlassKeyLook.owner(of: $0) }
+    let owner: NSWindow? = top === window ? nil : top
+    guard owner !== watchedOwner else { return }
+    if let old = watchedOwner {
+      for name in MaxGlassKeyLook.windowNotifications { NotificationCenter.default.removeObserver(self, name: name, object: old) }
+    }
+    watchedOwner = owner
+    if let owner {
+      for name in MaxGlassKeyLook.windowNotifications {
+        NotificationCenter.default.addObserver(self, selector: #selector(keyStateChanged), name: name, object: owner)
+      }
+    }
+  }
 
   @objc private func colourSetChanged() { applyRecipe() }
 
@@ -181,7 +208,9 @@ final class MaxGlassView: NSView {
   override func viewWillMove(toWindow newWindow: NSWindow?) {
     super.viewWillMove(toWindow: newWindow)
     if let window {
-      for name in MaxGlassKeyLook.windowNotifications { NotificationCenter.default.removeObserver(self, name: name, object: window) }
+      for name in MaxGlassKeyLook.windowNotifications + MaxGlassKeyLook.orderNotifications {
+        NotificationCenter.default.removeObserver(self, name: name, object: window)
+      }
     }
   }
 
@@ -189,7 +218,7 @@ final class MaxGlassView: NSView {
     super.viewDidMoveToWindow()
     matchWindowOpacity()
     if let window {
-      for name in MaxGlassKeyLook.windowNotifications {
+      for name in MaxGlassKeyLook.windowNotifications + MaxGlassKeyLook.orderNotifications {
         NotificationCenter.default.addObserver(self, selector: #selector(keyStateChanged), name: name, object: window)
       }
     }
@@ -232,7 +261,31 @@ final class MaxGlassView: NSView {
       mask.path = shape.path(in: bounds).cgPath
       if shapeMask == nil { shapeMask = mask; root.mask = mask }
     }
+    layoutRim()
     updateEnabled(transaction: false)
+  }
+
+  /// The rim (`MaxGlassRim`) on the glass's edge pixel: the layer's border for a rounded cut, a stroke twice as wide on
+  /// a free path (the mask keeps its inner half); none outside a child panel.
+  private func layoutRim() {
+    let free: Bool
+    if case .path = outline { free = true } else { free = false }
+    let (white, alpha) = MaxGlassRim.colour(dark: dark)
+    let colour = CGColor(gray: white, alpha: alpha)
+    root.borderWidth = rimShown && !free ? MaxGlassRim.width : 0
+    root.borderColor = rimShown && !free ? colour : nil
+    if rimShown, free, let path = shapeMask?.path {
+      let stroke = rimStroke ?? CAShapeLayer()
+      stroke.frame = bounds
+      stroke.path = path
+      stroke.fillColor = nil
+      stroke.strokeColor = colour
+      stroke.lineWidth = 2 * MaxGlassRim.width
+      if rimStroke == nil { rimStroke = stroke; root.addSublayer(stroke) }
+    } else if let stroke = rimStroke {
+      stroke.removeFromSuperlayer()
+      rimStroke = nil
+    }
   }
 
   /// The backdrop on unless Reduce Transparency is on, the glass has no size or it's parked off the window.
