@@ -762,20 +762,21 @@ static BOOL SkipsKeySearch(NSView* view) {
   }
   return NO;
 }
-// Chromium's `_hasOpenMouseDown` (a drag started in this page keeps its events); nil when the ivar isn't there.
+// Chromium's `_hasOpenMouseDown` (a drag started in this page keeps its events); nil when there's no such BOOL ivar.
 static NSNumber* RWHVHasOpenMouseDown(NSView* rwhv) {
   Ivar iv = class_getInstanceVariable(rwhv.class, "_hasOpenMouseDown");
-  if (!iv) {
+  const char* type = iv ? ivar_getTypeEncoding(iv) : nullptr;
+  if (!type || (type[0] != 'c' && type[0] != 'B')) {
     return nil;
   }
   return @(*(BOOL*)((uint8_t*)(__bridge void*)rwhv + ivar_getOffset(iv)));
 }
 
 // What Chromium's -shouldIgnoreMouseEvent: asks the window's content view, asked of what's over it: Dew's layers beside
-// the content view in the frame view (the command modals, the toasts, Peek and the pages' questions). Asked of the
-// content view, a page under a layer was what the pointer was over: a click into Peek's page was dropped as one for the
-// page under it, and a page under the command bar's backdrop took the pointer's moves. Nil when nothing over the content
-// view takes the point (Chromium's own answer stands).
+// the content view in the frame view (the command modals, the toasts, Peek and the pages' questions; marked
+// `dew.layerOverContent`, so never AppKit's title bar over a page's top). Asked of the content view, a page under a layer
+// was what the pointer was over: a click into Peek's page was dropped as one for the page under it, and a page under
+// the command bar's backdrop took the pointer's moves. Nil when no layer takes the point (Chromium's own answer stands).
 static NSView* HitOverContentView(NSWindow* w, NSPoint pointInWindow) {
   NSView* content = w.contentView;
   NSView* frame = content.superview;
@@ -787,8 +788,13 @@ static NSView* HitOverContentView(NSWindow* w, NSPoint pointInWindow) {
   if (own == NSNotFound) {
     return nil;
   }
+  const NSPoint point = [frame convertPoint:pointInWindow fromView:nil];
   for (NSUInteger i = subviews.count; i > own + 1; --i) {
-    if (NSView* hit = [subviews[i - 1] hitTest:pointInWindow]) {   // the frame view has no superview: window coordinates
+    NSView* layer = subviews[i - 1];
+    if (![layer.identifier isEqualToString:@"dew.layerOverContent"]) {
+      continue;
+    }
+    if (NSView* hit = [layer hitTest:point]) {
       return hit;
     }
   }
