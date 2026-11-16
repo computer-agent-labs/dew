@@ -2996,6 +2996,31 @@ final class TabRuntimeTests: XCTestCase {
     XCTAssertTrue(priv.tabs.contains { $0.url?.host() == "ext.example" })
     XCTAssertFalse(ws.tabs.contains { $0.url?.host() == "ext.example" })
   }
+
+  // The quit (AppDelegate sets `quitting` unless DEW_QUIT_FOCUS_OLD=1): a page Chromium brings forward as it closes it
+  // (Picture in Picture's "back to tab", window.focus) doesn't switch the current workspace the session saves last.
+  func testWhileQuittingAPageAskingToComeForwardDoesNotSwitchTheWorkspace() throws {
+    let shown = openTab("https://shown.test/")
+    let other = Workspace(title: "A")
+    library.addToWorkspaces(other)
+    let page = actions.createTab(in: other, url: URL(string: "https://pip.test")!)!
+    runtime.ensureBrowser(for: page)
+    let handle = try XCTUnwrap(runtime.browser(for: page) as? MockBrowserHandle)
+    XCTAssertTrue(library.currentWorkspace === ws)
+
+    runtime.quitting = true
+    for reason in [ActivationReason.pictureInPictureReturn, .pageFocus] {
+      handle.delegate?.browser(handle, requestsActivation: reason)
+      XCTAssertTrue(library.currentWorkspace === ws, "\(reason) during the quit keeps the workspace")
+      XCTAssertTrue(ws.primaryTab === shown)
+    }
+
+    // Not quitting (as with DEW_QUIT_FOCUS_OLD=1): the same request goes to that page and its workspace.
+    runtime.quitting = false
+    handle.delegate?.browser(handle, requestsActivation: .pictureInPictureReturn)
+    XCTAssertTrue(library.currentWorkspace === other)
+    XCTAssertTrue(other.primaryTab === page)
+  }
 }
 
 private final class LiveStateChangeFlag: @unchecked Sendable { var value = false }

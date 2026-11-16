@@ -806,6 +806,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     QuitMarks.watchQuit()
     // A first-launch intro playing: from now on it takes no focus, and the windows it slid aside come back (below).
     IntroStage.quitting = true
+    // A page brought forward as Chromium closes it doesn't switch the workspace the session saves last
+    // (DEW_QUIT_FOCUS_OLD=1: it does, as before).
+    if ProcessInfo.processInfo.environment["DEW_QUIT_FOCUS_OLD"] != "1" { appState?.runtime.quitting = true }
     Self.quitLog.notice("quit: flushing session, shutting the engine down")
     // The windows open now come back at the next launch.
     services?.windows.prepareForQuit()
