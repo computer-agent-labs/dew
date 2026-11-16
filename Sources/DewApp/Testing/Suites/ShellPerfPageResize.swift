@@ -8,7 +8,8 @@ import DewCore
 /// once each way and compare). Per press:
 /// - main-thread CPU and wall time from the input to the end of the first run-loop pass where the main page's card has
 ///   moved and the page's content is at the page's size: the after-commit sync that sizes it (order 2,000,001) is
-///   counted in the default arm, as the in-layout resize is in the other;
+///   counted in the default arm, as the in-layout resize is in the other (that sync is asked for during the commit, so
+///   it may come in the next pass, whose other work is then counted too);
 /// - through the motion, the page resizes per frame: the shell's (`ShellPerfCounters.pageResizes`, the page's view) and
 ///   the engine's (the page's content, the view's only subview, as each commit leaves it);
 /// - run-loop passes where the content's size differed from its view's just after the commit (`stale`), and from its
@@ -150,7 +151,9 @@ extension ShellPerf {
     }
 
     // A live resize of the window: its corner dragged narrower, then back, staying above the small-window width (where
-    // the sidebar floats).
+    // the sidebar floats). The shell keeps the page larger than its card through a live resize (resized every few steps),
+    // so the card's first move comes with no page resize in either arm: for this case the stale and engine resize counts
+    // tell the arms apart, not the time to the first move.
     let frame = w.frame
     defer { w.setFrame(frame, display: true) }
     let narrower = min(320, frame.width - LayoutState.smallWindowWidthThreshold - 40)
@@ -176,10 +179,23 @@ extension ShellPerf {
       let m = mainCard.convert(mainCard.bounds, to: nil), s = sideCard.convert(sideCard.bounds, to: nil)
       return NSPoint(x: (m.maxX + s.minX) / 2, y: s.midY)
     }
+    // Down, 42 paced drag steps, up, with no pointer move (`trial` takes a move for someone else's hand), as
+    // `LagInput.dragCorner` does.
     @MainActor func dragDivider(by dx: CGFloat) async {
-      guard let handle = divider() else { return }
-      _ = await E2EInput.drag(from: handle, to: NSPoint(x: handle.x + dx, y: handle.y), in: w, duration: 0.35,
-                              holdBeforeMove: 0.05, holdAtEnd: 0.02)
+      guard let start = divider() else { return }
+      if let e = E2EInput.mouseEvent(.leftMouseDown, at: start, in: w) { E2EInput.dispatch(e) }
+      await E2EInput.settle(0.05)
+      let steps = 42
+      for f in 1...steps {
+        var t = Double(f) / Double(steps)
+        t = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2
+        let p = NSPoint(x: start.x + dx * CGFloat(t), y: start.y)
+        if let e = E2EInput.mouseEvent(.leftMouseDragged, at: p, in: w) { E2EInput.dispatch(e) }
+        await E2EInput.settle(1.0 / 120)
+      }
+      let end = NSPoint(x: start.x + dx, y: start.y)
+      if let e = E2EInput.mouseEvent(.leftMouseUp, at: end, in: w, pressure: 0) { E2EInput.dispatch(e) }
+      await E2EInput.settle(0.05)
     }
     @MainActor final class Width { var value: CGFloat = 0 }
     let dividerWidth = Width()   // the side panel's width before each pair
