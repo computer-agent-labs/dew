@@ -228,6 +228,7 @@ struct ModalBackdrop: View {
     }
     .contentShape(Rectangle())
     .onTapGesture(perform: tap)
+    // Pointer action: dialog-blur
     .onHover { hovering in
       hoverTask?.cancel()
       guard blur, peekEnabled else { return }
@@ -263,6 +264,14 @@ struct CommandModalContent: View {
     switch modal {
     case .lazySearch(let request):
       LazySearchView(model: system.lazySearchModel(modalID: modalID, request: request), sessionID: modalID)
+        // A link in the bar (a rates credit's licence) opens as a Dew page, as Dew Agent's links do, and the bar closes
+        // (not the default browser).
+        .barLinks { [env] url in
+          guard let app = env.context as? AppState, let web = DewAgentLinkPolicy.webURL(url) else { return .discarded }
+          env.modals.dismiss()
+          _ = app.actions.createTab(in: app.currentWorkspace, url: web, switchToTab: true, displayInSideView: false)
+          return .handled
+        }
 
     case .sensitiveOperation(let operation):
       ModalDialogView(title: operation.presentedTitle, icon: operation.presentedIcon, text: operation.message,
@@ -517,5 +526,12 @@ struct ModalStubView: View {
   var body: some View {
     ModalDialogView(title: title, icon: .symbol("hammer.fill"), text: "This screen isn't in this build.",
                     buttons: [ModalButton(title: "Got it!", style: .mainAction) { [env] in env?.modals.dismiss() }])
+  }
+}
+
+private extension View {
+  /// A link in the bar (a rates credit's licence) goes through `open` instead of the system URL handler.
+  func barLinks(_ open: @escaping @MainActor (URL) -> OpenURLAction.Result) -> some View {
+    environment(\.openURL, OpenURLAction { url in open(url) })
   }
 }

@@ -560,6 +560,8 @@ extension BrowserWindows: ActionEffects {
   func offerLinkRuleMove(to workspace: Workspace) { activeEffects.offerLinkRuleMove(to: workspace) }
   func setSplitScreen(open: Bool) { (closing?.effects ?? activeEffects).setSplitScreen(open: open) }
   func showSideHome() { (closing?.effects ?? activeEffects).showSideHome() }
+  var rightPanelShown: RightPanelShown? { (closing?.effects ?? activeEffects).rightPanelShown }
+  func restoreRightPanel(_ shown: RightPanelShown) { (closing?.effects ?? activeEffects).restoreRightPanel(shown) }
   func didActivate(_ tab: BrowserTab) { effects(for: tab).didActivate(tab) }
   func didSwitchWorkspace(from: Workspace?, to: Workspace) { activeEffects.didSwitchWorkspace(from: from, to: to) }
   func openMiniWindows(for tabs: [BrowserTab]) { activeEffects.openMiniWindows(for: tabs) }

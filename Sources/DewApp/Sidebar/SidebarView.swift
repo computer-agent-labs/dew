@@ -54,7 +54,7 @@ struct SidebarContainer: View {
     .nativeZoomButtonHost()
     // Not clipped: the docked column's applets reach 1 pt above it, and the panel's insets keep its rows off its corners.
     .frame(width: frame.width, height: frame.height, alignment: .top)
-    .e2eFrame("sidebar")
+    .uiAnchor("sidebar")
     .background {
       if panel != nil { FloatingSidebarBackground(cornerRadius: geometry.sidebarPanelCornerRadius) }
     }
@@ -178,6 +178,7 @@ struct SidebarView: View {
       // Its own view: the row opening or closing re-renders only it, not the sidebar.
       if row { WorkspaceRowPlacement(controller: app.workspaceRow) }
     }
+    // Pointer action: none — notes the pointer is over the sidebar
     .onHover { app.layout.hoveringLeftPanel = $0 }
     // The applets reach 1 pt above the frame (centred on the first workspace tile): the pointer on them is in the sidebar.
     .onGeometryChange(for: CGRect.self, of: { g in
@@ -264,6 +265,7 @@ struct TabColumnView: View {
       // into the column's margins (the rows stay on the column's edges), so a selected page's shadow isn't cut off.
       TabListTable(workspace: workspace)
         .padding(.horizontal, -TabListContainerView.bleed)
+        // Pointer action: sidebar-drop
         .onDrop(of: [.url, .fileURL], isTargeted: nil) { providers in
           for provider in providers {
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
@@ -377,10 +379,11 @@ struct AllWorkspacesButton: View {
     }
     .buttonStyle(BouncyButtonStyle.workspace)
     .dewPointerStyle(.link)
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .accessibilityLabel("All workspaces")
     .dewToolTip([DewToolTip("All workspaces", shortcut: app.keycaps(.showAllWorkspaces))], side: .trailing)
-    .e2eFrame("sidebar.allWorkspaces")
+    .uiAnchor("sidebar.allWorkspaces")
     .padding(compact ? 0 : 3)
   }
 }
@@ -406,6 +409,7 @@ struct WorkspaceTileButton: View {
                         number: number)
         .frame(width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)
         .contentShape(Rectangle())
+        // Pointer action: workspace-drag
         .gesture(DragGesture(minimumDistance: 10).onChanged { _ in
           guard !workspace.isSpecial else { return }
           app.dragController.beginWorkspaceDrag(workspace)
@@ -420,6 +424,7 @@ struct WorkspaceTileButton: View {
     // Inside the padding: the tip sits by the tile.
     .dewToolTip([tooltip], side: .trailing)
     .padding(3)
+    // Pointer action: workspace-menu
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
     .background(GeometryReader { g in
       Color.clear
@@ -466,6 +471,7 @@ struct NewWorkspaceButton: View {
     .accessibilityLabel(hasWorkspaces ? "New workspace" : "Create your first workspace")
     .dewToolTip([DewToolTip("\(hasWorkspaces ? "New" : "Create your first") workspace", shortcut: app.keycaps(.createWorkspace))],
                 side: .trailing)
+    .uiAnchor("sidebar.newWorkspace")
     .padding(3)
     .background(GeometryReader { g in
       Color.clear

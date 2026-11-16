@@ -400,6 +400,51 @@ final class AppletActionsTests: XCTestCase {
     XCTAssertTrue(applet.isApplet, "still pinned")
   }
 
+  /// ⌘T from an applet, then Esc: the applet is open again over the page it was over, not a page of the list.
+  func testAnUnusedNewPageGoesBackToTheAppletItWasOpenedFrom() {
+    tab("a"); let b = tab("b")
+    let applet = actions.addApplet(url: URL(string: "https://linear.app")!, open: false)!
+    actions.goToTab(b)
+    actions.goToApplet(applet)
+    let fresh = actions.newPage(openCommandBar: false)!
+    XCTAssertNil(library.activeApplet)
+    actions.removeTab(fresh, userInitiated: false, canUndo: false)
+    XCTAssertTrue(library.activeApplet === applet)
+    XCTAssertTrue(ws.primaryTab === b, "the page under it is the one that was there")
+
+    // Unpinned meanwhile: the page that was under it.
+    let again = actions.newPage(openCommandBar: false)!
+    XCTAssertNil(library.activeApplet)
+    actions.unpinApplet(applet)
+    actions.removeTab(again, userInitiated: false, canUndo: false)
+    XCTAssertNil(library.activeApplet)
+    XCTAssertTrue(ws.primaryTab === b)
+  }
+
+  /// A workspace with no pages: the applet alone is where ⌘T came from.
+  func testAnUnusedNewPageGoesBackToTheAppletOfAWorkspaceWithoutPages() {
+    let applet = actions.addApplet(url: URL(string: "https://linear.app")!, open: true)!
+    XCTAssertTrue(library.activeApplet === applet)
+    let fresh = actions.newPage(openCommandBar: false)!
+    XCTAssertNil(library.activeApplet)
+    actions.discardNewPage(fresh)
+    XCTAssertTrue(library.activeApplet === applet)
+    XCTAssertNil(ws.primaryTab)
+    XCTAssertTrue(ws.tabs.isEmpty)
+  }
+
+  /// From a page, the applet seen earlier doesn't come back.
+  func testAnUnusedNewPageOpenedFromAPageDoesNotOpenAnApplet() {
+    let a = tab("a")
+    let applet = actions.addApplet(url: URL(string: "https://linear.app")!, open: false)!
+    actions.goToApplet(applet)
+    actions.goToTab(a)
+    let fresh = actions.newPage(openCommandBar: false)!
+    actions.removeTab(fresh, userInitiated: false, canUndo: false)
+    XCTAssertNil(library.activeApplet)
+    XCTAssertTrue(ws.primaryTab === a)
+  }
+
   func testGoingToAnAppletThroughGoToTabOpensIt() {
     tab("a")
     let applet = actions.addApplet(url: URL(string: "https://linear.app")!, open: false)!
