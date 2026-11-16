@@ -241,17 +241,42 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(modifiers: .side)))
   }
 
-  func testNewPageReusesFreshNewPage() {
+  func testNewPageAgainGivesTheNewPageUp() {
     env.run(.newPage, keyboardShortcut: true)
     XCTAssertTrue(context.log.contains("newPage(side:false)"))
     XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)))
-    // ⌘T again closes Lazy Search; a third ⌘T reuses the fresh page instead of creating another.
+    // ⌘T again closes Lazy Search and gives the unused New Page up, as Esc does; a third ⌘T makes a new one.
+    let fresh = context.primaryTabID!
     env.run(.newPage)
     XCTAssertNil(env.modals.modal)
+    XCTAssertTrue(context.log.contains("closeTab(\(fresh))"))
+    XCTAssertFalse(context.tabs.contains { $0.id == fresh })
+    context.clearLog()
+    env.run(.newPage)
+    XCTAssertTrue(context.log.contains("newPage(side:false)"))
+    XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)))
+  }
+
+  /// A fresh New Page that is there but not shown (one the person locked) is shown again, not made twice.
+  func testNewPageReusesAFreshNewPageThatIsNotShown() {
+    let page = context.primaryTabID
+    env.run(.newPage)
+    env.modals.dismiss()
+    context.primaryTabID = page
     context.clearLog()
     env.run(.newPage)
     XCTAssertFalse(context.log.contains("newPage(side:false)"))
+    XCTAssertTrue(context.log.contains { $0.hasPrefix("goToTab(") })
     XCTAssertEqual(env.modals.modal, .lazySearch(LazySearchRequest(createLastTab: true)))
+  }
+
+  /// ⌘T on another Lazy Search (⌘L on a page) closes it and touches no page.
+  func testNewPageShortcutClosesAnotherLazySearchWithoutClosingAPage() {
+    env.presentLazySearch()
+    context.clearLog()
+    env.run(.newPage)
+    XCTAssertNil(env.modals.modal)
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab(") })
   }
 
   func testEscapeOnLazySearchRemovesFreshNewPage() {

@@ -434,6 +434,165 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(order, ["a"], "a fresh New Page disappears when you switch away")
   }
 
+  /// ⌘T then Esc (the command bar's click-out removes the unused New Page this way): back to the page left, not the
+  /// one after the New Page, which is first under the New Page button.
+  func testAnUnusedNewPageGoesBackToThePageShownBeforeIt() {
+    let a = tab("a"); let b = tab("b"); let c = tab("c")
+    for page in [a, b, c] {
+      actions.goToTab(page)
+      let fresh = actions.newPage(openCommandBar: false)!
+      XCTAssertTrue(ws.primaryTab === fresh)
+      actions.removeTab(fresh, userInitiated: false, canUndo: false)
+      XCTAssertTrue(ws.primaryTab === page, "back on \(page.title ?? "")")
+      XCTAssertEqual(order, ["a", "b", "c"])
+    }
+    XCTAssertTrue(effects.undoStack.isEmpty, "nothing to undo")
+  }
+
+  func testAnUnusedNewPageMarkedAsDoneGoesBackToo() {
+    tab("a"); let b = tab("b")
+    actions.goToTab(b)
+    let fresh = actions.newPage(openCommandBar: false)!
+    actions.removeTab(fresh)
+    XCTAssertTrue(ws.primaryTab === b)
+  }
+
+  /// ⌘T on the New Page already shown changes nothing about where it came from.
+  func testANewPageAskedForTwiceKeepsThePageShownBeforeIt() {
+    tab("a"); let b = tab("b")
+    actions.goToTab(b)
+    let fresh = actions.newPage(openCommandBar: false)!
+    XCTAssertTrue(actions.newPage(openCommandBar: false) === fresh)
+    actions.removeTab(fresh, userInitiated: false, canUndo: false)
+    XCTAssertTrue(ws.primaryTab === b)
+  }
+
+  func testAnUnusedNewPageWhosePageIsGoneGoesBackToThePageShownLast() {
+    let a = tab("a"); let b = tab("b"); let c = tab("c"); tab("d")
+    let elsewhere = Fixture.tab("https://elsewhere.com", in: Fixture.workspace("Other", in: library))
+    actions.goToTab(c); actions.goToTab(a); actions.goToTab(b)
+    let fresh = actions.newPage(openCommandBar: false)!
+    c.lastAccessed = Date(timeIntervalSinceNow: -30); a.lastAccessed = Date(timeIntervalSinceNow: -20)
+    elsewhere.lastAccessed = Date(timeIntervalSinceNow: -1)
+    actions.removeTab(b, userInitiated: false, canUndo: false)
+    XCTAssertTrue(ws.primaryTab === fresh, "a page closed behind the New Page leaves it shown")
+    actions.removeTab(fresh, userInitiated: false, canUndo: false)
+    XCTAssertTrue(ws.primaryTab === a, "the page of this workspace shown last, not the next in the list or another workspace's")
+    XCTAssertTrue(library.currentWorkspace === ws)
+  }
+
+  func testAnUnusedNewPageWithNoPageBeforeItLeavesTheListsOrder() {
+    let a = tab("a"); tab("b")
+    XCTAssertNil(ws.primaryTab)
+    let fresh = actions.newPage(openCommandBar: false)!
+    actions.removeTab(fresh, userInitiated: false, canUndo: false)
+    XCTAssertTrue(ws.primaryTab === a, "no page was shown yet: the next in the list, as before")
+  }
+
+  func testAnUnusedNewPageInAnEmptyWorkspaceLeavesItEmpty() {
+    let fresh = actions.newPage(openCommandBar: false)!
+    actions.removeTab(fresh, userInitiated: false, canUndo: false)
+    XCTAssertNil(ws.primaryTab)
+    XCTAssertTrue(ws.tabs.isEmpty)
+  }
+
+  func testAnUnusedSideNewPageGoesBackToTheSidePageShownBeforeIt() {
+    let a = tab("a")
+    actions.goToTab(a)
+    let sides = ["s1", "s2", "s3"].map { actions.createTab(in: ws, url: URL(string: "https://\($0).com")!, displayInSideView: true)! }
+    actions.goToTab(sides[1])
+    XCTAssertTrue(ws.secondaryTab === sides[1])
+    let fresh = actions.newPage(inSide: true, openCommandBar: false)!
+    XCTAssertTrue(ws.secondaryTab === fresh)
+    actions.removeTab(fresh, userInitiated: false, canUndo: false)
+    XCTAssertTrue(ws.secondaryTab === sides[1], "the Side page left, not the next Side page")
+    XCTAssertTrue(ws.primaryTab === a, "the Main pane is as it was")
+    XCTAssertEqual(effects.splitScreenOpen, true)
+  }
+
+  /// A fresh New Page that isn't shown is brought forward (⌘T finds it): it goes back to the page left for it.
+  func testAFreshNewPageBroughtForwardGoesBackToThePageLeftForIt() {
+    tab("a"); let b = tab("b")
+    actions.goToTab(b)
+    let fresh = actions.createTab(in: ws, url: BrowserTab.newPageURL)!
+    XCTAssertTrue(ws.primaryTab === b)
+    actions.goToTab(fresh)
+    XCTAssertTrue(ws.primaryTab === fresh)
+    actions.discardNewPage(fresh)
+    XCTAssertTrue(ws.primaryTab === b)
+    XCTAssertNil(fresh.workspace)
+  }
+
+  /// The pane that had the keyboard has it again: a Side New Page asked for from Main, a Main one from Side.
+  func testAnUnusedNewPageGivesTheKeyboardBackToThePaneThatHadIt() {
+    let a = tab("a")
+    let side = actions.createTab(in: ws, url: URL(string: "https://side.com")!, displayInSideView: true)!
+    actions.goToTab(side); actions.goToTab(a)
+    ws.liveState.focusedOn = .primary
+    let inSide = actions.newPage(inSide: true, openCommandBar: false)!
+    XCTAssertEqual(ws.liveState.focusedOn, .secondary)
+    actions.discardNewPage(inSide)
+    XCTAssertTrue(ws.secondaryTab === side)
+    XCTAssertEqual(ws.liveState.focusedOn, .primary)
+
+    ws.liveState.focusedOn = .secondary
+    let inMain = actions.newPage(openCommandBar: false)!
+    XCTAssertEqual(ws.liveState.focusedOn, .primary)
+    actions.discardNewPage(inMain)
+    XCTAssertTrue(ws.primaryTab === a)
+    XCTAssertEqual(ws.liveState.focusedOn, .secondary)
+  }
+
+  /// Brought forward from another workspace, with nothing to go back to there: its workspace is left empty, and the
+  /// page used last (another workspace's) isn't gone to.
+  func testAnUnusedNewPageWithNothingToGoBackToStaysInItsWorkspace() {
+    let a = tab("a")
+    actions.goToTab(a)
+    let other = Fixture.workspace("Other", in: library)
+    let fresh = actions.createTab(in: other, url: BrowserTab.newPageURL)!
+    actions.goToTab(fresh)
+    XCTAssertTrue(library.currentWorkspace === other)
+    actions.discardNewPage(fresh)
+    XCTAssertTrue(library.currentWorkspace === other)
+    XCTAssertNil(other.primaryTab)
+    XCTAssertTrue(ws.primaryTab === a)
+  }
+
+  /// The split screen shown is the current workspace's: the last Side page of another workspace going, or its unused
+  /// Side New Page pruned as the window leaves, doesn't close it.
+  func testAnotherWorkspacesLastSidePageGoingLeavesTheSplitScreenOpen() {
+    let other = Fixture.workspace("Other", in: library)
+    let theirs = actions.createTab(in: other, url: URL(string: "https://theirs.com")!, displayInSideView: true)!
+    actions.setSecondary(theirs, in: other)
+    let mine = actions.createTab(in: ws, url: URL(string: "https://mine.com")!, displayInSideView: true)!
+    actions.goToTab(mine)
+    XCTAssertEqual(effects.splitScreenOpen, true)
+    actions.removeTab(theirs)
+    XCTAssertNil(other.secondaryTab)
+    XCTAssertEqual(effects.splitScreenOpen, true)
+
+    // ⌘T in the Side pane of a workspace with no other Side page, then another workspace that shows one.
+    actions.goToWorkspace(other)
+    let fresh = actions.newPage(inSide: true, openCommandBar: false)!
+    XCTAssertTrue(other.secondaryTab === fresh)
+    actions.goToWorkspace(ws)
+    XCTAssertNil(fresh.workspace)
+    XCTAssertEqual(effects.splitScreenOpen, true)
+  }
+
+  /// The window leaves the workspace with its New Page unused (⌘T, then another workspace): coming back shows the page
+  /// that was shown, and the workspace left isn't brought forward for it.
+  func testLeavingAWorkspaceWithAnUnusedNewPageKeepsThePageShownBeforeIt() {
+    tab("a"); let b = tab("b")
+    let other = Fixture.workspace("Other", in: library)
+    actions.goToTab(b)
+    _ = actions.newPage(openCommandBar: false)
+    actions.goToWorkspace(other)
+    XCTAssertTrue(library.currentWorkspace === other)
+    XCTAssertTrue(ws.primaryTab === b)
+    XCTAssertEqual(order, ["a", "b"])
+  }
+
   /// Quick stays when a page in it closes and leaves it empty.
   func testQuickStaysWhenEmptied() {
     _ = actions.openQuick()
@@ -445,6 +604,33 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(quick.tabs.isEmpty)
     XCTAssertTrue(library.workspaces.contains(quick))
     XCTAssertTrue(library.currentWorkspace === quick)
+  }
+
+  /// Esc after Q (`discardNewPage`) goes back to where Q was pressed, the initial workspace too (it has no access stamp
+  /// yet), with no Undo.
+  func testCancelledQReturnsToItsSourceWithoutAnAccessStamp() {
+    let other = Fixture.workspace("Other", in: library)
+    other.liveState.lastAccessed = Date()
+    XCTAssertNil(ws.liveState.lastAccessed, "the initial workspace has not been switched to yet")
+    let fresh = actions.openQuick()!
+    let quick = fresh.workspace!
+    XCTAssertTrue(library.currentWorkspace === quick)
+    actions.discardNewPage(fresh)
+    XCTAssertTrue(library.currentWorkspace === ws, "cancelling Q returns to its source, including the initial workspace")
+    XCTAssertTrue(library.workspaces.contains(quick), "Quick stays")
+    XCTAssertFalse(quick.tabs.contains(fresh))
+    XCTAssertTrue(effects.undoStack.isEmpty, "cancelling Q creates no undo entries")
+  }
+
+  func testCancelledTemporaryWorkspaceReturnsToItsHiddenSource() {
+    let shared = Workspace(id: Workspace.sharedWithMeWorkspaceId, title: "Shared with me")
+    library.addToWorkspaces(shared)
+    actions.goToWorkspace(shared)
+    let fresh = actions.openQuick()!
+    XCTAssertTrue(shared.isHidden, "the empty special workspace hides after Q opens")
+    actions.discardNewPage(fresh)
+    XCTAssertTrue(library.currentWorkspace === shared, "cancellation returns to its source even when hidden")
+    XCTAssertTrue(effects.undoStack.isEmpty)
   }
 
   func testToggleSideMovesFamilyAndOpensSplitScreen() {

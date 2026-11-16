@@ -85,6 +85,9 @@ public protocol CommandContext: AnyObject {
   func toggleTabInSideView(_ tabID: UUID)
   /// Mark as done. `stackUndo` merges with the previous undo step (multi-select).
   func closeTab(_ tabID: UUID, source: ActionOrigin, stackUndo: Bool, userInitiated: Bool, canUndo: Bool)
+  /// An unused New Page is given up (Esc on its command bar): it goes as one left for another page does, without an
+  /// Undo or "It's locked!" (one made in a locked folder is locked from the start), back to what was shown before it.
+  func discardNewPage(_ tabID: UUID)
   func renameTab(_ tabID: UUID, title: String)
   func setTabLocked(_ tabIDs: [UUID], locked: Bool)
   func editLockedURL(_ tabID: UUID, urlString: String)

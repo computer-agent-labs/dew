@@ -572,9 +572,12 @@ public extension CommandEnvironment {
   }
 
   /// ⌘T / "New page": close Lazy Search if open; else reuse the workspace's fresh new page or create one, then open
-  /// Lazy Search with `createLastTab`.
+  /// Lazy Search with `createLastTab`. Closing it gives the unused New Page up as Esc does (else ⌘T a second time
+  /// closes the bar and leaves the blank New Page shown): back on the page ⌘T was pressed on. Not from
+  /// ⌥⌘N's bar or a mini-window's address bar, which leave the main window alone, as their Esc does.
   func newPageCommand(inSide: Bool) {
-    if !inSide, modals.modal?.isLazySearch == true {
+    if !inSide, case .lazySearch(let request)? = modals.modal {
+      if !request.opensInMiniWindow, !modals.showingInMiniWindow { modalCenterLazySearchClickOut(keyboardShortcut: true) }
       modals.dismiss()
       return
     }

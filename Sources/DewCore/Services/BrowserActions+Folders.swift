@@ -111,6 +111,7 @@ extension BrowserActions {
     move([tab], into: folder, divider: divider)
     if folder.isCollapsed { folder.isCollapsed = false }
     if divider?.isCollapsed == true { divider?.isCollapsed = false }
+    if url == nil { rememberShownBefore(tab, in: workspace, inSide: false) }
     endAppletForMainPage(in: workspace)
     setPrimary(tab, in: workspace)
     workspace.liveState.focusedOn = .primary

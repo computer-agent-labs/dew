@@ -158,6 +158,10 @@ public final class PreviewCommandContext: CommandContext {
     record("closeTab(\(tabID))")
   }
 
+  public func discardNewPage(_ tabID: UUID) {
+    closeTab(tabID, source: .app, stackUndo: false, userInitiated: false, canUndo: false)
+  }
+
   public func renameTab(_ tabID: UUID, title: String) {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].overriddenTitle = title.isEmpty ? nil : title }
     record("renameTab(\(tabID),\(title))")

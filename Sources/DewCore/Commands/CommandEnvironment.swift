@@ -365,7 +365,7 @@ extension CommandEnvironment: ModalCenterDelegate {
     // empty incognito workspace that closes or an empty Shared with me.
     for tabID in [context.primaryTabID, context.secondaryTabID].compactMap({ $0 }) {
       guard let tab = context.tab(tabID), tab.isFreshNewPage else { continue }
-      context.closeTab(tabID, source: .app, stackUndo: false, userInitiated: false, canUndo: false)
+      context.discardNewPage(tabID)
     }
     if let workspace = context.currentWorkspace, workspace.closesWhenEmpty, context.tabs(inWorkspace: workspace.id).isEmpty {
       context.goToLastAccessedWorkspace()
