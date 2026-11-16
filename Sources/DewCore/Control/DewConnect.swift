@@ -20,7 +20,8 @@ public enum DewConnect {
       case .cursor: return "Cursor"
       case .gemini: return "Gemini CLI"
       case .opencode: return "OpenCode"
-      case .windsurf: return "Windsurf"
+      // Windsurf is Devin now; its key and folder (`~/.codeium/windsurf`) keep the old name.
+      case .windsurf: return "Devin"
       case .vscode: return "VS Code"
       case .claudeDesktop: return "Claude Desktop"
       }
@@ -36,13 +37,15 @@ public enum DewConnect {
       case "gemini-cli": self = .gemini
       case "code", "vs-code", "copilot": self = .vscode
       case "desktop", "claude-app": self = .claudeDesktop
+      case "devin": self = .windsurf
       default:
         guard let agent = Agent(rawValue: name) else { return nil }
         self = agent
       }
     }
 
-    public static var names: String { allCases.map(\.rawValue).joined(separator: ", ") }
+    /// What `dew connect` takes: Devin as `devin` or, as before, `windsurf`.
+    public static var names: String { allCases.map { $0 == .windsurf ? "devin (or windsurf)" : $0.rawValue }.joined(separator: ", ") }
   }
 
   /// The Mac's side: the home folder, the variables agents read their folders from (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
