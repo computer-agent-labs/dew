@@ -105,7 +105,8 @@ final class TwinModalLayer: NSView {
 
   /// The key that opened the command bar lays it out at once (`KeyboardMonitor.layOutCommandBar`), so its field takes the
   /// keys typed while it opens: the presentation is read now, not when the turn's updates run. A bar opened with a page
-  /// change (⌘T's New Page) brings the whole window up to date first (`TwinRootView.catchUpForCommandBar`), so the bar,
+  /// change (⌘T's New Page, a new one or a kept one it reuses) brings the whole window up to date first
+  /// (`TwinRootView.catchUpForCommandBar`), so the bar,
   /// the page, the top bar and the sidebar's row go to the screen in one commit, as today's; over an unchanged window
   /// only the bar is laid out, as before.
   override func layoutSubtreeIfNeeded() {

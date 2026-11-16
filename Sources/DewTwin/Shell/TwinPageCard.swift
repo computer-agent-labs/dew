@@ -792,6 +792,10 @@ final class TwinPageCard: NSView {
   /// New Page's backdrop is in the window, shown (the command bar's commit lines and E2E check).
   var showsNewPageBackdrop: Bool { newPage.map { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor } ?? false }
 
+  /// The incognito New Page (`TwinIncognitoNewPage`, no backdrop or wallpaper) is in the window, shown: an incognito
+  /// window's New Page (the command bar's first-commit check).
+  var showsIncognitoNewPage: Bool { incognitoPage.map { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor } ?? false }
+
   /// In the root's `place`: the card's page top before this pass (`ShellPerfCounters.attachesAtOtherTop`).
   private var topBeforePlace: CGFloat?
 
