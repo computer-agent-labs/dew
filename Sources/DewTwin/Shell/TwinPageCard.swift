@@ -16,7 +16,7 @@ final class TwinPageCard: NSView {
 
   private let app: AppState
   private let pane: Pane
-  /// The side card fading out on its close (`TwinRootView.fadeOutSideCard`, SidePaneCard's `.opacity` removal): still
+  /// The side card fading out on its close (`TwinRootView.hideSideCard`, SidePaneCard's `.opacity` removal): still
   /// drawn, but the pointer goes through it and VoiceOver doesn't find it, as today's card leaving the tree. It shows the
   /// page it had, as SwiftUI's removed view keeps its last state: a change of its page or band waits for the fade's end
   /// (else a closed side page turned into New Page's backdrop mid-fade).

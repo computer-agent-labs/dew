@@ -35,7 +35,7 @@ final class TwinRootView: NSView {
     didSet { if sidePanelLeaving != oldValue { sidePanel.leaving = sidePanelLeaving; sideViews.leaving = sidePanelLeaving } }
   }
   private var sidePanelFade = 0
-  /// The side page's card going on a motion (`fadeOutSideCard`), as the panel's: it fades where it was, and hides once the
+  /// The side page's card going on a motion (`hideSideCard`), as the panel's: it fades where it was, and hides once the
   /// fade ends; `sideCardFade` counts the fades.
   private var sideCardLeaving = false {
     didSet { if sideCardLeaving != oldValue { sideCard.leaving = sideCardLeaving } }
