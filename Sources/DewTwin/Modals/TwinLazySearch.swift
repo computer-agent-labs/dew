@@ -2064,7 +2064,8 @@ extension TwinLazySearch {
     private let container = NSTextContainer(size: NSSize(width: 1, height: CGFloat.greatestFiniteMagnitude))
     private var links: [(range: NSRange, url: URL, words: String)] = []
     /// The links' elements, one per link in `links`' order: made in `set` when the links change, kept until they do.
-    /// Read from the accessibility hit test, which isn't main-actor isolated (only ever called on the main thread).
+    /// Read by AnswerRow's accessibility hit test, whose result goes back to a caller off the main actor, so an element
+    /// can't be returned from a main-actor method (Swift 6); read and written only on the main thread.
     nonisolated(unsafe) fileprivate var linkElements: [LinkElement] = []
     private var key: [AnyHashable]?
     var open: (URL) -> Void = { _ in }
