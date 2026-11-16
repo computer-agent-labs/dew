@@ -1133,6 +1133,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Toasts drawn in their own layer; a download's toast at most 4 updates a second (UIToastLayerTests.swift)
       addToastLayerTests(s)
 
+      // MARK: ⌘K, Lazy Search and the ⌘T card drawn in a layer beside the root (UICommandLayerTests.swift)
+      addCommandLayerTests(s)
+
       // MARK: macOS puts the one-time code bubble under the caret (UIAutofillAnchorTests.swift)
       addAutofillAnchorTests(s)
 
