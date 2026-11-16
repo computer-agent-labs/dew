@@ -67,8 +67,9 @@ final class CommandSystem {
     env.modalPresented = { [weak self] modal, modalID in
       guard let self, case .lazySearch(let request) = modal else { return }
       self.lazySearchViewsWarm = true
-      _ = self.lazySearchModel(modalID: modalID, request: request)
+      let model = self.lazySearchModel(modalID: modalID, request: request)
       self.monitor.commandBarPresented()
+      if !model.snapshot.tabIndexesMade { self.makeSnapshotIndexesAfterCommit(model, session: modalID) }
     }
     // A key opened the bar: its card is laid out now, so its field takes the keyboard before the next key is read.
     monitor.layOutCommandBar = { [weak self] in self?.modalHostingView?.layoutSubtreeIfNeeded() }
@@ -111,6 +112,27 @@ final class CommandSystem {
     }
   }
 
+  /// The opening's snapshot leaves its pages' search indexes for later (`LazySearchSnapshot.buildsTabIndexesLater`): they
+  /// are worked out right after the main run loop's first Core Animation commit (2,000,000) with the opening's field in
+  /// its window, the one that carries the card, so its first frame doesn't wait for them and a key typed after it
+  /// doesn't either. A key typed before (in the same pass) reads them, which works them out then. Another bar, or none,
+  /// by then: nothing (they're worked out at a read, if any).
+  private func makeSnapshotIndexesAfterCommit(_ model: LazySearchModel, session: UUID) {
+    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 2_000_050) { [weak self, weak model] observer, _ in
+      MainActor.assumeIsolated {
+        guard let self, let model, self.env.modals.modalID == session, self.env.modals.modal?.isLazySearch == true else {
+          CFRunLoopObserverInvalidate(observer)
+          return
+        }
+        guard let field = CommandBarFieldRegistry.field, field.commandBarSession == session, field.window != nil else { return }
+        CFRunLoopObserverInvalidate(observer)
+        model.makeSnapshotIndexes()
+      }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+  }
+
   private let viewWarmUp = DelayedAction()
   /// Set by the first Lazy Search presentation or warm-up.
   private var lazySearchViewsWarm = false
@@ -121,7 +143,10 @@ final class CommandSystem {
   func warmUpLazySearchViews() {
     guard !lazySearchViewsWarm, env.modals.modal == nil else { return }
     lazySearchViewsWarm = true
-    layOutLazySearchOnce(LazySearchModel(env: env, request: LazySearchRequest()))
+    let model = LazySearchModel(env: env, request: LazySearchRequest())
+    layOutLazySearchOnce(model)
+    // Its page indexes too: the first opening starts from their tokens (`LazySearchIndexCache.tabTokenSource`).
+    model.makeSnapshotIndexes()
   }
 
   private let historyRewarm = DelayedAction()

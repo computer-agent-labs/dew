@@ -167,6 +167,77 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
     }
   }
 
+  // MARK: Page indexes worked out later (an opening's card first)
+
+  /// Worked out later, the pages' indexes are those of the moment the snapshot was made: the same as worked out at once,
+  /// whatever changed in the app meanwhile; and the next snapshot starts from their tokens once they're made.
+  func testTabIndexesWorkedOutLaterAreThoseOfTheCapture() {
+    makeLargeState()
+    context.primaryTabID = context.tabs[4].id
+    let atOnce = LazySearchSnapshot.capture(env)
+    let later = LazySearchSnapshot.capture(env, tabIndexesLater: true)
+    XCTAssertFalse(later.tabIndexesMade, "nothing worked out yet")
+    XCTAssertEqual(later.frontTab(context.tabs[4].id)?.id, context.tabs[4].id, "the page in front without the indexes")
+    XCTAssertFalse(later.tabIndexesMade, "the page in front doesn't work them out")
+    let copy = later
+    // The app changes before they're worked out.
+    context.tabs[1].title = "Renamed meanwhile"
+    context.tabs.removeLast(3)
+    XCTAssertEqual(describe(later), describe(atOnce))
+    XCTAssertTrue(later.tabIndexesMade && copy.tabIndexesMade, "worked out once, for every copy")
+    XCTAssertEqual(later.tabByID.keys.sorted { $0.uuidString < $1.uuidString }, atOnce.tabByID.keys.sorted { $0.uuidString < $1.uuidString })
+    XCTAssertEqual(later.openTabByKey, atOnce.openTabByKey)
+    XCTAssertEqual(describe(LazySearchSnapshot.capture(env)), describe(uncachedSnapshot()), "the next snapshot, from its tokens")
+  }
+
+  func testFrontTabFollowsTheSnapshotsOwnValues() {
+    let a = TabSummary(title: "A", url: URL(string: "https://a.com")), b = TabSummary(title: "B", url: URL(string: "https://b.com"))
+    var snapshot = LazySearchSnapshot(tabs: [a, b], primaryTabID: a.id)
+    XCTAssertEqual(snapshot.frontTab(a.id)?.title, "A")
+    XCTAssertNil(snapshot.frontTab(nil))
+    snapshot.primaryTabID = b.id
+    XCTAssertEqual(snapshot.frontTab(b.id)?.title, "B", "another page put in front later: from tabByID")
+    XCTAssertNil(LazySearchSnapshot(tabs: [a], primaryTabID: UUID()).frontTab(UUID()))
+  }
+
+  /// An opening's model: the empty bar (Lazy Search, the command list) doesn't work the indexes out; typing does; and
+  /// every list is the one worked out at once (`DEW_COMMAND_OPEN_OLD=1`).
+  func testOpeningListsAreTheSameWithIndexesWorkedOutLater() {
+    makeLargeState()
+    context.primaryTabID = context.tabs[4].id
+    // An agent at work on a listed page, one on a page the bar doesn't list (shown without it).
+    let unlisted = UUID()
+    env.lazySearchAgents = {
+      [LazySearchAgent(id: "a", name: "Agent A", status: "on a page", tabID: self.context.tabs[6].id, isAsking: false),
+       LazySearchAgent(id: "b", name: "Agent B", status: "on a page", tabID: unlisted, isAsking: true)]
+    }
+    let was = LazySearchSnapshot.buildsTabIndexesLater
+    defer { LazySearchSnapshot.buildsTabIndexesLater = was }
+    func results(_ text: String, _ filter: LazySearchFilter?, later: Bool) -> (options: [String], made: Bool) {
+      LazySearchSnapshot.buildsTabIndexesLater = later
+      let model = LazySearchModel(env: env, request: LazySearchRequest(text: text, filter: filter))
+      let made = model.snapshot.tabIndexesMade
+      return (model.flatOptions.map { "\($0.id)|\($0.title)|\($0.subtitle ?? "")" }, made)
+    }
+    for filter in [nil, LazySearchFilter.command] {
+      let old = results("", filter, later: false)
+      let new = results("", filter, later: true)
+      XCTAssertEqual(new.options, old.options, "empty bar, filter \(String(describing: filter))")
+      XCTAssertTrue(old.made)
+      XCTAssertFalse(new.made, "the empty bar (filter \(String(describing: filter))) reads no page index")
+    }
+    for text in ["page", "page 1", "b.org", "tab", "#", "docs"] {
+      XCTAssertEqual(results(text, nil, later: true).options, results(text, nil, later: false).options, "typed \(text.debugDescription)")
+    }
+    LazySearchSnapshot.buildsTabIndexesLater = true
+    let model = LazySearchModel(env: env, request: LazySearchRequest())
+    XCTAssertEqual(model.snapshot.agents.map(\.tabID), [context.tabs[6].id, nil], "the agent on a page the bar doesn't list, without it")
+    XCTAssertFalse(model.snapshot.tabIndexesMade, "agents on pages don't work them out")
+    model.makeSnapshotIndexes()
+    XCTAssertTrue(model.snapshot.tabIndexesMade)
+    XCTAssertNotNil(model.snapshotIndexesMs)
+  }
+
   // MARK: Command rows
 
   func testCommandRowTokensAreReusedOnlyForUnchangedText() {
