@@ -631,6 +631,23 @@ final class TwinKeptSettingsRow: NSView {
     return field.accessibilityIdentifier()
   }
 
+  /// Runs `rebuild` (a page's groups made again around its kept rows) and gives the keys back to the field in `view` that
+  /// had them, as SwiftUI keeps a focused field's view through its page's update. A kept row moved into a new group's row
+  /// leaves the window for a moment, and that ends its field's editing: it ends without the field's delegate (nothing
+  /// half-typed saved, nothing it does on an end), then the keys come back to the field of the same id
+  /// (`resumeID`, the same field or a new one) with its words and caret. A field still editing afterwards is left as is.
+  static func keepingKeys(in view: NSView, _ rebuild: () -> Void) {
+    guard let typing = typing(in: view) else { return rebuild() }
+    let delegate = typing.field.delegate
+    typing.field.delegate = nil
+    rebuild()
+    // A field that went with its view keeps the nil `show` gave it.
+    if typing.field.window != nil, typing.field.delegate == nil { typing.field.delegate = delegate }
+    guard let window = view.window else { return }
+    if typing.field.window === window, let editor = typing.field.currentEditor(), window.firstResponder === editor { return }
+    resume(typing, in: view)
+  }
+
   private typealias Typing = (id: String, field: NSTextField, text: String, selection: NSRange)
 
   /// A field in `view` with the keys: its id (`resumeID`), the field, its words and the selection in it.

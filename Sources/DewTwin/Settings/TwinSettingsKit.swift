@@ -156,7 +156,14 @@ final class TwinSettingsPage: NSView {
   private var shownShapes: [String] = []
   private var shownAccent: String?
 
+  /// The groups shown from `built`. A field typed in keeps the keys: a kept row (`TwinKeptSettingsRow`) moved into a
+  /// group made again leaves the window for a moment, which ended its field's editing (Pages & Links' rule field, clicked
+  /// as the page's accent changed: the rule typed next went nowhere).
   private func show() {
+    TwinKeptSettingsRow.keepingKeys(in: column) { showGroups() }
+  }
+
+  private func showGroups() {
     // The accent is part of it: buttons and menus take it when made (a new accent rebuilds them).
     let accent = String(describing: app.palette.accent)
     let shapes = built.map { TwinSettings.shape([$0]) }
