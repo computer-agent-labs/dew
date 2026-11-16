@@ -276,6 +276,9 @@ final class AppState {
     frames.newWorkspaceButton = sidebar.dropFrames.newWorkspaceButton
     frames.newWorkspaceButtonPinned = sidebar.dropFrames.newWorkspaceButtonPinned
     frames.newWorkspaceButtonOwner = sidebar.dropFrames.newWorkspaceButtonOwner
+    // So does Shared with me in the bottom bar (`SidebarBottomWorkspaceButton`), for the same reason; it clears its own
+    // when it goes.
+    frames.bottomBarWorkspaces = sidebar.dropFrames.bottomBarWorkspaces
     sidebar.dropFrames = frames
   }
 
@@ -950,6 +953,9 @@ struct SidebarDropFrames {
   var workspaces: [UUID: CGRect] = [:]
   /// Tiles in the scrolling column (the others are pinned below it).
   var scrollingWorkspaceIDs: Set<UUID> = []
+  /// The special workspaces' buttons in the sidebar's bottom bar with the workspace row on (Shared with me,
+  /// `SidebarBottomWorkspaceButton`): their own, as the row resets `workspaces` whenever its tiles move or it closes.
+  var bottomBarWorkspaces: [UUID: CGRect] = [:]
   /// Visible part of the scrolling workspace column.
   var workspaceListViewport: CGRect?
   var newWorkspaceButton: CGRect?
@@ -963,7 +969,7 @@ struct SidebarDropFrames {
 
   /// The part of a tile that is on screen (nil when scrolled out of the column).
   func visibleWorkspaceFrame(_ id: UUID) -> CGRect? {
-    guard let frame = workspaces[id] else { return nil }
+    guard let frame = workspaces[id] else { return bottomBarWorkspaces[id] }
     guard scrollingWorkspaceIDs.contains(id), let viewport = workspaceListViewport else { return frame }
     let visible = frame.intersection(viewport)
     return visible.isNull || visible.isEmpty ? nil : visible
@@ -996,6 +1002,7 @@ struct SidebarDropFrames {
     for id in workspaces.keys {
       if let f = visibleWorkspaceFrame(id), f.contains(point), let full = workspaces[id] { return (id, full) }
     }
+    for (id, frame) in bottomBarWorkspaces where workspaces[id] == nil && frame.contains(point) { return (id, frame) }
     return nil
   }
 }
