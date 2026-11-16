@@ -266,15 +266,39 @@ enum MaxGlassRecipe {
 /// window while the app is active (a panel of its own being key keeps it); not key in any other window, or in every
 /// window once the app is in the background. Apple's non-key look was measured with the app active and the glass's
 /// window neither key nor main.
+///
+/// A child panel (a tooltip, a page's hover card, a folder peek) is judged by the window it belongs to, its top-level
+/// owner: a tooltip panel is never key or main itself, yet Apple draws its glass active while its window is (measured
+/// 2026-11-16: dark tooltip and hover card 32 against Apple's 41 with the non-key look). A main window is its
+/// own owner, so its look is as before.
 enum MaxGlassKeyLook {
   static func isKey(windowIsKey: Bool, windowIsMain: Bool, appActive: Bool) -> Bool {
     windowIsKey || (windowIsMain && appActive)
   }
 
+  /// A glass's look in a window that may be a child panel: key if the panel itself is key (a peek takes the keyboard),
+  /// else as its owner looks.
+  static func isKey(windowIsKey: Bool, ownerIsKey: Bool, ownerIsMain: Bool, appActive: Bool) -> Bool {
+    isKey(windowIsKey: windowIsKey || ownerIsKey, windowIsMain: ownerIsMain, appActive: appActive)
+  }
+
+  /// The top of a chain of parents (the window itself when it has none).
+  @MainActor static func owner<W: AnyObject>(of window: W, parent: (W) -> W?) -> W {
+    var top = window
+    var seen = 0
+    while let up = parent(top), up !== window, seen < 32 { top = up; seen += 1 }   // a cycle can't hang it
+    return top
+  }
+
+  /// The window a glass in `window` follows: its top-level owner for a child panel, else the window itself.
+  @MainActor static func owner(of window: NSWindow) -> NSWindow { owner(of: window) { $0.parent } }
+
   /// A window's look now (key for a glass not yet in a window).
   @MainActor static func of(_ window: NSWindow?) -> Bool {
     guard let window else { return true }
-    return isKey(windowIsKey: window.isKeyWindow, windowIsMain: window.isMainWindow, appActive: NSApp.isActive)
+    let top = owner(of: window)
+    return isKey(windowIsKey: window.isKeyWindow, ownerIsKey: top.isKeyWindow, ownerIsMain: top.isMainWindow,
+                 appActive: NSApp.isActive)
   }
 
   /// What can change it, for a window (`object:` the window) and for the app (`object:` nil).
@@ -282,5 +306,38 @@ enum MaxGlassKeyLook {
                                                          NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification]
   static let appNotifications: [Notification.Name] = [NSApplication.didBecomeActiveNotification,
                                                       NSApplication.didResignActiveNotification]
+  /// Posted (`object:` the child) right after a panel is added to a parent (`NSWindow.addChildPanel`): its glass looks
+  /// up the owner again at once, before the panel's first frame. Without it the owner came only with the occlusion
+  /// change, which WindowServer sends later, so a new tooltip or a re-shown hover card started in the non-key look.
+  static let ownerDidChange = Notification.Name("MaxGlassKeyLook.ownerDidChange")
+  /// The owner is looked up again on these (`object:` the panel): the post above, and as a backstop a panel ordered in
+  /// or out.
+  static let orderNotifications: [Notification.Name] = [ownerDidChange, NSWindow.didChangeOcclusionStateNotification]
+}
+
+/// The 1 px line round Apple's small glass (compared 2026-11-16, Apple's Liquid Glass on a tooltip, a
+/// page's hover card and a folder peek, light and dark, measured on the captures at 2×): one device pixel, on the first
+/// pixel past our glass's edge, darker than the page in light (sides 184-191 over a 246-249 white page, 163-164 over a
+/// 191-199 grey; top and bottom lighter, 204-232) and lighter than the backdrop over a dark one in dark (61 over 25, our
+/// fill 37). Ours had none, so over a white page a tooltip's edge all but vanished (245 against 247 inside).
+///
+/// Ours (`MaxGlassRimOverlay`) is a one device pixel line (1 pt at 1×, 0.5 pt at 2×) on the glass's own edge pixel, over the fill (drawn once, no per-frame
+/// work), black at 25 % in light (≈190 on our 253 fill; Apple's sides 184-191, top and bottom 204-211) and white at 14 % in
+/// dark (≈70 on our 40 fill; Apple's 52-64 over a dark backdrop). It's uniform: Apple's is a touch lighter along the top
+/// and bottom, where our emboss already draws the light inner line Apple's has there.
+/// Only the small glass takes it (the tooltips' and hover card's `DewToolTipBackground`, the folder peek); the frame,
+/// sidebar, mini-windows and the command panels don't (the same captures: those match Apple's without it).
+enum MaxGlassRim {
+  /// The stroke's width for a display scale: its inner half (the outer half is clipped off) is one device pixel, as
+  /// Apple's at 2×; a fixed 0.5 pt was half a pixel on a 1× display, a soft line at about half strength.
+  static func lineWidth(displayScale: CGFloat) -> CGFloat { 2 / max(1, displayScale) }
+  static let lightAlpha: CGFloat = 0.25
+  static let darkAlpha: CGFloat = 0.14
+
+  /// The line's colour: black in light glass, white in dark.
+  static func colour(dark: Bool) -> (white: CGFloat, alpha: CGFloat) { dark ? (1, darkAlpha) : (0, lightAlpha) }
+
+  /// Drawn on our own glass only: Apple's (`system`, or ⌃⌥⌘G's `apple`) has its own, and the off arms have no glass.
+  static func drawn(mode: MaxGlass.Mode, backdrop: MaxGlass.Backdrop) -> Bool { mode == .own && backdrop != .apple }
 }
 #endif

@@ -207,7 +207,7 @@ final class PageHoverCardController {
       placedFrame = layout.window
       window.setFrame(layout.window, display: false)
       window.alphaValue = animates ? 0 : 1
-      parent.addChildWindow(window, ordered: .above)
+      parent.addChildPanel(window, ordered: .above)
       window.orderFront(nil)
       if animates {
         NSAnimationContext.runAnimationGroup { context in

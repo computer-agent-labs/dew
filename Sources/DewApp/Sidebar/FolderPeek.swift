@@ -415,7 +415,7 @@ struct FolderPeekAnchor: NSViewRepresentable {
       place()
       let animates = app.preferences.enableAnimations
       window.alphaValue = animates ? 0 : 1
-      parent.addChildWindow(window, ordered: .above)
+      parent.addChildPanel(window, ordered: .above)
       window.makeKey()
       if animates {
         NSAnimationContext.runAnimationGroup { context in
@@ -541,6 +541,7 @@ struct FolderPeekBubble: View {
           GlassPanelShadow(shape: shape)
           if palette.glassFrame {
             FrameGlass(fill: palette.background, shape: shape, fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
+              .maxGlassRim(shape)
             // The emboss on the bubble's body, the tip left out.
             Color.clear.embossed(cornerRadius: radius).padding(Edge.Set(side), tipRoom)
           } else {
