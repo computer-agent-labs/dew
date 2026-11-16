@@ -18,8 +18,6 @@ final class TwinRootView: NSView {
   private var standInDesktop: TwinStandInDesktop?
   /// Under the sign-in and setup card instead (RootView's `SetupStandInDesktop`).
   private var setupDesktop: TwinSetupStandInDesktop?
-  /// Incognito's fig line round the window, on the frame under the cards (RootView's `IncognitoWindowOutline`).
-  private let incognitoOutline = TwinIncognitoWindowOutline()
   private let cardShadow = TwinCardShadow()
   private let mainCard: TwinPageCard
   private let topBar: TwinTopBar
@@ -115,7 +113,6 @@ final class TwinRootView: NSView {
     followMaxGlassBackdrop()
     #endif
     addSubview(frameBackground)
-    addSubview(incognitoOutline)
     addSubview(cardShadow)
     addSubview(mainCard)
     addSubview(sideCard)
@@ -403,9 +400,6 @@ final class TwinRootView: NSView {
       && !geo.input.sidebarVisible && !geo.input.topBarVisible
     let windowCornerRadius = state.input.windowCornerRadius
     step("frameBackground") { frameBackground.update(windowCornerRadius: windowCornerRadius, focusGlass: focusGlass, motion: motion) }
-    incognitoOutline.frame = bounds
-    incognitoOutline.cornerRadius = windowCornerRadius
-    incognitoOutline.isHidden = !state.incognito
     cardShadow.frame = bounds
     // SidePaneCard: the side page's card, or a side view on the panel glass; hover mode (a page dragged over) not built.
     let sideShowsPage = state.sideShowsPage
@@ -923,7 +917,6 @@ final class TwinRootView: NSView {
         || view === workspaceSwitcher || view === splitDropTarget {  // neither un-hides itself
         view.isHidden = false
       }
-      if !shows, view === incognitoOutline { view.isHidden = !state.incognito }
     }
   }
 

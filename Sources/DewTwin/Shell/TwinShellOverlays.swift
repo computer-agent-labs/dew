@@ -75,40 +75,6 @@ final class TwinOverrideDim: NSView {
   override func otherMouseDown(with event: NSEvent) {}
 }
 
-/// Incognito's thin fig line round the whole window (LiquidGlass.swift's `IncognitoWindowOutline`, `InkGlass.outline`):
-/// on the frame, under the cards, 2 pt inside the window's rounded edge (`strokeBorder`: a layer's border is drawn
-/// inside its bounds the same way). Never hit.
-@MainActor
-final class TwinIncognitoWindowOutline: NSView {
-  override init(frame: NSRect) {
-    super.init(frame: frame)
-    wantsLayer = true
-    layer?.borderWidth = InkGlass.outlineWidth
-    layer?.cornerCurve = WindowCorners.layerCurve
-    setAccessibilityElement(true)
-    setAccessibilityRole(.group)
-    setAccessibilityIdentifier("shell.incognitoOutline")
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError() }
-
-  var cornerRadius: CGFloat = 0 { didSet { layer?.cornerRadius = cornerRadius } }
-
-  override func updateLayer() {
-    layer?.borderColor = InkGlass.outline.cgColor(in: effectiveAppearance)
-  }
-
-  override var wantsUpdateLayer: Bool { true }
-
-  override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    needsDisplay = true
-  }
-
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
 /// A page's cover until its first load starts (PaneCards.swift's `pageOverlays`: `if !tab.liveState.startedFirstLoad {
 /// palette.titleBar }`): the theme's title-bar colour over the whole card, under the band, so a page that hasn't painted
 /// yet isn't a white flash. It comes and goes at once. Never hit. The card sets its colour (`color`).
