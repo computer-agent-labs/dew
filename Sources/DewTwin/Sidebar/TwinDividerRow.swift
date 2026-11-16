@@ -154,6 +154,8 @@ final class TwinDividerRow: NSView {
     app.actions.toggleCollapse(divider)
     return true
   }
+  /// VoiceOver's "show menu": its context menu (today's `.contextMenu` on the row).
+  override func accessibilityPerformShowMenu() -> Bool { TwinAccessibility.showContextMenu(of: self) }
   override func accessibilityValue() -> Any? { shown.collapsed ? "Collapsed" : "Expanded" }
   /// The value last told to accessibility (`sync`): a change is posted, as SwiftUI posts its value's.
   private var toldCollapsed: Bool?
@@ -511,7 +513,6 @@ final class TwinDividerRow: NSView {
     mouseDownPoint = convert(event.locationInWindow, from: nil)
     dragBlocked = activatingPress != nil && activatingPress == event.eventNumber  // only that press
     activatingPress = nil
-    if event.clickCount >= 2 { app.sidebar.renamingFolderItemID = divider.id }
   }
 
   override func mouseDragged(with event: NSEvent) {
@@ -529,6 +530,9 @@ final class TwinDividerRow: NSView {
     // was (and renames it). Toggled once, a divider renamed open was left closed over its pages.
     guard mouseDownPoint != nil, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     app.actions.toggleCollapse(divider)
+    // The rename starts as the second click is let go, after its toggle (today's `TapGesture(count: 2).onEnded`), not on
+    // the second press: the field came in under the pointer before that press's release, which then missed the row.
+    if event.clickCount >= 2 { app.sidebar.renamingFolderItemID = divider.id }
   }
 
 

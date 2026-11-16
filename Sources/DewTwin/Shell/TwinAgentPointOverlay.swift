@@ -218,8 +218,8 @@ final class TwinAgentPointing: NSView {
       if let edge = AgentPointingLayout.offView(box, view: viewSize) {
         edgeSign(edge, text: entry.text ?? entry.agent, colour: colour, lightEdge: lightEdge, along: edgeAlong, viewSize: viewSize)
       } else {
-        let note = noteFrame(entry, box: box, spot: spot, viewSize: viewSize)
-        let tag = tagFrame(entry, box: box, spot: spot, viewSize: viewSize)
+        let note = Self.noteFrame(entry, box: box, spot: spot, viewSize: viewSize)
+        let tag = Self.tagFrame(entry, box: box, spot: spot, viewSize: viewSize)
         let from = entry.fromQuestion ? banner : note ?? tag
         if let from, entry.style == .arrow || entry.fromQuestion || away,
            let arrow = AgentPointingLayout.arrow(from: from, to: box, facingSide: !entry.fromQuestion) {
@@ -238,7 +238,7 @@ final class TwinAgentPointing: NSView {
     built = true
   }
 
-  private func noteFrame(_ entry: AgentPresence.Pointing, box: CGRect, spot: CGRect?, viewSize: CGSize) -> CGRect? {
+  fileprivate static func noteFrame(_ entry: AgentPresence.Pointing, box: CGRect, spot: CGRect?, viewSize: CGSize) -> CGRect? {
     guard entry.style != .box, let text = entry.text else { return nil }
     let size = Self.noteSize(text: text, site: entry.site)
     if let at = entry.noteAt {
@@ -249,7 +249,7 @@ final class TwinAgentPointing: NSView {
                                             far: entry.style == .arrow)
   }
 
-  private func tagFrame(_ entry: AgentPresence.Pointing, box: CGRect, spot: CGRect?, viewSize: CGSize) -> CGRect? {
+  fileprivate static func tagFrame(_ entry: AgentPresence.Pointing, box: CGRect, spot: CGRect?, viewSize: CGSize) -> CGRect? {
     guard entry.style == .box, let text = entry.text else { return nil }
     return spot ?? AgentPointingLayout.tag(size: Self.tagSize(text: text), box: TwinAgentPointPlaces.besides(entry, box, viewSize: viewSize),
                                            view: viewSize)
@@ -318,18 +318,25 @@ final class TwinAgentPointing: NSView {
 
   // MARK: The arrow
 
-  /// A 4 pt felt-tip line in the colour (fading in from its start when only its end shows) with an open head; one layer
-  /// of ink at 90 %, a soft shadow; the dark edge under it for a light colour on a light page. Draws in over 0.35 s.
-  private func drawArrow(_ arrow: AgentPointingLayout.Arrow, colour: NSColor, lightEdge: Bool, viewSize: CGSize, draws: Bool) {
+  /// The arrow's line (its curve from the note, then straight to the end) and its open head.
+  fileprivate static func arrowPaths(_ arrow: AgentPointingLayout.Arrow) -> (line: CGPath, head: CGPath) {
     let line = CGMutablePath()
     line.move(to: arrow.start)
     line.addCurve(to: arrow.neck, control1: arrow.control1, control2: arrow.control2)
     line.addLine(to: arrow.end)
-    let (end, angle, length) = (arrow.end, arrow.angle, Self.headLength)
+    let (end, angle, length) = (arrow.end, arrow.angle, headLength)
     let head = CGMutablePath()
-    head.move(to: CGPoint(x: end.x - length * cos(angle - Self.headSpread), y: end.y - length * sin(angle - Self.headSpread)))
+    head.move(to: CGPoint(x: end.x - length * cos(angle - headSpread), y: end.y - length * sin(angle - headSpread)))
     head.addLine(to: end)
-    head.addLine(to: CGPoint(x: end.x - length * cos(angle + Self.headSpread), y: end.y - length * sin(angle + Self.headSpread)))
+    head.addLine(to: CGPoint(x: end.x - length * cos(angle + headSpread), y: end.y - length * sin(angle + headSpread)))
+    return (line, head)
+  }
+
+  /// A 4 pt felt-tip line in the colour (fading in from its start when only its end shows) with an open head; one layer
+  /// of ink at 90 %, a soft shadow; the dark edge under it for a light colour on a light page. Draws in over 0.35 s.
+  private func drawArrow(_ arrow: AgentPointingLayout.Arrow, colour: NSColor, lightEdge: Bool, viewSize: CGSize, draws: Bool) {
+    let (line, head) = Self.arrowPaths(arrow)
+    let end = arrow.end
     let size = CGSize(width: max(1, viewSize.width), height: max(1, viewSize.height))
     let group = TwinStillLayer()
     group.frame = CGRect(origin: .zero, size: size)
@@ -381,10 +388,11 @@ final class TwinAgentPointing: NSView {
 
   // MARK: The edge sign
 
-  /// The label at the edge the box went past, on the agent's glass, with a small copy of the pointer's dart turned to it.
-  private func edgeSign(_ edge: (edge: AgentPointingLayout.Edge, along: CGFloat), text: String, colour: NSColor, lightEdge: Bool,
-                        along: CGFloat?, viewSize: CGSize) {
-    let width = ceil(Self.edgeSignWidth(text)), height = Self.edgeSignHeight
+  /// Where the sign for a box past `edge` goes: 22 pt in from the top or bottom edge, at `along` (or the edge's own place),
+  /// or against the left or right margin.
+  fileprivate static func edgeSignFrame(_ edge: (edge: AgentPointingLayout.Edge, along: CGFloat), text: String, along: CGFloat?,
+                                        viewSize: CGSize) -> CGRect {
+    let width = ceil(edgeSignWidth(text)), height = edgeSignHeight
     let inset: CGFloat = 22, at = along ?? edge.along
     let centre: CGPoint
     switch edge.edge {
@@ -393,20 +401,31 @@ final class TwinAgentPointing: NSView {
     case .left: centre = CGPoint(x: AgentPointingLayout.margin + width / 2, y: at)
     case .right: centre = CGPoint(x: viewSize.width - AgentPointingLayout.margin - width / 2, y: at)
     }
-    let sign = NSView(frame: CGRect(x: centre.x - width / 2, y: centre.y - height / 2, width: width, height: height))
+    return CGRect(x: centre.x - width / 2, y: centre.y - height / 2, width: width, height: height)
+  }
+
+  /// The dart's turn toward the edge (it points up-left unturned).
+  fileprivate static func edgeDartDegrees(_ edge: AgentPointingLayout.Edge) -> CGFloat {
+    switch edge {
+    case .top: return 45
+    case .right: return 135
+    case .bottom: return 225
+    case .left: return -45
+    }
+  }
+
+  /// The label at the edge the box went past, on the agent's glass, with a small copy of the pointer's dart turned to it.
+  private func edgeSign(_ edge: (edge: AgentPointingLayout.Edge, along: CGFloat), text: String, colour: NSColor, lightEdge: Bool,
+                        along: CGFloat?, viewSize: CGSize) {
+    let height = Self.edgeSignHeight
+    let sign = NSView(frame: Self.edgeSignFrame(edge, text: text, along: along, viewSize: viewSize))
     sign.wantsLayer = true
     let glass = TwinAgentGlass(palette: palette, still: still)
     glass.colour = colour
     glass.frame = sign.bounds
     sign.addSubview(glass)
     // The dart (18 pt, pointing up-left) turned to the edge, at 62 %, in a 12 pt square 9 pt in.
-    let degrees: CGFloat
-    switch edge.edge {
-    case .top: degrees = 45
-    case .right: degrees = 135
-    case .bottom: degrees = 225
-    case .left: degrees = -45
-    }
+    let degrees = Self.edgeDartDegrees(edge.edge)
     let dart = TwinStillLayer()
     dart.bounds = CGRect(origin: .zero, size: TwinAgentShapes.dartSize)
     dart.position = CGPoint(x: 9 + Self.edgeMark / 2, y: height / 2)
@@ -490,61 +509,196 @@ final class TwinAgentPointLabel: NSView {
 }
 
 /// What's pointed out on a page, drawn into its own screenshot (`dew screenshot --page --cursor`; `AgentPointDrawing`):
-/// the same views as on screen, still and solid, in the palette's appearance, at the image's scale.
+/// the same parts as on screen (`TwinAgentPointing`'s places and shapes), still and solid, in the palette's appearance,
+/// at the image's scale. Painted straight into the picture with Core Graphics, as the agent's pointer is
+/// (`AgentCursorDrawing`): the views' layers rendered off screen came out empty, in a window never shown too (the
+/// twin's front runs at 79e388c68 and aa15a7e10: no box, tag or note in the --cursor picture, UIAgentPointTests.swift:179).
 @MainActor
 enum AgentPointDrawing {
   static func draw(_ tabID: UUID, viewSize: CGSize, palette: Palette, scheme: ColorScheme, on image: CGImage) -> CGImage? {
     let entries = AgentPresence.shared.pointings(on: tabID).filter { !$0.item.pending }
-    guard !entries.isEmpty, viewSize.width > 0, viewSize.height > 0 else { return nil }
-    let root = TwinSettingsPage.Flipped(frame: CGRect(origin: .zero, size: viewSize))
-    root.wantsLayer = true
-    root.appearance = NSAppearance(named: palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
-    // In a window, never shown: off one, AppKit neither puts the views' layers under the root's nor draws the labels,
-    // so the root's layer rendered nothing (the twin's front run: no box, tag or note in the --cursor picture).
-    let host = NSWindow(contentRect: CGRect(origin: .zero, size: viewSize), styleMask: [.borderless], backing: .buffered, defer: true)
-    host.isReleasedWhenClosed = false
-    host.contentView = root
-    defer { host.contentView = nil }
-    root.frame = CGRect(origin: .zero, size: viewSize)
+    guard !entries.isEmpty, viewSize.width > 0, viewSize.height > 0,
+          let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return nil }
+    context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    // View points (top left) → image pixels (bottom left).
+    let scale = CGFloat(image.width) / viewSize.width
+    context.translateBy(x: 0, y: CGFloat(image.height))
+    context.scaleBy(x: scale, y: -scale)
+    let look = TwinAgentLook(palette)
+    let appearance = look.appearance ?? NSAppearance.currentDrawing()
     let along = TwinAgentPointPlaces.edgeSigns(entries, viewSize: viewSize)
     let boxes = entries.compactMap { entry -> (id: String, box: CGRect)? in
       entry.item.rect.map { (entry.id, AgentPointingLayout.box(AgentCursorGeometry.viewRect($0, facts: entry.item.facts, viewWidth: viewSize.width))) }
     }
     let placed = TwinAgentPointPlaces.placed(entries, boxes: boxes, viewSize: viewSize, clear: [])
-    for entry in entries {
-      let view = TwinAgentPointing(palette: palette, tabID: tabID, id: entry.id, serial: entry.serial, still: true)
-      view.frame = root.bounds
-      root.addSubview(view)
-      view.show(entry.item, colour: TwinAgentColour.of(entry.key, entry.item.colour, else: palette.accent), spot: placed[entry.id]?.frame,
-                away: placed[entry.id]?.away ?? false, banner: nil, edgeAlong: along[entry.id], viewSize: viewSize, appearing: false)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+    appearance.performAsCurrentDrawingAppearance {
+      let painter = Painter(context: context, scale: scale, appearance: appearance, background: look.background)
+      for entry in entries {
+        let colour = TwinAgentColour.of(entry.key, entry.item.colour, else: look.accent)
+        painter.paint(entry.item, colour: colour, spot: placed[entry.id]?.frame, away: placed[entry.id]?.away ?? false,
+                      edgeAlong: along[entry.id], viewSize: viewSize)
+      }
     }
-    root.layoutSubtreeIfNeeded()
-    root.displayIfNeeded()
-    guard let layer = root.layer,
-          let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-    else { return nil }
-    context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-    // View points → image pixels. The boxes, brackets and arrows are layers placed top-down in each pointing's layer;
-    // `render(in:)` turns them over once for each geometry-flipped layer above them (how AppKit flips a flipped view's
-    // layer off a window isn't fixed), so the bitmap's bottom-up context is turned over only when they'd land bottom-up
-    // (an even count). Turned over regardless, the box came out mirrored: none on the button (UIAgentPointTests).
-    let scale = CGFloat(image.width) / viewSize.width
-    // Counted from a pointing's layer up to the root's (what's rendered), not past it into the host window's frame.
-    var flips = 0
-    var next = root.subviews.first?.layer
-    while let current = next {
-      if current.isGeometryFlipped { flips += 1 }
-      next = current === layer ? nil : current.superlayer
-    }
-    let topDown = flips % 2 == 1
-    if topDown {
-      context.scaleBy(x: scale, y: scale)
-    } else {
-      context.translateBy(x: 0, y: CGFloat(image.height))
-      context.scaleBy(x: scale, y: -scale)
-    }
-    layer.render(in: context)
+    NSGraphicsContext.restoreGraphicsState()
     return context.makeImage()
+  }
+
+  /// One pointing, as `TwinAgentPointing.show` lays it out, in a top-down context in view points.
+  @MainActor
+  private struct Painter {
+    let context: CGContext
+    let scale: CGFloat
+    let appearance: NSAppearance
+    let background: NSColor
+
+    func paint(_ entry: AgentPresence.Pointing, colour: NSColor, spot: CGRect?, away: Bool, edgeAlong: CGFloat?, viewSize: CGSize) {
+      guard let rect = entry.rect else { return }
+      let lightEdge = TwinAgentShapes.needsLightEdge(colour, appearance: appearance)
+      let box = AgentPointingLayout.box(AgentCursorGeometry.viewRect(rect, facts: entry.facts, viewWidth: viewSize.width))
+      if let edge = AgentPointingLayout.offView(box, view: viewSize) {
+        edgeSign(edge, text: entry.text ?? entry.agent, colour: colour, lightEdge: lightEdge, along: edgeAlong, viewSize: viewSize)
+        return
+      }
+      let note = TwinAgentPointing.noteFrame(entry, box: box, spot: spot, viewSize: viewSize)
+      let tag = TwinAgentPointing.tagFrame(entry, box: box, spot: spot, viewSize: viewSize)
+      // No question's banner over a still page: an arrow from a question has nothing to come from (as on screen without one).
+      let from = entry.fromQuestion ? nil : note ?? tag
+      if let from, entry.style == .arrow || away,
+         let arrow = AgentPointingLayout.arrow(from: from, to: box, facingSide: true) {
+        self.arrow(arrow, colour: colour, lightEdge: lightEdge)
+      }
+      self.box(box, colour: colour, lightEdge: lightEdge)
+      if let tag, let text = entry.text {
+        label(NSAttributedString(string: text, attributes: [.font: TwinAgentPointing.tagFont, .foregroundColor: NSColor.labelColor]),
+              in: tag, colour: colour, lines: 1, padding: 10, vertical: 0)
+      }
+      if let note, let text = entry.text {
+        let shown = NSMutableAttributedString()
+        if let site = entry.site {
+          shown.append(NSAttributedString(string: "\(site) · ", attributes: [.font: TwinAgentPointing.noteFont, .foregroundColor: NSColor.secondaryLabelColor]))
+        }
+        shown.append(NSAttributedString(string: text, attributes: [.font: TwinAgentPointing.noteFont, .foregroundColor: NSColor.labelColor]))
+        label(shown, in: note, colour: colour, lines: 4, padding: TwinAgentPointing.notePadding, vertical: 7)
+      }
+    }
+
+    /// Corner brackets (2.5 pt, round) with the thin dark edge under them for a light colour on a light page, the faint
+    /// fill (5 %) and the colour's soft light (35 %, radius 4).
+    private func box(_ box: CGRect, colour: NSColor, lightEdge: Bool) {
+      let radius = min(8, box.height / 2)
+      context.saveGState()
+      context.setShadow(offset: .zero, blur: 4 * scale, color: colour.withAlphaComponent(0.35).cgColor)
+      context.beginTransparencyLayer(auxiliaryInfo: nil)
+      context.addPath(TwinShapes.continuous(box, radius: radius))
+      context.setFillColor(colour.withAlphaComponent(0.05).cgColor)
+      context.fillPath()
+      let brackets = TwinAgentShapes.brackets(in: box, radius: radius)
+      if lightEdge { stroke(brackets, NSColor.black.withAlphaComponent(0.4).cgColor, width: 2.5 + 1.5) }
+      stroke(brackets, colour.cgColor, width: 2.5)
+      context.endTransparencyLayer()
+      context.restoreGState()
+    }
+
+    /// The 4 pt felt-tip line (fading in from its start when only its end shows) with its open head, the ink at 90 %.
+    private func arrow(_ arrow: AgentPointingLayout.Arrow, colour: NSColor, lightEdge: Bool) {
+      let (line, head) = TwinAgentPointing.arrowPaths(arrow)
+      let width = TwinAgentPointing.arrowWidth
+      context.saveGState()
+      context.setAlpha(0.9)
+      context.beginTransparencyLayer(auxiliaryInfo: nil)
+      if lightEdge {
+        let edge = NSColor.black.withAlphaComponent(0.4).cgColor
+        stroke(line, edge, width: width + 1.5)
+        stroke(head, edge, width: width + 1.5)
+      }
+      context.saveGState()
+      context.addPath(line)
+      context.setLineWidth(width)
+      context.setLineCap(.round)
+      context.setLineJoin(.round)
+      context.replacePathWithStrokedPath()
+      context.clip()
+      let colours = [colour.withAlphaComponent(arrow.fades ? 0 : 1).cgColor, colour.cgColor, colour.cgColor] as CFArray
+      let locations: [CGFloat] = [0, arrow.fades ? 0.35 : 0, 1]
+      if let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colours, locations: locations) {
+        context.drawLinearGradient(gradient, start: arrow.start, end: arrow.end, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+      }
+      context.restoreGState()
+      stroke(head, colour.cgColor, width: width)
+      context.endTransparencyLayer()
+      context.restoreGState()
+    }
+
+    /// A tag's or note's body: the solid agent glass (the palette's background, the colour at 25 % over it), a 7 pt dot
+    /// in the colour by the first line, the text 7 pt after it (one line centred, or up to `lines` from the top).
+    private func label(_ text: NSAttributedString, in frame: CGRect, colour: NSColor, lines: Int, padding: CGFloat, vertical: CGFloat) {
+      glass(frame, colour: colour)
+      let font = (text.length > 0 ? text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil) ?? .systemFont(ofSize: 12)
+      let textX = frame.minX + padding + 7 + 7
+      let width = max(0, frame.maxX - padding - textX)
+      let dot: CGRect
+      if lines == 1 {
+        let height = ceil(font.ascender - font.descender + font.leading)
+        text.draw(with: CGRect(x: textX, y: frame.minY + (frame.height - height) / 2, width: width, height: height),
+                  options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        dot = CGRect(x: frame.minX + padding, y: frame.midY - 3.5, width: 7, height: 7)
+      } else {
+        text.draw(with: CGRect(x: textX, y: frame.minY + vertical, width: width, height: max(0, frame.height - 2 * vertical)),
+                  options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        let baseline = frame.minY + vertical + ceil(font.ascender)
+        dot = CGRect(x: frame.minX + padding, y: baseline - 7 + 0.5, width: 7, height: 7)
+      }
+      context.setFillColor(colour.cgColor)
+      context.fillEllipse(in: dot)
+    }
+
+    /// The label at the edge the box went past, on the solid glass, with the small dart turned to the edge.
+    private func edgeSign(_ edge: (edge: AgentPointingLayout.Edge, along: CGFloat), text: String, colour: NSColor, lightEdge: Bool,
+                          along: CGFloat?, viewSize: CGSize) {
+      let frame = TwinAgentPointing.edgeSignFrame(edge, text: text, along: along, viewSize: viewSize)
+      glass(frame, colour: colour)
+      context.saveGState()
+      context.translateBy(x: frame.minX + 9 + TwinAgentPointing.edgeMark / 2, y: frame.midY)
+      context.rotate(by: TwinAgentPointing.edgeDartDegrees(edge.edge) * .pi / 180)
+      context.scaleBy(x: 0.62, y: 0.62)
+      context.translateBy(x: -TwinAgentShapes.dartSize.width / 2, y: -TwinAgentShapes.dartSize.height / 2)
+      let dart = TwinAgentShapes.dart(at: .zero)
+      if lightEdge { stroke(dart, NSColor.black.withAlphaComponent(0.4).cgColor, width: TwinAgentShapes.dartEdge + 1.5) }
+      context.addPath(dart)
+      context.setFillColor(colour.cgColor)
+      context.fillPath()
+      stroke(dart, NSColor.white.cgColor, width: TwinAgentShapes.dartEdge)
+      context.restoreGState()
+      let font = TwinAgentPointing.edgeFont
+      let height = ceil(font.ascender - font.descender + font.leading)
+      let x = frame.minX + 9 + TwinAgentPointing.edgeMark + 5
+      NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.labelColor])
+        .draw(with: CGRect(x: x, y: frame.midY - height / 2, width: max(0, frame.maxX - x), height: height),
+              options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    }
+
+    /// `TwinAgentGlass` still: the palette's background, solid, the colour at a quarter of its alpha over it.
+    private func glass(_ frame: CGRect, colour: NSColor) {
+      let path = TwinShapes.continuous(frame, radius: Metrics.tabRowCornerRadius)
+      context.addPath(path)
+      context.setFillColor(background.cgColor(in: appearance))
+      context.fillPath()
+      context.addPath(path)
+      context.setFillColor(colour.withAlphaComponent(colour.alphaComponent * 0.25).cgColor)
+      context.fillPath()
+    }
+
+    private func stroke(_ path: CGPath, _ color: CGColor, width: CGFloat) {
+      context.addPath(path)
+      context.setStrokeColor(color)
+      context.setLineWidth(width)
+      context.setLineCap(.round)
+      context.setLineJoin(.round)
+      context.strokePath()
+    }
   }
 }

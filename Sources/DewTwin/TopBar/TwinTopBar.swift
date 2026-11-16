@@ -191,6 +191,20 @@ final class TwinTopBar: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// In today's order (TopBarView's declaration), not the segments' stacking (the page's row is under the left segment):
+  /// the stoplights, the sidebar toggle and Lazy Search, the left strip; the title pills, the page's strip; Focus mode,
+  /// Dew Agent, downloads and Split View; the right strip.
+  override func accessibilityChildren() -> [Any]? {
+    TwinAccessibility.ordered(super.accessibilityChildren() ?? []) { child in
+      if TwinAccessibility.isIn(child, leftChrome) { return 1 }
+      if TwinAccessibility.isIn(child, leftSegment) { return 0 }
+      if TwinAccessibility.isIn(child, mainChrome) { return 3 }
+      if TwinAccessibility.isIn(child, rightChrome) { return 5 }
+      if child is TwinTitlePill || (child as? NSView).flatMap({ TwinTitlePill.pill(of: $0) }) != nil { return 2 }
+      return 4
+    }
+  }
+
   // The bar keeps its frame while it's hidden (the page shows through it), so it takes no click of its own: its chromes
   // (`TopBarChromeNSView`) take the bar's clicks, drags and double-clicks while their segment shows. (It keeps AppKit's
   // default for the title bar's drag margins: the window's top margin still drags with the bar gone.)

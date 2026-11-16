@@ -141,6 +141,8 @@ final class TwinFolderRow: NSView {
     app.actions.toggleCollapse(folder)
     return true
   }
+  /// VoiceOver's "show menu": its context menu (today's `.contextMenu` on the row).
+  override func accessibilityPerformShowMenu() -> Bool { TwinAccessibility.showContextMenu(of: self) }
   /// A click opens or closes it: VoiceOver says which it is, as the create menu's "+" does (today's
   /// `.accessibilityValue(folder.isCollapsed ? "Collapsed" : "Expanded")`).
   override func accessibilityValue() -> Any? { shown.collapsed ? "Collapsed" : "Expanded" }
@@ -434,7 +436,6 @@ final class TwinFolderRow: NSView {
     dragBlocked = activatingPress != nil && activatingPress == event.eventNumber  // only that press
     activatingPress = nil
     press.down(self)
-    if event.clickCount >= 2 { app.sidebar.renamingFolderItemID = folder.id }
   }
 
   /// 10 pt from where it went down, the folder is picked up with its pages, unless it's being renamed.
@@ -456,6 +457,10 @@ final class TwinFolderRow: NSView {
     // was (and renames it). Toggled once, a folder renamed open was left closed over its pages.
     guard mouseDownPoint != nil, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     app.actions.toggleCollapse(folder)
+    // The rename starts as the second click is let go, after its toggle (today's `TapGesture(count: 2).onEnded`). Started
+    // on the second press, the name hid and the field came in under the pointer before that press's release, which then
+    // missed the row: the double-click toggled it once.
+    if event.clickCount >= 2 { app.sidebar.renamingFolderItemID = folder.id }
   }
 
 
