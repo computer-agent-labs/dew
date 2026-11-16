@@ -14,8 +14,10 @@ struct RootView: View {
   #endif
 
   var body: some View {
+    let _ = ShellPerfCounters.noteRootBody()
     GeometryReader { proxy in
       let _ = Self.noteBody()
+      let _ = ShellPerfCounters.noteRootContent()
       let geo = ShellGeometry(input(size: proxy.size))
       // The root's animated inputs (`ShellAnimations`). The key-window state isn't one of them unless the old whole-root
       // animations are switched on (`AppState.rootAnimationsWhole`): the dim and the custom stoplights read it themselves
