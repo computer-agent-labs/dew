@@ -187,6 +187,13 @@ extension UISuites {
         if app.dragController.isDragging { app.dragController.finish() }
         ctx.expect(shown() == t["c"], "a drag of a's row out 15 pt, back to its start and on to 2 pt doesn't show a (\(arm))", shown() ?? "nil")
         await ctx.sleep(0.6)
+        // The next click on a's row, where both drags started, is a click.
+        let pa3 = try await point(t["a"])
+        await E2EInput.click(at: pa3, in: w)
+        try await ctx.waitUntil("a click on a's row after the drags shows a (\(arm))", timeout: 2) { shown() == t["a"] }
+        await d.e2eSelectTab(id: t["c"])
+        try await ctx.waitUntil("c shown again (\(arm))", timeout: 3) { shown() == t["c"] }
+        await ctx.sleep(0.6)
 
         // ⌘-click picks without showing; ⇧-click picks a range (the rows top to bottom: locking b in the old arm's turn may
         // have moved it).

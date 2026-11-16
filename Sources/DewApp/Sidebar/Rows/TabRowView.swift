@@ -839,22 +839,18 @@ private struct PillTapButtonStyle: PrimitiveButtonStyle {
 /// `PillTapButtonStyle`'s press: one drag gesture from the mouse down, triggering on its mouse up unless it went 10 pt.
 private struct PillClick: View {
   let configuration: PrimitiveButtonStyleConfiguration
-  /// Where the press that went 10 pt started: it stays no click, even back where it started. A press is told by its start
-  /// (one cut short by the page drag's session sends no end, and the next one starts elsewhere).
-  @State private var wentFarFrom: CGPoint?
+  /// This press went 10 pt from where it started: it stays no click, even back where it started. SwiftUI puts it back
+  /// when the press ends or is cancelled (the label's page drag takes the press at 10 pt), so no press leaves it set.
+  @GestureState private var wentFar = false
 
   var body: some View {
     configuration.label
       .gesture(DragGesture(minimumDistance: 0)
-        .onChanged { value in
-          if wentFarFrom != value.startLocation, hypot(value.translation.width, value.translation.height) >= 10 {
-            wentFarFrom = value.startLocation
-          }
+        .updating($wentFar) { value, wentFar, _ in
+          if !wentFar, hypot(value.translation.width, value.translation.height) >= 10 { wentFar = true }
         }
         .onEnded { value in
-          let far = wentFarFrom == value.startLocation || hypot(value.translation.width, value.translation.height) >= 10
-          wentFarFrom = nil
-          if !far { configuration.trigger() }
+          if !wentFar, hypot(value.translation.width, value.translation.height) < 10 { configuration.trigger() }
         })
       .allowsWindowActivationEvents(true)
   }
