@@ -74,6 +74,12 @@ final class TwinPanelGlass: NSView {
     lightRim.startPoint = CGPoint(x: 0.5, y: 0)
     lightRim.endPoint = CGPoint(x: 0.5, y: 1)
     lightRim.locations = [0, 0.25, 0.7, 1]
+    // Over the glass: it's a subview, and a layer added by hand to this view's own layer is drawn under its subviews'
+    // layers, so the rim sat under the glass and never showed (today's confirmation card has
+    // its 1 pt lighter line, +11 in dark, and a dark one at its edge; the twin's had neither, nor had ⌘K's). As the toast's
+    // icon (`TwinToasts.Card`). Unlike today's, it's over what's in `contentView` too: only on the panel's outer 3 pt.
+    darkRim.zPosition = 1
+    lightRim.zPosition = 1
     layer?.addSublayer(darkRim)
     layer?.addSublayer(lightRim)
     observation = TwinObservation(value: { [weak self] () -> TwinReads in

@@ -247,7 +247,35 @@ final class TwinPromptCard: NSView {
         rest = rest[next...]
       }
     }
+    cascadeFallbacks(out)
     return out
+  }
+
+  /// Characters a run's font lacks (the emoji in a workspace's name) take the font Core Text's cascade gives for them
+  /// (`CTFontCreateForString` on the run's font), as SwiftUI's `Text` draws them. Left to AppKit's own substitution, the
+  /// house in Clean up's "9 pages in 🏠 Home will be marked" took about 1 pt more than today's (the same 15 px picture, the
+  /// words after it 1 px further right; the words before and every other line to the pixel), and that pushed
+  /// "marked" to the next line at 220 pt, where today's line is ~219.5 pt.
+  static func cascadeFallbacks(_ text: NSMutableAttributedString) {
+    let string = text.string as NSString
+    var picks: [(range: NSRange, font: NSFont)] = []
+    text.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+      guard let font = value as? NSFont else { return }
+      var location = range.location
+      while location < NSMaxRange(range) {
+        let sequence = NSIntersectionRange(string.rangeOfComposedCharacterSequence(at: location), range)
+        location = max(location + 1, NSMaxRange(sequence))
+        guard sequence.length > 0 else { continue }
+        var units = [unichar](repeating: 0, count: sequence.length)
+        string.getCharacters(&units, range: sequence)
+        var glyphs = [CGGlyph](repeating: 0, count: sequence.length)
+        // All in the run's own font: nothing to pick.
+        if CTFontGetGlyphsForCharacters(font as CTFont, units, &glyphs, sequence.length) { continue }
+        let picked = CTFontCreateForString(font as CTFont, string as CFString, CFRange(location: sequence.location, length: sequence.length))
+        picks.append((sequence, picked as NSFont))
+      }
+    }
+    for pick in picks { text.addAttribute(.font, value: pick.font, range: pick.range) }
   }
 
   /// A row of 24 pt key caps.

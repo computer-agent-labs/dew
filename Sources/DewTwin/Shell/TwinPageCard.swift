@@ -16,6 +16,23 @@ final class TwinPageCard: NSView {
 
   private let app: AppState
   private let pane: Pane
+  /// The side card fading out on its close (`TwinRootView.hideSideCard`, SidePaneCard's `.opacity` removal): still
+  /// drawn, but the pointer goes through it and VoiceOver doesn't find it, as today's card leaving the tree. It shows the
+  /// page it had, as SwiftUI's removed view keeps its last state: a change of its page or band waits for the fade's end
+  /// (else a closed side page turned into New Page's backdrop mid-fade).
+  var leaving = false {
+    didSet {
+      guard leaving != oldValue, !leaving, changedWhileLeaving else { return }
+      changedWhileLeaving = false
+      updatePage(animated: false)
+      tint = readTint()
+      updateBand(pageID: liveTab?.id)
+    }
+  }
+  private var changedWhileLeaving = false
+  override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
+  override func accessibilityChildren() -> [Any]? { leaving ? [] : super.accessibilityChildren() }
+  override func accessibilityHitTest(_ point: NSPoint) -> Any? { leaving ? nil : super.accessibilityHitTest(point) }
   private let container = BrowserContainerView()
   /// BrowserHostView's update and its queued creation, as the window hosts have it (`TwinPageAttach`): a creation queued
   /// for a page goes only while the pane still shows that page.
@@ -214,6 +231,7 @@ final class TwinPageCard: NSView {
       return BandWatch(tint: tint, pageID: self.liveTab?.id)
     }, changed: { [weak self] _ in
       guard let self else { return }
+      guard !self.leaving else { self.changedWhileLeaving = true; return }
       self.tint = self.readTint()
       self.updateBand(pageID: self.liveTab?.id)
     })
@@ -665,6 +683,10 @@ final class TwinPageCard: NSView {
 
   /// BrowserHostView's `updateBrowser`, for a change of the page or its state (outside layout): reads it, then shows it.
   private func updatePage(animated: Bool) {
+    guard !leaving else {
+      changedWhileLeaving = true
+      return
+    }
     page = readPageInputs()
     // What it shows from now is what it compares the next change with (`TwinObservation.resync`).
     defer { observation?.resync() }
@@ -905,8 +927,12 @@ final class TwinPoppedOutPlaceholder: NSView {
     tracking = area
   }
 
-  override func mouseEntered(with event: NSEvent) { setHovering(true) }
-  override func mouseExited(with event: NSEvent) { setHovering(false) }
+  override func mouseEntered(with event: NSEvent) {
+    // (Not while the side card it's on fades out.)
+    guard !isInLeavingSideCard else { return }
+    setHovering(true)
+  }
+  override func mouseExited(with event: NSEvent) { if hovering { setHovering(false) } }
   override func mouseDown(with event: NSEvent) {}
   override func mouseUp(with event: NSEvent) {
     guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }

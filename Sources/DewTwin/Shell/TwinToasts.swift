@@ -86,6 +86,10 @@ final class TwinToasts: NSView {
     clearAll.grew = { [weak self] duration in self?.holdShadows(for: duration) }
     clip.addSubview(clearAll)
     setAccessibilityIdentifier("content.toastStack")
+    TwinPointer.region(clip) { [weak self] point in
+      guard let self else { return false }
+      return self.pointsAtButton(self.convert(point, from: self.clip))
+    }
     take()
     observation = TwinObservation(value: { [weak self] in self?.reads() ?? TwinReads() }, changed: { [weak self] _ in
       guard let self else { return }
@@ -115,7 +119,8 @@ final class TwinToasts: NSView {
   }
 
   /// Where the stack takes clicks (today's `ToastHitArea`): each card's frame (scaled from its top edge, as drawn) and
-  /// Clear all's while it shows, in `view`'s coordinates.
+  /// Clear all's while it shows, in `view`'s coordinates, where they come to rest (the toast layer's `HitArea`; the stack's
+  /// own hit test follows the drawing, `drawnPoint`).
   func hitRects(in view: NSView) -> [CGRect] {
     var rects: [CGRect] = []
     for toast in toasts {
@@ -177,11 +182,58 @@ final class TwinToasts: NSView {
     update(animated: false)
   }
 
-  /// Only the cards and Clear all take the pointer.
+  /// Only the cards and Clear all take the pointer, where they're drawn now (`drawnPoint`), newer cards over older: a card's
+  /// depth scale shrinks its click targets with it (the shoulders beside an older card reach the page, and its ✕ and pills
+  /// take clicks where they're drawn), mid-motion too, as SwiftUI hit-tests what its `scaleEffect` draws. AppKit's own walk would test the views' frames, which know nothing of the scale.
   override func hitTest(_ point: NSPoint) -> NSView? {
+    drawnHit(superview.map { convert(point, from: $0) } ?? point)
+  }
+
+  /// The pointing hand where a click goes to a button as drawn now (`drawnHit`): an older card's scaled ✕ and pills, and
+  /// Undo or Clear all mid-motion, as SwiftUI's pointer style follows its `scaleEffect`. One region
+  /// on the clip, set as the pointer enters and moves (`TwinPointer.region`), and again once a motion ends (`rest`) for a
+  /// still pointer: nothing per frame. The buttons carry no pointer of their own: theirs followed their unscaled frames.
+  private func pointsAtButton(_ local: CGPoint) -> Bool {
+    var view = drawnHit(local)
+    while let current = view, current !== clip {
+      if current is PillButton || current is ClearAllButton { return true }
+      view = current.superview
+    }
+    return false
+  }
+
+  /// `hitTest`'s walk, from a point in the stack's coordinates.
+  private func drawnHit(_ local: CGPoint) -> NSView? {
     guard shown else { return nil }
-    let hit = super.hitTest(point)
-    return hit === self || hit === clip || shadows.contains(where: { $0 === hit }) ? nil : hit
+    // The clip shows only what's inside it, where it's drawn (it comes up with the stack).
+    guard clip.bounds.contains(drawnPoint(local, in: clip)) else { return nil }
+    for view in clip.subviews.reversed() {
+      if let card = view as? Card {
+        if let hit = card.hit(local, in: self) { return hit }
+      } else if view === clearAll, clearAll.isEnabled {
+        // Clear all's own hit test takes its superview's (the clip's) points.
+        if let hit = clearAll.hitTest(clip.convert(drawnPoint(local, in: clearAll), from: clearAll)) { return hit }
+      }
+    }
+    return nil
+  }
+
+  /// `point` (in the stack's coordinates) on `view` as it's drawn now, in `view`'s coordinates: through the layers'
+  /// presentation values, so a card's depth scale (its layer's `sublayerTransform`, which NSView geometry doesn't know)
+  /// counts, and so do the slides, fan-out and scale while they move. The stack itself doesn't move (only fades).
+  fileprivate func drawnPoint(_ point: CGPoint, in view: NSView) -> CGPoint {
+    guard let from = layer, let to = view.layer else { return view.convert(point, from: self) }
+    // Both from the presentation tree, or (not yet committed) both from the model's, which has the scale at rest.
+    var source = from, target = to
+    if let a = from.presentation(), let b = to.presentation() { source = a; target = b }
+    let p = target.convert(Self.layerPoint(point, of: self, layer: from), from: source)
+    return Self.layerPoint(p, of: view, layer: to)
+  }
+
+  /// A view's point in its layer's coordinates, or back (the same flip): a flipped view's layer may still be bottom-up
+  /// (`restingParts`).
+  private static func layerPoint(_ point: CGPoint, of view: NSView, layer: CALayer) -> CGPoint {
+    view.isFlipped == layer.contentsAreFlipped() ? point : CGPoint(x: point.x, y: layer.bounds.minY + layer.bounds.maxY - point.y)
   }
 
   /// The window's size: the stack stays at its bottom centre (a resize moves it at once, as SwiftUI's frame did).
@@ -327,6 +379,8 @@ final class TwinToasts: NSView {
   /// shadows meet they lay over each other instead of adding (under 1 %, and only within a shadow's radius of the seam).
   private func rest() {
     restWork = nil
+    // A still pointer over what just moved: the hand where a button came to rest under it (or went).
+    TwinPointer.refresh(clip)
     if toasts.isEmpty {
       for view in shadows { view.layer?.shadowOpacity = 0 }
       setShadowPaths { _ in [] }
@@ -487,7 +541,8 @@ final class TwinToasts: NSView {
     var isEnabled = false {
       didSet {
         guard isEnabled != oldValue else { return }
-        TwinPointer.refresh(self)
+        // The stack's pointer (`TwinToasts.pointsAtButton`, on the clip) reads it.
+        superview.map { TwinPointer.refresh($0) }
         if isEnabled { E2EViewFramesTwin.tag(self, "toastStack.clearAll") } else { E2EViewFramesTwin.untag(self) }
       }
     }
@@ -503,7 +558,6 @@ final class TwinToasts: NSView {
       setAccessibilityIdentifier("toastStack.clearAll")
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
-      TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
     }
 
     @available(*, unavailable)
@@ -578,7 +632,7 @@ final class TwinToasts: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { isEnabled ? super.hitTest(point) : nil }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
-      guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      guard isEnabled, bounds.contains(drawnLocation(of: event)) else { return }
       action?()
     }
   }
@@ -623,6 +677,14 @@ final class TwinToasts: NSView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
+
+    /// What a click at `point` (the stack's coordinates) hits on the card as it's drawn now (`TwinToasts.drawnPoint`, its
+    /// depth scale and motion with it): nil off it, or while it leaves.
+    func hit(_ point: CGPoint, in stack: TwinToasts) -> NSView? {
+      guard !leaving, !isHidden else { return nil }
+      // The content fills the card (`content.frame = bounds`): mapped to the content's layer, under the card's scale.
+      return content.hitTest(convert(stack.drawnPoint(point, in: content), from: content))
+    }
 
     init(app: AppState) {
       self.app = app
@@ -673,13 +735,24 @@ final class TwinToasts: NSView {
                           animation: animation)
     }
 
-    /// Scaled from its top edge, about its middle (`scaleEffect(anchor: .top)`).
+    /// Scaled from its top edge, about its middle (`scaleEffect(anchor: .top)`, `ToastStackLayout.scale`: 5 % less per
+    /// card behind the front one), its glass, mask and all.
+    ///
+    /// On the card's own layer's `sublayerTransform`, not the content's `transform`: AppKit owns a view layer's
+    /// `transform` and set the content's back, so the cards behind the front one were drawn at full width (their top
+    /// edges as wide as the front card's, in every style). The sublayer transform turns
+    /// about the layer's anchor point `a`: a point p draws at a + s (p − a) + t, and it should draw at f + s (p − f),
+    /// f the top edge's middle, so t = (1 − s)(f − a).
     func setScale(_ scale: CGFloat, animation: Animation?) {
       self.scale = scale
-      guard let layer = content.layer else { return }
-      let w = bounds.width
-      let transform = CATransform3DConcat(CATransform3DMakeScale(scale, scale, 1), CATransform3DMakeTranslation(w * (1 - scale) / 2, 0, 0))
-      TwinLayerMotion.replace(layer, "transform", to: NSValue(caTransform3D: transform), animation: animation)
+      guard let layer else { return }
+      let size = layer.bounds.size
+      let a = CGPoint(x: layer.bounds.minX + layer.anchorPoint.x * size.width, y: layer.bounds.minY + layer.anchorPoint.y * size.height)
+      // A flipped view's layer may still be bottom-up (`restingParts`): its top edge is where its own coordinates put it.
+      let f = CGPoint(x: layer.bounds.midX, y: layer.contentsAreFlipped() ? layer.bounds.minY : layer.bounds.maxY)
+      let transform = CATransform3DConcat(CATransform3DMakeScale(scale, scale, 1),
+                                          CATransform3DMakeTranslation((1 - scale) * (f.x - a.x), (1 - scale) * (f.y - a.y), 0))
+      TwinLayerMotion.replace(layer, "sublayerTransform", to: NSValue(caTransform3D: transform), animation: animation)
     }
 
     private var inner: CGFloat { TwinToasts.width - 36 - 30 }
@@ -882,7 +955,6 @@ final class TwinToasts: NSView {
       layer?.addSublayer(glyph)
       setAccessibilityRole(.button)
       setAccessibilityElement(true)
-      TwinPointer.button(self)
     }
 
     @available(*, unavailable)
@@ -956,13 +1028,23 @@ final class TwinToasts: NSView {
 
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
-      guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      // Where it's drawn, as the stack's hit test has it: on an older card it's scaled, and moving while it grows.
+      guard bounds.contains(drawnLocation(of: event)) else { return }
       action?()
     }
   }
 }
 
 private extension NSView {
+  /// Where `event` is on this view as it's drawn now (`TwinToasts.drawnPoint`: a card's depth scale, and its motion), in its
+  /// points; a view outside a stack, as AppKit has it.
+  func drawnLocation(of event: NSEvent) -> NSPoint {
+    var up = superview
+    while let view = up, !(view is TwinToasts) { up = view.superview }
+    guard let stack = up as? TwinToasts else { return convert(event.locationInWindow, from: nil) }
+    return stack.drawnPoint(stack.convert(event.locationInWindow, from: nil), in: self)
+  }
+
   /// None of its ancestors is faded out (a layer's opacity, which `TwinAccessibility.isDrawn` reads for the view alone):
   /// the stack at 0 while its window isn't key, a card sliding away.
   func isDrawnUp() -> Bool {
