@@ -795,6 +795,21 @@ static NSView* HitOverContentView(NSWindow* w, NSPoint pointInWindow) {
   return nil;
 }
 
+// Chromium's walk in -shouldIgnoreMouseEvent: from `hit`: another page's view on the way (a drag of this page aside),
+// or not this page's view.
+static BOOL RWHVIgnoresHit(NSView* rwhv, NSView* hit, BOOL openMouseDown) {
+  BOOL hitSelf = NO;
+  for (NSView* v = hit; v; v = v.superview) {
+    if (v == rwhv) {
+      hitSelf = YES;
+    }
+    if ([v isKindOfClass:rwhv.class] && v != rwhv && !openMouseDown) {
+      return YES;
+    }
+  }
+  return !hitSelf && !openMouseDown;
+}
+
 static void InstallRWHVHooks(Class cls) {
   SEL ignoreSel = NSSelectorFromString(@"shouldIgnoreMouseEvent:");
   Hook(cls, ignoreSel, ^id(IMP orig) {
@@ -806,21 +821,16 @@ static void InstallRWHVHooks(Class cls) {
       if (!over || !openMouseDown) {
         return ignore;
       }
-      // A move in a window that doesn't take them is dropped before any hit test (Chromium's AcceptMouseEvents).
-      if (ignore && e.type == NSEventTypeMouseMoved && !w.isMainWindow && !w.isKeyWindow) {
-        return YES;
-      }
-      // Chromium's own walk, from that hit.
-      BOOL hitSelf = NO;
-      for (NSView* v = over; v; v = v.superview) {
-        if (v == self) {
-          hitSelf = YES;
-        }
-        if ([v isKindOfClass:self.class] && v != self && !openMouseDown.boolValue) {
+      // Chromium dropped it, and its walk from the content view's hit wouldn't have: dropped before the walk (a move
+      // its AcceptMouseEvents policy doesn't take, in an inactive window or app). That stands.
+      if (ignore) {
+        NSView* content = w.contentView;
+        NSView* hit = [content hitTest:[content.superview convertPoint:e.locationInWindow fromView:nil]];
+        if (!RWHVIgnoresHit(self, hit, openMouseDown.boolValue)) {
           return YES;
         }
       }
-      return !hitSelf && !openMouseDown.boolValue;
+      return RWHVIgnoresHit(self, over, openMouseDown.boolValue);
     };
   });
   for (NSString* name in @[ @"nextValidKeyView", @"previousValidKeyView" ]) {
