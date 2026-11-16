@@ -136,7 +136,7 @@ public enum DewSettings {
                set: { env, value in
                  env.setShortcutPreference(conflictNames.first { $0.0 == value }?.1 ?? .preferWebsiteInFocusMode)
                }),
-    DewSetting("override-modifier", section: "Shortcuts", title: "Hold to use the other side's shortcuts",
+    DewSetting("override-modifier", section: "Shortcuts", title: "Hold to give Dew the keys",
                kind: .choice(OverrideModifier.allCases.map(\.rawValue)),
                get: { $0.settings.settings.overrideModifier.rawValue },
                set: { env, value in env.settings.settings.overrideModifier = OverrideModifier(rawValue: value) ?? .function }),

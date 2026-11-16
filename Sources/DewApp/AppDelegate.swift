@@ -252,6 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       return commands.monitor.handleWindowKeyEvent(event)
     }
     app.focus.shortcutModeProvider = { [weak env = commands?.env] in env?.currentShortcutMode ?? .preferDew }
+    app.focus.overrideGivesKeysProvider = { [weak env = commands?.env] in env?.overrideGivesDewTheKeys ?? false }
   }
 
   /// The browser window's state that `responder` is in, else the active one's (the keyboard resolver asks about the

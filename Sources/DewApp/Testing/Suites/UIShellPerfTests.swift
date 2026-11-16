@@ -164,8 +164,8 @@ enum ShellPerf {
       let t = try await ctx.workspace(d, "Shell perf", tree: [("seed", [])])
       ws = try ctx.unwrap(UUID(uuidString: t.ws).flatMap { id in app.library.workspaces.first { $0.id == id } }, "workspace")
     }
-    // ⌘T reuses a fresh New Page or adds one at the end, and Esc closing it goes to the page before it: the fixture is
-    // last, with no other fresh New Page, so every ⌘T trial comes back to it (not to one of the profile's own pages).
+    // ⌘T reuses a fresh New Page or adds one, and Esc closing it goes back to the page it was opened from: the fixture,
+    // with no other fresh New Page, so every ⌘T trial comes back to it (not to one of the profile's own pages).
     for fresh in ws.tabs where fresh.isFreshNewPage { app.actions.removeTab(fresh, userInitiated: false, canUndo: false) }
     let main = try ctx.unwrap(app.actions.createTab(in: ws, url: try ctx.fixture(page), switchToTab: true, placement: .end),
                               "main page")
