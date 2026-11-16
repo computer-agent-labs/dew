@@ -8,7 +8,7 @@
 #                   the script asserts exit ≤ 10 s and no crash report for the pid)
 #                   quit-marks = the quit timing pass: seven launches on one profile with DEW_QUIT_MARKS=1, a seed with
 #                   ten live pages, then six that find them back and quit via ⌘Q (Tests/E2E/tools/quit-split.mjs reads them)
-#                   quit-stress = fifty launches, a fresh profile each, quit via ⌘Q with DevTools (docked and in a window),
+#                   quit-stress = fifty launches, a fresh profile each, quit via ⌘Q with two DevTools windows,
 #                   Picture in Picture, a page loading, a download and an extension's service worker under way; odd
 #                   ones with quit-clean's windows, even ones with quit-two-windows' (each checked as those are)
 #                   account-migration = two launches on one profile: account-migration-seed (data as a build from

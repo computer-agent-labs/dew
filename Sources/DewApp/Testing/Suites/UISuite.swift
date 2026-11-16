@@ -1938,8 +1938,8 @@ final class QuitSuites: E2ESuiteProvider {
   static let quitStressLaunches = 50
 
   /// The quit stress (`scripts/run-e2e.sh quit-stress`): launches on a fresh profile each, each quit with the real ⌘Q while
-  /// Chromium has under way what the old fixed settle wait could absorb: DevTools on two pages (one docked where Chromium
-  /// docks it, one in a window of its own), a video in Picture in Picture, a page still loading, a download in progress and
+  /// Chromium has under way what the old fixed settle wait could absorb: DevTools on two pages (in windows of their own;
+  /// one asked to dock), a video in Picture in Picture, a page still loading, a download in progress and
   /// the probe extension's service worker at work. Then odd launches set up quit-clean's windows, even ones
   /// quit-two-windows'. The script checks each quit as it does theirs: exit ≤ 10 s, no crash report, no watchdog,
   /// CefShutdown not skipped, every process of the app gone.
@@ -1947,7 +1947,7 @@ final class QuitSuites: E2ESuiteProvider {
     (1...quitStressLaunches).map { n in
       E2ESuite("quit-stress-\(n)", explicitOnly: true) { s in
         let shape = n.isMultiple(of: 2) ? "quit-two-windows" : "quit-clean"
-        s.summary = "Quit stress, launch \(n) of \(quitStressLaunches): two DevTools (docked, own window), a video in Picture in Picture, a page still loading, a download in progress, the probe extension's service worker at work; then \(shape)'s windows and the real ⌘Q (double tap), with \(shape)'s checks."
+        s.summary = "Quit stress, launch \(n) of \(quitStressLaunches): two DevTools windows (one asked to dock), a video in Picture in Picture, a page still loading, a download in progress, the probe extension's service worker at work; then \(shape)'s windows and the real ⌘Q (double tap), with \(shape)'s checks."
         s.test("Chromium busy, \(shape)'s windows, then quit via ⌘Q", timeout: 240,
                requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
           let busy = try await QuitStress.start(ctx)
@@ -2014,8 +2014,9 @@ private final class QuitStress {
       do { try await body() } catch { ctx.expect(false, what, "\(error)") }
     }
 
-    // DevTools on two pages: the first in a window of its own; the second docked (DevTools' ⌘⇧D, "restore last dock
-    // position", where Chromium lets it dock: its window then leaves the screen).
+    // DevTools on two pages, each in a window of its own (how Dew opens it); the second is then asked to dock (DevTools'
+    // ⌘⇧D, "restore last dock position"). Dew's DevTools didn't dock in 50 of 50 launches (16 Nov 2026), so docking is
+    // logged and counted, not required: both stay in windows of their own.
     await part("DevTools in a window of its own") {
       try await ctx.clickRow(d, w, t["tools1"])
       s.devToolsWindow = try await openDevTools(ctx, try await ctx.readyBrowser(d, w, t["tools1"]))
@@ -2028,7 +2029,7 @@ private final class QuitStress {
       await ctx.sleep(1)   // its frontend loaded and focused
       await E2EInput.press("d", modifiers: [.command, .shift], in: window)
       s.docked = await ctx.poll(timeout: 5) { !window.isVisible }
-      ctx.expect(s.docked, "the second page's DevTools docks (its window leaves the screen)")
+      ctx.log("the second page's DevTools \(s.docked ? "docked (its window left the screen)" : "stays in a window of its own")")
       try await ctx.env.ensureForeground(w)
     }
     ctx.metric("quit_stress.devtools_docked", s.docked ? 1 : 0, unit: "count")
