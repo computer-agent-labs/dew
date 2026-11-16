@@ -106,7 +106,12 @@ final class TwinFolderPeekPresenter {
     // The pointer crossing the bubble's or the window's edge: whether the window takes the pointer is checked again.
     bubble.pointerCrossed = { [weak self] in self?.checkPointer() }
     let window = FolderPeekWindow()
-    window.contentView = bubble
+    // The bubble in a holder the size of the window: the window stops at the row's edge (`place`), the bubble keeps its
+    // whole shadow's room and is moved within the holder to stay where it was.
+    let holder = NSView()
+    holder.wantsLayer = true
+    holder.addSubview(bubble)
+    window.contentView = holder
     window.appearance = NSAppearance(named: app.palette.resolvedColorScheme == .dark ? .darkAqua : .aqua)
     window.level = parent.level
     // Only the bubble takes the pointer, as today's window does: its shadow's room (40 pt around it, reaching over the
@@ -150,8 +155,27 @@ final class TwinFolderPeekPresenter {
     let layout = TwinPeekBubble.place(body: size, anchor: row, screen: screen.visibleFrame, cornerRadius: TwinFolderPeekList.cornerRadius)
     bubble.layoutBubble = layout
     bubbleFrame = layout.frame
-    let frame = layout.frame.insetBy(dx: -TwinPeekBubble.margin, dy: -TwinPeekBubble.margin)
+    let room = layout.frame.insetBy(dx: -TwinPeekBubble.margin, dy: -TwinPeekBubble.margin)
+    // The window stops at the row's edge: its shadow's room reached back over the row's ✓, and the window server's
+    // "which window is here" (`NSWindow.windowNumber(at:)`, which the list's hover cover check and the tooltips' pointer
+    // check ask) answered the peek there, its pointer pass-through (`ignoresMouseEvents`) notwithstanding. The list's
+    // cover re-check 0.1 s after the pointer came onto the ✓ took the row's hover away under the open peek, the ✓ went
+    // with it, and its tooltip never came once the peek stepped aside. Today's window is let through there. The
+    // shadow on the row's side is cut at the row's edge (2 pt from the tip).
+    let edge = parent.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+    var frame = room
+    switch layout.side {
+    case .leading:  // Beside the row's trailing edge.
+      let cut = min(max(0, edge.maxX - room.minX), max(0, layout.frame.minX - room.minX))
+      frame.origin.x += cut
+      frame.size.width -= cut
+    case .trailing:  // Beside its leading edge.
+      frame.size.width -= min(max(0, room.maxX - edge.minX), max(0, room.maxX - layout.frame.maxX))
+    }
     if window.frame != frame { window.setFrame(frame, display: true) }
+    // In the holder (y up, the window's size): the bubble's own frame is its whole room, where it was.
+    let inHolder = CGRect(x: room.minX - frame.minX, y: room.minY - frame.minY, width: room.width, height: room.height)
+    if bubble.frame != inHolder { bubble.frame = inHolder }
     if !window.isVisible, window.parent != nil { window.orderFront(nil) }
     // The bubble moved or resized under a still pointer.
     checkPointer()
