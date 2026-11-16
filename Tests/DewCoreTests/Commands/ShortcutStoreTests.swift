@@ -67,6 +67,7 @@ final class ShortcutStoreTests: XCTestCase {
     XCTAssertTrue(newPage[0].reserved, "before the page, as in Traditional (2026-10-24)")
     XCTAssertFalse(newPage[0].layerBehind)
     XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("z"), Shortcut("z", .command)])
+    XCTAssertNil(store.standardMapping[.reopenClosedPage], "⇧⌘T is Traditional's; Modern reopens a page with Undo")
     XCTAssertNil(store.standardMapping[.nextPageInActive], "Sidebar-order browser aliases stay Traditional-only")
     // ⇧W first (the one shown), ⌃W, and ⇧⌘N in Modern too.
     XCTAssertEqual(store.shortcuts(for: .createPrivateWorkspace), [Shortcut("w", .shift), Shortcut("w", .control), Shortcut("n", [.command, .shift])])
@@ -79,7 +80,8 @@ final class ShortcutStoreTests: XCTestCase {
     var settings = CommandSettings()
     settings.shortcutMappingMode = .traditional
     let (store, _) = makeStore(settings)
-    XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("z"), Shortcut("t", [.command, .shift]), Shortcut("z", .command)])
+    XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("z"), Shortcut("z", .command)])
+    XCTAssertEqual(store.shortcuts(for: .reopenClosedPage), [Shortcut("t", [.command, .shift])], "⇧⌘T reopens the closed page, not Undo")
     XCTAssertEqual(store.shortcuts(for: .nextPageInActive), [Shortcut("]", [.command, .shift]),
                                                              Shortcut(.rightArrow, [.command, .option]), Shortcut(.pageDown, .control)])
     XCTAssertEqual(store.shortcuts(for: .previousPageInActive), [Shortcut("[", [.command, .shift]),
@@ -131,12 +133,28 @@ final class ShortcutStoreTests: XCTestCase {
     var settings = CommandSettings()
     settings.shortcutMappingMode = .traditional
     let (store, persistence) = makeStore(settings)
-    store.update(Shortcut("u"), replacing: Shortcut("z"), for: .undoLastAction)
-    XCTAssertEqual(store.appMapping[.undoLastAction]?.first { $0 == Shortcut("t", [.command, .shift]) }?.reserved, true)
+    store.update(Shortcut("u", [.control, .option]), replacing: nil, for: .reopenClosedPage)
+    XCTAssertEqual(store.appMapping[.reopenClosedPage]?.first { $0 == Shortcut("t", [.command, .shift]) }?.reserved, true)
     let reloaded = ShortcutStore(settings: CommandSettingsStore(persistence: persistence), remappableOrder: CommandRegistry.standard.remappableOrder,
                                  layoutID: "com.apple.keylayout.French")
-    XCTAssertEqual(reloaded.appMapping[.undoLastAction]?.first { $0 == Shortcut("t", [.command, .shift]) }?.reserved, true)
+    XCTAssertEqual(reloaded.appMapping[.reopenClosedPage]?.first { $0 == Shortcut("t", [.command, .shift]) }?.reserved, true)
     XCTAssertEqual(reloaded.appMapping[.nextPageInActive]?.first?.reserved, true)
+  }
+
+  /// A remap of Undo saved while ⇧⌘T was Undo's lists ⇧⌘T: in Traditional the key is Reopen closed page's now, so Undo
+  /// doesn't hold it or hint it; in Modern (no Reopen closed page key) it stays Undo's, as saved.
+  func testASavedUndoRemapGivesShiftCommandTToReopenClosedPage() {
+    var settings = CommandSettings()
+    settings.shortcutMappingMode = .traditional
+    settings.remappedCommands["undoLastAction"] = [Shortcut("u"), Shortcut("t", [.command, .shift]), Shortcut("z", .command)]
+    let (store, persistence) = makeStore(settings)
+    XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("u"), Shortcut("z", .command)])
+    XCTAssertEqual(store.shortcuts(for: .reopenClosedPage), [Shortcut("t", [.command, .shift])])
+    XCTAssertEqual(store.hintShortcut(for: .undoLastAction), Shortcut("z", .command), "the toast's Undo hint isn't ⇧⌘T")
+    XCTAssertEqual(persistence.load()?.remappedCommands["undoLastAction"]?.count ?? 3, 3, "what was saved isn't rewritten")
+    store.settings.settings.shortcutMappingMode = .modern
+    store.rebuild()
+    XCTAssertEqual(store.shortcuts(for: .undoLastAction), [Shortcut("u"), Shortcut("t", [.command, .shift]), Shortcut("z", .command)])
   }
 
   /// A remap recorded in Traditional doesn't take Chrome's order into Modern: its kept shortcuts get Modern's.
@@ -144,13 +162,13 @@ final class ShortcutStoreTests: XCTestCase {
     var settings = CommandSettings()
     settings.shortcutMappingMode = .traditional
     let (store, _) = makeStore(settings)
-    store.update(Shortcut("u"), replacing: Shortcut("z"), for: .undoLastAction)
+    store.update(Shortcut("u", [.control, .option]), replacing: nil, for: .reopenClosedPage)
     store.update(Shortcut("u", .shift), replacing: nil, for: .createWorkspace)
     XCTAssertTrue(store.shortcuts(for: .createWorkspace).contains(Shortcut("u", .shift)))
     XCTAssertEqual(store.appMapping[.createWorkspace]?.first { $0 == Shortcut("n", .command) }?.reserved, true)
     store.settings.settings.shortcutMappingMode = .modern
     store.rebuild()
-    XCTAssertEqual(store.appMapping[.undoLastAction]?.contains(Shortcut("t", [.command, .shift])), true, "the remap keeps ⇧⌘T")
+    XCTAssertEqual(store.appMapping[.reopenClosedPage]?.contains(Shortcut("t", [.command, .shift])), true, "the remap keeps ⇧⌘T")
     XCTAssertEqual(store.appMapping.pairs.filter { $0.shortcut.reserved }.map(\.id), [.newPage, .recentPageNext, .recentPagePrevious], "Modern reserves new page and recent pages")
     XCTAssertEqual(store.appMapping[.createWorkspace]?.first { $0 == Shortcut("n", .command) }?.layerBehind, true, "Modern's ⌘N alias")
   }

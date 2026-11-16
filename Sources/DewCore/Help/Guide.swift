@@ -1,0 +1,247 @@
+import Foundation
+
+/// A guide: Dew pointing at its own controls, step by step, and waiting for the person to do each step. Only Dew Agent
+/// plays them: its Show me. The
+/// bundled ones are `Resources/Help/guide-<id>.json`; each step names a UI anchor (`UIAnchors.catalogue`), maybe a
+/// command that first brings it on screen, a note, and the condition Dew checks to move on.
+public struct Guide: Codable, Sendable, Equatable, Identifiable {
+  public var id: String
+  public var title: String
+  /// More words Help's search finds it by.
+  public var keywords: String
+  public var steps: [Step]
+  /// What the last card says once it's done, as well as "Done".
+  public var done: String?
+  /// It can't finish in an incognito workspace (its profile can't change there): Dew Agent answers in words instead.
+  public var notInIncognito: Bool?
+
+  public struct Step: Codable, Sendable, Equatable {
+    /// The anchor it points at: an id from `UIAnchors.catalogue`, where `{front}` is the page in front's id
+    /// (`tabRow.lock.{front}`).
+    public var point: String
+    /// A command run first (one the person sees happen, that brings the anchor on screen: Settings at a section, a
+    /// workspace's settings). Runs when the step starts, or when Next comes to it.
+    public var open: String?
+    /// What the card says: plain text, ≤ 140 characters once `{keys:<command>}` is the person's keys for it.
+    public var note: String
+    /// When the step is done (`GuideCondition`). Checked as the step starts too: one that already holds is skipped.
+    public var until: String
+    /// What the card says instead when the step's condition already holds as it starts, or would (a page already locked
+    /// isn't asked to be locked: that click would unlock it). The card shows it with its ✓, then moves on.
+    public var already: String?
+
+    public init(point: String, open: String? = nil, note: String, until: String, already: String? = nil) {
+      self.point = point; self.open = open; self.note = note; self.until = until; self.already = already
+    }
+  }
+
+  public init(id: String, title: String, keywords: String = "", steps: [Step], done: String? = nil) {
+    self.id = id; self.title = title; self.keywords = keywords; self.steps = steps; self.done = done
+  }
+
+  public static let noteLimit = 140
+
+  /// Why the guide can't play in a workspace (nil when it can): one that changes the workspace's profile can't finish in
+  /// an incognito workspace, whose profile can't change.
+  public func refusal(incognito: Bool) -> String? {
+    guard notInIncognito == true, incognito else { return nil }
+    return "This workspace is incognito, so its profile can't change and \"\(title)\" can't finish here. Answer in words instead."
+  }
+
+  /// `note` with `{keys:<command>}` as the person's keys (`keys` gives them, nil when the command has none: then the
+  /// words in brackets around it go too, "(press {keys:x})" → "").
+  public static func note(_ note: String, keys: (String) -> String?) -> String {
+    let pattern = try! NSRegularExpression(pattern: #"( ?\((?:[^(){}]*)\{keys:([A-Za-z0-9._-]+)\}(?:[^(){}]*)\))|\{keys:([A-Za-z0-9._-]+)\}"#)
+    var out = note
+    for match in pattern.matches(in: note, range: NSRange(note.startIndex..., in: note)).reversed() {
+      guard let whole = Range(match.range, in: out) else { continue }
+      if let bracketed = Range(match.range(at: 1), in: note), let command = Range(match.range(at: 2), in: note) {
+        let text = String(note[bracketed])
+        if let shown = keys(String(note[command])) {
+          out.replaceSubrange(whole, with: text.replacingOccurrences(of: "{keys:\(note[command])}", with: shown))
+        } else {
+          out.replaceSubrange(whole, with: "")
+        }
+      } else if let command = Range(match.range(at: 3), in: note) {
+        out.replaceSubrange(whole, with: keys(String(note[command])) ?? "")
+      }
+    }
+    return out
+  }
+
+  /// The anchor `point` names, with `{front}` as `front` (the page in front's id).
+  public static func anchor(_ point: String, front: String?) -> String? {
+    guard point.contains("{front}") else { return point }
+    guard let front else { return nil }
+    return point.replacingOccurrences(of: "{front}", with: front)
+  }
+
+  /// What's wrong with the guide in this build, empty when nothing: every anchor is in `UIAnchors.catalogue`, every
+  /// command and condition exists, every note fits and has no link. Dew checks a guide before it plays (the bundled ones
+  /// in a unit test, so a rename breaks the build, not a guide).
+  @MainActor
+  public func problems(commands: Set<String>, settings: Set<String> = Set(DewSettings.all.map(\.key))) -> [String] {
+    var problems: [String] = []
+    if steps.isEmpty { problems.append("\(id) has no steps") }
+    if steps.count > 6 { problems.append("\(id) has \(steps.count) steps: a guide is 1–6") }
+    for (i, step) in steps.enumerated() {
+      let n = "\(id) step \(i + 1)"
+      let anchor = Self.anchor(step.point, front: "00000000-0000-0000-0000-000000000000") ?? step.point
+      if UIAnchors.describe(anchor) == nil { problems.append("\(n) points at \(step.point), which isn't in UIAnchors.catalogue") }
+      if let open = step.open, !commands.contains(open) { problems.append("\(n) opens \(open), which isn't a command") }
+      for command in Self.keysCommands(step.note) where !commands.contains(command) {
+        problems.append("\(n)'s note names the keys of \(command), which isn't a command")
+      }
+      for (what, text) in [("note", step.note), ("already note", step.already)].compactMap({ pair in pair.1.map { (pair.0, $0) } }) {
+        let longest = Self.note(text) { _ in "⌥⇧⌘W" }
+        if longest.count > Self.noteLimit { problems.append("\(n)'s \(what) is \(longest.count) characters (\(Self.noteLimit) at most)") }
+        if longest.contains("://") || longest.contains("www.") { problems.append("\(n)'s \(what) has a link") }
+      }
+      switch GuideCondition.parse(step.until) {
+      case .failure(let why): problems.append("\(n): \(why)")
+      case .success(let condition):
+        for problem in condition.problems(commands: commands, settings: settings) { problems.append("\(n): \(problem)") }
+      }
+    }
+    return problems
+  }
+
+  static func keysCommands(_ note: String) -> [String] {
+    let pattern = try! NSRegularExpression(pattern: #"\{keys:([A-Za-z0-9._-]+)\}"#)
+    return pattern.matches(in: note, range: NSRange(note.startIndex..., in: note)).compactMap {
+      Range($0.range(at: 1), in: note).map { String(note[$0]) }
+    }
+  }
+}
+
+/// When a guide's step is done: a fact about Dew that Dew reads itself (`GuideState`), never a model. Each compares the
+/// state now with the state when the step started, so "a workspace was added" means added during this step, in the
+/// guide's own window.
+public enum GuideCondition: Equatable, Sendable {
+  /// Lazy Search (the command bar) is open.
+  case commandBarOpen
+  /// Lazy Search was open during the step and has closed, with another page in front or another address (not just a
+  /// `#` part): a page was opened from it, not by the page itself.
+  case pageOpened
+  /// The side page is open, and when `filled`, it shows a page.
+  case sidePageOpen(filled: Bool)
+  /// The window switched to a workspace that didn't exist when the step started (not one added elsewhere).
+  case workspaceAdded
+  /// The workspace in front, unnamed when the step started, has a name now (not a switch to a named one).
+  case workspaceNamed
+  /// The workspace in front's profile changed.
+  case profileChanged
+  /// The page in front became locked during the step.
+  case pageLocked
+  /// The anchor is on screen (`{front}` allowed): for what shows on hover, like a row's lock.
+  case shown(String)
+  /// A setting's value changed (`DewSettings` key).
+  case settingChanged(String)
+  /// Some shortcut changed in Settings › Shortcuts.
+  case shortcutChanged
+  /// Only Next moves on: a step that shows something and asks nothing.
+  case next
+
+  public static func parse(_ text: String) -> Result<GuideCondition, GuideConditionError> {
+    let text = text.trimmingCharacters(in: .whitespaces)
+    func argument(_ name: String) -> String? {
+      guard text.hasPrefix(name + "("), text.hasSuffix(")") else { return nil }
+      let inner = text.dropFirst(name.count + 1).dropLast()
+      return inner.isEmpty ? nil : String(inner)
+    }
+    switch text {
+    case "commandBar.open": return .success(.commandBarOpen)
+    case "page.opened": return .success(.pageOpened)
+    case "sidePage.open": return .success(.sidePageOpen(filled: false))
+    case "sidePage.filled": return .success(.sidePageOpen(filled: true))
+    case "workspace.added": return .success(.workspaceAdded)
+    case "workspace.named": return .success(.workspaceNamed)
+    case "workspace.profileChanged": return .success(.profileChanged)
+    case "page.locked": return .success(.pageLocked)
+    case "shortcut.changed": return .success(.shortcutChanged)
+    case "next": return .success(.next)
+    default: break
+    }
+    if let anchor = argument("shown") { return .success(.shown(anchor)) }
+    if let key = argument("setting.changed") { return .success(.settingChanged(key)) }
+    return .failure(GuideConditionError(text: text))
+  }
+
+  /// A condition naming what this build doesn't have.
+  @MainActor
+  func problems(commands: Set<String>, settings: Set<String>) -> [String] {
+    switch self {
+    case .shown(let anchor):
+      let id = Guide.anchor(anchor, front: "00000000-0000-0000-0000-000000000000") ?? anchor
+      return UIAnchors.describe(id) == nil ? ["until shown(\(anchor)), which isn't in UIAnchors.catalogue"] : []
+    case .settingChanged(let key):
+      return settings.contains(key) ? [] : ["until setting.changed(\(key)), which isn't a setting"]
+    default: return []
+    }
+  }
+}
+
+public struct GuideConditionError: Error, Equatable, CustomStringConvertible {
+  public var text: String
+  public var description: String {
+    "until \"\(text)\" isn't a condition (commandBar.open, page.opened, sidePage.open, sidePage.filled, workspace.added, "
+      + "workspace.named, workspace.profileChanged, page.locked, shown(<anchor>), setting.changed(<key>), shortcut.changed, next)"
+  }
+}
+
+/// What a guide's conditions read, in the guide's own window: taken when a step starts and again as Dew's state changes.
+public struct GuideState: Equatable, Sendable {
+  public var commandBarOpen = false
+  public var frontPage: String?
+  public var frontPageAddress: String?
+  public var frontPageLocked = false
+  public var sidePageOpen = false
+  public var sidePageFilled = false
+  public var workspaceCount = 0
+  /// Every workspace's id.
+  public var workspaceIDs: Set<String> = []
+  public var workspace: String?
+  public var workspaceName: String?
+  public var workspaceProfile: String?
+  public var settings: [String: String] = [:]
+  /// Bumps with every shortcut change (`ShortcutStore.revision`).
+  public var shortcutsRevision = 0
+  /// Lazy Search was open at some point since the step started (the player keeps it).
+  public var commandBarSeenOpen = false
+
+  public init() {}
+
+  /// Whether `condition` holds now, against `start` (the state when the step started). `shown` asks `isShown`.
+  public func holds(_ condition: GuideCondition, since start: GuideState, isShown: (String) -> Bool) -> Bool {
+    switch condition {
+    case .commandBarOpen: return commandBarOpen
+    case .pageOpened:
+      guard commandBarSeenOpen, !commandBarOpen, frontPage != nil else { return false }
+      func page(_ address: String?) -> String? { address.map { $0.components(separatedBy: "#")[0] } }
+      return frontPage != start.frontPage || page(frontPageAddress) != page(start.frontPageAddress)
+    case .sidePageOpen(let filled): return sidePageOpen && (!filled || sidePageFilled)
+    case .workspaceAdded: return workspace.map { !start.workspaceIDs.contains($0) && workspaceIDs.contains($0) } ?? false
+    case .workspaceNamed:
+      guard workspace == start.workspace, start.workspaceName?.isEmpty ?? true, let name = workspaceName else { return false }
+      return !name.isEmpty
+    case .profileChanged: return workspace == start.workspace && workspaceProfile != start.workspaceProfile
+    case .pageLocked: return frontPageLocked && !start.frontPageLocked && frontPage == start.frontPage
+    case .shown(let anchor): return isShown(anchor)
+    case .settingChanged(let key): return settings[key] != start.settings[key]
+    case .shortcutChanged: return shortcutsRevision != start.shortcutsRevision
+    case .next: return false
+    }
+  }
+
+  /// Whether a step needs doing at all: true when its condition already holds as it starts (it's skipped). Only states,
+  /// not changes: a change can't have happened before the step began.
+  public func alreadyDone(_ condition: GuideCondition, isShown: (String) -> Bool) -> Bool {
+    switch condition {
+    case .commandBarOpen: return commandBarOpen
+    case .sidePageOpen(let filled): return sidePageOpen && (!filled || sidePageFilled)
+    case .shown(let anchor): return isShown(anchor)
+    // A page already locked still gets the step (Next goes on): locking can't have happened before it began.
+    default: return false
+    }
+  }
+}
