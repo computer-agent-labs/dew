@@ -58,19 +58,6 @@ struct FrameBackground: View {
   }
 }
 
-/// Incognito's thin fig line around the whole window (Ink glass, `InkGlass.outline`): the window's edge says incognito,
-/// even in a cropped screenshot. On the frame, under the cards (which keep off the edge), like the mockup's inset line.
-struct IncognitoWindowOutline: View {
-  let cornerRadius: CGFloat
-
-  var body: some View {
-    RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
-      .strokeBorder(InkGlass.outline, lineWidth: InkGlass.outlineWidth)
-      .allowsHitTesting(false)
-      .accessibilityIdentifier("shell.incognitoOutline")
-  }
-}
-
 /// The floating sidebar's panel over the page (`SidebarContainer`): the frame's look, so it reads as the sidebar that
 /// docks there: on the glass frame the frame's glass (the page shows through it, blurred), else the frame colour, with
 /// the cards' faint outline. Its fill is the frame's (`ThemeFrameFill`), so a Custom theme's gradient and grain float

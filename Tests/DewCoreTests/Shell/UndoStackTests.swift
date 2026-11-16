@@ -34,6 +34,25 @@ final class UndoStackTests: XCTestCase {
     XCTAssertEqual(log.entries, ["undo b", "undo a"])
   }
 
+  /// Reopen closed page (⇧⌘T): the last matching action is undone where it is, with the steps stacked under it; what
+  /// was pushed since stays, in its order.
+  func testUndoLastMatchingLeavesLaterActions() {
+    let stack = UndoStack()
+    let log = ShellCallLog()
+    push(stack, "Page moved", log: log)
+    push(stack, "Marked as done", log: log)
+    push(stack, "Marked as done", stackUndo: true, log: log)
+    push(stack, "Workspace archived", log: log)
+    let before = stack.changeCount
+    XCTAssertEqual(stack.undoLast { $0.title == "Marked as done" }, "Marked as done")
+    XCTAssertGreaterThan(stack.changeCount, before, "an undo out of order is a change too")
+    XCTAssertEqual(log.entries, ["undo Marked as done", "undo Marked as done"], "the batch, and nothing else")
+    XCTAssertEqual(stack.actions.map(\.title), ["Page moved", "Workspace archived"])
+    XCTAssertNil(stack.undoLast { $0.title == "Marked as done" }, "none left")
+    XCTAssertEqual(stack.undo(), "Workspace archived")
+    XCTAssertEqual(stack.actions.map(\.title), ["Page moved"])
+  }
+
   func testStackIsCappedAt50() {
     let stack = UndoStack()
     let log = ShellCallLog()
@@ -44,6 +63,9 @@ final class UndoStackTests: XCTestCase {
     XCTAssertEqual(stack.actions.count, UndoStack.maxLength)
     XCTAssertEqual(stack.actions.first?.title, "10")
     XCTAssertEqual(stack.actions.last?.title, "59")
+    XCTAssertEqual(stack.changeCount, 60, "the count goes on when the oldest fall off (a batch on a full stack still stacks)")
+    stack.undo()
+    XCTAssertEqual(stack.changeCount, 61, "an undo is a change too, and never takes the count back")
   }
 
   func testCleanupRunsWhenActionLeavesTheMostRecentFive() {

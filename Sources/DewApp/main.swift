@@ -40,6 +40,7 @@ final class DewApplication: DewEngineApplication {
 
   private static let pointerInput: Set<NSEvent.EventType> = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown]
 
+  // Pointer action: new-workspace-click-outside
   override func sendEvent(_ event: NSEvent) {
     if [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type),
        MainActor.assumeIsolated({ takesPress?(event) }) == true { return }
@@ -48,6 +49,8 @@ final class DewApplication: DewEngineApplication {
        event.commandKeyCharacter == "q",
        MainActor.assumeIsolated({ quitKeyDownFallback?(event) }) == true { return }
     if MainActor.assumeIsolated({ interceptsEvent?(event) }) == true { return }
+    // The click that cancelled a new workspace from outside its settings does nothing else.
+    if MainActor.assumeIsolated({ NewWorkspaceClickCancel.drops(event) }) { return }
     // The person scrolling, typing, clicking or dragging: no page picture until a second after (`PageComebacks`).
     if let input = Self.pictureInput[event.type] {
       MainActor.assumeIsolated {
