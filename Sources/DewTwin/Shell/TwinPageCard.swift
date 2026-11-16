@@ -57,6 +57,11 @@ final class TwinPageCard: NSView {
   }()
   /// A new page's backdrop, up under the band (made when first needed).
   private var newPage: TwinNewPage?
+  /// The page `applyPage` last showed (nil: none yet, or an empty workspace's New Page).
+  private weak var appliedTab: BrowserTab?
+  /// `updatePage` wrote the palette for a New Page that joins at the root's layout, and turned `showsWallpaper` on for it
+  /// (`TwinNewPage.writePalette`): `showNewPage` takes it back if no New Page came after all.
+  private var paletteAhead = false
   /// A page in a mini-window or its fullscreen window: what stands in its place here.
   private var poppedOut: TwinPoppedOutPlaceholder?
   /// The error page in the page's place (PaneContent's `ErrorPageView`), for the page and its error's code.
@@ -712,6 +717,12 @@ final class TwinPageCard: NSView {
       view.removeFromSuperview()
       newPage = nil
     }
+    // The palette written ahead for a New Page (`updatePage`) that didn't come after all (another page took its place
+    // before the root's layout): `showsWallpaper` goes back off, as the New Page's leaving would have put it.
+    if paletteAhead {
+      paletteAhead = false
+      if newPage == nil { app.palette.showsWallpaper = false }
+    }
   }
 
   /// PaneContent's `page` for one of Dew's own pages: `DewPageView` over New Page's backdrop, under the band
@@ -749,9 +760,37 @@ final class TwinPageCard: NSView {
     // comes in with, as today's BrowserHostView is updated after SwiftUI's layout. Shown here, it joined at the old
     // layout's frame and was moved and resized in the window a moment later, in the root's pass (UIPaneAttachTests' "a page shown at another page top", 1 frame write in the window). The main card only: the
     // root's pass always places it (the side card's `place` is conditional).
-    if comesIn, pane == .main, window != nil, superview?.needsLayout == true { return }
+    if comesIn, pane == .main, window != nil, superview?.needsLayout == true {
+      // A New Page coming in that way writes the palette here, in the update flush, as today's `NewPageBackgroundView`
+      // writes it in SwiftUI's update: its readers (the frame, top bar, sidebar rows, the command bar's glass) then
+      // update in this flush too. Written as it appeared (`TwinNewPage.appeared`, in the root's layout, after the
+      // flush), they waited for another turn: a second screen update in Magic. The same writes, so the
+      // palette's inputs are today's; `appeared` finds them made and writes nothing more. Not for an incognito New Page
+      // (`TwinIncognitoNewPage` writes none), as `showNewPage` decides.
+      if newPage == nil, Self.showsNewPage(incoming), !isHiddenOrHasHiddenAncestor {
+        if TwinNewPage.writePalette(app) { paletteAhead = true }
+      }
+      return
+    }
     applyPage(animated: animated)
   }
+
+  /// `applyPage` shows New Page's backdrop (`TwinNewPage`) for these inputs: a New Page or one of Dew's own pages, or no
+  /// page; in incognito only under Dew's own page (an incognito New Page is `TwinIncognitoNewPage`).
+  private static func showsNewPage(_ page: PageInputs) -> Bool {
+    (page.tab == nil || page.isNativePage) && (page.dewPage != nil || !page.incognito)
+  }
+
+  /// The pane's page changed and this card doesn't show it yet (its update, or the root's layout that places it, is still
+  /// to run). Read outside layout: a key opening the command bar brings the window up to date first
+  /// (`TwinRootView.catchUpForCommandBar`). A hidden or leaving side card waits for nothing.
+  var awaitsPage: Bool {
+    if pane == .side, isHidden || leaving { return false }
+    return appliedTab !== liveTab
+  }
+
+  /// New Page's backdrop is in the window, shown (the command bar's commit lines and E2E check).
+  var showsNewPageBackdrop: Bool { newPage.map { $0.window != nil && !$0.isHiddenOrHasHiddenAncestor } ?? false }
 
   /// In the root's `place`: the card's page top before this pass (`ShellPerfCounters.attachesAtOtherTop`).
   private var topBeforePlace: CGFloat?
@@ -761,6 +800,7 @@ final class TwinPageCard: NSView {
   /// for the card's first layout.)
   private func applyPage(animated: Bool) {
     let tab = page.tab
+    appliedTab = tab
     container.layer?.cornerRadius = contentRadius
     if let report = reportLayer as? any PageReportOverlay, report.followedTab !== tab { report.follow(tab) }
     // A New Page or one of Dew's own pages (`isNativePage`): drawn here, never loaded in the engine.

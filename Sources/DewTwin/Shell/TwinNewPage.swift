@@ -79,11 +79,23 @@ final class TwinNewPage: NSView {
     super.removeFromSuperview()
   }
 
-  private func appeared() {
+  /// What a New Page appearing writes to the palette (`NewPageBackgroundView.onAppear`: its look's wallpaper colours, then
+  /// `showsWallpaper`). Also ahead of it, from the page card's update (`TwinPageCard.updatePage`), so the palette changes in
+  /// the update flush and not in the root's layout. A colour already fed in changes nothing (`Palette.recompute` compares
+  /// its inputs), and `showsWallpaper` is set only when off, so writing again as it appears wakes no reader.
+  /// - Returns: whether it turned `showsWallpaper` on.
+  @discardableResult
+  static func writePalette(_ app: AppState) -> Bool {
     let look = NewPageLook.look(app.palette)
-    self.look = look
     app.palette.apply(wallpaper: look.wallpaperColors)
+    guard !app.palette.showsWallpaper else { return false }
     app.palette.showsWallpaper = true
+    return true
+  }
+
+  private func appeared() {
+    look = NewPageLook.look(app.palette)
+    Self.writePalette(app)
     timer?.invalidate()
     timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
       MainActor.assumeIsolated { self?.refresh() }
