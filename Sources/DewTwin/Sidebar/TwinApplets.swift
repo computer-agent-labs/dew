@@ -167,6 +167,10 @@ final class TwinApplets: NSView {
   func show(_ workspace: Workspace) {
     guard workspace !== self.workspace else { return }
     self.workspace = workspace
+    // The box's tooltip and VoiceOver help name the workspace's applet set: set before it had one, it said "for this
+    // workspace (it has its own profile…)" in every workspace (axdump with the grant, 546a498b0; today: "above your
+    // pages, in every workspace" for one on the shared profile).
+    addTip?.textChanged()
     observe()
     needsLayout = true
   }

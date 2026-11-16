@@ -263,9 +263,9 @@ final class TwinToolTip: NSResponder {
   /// The control went away or was hidden under the pointer.
   func dismiss() { state.dismiss() }
 
-  /// A one-text tooltip\'s text reads something its observation can\'t see change (its owner\'s plain property, such as
-  /// the applets box\'s workspace): its owner calls this when it changed, and the help is written again and the text
-  /// observed again with what it reads now. Without it, the box\'s help kept the text it had before it had a workspace.
+  /// A one-text tooltip's text reads something its observation can't see change (its owner's plain property, such as
+  /// the applets box's workspace): its calls this when it changed, and the help is written again and the text
+  /// observed again with what it reads now. Without it, the box's help kept the text it had before it had a workspace.
   func textChanged() {
     observe()
     syncHelp()
