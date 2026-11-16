@@ -132,15 +132,21 @@ final class TwinPanelHeader: NSView {
       x += size.width + 5 + 10
     }
     // Both 35 pt, as the top bar's (`TwinTopBar.buttonSize`): today's `TopBarButtonStyle` frame takes its whole width.
-    let toggleSize = TwinTopBar.buttonSize(sidebarToggle)
-    put(sidebarToggle, CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
-    // At the panel's end; left out when it no longer fits a panel narrower than a sidebar's least width (measured with
-    // the toggle's own width, as before).
-    let searchSize = TwinTopBar.buttonSize(lazySearch)
-    let searchX = max(sidebarToggle.frame.maxX + 10, bounds.width - Metrics.appMargin - searchSize.width)
-    let toggleEnd = x + sidebarToggle.intrinsicContentSize.width
+    var toggleSize = TwinTopBar.buttonSize(sidebarToggle)
+    var searchSize = TwinTopBar.buttonSize(lazySearch)
+    // At the panel's end; left out when it no longer fits a panel narrower than a sidebar's least width (measured on the
+    // ideal widths, as ViewThatFits); when it fits, both give back width so the row ends at the panel's end (TwinTopBar).
+    let idealSearch = min(searchSize.width, lazySearch.intrinsicContentSize.width)
+    let toggleEnd = x + min(toggleSize.width, sidebarToggle.intrinsicContentSize.width)
     lazySearch.isHidden = bounds.width < Metrics.sidebarMinWidth
-      && max(toggleEnd + 10, bounds.width - Metrics.appMargin - searchSize.width) + searchSize.width + Metrics.appMargin > bounds.width
+      && max(toggleEnd + 10, bounds.width - Metrics.appMargin - idealSearch) + idealSearch + Metrics.appMargin > bounds.width
+    if !lazySearch.isHidden {
+      let fitted = TwinTopBar.fittedWidths(toggle: sidebarToggle, search: lazySearch, room: bounds.width - Metrics.appMargin - 10 - x)
+      toggleSize.width = fitted.toggle
+      searchSize.width = fitted.search
+    }
+    put(sidebarToggle, CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
+    let searchX = max(sidebarToggle.frame.maxX + 10, bounds.width - Metrics.appMargin - searchSize.width)
     put(lazySearch, CGRect(x: searchX, y: rowTop + (rowHeight - searchSize.height) / 2, width: searchSize.width, height: searchSize.height))
     chrome.frame = bounds
   }
