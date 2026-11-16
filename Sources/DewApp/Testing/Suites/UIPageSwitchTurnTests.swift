@@ -4,10 +4,11 @@ import DewCore
 /// A page switched to (j / k, a row click) is shown in the input's own run-loop pass.
 /// The refresh it asks for (`refreshDisplayedTabs(nextTurn:)`) runs in the main run loop's next block slot
 /// (`applyBeforeCommit`), so the page is attached, shown and synced with the engine before the window lays out and
-/// commits: one frame with the sidebar's highlight. Inputs are posted two ways: held (the up comes ~50 ms later, as a
-/// person's) and back to back (the up queued behind the down, as a timing tool posts them). With the old main-actor
-/// task (`DEW_PAGE_SWITCH_NEXT_TURN=1`, or a switch earlier on the lane's ladder), a back-to-back input's pass commits
-/// before the task runs: the page comes a pass later. Each arm checks its own order.
+/// commits: one frame with the sidebar's highlight. Inputs are posted two ways: held (the up comes later, as a
+/// person's) and back to back (the up queued behind the down, as a timing tool posts them: keys at the HID level, as
+/// dewprobe does). The old main-actor task (`DEW_PAGE_SWITCH_NEXT_TURN=1`, or a switch earlier on the lane's ladder) is
+/// only logged: whether its pass commits before it runs depends on the Mac (a background run: a pass
+/// later for back-to-back clicks; a test Mac in front: in time).
 extension UISuites {
   func addPageSwitchTurnTests(_ s: E2ESuite) {
     // Clicks reach an inactive app: this one runs in the background too.
@@ -52,7 +53,7 @@ extension UISuites {
             try await ctx.waitUntil("\(label): the clicked page is shown", timeout: 3) { ctx.isDisplayed(d, w, to) }
             await ctx.sleep(0.1)
           }
-          passes.append(Double(try checkPasses(ctx, recorder, from: from, label: label, oldOrderWaits: backToBack)))
+          passes.append(Double(try checkPasses(ctx, recorder, from: from, label: label)))
         }
         ctx.metric("page_switch_turn.\(backToBack ? "click_b2b" : "click")_passes", samples: passes, unit: "passes")
       }
@@ -92,9 +93,11 @@ extension UISuites {
           defer { recorder.stop() }
           let posted = ProcessInfo.processInfo.systemUptime
           if backToBack {
-            let k = try ctx.unwrap(E2EInput.Key.character(Character(key)), "key")
-            for type in [NSEvent.EventType.keyDown, .keyUp] {
-              if let e = E2EInput.keyEvent(type, key: k, modifiers: [], in: w) { E2EInput.dispatch(e, via: .post) }
+            // At the HID level, down and up with nothing between (dewprobe's hold 0). Posted to the app's queue instead,
+            // the up overtakes the down's trip through the page and the key is lost (front run, 16 Nov).
+            let source = CGEventSource(stateID: .hidSystemState)
+            for down in [true, false] {
+              CGEvent(keyboardEventSource: source, virtualKey: key == "j" ? 38 : 40, keyDown: down)?.post(tap: .cghidEventTap)
             }
           } else {
             await E2EInput.press(Character(key), in: w)
@@ -104,7 +107,7 @@ extension UISuites {
           }
           await ctx.sleep(0.1)
           recorder.stop()
-          passes.append(Double(try checkPasses(ctx, recorder, from: from, label: label, oldOrderWaits: backToBack)))
+          passes.append(Double(try checkPasses(ctx, recorder, from: from, label: label)))
           if let shown = recorder.firstShownAfterCommit { toPage.append((shown - posted) * 1000) }
         }
         let tag = backToBack ? "key_b2b" : "key"
@@ -138,17 +141,15 @@ extension UISuites {
 
 @MainActor private func logArm(_ ctx: E2EContext) {
   if AppState.pageSwitchNextTurn {
-    ctx.log("DEW_PAGE_SWITCH_NEXT_TURN=1 (or a switch earlier on the ladder): the page shows after the switch's commit, a pass later (old order); checked as such")
+    ctx.log("DEW_PAGE_SWITCH_NEXT_TURN=1 (or a switch earlier on the ladder): the old main-actor task; its pass counts are logged, not checked")
   }
 }
 
 /// Checks the passes `recorder` saw: the input's first pass is the first whose model shows another page than `from`.
 /// New order: by that pass's commit, the page is the main pane's, attached, not hidden and visible to the engine. Old
-/// order (`DEW_PAGE_SWITCH_NEXT_TURN=1`), for a back-to-back input (`oldOrderWaits`): it isn't attached by that commit,
-/// and is by a later one. Returns the number of
+/// order (`DEW_PAGE_SWITCH_NEXT_TURN=1`): only logged. Returns the number of
 /// passes from the input's first to the one whose commit carries the page (1 = the input's own).
-@MainActor private func checkPasses(_ ctx: E2EContext, _ recorder: PassRecorder, from: String, label: String,
-                                     oldOrderWaits: Bool) throws -> Int {
+@MainActor private func checkPasses(_ ctx: E2EContext, _ recorder: PassRecorder, from: String, label: String) throws -> Int {
   let after = recorder.samples.filter(\.afterCommit)
   let first = try ctx.unwrap(after.firstIndex { $0.model != nil && $0.model != from }, "\(label): a pass with the switch")
   let target = after[first].model
@@ -157,10 +158,7 @@ extension UISuites {
   let s = after[first]
   ctx.log("\(label): the input's pass: displayed \(s.displayed == target), attached \(s.attached), engine \(s.engine); page in pass \(count)")
   if AppState.pageSwitchNextTurn {
-    // A held input's pass usually waits for the main queue, which runs the task in time: only logged.
-    guard oldOrderWaits else { return count }
-    ctx.expect(!s.shown, "\(label): old order: the page isn't in the input's own commit (it waits a pass)")
-    ctx.expect(count >= 2, "\(label): old order: a later commit carries the page", "\(count)")
+    // Old order: logged only (the pass count is in the line above and the metrics).
   } else {
     ctx.expect(s.displayed == target, "\(label): by the input's own commit, the page is the main pane's")
     ctx.expect(s.attached, "\(label): by the input's own commit, the page is attached in the window and not hidden")
