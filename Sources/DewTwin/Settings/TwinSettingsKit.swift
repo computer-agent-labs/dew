@@ -174,8 +174,9 @@ final class TwinSettingsPage: NSView {
     var next = 0
     var shown: [TwinSettingsGroupView] = []
     for (k, group) in built.enumerated() {
+      // The same group as shown first (untitled groups share a header: Account's), else one under the same header.
       let header = TwinSettings.header(group)
-      if let found = old[next...].firstIndex(where: { $0.view.header == header }) {
+      if let found = old[next...].firstIndex(where: { $0.shape == shapes[k] }) ?? old[next...].firstIndex(where: { $0.view.header == header }) {
         for gone in old[next..<found] { gone.view.removeFromSuperview() }
         let view = old[found].view
         if shapes[k] == old[found].shape {
