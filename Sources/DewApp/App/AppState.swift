@@ -677,6 +677,8 @@ final class AppState {
 
   // MARK: Undo (⌘Z / z)
 
+  var undoChangeCount: Int { undoStack.changeCount }
+
   func undo() {
     if let title = undoStack.undo() {
       // Its toast may show in another window (it was made there).

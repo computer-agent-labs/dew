@@ -588,6 +588,8 @@ public final class BrowserActions {
     checkToClosePrivateWorkspace(workspace)
 
     guard canUndo else { return }
+    let removed = removedChildren
+    let parentInSide = tab.parent?.displayInSideView
     let undo: @MainActor () -> Void = { [weak self, weak workspace] in
       guard let self, let workspace else { return }
       // Not back across the private browsing boundary: its workspace, or a subpage's, turned private or normal since.
@@ -596,10 +598,22 @@ public final class BrowserActions {
       }
       if !self.library.contains(workspace) {
         self.restoreDeletedWorkspace(workspace, at: self.library.regularVisibleWorkspaces.count)
+      } else if workspace.archivedTimestamp != nil {
+        // Archived since (its own Undo is newer; this one ran out of order): the page comes back with its workspace, not
+        // into the archive, where nothing shows it and `goToTab` won't go.
+        self.unarchiveWorkspace(workspace)
+      }
+      // Its parent gone from this list since (marked as done, moved to another workspace or to the other pane)
+      // or a subpage itself now: it comes back as a page of its own, where it was, not as a subpage across two
+      // workspaces, or two levels deep.
+      if let parent = tab.parent, parent.liveState.pendingDeletion || parent.workspace !== workspace || parent.parent != nil
+          || parent.displayInSideView != parentInSide {
+        tab.parent = nil
       }
       let newIndex = TabRemovalUseCase.undoRestoreIndex(for: tab, in: workspace, removedIndex: index, parentDeltaIndex: parentDeltaIndex)
-      TabRemovalUseCase.restoreSubtree(children, and: tab, in: workspace, at: newIndex)
-      self.noteReopened([tab] + children)
+      TabRemovalUseCase.restoreSubtree(children, removed: removed, and: tab, in: workspace, at: newIndex)
+      // (A detached subpage marked as done since stays done, and in Recent Pages.)
+      self.noteReopened([tab] + children.filter { !$0.liveState.pendingDeletion })
       self.goToTab(tab)
     }
     fx.registerUndo(title: "Marked as done", stack: stackUndo, undo: undo, cleanup: nil)

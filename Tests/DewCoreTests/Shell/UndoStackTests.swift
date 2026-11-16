@@ -44,6 +44,9 @@ final class UndoStackTests: XCTestCase {
     XCTAssertEqual(stack.actions.count, UndoStack.maxLength)
     XCTAssertEqual(stack.actions.first?.title, "10")
     XCTAssertEqual(stack.actions.last?.title, "59")
+    XCTAssertEqual(stack.changeCount, 60, "the count goes on when the oldest fall off (a batch on a full stack still stacks)")
+    stack.undo()
+    XCTAssertEqual(stack.changeCount, 61, "an undo is a change too, and never takes the count back")
   }
 
   func testCleanupRunsWhenActionLeavesTheMostRecentFive() {

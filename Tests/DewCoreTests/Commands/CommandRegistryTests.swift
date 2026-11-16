@@ -279,6 +279,29 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertFalse(context.log.contains { $0.hasPrefix("closeTab(") })
   }
 
+  /// One Undo for a selection marked as done brings back the pages it closed, and nothing from before: the batch starts
+  /// at the first page that closes, not at the first page picked (a locked page picked first is spared).
+  func testASelectionsUndoBatchStartsAtTheFirstPageItCloses() {
+    let ids = context.tabs.prefix(3).map(\.id)
+    context.tabs[0].isLocked = true
+    env.markDone(.selection(Array(ids)), source: .app)
+    XCTAssertEqual(context.stackFlags, [false, true], "the locked page is spared; the next one starts the batch")
+    XCTAssertFalse(context.tabs.contains { $0.id == ids[1] || $0.id == ids[2] })
+
+    context = PreviewCommandContext.sample()
+    env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    env.markDone(.selection(context.tabs.prefix(3).map(\.id)), source: .app)
+    XCTAssertEqual(context.stackFlags, [false, true, true])
+  }
+
+  func testClosingSubpagesIsOneUndoBatch() {
+    let parent = context.tabs[0].id
+    context.tabs[1].parentID = parent; context.tabs[2].parentID = parent
+    context.tabs[0].childIDs = [context.tabs[1].id, context.tabs[2].id]
+    env.closeSubpages(of: parent, source: .app)
+    XCTAssertEqual(context.stackFlags, [false, true])
+  }
+
   func testEscapeOnLazySearchRemovesFreshNewPage() {
     env.run(.newPage)
     let fresh = context.primaryTabID!

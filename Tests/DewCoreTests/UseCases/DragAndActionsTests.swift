@@ -423,6 +423,107 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(order, ["a", "b", "c", "d"], "stacked undo restores the whole batch")
   }
 
+  /// A Side page's Side subpages go with it, and come back with it as pages (they stayed pending deletion: in the list,
+  /// with no browser to load). A Main subpage of a Side page is only let go of, and is its subpage again.
+  func testUndoingASidePageBringsItsSideSubpagesBack() {
+    tab("a")
+    let side = actions.createTab(in: ws, url: URL(string: "https://side.com")!, displayInSideView: true)!
+    let child = actions.createTab(in: ws, url: URL(string: "https://child.com")!, displayInSideView: true, parent: side)!
+    let mainChild = tab("main-child", parent: side)
+    XCTAssertTrue(child.parent === side)
+    actions.removeTab(side)
+    XCTAssertTrue(child.liveState.pendingDeletion)
+    XCTAssertNil(child.workspace)
+    XCTAssertNil(mainChild.parent)
+    XCTAssertFalse(mainChild.liveState.pendingDeletion)
+    effects.performUndo()
+    XCTAssertTrue(side.workspace === ws)
+    XCTAssertFalse(side.liveState.pendingDeletion)
+    XCTAssertTrue(child.workspace === ws)
+    XCTAssertFalse(child.liveState.pendingDeletion, "a page again")
+    XCTAssertTrue(child.parent === side)
+    XCTAssertTrue(mainChild.parent === side)
+  }
+
+  /// A subpage that was only let go of (the other pane's) and marked as done afterwards stays done when its page comes
+  /// back, and stays in Recent Pages.
+  func testUndoingAPageLeavesASubpageClosedSinceInRecentPages() {
+    tab("a")
+    let side = actions.createTab(in: ws, url: URL(string: "https://side.com")!, displayInSideView: true)!
+    let mainChild = tab("main-child", parent: side)
+    actions.removeTab(side)
+    actions.removeTab(mainChild)
+    XCTAssertTrue(actions.recentlyClosed.contains { $0 === mainChild })
+    effects.undoStack.first?.undo()   // the page's close, undone with the subpage still closed
+    XCTAssertTrue(side.workspace === ws)
+    XCTAssertTrue(mainChild.liveState.pendingDeletion)
+    XCTAssertNil(mainChild.workspace)
+    XCTAssertTrue(actions.recentlyClosed.contains { $0 === mainChild }, "still a closed page to reopen")
+  }
+
+  /// A subpage that was only let go of and has moved to another workspace since stays there when its page comes back
+  /// (an undo out of order: Reopen closed page).
+  func testUndoingAPageLeavesASubpageMovedSinceWhereItIs() {
+    tab("a")
+    let side = actions.createTab(in: ws, url: URL(string: "https://side.com")!, displayInSideView: true)!
+    let mainChild = tab("main-child", parent: side)
+    let other = Fixture.workspace("Other", in: library)
+    actions.removeTab(side)
+    other.addToTabs(mainChild)
+    effects.undoStack.first?.undo()
+    XCTAssertTrue(side.workspace === ws)
+    XCTAssertTrue(mainChild.workspace === other)
+    XCTAssertNil(mainChild.parent)
+  }
+
+  /// A subpage marked as done, its parent moved to another workspace since: it comes back where it was, as a page of
+  /// its own (an undo out of order: Reopen closed page), not as a subpage of a page of another workspace.
+  func testUndoingASubpageWhoseParentLeftBringsItBackAsAPage() {
+    let a = tab("a"); let a1 = tab("a1", parent: a); tab("b")
+    let other = Fixture.workspace("Other", in: library)
+    actions.removeTab(a1)
+    other.addToTabs(a)
+    effects.undoStack.first?.undo()
+    XCTAssertTrue(a1.workspace === ws)
+    XCTAssertFalse(a1.liveState.pendingDeletion)
+    XCTAssertNil(a1.parent)
+    XCTAssertTrue(a.workspace === other)
+  }
+
+  /// A Main subpage of a Side page is its subpage again when it comes back (the parent's pane is as it was), and a page
+  /// of its own once the parent changed pane since.
+  func testUndoingASubpageKeepsAParentInTheOtherPaneOnlyIfItWasThere() {
+    tab("a")
+    let side = actions.createTab(in: ws, url: URL(string: "https://side.com")!, displayInSideView: true)!
+    let child = tab("child", parent: side)
+    actions.removeTab(child)
+    effects.performUndo()
+    XCTAssertTrue(ws.tabs.contains(child))
+    XCTAssertTrue(child.parent === side, "its parent was in Side when it closed, and still is")
+
+    actions.removeTab(child)
+    side.displayInSideView = false
+    effects.performUndo()
+    XCTAssertTrue(ws.tabs.contains(child))
+    XCTAssertNil(child.parent, "its parent changed pane since")
+  }
+
+  /// Its workspace archived since: the page comes back with its workspace, not into the archive.
+  func testUndoingAPageOfAWorkspaceArchivedSinceBringsTheWorkspaceBack() {
+    let a = tab("a"); tab("b")
+    Fixture.workspace("Other", in: library)
+    actions.goToTab(a)
+    actions.removeTab(a)
+    actions.archiveWorkspace(ws)
+    XCTAssertNotNil(ws.archivedTimestamp)
+    effects.undoStack.first?.undo()
+    XCTAssertNil(ws.archivedTimestamp)
+    XCTAssertTrue(a.workspace === ws)
+    XCTAssertFalse(a.liveState.pendingDeletion)
+    XCTAssertTrue(library.currentWorkspace === ws)
+    XCTAssertTrue(ws.primaryTab === a)
+  }
+
   func testFreshNewPageIsPrunedWhenLeavingIt() {
     let a = tab("a")
     actions.goToTab(a)

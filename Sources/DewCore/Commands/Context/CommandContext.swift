@@ -206,6 +206,9 @@ public protocol CommandContext: AnyObject {
   var appletPickerHistory: [HistoryEntry] { get }
   /// App-level undo stack (reopen closed tabs, undo moves…).
   func undo()
+  /// Goes up with every undoable action registered and every undo (`UndoStack.changeCount`). A batch passes `stackUndo`
+  /// only once this moved since it began, so its first step that registers one starts the batch.
+  var undoChangeCount: Int { get }
   func showToast(_ toast: ToastRequest)
   /// `showToast` once the current event is handled: for a toast that comes with a shell motion (focus mode), so its
   /// post doesn't lay out the window a second time inside the motion's first frame (shell-perf).
