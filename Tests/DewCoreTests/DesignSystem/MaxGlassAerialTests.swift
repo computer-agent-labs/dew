@@ -137,6 +137,9 @@ final class MaxGlassAerialTests: XCTestCase {
     let info = MaxGlassDesktop.Dynamic(light: 0, dark: 1)
     XCTAssertEqual(resolve(picture(), mac: mac(images: 2, dynamic: info, dark: true)), .image(sonoma, index: 0, look: "as set"))
     XCTAssertEqual(resolve(picture(), mac: mac(images: 1)), .file(sonoma), "a still picture stays a file")
+    // A time-of-day picture with no look set: not proven, live glass.
+    XCTAssertEqual(resolve(picture(), mac: mac(images: 16, dynamic: .init(times: [0.25], timeImages: [2]))),
+                   .unreadable("dynamic picture Sonoma.heic"))
   }
 
   func testALightDarkPictureSetToAutomaticShowsTheMacsLook() {

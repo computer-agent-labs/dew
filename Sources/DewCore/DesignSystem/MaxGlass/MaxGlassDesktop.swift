@@ -312,11 +312,15 @@ public enum MaxGlassDesktop {
   /// The image of `url` (`count` images) macOS shows now: by appearance, by time of day, or unreadable (the sun).
   static func dynamicImage(_ url: URL, count: Int, mode: String, mac: Mac) -> Source {
     let name = url.lastPathComponent
-    if mode == "primary" {
-      let i = mac.primaryImage(url)
-      return count > 1 && (0..<count).contains(i) ? .image(url, index: i, look: "as set") : .unreadable("dynamic picture \(name)")
-    }
     guard count > 1, let info = mac.dynamic(url) else { return .unreadable("dynamic picture \(name)") }
+    if mode == "primary" {
+      // Proven only for a light/dark picture (no times, no sun): its primary image. Anything else: never a guess.
+      let i = mac.primaryImage(url)
+      guard info.times.isEmpty, !info.solar, (0..<count).contains(i) else {
+        return .unreadable("dynamic picture \(name)" + (info.solar ? " follows the sun" : ""))
+      }
+      return .image(url, index: i, look: "as set")
+    }
     func valid(_ i: Int?) -> Int? { i.flatMap { (0..<count).contains($0) ? $0 : nil } }
     let byLook: (Int, String)? = mac.dark ? valid(info.dark).map { ($0, "dark") } : valid(info.light).map { ($0, "light") }
     switch mode {
