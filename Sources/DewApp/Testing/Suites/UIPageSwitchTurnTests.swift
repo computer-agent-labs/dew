@@ -72,9 +72,12 @@ extension UISuites {
         _ = try await ctx.readyBrowser(d, w, id)
       }
       logArm(ctx)
-      /// The pages as j / k walk them (the list's order).
-      let walk = ctx.order(d, ws.ws)
+      /// The pages as j / k walk them: the list's rows, top to bottom (the model's order can be the other way round).
+      var rowY: [String: CGFloat] = [:]
+      for id in ctx.order(d, ws.ws) { rowY[id] = try ctx.unwrap(await ctx.rowFrame(d, id), "row frame").midY }
+      let walk = rowY.keys.sorted { rowY[$0]! > rowY[$1]! }
       if walk.count != 4 { try ctx.skip("the workspace lists \(walk.count) pages, not four") }
+      ctx.log("j walks \(walk.compactMap { id in ws.byName.first { $0.value == id }?.key })")
       try await ctx.clickRow(d, w, walk[0])
       try await ctx.waitUntil("on the first page", timeout: 5) { ctx.isDisplayed(d, w, walk[0]) }
       // The keys printing j and k on the active layout (HID posts carry a key, not a character).
