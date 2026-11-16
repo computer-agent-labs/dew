@@ -4944,8 +4944,8 @@ void DewNotePersonInput(NSEvent* event) {
   if (!content) {
     return;
   }
-  // From the frame view, as the click goes: Dew's layers beside the content view (the command modals, the toasts) sit
-  // there, and a page in one is what the click reached, not the page under it.
+  // From the frame view, as the click goes: Dew's layers beside the content view (the command modals, the toasts, Peek)
+  // sit there, and a page in one is what the click reached, not the page under it.
   NSView* root = content.superview ?: content;
   NSView* hit = [root hitTest:event.locationInWindow];   // the frame view has no superview: window coordinates
   for (NSView* v = hit; v; v = v.superview) {
