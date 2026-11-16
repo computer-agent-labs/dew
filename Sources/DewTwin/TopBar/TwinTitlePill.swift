@@ -389,7 +389,7 @@ final class TwinTitlePill: NSView {
       },
       TwinToolTip(on: focusHost, app: app) { [weak self] in
         guard let self, let tab = self.tab else { return [] }
-        return [DewToolTip(tab.liveState.isEditableFocused && self.app.showsTypingIndicator ? "Currently typing" : "Currently focused")]
+        return [DewToolTip(self.app.showsTypingIndicator && tab.liveState.isEditableFocused ? "Currently typing" : "Currently focused")]
       },
       // On the title, which a click opens to replace the page; not on the pill's 5 pt edges, which only light it
       // (crossing one on the way to a button flashed it).
@@ -482,27 +482,32 @@ final class TwinTitlePill: NSView {
     // The focus indicator: 15 pt semibold, the accent (the band's ink where the accent doesn't read).
     if let symbol = s.focusSymbol {
       let color = TwinInk.accent(s.accent, on: ink, appearance: appearance)
+      // Each set only when it changed: the pill lays out on every title write and focus flip, and a set of the same
+      // contents or frame still dirtied the layer for the next commit.
       if let image = TwinSymbols.image(symbol, pointSize: 15, weight: .semibold, color: color, appearance: appearance, scale: scale) {
-        focusIndicator.contents = image.image
-        focusIndicator.contentsScale = scale
-        focusIndicator.frame = CGRect(x: left + (Self.iconWidth - image.size.width) / 2, y: (height - image.size.height) / 2,
-                                      width: image.size.width, height: image.size.height)
-        focusHost.frame = CGRect(x: left, y: 0, width: Self.iconWidth, height: height)
+        if (focusIndicator.contents as AnyObject?) !== image.image { focusIndicator.contents = image.image }
+        if focusIndicator.contentsScale != scale { focusIndicator.contentsScale = scale }
+        let frame = CGRect(x: left + (Self.iconWidth - image.size.width) / 2, y: (height - image.size.height) / 2,
+                           width: image.size.width, height: image.size.height)
+        if focusIndicator.frame != frame { focusIndicator.frame = frame }
+        let host = CGRect(x: left, y: 0, width: Self.iconWidth, height: height)
+        if focusHost.frame != host { focusHost.frame = host }
       }
-      focusIndicator.isHidden = false
+      if focusIndicator.isHidden { focusIndicator.isHidden = false }
       left += Self.iconWidth
-    } else {
+    } else if !focusIndicator.isHidden {
       focusIndicator.isHidden = true
     }
-    focusHost.isHidden = s.focusSymbol == nil
-    summary?.isHidden = !s.showsSummary
+    // Only on a change: each host's tooltip hears every set of `isHidden` (KVO).
+    Self.setHidden(focusHost, s.focusSymbol == nil)
+    if let summary { Self.setHidden(summary, !s.showsSummary) }
     if s.showsSummary, let summary {
       summary.ink = ink
       put(summary, CGRect(x: left, y: (height - 30) / 2, width: Self.iconWidth, height: 30))
       left += Self.iconWidth
     }
     // `IncognitoTag`: 2 pt after the controls before it, 21 pt tall.
-    incognitoTag.isHidden = !s.isPrivate
+    Self.setHidden(incognitoTag, !s.isPrivate)
     if s.isPrivate {
       put(incognitoTag, CGRect(x: left + TwinIncognitoTag.leading, y: (height - 21) / 2, width: TwinIncognitoTag.width, height: 21))
       left += TwinIncognitoTag.leading + TwinIncognitoTag.width
@@ -552,21 +557,27 @@ final class TwinTitlePill: NSView {
         let size = title.intrinsicContentSize
         measuredTitle = CGSize(width: ceil(size.width), height: ceil(size.height))
       }
-      title.textColor = .labelColor
+      // Set again only when it isn't already: setting it marks the text field for display, so the title drew again.
+      if title.textColor != .labelColor { title.textColor = .labelColor }
       // The primary at 80 %, all of it hovered, eased with the hover (`.animationWrapper(.fastSnap, value: hoveringTitle)`).
       if let layer = title.layer { TwinLayerMotion.set(layer, "opacity", to: CGFloat(textOpacity), animation: layoutMotion) }
     }
-    titleGroup.alphaValue = opacity
+    // Group opacity (the favicon's plate and picture overlap, so it can't go on each part instead), set only on a change.
+    // Compared with what it last set: the layer keeps the opacity as a Float, so reading it back never matched.
+    if shownGroupOpacity != CGFloat(opacity) {
+      shownGroupOpacity = CGFloat(opacity)
+      titleGroup.alphaValue = CGFloat(opacity)
+    }
     let textWidth = measuredTitle?.width ?? 0
     // The breadcrumb: 13 pt medium at 50 % (70 % with the pointer on the pill's zones), 5 pt before the favicon.
     var crumbWidth: CGFloat = 0
     if let crumb = s.crumb {
-      breadcrumb.isHidden = false
+      Self.setHidden(breadcrumb, false)
       breadcrumb.show(id: crumb.id, icon: crumb.icon, title: crumb.title, opacity: ink?.textOpacity(lit ? 0.7 : 0.5) ?? (lit ? 0.7 : 0.5),
                       appearance: appearance, scale: scale)
       crumbWidth = breadcrumb.naturalWidth + 5
     } else {
-      breadcrumb.isHidden = true
+      Self.setHidden(breadcrumb, true)
     }
     let natural = crumbWidth + 15 + 4 + textWidth
     let leftMin = left + 5, rightMin = bounds.width - right + 5 - 5
@@ -591,31 +602,96 @@ final class TwinTitlePill: NSView {
       layoutFaviconSaturation(struck: strikethrough)
     }
     // `MiniWindowPillHover`: on the title's zone.
-    hoverFill.isHidden = !miniWindow
+    if hoverFill.isHidden != !miniWindow { hoverFill.isHidden = !miniWindow }
     if miniWindow {
       hoverFill.frame = bounds
       hoverFill.path = TwinShapes.continuous(bounds, radius: Metrics.tabActionCornerRadius)
       let fill: CGFloat = hoverZone == .center ? (pressingTitle ? 0.1 : 0.06) : 0
+      // Eases only when the hover or press changed it (today's `MiniWindowPillHover`); a theme switch changes it at once.
+      let eases = shownHoverFill.map { $0 != fill } ?? false
+      shownHoverFill = fill
       TwinLayerMotion.replace(hoverFill, "fillColor", to: NSColor.labelColor.opacity(fill).cgColor(in: appearance),
-                              animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
+                              animation: eases ? AnimationPolicy.app(.easeInOut(duration: 0.1)) : nil)
     }
   }
 
+  /// The mini-window hover fill the last layout showed: it eases only when that changes.
+  private var shownHoverFill: CGFloat?
+
+  /// `view.isHidden = hidden`, only when that changes it.
+  private static func setHidden(_ view: NSView, _ hidden: Bool) {
+    if view.isHidden != hidden { view.isHidden = hidden }
+  }
+
   /// The row's cut (`rowClip`), moving with the pill on the same curve; none without one.
+  ///
+  /// On the pill's layer only while it cuts something: the clip doesn't hold the whole pill (a pill laid out wider than
+  /// its row), or a motion runs (the pill, its clip or its insides moving on the shell's curve, which can pass the
+  /// clip's edge), until that motion has settled (`settleRowClip`). Nothing in the pill draws past its bounds, so a
+  /// clip holding them cuts nothing and the look is the same without it; a masked layer drew the whole pill offscreen
+  /// on each change of it (a title write, a focus flip). Off, the mask still follows the clip, so a motion that puts it
+  /// back runs from where it was, as when it stayed on.
   private func layoutRowClip() {
     guard let layer else { return }
     guard let clip = rowClip else {
       if layer.mask === rowClipMask { layer.mask = nil }
       return
     }
-    if layer.mask !== rowClipMask {
+    let moving = layoutMotion != nil && AnimationPolicy.app.enabled
+    let cuts = !clip.contains(bounds)
+    if !rowClipPlaced {
+      rowClipPlaced = true
       rowClipMask.backgroundColor = NSColor.black.cgColor
       rowClipMask.actions = ["bounds": NSNull(), "position": NSNull()]
       TwinLayerMotion.set(rowClipMask, frame: clip, animation: nil)
-      layer.mask = rowClipMask
-    } else {
-      TwinLayerMotion.set(rowClipMask, frame: clip, animation: layoutMotion)
     }
+    if layer.mask === rowClipMask {
+      TwinLayerMotion.set(rowClipMask, frame: clip, animation: layoutMotion)
+      if !cuts, !moving, rowClipSettles == nil { layer.mask = nil }
+    } else if cuts || moving {
+      layer.mask = rowClipMask
+      TwinLayerMotion.set(rowClipMask, frame: clip, animation: layoutMotion)
+    } else {
+      TwinLayerMotion.set(rowClipMask, frame: clip, animation: nil)
+    }
+    if moving, let motion = layoutMotion { holdRowClip(for: motion.duration) }
+  }
+
+  /// The title group's opacity as last set (`layout`).
+  private var shownGroupOpacity: CGFloat?
+  /// The row's cut has been placed once (its first frame is set at once, not moved to from nothing).
+  private var rowClipPlaced = false
+  /// While a motion settles: when the last one started is over, and its token (a later motion moves it on).
+  private var rowClipSettles: (until: TimeInterval, token: Int)?
+  private var rowClipToken = 0
+
+  /// Keeps the row's cut on until `duration` from now (the latest motion's), then takes it off if it cuts nothing.
+  private func holdRowClip(for duration: TimeInterval) {
+    let until = ProcessInfo.processInfo.systemUptime + duration
+    if let settles = rowClipSettles, settles.until >= until { return }
+    rowClipToken &+= 1
+    let token = rowClipToken
+    rowClipSettles = (until, token)
+    DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.05) { [weak self] in
+      MainActor.assumeIsolated { self?.settleRowClip(token) }
+    }
+  }
+
+  /// The motion that held the row's cut on is over: off if the clip holds the whole pill and nothing of it still moves
+  /// (looked at again every 0.1 s, up to 2 s; still moving after that, it stays on until the pill's next layout).
+  private func settleRowClip(_ token: Int, tries: Int = 0) {
+    guard let settles = rowClipSettles, settles.token == token, let layer else { return }
+    let stillMoving = [layer, rowClipMask].contains { ($0.animationKeys() ?? []).contains { $0.hasPrefix("twin.") } }
+    if stillMoving, tries < 20 {
+      rowClipSettles = (ProcessInfo.processInfo.systemUptime + 0.1, token)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+        MainActor.assumeIsolated { self?.settleRowClip(token, tries: tries + 1) }
+      }
+      return
+    }
+    rowClipSettles = nil
+    guard !stillMoving else { return }
+    if layer.mask === rowClipMask, let clip = rowClip, clip.contains(bounds) { layer.mask = nil }
   }
 
   /// Where `AgentEdgeLabel.room` reads the title's gap: PaneCards' `agentLabelOnEdge` and the edge labels, only while

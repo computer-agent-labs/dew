@@ -216,7 +216,11 @@ final class TwinTopBar: NSView {
 
   /// Called inside the root's layout: reads only what's stored (the rows' pages were set in the observation, from the
   /// same split screen the geometry has).
+  ///
+  /// The same geometry with no motion lays nothing out again: every root layout forced the whole bar through a layout
+  /// here, compared or not. What the bar shows changing marks it for layout itself (its observations).
   func place(_ geometry: ShellGeometry, motion: Animation?) {
+    if motion == nil, geometry == self.geometry { return }
     self.geometry = geometry
     layoutMotion = motion
     TwinLayerMotion.set(self, frame: geometry.topBar, animation: motion)
@@ -224,6 +228,13 @@ final class TwinTopBar: NSView {
     // At once, under the change's curve: SwiftUI moves the bar's insides with it on every frame.
     layoutSubtreeIfNeeded()
     layoutMotion = nil
+  }
+
+  /// Its layout resolves colours in its appearance (the downloads' tint, the divider, Dew Agent's): a new one lays it out
+  /// again, which a root layout's forced pass (`place`) did before.
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsLayout = true
   }
 
   /// The curve the next layout's moves run on (the shell's change), nil otherwise.
