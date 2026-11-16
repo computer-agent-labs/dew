@@ -964,6 +964,8 @@ final class UISuites: E2ESuiteProvider {
       addSidebarCloseTests(s)
       // MARK: Classic sidebar's flip keeps the rows both sidebars have (UISidebarClassicSwitchTests.swift)
       addSidebarClassicSwitchTests(s)
+      // MARK: A workspace switch gives the rows in view their new rows in place (UISidebarSwitchRowsTests.swift)
+      addSidebarSwitchRowsTests(s)
       // MARK: Page rows take their pages' title, favicon and load once a frame (UISidebarRowUpdateTests.swift)
       addSidebarRowUpdateTests(s)
       // MARK: A page row's pill is a tap button: same look, same clicks (UISidebarRowLookTests.swift)
