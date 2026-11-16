@@ -17,7 +17,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
       // to the same actions called directly — logged as such — and everything else still runs through the engine.
       let web: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine]
 
-      s.test("passwords: submit → Save modal → saved → focus → suggestion → fill", timeout: 90, requires: web.union([.foreground])) { ctx in
+      s.test("passwords: submit → Save modal → saved → focus → suggestion → fill", timeout: 90, requires: web) { ctx in
         let (d, w, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
         let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
@@ -214,7 +214,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
       }
 
       s.test("passwords: a login in a mini-window asks \"Save password?\" there, not in the main window", timeout: 60,
-             requires: web.union([.foreground])) { ctx in
+             requires: web) { ctx in
         let (d, _, _) = try await ctx.commandTrackShell()
         let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
         let passwords = try ctx.unwrap(system.passwords, "PasswordsSystem wired")
@@ -691,6 +691,39 @@ final class CommandTrackSuites: E2ESuiteProvider {
             fallback()
           }
         }
+        /// The pinned icon, clicked as a person does. The title row's ⋯ comes in while the row is hovered, and the pinned
+        /// icons move over for it (2026-11-10), so the pointer reaches the row first and the click goes where the
+        /// icon is then: clicked where it was before the hover, it lands on the ⋯ (failing on main, 2026-11-13).
+        @MainActor func clickPinnedIcon() async throws {
+          guard ctx.canUseRealInput(w) else { extensions.togglePopup(probe.id); return }
+          let before = try ctx.unwrap(E2EViewFrames.frame(pinnedIconID, in: w), "the pinned icon on screen")
+          await E2EInput.hover(to: NSPoint(x: before.midX, y: before.midY), in: w)
+          // Up to a second for the ⋯ to come in with the icon beside it; the click then goes wherever the icon is.
+          for _ in 0..<50 {
+            if let more = E2EViewFrames.frame("workspaceTitle.more", in: w), let icon = E2EViewFrames.frame(pinnedIconID, in: w),
+               icon.maxX <= more.minX + 1 { break }
+            await ctx.sleep(0.02)
+          }
+          try await click(pinnedIconID) { extensions.togglePopup(probe.id) }
+        }
+        /// A control in the popover, clicked where it is once the pointer has left the title row: the ⋯ goes, the pinned icon
+        /// moves back over and the popover hanging from it moves with it, so a click where the control was before missed it
+        /// now and then (Send to side, a test Mac and here, 2026-11-14).
+        @MainActor func clickInPopover(_ id: String, _ fallback: () -> Void) async throws {
+          guard ctx.canUseRealInput(w) else { fallback(); return }
+          let before = try ctx.unwrap(E2EViewFrames.frame(id, in: w), "\(id) on screen")
+          await E2EInput.hover(to: NSPoint(x: before.midX, y: before.midY), in: w)
+          // Up to a second for the ⋯ to go, then until the control stays put.
+          for _ in 0..<50 where E2EViewFrames.frame("workspaceTitle.more", in: w) != nil { await ctx.sleep(0.02) }
+          var last = E2EViewFrames.frame(id, in: w)
+          for _ in 0..<25 {
+            await ctx.sleep(0.04)
+            let now = E2EViewFrames.frame(id, in: w)
+            if now == last { break }
+            last = now
+          }
+          try await click(id, fallback)
+        }
 
         try await ctx.step("pin / unpin / pin with the tile's pin button → title-row icon follows") {
           for pinned in [true, false, true] {
@@ -720,7 +753,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           system.env.context.toggleSideView(.extensions)   // close the manager
           try await ctx.waitUntil("manager closed", timeout: 5) { !app.rightPanel.showing }
           await f.clearReport("ext.popup")
-          try await click(pinnedIconID) { extensions.togglePopup(probe.id) }
+          try await clickPinnedIcon()
           try await ctx.waitUntil("popover open", timeout: 10) { extensions.popup?.placement == .anchored && extensions.popup?.handle != nil }
           try await ctx.waitUntil("popover hangs from the pinned icon", timeout: 5) { popoverHangsFromIcon() }
           let card = E2EViewFrames.frame("extension.popover", in: w)
@@ -739,7 +772,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
         try await ctx.step("Send to side docks the same page in the right panel; its button sends it back to its icon") {
           let handle = try ctx.unwrap(extensions.popup?.handle, "popup browser")
           _ = try await ctx.js(handle, "(document.getElementById('q').value = 'kept', true)")
-          try await click("extension.popover.sendToSide") { extensions.movePopup(to: .side) }
+          try await clickInPopover("extension.popover.sendToSide") { extensions.movePopup(to: .side) }
           try await ctx.waitUntil("popup docked in the right panel", timeout: 5) { extensions.sidePopupExtensionID == probe.id && app.rightPanel.showing }
           ctx.expect(extensions.popup?.handle === handle, "the same page moved (not reopened)")
           let docked = try await ctx.js(handle, "document.getElementById('q').value")
@@ -752,7 +785,7 @@ final class CommandTrackSuites: E2ESuiteProvider {
           ctx.expect(extensions.popup?.handle === handle, "still the same page")
           let back = try await ctx.js(handle, "document.getElementById('q').value")
           ctx.expectEqual(back.string, "kept", "what was typed still stays")
-          try await click(pinnedIconID) { extensions.togglePopup(probe.id) }
+          try await clickPinnedIcon()
           try await ctx.waitUntil("a second click on the icon closes the popover", timeout: 5) { extensions.popup == nil }
         }
 

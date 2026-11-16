@@ -15,7 +15,9 @@ public struct AgentIdentity: Sendable, Hashable, Codable {
 
   /// What the person sees: "Claude Code", "Codex", "Terminal", "tmux".
   public var name: String
-  /// The same agent across runs, for grants that last: "claude-code", "app:com.googlecode.iterm2", "exe:tmux".
+  /// The same agent across runs, for grants that last: "claude-code", "claude@Q6L2SF6YDW", "app:com.apple.Terminal",
+  /// "app:com.googlecode.iterm2@ABCDE12345", "app:/Users/me/Tools/Foo.app", "exe:tmux". An app's is its bundle id bound
+  /// to who signed it (`appKey`), and so is an agent's found by its app (`KnownAgent.key(signer:)`).
   public var key: String
   /// Dew Agent's key (`dewAgent`): its answers in Agent access are filed under it.
   public static let dewAgentKey = "dewAgent"
@@ -40,8 +42,9 @@ public struct AgentIdentity: Sendable, Hashable, Codable {
   /// What that process is, for saying what "this session" means.
   public var sessionKind: SessionKind
   public var bundleIdentifier: String?
-  /// The code-signing team of the agent's process, when it's signed (informational: names can be copied, signatures less so).
-  public var signedBy: String?
+  /// Who signed the agent's or app's running code (`ProcessTable.signer(ofProcess:started:)`). An app's key is bound to it; for
+  /// an agent found by name it's only said. Nil in an identity saved before it was kept, or made up (Dew Agent, tests).
+  public var signer: CodeSigner?
   /// One of several runs inside the same process, each stopped on its own: a Dew Agent chat. Its Stop, marker and row in the
   /// menu bar are its own (`DewCaller.processKey`); grants stay the agent's (`key`). Nil for an agent's own process.
   public var run: String?
@@ -69,9 +72,58 @@ public struct AgentIdentity: Sendable, Hashable, Codable {
   }
 
   public init(name: String, key: String, kind: Kind, session: AgentSession, sessionKind: SessionKind = .own,
-              bundleIdentifier: String? = nil, signedBy: String? = nil, run: String? = nil) {
+              bundleIdentifier: String? = nil, signer: CodeSigner? = nil, run: String? = nil) {
     self.name = name; self.key = key; self.kind = kind; self.session = session; self.sessionKind = sessionKind
-    self.bundleIdentifier = bundleIdentifier; self.signedBy = signedBy; self.run = run
+    self.bundleIdentifier = bundleIdentifier; self.signer = signer; self.run = run
+  }
+}
+
+/// Who signed a process's running code: what an app's bundle id is bound to. Any
+/// app can say any bundle id in its Info.plist; it can't sign as another developer.
+public enum CodeSigner: Hashable, Codable, Sendable {
+  /// macOS's own code (`anchor apple`): Terminal, Shortcuts, Script Editor. `identifier` is the code's signing identifier
+  /// ("com.apple.Terminal").
+  case apple(identifier: String)
+  /// A certificate Apple issued to a developer team (`anchor apple generic`, with a team): Developer ID, the App Store
+  /// (Apple's own App Store apps too, Xcode and Pages, each under a team), Apple Development. `identifier` is the code's
+  /// signing identifier, `name` the developer the certificate names ("Jane Appleseed"), nil where it names none (the
+  /// App Store's).
+  case developer(team: String, identifier: String, name: String?)
+  /// Ad hoc, self-signed, unsigned, invalid, or not checked (the process went).
+  case unverified
+  /// The app on disk isn't what's running any more (an update or `brew upgrade` replaced it while it ran): it can't be
+  /// checked until it's reopened, so it's allowed once at most (`AgentQuestion.allowsLastingAnswers`).
+  case changed
+
+  public var team: String? {
+    if case .developer(let team, _, _) = self { return team }
+    return nil
+  }
+
+  /// The code's signing identifier, signed into it: unlike a bundle's Info.plist, it can't be said by a copy.
+  public var identifier: String? {
+    switch self {
+    case .apple(let identifier), .developer(_, let identifier, _): return identifier
+    case .unverified, .changed: return nil
+    }
+  }
+
+  /// Whether another process of the same app is signed by the same maker: macOS's both, or the same team (helpers'
+  /// identifiers vary: Cursor's Plugin helper is `com.github.Electron.helper`).
+  func sameMaker(as other: CodeSigner) -> Bool {
+    switch (self, other) {
+    case (.apple, .apple): return true
+    case (.developer(let team, _, _), .developer(let otherTeam, _, _)): return team == otherTeam
+    default: return false
+    }
+  }
+
+  /// Whether the signed code is the app with this bundle id: its signing identifier is the id, or under it (a helper's,
+  /// "com.microsoft.VSCode.helper.plugin"). A signed program copied into another app's bundle keeps its own identifier,
+  /// and isn't that app.
+  public func signs(bundle id: String) -> Bool {
+    guard let identifier else { return false }
+    return identifier == id || identifier.hasPrefix(id + ".")
   }
 }
 
@@ -124,19 +176,21 @@ public struct ProcessRecord: Sendable, Hashable {
 /// The processes running now (`LiveProcessTable`), or a made-up table in tests.
 public protocol ProcessTable: Sendable {
   func process(_ pid: Int32) -> ProcessRecord?
-  /// The code-signing team of a running process, if it's signed and valid.
-  func signingTeam(ofProcess pid: Int32) -> String?
+  /// Who signed a running process's code (`LiveProcessTable.signer(ofProcess:started:)`), for the process that started
+  /// at `started` (the walk's record of it): another that has its pid since is unverified.
+  func signer(ofProcess pid: Int32, started: TimeInterval) -> CodeSigner
 }
 
 extension ProcessTable {
-  public func signingTeam(ofProcess pid: Int32) -> String? { nil }
+  public func signer(ofProcess pid: Int32, started: TimeInterval) -> CodeSigner { .unverified }
 }
 
 // MARK: - Known agents
 
 /// Agents Dew knows by name. A process is one when its executable (or, run by an interpreter such as node, its script)
 /// has one of `executables` as its name, when its path or script has one of `markers` in it, or when it's inside an app
-/// with one of `bundleIdentifiers`.
+/// with one of `bundleIdentifiers` that a developer signed as that app (`accepts`). Found by its app, its key carries the
+/// signer's team (`key(signer:)`), as any app's does.
 public struct KnownAgent: Sendable {
   public var key: String
   public var name: String
@@ -146,26 +200,38 @@ public struct KnownAgent: Sendable {
   /// An app that runs other programs for its agent (the Claude app's MCP servers, a shell in Cursor's terminal): what it
   /// started is the session, as for any app. Otherwise the agent's own process is.
   var runsOthers = false
+  /// What it's called when found by its app, when that isn't `name`: the Codex app is ChatGPT since OpenAI folded ChatGPT
+  /// into it (2026-07-09; its bundle id stayed `com.openai.codex`), while the `codex` command is still Codex.
+  var appName: String?
 
   public static let all: [KnownAgent] = [
     KnownAgent(key: "claude-code", name: "Claude Code", executables: ["claude"], markers: ["@anthropic-ai/claude-code", "/claude/versions/"],
                bundleIdentifiers: ["com.anthropic.claude-code"]),
-    KnownAgent(key: "codex", name: "Codex", executables: ["codex"], markers: ["@openai/codex"], bundleIdentifiers: ["com.openai.codex"], runsOthers: true),
+    KnownAgent(key: "codex", name: "Codex", executables: ["codex"], markers: ["@openai/codex"], bundleIdentifiers: ["com.openai.codex"],
+               runsOthers: true, appName: "ChatGPT"),
     KnownAgent(key: "gemini-cli", name: "Gemini CLI", executables: ["gemini"], markers: ["@google/gemini-cli"]),
-    KnownAgent(key: "cursor", name: "Cursor", executables: ["cursor-agent"], bundleIdentifiers: ["com.todesktop.230313mzl4w4u92"], runsOthers: true),
+    KnownAgent(key: "cursor", name: "Cursor", executables: ["cursor-agent"], bundleIdentifiers: ["com.todesktop.230313mzl4w4u92"],
+               runsOthers: true),
     KnownAgent(key: "copilot", name: "GitHub Copilot", executables: ["copilot"], markers: ["@github/copilot"]),
     KnownAgent(key: "opencode", name: "OpenCode", executables: ["opencode"], markers: ["opencode-ai"]),
     KnownAgent(key: "amp", name: "Amp", executables: ["amp"], markers: ["@sourcegraph/amp"]),
     KnownAgent(key: "aider", name: "Aider", executables: ["aider"], markers: ["aider-chat"]),
-    KnownAgent(key: "goose", name: "Goose", executables: ["goose"], bundleIdentifiers: ["com.block.goose"], runsOthers: true),
+    // Goose's app is `com.electron.goose` since the project moved to the Linux Foundation; Block's older builds are
+    // `com.block.goose`.
+    KnownAgent(key: "goose", name: "Goose", executables: ["goose"], bundleIdentifiers: ["com.electron.goose", "com.block.goose"],
+               runsOthers: true),
     KnownAgent(key: "qwen-code", name: "Qwen Code", executables: ["qwen"], markers: ["@qwen-code/qwen-code"]),
     KnownAgent(key: "cline", name: "Cline", executables: ["cline"]),
     KnownAgent(key: "droid", name: "Factory Droid", executables: ["droid"]),
     KnownAgent(key: "openclaw", name: "OpenClaw", executables: ["openclaw"], markers: ["openclaw"]),
     KnownAgent(key: "hermes-agent", name: "Hermes Agent", executables: ["hermes"], markers: ["hermes-agent"]),
     KnownAgent(key: "claude", name: "Claude", bundleIdentifiers: ["com.anthropic.claudefordesktop"], runsOthers: true),
-    KnownAgent(key: "chatgpt", name: "ChatGPT", bundleIdentifiers: ["com.openai.chat"], runsOthers: true),
-    KnownAgent(key: "windsurf", name: "Windsurf", bundleIdentifiers: ["com.exafunction.windsurf"], runsOthers: true),
+    // The ChatGPT app from before OpenAI's new one (the Codex app, above) is ChatGPT Classic since 2026-07-09
+    // (help.openai.com, "Moving to the new ChatGPT desktop app"); both can be installed.
+    KnownAgent(key: "chatgpt", name: "ChatGPT Classic", bundleIdentifiers: ["com.openai.chat"], runsOthers: true),
+    // Windsurf is Devin now (the name in its official download's Info.plist, 3.12.59, 2026-11); the key stays, so
+    // answers given to it as Windsurf hold.
+    KnownAgent(key: "windsurf", name: "Devin", bundleIdentifiers: ["com.exafunction.windsurf"], runsOthers: true),
     KnownAgent(key: "kiro", name: "Kiro", bundleIdentifiers: ["dev.kiro.desktop"], runsOthers: true),
   ]
 
@@ -187,10 +253,42 @@ public struct KnownAgent: Sendable {
     return process.arguments.dropFirst().first { !$0.hasPrefix("-") }
   }
 
-  /// By the app it's in (Claude Code's own `claude.app` in the Claude app's support folder, Cursor's helpers).
-  func matchesByApp(_ process: ProcessRecord) -> Bool {
+  /// Whether the app a process is in says it's this agent's (Claude Code's own `claude.app` in the Claude app's support
+  /// folder, Cursor's helpers): only a claim, until `accepts` its signer.
+  func claimsByApp(_ process: ProcessRecord) -> Bool {
     process.app?.identifier.map(bundleIdentifiers.contains) == true
   }
+
+  /// Whether the process's app is this agent's in its signature too: a developer signed it as that app (its signing
+  /// identifier is the app's id, or a helper's under it); never ad hoc, nor macOS's. Whichever developer it is: the key
+  /// carries the team (`key(signer:)`), so the first one the person allows is the one its answers are for, and a copy
+  /// another developer signed asks for itself.
+  func accepts(_ signer: CodeSigner, for process: ProcessRecord) -> Bool {
+    guard let id = process.app?.identifier, signer.team != nil else { return false }
+    return signer.signs(bundle: id)
+  }
+
+  /// The key of this agent found by its app, signed by `signer` (`accepts`): `claude@Q6L2SF6YDW`. Found by its program's
+  /// name, it's `key` alone: an npm install runs as `node`, with nothing signed to check.
+  func key(signer: CodeSigner) -> String {
+    signer.team.map { key + "@" + $0 } ?? key
+  }
+
+  /// What it's called when found by its app (`appName`), else by its program.
+  var nameByApp: String { appName ?? name }
+
+  /// What the answers under an agent's key are listed as now: a known agent's current name, so a rename (Windsurf's to
+  /// Devin) reaches answers given before it. Nil for any other key (an app's, a program's).
+  static func name(forKey key: String) -> String? {
+    if let agent = all.first(where: { $0.key == key }) { return agent.name }
+    guard let at = key.firstIndex(of: "@"), let agent = all.first(where: { $0.key == key[..<at] }), !agent.bundleIdentifiers.isEmpty
+    else { return nil }
+    return agent.nameByApp
+  }
+
+  /// Agents only ever found by their app (the Claude app, ChatGPT): their keys always carry a team now, so an answer under
+  /// the bare key is from before (`AgentGrant.isUnboundAnswer`).
+  static let appOnlyKeys: Set<String> = Set(all.filter { $0.executables.isEmpty && $0.markers.isEmpty }.map(\.key))
 
   /// By the program itself.
   func matchesByName(_ process: ProcessRecord) -> Bool {
@@ -227,6 +325,34 @@ extension AgentIdentity {
                            sessionKind: .none)
     }
 
+    // Each process's signer is checked once per walk, and only where it counts.
+    var signers: [Int32: CodeSigner] = [:]
+    func signerOf(_ process: ProcessRecord) -> CodeSigner {
+      if let known = signers[process.pid] { return known }
+      let signer = table.signer(ofProcess: process.pid, started: process.started)
+      signers[process.pid] = signer
+      return signer
+    }
+    /// The signature of an app's run of processes in the chain from `index` up (a helper, then the app, as in a shell in
+    /// Cursor's terminal): its outermost process's, when every process of the app below it is the same maker's too (any
+    /// identifier: Cursor's Plugin helper is `com.github.Electron.helper`), and so is any other program from inside the
+    /// app's bundle directly below them (the Claude app's `Contents/Helpers/disclaimer`, which starts its MCP servers),
+    /// down to the first process outside the bundle. What a shell started below that is the person's or an agent's, even
+    /// from inside the bundle: Cursor's bundled `node` is the Node.js Foundation's. One that isn't the maker's (an ad hoc
+    /// program swapped into a copy of the app) makes the whole run unverified; one updated on disk, changed.
+    func runSigner(from index: Int) -> (signer: CodeSigner, top: ProcessRecord) {
+      let path = chain[index].app?.path
+      let run = chain[index...].prefix { $0.app?.path == path }
+      let top = run.last ?? chain[index]
+      let signer = signerOf(top)
+      let bundled = path.map { path in chain[..<index].reversed().prefix { $0.path.hasPrefix(path + "/") } } ?? []
+      let below = (run.dropLast() + bundled).map(signerOf)
+      if signer == .changed || below.contains(.changed) { return (.changed, top) }
+      return (below.allSatisfy { $0.sameMaker(as: signer) } ? signer : .unverified, top)
+    }
+    /// An app whose claim to be an agent failed: none of its processes above is matched again, by its id or its name.
+    var refused: String?
+
     for (index, process) in chain.enumerated() {
       // The `dew` tool is never the agent, whatever it calls itself (`exec -a claude dew …`).
       if index == 0, Self.isDewTool(process) { continue }
@@ -235,25 +361,42 @@ extension AgentIdentity {
       if process.path.isEmpty && process.app == nil {
         return AgentIdentity(name: "an unknown program", key: "unknown", kind: .unknown, session: first.sessionValue, sessionKind: .none)
       }
-      // An app's bundle id comes first: the Claude app's executable is named Claude, and isn't Claude Code.
-      let byApp = KnownAgent.all.first { $0.matchesByApp(process) }
+      if let refused, process.app?.path == refused { continue }
+      // An app's bundle id comes first: the Claude app's executable is named Claude, and isn't Claude Code. It counts only
+      // when a developer signed it as that app, judged on the app's whole run in the chain (`runSigner`), and the key then
+      // carries that developer's team. An app that says Claude's id unsigned, ad hoc or as macOS's own is an app (below),
+      // not Claude, and isn't matched by its executable's name either (a copy of `claude.app` whose executable is `claude`).
+      let claimed = KnownAgent.all.first { $0.claimsByApp(process) }
+      var signer: CodeSigner?
+      if let claimed {
+        let run = runSigner(from: index)
+        guard claimed.accepts(run.signer, for: run.top) else {
+          refused = process.app?.path
+          continue
+        }
+        signer = run.signer
+      }
+      let byApp = claimed
       guard let agent = byApp ?? KnownAgent.all.first(where: { $0.matchesByName(process) }) else { continue }
       let runsOthers = byApp?.runsOthers == true
       let sessionProcess = runsOthers ? process.app.map { session(below: $0, from: index, in: chain) } ?? process : process
-      return AgentIdentity(name: agent.name, key: agent.key, kind: .agent, session: sessionProcess.sessionValue,
+      return AgentIdentity(name: byApp?.nameByApp ?? agent.name, key: signer.map(agent.key(signer:)) ?? agent.key, kind: .agent,
+                           session: sessionProcess.sessionValue,
                            sessionKind: runsOthers && sessionProcess.pid != process.pid ? .started : .own,
-                           bundleIdentifier: process.app?.identifier, signedBy: table.signingTeam(ofProcess: process.pid))
+                           bundleIdentifier: process.app?.identifier, signer: signer ?? signerOf(process))
     }
 
     if let index = chain.firstIndex(where: { $0.app != nil }), let app = chain[index].app {
-      let top = chain[index...].prefix { $0.app?.path == app.path }.last ?? chain[index]
       // A shortcut's run: the runner's own process (Run AppleScript sends from it), or what it started (Run Shell Script's
       // shell). Never the Shortcuts app above it, were it there: that would outlast the run.
       let sessionProcess = app.isRunner && index == 0 ? chain[index] : session(below: app, from: index, in: chain)
-      var identity = AgentIdentity(name: app.name, key: "app:" + (app.identifier ?? app.path), kind: .app,
+      let signer = runSigner(from: index).signer
+      // Its name as the person reads it: any app names itself, with whatever characters it likes.
+      let name = [app.name, ((app.path as NSString).lastPathComponent as NSString).deletingPathExtension].lazy
+        .map(shown(name:)).first { !$0.isEmpty } ?? "an unknown app"
+      var identity = AgentIdentity(name: name, key: appKey(app, signer: signer), kind: .app,
                                    session: sessionProcess.sessionValue, sessionKind: index > 0 ? .started : .own,
-                                   bundleIdentifier: app.identifier,
-                                   signedBy: table.signingTeam(ofProcess: top.pid))
+                                   bundleIdentifier: app.identifier, signer: signer)
       identity.sessionIsShortcutRun = app.isRunner
       return identity
     }
@@ -269,7 +412,7 @@ extension AgentIdentity {
     // is shared by every such chain: no session, and no lasting answer.
     return AgentIdentity(name: programNames[name] ?? (name.isEmpty ? "an unknown program" : name), key: "exe:" + (name.isEmpty ? "unknown" : name),
                          kind: .unknown, session: outermost.sessionValue, sessionKind: programNames[name] != nil ? .own : .none,
-                         signedBy: table.signingTeam(ofProcess: outermost.pid))
+                         signer: signerOf(outermost))
   }
 
   /// Who sent an Apple event (AppleScript's `execute` and `dew`): `resolve` from the
@@ -299,6 +442,60 @@ extension AgentIdentity {
     identity.sessionKind = .own
     return identity
   }
+
+  /// An app's key: its bundle id bound to who signed its running code, so a copy that says the id isn't the app and gets
+  /// none of its answers. macOS's own apps keep the bare id
+  /// (`app:com.apple.Terminal`); a developer's carry their team (`app:com.googlecode.iterm2@ABCDE12345`); an unsigned or
+  /// ad hoc app, whose bundle id is only what its Info.plist says, is known by where it is (`app:/Users/me/Tools/Foo.app`),
+  /// as an app with no id already was. Signed code whose signing identifier isn't the bundle's (someone's signed
+  /// program copied into a bundle that says another id) goes by its own identifier: `app:codex-code-mode-host@2DC432GLL2`.
+  public static func appKey(_ app: ProcessRecord.AppBundle, signer: CodeSigner) -> String {
+    guard let id = app.identifier, let signed = signer.identifier else { return "app:" + app.path }
+    // A Shortcuts runner was taken for Shortcuts by its own exact identifier already (`LiveProcessTable.shortcutsRunners`).
+    let name = app.isRunner || signer.signs(bundle: id) ? id : signed
+    return signer.team.map { "app:\(name)@\($0)" } ?? "app:" + name
+  }
+
+  /// An unsigned (or ad hoc) app, known by where it is (`appKey`); false for a signed app, an agent, or anything that
+  /// isn't an app.
+  public var isUnsignedApp: Bool { signer == .unverified && place != nil }
+
+  /// An app replaced on disk since it opened (`CodeSigner.changed`): it can't be checked until it's reopened, so it's
+  /// allowed once at most. Only an app: its key is bound to its signature. An agent found by name, or a program such as
+  /// tmux, goes by its name, so a `brew upgrade` under it changes nothing.
+  public var isUpdatedApp: Bool { kind == .app && signer == .changed }
+
+  /// Where an app known by its place is (an unsigned or updated one: `appKey`), as the person reads it.
+  public var place: String? {
+    guard kind == .app, key.hasPrefix("app:/") else { return nil }
+    return Self.shown(path: String(key.dropFirst(4)))
+  }
+
+  /// A path as the person reads it: the home folder as `~`, and anything that could hide or reorder what it says
+  /// (`isHidden`, and the blank Braille pattern) shown as "?", since any app can choose its path.
+  public static func shown(path: String) -> String {
+    let path = (path as NSString).abbreviatingWithTildeInPath
+    return String(String.UnicodeScalarView(path.unicodeScalars.map { isHidden($0) || $0 == blank ? "?" : $0 }))
+  }
+
+  /// A name from a signature (a developer's certificate) as the person reads it: what `shown(path:)` hides is left out,
+  /// the blank Braille pattern is a space, runs of spaces are one, and it's trimmed. A free Apple Development
+  /// certificate carries any name its owner types.
+  public static func shown(name: String) -> String {
+    let visible = String(String.UnicodeScalarView(name.unicodeScalars.compactMap { isHidden($0) ? nil : $0 == blank ? " " : $0 }))
+    return visible.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+  }
+
+  /// A character that could hide or reorder what a path or name says: newlines, control and direction characters, and
+  /// everything Unicode says draws nothing (zero-width ones, variation selectors, the combining grapheme joiner, Hangul
+  /// fillers).
+  static func isHidden(_ scalar: Unicode.Scalar) -> Bool {
+    scalar.properties.isDefaultIgnorableCodePoint
+      || [.control, .format, .lineSeparator, .paragraphSeparator].contains(scalar.properties.generalCategory)
+  }
+
+  /// U+2800, a Braille pattern with no dots: a letter to Unicode, a space to the eye.
+  static let blank: Unicode.Scalar = "\u{2800}"
 
   /// A shell, or the `login` a terminal starts each tab's shell with.
   static func isShell(_ process: ProcessRecord) -> Bool {

@@ -20,22 +20,27 @@ struct AdvancedPreferencesView: View {
       SettingsGroup("Performance") {
         SettingsToggle("Unload unused pages", subtitle: "Pages you haven't used in a while unload to free up memory.",
                        isOn: pref(.enableAutomaticPageSuspension))
+          .uiAnchor("settings.unload-unused-pages")
         SettingsToggle("Fade icons of unloaded pages", subtitle: "So you can see which pages are loaded.", isOn: pref(.onlyColorLoadedTabIcons))
+          .uiAnchor("settings.fade-unloaded-icons")
         SettingsToggle("High refresh rate (120 FPS)", subtitle: "On ProMotion displays. Takes effect after a restart.",
                        isOn: Binding(get: { _ = revision; return !ctx.boolPreference(.prefer60FPS) }, set: { value in
                          ctx.setBoolPreference(.prefer60FPS, !value)
                          revision += 1
                          env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .advanced), large: false))
                        }))
+          .uiAnchor("settings.high-refresh-rate")
         SettingsToggle("Hardware video on YouTube",
                        subtitle: YouTubeVideoCodec.hardwareDecodesAV1 ? "This Mac already plays YouTube's AV1 in hardware."
                          : "Uses less battery. Reload YouTube to apply.",
                        disabled: YouTubeVideoCodec.hardwareDecodesAV1, isOn: pref(.preferHardwareVideoOnYouTube))
+          .uiAnchor("settings.hardware-video-on-youtube")
       }
       SettingsGroup("Experimental") {
         SettingsToggle("Classic sidebar",
                        subtitle: "Keeps the sidebar as it is. Turn it off to try what's new: workspaces in a row under the title, and locked pages in their own section above Tidy and Clear.",
                        isOn: pref(.classicSidebar))
+          .uiAnchor("settings.classic-sidebar")
       }
     }
   }
@@ -60,6 +65,8 @@ struct DewAgentRows: View {
           }
         }
       }
+      // For E2E: once Dew has looked for agents, the rows here are in place (until then, rows below them move down).
+      .e2eFrame(model.machine == nil ? "preferences.agents.notLooked" : "preferences.agents.found")
       if model.rows.isEmpty {
         SettingsRow("No AI agents found", subtitle: "Dew looks for Claude Code, Codex, Cursor and others.")
       }
@@ -85,16 +92,11 @@ struct DownloadLocationRow: View {
 
   var body: some View {
     SettingsRow("Save downloads to") {
-      Picker("", selection: Binding<Choice>(get: { folder != nil ? .folder : .ask }, set: choose)) {
-        HStack {
-          Image(systemName: "folder")
-          Text((folder ?? Preferences.defaultDownloadsFolder).lastPathComponent)
-        }
-        .tag(Choice.folder)
-        Text("Other…").tag(Choice.other)
-        Divider()
-        Text("Ask each time").tag(Choice.ask)
-      }
+      DewPicker(selection: Binding<Choice>(get: { folder != nil ? .folder : .ask }, set: choose), choices: [
+        DewChoice((folder ?? Preferences.defaultDownloadsFolder).lastPathComponent, .folder, systemImage: "folder"),
+        DewChoice("Other…", .other),
+        DewChoice("Ask each time", .ask, dividerBefore: true),
+      ])
       .pickerStyle(.menu)
       .labelsHidden()
       .fixedSize()
@@ -102,6 +104,7 @@ struct DownloadLocationRow: View {
       .accessibilityLabel("Save downloads to")
       .accessibilityIdentifier("preferences.advanced.downloadLocation")
     }
+    .uiAnchor("settings.downloads-folder")
   }
 
   private func choose(_ choice: Choice) {

@@ -59,6 +59,121 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(env.lastExecutedCommandID, .newPage)
   }
 
+  // MARK: Fast paths (key delay): the same shortcuts with and without them
+
+  /// The shortcut checks' fast paths (`usesKeyFastPaths`: a key typed into a page's field skips the "page passed on it"
+  /// walk; a key no reserved shortcut has skips the reserved walk) give exactly the walks' answers, for the keys of the
+  /// main block and the navigation keys with the usual modifier sets, in every focus, mapping mode, preference, focus
+  /// mode, override key and override state.
+  func testFastPathsGiveTheSameShortcutsAsTheFullWalks() {
+    let matched = compareFastPathsWithWalks(keyCodes: KeyboardLayoutCharacters.mainBlockKeyCodes + [36, 48, 49, 51, 53, 116, 121, 123, 125])
+    // The comparison isn't vacuous: many keys do name a shortcut.
+    XCTAssertGreaterThan(matched, 1000)
+  }
+
+  /// The same on a layout whose keys print other characters than the event types (an AZERTY-like table): the label tier
+  /// and the typed-character tier then name different shortcuts.
+  func testFastPathsGiveTheSameShortcutsOnAnotherLayoutTable() {
+    translator.overrides = [12: "a", 0: "q", 13: "z", 6: "w", 46: ",", 17: "y", 16: "t"]
+    translator.layoutID = "com.apple.keylayout.French"
+    XCTAssertGreaterThan(compareFastPathsWithWalks(keyCodes: [0, 6, 12, 13, 16, 17, 18, 29, 37, 45, 46, 47]), 50)
+  }
+
+  /// A key whose label tier names a shortcut that isn't reserved and whose typed character names a reserved one
+  /// (Traditional ⌘T): the earlier tier wins, so nothing runs before the page, with or without the fast path; and the other
+  /// way round the reserved one runs.
+  func testAnEarlierTiersShortcutStillBeatsALaterReservedOne() {
+    env.setMappingMode(.traditional)
+    translator.overrides = [17: "y", 16: "t"]  // the T key prints "y", the Y key prints "t"
+    let tKey = event(.keyDown, keyCode: 17, characters: "t", flags: .command)
+    let yKey = event(.keyDown, keyCode: 16, characters: "y", flags: .command)
+    for snapshot in [page, typingInPage] {
+      for key in [tKey, yKey] {
+        pipeline.usesKeyFastPaths = false
+        let walked = pipeline.reservedCommand(key, keys: keys(key), snapshot: snapshot)
+        pipeline.usesKeyFastPaths = true
+        XCTAssertEqual(pipeline.reservedCommand(key, keys: keys(key), snapshot: snapshot), walked, "key \(key.keyCode)")
+      }
+      XCTAssertEqual(pipeline.reservedCommand(yKey, keys: keys(yKey), snapshot: snapshot), .newPage, "⌘ + the key printing t")
+    }
+  }
+
+  /// A key typed into a page's field names no "page passed on it" shortcut without ⌘ or the override key, still does
+  /// with ⌘ (⌘L), and with the override key held the walk runs as before.
+  func testTypingIntoAPageFieldSkipsOnlyWhatCantRun() {
+    XCTAssertNil(pipeline.secondPassCommand(down("l"), snapshot: typingInPage))
+    XCTAssertNil(pipeline.secondPassCommand(event(.keyDown, keyCode: 47, characters: ">", flags: .shift), snapshot: typingInPage))
+    XCTAssertEqual(pipeline.secondPassCommand(down("l", .command), snapshot: typingInPage), .editActivePageLink)
+    env.keyboard.overrideMode = true
+    for character: Character in ["l", "d", "t", "/", " "] {
+      let key = down(character)
+      pipeline.usesKeyFastPaths = false
+      let walked = pipeline.secondPassCommand(key, snapshot: typingInPage)
+      pipeline.usesKeyFastPaths = true
+      XCTAssertEqual(pipeline.secondPassCommand(key, snapshot: typingInPage), walked, "override held: \(character)")
+    }
+    env.keyboard.overrideMode = false
+  }
+
+  private func keys(_ key: KeyEvent) -> ShortcutKeyCharacters {
+    translator.shortcutCharacters(forKeyCode: key.keyCode, command: key.modifiers.contains(.command))
+  }
+
+  /// Compares the two checks with and without the fast paths for `keyCodes` under every setting that changes them;
+  /// returns how many keys named a shortcut.
+  private func compareFastPathsWithWalks(keyCodes: [UInt16]) -> Int {
+    let flagSets: [NSEvent.ModifierFlags] = [[], .shift, .option, .control, .command, [.command, .shift], [.command, .option],
+                                             [.command, .control], .function]
+    let snapshots: [(String, KeyboardFocusSnapshot)] = [
+      ("page", page), ("typing in page", typingInPage), ("app chrome", appChrome),
+      ("popup field", popup(editable: true)), ("popup", popup(editable: false)),
+      ("Lazy Search field", KeyboardFocusSnapshot(window: .main, responder: .textField(isCommandBar: true, isEmpty: false))),
+      ("mini-window page", KeyboardFocusSnapshot(window: .miniWindow(tabID: UUID()), responder: .webContent(.primary), editableFocused: false)),
+      ("mini-window field", KeyboardFocusSnapshot(window: .miniWindow(tabID: UUID()), responder: .webContent(.primary), editableFocused: true)),
+    ]
+    let us = KeyboardLayoutCharacters(sourceID: "com.apple.keylayout.US")
+    var matched = 0
+    for mode in [ShortcutMappingMode.modern, .traditional] {
+      for preference in [ShortcutModePreference.preferDew, .preferWebsite, .preferWebsiteInFocusMode] {
+        for singleKeys in [true, false] where mode == .traditional || singleKeys {
+          for overrideModifier in mode == .modern ? [OverrideModifier.function, .control] : [.function] {
+            env.setMappingMode(mode)
+            env.settings.settings.enableSingleKeyShortcuts = singleKeys
+            env.settings.settings.shortcutPreference = preference
+            env.settings.settings.overrideModifier = overrideModifier
+            env.shortcuts.rebuild()
+            for focusMode in preference == .preferWebsiteInFocusMode ? [false, true] : [false] {
+              context.chrome.focusMode = focusMode
+              for override in [false, true] {
+                env.keyboard.overrideMode = override
+                for (name, snapshot) in snapshots {
+                  for keyCode in keyCodes {
+                    for flags in flagSets {
+                      let characters = us?.eventCharacters(forKeyCode: keyCode, flags: ShortcutModifiers(rawValue: flags.rawValue))
+                        ?? USKeyLayout.eventCharacters(forKeyCode: keyCode) ?? ""
+                      let key = event(.keyDown, keyCode: keyCode, characters: characters, flags: flags)
+                      pipeline.usesKeyFastPaths = true
+                      let fast = (pipeline.secondPassCommand(key, snapshot: snapshot), pipeline.reservedCommand(key, keys: keys(key), snapshot: snapshot))
+                      pipeline.usesKeyFastPaths = false
+                      let walked = (pipeline.secondPassCommand(key, snapshot: snapshot), pipeline.reservedCommand(key, keys: keys(key), snapshot: snapshot))
+                      if fast.0 != nil || fast.1 != nil { matched += 1 }
+                      let setting = "\(mode) \(preference) single keys \(singleKeys) \(overrideModifier) focus mode \(focusMode) override \(override) \(name) key \(keyCode) flags \(flags.rawValue)"
+                      XCTAssertEqual(fast.0, walked.0, "second pass: " + setting)
+                      XCTAssertEqual(fast.1, walked.1, "reserved: " + setting)
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    env.keyboard.overrideMode = false
+    pipeline.usesKeyFastPaths = true
+    return matched
+  }
+
   // MARK: Synthetic events
 
   /// Real `NSEvent`s (as the local monitor receives them), converted with `KeyEvent(_:)`.
@@ -76,6 +191,18 @@ final class KeyEventPipelineTests: XCTestCase {
 
   private func up(_ character: Character, _ flags: NSEvent.ModifierFlags = []) -> KeyEvent {
     event(.keyUp, keyCode: USKeyLayout.keyCode(for: character)!, characters: String(character), flags: flags)
+  }
+
+  /// A letter with ⌃ held as macOS delivers it: `characters` is the control character (⌃D is U+0004),
+  /// `charactersIgnoringModifiers` the letter, with ⇧ when held.
+  private func controlKey(_ character: Character, _ flags: NSEvent.ModifierFlags = .control, type: NSEvent.EventType = .keyDown) -> KeyEvent {
+    time += 0.05
+    let control = String(UnicodeScalar(character.asciiValue! & 0x1F))
+    let ignoring = flags.contains(.shift) ? String(character).uppercased() : String(character)
+    let ns = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: time, windowNumber: 0, context: nil,
+                              characters: control, charactersIgnoringModifiers: ignoring, isARepeat: false,
+                              keyCode: USKeyLayout.keyCode(for: character)!)!
+    return KeyEvent(ns)
   }
 
   private func arrowDown(_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags = []) -> KeyEvent {
@@ -222,7 +349,7 @@ final class KeyEventPipelineTests: XCTestCase {
                    "in the browser window: the main pane's page")
   }
 
-  func testOverrideKeyInvertsWhileTyping() {
+  func testOverrideKeyGivesDewTheKeyWhileTyping() {
     flags(.function)
     XCTAssertTrue(env.keyboard.overrideMode)
     XCTAssertEqual(pipeline.handleKeyDown(down("d", .function), snapshot: typingInPage), .consume)
@@ -763,7 +890,7 @@ final class KeyEventPipelineTests: XCTestCase {
     let cases: [(key: Character, flags: NSEvent.ModifierFlags, ran: (String) -> Bool)] = [
       // New Page, or back to the empty one the first ⌘T made (`newPageCommand` reuses it).
       ("t", .command, { $0 == "newPage(side:false)" || $0.hasPrefix("goToTab(") }),
-      ("t", [.command, .shift], { $0 == "undo" }),
+      ("t", [.command, .shift], { $0 == "reopenClosedPage" }),
       ("]", [.command, .shift], { $0 == "goToNextTab(primary:true)" }),
       ("[", [.command, .shift], { $0 == "goToPreviousTab(primary:true)" }),
       ("w", .command, { $0.hasPrefix("closeTab(") }),
@@ -1018,31 +1145,129 @@ final class KeyEventPipelineTests: XCTestCase {
     }
   }
 
-  /// ⌃ as the override key: ⌃ held with ⌘K is ⌃⌘K, step 10's focus key (⌃H / J / K / L), so Dew doesn't run ⌘K first;
-  /// no chip for those keys. Other keys keep it ("Hold ⌃").
-  func testNoHoldChipForFocusKeysWithControlAsTheOverrideKey() {
+  /// ⌃ as the override key: held with H / J / K / L it is the override key as with any other key, not step 10's focus
+  /// key (⌃H / J / K / L), which took them before Dew's shortcuts. So Dew runs ⌘K and a single J first, and both toasts
+  /// offer it ("Hold ⌃"). The events are macOS's: ⌃ makes a control character of the letter.
+  func testControlAsTheOverrideKeyRunsHJKLToo() throws {
     traditionalAlwaysTheWebsite()
     env.settings.settings.overrideModifier = .control
-    let commandK = env.shortcuts.mapping(for: .app).pairs.first { $0.shortcut == Shortcut("k", .command) }
-    XCTAssertNotNil(commandK, "⌘K is one of Dew's shortcuts")
+    let commandK = try XCTUnwrap(env.shortcuts.mapping(for: .app).pairs.first { $0.shortcut == Shortcut("k", .command) },
+                                 "⌘K is one of Dew's shortcuts")
     let toast = toastAfterKeptTwice("k", .command, page)
     XCTAssertEqual(toast?.title, "\(site(0)) is using ⌘K")
-    XCTAssertNil(toast?.shortcutText, "no \"Hold ⌃\"")
+    XCTAssertEqual(toast?.shortcutText, "Hold", "\"Hold ⌃\"")
+    XCTAssertEqual(toast?.shortcut?.modifiers, .control)
     env.run(.copyLinkMainPage)
     flags(.control)
-    XCTAssertEqual(pipeline.handleKeyDown(down("k", [.command, .control]), snapshot: page), .passThrough)
+    XCTAssertEqual(pipeline.handleKeyDown(controlKey("k", [.command, .control]), snapshot: page), .consume)
     flags([])
-    XCTAssertEqual(env.lastExecutedCommandID, .copyLinkMainPage, "⌃ held: Dew didn't run ⌘K")
+    XCTAssertEqual(env.lastExecutedCommandID, commandK.id, "⌃ held: Dew ran ⌘K before the page")
+    env.modals.dismiss()
     context.primaryTabID = context.tabs[0].id
-    XCTAssertEqual(toastAfterKeptTwice("d", .command, page)?.shortcutText, "Hold", "⌘D keeps it")
-    // "Shortcuts disabled" for a single J (next page): ⌃J is a focus key too.
+    // "Shortcuts disabled" for a single J (next page).
     env.settings.settings.enableSingleKeyShortcuts = true
     env.shortcuts.rebuild()
     let disabled = toastAfterKeptTwice("j", [], page)
     XCTAssertEqual(disabled?.title, "Shortcuts disabled")
-    XCTAssertNil(disabled?.shortcutText)
+    XCTAssertEqual(disabled?.shortcutText, "Hold")
     context.primaryTabID = context.tabs[0].id
-    XCTAssertEqual(toastAfterKeptTwice("d", [], page)?.shortcutText, "Hold", "a single D keeps it")
+    // (H has no single key of Dew's.)
+    for character in ["j", "k", "l"] as [Character] {
+      // The single key's command, the first the dispatch matches.
+      let id = try XCTUnwrap(env.shortcuts.mapping(for: .app).pairs.first { $0.shortcut == Shortcut(ShortcutKey(character)) }?.id, "\(character)")
+      env.run(id == .copyLinkMainPage ? .copyLinkSidePage : .copyLinkMainPage)
+      flags(.control)
+      XCTAssertEqual(pipeline.handleKeyDown(controlKey(character), snapshot: page), .consume, "\(character)")
+      XCTAssertEqual(pipeline.handleKeyUp(controlKey(character, type: .keyUp), snapshot: page), .consume, "\(character)")
+      flags([])
+      XCTAssertEqual(env.lastExecutedCommandID, id, "⌃ + \(character)")
+      env.modals.dismiss()
+      context.primaryTabID = context.tabs[0].id
+    }
+    XCTAssertEqual(env.shortcuts.mapping(for: .app).pairs.first { $0.shortcut == Shortcut("j") }?.id, .nextPage)
+  }
+
+  /// The same while typing in a page's field under the defaults (Modern, Dew not in Focus): ⌃J and ⌃K are next and
+  /// previous page there, as fn + J and fn + K are.
+  func testControlAsTheOverrideKeyRunsJAndKWhileTyping() {
+    env.settings.settings.overrideModifier = .control
+    flags(.control)
+    XCTAssertEqual(pipeline.handleKeyDown(controlKey("j"), snapshot: typingInPage), .consume)
+    XCTAssertEqual(env.lastExecutedCommandID, .nextPage)
+    XCTAssertEqual(pipeline.handleKeyDown(controlKey("k"), snapshot: typingInPage), .consume)
+    XCTAssertEqual(env.lastExecutedCommandID, .previousPage)
+    XCTAssertEqual(pipeline.handleKeyDown(controlKey("j", [.control, .shift]), snapshot: typingInPage), .consume)
+    XCTAssertEqual(env.lastExecutedCommandID, .nextPageInSideView, "⌃⇧J is ⇧J")
+    flags([])
+    XCTAssertEqual(context.focusedArea, .primary)
+  }
+
+  /// ⌃ as the override key, Space: ⌃Space is Space with the override key, Lazy Search (as fn + Space is), in a page's
+  /// field and on the page, whichever character macOS gives the event (a NUL, or the space).
+  func testControlSpaceIsSpaceWithTheOverrideKey() {
+    env.settings.settings.overrideModifier = .control
+    func controlSpace(_ characters: String) -> KeyEvent {
+      time += 0.05
+      return KeyEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .control, timestamp: time, windowNumber: 0, context: nil,
+                                       characters: characters, charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49)!)
+    }
+    for characters in ["\u{00}", " "] {
+      env.run(.copyLinkMainPage)
+      flags(.control)
+      XCTAssertEqual(pipeline.handleKeyDown(controlSpace(characters), snapshot: typingInPage), .consume)
+      flags([])
+      XCTAssertEqual(env.lastExecutedCommandID, .lazySearch, "⌃Space while typing, characters \(Array(characters.unicodeScalars))")
+      env.modals.dismiss()
+    }
+    // On a page, not typing (Space alone is Lazy Search there): the same with ⌃ held. With Dew in front, the key is
+    // Dew's, not the website's.
+    for preference in [ShortcutModePreference.preferWebsiteInFocusMode, .preferDew] {
+      env.settings.settings.shortcutPreference = preference
+      env.run(.copyLinkMainPage)
+      flags(.control)
+      XCTAssertEqual(pipeline.handleKeyDown(controlSpace("\u{00}"), snapshot: page), .consume, "\(preference)")
+      flags([])
+      XCTAssertEqual(env.lastExecutedCommandID, .lazySearch, "⌃Space on a page, \(preference)")
+      env.modals.dismiss()
+    }
+  }
+
+  /// A key Dew took comes up Dew's whatever is held by then: ⌃ (the override key) or ⌘ let go before the letter. The
+  /// page never gets the key-up of a key it never saw go down.
+  func testAKeyDewTookComesUpDewsWhenItsModifierIsLetGoFirst() {
+    env.settings.settings.overrideModifier = .control
+    flags(.control)
+    XCTAssertEqual(pipeline.handleKeyDown(controlKey("l"), snapshot: typingInPage), .consume)
+    flags([])
+    XCTAssertEqual(pipeline.handleKeyUp(up("l"), snapshot: typingInPage), .consume, "⌃ up, then L up")
+    XCTAssertEqual(pipeline.handleKeyUp(up("l"), snapshot: typingInPage), .passThrough, "only that one")
+    env.modals.dismiss()
+    XCTAssertEqual(pipeline.handleKeyDown(down("t", .command), snapshot: page), .consume)
+    XCTAssertEqual(pipeline.handleKeyUp(up("t"), snapshot: page), .consume, "⌘ up, then T up")
+    env.modals.dismiss()
+    context.primaryTabID = context.tabs[0].id
+    // Another key's release isn't it.
+    XCTAssertEqual(pipeline.handleKeyDown(down("d"), snapshot: page), .consume)
+    XCTAssertEqual(pipeline.handleKeyUp(up("j"), snapshot: page), .passThrough)
+    // ⌃ let go with L still held: its repeats type in the page's field, so the page gets its release too (a key-down
+    // is never left without one).
+    flags(.control)
+    XCTAssertEqual(pipeline.handleKeyDown(controlKey("l"), snapshot: typingInPage), .consume)
+    flags([])
+    XCTAssertEqual(pipeline.handleKeyDown(down("l", repeat: true), snapshot: typingInPage), .passThrough)
+    XCTAssertEqual(pipeline.handleKeyUp(up("l"), snapshot: typingInPage), .passThrough, "the page saw L go down")
+  }
+
+  /// fn as the override key: ⌃J stays the focus key, also with fn held.
+  func testControlJStaysTheFocusKeyWithFnAsTheOverrideKey() {
+    context.focusedArea = .secondary
+    let splitPage = KeyboardFocusSnapshot(window: .main, responder: .webContent(.secondary))
+    env.run(.copyLinkMainPage)
+    flags([.control, .function])
+    XCTAssertEqual(pipeline.handleKeyDown(controlKey("j", [.control, .function]), snapshot: splitPage), .passThrough)
+    flags([])
+    XCTAssertEqual(context.focusedArea, .primary)
+    XCTAssertEqual(env.lastExecutedCommandID, .copyLinkMainPage, "no next page")
   }
 
   func testHoldChipInFocusModeUnderDewNotInFocus() {
@@ -1500,22 +1725,49 @@ final class KeyEventPipelineTests: XCTestCase {
     XCTAssertEqual(closedTabs(), 0)
   }
 
-  // MARK: Override pass-through
+  // MARK: The override key where Dew has the keys anyway
 
-  func testOverridePassThroughDeliversPlainKeyToPage() {
-    env.settings.settings.shortcutPreference = .preferDew
+  /// Held where Dew already has the keys (a page not being typed in, under "Always Dew" or the default outside Focus
+  /// mode), the override key changes nothing: Dew runs the shortcut, never handing the key to the page there.
+  func testTheOverrideKeyNeverGivesThePageAKey() {
+    for preference in [ShortcutModePreference.preferDew, .preferWebsiteInFocusMode] {
+      for overrideModifier in [OverrideModifier.function, .control] {
+        env.settings.settings.shortcutPreference = preference
+        env.settings.settings.overrideModifier = overrideModifier
+        let held: NSEvent.ModifierFlags = overrideModifier == .function ? .function : .control
+        let name = "\(preference) \(overrideModifier)"
+        env.run(.copyLinkSidePage)
+        flags(held)
+        XCTAssertFalse(env.overrideGivesDewTheKeys, "\(name): Dew has them without it")
+        XCTAssertEqual(pipeline.handleKeyDown(down("l", held), snapshot: page), .consume, name)
+        XCTAssertEqual(env.lastExecutedCommandID, .copyLinkMainPage, "\(name): L, copy link")
+        XCTAssertEqual(pipeline.handleKeyUp(up("l", held), snapshot: page), .consume, name)
+        flags([])
+      }
+    }
+    // fn + ↓ arrives as Page Down: the override key + ↓, next page.
+    env.settings.settings.overrideModifier = .function
+    context.primaryTabID = context.tabs[0].id
+    let next = context.log.filter { $0 == "goToNextTab(primary:true)" }.count
     flags(.function)
-    // fn+D: Dew shortcuts are now blocked (override inverts) → the page gets a plain "d".
-    let fnD = down("d", .function)
-    guard case .replace(let replaced) = pipeline.handleKeyDown(fnD, snapshot: page) else { return XCTFail("expected replacement") }
-    XCTAssertFalse(replaced.modifiers.contains(.function))
-    XCTAssertEqual(replaced.characters, "d")
-    // fn+↓ arrives as PageDown → delivered as ↓.
-    let pageDown = event(.keyDown, keyCode: 121, characters: "\u{F72D}", flags: .function)
-    guard case .replace(let arrow) = pipeline.handleKeyDown(pageDown, snapshot: page) else { return XCTFail("expected replacement") }
-    XCTAssertEqual(arrow.keyCode, KeyCode.downArrow)
-    XCTAssertEqual(arrow.characters, "\u{F701}")
-    XCTAssertEqual(closedTabs(), 0)
+    XCTAssertEqual(pipeline.handleKeyDown(event(.keyDown, keyCode: 121, characters: "\u{F72D}", flags: .function), snapshot: page), .consume)
+    flags([])
+    XCTAssertEqual(context.log.filter { $0 == "goToNextTab(primary:true)" }.count, next + 1)
+  }
+
+  /// Where the website has the keys without it (a page's field, Focus mode), holding it is what gives them to Dew: the
+  /// app peeks the sidebar and dims the page only then.
+  func testTheOverrideKeyShowsOnlyWhereItGivesDewTheKeys() {
+    flags(.function)
+    XCTAssertFalse(env.overrideGivesDewTheKeys, "a page, not typing, outside Focus mode")
+    context.isEditableFocused = true
+    XCTAssertTrue(env.overrideGivesDewTheKeys, "typing in a page's field")
+    context.isEditableFocused = false
+    context.chrome.focusMode = true
+    XCTAssertTrue(env.overrideGivesDewTheKeys, "Focus mode")
+    flags([])
+    XCTAssertFalse(env.overrideGivesDewTheKeys, "let go")
+    context.chrome.focusMode = false
   }
 
   // MARK: Modifier gestures

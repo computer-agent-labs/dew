@@ -3,20 +3,28 @@ import DewCore
 import SwiftUI
 
 /// A workspace's card in the Workspaces sheet (`WorkspaceOverviewModalView`), in the Archived Workspaces cards' family:
-/// its name and icon (as the sidebar's workspace title) over its pages, as the sidebar lists them (folders and dividers, subpages, Side). The
-/// header opens the workspace; the whole card takes a dragged page. No archiving or deleting from here: their undos go
-/// to the workspace, which the sheet never does.
+/// its name and icon (as the sidebar's workspace title) over its pages, as the sidebar lists them (folders and dividers, subpages, Side). A
+/// click anywhere on it goes to the workspace as it was left, never to the page clicked (2026-11-14), and the
+/// card rises under the pointer; the whole card takes a dragged page. No archiving or deleting from here: their undos
+/// go to the workspace, which the sheet never does.
 struct WorkspaceOverviewCardView: View {
   let state: WorkspaceOverviewState
   let card: WorkspaceOverview.Card
   /// The workspaces its pages' menus offer (its own kind's; its own is left out there).
   let moveTargets: [Workspace]
+  /// Its pages are drawn; a card the strip doesn't show yet keeps only its frame (`WorkspaceOverviewCardSlot`).
+  var drawsRows = true
   @Environment(Palette.self) private var palette: Palette?
   @Environment(\.colorScheme) private var colorScheme
   private var theme: CommandTheme { CommandTheme(palette) }
-  @State private var hoveringHeader = false
-
+  /// The list's scroll view's height, which its room under the rows fills.
+  @State private var listHeight: CGFloat = 0
   private var workspace: Workspace { card.workspace }
+
+  /// The list's fades: about two thirds of a row at the top, a row at the bottom (the sidebar's 12 and 16 pt, at the
+  /// cards' size).
+  static let fadeTop: CGFloat = 20
+  static let fadeBottom: CGFloat = 32
 
   var body: some View {
     let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: state.app.layout.windowCornerRadius)
@@ -25,13 +33,22 @@ struct WorkspaceOverviewCardView: View {
     let isTarget = state.dropTarget == workspace.id
     // A page is being dragged that this card can't take (and isn't from here): it steps back.
     let refuses = verdict != nil && verdict != .allowed && verdict != .sameWorkspace
-    let raised = card.isCurrent
-    VStack(alignment: .leading, spacing: 0) {
-      header
-      list
+    // One card is raised: the one under the pointer (hovered, it looks embossed), else the keys'
+    // card, so they show where they are even on this workspace's card, else the window's own. The last one pointed at
+    // or keyed to wins (`WorkspaceOverviewState.hover`).
+    let raised = (state.pointedCard ?? state.highlight).map { $0 == workspace.id } ?? card.isCurrent
+    // The whole card is a button (its name and its rows are buttons of their own, which take their clicks first): a
+    // button takes the click that also brings the window forward, which a bare tap gesture doesn't get.
+    Button { state.open(workspace) } label: {
+      VStack(alignment: .leading, spacing: 0) {
+        header
+        list
+      }
+      .frame(width: WorkspaceOverviewLayout.cardWidth)
+      .frame(maxHeight: .infinity, alignment: .top)
+      .contentShape(shape)
     }
-    .frame(width: WorkspaceOverviewLayout.cardWidth)
-    .frame(maxHeight: .infinity, alignment: .top)
+    .buttonStyle(WorkspaceOverviewCardButtonStyle())
     // The window's own workspace is the raised card, as the page a workspace shows is the raised row in the sidebar
     // (no ring; "embossed or raised similar to page rows"): its fill whole and the rows' emboss
     // around it, the other cards a step back.
@@ -69,14 +86,21 @@ struct WorkspaceOverviewCardView: View {
     }
     .clipShape(shape)
     .contentShape(shape)
+    .dewPointerStyle(state.dragging == nil ? .link : nil)
+    // Every move, not only its entry: a hover held back while the pointer rested counts once it moves on the card.
+    // Pointer action: none — raises the card under the pointer
+    .onContinuousHover { phase in
+      if case .active = phase { state.hover(workspace.id, true) } else { state.hover(workspace.id, false) }
+    }
     .embossed(raised && verdict != .allowed, cornerRadius: radius)
     // The lift under it: the emboss's own shadow is a row's, too slight under a card.
     .shadow(color: .black.opacity(raised ? (colorScheme == .dark ? 0.35 : 0.1) : 0), radius: 7, y: 3)
     .opacity(refuses ? 0.45 : 1)
     .animationWrapper(.easeOut(duration: 0.15), value: verdict)
+    .animationWrapper(.easeOut(duration: 0.15), value: raised)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(accessibilityTitle)
-    .e2eFrame("workspaceOverview.card.\(workspace.id.uuidString)")
+    .uiAnchor("workspaceOverview.card.\(workspace.id.uuidString)")
   }
 
   private var accessibilityTitle: String {
@@ -106,7 +130,7 @@ struct WorkspaceOverviewCardView: View {
         Text(workspace.displayTitle)
           .font(.system(size: 15, weight: .semibold))
           .kerning(0.1)
-          .foregroundColor(Color.primary.opacity(hoveringHeader ? 1 : 0.9))
+          .foregroundColor(Color.primary.opacity(state.pointedCard == workspace.id ? 1 : 0.9))
           .lineLimit(1)
           .truncationMode(.tail)
         if !(workspace.isPrivate && workspace.icon == Workspace.incognitoIcon) {
@@ -132,7 +156,6 @@ struct WorkspaceOverviewCardView: View {
      .contentShape(Rectangle())
     }
     .buttonStyle(WorkspaceOverviewLabelButtonStyle())
-    .onHover { hoveringHeader = $0 }
     .accessibilityLabel("Open \(workspace.displayTitle)")
     .e2eFrame("workspaceOverview.header.\(workspace.id.uuidString)")
   }
@@ -158,27 +181,32 @@ struct WorkspaceOverviewCardView: View {
   // MARK: Pages
 
   @ViewBuilder private var list: some View {
-    if card.hidesPages {
+    if !drawsRows {
+      Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+    } else if card.hidesPages {
       placeholder(title: "\(card.pageCount) incognito \("page".pluralize(count: card.pageCount))",
                   text: "Open this workspace to see its pages", custom: .incognito)
     } else if card.rows.isEmpty {
       placeholder(title: "No pages yet", text: nil, custom: nil)
     } else {
-      ScrollViewReader { proxy in
-        ScrollView(.vertical, showsIndicators: false) {
-          LazyVStack(alignment: .leading, spacing: 2) {
-            ForEach(card.rows) { row in
-              rowView(row).id(row.id)
-            }
+      WorkspaceOverviewFadingScroll(axis: .vertical, leading: Self.fadeTop, trailing: Self.fadeBottom) {
+        LazyVStack(alignment: .leading, spacing: 2) {
+          ForEach(card.rows) { row in
+            rowView(row)
           }
-          .padding(.horizontal, 8)
-          .padding(.bottom, 10)
         }
-        .onChange(of: state.highlight) { _, id in
-          guard let id, state.highlightCard == workspace.id else { return }
-          withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(id.uuidString) }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 10)
+        .frame(maxWidth: .infinity, minHeight: listHeight, alignment: .top)
+        // A click inside the list's scroll view never reaches the card's button around it: behind the rows, as tall as
+        // the list's view at least, a button of its own takes the room under and between them.
+        .background {
+          Button { state.open(workspace) } label: { Color.clear.contentShape(Rectangle()) }
+            .buttonStyle(WorkspaceOverviewCardButtonStyle())
+            .accessibilityHidden(true)
         }
       }
+      .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
     }
   }
 
@@ -195,9 +223,7 @@ struct WorkspaceOverviewCardView: View {
   @ViewBuilder private func rowView(_ row: WorkspaceOverview.Row) -> some View {
     switch row.kind {
     case .page(let tab):
-      WorkspaceOverviewPageRow(state: state, tab: tab, row: row,
-                               isShown: tab === workspace.primaryTab || tab === workspace.secondaryTab,
-                               moveTargets: moveTargets)
+      WorkspaceOverviewPageRow(state: state, tab: tab, row: row, moveTargets: moveTargets)
     case .folder(let folder, let pages):
       HStack(spacing: 8) {
         folderIcon(folder)
@@ -243,41 +269,33 @@ struct WorkspaceOverviewCardView: View {
 }
 
 /// A page's row on a card: its icon and title (one step in for a subpage, one more in a folder), its lock, and a mark
-/// while it's out in a mini-window. A click opens it; a drag moves it to another card; its menu does both.
+/// while it's out in a mini-window. A click goes to its workspace (as anywhere on the card: the sheet picks a workspace,
+/// not a page, and shows none as picked); a drag moves it to another card, as its menu's "Move to" does.
 struct WorkspaceOverviewPageRow: View {
   let state: WorkspaceOverviewState
   let tab: BrowserTab
   let row: WorkspaceOverview.Row
-  /// The page its workspace shows (in its main or side pane).
-  let isShown: Bool
   let moveTargets: [Workspace]
-  @Environment(Palette.self) private var palette: Palette?
-  @Environment(\.colorScheme) private var colorScheme
-  @State private var hovering = false
 
   static let subpageIndent: CGFloat = 16
   static let folderIndent: CGFloat = 14
 
   var body: some View {
-    let theme = CommandTheme(palette)
-    let highlighted = state.highlight == tab.id
     let dragged = state.dragging?.tabID == tab.id
     let canMove = WorkspaceOverview.canMove(tab)
     let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
     let poppedOut = tab.liveState.miniWindowID != nil
     // A button with the drag on its label, as the sidebar's rows are (`TabRowView`): a button takes the click that also
     // brings the window forward, which a bare tap gesture doesn't get.
-    Button { state.open(tab.id) } label: {
+    Button { if let workspace = tab.workspace { state.open(workspace) } } label: {
      HStack(spacing: 8) {
       WorkspaceOverviewFavicon(tab: tab)
       Text(WorkspaceOverview.title(of: tab))
         .lineLimit(1)
         .truncationMode(.tail)
-        .foregroundColor(row.isContext ? .secondary : Color.primary.opacity(highlighted || isShown ? 1 : 0.82))
-        .fontWeight(isShown ? .medium : .regular)
+        .foregroundColor(row.isContext ? .secondary : Color.primary.opacity(0.82))
         // The page's whole title while the row cuts it off or shows another name, as in the sidebar's rows.
-        .dewToolTipReveal(tab.title ?? tab.urlString, shown: WorkspaceOverview.title(of: tab),
-                          font: .system(size: 13, weight: isShown ? .medium : .regular))
+        .dewToolTipReveal(tab.title ?? tab.urlString, shown: WorkspaceOverview.title(of: tab), font: .system(size: 13))
       Spacer(minLength: 0)
       if poppedOut {
         Image(systemName: "pip").font(.system(size: 11)).foregroundColor(.secondary)
@@ -292,25 +310,17 @@ struct WorkspaceOverviewPageRow: View {
     .padding(.trailing, 8)
     .frame(height: 32)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background {
-      if highlighted {
-        shape.fill(theme.accent.opacity(0.25))
-      } else if isShown {
-        shape.fill(Color.primary.opacity(colorScheme == .dark ? 0.1 : 0.07))
-      } else if hovering && state.dragging == nil {
-        shape.fill(Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04))
-      }
-    }
+     // No fill of its own, hovered or shown: the card is what rises.
      .contentShape(shape)
      // Only starts the drag: the state follows the pointer from there (`WorkspaceOverviewState.beginDrag`).
+     // Pointer action: page-drag-to-workspace
      .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global).onChanged { state.beginDrag(tab, at: $0.location) },
               isEnabled: canMove)
     }
-    .buttonStyle(WorkspaceOverviewLabelButtonStyle())
+    .buttonStyle(WorkspaceOverviewLabelButtonStyle(dims: false))
     .opacity(dragged ? 0.35 : 1)
-    .onHover { hovering = $0 }
+    // Pointer action: page-drag-to-workspace
     .contextMenu {
-      Button("Open") { state.open(tab.id) }
       if canMove {
         let targets = moveTargets.filter { $0 !== tab.workspace }
         Menu("Move to") {
@@ -339,12 +349,20 @@ struct WorkspaceOverviewPageRow: View {
   }
 }
 
-/// A row or a card's name as a button: its label as drawn (the hover and the highlight are the label's own), a little
-/// lighter while pressed.
+/// A row or a card's name as a button: its label as drawn, a little lighter while pressed (`dims`; a page's row stays as
+/// it is, as a pressed row would read as that page picked).
 private struct WorkspaceOverviewLabelButtonStyle: ButtonStyle {
+  var dims = true
+
   func makeBody(configuration: Configuration) -> some View {
-    configuration.label.opacity(configuration.isPressed ? 0.75 : 1).dewButtonPointer()
+    configuration.label.opacity(dims && configuration.isPressed ? 0.75 : 1).dewButtonPointer()
   }
+}
+
+/// A whole card as a button: drawn as it is (it rises under the pointer instead; `dewPointerStyle` on the card gives the
+/// pointing hand, none while a page is dragged).
+private struct WorkspaceOverviewCardButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
 
 /// A page's icon on its row, as the sidebar's rows find it (`FaviconLoader.rowImage`: an incognito page's from this Mac

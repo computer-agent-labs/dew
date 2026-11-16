@@ -151,7 +151,6 @@ struct RootView: View {
       #if DEW_MAX_GLASS
       .environment(\.maxGlassOverDesktop, true)   // the frame sits right on the desktop
       #endif
-    if palette.incognito { IncognitoWindowOutline(cornerRadius: app.layout.windowCornerRadius) }
 
     // Content layer. The cards' levitation shadow is one layer under them all, cut out by each, so the side card's
     // doesn't fall on the main page (none edge to edge: radius 0).

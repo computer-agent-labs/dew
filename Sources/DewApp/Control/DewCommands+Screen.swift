@@ -1,6 +1,7 @@
 import AppKit
 import ImageIO
 import DewCore
+import QuartzCore
 
 /// Screenshots and Dew's own UI for `dew`: what an agent needs to see the app as the user would, and to use what isn't
 /// a page (the command bar, Settings, the sidebar).
@@ -63,13 +64,26 @@ extension DewCommands {
   }
 
   /// Through `dew mcp`, no window picture while it shows the person's reading (`personsReading`). Synchronous: called
-  /// right before the capture and again right after it, with nothing awaited in between.
+  /// before the capture and again right after the picture is taken, in the same main-actor turn as it (the redraw and
+  /// other awaits come before), so what opened meanwhile drops the picture.
   func refuseOverPersonsReading(_ window: NSWindow) throws {
     guard Self.forAgentTool, let state = windowState(of: window), let shown = Self.personsReading(in: state) else { return }
     throw Failure("""
       the window shows \(shown), which is the person's: a screenshot through dew mcp isn't taken over it. Take the \
       page alone (--page), or try again once the person closes it
       """)
+  }
+
+  /// Lets `window` draw what its views show now and hands it to the window server: a pass of the run loop (pending view
+  /// updates and Core Animation's commit), drawing what's left, then a frame for the window server to composite.
+  /// Twice, for an update the first pass set off.
+  static func drawNow(_ window: NSWindow) async {
+    for _ in 0..<2 {
+      try? await Task.sleep(nanoseconds: 8_000_000)
+      window.displayIfNeeded()
+      CATransaction.flush()
+      try? await Task.sleep(nanoseconds: 17_000_000)
+    }
   }
 
   func screenshotURL(_ args: DewArguments) throws -> URL {
@@ -116,7 +130,8 @@ extension DewCommands {
       params["captureBeyondViewport"] = true
       params["clip"] = ["x": 0, "y": 0, "width": width, "height": min(height, 16_000), "scale": 1] as [String: any Sendable]
     }
-    // A page behind another has no window to draw for, awake or not (tried: `fromSurface` either way gets no frame).
+    // A page behind another has no window, and Chromium 156 draws it for the capture all the same (154 gave no frame);
+    // waking is for a page in a window that's hidden.
     if browser.view.window != nil {
       guard try await withTimeout(seconds: 6, { [self] in try await wake(summary, browser); return "" }) != nil else {
         throw Failure("the page isn't answering (a script still running?), so it can't draw")
@@ -163,6 +178,10 @@ extension DewCommands {
   /// the page's own picture goes there instead (`Page.captureScreenshot`).
   func windowImage(_ window: NSWindow) async throws -> CGImage {
     let app = try app
+    // Through dew mcp, the window draws what it shows now before its picture is taken: after a stall of the main thread
+    // the window server may still have a frame from before it (a passage folded, a panel closed), longer than
+    // `personsReading`'s holds.
+    if Self.forAgentTool { await Self.drawNow(window) }
     guard let chrome = WindowServerCapture.windowImage(window) else {
       throw Failure("couldn't capture the window (it may be minimized or on a display that's asleep)")
     }
@@ -228,7 +247,10 @@ extension DewCommands {
     // Reading what's open drives nothing, so it goes on while an agent question is open. Scrolling presses nothing.
     if verb != nil, verb != "state" { try requireNoAgentQuestion() }
     if verb != nil, verb != "state", verb != "scroll" { try requireNoPermissionQuestion() }
-    if ["click", "press", "pick", "type", "key"].contains(verb ?? "") { try requireNoPause() }
+    if ["click", "press", "pick", "type", "key"].contains(verb ?? "") {
+      try requireNoPause()
+      try requireNoSetupPreview()
+    }
     switch verb {
     case nil, "state": return try uiState()
     case "click", "press":
@@ -259,6 +281,15 @@ extension DewCommands {
     guard !presence.pauses.isEmpty else { return }
     throw Failure("the person is using a page an agent was acting on, so Dew's own UI takes no clicks, typing or keys from dew "
                   + "until they hand it back. Page commands wait for it", code: AgentExit.asking)
+  }
+
+  /// Set Up with Dew's preview is the person's (Apply, Change…, ⌘↩): while it's up in any window, Dew's own UI takes no
+  /// clicks, typing or keys from dew, as `dew dialog` refuses it.
+  func requireNoSetupPreview() throws {
+    let open = (try? app)?.allWindows ?? []
+    if open.contains(where: { if case .setupPreview = $0.modals.current { return true } else { return false } }) {
+      throw setupPreviewIsOpen()
+    }
   }
 
   nonisolated static let uiUsage = "ui [state | click <x,y> | pick <x,y> <item> | scroll <dy> [--at x,y] | type <text> | key <keys>]"

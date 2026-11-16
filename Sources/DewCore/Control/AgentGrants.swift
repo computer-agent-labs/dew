@@ -77,11 +77,22 @@ public struct AgentGrant: Codable, Hashable, Sendable, Identifiable {
   /// What the person saw it called: a workspace's name for `.workspace` (its id is `site`).
   public var title: String?
   public var created: Date
+  /// Who signed the agent or app when it was answered (`AgentIdentity.signer`). Only said, in Settings, to tell apart two
+  /// agents of the same name; what the answer applies to is `agentKey`, which is bound to the signer already.
+  public var signer: CodeSigner?
+  /// How `agentKey` was made: 1 before apps' keys were bound to their signers (an app's was its bundle id alone, which any
+  /// app could say), `AgentGrant.currentKeyVersion` since. The store drops version-1 answers for apps, and for agents found
+  /// only by their app, when it loads them (`isUnboundAnswer`).
+  public var keyVersion: Int
+
+  public static let currentKeyVersion = 2
 
   public init(agentKey: String, agentName: String, site: String, scope: Scope, allowed: Bool, kind: Kind = .control,
-              everySite: Bool = false, title: String? = nil, created: Date = Date()) {
+              everySite: Bool = false, title: String? = nil, created: Date = Date(), signer: CodeSigner? = nil,
+              keyVersion: Int = AgentGrant.currentKeyVersion) {
     self.agentKey = agentKey; self.agentName = agentName; self.site = site; self.scope = scope; self.allowed = allowed
     self.kind = kind; self.everySite = everySite && allowed && kind == .control; self.title = title; self.created = created
+    self.signer = signer; self.keyVersion = keyVersion
   }
 
   public init(from decoder: Decoder) throws {
@@ -92,7 +103,19 @@ public struct AgentGrant: Codable, Hashable, Sendable, Identifiable {
               kind: try c.decodeIfPresent(Kind.self, forKey: .kind) ?? .control,
               everySite: try c.decodeIfPresent(Bool.self, forKey: .everySite) ?? false,
               title: try c.decodeIfPresent(String.self, forKey: .title),
-              created: try c.decode(Date.self, forKey: .created))
+              created: try c.decode(Date.self, forKey: .created),
+              signer: try c.decodeIfPresent(CodeSigner.self, forKey: .signer),
+              keyVersion: try c.decodeIfPresent(Int.self, forKey: .keyVersion) ?? 1)
+  }
+
+  /// An answer given to an app by its bundle id alone, before keys were bound to signers: it may have been a copy's that
+  /// said another app's id, so it goes. So does one given to an
+  /// agent only ever found by its app (the Claude app's `claude`), whose key carries its signer's team now
+  /// (`KnownAgent.key(signer:)`). Agents' answers under keys their commands still use (`claude-code`, `codex`) and apps
+  /// known by their place (`app:/…`) mean what they did and stay.
+  var isUnboundAnswer: Bool {
+    guard keyVersion < 2 else { return false }
+    return agentKey.hasPrefix("app:") && !agentKey.hasPrefix("app:/") || KnownAgent.appOnlyKeys.contains(agentKey)
   }
 
   /// What the answer covers, for the id and for one answer replacing another: every site, or one, or one's tools.
@@ -167,7 +190,8 @@ public final class AgentGrantStore {
     self.isAlive = isAlive
     self.now = now
     if let file, let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode([AgentGrant].self, from: data) {
-      grants = saved
+      grants = saved.filter { !$0.isUnboundAnswer }
+      if grants.count != saved.count { save() }
     }
     prune()
   }
@@ -214,14 +238,63 @@ public final class AgentGrantStore {
     if grants.count != before { save() }
   }
 
-  /// For Settings: by agent, then site (control before tools), every site first.
+  /// For Settings: by agent, then site (control before tools), every site first. A known agent goes by its current name
+  /// (`KnownAgent.name(forKey:)`), any other as its app says, cleaned like a maker's name (`AgentIdentity.shown(name:)`),
+  /// so "iTerm2\u{200B}" is iTerm2 too. Two agents of the same name in any case (an app and a copy that says its bundle
+  /// id, an agent's app and its command) each say who signed them (`signedBy`): "iTerm2 (Jane Appleseed)",
+  /// "iTerm2 (not signed: ~/Tools/iTerm.app)", "Claude Code (command line)". A name that's nothing once cleaned is its
+  /// key, cleaned as a path is.
   public var byAgent: [(agentKey: String, agentName: String, grants: [AgentGrant])] {
     let groups = Dictionary(grouping: grants, by: \.agentKey)
-    return groups.map { key, grants in
+    let named = groups.map { key, grants in
       let order = { (grant: AgentGrant) in (grant.everySite ? 0 : grant.kind == .workspace ? 1 : 2, grant.site, grant.kind == .tools ? 1 : 0, grant.created) }
-      return (key, grants.max { $0.created < $1.created }?.agentName ?? key, grants.sorted { order($0) < order($1) })
+      let latest = grants.max { $0.created < $1.created }
+      let shown = AgentIdentity.shown(name: KnownAgent.name(forKey: key) ?? latest?.agentName ?? "")
+      return (agentKey: key, agentName: shown.isEmpty ? AgentIdentity.shown(path: key) : shown, signer: latest?.signer, grants: grants.sorted { order($0) < order($1) })
     }
-    .sorted { $0.agentName.localizedCaseInsensitiveCompare($1.agentName) == .orderedAscending }
+    let names = Dictionary(grouping: named, by: { $0.agentName.lowercased() })
+    let labels = Dictionary(names.values.filter { $0.count > 1 }.flatMap { Self.signedBy($0.map { ($0.agentKey, $0.signer) }) },
+                            uniquingKeysWith: { first, _ in first })
+    return named.map { group in
+      (group.agentKey, labels[group.agentKey].map { "\(group.agentName) (\($0))" } ?? group.agentName, group.grants)
+    }
+      .sorted { $0.agentName.localizedCaseInsensitiveCompare($1.agentName) == .orderedAscending }
+  }
+
+  /// What tells apart agents of the same name, by key: who signed each (`label(key:signer:)`). A developer's name is
+  /// only what their certificate says (a free Apple Development one says anything), so it carries the team id, which
+  /// Apple gives, when it could pass for another label of the same name: "iTerm2 (Jane Appleseed, ABCDE12345)" beside a
+  /// copy whose certificate says Jane Appleseed too.
+  static func signedBy(_ agents: [(key: String, signer: CodeSigner?)]) -> [(key: String, label: String)] {
+    let plain = agents.map { (key: $0.key, signer: $0.signer, label: label(key: $0.key, signer: $0.signer)) }
+    return plain.map { agent in
+      guard case .developer(let team, _, _)? = agent.signer, !agent.label.withTeam else { return (agent.key, agent.label.text) }
+      let copied = plain.contains { $0.key != agent.key && $0.label.text.lowercased() == agent.label.text.lowercased() }
+      return (agent.key, copied ? "\(agent.label.text), \(team)" : agent.label.text)
+    }
+  }
+
+  /// Who signed an agent, to tell it from another of the same name, and whether that says the team id already: the
+  /// signer kept with its answers (every answer since keys were bound to signers keeps one), and an unsigned app's place.
+  /// An agent found by its command's name goes by that name whoever signed the program, so it says so instead.
+  /// `signedBy(_:)` adds the team id to two that are the same. A developer is named as their certificate says
+  /// (`AgentIdentity.shown(name:)`), with their team id when that's nothing, could pass for one of the other labels
+  /// ("command line", "part of macOS", "not signed…"), or has the commas or brackets that could make it pass for one
+  /// with a team id.
+  private static func label(key: String, signer: CodeSigner?) -> (text: String, withTeam: Bool) {
+    if KnownAgent.all.contains(where: { $0.key == key }) { return ("command line", false) }
+    switch signer {
+    case .apple: return ("part of macOS", false)
+    case .developer(let team, _, let name):
+      let shown = name.map(AgentIdentity.shown(name:)) ?? ""
+      let lowered = shown.lowercased()
+      if shown.isEmpty { return (team, true) }
+      let copies = ["command line", "part of macos"].contains(lowered) || lowered.hasPrefix("not signed")
+        || shown.contains { ",()".contains($0) }
+      return copies ? ("\(shown), \(team)", true) : (shown, false)
+    case .unverified, .changed, nil:
+      return (key.hasPrefix("app:/") ? "not signed: " + AgentIdentity.shown(path: String(key.dropFirst(4))) : "not signed", false)
+    }
   }
 
   static func isOnce(_ grant: AgentGrant) -> Bool {

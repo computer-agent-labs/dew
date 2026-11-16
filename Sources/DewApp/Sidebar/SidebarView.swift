@@ -54,7 +54,7 @@ struct SidebarContainer: View {
     .nativeZoomButtonHost()
     // Not clipped: the docked column's applets reach 1 pt above it, and the panel's insets keep its rows off its corners.
     .frame(width: frame.width, height: frame.height, alignment: .top)
-    .e2eFrame("sidebar")
+    .uiAnchor("sidebar")
     .background {
       if panel != nil { FloatingSidebarBackground(cornerRadius: geometry.sidebarPanelCornerRadius) }
     }
@@ -149,11 +149,16 @@ struct SidebarView: View {
           }
           NowPlayingSlot()
           // The workspace row has no column to end with the All workspaces tile: it sits in the sidebar's bottom-left
-          // corner instead, and the "+" with its create menu in the bottom-right one (after Arc's: out of
-          // the row).
+          // corner instead, the "+" with its create menu in the bottom-right one (after Arc's: out of the
+          // row), and the special workspaces between them (out of the row too), as one group centred in the
+          // bar: they come and go, and there will be more than one.
           if row {
             HStack(spacing: 0) {
               AllWorkspacesButton(compact: true)
+              Spacer(minLength: 0)
+              HStack(spacing: 4) {
+                ForEach(WorkspaceRowSlots.special(app)) { SidebarBottomWorkspaceButton(workspace: $0) }
+              }
               Spacer(minLength: 0)
               SidebarCreateButton()
             }
@@ -182,6 +187,7 @@ struct SidebarView: View {
       // Its own view: the row opening or closing re-renders only it, not the sidebar.
       if row { WorkspaceRowPlacement(controller: app.workspaceRow) }
     }
+    // Pointer action: none — notes the pointer is over the sidebar
     .onHover { app.layout.hoveringLeftPanel = $0 }
     // The applets reach 1 pt above the frame (centred on the first workspace tile): the pointer on them is in the sidebar.
     .onGeometryChange(for: CGRect.self, of: { g in
@@ -268,6 +274,7 @@ struct TabColumnView: View {
       // into the column's margins (the rows stay on the column's edges), so a selected page's shadow isn't cut off.
       TabListTable(workspace: workspace)
         .padding(.horizontal, -TabListContainerView.bleed)
+        // Pointer action: sidebar-drop
         .onDrop(of: [.url, .fileURL], isTargeted: nil) { providers in
           for provider in providers {
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
@@ -341,10 +348,66 @@ struct WorkspaceListView: View {
   }
 }
 
+/// The two buttons in the sidebar's bottom corners with the workspace row on (All workspaces, the "+" with its create
+/// menu): a quarter bigger than the row's 28 pt cells (2026-11-15), their chips' corners with them.
+enum SidebarCornerButton {
+  static let scale: CGFloat = 1.25
+  static let cell: CGFloat = WorkspaceRowSlots.cell * scale
+  static let radius: CGFloat = WorkspaceRowSlots.cellRadius * scale
+}
+
+/// A special workspace (Quick on the left, then Shared with me) in the sidebar's bottom bar with the workspace
+/// row on, between All workspaces and the "+" (out of the row): the row's tile at the row's size, in a
+/// cell the corner buttons' size. A click goes to it, a page dropped on it moves there, and it has the tiles' menu; it
+/// isn't dragged (the special workspaces keep their place).
+struct SidebarBottomWorkspaceButton: View {
+  let workspace: Workspace
+  @Environment(AppState.self) private var app
+  @State private var hovering = false
+
+  var body: some View {
+    Button {
+      app.actions.goToWorkspace(workspace)
+    } label: {
+      // The row's own tile, at the row's size (it matches the workspaces' icons), centred in the
+      // corner buttons' cell so the bar keeps one line.
+      WorkspaceRowIcon(workspace: workspace, isSelected: workspace === app.currentWorkspace, isHovered: hovering,
+                       isDropTarget: workspace.liveState.isTabDropTarget, isDragPlaceholder: false)
+        .frame(width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
+        .e2eFrame("sidebar.bottomWorkspace.tile.\(workspace.id.uuidString)")
+        .frame(width: SidebarCornerButton.cell, height: SidebarCornerButton.cell)
+        // The whole cell takes the click (its chip is clear at rest), as the buttons beside it.
+        .contentShape(Rectangle())
+    }
+    // Pressed as a tile in the row is.
+    .buttonStyle(WorkspaceRowPressStyle())
+    .dewPointerStyle(.link)
+    // Pointer action: none — the hover look
+    .onHover { hovering = $0 }
+    .dewToolTip([tooltip], side: .above)
+    // Pointer action: workspace-menu
+    .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
+    .accessibilityLabel(workspace.showBadge ? "\(workspace.displayTitle), unread" : workspace.displayTitle)
+    .accessibilityAddTraits(workspace === app.currentWorkspace ? [.isButton, .isSelected] : .isButton)
+    .e2eFrame("sidebar.bottomWorkspace.\(workspace.id.uuidString)")
+    .background(GeometryReader { g in
+      Color.clear
+        .onAppear { app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = g.frame(in: .global) }
+        .onChange(of: g.frame(in: .global)) { _, f in app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = f }
+    })
+    .onDisappear { app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = nil }
+  }
+
+  private var tooltip: DewToolTip {
+    let number = WorkspaceRowSlots.numbers(app)[workspace.id]
+    return DewToolTip(workspace.displayTitle, shortcut: number.map { app.keycaps(.goToWorkspace($0 - 1)) } ?? [])
+  }
+}
+
 /// The workspace column's last tile: opens the Workspaces sheet (`WorkspaceOverviewModalView`). Quiet at rest as "+" is,
 /// on the frame's hover chip under the pointer and while the sheet is up.
 struct AllWorkspacesButton: View {
-  /// The workspace row's size (its tiles' 28 pt cell) in the sidebar's bottom-left corner; else a workspace tile's.
+  /// In the sidebar's bottom-left corner (`SidebarCornerButton`); else a workspace tile's size.
   var compact = false
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
@@ -358,25 +421,26 @@ struct AllWorkspacesButton: View {
       app.commandSystem?.env.run(.showAllWorkspaces)
     } label: {
       ZStack {
-        RoundedRectangle(cornerRadius: compact ? WorkspaceRowSlots.cellRadius : 10, style: .continuous)
+        RoundedRectangle(cornerRadius: compact ? SidebarCornerButton.radius : 10, style: .continuous)
           .foregroundColor(palette.frameHighlight)
           .opacity(lit ? 1 : 0)
         // A box stuffed with pages, its lid up on the pile (2026-11-14): lit, the lid lifts and the pages hop.
-        ClutterBoxGlyph(open: lit, size: compact ? 20 : 22)
+        ClutterBoxGlyph(open: lit, size: compact ? 20 * SidebarCornerButton.scale : 22)
           .foregroundStyle(.secondary)
           .opacity(lit ? 1 : 0.5)
       }
-      .frame(width: compact ? WorkspaceRowSlots.cell : Metrics.workspaceTileSize,
-             height: compact ? WorkspaceRowSlots.cell : Metrics.workspaceTileSize)
+      .frame(width: compact ? SidebarCornerButton.cell : Metrics.workspaceTileSize,
+             height: compact ? SidebarCornerButton.cell : Metrics.workspaceTileSize)
       // The whole tile takes the click (its chip is clear at rest), as a workspace's tile does.
       .contentShape(Rectangle())
     }
     .buttonStyle(BouncyButtonStyle.workspace)
     .dewPointerStyle(.link)
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .accessibilityLabel("All workspaces")
     .dewToolTip([DewToolTip("All workspaces", shortcut: app.keycaps(.showAllWorkspaces))], side: .trailing)
-    .e2eFrame("sidebar.allWorkspaces")
+    .uiAnchor("sidebar.allWorkspaces")
     .padding(compact ? 0 : 3)
   }
 }
@@ -402,6 +466,7 @@ struct WorkspaceTileButton: View {
                         number: number)
         .frame(width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)
         .contentShape(Rectangle())
+        // Pointer action: workspace-drag
         .gesture(DragGesture(minimumDistance: 10).onChanged { _ in
           guard !workspace.isSpecial else { return }
           app.dragController.beginWorkspaceDrag(workspace)
@@ -416,6 +481,7 @@ struct WorkspaceTileButton: View {
     // Inside the padding: the tip sits by the tile.
     .dewToolTip([tooltip], side: .trailing)
     .padding(3)
+    // Pointer action: workspace-menu
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
     .background(GeometryReader { g in
       Color.clear
@@ -462,6 +528,7 @@ struct NewWorkspaceButton: View {
     .accessibilityLabel(hasWorkspaces ? "New workspace" : "Create your first workspace")
     .dewToolTip([DewToolTip("\(hasWorkspaces ? "New" : "Create your first") workspace", shortcut: app.keycaps(.createWorkspace))],
                 side: .trailing)
+    .uiAnchor("sidebar.newWorkspace")
     .padding(3)
     .background(GeometryReader { g in
       Color.clear
@@ -531,7 +598,7 @@ private struct WorkspaceRowPlacement: View {
     let frame = controller.rowFrame
     let dark = colorScheme == .dark
     WorkspaceRowHost(controller: controller, colors: WorkspaceRowView.Colors(
-      surface: NSColor(palette.background), highlight: .white, divider: NSColor(Color.primary.opacity(dark ? 0.2 : 0.16)), dark: dark,
+      surface: NSColor(palette.background), highlight: .white, dark: dark,
       glassOpacity: palette.glassFrame ? palette.frameGlassFillOpacity(dark: dark) : nil))
       .frame(width: max(1, frame.width), height: max(WorkspaceRowController.rowHeight, frame.height))
       .allowsHitTesting(controller.isVisible)

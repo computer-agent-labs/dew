@@ -179,6 +179,7 @@ final class E2ERunner {
     let lostBefore = lostClicks
     let focusBefore = environment.focusIntervals.count
     let inactiveBefore = environment.ranInactive
+    let coveredBefore = WindowInput.coveredSpots.count
     let signpost = e2eSignposter.beginInterval("test", id: e2eSignposter.makeSignpostID(), "\(suite.name, privacy: .public)/\(test.name, privacy: .public)")
     let outcome = await withTimeout(test.timeout, {
       defer { ctx.bodyEndedMs = ctx.elapsedMs }
@@ -228,6 +229,14 @@ final class E2ERunner {
         reason = "\(evidence.verdict); failure not attributable — \(reason ?? "")"
       }
     }
+    // A hover that went to another app's window (`WindowInput.coveredSpots`): what it was for can't have happened.
+    if status == .failed || status == .error, !E2EBackground.enabled, WindowInput.coveredSpots.count > coveredBefore {
+      let spots = Array(WindowInput.coveredSpots.dropFirst(coveredBefore))
+      let shown = spots.prefix(3).joined(separator: ", ") + (spots.count > 3 ? " (+\(spots.count - 3))" : "")
+      ctx.log("⚠︎ the real pointer's spot belonged to another app's window: \(shown)")
+      status = .envBlocked
+      reason = "hover went to another app's window (\(shown)); failure not attributable — \(reason ?? "")"
+    }
     // Cleanup failures are real failures even when the test body lost foreground focus.
     if case .finished = cleanupOutcome {} else {
       status = .error
@@ -248,7 +257,7 @@ final class E2ERunner {
       assertions: ctx.assertions, steps: ctx.steps, openStep: ctx.openStep, fallbackFailureMs: fallbackFailureMs,
       inputs: E2EInput.dispatchLog.map { (ms($0.ns), $0.keyboard) },
       inactiveGuardRuns: environment.inactiveGuardRuns.map(ms),
-      focusLosses: environment.focusIntervals.map { (ms($0.startNs), $0.endNs.map(ms) ?? now, $0.endNs == nil, $0.frontmost) })
+      focusLosses: environment.focusIntervals.map { (ms($0.startNs), $0.endNs.map(ms) ?? now, $0.endNs == nil, $0.frontmost, $0.ownApp) })
   }
 
   // MARK: Ghost-key summary (engine windows must never become key)
@@ -509,13 +518,17 @@ final class E2ERunner {
 /// The narrow ENV rule: a failure is attributed to the environment only when the failing step depended on
 /// the foreground (it sent real key / mouse input, or the per-step guard let it run while the app was inactive) AND the
 /// app was inactive around it (a resign-active interval overlapping the step, a guard pass while inactive, or the app
-/// inactive when the assertion failed). Times are ms since the test started.
+/// inactive when the assertion failed). Times are ms since the test started. A resign-active blip over before the
+/// frontmost app was sampled, with the app itself frontmost by then, isn't a focus loss: nothing is known to have taken
+/// the front, and it gave it back within `selfBlipMs` (guide-show: 34 ms "→ Dew" on an otherwise idle host).
 enum E2EFocusAttribution {
   static let margin: Double = 250
+  /// The frontmost app is sampled 200 ms after the app resigns active (E2EEnvironment.appResigned).
+  static let selfBlipMs: Double = 200
 
   static func evaluate(assertions: [E2EAssertion], steps: [E2EStepRecord], openStep: (name: String, startMs: Double)?,
                        fallbackFailureMs: Double, inputs: [(atMs: Double, keyboard: Bool)], inactiveGuardRuns: [Double],
-                       focusLosses: [(startMs: Double, endMs: Double, ongoing: Bool, frontmost: String)]) -> E2EFocusEvidence {
+                       focusLosses: [(startMs: Double, endMs: Double, ongoing: Bool, frontmost: String, ownApp: Bool)]) -> E2EFocusEvidence {
     let failed = assertions.first { !$0.passed }
     let failAt = failed?.atMs ?? fallbackFailureMs
     var stepName: String?
@@ -534,17 +547,25 @@ enum E2EFocusAttribution {
     let window = inputs.filter { (lo...hi).contains($0.atMs) }
     let keys = window.filter(\.keyboard).count
     let guards = inactiveGuardRuns.filter { (lo...hi).contains($0) }.count
-    let losses = focusLosses.filter { $0.startMs <= hi && $0.endMs >= lo }
-    let lossText = losses.map { String(format: "%.0f–%@ ms → %@", $0.startMs, $0.ongoing ? "…" : String(format: "%.0f", $0.endMs), $0.frontmost) }
+    let around = focusLosses.filter { $0.startMs <= hi && $0.endMs >= lo }
+    func selfBlip(_ l: (startMs: Double, endMs: Double, ongoing: Bool, frontmost: String, ownApp: Bool)) -> Bool {
+      l.ownApp && !l.ongoing && l.endMs - l.startMs < selfBlipMs
+    }
+    let losses = around.filter { !selfBlip($0) }
+    let lossText = around.map {
+      String(format: "%.0f–%@ ms → %@", $0.startMs, $0.ongoing ? "…" : String(format: "%.0f", $0.endMs), $0.frontmost)
+        + (selfBlip($0) ? " (not counted: in front again before the check)" : "")
+    }
     let needed = !window.isEmpty || guards > 0
     let lost = !losses.isEmpty || guards > 0 || failed?.appActive == false
     let place = stepName.map { "step '\($0)'" } ?? String(format: "%.0f–%.0f ms", start, failAt)
     let input = "\(keys) key / \(window.count - keys) mouse events, \(guards) inactive guard passes"
-    let focus = lossText.isEmpty ? (failed?.appActive == false ? "app inactive at the failure" : "no focus loss in it")
+    let focus = losses.isEmpty ? (failed?.appActive == false ? "app inactive at the failure" : "no focus loss in it")
+        + (lossText.isEmpty ? "" : "; app inactive " + lossText.joined(separator: "; "))
       : "app inactive " + lossText.joined(separator: "; ")
     let verdict = needed && lost
       ? "env-blocked: \(place) sent \(input); \(focus)"
-      : "kept: \(place) — \(needed ? input : "no real input / guard passes") and \(lost ? focus : "no focus loss around it")"
+      : "kept: \(place) — \(needed ? input : "no real input / guard passes") and \(lost || !lossText.isEmpty ? focus : "no focus loss around it")"
     return E2EFocusEvidence(failureAtMs: failAt, step: stepName, windowMs: [lo, hi], keyEvents: keys, mouseEvents: window.count - keys,
                             inactiveGuardRuns: guards, focusLosses: lossText, appActiveAtFailure: failed?.appActive, neededForeground: needed,
                             focusLost: lost, verdict: verdict)

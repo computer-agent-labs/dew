@@ -277,7 +277,7 @@ extension UISuites {
       let permissions = try ctx.unwrap(delegate.agentPermissions, "agent permissions")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
       // The scripts here are Dew's own events (`appleScript`): the app that sent them is Dew.
-      let key = "app:" + (Bundle.main.bundleIdentifier ?? "")
+      let key = UISuites.ownAppKey()
       let asked = permissions.asks, attention = permissions.drawsAttention, on = app.preferences.allowCommandLineControl
       permissions.asks = true
       permissions.drawsAttention = false

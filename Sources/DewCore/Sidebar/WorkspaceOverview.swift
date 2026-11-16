@@ -249,38 +249,12 @@ public enum WorkspaceOverview {
 
   // MARK: Keys
 
-  /// Where the keys start when no page is highlighted: the page the window's workspace shows, else its card's first
-  /// page, else the sheet's first. `cards` names each shown page's card and `pages` the pages, in the sheet's order.
-  public static func keyStart(cards: [UUID], pages: [UUID], current: UUID?, shown: UUID?) -> Int? {
-    guard !pages.isEmpty, cards.count == pages.count else { return nil }
-    if let current, let first = cards.firstIndex(of: current) {
-      if let shown, let at = pages.indices.first(where: { cards[$0] == current && pages[$0] == shown }) { return at }
-      return first
-    }
-    return 0
-  }
-
-  /// The page a key that changes card goes to, from the highlighted one at `at`: the next or previous card's first page
-  /// (⇥ / ⇧⇥), or with `level` its page nearest the highlighted one's line (→ / ←). `cards` names each shown page's
-  /// card, in the sheet's order (a card's pages together); `rows` is each page's line in its card's list, where folder
-  /// names, dividers and labels have lines too (a page under a folder's name is a line lower than the first page of
-  /// the card beside). Nil at the strip's end.
-  public static func cardStep(from at: Int, cards: [UUID], rows: [Int], forward: Bool, level: Bool) -> Int? {
-    guard cards.indices.contains(at), rows.count == cards.count else { return nil }
-    let card = cards[at]
-    let start = cards[..<at].lastIndex { $0 != card }.map { $0 + 1 } ?? 0
-    let first: Int, end: Int
-    if forward {
-      guard let next = cards[at...].firstIndex(where: { $0 != card }) else { return nil }
-      first = next
-      end = cards[next...].firstIndex { $0 != cards[next] } ?? cards.count
-    } else {
-      guard start > 0, let before = cards.firstIndex(of: cards[start - 1]) else { return nil }
-      first = before
-      end = start
-    }
-    guard level else { return first }
-    // The nearest line; of two as near, the upper one.
-    return (first..<end).min { abs(rows[$0] - rows[at]) < abs(rows[$1] - rows[at]) }
+  /// The card a key goes to (the sheet's keys pick a workspace, not a page), among the cards shown (`cards`, in the
+  /// strip's order) from the highlighted one at `at`: with none highlighted, the window's own workspace's card, else
+  /// the first; then the one before or after, stopping at the strip's ends. Nil with no card.
+  public static func cardKey(from at: Int?, cards: [UUID], current: UUID?, forward: Bool) -> Int? {
+    guard !cards.isEmpty else { return nil }
+    guard let at, cards.indices.contains(at) else { return current.flatMap { cards.firstIndex(of: $0) } ?? 0 }
+    return min(max(at + (forward ? 1 : -1), 0), cards.count - 1)
   }
 }

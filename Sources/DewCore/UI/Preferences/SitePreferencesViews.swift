@@ -60,14 +60,13 @@ struct WebsitePreferencesView: View {
       SettingsGroup("Across all websites") {
         if let provider = defaultsProvider {
           SettingsPicker("Ad blocker", subtitle: "Blocks ads and trackers. Each website can turn it off below.",
-                         selection: Binding(get: { _ = revision; return provider.currentAdBlocker }, set: { provider.setDefaultAdBlocker($0); revision += 1 })) {
-            ForEach(provider.adBlockerChoices, id: \.id) { Text($0.title).tag($0.id) }
-          }
+                         selection: Binding(get: { _ = revision; return provider.currentAdBlocker }, set: { provider.setDefaultAdBlocker($0); revision += 1 }),
+                         choices: provider.adBlockerChoices.map { DewChoice($0.title, $0.id) })
         }
         SettingsPicker("Notifications from workspaces", subtitle: "Every workspace, only the one you're in, or none. Each website still asks first.",
-                       selection: Binding(get: { _ = revision; return ctx.notificationSetting }, set: { ctx.notificationSetting = $0; revision += 1 })) {
-          ForEach(WebNotificationSetting.allCases, id: \.self) { Text(Self.workspacesTitle($0)).tag($0) }
-        }
+                       selection: Binding(get: { _ = revision; return ctx.notificationSetting }, set: { ctx.notificationSetting = $0; revision += 1 }),
+                       choices: WebNotificationSetting.allCases.map { DewChoice(Self.workspacesTitle($0), $0) })
+        .uiAnchor("settings.notifications")
         SettingsToggle("Third-party cookies", subtitle: "Some sites need them, like Microsoft Teams. Takes effect after a restart.",
                        isOn: Binding(get: { _ = revision; return ctx.boolPreference(.allowThirdPartyCookies) }, set: { value in
                          ctx.setBoolPreference(.allowThirdPartyCookies, value)
@@ -75,6 +74,7 @@ struct WebsitePreferencesView: View {
                          env.modals.present(.modalAlert(AlertCatalogue.preferencesChanged(env: env, laterReturnsTo: .websiteSettings(.settings)),
                                                         large: false))
                        }))
+          .uiAnchor("settings.third-party-cookies")
       }
       SettingsGroup("Each website") {
         if let sites {
@@ -161,9 +161,8 @@ public struct SitePreferencesView: View {
           }
         }
         row(icon: "plus.magnifyingglass", title: "Zoom") {
-          Picker("Zoom", selection: Binding(get: { editor.zoomPercent }, set: { editor.setZoomPercent($0) })) {
-            ForEach(5..<21) { size in Text("\(size * 10)%").tag(size * 10) }
-          }
+          DewPicker("Zoom", selection: Binding(get: { editor.zoomPercent }, set: { editor.setZoomPercent($0) }),
+                    choices: (5..<21).map { DewChoice("\($0 * 10)%", $0 * 10) })
           .frame(width: 80)
         }
       }
@@ -172,9 +171,8 @@ public struct SitePreferencesView: View {
       VStack(spacing: 10) {
         ForEach(SitePermissionKind.allCases, id: \.self) { kind in
           row(icon: kind.icon, title: kind.rawValue) {
-            Picker(kind.rawValue, selection: Binding(get: { editor.permission(kind) }, set: { editor.setPermission(kind, $0) })) {
-              ForEach(kind.options, id: \.self) { Text($0.text).tag($0) }
-            }
+            DewPicker(kind.rawValue, selection: Binding(get: { editor.permission(kind) }, set: { editor.setPermission(kind, $0) }),
+                      choices: kind.options.map { DewChoice($0.text, $0) })
             .frame(width: 120)
           }
         }
@@ -182,10 +180,8 @@ public struct SitePreferencesView: View {
 
       sectionTitle("Compatibility")
       row(icon: "globe", title: "Load page as") {
-        Picker("Load page as", selection: Binding(get: { editor.userAgent }, set: { editor.setUserAgent($0) })) {
-          Text("Dew").tag(nil as String?)
-          ForEach(SiteUserAgent.titles, id: \.self) { Text($0).tag($0 as String?) }
-        }
+        DewPicker("Load page as", selection: Binding(get: { editor.userAgent }, set: { editor.setUserAgent($0) }),
+                  choices: [DewChoice("Dew", nil)] + SiteUserAgent.titles.map { DewChoice($0, $0 as String?) })
         .pickerStyle(.menu)
         .frame(width: 120)
       }
