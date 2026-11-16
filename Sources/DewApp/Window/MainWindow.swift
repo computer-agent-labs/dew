@@ -37,9 +37,12 @@ final class MainWindow: NSWindow {
   /// thread's time in split screen, side panel and sidebar toggles (shell-perf profile, 2026-11-09). Only the
   /// pointer's shape waits, and only while the pointer stays still: a real move or click ends the hold at once
   /// (`DewApplication.sendEvent`).
-  func holdCursorRects(for seconds: TimeInterval) {
+  /// `tail`: how long after a root layout the motion still counts as moving (`noteShellLayout`); with several motions at
+  /// once, the longest one's.
+  func holdCursorRects(for seconds: TimeInterval, tail: TimeInterval = MainWindow.motionHoldTail) {
     let now = CACurrentMediaTime()
     let until = now + seconds
+    shellMotionTail = now >= shellMotionUntil ? tail : max(shellMotionTail, tail)
     // The shell's motion (`isShellMoving`): pointer input doesn't end it, only its settling does.
     if until > shellMotionUntil {
       let starting = now >= shellMotionUntil
@@ -63,13 +66,25 @@ final class MainWindow: NSWindow {
   /// motion's start).
   func noteShellLayout() {
     let now = CACurrentMediaTime()
+    let tail = shellMotionTail
     if now < shellMotionUntil {
-      shellMotionUntil = min(max(shellMotionUntil, now + Self.motionHoldTail), shellMotionStarted + Self.motionHoldCap)
-      ShellPerfCounters.motion(Self.motionHoldTail)
+      shellMotionUntil = min(max(shellMotionUntil, now + tail), shellMotionStarted + Self.motionHoldCap)
+      ShellPerfCounters.motion(tail)
     }
     guard motionHoldTimer != nil else { return }
-    motionHoldUntil = min(max(motionHoldUntil, now + Self.motionHoldTail), motionHoldStarted + Self.motionHoldCap)
+    motionHoldUntil = min(max(motionHoldUntil, now + tail), motionHoldStarted + Self.motionHoldCap)
   }
+
+  /// A focus-mode toggle's hold: slowSmooth's own end (0.6 s, as `RootView` says), then as long as the shell lays out,
+  /// with a short tail after each layout. The motion's last frame ends it, not a guess: the old first guess, 1.4 s,
+  /// came before the hold followed the layouts and kept the shell "moving" ~0.8 s after the screen had
+  /// stopped (nothing changes on screen then; the pointer's shape, the title bar's drag regions, the pages' hidden
+  /// engine windows and their top-colour capture all waited for it). A 0.1 s tail lets a frame up to 0.1 s late through
+  /// on a busy Mac; a later one only rebuilds the cursor rects early (a cost, never a look). `DEW_FOCUS_SETTLE_OLD=1`:
+  /// the old 1.4 s guess and 0.25 s tail.
+  static let focusSettlesOld = ProcessInfo.processInfo.environment["DEW_FOCUS_SETTLE_OLD"] == "1"
+  static let focusMotionHold: TimeInterval = focusSettlesOld ? 1.4 : 0.6
+  static let focusMotionTail: TimeInterval = focusSettlesOld ? motionHoldTail : 0.1
 
   /// The shell is in a motion (from `holdCursorRects` until its layouts stop): `RootHostingView` answers AppKit's
   /// questions from what it last knew. A pointer move or click ends the cursor-rect hold, not this (a pointer move
@@ -77,6 +92,7 @@ final class MainWindow: NSWindow {
   var isShellMoving: Bool { CACurrentMediaTime() < shellMotionUntil }
   private var shellMotionUntil: CFTimeInterval = 0
   private var shellMotionStarted: CFTimeInterval = 0
+  private var shellMotionTail: TimeInterval = MainWindow.motionHoldTail
   private var shellMotionTimer: Timer?
 
   /// The shell started (true) or stopped (false) moving: the controller holds the pages' engine windows still for it
@@ -211,7 +227,7 @@ final class MainWindow: NSWindow {
     Self.timedDragRegionReset(self)
   }
 
-  private static let motionHoldTail: TimeInterval = 0.25
+  static let motionHoldTail: TimeInterval = 0.25
   private static let motionHoldCap: TimeInterval = 3
   private var motionHoldStarted: CFTimeInterval = 0
 
