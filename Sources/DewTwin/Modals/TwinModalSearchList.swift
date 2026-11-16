@@ -883,9 +883,11 @@ enum TwinListModals {
     let movesPrivate = target.tabIDs.first.flatMap { env.context.tab($0)?.isPrivate } ?? (env.context.currentWorkspace?.isPrivate ?? false)
     let move = { (workspaceID: UUID) in
       let ids = target.tabIDs
-      for (index, tabID) in ids.enumerated() {
+      // The batch starts at its first step that registers an Undo (a locked page spared first doesn't).
+      let before = env.context.undoChangeCount
+      for tabID in ids {
         if let parentID = env.context.tab(tabID)?.parentID, ids.contains(parentID) { continue }
-        env.context.moveTab(tabID, toWorkspace: workspaceID, stackUndo: index > 0)
+        env.context.moveTab(tabID, toWorkspace: workspaceID, stackUndo: env.context.undoChangeCount > before)
       }
       env.context.selectedTabIDs = []
     }
@@ -899,6 +901,15 @@ enum TwinListModals {
         let newID: UUID?
         if text.isEmpty, movesPrivate {
           newID = env.context.createPrivateWorkspace()
+        } else if text.isEmpty, let app = env.context as? AppState {
+          // Named for its pages, then by Dew Agent (no more throwaway quick workspaces). The pages whose
+          // parent isn't moving too (they go with it).
+          let ids = target.tabIDs
+          let rootIDs = ids.filter { id in env.context.tab(id)?.parentID.map { !ids.contains($0) } ?? true }
+          let pages = rootIDs.compactMap { id in app.library.allTabs.first { $0.id == id } }
+          app.actions.createWorkspace(movingIn: pages)
+          env.context.selectedTabIDs = []
+          return
         } else if text.isEmpty {
           return
         } else {
