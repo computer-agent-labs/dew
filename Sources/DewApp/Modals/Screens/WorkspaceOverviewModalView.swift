@@ -65,7 +65,11 @@ struct WorkspaceOverviewModalView: View {
       env.modals.escapeOverride = { [state] in state.escape() }
       WorkspaceOverviewState.shown = state
     }
-    .onDisappear { state.cancelDrag() }
+    .onDisappear {
+      state.cancelDrag()
+      // Its views are down: the modal layer, hidden as it closed, shows again after this frame.
+      state.app.commandSystem?.modalLayerShowsAfterCommit()
+    }
     .onChange(of: state.query) { _, _ in state.queryChanged() }
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Workspaces")
