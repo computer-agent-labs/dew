@@ -334,6 +334,16 @@ public final class PreviewCommandContext: CommandContext {
   public private(set) var undoChangeCount = 0
   public private(set) var stackFlags: [Bool] = []
   public func reopenClosedPage() { record("reopenClosedPage") }
+  /// Closed pages that can't come back where they were (closed without an Undo): `reopenClosedTab` answers false.
+  public var unrestorableTabIDs: Set<UUID> = []
+  public func reopenClosedTab(_ tabID: UUID) -> Bool {
+    guard !unrestorableTabIDs.contains(tabID), let i = recentlyClosedTabs.firstIndex(where: { $0.id == tabID }) else { return false }
+    var tab = recentlyClosedTabs.remove(at: i)
+    tab.isPendingDeletion = false
+    tabs.append(tab)
+    record("reopenClosedTab(\(tabID))")
+    return true
+  }
   public func showToast(_ toast: ToastRequest) { toasts.append(toast); record("toast:\(toast.title)") }
   public func terminateApp() { terminated = true; record("terminateApp") }
 
