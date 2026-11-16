@@ -841,6 +841,7 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 
 @implementation DewHostView {
   NSMutableArray<NSView*>* _observedAncestors;
+  __weak NSView* _maskHeld;  // the container whose mask keeps its top-left (`containerHeldFromLayout`), if any
 }
 
 - (instancetype)initWithFrame:(NSRect)frame {
@@ -869,16 +870,18 @@ static NSView* FindSubviewOfClass(NSView* root, NSString* cls, int depth) {
 // the ghost's resize, not this one, is what holds Chromium's next commit until it has drawn (`CATransactionCoordinator`,
 // Chromium's window bridge only). The renderer hears of the new size that much later. The container keeps its top-left
 // meanwhile; where it's smaller than the page, the host's background shows, as it does until the ghost's picture grows.
+// The container's mask is read only here: it is set when the hold starts or ends, not twice per held resize.
 - (void)resizeSubviewsWithOldSize:(NSSize)oldSize {
   NSView* held = [self.owner containerHeldFromLayout];
-  if (!held) {
-    [super resizeSubviewsWithOldSize:oldSize];
-    return;
+  if (_maskHeld && _maskHeld != held) {
+    _maskHeld.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;  // as the container is made
+    _maskHeld = nil;
   }
-  const NSAutoresizingMaskOptions mask = held.autoresizingMask;
-  held.autoresizingMask = NSViewMinYMargin;  // this view isn't flipped: a flexible bottom margin keeps its top
+  if (held && _maskHeld != held) {
+    held.autoresizingMask = NSViewMinYMargin;  // this view isn't flipped: a flexible bottom margin keeps its top
+    _maskHeld = held;
+  }
   [super resizeSubviewsWithOldSize:oldSize];
-  held.autoresizingMask = mask;
 }
 
 - (void)setFrameOrigin:(NSPoint)newOrigin {
