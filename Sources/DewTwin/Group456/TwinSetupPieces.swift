@@ -123,12 +123,14 @@ enum TwinSetupText {
   /// Wrapping text (no line limit, `fixedSize(horizontal: false, vertical: true)`).
   static func wrapping(_ text: String, font: NSFont, color: NSColor = .labelColor, lineSpacing: CGFloat = 0) -> NSTextField {
     let label = NSTextField(wrappingLabelWithString: "")
+    label.isSelectable = false  // as today's `Text` (`wrappingLabelWithString` makes it selectable)
     set(label, text, font: font, color: color, lineSpacing: lineSpacing)
     return label
   }
 
   static func wrapping(_ attributed: NSAttributedString) -> NSTextField {
     let label = NSTextField(wrappingLabelWithString: "")
+    label.isSelectable = false
     label.attributedStringValue = attributed
     return label
   }
