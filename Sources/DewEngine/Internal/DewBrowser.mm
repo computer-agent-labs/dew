@@ -827,13 +827,23 @@ static void InstallRWHVHooks(Class cls) {
       if (!over || !openMouseDown) {
         return ignore;
       }
-      // Chromium dropped it, and its walk from the content view's hit wouldn't have: dropped before the walk (a move
-      // its AcceptMouseEvents policy doesn't take, in an inactive window or app). That stands.
-      if (ignore) {
-        NSView* content = w.contentView;
-        NSView* hit = [content hitTest:[content.superview convertPoint:e.locationInWindow fromView:nil]];
-        if (!RWHVIgnoresHit(self, hit, openMouseDown.boolValue)) {
+      // Chromium's AcceptMouseEvents policy first, as it does before its walk: a move in a window or app it doesn't take
+      // them in stays dropped (content/public/browser/render_widget_host_view_mac_delegate.h: 0 the active window only,
+      // 1 the active app, 2 always). Unknown: Chromium's answer stands.
+      if (e.type == NSEventTypeMouseMoved) {
+        SEL optionSel = NSSelectorFromString(@"acceptsMouseEventsOption");
+        if (![self respondsToSelector:optionSel]) {
+          return ignore;
+        }
+        const int option = ((int (*)(id, SEL))objc_msgSend)(self, optionSel);
+        if (option == 0 && !w.isMainWindow && !w.isKeyWindow) {
           return YES;
+        }
+        if (option == 1 && !NSApp.isActive) {
+          return YES;
+        }
+        if (option < 0 || option > 2) {
+          return ignore;
         }
       }
       return RWHVIgnoresHit(self, over, openMouseDown.boolValue);
