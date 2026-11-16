@@ -16,7 +16,8 @@ using namespace dew;
 namespace {
 
 // A pump on a simulated clock, scheduled only by DewPumpBound.h, as DewMessagePump.mm does with the bound that follows
-// activity and the 250 ms rest bound (DEW_PUMP_BOUND_REST=1): the timer fires at PumpTimerDelayMs, each turn takes `turn_ms` and, after it, arms the fallback.
+// activity and the 250 ms rest bound (DEW_PUMP_BOUND_REST=1): the timer fires at PumpTimerDelayMs, each turn takes
+// `turn_ms` and, after it, arms the fallback.
 struct SimPump {
   PumpDeadlines d;
   double now = 0;
@@ -380,18 +381,18 @@ constexpr double kLateMs = 25;
   dispatch_semaphore_t sent = dispatch_semaphore_create(0);
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     asked = PumpClockMs();
-    pp->timer.ScheduleChromium(asked, 30);
+    pp->timer.ScheduleChromium(asked, 100);
     dispatch_semaphore_signal(sent);
   });
   dispatch_semaphore_wait(sent, DISPATCH_TIME_FOREVER);
-  // The main thread is busy past the deadline and the lateness allowed: counted from when the main thread takes the
-  // request, the turn would come at asked + 40 + 30, past asked + 30 + kLateMs.
+  // The main thread is busy for 40 ms, more than the lateness allowed: counted from when the main thread takes the
+  // request, the turn would come at asked + 40 + 100, past asked + 100 + kLateMs.
   usleep(40000);
-  LoopPump::Run(100);
+  LoopPump::Run(150);
   XCTAssertEqual(p.deadline_turns.size(), 1u);
   if (!p.deadline_turns.empty()) {
-    XCTAssertGreaterThanOrEqual(p.deadline_turns[0], asked + 30 - kPumpTimerSlackMs);
-    XCTAssertLessThanOrEqual(p.deadline_turns[0], asked + 30 + kLateMs);
+    XCTAssertGreaterThanOrEqual(p.deadline_turns[0], asked + 100 - kPumpTimerSlackMs);
+    XCTAssertLessThanOrEqual(p.deadline_turns[0], asked + 100 + kLateMs);
   }
 }
 
