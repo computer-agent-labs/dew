@@ -213,6 +213,7 @@ final class AgentTakeoverWatch {
     let timer = Timer(timeInterval: 1 / Self.rate, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
     RunLoop.main.add(timer, forMode: .common)
     self.timer = timer
+    // Pointer action: agent-takeover
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel,
                                                           .keyDown]) { [weak self] event in
       MainActor.assumeIsolated { self?.saw(event) }

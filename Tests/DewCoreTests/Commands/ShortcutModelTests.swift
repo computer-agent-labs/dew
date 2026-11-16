@@ -72,11 +72,21 @@ final class ShortcutModelTests: XCTestCase {
 }
 
 final class ShortcutModeResolutionTests: XCTestCase {
-  func testInverse() {
-    XCTAssertEqual(ShortcutMode.preferDew.inverse, .preferWebsite)
-    XCTAssertEqual(ShortcutMode.preferWebsite.inverse, .preferDew)
-    XCTAssertEqual(ShortcutMode.preferDew.invert(if: true), .preferWebsite)
-    XCTAssertEqual(ShortcutMode.preferWebsite.invert(if: false), .preferWebsite)
+  /// The override key held: Dew has the keys under every preference, in Focus mode or not, in a page's field or not.
+  /// It never gives them to the website, even where Dew has them without it.
+  func testTheOverrideKeyGivesDewTheKeysEverywhere() {
+    for preference in ShortcutModePreference.allCases {
+      for focus in [false, true] {
+        for editable in [false, true] {
+          for state in [ShortcutMappingState.app, .popup, .popout] {
+            XCTAssertEqual(mode(preference, override: true, focus: focus, state: state, editable: editable), .preferDew,
+                           "\(preference) focus \(focus) editable \(editable) \(state)")
+          }
+        }
+      }
+    }
+    let inputs = ShortcutModeInputs(preference: .preferWebsite, overrideMode: true)
+    XCTAssertEqual(ShortcutModePreference.withoutOverride(inputs), .preferWebsite, "what it is with the key up")
   }
 
   func testPreferenceRawValues() {
@@ -99,7 +109,7 @@ final class ShortcutModeResolutionTests: XCTestCase {
     XCTAssertEqual(mode(.preferWebsite, override: true, web: false), .preferDew)
   }
 
-  func testEditableFocusPrefersWebsiteAndOverrideInverts() {
+  func testEditableFocusPrefersWebsiteAndTheOverrideKeyGivesItToDew() {
     XCTAssertEqual(mode(.preferDew, editable: true), .preferWebsite)
     XCTAssertEqual(mode(.preferDew, override: true, editable: true), .preferDew)
     // Esc asks which shortcuts apply once the field is left.
@@ -113,8 +123,8 @@ final class ShortcutModeResolutionTests: XCTestCase {
     // Peeking at the chrome in focus mode prefers Dew (with panel override).
     XCTAssertEqual(mode(.preferWebsiteInFocusMode, focus: true, panel: true, peeking: true), .preferDew)
     XCTAssertEqual(mode(.preferWebsiteInFocusMode, focus: true, panel: false, peeking: true), .preferWebsite)
-    // Popup / pop-out mappings prefer Dew (inverted by override).
+    // Popup / pop-out mappings prefer Dew, with the override key held too.
     XCTAssertEqual(mode(.preferWebsiteInFocusMode, focus: true, state: .popout), .preferDew)
-    XCTAssertEqual(mode(.preferWebsiteInFocusMode, override: true, state: .popup), .preferWebsite)
+    XCTAssertEqual(mode(.preferWebsiteInFocusMode, override: true, state: .popup), .preferDew)
   }
 }
