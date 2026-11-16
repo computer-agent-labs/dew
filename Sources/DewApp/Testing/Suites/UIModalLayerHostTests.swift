@@ -19,9 +19,11 @@ extension UISuites {
                      : "own layer: the modals are drawn in their layer beside the root")
       let content = try ctx.unwrap(w.contentView, "the window's content view")
       let frameView = content.superview ?? content
-      if !inRoot, let layer = ModalLayerHostingView.find(in: frameView), let command = frameView.subviews.first(where: { $0 is CommandLayerHostingView }),
-         let l = frameView.subviews.firstIndex(of: layer), let c = frameView.subviews.firstIndex(of: command) {
-        ctx.expect(layer.superview === frameView && l < c, "the modal layer sits beside the root, under the command layer")
+      if !inRoot {
+        let layer = try ctx.unwrap(ModalLayerHostingView.find(in: frameView), "the modal layer")
+        let command = try ctx.unwrap(frameView.subviews.first { $0 is CommandLayerHostingView }, "the command layer")
+        let (l, c) = (frameView.subviews.firstIndex(of: layer) ?? .max, frameView.subviews.firstIndex(of: command) ?? -1)
+        ctx.expect(layer.superview === frameView && l < c, "the modal layer sits beside the root, under the command layer", "\(l) vs \(c)")
       }
       ctx.expect((ModalLayerHostingView.find(in: frameView) != nil) == !inRoot,
                  inRoot ? "no modal layer of its own in the root arm" : "the modal layer has its own hosting view")
