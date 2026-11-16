@@ -53,8 +53,10 @@ enum EngineWiring {
     // WebRTC tests connect two peers inside one page. Chromium would announce the Mac's address under an mDNS name
     // (multicast on every interface) and pair over the LAN address, and macOS asks "Allow Dew to find devices on the
     // local network?" on the test Mac. Test launches use no mDNS names and add a loopback network to a page's WebRTC
-    // networks; the test pages signal 127.0.0.1 only (Tests/Fixtures/media/rtc-loopback.js). Real pages keep both.
-    if options.e2eSuite != nil || options.engineHarness {
+    // networks; the test pages signal 127.0.0.1 only (Tests/Fixtures/media/rtc-loopback.js). Real pages keep both, and
+    // so do perf runs (scripts/run-perf.sh launches its `perf*` specs through --e2e): they measure the app as shipped.
+    let perfRun = options.e2eSuite?.hasPrefix("perf") == true
+    if (options.e2eSuite != nil || options.engineHarness) && !perfRun {
       switches["allow-loopback-in-peer-connection"] = .some(nil)
       let passed = switches["disable-features"].flatMap { $0 }.map { [$0] } ?? []
       switches["disable-features"] = .some((passed + ["WebRtcHideLocalIpsWithMdns"]).joined(separator: ","))
