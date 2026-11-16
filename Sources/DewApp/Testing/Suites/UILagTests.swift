@@ -80,7 +80,7 @@ extension UISuites {
       let restore = LagLayout.dock(app)
       defer { restore() }
       let away = try await ctx.workspace(d, "Away", tree: [("a", [])])
-      let asking = try await ctx.workspace(d, "Asking", tree: [("q", [])], urls: [try ctx.fixture("/theme/none.html")])
+      let asking = try await ctx.workspace(d, "Asking", tree: [("q", []), ("r", [])], urls: [try ctx.fixture("/theme/none.html")])
       try await ctx.clickRow(d, w, asking["q"])
       let b = try await ctx.readyBrowser(d, w, asking["q"], fixtureReady: false)
       @MainActor func asked() -> Bool { if case .permission = app.modals.current { return true } else { return false } }
@@ -109,10 +109,22 @@ extension UISuites {
       let state = try? await ctx.js(b, "Notification.permission")
       ctx.expectEqual(state?.string, "default", "it was answered 'not now' (not allowed, not blocked)")
 
-      // The sidebar hidden (focus mode): it's still laid out, over the page's left part, but nothing goes through the
-      // backdrop there: a click on that part of the page answers the question, as before.
+      // A click on another page's row in the shown sidebar, through the question's backdrop (ModalCardArea's hole,
+      // the twin's TwinShellModalLayer.hitTest): the row takes it, its page shows as on any row click, and the question
+      // of the page left is answered.
       await d.e2eSelectWorkspace(id: asking.ws)
       try await ctx.waitUntil("the asking page shows again", timeout: 5) { ctx.isDisplayed(d, w, asking["q"]) }
+      try await ask()
+      try await ctx.clickRow(d, w, asking["r"])
+      let rowSwitched = await ctx.poll(timeout: 3, interval: 0.01) { ctx.isDisplayed(d, w, asking["r"]) }
+      ctx.expect(rowSwitched, "the row click goes to its page with the question up")
+      ctx.expect(!asked() && app.modals.current == nil, "the question of the page left is gone (row click)")
+      ctx.expectEqual(d.e2eCurrentWorkspaceID(), asking.ws, "still on the page's workspace (row click)")
+
+      // The sidebar hidden (focus mode): it's still laid out, over the page's left part, but nothing goes through the
+      // backdrop there: a click on that part of the page answers the question, as before.
+      try await ctx.clickRow(d, w, asking["q"])
+      try await ctx.waitUntil("the asking page shows again (focus mode)", timeout: 5) { ctx.isDisplayed(d, w, asking["q"]) }
       app.setFocusMode(true)
       ctx.onCleanup { if app.focus.focusMode { app.setFocusMode(false) } }
       await ctx.sleep(1.0)
