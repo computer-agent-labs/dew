@@ -379,10 +379,10 @@ final class AppState {
   /// for. Switches less than 100 ms apart (a held j, a burst of clicks) are debounced as before: the pages passed on the
   /// way aren't shown, so they aren't loaded either.
   ///
-  /// `nextTurn` applies first thing in the run-loop pass that follows the input (`applyBeforeCommit`): before the
-  /// window's layout and its Core Animation commit, so the new page is in the same frame as the sidebar's highlight.
-  /// It waited for that commit before (a main-actor task runs once the pass has committed and the
-  /// main queue is served), and the page came a frame later. `DEW_PAGE_SWITCH_NEXT_TURN=1` brings that back.
+  /// `nextTurn` applies early in the run-loop pass that follows the input (`applyBeforeCommit`): before the window's
+  /// layout and its Core Animation commit, so the new page is in the same frame as the sidebar's highlight.
+  /// A main-actor task did it before, which waited for that commit when the key-up or mouse-up was
+  /// queued right behind the input, and the page came a frame later. `DEW_PAGE_SWITCH_NEXT_TURN=1` brings it back.
   func refreshDisplayedTabs(immediately: Bool = false, nextTurn: Bool = false, engineAfterCommit: Bool = false) {
     noteActiveTabChange()
     // A swipe chain holds the panes: nothing is shown, created or focused until it settles (`releasePresentation`).
@@ -464,27 +464,24 @@ final class AppState {
   /// lane.
   static let pageSwitchNextTurn = ProcessInfo.processInfo.environment["DEW_PAGE_SWITCH_NEXT_TURN"] == "1" || switchSyncSameTurn
 
-  /// Run-loop order of `applyBeforeCommit`'s observer: ahead of the window's layout and Core Animation's commit
-  /// (2,000,000), on the same activities.
-  static let pageSwitchApplyOrder: CFIndex = 0
-
-  /// Runs a next-turn refresh at the start of the next `beforeWaiting` / `exit` of the main run loop. Asked from an input
-  /// (an event handled outside the run loop) that is this pass's: the pages are shown, attached and synced with the
-  /// engine before the window lays out and commits, in one frame with the rest of the input's changes. Asked from inside
-  /// a run-loop callout (a SwiftUI update), the observer is added too late for that pass: the loop is woken, and it runs
-  /// first thing in the next one (as the task did). The refresh is dropped if another was asked for or a cancel came
-  /// since (`nextTurnRefreshPending`, the generation).
+  /// Runs a next-turn refresh in the main run loop's next block slot (`RunLoop.perform`, common modes): early in the next
+  /// pass, before its `beforeWaiting` / `exit` observers (SwiftUI's update, the window's layout, Core Animation's commit
+  /// at 2,000,000). An input handled outside the run loop is that pass's, even when its key-up or mouse-up is queued
+  /// right behind it (the loop then exits and commits at once, before the main queue is served: a task waited a frame).
+  /// So the pages are shown, attached and synced with the engine in one frame with the rest of the input's changes.
+  /// Asked from inside a run-loop callout (a SwiftUI update), it runs in the next pass (the loop is woken), as the task
+  /// did. The refresh is dropped if another was asked for or a cancel came since (`nextTurnRefreshPending`, the
+  /// generation). An observer at order 0 ran too late: SwiftUI's own update had run in that pass, so the page was
+  /// attached a pass later (E2E probe, 16 Nov).
   private func applyBeforeCommit(generation: Int, _ apply: @escaping @MainActor () -> Void) {
     SwitchCost.count("refresh.inPass")
-    let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
-    let observer = CFRunLoopObserverCreateWithHandler(nil, activities, false, Self.pageSwitchApplyOrder) { [weak self] _, _ in
+    RunLoop.main.perform(inModes: [.common]) { [weak self] in
       MainActor.assumeIsolated {
         guard let self, self.nextTurnRefreshPending, self.nextTurnRefreshGeneration == generation else { return }
         self.nextTurnRefreshPending = false
         apply()
       }
     }
-    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
     CFRunLoopWakeUp(CFRunLoopGetMain())
   }
 

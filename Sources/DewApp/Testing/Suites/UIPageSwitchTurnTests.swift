@@ -2,11 +2,12 @@ import AppKit
 import DewCore
 
 /// A page switched to (j / k, a row click) is shown in the input's own run-loop pass.
-/// The refresh it asks for (`refreshDisplayedTabs(nextTurn:)`) runs first thing in that pass (`applyBeforeCommit`), so
-/// the page is attached, shown and synced with the engine before the window lays out and commits: one frame with the
-/// sidebar's highlight. `DEW_PAGE_SWITCH_NEXT_TURN=1` (or a switch earlier on the lane's ladder) brings back the
-/// main-actor task, which runs after that commit: the page comes a pass later. Each arm checks its own order, so a run
-/// of both shows the difference.
+/// The refresh it asks for (`refreshDisplayedTabs(nextTurn:)`) runs in the main run loop's next block slot
+/// (`applyBeforeCommit`), so the page is attached, shown and synced with the engine before the window lays out and
+/// commits: one frame with the sidebar's highlight. Inputs are posted two ways: held (the up comes ~50 ms later, as a
+/// person's) and back to back (the up queued behind the down, as a timing tool posts them). With the old main-actor
+/// task (`DEW_PAGE_SWITCH_NEXT_TURN=1`, or a switch earlier on the lane's ladder), a back-to-back input's pass commits
+/// before the task runs: the page comes a pass later. Each arm checks its own order.
 extension UISuites {
   func addPageSwitchTurnTests(_ s: E2ESuite) {
     // Clicks reach an inactive app: this one runs in the background too.
@@ -22,19 +23,37 @@ extension UISuites {
         _ = try await ctx.readyBrowser(d, w, id)
       }
       logArm(ctx)
-      var passes: [Double] = []
-      for (round, (from, to)) in [(ids[2], ids[0]), (ids[0], ids[1]), (ids[1], ids[2]), (ids[2], ids[0])].enumerated() {
-        try await ctx.waitUntil("round \(round + 1): on the page to switch from", timeout: 5) { ctx.isDisplayed(d, w, from) }
-        await ctx.sleep(0.4)   // past the 0.1 s burst rule and the focus pass
-        let recorder = PassRecorder(app: app, window: w, runtime: app.runtime)
-        recorder.start()
-        try await ctx.clickRow(d, w, to)
-        try await ctx.waitUntil("round \(round + 1): the clicked page is shown", timeout: 3) { ctx.isDisplayed(d, w, to) }
-        await ctx.sleep(0.1)
-        recorder.stop()
-        passes.append(Double(try checkPasses(ctx, recorder, from: from, label: "round \(round + 1) (click)")))
+      let rounds = [(ids[2], ids[0]), (ids[0], ids[1]), (ids[1], ids[2]), (ids[2], ids[0])]
+      for backToBack in [false, true] {
+        let kind = backToBack ? "back-to-back click" : "click"
+        var passes: [Double] = []
+        for (round, (from, to)) in rounds.enumerated() {
+          let label = "round \(round + 1) (\(kind))"
+          try await ctx.waitUntil("\(label): on the page to switch from", timeout: 5) { ctx.isDisplayed(d, w, from) }
+          await ctx.sleep(0.4)   // past the 0.1 s burst rule and the focus pass
+          let recorder = PassRecorder(app: app, window: w, runtime: app.runtime)
+          if backToBack {
+            let f = try ctx.unwrap(await ctx.rowFrame(d, to), "row frame")
+            let p = NSPoint(x: f.minX + min(70, f.width / 3), y: f.midY)
+            await E2EInput.move(to: p, in: w)
+            await ctx.sleep(0.1)
+            recorder.start()
+            defer { recorder.stop() }
+            if let e = E2EInput.mouseEvent(.leftMouseDown, at: p, in: w) { E2EInput.dispatch(e, via: .post) }
+            if let e = E2EInput.mouseEvent(.leftMouseUp, at: p, in: w, pressure: 0) { E2EInput.dispatch(e, via: .post) }
+            try await ctx.waitUntil("\(label): the clicked page is shown", timeout: 3) { ctx.isDisplayed(d, w, to) }
+            await ctx.sleep(0.1)
+          } else {
+            recorder.start()
+            defer { recorder.stop() }
+            try await ctx.clickRow(d, w, to)
+            try await ctx.waitUntil("\(label): the clicked page is shown", timeout: 3) { ctx.isDisplayed(d, w, to) }
+            await ctx.sleep(0.1)
+          }
+          passes.append(Double(try checkPasses(ctx, recorder, from: from, label: label, oldOrderWaits: backToBack)))
+        }
+        ctx.metric("page_switch_turn.\(backToBack ? "click_b2b" : "click")_passes", samples: passes, unit: "passes")
       }
-      ctx.metric("page_switch_turn.click_passes", samples: passes, unit: "passes")
     }
 
     // Keys need the app in front.
@@ -56,28 +75,41 @@ extension UISuites {
       try await ctx.clickRow(d, w, walk[0])
       try await ctx.waitUntil("on the first page", timeout: 5) { ctx.isDisplayed(d, w, walk[0]) }
 
-      var passes: [Double] = [], toPage: [Double] = []
-      for (round, key) in ["j", "j", "k", "k", "j"].enumerated() {
-        try await ctx.env.ensureForeground(w)
-        let from = try ctx.unwrap(d.e2eActiveTabID(), "page shown")
-        let i = try ctx.unwrap(walk.firstIndex(of: from), "the page shown is in the list")
-        let to = walk[key == "j" ? i + 1 : i - 1]
-        await ctx.sleep(0.4)   // past the 0.1 s burst rule and the focus pass
-        let recorder = PassRecorder(app: app, window: w, runtime: app.runtime)
-        recorder.start()
-        let posted = ProcessInfo.processInfo.systemUptime
-        await E2EInput.press(Character(key), in: w)
-        try await ctx.waitUntil("round \(round + 1): \(key) shows the \(key == "j" ? "next" : "previous") page", timeout: 3) {
-          ctx.isDisplayed(d, w, to)
+      for backToBack in [true, false] {
+        let kind = backToBack ? "back to back" : "held"
+        var passes: [Double] = [], toPage: [Double] = []
+        for (round, key) in ["j", "j", "k", "k", "j", "k"].enumerated() {
+          try await ctx.env.ensureForeground(w)
+          let from = try ctx.unwrap(d.e2eActiveTabID(), "page shown")
+          let i = try ctx.unwrap(walk.firstIndex(of: from), "the page shown is in the list")
+          let to = walk[key == "j" ? i + 1 : i - 1]
+          let label = "round \(round + 1) (\(key), \(kind))"
+          await ctx.sleep(0.4)   // past the 0.1 s burst rule and the focus pass
+          let recorder = PassRecorder(app: app, window: w, runtime: app.runtime)
+          recorder.start()
+          defer { recorder.stop() }
+          let posted = ProcessInfo.processInfo.systemUptime
+          if backToBack {
+            let k = try ctx.unwrap(E2EInput.Key.character(Character(key)), "key")
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+              if let e = E2EInput.keyEvent(type, key: k, modifiers: [], in: w) { E2EInput.dispatch(e, via: .post) }
+            }
+          } else {
+            await E2EInput.press(Character(key), in: w)
+          }
+          try await ctx.waitUntil("\(label): it shows the \(key == "j" ? "next" : "previous") page", timeout: 3) {
+            ctx.isDisplayed(d, w, to)
+          }
+          await ctx.sleep(0.1)
+          recorder.stop()
+          passes.append(Double(try checkPasses(ctx, recorder, from: from, label: label, oldOrderWaits: backToBack)))
+          if let shown = recorder.firstShownAfterCommit { toPage.append((shown - posted) * 1000) }
         }
-        await ctx.sleep(0.1)
-        recorder.stop()
-        passes.append(Double(try checkPasses(ctx, recorder, from: from, label: "round \(round + 1) (\(key))")))
-        if let shown = recorder.firstShownAfterCommit { toPage.append((shown - posted) * 1000) }
+        let tag = backToBack ? "key_b2b" : "key"
+        ctx.metric("page_switch_turn.\(tag)_passes", samples: passes, unit: "passes")
+        // In-app diagnostic only (posted → the commit carrying the page), never a score.
+        ctx.metric("page_switch_turn.\(tag)_to_page_commit_ms", samples: toPage)
       }
-      ctx.metric("page_switch_turn.key_passes", samples: passes, unit: "passes")
-      // In-app diagnostic only (posted → the commit carrying the page), never a score.
-      ctx.metric("page_switch_turn.key_to_page_commit_ms", samples: toPage)
 
       // A quick j j (under 0.1 s apart, a held j): the last page shows, the one passed on the way is never attached.
       let from = try ctx.unwrap(d.e2eActiveTabID(), "page shown")
@@ -92,11 +124,11 @@ extension UISuites {
         MainActor.assumeIsolated { if passedBrowser.view.window === w { passedAttached.value = true } }
       }!
       CFRunLoopAddObserver(CFRunLoopGetMain(), watch, .commonModes)
+      defer { CFRunLoopObserverInvalidate(watch) }
       E2EInput.pressNow(.character("j")!, in: w)
       E2EInput.pressNow(.character("j")!, in: w)
       try await ctx.waitUntil("j j shows the page two below", timeout: 3) { ctx.isDisplayed(d, w, last) }
       await ctx.sleep(0.2)
-      CFRunLoopObserverInvalidate(watch)
       ctx.expect(!passedAttached.value, "the page passed on the way was never attached")
     }
   }
@@ -110,9 +142,11 @@ extension UISuites {
 
 /// Checks the passes `recorder` saw: the input's first pass is the first whose model shows another page than `from`.
 /// New order: by that pass's commit, the page is the main pane's, attached, not hidden and visible to the engine. Old
-/// order (`DEW_PAGE_SWITCH_NEXT_TURN=1`): it isn't attached by that commit, and is by a later one. Returns the number of
+/// order (`DEW_PAGE_SWITCH_NEXT_TURN=1`), for a back-to-back input (`oldOrderWaits`): it isn't attached by that commit,
+/// and is by a later one. Returns the number of
 /// passes from the input's first to the one whose commit carries the page (1 = the input's own).
-@MainActor private func checkPasses(_ ctx: E2EContext, _ recorder: PassRecorder, from: String, label: String) throws -> Int {
+@MainActor private func checkPasses(_ ctx: E2EContext, _ recorder: PassRecorder, from: String, label: String,
+                                     oldOrderWaits: Bool) throws -> Int {
   let after = recorder.samples.filter(\.afterCommit)
   let first = try ctx.unwrap(after.firstIndex { $0.model != nil && $0.model != from }, "\(label): a pass with the switch")
   let target = after[first].model
@@ -121,6 +155,8 @@ extension UISuites {
   let s = after[first]
   ctx.log("\(label): the input's pass: displayed \(s.displayed == target), attached \(s.attached), engine \(s.engine); page in pass \(count)")
   if AppState.pageSwitchNextTurn {
+    // A held input's pass usually waits for the main queue, which runs the task in time: only logged.
+    guard oldOrderWaits else { return count }
     ctx.expect(!s.shown, "\(label): old order: the page isn't in the input's own commit (it waits a pass)")
     ctx.expect(count >= 2, "\(label): old order: a later commit carries the page", "\(count)")
   } else {
