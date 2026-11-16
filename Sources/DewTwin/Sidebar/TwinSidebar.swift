@@ -767,20 +767,27 @@ final class TwinPinnedNewWorkspaceButton: NSView {
   private var registeredFrame: CGRect?
   private var dropFramePending = false
   private var observation: TwinObservation?
+  /// `SidebarUIState.dropFramesLive` as last seen, and a drag that can use the frame just started: it's written once,
+  /// moved or not.
+  private var framesLive = false
+  private var writeOnce = false
 
   /// What the tile shows, read in the observation: the palette's colours, `isHighlighted` (a dragged page
-  /// over the "+"), `app.sidebar.isDragging`, and the sidebar showing (`.pulsing(pulse && sidebarShown)`).
+  /// over the "+"), `app.sidebar.isDragging`, and the sidebar showing (`.pulsing(pulse && sidebarShown)`); and whether
+  /// its drop frame follows (`dropFramesLive`).
   private struct Shown: Equatable {
     var colors = NewWorkspaceTile.Colors()
     var highlighted = false
     var sidebarDragging = false
     var sidebarVisible = false
+    var framesLive = false
     init() {}
     @MainActor init(_ app: AppState) {
       colors = NewWorkspaceTile.Colors(app.palette)
       highlighted = app.sidebar.tabDrag?.hoveredTarget == .newWorkspaceButton
       sidebarDragging = app.sidebar.isDragging
       sidebarVisible = app.layout.sidebarVisible
+      framesLive = app.sidebar.dropFramesLive
     }
   }
 
@@ -791,10 +798,16 @@ final class TwinPinnedNewWorkspaceButton: NSView {
     addSubview(tile)
     tile.action = { [weak app] in app?.actions.createWorkspace(title: "", icon: "", editTitle: true) }
     tile.onFirstHover = { [weak self] event in self?.makeTip(event) }
+    // E2E: the "+" as it is now, outside a drag too (today's `.e2eFrame("sidebar.newWorkspaceButton.pinned")`, read by
+    // `AppState.e2eDropFrames`).
+    E2EViewFramesTwin.tag(tile, "sidebar.newWorkspaceButton.pinned")
     observation = TwinObservation(value: { [weak self] in self.map { Shown($0.app) } ?? Shown() }, changed: { [weak self] _ in
       guard let self else { return }
-      self.show(Shown(self.app))
-      // The sidebar sliding in or away moves it: its frame again once it's been placed.
+      let shown = Shown(self.app)
+      self.show(shown)
+      if shown.framesLive, !self.framesLive { self.writeOnce = true }
+      self.framesLive = shown.framesLive
+      // The sidebar sliding in or away moves it: its frame again once it's been placed (during a drag).
       self.reportDropFrameSoon()
     })
     show(Shown(app))
@@ -835,17 +848,25 @@ final class TwinPinnedNewWorkspaceButton: NSView {
   }
 
   /// The geometry reader's `onAppear` / `onChange`, on the next turn (never inside a layout: `dropFrames` is app state):
-  /// the tile's frame (the padding's, inset by 3) in the window's top-left coordinates, written only when it moved.
+  /// the tile's frame (the padding's, inset by 3) in the window's top-left coordinates. Written as it appears; after
+  /// that only while `SidebarUIState.dropFramesLive` (a drag, or `DEW_DROP_FRAMES_ALWAYS=1`) when it moved, and once as
+  /// the drag starts (as the column's: `SidebarDropFrameClosures.runs`).
   func reportDropFrameSoon() {
     guard !dropFramePending else { return }
     dropFramePending = true
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
       self.dropFramePending = false
-      guard let window = self.window, let content = window.contentView else { return }
+      let live = self.app.sidebar.dropFramesLive
+      let once = self.writeOnce && live
+      self.writeOnce = false
+      let appeared = self.registeredFrame != nil
+      guard live || !appeared, let window = self.window, let content = window.contentView else { return }
       let r = self.tile.convert(self.tile.bounds, to: nil)
       let frame = CGRect(x: r.minX, y: content.bounds.height - r.maxY, width: r.width, height: r.height)
-      guard frame != self.registeredFrame || self.app.sidebar.dropFrames.newWorkspaceButtonOwner != self.owner else { return }
+      guard !appeared || once || frame != self.registeredFrame
+              || self.app.sidebar.dropFrames.newWorkspaceButtonOwner != self.owner else { return }
+      if appeared { SidebarDropFrameClosures.runs &+= 1 }
       self.registeredFrame = frame
       self.app.sidebar.dropFrames.registerNewWorkspaceButton(frame, pinned: true, owner: self.owner)
     }
