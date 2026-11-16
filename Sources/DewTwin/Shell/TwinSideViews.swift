@@ -123,6 +123,9 @@ final class TwinSideViews: NSView {
       self.pendingRelease = nil
       self.release()
     }
+    // The after-commit observer runs on the run loop's next pass: wake it, or with nothing else to do the release would
+    // wait for the next event.
+    CFRunLoopWakeUp(CFRunLoopGetMain())
   }
 
   /// Takes the current view out; a held kept sheet is put back as a new one starts (`CheatSheetModel.reset()`).
