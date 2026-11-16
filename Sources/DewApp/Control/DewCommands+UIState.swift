@@ -230,7 +230,7 @@ extension DewCommands {
       for tab in app.windowVisibleTabs {
         guard let browser = app.runtime.browser(for: tab), view === browser.view || view.isDescendant(of: browser.view) else { continue }
         return DewUIState.Focus(kind: "page", area: tab.id == app.secondaryTabID ? "secondary" : "primary",
-                                editable: tab.liveState.isEditableFocused)
+                                editable: browser.state.isEditableFocused)
       }
     }
     let kind = responder === window ? "none" : "other"
