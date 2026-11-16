@@ -15,3 +15,9 @@ extension UISuites {
     ctx.expect(rootLayouts >= 1, "the dim still fades in the window's root host (\(name))", "\(rootLayouts) root layouts")
   }
 }
+
+// Today's side of `RootAnimationScope.parts`' frames: SwiftUI writes a moving view's frame on every frame of the motion,
+// so its frame now is where it's shown.
+extension RootAnimationScope {
+  static func shown(_ frame: NSRect, of view: NSView) -> NSRect { frame }
+}

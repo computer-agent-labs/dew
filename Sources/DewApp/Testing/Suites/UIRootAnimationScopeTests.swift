@@ -93,14 +93,19 @@ extension UISuites {
   /// (inside its card), the side page's container while it shows, and the main page's title on the top bar's URL row.
   static func parts(_ rig: ShellPerf.Rig) -> [Part] {
     let app = rig.app, w = rig.w, main = rig.main, side = rig.side, mainID = rig.mainID
+    // Each frame as shown on this turn (`shown`, +SwiftUI / +Twin): today's SwiftUI writes the views' frames on every
+    // frame of a motion; the twin's motions run in Core Animation, whose views take their end frames at once.
     func container(_ tab: BrowserTab) -> NSRect? {
       guard let page = app.runtime.browser(for: tab)?.view, page.window === w, let box = page.superview else { return nil }
-      return box.convert(box.bounds, to: nil)
+      return shown(box.convert(box.bounds, to: nil), of: box)
+    }
+    func tagged(_ id: String, pastLeftEdge: Bool = false) -> NSRect? {
+      E2EViewFrames.tagged(id, in: w, pastLeftEdge: pastLeftEdge).map { shown($0.frame, of: $0.view) }
     }
     return [
       Part(name: "card", frame: { container(main) }),
-      Part(name: "sidebar", frame: { E2EViewFrames.frame("sidebar", in: w, pastLeftEdge: true) }),
-      Part(name: "top_bar", frame: { E2EViewFrames.frame("topbar.title.\(mainID)", in: w) }),
+      Part(name: "sidebar", frame: { tagged("sidebar", pastLeftEdge: true) }),
+      Part(name: "top_bar", frame: { tagged("topbar.title.\(mainID)") }),
       Part(name: "side_card", frame: { container(side) }),
     ]
   }

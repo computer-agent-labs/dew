@@ -23,3 +23,23 @@ extension UISuites {
     }
   }
 }
+
+// The twin's side of `RootAnimationScope.parts`' frames (today's is UIRootAnimationScopeTests+SwiftUI.swift): the shell's
+// motions run in Core Animation (`TwinLayerMotion`), so a view's frame is its end frame from the motion's first turn and
+// what's on screen is its layers' presentation. The frame as shown: the view's layer (or the nearest one above it)
+// through the presentation tree to the root's, across (the parts' x edges and width, all the test reads; y stays the
+// frame's).
+extension RootAnimationScope {
+  static func shown(_ frame: NSRect, of view: NSView) -> NSRect {
+    var holder: NSView? = view
+    while let v = holder, v.layer == nil { holder = v.superview }
+    guard let layer = holder?.layer, let root = view.window?.contentView?.layer,
+          let shownLayer = layer.presentation(), let shownRoot = root.presentation() else { return frame }
+    let model = layer.convert(layer.bounds, to: root)
+    let now = shownLayer.convert(shownLayer.bounds, to: shownRoot)
+    guard model.width > 0 else { return frame }
+    let scale = now.width / model.width
+    return NSRect(x: frame.minX + (now.minX - model.minX) + (frame.minX - model.minX) * (scale - 1), y: frame.minY,
+                  width: frame.width * scale, height: frame.height)
+  }
+}
