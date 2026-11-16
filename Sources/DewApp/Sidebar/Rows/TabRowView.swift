@@ -823,19 +823,40 @@ private struct PillButtonStyle: ButtonStyle {
   }
 }
 
-/// The page row's button: its label, triggered by a tap, as the `ButtonStyle`'s click was. The controls inside the label
-/// (✓, lock, mute, the caret, the select box) and its page drag (10 pt, `TabDragSourceModifier`) take their own presses
-/// first: the tap is the label's own gesture, under theirs, not a simultaneous one. A click into an inactive window
-/// counts too, as it did (and so for the controls inside, which are buttons that took it already). No press state,
-/// pressable gesture or focus ring of SwiftUI's button behaviour, which a `ButtonStyle` brings and the row never showed
-/// (`TabRowView.pillButton`).
+/// The page row's button: its label, triggered on the mouse up of a press that never moved 10 pt, as the `ButtonStyle`'s
+/// click was (a click that moves a few points still counts; past 10 pt it's the label's page drag,
+/// `TabDragSourceModifier`, and stays no click even if it comes back). It's the label's own gesture, not a simultaneous
+/// one, so the controls inside the label (✓, lock, mute, the caret, the select box) take their own presses. A click
+/// into an inactive window counts too, as it did. No press state, pressable gesture or focus ring of SwiftUI's button
+/// behaviour, which a `ButtonStyle` brings and the row never showed (`TabRowView.pillButton`).
 private struct PillTapButtonStyle: PrimitiveButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     let _ = TabRowView.pillStylesDrawn?[false, default: 0] += 1
-    return configuration.label
-      .onTapGesture { configuration.trigger() }
+    return PillClick(configuration: configuration).dewButtonPointer()
+  }
+}
+
+/// `PillTapButtonStyle`'s press: one drag gesture from the mouse down, triggering on its mouse up unless it went 10 pt.
+private struct PillClick: View {
+  let configuration: PrimitiveButtonStyleConfiguration
+  /// This press went 10 pt from where it started (it stays no click, even back where it started).
+  @State private var wentFar = false
+
+  var body: some View {
+    configuration.label
+      .gesture(DragGesture(minimumDistance: 0)
+        .onChanged { value in
+          let distance = hypot(value.translation.width, value.translation.height)
+          // A press starts at no distance (its mouse down): one cut short by the page drag's session sent no end.
+          if distance == 0, wentFar { wentFar = false }
+          if !wentFar, distance >= 10 { wentFar = true }
+        }
+        .onEnded { value in
+          let far = wentFar || hypot(value.translation.width, value.translation.height) >= 10
+          wentFar = false
+          if !far { configuration.trigger() }
+        })
       .allowsWindowActivationEvents(true)
-      .dewButtonPointer()
   }
 }
 
