@@ -664,19 +664,6 @@ extension NSWindow {
 /// The window's root SwiftUI host; counts its layout passes for the perf harness (`SidebarCellCounters`).
 final class RootHostingView<Content: View>: NSHostingView<Content> {
 
-  /// What a click at `point` reaches, also when asked of the root directly: the layers beside it in the frame view (the
-  /// command modals, the toasts: `LayerBesideRoot`) first, top one first, as when they were drawn in it. Chromium asks
-  /// the content view for every mouse event a page gets, and drops the event when the hit isn't that page (a page
-  /// under the command bar's backdrop got its hover otherwise). The window's own hit test asks the layers first anyway.
-  override func hitTest(_ point: NSPoint) -> NSView? {
-    if let siblings = superview?.subviews, let own = siblings.firstIndex(of: self) {
-      for layer in siblings[(own + 1)...].reversed() where layer is LayerBesideRoot {
-        if let hit = layer.hitTest(point) { return hit }
-      }
-    }
-    return super.hitTest(point)
-  }
-
   override func layout() {
     let t0 = CACurrentMediaTime()
     super.layout()

@@ -100,9 +100,3 @@ final class CommandLayerHostingView: NSHostingView<CommandLayerRoot> {
     receivesEvents() ? super.hitTest(point) : nil
   }
 }
-
-/// A layer the window's controller puts beside the root hosting view in the frame view; the root's hit test answers
-/// with it where it takes the point (`RootHostingView.hitTest`).
-protocol LayerBesideRoot: NSView {}
-extension CommandLayerHostingView: LayerBesideRoot {}
-extension ToastHostingView: LayerBesideRoot {}

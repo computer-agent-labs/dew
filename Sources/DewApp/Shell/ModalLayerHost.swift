@@ -148,7 +148,3 @@ final class ModalLayerHostingView: NSHostingView<ModalLayerRoot> {
     return nil
   }
 }
-
-/// The root's hit test answers with the modal layer where it takes the point (`RootHostingView.hitTest`): Chromium asks
-/// the content view for every mouse event a page gets, and dropped a click into the Peek's page as one for the page under it.
-extension ModalLayerHostingView: LayerBesideRoot {}
