@@ -18,6 +18,11 @@ public final class BrowserActions {
   /// Recently closed ("limbo") pages that can still be undone, most recent first (command bar "Recent Pages").
   @ObservationIgnored public private(set) var recentlyClosed: [BrowserTab] = []
   public static let recentlyClosedLimit = 50
+  /// The undo steps Reopen closed page (⇧⌘T) looks for: a page (or a folder with its pages) marked as done, and a
+  /// Peek closed (`TabRuntime`), which is a page the person just closed too.
+  public static let markedAsDoneTitle = "Marked as done"
+  public static let peekClosedTitle = "Peek closed"
+  public static let closedPageTitles: Set<String> = [markedAsDoneTitle, peekClosedTitle]
   /// The previous change was voluntary (user navigated) → successor after removal is next/previous;
   /// otherwise last-accessed. (Was the static `Workspace.voluntaryChange`.)
   @ObservationIgnored public var voluntaryChange = true
@@ -616,7 +621,7 @@ public final class BrowserActions {
       self.noteReopened([tab] + children.filter { !$0.liveState.pendingDeletion })
       self.goToTab(tab)
     }
-    fx.registerUndo(title: "Marked as done", stack: stackUndo, undo: undo, cleanup: nil)
+    fx.registerUndo(title: Self.markedAsDoneTitle, stack: stackUndo, undo: undo, cleanup: nil)
     if userInitiated {
       fx.present(toast: .init(title: "Marked as done", icon: "checkmark", sentiment: .positive, primary: primary, showsUndo: true))
     }

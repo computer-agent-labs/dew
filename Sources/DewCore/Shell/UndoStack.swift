@@ -87,6 +87,24 @@ public final class UndoStack {
     return title
   }
 
+  /// Undoes the most recent action `matches` picks, wherever it is in the stack, and the steps stacked under it (its
+  /// batch: a selection marked as done comes back whole). The actions pushed since stay, to be undone as before.
+  /// Returns its title, `nil` when none matches.
+  @discardableResult
+  public func undoLast(where matches: (Action) -> Bool) -> String? {
+    guard var index = actions.lastIndex(where: matches) else { return nil }
+    changeCount += 1
+    var action = actions.remove(at: index)
+    let title = action.title
+    action.undo()
+    while action.stackUndo, index > 0 {
+      index -= 1
+      action = actions.remove(at: index)
+      action.undo()
+    }
+    return title
+  }
+
   /// Drops matching actions without running their undo or cleanup,
   /// e.g. an "Archive workspace" action after the workspace was unarchived manually.
   public func removeAll(where shouldRemove: (Action) -> Bool) {

@@ -433,7 +433,8 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertEqual(content.buttons.map(\.title), ["Stick to Dew shortcuts", "Allow Traditional Shortcuts"])
     content.buttons[1].action()
     XCTAssertEqual(env.shortcuts.mappingMode, .traditional)
-    XCTAssertEqual(env.shortcuts.shortcuts(for: .undoLastAction).count, 3)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .undoLastAction).count, 2)
+    XCTAssertEqual(env.shortcuts.shortcuts(for: .reopenClosedPage), [Shortcut("t", [.command, .shift])])
   }
 
   /// More windows on one session (2026-10-23): ⌥⌘N / ⇧⌘W, rows in the command bar; ⌘N stays New Workspace.

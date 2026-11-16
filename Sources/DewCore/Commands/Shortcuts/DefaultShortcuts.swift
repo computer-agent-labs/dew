@@ -112,7 +112,9 @@ public enum DefaultShortcuts {
     .init(shortcut: Shortcut("n", [.command, .shift]), command: .createPrivateWorkspace, mappedCommand: nil, prompt: "Incognito?", availableInModernMapping: true),
     .init(shortcut: Shortcut("t", .command), command: .newPage, mappedCommand: nil, prompt: "New page?", availableInModernMapping: true),
     .init(shortcut: Shortcut("w", .command), command: .doneActivePage, mappedCommand: nil, prompt: "Done with this page?", availableInModernMapping: true),
-    .init(shortcut: Shortcut("t", [.command, .shift]), command: .undoLastAction, mappedCommand: nil, prompt: "Reopen last closed page?", availableInModernMapping: false),
+    // ⇧⌘T reopens the page closed last, not Undo (which takes back whatever was done last). Modern's way for it is
+    // Undo (z).
+    .init(shortcut: Shortcut("t", [.command, .shift]), command: .reopenClosedPage, mappedCommand: .undoLastAction, prompt: "Reopen last closed page?", availableInModernMapping: false),
     .init(shortcut: Shortcut("l", .command), command: .editActivePageLink, mappedCommand: nil, prompt: "Edit URL?", availableInModernMapping: true),
     .init(shortcut: Shortcut(.tab, .control), command: .recentPageNext, mappedCommand: .recentPageNext, prompt: "Recent pages?", availableInModernMapping: true),
     .init(shortcut: Shortcut("]", [.command, .shift]), command: .nextPageInActive, mappedCommand: .nextPage, prompt: "Next tab?", availableInModernMapping: false),
@@ -277,7 +279,7 @@ public enum DefaultShortcuts {
     .init(shortcut: Shortcut("n", .command), command: .createWorkspace, priority: .reserved),
     .init(shortcut: Shortcut("n", [.command, .shift]), command: .createPrivateWorkspace, priority: .reserved),
     .init(shortcut: Shortcut("w", .command), command: .doneActivePage, priority: .reserved),
-    .init(shortcut: Shortcut("t", [.command, .shift]), command: .undoLastAction, priority: .reserved),
+    .init(shortcut: Shortcut("t", [.command, .shift]), command: .reopenClosedPage, priority: .reserved),
     .init(shortcut: Shortcut(.tab, .control), command: .recentPageNext, priority: .reserved),
     .init(shortcut: Shortcut("]", [.command, .shift]), command: .nextPageInActive, priority: .reserved),
     .init(shortcut: Shortcut(.rightArrow, [.command, .option]), command: .nextPageInActive, priority: .reserved),

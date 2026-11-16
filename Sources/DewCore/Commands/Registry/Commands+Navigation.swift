@@ -392,6 +392,14 @@ extension Commands {
         CommandRow(title: "Undo last action", icon: .symbol("arrow.uturn.backward"), category: .navigation, priority: .high)
       }) { inv in inv.context.undo() },
 
+      // ⇧⌘T (Traditional) was Undo: after a page was marked as done and another moved, it took the move back
+      // and the page stayed closed. It reopens the page closed last (2026-11-16);
+      // Undo (⌘Z / z) still takes back the last action of any kind.
+      CommandDefinition(.reopenClosedPage, row: { _ in
+        CommandRow(title: "Reopen closed page", icon: .symbol("arrow.uturn.backward.square"), category: .navigation,
+                   keywords: "reopen last closed tab restore", priority: .medium)
+      }) { inv in inv.context.reopenClosedPage() },
+
       CommandDefinition(.selectMainPage, row: { env in
         CommandRow(title: "Multi-select pages", icon: .symbol("checklist"), disabled: env.context.primaryTabID == nil, category: .navigation,
                    keywords: "select tabs batch", priority: .medium)

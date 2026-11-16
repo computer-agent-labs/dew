@@ -333,6 +333,7 @@ public final class PreviewCommandContext: CommandContext {
   /// Counts the closes and moves that would register an Undo; `stackFlags` is what each was passed.
   public private(set) var undoChangeCount = 0
   public private(set) var stackFlags: [Bool] = []
+  public func reopenClosedPage() { record("reopenClosedPage") }
   public func showToast(_ toast: ToastRequest) { toasts.append(toast); record("toast:\(toast.title)") }
   public func terminateApp() { terminated = true; record("terminateApp") }
 

@@ -686,6 +686,12 @@ final class AppState {
     }
   }
 
+  func reopenClosedPage() {
+    if let title = undoStack.undoLast(where: { BrowserActions.closedPageTitles.contains($0.title) }) {
+      for app in allWindows { app.toasts.dismiss(id: "undo.\(title)") }
+    }
+  }
+
   // MARK: Convenience used by views
 
   func open(_ url: URL, in tab: BrowserTab) { runtime.navigate(tab, to: url) }

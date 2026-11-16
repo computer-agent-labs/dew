@@ -209,6 +209,9 @@ public protocol CommandContext: AnyObject {
   /// Goes up with every undoable action registered and every undo (`UndoStack.changeCount`). A batch passes `stackUndo`
   /// only once this moved since it began, so its first step that registers one starts the batch.
   var undoChangeCount: Int { get }
+  /// The page marked as done last comes back (its step of the undo stack, wherever it is, with its batch); what was
+  /// done since stays done. Nothing when no closed page is left to undo.
+  func reopenClosedPage()
   func showToast(_ toast: ToastRequest)
   /// `showToast` once the current event is handled: for a toast that comes with a shell motion (focus mode), so its
   /// post doesn't lay out the window a second time inside the motion's first frame (shell-perf).
