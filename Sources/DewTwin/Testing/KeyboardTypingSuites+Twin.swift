@@ -7,6 +7,10 @@ import DewCore
 // the sidebar's rows left for a later commit. Before, the key's handler laid out only the bar, and the page came a
 // commit later (two screen updates ~100-160 ms apart, where today's app has one).
 //
+// The bar counts as laid out when it was at the commit, or when the first key typed after ⌘T reached its field (keys
+// queued behind ⌘T are all handled before that commit, and each marks the bar for its own layout: the typing's next
+// update, not the opening's; `TwinCommandBarCommits`). A bar left unlaid by anything else still fails.
+//
 // The New Page is the window's own: New Page's backdrop in a regular window, the incognito New Page (no backdrop, no
 // wallpaper) in an incognito one, so the check holds in whichever workspace the test runs.
 extension CommandTrackSuites {

@@ -369,17 +369,32 @@ final class TwinRootView: NSView {
     guard panesBehind || mainCard.awaitsPage || sideCard.awaitsPage else { return false }
     Self.catchingUp = true
     defer { Self.catchingUp = false }
-    // Timed for the commit lines and the E2E first-commit record only (`TwinCommandBarCommits.records`).
-    let t0 = TwinCommandBarCommits.records ? CACurrentMediaTime() : 0
-    if panesBehind { app.settleTwinPanes() }
+    // Timed, step by step, for the commit lines and the E2E first-commit record only (`TwinCommandBarCommits.records`).
+    // Every step is work the pass's end used to do after the bar's first commit (the updates, the row pass, the
+    // root's layout): moved ahead of the commit, not added. The steps say which of it costs what.
+    let timed = TwinCommandBarCommits.records
+    let t0 = timed ? CACurrentMediaTime() : 0
+    var mark = t0
+    var parts: [String] = []
+    func lap(_ name: String) {
+      guard timed else { return }
+      let now = CACurrentMediaTime()
+      parts.append("\(name) \(String(format: "%.1f", (now - mark) * 1000))")
+      mark = now
+    }
+    if panesBehind { app.settleTwinPanes(); lap("settle") }
     let cycle = TwinUpdateCycle.shared
     cycle.flush()
+    lap("updates")
     sidebar.flushPendingRows()
+    lap("rows")
     layoutSubtreeIfNeeded()
+    lap("layout")
     cycle.flush()
     // What that flush marked (a reader of a value the layout wrote again): laid out now too; nothing when it's clean.
     layoutSubtreeIfNeeded()
-    if TwinCommandBarCommits.records { TwinCommandBarCommits.caughtUp(ms: (CACurrentMediaTime() - t0) * 1000) }
+    lap("again")
+    if timed { TwinCommandBarCommits.caughtUp(ms: (CACurrentMediaTime() - t0) * 1000, parts: parts.joined(separator: ", ")) }
     return true
   }
 

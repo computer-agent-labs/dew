@@ -15,13 +15,24 @@ import QuartzCore
 ///   (`KeyboardTypingSuites`' ⌘T rounds check it, `commandBarFirstCommit(session:)`).
 /// - With `DEW_TWIN_COUNTS=1`: for 400 ms after the opening, one stderr line per commit (the run loop's `beforeWaiting`
 ///   or `exit`, right after CA's own observer):
-///   `twin.cmdbar.commit +<ms since the key> act=<bw|exit> bar=<shown 0/1> barLaidOut=<0/1> page=<live|old>
+///   `twin.cmdbar.commit +<ms since the key> act=<bw|exit> bar=<shown 0/1> barLaidOut=<0/1> typed=<-|0|1> page=<live|old>
 ///   newPage=<0/1> incognitoNewPage=<0/1> rootNeedsLayout=<0/1> rowsPending=<0/1> needsDisplay=<0/1> wallpaper=<0/1> queue=<n>
-///   wallMs=<since the last line> cpuMs=<main thread CPU since the last line> caughtUp=<ms|->`.
+///   wallMs=<since the last line> cpuMs=<main thread CPU since the last line> caughtUp=<ms|-> parts=<the catch-up's steps, ms>`.
+///   `typed`: a key was typed into the bar before this commit (`-`: none), and whether the bar was laid out when the
+///   first one came (1).
 ///   A bar-only commit followed by a page commit (`page=old` or `rootNeedsLayout=1`, then `page=live` with a large
 ///   `wallMs`) is cause A; both in the first, then a commit with `wallpaper` changed and `queue>0`, cause B.
 ///
 /// The key is the opening's event when one is being handled (⌘T's key-down), else the moment it opened (a click).
+///
+/// Keys typed after ⌘T can all be handled before that first commit: events already queued behind ⌘T (a fast typist,
+/// the E2E's queued rounds) are taken from the queue one after another with no run-loop pass between them, and the pass
+/// that finally exits commits at its `exit`, before AppKit's layout pass (which runs at `beforeWaiting`). Each letter
+/// changes the bar's text and results and marks it for layout, so that commit holds the bar as the opening laid it out,
+/// with the letters' layout still to come: the typing's own next update, not a second one for the opening. The record
+/// tells the two apart: whether the bar was still laid out when the first letter reached its field
+/// (`laidOutBeforeTyping`, `barTyped`). The opening is whole when the bar was laid out at the commit, or was when the
+/// typing started; anything else that leaves it unlaid (a deferred update of the opening's own) still fails.
 @MainActor
 enum TwinCommandBarCommits {
   struct FirstCommit {
@@ -42,9 +53,14 @@ enum TwinCommandBarCommits {
     let rowsPending: Bool
     /// The key's handler brought the whole window up to date (`TwinRootView.catchUpForCommandBar`), and in how long.
     let caughtUpMs: Double?
+    /// The catch-up's steps and what each took (`TwinRootView.catchUpForCommandBar`), for the summary.
+    let caughtUpParts: String?
+    /// A key reached the bar's field before this commit, and whether the bar was laid out then (nil: none typed).
+    let laidOutBeforeTyping: Bool?
 
-    /// The bar and the page it opened with went out together, with no pass of the window left behind.
-    var isWhole: Bool { bar && barLaidOut && pageLive && !rootNeedsLayout && !rowsPending }
+    /// The bar and the page it opened with went out together, with no pass of the window left behind. The bar's own
+    /// layout may be pending only from keys typed into it after it was laid out (see the type's comment).
+    var isWhole: Bool { bar && (barLaidOut || laidOutBeforeTyping == true) && pageLive && !rootNeedsLayout && !rowsPending }
 
     /// The New Page this window shows went out with it: the backdrop in a regular window, the incognito New Page (and no
     /// backdrop) in an incognito one.
@@ -54,6 +70,8 @@ enum TwinCommandBarCommits {
       "+\(Int(ms.rounded())) ms act=\(activity) bar=\(bar) barLaidOut=\(barLaidOut) pageLive=\(pageLive) newPage=\(newPage)"
         + " incognitoNewPage=\(incognitoNewPage) incognito=\(incognito)"
         + " rootNeedsLayout=\(rootNeedsLayout) rowsPending=\(rowsPending) caughtUp=\(caughtUpMs.map { String(format: "%.1f ms", $0) } ?? "no")"
+        + " typedBeforeCommit=\(laidOutBeforeTyping.map { $0 ? "after the bar was laid out" : "before the bar was laid out" } ?? "no")"
+        + (caughtUpParts.map { " (\($0))" } ?? "")
     }
   }
 
@@ -68,6 +86,9 @@ enum TwinCommandBarCommits {
   private static weak var layer: TwinModalLayer?
   private static var keyTime: TimeInterval = 0
   private static var caughtUpMs: Double?
+  private static var caughtUpParts: String?
+  /// Whether the bar was laid out when the first key reached its field, before the first commit (nil: none yet).
+  private static var laidOutBeforeTyping: Bool?
   private static var observer: CFRunLoopObserver?
   private static var logs = false
   private static var lastWall: TimeInterval = 0
@@ -83,6 +104,8 @@ enum TwinCommandBarCommits {
     self.session = session
     self.layer = layer
     caughtUpMs = nil
+    caughtUpParts = nil
+    laidOutBeforeTyping = nil
     logs = TwinCounts.isOn
     lastWall = keyTime
     lastCPU = mainThreadCPU()
@@ -96,9 +119,18 @@ enum TwinCommandBarCommits {
   }
 
   /// The key's handler brought the window up to date for the opening (`TwinRootView.catchUpForCommandBar`).
-  static func caughtUp(ms: Double) {
+  static func caughtUp(ms: Double, parts: String) {
     guard session != nil else { return }
     caughtUpMs = ms
+    caughtUpParts = parts
+  }
+
+  /// A key is about to change the command bar's text (`TwinNavigableField.controlTextDidChange`, the bar's field only).
+  /// The first one before the opening's first commit notes whether the bar was laid out then: what that key and the ones
+  /// after it mark for layout is the typing's own update. Nothing while not recording (`session` is nil then).
+  static func barTyped() {
+    guard let session, laidOutBeforeTyping == nil, firstCommit?.session != session, let layer else { return }
+    laidOutBeforeTyping = layer.commandBarCommitState.barLaidOut
   }
 
   /// The calling thread's CPU time, ns: the main thread's (main actor only, from `opened` and the commit observer).
@@ -128,18 +160,19 @@ enum TwinCommandBarCommits {
       firstCommit = FirstCommit(session: session, ms: ms, activity: act, bar: bar, barLaidOut: barLaidOut, pageLive: shell.pageLive,
                                 newPage: shell.newPage, incognitoNewPage: shell.incognitoNewPage, incognito: shell.incognito,
                                 rootNeedsLayout: shell.rootNeedsLayout, rowsPending: shell.rowsPending,
-                                caughtUpMs: caughtUpMs)
+                                caughtUpMs: caughtUpMs, caughtUpParts: caughtUpParts, laidOutBeforeTyping: laidOutBeforeTyping)
     }
     guard logs else { return stop() }
     let cpu = mainThreadCPU()
     let flag = { (on: Bool) in on ? "1" : "0" }
     let line = "twin.cmdbar.commit +\(String(format: "%.1f", ms))ms act=\(act) bar=\(flag(bar)) barLaidOut=\(flag(barLaidOut))"
+      + " typed=\(laidOutBeforeTyping.map(flag) ?? "-")"
       + " page=\(shell.pageLive ? "live" : "old") newPage=\(flag(shell.newPage)) incognitoNewPage=\(flag(shell.incognitoNewPage))"
       + " rootNeedsLayout=\(flag(shell.rootNeedsLayout))"
       + " rowsPending=\(flag(shell.rowsPending)) needsDisplay=\(flag(layer.window?.viewsNeedDisplay == true))"
       + " wallpaper=\(flag(root.app.palette.showsWallpaper)) queue=\(TwinUpdateCycle.shared.pendingCount)"
       + " wallMs=\(String(format: "%.1f", (now - lastWall) * 1000)) cpuMs=\(String(format: "%.1f", Double(cpu &- lastCPU) / 1_000_000))"
-      + " caughtUp=\(caughtUpMs.map { String(format: "%.1f", $0) } ?? "-")\n"
+      + " caughtUp=\(caughtUpMs.map { String(format: "%.1f", $0) } ?? "-") parts=\(caughtUpParts?.replacingOccurrences(of: " ", with: "") ?? "-")\n"
     FileHandle.standardError.write(line.data(using: .utf8)!)
     lastWall = now
     lastCPU = cpu

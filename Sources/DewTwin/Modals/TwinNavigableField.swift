@@ -225,6 +225,8 @@ final class TwinNavigableField: NSObject, NSTextFieldDelegate {
   }
 
   func controlTextDidChange(_ obj: Notification) {
+    // ⌘T's first-commit record: whether the bar was laid out when the typing started (a no-op unless it's recording).
+    if CommandBarFieldRegistry.field === field { TwinCommandBarCommits.barTyped() }
     textUpdated()
     if CommandBarFieldRegistry.field === field { CommandBarFieldRegistry.fieldDidEdit?(field.commandBarSession) }
   }
