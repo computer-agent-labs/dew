@@ -40,6 +40,9 @@ public final class AppFocusState {
   /// Current effective shortcut mode (the shortcut pipeline resolves preference + focus + first responder).
   /// `nil` means unknown: override mode then never reveals the sidebar.
   @ObservationIgnored public var shortcutModeProvider: (@MainActor () -> ShortcutMode)?
+  /// Whether the override key, just pressed, is what gives Dew the keys (`CommandEnvironment.overrideGivesDewTheKeys`):
+  /// only then does it reveal the sidebar. `nil`: when `shortcutModeProvider` says Dew is preferred.
+  @ObservationIgnored public var overrideGivesKeysProvider: (@MainActor () -> Bool)?
   @ObservationIgnored public var overrideRevealDelay: Duration
   @ObservationIgnored private var pendingOverrideReveal: ScheduledWork?
 
@@ -139,7 +142,7 @@ public final class AppFocusState {
       pendingOverrideReveal = nil
 
       if overrideMode {
-        guard shortcutModeProvider?() == .preferDew else { return }
+        guard overrideGivesKeysProvider?() ?? (shortcutModeProvider?() == .preferDew) else { return }
         pendingOverrideReveal = scheduler.schedule(after: overrideRevealDelay) { [weak self] in
           guard let self else { return }
           pendingOverrideReveal = nil

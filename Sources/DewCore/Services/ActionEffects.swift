@@ -110,6 +110,11 @@ public protocol ActionEffects: AnyObject {
   var isSplitScreenOpen: Bool { get }
   /// Show the side panel's home (no side page).
   func showSideHome()
+  /// What the window's right panel shows now: whether it's out, and its view (the split screen, Dew Agent, Downloads…).
+  /// `nil` without a window. A Side New Page keeps it as it takes the panel, to put it back if it leaves unused.
+  var rightPanelShown: RightPanelShown? { get }
+  /// Puts the right panel back as `shown` says (`rightPanelShown`).
+  func restoreRightPanel(_ shown: RightPanelShown)
   /// The tab became the active page of its pane in the current workspace.
   func didActivate(_ tab: BrowserTab)
   /// The current workspace changed.
@@ -135,11 +140,20 @@ public extension ActionEffects {
   func setSplitScreen(open: Bool) {}
   var isSplitScreenOpen: Bool { false }
   func showSideHome() {}
+  var rightPanelShown: RightPanelShown? { nil }
+  func restoreRightPanel(_ shown: RightPanelShown) {}
   func didActivate(_ tab: BrowserTab) {}
   func didSwitchWorkspace(from: Workspace?, to: Workspace) {}
   func openMiniWindows(for tabs: [BrowserTab]) {}
   func openCommandBarForNewPage(inSide: Bool) {}
   func reopenInWorkspaceProfile(_ tabs: [BrowserTab]) -> Bool { false }
+}
+
+/// What a window's right panel shows (`ActionEffects.rightPanelShown`).
+public struct RightPanelShown: Equatable, Sendable {
+  public var showing: Bool
+  public var view: SideViewType
+  public init(showing: Bool, view: SideViewType) { self.showing = showing; self.view = view }
 }
 
 /// No-op effects (tests / headless).
@@ -174,8 +188,18 @@ public final class RecordingEffects: ActionEffects {
   public func unload(_ tab: BrowserTab) { unloaded.append(tab) }
   public func workspaceProfileDidChange(_ workspace: Workspace) { profileChanges.append(workspace) }
   public func deleteProfileData(_ profile: ProfileKind) { deletedProfileData.append(profile) }
-  public func setSplitScreen(open: Bool) { splitScreenOpen = open }
+  public func setSplitScreen(open: Bool) {
+    splitScreenOpen = open
+    if open { panel = RightPanelShown(showing: true, view: .sideWebView) } else { panel?.showing = false }
+  }
   public var isSplitScreenOpen: Bool { splitScreenOpen == true }
+  /// The right panel as the app would have it: set by the test, moved by `setSplitScreen` and `restoreRightPanel`.
+  public var panel: RightPanelShown?
+  public var rightPanelShown: RightPanelShown? { panel }
+  public func restoreRightPanel(_ shown: RightPanelShown) {
+    panel = shown
+    splitScreenOpen = shown.showing && shown.view == .sideWebView
+  }
   public func didActivate(_ tab: BrowserTab) { activated.append(tab) }
   public func openMiniWindows(for tabs: [BrowserTab]) { miniWindowRequests.append(tabs) }
   public func openCommandBarForNewPage(inSide: Bool) { newPageCommandBarRequests.append(inSide) }
