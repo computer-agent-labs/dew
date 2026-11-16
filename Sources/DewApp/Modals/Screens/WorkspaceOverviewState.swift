@@ -62,6 +62,8 @@ final class WorkspaceOverviewState {
     /// pointer crossing the strip re-evaluates two cards, not every card (each read the pointer's card before).
     var raised = false
     var pointed = false
+    /// Hidden while the opening's fan slides its shape to the card's place (`WorkspaceOverviewFan`).
+    var fanned = false
   }
   @ObservationIgnored private var drawFlags: [UUID: DrawFlag] = [:]
   /// This window's workspace as the sheet opened.
@@ -77,6 +79,7 @@ final class WorkspaceOverviewState {
     let pointed = _dragging == nil ? _hoveredCard : nil
     flag.raised = id == ((pointed ?? _highlight) ?? openedOn)
     flag.pointed = id == pointed
+    flag.fanned = _fanning && fanCards.contains(id)
     drawFlags[id] = flag
     return flag
   }
@@ -90,6 +93,54 @@ final class WorkspaceOverviewState {
       if flag.raised != (id == raised) { flag.raised = id == raised }
       if flag.pointed != (id == pointed) { flag.pointed = id == pointed }
     }
+  }
+
+  /// The opening's fan runs (`WorkspaceOverviewFan`): the cards in `fanCards` stay hidden under their shapes until it
+  /// ends.
+  private(set) var fanning = false
+  @ObservationIgnored private var fanCards: Set<UUID> = []
+  @ObservationIgnored private var fanMonitor: Any?
+  /// When the fan ended, for the speed test.
+  @ObservationIgnored private(set) var fanEnded: TimeInterval?
+
+  /// The sheet opens with the fan for `cards`: its first frame hides them under their shapes. Only this state's own
+  /// fields: SwiftUI makes a state each time the sheet's view is made again (any change its parent reads, a scroll
+  /// included) and keeps the first, so what runs or listens starts with the sheet's first frame (`armFan`). Started here,
+  /// each one made and dropped mid-scroll listened for 350 ms and laid the sheet out again for every scroll event: two
+  /// thirds of the main thread while the strip scrolled (wso-speed profile, 2026-11-16).
+  private func prepareFan(_ cards: Set<UUID>) {
+    guard !cards.isEmpty else { return }
+    fanCards = cards
+    fanning = true
+  }
+
+  /// The sheet is up with its fan: any key, click or scroll ends it at once (and is then handled as usual), and it ends
+  /// by `latestEnd` whatever its slide did.
+  private func armFan() {
+    guard fanning, fanMonitor == nil else { return }
+    // Pointer action: none — ends the opening's slide, then the click, key or scroll goes on as usual
+    fanMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) {
+      [weak self] event in
+      // The real cards show and are laid out before the event goes on, so it lands on them (a hidden view takes none).
+      MainActor.assumeIsolated {
+        guard let self, self.fanning else { return }
+        self.endFan()
+        self.app.commandSystem?.modalHostingView?.layoutSubtreeIfNeeded()
+      }
+      return event
+    }
+    // However its slide goes (a window the render server doesn't animate: off screen, a hidden desktop), it ends by then.
+    DispatchQueue.main.asyncAfter(deadline: .now() + WorkspaceOverviewFan.latestEnd) { [weak self] in self?.endFan() }
+  }
+
+  /// The slide ended or was cut short: the real cards show, in one commit with the shapes going.
+  func endFan() {
+    if let fanMonitor { NSEvent.removeMonitor(fanMonitor) }
+    fanMonitor = nil
+    guard fanning else { return }
+    fanning = false
+    fanEnded = ProcessInfo.processInfo.systemUptime
+    for id in fanCards { drawFlags[id]?.fanned = false }
   }
 
   /// The cards the strip shows, in its order (a search hides some), and how it's laid out.
@@ -151,11 +202,12 @@ final class WorkspaceOverviewState {
     return cardFrames.filter { $0.value.maxX > strip.minX + 1 && $0.value.minX < strip.maxX - 1 }.map(\.key)
   }
 
-  init(app: AppState, modals: ModalCenter) {
+  init(app: AppState, modals: ModalCenter, fan: Set<UUID> = []) {
     self.app = app
     self.modals = modals
     restingPointer = NSEvent.mouseLocation
     openedOn = app.currentWorkspace?.id
+    prepareFan(fan)
     // This window's card draws its pages in the sheet's first frame.
     if let openedOn { drawFlag(openedOn).on = true }
   }
@@ -169,6 +221,7 @@ final class WorkspaceOverviewState {
     stripOrder = order
     self.stripWidth = stripWidth
     stripOffset = offset
+    armFan()
     updateDemand()
     mainWindow = app.commandSystem?.modalHostingView?.window as? MainWindow
     mainWindow?.sheetHoldsDragRegions = true
@@ -272,6 +325,7 @@ final class WorkspaceOverviewState {
   /// The sheet went: nothing more is drawn for it.
   func endDrawing() {
     drawing = false
+    endFan()
     if let drawObserver { CFRunLoopObserverInvalidate(drawObserver) }
     drawObserver = nil
     framePacer?.cancel()

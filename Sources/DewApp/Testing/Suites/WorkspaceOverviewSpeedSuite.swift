@@ -133,6 +133,8 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
         @MainActor func showsRows(_ id: UUID, _ state: WorkspaceOverviewState) -> Bool {
           // A card that keeps its pages back (or has none) shows its placeholder: drawn when its rows would be.
           let keptBack = privateCards.contains(id) && app.currentWorkspace?.isPrivate != true
+          // Hidden under the opening fan's shapes: not shown yet.
+          if state.drawFlag(id).fanned { return false }
           guard let tag = firstRow[id], !keptBack else { return state.rowsShown.contains(id) }
           // Its first row's view is in the window, laid out: the card has its rows. (Not the row's visible part: a card
           // a point into the strip doesn't show its rows' inset yet, and read as empty for a frame or two with its rows
@@ -168,7 +170,12 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
           try await closeSheet()
         }
 
-        // MARK: Open
+        // MARK: Open, with the opening fan off and on (`WorkspaceOverviewFan`; on by default)
+        let savedFan = UserDefaults.standard.object(forKey: WorkspaceOverviewFan.defaultsKey)
+        defer { UserDefaults.standard.set(savedFan, forKey: WorkspaceOverviewFan.defaultsKey) }
+        for fan in [false, true] {
+        UserDefaults.standard.set(fan, forKey: WorkspaceOverviewFan.defaultsKey)
+        let variant = fan ? ".fan" : ""
         for (name, workspace) in positions {
           await go(to: workspace)
           // Where its card settles, from an opening ahead of the rounds.
@@ -188,7 +195,7 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
           try await closeSheet()
           // Its name and first rows: there from the first frame once the sheet opens on it.
           let region = NSRect(x: card.minX + 10, y: card.maxY - min(150, card.height - 10), width: card.width - 20, height: min(140, card.height - 20))
-          var onScreen: [Double] = [], filled: [Double] = [], passCounts: [Double] = [], builds: [Double] = []
+          var onScreen: [Double] = [], filled: [Double] = [], passCounts: [Double] = [], builds: [Double] = [], fanEnds: [Double] = []
           for round in 0..<Self.rounds {
             await parkPointer()
             await ctx.sleep(0.3)
@@ -219,13 +226,16 @@ final class WorkspaceOverviewSpeedSuites: E2ESuiteProvider {
             } else {
               failed.append("open \(name) round \(round): no capture matched the settled card (\(samples.count) captures)")
             }
-            if let value = ms(t0, allFilled) { filled.append(value) } else { failed.append("open \(name) round \(round): cards in view never all showed their pages") }
+            if let value = ms(t0, allFilled) { filled.append(value) } else { failed.append("open \(name)\(variant) round \(round): cards in view never all showed their pages") }
+            if fan, let end = WorkspaceOverviewState.shown?.fanEnded, let value = ms(t0, end) { fanEnds.append(value) }
             try await closeSheet()
           }
-          ctx.metric("wso.open.\(name).on_screen", samples: onScreen)
-          ctx.metric("wso.open.\(name).all_in_view_filled", samples: filled)
-          ctx.metric("wso.open.\(name).passes_to_on_screen", samples: passCounts, unit: "count")
-          ctx.metric("wso.open.\(name).cards_built", samples: builds, unit: "count")
+          ctx.metric("wso.open.\(name)\(variant).on_screen", samples: onScreen)
+          ctx.metric("wso.open.\(name)\(variant).all_in_view_filled", samples: filled)
+          ctx.metric("wso.open.\(name)\(variant).passes_to_on_screen", samples: passCounts, unit: "count")
+          ctx.metric("wso.open.\(name)\(variant).cards_built", samples: builds, unit: "count")
+          if fan { ctx.metric("wso.open.\(name).fan_end", samples: fanEnds) }
+        }
         }
 
         // MARK: Close (fresh, and after → walked the strip to its far end)
