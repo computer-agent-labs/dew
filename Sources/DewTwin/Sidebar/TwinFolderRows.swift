@@ -914,12 +914,15 @@ extension TwinFolderRow: NSTextFieldDelegate {
     needsLayout = true
   }
 
-  /// A click away keeps what was typed, as Return does.
+  /// A click away keeps what was typed, as Return does: once the keys have really gone (`TwinRenameFocus.endUnlessRefocused`).
   func controlTextDidEndEditing(_ notification: Notification) {
     guard app.sidebar.renamingFolderItemID == folder.id, !droppingField,
-          (notification.object as AnyObject?) === renameField else { return }
-    app.actions.renameFolder(folder, as: renameText)
-    app.sidebar.renamingFolderItemID = nil
+          let field = notification.object as? NSTextField, field === renameField else { return }
+    TwinRenameFocus.endUnlessRefocused(field) { [weak self] in
+      guard let self else { return }
+      self.app.actions.renameFolder(self.folder, as: self.renameText)
+      if self.app.sidebar.renamingFolderItemID == self.folder.id { self.app.sidebar.renamingFolderItemID = nil }
+    }
   }
 
   func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
