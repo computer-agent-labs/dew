@@ -1987,144 +1987,128 @@ final class QuitSuites: E2ESuiteProvider {
 }
 
 
-/// What `quit-stress` leaves under way at ⌘Q, and the check that it still is, right before the quit.
+/// What `quit-stress` leaves under way at ⌘Q, and the check that it still is, right before the quit. Each part is set up
+/// on its own: one that fails is a failed check, and the quit still comes with the rest under way.
 @MainActor
-private struct QuitStress {
+private final class QuitStress {
   let ctx: E2EContext
-  let d: any E2EShellDriving
-  let app: AppState
-  let video: BrowserTab
-  let loading: any BrowserHandle
-  let download: Int
-  let devToolsWindows: [NSWindow]
-  let docked: Bool
+  private var video: BrowserTab?
+  private var loading: (any BrowserHandle)?
+  private var download: Int?
+  private var devToolsWindow: NSWindow?
+  private var docked = false
+  private weak var app: AppState?
+
+  private init(_ ctx: E2EContext) { self.ctx = ctx }
 
   static func start(_ ctx: E2EContext) async throws -> QuitStress {
+    let s = QuitStress(ctx)
     let (d, w) = try await ctx.shell()
     let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    s.app = app
     let t = try await ctx.workspace(d, "Quit stress", tree: [("tools1", []), ("tools2", []), ("video", []), ("download", []), ("loading", [])],
                                     urls: [try ctx.fixture("/tab", ["n": "1"]), try ctx.fixture("/tab", ["n": "2"]),
                                            try ctx.fixture("/media/video.html"), try ctx.fixture("/downloads/"),
                                            try ctx.fixture("/tab", ["n": "5"])])
-    // DevTools on two pages: the first in a window of its own, the second docked.
-    let before = Set(NSApp.windows.map(ObjectIdentifier.init))
-    var sides: [String] = []
-    for (id, side) in [(t["tools1"], "undocked"), (t["tools2"], "right")] {
-      try await ctx.clickRow(d, w, id)
-      let b = try await ctx.readyBrowser(d, w, id)
-      sides.append(try await openDevTools(ctx, app, b, side: side))
-    }
-    let devToolsWindows = NSApp.windows.filter { !before.contains(ObjectIdentifier($0)) && $0.isVisible }
-    ctx.log("DevTools: \(sides.joined(separator: ", ")); \(devToolsWindows.count) window(s) of their own")
-    // "undocked", "undocked (Chromium offers no docking)", a dock side, or "unknown: …".
-    ctx.expect(sides.first?.hasPrefix("undocked") == true, "the first page's DevTools is in a window of its own", sides.first)
-    let docked = sides.last.map { !$0.hasPrefix("undocked") && !$0.hasPrefix("unknown") } ?? false
-    ctx.expect(docked, "the second page's DevTools is docked", sides.last)
-    ctx.metric("quit_stress.devtools_docked", docked ? 1 : 0, unit: "count")
-
-    // A video in Picture in Picture.
-    try await ctx.clickRow(d, w, t["video"])
-    let vb = try await ctx.readyBrowser(d, w, t["video"])
-    let video = try ctx.unwrap(UUID(uuidString: t["video"]).flatMap { app.library.tab(withID: $0) }, "the video's page")
-    try await ctx.waitForJS(vb, "document.getElementById('main').readyState >= 1", timeout: 10)
-    _ = try await ctx.js(vb, "document.getElementById('main').requestPictureInPicture().then(() => true)", userGesture: true)
-    try await ctx.waitUntil("the video is in Picture in Picture", timeout: 8) { video.liveState.isInPictureInPicture }
-
-    // A download in progress (100 MB at 64 KB/s), into a folder in the profile (the script deletes the throwaway profile).
-    let folder = app.services.dataDirectory.appending(path: "e2e-quit-stress-downloads", directoryHint: .isDirectory)
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    app.preferences.downloadsFolder = folder
-    try await ctx.clickRow(d, w, t["download"])
-    let db = try await ctx.readyBrowser(d, w, t["download"])
-    let known = Set(app.downloads.entries.map(\.id))
-    _ = try await ctx.js(db, """
-      (() => { const a = document.createElement('a');
-               a.href = '/download/slow?size=104857600&rate=65536&name=e2e-quit-stress.bin';
-               document.body.appendChild(a); a.click(); a.remove(); return true })()
-      """, userGesture: true)
-    var download: Int?
-    try await ctx.waitUntil("the download is under way", timeout: 10) {
-      download = app.downloads.entries.first { !known.contains($0.id) && $0.state == .inProgress }?.id
-      return download != nil
+    func part(_ what: String, _ body: () async throws -> Void) async {
+      do { try await body() } catch { ctx.expect(false, what, "\(error)") }
     }
 
-    // A page still loading: a body that streams for two minutes.
-    try await ctx.clickRow(d, w, t["loading"])
-    let lb = try await ctx.readyBrowser(d, w, t["loading"])
-    lb.load(try ctx.fixture("/slow-body", ["ms": "120000", "chunks": "240"]))
-    try await ctx.waitUntil("the page is loading", timeout: 10) { lb.state.isLoading && lb.state.url?.path == "/slow-body" }
+    // DevTools on two pages: the first in a window of its own; the second docked (DevTools' ⌘⇧D, "restore last dock
+    // position", where Chromium lets it dock: its window then leaves the screen).
+    await part("DevTools in a window of its own") {
+      try await ctx.clickRow(d, w, t["tools1"])
+      s.devToolsWindow = try await openDevTools(ctx, try await ctx.readyBrowser(d, w, t["tools1"]))
+    }
+    await part("DevTools docked") {
+      try await ctx.clickRow(d, w, t["tools2"])
+      let window = try await openDevTools(ctx, try await ctx.readyBrowser(d, w, t["tools2"]))
+      NSApp.activate()
+      window.makeKeyAndOrderFront(nil)
+      await ctx.sleep(1)   // its frontend loaded and focused
+      await E2EInput.press("d", modifiers: [.command, .shift], in: window)
+      s.docked = await ctx.poll(timeout: 5) { !window.isVisible }
+      ctx.expect(s.docked, "the second page's DevTools docks (its window leaves the screen)")
+      try await ctx.env.ensureForeground(w)
+    }
+    ctx.metric("quit_stress.devtools_docked", s.docked ? 1 : 0, unit: "count")
 
-    // The probe extension's service worker at work until after the quit: storage writes every 20 ms, a fetch that hangs.
-    try await ctx.clickRow(d, w, t["tools1"])
-    let pb = try await ctx.readyBrowser(d, w, t["tools1"])
-    _ = try await ctx.js(pb, "(window.postMessage({type: 'dewprobe-request', what: 'busy', ms: 120000}, '*'), true)")
-    let busy = try await ctx.waitForJS(pb, "JSON.parse(document.documentElement.getAttribute('data-dewprobe-busy') || 'null')", timeout: 15)
-    ctx.expectEqual(busy["busy"].bool, true, "the extension's service worker is at work")
+    await part("a video in Picture in Picture") {
+      try await ctx.clickRow(d, w, t["video"])
+      let vb = try await ctx.readyBrowser(d, w, t["video"])
+      let video = try ctx.unwrap(UUID(uuidString: t["video"]).flatMap { app.library.tab(withID: $0) }, "the video's page")
+      try await ctx.waitForJS(vb, "document.getElementById('main').readyState >= 1", timeout: 10)
+      _ = try await ctx.js(vb, "document.getElementById('main').requestPictureInPicture().then(() => true)", userGesture: true)
+      try await ctx.waitUntil("the video is in Picture in Picture", timeout: 8) { video.liveState.isInPictureInPicture }
+      s.video = video
+      try await ctx.env.ensureForeground(w)
+    }
 
-    return QuitStress(ctx: ctx, d: d, app: app, video: video, loading: lb, download: try ctx.unwrap(download, "the download"),
-                      devToolsWindows: devToolsWindows, docked: docked)
+    await part("a download in progress") {
+      // 100 MB at 64 KB/s, into a folder in the profile (the script deletes the throwaway profile).
+      let folder = app.services.dataDirectory.appending(path: "e2e-quit-stress-downloads", directoryHint: .isDirectory)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      app.preferences.downloadsFolder = folder
+      try await ctx.clickRow(d, w, t["download"])
+      let db = try await ctx.readyBrowser(d, w, t["download"])
+      let known = Set(app.downloads.entries.map(\.id))
+      _ = try await ctx.js(db, """
+        (() => { const a = document.createElement('a');
+                 a.href = '/download/slow?size=104857600&rate=65536&name=e2e-quit-stress.bin';
+                 document.body.appendChild(a); a.click(); a.remove(); return true })()
+        """, userGesture: true)
+      try await ctx.waitUntil("the download is under way", timeout: 10) {
+        s.download = app.downloads.entries.first { !known.contains($0.id) && $0.state == .inProgress }?.id
+        return s.download != nil
+      }
+    }
+
+    await part("a page still loading") {
+      // A body that streams for two minutes.
+      try await ctx.clickRow(d, w, t["loading"])
+      let lb = try await ctx.readyBrowser(d, w, t["loading"])
+      lb.load(try ctx.fixture("/slow-body", ["ms": "120000", "chunks": "240"]))
+      try await ctx.waitUntil("the page is loading", timeout: 10) { lb.state.isLoading && lb.state.url?.path == "/slow-body" }
+      s.loading = lb
+    }
+
+    await part("the extension's service worker at work") {
+      // Until after the quit: storage writes every 20 ms and a fetch that hangs.
+      try await ctx.clickRow(d, w, t["tools1"])
+      let pb = try await ctx.readyBrowser(d, w, t["tools1"])
+      _ = try await ctx.js(pb, "(window.postMessage({type: 'dewprobe-request', what: 'busy', ms: 120000}, '*'), true)")
+      let busy = try await ctx.waitForJS(pb, "JSON.parse(document.documentElement.getAttribute('data-dewprobe-busy') || 'null')", timeout: 15)
+      ctx.expectEqual(busy["busy"].bool, true, "the extension's service worker is at work")
+    }
+    return s
   }
 
-  /// Right before ⌘Q: all of it is still under way.
+  /// Right before ⌘Q: what was set up is still under way.
   func expectStillBusy() {
-    let downloading = app.downloads.entries.first { $0.id == download }?.state == .inProgress
-    let pip = video.liveState.isInPictureInPicture
-    let loadingNow = loading.state.isLoading
-    let windows = devToolsWindows.filter(\.isVisible).count
-    ctx.log("at ⌘Q: Picture in Picture \(pip), download in progress \(downloading), page loading \(loadingNow), DevTools windows \(windows), docked \(docked)")
+    let downloading = download.map { id in app?.downloads.entries.first { $0.id == id }?.state == .inProgress } ?? false
+    let pip = video?.liveState.isInPictureInPicture ?? false
+    let loadingNow = loading?.state.isLoading ?? false
+    let window = devToolsWindow?.isVisible ?? false
+    ctx.log("at ⌘Q: Picture in Picture \(pip), download in progress \(downloading), page loading \(loadingNow), DevTools window \(window), docked \(docked)")
     ctx.expect(pip, "the video is still in Picture in Picture at ⌘Q")
     ctx.expect(downloading, "the download is still in progress at ⌘Q")
     ctx.expect(loadingNow, "the page is still loading at ⌘Q")
-    ctx.expect(windows >= 1, "the DevTools window is still open at ⌘Q")
+    ctx.expect(window, "the first DevTools window is still open at ⌘Q")
   }
 
-  /// Opens DevTools for |b| and, through its own DockController (over the browser-level DevTools pipe), puts it |side|
-  /// ("undocked", or a side such as "right") when Chromium lets it dock. Returns where it is then, or "unknown: …".
-  private static func openDevTools(_ ctx: E2EContext, _ app: AppState, _ b: any BrowserHandle, side: String) async throws -> String {
-    func call(_ method: String, _ params: [String: Any], session: String? = nil) async -> [String: Any]? {
-      let json = String(decoding: (try? JSONSerialization.data(withJSONObject: params)) ?? Data("{}".utf8), as: UTF8.self)
-      let (result, error) = await DewEngineBootstrap.browserDevTools(app.engine, method: method, params: json, session: session)
-      if let error { ctx.log("\(method): \(error)") }
-      return result.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
-    }
-    func devToolsTargets() async -> [String] {
-      let infos = (await call("Target.getTargets", [:]))?["targetInfos"] as? [[String: Any]] ?? []
-      return infos.filter { ($0["url"] as? String)?.hasPrefix("devtools://devtools/") == true }.compactMap { $0["targetId"] as? String }
-    }
-    let known = Set(await devToolsTargets())
+  /// Opens DevTools for |b| (Dew's own way: in a window of its own) and returns that window.
+  private static func openDevTools(_ ctx: E2EContext, _ b: any BrowserHandle) async throws -> NSWindow {
+    let before = Set(NSApp.windows.map(ObjectIdentifier.init))
     b.showDevTools()
-    var target: String?
-    try await ctx.waitUntil("DevTools opens", timeout: 10, poll: 0.1) {
-      target = await devToolsTargets().first { !known.contains($0) }
-      return target != nil
+    var window: NSWindow?
+    try await ctx.waitUntil("a DevTools window opens", timeout: 10, poll: 0.1) {
+      window = NSApp.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 }
+      return window != nil
     }
-    guard let session = (await call("Target.attachToTarget", ["targetId": target!, "flatten": true]))?["sessionId"] as? String else {
-      return "unknown: no session"
-    }
-    let script = """
-      (async () => {
-        const L = await import('devtools://devtools/bundled/ui/legacy/legacy.js');
-        const d = L.DockController.DockController.instance();
-        if (d.canDock() && d.dockSide() !== \(ctx.jsString(side))) d.setDockSide(\(ctx.jsString(side)));
-        return JSON.stringify({canDock: d.canDock(), side: d.dockSide()});
-      })()
-      """
-    var last = "unknown: DevTools' frontend didn't answer"
-    for _ in 0..<40 {
-      let r = await call("Runtime.evaluate", ["expression": script, "awaitPromise": true, "returnByValue": true], session: session)
-      if let value = (r?["result"] as? [String: Any])?["value"] as? String,
-         let o = try? JSONSerialization.jsonObject(with: Data(value.utf8)) as? [String: Any], let now = o["side"] as? String {
-        last = (o["canDock"] as? Bool) == false ? "\(now) (Chromium offers no docking)" : now
-        if now == side || (o["canDock"] as? Bool) == false { break }
-      } else if let detail = r?["exceptionDetails"] as? [String: Any] {
-        last = "unknown: \((detail["exception"] as? [String: Any])?["description"] as? String ?? "exception")"
-      }
-      await ctx.sleep(0.25)
-    }
-    _ = await call("Target.detachFromTarget", ["sessionId": session])
-    return last
+    return try ctx.unwrap(window, "the DevTools window")
   }
 }
+
 
 // MARK: - Stress (runs after every other suite in `all`: it can leave the engine degraded)
 
