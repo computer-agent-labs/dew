@@ -963,6 +963,8 @@ final class UISuites: E2ESuiteProvider {
       addSidebarClassicSwitchTests(s)
       // MARK: Page rows take their pages' title, favicon and load once a frame (UISidebarRowUpdateTests.swift)
       addSidebarRowUpdateTests(s)
+      // MARK: A page row's pill is a tap button: same look, same clicks (UISidebarRowLookTests.swift)
+      addSidebarRowLookTests(s)
 
       // MARK: Empty workspace: New Page row + wallpaper from the first frames (UIEmptyWorkspaceTests.swift)
       addEmptyWorkspaceTests(s)

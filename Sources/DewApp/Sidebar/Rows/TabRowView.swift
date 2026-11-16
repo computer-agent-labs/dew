@@ -155,10 +155,7 @@ struct TabRowView: View {
             .frame(width: leftIconWidth)
             .padding(.leading, tabPadding)
         }
-        Button(action: click) {
-          label.tabDragSource(tab)
-        }
-        .buttonStyle(PillButtonStyle())
+        pillButton
         .offset(pressed ? Self.pressTravel : .zero)
         .simultaneousGesture(DragGesture(minimumDistance: 0).updating($mouseDown) { _, down, _ in down = true })
         .onChange(of: mouseDown) { _, down in press(down) }
@@ -226,6 +223,25 @@ struct TabRowView: View {
       app.sidebar.hover.setDonePreview(preview.on, for: tab)
     }
   }
+
+  /// The pill's button. Tapped, it runs `click`; VoiceOver's press too (it stays a `Button`). Its style triggers on a tap
+  /// and keeps no press state of its own (`PillTapButtonStyle`): the row draws its press itself (`pressed`), so
+  /// `ButtonStyle`'s press tracking was never seen, and it was about a quarter of each row's layout in a workspace
+  /// switch's frame. `DEW_ROW_LAYOUT_OLD=1` (or an earlier switch of the lane): the `ButtonStyle`, as before.
+  @ViewBuilder
+  private var pillButton: some View {
+    if Self.pillPressTracking {
+      Button(action: click) { label.tabDragSource(tab) }
+        .buttonStyle(PillButtonStyle())
+    } else {
+      Button(action: click) { label.tabDragSource(tab) }
+        .buttonStyle(PillTapButtonStyle())
+    }
+  }
+
+  /// The pill's button keeps `ButtonStyle`'s press tracking, as before (`pillButton`): `DEW_ROW_LAYOUT_OLD=1` or an
+  /// earlier switch of the lane. Tests set it to draw both in one run; rows given a cell after that take it.
+  static var pillPressTracking = SidebarDragFixes.rowLayoutOld
 
   private struct LongHover: Equatable { var tabID: UUID; var hovered: Bool }
   private struct DonePreview: Equatable { var tabID: UUID; var on: Bool }
@@ -795,9 +811,21 @@ struct MiniWindowButton: View {
   }
 }
 
-/// The page row's button: just its label (the row draws its own press, `TabRowView.pressed`).
+/// The page row's button: just its label (the row draws its own press, `TabRowView.pressed`). `DEW_ROW_LAYOUT_OLD=1`
+/// only (`TabRowView.pillButton`).
 private struct PillButtonStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View { configuration.label.dewButtonPointer() }
+}
+
+/// The page row's button: its label, triggered by a tap (mouse up on the row, the same as the `ButtonStyle`'s click; a
+/// drag of 10 pt is the label's page drag first). No press state, pressable gesture or focus ring of SwiftUI's button
+/// behaviour, which a `ButtonStyle` brings and the row never showed (`TabRowView.pillButton`).
+private struct PillTapButtonStyle: PrimitiveButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .onTapGesture { configuration.trigger() }
+      .dewButtonPointer()
+  }
 }
 
 // MARK: - The fields a page's loads change, as its row shows them
