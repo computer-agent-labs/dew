@@ -15,9 +15,9 @@ import ImageIO
 /// - an Aerial, including the macOS default (Golden Gate): the video's first frame, the still the desktop rests on when
 ///   it isn't moving (the wallpaper agent's own cached still of the video is that frame, pixel for pixel: checked
 ///   2026-11-16 against a screen capture of the bare desktop on a test Mac).
-/// Everything else (shuffle, several choices, a picture that follows the sun, an Aerial not downloaded, any other
-/// system-drawn wallpaper, a file it can't read) is `unreadable`, and that window falls back to live glass, which shows
-/// the real desktop: never a wrong picture.
+/// Everything else (shuffle, several choices, a picture that follows the sun, a look set in a shape it can't read, the
+/// light/dark Aerial pair, an Aerial not downloaded, any other system-drawn wallpaper, a file it can't read) is
+/// `unreadable`, and that window falls back to live glass, which shows the real desktop: never a wrong picture.
 public enum MaxGlassDesktop {
   public enum Source: Equatable, CustomStringConvertible, Sendable {
     /// One still picture, laid out as the desktop lays it out.
@@ -48,7 +48,8 @@ public enum MaxGlassDesktop {
     public var brief: String {
       switch self {
       case let .file(url): url.deletingPathExtension().lastPathComponent
-      case let .image(url, _, look): "\(url.deletingPathExtension().lastPathComponent), \(look)"
+      case let .image(url, _, look):
+        url.deletingPathExtension().lastPathComponent + (look == "as set" ? "" : ", \(look)")
       case let .aerial(_, name): "the \(name) Aerial"
       case let .swatch(url): url.deletingPathExtension().lastPathComponent
       case .colour: "a custom colour"
@@ -63,6 +64,60 @@ public enum MaxGlassDesktop {
       case .colour, .unreadable: nil
       }
     }
+
+    /// The desktop's picture placement (fill, fit, centre…) applies: a picture. An Aerial always fills the screen and a
+    /// colour covers it, whatever the placement says.
+    public var placed: Bool {
+      switch self {
+      case .file, .image: true
+      case .aerial, .swatch, .colour, .unreadable: false
+      }
+    }
+  }
+
+  /// How a picture is laid on the screen (System Settings › Wallpaper's fill, fit, stretch or centre): what a picture's
+  /// look depends on besides its file. Read from `NSWorkspace` for the Space showing; the fill colour counts only where
+  /// the picture may not cover the screen.
+  public struct Placement: Equatable, Sendable, CustomStringConvertible {
+    /// `NSImageScaling`'s raw value.
+    public let scaling: UInt
+    public let clips: Bool
+    /// The colour around the picture (sRGB red, green, blue, alpha), when some of the screen can show it.
+    public let surround: [Double]?
+
+    public init(scaling: UInt, clips: Bool, surround: [Double]?) {
+      self.scaling = scaling
+      self.clips = clips
+      let covers = scaling == NSImageScaling.scaleAxesIndependently.rawValue
+        || (scaling == NSImageScaling.scaleProportionallyUpOrDown.rawValue && clips)
+      self.surround = covers ? nil : surround ?? [0, 0, 0, 1]
+    }
+
+    /// Fill Screen: what macOS draws a picture with no options set (`$null`; on a test Mac, Mac Purple laid
+    /// out so matched the bare desktop, 0.33 of 255).
+    public static let fill = Placement(scaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue, clips: true, surround: nil)
+
+    @MainActor public init(_ options: [NSWorkspace.DesktopImageOptionKey: Any]) {
+      let rgb = (options[.fillColor] as? NSColor)?.usingColorSpace(.sRGB)
+      self.init(scaling: (options[.imageScaling] as? NSNumber)?.uintValue ?? NSImageScaling.scaleProportionallyUpOrDown.rawValue,
+                clips: (options[.allowClipping] as? NSNumber)?.boolValue ?? true,
+                surround: rgb.map { [Double($0.redComponent), Double($0.greenComponent), Double($0.blueComponent), Double($0.alphaComponent)] })
+    }
+
+    public var description: String {
+      "scaling=\(scaling) clips=\(clips)" + (surround.map { " around=" + $0.map { String(format: "%.4f", $0) }.joined(separator: ",") } ?? "")
+    }
+  }
+
+  /// A screen's desktop as read for one window: what it shows, how a picture is laid (nil: not known, for a Space not
+  /// showing whose placement wasn't seen), and which setting it came from (the proof line).
+  public struct Reading: Equatable, Sendable {
+    public let source: Source
+    public let placement: Placement?
+    public let setting: String
+    public init(source: Source, placement: Placement?, setting: String = "") {
+      self.source = source; self.placement = placement; self.setting = setting
+    }
   }
 
   /// Why a desktop can't be drawn, in words for the toast ("your desktop …").
@@ -70,6 +125,11 @@ public enum MaxGlassDesktop {
     if why == "shuffle" || why == "several choices" || why == "several pictures" {
       return "your desktop changes by itself (shuffle)"
     }
+    if why == "default" { return "your desktop is macOS's default, and Dew can't find its video" }
+    if why.hasPrefix("being drawn") { return "the new desktop picture is still being drawn" }
+    if why.hasPrefix("another Space") { return "Dew hasn't seen this Space's desktop yet" }
+    if why.hasPrefix("placement unknown") { return "Dew can't tell how this Space lays out its picture" }
+    if why.hasPrefix("picture look unreadable") { return "Dew can't tell which look of your desktop picture macOS shows" }
     if why.hasPrefix("unreadable file: aerial") { return "Dew couldn't read the Aerial's video" }
     if why.hasPrefix("unreadable file") { return "Dew couldn't read your desktop picture" }
     if why.hasPrefix("unreadable colour") || why.hasPrefix("colour") || why == "custom colour" {
@@ -77,8 +137,8 @@ public enum MaxGlassDesktop {
     }
     if why.hasPrefix("aerial follows light and dark") { return "your desktop is an Aerial that changes with light and dark" }
     if why.hasPrefix("aerial not downloaded") { return "your desktop is an Aerial macOS hasn't downloaded yet" }
-    if why.hasPrefix("aerial") || why.contains("aerials") || why == "default" {
-      return "your desktop is a moving Aerial that can't be drawn as a picture"
+    if why.hasPrefix("aerial") || why.contains("aerials") {
+      return "your desktop is an Aerial Dew can't find"
     }
     if why.hasPrefix("dynamic picture") && why.hasSuffix("follows the sun") { return "your desktop picture follows the sun" }
     if why.hasPrefix("dynamic picture") { return "your desktop picture changes by itself" }
@@ -163,27 +223,125 @@ public enum MaxGlassDesktop {
   /// The Mac's own appearance (the global `AppleInterfaceStyle`), whatever Dew's theme.
   public static var macIsDark: Bool { UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" }
 
-  /// The source for `screen` now, for the Space window `window` (a window number) is on; nil: the screen's current Space.
-  /// A window on another Space than the one showing keeps its own Space's desktop (it shows again as that Space
-  /// slides in, so it must already have that picture: no stale picture from the Space it was left on).
-  @MainActor public static func source(for screen: NSScreen, window: Int? = nil) -> Source {
+  /// Where a window is, read from WindowServer once per refresh (one call for the display's Spaces, one for the window's):
+  /// the display, the Space showing on it, the window's own Space, and the display's Spaces in order.
+  public struct Where: Equatable, Sendable {
+    public var display: String?
+    /// The Space showing on the display now.
+    public var current: String?
+    /// The window's own Space (the one showing when it's on several, on none, or SkyLight is missing).
+    public var space: String?
+    /// The display's Spaces, in Mission Control's order (the first, main Space's id is "", as the settings file keys it).
+    public var spaces: [String]
+    public init(display: String?, current: String?, space: String?, spaces: [String]) {
+      self.display = display; self.current = current; self.space = space; self.spaces = spaces
+    }
+    /// The window's Space is the one showing: `NSWorkspace` can check what the settings file says.
+    public var showing: Bool { space == current }
+    /// The window's Space, short, for the proof line.
+    public var label: String? { space.map { $0.isEmpty ? "main" : String($0.prefix(8)) } }
+  }
+
+  /// Where window `window` (a window number; nil: none, the Space showing) is on `screen`.
+  @MainActor public static func locate(_ screen: NSScreen, window: Int? = nil) -> Where {
     let display = displayUUID(screen)
-    let current = display.flatMap { currentSpace(of: $0) }
-    let space = display.flatMap { d in window.flatMap { spaceOf(window: $0, display: d) } } ?? current
-    // NSWorkspace names only the Space showing now.
-    let named = space == current ? NSWorkspace.shared.desktopImageURL(for: screen) : nil
-    return resolve(store: loadStore(), display: display, space: space, workspaceURL: named, mac: .live)
+    let entry = display.flatMap(displaySpaces)
+    let current = (entry?["Current Space"] as? [String: Any])?["uuid"] as? String
+    let own = window.flatMap { number in entry.flatMap { spaceOf(window: number, in: $0) } }
+    let list = ((entry?["Spaces"] as? [[String: Any]]) ?? []).compactMap { $0["uuid"] as? String }
+    return Where(display: display, current: current, space: own ?? current, spaces: list)
   }
 
-  /// The Space window `number` is on (nil: it's on several or none, and the one showing decides), else the one showing.
-  @MainActor public static func windowSpace(_ number: Int, screen: NSScreen) -> String? {
-    guard let display = displayUUID(screen) else { return nil }
-    return spaceOf(window: number, display: display) ?? currentSpace(of: display)
+  /// The desktop for `screen` now, for the Space showing.
+  @MainActor public static func source(for screen: NSScreen) -> Source { read(screen, at: locate(screen)).source }
+
+  /// The desktop under a window at `place` on `screen`. On the Space showing, the settings file's choice is checked
+  /// against `NSWorkspace` (which names the real picture and its placement), and what was found is kept for that Space
+  /// (`SpaceMemo`). A window on another Space keeps that Space's desktop as last seen while the settings file still says
+  /// the same for it: the file can hold an older or "default" entry newer than what shows (seen on a
+  /// test machine), and a Space not showing can't be checked, so its newest entry is never trusted over what was seen.
+  @MainActor public static func read(_ screen: NSScreen, at place: Where) -> Reading {
+    let store = loadStore(), mac = Mac.live
+    let storeOnly = resolve(store: store, display: place.display, space: place.space, workspaceURL: nil, mac: mac)
+    guard place.showing else {
+      let options = place.display.flatMap { d in place.space.flatMap { s in placementByStore(store: store, display: d, space: s) } }
+      let (source, placement, seen) = place.display.flatMap { d in place.space.map { s in
+        memo.hidden(display: d, space: s, storeOnly: storeOnly, storePlacement: options)
+      } } ?? (storeOnly, options, false)
+      let setting = store.flatMap { s -> String? in
+        guard case let .chosen(_, label) = choose(store: s, display: place.display, space: place.space) else { return nil }
+        return label
+      } ?? ""
+      return Reading(source: source, placement: placement,
+                     setting: setting + " (the window's Space, not showing" + (seen ? ", as last seen)" : ")"))
+    }
+    let named = NSWorkspace.shared.desktopImageURL(for: screen)
+    let source = resolve(store: store, display: place.display, space: place.space, workspaceURL: named, mac: mac)
+    let placement = Placement(NSWorkspace.shared.desktopImageOptions(for: screen) ?? [:])
+    if let d = place.display, let s = place.space {
+      memo.showing(display: d, space: s, source: source, storeOnly: storeOnly, placement: placement)
+      memo.keep(display: d, spaces: place.spaces)
+    }
+    var setting = ""
+    if let shown = named?.standardizedFileURL, shown.path != stockPicture, mac.imageCount(shown) == 1 {
+      setting = "named by the system"
+    } else if let store, case let .chosen(_, label) = choose(store: store, display: place.display, space: place.space) {
+      setting = label
+    }
+    return Reading(source: source, placement: placement, setting: setting)
   }
 
-  /// `screen`'s Spaces, as one string (for noticing a Space added or removed).
-  @MainActor public static func spaceList(_ screen: NSScreen) -> String {
-    displayUUID(screen).map { spaces(of: $0).joined(separator: ",") } ?? ""
+  /// What each Space's desktop was when it last showed (`read`), on the main thread.
+  @MainActor static var memo = SpaceMemo()
+
+  /// What each Space's desktop was the last time it showed, checked against `NSWorkspace` (pure, for tests). A Space not
+  /// showing gets what was seen there while the settings file says the same for it as then; else the file's choice,
+  /// unless the file was out of step with what the display's showing Space really shows the last time it was checked
+  /// (its entries can't be trusted for a Space not seen): live glass then, never a guess.
+  struct SpaceMemo {
+    struct Seen: Equatable {
+      let source: Source
+      let storeOnly: Source
+      let placement: Placement?
+    }
+    private(set) var seen: [String: Seen] = [:]
+    /// Displays whose showing Space's settings disagreed with what the system shows, at its last check.
+    private(set) var behind: Set<String> = []
+
+    /// Two readings name the same desktop (by what they draw, not how the file's URL is spelt).
+    static func same(_ a: Source, _ b: Source) -> Bool { a.description == b.description }
+
+    mutating func showing(display: String, space: String, source: Source, storeOnly: Source, placement: Placement?) {
+      seen["\(display) \(space)"] = Seen(source: source, storeOnly: storeOnly, placement: placement)
+      if Self.same(source, storeOnly) { behind.remove(display) } else { behind.insert(display) }
+    }
+
+    /// The desktop of `space` (not showing): what was seen there, the settings file's choice, or unreadable. `seen`:
+    /// what was seen there.
+    func hidden(display: String, space: String, storeOnly: Source, storePlacement: Placement?) -> (Source, Placement?, Bool) {
+      if let last = seen["\(display) \(space)"], Self.same(last.storeOnly, storeOnly) { return (last.source, last.placement, true) }
+      if behind.contains(display) { return (.unreadable("another Space, not seen yet; the settings were behind"), nil, false) }
+      return (storeOnly, storePlacement, false)
+    }
+
+    /// Forgets the Spaces gone from `display`.
+    mutating func keep(display: String, spaces: [String]) {
+      let prefix = display + " "
+      seen = seen.filter { !$0.key.hasPrefix(prefix) || spaces.contains(String($0.key.dropFirst(prefix.count))) }
+    }
+  }
+
+  /// A Space's picture placement from the settings file alone: Fill Screen when its desktop entry sets no options
+  /// (`$null`, what the test Mac draws as Fill); nil for any option set (its shape isn't read: never a guess).
+  static func placementByStore(store: [String: Any]?, display: String, space: String) -> Placement? {
+    guard let store, case let .chosen(part, _) = choose(store: store, display: display, space: space),
+          let content = part["Content"] as? [String: Any] else { return nil }
+    switch content["EncodedOptionValues"] {
+    case nil: return .fill
+    case let s as String where s == "$null": return .fill
+    case let d as Data where d.isEmpty: return .fill
+    default: return nil
+    }
   }
 
   /// The settings file's size and date (what `loadStore` reads again on).
@@ -192,14 +350,31 @@ public enum MaxGlassDesktop {
     return "\(attributes?[.size] ?? 0) \((attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
   }
 
-  /// Every other Space's desktop on `screen` (by Space id), for glazing ahead: the window's picture is then made before
-  /// it moves there. Unchecked against `NSWorkspace` (it names only the Space showing).
-  @MainActor public static func otherSpaces(of screen: NSScreen, besides space: String?) -> [String: Source] {
-    guard let display = displayUUID(screen) else { return [:] }
-    let store = loadStore(), mac = Mac.live
-    var found: [String: Source] = [:]
-    for other in spaces(of: display) where other != space {
-      found[other] = resolve(store: store, display: display, space: other, workspaceURL: nil, mac: mac)
+  /// How many other Spaces' desktops a window glazes ahead (the nearest first): a window can move there in one swipe.
+  public static let aheadLimit = 3
+
+  /// The desktops of `screen`'s other Spaces (`place`: where the window is), nearest Space first, for glazing ahead: the
+  /// window's picture is then made before it moves there. Only drawable ones whose placement is known (`read`'s rules
+  /// for a Space not showing), at most `aheadLimit` different desktops.
+  @MainActor public static func otherSpaces(of screen: NSScreen, at place: Where) -> [(space: String, reading: Reading)] {
+    guard place.display != nil else { return [] }
+    let at = place.spaces.firstIndex(of: place.space ?? "") ?? 0
+    let order = place.spaces.enumerated().filter { $0.element != place.space }
+      .sorted { abs($0.offset - at) != abs($1.offset - at) ? abs($0.offset - at) < abs($1.offset - at) : $0.offset < $1.offset }
+    var found: [(space: String, reading: Reading)] = []
+    var desktops: Set<String> = []
+    for (_, other) in order {
+      var there = place
+      there.space = other
+      let reading = read(screen, at: there)
+      if case .unreadable = reading.source { continue }
+      if reading.source.placed, reading.placement == nil { continue }
+      let desktop = "\(reading.source) \(reading.source.placed ? reading.placement?.description ?? "" : "")"
+      if !desktops.contains(desktop) {
+        guard desktops.count < aheadLimit else { continue }
+        desktops.insert(desktop)
+      }
+      found.append((other, reading))
     }
     return found
   }
@@ -265,6 +440,16 @@ public enum MaxGlassDesktop {
     if choices.count != 1 { return .unreadable("several choices") }
     if let shuffle = content["Shuffle"], (shuffle as? String) != "$null" { return .unreadable("shuffle") }
     let config = plist(first["Configuration"]), options = plist(content["EncodedOptionValues"])
+    // The options as set: nil when none are (`$null`, missing or empty), else what they hold ([:] for a shape it can't
+    // read, which no look can be read from).
+    let optionsSet: [String: Any]? = {
+      switch content["EncodedOptionValues"] {
+      case nil: return nil
+      case let s as String where s == "$null": return nil
+      case let d as Data where d.isEmpty: return nil
+      default: return options
+      }
+    }()
     let files = first["Files"] as? [Any] ?? []
     switch provider {
     case "com.apple.wallpaper.choice.color":
@@ -283,7 +468,7 @@ public enum MaxGlassDesktop {
       let count = mac.imageCount(url)
       if count == 1 { return .file(url) }
       // A dynamic or light/dark picture holds several images that macOS picks between: the one it shows now.
-      return dynamicImage(url, count: count, mode: appearanceMode(options), mac: mac)
+      return dynamicImage(url, count: count, mode: appearanceMode(optionsSet), mac: mac)
     case "com.apple.wallpaper.choice.aerials":
       return aerial(choice: first, config: config, options: options, mac: mac) ?? .unreadable(provider)
     case "default":
@@ -297,43 +482,71 @@ public enum MaxGlassDesktop {
 
   // MARK: Dynamic pictures
 
-  /// How a dynamic picture is set to show (System Settings › Wallpaper's menu): `automatic` (light or dark with the
-  /// Mac), `light`, `dark` (each one still image) or `dynamic` (through the day). Not stated: `primary`: macOS shows the
-  /// file's primary image whatever the Mac's look (a test Mac, 2026-11-16: Sonoma.heic, no option, Dark: image 0, mean
-  /// difference 0.26 of 255; image 1 57.2).
-  static func appearanceMode(_ options: [String: Any]) -> String {
-    for value in strings(in: options, under: "appearance") {
-      let word = value.lowercased()
-      if ["automatic", "light", "dark", "dynamic"].contains(word) { return word }
+  /// The looks a dynamic picture can be set to (System Settings › Wallpaper's menu): `automatic` (light or dark with the
+  /// Mac), `light`, `dark` (each one still image) or `dynamic` (through the day).
+  static let looks = ["automatic", "light", "dark", "dynamic"]
+
+  /// How a dynamic picture is set to show, from its options as set (`EncodedOptionValues`; nil: none set). None set:
+  /// `primary`: macOS shows the file's primary image whatever the Mac's look (a test Mac, 2026-11-16: Sonoma.heic, no
+  /// option, Dark: image 0, mean difference 0.26 of 255; image 1 57.2). Set: the one look word found under an
+  /// `appearance` key, as a string or as the key of a Swift-encoded enum (`{automatic: {}}`, the shape the same file
+  /// gives its colours: `systemColor: {electricBlue: {}}`), at any depth. Options with no such word, or two different
+  /// ones, are `unknown`: never a guess.
+  static func appearanceMode(_ options: [String: Any]?) -> String {
+    guard let options else { return "primary" }
+    var found: Set<String> = []
+    func words(_ value: Any) {
+      switch value {
+      case let string as String: found.insert(string.lowercased())
+      case let data as Data:
+        if let nested = try? PropertyListSerialization.propertyList(from: data, format: nil) { words(nested) }
+      case let dict as [String: Any]:
+        for (k, v) in dict { found.insert(k.lowercased()); words(v) }
+      case let array as [Any]: array.forEach(words)
+      default: break
+      }
     }
-    return "primary"
+    func walk(_ value: Any) {
+      switch value {
+      case let data as Data:
+        if let nested = try? PropertyListSerialization.propertyList(from: data, format: nil) { walk(nested) }
+      case let dict as [String: Any]:
+        for (k, v) in dict { if k.lowercased().contains("appearance") { words(v) } else { walk(v) } }
+      case let array as [Any]: array.forEach(walk)
+      default: break
+      }
+    }
+    walk(options)
+    let set = found.intersection(looks)
+    return set.count == 1 ? set.first! : "unknown"
   }
 
-  /// The image of `url` (`count` images) macOS shows now: by appearance, by time of day, or unreadable (the sun).
+  /// The image of `url` (`count` images) macOS shows now: by appearance, by time of day, or unreadable (the sun, a look
+  /// it can't read, anything not proven).
   static func dynamicImage(_ url: URL, count: Int, mode: String, mac: Mac) -> Source {
     let name = url.lastPathComponent
     guard count > 1, let info = mac.dynamic(url) else { return .unreadable("dynamic picture \(name)") }
-    if mode == "primary" {
+    func valid(_ i: Int?) -> Int? { i.flatMap { (0..<count).contains($0) ? $0 : nil } }
+    switch mode {
+    case "primary":
       // Proven only for a light/dark picture (no times, no sun): its primary image. Anything else: never a guess.
       let i = mac.primaryImage(url)
       guard info.times.isEmpty, !info.solar, (0..<count).contains(i) else {
         return .unreadable("dynamic picture \(name)" + (info.solar ? " follows the sun" : ""))
       }
       return .image(url, index: i, look: "as set")
-    }
-    func valid(_ i: Int?) -> Int? { i.flatMap { (0..<count).contains($0) ? $0 : nil } }
-    let byLook: (Int, String)? = mac.dark ? valid(info.dark).map { ($0, "dark") } : valid(info.light).map { ($0, "light") }
-    switch mode {
     case "light": if let i = valid(info.light) { return .image(url, index: i, look: "light") }
     case "dark": if let i = valid(info.dark) { return .image(url, index: i, look: "dark") }
+    case "automatic":
+      // Light or dark with the Mac's look, whatever else the picture can do.
+      if let i = valid(mac.dark ? info.dark : info.light) { return .image(url, index: i, look: mac.dark ? "dark" : "light") }
     case "dynamic":
-      if let (i, time) = timeImage(info, at: mac.now), let i = valid(i) { return .image(url, index: i, look: time) }
+      // Through the day: a picture that also follows the sun does so where Location Services are on, so its image
+      // isn't the one for the clock: never a guess.
       if info.solar { return .unreadable("dynamic picture \(name) follows the sun") }
-      if let (i, look) = byLook { return .image(url, index: i, look: look) }
+      if let (i, time) = timeImage(info, at: mac.now), let i = valid(i) { return .image(url, index: i, look: time) }
     default:
-      if let (i, look) = byLook { return .image(url, index: i, look: look) }
-      if let (i, time) = timeImage(info, at: mac.now), let i = valid(i) { return .image(url, index: i, look: time) }
-      if info.solar { return .unreadable("dynamic picture \(name) follows the sun") }
+      return .unreadable("picture look unreadable \(name)")
     }
     return .unreadable("dynamic picture \(name)")
   }
@@ -396,17 +609,20 @@ public enum MaxGlassDesktop {
     var asset: Aerial?
     var video: String?
     for value in strings(in: everything, under: nil) {
-      if let url = URL(string: value), url.isFileURL || value.hasPrefix("/"), url.pathExtension.lowercased() == "mov" {
-        video = url.isFileURL ? url.path : value
-        asset = list.first { $0.id == url.deletingPathExtension().lastPathComponent }
+      // A plain path (spaces and all, as macOS's own default video's), or a file URL.
+      let path: String? = value.hasPrefix("/") ? value : URL(string: value).flatMap { $0.isFileURL ? $0.path : nil }
+      if let path, (path as NSString).pathExtension.lowercased() == "mov" {
+        video = path
+        let id = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+        asset = list.first { $0.id == id }
         break
       }
       if asset == nil, let found = list.first(where: { $0.id.caseInsensitiveCompare(value) == .orderedSame }) { asset = found }
     }
-    // A light/dark Aerial pair ("macOS"), picked by its asset id: which of the two macOS draws for a look isn't proven
-    // (a test Mac, 2026-11-16, never downloaded the pair and kept drawing Golden Gate Sunset): live glass. Named by its
-    // video file (`SystemWallpaperURL`, the one the system draws now), that file.
-    if video == nil, let chosen = asset, chosen.appearance != nil { return .unreadable("aerial follows light and dark \(chosen.name)") }
+    // A light/dark Aerial pair ("macOS"), picked by its asset id or named by one of its videos: which of the two macOS
+    // draws for a look, and whether it changes the named video with the look, isn't proven (a test Mac, 2026-11-16,
+    // never downloaded the pair and kept drawing Golden Gate Sunset): live glass.
+    if let chosen = asset, chosen.appearance != nil { return .unreadable("aerial follows light and dark \(chosen.name)") }
     if video == nil, let asset {
       video = aerialFolders.map { "\($0)/\(asset.id).mov" }.first(where: mac.fileExists)
       if video == nil { return .unreadable("aerial not downloaded \(asset.name)") }
@@ -414,8 +630,7 @@ public enum MaxGlassDesktop {
     guard let video else { return nil }
     guard mac.fileExists(video) else { return .unreadable("aerial not downloaded \(asset?.name ?? video)") }
     let url = URL(fileURLWithPath: video)
-    let name = asset?.name ?? url.deletingPathExtension().lastPathComponent
-    return .aerial(url, name: name == "macOS" ? "Golden Gate" : name)
+    return .aerial(url, name: asset?.name ?? url.deletingPathExtension().lastPathComponent)
   }
 
   /// The system's default Aerial (macOS 27): the stock picture points at `.default/DefaultAerial.heic`, and the video
@@ -533,19 +748,6 @@ public enum MaxGlassDesktop {
     return .chosen(order[0].part, setting)
   }
 
-  /// Which wallpaper setting `screen`'s desktop was read from, for the window `window`'s Space, for the proof line
-  /// (`Displays 2025-08-21 over Spaces/Displays 2024-11-18`); empty when there's none.
-  @MainActor public static func setting(for screen: NSScreen, window: Int? = nil) -> String {
-    let display = displayUUID(screen)
-    let current = display.flatMap { currentSpace(of: $0) }
-    let space = display.flatMap { d in window.flatMap { spaceOf(window: $0, display: d) } } ?? current
-    if space == current, let named = NSWorkspace.shared.desktopImageURL(for: screen)?.standardizedFileURL,
-       named.path != stockPicture, imageCount(named) == 1 { return "named by the system" }
-    guard let store = loadStore(), case let .chosen(_, setting) = choose(store: store, display: display, space: space)
-    else { return "" }
-    return setting + (space == current ? "" : " (the window's Space, not showing)")
-  }
-
   /// The settings file, read again only when it changes (by size and date): it runs to hundreds of KB on a Mac with
   /// many Spaces (one seen: 328 KB), and a window redraws its backdrop on every appearance or screen change.
   @MainActor private static var storeCache: (stamp: String, store: [String: Any]?)?
@@ -604,25 +806,13 @@ public enum MaxGlassDesktop {
     return CFUUIDCreateString(nil, uuid) as String
   }
 
-  /// The id of the Space showing on `display` now (private SkyLight `CGSCopyManagedDisplaySpaces`; nil if it's
-  /// missing, and then the screen's own setting decides).
-  static func currentSpace(of display: String) -> String? {
-    guard let entry = displaySpaces(display) else { return nil }
-    return (entry["Current Space"] as? [String: Any])?["uuid"] as? String
-  }
-
-  /// Every Space's id on `display` (the first, main Space's is "", as the settings file keys it).
-  static func spaces(of display: String) -> [String] {
-    ((displaySpaces(display)?["Spaces"] as? [[String: Any]]) ?? []).compactMap { $0["uuid"] as? String }
-  }
-
-  /// The Space window `number` is on, on `display`: nil when it's on none, on several (all Spaces) or SkyLight is
-  /// missing, and then the Space showing decides. A window's Space can differ from the one showing: a window left on
-  /// another Space keeps that Space's desktop under it.
-  static func spaceOf(window number: Int, display: String) -> String? {
+  /// The Space window `number` is on, among a display's Spaces (`entry`, from `displaySpaces`): nil when it's on none,
+  /// on several (all Spaces) or SkyLight is missing, and then the Space showing decides. A window's Space can differ
+  /// from the one showing: a window left on another Space keeps that Space's desktop under it.
+  static func spaceOf(window number: Int, in entry: [String: Any]) -> String? {
     let handle = UnsafeMutableRawPointer(bitPattern: -2)   // RTLD_DEFAULT
-    guard number > 0, let c = dlsym(handle, "CGSMainConnectionID"), let f = dlsym(handle, "CGSCopySpacesForWindows"),
-          let entry = displaySpaces(display) else { return nil }
+    guard number > 0, let c = dlsym(handle, "CGSMainConnectionID"), let f = dlsym(handle, "CGSCopySpacesForWindows")
+    else { return nil }
     let connection = unsafeBitCast(c, to: ConnectionFn.self)()
     let ids = unsafeBitCast(f, to: WindowSpacesFn.self)(connection, 0x7, [NSNumber(value: number)] as CFArray)?
       .takeRetainedValue() as? [NSNumber] ?? []

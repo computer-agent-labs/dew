@@ -1,4 +1,6 @@
 #if DEW_MAX_GLASS
+import AppKit
+import AVFoundation
 import Foundation
 import XCTest
 @testable import DewCore
@@ -67,15 +69,30 @@ final class MaxGlassAerialTests: XCTestCase {
     XCTAssertEqual(resolve(desktop, mac: mac()), .unreadable("aerial not downloaded Golden Gate Sunset"))
   }
 
-  /// The "macOS" light/dark Aerial pair: picked by asset id, which of the two macOS draws isn't proven, so live glass;
-  /// named by its video file (the one the system draws now), that file.
-  func testTheLightDarkAerialPairStaysLiveUnlessItsVideoIsNamed() {
+  /// The "macOS" light/dark Aerial pair: which of the two macOS draws for a look, and whether it renames the video it
+  /// names when the look changes, isn't proven: live glass, by asset id or by either video, in either look.
+  func testTheLightDarkAerialPairStaysLive() {
     let lightVideo = "\(userVideos)/\(light.id).mov", darkVideo = "\(userVideos)/\(dark.id).mov"
     let both: Set<String> = [lightVideo, darkVideo]
     XCTAssertEqual(resolve(entry("com.apple.wallpaper.choice.aerials", config: ["assetID": light.id]), mac: mac(existing: both, dark: true)),
                    .unreadable("aerial follows light and dark macOS"))
     let named = entry("default", config: ["SystemWallpaperURL": URL(fileURLWithPath: darkVideo).absoluteString])
-    XCTAssertEqual(resolve(named, mac: mac(existing: both)), .aerial(URL(fileURLWithPath: darkVideo), name: "Golden Gate"))
+    for isDark in [false, true] {
+      XCTAssertEqual(resolve(named, mac: mac(existing: both, dark: isDark)), .unreadable("aerial follows light and dark macOS"),
+                     "the dark video named on a \(isDark ? "dark" : "light") Mac: never drawn as Golden Gate")
+    }
+    XCTAssertEqual(MaxGlassDesktop.Source.unreadable("aerial follows light and dark macOS").brief,
+                   "your desktop is an Aerial that changes with light and dark")
+  }
+
+  /// A video named as a plain path, spaces and all (macOS's own default's folder spells it so), is found.
+  func testAVideoNamedByAPlainPathWithSpaces() {
+    let video = MaxGlassDesktop.defaultAerialVideo
+    XCTAssertTrue(video.contains(" "))
+    let desktop = entry("default", config: ["SystemWallpaperURL": video])
+    XCTAssertEqual(resolve(desktop, mac: mac(existing: [video])), .aerial(URL(fileURLWithPath: video), name: "Golden Gate"))
+    let url = entry("default", config: ["SystemWallpaperURL": URL(fileURLWithPath: video).absoluteString])
+    XCTAssertEqual(resolve(url, mac: mac(existing: [video])), .aerial(URL(fileURLWithPath: video), name: "Golden Gate"))
   }
 
   /// A bare "default" entry (the test Mac's, 2026-11-16): macOS 27's own default Aerial, Golden Gate, when the stock
@@ -136,6 +153,8 @@ final class MaxGlassAerialTests: XCTestCase {
   func testALightDarkPictureWithNoLookSetShowsItsPrimaryImage() {
     let info = MaxGlassDesktop.Dynamic(light: 0, dark: 1)
     XCTAssertEqual(resolve(picture(), mac: mac(images: 2, dynamic: info, dark: true)), .image(sonoma, index: 0, look: "as set"))
+    XCTAssertEqual(MaxGlassDesktop.Source.image(sonoma, index: 0, look: "as set").brief, "Sonoma", "plain words in the toast")
+    XCTAssertEqual(MaxGlassDesktop.Source.image(sonoma, index: 1, look: "dark").brief, "Sonoma, dark")
     XCTAssertEqual(resolve(picture(), mac: mac(images: 1)), .file(sonoma), "a still picture stays a file")
     // A time-of-day picture with no look set: not proven, live glass.
     XCTAssertEqual(resolve(picture(), mac: mac(images: 16, dynamic: .init(times: [0.25], timeImages: [2]))),
@@ -154,6 +173,48 @@ final class MaxGlassAerialTests: XCTestCase {
     XCTAssertEqual(resolve(auto, mac: mac(images: 2)), .unreadable("dynamic picture Sonoma.heic"))
     // An index past the file's images: unreadable.
     XCTAssertEqual(resolve(auto, mac: mac(images: 2, dynamic: .init(light: 5, dark: 1))), .unreadable("dynamic picture Sonoma.heic"))
+  }
+
+  /// A look set the way the settings file writes its other choices, a Swift-encoded enum (`{automatic: {}}`, as its
+  /// colours' `systemColor: {electricBlue: {}}`), at any depth. Options set but with no look word, or with
+  /// two, are never read as "no look set": live glass.
+  func testALookWrittenAsAKeyedEnumIsRead() {
+    let info = MaxGlassDesktop.Dynamic(light: 0, dark: 1)
+    let keyed = picture(options: ["values": ["appearance": ["automatic": [String: Any]()]]])
+    XCTAssertEqual(resolve(keyed, mac: mac(images: 2, dynamic: info, dark: true)), .image(sonoma, index: 1, look: "dark"),
+                   "Automatic on a dark Mac: the dark image, not the primary one")
+    XCTAssertEqual(resolve(keyed, mac: mac(images: 2, dynamic: info)), .image(sonoma, index: 0, look: "light"))
+    let wrapped = picture(options: ["values": ["appearance": ["value": ["dark": [String: Any]()]]]])
+    XCTAssertEqual(resolve(wrapped, mac: mac(images: 2, dynamic: info)), .image(sonoma, index: 1, look: "dark"))
+    for (why, options) in [("no look word", ["values": ["placement": ["fill": [String: Any]()]]]),
+                           ("an unknown word", ["values": ["appearance": ["sunrise": [String: Any]()]]]),
+                           ("two words", ["values": ["appearance": ["light": [String: Any](), "dark": [String: Any]()]]])] as [(String, [String: Any])] {
+      XCTAssertEqual(resolve(picture(options: options), mac: mac(images: 2, dynamic: info, dark: true)),
+                     .unreadable("picture look unreadable Sonoma.heic"), why)
+    }
+    XCTAssertEqual(MaxGlassDesktop.Source.unreadable("picture look unreadable Sonoma.heic").brief,
+                   "Dew can't tell which look of your desktop picture macOS shows")
+  }
+
+  /// The options System Settings really writes for a picture (a test Mac's own entry, set 2026-11-13, dumped
+  /// 2026-11-16): keyed dictionaries, the fill colour as `values.color.color._0.color`, and no look. On a light/dark
+  /// picture that's no proof of which image shows: live glass, never the primary image.
+  func testRealSystemSettingsOptionsWithNoLookStayLive() {
+    let info = MaxGlassDesktop.Dynamic(light: 0, dark: 1)
+    let real: [String: Any] = ["values": ["color": ["color": ["_0": ["color": [
+      "colorSpace": Data(), "components": [0.2549019607843137, 0.4117647058823529, 0.6666666666666666, 1.0]]]]]]]
+    XCTAssertEqual(resolve(picture(options: real), mac: mac(images: 2, dynamic: info, dark: true)),
+                   .unreadable("picture look unreadable Sonoma.heic"))
+    XCTAssertEqual(resolve(picture(options: real), mac: mac(images: 1)), .file(sonoma), "a still picture is unaffected")
+  }
+
+  /// Through the day, a picture that also follows the sun follows the sun where Location Services are on: never the
+  /// clock's image.
+  func testADynamicPictureWithSunAndTimesFallsBack() {
+    let info = MaxGlassDesktop.Dynamic(light: 3, dark: 9, times: [0.25, 0.75], timeImages: [2, 7], solar: true)
+    XCTAssertEqual(resolve(picture(options: ["values": ["appearance": "dynamic"]]), mac: mac(images: 16, dynamic: info)),
+                   .unreadable("dynamic picture Sonoma.heic follows the sun"))
+    XCTAssertEqual(resolve(picture(), mac: mac(images: 16, dynamic: info)), .unreadable("dynamic picture Sonoma.heic follows the sun"))
   }
 
   func testATimeOfDayPictureShowsTheImageForNow() {
@@ -212,25 +273,152 @@ final class MaxGlassAerialTests: XCTestCase {
                    .swatch(URL(fileURLWithPath: swatch)))
   }
 
-  /// A window whose desktop changed (moved to another Space) never keeps the old Space's picture up, and on screen waits
-  /// for the new one instead of showing live glass or a plain frame; a new look of the same desktop keeps the old one up.
+  /// What a window shows while its new picture is made: never another desktop's picture. A new look of
+  /// the same desktop keeps the old one up; a first show waits (bounded) behind its plain colour; a desktop change shows
+  /// live glass, the real desktop, until the picture lands; and only a first show waits on the main thread.
   @MainActor func testADesktopChangeNeverShowsTheOldSpacesPicture() {
-    let moved = MaxGlassWallpaper.DesktopChange(drawnBefore: true, inLayer: "aerial A", wanted: "colour Electric Blue",
-                                                sameScreen: true, onScreen: true, firstShow: false)
-    XCTAssertEqual(moved, .init(keepsOld: false, waitsHere: true))
-    let hidden = MaxGlassWallpaper.DesktopChange(drawnBefore: true, inLayer: "aerial A", wanted: "colour Electric Blue",
-                                                 sameScreen: true, onScreen: false, firstShow: false)
-    XCTAssertEqual(hidden, .init(keepsOld: false, waitsHere: false))
-    let look = MaxGlassWallpaper.DesktopChange(drawnBefore: true, inLayer: "aerial A", wanted: "aerial A",
-                                               sameScreen: true, onScreen: true, firstShow: false)
-    XCTAssertEqual(look, .init(keepsOld: true, waitsHere: false))
-    // From live glass (nothing in the layer) to a desktop that draws: waited for, no plain frame in between.
-    let fromLive = MaxGlassWallpaper.DesktopChange(drawnBefore: true, inLayer: nil, wanted: "aerial A",
-                                                   sameScreen: true, onScreen: true, firstShow: false)
-    XCTAssertEqual(fromLive, .init(keepsOld: false, waitsHere: true))
-    let otherScreen = MaxGlassWallpaper.DesktopChange(drawnBefore: true, inLayer: "aerial A", wanted: "aerial A",
-                                                      sameScreen: false, onScreen: true, firstShow: false)
-    XCTAssertFalse(otherScreen.keepsOld)
+    typealias Change = MaxGlassWallpaper.DesktopChange
+    let moved = Change(drawnBefore: true, inLayer: "aerial A", standingIn: nil, wanted: "colour Electric Blue",
+                       sameScreen: true, firstShow: false)
+    XCTAssertEqual(moved, .init(meanwhile: .live, waits: false), "no stale picture, no main-thread wait")
+    let look = Change(drawnBefore: true, inLayer: "aerial A", standingIn: nil, wanted: "aerial A", sameScreen: true, firstShow: false)
+    XCTAssertEqual(look, .init(meanwhile: .old, waits: false))
+    let fromLive = Change(drawnBefore: true, inLayer: nil, standingIn: nil, wanted: "aerial A", sameScreen: true, firstShow: false)
+    XCTAssertEqual(fromLive, .init(meanwhile: .live, waits: false), "from live glass: stays live until it lands")
+    let first = Change(drawnBefore: false, inLayer: nil, standingIn: nil, wanted: "aerial A", sameScreen: false, firstShow: true)
+    XCTAssertEqual(first, .init(meanwhile: .standIn, waits: true))
+    let stillWaiting = Change(drawnBefore: true, inLayer: nil, standingIn: "aerial A", wanted: "aerial A", sameScreen: true,
+                              firstShow: false)
+    XCTAssertEqual(stillWaiting, .init(meanwhile: .standIn, waits: false), "a refresh while it waits keeps its stand-in, not live")
+    let otherScreen = Change(drawnBefore: true, inLayer: "aerial A", standingIn: nil, wanted: "aerial A", sameScreen: false,
+                             firstShow: false)
+    XCTAssertEqual(otherScreen.meanwhile, .standIn, "never another screen's picture")
+    XCTAssertEqual(MaxGlassDesktop.Source.unreadable("being drawn: aerial A").brief, "the new desktop picture is still being drawn")
+  }
+
+  /// A Space not showing keeps the desktop seen there while the settings file says the same for it: a build
+  /// Mac's stale "default" entry (newer than the Mac Blue that shows) never turns a hidden window to Golden Gate. A Space
+  /// never seen gets the file's choice only while the file agreed with the system at the showing Space.
+  func testAHiddenSpaceKeepsWhatWasSeenOverAStaleEntry() {
+    let macBlue = MaxGlassDesktop.Source.file(URL(fileURLWithPath: "/System/Library/Desktop Pictures/Mac Blue.heic"))
+    let goldenGate = MaxGlassDesktop.Source.aerial(URL(fileURLWithPath: MaxGlassDesktop.defaultAerialVideo), name: "Golden Gate")
+    let other = "015891A8-EC9D-4A5D-9C2F-000000000002"
+    var memo = MaxGlassDesktop.SpaceMemo()
+    // Showing: the system names Mac Blue, the file's newest entry says default (Golden Gate).
+    memo.showing(display: display, space: space, source: macBlue, storeOnly: goldenGate, placement: .fill)
+    // Switched away, then back: Mac Blue all along.
+    let away = memo.hidden(display: display, space: space, storeOnly: goldenGate, storePlacement: .fill)
+    XCTAssertEqual(away.0, macBlue)
+    XCTAssertEqual(away.1, .fill)
+    XCTAssertTrue(away.2)
+    // Another Space never seen, while the file is known to be behind: live glass, never its entry.
+    XCTAssertEqual(memo.hidden(display: display, space: other, storeOnly: goldenGate, storePlacement: nil).0,
+                   .unreadable("another Space, not seen yet; the settings were behind"))
+    // The hidden Space's own entry changed since: not what was seen any more, and the file can't be trusted.
+    let colour = MaxGlassDesktop.Source.colour(red: 0, green: 0, blue: 1)
+    if case .unreadable = memo.hidden(display: display, space: space, storeOnly: colour, storePlacement: nil).0 {} else {
+      XCTFail("a changed entry on a Mac whose file is behind is never trusted")
+    }
+    // Where the file agrees with the system, a Space never seen gets its entry.
+    memo.showing(display: display, space: space, source: goldenGate, storeOnly: goldenGate, placement: .fill)
+    XCTAssertEqual(memo.hidden(display: display, space: other, storeOnly: colour, storePlacement: nil).0, colour)
+    // A Space gone is forgotten.
+    memo.keep(display: display, spaces: [other])
+    XCTAssertFalse(memo.hidden(display: display, space: space, storeOnly: goldenGate, storePlacement: nil).2)
+  }
+
+  /// A Space not showing lays a picture out by its own placement: as seen there, Fill when its entry sets no options
+  /// (what the test Mac draws), else unknown, and an unknown placement is never borrowed from the Space showing.
+  /// An Aerial or a colour doesn't depend on it.
+  func testAHiddenSpacesPlacementIsItsOwnOrUnknown() {
+    let bare = ["Spaces": [space: ["Default": entry("com.apple.wallpaper.choice.image", config: ["type": "imageFile"])]]] as [String: Any]
+    XCTAssertEqual(MaxGlassDesktop.placementByStore(store: bare, display: display, space: space), .fill)
+    let set = ["Spaces": [space: ["Default": entry("com.apple.wallpaper.choice.image", config: ["type": "imageFile"],
+                                                   options: ["values": ["placement": ["fit": [String: Any]()]]])]]] as [String: Any]
+    XCTAssertNil(MaxGlassDesktop.placementByStore(store: set, display: display, space: space))
+    XCTAssertTrue(MaxGlassDesktop.Source.file(sonoma).placed)
+    XCTAssertFalse(MaxGlassDesktop.Source.aerial(sonoma, name: "x").placed)
+    XCTAssertFalse(MaxGlassDesktop.Source.colour(red: 0, green: 0, blue: 0).placed)
+    // The fill colour counts only where the picture may not cover the screen.
+    XCTAssertEqual(MaxGlassDesktop.Placement(scaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue, clips: true,
+                                             surround: [1, 0, 0, 1]), .fill)
+    XCTAssertEqual(MaxGlassDesktop.Placement(scaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue, clips: false,
+                                             surround: [1, 0, 0, 1]).surround, [1, 0, 0, 1])
+    XCTAssertEqual(MaxGlassDesktop.Source.unreadable("placement unknown: picture /x.heic").brief,
+                   "Dew can't tell how this Space lays out its picture")
+  }
+
+  // MARK: The first frame
+
+  /// An Aerial's still is its video's frame 0, decoded off the main thread, scaled down to what's asked.
+  func testTheFirstFrameIsFrameZero() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("first-frame-\(UUID().uuidString).mov")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try Self.writeVideo(url, colours: [(1, 0, 0), (0, 0, 1)], size: CGSize(width: 256, height: 144))
+    let done = expectation(description: "decoded")
+    let result = Box()
+    DispatchQueue.global(qos: .userInitiated).async {
+      result.image = MaxGlassWallpaper.firstFrame(url, maximumSize: CGSize(width: 128, height: 128))
+      result.missing = MaxGlassWallpaper.firstFrame(url.appendingPathExtension("gone"), timeout: 2) != nil
+      done.fulfill()
+    }
+    wait(for: [done], timeout: 20)
+    let image = try XCTUnwrap(result.image, "frame 0 decoded")
+    XCTAssertLessThanOrEqual(max(image.width, image.height), 128, "no bigger than asked")
+    let (r, g, b) = try XCTUnwrap(Self.centre(image))
+    XCTAssertGreaterThan(r, 0.7, "frame 0 is the red one, not frame 1 (blue)")
+    XCTAssertLessThan(b, 0.3)
+    XCTAssertLessThan(g, 0.3)
+    XCTAssertFalse(result.missing, "a missing file fails, it never hangs")
+  }
+
+  private final class Box: @unchecked Sendable { var image: CGImage?; var missing = false }
+
+  private static func centre(_ image: CGImage) -> (Double, Double, Double)? {
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    let w = CGFloat(image.width), h = CGFloat(image.height)
+    ctx.draw(image, in: CGRect(x: -w / 2 + 0.5, y: -h / 2 + 0.5, width: w, height: h))
+    guard let p = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+    return (Double(p[0]) / 255, Double(p[1]) / 255, Double(p[2]) / 255)
+  }
+
+  /// A short H.264 video, one solid colour per frame at 10 fps.
+  private static func writeVideo(_ url: URL, colours: [(Double, Double, Double)], size: CGSize) throws {
+    let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+    let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+      AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: Int(size.width), AVVideoHeightKey: Int(size.height)])
+    input.expectsMediaDataInRealTime = false
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+      kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+      kCVPixelBufferWidthKey as String: Int(size.width), kCVPixelBufferHeightKey as String: Int(size.height)])
+    writer.add(input)
+    XCTAssertTrue(writer.startWriting())
+    writer.startSession(atSourceTime: .zero)
+    for (i, (r, g, b)) in colours.enumerated() {
+      while !input.isReadyForMoreMediaData { Thread.sleep(forTimeInterval: 0.01) }
+      var buffer: CVPixelBuffer?
+      CVPixelBufferCreate(nil, Int(size.width), Int(size.height), kCVPixelFormatType_32BGRA,
+                          [kCVPixelBufferIOSurfacePropertiesKey as String: [:]] as CFDictionary, &buffer)
+      let pixels = try XCTUnwrap(buffer)
+      CVPixelBufferLockBaseAddress(pixels, [])
+      let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pixels)).assumingMemoryBound(to: UInt8.self)
+      let row = CVPixelBufferGetBytesPerRow(pixels)
+      for y in 0..<Int(size.height) {
+        for x in 0..<Int(size.width) {
+          let o = y * row + x * 4
+          base[o] = UInt8(b * 255); base[o + 1] = UInt8(g * 255); base[o + 2] = UInt8(r * 255); base[o + 3] = 255
+        }
+      }
+      CVPixelBufferUnlockBaseAddress(pixels, [])
+      XCTAssertTrue(adaptor.append(pixels, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: 10)))
+    }
+    input.markAsFinished()
+    let finished = DispatchSemaphore(value: 0)
+    writer.finishWriting { finished.signal() }
+    XCTAssertEqual(finished.wait(timeout: .now() + 15), .success)
+    XCTAssertEqual(writer.status, .completed, writer.error.map { "\($0)" } ?? "")
   }
 
   // MARK: The toast
@@ -261,7 +449,10 @@ final class MaxGlassAerialTests: XCTestCase {
       MaxGlassToast.text(shows: "live", asked: .wallpaper, brief: MaxGlassDesktop.Source.unreadable(why).brief)
     }
     XCTAssertEqual(fallback("default").title, "Glass: live, not the desktop picture")
-    XCTAssertEqual(fallback("default").detail, "Because your desktop is a moving Aerial that can't be drawn as a picture")
+    XCTAssertEqual(fallback("default").detail, "Because your desktop is macOS's default, and Dew can't find its video")
+    XCTAssertEqual(fallback("com.apple.wallpaper.choice.aerials").detail, "Because your desktop is an Aerial Dew can't find")
+    XCTAssertEqual(fallback("another Space, not seen yet; the settings were behind").detail,
+                   "Because Dew hasn't seen this Space's desktop yet")
     XCTAssertEqual(fallback("shuffle").detail, "Because your desktop changes by itself (shuffle)")
     XCTAssertEqual(fallback("several choices").detail, "Because your desktop changes by itself (shuffle)")
     XCTAssertEqual(fallback("aerial follows light and dark macOS").detail,
