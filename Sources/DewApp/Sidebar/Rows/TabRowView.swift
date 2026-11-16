@@ -224,10 +224,11 @@ struct TabRowView: View {
     }
   }
 
-  /// The pill's button. Tapped, it runs `click`; VoiceOver's press too (it stays a `Button`). Its style triggers on a tap
-  /// and keeps no press state of its own (`PillTapButtonStyle`): the row draws its press itself (`pressed`), so
+  /// The pill's button. Clicked, it runs `click`; VoiceOver's press too (it stays a `Button`). Its style triggers on a
+  /// mouse up and keeps no press state of its own (`PillTapButtonStyle`): the row draws its press itself (`pressed`), so
   /// `ButtonStyle`'s press tracking was never seen, and it was about a quarter of each row's layout in a workspace
-  /// switch's frame. `DEW_ROW_LAYOUT_OLD=1` (or an earlier switch of the lane): the `ButtonStyle`, as before.
+  /// switch's frame. Not a keyboard control any more: Full Keyboard Access's Tab no longer stops on a page row's pill.
+  /// `DEW_ROW_LAYOUT_OLD=1` (or an earlier switch of the lane): the `ButtonStyle`, as before.
   @ViewBuilder
   private var pillButton: some View {
     if Self.pillPressTracking {
@@ -242,6 +243,8 @@ struct TabRowView: View {
   /// The pill's button keeps `ButtonStyle`'s press tracking, as before (`pillButton`): `DEW_ROW_LAYOUT_OLD=1` or an
   /// earlier switch of the lane. Tests set it to draw both in one run; rows given a cell after that take it.
   static var pillPressTracking = SidebarDragFixes.rowLayoutOld
+  /// Tests: how many pills each style drew (true: the `ButtonStyle`). nil (one check) unless a test sets it.
+  static var pillStylesDrawn: [Bool: Int]?
 
   private struct LongHover: Equatable { var tabID: UUID; var hovered: Bool }
   private struct DonePreview: Equatable { var tabID: UUID; var on: Bool }
@@ -814,16 +817,24 @@ struct MiniWindowButton: View {
 /// The page row's button: just its label (the row draws its own press, `TabRowView.pressed`). `DEW_ROW_LAYOUT_OLD=1`
 /// only (`TabRowView.pillButton`).
 private struct PillButtonStyle: ButtonStyle {
-  func makeBody(configuration: Configuration) -> some View { configuration.label.dewButtonPointer() }
+  func makeBody(configuration: Configuration) -> some View {
+    let _ = TabRowView.pillStylesDrawn?[true, default: 0] += 1
+    return configuration.label.dewButtonPointer()
+  }
 }
 
-/// The page row's button: its label, triggered by a tap (mouse up on the row, the same as the `ButtonStyle`'s click; a
-/// drag of 10 pt is the label's page drag first). No press state, pressable gesture or focus ring of SwiftUI's button
-/// behaviour, which a `ButtonStyle` brings and the row never showed (`TabRowView.pillButton`).
+/// The page row's button: its label, triggered on the mouse up of a click that moved under 10 pt (a drag of 10 pt is
+/// the label's page drag, `TabDragSourceModifier`), as the `ButtonStyle`'s click was; a click into an inactive window
+/// counts too, as it did. No press state, pressable gesture or focus ring of SwiftUI's button behaviour, which a
+/// `ButtonStyle` brings and the row never showed (`TabRowView.pillButton`).
 private struct PillTapButtonStyle: PrimitiveButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
-    configuration.label
-      .onTapGesture { configuration.trigger() }
+    let _ = TabRowView.pillStylesDrawn?[false, default: 0] += 1
+    return configuration.label
+      .simultaneousGesture(DragGesture(minimumDistance: 0).onEnded { value in
+        if hypot(value.translation.width, value.translation.height) < 10 { configuration.trigger() }
+      })
+      .allowsWindowActivationEvents(true)
       .dewButtonPointer()
   }
 }
