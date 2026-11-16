@@ -45,7 +45,7 @@ final class ShortcutHintTests: XCTestCase {
     // On the command itself.
     XCTAssertEqual(store.keycaps(for: .createWorkspace), ["command", "n"])
     XCTAssertEqual(store.keycaps(for: .createPrivateWorkspace), ["shift", "command", "n"])
-    XCTAssertEqual(store.keycaps(for: .undoLastAction), ["command", "z"], "⌘Z before ⇧⌘T: fewer modifiers")
+    XCTAssertEqual(store.keycaps(for: .undoLastAction), ["command", "z"], "⌘Z (⇧⌘T is Reopen closed page's)")
     XCTAssertEqual(store.keycaps(for: .lazySearchHistory), ["command", "y"])
     XCTAssertEqual(store.keycaps(for: .newPage), ["command", "t"])
     // Commands without a browser key keep Dew's.

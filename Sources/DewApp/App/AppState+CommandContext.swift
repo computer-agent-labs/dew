@@ -217,6 +217,11 @@ extension AppState: CommandContext {
     actions.removeTab(tab, userInitiated: userInitiated, canUndo: canUndo, stackUndo: stackUndo)
   }
 
+  func discardNewPage(_ tabID: UUID) {
+    guard let tab = findTab(tabID) else { return }
+    actions.discardNewPage(tab)
+  }
+
   // MARK: Applets
 
   var editsApplets: Bool { actions.editsApplets(in: currentWorkspace) }
