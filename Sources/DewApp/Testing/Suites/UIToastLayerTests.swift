@@ -39,7 +39,9 @@ extension UISuites {
       // The posted hover does not register as the stack's hover in front runs on a test Mac, with this layer or with the
       // toasts in the root (DEW_TOASTS_IN_ROOT=1) alike, so it is logged here, not required: pausing on hover is not what
       // this layer changes.
-      let paused = await ctx.poll(timeout: 2) { app.toasts.isHovered }
+      // Short: when the hover doesn't register, the toast's own auto-dismiss (ToastCenter.dismissDelay, 2.5 s) keeps
+      // running, and a 2 s wait plus the settle put the Undo click after it (the card already gone).
+      let paused = await ctx.poll(timeout: 0.6) { app.toasts.isHovered }
       ctx.log("hovering the card paused the stack: \(paused)")
       await ctx.sleep(0.4)   // the fan-out settles
       pill = E2EViewFrames.frame("toast.action", in: w) ?? pill
