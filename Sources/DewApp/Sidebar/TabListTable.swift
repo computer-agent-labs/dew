@@ -572,10 +572,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
         guard let clip = table.enclosingScrollView?.contentView else { continue }
         // Where the list will show: the active row's place, else where it is now, both within the new list's length
         // (a shorter list brings the scroll back up).
-        var visible = clip.documentVisibleRect
         let content = table.numberOfRows > 0 ? table.rect(ofRow: table.numberOfRows - 1).maxY : 0
         let y = target.flatMap { $0.table === table ? $0.y : nil } ?? clip.bounds.minY
-        visible.origin.y = max(0, min(y, content - clip.bounds.height))
+        let visible = NSRect(x: clip.bounds.minX, y: max(0, min(y, content - clip.bounds.height)),
+                             width: clip.bounds.width, height: clip.bounds.height)
         placeKeptRowViews(in: table, visible: visible)
       }
       for table in held { table.holdsContent = false }
