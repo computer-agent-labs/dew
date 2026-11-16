@@ -417,7 +417,6 @@ struct SidePaneCard: View {
         sideContent
       }
     }
-    .environment(\.sideViewParked, parked)
     // Kept, closing or opening: everything in it at its place at once; only its opacity moves, as the fade a new card
     // came in with (`.opacity` insertion) or a removed one left with.
     .animation(nil, value: parked)
@@ -449,7 +448,7 @@ struct SidePaneCard: View {
         case .cheatSheet:
           // Kept built after its first showing (`KeptCheatSheet`); `DEW_RIGHT_PANEL_OPEN_OLD=1`: a new one each time.
           if let commands = app.commandSystem {
-            if RightPanelOpen.old { commands.cheatSheetView() } else { KeptCheatSheetSlot(app: app, commands: commands) }
+            if RightPanelOpen.old { commands.cheatSheetView() } else { KeptCheatSheetSlot(app: app, commands: commands, parked: parked) }
           } else {
             SplitScreenHomeView()
           }
@@ -479,11 +478,6 @@ struct SidePaneCard: View {
 @MainActor
 final class KeptSidePanel {
   var kept = false
-}
-
-extension EnvironmentValues {
-  /// The side view is kept closed (`SidePaneCard.parked`).
-  @Entry var sideViewParked = false
 }
 
 /// The toolbar band's look for a card (unified top bar): the page's own top colour, or the gradient along its top edge,

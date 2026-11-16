@@ -75,15 +75,16 @@ struct KeptCheatSheetSlot: NSViewRepresentable {
   @Environment(Palette.self) private var palette: Palette?
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.animationPolicy) private var animationPolicy
-  /// Its side card is kept closed (`SidePaneCard.parked`).
-  @Environment(\.sideViewParked) private var parked
+  /// Its side card is kept closed (`SidePaneCard.parked`). Passed in, not through the environment: a change there would
+  /// update every platform view in the card at the close (their `updateNSView`, some redrawing), not only this slot.
+  var parked = false
 
   func makeNSView(context: Context) -> KeptCheatSheetSlotView {
     let slot = KeptCheatSheetSlotView()
     let kept = KeptCheatSheet.kept(in: app, commands: commands)
     // A card that comes in kept closed (the sheet asked for while the panel opens on it): held hidden, its showing
     // counted when it opens.
-    slot.hold(kept.host.superview == nil ? kept : KeptCheatSheet(commands: commands), parked: context.environment.sideViewParked)
+    slot.hold(kept.host.superview == nil ? kept : KeptCheatSheet(commands: commands), parked: parked)
     return slot
   }
 
@@ -137,10 +138,13 @@ final class KeptCheatSheetSlotView: NSView {
       if let window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: sheet.host) {
         window.makeFirstResponder(nil)
       }
-      // Out of VoiceOver's reach at once, not only once hidden.
-      sheet.host.setAccessibilityHidden(true)
       startsOver = true
       let generation = parkGeneration
+      // Out of VoiceOver's reach right after the close's first frame (not in its turn), not only once hidden.
+      _ = ScheduledWork.afterCommit { [weak self] in
+        guard let self, self.parkGeneration == generation, self.parked, let sheet = self.sheet else { return }
+        sheet.host.setAccessibilityHidden(true)
+      }
       Task { @MainActor [weak self] in
         try? await Task.sleep(for: Self.hideDelay)
         guard let self, self.parkGeneration == generation, self.parked, let sheet = self.sheet else { return }
