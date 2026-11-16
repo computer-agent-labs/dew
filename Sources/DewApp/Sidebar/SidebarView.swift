@@ -178,6 +178,7 @@ struct SidebarView: View {
       // Its own view: the row opening or closing re-renders only it, not the sidebar.
       if row { WorkspaceRowPlacement(controller: app.workspaceRow) }
     }
+    // Pointer action: none — notes the pointer is over the sidebar
     .onHover { app.layout.hoveringLeftPanel = $0 }
     // The applets reach 1 pt above the frame (centred on the first workspace tile): the pointer on them is in the sidebar.
     .onGeometryChange(for: CGRect.self, of: { g in
@@ -264,6 +265,7 @@ struct TabColumnView: View {
       // into the column's margins (the rows stay on the column's edges), so a selected page's shadow isn't cut off.
       TabListTable(workspace: workspace)
         .padding(.horizontal, -TabListContainerView.bleed)
+        // Pointer action: sidebar-drop
         .onDrop(of: [.url, .fileURL], isTargeted: nil) { providers in
           for provider in providers {
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
@@ -390,6 +392,7 @@ struct AllWorkspacesButton: View {
     }
     .buttonStyle(BouncyButtonStyle.workspace)
     .dewPointerStyle(.link)
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .accessibilityLabel("All workspaces")
     .dewToolTip([DewToolTip("All workspaces", shortcut: app.keycaps(.showAllWorkspaces))], side: .trailing)
@@ -420,6 +423,7 @@ struct WorkspaceTileButton: View {
                         number: number)
         .frame(width: Metrics.workspaceTileSize, height: Metrics.workspaceTileSize)
         .contentShape(Rectangle())
+        // Pointer action: workspace-drag
         .gesture(DragGesture(minimumDistance: 10).onChanged { value in
           guard !workspace.isSpecial else { return }
           if !app.sidebar.isDragging { realignFramesForPickUp(pointerInTile: value.location) }
@@ -437,6 +441,7 @@ struct WorkspaceTileButton: View {
     // E2E: the tile as it is now, outside a drag too (`SidebarUIState.e2eDropFrames`), without the press's bounce.
     .e2eFrame("sidebar.workspaceTile.\(workspace.id.uuidString)")
     .padding(3)
+    // Pointer action: workspace-menu
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
     // Registered as it appears; followed through layout and scroll during a drag only (`SidebarUIState.dropFramesLive`),
     // and once as one starts.

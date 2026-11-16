@@ -271,7 +271,7 @@ final class TabRemovalUseCaseTests: XCTestCase {
     let childB = tab("childB", parent: removed)
     tab("survivor")
     [childA, childB, removed].forEach { _ = removeForUndo($0) }
-    TabRemovalUseCase.restoreSubtree([childA, childB], and: removed, in: workspace, at: 0)
+    TabRemovalUseCase.restoreSubtree([childA, childB], removed: [childA, childB], and: removed, in: workspace, at: 0)
     XCTAssertEqual(titles, ["removed", "childA", "childB", "survivor"])
     XCTAssertFalse(removed.liveState.pendingDeletion)
     XCTAssertFalse(childA.liveState.pendingDeletion)
@@ -284,10 +284,34 @@ final class TabRemovalUseCaseTests: XCTestCase {
     lockedChild.locked = true
     lockedChild.parent = nil
     _ = removeForUndo(removed)
-    TabRemovalUseCase.restoreSubtree([lockedChild], and: removed, in: workspace, at: 0)
+    TabRemovalUseCase.restoreSubtree([lockedChild], removed: [], and: removed, in: workspace, at: 0)
     XCTAssertEqual(lockedChild.parent, removed)
     XCTAssertEqual(titles.first, "removed")
     XCTAssertTrue(workspace.tabsArray.contains(lockedChild))
+  }
+
+  /// A Side page's Side subpages went with it: they are pages again, not left pending deletion in the list.
+  func testRestoreSubtree_restoresSideChildrenThatWentWithTheirPage() {
+    let removed = tab("removed"); removed.displayInSideView = true
+    let child = tab("child", parent: removed); child.displayInSideView = true
+    [child, removed].forEach { _ = removeForUndo($0) }
+    TabRemovalUseCase.restoreSubtree([child], removed: [child], and: removed, in: workspace, at: 0)
+    XCTAssertEqual(titles, ["removed", "child"])
+    XCTAssertFalse(child.liveState.pendingDeletion)
+    XCTAssertEqual(child.parent, removed)
+  }
+
+  /// A child that was only detached and has been marked as done since stays done.
+  func testRestoreSubtree_leavesADetachedChildClosedSinceWhereItIs() {
+    let removed = tab("removed")
+    let lockedChild = tab("locked", parent: removed)
+    lockedChild.locked = true
+    lockedChild.parent = nil
+    _ = removeForUndo(removed)
+    _ = removeForUndo(lockedChild)
+    TabRemovalUseCase.restoreSubtree([lockedChild], removed: [], and: removed, in: workspace, at: 0)
+    XCTAssertEqual(titles, ["removed"])
+    XCTAssertTrue(lockedChild.liveState.pendingDeletion)
   }
 }
 

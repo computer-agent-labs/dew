@@ -34,5 +34,37 @@ extension UISuites {
         await ctx.sleep(0.5)
       }
     }
+
+    // ⇧⌘T's command (Traditional): the page marked as done last comes back though another page was moved since, and
+    // the move stays for Undo to take back. Runs the commands, so it needs no key window.
+    s.test("undo: Reopen closed page brings back the page marked done, and leaves what was done since",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let t = try await ctx.workspace(d, "Reopen", tree: [("a", []), ("b", []), ("c", [])])
+      // The undo stack is the app's: earlier tests, and this workspace's own setup (its seed page is marked as done),
+      // leave closed pages on it, which the second Reopen closed page below would bring back.
+      app.undoStack.removeAll { _ in true }
+      let a = try ctx.unwrap(UUID(uuidString: t["a"]).flatMap(app.findTab), "page a")
+      let b = try ctx.unwrap(UUID(uuidString: t["b"]).flatMap(app.findTab), "page b")
+      await d.e2eSelectTab(id: t["c"])
+      let home = try ctx.unwrap(app.currentWorkspace, "the workspace")
+      let quick = app.actions.ensureQuick()
+      app.actions.removeTab(a)
+      // In place: the window stays on this workspace.
+      app.actions.moveTab(b, to: quick, inPlace: true)
+      try ctx.require(a.liveState.pendingDeletion && b.workspace === quick, "a is marked as done, then b moved to Quick")
+      env.run(.reopenClosedPage, keyboardShortcut: true)
+      try await ctx.waitUntil("a is back", timeout: 3) {
+        !a.liveState.pendingDeletion && (app.currentWorkspace?.tabs.contains(a) ?? false)
+      }
+      ctx.expect(b.workspace === quick, "the move made since stays", "b came back")
+      env.run(.reopenClosedPage, keyboardShortcut: true)
+      ctx.expect(b.workspace === quick, "with no closed page left, it does nothing", "b came back")
+      ctx.expectEqual(app.undoStack.actions.map(\.title), ["Page moved"], "the move is all that is left to undo")
+      env.run(.undoLastAction, keyboardShortcut: true)
+      try await ctx.waitUntil("Undo takes the move back", timeout: 3) { b.workspace === home }
+    }
   }
 }

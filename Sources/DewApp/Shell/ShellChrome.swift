@@ -28,6 +28,7 @@ struct SidebarResizeDivider: View {
     .frame(width: 8, height: height)
     .contentShape(Rectangle())
     .dewPointerStyle(.frameResize(position: .trailing))
+    // Pointer action: sidebar-resize
     .onHover { inside in
       hoverTask?.cancel()
       if inside {
@@ -40,6 +41,7 @@ struct SidebarResizeDivider: View {
       }
     }
     .gesture(
+      // Pointer action: sidebar-resize
       DragGesture(minimumDistance: 0, coordinateSpace: .global)
         .onChanged { value in
           let start = dragStartWidth ?? app.layout.savedLeftPanelWidth
@@ -60,6 +62,7 @@ struct SidebarResizeDivider: View {
           }
         }
     )
+    // Pointer action: sidebar-resize
     .simultaneousGesture(TapGesture(count: 2).onEnded {
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel.toggle() }
     })
@@ -183,9 +186,11 @@ struct SplitHandleView: View {
       .opacity(dragStart != nil ? 0.7 : 1)
       .frame(width: gutterWidth, height: 80)
       .contentShape(Rectangle())
+      // Pointer action: split-resize
       .onHover { hovering = $0 }
       .dewPointerStyle(.frameResize(position: .leading))
       .gesture(
+        // Pointer action: split-resize
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
           .onChanged { value in
             let start = dragStart ?? (app.rightPanel.showing ? app.rightPanel.width : 0)
@@ -208,6 +213,7 @@ struct SplitHandleView: View {
             app.refreshDisplayedTabs()
           }
       )
+      // Pointer action: split-resize
       .simultaneousGesture(TapGesture(count: 2).onEnded {
         withAppAnimation(.fastSnap) { app.rightPanel.toggleShowing() }
         app.refreshDisplayedTabs()
@@ -397,6 +403,7 @@ struct ModalLayer: View {
           // it closes it.
           Color.clear
             .contentShape(Rectangle())
+            // Pointer action: backdrop-click
             .onTapGesture { Self.backdropTapped(modal, in: app.modals, app: app) }
           ForEach(Array(geometry.peekBlurred.enumerated()), id: \.offset) { _, page in
             PeekBlurView(cornerRadius: geometry.cornerRadius, size: page.size)
@@ -407,6 +414,7 @@ struct ModalLayer: View {
         } else {
           Color(white: 0.6).opacity(0.3).blendMode(.luminosity)
             .contentShape(Path { p in p.addRect(CGRect(origin: .zero, size: size)); p.addRect(open) }, eoFill: true)
+            // Pointer action: backdrop-click
             .onTapGesture { Self.backdropTapped(modal, in: app.modals, app: app) }
         }
         if case .popup(let handle, let sourceID) = modal, app.runtime.isPeek(handle) {
@@ -1048,6 +1056,7 @@ private struct PeekButtonStyle: ButtonStyle {
           else if hovering { shape.fill(Color.primary.opacity(0.06)).allowsHitTesting(false) }
         }
         .contentShape(shape)
+        // Pointer action: none — the hover look
         .onHover { hovering = $0 }
     }
   }

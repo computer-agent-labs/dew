@@ -130,6 +130,7 @@ public final class DewToolTipCenter {
     let needed = !active.allObjects.isEmpty
     if needed, monitor == nil {
       let events: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown, .scrollWheel]
+      // Pointer action: none — a click, key or scroll hides tooltips
       monitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
         let isScroll = event.type == .scrollWheel
         MainActor.assumeIsolated { self?.handle(scroll: isScroll) }
