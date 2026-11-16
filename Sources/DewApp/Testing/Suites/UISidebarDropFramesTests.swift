@@ -90,15 +90,42 @@ extension UISuites {
       let g = await E2EDragGesture.begin(at: NSPoint(x: src.minX + src.width * 0.3, y: src.midY), in: w)
       await g.move(to: NSPoint(x: g.position.x + 12, y: g.position.y - 14), duration: 0.06)
       try await ctx.waitUntil("the drag started", timeout: 3) { app.sidebar.tabDrag != nil }
-      final class Steps { var overTile = 0, missed = 0 }
+      // Each event is posted (`WindowInput.dispatch`) and handled on a later run-loop pass: read at once, the target is
+      // the one an earlier event found (two or more back when the main thread was busy for a frame), which can be off the
+      // tile. So each step waits for the drag controller to have handled its own event (`lastDragPoint`) before reading.
+      // The at-once read is kept as a log line only.
+      final class Steps { var overTile = 0, missed = 0, missedAtOnce = 0, unhandledAtOnce = 0, unhandledAfterWait = 0 }
       let steps = Steps()
       let inside = tile.insetBy(dx: 6, dy: 6)
+      let dragController = app.dragController!
+      let contentHeight = w.contentView?.bounds.height ?? 0
+      @MainActor func handled(_ p: NSPoint) -> Bool {
+        guard let last = dragController.lastDragPoint?.point else { return false }
+        return abs(last.x - p.x) < 0.01 && abs(last.y - (contentHeight - p.y)) < 0.01
+      }
       await g.move(to: NSPoint(x: tile.midX, y: tile.midY), duration: 0.3) { p in
+        let atOnce = app.sidebar.tabDrag?.hoveredTarget
+        let handledAtOnce = handled(p)
+        let deadline = E2EInput.now + 0.5
+        while !handled(p), E2EInput.now < deadline { await E2EInput.settle(0.002) }
         guard inside.contains(p) else { return }
         steps.overTile += 1
-        if app.sidebar.tabDrag?.hoveredTarget != .workspace(target.id) { steps.missed += 1 }
+        if atOnce != .workspace(target.id) { steps.missedAtOnce += 1 }
+        if !handledAtOnce { steps.unhandledAtOnce += 1 }
+        if !handled(p) { steps.unhandledAfterWait += 1 }
+        let found = app.sidebar.tabDrag?.hoveredTarget
+        guard found != .workspace(target.id) else { return }
+        steps.missed += 1
+        let frames = app.sidebar.dropFrames
+        ctx.log("missed at (\(Int(p.x)), \(Int(contentHeight - p.y))) top-left: found \(found.map { "\($0)" } ?? "nil"); "
+                + "the tile's drop frame \(frames.workspaces[target.id].map { "\($0)" } ?? "nil"), "
+                + "visible \(frames.visibleWorkspaceFrame(target.id).map { "\($0)" } ?? "nil"), "
+                + "probe \(tileFrame(target).map { "\($0)" } ?? "nil") (window), viewport \(frames.workspaceListViewport.map { "\($0)" } ?? "nil")")
       }
       let (overTile, missed) = (steps.overTile, steps.missed)
+      ctx.log("read at once (before the app handled the event): \(steps.missedAtOnce) of \(overTile) missed, \(steps.unhandledAtOnce) "
+              + "not handled yet; read once handled: \(missed) missed (\(steps.unhandledAfterWait) never handled within 0.5 s)")
+      ctx.expect(steps.unhandledAfterWait == 0, "each event over the tile is handled before it's read", "\(steps.unhandledAfterWait) of \(overTile)")
       await g.hover(0.1)
       let lit = target.liveState.isTabDropTarget
       let hovered = app.sidebar.tabDrag?.hoveredTarget == .workspace(target.id)

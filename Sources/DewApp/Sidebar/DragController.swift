@@ -461,8 +461,9 @@ final class DragController {
 
   // MARK: Scrolling the list under the page
 
-  /// The pointer's last place in the drag (window, top-left) and whether it was outside the window.
-  private var lastDragPoint: (point: CGPoint, outside: Bool)?
+  /// The pointer's last place in the drag (window, top-left) and whether it was outside the window. E2E: which posted
+  /// event has been handled (`UISidebarDropFramesTests`).
+  private(set) var lastDragPoint: (point: CGPoint, outside: Bool)?
   private var edgeScroll = DragEdgeScroll.Tracker()
   /// The part of the list scrolling under the page held on its edge, and how fast (`DragEdgeScroll`).
   private var edgeScrollVelocity: (part: Int, velocity: CGFloat)?
