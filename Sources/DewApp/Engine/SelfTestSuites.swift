@@ -3237,7 +3237,7 @@ extension SelfTestRunner {
       if (!peer.remoteDescription) { pending.push(candidate); return; }
       peer.addIceCandidate(candidate).catch(e => errors.push(e.name));
     }
-    const bare = d => ({ type: d.type, sdp: d.sdp.replace(/^a=(candidate|end-of-candidates).*\r\n/gm, '') });
+    const bare = d => ({ type: d.type, sdp: d.sdp.replace(/^a=(candidate|end-of-candidates).*\\r\\n/gm, '') });
     a.onicecandidate = e => relay(b, pendingB, e.candidate);
     b.onicecandidate = e => relay(a, pendingA, e.candidate);
     const got = new Promise(r => { b.ondatachannel = e => { e.channel.onmessage = m => r(m.data); }; });
