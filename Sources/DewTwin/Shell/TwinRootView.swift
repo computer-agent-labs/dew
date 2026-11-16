@@ -35,6 +35,12 @@ final class TwinRootView: NSView {
     didSet { if sidePanelLeaving != oldValue { sidePanel.leaving = sidePanelLeaving; sideViews.leaving = sidePanelLeaving } }
   }
   private var sidePanelFade = 0
+  /// The side page's card going on a motion (`fadeOutSideCard`), as the panel's: it fades where it was, and hides once the
+  /// fade ends; `sideCardFade` counts the fades.
+  private var sideCardLeaving = false {
+    didSet { if sideCardLeaving != oldValue { sideCard.leaving = sideCardLeaving } }
+  }
+  private var sideCardFade = 0
   /// Hover mode: where a dragged main page opens the split screen.
   private let splitDropTarget: TwinSplitDropTarget
   private let splitHandle: TwinSplitHandle
@@ -283,6 +289,33 @@ final class TwinRootView: NSView {
     CATransaction.commit()
   }
 
+  /// The side page's card going (the split closing, or a side view or the drop target in its place): SidePaneCard's
+  /// `PaneCard` leaves with SwiftUI's default removal (`.opacity`) on the change's curve, where it was, showing the page it
+  /// had (`TwinPageCard.leaving`: no clicks, no VoiceOver meanwhile); then it hides. Without a motion, hidden at once, as
+  /// today's.
+  private func hideSideCard(motion: Animation?) {
+    guard !sideCard.isHidden, !sideCardLeaving else { return }
+    guard let motion else {
+      sideCard.isHidden = true
+      return
+    }
+    sideCardLeaving = true
+    sideCardFade &+= 1
+    let fade = sideCardFade
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.sideCardLeaving, self.sideCardFade == fade else { return }
+        self.sideCard.isHidden = true
+        self.sideCard.layer.map { TwinLayerMotion.set($0, "opacity", to: 1, animation: nil) }
+        // Last: the card then takes the app's page as it is now (none: its page goes), hidden.
+        self.sideCardLeaving = false
+      }
+    }
+    sideCard.layer.map { TwinLayerMotion.set($0, "opacity", to: 0, animation: motion) }
+    CATransaction.commit()
+  }
+
   /// With `DEW_LAUNCH_MARKS=1`, the first layout of the window says what it spent on each part (launch runs: the
   /// twin's ~1.3 s before its first window).
   private var timedFirstLayout = false
@@ -417,14 +450,23 @@ final class TwinRootView: NSView {
       // `if let sideCard { SidePaneCard(…) }`: coming in, SwiftUI's default insertion: at its place, fading in on the
       // change's curve (it was shown at once: the first frame of a side panel or split opening already showed half the
       // move, the 120 Hz check).
-      let cardComes = sideShowsPage && sideCard.isHidden
-      // Back while it was fading out: it fades in again.
+      // Back while it was fading out: it fades in again (the card and the panel alike).
+      let cardComes = sideShowsPage && (sideCard.isHidden || sideCardLeaving)
       let panelComes = !sideShowsPage && (sidePanel.isHidden || sidePanelLeaving)
       if sidePanelLeaving {
         sidePanelLeaving = false
         for view in [sidePanel, sideViews] { view.layer.map { TwinLayerMotion.stop($0, "opacity") } }
       }
-      sideCard.isHidden = !sideShowsPage
+      if sideShowsPage {
+        if sideCardLeaving {
+          sideCard.layer.map { TwinLayerMotion.stop($0, "opacity") }
+          sideCardLeaving = false
+        }
+        sideCard.isHidden = false
+      } else {
+        // A side view in the page's place: the card fades out under the panel fading in (SidePaneCard's if/else).
+        hideSideCard(motion: motion)
+      }
       sidePanel.isHidden = sideShowsPage
       sideViews.isHidden = sideShowsPage
       // A side page in the panel's place: the cheat sheet leaves it, right after this commit (stored state only here).
@@ -445,7 +487,7 @@ final class TwinRootView: NSView {
         }
       }
     } else {
-      sideCard.isHidden = true
+      hideSideCard(motion: motion)
       if geo.sideCard == nil, !sidePanel.isHidden, !sidePanelLeaving, let motion {
         fadeOutSidePanel(motion: motion)
       } else if !sidePanelLeaving || geo.sideCard != nil {
