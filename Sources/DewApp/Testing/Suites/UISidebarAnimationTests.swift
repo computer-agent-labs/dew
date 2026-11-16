@@ -181,6 +181,36 @@ extension UISuites {
       }
     }
 
+    // A Side New Page takes the right panel for the split screen: given up, the panel is as it was, here on
+    // Downloads, then hidden. Runs the commands, as the tests above.
+    s.test("split screen: Esc on a Side New Page puts the right panel back as it was", requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let t = try await ctx.workspace(d, "Panel back", tree: [("a", [])])
+      await d.e2eSelectTab(id: t.order[0])
+      let wasShowing = app.rightPanel.showing, wasView = app.rightPanel.sideViewType
+      ctx.onCleanup { app.rightPanel.sideViewType = wasView; app.rightPanel.showing = wasShowing }
+      for showing in [true, false] {
+        app.rightPanel.sideViewType = .downloadManager
+        app.rightPanel.showing = showing
+        // The panel opens in two steps: its width, which `showing` reads, comes a moment later.
+        try await ctx.waitUntil("the panel is \(showing ? "out on Downloads" : "hidden")", timeout: 3) {
+          app.rightPanel.showing == showing && app.rightPanel.isShowingOrOpening == showing
+        }
+        env.run(.newPageInSide, keyboardShortcut: true)
+        try await ctx.waitUntil("Lazy Search open on the Side New Page", timeout: 3) {
+          c.e2eIsCommandBarOpen && app.rightPanel.showing && app.rightPanel.sideViewType == .sideWebView
+        }
+        env.modals.clickOut(keyboardShortcut: true)   // Esc
+        try await ctx.waitUntil("Lazy Search closed and the panel \(showing ? "out on Downloads" : "hidden") again", timeout: 3) {
+          !c.e2eIsCommandBarOpen && app.rightPanel.showing == showing && app.rightPanel.sideViewType == .downloadManager
+        }
+        ctx.expect(app.currentWorkspace?.secondaryTab == nil, "no Side page is left", "")
+      }
+    }
+
     // A page closed right under the button fades out, the pages under it sliding up into its place; the button stays.
     s.test("sidebar: closing the first page of Main fades it out, the next page sliding up under the New Page button", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, _) = try await ctx.shell()

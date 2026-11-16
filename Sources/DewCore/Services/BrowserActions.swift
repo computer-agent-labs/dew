@@ -294,6 +294,13 @@ public final class BrowserActions {
     let unusedNewPage = action == .remove && tab.isFreshNewPage
     let appletBefore = unusedNewPage ? tab.liveState.appletBeforeNewPage : nil
     let focusBefore = unusedNewPage ? tab.liveState.focusBeforeNewPage : nil
+    // The right panel goes back as it was only while the Side New Page still has it: the window shows its workspace and
+    // the panel is still out on the split screen. On something else since (the person's choice, Dew Agent's), it's left as
+    // it is: not put back, and not closed with the pane's last page either.
+    let splitScreen = RightPanelShown(showing: true, view: .sideWebView)
+    let panelNow = unusedNewPage && !primary && workspace === library.currentWorkspace ? fx.rightPanelShown : nil
+    var panelBefore = panelNow == splitScreen ? tab.liveState.panelBeforeNewPage : nil
+    let panelTakenSince = panelNow != nil && panelNow != splitScreen
     if unusedNewPage, let before = pageBefore(tab, in: workspace) {
       if primary { setPrimary(before, in: workspace) } else { setSecondary(before, in: workspace) }
     } else if voluntaryChange || unusedNewPage {
@@ -316,12 +323,18 @@ public final class BrowserActions {
         workspace.primaryTab = nil
       } else {
         workspace.secondaryTab = nil
+        // The split screen it was taken from has no Side page left to show: it closes, as for any last Side page.
+        if panelBefore == splitScreen { panelBefore = nil }
         // The window's split screen is the current workspace's: a workspace left behind (its unused Side New Page
-        // pruned as the window leaves it) or closed into from outside doesn't shut the one now shown.
-        if workspace === library.currentWorkspace { fx.setSplitScreen(open: false) }
+        // pruned as the window leaves it) or closed into from outside doesn't shut the one now shown. And a panel about
+        // to go back to what it showed isn't closed first (it would shut and open again).
+        if panelBefore == nil, !panelTakenSince, workspace === library.currentWorkspace { fx.setSplitScreen(open: false) }
       }
     }
     if unusedNewPage { restoreView(applet: appletBefore, focus: focusBefore, after: tab, in: workspace) }
+    // A Side New Page took the right panel from Dew Agent, Downloads or nothing (the panel hidden): given up, the panel is
+    // as it was, not left on the split screen (or closed, when no Side page was there to show).
+    if let panelBefore { fx.restoreRightPanel(panelBefore) }
     return continuation
   }
 
@@ -337,6 +350,8 @@ public final class BrowserActions {
     if shown !== newPage {
       newPage.liveState.shownBeforeNewPage = shown
       newPage.liveState.focusBeforeNewPage = workspace.liveState.focusedOn
+      // The right panel is the window's: only the workspace it shows can say what the Side New Page takes it from.
+      newPage.liveState.panelBeforeNewPage = inSide && workspace === library.currentWorkspace ? fx.rightPanelShown : nil
     }
     newPage.liveState.appletBeforeNewPage = applet
   }
