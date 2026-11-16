@@ -139,6 +139,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if self.movingTo == frame { self.movingTo = nil }
         // Signed out again while it was moving: the animation ran on past the card's frame.
         self.fitSignInCard()
+        // Small-window mode from where the window ended, not from a frame on the way: the card shown and gone again
+        // during the move (or a frame set meanwhile) could leave it on from the card-sized frames, the sidebar hidden in
+        // a full-sized window until the next resize.
+        if self.movingTo == nil, self.signInCard == nil, let window = self.window {
+          self.app.layout.updateWindowWidth(window.frame.width)
+        }
       }
     }
   }
@@ -225,6 +231,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.setStandardButtonsHidden(true)
     setMovableByBackground(false)
     app.layout.windowCornerRadius = WindowCorners.radius(of: window)
+    // Small-window mode as for the frame it goes back to: a frame it passed through since the card showed (an animated
+    // move cut short by a sign-out) may have turned it on, and none of the card's frames turn it off.
+    app.layout.updateWindowWidth(card.frame.width)
     if card.fullScreen {
       window.setFrame(card.frame, display: true)
       window.toggleFullScreen(nil)
