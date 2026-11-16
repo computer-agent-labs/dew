@@ -407,7 +407,8 @@ public enum MaxGlassWallpaper {
     guard let c = colour?.converted(to: space, intent: .defaultIntent, options: nil)?.components, c.count >= 3 else {
       return nil
     }
-    let out = MaxGlassColour.map(SIMD3(Double(c[0]), Double(c[1]), Double(c[2])), dark: dark, key: key, set)
+    let rgb = SIMD3(Double(c[0]), Double(c[1]), Double(c[2]))
+    let out = MaxGlassSpatial.picture(dark: dark, key: key)?.flat(rgb) ?? MaxGlassColour.map(rgb, dark: dark, key: key, set)
     return CGColor(colorSpace: space, components: [CGFloat(out.x), CGFloat(out.y), CGFloat(out.z), 1])
   }
 
@@ -502,13 +503,19 @@ public enum MaxGlassWallpaper {
   }
 
   /// Our glass's blur and colour, once, with Core Image, in the screen's own (gamma-encoded) colour space, where the
-  /// fit was made: the gaussian, then `MaxGlassColour`'s mapping as a colour cube. Any thread; never called on the
+  /// fit was made: the gaussian, then `MaxGlassColour`'s mapping as a colour cube (with `--dew-glass-test=spatial` and
+  /// the key look, `MaxGlassSpatial`'s two blurs and their cubes instead). Any thread; never called on the
   /// main one by the app (the colour rig calls it directly).
   nonisolated static func glaze(_ image: CGImage, dark: Bool, key: Bool,
                                 colour set: MaxGlassColour.Constants = MaxGlassColour.constants,
                                 space: CGColorSpace) -> CGImage? {
     let context = contexts.context(for: space)
     let input = CIImage(cgImage: image)
+    if let spatial = MaxGlassSpatial.picture(dark: dark, key: key) {
+      // The spatial trial (`--dew-glass-test=spatial`): both blurs and their cubes, once, here.
+      return context.createCGImage(spatial.glaze(input, resolution: resolution, space: space), from: input.extent,
+                                   format: .RGBA8, colorSpace: space)
+    }
     let sigma = (dark ? MaxGlassColour.darkBlur : MaxGlassColour.lightBlur) * resolution
     let blurred = input.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: sigma])
     let coloured = blurred.applyingFilter("CIColorCubeWithColorSpace", parameters: [

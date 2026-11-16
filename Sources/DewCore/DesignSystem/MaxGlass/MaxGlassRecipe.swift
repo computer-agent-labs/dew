@@ -168,14 +168,35 @@ enum MaxGlassRecipe {
     }
   }
 
-  /// Our filter chain on `backdrop` and the tone over it, for light or dark glass, in a key window or not.
-  static func apply(to backdrop: CALayer, tone: CALayer, dark: Bool, key: Bool = true, reduceTransparency: Bool) {
+  /// Our filter chain on `backdrop` and the tone over it, for light or dark glass, in a key window or not. `tail`: the
+  /// spatial trial's second backdrop (`MaxGlassSpatial`, `--dew-glass-test=spatial`), in `backdrop`'s group above it:
+  /// with the switch on and the key look, the core and the tail each take their own chain; otherwise it's hidden and
+  /// `backdrop` draws today's.
+  static func apply(to backdrop: CALayer, tail: CALayer? = nil, tone: CALayer, dark: Bool, key: Bool = true,
+                    reduceTransparency: Bool) {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
+    let spatial = isSupported && !reduceTransparency && MaxGlass.filter != .apple ? MaxGlassSpatial.live(dark: dark, key: key) : nil
+    if let tail {
+      tail.isHidden = spatial == nil
+      if let spatial {
+        tail.setValue(spatial.tail.scale, forKey: "scale")
+        tail.filters = chain(blurRadius: spatial.tail.blurRadius, matrix: spatial.tail.matrix, curves: spatial.tail.curves, after: nil)
+        tail.opacity = spatial.tailOpacity
+      } else {
+        tail.filters = nil
+      }
+      if isSupported { backdrop.setValue(spatial?.core.scale ?? MaxGlass.scale, forKey: "scale") }
+    }
     guard isSupported, !reduceTransparency else {
       backdrop.filters = nil
       tone.backgroundColor = reducedFill(dark: dark)
+      return
+    }
+    if tail != nil, let spatial {
+      backdrop.filters = chain(blurRadius: spatial.core.blurRadius, matrix: spatial.core.matrix, curves: spatial.core.curves, after: nil)
+      tone.backgroundColor = nil
       return
     }
     let face = Self.face(dark: dark, key: key)
@@ -191,29 +212,35 @@ enum MaxGlassRecipe {
       tone.backgroundColor = nil
       return
     }
+    // The light lift (key) or the dark non-key saturation, after the curve.
+    backdrop.filters = chain(blurRadius: face.blurRadius, matrix: face.matrix, curves: face.curves,
+                             after: afterCurves(dark: dark, key: key))
+    tone.backgroundColor = nil
+  }
+
+  /// A gaussian (edges normalised), a colour matrix, a curve per channel, then a colour matrix after it if any.
+  private static func chain(blurRadius: Double, matrix: [[Double]], curves: [[Double]], after: [[Double]]?) -> [NSObject] {
     var filters: [NSObject] = []
     if let blur = filter("gaussianBlur") {
-      blur.setValue(face.blurRadius, forKey: "inputRadius")
+      blur.setValue(blurRadius, forKey: "inputRadius")
       blur.setValue(true, forKey: "inputNormalizeEdges")
       filters.append(blur)
     }
-    if let matrix = filter("colorMatrix") {
-      matrix.setValue(colorMatrix(face.matrix), forKey: "inputColorMatrix")
-      filters.append(matrix)
+    if let stage = filter("colorMatrix") {
+      stage.setValue(colorMatrix(matrix), forKey: "inputColorMatrix")
+      filters.append(stage)
     }
-    if let curves = filter("curves") {
-      for (key, values) in zip(["inputRedValues", "inputGreenValues", "inputBlueValues"], face.curves) {
-        curves.setValue(values.map { NSNumber(value: $0) }, forKey: key)
+    if let stage = filter("curves") {
+      for (key, values) in zip(["inputRedValues", "inputGreenValues", "inputBlueValues"], curves) {
+        stage.setValue(values.map { NSNumber(value: $0) }, forKey: key)
       }
-      filters.append(curves)
+      filters.append(stage)
     }
-    if let after = afterCurves(dark: dark, key: key), let stage = filter("colorMatrix") {
-      // The light lift (key) or the dark non-key saturation, after the curve.
+    if let after, let stage = filter("colorMatrix") {
       stage.setValue(colorMatrix(after), forKey: "inputColorMatrix")
       filters.append(stage)
     }
-    backdrop.filters = filters
-    tone.backgroundColor = nil
+    return filters
   }
 
   // MARK: Private Core Animation

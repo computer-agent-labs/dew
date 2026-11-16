@@ -128,6 +128,9 @@ final class MaxGlassView: NSView {
 
   private let root = CALayer()
   private let backdrop: CALayer = MaxGlassRecipe.makeBackdrop()
+  /// The spatial trial's wide blur (`--dew-glass-test=spatial`, `MaxGlassSpatial`): a second backdrop in `backdrop`'s
+  /// group (one capture, shared), above it at the tail's weight; nil with the switch off. Shown only with the key look.
+  private let tail: CALayer? = MaxGlassSpatial.isOn ? MaxGlassRecipe.makeBackdrop() : nil
   /// The light glass's milky veil over the blur (Apple's face fill colour), clear in dark glass; with Reduce
   /// Transparency, the solid stand-in for the whole glass.
   private let tone = CALayer()
@@ -141,6 +144,10 @@ final class MaxGlassView: NSView {
     wantsLayer = true
     root.isGeometryFlipped = true   // the view is flipped; a hosted layer isn't by itself (the mask's path is top-left)
     root.addSublayer(backdrop)
+    if let tail {
+      tail.setValue(backdrop.value(forKey: "groupName"), forKey: "groupName")
+      root.addSublayer(tail)
+    }
     root.addSublayer(tone)
     applyRecipe()
     // A selector observer: the notification centre drops it when the view goes.
@@ -193,7 +200,10 @@ final class MaxGlassView: NSView {
   func matchWindowOpacity() {
     guard let window, MaxGlassRecipe.isSupported else { return }
     let aware = !window.isOpaque
-    if (backdrop.value(forKey: "windowServerAware") as? Bool) != aware { backdrop.setValue(aware, forKey: "windowServerAware") }
+    for layer in [backdrop] + [tail].compactMap({ $0 })
+    where (layer.value(forKey: "windowServerAware") as? Bool) != aware {
+      layer.setValue(aware, forKey: "windowServerAware")
+    }
   }
 
   override func layout() {
@@ -207,6 +217,7 @@ final class MaxGlassView: NSView {
     defer { CATransaction.commit() }
     let bounds = self.bounds
     backdrop.frame = bounds
+    tail?.frame = bounds
     tone.frame = bounds
     switch outline {
     case let .rect(radius, continuous): cut(radius: radius, curve: continuous ? .continuous : .circular)
@@ -226,7 +237,9 @@ final class MaxGlassView: NSView {
   /// The backdrop on unless Reduce Transparency is on, the glass has no size or it's parked off the window.
   private func updateEnabled(transaction: Bool = true) {
     if transaction { CATransaction.begin(); CATransaction.setDisableActions(true) }
-    MaxGlassRecipe.setEnabled(backdrop, !reduceTransparency && !backdropOff && bounds.width >= 1 && bounds.height >= 1)
+    let on = !reduceTransparency && !backdropOff && bounds.width >= 1 && bounds.height >= 1
+    MaxGlassRecipe.setEnabled(backdrop, on)
+    if let tail { MaxGlassRecipe.setEnabled(tail, on && !tail.isHidden) }
     if transaction { CATransaction.commit() }
   }
 
@@ -238,7 +251,7 @@ final class MaxGlassView: NSView {
   }
 
   private func applyRecipe() {
-    MaxGlassRecipe.apply(to: backdrop, tone: tone, dark: dark, key: keyLook, reduceTransparency: reduceTransparency)
+    MaxGlassRecipe.apply(to: backdrop, tail: tail, tone: tone, dark: dark, key: keyLook, reduceTransparency: reduceTransparency)
     cutChanged = true   // the backdrop's on/off follows Reduce Transparency, set in layout
     needsLayout = true
   }
