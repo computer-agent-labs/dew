@@ -55,6 +55,10 @@ final class TwinTabRow: NSView {
   /// so a switch doesn't draw its row again. Nil outside the list's cells and with `DEW_ROWS_AFTER_SWITCH_OLD=1`: the
   /// row reads the window's.
   private var cellCurrent: RowCellCurrentWorkspace?
+  /// The window's inputs as the list watches them once for all its rows (`TwinRowInputs`: the applet and split, the
+  /// palette, the preferences, the rename, the drag, Clean up's hover): the row tracks two to four properties of it, not
+  /// about 16 on six objects. Nil outside the list's cells and with `DEW_ROW_INPUTS_EACH=1`: the row reads the window's.
+  private var inputs: TwinRowInputs?
   /// The pill's fill: a plain rounded layer (its continuous corners Core Animation's own), whose width grows with the
   /// loading from its leading edge; no path is built or sprung per step.
   private let fill = TwinStillLayer()
@@ -139,7 +143,7 @@ final class TwinTabRow: NSView {
   private var titleFilterOff: DispatchWorkItem?
 
   init(app: AppState, tab: BrowserTab, section: TabListSection, isSubTab: Bool, feed: RowShownFields? = nil,
-       cellCurrent: RowCellCurrentWorkspace? = nil) {
+       cellCurrent: RowCellCurrentWorkspace? = nil, inputs: TwinRowInputs? = nil) {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("tabRow.init", launchTally) }
     self.app = app
@@ -148,6 +152,7 @@ final class TwinTabRow: NSView {
     self.isSubTab = isSubTab
     self.feed = feed
     self.cellCurrent = cellCurrent
+    self.inputs = inputs
     favicon = TwinFavicon(app: app)
     super.init(frame: .zero)
     TwinToolTipLane.mark(self)  // `TabRowView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
@@ -466,12 +471,12 @@ final class TwinTabRow: NSView {
   }
 
   func show(_ tab: BrowserTab, section: TabListSection, isSubTab: Bool, feed: RowShownFields? = nil,
-            cellCurrent: RowCellCurrentWorkspace? = nil) {
+            cellCurrent: RowCellCurrentWorkspace? = nil, inputs: TwinRowInputs? = nil) {
     guard tab !== self.tab || section != self.section || isSubTab != self.isSubTab else {
       // The same row, its page's fields now in another feed's (the cell left its table and came back), or the cell's
       // current workspace a new one (its cell was given the row in another current workspace, `current(for:)`): read
       // from them.
-      guard feed !== self.feed || cellCurrent !== self.cellCurrent else {
+      guard feed !== self.feed || cellCurrent !== self.cellCurrent || inputs !== self.inputs else {
         // `TabRowView.pillPressTracking` changed since (a test's switch, which rows take when given a cell): draw again.
         if shown.pillPressTracking != (TabRowView.pillPressTracking || FullKeyboardAccess.shared.isOn) {
           shown = Shown(self)
@@ -485,18 +490,23 @@ final class TwinTabRow: NSView {
         favicon.show(tab, feed: feed)
       }
       self.cellCurrent = cellCurrent
+      self.inputs = inputs
       observe()
       return
     }
     if tab !== self.tab, app.sidebar.pageButtonHoverID == self.tab.id { app.sidebar.pageButtonHoverID = nil }
     // Another page in a reused cell takes its new row with animations off (`.transaction(value: row.id)`): nothing it shows
     // may move from the last page's look (its actions, load fill, caret, title's brightness, press) to this one's.
-    if tab !== self.tab { forgetShownState() }
+    if tab !== self.tab {
+      forgetShownState()
+      if TwinCounts.isOn { TwinCounts.fires["TwinTabRow.reused", default: 0] += 1 }
+    }
     self.tab = tab
     self.section = section
     self.isSubTab = isSubTab
     self.feed = feed
     self.cellCurrent = cellCurrent
+    self.inputs = inputs
     favicon.show(tab, feed: feed)
     faviconActive = nil
     setAccessibilityIdentifier("tabRow.\(tab.id.uuidString)")
@@ -573,7 +583,13 @@ final class TwinTabRow: NSView {
     // about 23 times a second on Speedometer). SwiftUI's TabRowView re-renders only on a changed value. What it shows is
     // read here and kept (`shown`): `layout()` and what it calls read only that, so a write AppKit's own
     // tracking would see in a layout (the loading's every step) never lays the row out.
+    let shownBefore = TwinCounts.isOn ? TwinCounts.fires["TwinTabRow.shown", default: 0] : 0
     shown = Shown(self)
+    if TwinCounts.isOn {
+      // `DEW_TWIN_COUNTS=1`: the readings of what it shows per page handed over (here and in `startObserving`).
+      TwinCounts.fires["TwinTabRow.handover", default: 0] += 1
+      TwinCounts.fires["TwinTabRow.shown@handover", default: 0] += TwinCounts.fires["TwinTabRow.shown", default: 0] - shownBefore
+    }
     takeLoadFill(loadFill)
     syncRename()
     // The observations themselves on the next turn: a reused cell gets its page inside the table's layout
@@ -585,9 +601,15 @@ final class TwinTabRow: NSView {
   private let observeLater = TwinObserveLater()
 
   private func startObserving() {
+    let shownBefore = TwinCounts.isOn ? TwinCounts.fires["TwinTabRow.shown", default: 0] : 0
+    defer {
+      if TwinCounts.isOn {
+        TwinCounts.fires["TwinTabRow.shown@handover", default: 0] += TwinCounts.fires["TwinTabRow.shown", default: 0] - shownBefore
+      }
+    }
     observation?.cancel()
     progressObservation?.cancel()
-    observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } }, changed: { [weak self] _ in
+    let changed: @MainActor (Animation?) -> Void = { [weak self] _ in
       guard let self else { return }
       let now = Shown(self)
       if TwinCounts.isOn { Self.countChanges(from: self.shown, to: now) }
@@ -600,7 +622,18 @@ final class TwinTabRow: NSView {
       self.syncRename()
       if onlyTitle, !self.needsLayout, self.layoutTitleOnly() { return }
       self.needsLayout = true
-    })
+    }
+    // The window's inputs as they are now: the reading below is tracked, so it reads them from `inputs` as last read.
+    inputs?.refreshIfStale()
+    // What it shows now, read once: the observation's first reading, the one it tracks, is also the value
+    // it compares the next change with and what's compared with `shown` below. `DEW_ROW_INPUTS_EACH=1`: read twice more
+    // (the observation's own comparison value, then once again for that), as before.
+    var first: Shown?
+    if inputs != nil {
+      observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } }, first: { first = $0 }, changed: changed)
+    } else {
+      observation = TwinObservation(value: { [weak self] in self.map { Shown($0) } }, changed: changed)
+    }
     // While a page runs its loading is written about 24 times a second (a DEW_TWIN_COUNTS run on Speedometer):
     // each step moves the fill on its spring, as the row's layout did, without laying the row out (today's
     // `TabRowLoadFill`). `DEW_LOADING_SPRING_EVERY_TICK=1`: each step lays the row out, as before.
@@ -614,7 +647,7 @@ final class TwinTabRow: NSView {
       }
     })
     // Anything that changed since the row read it (in the turn it was handed its page).
-    let now = Shown(self)
+    let now = first ?? Shown(self)
     if now != shown {
       shown = now
       syncRename()
@@ -644,6 +677,7 @@ final class TwinTabRow: NSView {
     var shows: Bool
   }
   private var loadFill: LoadFill {
+    inputs?.refreshIfStale()
     let shows = isHighlighted && !tab.isNativePage
     return LoadFill(progress: shows ? tab.liveState.displayedLoadProgress : 1, shows: shows)
   }
@@ -761,10 +795,18 @@ final class TwinTabRow: NSView {
     init() {}
 
     @MainActor init(_ row: TwinTabRow) {
+      if TwinCounts.isOn { TwinCounts.fires["TwinTabRow.shown", default: 0] += 1 }
+      // Read outside a tracking: the window's inputs as they are now (inside one, as last read; their change tells it).
+      row.inputs?.refreshIfStale()
       let tab = row.tab, app = row.app
-      let palette = app.palette
-      let hovered = tab.liveState.sidebarHover != .none && !app.sidebar.isDragging
-      let dragged = tab.liveState.isDraggedInSidebar && app.sidebar.tabDrag != nil
+      // The window's inputs from the list's `TwinRowInputs` (each part read where its source was), else the window's.
+      let inputs = row.inputs
+      let common = inputs?.common
+      let hovered = tab.liveState.sidebarHover != .none && !(inputs?.isDragging ?? app.sidebar.isDragging)
+      let dragged: Bool
+      if let inputs { dragged = tab.liveState.isDraggedInSidebar && inputs.drag != nil } else {
+        dragged = tab.liveState.isDraggedInSidebar && app.sidebar.tabDrag != nil
+      }
       let appletOpen = row.appletOpen
       self.hovered = hovered
       gripHovered = hovered && tab.liveState.sidebarHover == .grip
@@ -772,28 +814,44 @@ final class TwinTabRow: NSView {
       // reading the window's switch state; a list row reads it from its cell (`cellCurrent`).
       let preview = row.isPreview
       pill = TabRowPill(tab: tab, inCurrentWorkspace: row.inCurrentWorkspace,
-                        appletOpen: !preview && app.activeApplet != nil,
-                        sideShown: preview ? tab.workspace?.secondaryTab != nil : app.splitScreenShowsSideTab, hovered: hovered,
+                        appletOpen: !preview && row.windowAppletOpen,
+                        sideShown: preview ? tab.workspace?.secondaryTab != nil : row.windowSplitShowsSide, hovered: hovered,
                         isDragPlaceholder: dragged)
       highlighted = row.isHighlighted
       activeInList = tab.isActiveInTabList(appletOpen: appletOpen)
-      accent = palette.accent
-      accentAlt = palette.accentAlt
-      frameHighlight = palette.frameHighlight
-      let selection = palette.neutralSelection
-      neutral = selection != nil
-      neutralPage = selection?.page
-      magicScheme = app.preferences.colorScheme == .magic
+      if let common {
+        accent = common.accent
+        accentAlt = common.accentAlt
+        frameHighlight = common.frameHighlight
+        neutral = common.neutralPage != nil
+        neutralPage = common.neutralPage
+        magicScheme = common.magicScheme
+      } else {
+        let palette = app.palette
+        accent = palette.accent
+        accentAlt = palette.accentAlt
+        frameHighlight = palette.frameHighlight
+        let selection = palette.neutralSelection
+        neutral = selection != nil
+        neutralPage = selection?.page
+        magicScheme = app.preferences.colorScheme == .magic
+      }
       sideSection = row.section == .side
       self.dragged = dragged
-      dragLit = dragged && app.sidebar.tabDrag?.draggedPosition != nil
-      slotSubTab = dragLit ? app.sidebar.tabDrag?.draggedIsSubTab : nil
+      if let inputs {
+        let drag = dragged ? inputs.drag : nil
+        dragLit = drag?.lit == true
+        slotSubTab = dragLit ? drag?.subTab : nil
+      } else {
+        dragLit = dragged && app.sidebar.tabDrag?.draggedPosition != nil
+        slotSubTab = dragLit ? app.sidebar.tabDrag?.draggedIsSubTab : nil
+      }
       // The page's title, address, favicon and load as the list's feed took them (`TwinTabRow.feed`; observed there, not
       // on the page), else the page's own.
       let fed = row.fed, titleFed = row.titleFed
       let notLoaded = fed?.notLoaded ?? tab.liveState.isNotLoaded
-      faviconActive = !app.preferences.onlyColorLoadedTabIcons || highlighted || (!notLoaded && !(fed?.isNativePage ?? tab.isNativePage))
-      renaming = app.sidebar.renamingTabID == tab.id
+      faviconActive = !(common?.onlyColorLoadedTabIcons ?? app.preferences.onlyColorLoadedTabIcons) || highlighted || (!notLoaded && !(fed?.isNativePage ?? tab.isNativePage))
+      renaming = (common.map(\.renamingTabID) ?? app.sidebar.renamingTabID) == tab.id
       let workspace = tab.workspace
       selectMode = workspace?.isSelectMode == true
       if selectMode, let chosen = workspace?.liveState.selection {
@@ -820,7 +878,7 @@ final class TwinTabRow: NSView {
       // whether Clear closes the page goes by the switch too (`LockedSection.isClearTarget`), and its flip may keep the
       // rows rather than make them again. An unlocked subpage of a locked page becomes a target with nothing of its own
       // changed, and reads the hover from there.
-      let lockedSectionOn = app.preferences.lockedSectionEnabled
+      let lockedSectionOn = common?.lockedSectionEnabled ?? app.preferences.lockedSectionEnabled
       lockAtRest = tab.locked && (!lockedSectionOn || !LockedSection.contains(tab))
       audible = tab.liveState.isAudible
       muted = tab.liveState.isMuted
@@ -831,10 +889,11 @@ final class TwinTabRow: NSView {
       // Only a row Clear would close reads Clean up's hover (today's `struckByCleanUp`): its lock and place first, so
       // hovering Clear leaves the locked rows' observations alone. A row that becomes a target is read again
       // from those, and then reads the hover. `DEW_CLEANUP_HOVER_ALL_ROWS=1`: every row reads the hover first, as before.
+      let hoveringCleanUp = { inputs?.hoveringCleanUp ?? app.sidebar.hoveringCleanUp }
       cleanUpStrikes = TabRowView.cleanUpHoverAllRows
-        ? app.sidebar.hoveringCleanUp && LockedSection.isClearTarget(tab)
-        : LockedSection.isClearTarget(tab) && app.sidebar.hoveringCleanUp
-      pillPressTracking = TabRowView.pillPressTracking || FullKeyboardAccess.shared.isOn
+        ? hoveringCleanUp() && LockedSection.isClearTarget(tab)
+        : LockedSection.isClearTarget(tab) && hoveringCleanUp()
+      pillPressTracking = TabRowView.pillPressTracking || (common?.keyboardNavigation ?? FullKeyboardAccess.shared.isOn)
     }
   }
 
@@ -852,7 +911,16 @@ final class TwinTabRow: NSView {
 
   // MARK: State (TabRowView's)
 
-  private var appletOpen: Bool { !isPreview && app.activeApplet != nil && inCurrentWorkspace }
+  private var appletOpen: Bool { !isPreview && windowAppletOpen && inCurrentWorkspace }
+  /// The window's applet and split, from the list's `inputs` (`TwinRowInputs.pane`), else the window's.
+  private var windowAppletOpen: Bool {
+    inputs?.refreshIfStale()
+    return inputs?.pane.appletOpen ?? (app.activeApplet != nil)
+  }
+  private var windowSplitShowsSide: Bool {
+    inputs?.refreshIfStale()
+    return inputs?.pane.splitShowsSide ?? app.splitScreenShowsSideTab
+  }
   /// Its page's workspace is the window's current one (today's `TabRowView.inCurrentWorkspace`): a swipe's preview's
   /// always is; a list row's as its cell gives it (`cellCurrent`, value-compared in `Shown`: a parked cell's row isn't
   /// told of a switch); else the window's (`DEW_ROWS_AFTER_SWITCH_OLD=1`, outside the list).
@@ -862,7 +930,7 @@ final class TwinTabRow: NSView {
     return tab.workspace === app.currentWorkspace
   }
   private var isHighlighted: Bool {
-    (tab.isPrimary && !appletOpen) || (tab.isSecondary && (isPreview ? tab.workspace?.secondaryTab != nil : app.splitScreenShowsSideTab))
+    (tab.isPrimary && !appletOpen) || (tab.isSecondary && (isPreview ? tab.workspace?.secondaryTab != nil : windowSplitShowsSide))
   }
 
   /// A swipe neighbour's preview row (`\.sidebarPreview`): drawn as it will look once its workspace is current.
