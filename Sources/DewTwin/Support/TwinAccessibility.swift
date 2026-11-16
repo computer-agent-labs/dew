@@ -91,7 +91,7 @@ enum TwinAccessibility {
   static func iconElement(_ icon: IconSpec, parent: NSView, frame: CGRect, reuse: NSAccessibilityElement?) -> NSAccessibilityElement? {
     let element: NSAccessibilityElement
     if let reuse { element = reuse } else {
-      element = NSAccessibilityElement()
+      element = TwinViewRectElement()
       switch icon {
       case .symbol(let name):
         let symbol = TwinSymbols.spokenName(name)
@@ -114,6 +114,7 @@ enum TwinAccessibility {
     }
     element.setAccessibilityParent(parent)
     element.setAccessibilityFrameInParentSpace(frame)
+    (element as? TwinViewRectElement)?.rectInParent = frame
     return element
   }
 
@@ -136,5 +137,26 @@ enum TwinAccessibility {
   static func isIn(_ child: Any, _ container: NSView) -> Bool {
     guard let view = Self.view(of: child) else { return false }
     return view === container || view.isDescendant(of: container)
+  }
+}
+
+/// An element framed by a rect in its parent view's own coordinates, flipped or not.
+/// `setAccessibilityFrameInParentSpace` takes its rect from the parent's bottom edge, whatever the parent's
+/// `isFlipped`: in a flipped view a rect off the middle lands mirrored (Lazy Search's magnifier 141 pt low, over the
+/// results, and moving with the list's height). This one converts its rect through the parent view and its window each
+/// time it's asked, so it follows the window too. A row's glyphs, centred top to bottom, came out the same either way.
+final class TwinViewRectElement: NSAccessibilityElement {
+  /// The rect in the parent view's coordinates (its `isFlipped` respected).
+  var rectInParent: CGRect = .zero
+
+  override func accessibilityFrame() -> NSRect {
+    // Only the parent view and the rect go into the main-actor part (a view is Sendable; the element isn't).
+    let rect = rectInParent
+    guard let parent = accessibilityParent() as? NSView else { return super.accessibilityFrame() }
+    let frame: NSRect? = MainActor.assumeIsolated {
+      guard let window = parent.window else { return nil }
+      return window.convertToScreen(parent.convert(rect, to: nil))
+    }
+    return frame ?? super.accessibilityFrame()
   }
 }
