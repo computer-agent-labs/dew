@@ -69,6 +69,40 @@ extension UISuites {
       ctx.expect(!commands.e2eIsCommandBarOpen, "Lazy Search closed")
     }
 
+    // Esc after Q goes back to where Q was pressed even when Quick holds other pages; Q pressed in Quick stays there, on the
+    // page it showed. The command and click-out, as above.
+    s.test("Quick: Esc after Q returns to its source even with pages in Quick, and stays when Q was pressed in Quick",
+           requires: [.shellDriver, .commandDriver, .fixtures]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let home = try await ctx.workspace(d, "Q with pages in Quick", tree: [("home", [])])
+      await d.e2eSelectTab(id: home["home"])
+      let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick")
+      let kept = try ctx.unwrap(app.actions.createTab(in: quick, url: try ctx.fixture("/tab", ["n": "kept"])), "a page in Quick")
+      ctx.onCleanup { app.actions.removingTab(kept, userInitiated: false, canUndo: false) }
+
+      env.run(.goToQuick, keyboardShortcut: true)
+      try await ctx.waitUntil("Q goes to Quick", timeout: 3) { app.currentWorkspace === quick && commands.e2eIsCommandBarOpen }
+      env.modals.clickOut(keyboardShortcut: true)
+      try await ctx.waitUntil("Esc returns to where Q was pressed though Quick has a page", timeout: 4) {
+        d.e2eCurrentWorkspaceID() == home.ws
+      }
+
+      app.actions.goToTab(kept)
+      try await ctx.waitUntil("Quick shows its page", timeout: 3) { app.currentWorkspace === quick && quick.primaryTab === kept }
+      env.run(.goToQuick, keyboardShortcut: true)
+      try await ctx.waitUntil("Q in Quick opens a New Page there", timeout: 3) {
+        quick.primaryTab?.isFreshNewPage == true && commands.e2eIsCommandBarOpen
+      }
+      env.modals.clickOut(keyboardShortcut: true)
+      try await ctx.waitUntil("Esc stays in Quick on the page it showed", timeout: 4) {
+        app.currentWorkspace === quick && quick.primaryTab === kept && !commands.e2eIsCommandBarOpen
+      }
+      ctx.expect(!quick.tabs.contains(where: \.isFreshNewPage), "the unused New Page goes")
+    }
+
     s.test("browser host: queued creation cannot replace a newer page or a dismantled pane", requires: [.shellDriver]) { ctx in
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let library = BrowserLibrary()
