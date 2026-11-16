@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 // The twin's side of DragController+SwiftUI.swift: the drag previews and the panel that carries them, in AppKit. The
-// drag logic is today's (DragController.swift).
+// drag logic and the panel's gulp are today's (DragController.swift).
 
 extension DragController {
   func showPanel(for subject: PreviewSubject, in window: NSWindow) {
@@ -32,99 +32,34 @@ extension DragController {
   }
 }
 
-/// Borderless, non-activating floating panel that follows the cursor (DragController+SwiftUI.swift's): one for the app's
-/// lifetime, in the window's appearance, its preview hanging from the cursor; a closed folder swallows it (`gulp`).
-final class DragPreviewPanel: NSPanel {
+/// The twin's drag preview panel (DragController+SwiftUI.swift's `DragPreviewPanel`): the preview in AppKit, in the
+/// shared panel (`DragPreviewPanelBase`, DragController.swift) that follows the cursor, one for the app's lifetime, in
+/// the window's appearance, its preview hanging from the cursor. A closed folder swallows it with today's gulp, the same
+/// code: Core Animation moves, shrinks and fades the preview's views on `FolderGulpPath`, heading for the icon's latest
+/// place (a display link only while it runs), landing on timers; `DEW_GULP_SWIFTUI=1` (`SidebarDragFixes.gulpSwiftUI`)
+/// steps it from the main thread as before, the preview's layer scaled at each step (`stepScaleChanged`).
+final class DragPreviewPanel: DragPreviewPanelBase {
   private let host = FlippedHost()
-  private var generation = 0
-  private var gulpTask: Task<Void, Never>?
-  private var cursorOffsetFromTop: CGFloat = 18
 
   final class FlippedHost: NSView {
     override var isFlipped: Bool { true }
   }
 
-  init() {
-    super.init(contentRect: NSRect(origin: .zero, size: NSSize(width: 190, height: 175)),
-               styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView], backing: .buffered, defer: false)
-    isFloatingPanel = true
-    level = .floating
-    collectionBehavior.insert(.fullScreenAuxiliary)
-    hidesOnDeactivate = true
-    backgroundColor = .clear
-    isOpaque = false
-    hasShadow = false
-    ignoresMouseEvents = true
-    animationBehavior = .none
+  override init() {
+    super.init()
     host.wantsLayer = true
-    contentView = host
+    install(host)
   }
 
   func show(_ content: NSView, size: NSSize, cursorOffsetFromTop: CGFloat) {
-    generation += 1
-    gulpTask?.cancel()
-    gulpTask = nil
-    alphaValue = 1
-    host.layer?.setAffineTransform(.identity)
-    self.cursorOffsetFromTop = cursorOffsetFromTop
-    if frame.size != size { setContentSize(size) }
+    prepareShow(size: size, cursorOffsetFromTop: cursorOffsetFromTop)
     host.subviews.forEach { $0.removeFromSuperview() }
     content.frame = CGRect(origin: .zero, size: size)
     host.addSubview(content)
   }
 
-  /// `gulp`: drawn into a closed folder's icon, faster as it goes, fading over the last 40 %; then hidden.
-  func gulp(into target: @escaping @MainActor @Sendable () -> CGPoint?, duration: TimeInterval, landsAt: Double,
-            landed: @escaping @MainActor @Sendable () -> Void) {
-    generation += 1
-    let current = generation
-    let origin = frame.origin
-    let cursor = CGPoint(x: frame.midX, y: frame.maxY - cursorOffsetFromTop)
-    let anchor = CGPoint(x: frame.width / 2, y: cursorOffsetFromTop)
-    gulpTask?.cancel()
-    gulpTask = Task { @MainActor [weak self] in
-      var end = target() ?? cursor
-      var elapsed = 0.0
-      var last: Double?
-      var hasLanded = false
-      defer { if !hasLanded { landed() } }
-      while !Task.isCancelled {
-        guard let panel = self, panel.generation == current else { return }
-        let now = CACurrentMediaTime()
-        elapsed += min(now - (last ?? now), 1.0 / 60)
-        last = now
-        let t = min(1, elapsed / duration)
-        if let point = target() { end = point }
-        let e = t * t
-        panel.setFrameOrigin(NSPoint(x: origin.x + (end.x - cursor.x) * e, y: origin.y + (end.y - cursor.y) * e))
-        let scale = 1 - 0.88 * e
-        // Scaled about the cursor's point of the preview.
-        panel.host.layer?.setAffineTransform(CGAffineTransform(translationX: anchor.x, y: anchor.y).scaledBy(x: scale, y: scale)
-          .translatedBy(x: -anchor.x, y: -anchor.y))
-        panel.alphaValue = t < 0.6 ? 1 : max(0, 1 - (t - 0.6) / 0.4)
-        if t >= landsAt && !hasLanded {
-          hasLanded = true
-          landed()
-        }
-        if t >= 1 {
-          panel.orderOut(nil)
-          panel.clear()
-          panel.alphaValue = 1
-          panel.host.layer?.setAffineTransform(.identity)
-          return
-        }
-        try? await Task.sleep(for: .milliseconds(8))
-      }
-    }
-  }
-
-  func clear() { host.subviews.forEach { $0.removeFromSuperview() } }
-  override var canBecomeKey: Bool { false }
-  override var canBecomeMain: Bool { false }
-
-  func follow(_ screenPoint: CGPoint) {
-    setFrameOrigin(NSPoint(x: screenPoint.x - frame.width / 2, y: screenPoint.y - frame.height + cursorOffsetFromTop))
-  }
+  /// Drops the preview (and the drag session it references) once hidden.
+  override func clear() { host.subviews.forEach { $0.removeFromSuperview() } }
 }
 
 /// The floating tab-drag preview (DewCore's `TabDragPreview` and Rows' `TabDragPreviewView`, in AppKit): inside the
@@ -415,11 +350,4 @@ private final class TwinDragCountBadge: NSView {
     let size = label.intrinsicContentSize
     label.frame = CGRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
   }
-}
-
-/// The gulp E2E's sample (`DragPreviewPanelBase.e2eGulpSample`): the twin's panel doesn't play the gulp yet, so it has
-/// none and the spec reading it waits.
-extension DragPreviewPanel {
-  typealias E2EGulpSample = DragPreviewPanelBase.E2EGulpSample
-  func e2eGulpSample() -> E2EGulpSample? { nil }
 }
