@@ -778,10 +778,9 @@ final class TwinPeekButtons: NSView {
       for l in [fill, tint, hover] { l.frame = bounds; l.path = path }
       fill.fillColor = fillColor.cgColor(in: appearance)
       tint.fillColor = tintColor.cgColor(in: appearance)
-      hover.fillColor = NSColor.labelColor.opacity(hovering && !pressed ? 0.06 : 0).cgColor(in: appearance)
-      emboss.update(rect: bounds, cornerRadius: radius, dark: ColorMath.isDark(appearance), isOn: !pressed)
-      pressedIn.isHidden = !pressed
-      if pressed { pressedIn.update(rect: bounds, cornerRadius: radius, dark: ColorMath.isDark(appearance)) }
+      // The emboss stays laid out pressed too: the face fades it (`face`) instead of hiding it.
+      emboss.update(rect: bounds, cornerRadius: radius, dark: ColorMath.isDark(appearance), isOn: true)
+      face(animation: nil)
       if let image = TwinSymbols.image(symbol, pointSize: 14, weight: .semibold, color: .labelColor, appearance: appearance,
                                        scale: window?.backingScaleFactor ?? 2) {
         glyph.contents = image.image
@@ -789,6 +788,22 @@ final class TwinPeekButtons: NSView {
         glyph.bounds = CGRect(origin: .zero, size: image.size)
         glyph.position = CGPoint(x: bounds.midX, y: bounds.midY)
       }
+    }
+
+    /// The face for the press and the hover: the hover fill (only unpressed), the emboss (unpressed) and the pressed-in
+    /// glass (pressed), each by its opacity or colour on `animation`. Layout passes nil: a value it sets again leaves a
+    /// fade under way alone, and a changed one (a theme switch, a hover) changes at once. The pressed-in glass is drawn
+    /// when first pressed and stays in its layer after, at opacity 0 while unpressed.
+    private func face(animation: Animation?) {
+      let appearance = effectiveAppearance
+      if pressed {
+        pressedIn.isHidden = false
+        pressedIn.update(rect: bounds, cornerRadius: Metrics.tabRowCornerRadius, dark: ColorMath.isDark(appearance))
+      }
+      TwinLayerMotion.set(pressedIn, "opacity", to: pressed ? 1 : 0, animation: animation)
+      for l in [emboss.shadow, emboss.light] { TwinLayerMotion.set(l, "opacity", to: pressed ? 0 : 1, animation: animation) }
+      TwinLayerMotion.replace(hover, "fillColor", to: NSColor.labelColor.opacity(hovering && !pressed ? 0.06 : 0).cgColor(in: appearance),
+                              animation: animation)
     }
 
     private func setPressed(_ on: Bool) {
@@ -800,13 +815,9 @@ final class TwinPeekButtons: NSView {
       TwinLayerMotion.replace(layer!, "transform", to: NSValue(caTransform3D: transform), animation: motion)
       // The face swaps on the press's own spring, as today's (`animationWrapper(.interactiveSpring(), value: isPressed)`
       // around the overlay's `if pressed … else if hovering` and the emboss): the hover fill and the emboss fade out as
-      // the pressed-in glass fades in, and back. Only a change of the press: a theme switch or a hover changes at once.
-      if changed, let motion, let layer {
-        let fade = CATransition()
-        fade.duration = motion.duration
-        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        layer.add(fade, forKey: "twin.press")
-      }
+      // the pressed-in glass fades in, and back, each on the spring itself (`face`), as the scale does. Only a change of
+      // the press: a theme switch or a hover changes at once (layout's `face(animation: nil)`).
+      if changed { face(animation: motion) }
       needsLayout = true
     }
 

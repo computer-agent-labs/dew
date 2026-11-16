@@ -151,6 +151,40 @@ enum TwinLayerMotion {
     ShellPerfCounters.motion(basic.duration / Double(basic.speed == 0 ? 1 : basic.speed))
   }
 
+  /// A still layer's picture swapped on `animation`'s own curve: a copy of it as it shows now (its picture, frame and
+  /// opacity) fades out over it while it fades in from nothing to its new opacity, both on the curve, so a spring stays a
+  /// spring (a `CATransition` takes only a cubic Bézier). `change` gives the layer its new picture,
+  /// frame, opacity and hiding at once (no animation of its own): hidden after it, only the copy fades (today's removal);
+  /// hidden before it, only the layer fades in (today's insertion). With no animation, or animations off while `gated`,
+  /// only `change` runs and a fade of the layer's opacity stops.
+  static func crossfade(_ layer: CALayer, animation: Animation?, gated: Bool = true, _ change: () -> Void) {
+    guard let animation = runs(animation, gated: gated), let superlayer = layer.superlayer else {
+      change()
+      stop(layer, "opacity")
+      return
+    }
+    let shownOpacity = CGFloat(layer.isHidden || layer.contents == nil ? 0 : (layer.presentation() ?? layer).opacity)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if shownOpacity > 0 {
+      let ghost = TwinStillLayer()
+      ghost.contents = layer.contents
+      ghost.contentsScale = layer.contentsScale
+      ghost.contentsGravity = layer.contentsGravity
+      ghost.frame = layer.frame
+      ghost.opacity = 0
+      superlayer.insertSublayer(ghost, above: layer)
+      add(animation, to: ghost, keyPath: "opacity", delta: shownOpacity, zero: CGFloat(0))
+      DispatchQueue.main.asyncAfter(deadline: .now() + animation.duration) { [weak ghost] in ghost?.removeFromSuperlayer() }
+    }
+    change()
+    CATransaction.commit()
+    stop(layer, "opacity")
+    if !layer.isHidden, layer.opacity > 0 {
+      add(animation, to: layer, keyPath: "opacity", delta: -CGFloat(layer.opacity), zero: CGFloat(0))
+    }
+  }
+
   private static var serial = 0
 
   /// Stops every motion of `keyPath` on the layer (the value is already at its end).

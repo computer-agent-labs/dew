@@ -341,6 +341,10 @@ final class TwinRootView: NSView {
     let geo: ShellGeometry = geoMade
     let motion = nextMotion
     nextMotion = nil
+    if pendingFocusHold {
+      pendingFocusHold = false
+      if let motion { armFocusHold(Self.focusMotionHold(motion)) }
+    }
     geometry = geo
     standInDesktop?.frame = bounds
     setupDesktop?.frame = bounds
@@ -584,9 +588,10 @@ final class TwinRootView: NSView {
 
   /// A focus-mode toggle's first hold: its motion's own end. Today's is slowSmooth's end in SwiftUI (0.6 s,
   /// `MainWindow.focusMotionHold`); the twin's slowSmooth is a `CASpringAnimation` that runs for its own settling time
-  /// (`Animation.caAnimation`), so the hold is the later of the two: never shorter than today's, and never ended before
-  /// the twin's last frame. The twin's root lays out once per change (Core Animation draws the frames), so it's this end,
-  /// not the layouts, that ends the motion here. `DEW_FOCUS_SETTLE_OLD=1`: today's old 1.4 s guess, exactly.
+  /// (`Animation.caAnimation`), so the hold is the later of the two: never shorter than today's. The twin's root lays out
+  /// once per change (Core Animation draws the frames), so it's this end, not the layouts, that ends the motion here,
+  /// counted from when the motion is submitted (`armFocusHold`), not from the change. `DEW_FOCUS_SETTLE_OLD=1`: today's
+  /// old 1.4 s guess, exactly, from the change.
   static func focusMotionHold(_ motion: Animation?) -> TimeInterval {
     guard !MainWindow.focusSettlesOld, let motion else { return MainWindow.focusMotionHold }
     return max(MainWindow.focusMotionHold, motion.duration)
@@ -628,6 +633,22 @@ final class TwinRootView: NSView {
   /// The shell state's observation (`observeState`); its `flags` give the change's transaction.
   private var stateObservation: TwinObservation?
 
+  /// A focus toggle's hold waits for the layout that submits its motion (`layoutShell`, with `nextMotion`): the change
+  /// holds from its own time, but the spring starts only when that layout's transaction commits, which a busy turn or a
+  /// hidden window (its layout waits until it's shown) can put well after.
+  private var pendingFocusHold = false
+
+  /// Holds the window again for `seconds` from the commit that starts the focus motion: the block runs on the main queue
+  /// after this turn's Core Animation commit (the animations' begin time), so the hold never ends before the spring's last
+  /// frame. A later deadline wins (`holdCursorRects` only extends), so overlapping toggles keep the latest one's end; a
+  /// hold already over (a hidden window shown later) starts again, with the pages' engine windows. Set after the layout,
+  /// not in it: the hold's callbacks reach the engine.
+  private func armFocusHold(_ seconds: TimeInterval) {
+    DispatchQueue.main.async { [weak self] in
+      (self?.window as? MainWindow)?.holdCursorRects(for: seconds, tail: MainWindow.focusMotionTail)
+    }
+  }
+
   private func observeState() {
     let app = self.app
     // What the geometry reads: a change lays the shell out again, under the change's animation, or RootView's implicit
@@ -651,7 +672,10 @@ final class TwinRootView: NSView {
             // A focus toggle holds until its motion's own end, then while the shell lays out, with a short tail
             // (`MainWindow.focusMotionHold`/`focusMotionTail`), not the old 1.4 s guess (`DEW_FOCUS_SETTLE_OLD=1` brings it
             // back exactly).
+            // The twin: the hold starts now and is armed again from the commit that starts the spring
+            // (`pendingFocusHold`); the old switch keeps the old guess from now alone.
             (self.window as? MainWindow)?.holdCursorRects(for: Self.focusMotionHold(self.nextMotion), tail: MainWindow.focusMotionTail)
+            self.pendingFocusHold = !MainWindow.focusSettlesOld
           } else {
             (self.window as? MainWindow)?.holdCursorRects(for: 0.6)
           }
