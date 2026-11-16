@@ -338,14 +338,21 @@ final class TwinSettingsLookPicture: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    for face in faces(key) {
+    let shownFaces = faces(key)
+    // The live copy only once it has its tile's size: one not laid out yet (0 × 0 before the window's first layout)
+    // would cache a blank still till the key changes. System's lends both its windows (light,
+    // then dark), as they come in its tree: a fresh one drew blank there (29.7 % of the System still off its live
+    // copy, the two frames without their app).
+    var lent: [TwinPreviewWindow] = []
+    if let live, live.look == key.look, live.superview === host, live.bounds.size == size {
+      lent = appViews(in: live)
+      if lent.count != shownFaces.count || lent.contains(where: { $0.bounds.width <= 0 }) { lent = [] }
+    }
+    for (index, face) in shownFaces.enumerated() {
       let preview: TwinPreviewWindow
       let made: Bool
-      // The live copy only once it has its tile's size: one not laid out yet (0 × 0 before the window's first layout)
-      // would cache a blank still till the key changes.
-      if let live, live.look == key.look, key.look != .system, live.superview === host, live.bounds.size == size,
-         let shown = appView(in: live), shown.bounds.width > 0 {
-        preview = shown
+      if !lent.isEmpty {
+        preview = lent[index]
         made = false
       } else {
         preview = TwinPreviewWindow(app: app, spec: appSpec(face))
@@ -368,13 +375,20 @@ final class TwinSettingsLookPicture: NSView {
     drawMs += (CACurrentMediaTime() - t0) * 1000
   }
 
-  /// The app in a live copy (its one window's `TwinPreviewWindow`).
-  private static func appView(in view: NSView) -> TwinPreviewWindow? {
+  /// The apps in a live copy (each window's `TwinPreviewWindow`), back to front.
+  private static func appViews(in view: NSView) -> [TwinPreviewWindow] {
+    var found: [TwinPreviewWindow] = []
     for child in view.subviews {
-      if let app = child as? TwinPreviewWindow { return app }
-      if let app = appView(in: child) { return app }
+      if let app = child as? TwinPreviewWindow { found.append(app) } else { found += appViews(in: child) }
     }
-    return nil
+    return found
+  }
+
+  /// Draws every layer under `layer` that waits for its display (a canvas made this turn draws only at the commit, and
+  /// `render(in:)` takes what a layer holds now).
+  private static func displayTree(_ layer: CALayer) {
+    layer.displayIfNeeded()
+    for sublayer in layer.sublayers ?? [] { displayTree(sublayer) }
   }
 
   /// `view` (flipped) laid out and drawn from its top left into an sRGB image `size` points at `scale`, so it is cut to
@@ -384,6 +398,7 @@ final class TwinSettingsLookPicture: NSView {
   private static func picture(of view: NSView, size: CGSize, scale: CGFloat) -> CGImage? {
     view.layoutSubtreeIfNeeded()
     view.displayIfNeeded()
+    if let layer = view.layer { displayTree(layer) }
     let width = Int((size.width * scale).rounded()), height = Int((size.height * scale).rounded())
     guard let layer = view.layer, width > 0, height > 0,
           let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
