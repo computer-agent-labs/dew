@@ -181,26 +181,6 @@ public final class MaxGlassBackdrop {
 
   public private(set) var backdrop: MaxGlass.Backdrop = MaxGlass.initialBackdrop
 
-  /// Measured on a test Mac, a moving page, whole-Mac W (Apple's glass: 9.89).
-  public static func watts(_ backdrop: MaxGlass.Backdrop) -> String {
-    switch backdrop {
-    case .apple: "9.9 W"
-    case .wallpaper: "6.3 W"
-    case .live: "8.8 W"
-    case .plain: "about 5.8 W"
-    }
-  }
-
-  /// What each is known to do for speed so far (speed here: smoothness, reactiveness, page speed, loading); only what
-  /// was measured. The wallpaper's is the window worker's opaque-over-a-blurred-picture build.
-  public static func speed(_ backdrop: MaxGlass.Backdrop) -> String {
-    switch backdrop {
-    case .apple: "Apple's glass, as in the release"
-    case .wallpaper: "Speedometer +1.9 (opaque test build)"
-    case .live, .plain: "speed not measured yet"
-    }
-  }
-
   /// What ⌃⌥⌘G steps through: Apple's glass, then ours (the plain frame is a fallback, by launch argument only).
   public static let cycle: [MaxGlass.Backdrop] = [.apple, .wallpaper, .live]
 
@@ -209,6 +189,50 @@ public final class MaxGlassBackdrop {
     backdrop = cycle[((cycle.firstIndex(of: backdrop) ?? -1) + 1) % cycle.count]
     MaxGlass.log("backdrop switched to \(backdrop.rawValue)")
     NotificationCenter.default.post(name: Self.didChange, object: nil)
+  }
+}
+
+/// The ⌃⌥⌘G toast, in plain words: the title says what the window shows, the line under it where the picture is drawn
+/// from (or, after a fall back, why) and the style's speed. Two lines (the title is one line in the toast).
+public enum MaxGlassToast {
+  /// Speedometer 3.1, M2, page scripts off (provisional): what each style scored. The bare engine: 48.4.
+  public static func speedometer(_ backdrop: MaxGlass.Backdrop) -> Double? {
+    switch backdrop {
+    case .wallpaper: 48.2
+    case .live: 47.2
+    case .apple: 46.4
+    case .plain: nil
+    }
+  }
+
+  /// `shows`: what the active window draws (`MaxGlassWallpaperView.Shown.shows`: `wallpaper`, `live`, `apple`, `plain`,
+  /// `solid`); `asked`: the style chosen; `brief`: the window's `Shown.brief` (the desktop's name, or why it can't be
+  /// drawn).
+  public static func text(shows: String, asked: MaxGlass.Backdrop, brief: String) -> (title: String, detail: String) {
+    func speed(_ backdrop: MaxGlass.Backdrop) -> String {
+      guard let score = speedometer(backdrop) else { return "" }
+      let apple = speedometer(.apple)!
+      return backdrop == .apple ? String(format: "Speedometer %.1f", score)
+        : String(format: "Speedometer %.1f (Apple's %.1f)", score, apple)
+    }
+    func line(_ parts: String...) -> String { parts.filter { !$0.isEmpty }.joined(separator: " · ") }
+    switch shows {
+    case "wallpaper":
+      return ("Glass: desktop picture (fastest)", line(brief.isEmpty ? "" : "Drawn from \(brief)", speed(.wallpaper)))
+    case "apple":
+      return ("Glass: Apple's", line("As in the release", speed(.apple)))
+    case "plain":
+      return ("Glass: plain frame", "No glass: Dew's own frame colour")
+    case "solid":
+      return ("Glass: solid", "Because Reduce Transparency is on")
+    default:
+      if asked == .wallpaper {
+        // The desktop picture was chosen and can't be drawn: say so, and why.
+        let why = brief.isEmpty ? "the desktop can't be drawn as a picture" : brief
+        return ("Glass: live, not the desktop picture", "Because \(why)")
+      }
+      return ("Glass: live", line("Shows windows behind", speed(.live)))
+    }
   }
 }
 

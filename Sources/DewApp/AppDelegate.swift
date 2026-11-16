@@ -1024,16 +1024,7 @@ extension AppDelegate {
         // No line yet (no window, or it hasn't drawn): the backdrop asked for.
         let shown = self?.appState?.activeApp.window.flatMap { MaxGlassWallpaperView.shown[$0.windowNumber] }
         let shows = shown?.shows ?? MaxGlassBackdrop.shared.backdrop.rawValue
-        let (title, kind): (String, MaxGlass.Backdrop?) = switch shows {
-        case "apple": ("Glass: Apple's Liquid Glass", .apple)
-        case "wallpaper": ("Glass: desktop picture", .wallpaper)
-        case "plain": ("Glass: plain frame", .plain)
-        case "solid": ("Glass: solid", nil)
-        default: ("Glass: live", .live)
-        }
-        // Why, then speed, then the watts (speed matters most).
-        let measured = kind.map { [MaxGlassBackdrop.speed($0), "\(MaxGlassBackdrop.watts($0)) moving page (Apple 9.9 W)"] } ?? []
-        let detail = ([shown?.brief ?? ""] + measured).filter { !$0.isEmpty }.joined(separator: " · ")
+        let (title, detail) = MaxGlassToast.text(shows: shows, asked: MaxGlassBackdrop.shared.backdrop, brief: shown?.brief ?? "")
         _ = self?.appState?.activeApp.toasts.post(Toast(title: title, text: detail, icon: "square.on.square",
                                                         keys: ["control", "option", "command", "g"], keysLabel: "Next"))
         return true
