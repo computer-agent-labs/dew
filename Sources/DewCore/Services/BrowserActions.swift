@@ -16,7 +16,34 @@ public final class BrowserActions {
   @ObservationIgnored public weak var shortcuts: ShortcutStore?
 
   /// Recently closed ("limbo") pages that can still be undone, most recent first (command bar "Recent Pages").
-  @ObservationIgnored public private(set) var recentlyClosed: [BrowserTab] = []
+  @ObservationIgnored public private(set) var recentlyClosed: [BrowserTab] = [] {
+    didSet {
+      // A page that left the list (reopened, pushed out past the limit, its private workspace gone) leaves this too.
+      guard !closedPageRestores.isEmpty else { return }
+      let kept = Set(recentlyClosed.map(\.id))
+      closedPageRestores = closedPageRestores.filter { kept.contains($0.key) }
+    }
+  }
+  /// What brings each recently closed page back where it was: its close's own Undo (the page, the subpages that went
+  /// with it, its workspace if that is gone since), for a closed page picked from Recent Pages (`restoreClosedPage`).
+  @ObservationIgnored private var closedPageRestores: [UUID: ClosedPageRestore] = [:]
+  /// (One per close, shared by the page and the subpages that went with it.)
+  @MainActor
+  private final class ClosedPageRestore {
+    /// Not back yet, and still on its side of the private boundary (`canRestore`).
+    let allowed: @MainActor () -> Bool
+    /// What its close's Undo batch puts back before it (a folder marked as done: `closedPages(_:comeBackAfter:)`).
+    var prepare: (@MainActor () -> Void)?
+    let undo: @MainActor () -> Void
+    init(allowed: @escaping @MainActor () -> Bool, undo: @escaping @MainActor () -> Void) { self.allowed = allowed; self.undo = undo }
+  }
+  /// One close's Undo runs once: from the Undo stack, or for its page picked from Recent Pages.
+  @MainActor
+  private final class ClosedPageStep { var done = false }
+  /// How many closes' Undos found their page back already (picked from Recent Pages since) and did nothing, and how
+  /// many did their work or refused it: Reopen closed page (⇧⌘T) passes over a step only of the first kind.
+  @ObservationIgnored public private(set) var closeUndosPassedOver = 0
+  @ObservationIgnored public private(set) var closeUndosRun = 0
   public static let recentlyClosedLimit = 50
   /// The undo steps Reopen closed page (⇧⌘T) looks for: a page (or a folder with its pages) marked as done, and a
   /// Peek closed (`TabRuntime`), which is a page the person just closed too.
@@ -587,12 +614,18 @@ public final class BrowserActions {
     guard canUndo else { return }
     let removed = removedChildren
     let parentInSide = tab.parent?.displayInSideView
+    let step = ClosedPageStep()
     let undo: @MainActor () -> Void = { [weak self, weak workspace] in
       guard let self, let workspace else { return }
+      // Back already (picked from Recent Pages, `restoreClosedPage`): this step has nothing left to undo, also when
+      // its page was closed again since (that close has its own step).
+      guard !step.done else { self.closeUndosPassedOver += 1; return }
+      self.closeUndosRun += 1
       // Not back across the private browsing boundary: its workspace, or a subpage's, turned private or normal since.
       guard self.canRestore([tab] + children, into: workspace) else {
         return self.refuseUndoAcrossBoundary(into: workspace)
       }
+      step.done = true
       if !self.library.contains(workspace) {
         self.restoreDeletedWorkspace(workspace, at: self.library.regularVisibleWorkspaces.count)
       } else if workspace.archivedTimestamp != nil {
@@ -614,9 +647,34 @@ public final class BrowserActions {
       self.goToTab(tab)
     }
     fx.registerUndo(title: Self.markedAsDoneTitle, stack: stackUndo, undo: undo, cleanup: nil)
+    let restore = ClosedPageRestore(allowed: { [weak self, weak workspace] in
+      guard let self, let workspace else { return false }
+      return !step.done && self.canRestore([tab] + children, into: workspace)
+    }, undo: undo)
+    for page in [tab] + removed { closedPageRestores[page.id] = restore }
     if userInitiated {
       fx.present(toast: .init(title: "Marked as done", icon: "checkmark", sentiment: .positive, primary: primary, showsUndo: true))
     }
+  }
+
+  /// A closed page picked from Recent Pages comes back where it was, and is shown: its close is undone, whatever was
+  /// done since, as Reopen closed page (⇧⌘T) does for the last one, not opened as a new page in the workspace in front.
+  /// A subpage that went with its page comes back with it. False, with nothing done or said, when it can't come back
+  /// this way: closed without an Undo, or kept on its side of the private boundary (its address opens as a new page).
+  @discardableResult
+  public func restoreClosedPage(_ tab: BrowserTab) -> Bool {
+    guard tab.liveState.pendingDeletion, let restore = closedPageRestores[tab.id], restore.allowed() else { return false }
+    restore.prepare?()
+    restore.undo()
+    guard !tab.liveState.pendingDeletion, tab.workspace != nil else { return false }
+    goToTab(tab)
+    return true
+  }
+
+  /// What a close's Undo batch puts back before these pages comes back before one of them picked from Recent Pages
+  /// too (a folder marked as done: the page would come back outside any folder).
+  func closedPages(_ pages: [BrowserTab], comeBackAfter prepare: @escaping @MainActor () -> Void) {
+    for page in pages { closedPageRestores[page.id]?.prepare = prepare }
   }
 
   /// A closed page of a private workspace keeps that workspace in `BrowserTab.privateWorkspaceID`: Lazy Search offers it
@@ -628,9 +686,14 @@ public final class BrowserActions {
     if recentlyClosed.count > Self.recentlyClosedLimit { recentlyClosed.removeLast(recentlyClosed.count - Self.recentlyClosedLimit) }
   }
 
-  /// Puts "recently closed" back as it was (Undo of a shelf's Open: its pages weren't closed by the person, and a big
-  /// shelf would push out the ones that were).
-  func restoreRecentlyClosed(_ list: [BrowserTab]) { recentlyClosed = list }
+  /// Leaves "recently closed" as it was before `body` (Undo of a shelf's Open: its pages weren't closed by the person,
+  /// and a big shelf would push out the ones that were, and what brings those back where they were).
+  func keepingRecentlyClosed(_ body: () -> Void) {
+    let list = recentlyClosed, restores = closedPageRestores
+    body()
+    closedPageRestores = restores
+    recentlyClosed = list
+  }
 
   private func noteReopened(_ tabs: [BrowserTab]) {
     let ids = Set(tabs.map(\.id))

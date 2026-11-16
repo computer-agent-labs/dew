@@ -212,6 +212,9 @@ public protocol CommandContext: AnyObject {
   /// The page marked as done last comes back (its step of the undo stack, wherever it is, with its batch); what was
   /// done since stays done. Nothing when no closed page is left to undo.
   func reopenClosedPage()
+  /// A closed page picked from Recent Pages comes back where it was and is shown (`BrowserActions.restoreClosedPage`).
+  /// False when it can't: the caller opens its address instead, as before.
+  func reopenClosedTab(_ tabID: UUID) -> Bool
   func showToast(_ toast: ToastRequest)
   /// `showToast` once the current event is handled: for a toast that comes with a shell motion (focus mode), so its
   /// post doesn't lay out the window a second time inside the motion's first frame (shell-perf).
