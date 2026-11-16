@@ -67,6 +67,7 @@ final class TwinTopBar: NSView {
     dewAgent = TwinTopBarButton(symbol: DewSymbol.dewAgent.rawValue, identifier: "topbar.dewAgent")
     splitScreen = TwinTopBarButton(symbol: "sidebar.right", identifier: "topbar.splitScreen")
     downloads = TwinTopBarButton(symbol: "arrow.down.circle", identifier: "topbar.downloads")
+    downloads.progressFrameID = "topbar.downloads.progress"
     mainPill = TwinTitlePill(app: app, side: false)
     sidePill = TwinTitlePill(app: app, side: true)
     super.init(frame: .zero)
@@ -362,7 +363,9 @@ final class TwinTopBar: NSView {
     s.extensionSidePanelID = app.rightPanel.extensionSidePanelID
     s.hasDownloads = app.downloads.hasDownloads
     if s.hasDownloads {
-      s.downloadsProgress = app.downloads.aggregateProgress
+      // `DownloadsModel.glyphProgress`, written at most 4 times a second, not each download's bytes: the strip isn't read
+      // and laid out again on every engine tick (`DEW_DOWNLOADS_GLYPH_EVERY_TICK=1`: the bytes, live, as before).
+      s.downloadsProgress = DownloadsModel.glyphEveryTick ? app.downloads.aggregateProgress : app.downloads.glyphProgress
       s.downloadsGlobe = app.rightPanel.showing && app.rightPanel.sideViewType == .downloadManager
         && app.currentWorkspace?.secondaryTabs.isEmpty == false
     }
@@ -449,6 +452,8 @@ final class TwinTopBar: NSView {
     downloads.isHidden = !has
     downloadsDivider.isHidden = !has
     guard has else { return }
+    // Today's `DownloadsGlyph` body runs (perf harness, UIDownloadsGlyphTests): the glyph placed from what the strip shows.
+    DownloadsModel.glyphBodies += 1
     let rowHeight = Metrics.topBarRowHeight
     downloads.symbol = self.shown.downloadsGlobe ? "globe" : "arrow.down.circle"
     downloads.ink = ink

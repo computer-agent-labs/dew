@@ -39,6 +39,10 @@ final class TwinTopBarButton: NSView {
   /// A 25 × 2 pt capsule 2 pt under the glyph, grey at 40 %, filled to `progress` in `progressTint`; nil: none.
   var progress: Double? { didSet { if progress != oldValue { needsLayout = true } } }
   var progressTint: NSColor = .controlAccentColor { didSet { if progressTint != oldValue { needsLayout = true } } }
+  /// The fill's E2E id (`DownloadsGlyph`'s `.e2eFrame("topbar.downloads.progress")` on the fill capsule): a view over the
+  /// fill carries it while the bar shows, made under E2E only (`UIAnchors.underE2E`); nil: none.
+  var progressFrameID: String?
+  private var progressProbe: NSView?
   private var glyphSize = CGSize(width: 16, height: 16)
   private var hovering = false
   private var tracking: NSTrackingArea?
@@ -148,6 +152,33 @@ final class TwinTopBarButton: NSView {
       bar.frame = CGRect(x: x, y: glyphSize.height + 2, width: 25 * max(0, min(1, progress)), height: 2)
       bar.backgroundColor = progressTint.cgColor(in: effectiveAppearance)
     }
+    placeProgressProbe(showsBar: showsBar, contentSize: size)
+  }
+
+  /// The fill's frame in this view, for its E2E id (`progressFrameID`): gone with the bar.
+  private func placeProgressProbe(showsBar: Bool, contentSize size: CGSize) {
+    guard let id = progressFrameID, showsBar, UIAnchors.underE2E else {
+      progressProbe?.removeFromSuperview()
+      progressProbe = nil
+      return
+    }
+    let probe: NSView
+    if let progressProbe {
+      probe = progressProbe
+    } else {
+      probe = ProbeHost()
+      addSubview(probe)
+      progressProbe = probe
+      E2EViewFramesTwin.tag(probe, id)
+    }
+    let origin = CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2)
+    probe.frame = bar.frame.offsetBy(dx: origin.x, dy: origin.y)
+  }
+
+  /// Holds the fill's E2E probe: draws nothing, takes no clicks.
+  private final class ProbeHost: NSView {
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
   }
 
   // MARK: Hover and click
