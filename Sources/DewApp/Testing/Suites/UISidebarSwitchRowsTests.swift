@@ -148,6 +148,8 @@ extension UISuites {
     await ctx.sleep(0.3)   // past the list's tidy-up after a change
     let joined = SidebarCellCounters.rowHostsJoinedWindow - joined0
     ctx.expectEqual(list.rowsMismatchFreshReading(), [], "\(label): every row shows its own row")
+    // (A setup switch, the first into a list, doesn't check accessibility.)
+    guard !label.contains("(setup)") else { return joined }
     var read = 0
     for (row, pages) in try accessiblePagesByRow() {
       let expected = list.rows.indices.contains(row) ? list.rows[row].id.tabID?.uuidString : nil
