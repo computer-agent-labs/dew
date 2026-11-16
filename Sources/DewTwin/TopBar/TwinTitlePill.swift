@@ -1007,7 +1007,7 @@ final class TwinNavButton: NSView {
     // Today's glyph is `Image(systemName: "chevron.left")` (turned for forward): it speaks as that symbol.
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
-    setAccessibilityLabel(NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)?.accessibilityDescription ?? (forward ? "Forward" : "Back"))
+    setAccessibilityLabel(TwinSymbols.spokenName("chevron.left").name ?? (forward ? "Forward" : "Back"))
     TwinPointer.button(self)
   }
 
@@ -1163,7 +1163,8 @@ final class TwinPillIconButton: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { fade.leaving ? nil : super.hitTest(point) }
 
   private func symbolChanged() {
-    setAccessibilityLabel(NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.accessibilityDescription ?? symbol)
+    // The symbol's name as SwiftUI speaks it ("Link", not AppKit's "link").
+    setAccessibilityLabel(TwinSymbols.spokenName(symbol).name ?? symbol)
     needsLayout = true
   }
 

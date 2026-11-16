@@ -193,14 +193,15 @@ final class TwinTopBar: NSView {
 
   /// In today's order (TopBarView's declaration), not the segments' stacking (the page's row is under the left segment):
   /// the stoplights, the sidebar toggle and Lazy Search, the left strip; the title pills, the page's strip; Focus mode,
-  /// Dew Agent, downloads and Split View; the right strip.
+  /// Dew Agent, downloads and Split View; the right strip. A control's cell counts as its control (the title's text and the
+  /// fig light's system button are read through their cells: they sorted last before).
   override func accessibilityChildren() -> [Any]? {
     TwinAccessibility.ordered(super.accessibilityChildren() ?? []) { child in
       if TwinAccessibility.isIn(child, leftChrome) { return 1 }
       if TwinAccessibility.isIn(child, leftSegment) { return 0 }
       if TwinAccessibility.isIn(child, mainChrome) { return 3 }
       if TwinAccessibility.isIn(child, rightChrome) { return 5 }
-      if child is TwinTitlePill || (child as? NSView).flatMap({ TwinTitlePill.pill(of: $0) }) != nil { return 2 }
+      if child is TwinTitlePill || TwinAccessibility.view(of: child).flatMap({ TwinTitlePill.pill(of: $0) }) != nil { return 2 }
       return 4
     }
   }

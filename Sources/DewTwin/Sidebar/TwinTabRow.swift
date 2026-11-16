@@ -1597,7 +1597,7 @@ final class TwinTabRow: NSView {
   }
   override func accessibilityChildren() -> [Any]? {
     let label: [NSView] = [title, count, nudge, favicon]
-    return (super.accessibilityChildren() ?? []).filter { child in !label.contains { $0 === child as AnyObject } }
+    return (super.accessibilityChildren() ?? []).filter { child in !label.contains { TwinAccessibility.stands(child, for: $0) } }
   }
   override func accessibilityPerformPress() -> Bool {
     app.clickTabRow(tab, appletOpen: appletOpen)
