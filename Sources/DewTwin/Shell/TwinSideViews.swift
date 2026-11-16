@@ -10,6 +10,14 @@ import DewCore
 /// `palette.background.highlighted(.low)` on that glass, as today's).
 @MainActor
 final class TwinSideViews: NSView {
+  /// Fading out on its close (`TwinRootView.fadeOutSidePanel`): still drawn, but the pointer goes through it and
+  /// VoiceOver doesn't find it, as today's card leaving the tree. Keys are left alone: the
+  /// chat's field keeps the keyboard until the fade ends on purpose.
+  var leaving = false
+  override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
+  override func accessibilityChildren() -> [Any]? { leaving ? [] : super.accessibilityChildren() }
+  override func accessibilityHitTest(_ point: NSPoint) -> Any? { leaving ? nil : super.accessibilityHitTest(point) }
+
   private let app: AppState
   private var current: (type: String, view: NSView)?
   /// The band's hairline over the view (`ToolbarBandDivider`): primary at 5 %, one pixel, at the band's edge (and the

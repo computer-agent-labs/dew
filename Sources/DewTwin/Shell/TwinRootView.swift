@@ -33,7 +33,9 @@ final class TwinRootView: NSView {
   private let sideViews: TwinSideViews
   /// The side panel closing on a motion (`fadeOutSidePanel`): its glass and side view fade where they were, and hide
   /// only once the fade ends. `sidePanelFade` counts the fades, so one a show cut short hides nothing.
-  private var sidePanelLeaving = false
+  private var sidePanelLeaving = false {
+    didSet { if sidePanelLeaving != oldValue { sidePanel.leaving = sidePanelLeaving; sideViews.leaving = sidePanelLeaving } }
+  }
   private var sidePanelFade = 0
   /// Hover mode: where a dragged main page opens the split screen.
   private let splitDropTarget: TwinSplitDropTarget

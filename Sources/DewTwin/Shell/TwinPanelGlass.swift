@@ -7,6 +7,14 @@ import DewCore
 /// fading down (90 / 45 / 20 / 35 % light, 32 % at the peak dark). Before macOS 26: the frame colour, solid.
 @MainActor
 final class TwinPanelGlass: NSView {
+  /// Fading out on its close (`TwinRootView.fadeOutSidePanel`): still drawn, but the pointer goes through it and
+  /// VoiceOver doesn't find it, as today's card leaving the tree. Keys are left alone: the
+  /// chat's field keeps the keyboard until the fade ends on purpose.
+  var leaving = false
+  override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
+  override func accessibilityChildren() -> [Any]? { leaving ? [] : super.accessibilityChildren() }
+  override func accessibilityHitTest(_ point: NSPoint) -> Any? { leaving ? nil : super.accessibilityHitTest(point) }
+
   private let app: AppState
   var cornerRadius: CGFloat = 14 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   var rimInset: CGFloat = 0 { didSet { if rimInset != oldValue { needsLayout = true } } }
