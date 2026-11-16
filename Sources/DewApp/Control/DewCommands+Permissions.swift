@@ -153,7 +153,8 @@ extension DewCommands {
 
   /// `dew ui` input at a window point: the page under it, when it lands on one.
   func requireAgentAccess(at point: NSPoint, in window: NSWindow) async throws {
-    guard let hit = window.contentView?.hitTest(point) else { return }
+    // From the frame view, as a click goes: the toast layer sits beside the content view there (`ToastLayer`).
+    guard let hit = (window.contentView?.superview ?? window.contentView)?.hitTest(point) else { return }
     try await requireAgentAccess(toPageHolding: hit, in: window)
   }
 

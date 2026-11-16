@@ -1382,7 +1382,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   private func isFrontmost(_ table: NSTableView, at point: NSPoint, in window: NSWindow) -> Bool {
     guard NSWindow.windowNumber(at: window.convertPoint(toScreen: point), belowWindowWithWindowNumber: 0) == window.windowNumber,
           let content = window.contentView else { return false }
-    return content.hitTest(content.superview?.convert(point, from: nil) ?? point)?.isDescendant(of: table) == true
+    // From the frame view, as a click goes: the toast layer sits beside the content view there (`ToastLayer`).
+    return (content.superview ?? content).hitTest(point)?.isDescendant(of: table) == true
   }
 
   /// A full sample once pointer moves have reused the cover check for 0.1 s: a window or a panel that came over the row
@@ -1805,17 +1806,12 @@ struct EmptyAreaCell: View {
   let section: TabListSection
   @Environment(AppState.self) private var app
   var body: some View {
-    EmptyTabsDropAreaView(section: section, isTargeted: app.sidebar.tabDrag?.hoveredTarget == .emptyArea(section),
-                          quick: app.sidebar.tabDrag == nil && app.currentWorkspace?.isQuick == true && app.currentWorkspace?.tabs.isEmpty == true)
+    EmptyTabsDropAreaView(section: section, isTargeted: app.sidebar.tabDrag?.hoveredTarget == .emptyArea(section))
   }
 }
 
 enum EmptyAreaCopy {
-  /// Empty Quick's line.
-  static let quick = "Pages that don't have a home yet. Press Q, or drop one here."
-
-  static func text(for section: TabListSection, quick: Bool = false) -> String {
-    if quick && section == .main { return Self.quick }
+  static func text(for section: TabListSection) -> String {
     switch section {
     case .main: return "Drop a page here to show it in the main area"
     case .side: return "Drop a page here to open it as a side page"

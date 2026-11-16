@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// The main window's toast stack is drawn in a layer of its own
-/// (`ToastLayerHost`), so a toast posted, dismissed or updated doesn't lay out the whole shell, and a download's toast
+/// (`ToastLayer`), so a toast posted, dismissed or updated doesn't lay out the whole shell, and a download's toast
 /// takes at most 4 progress updates a second. The layer takes clicks only on a card (its Undo works) and lets a click
 /// beside one through to the page. `DEW_TOASTS_IN_ROOT=1` (or `DEW_SWITCH_SYNC_SAME_TURN=1` / `DEW_SIDE_PAGE_DEBOUNCE=1`,
 /// the ladder) keeps the stack in the root: the root then lays out on the download's ticks, and its count is higher.
@@ -17,14 +17,15 @@ extension UISuites {
       if inRoot { ctx.log("DEW_TOASTS_IN_ROOT=1 (or a later switch of the ladder): the stack is in the root, every tick is written") }
       try await ctx.env.ensureForeground(w)
       let content = try ctx.unwrap(w.contentView, "content view")
-      let host = ToastHostingView.find(in: content)
+      let host = ToastHostingView.find(in: content.superview ?? content)   // the layer sits beside the root, in the frame view
       ctx.expect(inRoot ? host == nil : host != nil, inRoot ? "no toast layer: the stack is in the root" : "the toast stack has its own layer")
 
       let t = try await ctx.workspace(d, "Toast layer", tree: [("page", []), ("gone", [])])
       try await ctx.clickRow(d, w, t["page"])
-      let browser = try await ctx.readyBrowser(d, w, t["page"], fixtureReady: false)
-      _ = try await ctx.js(browser, "(() => { window.__downs = 0; document.addEventListener('mousedown', () => window.__downs++, true); return true })()")
-      @MainActor func downs() async -> Int { Int((try? await ctx.js(browser, "String(window.__downs)"))?.string ?? "") ?? -1 }
+      let countDowns = "(() => { window.__downs = 0; document.addEventListener('mousedown', () => window.__downs++, true); return true })()"
+      var counted = try await ctx.readyBrowser(d, w, t["page"], fixtureReady: false)
+      _ = try await ctx.js(counted, countDowns)
+      @MainActor func downs() async -> Int { Int((try? await ctx.js(counted, "String(window.__downs)"))?.string ?? "") ?? -1 }
 
       // A toast with Undo: removing a page. Its Undo, clicked in the pill's middle, brings the page back.
       let gone = try ctx.unwrap(UUID(uuidString: t["gone"]).flatMap(app.findTab), "the page to remove")
@@ -38,7 +39,9 @@ extension UISuites {
       // The posted hover does not register as the stack's hover in front runs on a test Mac, with this layer or with the
       // toasts in the root (DEW_TOASTS_IN_ROOT=1) alike, so it is logged here, not required: pausing on hover is not what
       // this layer changes.
-      let paused = await ctx.poll(timeout: 2) { app.toasts.isHovered }
+      // Short: when the hover doesn't register, the toast's own auto-dismiss (ToastCenter.dismissDelay, 2.5 s) keeps
+      // running, and a 2 s wait plus the settle put the Undo click after it (the card already gone).
+      let paused = await ctx.poll(timeout: 0.6) { app.toasts.isHovered }
       ctx.log("hovering the card paused the stack: \(paused)")
       await ctx.sleep(0.4)   // the fan-out settles
       pill = E2EViewFrames.frame("toast.action", in: w) ?? pill
@@ -46,6 +49,12 @@ extension UISuites {
       await E2EInput.click(at: NSPoint(x: pill.midX, y: pill.midY), in: w)
       try await ctx.waitUntil("Undo brings the page back", timeout: 3) {
         !gone.liveState.pendingDeletion && (app.currentWorkspace?.tabs.contains(gone) ?? false)
+      }
+      // Undo shows the page it brought back (the undo ends with goToTab), so a click beside a card lands on that page:
+      // count mouse-downs on the page shown now.
+      if let shown = d.e2eActiveTabID(), shown != t["page"] {
+        counted = try await ctx.readyBrowser(d, w, shown, fixtureReady: false)
+        _ = try await ctx.js(counted, countDowns)
       }
 
       // A click beside a card, inside the stack's transparent margin, reaches the page under it.

@@ -8,6 +8,8 @@ import SwiftUI
 @MainActor
 final class MainWindowController: NSWindowController, NSWindowDelegate {
   let app: AppState
+  /// The toast stack's layer, beside the root hosting view (`ToastLayer`); nil with `DEW_TOASTS_IN_ROOT=1`.
+  private var toastLayer: ToastHostingView?
   /// The active window's frame and full screen: where the next launch's first window opens (the other windows are in
   /// `BrowserWindows.savedWindowsKey`).
   static let frameKey = "mainWindowFrame"
@@ -77,6 +79,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     super.init(window: window)
     window.delegate = self
     app.window = window
+    toastLayer = ToastLayer.install(above: hosting, app: app)
     restoreFrame(frame ?? app.defaults.string(forKey: Self.frameKey).map(NSRectFromString))
     followSignInGate()
   }
@@ -262,6 +265,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   func windowDidResize(_ notification: Notification) {
     guard let window else { return }
+    if let toastLayer, let content = window.contentView { toastLayer.frame = content.frame }
     app.windowWidth = window.frame.width
     // Not the sign-in card's frame (940 pt): it isn't a small window the person chose. Taken for one, it hid the sidebar
     // and saved it hidden, so the window the person signed in to had no sidebar.
@@ -310,6 +314,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   }
 
   func windowWillClose(_ notification: Notification) {
+    // Its views hold the window's state, as the content view's do (`AccountSwitch`).
+    toastLayer?.removeFromSuperview()
+    toastLayer = nil
     if app.isActiveWindow { app.extensions?.mainWindowWillClose() }
     app.services.windows.windowWillClose(app)
   }
