@@ -560,7 +560,7 @@ extension CommandTrackSuites {
       }
       ctx.onCleanup { if let logger { NSEvent.removeMonitor(logger) } }
 
-      var dropped: [String] = [], notDirect: [String] = []
+      var dropped: [String] = [], notDirect: [String] = [], split: [String] = []
       let heldBefore = system.monitor.heldForCommandBar, handedBefore = system.monitor.releasedForCommandBar
       for round in 0..<16 {
         // Even rounds from the web page, odd ones from the fresh New Page ⌘T left open. The first key right after ⌘T's
@@ -599,12 +599,17 @@ extension CommandTrackSuites {
         } else {
           notDirect.append("\(mapping) \(mode): no opening recorded")
         }
+        // The bar and the New Page it opened with went out in one commit (from inside the app; today's: one transaction).
+        if let problem = Self.commandBarFirstCommitProblem(session: system.env.modals.modalID) {
+          split.append("\(mapping) \(mode) \(fromPage ? "page" : "new page"): \(problem)")
+        }
         await E2EInput.press(.escape, in: w)
         try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
         await ctx.sleep(0.2)
       }
       ctx.expect(dropped.isEmpty, "every round kept every typed letter", dropped.joined(separator: " | "))
       ctx.expect(notDirect.isEmpty, "⌘T's handler focused the field: typed keys went straight in", notDirect.joined(separator: " | "))
+      ctx.expect(split.isEmpty, "⌘T's first commit had the bar and its New Page together", split.joined(separator: " | "))
       let held = system.monitor.heldForCommandBar - heldBefore, handed = system.monitor.releasedForCommandBar - handedBefore
       ctx.expectEqual(held, 0, "no key typed after ⌘T had to wait")
       ctx.expectEqual(handed, held, "every held key went to the bar's field")
