@@ -142,7 +142,7 @@ struct FindBarView: View {
       pendingFind = nil
     }
     .accessibilityIdentifier("findBar")
-    .e2eFrame("findBar")
+    .uiAnchor("findBar")
   }
 
   private var hasQuery: Bool { !find.findQuery.isEmpty }

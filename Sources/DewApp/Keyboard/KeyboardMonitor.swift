@@ -328,8 +328,6 @@ final class KeyboardMonitor {
     case .consumeAndCloseKeyWindow:
       (event.window ?? NSApp.keyWindow)?.performClose(nil)
       return nil
-    case .replace(let replacement):
-      return replacement.nsEvent(type: .keyDown, windowNumber: event.windowNumber) ?? event
     }
   }
 
@@ -597,7 +595,6 @@ final class KeyboardMonitor {
     let snapshot = resolver.snapshot(for: event.window ?? NSApp.keyWindow)
     switch pipeline.handleKeyUp(KeyEvent(event), snapshot: snapshot) {
     case .passThrough: return event
-    case .replace(let replacement): return replacement.nsEvent(type: .keyUp, windowNumber: event.windowNumber) ?? event
     case .consume, .consumeAndCloseKeyWindow: return nil
     }
   }
