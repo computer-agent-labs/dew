@@ -2077,9 +2077,9 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     cell.rowID = row.id
     // A page's row reads its title, address, favicon and load as the feed last took them: now, as it's given the cell.
     let shown = rowFeed?.cell(cell, shows: Self.page(of: row))
-    // Its page rows read the window's current workspace from the cell (`RowCellCurrentWorkspace`), as it is now.
-    let current = SidebarDragFixes.rowsAfterSwitchOld ? nil : cell.current
-    current?.take(app.currentWorkspace)
+    // Its page rows read the window's current workspace from the cell (`RowCellCurrentWorkspace`), as it is now: a
+    // new one when it differs, so the row the cell showed until now isn't drawn again for it before it's replaced.
+    let current = SidebarDragFixes.rowsAfterSwitchOld ? nil : cell.current(for: app.currentWorkspace)
     cell.set(AnyView(content(for: row, atTop: atTop)
       .id(switchKey)
       .transaction(value: RowKey(id: row.id, switchKey: switchKey)) { $0.disablesAnimations = true }
@@ -2302,6 +2302,8 @@ enum SidebarDragFixes {
 final class RowCellCurrentWorkspace {
   /// The current workspace's id (nil: none).
   private(set) var id: UUID?
+
+  init(_ workspace: Workspace? = nil) { id = workspace?.id }
 
   /// Writes only a change: an equal write would draw the cell's rows again.
   func take(_ workspace: Workspace?) {
@@ -2781,7 +2783,15 @@ final class HostingCellView: NSTableCellView {
   /// The row it was last given (tests: `rowsMismatchFreshReading`).
   var rowID: SidebarRow.RowID?
   /// The window's current workspace as its page rows read it (`RowCellCurrentWorkspace`).
-  let current = RowCellCurrentWorkspace()
+  private(set) var current = RowCellCurrentWorkspace()
+
+  /// Its current workspace for a row it's given: the one it has if it's `workspace`, else a new one. Written, the one
+  /// it has would draw the row it showed until now again (seen once per switch: the write came inside the list's layout
+  /// pass, where SwiftUI updated the old row before the new one replaced it).
+  func current(for workspace: Workspace?) -> RowCellCurrentWorkspace {
+    if current.id != workspace?.id { current = RowCellCurrentWorkspace(workspace) }
+    return current
+  }
 
   init(identifier: NSUserInterfaceItemIdentifier) {
     super.init(frame: .zero)
