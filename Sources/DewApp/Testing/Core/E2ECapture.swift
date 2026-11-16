@@ -7,11 +7,18 @@ typealias E2ECapture = WindowServerCapture
 extension WindowServerCapture {
   static var isAvailable: Bool { createImage != nil }
 
+  /// A capture of the screen (not of one of our windows) without the Screen Recording grant makes macOS put up its
+  /// request ("… would like to record this computer's screen"), and on a test Mac an empty Dictation window after it;
+  /// both stay up and take the keyboard from the tests that follow (seen in ui/mini-window's ⌥⌘N test,
+  /// with the twin or any build the Mac sees as new). So the screen captures ask first, without a prompt, and give no
+  /// image when there's no grant: every caller treats them as an optional picture.
+  static var screenCaptureGranted: Bool { CGPreflightScreenCaptureAccess() }
+
   /// Captures what's on `screen` (kCGWindowListOptionOnScreenOnly, best resolution). Without Screen Recording permission
   /// the window server leaves other apps' windows out: the desktop picture, the menu bar and our own windows show. None in
   /// background mode: the screen shows the user's desktop there, not the test's.
   static func screenImage(_ screen: NSScreen) -> CGImage? {
-    guard !E2EBackground.enabled, let fn = createImage, let primary = NSScreen.screens.first else { return nil }
+    guard !E2EBackground.enabled, screenCaptureGranted, let fn = createImage, let primary = NSScreen.screens.first else { return nil }
     let frame = screen.frame
     // Window-server coordinates: top-left origin on the primary screen.
     let rect = CGRect(x: frame.minX, y: primary.frame.maxY - frame.maxY, width: frame.width, height: frame.height)
@@ -23,7 +30,7 @@ extension WindowServerCapture {
   /// Captures what's on screen in `rect` (screen points, AppKit's bottom-left origin): every window, child windows
   /// (tooltips) included. None in background mode (the user's desktop is on screen there).
   static func screenImage(in rect: NSRect) -> CGImage? {
-    guard !E2EBackground.enabled, let fn = createImage, let primary = NSScreen.screens.first else { return nil }
+    guard !E2EBackground.enabled, screenCaptureGranted, let fn = createImage, let primary = NSScreen.screens.first else { return nil }
     let onScreenOnly: UInt32 = 1 << 0
     let bestResolution: UInt32 = 1 << 3
     let flipped = CGRect(x: rect.minX, y: primary.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
