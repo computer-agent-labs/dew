@@ -280,6 +280,7 @@ struct UnpackedExtensionsPageView: View {
         }
         .buttonStyle(.dewPlain)
         .disabled(!removable)
+        // Pointer action: none — the hover look
         .onHover { hovered = $0 ? item.id : (hovered == item.id ? nil : hovered) }
         .dewToolTip(removable ? "Remove it from Dew" : "It's already in Dew")
       } else {
