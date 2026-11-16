@@ -276,7 +276,13 @@ final class TwinSidebar: NSView {
     shown = readShown()
     hasWorkspace = app.currentWorkspace != nil
     if let workspace = Self.columnWorkspace(app) {
-      SwitchCost.measure("sidebar.update") { controller.setWorkspace(workspace) }
+      SwitchCost.measure("sidebar.update") {
+        controller.setWorkspace(workspace)
+        // Here, as today's `TabListTable.updateNSView`: the window's current workspace changed with the list's own staying
+        // (a page clicked in a workspace listed on hover becomes current; a swipe's hand-over), and the rows in view take
+        // it from their cells (`rowsTakeCurrentWorkspace`; `Listed.current` wakes this).
+        controller.rowsTakeCurrentWorkspace(app.currentWorkspace)
+      }
       applets.show(workspace)
       // Its line: another workspace's while it's listed (nil is the current one's).
       actionsRow.workspace = workspace === app.currentWorkspace ? nil : workspace
