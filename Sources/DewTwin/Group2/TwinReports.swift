@@ -1687,7 +1687,10 @@ final class TwinReportThread: NSView {
     private let mine: Bool
     init(author: String, text: String, date: Date, mine: Bool) {
       head = TwinLabel(labelWithString: "\(author) · \(date.formatted(date: .abbreviated, time: .shortened))")
-      body = TwinWrapLabel(wrappingLabelWithString: text)
+      // `Text(text).textSelection(.enabled)`.
+      let words = TwinWrapLabel(wrappingLabelWithString: text)
+      words.selectsText = true
+      body = words
       self.mine = mine
       super.init(frame: .zero)
       wantsLayer = true
@@ -1696,7 +1699,6 @@ final class TwinReportThread: NSView {
       head.font = .systemFont(ofSize: 10)
       head.textColor = .secondaryLabelColor
       body.font = .systemFont(ofSize: 13)
-      body.isSelectable = true
       addSubview(head)
       addSubview(body)
     }

@@ -55,7 +55,32 @@ class TwinLabel: NSTextField {
 
 /// A wrapping label that breaks lines as SwiftUI's `Text` does: `lineBreakStrategy` `.standard` (it includes `.pushOut`,
 /// which keeps a lone word off a last line). An `NSTextField`'s default is none, which broke a word later than today's.
+///
+/// Not selectable unless `selectsText` says so, as SwiftUI's `Text` without `.textSelection(.enabled)`.
 final class TwinWrapLabel: NSTextField {
+  /// Whether a press on its words selects them. Off by default, as today's `Text`: `wrappingLabelWithString` makes a
+  /// selectable field, and a press on its words started a text selection whose tracking kept the mouse-up, so the tile,
+  /// card or row it sits in never got its click. Off, a press goes on to what it's in
+  /// (as `TwinLabel`'s), with no I-beam and no taking the keyboard. On where today's text is selectable
+  /// (`.textSelection(.enabled)`) or holds a link (a link opens only from a selectable field).
+  var selectsText = false {
+    didSet { super.isSelectable = selectsText || isEditable }
+  }
+
+  /// Follows `selectsText`: `isSelectable = true` alone (as `wrappingLabelWithString` sets it) leaves it unselectable. An
+  /// editable one stays selectable (AppKit makes a field that isn't selectable not editable either).
+  override var isSelectable: Bool {
+    get { super.isSelectable }
+    set { super.isSelectable = newValue && (selectsText || isEditable) }
+  }
+
+  /// Again before it's shown, in case AppKit set the cell itself.
+  override func viewWillMove(toSuperview newSuperview: NSView?) {
+    super.viewWillMove(toSuperview: newSuperview)
+    let selects = selectsText || isEditable
+    if super.isSelectable != selects { super.isSelectable = selects }
+  }
+
   /// Its cell is what VoiceOver reads (`TwinLabelCell`).
   override class var cellClass: AnyClass? {
     get { TwinLabelCell.self }

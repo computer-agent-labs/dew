@@ -128,7 +128,7 @@ final class TwinPromptCard: NSView {
     for view in [self.title, self.text] { view.isSelectable = false; addSubview(view) }
     // A link in the text (`Text` with markdown: the tint, no underline) opens when clicked: the field takes clicks then.
     if let text, text.contains("](") {
-      self.text.isSelectable = true
+      self.text.selectsText = true
       self.text.allowsEditingTextAttributes = true
     }
     if let content { addSubview(content) }

@@ -70,7 +70,7 @@ final class TwinWideDialog: NSView {
     // A link in the text (`Text(LocalizedStringKey(_))`: the tint, no underline) opens when clicked, as on the skinny
     // card: the field takes clicks then.
     if rawText.contains("](") {
-      self.text.isSelectable = true
+      self.text.selectsText = true
       self.text.allowsEditingTextAttributes = true
     }
     if let content { addSubview(content) }
