@@ -534,6 +534,11 @@ final class TwinTitlePill: NSView {
     let center = CGRect(x: left, y: 0, width: max(0, right - left), height: height)
     zones.center = center
     if titleArea.frame != center { titleArea.frame = center }
+    // Its pointing hand as a cursor rect (`TwinPillTitleArea.handRect`): where the title takes the click, inside the row's
+    // cut (the region's test), in the area's points (it isn't flipped; the pill is).
+    let cut = rowFade.leaving ? CGRect.null : center.intersection(rowClip ?? center)
+    titleArea.handRect = cut.isNull || cut.isEmpty ? .zero
+      : CGRect(x: cut.minX - center.minX, y: center.maxY - cut.maxY, width: cut.width, height: cut.height)
     // The title: favicon (15 pt) 4 pt before the text, centred between the left and right controls while there's room.
     let lit = hoverZone != nil
     let opacity = ink?.textOpacity(0.8) ?? 0.8
@@ -1013,6 +1018,24 @@ final class TwinPillTitleLabel: TwinLabel {
 @MainActor
 final class TwinPillTitleArea: NSView {
   var press: (() -> Void)?
+
+  /// The pointing hand over the title (area points; empty: none), as a cursor rect: today's `titleClickArea` has it from
+  /// `.dewPointerStyle(.link)`, and SwiftUI's pointer style is the window's cursor rects. AppKit sets a cursor rect's
+  /// cursor again each time it rebuilds them with the pointer in it: the window becoming key, `MainWindow`'s motion hold
+  /// ending at the first real move (`DewApplication.sendEvent`), the page's own cursor rect changing as the pointer
+  /// leaves it. The pill's cursor-update area (`TwinPointer.region`) only sets it as the pointer enters, so the main
+  /// window's pill, reached from the page, kept the arrow after such a rebuild (today's had the hand). The
+  /// region stays: the arrow on the pill's other parts and `TwinPointer.refresh`. Not in hidden-desktop runs, as
+  /// `dewPointerStyle` and `TopBarTrackingNSView` (they never own the pointer).
+  var handRect: CGRect = .zero {
+    didSet { if handRect != oldValue { window?.invalidateCursorRects(for: self) } }
+  }
+
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    guard !E2EBackground.enabled, !handRect.isEmpty else { return }
+    addCursorRect(handRect, cursor: .pointingHand)
+  }
 
   override init(frame: NSRect) {
     super.init(frame: frame)
