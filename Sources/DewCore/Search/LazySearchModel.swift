@@ -20,6 +20,9 @@ public final class LazySearchModel {
   @ObservationIgnored public var suggestionsDebounce: TimeInterval = 0.08
   @ObservationIgnored public private(set) var snapshot: LazySearchSnapshot
   @ObservationIgnored private var visits: [HistoryVisitEntry]?
+  /// `undoChangeCount` right after the last page closed from the list (`closePage`): unchanged at the next close, nothing
+  /// else was registered or undone in between, and the two are one Undo.
+  @ObservationIgnored private var undoCountAfterLastClose: Int?
   @ObservationIgnored private var visitInputs: [LazySearchRanking.HistoryVisitInput] = []
   @ObservationIgnored private var suggestionsTask: Task<Void, Never>?
   @ObservationIgnored private var omniboxTask: Task<Void, Never>?
@@ -185,9 +188,19 @@ public final class LazySearchModel {
     }
   }
 
+  /// The row whose credit its ⓘ has opened (an answer's rates, cited), by id; closed again when the text changes.
+  public private(set) var openCredit: String?
+
+  /// The ⓘ on a row with a credit: opens it under the row, or closes it. The bar stays open, and nothing is chosen.
+  public func toggleCredit(_ option: LazySearchOption) {
+    guard option.credit != nil else { return }
+    openCredit = openCredit == option.id ? nil : option.id
+  }
+
   private func setSearchText(_ newValue: String) {
     guard newValue != text else { return }
     text = newValue
+    if openCredit != nil { openCredit = nil }
     textNotTypedByPerson = AgentInput.isActive
     if maxHistoryOptions != Self.historyPageSize { maxHistoryOptions = Self.historyPageSize }
     highlightedIndex = 0
@@ -502,7 +515,7 @@ public final class LazySearchModel {
     let now = env.now()
     let minute = Int(now.timeIntervalSince1970 / 60)
     if let cached = localAnswerCache, cached.text == text, cached.minute == minute { return cached.value }
-    let value = filterValue == nil && omniboxExtension == nil ? LazySearchLocalAnswer.answer(for: text, now: now) : nil
+    let value = filterValue == nil && omniboxExtension == nil ? LazySearchLocalAnswer.answer(for: text, now: now, rates: snapshot.currencyRates) : nil
     localAnswerCache = (text, minute, value)
     if value?.kind == .time { scheduleAnswerRefresh(after: 60 - now.timeIntervalSince1970.truncatingRemainder(dividingBy: 60)) }
     return value
@@ -1469,7 +1482,14 @@ extension LazySearchModel {
   /// Closes an open page from its row's ✕ (Undo: ⌘Z, as any closed page); the list then shows the pages left.
   @discardableResult public func closePage(_ option: LazySearchOption) -> Bool {
     guard let id = option.closableTabID else { return false }
-    env.context.closeTab(id, source: .app, stackUndo: true, userInitiated: true, canUndo: true)
+    // Pages closed one after the other from the list come back with one Undo. The first of them starts that batch: with
+    // `stackUndo` always on, it stacked onto whatever was undoable before it (a move), and Undo took that back
+    // too.
+    let count = env.context.undoChangeCount
+    env.context.closeTab(id, source: .app, stackUndo: count == undoCountAfterLastClose, userInitiated: true, canUndo: true)
+    // Only a close that registered its Undo can be stacked onto (an applet is left, not closed).
+    let after = env.context.undoChangeCount
+    undoCountAfterLastClose = after > count ? after : nil
     refreshSnapshot()
     return true
   }

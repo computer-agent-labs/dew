@@ -18,6 +18,11 @@ public final class BrowserActions {
   /// Recently closed ("limbo") pages that can still be undone, most recent first (command bar "Recent Pages").
   @ObservationIgnored public private(set) var recentlyClosed: [BrowserTab] = []
   public static let recentlyClosedLimit = 50
+  /// The undo steps Reopen closed page (⇧⌘T) looks for: a page (or a folder with its pages) marked as done, and a
+  /// Peek closed (`TabRuntime`), which is a page the person just closed too.
+  public static let markedAsDoneTitle = "Marked as done"
+  public static let peekClosedTitle = "Peek closed"
+  public static let closedPageTitles: Set<String> = [markedAsDoneTitle, peekClosedTitle]
   /// The previous change was voluntary (user navigated) → successor after removal is next/previous;
   /// otherwise last-accessed. (Was the static `Workspace.voluntaryChange`.)
   @ObservationIgnored public var voluntaryChange = true
@@ -81,13 +86,64 @@ public final class BrowserActions {
     removingTab(tab, userInitiated: false, canUndo: false)
   }
 
-  /// Esc on a New Page's command bar: the unused page goes without an Undo. The New Page Q opened in Quick goes back to
-  /// where Q was pressed, its workspace and the applet open there (Esc after Q is "cancel", as after ⌘T).
+  /// Esc on a New Page's command bar: the unused page goes as one left behind does, shown or not, and its pane goes back
+  /// to what it showed before (`goToSubsequentTabAfterRemoving`). Through `removeTab`, one made in a locked folder
+  /// stayed and Esc put up "It's locked!". The New Page Q opened in Quick goes back to where Q was pressed, its workspace
+  /// and window and the applet open there, whether or not Quick holds other pages (Esc after Q is
+  /// "cancel", as after ⌘T).
   public func discardNewPage(_ tab: BrowserTab) {
     guard tab.isFreshNewPage else { return }
     let quickSource = tab.workspace?.isQuick == true ? tab.liveState.quickSource : nil
     pruneFreshNewPage(tab)
     if let quickSource { returnFromQuick(to: quickSource) }
+  }
+
+  /// Esc on Q's New Page: back to the workspace Q was pressed in, and the applet that was open over it (as Esc on
+  /// ⌘T's New Page).
+  private func returnFromQuick(to source: TabLiveState.QuickSource) {
+    guard let workspace = source.workspace, workspace.archivedTimestamp == nil, library.workspaces.contains(workspace) else { return }
+    goToWorkspace(workspace, userInitiated: false)
+    if let applet = source.applet, applet.isApplet, library.currentWorkspace === workspace, workspace.appletScope == applet.appletScope {
+      goToApplet(applet)
+    }
+  }
+
+  /// A drop on "+", Move › Create new workspace: a new workspace with these pages (their families with them), named for
+  /// them (their first page's site, then Dew Agent's name when Names is on), gone to. Each move is its own Undo, stacked.
+  @discardableResult
+  public func createWorkspace(movingIn pages: [BrowserTab], goTo: Bool = true) -> Workspace {
+    // On the pages' profile, so they keep their sign-ins (as `CreateWorkspaceUseCase` does for pages it's made with).
+    let profile = pages.first?.workspace.flatMap { $0.isPrivate ? nil : ($0.profileID ?? BrowserProfile.personalID) }
+    let ws = createWorkspace(title: Self.provisionalTitle(for: pages), icon: "", profileID: profile, goTo: false)
+    for (i, page) in pages.enumerated() { moveTab(page, to: ws, stackUndo: i != 0) }
+    if goTo {
+      goToWorkspace(ws)
+      if let first = pages.first, first.workspace === ws { goToTab(first, userInitiated: false) }
+      // Its name field open, as W's (a name typed there wins over Dew Agent's, which comes only while it's the site's).
+      ws.liveState.editingAttribute = .title
+    }
+    onWorkspaceMadeForPages?(ws)
+    return ws
+  }
+
+  /// A name for a workspace made for `pages` until Dew Agent names it: the first web page's site ("github.com"), else "New
+  /// workspace" (a New Page's address is no site).
+  static func provisionalTitle(for pages: [BrowserTab]) -> String {
+    let host = pages.lazy.compactMap { page -> String? in
+      guard let url = page.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+      return url.host()
+    }.first { !$0.isEmpty }
+    guard var host else { return "New workspace" }
+    if host.hasPrefix("www.") { host.removeFirst(4) }
+    return host
+  }
+
+  /// A new workspace in the person's own style, holding nothing yet: a drop on "+", Move › Create new workspace and a new
+  /// window with every workspace shown make it as W does, never a throwaway quick workspace. Named
+  /// by the caller, or left for the person to name.
+  @discardableResult
+  public func createUntitledWorkspace(tabs: [BrowserTab] = [], goTo: Bool = true, editTitle: Bool = true) -> Workspace {
+    createWorkspace(title: "", icon: "", tabs: tabs, goTo: goTo, editTitle: editTitle && goTo)
   }
 
   private func switchWorkspace(to workspace: Workspace) {
@@ -133,6 +189,8 @@ public final class BrowserActions {
     guard let workspace = tab.workspace else { return }
     // Shown in another window: it comes forward first, so the page (and a split screen it opens) shows there.
     if library.isShownInOtherWindow(workspace) { goToWorkspace(workspace, userInitiated: false) }
+    // A fresh New Page brought forward (⌘T finding one that isn't shown): it goes back here if it leaves unused.
+    if tab.isFreshNewPage { rememberShownBefore(tab, in: workspace, inSide: tab.displayInSideView) }
     if !tab.displayInSideView, library.activeApplet != nil, workspace === library.currentWorkspace {
       endAppletForMainPage(in: workspace)
       if tab.isPrimary {
@@ -279,7 +337,16 @@ public final class BrowserActions {
     guard let workspace = tab.workspace else { return nil }
     var continuation: (@MainActor () -> Void)?
     let primary = !tab.displayInSideView
-    if voluntaryChange {
+    // An unused New Page goes back to what its pane showed before it; what it kept is read before the pane changes
+    // (the page taking the pane prunes the New Page left behind).
+    let unusedNewPage = action == .remove && tab.isFreshNewPage
+    let appletBefore = unusedNewPage ? tab.liveState.appletBeforeNewPage : nil
+    let focusBefore = unusedNewPage ? tab.liveState.focusBeforeNewPage : nil
+    if unusedNewPage, let before = pageBefore(tab, in: workspace) {
+      if primary { setPrimary(before, in: workspace) } else { setSecondary(before, in: workspace) }
+    } else if voluntaryChange || unusedNewPage {
+      // (An unused New Page with nothing to go back to stays in its list: never the page used last anywhere, which
+      // can be another workspace's.)
       if TabRemovalSelection.removedTabIsLast(tab, in: workspace) {
         goToPreviousTab(in: workspace, primary: primary, userInitiated: false)
       } else {
@@ -297,10 +364,61 @@ public final class BrowserActions {
         workspace.primaryTab = nil
       } else {
         workspace.secondaryTab = nil
-        fx.setSplitScreen(open: false)
+        // The window's split screen is the current workspace's: a workspace left behind (its unused Side New Page
+        // pruned as the window leaves it) or closed into from outside doesn't shut the one now shown.
+        if workspace === library.currentWorkspace { fx.setSplitScreen(open: false) }
       }
     }
+    if unusedNewPage { restoreView(applet: appletBefore, focus: focusBefore, after: tab, in: workspace) }
     return continuation
+  }
+
+  // MARK: - Back from a New Page
+
+  /// A New Page is about to take its pane (⌘T, the New Page button, a folder's New Page, a fresh one brought forward):
+  /// it keeps what the window shows now, the pane's page, the applet open over it and the pane with the keyboard, for
+  /// when it leaves unused. One that is the shown page already (⌘T again on it) keeps what it has.
+  func rememberShownBefore(_ newPage: BrowserTab, in workspace: Workspace, inSide: Bool) {
+    let shown = inSide ? workspace.secondaryTab : workspace.primaryTab
+    let applet = !inSide && workspace === library.currentWorkspace ? library.activeApplet : nil
+    guard shown !== newPage || applet != nil else { return }
+    if shown !== newPage {
+      newPage.liveState.shownBeforeNewPage = shown
+      newPage.liveState.focusBeforeNewPage = workspace.liveState.focusedOn
+    }
+    newPage.liveState.appletBeforeNewPage = applet
+  }
+
+  /// The page a shown, unused New Page goes back to as it leaves (Esc on its command bar, Mark as done, its window
+  /// leaving the workspace): the one its pane showed before it, not the next page of the list (it's first under the New
+  /// Page button, so the next page of the list is whichever is at the top). That page is shown as it was (a subpage of
+  /// a closed parent stays closed
+  /// in the list; `goToTab` would open it). Gone from this pane's list meanwhile, or none kept: the page of that list
+  /// shown last. None of those either: the list's order decides, as for any page.
+  private func pageBefore(_ newPage: BrowserTab, in workspace: Workspace) -> BrowserTab? {
+    let inSide = newPage.displayInSideView
+    func isThere(_ page: BrowserTab) -> Bool {
+      page !== newPage && page.workspace === workspace && page.displayInSideView == inSide && !page.liveState.pendingDeletion
+        && !page.isFreshNewPage
+    }
+    if let before = newPage.liveState.shownBeforeNewPage, isThere(before) { return before }
+    return workspace.tabsArray.filter { isThere($0) && $0.lastAccessed != nil }
+      .max { $0.lastAccessed! < $1.lastAccessed! }
+  }
+
+  /// The rest of what an unused New Page left: the applet that was open over the Main pane, if it's still one of this
+  /// workspace's and the window still shows the workspace (with or without a page under it), and the pane that had the
+  /// keyboard, while it still shows a page. Never switches workspace.
+  private func restoreView(applet: BrowserTab?, focus: FocusedPane?, after newPage: BrowserTab, in workspace: Workspace) {
+    if let applet, applet.isApplet, !newPage.displayInSideView, workspace === library.currentWorkspace,
+       workspace.appletScope == applet.appletScope {
+      goToApplet(applet)
+    }
+    switch focus {
+    case .primary?: workspace.liveState.focusedOn = .primary
+    case .secondary?: if workspace.secondaryTab != nil, workspace.secondaryTab !== newPage { workspace.liveState.focusedOn = .secondary }
+    case .app?, nil: break
+    }
   }
 
   // MARK: - Create
@@ -383,6 +501,7 @@ public final class BrowserActions {
     // A New Page taken again by ⌘T or the button has no way back from Quick: only Q's has (`openQuick` sets it after).
     existing?.liveState.quickSource = nil
     if let tab {
+      rememberShownBefore(tab, in: workspace, inSide: inSide)
       if inSide {
         setSecondary(tab, in: workspace); fx.setSplitScreen(open: true)
       } else {
@@ -474,6 +593,8 @@ public final class BrowserActions {
     checkToClosePrivateWorkspace(workspace)
 
     guard canUndo else { return }
+    let removed = removedChildren
+    let parentInSide = tab.parent?.displayInSideView
     let undo: @MainActor () -> Void = { [weak self, weak workspace] in
       guard let self, let workspace else { return }
       // Not back across the private browsing boundary: its workspace, or a subpage's, turned private or normal since.
@@ -482,13 +603,25 @@ public final class BrowserActions {
       }
       if !self.library.contains(workspace) {
         self.restoreDeletedWorkspace(workspace, at: self.library.regularVisibleWorkspaces.count)
+      } else if workspace.archivedTimestamp != nil {
+        // Archived since (its own Undo is newer; this one ran out of order): the page comes back with its workspace, not
+        // into the archive, where nothing shows it and `goToTab` won't go.
+        self.unarchiveWorkspace(workspace)
+      }
+      // Its parent gone from this list since (marked as done, moved to another workspace or to the other pane)
+      // or a subpage itself now: it comes back as a page of its own, where it was, not as a subpage across two
+      // workspaces, or two levels deep.
+      if let parent = tab.parent, parent.liveState.pendingDeletion || parent.workspace !== workspace || parent.parent != nil
+          || parent.displayInSideView != parentInSide {
+        tab.parent = nil
       }
       let newIndex = TabRemovalUseCase.undoRestoreIndex(for: tab, in: workspace, removedIndex: index, parentDeltaIndex: parentDeltaIndex)
-      TabRemovalUseCase.restoreSubtree(children, and: tab, in: workspace, at: newIndex)
-      self.noteReopened([tab] + children)
+      TabRemovalUseCase.restoreSubtree(children, removed: removed, and: tab, in: workspace, at: newIndex)
+      // (A detached subpage marked as done since stays done, and in Recent Pages.)
+      self.noteReopened([tab] + children.filter { !$0.liveState.pendingDeletion })
       self.goToTab(tab)
     }
-    fx.registerUndo(title: "Marked as done", stack: stackUndo, undo: undo, cleanup: nil)
+    fx.registerUndo(title: Self.markedAsDoneTitle, stack: stackUndo, undo: undo, cleanup: nil)
     if userInitiated {
       fx.present(toast: .init(title: "Marked as done", icon: "checkmark", sentiment: .positive, primary: primary, showsUndo: true))
     }
@@ -1042,54 +1175,6 @@ public final class BrowserActions {
     page.liveState.quickSource = source === quick ? (page === waiting ? waitingSource : nil)
       : source.map { TabLiveState.QuickSource(workspace: $0, applet: applet) }
     return page
-  }
-
-  /// Esc on Q's New Page: back to the workspace Q was pressed in (its window comes forward when another one shows it),
-  /// and the applet that was open over it (as Esc on ⌘T's New Page).
-  private func returnFromQuick(to source: TabLiveState.QuickSource) {
-    guard let workspace = source.workspace, workspace.archivedTimestamp == nil, library.workspaces.contains(workspace) else { return }
-    goToWorkspace(workspace, userInitiated: false)
-    if let applet = source.applet, applet.isApplet, library.currentWorkspace === workspace, workspace.appletScope == applet.appletScope {
-      goToApplet(applet)
-    }
-  }
-
-  /// A drop on "+", Move › Create new workspace: a new workspace with these pages (their families with them), named for
-  /// them (their first page's site, then Dew Agent's name when Names is on), gone to. Each move is its own Undo, stacked.
-  @discardableResult
-  public func createWorkspace(movingIn pages: [BrowserTab], goTo: Bool = true) -> Workspace {
-    // On the pages' profile, so they keep their sign-ins (as `CreateWorkspaceUseCase` does for pages it's made with).
-    let profile = pages.first?.workspace.flatMap { $0.isPrivate ? nil : ($0.profileID ?? BrowserProfile.personalID) }
-    let ws = createWorkspace(title: Self.provisionalTitle(for: pages), icon: "", profileID: profile, goTo: false)
-    for (i, page) in pages.enumerated() { moveTab(page, to: ws, stackUndo: i != 0) }
-    if goTo {
-      goToWorkspace(ws)
-      if let first = pages.first, first.workspace === ws { goToTab(first, userInitiated: false) }
-      // Its name field open, as W's (a name typed there wins over Dew Agent's, which comes only while it's the site's).
-      ws.liveState.editingAttribute = .title
-    }
-    onWorkspaceMadeForPages?(ws)
-    return ws
-  }
-
-  /// A name for a workspace made for `pages` until Dew Agent names it: the first web page's site ("github.com"), else "New
-  /// workspace" (a New Page's address is no site).
-  static func provisionalTitle(for pages: [BrowserTab]) -> String {
-    let host = pages.lazy.compactMap { page -> String? in
-      guard let url = page.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
-      return url.host()
-    }.first { !$0.isEmpty }
-    guard var host else { return "New workspace" }
-    if host.hasPrefix("www.") { host.removeFirst(4) }
-    return host
-  }
-
-  /// A new workspace in the person's own style, holding nothing yet: a drop on "+", Move › Create new workspace and a new
-  /// window with every workspace shown make it as W does, never a throwaway quick workspace. Named
-  /// by the caller, or left for the person to name.
-  @discardableResult
-  public func createUntitledWorkspace(tabs: [BrowserTab] = [], goTo: Bool = true, editTitle: Bool = true) -> Workspace {
-    createWorkspace(title: "", icon: "", tabs: tabs, goTo: goTo, editTitle: editTitle && goTo)
   }
 
   /// ⇧W / ⌃W / ⇧⌘N, "New incognito workspace", the move modal: an incognito workspace (private + auto-closing) with a

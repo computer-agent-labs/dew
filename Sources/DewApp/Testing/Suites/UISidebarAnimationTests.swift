@@ -158,6 +158,29 @@ extension UISuites {
       ctx.expectEqual(ctx.order(d, t.ws), t.order, "the pages as they were")
     }
 
+    // Esc on ⌘T's New Page goes back to the page it was opened from, not to the page after the New
+    // Page: that's the first page of Main, whichever page ⌘T was pressed on. Runs the commands, as the test above.
+    s.test("sidebar: Esc on ⌘T's New Page goes back to the page that was shown", requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, _) = try await ctx.shell()
+      await ctx.lockedSectionOn()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let c = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let t = try await ctx.workspace(d, "Back", tree: [("a", []), ("b", []), ("c", [])])
+      for index in [1, 2] {
+        await d.e2eSelectTab(id: t.order[index])
+        try await ctx.waitUntil("page active", timeout: 3) { d.e2eActiveTabID() == t.order[index] }
+        env.run(.newPage, keyboardShortcut: true)   // ⌘T
+        try await ctx.waitUntil("Lazy Search open", timeout: 3) { c.e2eIsCommandBarOpen }
+        try ctx.require(app.currentWorkspace?.primaryTab?.isFreshNewPage == true, "⌘T's New Page is shown")
+        env.modals.clickOut(keyboardShortcut: true)   // Esc
+        try await ctx.waitUntil("Lazy Search closed", timeout: 3) { !c.e2eIsCommandBarOpen }
+        try await ctx.waitUntil("a page shown again", timeout: 3) { d.e2eActiveTabID() != nil && app.currentWorkspace?.primaryTab?.isFreshNewPage != true }
+        ctx.expectEqual(d.e2eActiveTabID(), t.order[index], "back on the page ⌘T was pressed on, not the first page of Main")
+        ctx.expectEqual(ctx.order(d, t.ws), t.order, "the pages as they were")
+      }
+    }
+
     // A page closed right under the button fades out, the pages under it sliding up into its place; the button stays.
     s.test("sidebar: closing the first page of Main fades it out, the next page sliding up under the New Page button", requires: [.shellDriver, .fixtures]) { ctx in
       let (d, _) = try await ctx.shell()

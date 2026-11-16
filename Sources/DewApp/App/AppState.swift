@@ -677,9 +677,17 @@ final class AppState {
 
   // MARK: Undo (⌘Z / z)
 
+  var undoChangeCount: Int { undoStack.changeCount }
+
   func undo() {
     if let title = undoStack.undo() {
       // Its toast may show in another window (it was made there).
+      for app in allWindows { app.toasts.dismiss(id: "undo.\(title)") }
+    }
+  }
+
+  func reopenClosedPage() {
+    if let title = undoStack.undoLast(where: { BrowserActions.closedPageTitles.contains($0.title) }) {
       for app in allWindows { app.toasts.dismiss(id: "undo.\(title)") }
     }
   }
