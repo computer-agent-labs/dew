@@ -17,7 +17,7 @@ extension UISuites {
       if inRoot { ctx.log("DEW_TOASTS_IN_ROOT=1 (or a later switch of the ladder): the stack is in the root, every tick is written") }
       try await ctx.env.ensureForeground(w)
       let content = try ctx.unwrap(w.contentView, "content view")
-      let host = ToastHostingView.find(in: content)
+      let host = ToastHostingView.find(in: content.superview ?? content)   // the layer sits beside the root, in the frame view
       ctx.expect(inRoot ? host == nil : host != nil, inRoot ? "no toast layer: the stack is in the root" : "the toast stack has its own layer")
 
       let t = try await ctx.workspace(d, "Toast layer", tree: [("page", []), ("gone", [])])
