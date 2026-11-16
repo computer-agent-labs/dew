@@ -2016,8 +2016,9 @@ private struct QuitStress {
     }
     let devToolsWindows = NSApp.windows.filter { !before.contains(ObjectIdentifier($0)) && $0.isVisible }
     ctx.log("DevTools: \(sides.joined(separator: ", ")); \(devToolsWindows.count) window(s) of their own")
-    ctx.expectEqual(sides.first, "undocked", "the first page's DevTools is in a window of its own")
-    let docked = sides.last.map { $0 != "undocked" && !$0.hasPrefix("unknown") } ?? false
+    // "undocked", "undocked (Chromium offers no docking)", a dock side, or "unknown: …".
+    ctx.expect(sides.first?.hasPrefix("undocked") == true, "the first page's DevTools is in a window of its own", sides.first)
+    let docked = sides.last.map { !$0.hasPrefix("undocked") && !$0.hasPrefix("unknown") } ?? false
     ctx.expect(docked, "the second page's DevTools is docked", sides.last)
     ctx.metric("quit_stress.devtools_docked", docked ? 1 : 0, unit: "count")
 
@@ -2029,8 +2030,8 @@ private struct QuitStress {
     _ = try await ctx.js(vb, "document.getElementById('main').requestPictureInPicture().then(() => true)", userGesture: true)
     try await ctx.waitUntil("the video is in Picture in Picture", timeout: 8) { video.liveState.isInPictureInPicture }
 
-    // A download in progress (100 MB at 64 KB/s), into a folder of its own.
-    let folder = FileManager.default.temporaryDirectory.appending(path: "e2e-quit-stress-\(UUID().uuidString)", directoryHint: .isDirectory)
+    // A download in progress (100 MB at 64 KB/s), into a folder in the profile (the script deletes the throwaway profile).
+    let folder = app.services.dataDirectory.appending(path: "e2e-quit-stress-downloads", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     app.preferences.downloadsFolder = folder
     try await ctx.clickRow(d, w, t["download"])
