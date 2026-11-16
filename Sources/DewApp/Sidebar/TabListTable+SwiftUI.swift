@@ -238,6 +238,10 @@ final class RowHostingView: NSHostingView<AnyView> {
       SidebarCellCounters.invalidations?[SidebarCellCounters.stack(skipping: 2, depth: 16), default: 0] += 1
     }
   }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil { SidebarCellCounters.rowHostsJoinedWindow += 1 }
+  }
   override func layout() {
     SidebarCellCounters.layouts += 1
     SidebarCellCounters.distinct?.insert(ObjectIdentifier(self))

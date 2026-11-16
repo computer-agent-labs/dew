@@ -792,6 +792,10 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       TwinLaunchTally.end("tabList.reload", launchTally)
       return
     }
+    if update == .reload, !SidebarDragFixes.switchRowsReattach {
+      giveRowsInPlace(newRows)
+      return
+    }
     if update == .reload || update == .keep {
       // Every row goes and the new ones come in, at once, without `reloadData`: that purged the tables' cells, and a
       // workspace switch tore down every row's hosting view and made new ones (on a 491-page workspace the teardown
@@ -883,6 +887,59 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
     SidebarCellCounters.classicSwitchRowsChanged += plans.reduce(0) { $0 + $1.plan.removals.count + $1.plan.insertions.count }
     return true
+  }
+
+  /// Another workspace's rows (a switch): the row views the tables have keep their places and are given the new rows
+  /// there, and only the rows past the shorter list's end come or go. Removing every row and inserting the new ones sent
+  /// each cell through the reuse queue: out of the window and back in, and a row's hosting view joining the window, with
+  /// an assistive app on (Raycast, a password manager, a window manager), asks SwiftUI for its accessibility focus, which
+  /// draws the row there and then (3-14, a real profile: 72 % of the rows' ~28 ms there). The rows in view where the list
+  /// ends up keep their views; the others are made or reused as the list's layout pass prepares them
+  /// (`finishSwitchScroll`), as before. `DEW_SWITCH_ROWS_REATTACH=1` (or an earlier one): every row goes
+  /// and comes, as before.
+  private func giveRowsInPlace(_ newRows: [SidebarRow]) {
+    guard let table, let sideTable else { rows = newRows; return }
+    // A page's rename still open ends on the page it was for, as when its cell left the window (`resignRename` keeps
+    // what was typed): the cell is about to show another page.
+    if app.sidebar.renamingTabID != nil, let container, let window = container.window,
+       let responder = window.firstResponder as? NSText, responder.isDescendant(of: container) {
+      window.makeFirstResponder(nil)
+    }
+    let newStart = SidebarRowsBuilder.sideSectionStart(in: newRows) ?? newRows.count
+    rows = newRows
+    lastSlides = [:]
+    for (part, after) in [(table, newStart), (sideTable, newRows.count - newStart)] {
+      let before = part.numberOfRows
+      let kept = min(before, after)
+      NSAnimationContext.runAnimationGroup { ctx in
+        ctx.duration = 0
+        ctx.allowsImplicitAnimation = false
+        part.beginUpdates()
+        if before > after { part.removeRows(at: IndexSet(integersIn: after..<before), withAnimation: []) }
+        if after > before { part.insertRows(at: IndexSet(integersIn: before..<after), withAnimation: []) }
+        part.endUpdates()
+      }
+      guard kept > 0 else { continue }
+      let partRows = part === table ? Array(rows[..<sideStart]) : Array(rows[sideStart...])
+      var given = 0
+      part.enumerateAvailableRowViews { rowView, i in
+        // (A row view just removed past the end can still be listed, at -1.)
+        guard i >= 0, i < kept, rowView.numberOfColumns > 0, let cell = rowView.view(atColumn: 0) as? HostingCellView else { return }
+        // A slide or fade of the row it showed doesn't carry over (as a recycled row view, `didRemove`).
+        if let layer = rowView.layer {
+          for key in layer.animationKeys() ?? [] where key.hasPrefix("dew.") { layer.removeAnimation(forKey: key) }
+        }
+        configure(cell, for: partRows[i], atTop: isListTop(i, in: part))
+        given += 1
+      }
+      SidebarCellCounters.switchRowsGivenInPlace += given
+      // The kept places' heights are the new rows' (a title, a line, a folder's card).
+      NSAnimationContext.runAnimationGroup { ctx in
+        ctx.duration = 0
+        ctx.allowsImplicitAnimation = false
+        part.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<kept))
+      }
+    }
   }
 
   private static func isActions(_ row: SidebarRow?) -> Bool {
@@ -2183,6 +2240,10 @@ enum SidebarDragFixes {
   /// `DEW_ROW_LAYOUT_OLD=1` (or an earlier one): a page row's pill is a `ButtonStyle` button, with SwiftUI's press
   /// tracking the row never shows, as before, instead of a button that triggers on a tap (`TabRowView.pillButton`).
   static let rowLayoutOld = rowUpdatesEach || on("DEW_ROW_LAYOUT_OLD")
+  /// `DEW_SWITCH_ROWS_REATTACH=1` (or an earlier one): a workspace switch removes every row of the list and inserts the
+  /// new ones, each cell going out of the window and back in through the reuse queue, as before; not given its new row
+  /// in place (`TabListController.giveRowsInPlace`).
+  static let switchRowsReattach = rowLayoutOld || on("DEW_SWITCH_ROWS_REATTACH")
 }
 
 /// The window's current workspace as a list cell's page rows read it (`TabRowView`'s pill: its page's workspace current
@@ -2562,6 +2623,11 @@ final class RowFieldsFrameGate: NSObject {
   static var classicSwitchKeeps = 0
   static var classicSwitchReloads = 0
   static var classicSwitchRowsChanged = 0
+  /// A workspace switch's rows given to the row views the tables had, in place (`giveRowsInPlace`).
+  static var switchRowsGivenInPlace = 0
+  /// Row hosting views that joined a window (each one, with an assistive app on, renders its row for its accessibility
+  /// focus there and then).
+  static var rowHostsJoinedWindow = 0
   /// List row passes (`TabListController.rebuild`), in every build (`ShellPerfCounters.tableRebuilds` only in perf runs).
   static var rowPasses = 0
   /// The page rows' fields (`SidebarRowFeed`): changes of a shown row's page seen (one per row until it's read again),
