@@ -29,11 +29,11 @@ final class PageWritesPerfSuites: E2ESuiteProvider {
           """)
         let live = tab.liveState
         var flips = 0, fills = 0, stops = 0
-        var phase = live.loadPhase, fill = live.displayedLoadProgress, stop = live.displaysLoading
+        var loading = live.isLoading, fill = live.displayedLoadProgress, stop = live.displaysLoading
         let t0 = Date()
         while Date().timeIntervalSince(t0) < 16 {
           await ctx.sleep(0.005)
-          if live.loadPhase != phase { phase = live.loadPhase; flips += 1 }
+          if live.isLoading != loading { loading = live.isLoading; flips += 1 }
           if live.displayedLoadProgress != fill { fill = live.displayedLoadProgress; fills += 1 }
           if live.displaysLoading != stop { stop = live.displaysLoading; stops += 1 }
         }
