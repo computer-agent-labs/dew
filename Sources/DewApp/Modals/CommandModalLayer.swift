@@ -41,6 +41,14 @@ struct CommandModalLayer: View {
         let dimensions = ModalLayout.dimensions(for: bar.modal)
         let ownShadow = !LazySearchView.layoutEveryKey && LiquidGlass.isAvailable
         LazySearchView(model: bar.model, sessionID: bar.id, isShown: shown)
+          // A link in the bar (a rates credit's licence) opens as a Dew page and the bar closes, as on the modal path
+          // (`CommandModalContent`): the kept bar isn't on main yet.
+          .barLinks { [env = system.env] url in
+            guard let app = env.context as? AppState, let web = DewAgentLinkPolicy.webURL(url) else { return .discarded }
+            env.modals.dismiss()
+            _ = app.actions.createTab(in: app.currentWorkspace, url: web, switchToTab: true, displayInSideView: false)
+            return .handled
+          }
           .environment(\.lazySearchDrawsOwnShadow, ownShadow)
           .frame(width: dimensions.width.map { min($0, windowSize.width) }, height: dimensions.height)
           .compositingGroup()
