@@ -259,6 +259,74 @@ extension CommandTrackSuites {
       await d.e2eCloseTab(id: tabID)
     }
 
+    // The override key held gives Dew the key, where the page would have had it (its field) and where Dew has it anyway
+    // (⌃Space on a page should never stick with the website: with Dew in front, the key is Dew's). Real key events
+    // with ⌃ held, through the monitor; the page counts the keys it gets.
+    s.test("override key: ⌃ held, Space is Lazy Search on a page and in its field and J the next page; the page gets neither",
+           timeout: 60, requires: web.union([.foreground])) { ctx in
+      let (d, w, _) = try await ctx.commandTrackShell()
+      let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
+      let saved = system.env.settings.settings
+      defer { system.env.settings.settings = saved; system.env.shortcuts.rebuild(); system.env.setOverrideMode(false) }
+      system.env.setMappingMode(.modern)
+      system.env.settings.settings.enableSingleKeyShortcuts = true
+      system.env.settings.settings.shortcutPreference = .preferWebsiteInFocusMode
+      system.env.settings.settings.overrideModifier = .control
+      system.env.shortcuts.rebuild()
+      // A page on each side of it, wherever new pages go: J has a next page.
+      let workspace = d.e2eCurrentWorkspaceID()
+      let before = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html", ["n": "before"]), workspaceID: workspace, parentID: nil, select: false)
+      let tabID = await d.e2eCreateTab(url: try ctx.fixture("/keys/", ["consume": "none"]), workspaceID: workspace, parentID: nil, select: true)
+      let after = await d.e2eCreateTab(url: try ctx.fixture("/keyboard/typing.html", ["n": "after"]), workspaceID: workspace, parentID: nil, select: false)
+      try await ctx.waitUntil("page displayed", timeout: 10) { ctx.isDisplayed(d, w, tabID) }
+      let b = try ctx.unwrap(d.e2eBrowser(tabID: tabID), "browser")
+      try await ctx.waitForJS(b, "window.__ready === true", timeout: 15)
+      // The keys the page saw go down, by key (`KeyboardEvent.code`): ⌃ itself is its to see, Space and J aren't.
+      @MainActor func pageKeys() async throws -> [String] {
+        let log = try await ctx.js(b, "(window.__result.keyLog || []).filter(function (e) { return e.type === 'keydown' }).map(function (e) { return e.code })")
+        return log.array?.compactMap(\.string) ?? []
+      }
+      @MainActor func lazySearchOpensAndCloses(_ place: String) async throws {
+        await E2EInput.press(.space, modifiers: .control, in: w)
+        try await ctx.waitUntil("\(place): Lazy Search", timeout: 3) { system.env.modals.modal?.isLazySearch == true }
+        ctx.expectEqual(system.env.lastExecutedCommandID, .lazySearch, "\(place): Space's command")
+        try await ctx.waitUntil("\(place): ⌃ let go", timeout: 2) { !system.env.keyboard.overrideMode }
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("\(place): Lazy Search closed", timeout: 3) { system.env.modals.modal == nil }
+      }
+
+      try await ctx.step("on the page, no field: ⌃Space is Lazy Search, as Space is; the page gets no Space") {
+        _ = try await ctx.js(b, "(document.activeElement && document.activeElement.blur(), true)")
+        try await lazySearchOpensAndCloses("on the page")
+        let keys = try await pageKeys()
+        ctx.expect(!keys.contains("Space"), "the page didn't get Space", keys.joined(separator: " "))
+      }
+
+      try await ctx.step("typing in the page's field: ⌃Space is Lazy Search; nothing is typed") {
+        try await ctx.focusField("field", in: b, window: w)
+        try await lazySearchOpensAndCloses("in the field")
+        let keys = try await pageKeys()
+        ctx.expect(!keys.contains("Space"), "the page didn't get Space", keys.joined(separator: " "))
+      }
+
+      try await ctx.step("typing in the page's field: ⌃J is the next page (it was the ⌃H / J / K / L focus key's)") {
+        await d.e2eSelectTab(id: tabID)
+        try await ctx.waitUntil("on the page", timeout: 3) { d.e2eActiveTabID() == tabID }
+        try await ctx.focusField("field", in: b, window: w)
+        await E2EInput.press("j", modifiers: .control, in: w)
+        try await ctx.waitUntil("on another page", timeout: 3) { d.e2eActiveTabID() != tabID }
+        ctx.expectEqual(system.env.lastExecutedCommandID, .nextPage, "J's command")
+        await d.e2eSelectTab(id: tabID)
+        try await ctx.waitUntil("back on the page", timeout: 3) { d.e2eActiveTabID() == tabID }
+        let keys = try await pageKeys()
+        ctx.expect(!keys.contains("KeyJ"), "the page didn't get J", keys.joined(separator: " "))
+        let typed = try await ctx.js(b, "document.getElementById('field').value")
+        ctx.expectEqual(typed.string, "", "nothing typed in the field")
+      }
+
+      for id in [before, tabID, after] { await d.e2eCloseTab(id: id) }
+    }
+
     // Save page: ⌘S goes to the page first, so a site that saves on ⌘S keeps it
     // and one that doesn't gets Save page; `b` typed in a page's field is text, not Save page.
     s.test("Save page: ⌘S stays with a page that keeps it, saves one that doesn't; b in a page's field is text",

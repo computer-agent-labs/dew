@@ -155,7 +155,12 @@ public final class PreviewCommandContext: CommandContext {
     }
     if primaryTabID == tabID { primaryTabID = nil }
     if secondaryTabID == tabID { secondaryTabID = nil }
+    if canUndo { undoChangeCount += 1; stackFlags.append(stackUndo) }
     record("closeTab(\(tabID))")
+  }
+
+  public func discardNewPage(_ tabID: UUID) {
+    closeTab(tabID, source: .app, stackUndo: false, userInitiated: false, canUndo: false)
   }
 
   public func renameTab(_ tabID: UUID, title: String) {
@@ -170,6 +175,7 @@ public final class PreviewCommandContext: CommandContext {
   public func goBackToLockedURL(_ tabIDs: [UUID]) { record("goBackToLockedURL(\(tabIDs.count))") }
   public func moveTab(_ tabID: UUID, toWorkspace workspaceID: UUID, stackUndo: Bool) {
     if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].workspaceID = workspaceID }
+    undoChangeCount += 1; stackFlags.append(stackUndo)
     record("moveTab(\(tabID),\(workspaceID))")
   }
   public func moveTabUp(_ tabID: UUID) { record("moveTabUp(\(tabID))") }
@@ -323,7 +329,21 @@ public final class PreviewCommandContext: CommandContext {
   public func openInMiniWindow(_ url: URL) { record("openInMiniWindow(\(url.absoluteString))") }
   public func openInMiniWindow(tabID: UUID) { record("openInMiniWindow(tab: \(tabID))") }
   public func showQuickSearch() { record("showQuickSearch") }
-  public func undo() { record("undo") }
+  public func undo() { undoChangeCount += 1; record("undo") }
+  /// Counts the closes and moves that would register an Undo; `stackFlags` is what each was passed.
+  public private(set) var undoChangeCount = 0
+  public private(set) var stackFlags: [Bool] = []
+  public func reopenClosedPage() { record("reopenClosedPage") }
+  /// Closed pages that can't come back where they were (closed without an Undo): `reopenClosedTab` answers false.
+  public var unrestorableTabIDs: Set<UUID> = []
+  public func reopenClosedTab(_ tabID: UUID) -> Bool {
+    guard !unrestorableTabIDs.contains(tabID), let i = recentlyClosedTabs.firstIndex(where: { $0.id == tabID }) else { return false }
+    var tab = recentlyClosedTabs.remove(at: i)
+    tab.isPendingDeletion = false
+    tabs.append(tab)
+    record("reopenClosedTab(\(tabID))")
+    return true
+  }
   public func showToast(_ toast: ToastRequest) { toasts.append(toast); record("toast:\(toast.title)") }
   public func terminateApp() { terminated = true; record("terminateApp") }
 
