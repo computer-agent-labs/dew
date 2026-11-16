@@ -143,6 +143,9 @@ public enum MaxGlass {
   /// - `panelclear`: the system's window colour kept, cleared just before a command panel closes and back 0.6 s later;
   /// - `liveframe`: the desktop picture and the opaque window kept, but the frame's and sidebar's glass drawn live (as in
   ///   the real-glass arm), so the shell's view tree is the same as there.
+  /// - `dumplaid`: every desktop laid out (before blur and colour) saved next to the proof file (`MaxGlassWallpaper`);
+  /// - `allspaces`: main windows show on every Space (they follow a Space switch, as a window carried along does);
+  /// - `noprewarm`: other Spaces' desktops aren't glazed ahead (`MaxGlassWallpaperView.prewarmSpaces`; the A/B).
   /// Never set in normal use; the arm line names them.
   public static let tests: Set<String> = Set((value("--dew-glass-test=") ?? "").split(separator: ",").map(String.init))
 

@@ -285,11 +285,35 @@ public enum MaxGlassWallpaper {
     }
   }
 
+  /// Measurement only (`--dew-glass-test=dumplaid` with `--dew-glass-proof=<file>`): every desktop laid out, before
+  /// the blur and colour, is written next to the proof file as `laid-<n>.png` and logged with what it was made from, so
+  /// a screen capture of the bare desktop can be compared with it, pixel for pixel.
+  nonisolated private static let dumpsLaid = MaxGlass.tests.contains("dumplaid") && MaxGlass.proofFile != nil
+  nonisolated private static let dumpCount = DumpCount()
+  private final class DumpCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    func next() -> Int { lock.lock(); defer { lock.unlock() }; n += 1; return n }
+  }
+
+  nonisolated private static func dump(_ image: CGImage, _ base: Base) {
+    guard let proof = MaxGlass.proofFile else { return }
+    let n = dumpCount.next()
+    let url = URL(fileURLWithPath: proof).deletingLastPathComponent().appendingPathComponent("laid-\(n).png")
+    guard let out = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { return }
+    CGImageDestinationAddImage(out, image, nil)
+    let saved = CGImageDestinationFinalize(out)
+    MaxGlass.log("laid \(n) \(image.width)×\(image.height) px \(saved ? "saved" : "NOT saved") screen \(base.screen) \(base.source)")
+  }
+
   /// `base`'s desktop laid out: the one kept, or made now (and kept). Any thread.
   nonisolated private static func laidOut(_ base: Base, _ canvas: Canvas) -> CGImage? {
     if let kept = laid.get(base) { return kept }
     let made = canvas.laidOut()
-    if let made { laid.put(base, made) }
+    if let made {
+      laid.put(base, made)
+      if dumpsLaid { dump(made, base) }
+    }
     return made
   }
 
@@ -786,6 +810,9 @@ public final class MaxGlassWallpaperView: NSView {
     storeWatch?.cancel()
     storeWatch = nil
     guard let window else { return }
+    // Measurement only (`--dew-glass-test=allspaces`): the window shows on every Space, so it follows a Space switch as
+    // a window carried to another Space does (the proof of a Space change on a test Mac, with no hand to drag it).
+    if MaxGlass.tests.contains("allspaces") { window.collectionBehavior.insert(.canJoinAllSpaces) }
     let center = NotificationCenter.default
     for name in [NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.didChangeScreenNotification,
                  NSWindow.didChangeBackingPropertiesNotification] {
@@ -979,7 +1006,8 @@ public final class MaxGlassWallpaperView: NSView {
           drawable = false
         }
         let setting = MaxGlassDesktop.setting(for: screen, window: window.windowNumber)
-        let from = setting.isEmpty ? "" : " [\(setting)]"
+        let spaceID = MaxGlassDesktop.windowSpace(window.windowNumber, screen: screen).map { $0.isEmpty ? "main" : String($0.prefix(8)) }
+        let from = (setting.isEmpty ? "" : " [\(setting)]") + (spaceID.map { " space=\($0)" } ?? "")
         (shows, why, brief) = !drawable
           ? ("live", "fallback, \(drawn.source)\(from)", drawn.source.brief)
           : ("wallpaper", "\(drawn.source)\(from)", drawn.source.brief)

@@ -385,7 +385,9 @@ public enum MaxGlassDesktop {
     }
     // A dynamic Aerial (light and dark, the macOS default): the one for the Mac's appearance.
     if let chosen = asset, chosen.appearance != nil {
-      let look = mac.dark ? "dark" : "light"
+      // Set to one look in System Settings, that one; else the Mac's.
+      let mode = appearanceMode(everything)
+      let look = mode == "light" || mode == "dark" ? mode : mac.dark ? "dark" : "light"
       if chosen.appearance != look, let pair = list.first(where: { $0.group == chosen.group && $0.appearance == look
                                                                  && $0.orientation == chosen.orientation }) {
         asset = pair

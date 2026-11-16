@@ -77,6 +77,9 @@ final class MaxGlassAerialTests: XCTestCase {
     // Named by its file: the same.
     let named = entry("default", config: ["SystemWallpaperURL": URL(fileURLWithPath: darkVideo).absoluteString])
     XCTAssertEqual(resolve(named, mac: mac(existing: both)), .aerial(URL(fileURLWithPath: lightVideo), name: "Golden Gate"))
+    // Set to the dark look: dark, whatever the Mac's.
+    let fixed = entry("com.apple.wallpaper.choice.aerials", config: ["assetID": light.id, "appearance": "dark"])
+    XCTAssertEqual(resolve(fixed, mac: mac(existing: both)), .aerial(URL(fileURLWithPath: darkVideo), name: "Golden Gate"))
     // The other look not downloaded: never the wrong look.
     XCTAssertEqual(resolve(desktop, mac: mac(existing: [lightVideo], dark: true)), .unreadable("aerial not downloaded macOS"))
   }
