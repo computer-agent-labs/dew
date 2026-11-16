@@ -585,6 +585,16 @@ final class TwinRootView: NSView {
   /// RootView's transaction for the shell: a changed value's implicit animation takes over the change's own (`fastSnap`
   /// for the sidebar shown or docked and the split's width; the inner one wins when several change), unless the change
   /// disables animations; a focus-mode toggle keeps its slowSmooth over them all.
+  /// A focus-mode toggle's first hold: its motion's own end. Today's is slowSmooth's end in SwiftUI (0.6 s,
+  /// `MainWindow.focusMotionHold`); the twin's slowSmooth is a `CASpringAnimation` that runs for its own settling time
+  /// (`Animation.caAnimation`), so the hold is the later of the two: never shorter than today's, and never ended before
+  /// the twin's last frame. The twin's root lays out once per change (Core Animation draws the frames), so it's this end,
+  /// not the layouts, that ends the motion here. `DEW_FOCUS_SETTLE_OLD=1`: today's old 1.4 s guess, exactly.
+  static func focusMotionHold(_ motion: Animation?) -> TimeInterval {
+    guard !MainWindow.focusSettlesOld, let motion else { return MainWindow.focusMotionHold }
+    return max(MainWindow.focusMotionHold, motion.duration)
+  }
+
   static func implicitMotion(_ motion: Animation?, flags: TwinMotion.Flags, old: ImplicitKeys, new: ImplicitKeys) -> Animation? {
     if flags.contains(.focusModeToggle) { return AnimationPolicy.app(.slowSmooth) }
     if flags.contains(.disablesAnimations) { return motion }
@@ -637,7 +647,14 @@ final class TwinRootView: NSView {
         var widthOnly = moved
         widthOnly.rightWidth = shellMotion.rightWidth
         if !(app.rightPanel.dividerDragging && widthOnly == shellMotion) {
-          (self.window as? MainWindow)?.holdCursorRects(for: shellMotion.focus != moved.focus ? 1.4 : 0.6)
+          if shellMotion.focus != moved.focus {
+            // A focus toggle holds until its motion's own end, then while the shell lays out, with a short tail
+            // (`MainWindow.focusMotionHold`/`focusMotionTail`), not the old 1.4 s guess (`DEW_FOCUS_SETTLE_OLD=1` brings it
+            // back exactly).
+            (self.window as? MainWindow)?.holdCursorRects(for: Self.focusMotionHold(self.nextMotion), tail: MainWindow.focusMotionTail)
+          } else {
+            (self.window as? MainWindow)?.holdCursorRects(for: 0.6)
+          }
         }
       }
       if old.showsStandInDesktop != new.showsStandInDesktop { self.updateStandInDesktops() }
