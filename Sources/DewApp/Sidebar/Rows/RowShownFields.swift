@@ -127,12 +127,15 @@ final class RowShownFields {
   /// The most renders one row's part had in one display frame (frames counted at the display's rate from
   /// `CACurrentMediaTime`, so a frame here may straddle two of the display's by its phase), by part.
   private(set) static var mostInOneFrame: [Part: Int] = [:]
+  /// Row bodies since `start`, by page.
+  private(set) static var rowsByPage: [UUID: Int] = [:]
 
   static func start(frameRate: Double) {
     rate = max(1, frameRate)
     last = [:]
     renders = [:]
     mostInOneFrame = [:]
+    rowsByPage = [:]
   }
 
   static func stop() { rate = nil }
@@ -140,6 +143,7 @@ final class RowShownFields {
   static func note(_ part: Part, _ id: UUID) {
     guard let rate else { return }
     renders[part, default: 0] += 1
+    if part == .row { rowsByPage[id, default: 0] += 1 }
     let frame = Int(CACurrentMediaTime() * rate)
     let key = Key(id: id, part: part)
     let count = last[key].map { $0.frame == frame ? $0.count + 1 : 1 } ?? 1

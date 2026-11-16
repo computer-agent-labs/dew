@@ -76,6 +76,9 @@ struct TabListTable: NSViewRepresentable {
     SwitchCost.measure("sidebar.update") {
       context.coordinator.palette = palette
       context.coordinator.setWorkspace(workspace)
+      // Read here, so the list is updated when the window's current workspace changes, its own staying (a page clicked
+      // in a workspace listed on hover becomes current; a swipe's hand-over).
+      context.coordinator.rowsTakeCurrentWorkspace(app.currentWorkspace)
     }
   }
 
@@ -125,8 +128,10 @@ extension TabListController {
 
   /// A cell's row. A reused cell (scrolling, or a drag move handing the cell another row) must not animate from the
   /// previous row's values (indent, progress pill, hover) to this row's. `shown`: a page row's fields as the feed last
-  /// took them (`SidebarRowFeed`), nil for other rows and with `DEW_ROW_UPDATES_EACH=1`.
-  func makeRowContent(for row: SidebarRow, atTop: Bool, shown: RowShownFields?) -> RowContent {
+  /// took them (`SidebarRowFeed`), nil for other rows and with `DEW_ROW_UPDATES_EACH=1`. `current`: the window's current
+  /// workspace as the cell gives it to its page rows (`RowCellCurrentWorkspace`), nil with `DEW_ROWS_AFTER_SWITCH_OLD=1`.
+  func makeRowContent(for row: SidebarRow, atTop: Bool, shown: RowShownFields?,
+                      current: RowCellCurrentWorkspace?) -> RowContent {
     // A row with the same identity in every workspace (a section's title, the line with Tidy and Clear, New Page, a drop
     // area) starts afresh in another workspace's list, as a new cell did: no state, hover or animation carried over
     // from the last workspace's row in the cell it reuses.
@@ -135,6 +140,7 @@ extension TabListController {
       .id(switchKey)
       .transaction(value: TabListRowKey(id: row.id, switchKey: switchKey)) { $0.disablesAnimations = true }
       .environment(\.sidebarRowShown, shown)
+      .environment(current)
       .environment(app).environment(palette).environment(app.library).sidebarAnimationPolicy(app))
   }
 
@@ -260,6 +266,16 @@ final class HostingCellView: NSTableCellView {
   private let hosting = RowHostingView(rootView: AnyView(EmptyView()))
   /// The row it was last given (tests: `rowsMismatchFreshReading`).
   var rowID: SidebarRow.RowID?
+  /// The window's current workspace as its page rows read it (`RowCellCurrentWorkspace`).
+  private(set) var current = RowCellCurrentWorkspace()
+
+  /// Its current workspace for a row it's given: the one it has if it's `workspace`, else a new one. Written, the one
+  /// it has would draw the row it showed until now again (seen once per switch: the write came inside the list's layout
+  /// pass, where SwiftUI updated the old row before the new one replaced it).
+  func current(for workspace: Workspace?) -> RowCellCurrentWorkspace {
+    if current.id != workspace?.id { current = RowCellCurrentWorkspace(workspace) }
+    return current
+  }
 
   init(identifier: NSUserInterfaceItemIdentifier) {
     super.init(frame: .zero)

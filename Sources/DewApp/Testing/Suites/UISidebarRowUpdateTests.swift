@@ -86,5 +86,48 @@ extension UISuites {
         ctx.expect((most[.favicon] ?? 0) <= 2, "no row's favicon drew more than once a display frame")
       }
     }
+
+    // A page row reads the window's current workspace from its cell (`RowCellCurrentWorkspace`): the cells waiting for
+    // reuse keep the rows of a workspace shown earlier, and switches between two other workspaces draw none of them
+    // (they drew again on every switch); the rows in view show the new current workspace.
+    // `DEW_ROWS_AFTER_SWITCH_OLD=1` (or an earlier switch of the lane): the rows read the window's, as before; the test
+    // then only logs how often the parked rows drew.
+    s.test("sidebar: switches between two workspaces draw none of the rows parked from a third, and the rows in view take the new one",
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let list = try ctx.unwrap(app.dragController.tabList, "tab list")
+      // A long workspace's rows fill the list; in a short one's list most of their cells wait for reuse, still holding
+      // them, while the list switches between two short workspaces.
+      let long = try await ctx.workspace(d, "Rows parked long", tree: (1...24).map { ("L\($0)", []) })
+      let one = try await ctx.workspace(d, "Rows parked one", tree: (1...3).map { ("A\($0)", []) })
+      let two = try await ctx.workspace(d, "Rows parked two", tree: (1...3).map { ("B\($0)", []) })
+      let longID = try ctx.unwrap(UUID(uuidString: long.ws), "long workspace")
+      let oneID = try ctx.unwrap(UUID(uuidString: one.ws), "workspace one")
+      let twoID = try ctx.unwrap(UUID(uuidString: two.ws), "workspace two")
+      let longPages = Set(try long.byName.values.map { try ctx.unwrap(UUID(uuidString: $0), "page") })
+      await E2EInput.hover(to: NSPoint(x: w.frame.width * 0.6, y: w.frame.height * 0.5), in: w)
+
+      @MainActor func go(_ id: UUID) async throws {
+        app.goToWorkspace(id)
+        try await ctx.waitUntil("the list shows the workspace", timeout: 3) { list.listedWorkspaceID == id }
+        await ctx.sleep(0.3)
+        ctx.expectEqual(list.rowsCurrentWorkspaceMismatch(), [], "the rows in view show the window's current workspace")
+      }
+      try await go(longID)
+      try await go(oneID)
+      ctx.onCleanup { SidebarRowRenderCounters.stop() }
+      SidebarRowRenderCounters.start(frameRate: Double(w.screen?.maximumFramesPerSecond ?? 60))
+      for id in [twoID, oneID, twoID, oneID] { try await go(id) }
+      SidebarRowRenderCounters.stop()
+      let parkedDrew = longPages.reduce(0) { $0 + (SidebarRowRenderCounters.rowsByPage[$1] ?? 0) }
+      ctx.log("4 switches between two short workspaces: the long one's parked rows drew \(parkedDrew) times"
+              + (SidebarDragFixes.rowsAfterSwitchOld ? " (DEW_ROWS_AFTER_SWITCH_OLD: the rows read the window's)" : ""))
+      ctx.metric("ui.parked_rows_drawn_on_switch", Double(parkedDrew), unit: "count")
+      if !SidebarDragFixes.rowsAfterSwitchOld {
+        ctx.expectEqual(parkedDrew, 0, "no parked row draws again on a switch between other workspaces")
+      }
+      ctx.expectEqual(list.rowsMismatchFreshReading(), [], "the list has the right rows")
+    }
   }
 }

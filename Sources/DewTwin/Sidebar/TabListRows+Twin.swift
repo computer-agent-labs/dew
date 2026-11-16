@@ -30,6 +30,9 @@ struct RowContent {
   /// A page row's title, address, favicon and load as the list's feed last took them (`SidebarRowFeed`); nil for other
   /// rows and with `DEW_ROW_UPDATES_EACH=1` (the row reads its page itself).
   var shown: RowShownFields?
+  /// The window's current workspace as the cell gives it to a page row (`RowCellCurrentWorkspace`; today's
+  /// `.environment(current)`); nil for other rows and with `DEW_ROWS_AFTER_SWITCH_OLD=1` (the row reads the window's).
+  var cellCurrent: RowCellCurrentWorkspace?
   /// A row with the same identity in every workspace (a section's title, the line, New Page, a drop area) starts afresh
   /// in another workspace's list (TabListTable+SwiftUI.swift's `.id(switchKey)`): a different key, no view reused.
   var switchKey = 0
@@ -143,6 +146,17 @@ final class HostingCellView: NSTableCellView {
   private var content: NSView?
   /// The row it was last given (tests: `rowsMismatchFreshReading`; TabListTable+SwiftUI.swift's has it too).
   var rowID: SidebarRow.RowID?
+  /// The window's current workspace as its page rows read it (`RowCellCurrentWorkspace`; TabListTable+SwiftUI.swift's
+  /// has it too).
+  private(set) var current = RowCellCurrentWorkspace()
+
+  /// Its current workspace for a row it's given: the one it has if it's `workspace`, else a new one. Written, the one it
+  /// has would draw the row it showed until now again (today's: the write came inside the list's layout pass, before
+  /// the new row replaced the old one).
+  func current(for workspace: Workspace?) -> RowCellCurrentWorkspace {
+    if current.id != workspace?.id { current = RowCellCurrentWorkspace(workspace) }
+    return current
+  }
 
   init(identifier: NSUserInterfaceItemIdentifier) {
     let launchTally = TwinLaunchTally.begin()
@@ -224,11 +238,14 @@ extension TabListController {
   /// A cell's row. A row with the same identity in every workspace (a section's title, the line with Tidy and Clear, New
   /// Page, a drop area) starts afresh in another workspace's list, as a new cell did: no state or hover carried over
   /// from the last workspace's row in the cell it reuses (today's `.id(switchKey)`). `shown`: a page row's fields as the
-  /// feed last took them (today's `.environment(\.sidebarRowShown, shown)`).
-  func makeRowContent(for row: SidebarRow, atTop: Bool, shown: RowShownFields?) -> RowContent {
+  /// feed last took them (today's `.environment(\.sidebarRowShown, shown)`). `current`: the window's current workspace as
+  /// the cell gives it to its page rows (today's `.environment(current)`), nil with `DEW_ROWS_AFTER_SWITCH_OLD=1`.
+  func makeRowContent(for row: SidebarRow, atTop: Bool, shown: RowShownFields?,
+                      current: RowCellCurrentWorkspace?) -> RowContent {
     var content = makeRowContentKind(for: row, atTop: atTop)
     content.switchKey = row.id.tabID == nil ? generation : 0
     content.shown = shown
+    content.cellCurrent = current
     return content
   }
 
