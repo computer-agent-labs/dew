@@ -14,7 +14,13 @@ extension UISuites {
       await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let shipped = TabRowView.pillPressTracking
-      ctx.onCleanup { TabRowView.pillPressTracking = shipped; TabRowView.pillStylesDrawn = nil }
+      ctx.onCleanup {
+        TabRowView.pillPressTracking = shipped
+        TabRowView.pillStylesDrawn = nil
+        FullKeyboardAccess.shared.override = nil
+      }
+      // Full Keyboard Access off, where the two buttons differ (on, both are the old one).
+      FullKeyboardAccess.shared.override = false
       let t = try await ctx.workspace(d, "Row look", tree: [("a", []), ("b", []), ("c", [])])
       let other = try await ctx.workspace(d, "Row look other", tree: [("x", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -111,7 +117,13 @@ extension UISuites {
       await ctx.lockedSectionOn()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let shipped = TabRowView.pillPressTracking
-      ctx.onCleanup { TabRowView.pillPressTracking = shipped; TabRowView.pillStylesDrawn = nil }
+      ctx.onCleanup {
+        TabRowView.pillPressTracking = shipped
+        TabRowView.pillStylesDrawn = nil
+        FullKeyboardAccess.shared.override = nil
+      }
+      // The clicks with Full Keyboard Access off (where the arms differ); with it on, below.
+      FullKeyboardAccess.shared.override = false
       let t = try await ctx.workspace(d, "Row clicks", tree: [("a", []), ("b", []), ("c", [])])
       let other = try await ctx.workspace(d, "Row clicks other", tree: [("x", [])])
       let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == t.ws }, "workspace")
@@ -245,6 +257,34 @@ extension UISuites {
         ctx.expect(shown() == t["c"], "its first click showed c (\(arm))", shown() ?? "nil")
         app.sidebar.renamingTabID = nil
         await ctx.sleep(0.6)
+      }
+
+      // With Full Keyboard Access on, the pill is a keyboard stop in both arms: the `ButtonStyle` button, as before (Tab
+      // stops on it with its focus ring, Space presses it).
+      FullKeyboardAccess.shared.override = true
+      for old in [true, false] {
+        let arm = old ? "old" : "new"
+        TabRowView.pillPressTracking = old
+        TabRowView.pillStylesDrawn = [:]
+        await d.e2eSelectWorkspace(id: other.ws)
+        try await ctx.waitUntil("the other workspace in front (\(arm), keyboard access)", timeout: 5) { app.currentWorkspace?.id.uuidString == other.ws }
+        await d.e2eSelectWorkspace(id: t.ws)
+        try await ctx.waitUntil("the workspace in front (\(arm), keyboard access)", timeout: 5) { app.currentWorkspace === workspace }
+        await ctx.sleep(0.3)
+        let drawn = TabRowView.pillStylesDrawn ?? [:]
+        ctx.expect(drawn[true, default: 0] >= 3 && drawn[false] == nil,
+                   "with Full Keyboard Access on, the rows' pills are the keyboard-stop ButtonStyle button (\(arm))", "\(drawn)")
+      }
+      // Turned off and on again while the rows are shown: they follow it at once.
+      TabRowView.pillStylesDrawn = [:]
+      FullKeyboardAccess.shared.override = false
+      try await ctx.waitUntil("the rows in view take Full Keyboard Access going off", timeout: 2) {
+        (TabRowView.pillStylesDrawn ?? [:])[false, default: 0] >= 3
+      }
+      TabRowView.pillStylesDrawn = [:]
+      FullKeyboardAccess.shared.override = true
+      try await ctx.waitUntil("the rows in view take Full Keyboard Access coming on", timeout: 2) {
+        (TabRowView.pillStylesDrawn ?? [:])[true, default: 0] >= 3
       }
     }
   }
