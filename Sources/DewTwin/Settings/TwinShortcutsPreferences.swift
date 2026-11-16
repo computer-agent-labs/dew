@@ -15,6 +15,11 @@ final class TwinShortcutsPage: NSView {
   private let fade = TwinStillGradientLayer()
   private var parts: [NSView] = []
   private var observation: TwinObservation?
+  /// The accent, apart from what builds the page (`recolour`).
+  private var accentObservation: TwinObservation?
+  /// The Options group and each command's row as last built: a new accent recolours these where they are.
+  private var optionsGroup: TwinSettingsGroupView?
+  private var remapRows: [TwinShortcutRemapRow] = []
   private let search: TwinPrefSearchField
   private let reset = TwinStandardButton()
   private let resetLabel = TwinLabel(labelWithString: "Reset to default")
@@ -61,6 +66,7 @@ final class TwinShortcutsPage: NSView {
     addSubview(conflictButton)
     E2EViewFramesTwin.tag(scroll, "preferences.shortcuts.list")
     observation = TwinObservation(read: { [weak self] in self?.readState() }, changed: { [weak self] _ in self?.rebuild() })
+    accentObservation = TwinObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in self?.recolour() })
     rebuild()
   }
 
@@ -74,7 +80,18 @@ final class TwinShortcutsPage: NSView {
     _ = store.revision
     _ = env.settings.settings
     _ = env.keyboard.recording.map { "\($0.id.rawValue)\(String(describing: $0.shortcut))" }
-    _ = app.palette.accent
+  }
+
+  /// A new accent (Magic following the page in front): the Options switches, the key boxes and the conflicts button
+  /// take it where they are, as today's views keep their identity through a tint change. It built the page again, so an
+  /// Options switch pressed as the accent changed was replaced before the release and lost its click.
+  private func recolour() {
+    if let optionsGroup { _ = optionsGroup.update(options()) }
+    let accent = app.palette.accent
+    for row in remapRows { row.takeAccent(accent) }
+    conflictButton.color = (filterConflicts ? accent : NSColor.secondaryLabelColor).opacity(0.3)
+    conflictButton.hoveredColor = accent.opacity(0.2)
+    needsLayout = true
   }
 
   // MARK: Sections
@@ -111,7 +128,10 @@ final class TwinShortcutsPage: NSView {
     for part in parts { part.removeFromSuperview() }
     parts = []
     parts.append(TwinPrefSectionLabel("Options", top: 4))
-    parts.append(TwinSettingsGroupView(app: app, group: options()) { [weak self] in self?.rebuild() })
+    let optionsGroup = TwinSettingsGroupView(app: app, group: options()) { [weak self] in self?.rebuild() }
+    self.optionsGroup = optionsGroup
+    parts.append(optionsGroup)
+    remapRows = []
     if store.remappedCount > 0 { parts.append(TwinPrefSectionLabel("\(store.remappedCount) changed", top: 4)) }
     parts.append(searchRow())
     for (category, commands) in sections(conflicting: conflictingSet) {
@@ -120,6 +140,7 @@ final class TwinShortcutsPage: NSView {
       // three of every shortcut's row).
       let rows = commands.map { command in
         let row = TwinShortcutRemapRow(page: self, command: command, conflicting: conflictingSet)
+        remapRows.append(row)
         return TwinSettings.Row(title: command.row.title, custom: { _ in (row, 44) })
       }
       parts.append(TwinSettingsGroupView(app: app, group: TwinSettings.Group(title: nil, footer: nil, rows: rows)) {})
@@ -523,6 +544,11 @@ final class TwinShortcutRemapRow: NSView {
 
   private var env: CommandEnvironment? { page.map { $0.envForRows } }
 
+  /// A new accent for the key boxes, in place (the page's `recolour`).
+  func takeAccent(_ accent: NSColor) {
+    for box in boxes { box.accent = accent }
+  }
+
   init(page: TwinShortcutsPage, command: PaletteCommand, conflicting: Set<Shortcut>) {
     self.page = page
     self.command = command
@@ -660,10 +686,11 @@ final class TwinShortcutRemapRow: NSView {
     let shortcut: Shortcut?
     private let edge = TwinStillShapeLayer()
     private var caps: [CALayer] = []
-    /// Read when the box is made (its row is made again on a change): the keys, whether they're switched off, the accent.
+    /// Read when the box is made (its row is made again on a change): the keys and whether they're switched off.
     private let keycaps: [String]
     private let disabled: Bool
-    private let accent: NSColor
+    /// The accent as the page last read it (`recolour`: a new one recolours the box where it is).
+    var accent: NSColor { didSet { if accent != oldValue { needsLayout = true } } }
     private weak var palette: Palette?
     /// The keys drawn for the box's appearance and scale (made when those change, not in layout).
     private var drawnCaps: [TwinKeycap.Drawn] = []
