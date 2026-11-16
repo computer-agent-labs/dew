@@ -6,10 +6,12 @@ import DewCore
 /// (its corner dragged) and the split divider dragged, each both ways; the page's engine resize after the window's commit
 /// (the default) or inside the layout (`DEW_PAGE_RESIZE_IN_LAYOUT=1` at launch, through `DEW_E2E_APP_ENV`: run the spec
 /// once each way and compare). Per press:
-/// - main-thread CPU and wall time from the input to the end of the first run-loop pass where the main page's card has
-///   moved and the page's content is at the page's size: the after-commit sync that sizes it (order 2,000,001) is
-///   counted in the default arm, as the in-layout resize is in the other (that sync is asked for during the commit, so
-///   it may come in the next pass, whose other work is then counted too);
+/// - main-thread CPU and wall time from the input to the end of the first run-loop pass after the move's geometry sync
+///   where the main page's card has moved and the page's content is at the page's size. The sync (order 2,000,001) is
+///   asked for when the page's frame changes, at the latest in the commit of the pass whose card first moved, so it has
+///   run by the next pass's 2,000,001, in both arms: it sizes the content in the default arm and the ghost window in
+///   both. Both arms stop at the end of that next pass at the soonest (order 2,000,002), so they count the same passes;
+///   the in-layout arm's content is at its size a pass sooner;
 /// - through the motion, the page resizes per frame: the shell's (`ShellPerfCounters.pageResizes`, the page's view) and
 ///   the engine's (the page's content, the view's only subview, as each commit leaves it);
 /// - run-loop passes where the content's size differed from its view's just after the commit (`stale`), and from its
@@ -29,11 +31,16 @@ extension ShellPerf {
     /// observer (order 2,000,000) and the engine's geometry sync runs after it (2,000,001). This observer has the commit's
     /// order too: added after Core Animation's (installed at the app's first frame), it runs right after it.
     private(set) var commits: [Sample] = []
-    /// Main-thread CPU (ms) at the end of the first pass (order 2,000,002, after the geometry sync) whose card differs
-    /// from `startCard` and whose content is at the page's size.
+    /// Main-thread CPU (ms) at the end of the first pass after the move's geometry sync (order 2,000,002) whose card
+    /// differs from `startCard` and whose content is at the page's size.
     private(set) var firstMove: (t: CFTimeInterval, cpu: Double?)?
     var startCard: CGRect = .zero
     private var observers: [CFRunLoopObserver] = []
+    /// The press (`start`) a one-shot observer belongs to.
+    private var press = 0
+    /// The commit of the pass whose card first moved has been seen, and its geometry sync has run since.
+    private var moveSeen = false
+    private var afterMoveSync = false
 
     func sample() -> Sample? {
       guard let page, let content = page.subviews.first else { return nil }
@@ -45,21 +52,46 @@ extension ShellPerf {
       let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
       let afterCommit = CFRunLoopObserverCreateWithHandler(nil, activities, true, 2_000_000) { [weak self] _, _ in
         MainActor.assumeIsolated {
-          guard let self, self.armed, self.commits.count < 4000, let s = self.sample() else { return }
-          self.commits.append(s)
+          guard let self, self.armed, let s = self.sample() else { return }
+          if self.commits.count < 4000 { self.commits.append(s) }
+          if !self.moveSeen, Self.differs(s.card, self.startCard) {
+            self.moveSeen = true
+            self.addEndOfSyncPass()
+          }
         }
       }
       let endOfPass = CFRunLoopObserverCreateWithHandler(nil, activities, true, 2_000_002) { [weak self] _, _ in
         MainActor.assumeIsolated {
-          guard let self, self.armed, self.firstMove == nil, let s = self.sample() else { return }
-          if Self.differs(s.card, self.startCard), self.fits(s) {
-            self.firstMove = (s.t, ShellPerfResources.threadCPUms())
-          }
+          guard let self, self.afterMoveSync else { return }
+          self.noteFirstMove()
         }
       }
       for o in [afterCommit, endOfPass].compactMap({ $0 }) {
         CFRunLoopAddObserver(CFRunLoopGetMain(), o, .commonModes)
         observers.append(o)
+      }
+    }
+
+    /// Added during the commit of the pass whose card first moved, where the engine asked for the geometry sync at the
+    /// latest: both run from the next pass on (an observer added during a callout isn't called in it), the sync first
+    /// (2,000,001).
+    private func addEndOfSyncPass() {
+      let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+      let pressAtMove = press
+      let o = CFRunLoopObserverCreateWithHandler(nil, activities, false, 2_000_002) { [weak self] _, _ in
+        MainActor.assumeIsolated {
+          guard let self, self.press == pressAtMove else { return }
+          self.afterMoveSync = true
+          self.noteFirstMove()
+        }
+      }
+      if let o { CFRunLoopAddObserver(CFRunLoopGetMain(), o, .commonModes) }
+    }
+
+    private func noteFirstMove() {
+      guard armed, firstMove == nil, let s = sample() else { return }
+      if Self.differs(s.card, startCard), fits(s) {
+        firstMove = (s.t, ShellPerfResources.threadCPUms())
       }
     }
 
@@ -71,6 +103,9 @@ extension ShellPerf {
     func start() {
       commits.removeAll(keepingCapacity: true)
       firstMove = nil
+      press += 1
+      moveSeen = false
+      afterMoveSync = false
       let first = sample()
       startCard = first?.card ?? .zero
       // The press's first pass is compared with the page as it stood (not counted as two passes behind).
@@ -247,7 +282,7 @@ extension ShellPerf {
                         toMoveMs: move.map { ($0.t - input) * 1000 } ?? -1, frames: frames,
                         shellResizes: t.counters.pageResizes, engineResizes: track.contentResizes,
                         stale: track.stale, staleTwoPlus: track.staleTwoPlus)
-          ctx.log(String(format: "pair %d %@: %@main thread %.1f ms to the end of the first moved pass (%.0f ms), %d frames to settle, page resizes shell %d / engine %d, stale passes %d (2+: %d)",
+          ctx.log(String(format: "pair %d %@: %@main thread %.1f ms to the end of the pass after the move's geometry sync (%.0f ms), %d frames to settle, page resizes shell %d / engine %d, stale passes %d (2+: %d)",
                          pair + 1, dir, t.valid ? "" : "INVALID (\(t.reason)) ", p.mainMs, p.toMoveMs, p.frames, p.shellResizes,
                          p.engineResizes, p.stale, p.staleTwoPlus))
           // At rest (a turn on: the after-commit sync of the settle pass's resize has run): the page covers its card, and
