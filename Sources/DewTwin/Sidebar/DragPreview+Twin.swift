@@ -60,6 +60,23 @@ final class DragPreviewPanel: DragPreviewPanelBase {
 
   /// Drops the preview (and the drag session it references) once hidden.
   override func clear() { host.subviews.forEach { $0.removeFromSuperview() } }
+
+  /// The step arm's scale (`DEW_GULP_SWIFTUI=1`): the preview's layer (`gulpScaler`) scaled about the cursor point at
+  /// once, as the Core Animation arm's shrink is (`FolderGulpPath.pivotTranslation`); whole again at 1.
+  override func stepScaleChanged() {
+    guard let scaler = gulpScaler else { return }
+    var transform = CATransform3DIdentity
+    if stepScale != 1 {
+      let shift = FolderGulpPath.pivotTranslation(scale: stepScale, pivot: scaler.pivot, position: scaler.anchor)
+      transform = CATransform3DMakeScale(stepScale, stepScale, 1)
+      transform.m41 = shift.dx
+      transform.m42 = shift.dy
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    scaler.layer.transform = transform
+    CATransaction.commit()
+  }
 }
 
 /// The floating tab-drag preview (DewCore's `TabDragPreview` and Rows' `TabDragPreviewView`, in AppKit): inside the
