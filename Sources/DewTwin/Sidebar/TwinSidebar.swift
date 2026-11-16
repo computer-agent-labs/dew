@@ -219,6 +219,13 @@ final class TwinSidebar: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// The page list's row pass waiting for the next turn (`TabListController.scheduleRebuild`) runs now: a key opening the
+  /// command bar with a new page (⌘T) puts the page's row in the same commit as the bar (`TwinRootView.catchUpForCommandBar`).
+  func flushPendingRows() { controller.flushPendingRebuild() }
+
+  /// A row pass is waiting (the command bar's commit lines, `TwinCommandBarCommits`).
+  var hasPendingRows: Bool { controller.hasPendingRebuild }
+
   /// SidebarView's `titleToActions`: the title's pill 2 pt above the line, or Main's label next to a Side section.
   static let titleToActions: CGFloat = 2
 

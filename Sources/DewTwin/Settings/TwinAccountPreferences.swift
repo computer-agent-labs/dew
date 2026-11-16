@@ -6,7 +6,17 @@ import DewCore
 /// Then Sync (`SyncSettingsGroups`): the auto-sync tiles and, signed in, when this Mac last synced with "Sync now".
 @MainActor
 enum TwinAccountPreferences {
+  /// The hand-made views a build hands back, kept while what they show is the same: the page builds again on an accent
+  /// change and every 30 s, and a new profile row or grid would replace a Log out button or a tile under a press
+  /// (today's rows keep their identity; its grid's tiles are keyed by option).
+  @MainActor
+  private final class Kept {
+    var profileRow: (profile: DewAccount.Profile, view: TwinAccountProfileRow)?
+    var grid: (selection: AutoSyncOptions, view: TwinAutoSyncGrid)?
+  }
+
   static func page(env: CommandEnvironment, app: AppState) -> NSView {
+    let kept = Kept()
     let page = TwinSettingsPage(app: app, id: "account") {
       guard let backend = env.backend else {
         return [TwinSettings.Group(title: nil, footer: nil, rows: [TwinSettings.Row(title: "Your account isn't available in this build.")])]
@@ -14,8 +24,8 @@ enum TwinAccountPreferences {
       let account = backend.account
       var groups: [TwinSettings.Group] = []
       if account.isSignedIn, let profile = account.profile {
-        groups += signedIn(profile, account: account, backend: backend, env: env, app: app)
-        if let sync = backend.sync { groups.append(syncGroup(sync, signedIn: true, app: app)) }
+        groups += signedIn(profile, account: account, backend: backend, env: env, app: app, kept: kept)
+        if let sync = backend.sync { groups.append(syncGroup(sync, signedIn: true, app: app, kept: kept)) }
       } else {
         groups.append(TwinSettings.Group(title: nil, footer: account.signedOutReason, rows: [
           TwinSettings.Row(title: "Sign in to Dew",
@@ -23,7 +33,7 @@ enum TwinAccountPreferences {
                            control: .button(title: "Sign in", prominent: true, id: "account.signIn") { env.modals.present(.signIn) },
                            controlFrameID: "account.signIn"),
         ]))
-        if let sync = backend.sync { groups.append(syncGroup(sync, signedIn: account.isSignedIn, app: app)) }
+        if let sync = backend.sync { groups.append(syncGroup(sync, signedIn: account.isSignedIn, app: app, kept: kept)) }
       }
       return groups
     }
@@ -35,8 +45,14 @@ enum TwinAccountPreferences {
   // MARK: Signed in
 
   private static func signedIn(_ profile: DewAccount.Profile, account: DewAccount, backend: DewBackend, env: CommandEnvironment,
-                               app: AppState) -> [TwinSettings.Group] {
-    let profileRow = TwinAccountProfileRow(app: app, profile: profile) { confirmLogOut(account, env: env) }
+                               app: AppState, kept: Kept) -> [TwinSettings.Group] {
+    let profileRow: TwinAccountProfileRow
+    if let row = kept.profileRow, row.profile == profile {
+      profileRow = row.view
+    } else {
+      profileRow = TwinAccountProfileRow(app: app, profile: profile) { confirmLogOut(account, env: env) }
+      kept.profileRow = (profile, profileRow)
+    }
     var groups = [TwinSettings.Group(title: nil, footer: nil, rows: [
       TwinSettings.Row(title: profile.name, custom: { _ in (profileRow, 60) }),
     ])]
@@ -70,9 +86,16 @@ enum TwinAccountPreferences {
 
   // MARK: Sync
 
-  private static func syncGroup(_ sync: SyncService, signedIn: Bool, app: AppState) -> TwinSettings.Group {
-    // Made once per build, not on each call of the row's size closure.
-    let grid = TwinAutoSyncGrid(app: app, selection: sync.autoSync, idPrefix: "preferences.sync.tile") { sync.setAutoSync($0, showNotification: false) }
+  private static func syncGroup(_ sync: SyncService, signedIn: Bool, app: AppState, kept: Kept) -> TwinSettings.Group {
+    // Made when the choice changes (after the click that changed it), not on each build or call of the size closure.
+    let selection = sync.autoSync
+    let grid: TwinAutoSyncGrid
+    if let kept = kept.grid, kept.selection == selection {
+      grid = kept.view
+    } else {
+      grid = TwinAutoSyncGrid(app: app, selection: selection, idPrefix: "preferences.sync.tile") { sync.setAutoSync($0, showNotification: false) }
+      kept.grid = (selection, grid)
+    }
     var rows = [TwinSettings.Row(title: "Sync", custom: { width in (grid, grid.height(width: width)) })]
     if signedIn {
       let title: String

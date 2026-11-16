@@ -338,7 +338,64 @@ final class TwinRootView: NSView {
   /// twin's ~1.3 s before its first window).
   private var timedFirstLayout = false
 
+  /// The root's layout pass is running (`catchUpForCommandBar` doesn't start another inside it).
+  private var layingOut = false
+  /// A catch-up is running (it lays the root out, which could reach the modal layer's `layoutSubtreeIfNeeded` again).
+  private static var catchingUp = false
+
+  /// ⌘T's bar (`TwinModalLayer.opensNewPage`; its layer calls this from `layoutSubtreeIfNeeded`, from
+  /// `KeyboardMonitor.layOutCommandBar`, inside the key's handler) brings the whole window up to date before the bar is
+  /// laid out: the blank New Page ⌘T reuses (`AppState.twinFreshNewPageBehind`, below), the twin's pending updates (the
+  /// page card takes the page, the New Page writes the palette, the top bar and sidebar take their state), the sidebar's
+  /// row pass (the new page's row), the root's layout (the New Page joins its card, the band, top bar and frame are
+  /// placed), then the updates that layout left and what they marked. Today's app ships all of it in one SwiftUI
+  /// transaction. Laid out only the bar, a commit before AppKit's own layout pass (the run loop's exit after the event)
+  /// showed the bar alone over the old page and the rest ~100-160 ms later (two screen updates).
+  ///
+  /// ⌘T shows its New Page either way the app shows a page: `AppState.newPage` shows a new one at once (the card waits
+  /// for it, `awaitsPage`), while reusing a blank New Page the list kept goes through `goToTab`, whose panes show it on
+  /// the next turn (`refreshDisplayedTabs(nextTurn:)`): there the shown pages are still the old ones in the handler and
+  /// only the panes' targets have moved to that New Page. That one is shown now, the same way `newPage` does
+  /// (`immediately`, the pages left behind hide their engine views after this commit), and the next turn's refresh
+  /// finds nothing left to do. No event-loop turn is run for it.
+  ///
+  /// Only ⌘T's bar, and only when its New Page isn't on screen yet. Any other bar lays out only itself, as today's: a
+  /// page switch still waiting (j's 100 ms debounce, a side page) isn't shown early by it.
+  /// - Returns: whether it did (false: nothing to show, no window, or a root layout already running).
+  @discardableResult
+  func catchUpForCommandBar() -> Bool {
+    guard !layingOut, !Self.catchingUp, window != nil else { return false }
+    let panesBehind = app.twinFreshNewPageBehind
+    guard panesBehind || mainCard.awaitsPage || sideCard.awaitsPage else { return false }
+    Self.catchingUp = true
+    defer { Self.catchingUp = false }
+    // Timed for the commit lines and the E2E first-commit record only (`TwinCommandBarCommits.records`).
+    let t0 = TwinCommandBarCommits.records ? CACurrentMediaTime() : 0
+    if panesBehind { app.settleTwinPanes() }
+    let cycle = TwinUpdateCycle.shared
+    cycle.flush()
+    sidebar.flushPendingRows()
+    layoutSubtreeIfNeeded()
+    cycle.flush()
+    // What that flush marked (a reader of a value the layout wrote again): laid out now too; nothing when it's clean.
+    layoutSubtreeIfNeeded()
+    if TwinCommandBarCommits.records { TwinCommandBarCommits.caughtUp(ms: (CACurrentMediaTime() - t0) * 1000) }
+    return true
+  }
+
+  /// For the command bar's first commit (`TwinCommandBarCommits`): whether the main card shows the main pane's page as
+  /// the app has it (shown, and no switch to another still to show), New Page's backdrop or the incognito New Page with
+  /// it, and whether the window is incognito (which of the two a New Page is); whether the root and its sidebar still
+  /// have a pass to run. Outside layout.
+  var commandBarCommitState: (pageLive: Bool, newPage: Bool, incognitoNewPage: Bool, incognito: Bool, rootNeedsLayout: Bool,
+                              rowsPending: Bool) {
+    (!mainCard.awaitsPage && !app.twinMainPaneBehind, mainCard.showsNewPageBackdrop, mainCard.showsIncognitoNewPage,
+     app.palette.incognito, needsLayout, sidebar.hasPendingRows)
+  }
+
   override func layout() {
+    layingOut = true
+    defer { layingOut = false }
     // RootHostingView.layout's (only with DEW_LAUNCH_MARKS=1; the first call prints).
     LaunchMarks.mark("root.firstLayoutStart")
     let t0 = CACurrentMediaTime()
@@ -1052,5 +1109,35 @@ final class TwinRootView: NSView {
     #if DEW_MAX_GLASS
     installMaxGlassWallpaperSoon()
     #endif
+  }
+}
+
+extension AppState {
+  /// The main pane's page the next refresh shows (`refreshDisplayedTabs`' apply) isn't the one shown yet, and nothing
+  /// holds the panes (a swipe chain, a closed window). Twin only: `TwinRootView.catchUpForCommandBar`.
+  var twinMainPaneBehind: Bool {
+    guard !isClosed, presentationHold == nil else { return false }
+    return displayedPrimaryTab !== mainPaneTab
+  }
+
+  /// A pane's page as the next refresh shows it (`refreshDisplayedTabs`' apply) is a blank New Page not shown yet (⌘T
+  /// reusing the one the list kept: `goToTab` shows it next turn), and nothing holds the panes. Only for ⌘T's bar
+  /// (`TwinRootView.catchUpForCommandBar`): a target that isn't a blank New Page (j's debounced switch) waits for its
+  /// own refresh. Only when that refresh is due next turn (`nextTurnRefreshPending`): a reuse asked within 0.1 s of the
+  /// last switch is debounced on purpose (`refreshDisplayedTabs` turns its next turn into the 100 ms wait), and today's
+  /// shows the page j went to under the bar until then, so the twin waits too. Twin only.
+  var twinFreshNewPageBehind: Bool {
+    guard !isClosed, presentationHold == nil, nextTurnRefreshPending else { return false }
+    let main = mainPaneTab, side = splitScreenShowsSideTab ? currentWorkspace?.secondaryTab : nil
+    return (displayedPrimaryTab !== main && main?.isFreshNewPage == true)
+      || (displayedSecondaryTab !== side && side?.isFreshNewPage == true)
+  }
+
+  /// Shows the panes' pages now, as `newPage` shows ⌘T's new one (`immediately`; the pages left behind hide their engine
+  /// views after the window's commit), so ⌘T's bar puts its reused New Page in its first commit. A next-turn refresh
+  /// already asked for then does nothing (`nextTurnRefreshPending` is cleared). Called only when
+  /// `twinFreshNewPageBehind`. Twin only: today's app never calls it.
+  func settleTwinPanes() {
+    refreshDisplayedTabs(immediately: true, engineAfterCommit: true)
   }
 }

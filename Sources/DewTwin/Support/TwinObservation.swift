@@ -198,6 +198,9 @@ final class TwinUpdateCycle {
     CFRunLoopAddObserver(CFRunLoopGetMain(), turnObserver, .commonModes)
   }
 
+  /// Updates waiting for a flush (`DEW_TWIN_COUNTS=1`'s command bar commit lines, `TwinCommandBarCommits`).
+  var pendingCount: Int { queue.count }
+
   func enqueue(_ update: @escaping @MainActor () -> Void) {
     queue.append(update)
     if flushedThisTurn { wakeForNextTurn() }

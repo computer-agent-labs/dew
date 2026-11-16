@@ -7,6 +7,15 @@ protocol TwinListRow: NSView {
   func height(width: CGFloat) -> CGFloat
 }
 
+/// A list row drawn in the accent (`TwinSelectableRow`, `TwinTweakRow`): the page hands it the accent after each build and
+/// on each change of it, so the row isn't made again for a new accent (Magic following the page in front made every row
+/// again, a tweak's switch under a press too). The row doesn't read the palette as it's made: a read inside the page's
+/// build made the accent part of what builds it.
+@MainActor
+protocol TwinAccentedRow: AnyObject {
+  var accent: NSColor { get set }
+}
+
 /// A page of things to find, pick and remove (`SettingsListPage`, in AppKit: Websites › Data, AI › Agent access,
 /// Tweaks): a grey intro line, a search field with a menu beside it, the list in one card that fills the page and
 /// scrolls inside, and one action at the bottom right, which works on what's picked or, with nothing picked, on all
@@ -49,6 +58,8 @@ final class TwinSettingsListPage: NSView {
   private var action: (() -> Void)?
   private var state: ListState = .loading
   private var observation: TwinObservation?
+  /// The accent, apart from what builds the rows (`TwinAccentedRow`).
+  private var accentObservation: TwinObservation?
   private var content: Content?
 
   var searchText: String { search.text }
@@ -95,6 +106,7 @@ final class TwinSettingsListPage: NSView {
       guard let self else { return }
       self.content = self.build(self)
     }, changed: { [weak self] _ in self?.show() })
+    accentObservation = TwinObservation(value: { [weak app] in app?.palette.accent }, changed: { [weak self] _ in self?.takeAccent() })
     show()
   }
 
@@ -102,6 +114,12 @@ final class TwinSettingsListPage: NSView {
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
+
+  /// The accent now, on each row drawn in it, where it is.
+  private func takeAccent() {
+    let accent = app.palette.accent
+    for row in rows { (row as? TwinAccentedRow)?.accent = accent }
+  }
 
   func reload() {
     content = build(self)
@@ -122,6 +140,7 @@ final class TwinSettingsListPage: NSView {
     for r in rows { r.removeFromSuperview() }
     for h in hairlines { h.removeFromSuperlayer() }
     rows = content.rows
+    takeAccent()
     hairlines = []
     for r in rows { column.addSubview(r) }
     for _ in rows.dropFirst() {
@@ -329,7 +348,7 @@ final class TwinLoadingText: NSView {
 /// A row of a list page (`SettingsSelectableRow`): an icon (17 pt), the title over a grey subtitle, and a checkmark in
 /// the accent when picked; 14 pt in, 7 above and below; the accent at 12 % when picked, 6 % while hovered.
 @MainActor
-final class TwinSelectableRow: NSView, TwinListRow {
+final class TwinSelectableRow: NSView, TwinListRow, TwinAccentedRow {
   private let app: AppState
   private let icon = TwinStillLayer()
   private let iconSpec: IconSpec
@@ -341,14 +360,13 @@ final class TwinSelectableRow: NSView, TwinListRow {
   private let toggle: () -> Void
   private var hovering = false
   private var tracking: NSTrackingArea?
-  /// The accent the row was made in (made inside the page's build, so an accent change makes it again): layout reads
-  /// this, not the palette.
-  private let accent: NSColor
+  /// The accent, from its page (`TwinAccentedRow`: set before the row is first laid out, and again when it changes): layout
+  /// reads this, not the palette.
+  var accent: NSColor = .controlAccentColor { didSet { if accent != oldValue { needsLayout = true } } }
 
   init(app: AppState, icon: IconSpec, title: String, subtitle: String, selected: Bool, id: String?, hoverEnabled: @escaping () -> Bool,
        toggle: @escaping () -> Void) {
     self.app = app
-    accent = app.palette.accent
     iconSpec = icon
     self.selected = selected
     self.hoverEnabled = hoverEnabled
@@ -765,7 +783,7 @@ enum TwinTweaksPreferences {
 /// A tweak's row (`TweakRow`): its emoji (16 pt in 20) 8 pt before the name and subtitle, a checkmark when picked, then
 /// its versions (once it has changed) and its switch, 8 pt apart; at 75 % while it or every tweak is off.
 @MainActor
-final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
+final class TwinTweakRow: NSView, TwinListRow, TwinAccentedRow, NSPopoverDelegate {
   private let app: AppState
   private let tweak: Tweak
   private let selected: Bool
@@ -786,9 +804,17 @@ final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
   private var hovering = false
   private var tracking: NSTrackingArea?
   private var popover: NSPopover?
-  /// The accent the row was made in (made inside the page's build, so an accent change makes it again): layout reads
-  /// this, not the palette.
-  private let accent: NSColor
+  /// The accent, from its page (`TwinAccentedRow`: set before the row is first laid out, and again when it changes):
+  /// layout reads this, not the palette; its switch takes it where it is.
+  var accent: NSColor = .controlAccentColor {
+    didSet {
+      guard accent != oldValue else { return }
+      TwinAccent.apply(allOff ? .secondaryLabelColor : accent, to: toggleSwitch)  // `.tint(allOff ? .secondary : theme.accent)`
+      needsLayout = true
+    }
+  }
+  /// Every tweak is off: the switch is grey whatever the accent.
+  private let allOff: Bool
 
   init(app: AppState, tweak: Tweak, subtitle: String, allOff: Bool, selected: Bool, hoverEnabled: @escaping () -> Bool, toggle: @escaping () -> Void,
        showsOn: Bool, setOn: @escaping (Bool) -> Void, restore: @escaping (Int) -> Void) {
@@ -798,7 +824,7 @@ final class TwinTweakRow: NSView, TwinListRow, NSPopoverDelegate {
     self.hoverEnabled = hoverEnabled
     self.toggle = toggle
     self.restore = restore
-    accent = app.palette.accent
+    self.allOff = allOff
     super.init(frame: .zero)
     wantsLayer = true
     alphaValue = allOff || !tweak.isOn ? 0.75 : 1

@@ -152,9 +152,8 @@ final class TwinSettingsPage: NSView {
     reload()
   }
 
-  /// Each group's shape as last shown, and the accent it was built in.
+  /// Each group's shape as last shown.
   private var shownShapes: [String] = []
-  private var shownAccent: String?
 
   /// The groups shown from `built`. A field typed in keeps the keys: a kept row (`TwinKeptSettingsRow`) moved into a
   /// group made again leaves the window for a moment, which ended its field's editing (Pages & Links' rule field, clicked
@@ -163,31 +162,39 @@ final class TwinSettingsPage: NSView {
     TwinKeptSettingsRow.keepingKeys(in: column) { showGroups() }
   }
 
+  /// Group by group, in order: a group shown under the same header keeps its view. Same rows: they refresh in place
+  /// (values, actions, and the accent: a new accent recolours each switch and button where it is, as today's controls
+  /// keep their identity and only take the new tint). Rows came or went (a switch adding its nested rows: Use your files
+  /// → Folders): it keeps the rows it still has, that switch included, so it slides as today's. Only a group whose header
+  /// is new is made, and only a row whose shape changed. An accent change (Magic following the page in front) never
+  /// replaces a control: a switch it replaced between the press and the release lost the click.
   private func showGroups() {
-    // The accent is part of it: buttons and menus take it when made (a new accent rebuilds them).
-    let accent = String(describing: app.palette.accent)
     let shapes = built.map { TwinSettings.shape([$0]) }
-    if accent == shownAccent, groups.count == built.count {
-      // Group by group: one whose rows came or went (a switch adding its nested rows: Use your files → Folders) keeps
-      // the rows it still has, that switch included, so it slides as today's; the other groups only refresh.
-      for k in groups.indices {
-        if shapes[k] == shownShapes[k], !shapes[k].contains("|custom|") {
-          groups[k].refresh(built[k])
-        } else if !groups[k].update(built[k]) {
-          let view = makeGroup(built[k])
-          column.replaceSubview(groups[k], with: view)
-          groups[k] = view
+    let old = zip(groups, shownShapes).map { (view: $0, shape: $1) }
+    var next = 0
+    var shown: [TwinSettingsGroupView] = []
+    for (k, group) in built.enumerated() {
+      // The same group as shown first (untitled groups share a header: Account's), else one under the same header.
+      let header = TwinSettings.header(group)
+      if let found = old[next...].firstIndex(where: { $0.shape == shapes[k] }) ?? old[next...].firstIndex(where: { $0.view.header == header }) {
+        for gone in old[next..<found] { gone.view.removeFromSuperview() }
+        let view = old[found].view
+        if shapes[k] == old[found].shape {
+          view.refresh(group)
+        } else {
+          _ = view.update(group)
         }
+        shown.append(view)
+        next = found + 1
+      } else {
+        let view = makeGroup(group)
+        column.addSubview(view)
+        shown.append(view)
       }
-      shownShapes = shapes
-      needsLayout = true
-      return
     }
-    shownAccent = accent
+    for gone in old[next...] { gone.view.removeFromSuperview() }
+    groups = shown
     shownShapes = shapes
-    for g in groups { g.removeFromSuperview() }
-    groups = built.map(makeGroup)
-    for g in groups { column.addSubview(g) }
     needsLayout = true
   }
 
@@ -226,6 +233,10 @@ final class TwinSettingsGroupView: NSView {
   private var rows: [TwinSettingsRowView] = []
   private var hairlines: [CALayer] = []
 
+  /// The group's title, footer and spacing as shown (`TwinSettings.header`): the page keeps the view for a group of the
+  /// same header.
+  var header: String { TwinSettings.header(group) }
+
   /// The same rows with new values (`TwinSettings.shape` unchanged).
   func refresh(_ group: TwinSettings.Group) {
     self.group = group
@@ -242,8 +253,9 @@ final class TwinSettingsGroupView: NSView {
     var kept: [TwinSettingsRowView] = []
     for row in new.rows {
       let shape = TwinSettings.rowShape(row)
-      // A hand-made row that isn't live is made again each time (as a whole page's rebuild did).
-      if !shape.contains("|custom|"), let found = old[next...].firstIndex(where: { $0.shape == shape }) {
+      // A hand-made row keeps its row view too: `refresh` puts in the view its `custom` hands back when that's another
+      // one (the sync tiles, made per build), and leaves a kept one in the window (a site-search row, a look card).
+      if let found = old[next...].firstIndex(where: { $0.shape == shape }) {
         for gone in old[next..<found] { gone.view.removeFromSuperview() }
         old[found].view.refresh(row)
         kept.append(old[found].view)
@@ -369,7 +381,10 @@ final class TwinSettingsRowView: NSView {
       TwinAccent.apply(disabled || newRow.unavailable ? .secondaryLabelColor : app.palette.accent, to: toggle)
       let on: NSControl.StateValue = (disabled ? disabledValue : get()) ? .on : .off
       if toggle.state != on { toggle.state = on }
-      toggle.isEnabled = !disabled
+      // A row that can't be used keeps its switch greyed (`disable` at its making), now that an accent change refreshes it
+      // in place instead of making it again.
+      let enabled = !disabled && !newRow.unavailable
+      if toggle.isEnabled != enabled { toggle.isEnabled = enabled }
       let changed = self.changed
       let target = ActionTarget { [weak toggle] in
         guard let toggle else { return }
@@ -391,10 +406,13 @@ final class TwinSettingsRowView: NSView {
       popup.target = target
       popup.action = #selector(ActionTarget.run)
       objc_setAssociatedObject(popup, "twin.action", target, .OBJC_ASSOCIATION_RETAIN)
-    case let .button(_, _, _, action):
-      guard let button = control as? TwinStandardButton, !newRow.controlDisabled else { return }
-      let changed = self.changed
-      button.action = { action(); changed() }
+    case let .button(_, prominent, _, action):
+      guard let button = control as? TwinStandardButton else { return }
+      tintButton(button, prominent: prominent)
+      if !newRow.controlDisabled {
+        let changed = self.changed
+        button.action = { action(); changed() }
+      }
     case .none, .link, .spinner:
       break
     }
@@ -408,6 +426,20 @@ final class TwinSettingsRowView: NSView {
       }
     }
     needsLayout = true
+  }
+
+  /// The colour the button was last given, before `opacity` (which makes a new dynamic colour each time, never equal), so
+  /// the button is recoloured (and laid out) only when its colour really changed.
+  private var buttonTint: NSColor?
+
+  /// `.simple(…, slim: true)`: the colour at 30 %, at 20 % while hovered; a prominent button's colour is the accent, so
+  /// a new accent recolours it in place (`refresh`).
+  private func tintButton(_ button: TwinStandardButton, prominent: Bool) {
+    let color = prominent ? app.palette.accent : NSColor.secondaryLabelColor
+    guard buttonTint.map({ $0 === color || $0 == color }) != true else { return }
+    buttonTint = color
+    button.color = color.opacity(0.3)
+    button.hoveredColor = color.opacity(0.2)
   }
 
   private let title = TwinLabel(labelWithString: "")
@@ -487,9 +519,7 @@ final class TwinSettingsRowView: NSView {
       let label = TwinLabel(labelWithString: buttonTitle)
       label.font = TwinSettings.titleFont
       button.content.addSubview(label)
-      // `.simple(…, slim: true)`: the colour at 30 %, at 20 % while hovered.
-      button.color = (prominent ? app.palette.accent : NSColor.secondaryLabelColor).opacity(0.3)
-      button.hoveredColor = (prominent ? app.palette.accent : NSColor.secondaryLabelColor).opacity(0.2)
+      tintButton(button, prominent: prominent)
       if row.controlDisabled {
         button.alphaValue = 0.5
         button.scaleAmount = nil
