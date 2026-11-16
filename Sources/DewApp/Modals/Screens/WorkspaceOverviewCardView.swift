@@ -94,7 +94,7 @@ struct WorkspaceOverviewCardView: View {
     .animationWrapper(.easeOut(duration: 0.15), value: raised)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(accessibilityTitle)
-    .e2eFrame("workspaceOverview.card.\(workspace.id.uuidString)")
+    .uiAnchor("workspaceOverview.card.\(workspace.id.uuidString)")
   }
 
   private var accessibilityTitle: String {

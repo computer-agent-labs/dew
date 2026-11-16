@@ -96,7 +96,7 @@ struct WorkspaceRowTitleView: View {
     // Closed by its attribute (an extension opened from its tiles), it can go without its content hearing onDisappear:
     // it stayed counted as open, and the sidebar's swipes stopped (E2E, 2026-11-10).
     .onChange(of: editing == nil) { _, closed in if closed { app.layout.showingLeftPanelPopover = false } }
-    .e2eFrame("sidebar.workspaceTitle")
+    .uiAnchor("sidebar.workspaceTitle")
     // Another workspace shown here: its settings' close isn't this one's, unless the click that closed them cancelled
     // the workspace (`closedByClickOutside`): its release on the ⋯ would open the previous workspace's settings.
     .onChange(of: workspace.id) { old, _ in
@@ -151,7 +151,7 @@ struct WorkspaceRowTitleView: View {
     .accessibilityAction(named: "Workspace settings") { workspace.liveState.editingAttribute = .settings }
     .accessibilityHint(othersUnread ? "Another workspace has something new." : "")
     .accessibilityIdentifier("workspaceRow.toggle")
-    .e2eFrame("workspaceRow.toggle")
+    .uiAnchor("workspaceRow.toggle")
   }
 
   /// In a page row's favicon column: the workspace's icon, its circle centred on the glyph.
@@ -202,7 +202,7 @@ struct WorkspaceRowTitleView: View {
     .dewToolTip(settingsHovered && editing == nil ? [DewToolTip("Workspace settings")] : [], side: .trailing)
     .accessibilityLabel("Workspace settings")
     .accessibilityIdentifier("workspaceTitle.settings")
-    .e2eFrame("workspaceRow.settings")
+    .uiAnchor("workspaceRow.settings")
   }
 
   private func report() {
