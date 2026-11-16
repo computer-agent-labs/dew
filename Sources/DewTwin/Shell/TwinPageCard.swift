@@ -927,8 +927,12 @@ final class TwinPoppedOutPlaceholder: NSView {
     tracking = area
   }
 
-  override func mouseEntered(with event: NSEvent) { setHovering(true) }
-  override func mouseExited(with event: NSEvent) { setHovering(false) }
+  override func mouseEntered(with event: NSEvent) {
+    // (Not while the side card it's on fades out.)
+    guard !isInLeavingSideCard else { return }
+    setHovering(true)
+  }
+  override func mouseExited(with event: NSEvent) { if hovering { setHovering(false) } }
   override func mouseDown(with event: NSEvent) {}
   override func mouseUp(with event: NSEvent) {
     guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }

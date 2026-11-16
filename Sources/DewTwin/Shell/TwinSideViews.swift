@@ -157,3 +157,19 @@ final class TwinSideViews: NSView {
     TwinLayerMotion.set(divider, frame: CGRect(x: 0, y: edge - pixel, width: card.width, height: pixel), animation: motion)
   }
 }
+
+extension NSView {
+  /// In a side card fading out on its close (`TwinSideViews.leaving`, `TwinPageCard.leaving`): a hover that starts now is
+  /// ignored, as today's card leaving the tree takes no hover. For `mouseEntered` of views whose tracking areas are
+  /// `.activeAlways` (they get the event whatever `hitTest` says): `guard !isInLeavingSideCard else { return }`. Walks up
+  /// the superviews, on entry only.
+  var isInLeavingSideCard: Bool {
+    var view: NSView? = self
+    while let current = view {
+      if let side = current as? TwinSideViews, side.leaving { return true }
+      if let card = current as? TwinPageCard, card.leaving { return true }
+      view = current.superview
+    }
+    return false
+  }
+}
