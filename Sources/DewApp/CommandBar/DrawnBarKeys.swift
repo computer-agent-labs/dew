@@ -6,8 +6,8 @@ import SwiftUI
 /// `Canvas` per strip of keys. Each cap was some twenty views (its glyph, the glass top's gradient, rim and tint, the
 /// emboss's blurred shadow, its two light lines in a `GeometryReader`, the key's side, an offset, an animation), and a
 /// ⌘K row carries one to three of them: about 4 ms of ⌘K's card layout, 8 ms where an assistive app reads the window
-/// (Raycast, a password manager, a window manager), and 1 ms for each chip in the field.
-/// `DEW_COMMAND_ROWS_OLD=1` keeps the views.
+/// (Raycast, a password manager, a window manager), and 1 ms for each chip in the field (a row-cost probe,
+/// 2026-11-16). `DEW_COMMAND_ROWS_OLD=1` keeps the views.
 ///
 /// Each glyph's size is measured once, as SwiftUI lays the old glyph view out, and kept (`GlyphSizes`): the strip is as
 /// wide and its glyphs sit where the views put them. VoiceOver reads the same glyphs as before
@@ -26,18 +26,19 @@ enum CommandBarKeys {
     }
   }
 
-  /// Glyph sizes as SwiftUI lays them out, measured once per glyph (fonts are fixed points here).
+  /// Glyph sizes as SwiftUI lays them out, measured once per glyph and display scale (fonts are fixed points here; a
+  /// size rounds to the scale's pixels, as the view's did in its window).
   @MainActor enum GlyphSizes {
     private static var sizes: [String: CGSize] = [:]
 
-    static func size(_ face: KeyGlyph.Face) -> CGSize {
+    static func size(_ face: KeyGlyph.Face, scale: CGFloat) -> CGSize {
       let key: String
       switch face {
-      case .symbol(let symbol): key = "symbol:" + symbol
-      case .text(let text): key = "text:" + text
+      case .symbol(let symbol): key = "\(scale) symbol:" + symbol
+      case .text(let text): key = "\(scale) text:" + text
       }
       if let size = sizes[key] { return size }
-      let size = NSHostingView(rootView: glyph(face).fixedSize()).fittingSize
+      let size = NSHostingView(rootView: glyph(face).fixedSize().environment(\.displayScale, scale)).fittingSize
       sizes[key] = size
       return size
     }
@@ -53,6 +54,7 @@ enum CommandBarKeys {
 /// emboss's light and its glyph, in that order, as `BarKeycap`'s views stack them. A press (`pressed`) animates as the
 /// views did: the top travels down onto the side on the same spring, its emboss fades out and its tint fades in.
 struct DrawnBarKeys: View {
+  @Environment(\.displayScale) private var displayScale
   let tokens: [String]
   var emphasized = false
   var pressed: Set<String> = []
@@ -61,7 +63,7 @@ struct DrawnBarKeys: View {
 
   var body: some View {
     let faces = tokens.map { KeyGlyph.face(for: $0) }
-    let glyphs = faces.map { CommandBarKeys.GlyphSizes.size($0) }
+    let glyphs = faces.map { CommandBarKeys.GlyphSizes.size($0, scale: displayScale) }
     let caps = glyphs.map(CommandBarKeys.capSize)
     let width = caps.reduce(0) { $0 + $1.width } + CommandBarKeys.spacing * CGFloat(max(0, caps.count - 1))
     let height = (caps.map(\.height).max() ?? 18) + CommandBarKeys.travel
@@ -86,6 +88,14 @@ struct KeyStripState: VectorArithmetic {
   var emphasis: Double
 
   static var zero: KeyStripState { KeyStripState(presses: [], emphasis: 0) }
+
+  /// A missing press is 0, as in `+` and `-`.
+  static func == (a: KeyStripState, b: KeyStripState) -> Bool {
+    a.emphasis == b.emphasis
+      && (0..<max(a.presses.count, b.presses.count)).allSatisfy { i in
+        (i < a.presses.count ? a.presses[i] : 0) == (i < b.presses.count ? b.presses[i] : 0)
+      }
+  }
 
   private static func combine(_ a: KeyStripState, _ b: KeyStripState, _ op: (Double, Double) -> Double) -> KeyStripState {
     let n = max(a.presses.count, b.presses.count)
@@ -158,11 +168,24 @@ nonisolated private struct KeyStripDrawing: ViewModifier, Animatable {
           ctx.stroke(RoundedRectangle(cornerRadius: 4.75, style: .continuous).path(in: top.insetBy(dx: 0.25, dy: 0.25)),
                      with: .color(Color.primary.opacity(dark ? 0.1 : 0.08)), lineWidth: 0.5)
           EmbossedEdges.drawLight(in: ctx, rect: top, cornerRadius: 5, dark: dark, opacity: 1 - shown)
-          // The glyph, centred on the top as its frame centred it, on whole pixels.
+          // The glyph, centred on the top at rest as its frame centred it, on whole pixels; then down with the top.
           let g = glyphs[i]
-          let origin = CGPoint(x: ((top.midX - g.width / 2) * scale).rounded() / scale, y: ((top.midY - g.height / 2) * scale).rounded() / scale)
-          Self.drawGlyph(face, at: origin, context: ctx, style: .secondary, opacity: 1 - emphasis)
-          Self.drawGlyph(face, at: origin, context: ctx, style: Color.primary.opacity(0.85), opacity: emphasis)
+          let rest = CGPoint(x: ((top.midX - g.width / 2) * scale).rounded() / scale,
+                             y: ((b + cap.height / 2 - g.height / 2) * scale).rounded() / scale)
+          let origin = CGPoint(x: rest.x, y: rest.y + CommandBarKeys.travel * press)
+          // Its colour: secondary; primary at 85 % emphasized; in between while the emphasis animates.
+          let ink: Color
+          if emphasis <= 0 {
+            ink = Color.secondary
+          } else if emphasis >= 1 {
+            ink = Color.primary.opacity(0.85)
+          } else {
+            let from = Color.secondary.resolve(in: context.environment), to = Color.primary.opacity(0.85).resolve(in: context.environment)
+            let t = Float(emphasis)
+            ink = Color(Color.Resolved(red: from.red + (to.red - from.red) * t, green: from.green + (to.green - from.green) * t,
+                                       blue: from.blue + (to.blue - from.blue) * t, opacity: from.opacity + (to.opacity - from.opacity) * t))
+          }
+          Self.drawGlyph(face, at: origin, context: ctx, ink: ink)
           x += cap.width + CommandBarKeys.spacing
         }
       }
@@ -174,17 +197,14 @@ nonisolated private struct KeyStripDrawing: ViewModifier, Animatable {
   }
 
   /// The glyph at its own size, its top-left at `origin` (where its view's frame put it).
-  private static func drawGlyph(_ face: KeyGlyph.Face, at origin: CGPoint, context: GraphicsContext, style: some ShapeStyle, opacity: Double) {
-    guard opacity > 0.001 else { return }
-    var c = context
-    c.opacity *= opacity
+  private static func drawGlyph(_ face: KeyGlyph.Face, at origin: CGPoint, context: GraphicsContext, ink: Color) {
     switch face {
     case .symbol(let symbol):
-      var image = c.resolve(Image(systemName: symbol))
-      image.shading = .style(style)
-      c.draw(image, at: origin, anchor: .topLeading)
+      var image = context.resolve(Image(systemName: symbol))
+      image.shading = .color(ink)
+      context.draw(image, at: origin, anchor: .topLeading)
     case .text(let text):
-      c.draw(c.resolve(Text(text).font(.system(size: 11, weight: .medium, design: .rounded)).foregroundStyle(style)), at: origin, anchor: .topLeading)
+      context.draw(context.resolve(Text(text).font(.system(size: 11, weight: .medium, design: .rounded)).foregroundStyle(ink)), at: origin, anchor: .topLeading)
     }
   }
 }
