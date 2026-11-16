@@ -116,7 +116,11 @@ struct TabRowView: View {
   /// (every row read it first, and all of them redrew on each hover in and out). A row that becomes a target (unlocked,
   /// moved under the line) redraws from those reads and then reads the hover.
   /// `DEW_CLEANUP_HOVER_ALL_ROWS=1` (or `true`, `yes`): every row reads it first, as before.
+  /// Every row reads Classic sidebar's switch first, whatever its lock: whether Clear closes the page goes by it
+  /// (`LockedSection.isEnabled`, a plain static), and its flip may keep the rows rather than make them again. An unlocked
+  /// subpage of a locked page becomes a target with nothing of its own changed, and reads the hover from there.
   private var struckByCleanUp: Bool {
+    _ = app.preferences.lockedSectionEnabled
     if Self.cleanUpHoverAllRows { return app.sidebar.hoveringCleanUp && LockedSection.isClearTarget(tab) }
     return LockedSection.isClearTarget(tab) && app.sidebar.hoveringCleanUp
   }
