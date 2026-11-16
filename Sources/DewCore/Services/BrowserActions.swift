@@ -61,7 +61,9 @@ public final class BrowserActions {
     guard previous !== tab else { return }
     workspace.primaryTab = tab
     voluntaryChange = true
-    if let tab { noteAccessed(tab) }
+    // A blank New Page isn't a page used yet: showing it leaves a ⌥[ walk as it is (Esc, and ⌥] goes forward again).
+    // Its first address settles the walk (`TabRuntime.navigate`).
+    if let tab { noteAccessed(tab, settlesWalk: !tab.isFreshNewPage) }
     if let previous, previous.isFreshNewPage, previous.workspace === workspace { pruneFreshNewPage(previous) }
     if let tab, workspace === library.currentWorkspace { fx.didActivate(tab) }
   }
@@ -72,7 +74,7 @@ public final class BrowserActions {
     guard previous !== tab else { return }
     workspace.secondaryTab = tab
     voluntaryChange = true
-    if let tab { noteAccessed(tab) }
+    if let tab { noteAccessed(tab, settlesWalk: !tab.isFreshNewPage) }
     if tab == nil { fx.showSideHome() }
     if let previous, previous.isFreshNewPage, previous.workspace === workspace { pruneFreshNewPage(previous) }
     if let tab, workspace === library.currentWorkspace { fx.didActivate(tab) }
@@ -108,7 +110,7 @@ public final class BrowserActions {
     library.currentWorkspace = workspace
     voluntaryChange = true
     if !steppingLastAccessed { workspace.liveState.lastAccessed = Date() }
-    if let primary = workspace.primaryTab { noteAccessed(primary) }
+    if let primary = workspace.primaryTab { noteAccessed(primary, settlesWalk: !primary.isFreshNewPage) }
     if leavesPrevious, let previous { windowDidLeave(previous) }
     fx.didSwitchWorkspace(from: previous, to: workspace)
     if let active = workspace.activeTab { fx.didActivate(active) }
@@ -236,6 +238,13 @@ public final class BrowserActions {
 
   /// ⌥[ : previous in the last-accessed history (across workspaces unless `inWorkspace`).
   public func goToPreviousLastAccessedTab(from sourceTab: BrowserTab, inWorkspace: Bool = false) {
+    // A blank New Page shown during a walk has no stamp (it didn't settle the walk, `setPrimary`): it stands just after
+    // the page the walk had reached, so ⌥[ goes back to that page, and ⌥] on from it.
+    if sourceTab.lastAccessed == nil, let cursor = lastAccessedCursor,
+       let reached = library.allTabs.first(where: { $0.id == cursor.tab }), reached != sourceTab,
+       !inWorkspace || reached.workspace === sourceTab.workspace {
+      return stepLastAccessed(to: reached)
+    }
     let candidate = library.allTabs
       .filter { !inWorkspace || $0.workspace === sourceTab.workspace }
       .filter { $0 != sourceTab && $0.lastAccessed != nil && $0.lastAccessed! < (sourceTab.lastAccessed ?? .distantFuture) }
@@ -247,7 +256,8 @@ public final class BrowserActions {
   public func goToNextLastAccessedTab(from sourceTab: BrowserTab, inWorkspace: Bool = false) {
     let candidate = library.allTabs
       .filter { !inWorkspace || $0.workspace === sourceTab.workspace }
-      .filter { $0 != sourceTab && $0.lastAccessed != nil && $0.lastAccessed! > (sourceTab.lastAccessed ?? .distantFuture) }
+      .filter { $0 != sourceTab && $0.lastAccessed != nil
+        && $0.lastAccessed! > (sourceTab.lastAccessed ?? lastAccessedCursor?.stamp ?? .distantFuture) }
       .min { $0.lastAccessed! < $1.lastAccessed! }
     if let candidate { stepLastAccessed(to: candidate) }
   }
@@ -281,6 +291,16 @@ public final class BrowserActions {
     tab.lastAccessed = Date()
   }
 
+  /// A blank New Page shown during a ⌥[ walk got its first address: that's when it's used, so the walk settles and the
+  /// page is the newest, as for any page gone to. With no walk going on it was stamped as it was shown, and nothing
+  /// changes; nor for a page of a workspace the window doesn't show (`dew navigate`, a script).
+  public func newPageGotItsAddress(_ tab: BrowserTab) {
+    // Used: Esc no longer leaves Quick for where Q was pressed.
+    tab.liveState.quickSource = nil
+    guard lastAccessedCursor != nil, tab.workspace === library.currentWorkspace else { return }
+    noteAccessed(tab)
+  }
+
   public enum RemoveAction { case remove, move }
 
   /// Picks the successor before `tab` leaves its pane. Returns a continuation for moves.
@@ -294,6 +314,11 @@ public final class BrowserActions {
     let unusedNewPage = action == .remove && tab.isFreshNewPage
     let appletBefore = unusedNewPage ? tab.liveState.appletBeforeNewPage : nil
     let focusBefore = unusedNewPage ? tab.liveState.focusBeforeNewPage : nil
+    // Given up during a ⌥[ walk: going back to what was shown isn't a use of it either. Nothing is stamped, so the
+    // walk goes on from where it was (⌥] forward again), whichever pane the New Page was in.
+    let keepsWalk = unusedNewPage && lastAccessedCursor != nil && !steppingLastAccessed
+    if keepsWalk { steppingLastAccessed = true }
+    defer { if keepsWalk { steppingLastAccessed = false } }
     // The right panel goes back as it was only while the Side New Page still has it: the window shows its workspace and
     // the panel is still out on the split screen. On something else since (the person's choice, Dew Agent's), it's left as
     // it is: not put back, and not closed with the pane's last page either.
