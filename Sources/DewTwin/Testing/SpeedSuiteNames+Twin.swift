@@ -21,6 +21,19 @@ enum TabRowView {
     let env = ProcessInfo.processInfo.environment["DEW_CLEANUP_HOVER_ALL_ROWS"]?.lowercased()
     return env == "1" || env == "true" || env == "yes"
   }()
+
+  /// `TabRowView.pillPressTracking`: the pill is today's `ButtonStyle` button, as before (`DEW_ROW_LAYOUT_OLD=1`
+  /// or an earlier switch of the lane; tests set it to draw both in one run). The twin's row has one AppKit click either
+  /// way (`TwinTabRow`'s mouse handling: on the mouse up of a press that never went 10 pt, the activating click too, its
+  /// controls' presses their own), so only the count below follows it; rows given a cell after that take it.
+  @MainActor static var pillPressTracking = SidebarDragFixes.rowLayoutOld
+  /// `TabRowView.pillStylesDrawn`: how many rows drew each pill (true: the `ButtonStyle` one: `pillPressTracking`, or
+  /// keyboard navigation on). The twin counts a row's layout (today's row body, `TwinTabRow.noteLaidOut`). nil (one
+  /// check) unless a test sets it.
+  @MainActor static var pillStylesDrawn: [Bool: Int]?
+  @MainActor static func notePillStyle(_ old: Bool) {
+    if pillStylesDrawn != nil { pillStylesDrawn![old, default: 0] += 1 }
+  }
 }
 
 /// `TabRowCounters` (Rows/TabRowView.swift): row bodies, pill closures and fills redrawn per page while a test counts

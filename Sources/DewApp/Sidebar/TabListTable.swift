@@ -2176,6 +2176,9 @@ enum SidebarDragFixes {
   /// before, so every row the list holds draws again on a switch, the cells waiting for reuse too (after the switch's
   /// frame, as they're hidden), instead of reading it from its cell (`RowCellCurrentWorkspace`).
   static let rowsAfterSwitchOld = rowUpdatesEach || on("DEW_ROWS_AFTER_SWITCH_OLD")
+  /// `DEW_ROW_LAYOUT_OLD=1` (or an earlier one): a page row's pill is a `ButtonStyle` button, with SwiftUI's press
+  /// tracking the row never shows, as before, instead of a button that triggers on a tap (`TabRowView.pillButton`).
+  static let rowLayoutOld = rowUpdatesEach || on("DEW_ROW_LAYOUT_OLD")
 }
 
 /// The window's current workspace as a list cell's page rows read it (`TabRowView`'s pill: its page's workspace current

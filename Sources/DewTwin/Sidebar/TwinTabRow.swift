@@ -471,7 +471,15 @@ final class TwinTabRow: NSView {
       // The same row, its page's fields now in another feed's (the cell left its table and came back), or the cell's
       // current workspace a new one (its cell was given the row in another current workspace, `current(for:)`): read
       // from them.
-      guard feed !== self.feed || cellCurrent !== self.cellCurrent else { return }
+      guard feed !== self.feed || cellCurrent !== self.cellCurrent else {
+        // `TabRowView.pillPressTracking` changed since (a test's switch, which rows take when given a cell): draw again.
+        if shown.pillPressTracking != (TabRowView.pillPressTracking || FullKeyboardAccess.shared.isOn) {
+          shown = Shown(self)
+          observation?.resync()
+          needsLayout = true
+        }
+        return
+      }
       if feed !== self.feed {
         self.feed = feed
         favicon.show(tab, feed: feed)
@@ -732,6 +740,11 @@ final class TwinTabRow: NSView {
     var cleanUpStrikes = false
     /// Dew Agent just named the page (`renameMarks.shimmering`): the title shimmers once.
     var dewAgentShimmer = false
+    /// Today's pill would be its `ButtonStyle` button (`TabRowView.pillButton`): `TabRowView.pillPressTracking`
+    /// (a plain static, read when the row is given its cell) or keyboard navigation on (`FullKeyboardAccess`, observed:
+    /// the rows in view follow it). Nothing drawn changes with it; the row's layout counts it
+    /// (`TabRowView.pillStylesDrawn`), and the row is a keyboard stop by `FullKeyboardAccess` itself.
+    var pillPressTracking = false
 
     /// `tabColor(opaqueAccent: false)` / `(opaqueAccent: true)`: Incognito's pill is neutral white (Ink glass), the
     /// sub-page indicator keeps the accent; hovered, two thirds of the tint (Incognito's stays grey).
@@ -821,6 +834,7 @@ final class TwinTabRow: NSView {
       cleanUpStrikes = TabRowView.cleanUpHoverAllRows
         ? app.sidebar.hoveringCleanUp && LockedSection.isClearTarget(tab)
         : LockedSection.isClearTarget(tab) && app.sidebar.hoveringCleanUp
+      pillPressTracking = TabRowView.pillPressTracking || FullKeyboardAccess.shared.isOn
     }
   }
 
@@ -1083,6 +1097,7 @@ final class TwinTabRow: NSView {
   private func noteLaidOut() {
     TabRowCounters.noteRow(tab.id)
     SidebarRowRenderCounters.note(.row, tab.id)
+    TabRowView.notePillStyle(shown.pillPressTracking)
     guard SidebarCellCounters.distinct != nil else { return }
     var view: NSView = self
     while let up = view.superview, !(view is HostingCellView) { view = up }
@@ -1663,6 +1678,32 @@ final class TwinTabRow: NSView {
     app.clickTabRow(tab, appletOpen: appletOpen)
     return true
   }
+
+  // MARK: Keyboard (today's pill with keyboard navigation on: its `ButtonStyle` button)
+
+  /// A keyboard stop while keyboard navigation is on (`FullKeyboardAccess`): Tab reaches it, with a focus ring on the
+  /// pill, and Space clicks it, as today's `ButtonStyle` button (`TabRowView.pillButton`). Not while dragged (today's is
+  /// at opacity 0), in a parked sidebar, or for a mouse down: a click goes to the row's own handling and leaves the keyboard
+  /// focus where it was, as an AppKit button's click does.
+  override var acceptsFirstResponder: Bool {
+    guard FullKeyboardAccess.shared.isOn, !shown.dragged, !TwinSidebar.isParked(self) else { return false }
+    switch NSApp.currentEvent?.type {
+    case .leftMouseDown?, .rightMouseDown?, .otherMouseDown?: return false
+    default: return true
+    }
+  }
+  override var canBecomeKeyView: Bool { acceptsFirstResponder && TwinAccessibility.isDrawn(self) }
+  override var focusRingMaskBounds: NSRect { lastPill ?? bounds }
+  override func drawFocusRingMask() {
+    let pill = lastPill ?? bounds
+    NSBezierPath(roundedRect: pill, xRadius: Metrics.tabRowCornerRadius, yRadius: Metrics.tabRowCornerRadius).fill()
+  }
+  override func keyDown(with event: NSEvent) {
+    guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.charactersIgnoringModifiers == " ",
+          renameField == nil else { return super.keyDown(with: event) }
+    app.clickTabRow(tab, appletOpen: appletOpen)
+  }
+
   /// VoiceOver's "show menu": its context menu (today's `.contextMenu` on the row).
   override func accessibilityPerformShowMenu() -> Bool { TwinAccessibility.showContextMenu(of: self) }
   /// Today's button starts at the row's indent (a sub-page's one indent in, axdump: [90,211 217x40] in a 247 pt row): its
