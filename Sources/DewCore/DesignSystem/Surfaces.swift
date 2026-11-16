@@ -33,6 +33,19 @@ public extension View {
   }
 }
 
+public extension View {
+  /// The max glass twin's thin edge line round a small glass (`MaxGlassRimOverlay`: tooltips, a page's hover card, a
+  /// folder peek), as Apple's Liquid Glass has; nothing in today's app.
+  @ViewBuilder
+  func maxGlassRim(_ shape: some Shape) -> some View {
+    #if DEW_MAX_GLASS
+    overlay { MaxGlassRimOverlay(shape) }
+    #else
+    self
+    #endif
+  }
+}
+
 // MARK: - Corner radius
 
 private struct CornerRadiusModifier: ViewModifier {

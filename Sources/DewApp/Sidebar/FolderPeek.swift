@@ -541,6 +541,7 @@ struct FolderPeekBubble: View {
           GlassPanelShadow(shape: shape)
           if palette.glassFrame {
             FrameGlass(fill: palette.background, shape: shape, fillOpacity: palette.incognito ? InkGlass.glassFillOpacity : nil)
+              .maxGlassRim(shape)
             // The emboss on the bubble's body, the tip left out.
             Color.clear.embossed(cornerRadius: radius).padding(Edge.Set(side), tipRoom)
           } else {

@@ -316,12 +316,12 @@ enum MaxGlassKeyLook {
 /// 191-199 grey; top and bottom lighter, 204-232) and lighter than the backdrop over a dark one in dark (61 over 25, our
 /// fill 37). Ours had none, so over a white page a tooltip's edge all but vanished (245 against 247 inside).
 ///
-/// Ours is a 0.5 pt border on the glass's own edge pixel (a layer border, or a stroke for a free path: drawn once, no
-/// per-frame work), black at 25 % in light (≈187 on our 249 fill; Apple's sides 184-191, top and bottom 204-211) and white
-/// at 14 % in dark (≈68 on our 38 fill; Apple's 52-64 over a dark backdrop). It's uniform: Apple's is a touch lighter
-/// along the top and bottom, where our emboss already draws the light inner line Apple's has there.
-/// Only the small glass in a child panel (tooltip, hover card, folder peek) takes it; the frame, sidebar, mini-windows
-/// and the command panels don't (those match Apple's without it).
+/// Ours (`MaxGlassRimOverlay`) is a 0.5 pt line on the glass's own edge pixel, over the fill (drawn once, no per-frame
+/// work), black at 25 % in light (≈190 on our 253 fill; Apple's sides 184-191, top and bottom 204-211) and white at 14 % in
+/// dark (≈70 on our 40 fill; Apple's 52-64 over a dark backdrop). It's uniform: Apple's is a touch lighter along the top
+/// and bottom, where our emboss already draws the light inner line Apple's has there.
+/// Only the small glass takes it (the tooltips' and hover card's `DewToolTipBackground`, the folder peek); the frame,
+/// sidebar, mini-windows and the command panels don't (the same captures: those match Apple's without it).
 enum MaxGlassRim {
   static let width: CGFloat = 0.5
   static let lightAlpha: CGFloat = 0.25
@@ -330,9 +330,7 @@ enum MaxGlassRim {
   /// The line's colour: black in light glass, white in dark.
   static func colour(dark: Bool) -> (white: CGFloat, alpha: CGFloat) { dark ? (1, darkAlpha) : (0, lightAlpha) }
 
-  /// Glass in a window with a parent (a child panel) takes the rim.
-  static func applies(windowHasParent: Bool) -> Bool { windowHasParent }
-
-  @MainActor static func applies(to window: NSWindow?) -> Bool { applies(windowHasParent: window?.parent != nil) }
+  /// Drawn on our own glass only: Apple's (`system`, or ⌃⌥⌘G's `apple`) has its own, and the off arms have no glass.
+  static func drawn(mode: MaxGlass.Mode, backdrop: MaxGlass.Backdrop) -> Bool { mode == .own && backdrop != .apple }
 }
 #endif

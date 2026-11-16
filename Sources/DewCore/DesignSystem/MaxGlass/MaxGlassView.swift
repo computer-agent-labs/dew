@@ -20,6 +20,28 @@ struct MaxGlassBackground<S: Shape>: View {
   }
 }
 
+/// Apple's thin edge line on a small glass (`MaxGlassRim`: the tooltips, a page's hover card, a folder peek), over the
+/// glass's fill so the fill can't wash it out (under the 65 % / 85 % fill a line on the glass's own layer showed at a
+/// third of its strength in light and next to none in dark). The inner half of a 1 pt
+/// stroke, so one device pixel on the shape's edge; static, drawn once. None over Apple's glass (⌃⌥⌘G), which draws its
+/// own, nor in the other arms.
+public struct MaxGlassRimOverlay<S: Shape>: View {
+  let shape: S
+  @Environment(\.colorScheme) private var colorScheme
+
+  public init(_ shape: S) { self.shape = shape }
+
+  public var body: some View {
+    if MaxGlassRim.drawn(mode: MaxGlass.mode, backdrop: MaxGlassBackdrop.shared.backdrop) {
+      let (white, alpha) = MaxGlassRim.colour(dark: colorScheme == .dark)
+      shape.stroke(Color(white: white, opacity: alpha), lineWidth: 2 * MaxGlassRim.width)
+        .clipShape(shape)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+  }
+}
+
 /// How a glass is cut: a corner radius on the layer for the shapes Dew's glass uses (no extra pass), a mask for any other.
 public enum MaxGlassOutline {
   case rect(radius: CGFloat, continuous: Bool)
@@ -88,8 +110,8 @@ private struct MaxGlassRepresentable: NSViewRepresentable {
 /// system's glass (`MaxGlassRecipe.reducedFill`).
 ///
 /// Like Apple's, it changes colour when its window stops being key (`MaxGlassKeyLook`; a child panel's glass follows its
-/// owner window): the filter chain is set again then, and only then (no per-frame cost). In a child panel (a tooltip, a
-/// page's hover card, a folder peek) it has Apple's thin edge line (`MaxGlassRim`), a static border.
+/// owner window): the filter chain is set again then, and only then (no per-frame cost). Apple's thin edge line on the
+/// small glass is drawn over the fill, by the surface (`MaxGlassRimOverlay`), not here.
 final class MaxGlassView: NSView {
   /// SwiftUI hands the outline over on every update (each frame of a sidebar slide, for every tile): lay out again only
   /// when the cut really changed, so a glass that just moves costs no layer work.
@@ -101,8 +123,6 @@ final class MaxGlassView: NSView {
   var dark = false { didSet { if dark != oldValue { applyRecipe() } } }
   /// The window's key look (`MaxGlassKeyLook`).
   private var keyLook = true { didSet { if keyLook != oldValue { applyRecipe() } } }
-  /// In a child panel: the edge line (`MaxGlassRim`), set in layout.
-  private var rimShown = false { didSet { if rimShown != oldValue { cutChanged = true; needsLayout = true } } }
   /// A child panel's top-level window, watched for its key and main changes (nil in a main window: its own are watched).
   private weak var watchedOwner: NSWindow?
   /// Parked off the window (`maxGlassParked`): the backdrop goes off half a second later, once any slide out has surely
@@ -141,8 +161,6 @@ final class MaxGlassView: NSView {
   /// Transparency, the solid stand-in for the whole glass.
   private let tone = CALayer()
   private var shapeMask: CAShapeLayer?
-  /// The rim along a free path (`MaxGlassOutline.path`, the folder peek's bubble and tip); a layer border otherwise.
-  private var rimStroke: CAShapeLayer?
   private var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
 
   override init(frame: NSRect) {
@@ -174,7 +192,6 @@ final class MaxGlassView: NSView {
   @objc private func keyStateChanged() {
     watchOwner()
     keyLook = MaxGlassKeyLook.of(window)
-    rimShown = MaxGlassRim.applies(to: window)
   }
 
   /// Watches a child panel's owner for key and main changes; a no-op while it's the same one.
@@ -261,31 +278,7 @@ final class MaxGlassView: NSView {
       mask.path = shape.path(in: bounds).cgPath
       if shapeMask == nil { shapeMask = mask; root.mask = mask }
     }
-    layoutRim()
     updateEnabled(transaction: false)
-  }
-
-  /// The rim (`MaxGlassRim`) on the glass's edge pixel: the layer's border for a rounded cut, a stroke twice as wide on
-  /// a free path (the mask keeps its inner half); none outside a child panel.
-  private func layoutRim() {
-    let free: Bool
-    if case .path = outline { free = true } else { free = false }
-    let (white, alpha) = MaxGlassRim.colour(dark: dark)
-    let colour = CGColor(gray: white, alpha: alpha)
-    root.borderWidth = rimShown && !free ? MaxGlassRim.width : 0
-    root.borderColor = rimShown && !free ? colour : nil
-    if rimShown, free, let path = shapeMask?.path {
-      let stroke = rimStroke ?? CAShapeLayer()
-      stroke.frame = bounds
-      stroke.path = path
-      stroke.fillColor = nil
-      stroke.strokeColor = colour
-      stroke.lineWidth = 2 * MaxGlassRim.width
-      if rimStroke == nil { rimStroke = stroke; root.addSublayer(stroke) }
-    } else if let stroke = rimStroke {
-      stroke.removeFromSuperlayer()
-      rimStroke = nil
-    }
   }
 
   /// The backdrop on unless Reduce Transparency is on, the glass has no size or it's parked off the window.

@@ -5,7 +5,7 @@ import XCTest
 @testable import DewCore
 
 /// Max glass's child panels (a tooltip, a page's hover card, a folder peek): their glass takes the look of the
-/// window they belong to (`MaxGlassKeyLook`), and only they get Apple's thin edge line (`MaxGlassRim`).
+/// window they belong to (`MaxGlassKeyLook`), and our own glass on them gets Apple's thin edge line (`MaxGlassRim`).
 /// Runs with `make test GLASS=max`.
 @MainActor
 final class MaxGlassChildPanelTests: XCTestCase {
@@ -60,16 +60,11 @@ final class MaxGlassChildPanelTests: XCTestCase {
 
   // MARK: Rim
 
-  func testOnlyChildPanelsGetTheRim() {
-    XCTAssertTrue(MaxGlassRim.applies(windowHasParent: true))
-    XCTAssertFalse(MaxGlassRim.applies(windowHasParent: false))
-    XCTAssertFalse(MaxGlassRim.applies(to: nil))
-    let (parent, panel) = makeParentAndPanel()
-    defer { parent.removeChildWindow(panel) }
-    XCTAssertTrue(MaxGlassRim.applies(to: panel))    // tooltip, hover card, folder peek
-    XCTAssertFalse(MaxGlassRim.applies(to: parent))  // the main window: frame, sidebar, find bar, ⌘K
-    let mini = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: true)
-    XCTAssertFalse(MaxGlassRim.applies(to: mini))    // a window of its own (a mini-window)
+  func testOnlyOurOwnGlassGetsTheRim() {
+    for backdrop in MaxGlass.Backdrop.allCases {
+      XCTAssertEqual(MaxGlassRim.drawn(mode: .own, backdrop: backdrop), backdrop != .apple, "\(backdrop)")   // Apple's has its own
+      for mode in [MaxGlass.Mode.system, .off, .offAll] { XCTAssertFalse(MaxGlassRim.drawn(mode: mode, backdrop: backdrop)) }
+    }
   }
 
   func testTheRimsColourPerAppearance() {
@@ -80,22 +75,25 @@ final class MaxGlassChildPanelTests: XCTestCase {
     XCTAssertEqual(MaxGlassRim.colour(dark: true).alpha, 0.14)
   }
 
-  func testTheGlassViewDrawsTheRimInAChildPanelOnly() {
-    let (parent, panel) = makeParentAndPanel()
-    defer { parent.removeChildWindow(panel) }
-    let inPanel = glass(in: panel, outline: .rect(radius: 10, continuous: true))
-    XCTAssertEqual(inPanel.layer?.borderWidth, MaxGlassRim.width)
-    XCTAssertNotNil(inPanel.layer?.borderColor)
-    let inMain = glass(in: parent, outline: .rect(radius: 10, continuous: true))
-    XCTAssertEqual(inMain.layer?.borderWidth, 0)
-    XCTAssertFalse(inMain.layer?.sublayers?.contains { $0 is CAShapeLayer } ?? false)
-    // A free path (the peek's bubble and tip): a stroke along it, no layer border.
-    let free = glass(in: panel, outline: MaxGlassOutline(Ellipse()))
-    XCTAssertEqual(free.layer?.borderWidth, 0)
-    let stroke = free.layer?.sublayers?.compactMap { $0 as? CAShapeLayer }.first
-    XCTAssertNotNil(stroke)
-    XCTAssertEqual(stroke?.lineWidth, 2 * MaxGlassRim.width)
-    XCTAssertNil(stroke?.fillColor)
+  /// The overlay at 2×: one device pixel on the shape's edge, the line's colour, nothing inside or outside it.
+  func testTheRimIsOneDevicePixelOnTheEdge() throws {
+    try XCTSkipUnless(MaxGlassRim.drawn(mode: MaxGlass.mode, backdrop: MaxGlassBackdrop.shared.backdrop), "not our own glass here")
+    for dark in [false, true] {
+      let view = MaxGlassRimOverlay(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .frame(width: 40, height: 20)
+        .environment(\.colorScheme, dark ? .dark : .light)
+      let renderer = ImageRenderer(content: view)
+      renderer.scale = 2
+      let image = try XCTUnwrap(renderer.cgImage)
+      let px = try pixels(image)
+      let (white, alpha) = MaxGlassRim.colour(dark: dark)
+      let edge = px(0, 20)            // left edge, halfway down
+      XCTAssertEqual(Double(edge.a) / 255, Double(alpha), accuracy: 0.03, "dark \(dark)")
+      XCTAssertEqual(Double(edge.r) / max(1, Double(edge.a)), Double(white), accuracy: 0.05, "dark \(dark)")   // premultiplied
+      XCTAssertEqual(px(1, 20).a, 0, "dark \(dark)")    // the next pixel in: clear
+      XCTAssertEqual(px(40, 20).a, 0, "dark \(dark)")   // the middle: clear
+      XCTAssertEqual(Double(px(40, 0).a) / 255, Double(alpha), accuracy: 0.03, "dark \(dark)")   // top edge
+    }
   }
 
   // MARK: Helpers
@@ -112,15 +110,19 @@ final class MaxGlassChildPanelTests: XCTestCase {
     return (parent, panel)
   }
 
-  private func glass(in window: NSWindow, outline: MaxGlassOutline) -> MaxGlassView {
-    let view = MaxGlassView(frame: NSRect(x: 0, y: 0, width: 120, height: 40))
-    view.outline = outline
-    let container = NSView(frame: NSRect(x: 0, y: 0, width: 120, height: 40))
-    container.addSubview(view)
-    window.contentView = container
-    view.layoutSubtreeIfNeeded()
-    view.layout()
-    return view
+  /// RGBA8 premultiplied pixels of `image`, read as (x, y) from the top left.
+  private func pixels(_ image: CGImage) throws -> (Int, Int) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+    let w = image.width, h = image.height
+    var data = [UInt8](repeating: 0, count: w * h * 4)
+    let context = try XCTUnwrap(CGContext(data: &data, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+    let copy = data
+    return { x, y in
+      let i = (y * w + x) * 4
+      return (copy[i], copy[i + 1], copy[i + 2], copy[i + 3])
+    }
   }
 }
 #endif
