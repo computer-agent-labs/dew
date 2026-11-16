@@ -650,6 +650,8 @@ final class EngineSuites: E2ESuiteProvider {
           }
         }
         ctx.expect(r["pass"] == .bool(true), "media flowed", r["stats"].brief())
+        // The pages signal 127.0.0.1 only (no Local Network prompt): the pair that carried the call shows it.
+        ctx.log("webrtc pair \(r["stats"]["pair"].brief()), signalled \(r["stats"]["signalled"].brief())")
         ctx.metric("webrtc.bytes_received", r["stats"]["bytesReceived"].double ?? .nan, unit: "bytes")
         ctx.metric("webrtc.frames_decoded", r["stats"]["framesDecoded"].double ?? .nan, unit: "frames")
         ctx.expect(r["dataChannelEcho"] == .string("echo:ping"), "data channel round trip")

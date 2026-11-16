@@ -1,6 +1,19 @@
 // WebRTC loopback between two RTCPeerConnections in the same page (no signalling server needed).
 // Usage: const lb = await RTCLoopback.start(stream, {remoteVideo, report}); ... lb.stats()
 window.RTCLoopback = {
+  // Both peers are in this page, so they only ever need 127.0.0.1. Chromium's host candidate is the Mac's LAN address
+  // (or an mDNS name for it), and checks sent there make macOS ask "Allow Dew to find devices on the local network?".
+  // Only IPv4 UDP host candidates are signalled, at 127.0.0.1 and the same port: a socket bound to the any-address
+  // (a page without camera/mic permission) takes them there, and test launches add a loopback network for a page with
+  // it (`--allow-loopback-in-peer-connection`, mDNS names off: EngineWiring). A LAN-bound socket's candidate rewritten
+  // this way points at nothing, and its checks stay on 127.0.0.1.
+  loopbackCandidate: function (c) {
+    if (!c || !c.candidate) return null;
+    const f = c.candidate.split(' ');  // candidate:foundation component protocol priority address port typ type ...
+    if (f.length < 8 || f[2].toLowerCase() !== 'udp' || f[7] !== 'host' || f[4].indexOf(':') >= 0) return null;
+    f[4] = '127.0.0.1';
+    return {candidate: f.join(' '), sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex, usernameFragment: c.usernameFragment};
+  },
   start: async function (stream, opts) {
     opts = opts || {};
     const report = opts.report || function () {};
@@ -9,8 +22,11 @@ window.RTCLoopback = {
     // Local ICE gathering can beat the other peer's asynchronous remote-description setup.
     // Keep those candidates rather than dropping them on InvalidStateError.
     const pending1 = [], pending2 = [];
+    const signalled = [];
     function relay(peer, pending, candidate, key) {
+      candidate = RTCLoopback.loopbackCandidate(candidate);
       if (!candidate) return;
+      signalled.push(candidate.candidate.split(' ').slice(4, 6).join(':'));
       if (!peer.remoteDescription) { pending.push(candidate); return; }
       peer.addIceCandidate(candidate).catch(function (err) { report(key, F.errorString(err)); });
     }
@@ -57,8 +73,13 @@ window.RTCLoopback = {
             if (r.kind === 'audio') s.audioBytesReceived += r.bytesReceived || 0;
             if (r.codecId && st2.get(r.codecId)) s.codecs.push(st2.get(r.codecId).mimeType);
           }
-          if (r.type === 'candidate-pair' && r.state === 'succeeded' && r.nominated) s.rtt = r.currentRoundTripTime;
+          if (r.type === 'candidate-pair' && r.state === 'succeeded' && r.nominated) {
+            s.rtt = r.currentRoundTripTime;
+            const local = st2.get(r.localCandidateId), remote = st2.get(r.remoteCandidateId);
+            s.pair = (local ? local.address + ':' + local.port : '?') + '>' + (remote ? remote.address + ':' + remote.port : '?');
+          }
         });
+        s.signalled = signalled.slice();
         return s;
       },
       close: function () { pc1.close(); pc2.close(); }
