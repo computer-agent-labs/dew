@@ -115,7 +115,8 @@ final class TwinToasts: NSView {
   }
 
   /// Where the stack takes clicks (today's `ToastHitArea`): each card's frame (scaled from its top edge, as drawn) and
-  /// Clear all's while it shows, in `view`'s coordinates.
+  /// Clear all's while it shows, in `view`'s coordinates, where they come to rest (the toast layer's `HitArea`; the stack's
+  /// own hit test follows the drawing, `drawnPoint`).
   func hitRects(in view: NSView) -> [CGRect] {
     var rects: [CGRect] = []
     for toast in toasts {
@@ -177,15 +178,41 @@ final class TwinToasts: NSView {
     update(animated: false)
   }
 
-  /// Only the cards and Clear all take the pointer.
+  /// Only the cards and Clear all take the pointer, where they're drawn now (`drawnPoint`), newer cards over older: a card's
+  /// depth scale shrinks its click targets with it (the shoulders beside an older card reach the page, and its ✕ and pills
+  /// take clicks where they're drawn), mid-motion too, as SwiftUI hit-tests what its `scaleEffect` draws. AppKit's own walk would test the views' frames, which know nothing of the scale.
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard shown else { return nil }
-    // The cards draw scaled (the card layer's sublayerTransform) but their views keep full width: only the drawn cards and
-    // Clear all take clicks, so the shoulders beside an older card reach the page.
     let local = superview.map { convert(point, from: $0) } ?? point
-    guard hitRects(in: self).contains(where: { $0.contains(local) }) else { return nil }
-    let hit = super.hitTest(point)
-    return hit === self || hit === clip || shadows.contains(where: { $0 === hit }) ? nil : hit
+    // The clip shows only what's inside it, where it's drawn (it comes up with the stack).
+    guard clip.bounds.contains(drawnPoint(local, in: clip)) else { return nil }
+    for view in clip.subviews.reversed() {
+      if let card = view as? Card {
+        if let hit = card.hit(local, in: self) { return hit }
+      } else if view === clearAll, clearAll.isEnabled {
+        // Clear all's own hit test takes its superview's (the clip's) points.
+        if let hit = clearAll.hitTest(clip.convert(drawnPoint(local, in: clearAll), from: clearAll)) { return hit }
+      }
+    }
+    return nil
+  }
+
+  /// `point` (in the stack's coordinates) on `view` as it's drawn now, in `view`'s coordinates: through the layers'
+  /// presentation values, so a card's depth scale (its layer's `sublayerTransform`, which NSView geometry doesn't know)
+  /// counts, and so do the slides, fan-out and scale while they move. The stack itself doesn't move (only fades).
+  fileprivate func drawnPoint(_ point: CGPoint, in view: NSView) -> CGPoint {
+    guard let from = layer, let to = view.layer else { return view.convert(point, from: self) }
+    // Both from the presentation tree, or (not yet committed) both from the model's, which has the scale at rest.
+    var source = from, target = to
+    if let a = from.presentation(), let b = to.presentation() { source = a; target = b }
+    let p = target.convert(Self.layerPoint(point, of: self, layer: from), from: source)
+    return Self.layerPoint(p, of: view, layer: to)
+  }
+
+  /// A view's point in its layer's coordinates, or back (the same flip): a flipped view's layer may still be bottom-up
+  /// (`restingParts`).
+  private static func layerPoint(_ point: CGPoint, of view: NSView, layer: CALayer) -> CGPoint {
+    view.isFlipped == layer.contentsAreFlipped() ? point : CGPoint(x: point.x, y: layer.bounds.minY + layer.bounds.maxY - point.y)
   }
 
   /// The window's size: the stack stays at its bottom centre (a resize moves it at once, as SwiftUI's frame did).
@@ -582,7 +609,7 @@ final class TwinToasts: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { isEnabled ? super.hitTest(point) : nil }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
-      guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      guard isEnabled, bounds.contains(drawnLocation(of: event)) else { return }
       action?()
     }
   }
@@ -627,6 +654,14 @@ final class TwinToasts: NSView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
+
+    /// What a click at `point` (the stack's coordinates) hits on the card as it's drawn now (`TwinToasts.drawnPoint`, its
+    /// depth scale and motion with it): nil off it, or while it leaves.
+    func hit(_ point: CGPoint, in stack: TwinToasts) -> NSView? {
+      guard !leaving, !isHidden else { return nil }
+      // The content fills the card (`content.frame = bounds`): mapped to the content's layer, under the card's scale.
+      return content.hitTest(convert(stack.drawnPoint(point, in: content), from: content))
+    }
 
     init(app: AppState) {
       self.app = app
@@ -971,13 +1006,23 @@ final class TwinToasts: NSView {
 
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
-      guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+      // Where it's drawn, as the stack's hit test has it: on an older card it's scaled, and moving while it grows.
+      guard bounds.contains(drawnLocation(of: event)) else { return }
       action?()
     }
   }
 }
 
 private extension NSView {
+  /// Where `event` is on this view as it's drawn now (`TwinToasts.drawnPoint`: a card's depth scale, and its motion), in its
+  /// points; a view outside a stack, as AppKit has it.
+  func drawnLocation(of event: NSEvent) -> NSPoint {
+    var up = superview
+    while let view = up, !(view is TwinToasts) { up = view.superview }
+    guard let stack = up as? TwinToasts else { return convert(event.locationInWindow, from: nil) }
+    return stack.drawnPoint(stack.convert(event.locationInWindow, from: nil), in: self)
+  }
+
   /// None of its ancestors is faded out (a layer's opacity, which `TwinAccessibility.isDrawn` reads for the view alone):
   /// the stack at 0 while its window isn't key, a card sliding away.
   func isDrawnUp() -> Bool {
