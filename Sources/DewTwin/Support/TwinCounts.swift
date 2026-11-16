@@ -60,7 +60,15 @@ enum TwinCounts {
     timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
       MainActor.assumeIsolated { report() }
     }
+    // And what's counted since the last report as the process exits (a quit, or the E2E runner's `exit`): a short spec
+    // (a few seconds) printed nothing. Only on the main thread (where the counts are kept).
+    atexit {
+      guard Thread.isMainThread else { return }
+      MainActor.assumeIsolated { TwinCounts.reportAtExit() }
+    }
   }
+
+  private static func reportAtExit() { report() }
 
   private static func swap(_ cls: AnyClass, _ original: Selector, _ replacement: Selector) {
     guard let a = class_getInstanceMethod(cls, original), let b = class_getInstanceMethod(cls, replacement) else { return }

@@ -57,6 +57,44 @@ final class TwinObservation {
     track()
   }
 
+  /// As `init(value:changed:)`, and its first reading is the one it tracks: `first` gets that value, for the view to
+  /// take as what it shows (a reused sidebar row read it twice more: once to compare with, once to see what changed
+  /// since it was handed its page).
+  init<Value: Equatable>(value: @escaping @MainActor () -> Value, first: (Value) -> Void,
+                         changed: @escaping @MainActor (Animation?) -> Void, fileID: String = #fileID, line: Int = #line) {
+    let seed = Seed<Value>()
+    self.read = {
+      let now = value()
+      if seed.seeding { seed.last = now }
+    }
+    self.changed = changed
+    let site = Self.site(fileID, line)
+    self.site = site
+    isNew = {
+      let now = value()
+      guard now != seed.last else { return false }
+      if TwinCounts.isOn, let a = now as? TwinReads, let b = seed.last as? TwinReads, let field = a.firstDifference(from: b) {
+        TwinCounts.changedFields["\(site)#\(field)", default: 0] += 1
+      }
+      seed.last = now
+      return true
+    }
+    take = { seed.last = value() }
+    track()
+    seed.seeding = false
+    if let last = seed.last { first(last) }
+  }
+
+  /// `init(value:first:…)`'s last value, set by its first tracked reading.
+  private final class Seed<Value> {
+    var last: Value?
+    var seeding = true
+  }
+
+  /// Observations reading inside their tracking now (`withObservationTracking`'s `read`): what's read there is tracked
+  /// on them, so a shared reading (`TwinRowInputs`) doesn't read its own sources then.
+  private(set) static var trackingDepth = 0
+
   /// For `init(value:…)`: the view has just laid itself out from the state as it is now (a layout forced mid-turn), so
   /// that's the value to compare the next change with: a value that went A → B → A in one turn with the view laid out at
   /// B otherwise compared A with A at the turn's end and left the view at B.
@@ -70,6 +108,8 @@ final class TwinObservation {
 
   private func track() {
     guard !cancelled else { return }
+    Self.trackingDepth += 1
+    defer { Self.trackingDepth -= 1 }
     withObservationTracking { read() } onChange: { [weak self] in
       // Called as the value is about to change, on the thread that changes it (the main thread for app state).
       MainActor.assumeIsolated {
