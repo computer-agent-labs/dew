@@ -658,8 +658,12 @@ public final class TabRuntime {
       return
     }
     crashReloads[tab.id] = nil
+    let wasBlank = tab.isFreshNewPage
     tab.url = url
     tab.liveState.lastErrorCleared()
+    // A New Page shown during a ⌥[ walk leaves the walk as it is while it's blank (`BrowserActions.setPrimary`): its
+    // first address is when it's used, and what settles the walk.
+    if wasBlank, !tab.isNewPage, tab.isPrimary || tab.isSecondary { actions.newPageGotItsAddress(tab) }
     // Dew's own pages (New Page, a `DewPage`) are drawn by Dew: the page they replace goes, with its sound and history.
     if BrowserTab.isNewPageAddress(url.absoluteString) || DewPage.page(url) != nil { unload(tab); return }
     if let b = browsers[tab.id] { b.load(url) } else { ensureBrowser(for: tab) }
@@ -856,7 +860,7 @@ public final class TabRuntime {
     // Closed at a sign-in's step ("check your email": the mail's magic link signs in in another page): its page shows
     // whatever it is now. Closed at the sign-in page itself (changed their mind): the page is left as it was.
     if signIn?.signingIn == true, LeftoverPages.hasSignInStepWord(url) { reload(source) }
-    actions.fx.registerUndo(title: "Peek closed", stack: false, undo: { [weak self, weak source] in
+    actions.fx.registerUndo(title: BrowserActions.peekClosedTitle, stack: false, undo: { [weak self, weak source] in
       guard let self, let source else { return }
       self.showInPeek(url, over: source, signIn: signIn)
     }, cleanup: nil)

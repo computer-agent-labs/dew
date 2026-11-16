@@ -111,6 +111,7 @@ extension BrowserActions {
     move([tab], into: folder, divider: divider)
     if folder.isCollapsed { folder.isCollapsed = false }
     if divider?.isCollapsed == true { divider?.isCollapsed = false }
+    if url == nil { rememberShownBefore(tab, in: workspace, inSide: false) }
     endAppletForMainPage(in: workspace)
     setPrimary(tab, in: workspace)
     workspace.liveState.focusedOn = .primary
@@ -476,7 +477,7 @@ extension BrowserActions {
     // Locked subpages of a closed page stay, out of their page: they keep the folder too.
     if FolderLayout.pages(in: folder).isEmpty, workspace.folders.contains(folder) {
       workspace.removeFolder(folder)
-      fx.registerUndo(title: "Marked as done", stack: stacked, undo: { [weak workspace] in
+      fx.registerUndo(title: Self.markedAsDoneTitle, stack: stacked, undo: { [weak workspace] in
         guard let workspace else { return }
         workspace.insertFolder(folder)
         FolderLayout.normalize(workspace)

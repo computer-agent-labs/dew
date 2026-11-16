@@ -3,7 +3,9 @@ import DewCore
 
 /// The override key's dim over one web area (Keyboard/OverrideDimView.swift, in AppKit and Core Animation; old
 /// `FocusOverlay`): black at 40 % over the area's hole, its corners the cards' (RootView clips it to the card radius),
-/// while `OverrideDim` says the area dims. It comes at once (`insertion: .identity`) and goes on a fade on `.fastSnap`
+/// while `OverrideDim` says the area dims (the key held is what gives Dew the keys, `overrideGivesDewTheKeys`, with the
+/// sidebar showing; where Dew has them anyway nothing dims). Read in the value-compared observation, never in layout.
+/// It comes at once (`insertion: .identity`) and goes on a fade on `.fastSnap`
 /// (the transition's own animation: not gated by "Enable animations", as today's isn't). It takes the clicks while the
 /// key is held (RootView's `.allowsHitTesting(env.keyboard.overrideMode)`), never while it fades out.
 ///

@@ -20,6 +20,9 @@ public final class LazySearchModel {
   @ObservationIgnored public var suggestionsDebounce: TimeInterval = 0.08
   @ObservationIgnored public private(set) var snapshot: LazySearchSnapshot
   @ObservationIgnored private var visits: [HistoryVisitEntry]?
+  /// `undoChangeCount` right after the last page closed from the list (`closePage`): unchanged at the next close, nothing
+  /// else was registered or undone in between, and the two are one Undo.
+  @ObservationIgnored private var undoCountAfterLastClose: Int?
   @ObservationIgnored private var visitInputs: [LazySearchRanking.HistoryVisitInput] = []
   @ObservationIgnored private var suggestionsTask: Task<Void, Never>?
   @ObservationIgnored private var omniboxTask: Task<Void, Never>?
@@ -1479,7 +1482,14 @@ extension LazySearchModel {
   /// Closes an open page from its row's ✕ (Undo: ⌘Z, as any closed page); the list then shows the pages left.
   @discardableResult public func closePage(_ option: LazySearchOption) -> Bool {
     guard let id = option.closableTabID else { return false }
-    env.context.closeTab(id, source: .app, stackUndo: true, userInitiated: true, canUndo: true)
+    // Pages closed one after the other from the list come back with one Undo. The first of them starts that batch: with
+    // `stackUndo` always on, it stacked onto whatever was undoable before it (a move), and Undo took that back
+    // too.
+    let count = env.context.undoChangeCount
+    env.context.closeTab(id, source: .app, stackUndo: count == undoCountAfterLastClose, userInitiated: true, canUndo: true)
+    // Only a close that registered its Undo can be stacked onto (an applet is left, not closed).
+    let after = env.context.undoChangeCount
+    undoCountAfterLastClose = after > count ? after : nil
     refreshSnapshot()
     return true
   }

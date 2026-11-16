@@ -8,8 +8,6 @@ public enum KeyDispatch: Equatable, Sendable {
   case consume
   /// Swallow it and close the key window (⌘W in a non-main window: DevTools, sheets…).
   case consumeAndCloseKeyWindow
-  /// Deliver a modified event instead (override-key pass-through in prefer-website mode).
-  case replace(KeyEvent)
 }
 
 /// The ordered keyboard pipeline (key down, key up, flags changed).
@@ -29,7 +27,9 @@ public final class KeyEventPipeline {
   private var keyboard: KeyboardModeState { env.keyboard }
 
   private var lastKeyDownTimestamp: TimeInterval?
-  private var clearEventOnKeyUp: (keyCode: UInt16, modifiers: ShortcutModifiers)?
+  /// The key of a key-down Dew took: its key-up is taken too, whatever is held by then (⌃ or ⌘ let go before the letter:
+  /// the page would get a key-up of a key it never saw go down).
+  private var clearEventOnKeyUp: UInt16?
   /// A key handed to the page that matched a Dew shortcut; on its key-up, a quick second press shows a toast. `kept` is
   /// set when Dew would still run it after the page (the second pass): the page kept it, so "<Site> is using ⌘K".
   /// `nil`: Dew doesn't check after the page for it, so its shortcuts really are off there: "Shortcuts disabled".
@@ -46,9 +46,7 @@ public final class KeyEventPipeline {
     /// The page that has the key (in a Peek or sign-in popup, the popup's).
     let site: String
     /// Holding the override key makes Dew run it before the page, so the toast offers it ("Hold fn"). Not for a
-    /// layer-behind one (⌘F, ⌘R, Traditional's Chrome page-first keys): the page gets those first even then. Nor, with
-    /// ⌃ as the override key, for H / J / K / L: ⌃ held makes it step 10's focus key, which never reaches Dew's
-    /// shortcut.
+    /// layer-behind one (⌘F, ⌘R, Traditional's Chrome page-first keys): the page gets those first even then.
     let overrideRunsIt: Bool
   }
   /// The key ⌘Q is held on (its key-up ends the hold; ⌘ may be up by then, and the key types something else without it
@@ -81,6 +79,14 @@ public final class KeyEventPipeline {
   // MARK: - Key down (pre-dispatch)
 
   public func handleKeyDown(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> KeyDispatch {
+    let dispatch = keyDownDispatch(event, snapshot: snapshot)
+    // The responder got this key after Dew took a press of it (its repeats, once ⌃ or ⌘ was let go with the letter still
+    // held; or that press's key-up never came): the release is the responder's too, not a key-down left without one.
+    if dispatch == .passThrough, clearEventOnKeyUp == event.keyCode { clearEventOnKeyUp = nil }
+    return dispatch
+  }
+
+  private func keyDownDispatch(_ event: KeyEvent, snapshot: KeyboardFocusSnapshot) -> KeyDispatch {
     guard env.allowsBrowserCommands() else { return .passThrough }
     // The person's commands hold keys only where they're commands (the workspace in front, Ask Dew on).
     env.followUserCommands()
@@ -217,8 +223,10 @@ public final class KeyEventPipeline {
       return consumed(event)
     }
 
-    // 10. ⌃H/J/K/L: move focus to main (⇧: split) web area first; the page's smooth scroller does the scrolling.
-    if flags.contains(.control), let character = keyCharacter, "jhkl".contains(character) {
+    // 10. ⌃H/J/K/L: move focus to main (⇧: split) web area first; the page's smooth scroller does the scrolling. Not
+    // with ⌃ as the override key: held, it is the override key for these four as for any other key (⌃J in a page's
+    // field is J, next page). They stopped here before and never reached Dew's shortcuts.
+    if flags.contains(.control), !env.overrideFlag.contains(.control), let character = keyCharacter, "jhkl".contains(character) {
       guard env.strictMappingState(snapshot) == .app else { return .passThrough }
       let target: FocusArea = flags.contains(.shift) ? .secondary : .primary
       if context.focusedArea == target { return .passThrough }
@@ -254,10 +262,8 @@ public final class KeyEventPipeline {
 
     // 15. Extension `chrome.commands` shortcuts are dispatched by Chromium itself once the key reaches the page.
 
-    // 16. Override pass-through: holding the override key in prefer-website mode delivers the plain key to the page.
-    if let replacement = overrideReplacement(event) {
-      return .replace(replacement)
-    }
+    // 16. (Old override pass-through, gone: the override key held never gives a key to the page now,
+    // `ShortcutModePreference.mode`.)
     // A key going to the page that Dew runs only if the page passes on it (layer-behind ones, ⌘ ones in a page's
     // field): if the page keeps it, a quick second press says so.
     if !matchesBlockedPress(event), let kept = keptShortcut(event, snapshot: snapshot) {
@@ -408,7 +414,8 @@ public final class KeyEventPipeline {
         }
         if shortcutsBlocked && !env.isGlobal(pair.id) {
           // Blocked: the key goes to the page; a quick second press shows a toast (on keyUp, `processShortcutOnKeyUp`).
-          if !override { processShortcutOnKeyUp = (event.keyCode, event.modifiers, keptShortcut(event, snapshot: snapshot)) }
+          // (Never with the override key held: Dew has the keys then.)
+          processShortcutOnKeyUp = (event.keyCode, event.modifiers, keptShortcut(event, snapshot: snapshot))
           return nil
         }
         // Held, the Workspaces sheet's keys open it once (and close it once, step 9b): no opening and closing in turns.
@@ -471,7 +478,7 @@ public final class KeyEventPipeline {
 
     if let previous = clearEventOnKeyUp {
       clearEventOnKeyUp = nil
-      if previous.keyCode == event.keyCode && previous.modifiers == event.modifiers { return .consume }
+      if previous == event.keyCode { return .consume }
     }
 
     // Arrows, also with ⌘ (and ⇧): the page's default action uses them (moving the caret, scrolling), so never a toast.
@@ -505,7 +512,7 @@ public final class KeyEventPipeline {
     if case .other = snapshot.window { return nil }
     guard let match = secondPassMatch(event, snapshot: snapshot), !match.shortcut.isSingleKey,
           !Self.editMenuShortcuts.contains(match.shortcut) else { return nil }
-    let overrideRunsIt = !(env.isLayerBehind(match.id) || match.shortcut.layerBehind || overrideMakesFocusKey(event))
+    let overrideRunsIt = !(env.isLayerBehind(match.id) || match.shortcut.layerBehind)
     // A Peek or sign-in popup reports as the main page: it's the popup's page that has the key.
     if context.popupModalTabID != nil {
       return KeptShortcut(id: match.id, shortcut: match.shortcut, site: Self.siteName(renamed: nil, url: context.popupModalURL),
@@ -558,12 +565,6 @@ public final class KeyEventPipeline {
     return String(hash, radix: 16)
   }
 
-  /// With ⌃ as the override key, ⌃ held turns H / J / K / L into step 10's focus keys: holding it doesn't run Dew's
-  /// shortcut on them, so no "Hold ⌃".
-  private func overrideMakesFocusKey(_ event: KeyEvent) -> Bool {
-    env.overrideFlag.contains(.control) && shortcutCharacters(event).label.map { "jhkl".contains($0) } == true
-  }
-
   private func showShortcutsDisabledToast(for event: KeyEvent) {
     let day = today()
     guard env.settings.settings.shortcutsDisabledToastDay != day else { return }
@@ -572,8 +573,7 @@ public final class KeyEventPipeline {
       id: "shortcutsDisabled-\(day)", title: "Shortcuts disabled",
       subtitle: "Currently, \(env.currentShortcutMode == .preferDew ? "Dew" : "website") shortcuts are preferred.",
       icon: "keyboard.fill", importance: .critical, sentiment: .negative, decaying: true,
-      shortcut: overrideMakesFocusKey(event) ? nil : Shortcut(fake: "", env.overrideFlag),
-      shortcutText: overrideMakesFocusKey(event) ? nil : "Hold"))
+      shortcut: Shortcut(fake: "", env.overrideFlag), shortcutText: "Hold"))
   }
 
   // MARK: - Modifier flags
@@ -674,7 +674,7 @@ public final class KeyEventPipeline {
   /// Swallow the event and remember it so the matching keyUp is swallowed too (e.g. Space opening Lazy Search must not
   /// let YouTube see the keyup and pause).
   private func consumed(_ event: KeyEvent, _ dispatch: KeyDispatch = .consume) -> KeyDispatch {
-    clearEventOnKeyUp = (event.keyCode, event.modifiers)
+    clearEventOnKeyUp = event.keyCode
     return dispatch
   }
 
@@ -709,47 +709,6 @@ public final class KeyEventPipeline {
     escapeUnfocus.schedule(after: isGoogleDocs ? env.timing.escapeUnfocusGoogleDocsDelay : env.timing.escapeUnfocusDelay) { [weak self] in
       self?.context.evaluatePageScript(tabID, script: PageFocusScripts.unfocus, mainFrameOnly: isGoogleDocs)
     }
-  }
-
-  /// Step 16: the plain key the page gets while the override key is held in prefer-website mode (nil: the key as typed).
-  /// The override key is checked first: without it nothing is replaced, so the shortcut mode (a fresh focus lookup) is
-  /// read only while it is held. Fast paths off: the mode first, as before (the tests compare the two).
-  func overrideReplacement(_ event: KeyEvent) -> KeyEvent? {
-    let applies = usesKeyFastPaths
-      ? keyboard.overrideMode && env.currentShortcutMode == .preferWebsite
-      : env.currentShortcutMode == .preferWebsite && keyboard.overrideMode
-    guard applies, let replacement = overridePassThrough(event), replacement != event else { return nil }
-    return replacement
-  }
-
-  /// Old step 16: strip the override flag (fn: PageUp/PageDown/Home/End → arrows).
-  private func overridePassThrough(_ event: KeyEvent) -> KeyEvent? {
-    guard var characters = event.characters, var ignoring = event.charactersIgnoringModifiers else { return nil }
-    var modifiers = event.modifiers
-    var keyCode = event.keyCode
-    if env.settings.settings.overrideModifier == .function {
-      switch characters.first {
-      case ShortcutKey.pageDown.character?:
-        characters = String(ShortcutKey.downArrow.character); ignoring = characters; keyCode = KeyCode.downArrow
-      case ShortcutKey.pageUp.character?:
-        characters = String(ShortcutKey.upArrow.character); ignoring = characters; keyCode = KeyCode.upArrow
-      case ShortcutKey.home.character?:
-        characters = String(ShortcutKey.leftArrow.character); ignoring = characters; keyCode = KeyCode.leftArrow
-      case ShortcutKey.end.character?:
-        // Old code mapped "→" to "↑" with keyCode 124 (a typo); End → → is the evident intent.
-        characters = String(ShortcutKey.rightArrow.character); ignoring = characters; keyCode = KeyCode.rightArrow
-      default:
-        modifiers = modifiers.subtracting(.function)
-      }
-    } else {
-      modifiers = modifiers.subtracting(env.overrideFlag)
-    }
-    var replacement = event
-    replacement.characters = characters
-    replacement.charactersIgnoringModifiers = ignoring
-    replacement.modifiers = modifiers
-    replacement.keyCode = keyCode
-    return replacement
   }
 }
 

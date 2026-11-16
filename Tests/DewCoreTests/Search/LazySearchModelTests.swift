@@ -465,6 +465,27 @@ final class LazySearchModelTests: XCTestCase {
     XCTAssertEqual(lastAction, "duplicateTabHere(\(id),side:false)")
     XCTAssertTrue(model.closePage(verge))
     XCTAssertTrue(context.log.contains("closeTab(\(id))"))
+    XCTAssertEqual(context.stackFlags, [false], "the first page closed from the list starts its own Undo step")
+  }
+
+  /// Pages closed from the list one after the other are one Undo; something undoable done in between starts a new one.
+  func testPagesClosedFromTheListStackOnlyOntoEachOther() throws {
+    let model = makeModel()
+    func row(_ text: String, _ title: String) throws -> LazySearchOption {
+      model.searchText = text
+      return try XCTUnwrap(model.flatOptions.first { $0.title == title && $0.isClosablePage }, title)
+    }
+    XCTAssertTrue(model.closePage(try row("verge", "The Verge")))
+    XCTAssertTrue(model.closePage(try row("figma", "Figma")))
+    XCTAssertEqual(context.stackFlags, [false, true])
+    // Something else undoable in between (a move, here to where it is).
+    context.moveTab(context.tabs[0].id, toWorkspace: try XCTUnwrap(context.tabs[0].workspaceID), stackUndo: false)
+    XCTAssertTrue(model.closePage(try row("linear", "Linear – Issues")))
+    XCTAssertEqual(context.stackFlags, [false, true, false, false], "after the move, a new step")
+    // The close taken back (the toast's Undo): the next one doesn't stack onto what's under it.
+    context.undo()
+    XCTAssertTrue(model.closePage(try row("arxiv", "arXiv – Attention Is All You Need")))
+    XCTAssertEqual(context.stackFlags.last, false, "after an Undo, a new step")
   }
 
   /// Ask Dew mode: Enter asks about the page; empty, what Dew Agent does with it.

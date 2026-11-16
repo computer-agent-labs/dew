@@ -1010,8 +1010,9 @@ extension DewCommands {
     }
     let gone = asked.filter { app.tab($0.id) == nil || app.library.tab(withID: $0.id)?.liveState.pendingDeletion == true }
     let targets = asked.filter { t in !gone.contains { $0.id == t.id } }
-    for (i, t) in targets.enumerated() {
-      app.closeTab(t.id, source: .commandLine, stackUndo: i > 0, userInitiated: true, canUndo: true)
+    let before = app.undoChangeCount
+    for t in targets {
+      app.closeTab(t.id, source: .commandLine, stackUndo: app.undoChangeCount > before, userInitiated: true, canUndo: true)
     }
     return Self.noting(waited: waited, Output("done with \(targets.count) page\(targets.count == 1 ? "" : "s")"
                                                 + (gone.isEmpty ? "" : " (\(gone.count) closed while the person had it)"),
