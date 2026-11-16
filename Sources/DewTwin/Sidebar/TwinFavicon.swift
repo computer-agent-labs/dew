@@ -11,6 +11,12 @@ import DewCore
 final class TwinFavicon: NSView {
   private let app: AppState
   var tab: BrowserTab? { didSet { if tab !== oldValue { observe() } } }
+  /// In a page row of the list: that page's fields as the list's feed last took them, once per display frame at most
+  /// (`RowShownFields`; today's `TabFaviconView` reads `\.sidebarRowShown`), read instead of the page's own. Nil elsewhere
+  /// and with `DEW_ROW_UPDATES_EACH=1`: it reads its page.
+  private(set) var feed: RowShownFields?
+  /// A page row's favicon (`SidebarRowRenderCounters`, today's `countsRenders`).
+  var countsRenders = false
   var size: CGFloat = 15 { didSet { if size != oldValue { needsLayout = true } } }
   var cornerRadius: CGFloat = 3.2 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   private let imageLayer = TwinStillLayer()
@@ -58,6 +64,14 @@ final class TwinFavicon: NSView {
     needsLayout = true  // the plate is for the surface's lightness
   }
 
+  /// `tab` and the feed its fields come from, set together (one observation).
+  func show(_ tab: BrowserTab?, feed: RowShownFields?) {
+    let feed = feed.flatMap { $0.tabID == tab?.id ? $0 : nil }
+    guard tab !== self.tab || feed !== self.feed else { return }
+    self.feed = feed
+    if tab !== self.tab { self.tab = tab } else { observe() }
+  }
+
   func setSaturation(_ value: CGFloat, animation: Animation?) {
     guard value != saturation else { return }
     saturation = value
@@ -76,10 +90,17 @@ final class TwinFavicon: NSView {
 
     init() {}
 
-    @MainActor init(_ tab: BrowserTab?, _ app: AppState) {
+    @MainActor init(_ tab: BrowserTab?, _ feed: RowShownFields?, _ app: AppState) {
       guard let tab else { return }
-      image = FaviconLoader.shared.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
-                                            isPrivate: tab.isPrivatePage)
+      // A page row's: its fields as the feed took them (observed there, not on the page).
+      let fed = feed.flatMap { $0.tabID == tab.id ? $0 : nil }
+      if let fed {
+        image = FaviconLoader.shared.rowImage(engineImage: fed.faviconImage, faviconURL: fed.faviconURL, pageURL: fed.url,
+                                              isPrivate: fed.isPrivate)
+      } else {
+        image = FaviconLoader.shared.rowImage(engineImage: tab.liveState.faviconImage, faviconURL: tab.faviconURL, pageURL: tab.url,
+                                              isPrivate: tab.isPrivatePage)
+      }
       if image == nil { markPick = TwinDewMark.pick }
     }
   }
@@ -89,16 +110,16 @@ final class TwinFavicon: NSView {
   private func observe() {
     observation?.cancel()
     observation = nil
-    shown = Shown(tab, app)
+    shown = Shown(tab, feed, app)
     // Its observation on the next turn: a reused row hands it its page inside the table's layout (`TwinObserveLater`).
     observeLater.start { [weak self] in
       guard let self else { return }
-      self.observation = TwinObservation(value: { [weak self] in self.map { Shown($0.tab, $0.app) } ?? Shown() }, changed: { [weak self] _ in
+      self.observation = TwinObservation(value: { [weak self] in self.map { Shown($0.tab, $0.feed, $0.app) } ?? Shown() }, changed: { [weak self] _ in
         guard let self else { return }
-        self.shown = Shown(self.tab, self.app)
+        self.shown = Shown(self.tab, self.feed, self.app)
         self.needsLayout = true
       })
-      let now = Shown(self.tab, self.app)
+      let now = Shown(self.tab, self.feed, self.app)
       if now != self.shown {
         self.shown = now
         self.needsLayout = true
@@ -113,6 +134,7 @@ final class TwinFavicon: NSView {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("favicon.layout", launchTally) }
     super.layout()
+    if countsRenders, let tab { SidebarRowRenderCounters.note(.favicon, tab.id) }
     let scale = window?.backingScaleFactor ?? 2
     let box = CGRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2, width: size, height: size)
     let shown = self.shown

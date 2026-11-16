@@ -40,6 +40,16 @@ final class TwinTabRow: NSView {
   private(set) var tab: BrowserTab
   private var section: TabListSection
   private var isSubTab: Bool
+  /// The page's title, address, favicon and load as the list's feed last took them, once per display frame at most
+  /// (`RowShownFields`, `SidebarRowFeed`; today's `\.sidebarRowShown`): the row reads these instead of the page's own, so
+  /// a page sending its address, title, favicon and load start in one frame lays the row out once. Nil (with
+  /// `DEW_ROW_UPDATES_EACH=1`, outside the list, in a swipe's preview): the row reads its page, as before.
+  private var feed: RowShownFields?
+  /// `feed` when it's this page's (today's readers check its `tabID`).
+  private var fed: RowShownFields? { feed.flatMap { $0.tabID == tab.id ? $0 : nil } }
+  /// `fed` unless the page's own name changed since the feed took it (`TabRowTitle`'s): a rename shows at once, and the
+  /// next frame's reading has it too.
+  private var titleFed: RowShownFields? { fed.flatMap { $0.overriddenTitle == tab.overriddenTitle ? $0 : nil } }
   /// The pill's fill: a plain rounded layer (its continuous corners Core Animation's own), whose width grows with the
   /// loading from its leading edge; no path is built or sprung per step.
   private let fill = TwinStillLayer()
@@ -123,13 +133,14 @@ final class TwinTabRow: NSView {
   /// Takes the title's hover filter off once it has eased back to zero.
   private var titleFilterOff: DispatchWorkItem?
 
-  init(app: AppState, tab: BrowserTab, section: TabListSection, isSubTab: Bool) {
+  init(app: AppState, tab: BrowserTab, section: TabListSection, isSubTab: Bool, feed: RowShownFields? = nil) {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("tabRow.init", launchTally) }
     self.app = app
     self.tab = tab
     self.section = section
     self.isSubTab = isSubTab
+    self.feed = feed
     favicon = TwinFavicon(app: app)
     super.init(frame: .zero)
     TwinToolTipLane.mark(self)  // `TabRowView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
@@ -158,7 +169,8 @@ final class TwinTabRow: NSView {
     lock.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
     layer?.addSublayer(lock)
     favicon.wantsLayer = true
-    favicon.tab = tab
+    favicon.countsRenders = true
+    favicon.show(tab, feed: feed)
     setAccessibilityIdentifier("tabRow.\(tab.id.uuidString)")
     setUpActions()
     tagActions()
@@ -270,8 +282,8 @@ final class TwinTabRow: NSView {
     titleTip = TwinToolTip.reveal(on: title, app: app, text: { [weak self] in
       guard let self, !self.nudgeShown,
             !(self.app.preferences.pagePreviews && !self.app.runtime.visibleTabIDs.contains(self.tab.id)) else { return "" }
-      return self.tab.title ?? self.tab.urlString
-    }, shown: { [weak self] in self.map { $0.tab.liveState.pageReport?.title ?? $0.tab.titleForTabRow } ?? "" },
+      return self.titleFed?.fullTitle ?? self.tab.title ?? self.tab.urlString
+    }, shown: { [weak self] in self.map { $0.tab.liveState.pageReport?.title ?? $0.titleFed?.title ?? $0.tab.titleForTabRow } ?? "" },
        font: { [weak self] in self?.title.font }, side: .trailing)
     titleTip?.rowHovered = { [weak self] in self?.hovered }
   }
@@ -446,8 +458,15 @@ final class TwinTabRow: NSView {
     }
   }
 
-  func show(_ tab: BrowserTab, section: TabListSection, isSubTab: Bool) {
-    guard tab !== self.tab || section != self.section || isSubTab != self.isSubTab else { return }
+  func show(_ tab: BrowserTab, section: TabListSection, isSubTab: Bool, feed: RowShownFields? = nil) {
+    guard tab !== self.tab || section != self.section || isSubTab != self.isSubTab else {
+      // The same row, its page's fields now in another feed's (the cell left its table and came back): read from it.
+      guard feed !== self.feed else { return }
+      self.feed = feed
+      favicon.show(tab, feed: feed)
+      observe()
+      return
+    }
     if tab !== self.tab, app.sidebar.pageButtonHoverID == self.tab.id { app.sidebar.pageButtonHoverID = nil }
     // Another page in a reused cell takes its new row with animations off (`.transaction(value: row.id)`): nothing it shows
     // may move from the last page's look (its actions, load fill, caret, title's brightness, press) to this one's.
@@ -455,7 +474,8 @@ final class TwinTabRow: NSView {
     self.tab = tab
     self.section = section
     self.isSubTab = isSubTab
-    favicon.tab = tab
+    self.feed = feed
+    favicon.show(tab, feed: feed)
     faviconActive = nil
     setAccessibilityIdentifier("tabRow.\(tab.id.uuidString)")
     // Another page in the cell: the hover's leftovers go (`onChange(of: tab.id)`).
@@ -741,8 +761,11 @@ final class TwinTabRow: NSView {
       self.dragged = dragged
       dragLit = dragged && app.sidebar.tabDrag?.draggedPosition != nil
       slotSubTab = dragLit ? app.sidebar.tabDrag?.draggedIsSubTab : nil
-      let notLoaded = tab.liveState.isNotLoaded
-      faviconActive = !app.preferences.onlyColorLoadedTabIcons || highlighted || (!notLoaded && !tab.isNativePage)
+      // The page's title, address, favicon and load as the list's feed took them (`TwinTabRow.feed`; observed there, not
+      // on the page), else the page's own.
+      let fed = row.fed, titleFed = row.titleFed
+      let notLoaded = fed?.notLoaded ?? tab.liveState.isNotLoaded
+      faviconActive = !app.preferences.onlyColorLoadedTabIcons || highlighted || (!notLoaded && !(fed?.isNativePage ?? tab.isNativePage))
       renaming = app.sidebar.renamingTabID == tab.id
       let workspace = tab.workspace
       selectMode = workspace?.isSelectMode == true
@@ -754,13 +777,15 @@ final class TwinTabRow: NSView {
       visibleChildren = tab.childTabs.filter { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }.count
       let report = tab.liveState.pageReport
       hasReport = report != nil
-      blankPage = tab.urlString == "about:blank"
-      backToLocked = tab.canGoBackToLockedURL
+      blankPage = fed?.isBlank ?? (tab.urlString == "about:blank")
+      // Only while hovered, its only use (today's `showGoBackToLockedURL`, `hovered && …`): a row at rest doesn't read the
+      // page's address.
+      backToLocked = hovered && tab.canGoBackToLockedURL
       emoji = (report?.emoji).map { "\($0)" }
-      title = (report?.title).map { "\($0)" } ?? tab.titleForTabRow
-      loaded = tab.isNativePage || !notLoaded
+      title = (report?.title).map { "\($0)" } ?? titleFed?.title ?? tab.titleForTabRow
+      loaded = titleFed.map { $0.isNativePage || !$0.notLoaded } ?? (tab.isNativePage || !tab.liveState.isNotLoaded)
       locked = tab.locked
-      italic = !tab.locked && tab.isNewPage
+      italic = !tab.locked && (titleFed?.isNewPage ?? tab.isNewPage)
       // The switch is read from the preferences too, which the row observes (`TabRowView.showsLock`): Classic sidebar's
       // flip keeps the rows' cells (`RowUpdate.keep`, no new page handed to the row), so the row draws again for it by
       // itself, value-compared (`LockedSection.isEnabled` is a plain static, and the same by the time this reads it).
@@ -1031,6 +1056,7 @@ final class TwinTabRow: NSView {
   /// without its cell). Perf runs only: one nil check each.
   private func noteLaidOut() {
     TabRowCounters.noteRow(tab.id)
+    SidebarRowRenderCounters.note(.row, tab.id)
     guard SidebarCellCounters.distinct != nil else { return }
     var view: NSView = self
     while let up = view.superview, !(view is HostingCellView) { view = up }
@@ -1053,6 +1079,7 @@ final class TwinTabRow: NSView {
   /// `TabRowIcon.showActive`: the Advanced setting fades the icons of pages that aren't loaded (and new pages), unless
   /// the row is the shown page. Faded: 35 % and saturation 0.2, else 1.1; the change eases over 0.5 s.
   private func layoutFaviconLook() {
+    SidebarRowRenderCounters.note(.icon, tab.id)   // today's `TabRowIcon` body
     let active = shown.faviconActive
     guard active != faviconActive, let layer = favicon.layer else { return }
     let first = faviconActive == nil
@@ -1563,6 +1590,8 @@ final class TwinTabRow: NSView {
   /// The title's words, face and colour, set only when one of them changed (`setIfChanged`): setting a field's words,
   /// the same ones too, lays the window out again.
   private func setTitle(_ text: String, italic: Bool, loaded: Bool) {
+    // Today's `TabRowTitle` body, worked out (`UISidebarRowUpdateTests`).
+    SidebarRowRenderCounters.note(.title, tab.id)
     let now = TitleLook(text: text, italic: italic, loaded: loaded)
     guard now != titleLook else { return }
     if now.italic != titleLook?.italic {

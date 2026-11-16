@@ -42,17 +42,17 @@ struct RowContent {
     case let .page(tab, section, isSubTab, card):
       if let card {
         if let carded = current as? TwinCardedTabRow {
-          carded.row.show(tab, section: section, isSubTab: isSubTab)
+          carded.row.show(tab, section: section, isSubTab: isSubTab, feed: shown)
           carded.show(card)
           return carded
         }
-        return TwinCardedTabRow(app: app, row: TwinTabRow(app: app, tab: tab, section: section, isSubTab: isSubTab), edges: card)
+        return TwinCardedTabRow(app: app, row: TwinTabRow(app: app, tab: tab, section: section, isSubTab: isSubTab, feed: shown), edges: card)
       }
       if let row = current as? TwinTabRow {
-        row.show(tab, section: section, isSubTab: isSubTab)
+        row.show(tab, section: section, isSubTab: isSubTab, feed: shown)
         return row
       }
-      return TwinTabRow(app: app, tab: tab, section: section, isSubTab: isSubTab)
+      return TwinTabRow(app: app, tab: tab, section: section, isSubTab: isSubTab, feed: shown)
     case let .folder(folder, card):
       if let card {
         if let carded = current as? TwinCardedFolderRow {
