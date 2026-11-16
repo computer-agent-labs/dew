@@ -481,8 +481,12 @@ extension UISuites {
     }
 
     s.test("mini-window: ⌥⌘N's bar takes the keyboard over another app without bringing Dew forward; a click away closes it",
-           requires: [.shellDriver, .foreground]) { ctx in
-      let (_, w) = try await ctx.shell()
+           requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      // Its own page in the main window, for the title pill (the one an earlier test showed is gone with its workspace).
+      let ids = try await ctx.workspace(d, "Bar over", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])
+      try await ctx.clickRow(d, w, try ctx.unwrap(ids["t"], "tab"))
+      try await ctx.waitUntil("the title pill shows", timeout: 3) { E2EViewFrames.frame("topbar.titleBar", in: w) != nil }
       let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
       let system = try ctx.unwrap(E2ECommandDriver.system, "command system")
       let finder = try ctx.unwrap(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first, "Finder")
@@ -767,14 +771,11 @@ extension UISuites {
       // of what's drawn: the look is checked by hand.
       if E2EBackground.enabled { try ctx.skip("the pointer can't be read in a background run") }
       let (d, w) = try await ctx.shell()
-      // The main window shows a page of its own: its pill is probed last, and the top bar has a pill only over a page. A
-      // test before this one can leave the current workspace with no page shown (`ctx.workspace` closes the seed page that
-      // was; the workspace title test's workspace was left so), in both apps.
-      let mainPage = try await ctx.workspace(d, "Pointer", tree: [("main", [])])["main"]
-      await d.e2eSelectTab(id: mainPage)
-      try await ctx.waitUntil("the main window shows a page, with its title pill", timeout: 5) {
-        d.e2eActiveTabID() == mainPage && E2EViewFrames.frame("topbar.titleBar", in: w) != nil
-      }
+      // Its own page in the main window, for the main window's pill (the one an earlier test showed is gone with its
+      // workspace).
+      let ids = try await ctx.workspace(d, "Hand", tree: [("t", [])], urls: [try ctx.fixture("/theme/red.html")])
+      try await ctx.clickRow(d, w, try ctx.unwrap(ids["t"], "tab"))
+      try await ctx.waitUntil("the main title pill shows", timeout: 3) { E2EViewFrames.frame("topbar.titleBar", in: w) != nil }
       let (app, tab, mini) = try await ctx.externalMiniWindow(d, "/theme/blue.html")
       let id = tab.id.uuidString
       // The first page in first: a mini-window that shows its page at once gets here before it has committed, and a
