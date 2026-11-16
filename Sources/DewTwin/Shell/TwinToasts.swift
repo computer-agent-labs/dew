@@ -617,12 +617,16 @@ final class TwinToasts: NSView {
       content.wantsLayer = true
       addSubview(content)
       content.layer?.addSublayer(icon)
+      // Over the glass: the glass is a subview, and a layer added by hand to the content's own layer is drawn under its
+      // subviews' layers, so the icon, the key caps and the progress bar sat under the glass, blurred away (no green
+      // download icon). The emboss's light is at 5.
+      icon.zPosition = 1
       for label in [title, struck, keysLabel] { label.maximumNumberOfLines = 1; label.lineBreakMode = .byTruncatingTail }
       struck.lineBreakMode = .byTruncatingMiddle
       text.maximumNumberOfLines = 3
       text.isSelectable = false
       for view in [title, text, struck, keysLabel, dismiss, primary, secondary, keysFrame] as [NSView] { content.addSubview(view) }
-      for l in [progressTrack, progressBar] { l.cornerRadius = 1.5; content.layer?.addSublayer(l) }
+      for l in [progressTrack, progressBar] { l.cornerRadius = 1.5; l.zPosition = 1; content.layer?.addSublayer(l) }
       dismiss.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.dismiss(id: id) } }
       primary.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.performAction(id: id) } }
       secondary.action = { [weak self] in if let id = self?.toast?.id { self?.app.toasts.performSecondaryAction(id: id) } }
@@ -827,6 +831,7 @@ final class TwinToasts: NSView {
         // The caps 3 pt apart (the toast's `HStack(spacing: 3)` of KeyCapViews).
         if let host = content.layer {
           _ = TwinKeycap.place(capsDrawn, in: &caps, parent: host, x: cx, midY: y + 10, scale: window?.backingScaleFactor ?? 2, spacing: 3)
+          for cap in caps { cap.zPosition = 1 }
         }
         y += 20
       }
