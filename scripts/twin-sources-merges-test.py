@@ -259,6 +259,131 @@ def test_main_ahead_picked(tmp: Path) -> None:
     expect("picked: a merge that drops the picked line fails", r, False, f"lacks 'main-ahead: 7 {head[:9]}")
 
 
+def picked_setup(tmp: Path, name: str) -> tuple[Repo, list[str], list[str]]:
+    # PR 7 holds a draft under its own commits a, b, c; each is picked onto the twin (`git cherry-pick -x`), no merge.
+    r = Repo(tmp / name)
+    branch_from(r, "pr", r.fork)
+    r.write("pr/draft.txt", "draft\n")
+    r.commit_all("draft PR under 7")
+    own = []
+    for x in "abc":
+        r.write(f"pr/{x}.txt", f"{x}\n")
+        own.append(r.commit_all(f"PR 7 commit {x}"))
+    r.git("checkout", "-q", "twin")
+    picks = []
+    for c in own:
+        r.git("cherry-pick", "-x", c)
+        picks.append(r.sha("HEAD"))
+    return r, own, picks
+
+
+def set_picked(r: Repo, head: str, picks: list[str], *extra: str) -> None:
+    r.ledger_extra = [f"main-ahead: 7 {head[:9]} picked in {','.join(p[:9] for p in picks)}", *extra]
+    r.write_ledger()
+    r.commit_all("ledger: PR 7's picks")
+
+
+def test_main_ahead_picked_complete(tmp: Path) -> None:
+    r, own, (pa, pb, pc) = picked_setup(tmp, "picked-complete")
+    head = own[-1]
+    set_picked(r, head, [pa, pb, pc])
+    expect("picked: all of the PR's own commits, in order, pass", r, True, "1 main-ahead PR heads")
+    set_picked(r, head, [pa, pc])
+    expect("picked: a commit left out between two picks fails", r, False,
+           f"{own[1][:9]} comes where {own[0][:9]} is")
+    set_picked(r, head, [pa, pb])
+    expect("picked: the head's newest commit left out fails", r, False,
+           f"the last pick is of {own[1][:9]}, but {head[:9]}'s newest commit")
+    set_picked(r, head, [pb, pa, pc])
+    expect("picked: picks out of order fail", r, False, "aren't")
+    set_picked(r, head, [pa, pa, pc])
+    expect("picked: the same commit picked twice fails", r, False, f"two picks are of the same commit {own[0][:9]}")
+    # A merge between the PR's own commits (main merged into the PR) is skipped on its first-parent line.
+    r.git("checkout", "-q", "main")
+    r.write("main/m.txt", "m\n")
+    r.commit_all("main: m")
+    r.git("checkout", "-q", "pr")
+    r.merge("main")
+    r.write("pr/d.txt", "d\n")
+    d = r.commit_all("PR 7 commit d")
+    r.git("checkout", "-q", "twin")
+    r.git("cherry-pick", "-x", d)
+    pd = r.sha("HEAD")
+    set_picked(r, d, [pa, pb, pc, pd])
+    expect("picked: a merge inside the PR is skipped on its first-parent line", r, True, "1 main-ahead PR heads")
+
+
+def test_main_ahead_picked_landed(tmp: Path) -> None:
+    # PR 7 lands on main by its own shas (main merges its head): the picked line gets the "drop the line" note.
+    r, own, picks = picked_setup(tmp, "picked-landed")
+    set_picked(r, own[-1], picks)
+    r.git("checkout", "-q", "main")
+    landed = r.merge("pr")
+    r.git("checkout", "-q", "twin")
+    r.merge("main")
+    r.ledger_main = landed
+    set_picked(r, own[-1], picks)
+    expect("picked landed: main merged the head: a note to drop the line, no problem", r, True,
+           "its picked commits are in main by patch: drop the line")
+
+
+def test_picked_sweep(tmp: Path) -> None:
+    r, own, (pa, pb, pc) = picked_setup(tmp, "picked-sweep")
+    set_picked(r, own[-1], [pa, pb, pc])
+    # A pick of another branch's commit (main lacks it) that no picked line names fails.
+    branch_from(r, "t2", r.fork)
+    r.write("t2/x.txt", "x\n")
+    x = r.commit_all("a side branch's test fix, for main")
+    r.git("checkout", "-q", "twin")
+    r.git("cherry-pick", "-x", x)
+    px = r.sha("HEAD")
+    expect("sweep: an unnamed pick of a commit main lacks fails", r, False,
+           f"{px[:9]} (a side branch's test fix, for main) is a pick of {x[:9]}")
+    set_picked(r, own[-1], [pa, pb, pc], f"picked-exempt: {px[:9]}  # a side branch's test pick, not a PR yet")
+    expect("sweep: the same pick passes with a picked-exempt line", r, True, "1 main-ahead PR heads")
+    set_picked(r, own[-1], [pa, pc], f"picked-exempt: {px[:9]}  # a side branch's test pick, not a PR yet")
+    expect("sweep: a PR pick left off its line fails", r, False,
+           f"{pb[:9]} (PR 7 commit b) is a pick of {own[1][:9]}")
+    set_picked(r, own[-1], [pa, pb, pc], f"picked-exempt: {px[:9]}  # why", f"picked-exempt: {pa[:9]}  # stale")
+    expect("sweep: a picked-exempt line on a pick a picked line names fails", r, False,
+           f"'picked-exempt: {pa[:9]}': a 'picked in' line names it")
+    set_picked(r, own[-1], [pa, pb, pc], f"picked-exempt: {px[:9]}  # why", f"picked-exempt: {r.fork[:9]}  # no pick")
+    expect("sweep: a picked-exempt line on a commit that is no pick fails", r, False,
+           f"'picked-exempt: {r.fork[:9]}' is not a `git cherry-pick -x` commit")
+    set_picked(r, own[-1], [pa, pb, pc], f"picked-exempt: {px[:9]}  # why")
+    # A pick between twin branches (its source is in the twin) and a pick that came in with a merged main-ahead head
+    # need no line.
+    branch_from(r, "w", "twin")
+    r.write("w/y.txt", "y\n")
+    y = r.commit_all("twin worker commit")
+    r.git("checkout", "-q", "twin")
+    r.git("cherry-pick", "-x", y)
+    r.merge("w")
+    branch_from(r, "pr9", r.fork)
+    r.git("cherry-pick", "-x", x)  # PR 9 carries its own pick of that commit
+    r.write("pr9/z.txt", "z\n")
+    h9 = r.commit_all("PR 9 commit")
+    r.git("checkout", "-q", "twin")
+    m9 = r.merge("pr9")
+    set_picked(r, own[-1], [pa, pb, pc], f"picked-exempt: {px[:9]}  # why", f"main-ahead: 9 {h9[:9]} merged in {m9[:9]}")
+    expect("sweep: picks between twin branches and inside a merged main-ahead head need no line", r, True,
+           "2 main-ahead PR heads")
+    # A clone without PR branches (a bundle of this tree): the picked line's head isn't there; its picks are named, so
+    # the sweep passes, and the line is a note, not a problem.
+    clone = tmp / "picked-sweep-clone"
+    subprocess.run(["git", "clone", "-q", "--no-local", "--single-branch", "--branch", "twin", str(r.root), str(clone)],
+                   check=True, capture_output=True)
+    p = subprocess.run([sys.executable, "-I", str(clone / "scripts" / "twin-sources.py"), "--check", "--no-merges"],
+                       capture_output=True, text=True)
+    out = p.stdout + p.stderr
+    good = p.returncode == 0 and f"{own[-1][:9]} isn't in this clone; its picks weren't traced" in out
+    print(f"{'ok  ' if good else 'FAIL'} sweep: a clone without the PR's branch passes, the picked line noted (exit "
+          f"{p.returncode})")
+    if not good:
+        FAILED.append("sweep clone")
+        print("     " + out.replace("\n", "\n     "))
+
+
 def test_shallow(tmp: Path) -> None:
     r = Repo(tmp / "full")
     branch_from(r, "x", "twin")
@@ -483,7 +608,8 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="twin-merges-test-") as d:
         tmp = Path(d)
         for t in (test_clean, test_overwrite, test_conflict_and_note, test_merge_only_edit, test_criss_cross,
-                  test_t1_rebase, test_main_ahead_picked, test_shallow, test_dropped_second_parent, test_main_ahead_dropped,
+                  test_t1_rebase, test_main_ahead_picked, test_main_ahead_picked_complete, test_main_ahead_picked_landed,
+                  test_picked_sweep, test_shallow, test_dropped_second_parent, test_main_ahead_dropped,
                   test_main_ahead_dropped_stale_branch, test_main_ahead_dropped_landed, test_main_ahead_dropped_rebased,
                   test_main_ahead_landed_rebased_share, test_main_ahead_dropped_cache):
             t(tmp)
