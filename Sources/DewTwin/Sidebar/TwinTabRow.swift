@@ -936,6 +936,7 @@ final class TwinTabRow: NSView {
     fillMovedSinceLayout = false
     lastProgress = progress
     lastFillShows = fillShows
+    if lastPill != pillRect, window?.firstResponder === self { noteFocusRingMaskChanged() }  // the ring follows the pill
     lastPill = pillRect
     let shown = self.shown
     let fillColor = (pressed && shown.pill.fill == .none ? shown.frameHighlight : shown.tabColor(opaque: false)).cgColor(in: appearance)
@@ -1699,7 +1700,9 @@ final class TwinTabRow: NSView {
     NSBezierPath(roundedRect: pill, xRadius: Metrics.tabRowCornerRadius, yRadius: Metrics.tabRowCornerRadius).fill()
   }
   override func keyDown(with event: NSEvent) {
-    guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.charactersIgnoringModifiers == " ",
+    // Only while keyboard navigation is on (today's pill is the tap style otherwise) and once per press, not per repeat.
+    guard FullKeyboardAccess.shared.isOn, !event.isARepeat,
+          event.modifierFlags.intersection([.command, .option, .control]).isEmpty, event.charactersIgnoringModifiers == " ",
           renameField == nil else { return super.keyDown(with: event) }
     app.clickTabRow(tab, appletOpen: appletOpen)
   }

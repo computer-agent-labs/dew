@@ -12,6 +12,8 @@ import DewCore
 /// separate Accessibility › Full Keyboard Access, which moves through accessibility elements: the row stays a button for
 /// those.
 @MainActor @Observable
+// KEEP IN STEP with today's FullKeyboardAccess in Sources/DewApp/Sidebar/Rows/SidebarRowSupport.swift: a hand copy for
+// the twin (that file imports SwiftUI); any change there comes here too.
 final class FullKeyboardAccess {
   static let shared = FullKeyboardAccess()
   private(set) var isOn: Bool
