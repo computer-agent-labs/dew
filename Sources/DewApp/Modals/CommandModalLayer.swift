@@ -80,7 +80,7 @@ struct CommandModalLayerHost: NSViewRepresentable {
     view.receivesEvents = { [weak modals, weak recentPages] in
       recentPages?.isVisible == true || (modals.map { CommandModalLayer.showsContent($0) } ?? false)
     }
-    system.modalHostingView = view
+    system.modalHostingViewInRoot = view
     return view
   }
 
@@ -114,6 +114,17 @@ struct CommandModalLayerRoot: View {
 /// Passes clicks / hover through to the window's content while no command modal shows.
 final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
   var receivesEvents: () -> Bool = { false }
+
+  /// Layout passes of the modal layer's host and their main-thread time (perf harness, E2E counters).
+  static var layouts = 0
+  static var layoutMs = 0.0
+
+  override func layout() {
+    let t0 = CACurrentMediaTime()
+    super.layout()
+    Self.layouts += 1
+    Self.layoutMs += (CACurrentMediaTime() - t0) * 1000
+  }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     receivesEvents() ? super.hitTest(point) : nil

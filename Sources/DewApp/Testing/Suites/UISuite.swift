@@ -1145,6 +1145,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Peek, the pages' questions and pop-ups drawn in their own layer (UIModalLayerHostTests.swift)
       addModalLayerHostTests(s)
 
+      // MARK: ⌘K, Lazy Search and the ⌘T card drawn in a layer beside the root (UICommandLayerTests.swift)
+      addCommandLayerTests(s)
+
       // MARK: macOS puts the one-time code bubble under the caret (UIAutofillAnchorTests.swift)
       addAutofillAnchorTests(s)
 

@@ -131,6 +131,8 @@ final class AppState {
   @ObservationIgnored private(set) var isClosed = false
   /// The window (set by `MainWindowController`).
   @ObservationIgnored weak var window: NSWindow?
+  /// The window's command modal layer beside its root (`CommandLayer`); nil with `DEW_COMMAND_LAYER_IN_ROOT=1`.
+  @ObservationIgnored weak var commandLayerView: NSView?
 
   // Window state
   var isFullScreen = false
@@ -511,6 +513,13 @@ final class AppState {
   /// comparison). Also on with `DEW_SWITCH_SYNC_SAME_TURN=1` or `DEW_SIDE_PAGE_DEBOUNCE=1`.
   static let toastsInRoot = ProcessInfo.processInfo.environment["DEW_TOASTS_IN_ROOT"] == "1" || switchSyncSameTurn
 
+  /// `DEW_COMMAND_LAYER_IN_ROOT=1` (read once): the main window's command modals (⌘K, Lazy Search, the ⌘T card) and the
+  /// inactive window's dim are drawn in the root view as before, the modals in a hosting view a representable makes
+  /// (`CommandModalLayerHost`), not in the layer the window's controller puts beside the root (`CommandLayer`) (perf
+  /// comparison). Also on with `DEW_TOASTS_IN_ROOT=1` and the switches that turn it on: the toasts' layer must stay
+  /// above this one.
+  static let commandLayerInRoot = ProcessInfo.processInfo.environment["DEW_COMMAND_LAYER_IN_ROOT"] == "1" || toastsInRoot
+
   /// `DEW_ROOT_ANIMATIONS_WHOLE=1` (read once): the shell's animations sit on the whole root view as before
   /// (`ShellAnimations`): a key-window change animates the whole root on its 0.2 s curve, not only the dim layer, the
   /// custom stoplights and the toast layer (perf comparison). Also on with `DEW_TOASTS_IN_ROOT=1` and the switches below
@@ -529,9 +538,10 @@ final class AppState {
   static let dropFramesAlways = ProcessInfo.processInfo.environment["DEW_DROP_FRAMES_ALWAYS"] == "1" || resizeWritesEveryEvent
 
   /// `DEW_PEEK_IN_ROOT=1` (read once): Peek, the pages' questions and pop-ups (`ModalLayer`) are drawn in the root view as
-  /// before, not in their own layer (`ModalLayerHost`; perf comparison). Also on
-  /// with `DEW_DROP_FRAMES_ALWAYS=1` and the switches below it.
-  static let peekInRoot = ProcessInfo.processInfo.environment["DEW_PEEK_IN_ROOT"] == "1" || dropFramesAlways
+  /// before, not in their own layer (`ModalLayerHost`; for perf comparison). Also on
+  /// with `DEW_DROP_FRAMES_ALWAYS=1` and the switches below it, and with `DEW_COMMAND_LAYER_IN_ROOT=1`: the
+  /// command layer must stay above this one.
+  static let peekInRoot = ProcessInfo.processInfo.environment["DEW_PEEK_IN_ROOT"] == "1" || dropFramesAlways || commandLayerInRoot
 
   /// A workspace switch showed its pages in its turn; hiding the pages left behind waits for the window's commit
   /// (`finishSwitchAfterCommit`). Every engine sync until then only shows.

@@ -10,6 +10,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   let app: AppState
   /// The toast stack's layer, beside the root hosting view (`ToastLayer`); nil with `DEW_TOASTS_IN_ROOT=1`.
   private var toastLayer: ToastHostingView?
+  /// The command modals' layer with the inactive window's dim, beside the root hosting view under the toasts' layer
+  /// (`CommandLayer`); nil with `DEW_COMMAND_LAYER_IN_ROOT=1`.
+  private var commandLayer: CommandLayerHostingView?
   /// The active window's frame and full screen: where the next launch's first window opens (the other windows are in
   /// `BrowserWindows.savedWindowsKey`).
   static let frameKey = "mainWindowFrame"
@@ -80,6 +83,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.delegate = self
     app.window = window
     toastLayer = ToastLayer.install(above: hosting, app: app)
+    // Right above the root, so under the toasts' layer (it went in right above the root first).
+    commandLayer = CommandLayer.install(above: hosting, app: app)
     restoreFrame(frame ?? app.defaults.string(forKey: Self.frameKey).map(NSRectFromString))
     followSignInGate()
   }
@@ -207,10 +212,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// sidebar row, on sign-out) loses its graph when SwiftUI's update drops the branch it's in, but stays in the window,
   /// and hears, until the root's next layout takes it out; the write then crashes (EXC_BAD_ACCESS in
   /// `AG::Graph::value_set_internal`). So that layout first. Setting the flag earlier doesn't help: the update may have
-  /// run before `followSignInGate`'s task.
+  /// run before `followSignInGate`'s task. The command layer beside the root too: its modals' backdrop has a hosting view
+  /// of its own (`ModalBackdropNSView`), dropped on sign-out with them.
   private func setMovableByBackground(_ movable: Bool) {
     guard let window else { return }
     window.contentView?.layoutSubtreeIfNeeded()
+    commandLayer?.layoutSubtreeIfNeeded()
     window.isMovableByWindowBackground = movable
   }
 
@@ -265,7 +272,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   func windowDidResize(_ notification: Notification) {
     guard let window else { return }
-    if let toastLayer, let content = window.contentView { toastLayer.frame = content.frame }
+    if let content = window.contentView {
+      toastLayer?.frame = content.frame
+      commandLayer?.frame = content.frame
+    }
     app.windowWidth = window.frame.width
     // Not the sign-in card's frame (940 pt): it isn't a small window the person chose. Taken for one, it hid the sidebar
     // and saved it hidden, so the window the person signed in to had no sidebar.
@@ -317,6 +327,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // Its views hold the window's state, as the content view's do (`AccountSwitch`).
     toastLayer?.removeFromSuperview()
     toastLayer = nil
+    commandLayer?.removeFromSuperview()
+    commandLayer = nil
     if app.isActiveWindow { app.extensions?.mainWindowWillClose() }
     app.services.windows.windowWillClose(app)
   }
