@@ -292,6 +292,7 @@ final class TwinToasts: NSView {
     for id in removed {
       guard let card = cards[id] else { continue }
       cards[id] = nil
+      card.leave()
       let gone = card.frame.offsetBy(dx: 0, dy: clipFrame.height - card.frame.minY)
       TwinLayerMotion.set(card, frame: gone, animation: motion)
       TwinLayerMotion.set(card.layer!, "opacity", to: 0, animation: motion)
@@ -608,6 +609,20 @@ final class TwinToasts: NSView {
     private let keysFrame = NSView()
     /// Its depth scale, from its top edge (the stack's resting shadow follows it).
     private(set) var scale: CGFloat = 1
+    /// Sliding out after its toast went (`leave`): it takes no clicks and carries no E2E or anchor id.
+    private var leaving = false
+
+    /// Its toast went: it slides out (the stack's removal) as a view SwiftUI is removing, which takes no hits, and its ids
+    /// go at once, as the leaving card is no target. Kept, its `toast.action` was found before the stack had laid out the
+    /// next toast (the toast-layer test right after the Undo test, 0.5 ms after the page went: "the layer knows where its
+    /// card is" failed, and the hover went to the leaving pill's place below the stack, so the stack never paused and the
+    /// Undo toast ran out before the click).
+    func leave() {
+      leaving = true
+      for view in [self, dismiss, keysFrame, primary, secondary] as [NSView] { E2EViewFramesTwin.untag(view) }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
 
     init(app: AppState) {
       self.app = app
