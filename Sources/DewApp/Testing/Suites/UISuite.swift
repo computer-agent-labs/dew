@@ -521,8 +521,10 @@ final class UISuites: E2ESuiteProvider {
         try await ctx.waitUntil("the extension's window shows as a card", timeout: 15) { d.e2ePresentedPopupTabID() != nil }
         let ext = try ctx.unwrap(d.e2eBrowser(tabID: d.e2ePresentedPopupTabID()!), "extension window browser")
         try await ctx.waitUntil("hosted in the main window", timeout: 5) { ext.view.window === w }
-        ctx.expect(ext.state.url?.query?.contains("chrome-windows-create") == true, "it's the extension's window",
-                   ext.state.url?.absoluteString ?? "nil")
+        // Its address can come a moment after its card is hosted (CEF 158 reported it once only later: nil here).
+        try await ctx.waitUntil("it's the extension's window", timeout: 5) {
+          ext.state.url?.query?.contains("chrome-windows-create") == true
+        }
         ctx.expectEqual(ctx.order(d, ws), tabsBefore, "not a page in the sidebar")
         let asked = try ctx.unwrap(app.runtime.popupContentSize(of: ext), "the size the window asked for")
         ctx.expectEqual(asked.width, 400, "Chrome lays it out 400 wide")
