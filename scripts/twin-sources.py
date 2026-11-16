@@ -493,6 +493,12 @@ class Ledger:
                                   f"(patch equivalence or the PR's landed commit)")
         for n, pr, head, picks in self.main_ahead_picked:
             where = f"ledger line {n}: 'main-ahead: {pr} {head[:9]} picked in ...'"
+            if not self._exists(head):
+                # A clone that has the picks but not the PR's branch (a bundle of this tree): the picks can't
+                # be traced to the head here; a full checkout, which has it, checks them before every push.
+                self.problems = [p for p in self.problems if p != f"ledger line {n}: no commit {head}"]
+                self.notes.append(f"{where}: {head[:9]} isn't in this clone; its picks weren't traced")
+                continue
             sources = []
             for pick in picks:
                 parents = git("rev-list", "--parents", "-n", "1", pick, check=False).split()[1:]
