@@ -1,11 +1,13 @@
 #if DEW_MAX_GLASS
 import CoreGraphics
+import CoreImage
 import XCTest
 @testable import DewCore
 
 /// The wallpaper glass's picture bookkeeping (`MaxGlassPictureBook`, `MaxGlassWallpaper`): one glaze per picture at a
 /// time, a result no window wants any more is dropped, the pair a window shows is never evicted and the rest go least
-/// recently used first; and the glaze itself runs off the main thread. Runs with `make test GLASS=max`.
+/// recently used first; the glaze itself runs off the main thread, and the glaze queue holds one renderer only while
+/// it has batches (`MaxGlassRenderers`). Runs with `make test GLASS=max`.
 final class MaxGlassPictureBookTests: XCTestCase {
   /// Keys are names; a key's other key look is the name with a `'` (and back); its family (screen and desktop) is the
   /// part before a `/` (`pic/dark` and `pic/light'` are one family), or the name without its `'`.
@@ -172,8 +174,8 @@ final class MaxGlassPictureBookTests: XCTestCase {
     XCTAssertTrue(b.kept.contains("c"))
   }
 
-  /// The glaze runs on background threads at once (the reused per-colour-space context is shared) and gives the
-  /// picture back at its size.
+  /// The glaze runs on background threads at once, all sharing one renderer (as the queue's batches share
+  /// `MaxGlassWallpaper.renderers`'), and gives the picture back at its size.
   func testGlazeOffTheMainThreadInParallel() throws {
     let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
     let ctx = try XCTUnwrap(CGContext(data: nil, width: 64, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: space,
@@ -183,10 +185,11 @@ final class MaxGlassPictureBookTests: XCTestCase {
     let image = try XCTUnwrap(ctx.makeImage())
     let sizes = Sizes()
     let done = expectation(description: "glazed")
-    let input = UncheckedImage(image: image, space: space)
+    let input = UncheckedImage(image: image, space: space, renderer: MaxGlassWallpaper.makeContext(for: space))
     DispatchQueue.global(qos: .userInitiated).async {
       DispatchQueue.concurrentPerform(iterations: 8) { i in
-        let made = MaxGlassWallpaper.glaze(input.image, dark: i % 2 == 0, key: i % 4 < 2, space: input.space)
+        let made = MaxGlassWallpaper.glaze(input.image, dark: i % 2 == 0, key: i % 4 < 2, space: input.space,
+                                           context: input.renderer)
         sizes.add((Thread.isMainThread ? "main " : "") + (made.map { "\($0.width)×\($0.height)" } ?? "nil"))
       }
       done.fulfill()
@@ -195,7 +198,130 @@ final class MaxGlassPictureBookTests: XCTestCase {
     XCTAssertEqual(sizes.all, Array(repeating: "64×40", count: 8))
   }
 
-  private struct UncheckedImage: @unchecked Sendable { let image: CGImage; let space: CGColorSpace }
+  /// A picture outlives its renderer: glazed by one cleared and released at once (as the last pending batch does), it
+  /// has the bytes a renderer still held gives.
+  func testAPictureOutlivesItsRenderer() throws {
+    let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+    let ctx = try XCTUnwrap(CGContext(data: nil, width: 64, height: 40, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    for x in 0..<8 {
+      ctx.setFillColor(CGColor(red: CGFloat(x) / 7, green: 0.3, blue: 1 - CGFloat(x) / 7, alpha: 1))
+      ctx.fill(CGRect(x: x * 8, y: 0, width: 8, height: 40))
+    }
+    let image = try XCTUnwrap(ctx.makeImage())
+    let live = MaxGlassWallpaper.makeContext(for: space)
+    for dark in [true, false] {
+      for key in [true, false] {
+        var released: CGImage?
+        weak var gone: CIContext?
+        autoreleasepool {
+          let renderer = MaxGlassWallpaper.makeContext(for: space)
+          gone = renderer
+          released = MaxGlassWallpaper.glaze(image, dark: dark, key: key, space: space, context: renderer)
+          renderer.clearCaches()
+        }
+        XCTAssertNil(gone, "the renderer is released")
+        let kept = try XCTUnwrap(MaxGlassWallpaper.glaze(image, dark: dark, key: key, space: space, context: live))
+        XCTAssertEqual(try bytes(XCTUnwrap(released)), try bytes(kept), "dark \(dark) key \(key)")
+      }
+    }
+  }
+
+  private func bytes(_ image: CGImage) throws -> [UInt8] {
+    var data = [UInt8](repeating: 0, count: image.width * image.height * 4)
+    let ctx = try XCTUnwrap(CGContext(data: &data, width: image.width, height: image.height, bitsPerComponent: 8,
+                                      bytesPerRow: image.width * 4, space: XCTUnwrap(image.colorSpace),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    return data
+  }
+
+  // MARK: The queue's renderer (`MaxGlassRenderers`)
+
+  private final class Fake {
+    let space: CGColorSpace
+    init(_ space: CGColorSpace) { self.space = space }
+  }
+
+  private final class Made: @unchecked Sendable {
+    private let lock = NSLock()
+    private var made: [CGColorSpace] = [], released: [CGColorSpace] = []
+    func make(_ space: CGColorSpace) -> Fake { lock.lock(); made.append(space); lock.unlock(); return Fake(space) }
+    func release(_ fake: Fake) { lock.lock(); released.append(fake.space); lock.unlock() }
+    /// Renderers set up, then released.
+    var counts: [Int] { lock.lock(); defer { lock.unlock() }; return [made.count, released.count] }
+  }
+
+  private func renderers() -> (MaxGlassRenderers<Fake>, Made) {
+    let made = Made()
+    return (MaxGlassRenderers(make: { made.make($0) }, release: { made.release($0) }), made)
+  }
+
+  private let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+  private let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
+
+  /// Batches queued together (a Light/Dark flip, a Space change: several in one main-thread turn) share one renderer,
+  /// released when the last one is done; the setup time goes to the batch that set it up.
+  func testQueuedBatchesShareOneRendererReleasedWhenIdle() {
+    let (r, made) = renderers()
+    for _ in 0..<4 { r.enqueue() }
+    XCTAssertEqual(r.count, 4)
+    var seen: [ObjectIdentifier] = [], setups: [Double] = []
+    for i in 0..<4 {
+      r.batch(space: sRGB, needed: true) { renderer, setup in
+        seen.append(ObjectIdentifier(renderer!))
+        setups.append(setup)
+      }
+      XCTAssertEqual(r.count, 3 - i)
+      XCTAssertEqual(r.holds, i < 3, "held while batches are pending, released after the last")
+    }
+    XCTAssertEqual(Set(seen).count, 1)
+    XCTAssertTrue(setups[0] >= 0 && setups.dropFirst().allSatisfy { $0 == 0 }, "\(setups)")
+    XCTAssertEqual(made.counts, [1, 1])
+    // Idle, then a new batch: a fresh renderer, released again.
+    r.enqueue()
+    r.batch(space: sRGB, needed: true) { renderer, _ in XCTAssertNotNil(renderer) }
+    XCTAssertEqual(made.counts, [2, 2])
+    XCTAssertFalse(r.holds)
+  }
+
+  /// A batch queued while another runs (a flip and its flip-back) keeps the renderer for it.
+  func testABatchQueuedMeanwhileKeepsTheRenderer() {
+    let (r, made) = renderers()
+    r.enqueue()
+    r.batch(space: sRGB, needed: true) { _, _ in r.enqueue() }
+    XCTAssertTrue(r.holds)
+    r.batch(space: sRGB, needed: true) { _, setup in XCTAssertEqual(setup, 0) }
+    XCTAssertEqual(made.counts, [1, 1])
+    XCTAssertFalse(r.holds)
+    XCTAssertEqual(r.count, 0)
+  }
+
+  /// A batch in another colour space (another screen) releases the held renderer and sets one up for its space.
+  func testAnotherColourSpaceSetsUpAnotherRenderer() {
+    let (r, made) = renderers()
+    for _ in 0..<3 { r.enqueue() }
+    var spaces: [CGColorSpace] = []
+    for space in [sRGB, p3, p3] { r.batch(space: space, needed: true) { renderer, _ in spaces.append(renderer!.space) } }
+    XCTAssertEqual(spaces.map { $0 === p3 }, [false, true, true])
+    XCTAssertEqual(made.counts, [2, 2])
+  }
+
+  /// A desktop that couldn't be read (`needed` false) sets up no renderer, but its batch still counts down: its keys
+  /// still land as failed, for the retry.
+  func testAnUnreadableDesktopSetsUpNoRenderer() {
+    let (r, made) = renderers()
+    r.enqueue(); r.enqueue()
+    var ran = 0
+    r.batch(space: sRGB, needed: false) { renderer, setup in XCTAssertNil(renderer); XCTAssertEqual(setup, 0); ran += 1 }
+    XCTAssertEqual(made.counts, [0, 0])
+    r.batch(space: sRGB, needed: false) { _, _ in ran += 1 }
+    XCTAssertEqual(ran, 2)
+    XCTAssertEqual(r.count, 0)
+    XCTAssertEqual(made.counts, [0, 0])
+  }
+
+  private struct UncheckedImage: @unchecked Sendable { let image: CGImage; let space: CGColorSpace; let renderer: CIContext }
 
   private final class Sizes: @unchecked Sendable {
     private let lock = NSLock()

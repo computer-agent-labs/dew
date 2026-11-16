@@ -484,29 +484,31 @@ public enum MaxGlassWallpaper {
   /// queue; each lands on the main thread as soon as it's made.
   private static func glaze(_ keys: [Key], from canvas: Canvas, source: MaxGlassDesktop.Source, keepLaid: Bool) {
     let failed = "unreadable file: \(source)"
+    // Counted here, on the main thread, before the batch is queued: a batch finishing meanwhile keeps the renderer.
+    renderers.enqueue()
     queue.async {
-      // These pictures are finished in this batch. Drain temporary render objects and the context together;
-      // keeping the CGImages does not need a persistent Core Image renderer or its idle caches.
+      // The pictures are finished here: what Core Image left to autorelease drains with the batch, and with the last
+      // pending batch the renderer too (`renderers`). The CGImages don't need it.
       autoreleasepool {
-        var context: CIContext?
-        defer { context?.clearCaches() }
         let start = DispatchTime.now()
         let laid = laidOut(keys[0].base, canvas, keep: keepLaid)
         let layOutMs = milliseconds(since: start)
-        for key in keys {
-          let began = DispatchTime.now()
-          // Keep renderer setup after source decoding, as before, and include it in the first glaze's timing.
-          if context == nil { context = makeContext(for: canvas.space) }
-          let made = laid.flatMap {
-            glaze($0, dark: key.dark, key: key.key, colour: key.colour, space: canvas.space, context: context)
-          }
-          let timing = Timing(layOut: key == keys[0] ? layOutMs : 0, glaze: milliseconds(since: began),
-                              onMain: Thread.isMainThread)
-          // Into the mailbox first: a first show blocked on the main thread takes it from there (`awaitGlaze`).
-          mailbox.put(key, made.map(Entry.picture) ?? .failed(failed), timing)
-          DispatchQueue.main.async {
-            MainActor.assumeIsolated {
-              if case let (entry, timing)? = mailbox.take(key) { landed(key, entry, timing) }   // else a first show took it
+        // Set up after decoding (a renderer set up first raised the startup peak), and only with a desktop to glaze.
+        renderers.batch(space: canvas.space, needed: laid != nil) { context, setupMs in
+          for key in keys {
+            let began = DispatchTime.now()
+            let made = laid.flatMap { laid in
+              context.flatMap { glaze(laid, dark: key.dark, key: key.key, colour: key.colour, space: canvas.space, context: $0) }
+            }
+            let first = key == keys[0]
+            let timing = Timing(layOut: first ? layOutMs : 0, setup: first ? setupMs : 0, glaze: milliseconds(since: began),
+                                onMain: Thread.isMainThread)
+            // Into the mailbox first: a first show blocked on the main thread takes it from there (`awaitGlaze`).
+            mailbox.put(key, made.map(Entry.picture) ?? .failed(failed), timing)
+            DispatchQueue.main.async {
+              MainActor.assumeIsolated {
+                if case let (entry, timing)? = mailbox.take(key) { landed(key, entry, timing) }   // else a first show took it
+              }
             }
           }
         }
@@ -514,7 +516,13 @@ public enum MaxGlassWallpaper {
     }
   }
 
-  private struct Timing: Sendable { let layOut: Double; let glaze: Double; let onMain: Bool }
+  /// The glaze queue's renderer: one while batches are queued (a Space change or a Light/Dark flip queues several in
+  /// one turn), cleared and released when the last one is done. Kept, Core Image's shader archives hold ~153 MiB.
+  nonisolated private static let renderers = MaxGlassRenderers(make: { makeContext(for: $0) },
+                                                                    release: { $0.clearCaches() })
+
+  /// `setup`: the renderer set up for this batch (0 when one still set up served it).
+  private struct Timing: Sendable { let layOut: Double; let setup: Double; let glaze: Double; let onMain: Bool }
 
   /// Glazes made, between the background queue and the main thread: handed over by the main queue, or taken at once by a
   /// first show waiting on the main thread.
@@ -571,8 +579,9 @@ public enum MaxGlassWallpaper {
     case let .failed(why): made = "failed (\(why))"
     }
     let wait = waited.map { String(format: ", first show waited %.1f ms", $0) } ?? ""
-    MaxGlass.log(String(format: "glaze %@ %@ %.1f ms (lay out %.1f, glaze %.1f) %@ the main thread%@%@", "\(key)", made,
-                        timing.layOut + timing.glaze, timing.layOut, timing.glaze, timing.onMain ? "ON" : "off", wait,
+    MaxGlass.log(String(format: "glaze %@ %@ %.1f ms (lay out %.1f, setup %.1f, glaze %.1f) %@ the main thread%@%@", "\(key)",
+                        made, timing.layOut + timing.setup + timing.glaze, timing.layOut, timing.setup, timing.glaze,
+                        timing.onMain ? "ON" : "off", wait,
                         kept ? "" : dropped))
     guard kept else { return }
     if waited == nil {
@@ -702,9 +711,10 @@ public enum MaxGlassWallpaper {
     return ctx.makeImage()
   }
 
-  /// A renderer for one glaze batch, released once its finished pictures have reached the mailbox.
-  /// Half-float steps stay pinned: c3's cubes store 3 values to 1 (`MaxGlassSpatial.cubeSpan`).
-  nonisolated private static func makeContext(for space: CGColorSpace) -> CIContext {
+  /// A Core Image renderer for `space`. Costly: setting one up loads Core Image's Metal shader archives (~153 MiB, some
+  /// ms), held until it's released; the app keeps one only while glazes are queued (`renderers`). Half-float steps stay
+  /// pinned: c3's cubes store 3 values to 1 (`MaxGlassSpatial.cubeSpan`).
+  nonisolated static func makeContext(for space: CGColorSpace) -> CIContext {
     CIContext(options: [.workingColorSpace: space, .outputColorSpace: space, .cacheIntermediates: false,
                         .workingFormat: CIFormat.RGBAh])
   }
@@ -712,11 +722,11 @@ public enum MaxGlassWallpaper {
   /// Our glass's blur and colour, once, with Core Image, in the screen's own (gamma-encoded) colour space, where the
   /// fit was made: the gaussian, then `MaxGlassColour`'s mapping as a colour cube (in colour set `c3` with the key
   /// look, `MaxGlassSpatial`'s two blurs and their cubes instead). Any thread; never called on the
-  /// main one by the app (the colour rig calls it directly). `context`: the batch renderer for `space` (tests may pass another).
+  /// main one by the app (the colour rig calls it directly). `context`: a renderer for `space` (`makeContext`; the app's
+  /// is `renderers`'), safe to share between threads; the picture made doesn't need it afterwards.
   nonisolated static func glaze(_ image: CGImage, dark: Bool, key: Bool,
                                 colour set: MaxGlassColour.Constants = MaxGlassColour.constants,
-                                space: CGColorSpace, context: CIContext? = nil) -> CGImage? {
-    let context = context ?? makeContext(for: space)
+                                space: CGColorSpace, context: CIContext) -> CGImage? {
     let input = CIImage(cgImage: image)
     if let spatial = MaxGlassSpatial.picture(dark: dark, key: key, set) {
       // c3: both blurs and their cubes, once, here.
@@ -731,6 +741,53 @@ public enum MaxGlassWallpaper {
       "inputColorSpace": space,
     ]).cropped(to: input.extent)
     return context.createCGImage(coloured, from: input.extent, format: .RGBA8, colorSpace: space)
+  }
+}
+
+/// The renderer a queue of batches shares (`MaxGlassWallpaper.renderers`; tests): `enqueue` counts a batch before it's
+/// queued, `batch` runs it with the renderer for its colour space, set up on first need or when the space changes, and
+/// once no batch is left pending clears and releases it, so none is held idle. A batch with nothing to render
+/// (`needed` false: the desktop couldn't be read) sets none up. Batches run one at a time (one serial queue).
+final class MaxGlassRenderers<Renderer: AnyObject>: @unchecked Sendable {
+  private let make: @Sendable (CGColorSpace) -> Renderer
+  private let release: @Sendable (Renderer) -> Void
+  private let lock = NSLock()
+  private var pending = 0
+  /// Touched by `batch` only, one at a time.
+  private var current: (space: CGColorSpace, renderer: Renderer)?
+
+  init(make: @escaping @Sendable (CGColorSpace) -> Renderer, release: @escaping @Sendable (Renderer) -> Void) {
+    self.make = make
+    self.release = release
+  }
+
+  /// Batches counted and not finished.
+  var count: Int { lock.lock(); defer { lock.unlock() }; return pending }
+  /// Whether a renderer is held now.
+  var holds: Bool { current != nil }
+
+  func enqueue() { lock.lock(); pending += 1; lock.unlock() }
+
+  /// Runs one counted batch: `work` gets the renderer (nil when not `needed`) and the ms spent setting it up (0 when
+  /// one already set up served).
+  func batch(space: CGColorSpace, needed: Bool, _ work: (Renderer?, Double) -> Void) {
+    defer { finish() }
+    guard needed else { work(nil, 0); return }
+    if let held = current, CFEqual(held.space, space) { work(held.renderer, 0); return }
+    if let old = current { current = nil; release(old.renderer) }
+    let start = DispatchTime.now()
+    let renderer = make(space)
+    current = (space, renderer)
+    work(renderer, Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e6)
+  }
+
+  private func finish() {
+    lock.lock()
+    pending -= 1
+    let idle = pending <= 0
+    if idle { pending = 0 }
+    lock.unlock()
+    if idle, let held = current { current = nil; release(held.renderer) }
   }
 }
 
