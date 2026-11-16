@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // Corner clipping, the content-card overlay, shadows and elevation.
@@ -42,6 +43,18 @@ public extension View {
     overlay { MaxGlassRimOverlay(shape) }
     #else
     self
+    #endif
+  }
+}
+
+public extension NSWindow {
+  /// `addChildWindow`, then, in the max glass twin, tells the child's glass at once that it has an owner
+  /// (`MaxGlassKeyLook.ownerDidChange`), so its first frame already has its owner's key look. Today's app: just
+  /// `addChildWindow`.
+  func addChildPanel(_ child: NSWindow, ordered place: NSWindow.OrderingMode) {
+    addChildWindow(child, ordered: place)
+    #if DEW_MAX_GLASS
+    NotificationCenter.default.post(name: MaxGlassKeyLook.ownerDidChange, object: child)
     #endif
   }
 }

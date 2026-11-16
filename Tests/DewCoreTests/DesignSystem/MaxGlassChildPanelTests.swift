@@ -48,7 +48,8 @@ final class MaxGlassChildPanelTests: XCTestCase {
     // A cycle ends instead of hanging.
     let a = Node(), b = Node(a)
     a.parent = b
-    _ = MaxGlassKeyLook.owner(of: a) { $0.parent }
+    let end = MaxGlassKeyLook.owner(of: a) { $0.parent }
+    XCTAssertTrue(end === a || end === b)
   }
 
   func testARealChildPanelsOwnerIsItsParentWindow() {
@@ -56,6 +57,40 @@ final class MaxGlassChildPanelTests: XCTestCase {
     defer { parent.removeChildWindow(panel) }
     XCTAssertTrue(MaxGlassKeyLook.owner(of: panel) === parent)
     XCTAssertTrue(MaxGlassKeyLook.owner(of: parent) === parent)
+  }
+
+  /// The glass in a panel picks its owner up the moment the panel is added (`addChildPanel` posts
+  /// `MaxGlassKeyLook.ownerDidChange`; no waiting for the occlusion change), watches it by token, and drops it when the
+  /// panel leaves its parent or the glass leaves the panel.
+  func testTheGlassFollowsItsOwnerFromTheMomentItIsAdded() throws {
+    let (parent, panel) = makeParentAndPanel(added: false)
+    let glass = MaxGlassView(frame: NSRect(x: 0, y: 0, width: 120, height: 40))
+    try XCTUnwrap(panel.contentView).addSubview(glass)
+    XCTAssertNil(glass.watchedOwner)                       // no parent yet: the panel is its own owner
+    XCTAssertEqual(glass.ownerObservers.tokens.count, 0)
+
+    parent.addChildPanel(panel, ordered: .above)
+    XCTAssertTrue(glass.watchedOwner === parent)          // at once, before any occlusion change
+    XCTAssertEqual(glass.ownerObservers.tokens.count, MaxGlassKeyLook.windowNotifications.count)
+    XCTAssertEqual(glass.keyLook, MaxGlassKeyLook.of(panel))
+    // The owner turning key or non-key reaches the glass (its look is the owner's again, not the panel's).
+    NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: parent)
+    XCTAssertEqual(glass.keyLook, MaxGlassKeyLook.isKey(windowIsKey: panel.isKeyWindow, ownerIsKey: parent.isKeyWindow,
+                                                        ownerIsMain: parent.isMainWindow, appActive: NSApp.isActive))
+
+    // Out of the parent: the owner's observers go.
+    parent.removeChildWindow(panel)
+    NotificationCenter.default.post(name: MaxGlassKeyLook.ownerDidChange, object: panel)
+    XCTAssertNil(glass.watchedOwner)
+    XCTAssertEqual(glass.ownerObservers.tokens.count, 0)
+
+    // Back in, then the glass leaves the panel: dropped too, and the old owner no longer reaches it.
+    parent.addChildPanel(panel, ordered: .above)
+    XCTAssertTrue(glass.watchedOwner === parent)
+    glass.removeFromSuperview()
+    XCTAssertNil(glass.watchedOwner)
+    XCTAssertEqual(glass.ownerObservers.tokens.count, 0)
+    parent.removeChildWindow(panel)
   }
 
   // MARK: Rim
@@ -68,37 +103,45 @@ final class MaxGlassChildPanelTests: XCTestCase {
   }
 
   func testTheRimsColourPerAppearance() {
-    XCTAssertEqual(MaxGlassRim.width, 0.5)   // one device pixel at 2×
+    // The stroke's inner half (all that shows) is one device pixel: 1 pt at 1×, 0.5 pt at 2× (Apple's at 2×).
+    XCTAssertEqual(MaxGlassRim.lineWidth(displayScale: 1), 2)
+    XCTAssertEqual(MaxGlassRim.lineWidth(displayScale: 2), 1)
+    XCTAssertEqual(MaxGlassRim.lineWidth(displayScale: 3), 2.0 / 3, accuracy: 1e-9)
     XCTAssertEqual(MaxGlassRim.colour(dark: false).white, 0)
     XCTAssertEqual(MaxGlassRim.colour(dark: false).alpha, 0.25)
     XCTAssertEqual(MaxGlassRim.colour(dark: true).white, 1)
     XCTAssertEqual(MaxGlassRim.colour(dark: true).alpha, 0.14)
   }
 
-  /// The overlay at 2×: one device pixel on the shape's edge, the line's colour, nothing inside or outside it.
+  /// The overlay at 1× and 2×: one device pixel on the shape's edge at full strength, the line's colour, nothing inside
+  /// or outside it.
   func testTheRimIsOneDevicePixelOnTheEdge() throws {
     try XCTSkipUnless(MaxGlassRim.drawn(mode: MaxGlass.mode, backdrop: MaxGlassBackdrop.shared.backdrop), "not our own glass here")
-    for dark in [false, true] {
-      let view = MaxGlassRimOverlay(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .frame(width: 40, height: 20)
-        .environment(\.colorScheme, dark ? .dark : .light)
-      let renderer = ImageRenderer(content: view)
-      renderer.scale = 2
-      let image = try XCTUnwrap(renderer.cgImage)
-      let px = try pixels(image)
-      let (white, alpha) = MaxGlassRim.colour(dark: dark)
-      let edge = px(0, 20)            // left edge, halfway down
-      XCTAssertEqual(Double(edge.a) / 255, Double(alpha), accuracy: 0.03, "dark \(dark)")
-      XCTAssertEqual(Double(edge.r) / max(1, Double(edge.a)), Double(white), accuracy: 0.05, "dark \(dark)")   // premultiplied
-      XCTAssertEqual(px(1, 20).a, 0, "dark \(dark)")    // the next pixel in: clear
-      XCTAssertEqual(px(40, 20).a, 0, "dark \(dark)")   // the middle: clear
-      XCTAssertEqual(Double(px(40, 0).a) / 255, Double(alpha), accuracy: 0.03, "dark \(dark)")   // top edge
+    for scale in [1, 2] {
+      for dark in [false, true] {
+        let view = MaxGlassRimOverlay(RoundedRectangle(cornerRadius: 6, style: .continuous))
+          .frame(width: 40, height: 20)
+          .environment(\.colorScheme, dark ? .dark : .light)
+          .environment(\.displayScale, CGFloat(scale))
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = CGFloat(scale)
+        let image = try XCTUnwrap(renderer.cgImage)
+        let px = try pixels(image)
+        let (white, alpha) = MaxGlassRim.colour(dark: dark)
+        let label = "\(scale)× dark \(dark)"
+        let edge = px(0, 10 * scale)    // left edge, halfway down
+        XCTAssertEqual(Double(edge.a) / 255, Double(alpha), accuracy: 0.03, label)
+        XCTAssertEqual(Double(edge.r) / max(1, Double(edge.a)), Double(white), accuracy: 0.05, label)   // premultiplied
+        XCTAssertEqual(px(1, 10 * scale).a, 0, label)             // the next pixel in: clear
+        XCTAssertEqual(px(20 * scale, 10 * scale).a, 0, label)    // the middle: clear
+        XCTAssertEqual(Double(px(20 * scale, 0).a) / 255, Double(alpha), accuracy: 0.03, label)   // top edge
+      }
     }
   }
 
   // MARK: Helpers
 
-  private func makeParentAndPanel() -> (NSWindow, NSPanel) {
+  private func makeParentAndPanel(added: Bool = true) -> (NSWindow, NSPanel) {
     _ = NSApplication.shared   // the glass reads NSApp.isActive; the test bundle has no host app
     let parent = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered,
                           defer: true)
@@ -106,7 +149,7 @@ final class MaxGlassChildPanelTests: XCTestCase {
     let panel = NSPanel(contentRect: NSRect(x: 20, y: 20, width: 120, height: 40), styleMask: [.borderless, .nonactivatingPanel],
                         backing: .buffered, defer: true)
     panel.isReleasedWhenClosed = false
-    parent.addChildWindow(panel, ordered: .above)
+    if added { parent.addChildWindow(panel, ordered: .above) }
     return (parent, panel)
   }
 

@@ -8,6 +8,7 @@ import SwiftUI
 struct MaxGlassBackground<S: Shape>: View {
   let shape: S
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.displayScale) private var displayScale
   /// Read so a window turning opaque or see-through (`MaxGlassWallpaperView`) re-checks the backdrop's sampling.
   @Environment(\.maxGlassWallpaperWindow) private var wallpaperWindow
   @Environment(\.maxGlassParked) private var parked
@@ -22,19 +23,20 @@ struct MaxGlassBackground<S: Shape>: View {
 
 /// Apple's thin edge line on a small glass (`MaxGlassRim`: the tooltips, a page's hover card, a folder peek), over the
 /// glass's fill so the fill can't wash it out (under the 65 % / 85 % fill a line on the glass's own layer showed at a
-/// third of its strength in light and next to none in dark). The inner half of a 1 pt
-/// stroke, so one device pixel on the shape's edge; static, drawn once. None over Apple's glass (⌃⌥⌘G), which draws its
+/// third of its strength in light and next to none in dark). The inner half of a stroke
+/// two device pixels wide, so one device pixel on the shape's edge at any scale; static, drawn once. None over Apple's glass (⌃⌥⌘G), which draws its
 /// own, nor in the other arms.
 public struct MaxGlassRimOverlay<S: Shape>: View {
   let shape: S
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.displayScale) private var displayScale
 
   public init(_ shape: S) { self.shape = shape }
 
   public var body: some View {
     if MaxGlassRim.drawn(mode: MaxGlass.mode, backdrop: MaxGlassBackdrop.shared.backdrop) {
       let (white, alpha) = MaxGlassRim.colour(dark: colorScheme == .dark)
-      shape.stroke(Color(white: white, opacity: alpha), lineWidth: 2 * MaxGlassRim.width)
+      shape.stroke(Color(white: white, opacity: alpha), lineWidth: MaxGlassRim.lineWidth(displayScale: displayScale))
         .clipShape(shape)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -113,7 +115,7 @@ private struct MaxGlassRepresentable: NSViewRepresentable {
 /// owner window): the filter chain is set again then, and only then (no per-frame cost). Apple's thin edge line on the
 /// small glass is drawn over the fill, by the surface (`MaxGlassRimOverlay`), not here.
 final class MaxGlassView: NSView {
-  /// SwiftUI hands the outline over on every update (each frame of a sidebar slide, for every tile): lay out again only
+  /// The outline may be handed over on every update (each frame of a sidebar slide, for every tile): lay out again only
   /// when the cut really changed, so a glass that just moves costs no layer work.
   var outline: MaxGlassOutline = .rect(radius: 0, continuous: false) {
     didSet { if !outline.sameCut(as: oldValue) { cutChanged = true; needsLayout = true } }
@@ -122,9 +124,11 @@ final class MaxGlassView: NSView {
   private var laidOutSize: CGSize?
   var dark = false { didSet { if dark != oldValue { applyRecipe() } } }
   /// The window's key look (`MaxGlassKeyLook`).
-  private var keyLook = true { didSet { if keyLook != oldValue { applyRecipe() } } }
+  private(set) var keyLook = true { didSet { if keyLook != oldValue { applyRecipe() } } }
   /// A child panel's top-level window, watched for its key and main changes (nil in a main window: its own are watched).
-  private weak var watchedOwner: NSWindow?
+  private(set) weak var watchedOwner: NSWindow?
+  /// The owner's observers, by token: removed when the owner changes, the view leaves its window, or the view goes.
+  let ownerObservers = MaxGlassObservers()
   /// Parked off the window (`maxGlassParked`): the backdrop goes off half a second later, once any slide out has surely
   /// ended, and back on at once when it's unparked (the same update that starts the slide in).
   var parked = false {
@@ -199,15 +203,15 @@ final class MaxGlassView: NSView {
     let top: NSWindow? = window.map { MaxGlassKeyLook.owner(of: $0) }
     let owner: NSWindow? = top === window ? nil : top
     guard owner !== watchedOwner else { return }
-    if let old = watchedOwner {
-      for name in MaxGlassKeyLook.windowNotifications { NotificationCenter.default.removeObserver(self, name: name, object: old) }
-    }
     watchedOwner = owner
-    if let owner {
-      for name in MaxGlassKeyLook.windowNotifications {
-        NotificationCenter.default.addObserver(self, selector: #selector(keyStateChanged), name: name, object: owner)
+    // By token, so the window's own observers (the same names, `object:` the window) are never touched.
+    ownerObservers.replace(with: owner.map { owner in
+      MaxGlassKeyLook.windowNotifications.map { name in
+        NotificationCenter.default.addObserver(forName: name, object: owner, queue: nil) { [weak self] _ in
+          MainActor.assumeIsolated { self?.keyStateChanged() }
+        }
       }
-    }
+    } ?? [])
   }
 
   @objc private func colourSetChanged() { applyRecipe() }
@@ -243,7 +247,7 @@ final class MaxGlassView: NSView {
   }
 
   /// Also when the window turns opaque or see-through while this glass shows (its screen's picture became readable or
-  /// not): SwiftUI updates the view then, after the window's opacity has changed.
+  /// not): its host calls it as the window's backing changes, after the window's opacity has changed.
   func matchWindowOpacity() {
     guard let window, MaxGlassRecipe.isSupported else { return }
     let aware = !window.isOpaque
@@ -302,5 +306,17 @@ final class MaxGlassView: NSView {
     cutChanged = true   // the backdrop's on/off follows Reduce Transparency, set in layout
     needsLayout = true
   }
+}
+
+/// Block observers held by token: removed when replaced, or when the holder (and so this) goes.
+final class MaxGlassObservers {
+  private(set) var tokens: [NSObjectProtocol] = []
+
+  func replace(with new: [NSObjectProtocol]) {
+    for token in tokens { NotificationCenter.default.removeObserver(token) }
+    tokens = new
+  }
+
+  deinit { for token in tokens { NotificationCenter.default.removeObserver(token) } }
 }
 #endif

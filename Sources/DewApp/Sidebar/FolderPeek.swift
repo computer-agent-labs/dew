@@ -415,7 +415,7 @@ struct FolderPeekAnchor: NSViewRepresentable {
       place()
       let animates = app.preferences.enableAnimations
       window.alphaValue = animates ? 0 : 1
-      parent.addChildWindow(window, ordered: .above)
+      parent.addChildPanel(window, ordered: .above)
       window.makeKey()
       if animates {
         NSAnimationContext.runAnimationGroup { context in

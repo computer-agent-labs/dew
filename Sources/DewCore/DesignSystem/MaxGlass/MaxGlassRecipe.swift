@@ -306,8 +306,13 @@ enum MaxGlassKeyLook {
                                                          NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification]
   static let appNotifications: [Notification.Name] = [NSApplication.didBecomeActiveNotification,
                                                       NSApplication.didResignActiveNotification]
-  /// A panel ordered in or out (`addChildWindow` comes after its glass is already in it): the owner is looked up again.
-  static let orderNotifications: [Notification.Name] = [NSWindow.didChangeOcclusionStateNotification]
+  /// Posted (`object:` the child) right after a panel is added to a parent (`NSWindow.addChildPanel`): its glass looks
+  /// up the owner again at once, before the panel's first frame. Without it the owner came only with the occlusion
+  /// change, which WindowServer sends later, so a new tooltip or a re-shown hover card started in the non-key look.
+  static let ownerDidChange = Notification.Name("MaxGlassKeyLook.ownerDidChange")
+  /// The owner is looked up again on these (`object:` the panel): the post above, and as a backstop a panel ordered in
+  /// or out.
+  static let orderNotifications: [Notification.Name] = [ownerDidChange, NSWindow.didChangeOcclusionStateNotification]
 }
 
 /// The 1 px line round Apple's small glass (compared 2026-11-16, Apple's Liquid Glass on a tooltip, a
@@ -316,14 +321,16 @@ enum MaxGlassKeyLook {
 /// 191-199 grey; top and bottom lighter, 204-232) and lighter than the backdrop over a dark one in dark (61 over 25, our
 /// fill 37). Ours had none, so over a white page a tooltip's edge all but vanished (245 against 247 inside).
 ///
-/// Ours (`MaxGlassRimOverlay`) is a 0.5 pt line on the glass's own edge pixel, over the fill (drawn once, no per-frame
+/// Ours (`MaxGlassRimOverlay`) is a one device pixel line (1 pt at 1×, 0.5 pt at 2×) on the glass's own edge pixel, over the fill (drawn once, no per-frame
 /// work), black at 25 % in light (≈190 on our 253 fill; Apple's sides 184-191, top and bottom 204-211) and white at 14 % in
 /// dark (≈70 on our 40 fill; Apple's 52-64 over a dark backdrop). It's uniform: Apple's is a touch lighter along the top
 /// and bottom, where our emboss already draws the light inner line Apple's has there.
 /// Only the small glass takes it (the tooltips' and hover card's `DewToolTipBackground`, the folder peek); the frame,
 /// sidebar, mini-windows and the command panels don't (the same captures: those match Apple's without it).
 enum MaxGlassRim {
-  static let width: CGFloat = 0.5
+  /// The stroke's width for a display scale: its inner half (the outer half is clipped off) is one device pixel, as
+  /// Apple's at 2×; a fixed 0.5 pt was half a pixel on a 1× display, a soft line at about half strength.
+  static func lineWidth(displayScale: CGFloat) -> CGFloat { 2 / max(1, displayScale) }
   static let lightAlpha: CGFloat = 0.25
   static let darkAlpha: CGFloat = 0.14
 
