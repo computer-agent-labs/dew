@@ -146,7 +146,8 @@ extension UISuites {
           if over == "peek", way.command == .newPage {
             // ⌘T over a Peek: whatever it does there (no card in the own-layer arm's first run), captured in both arms.
             if let key = way.key { await E2EInput.press(key, modifiers: .command, in: w) }
-            ctx.log("peek \(way.name): card shown \(await ctx.poll(timeout: 2) { showing() }), Peek \(peek() != nil)")
+            let shown = await ctx.poll(timeout: 2) { showing() }
+            ctx.log("peek \(way.name): card shown \(shown), Peek \(peek() != nil)")
           } else {
             try await open(way, "\(over) \(way.name)")
           }
