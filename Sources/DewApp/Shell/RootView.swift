@@ -67,7 +67,7 @@ struct RootView: View {
             .allowsHitTesting(true)
         }
         // The inactive window's dim, over the command modals too: in their layer with them, unless they're here
-        // (`KeyWindowDim`).
+        // (`WindowDimInCommandLayer`).
         if AppState.commandLayerInRoot, !app.isKeyWindow {
           Color(white: 0.37).opacity(0.12).allowsHitTesting(false)
         }

@@ -143,7 +143,13 @@ extension UISuites {
           w.makeKeyAndOrderFront(nil)
           if !(await ctx.poll(timeout: 3) { app.isKeyWindow }) { ctx.log("\(over) \(way.name): the window isn't key (\(String(describing: NSApp.keyWindow)))") }
           let start = counts()
-          try await open(way, "\(over) \(way.name)")
+          if over == "peek", way.command == .newPage {
+            // ⌘T over a Peek: whatever it does there (no card in the own-layer arm's first run), captured in both arms.
+            if let key = way.key { await E2EInput.press(key, modifiers: .command, in: w) }
+            ctx.log("peek \(way.name): card shown \(await ctx.poll(timeout: 2) { showing() }), Peek \(peek() != nil)")
+          } else {
+            try await open(way, "\(over) \(way.name)")
+          }
           await ctx.sleep(0.8)
           report("over_\(over).\(way.name).open", since: start)
           ctx.capture(w, "command-layer-\(over)-\(way.name)-active")

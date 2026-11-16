@@ -48,7 +48,7 @@ struct CommandLayerRoot: View {
             // Over the shell's own modals (Lazy Search opened over Peek): its tooltips show while one of those is up.
             .dewToolTipLayer(.modal)
         }
-        KeyWindowDim(app: app)
+        WindowDimInCommandLayer(app: app)
       }
       .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
     }
@@ -68,7 +68,7 @@ struct CommandLayerRoot: View {
 }
 
 /// The inactive window's dim, over the whole window, fading with its key state (easeInOut 0.2 s, the root's curve for it).
-struct KeyWindowDim: View {
+struct WindowDimInCommandLayer: View {
   let app: AppState
 
   var body: some View {
