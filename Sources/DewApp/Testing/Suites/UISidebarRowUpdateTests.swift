@@ -114,14 +114,20 @@ extension UISuites {
       try await go(longID)
       ctx.onCleanup { SidebarRowRenderCounters.stop() }
       var leftDrew = 0
+      var which: [String] = []
+      let names = Dictionary(uniqueKeysWithValues: long.byName.compactMap { n, id in UUID(uuidString: id).map { ($0, n) } })
       for _ in 0..<3 {
         try await go(longID)
         SidebarRowRenderCounters.start(frameRate: Double(w.screen?.maximumFramesPerSecond ?? 60))
         try await go(shortID)
         SidebarRowRenderCounters.stop()
         leftDrew += longPages.reduce(0) { $0 + (SidebarRowRenderCounters.rowsByPage[$1] ?? 0) }
+        let primary = app.library.workspace(withID: longID)?.primaryTab?.id
+        for id in longPages where (SidebarRowRenderCounters.rowsByPage[id] ?? 0) > 0 {
+          which.append("\(names[id] ?? "?")\(id == primary ? " (shown)" : "")×\(SidebarRowRenderCounters.rowsByPage[id] ?? 0)")
+        }
       }
-      ctx.log("3 switches from the long workspace: its rows drew \(leftDrew) times after it was left"
+      ctx.log("3 switches from the long workspace: its rows drew \(leftDrew) times after it was left: \(which.joined(separator: ", "))"
               + (SidebarDragFixes.rowsAfterSwitchOld ? " (DEW_ROWS_AFTER_SWITCH_OLD: the rows read the window's)" : ""))
       ctx.metric("ui.rows_left_drawn_after_switch", Double(leftDrew), unit: "count")
       if !SidebarDragFixes.rowsAfterSwitchOld {
