@@ -457,15 +457,17 @@ final class TwinTopBar: NSView {
     right -= 1
     downloadsDivider.frame = CGRect(x: right, y: rowTop + 5, width: 1, height: rowHeight - 10)
     downloadsDivider.backgroundColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor(in: look ?? effectiveAppearance)
-    let size = downloads.intrinsicContentSize
+    let size = Self.buttonSize(downloads)
     right -= size.width
     put(downloads, CGRect(x: right, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
   }
 
-  /// Lazy Search's size at the end of a segment over a sidebar (here and the floating panel's header): its whole 35 pt
-  /// (`Metrics.topBarButtonMaxWidth`), as today's `TopBarButtonStyle` frame (`maxWidth: 35`) takes beside the Spacer
-  /// before it, not the glyph's 30 (`ui/sidebar bottom`'s "Lazy Search not squeezed"). The glyph stays centred in it.
-  static func searchSize(_ button: TwinTopBarButton) -> CGSize {
+  /// A top bar button's laid-out size (here and the floating panel's header): its whole 35 pt
+  /// (`Metrics.topBarButtonMaxWidth`) by 28, as today's `TopBarButtonStyle` frame (`maxWidth: 35`, ButtonStyles.swift:57)
+  /// takes in the top bar's stacks, which offer it more: not the glyph's own 29-33 pt (`intrinsicContentSize`, the
+  /// frame's ideal width). That is its hit area and where its glyph is centred (`ui/sidebar bottom`'s
+  /// "Lazy Search not squeezed").
+  static func buttonSize(_ button: TwinTopBarButton) -> CGSize {
     CGSize(width: Metrics.topBarButtonMaxWidth, height: button.intrinsicContentSize.height)
   }
 
@@ -557,17 +559,18 @@ final class TwinTopBar: NSView {
       sidebarToggle.ink = segmentInk
       lazySearch.ink = segmentInk
       for view in [lights, sidebarToggle, lazySearch] as [NSView] { Self.look(view, sidebarVisible ? nil : mainLook) }
-      let toggleSize = sidebarToggle.intrinsicContentSize
+      let toggleSize = Self.buttonSize(sidebarToggle)
       put(sidebarToggle, CGRect(x: x, y: rowTop + (rowHeight - toggleSize.height) / 2, width: toggleSize.width, height: toggleSize.height))
+      let searchSize = Self.buttonSize(lazySearch)
       let searchX: CGFloat
-      let searchSize: CGSize
       if let width = geometry.topBarLeftSegmentWidth {
-        searchSize = Self.searchSize(lazySearch)
-        // At the segment's end, over a sidebar; hidden when it no longer fits (a sidebar dragged narrower).
+        // At the segment's end, over a sidebar; hidden when it no longer fits (a sidebar dragged narrower), measured
+        // with the toggle's own width as before (ViewThatFits measures ideal widths).
         searchX = max(sidebarToggle.frame.maxX + 10, width - Metrics.appMargin - searchSize.width)
-        lazySearch.isHidden = width < Metrics.sidebarMinWidth && searchX + searchSize.width + Metrics.appMargin > width
+        let toggleEnd = x + sidebarToggle.intrinsicContentSize.width
+        lazySearch.isHidden = width < Metrics.sidebarMinWidth
+          && max(toggleEnd + 10, width - Metrics.appMargin - searchSize.width) + searchSize.width + Metrics.appMargin > width
       } else {
-        searchSize = lazySearch.intrinsicContentSize
         searchX = sidebarToggle.frame.maxX + 10
       }
       put(lazySearch, CGRect(x: searchX, y: rowTop + (rowHeight - searchSize.height) / 2, width: searchSize.width, height: searchSize.height))
@@ -642,7 +645,7 @@ final class TwinTopBar: NSView {
       button.ink = rightInk
       button.isHidden = !showsMain || !shown
       guard showsMain, shown else { continue }
-      let size = button.intrinsicContentSize
+      let size = Self.buttonSize(button)
       right -= size.width
       put(button, CGRect(x: right, y: rowTop + (rowHeight - size.height) / 2, width: size.width, height: size.height))
       // Downloads and its hairline (`Divider`, 5 pt off the row's top and bottom, at 50 %) share split screen's group.
