@@ -98,54 +98,6 @@ public final class BrowserActions {
     if let quickSource { returnFromQuick(to: quickSource) }
   }
 
-  /// Esc on Q's New Page: back to the workspace Q was pressed in, and the applet that was open over it (as Esc on
-  /// ⌘T's New Page).
-  private func returnFromQuick(to source: TabLiveState.QuickSource) {
-    guard let workspace = source.workspace, workspace.archivedTimestamp == nil, library.workspaces.contains(workspace) else { return }
-    goToWorkspace(workspace, userInitiated: false)
-    if let applet = source.applet, applet.isApplet, library.currentWorkspace === workspace, workspace.appletScope == applet.appletScope {
-      goToApplet(applet)
-    }
-  }
-
-  /// A drop on "+", Move › Create new workspace: a new workspace with these pages (their families with them), named for
-  /// them (their first page's site, then Dew Agent's name when Names is on), gone to. Each move is its own Undo, stacked.
-  @discardableResult
-  public func createWorkspace(movingIn pages: [BrowserTab], goTo: Bool = true) -> Workspace {
-    // On the pages' profile, so they keep their sign-ins (as `CreateWorkspaceUseCase` does for pages it's made with).
-    let profile = pages.first?.workspace.flatMap { $0.isPrivate ? nil : ($0.profileID ?? BrowserProfile.personalID) }
-    let ws = createWorkspace(title: Self.provisionalTitle(for: pages), icon: "", profileID: profile, goTo: false)
-    for (i, page) in pages.enumerated() { moveTab(page, to: ws, stackUndo: i != 0) }
-    if goTo {
-      goToWorkspace(ws)
-      if let first = pages.first, first.workspace === ws { goToTab(first, userInitiated: false) }
-      // Its name field open, as W's (a name typed there wins over Dew Agent's, which comes only while it's the site's).
-      ws.liveState.editingAttribute = .title
-    }
-    onWorkspaceMadeForPages?(ws)
-    return ws
-  }
-
-  /// A name for a workspace made for `pages` until Dew Agent names it: the first web page's site ("github.com"), else "New
-  /// workspace" (a New Page's address is no site).
-  static func provisionalTitle(for pages: [BrowserTab]) -> String {
-    let host = pages.lazy.compactMap { page -> String? in
-      guard let url = page.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
-      return url.host()
-    }.first { !$0.isEmpty }
-    guard var host else { return "New workspace" }
-    if host.hasPrefix("www.") { host.removeFirst(4) }
-    return host
-  }
-
-  /// A new workspace in the person's own style, holding nothing yet: a drop on "+", Move › Create new workspace and a new
-  /// window with every workspace shown make it as W does, never a throwaway quick workspace. Named
-  /// by the caller, or left for the person to name.
-  @discardableResult
-  public func createUntitledWorkspace(tabs: [BrowserTab] = [], goTo: Bool = true, editTitle: Bool = true) -> Workspace {
-    createWorkspace(title: "", icon: "", tabs: tabs, goTo: goTo, editTitle: editTitle && goTo)
-  }
-
   private func switchWorkspace(to workspace: Workspace) {
     let previous = library.currentWorkspace
     guard previous !== workspace else { return }
@@ -1175,6 +1127,54 @@ public final class BrowserActions {
     page.liveState.quickSource = source === quick ? (page === waiting ? waitingSource : nil)
       : source.map { TabLiveState.QuickSource(workspace: $0, applet: applet) }
     return page
+  }
+
+  /// Esc on Q's New Page: back to the workspace Q was pressed in (its window comes forward when another one shows it),
+  /// and the applet that was open over it (as Esc on ⌘T's New Page).
+  private func returnFromQuick(to source: TabLiveState.QuickSource) {
+    guard let workspace = source.workspace, workspace.archivedTimestamp == nil, library.workspaces.contains(workspace) else { return }
+    goToWorkspace(workspace, userInitiated: false)
+    if let applet = source.applet, applet.isApplet, library.currentWorkspace === workspace, workspace.appletScope == applet.appletScope {
+      goToApplet(applet)
+    }
+  }
+
+  /// A drop on "+", Move › Create new workspace: a new workspace with these pages (their families with them), named for
+  /// them (their first page's site, then Dew Agent's name when Names is on), gone to. Each move is its own Undo, stacked.
+  @discardableResult
+  public func createWorkspace(movingIn pages: [BrowserTab], goTo: Bool = true) -> Workspace {
+    // On the pages' profile, so they keep their sign-ins (as `CreateWorkspaceUseCase` does for pages it's made with).
+    let profile = pages.first?.workspace.flatMap { $0.isPrivate ? nil : ($0.profileID ?? BrowserProfile.personalID) }
+    let ws = createWorkspace(title: Self.provisionalTitle(for: pages), icon: "", profileID: profile, goTo: false)
+    for (i, page) in pages.enumerated() { moveTab(page, to: ws, stackUndo: i != 0) }
+    if goTo {
+      goToWorkspace(ws)
+      if let first = pages.first, first.workspace === ws { goToTab(first, userInitiated: false) }
+      // Its name field open, as W's (a name typed there wins over Dew Agent's, which comes only while it's the site's).
+      ws.liveState.editingAttribute = .title
+    }
+    onWorkspaceMadeForPages?(ws)
+    return ws
+  }
+
+  /// A name for a workspace made for `pages` until Dew Agent names it: the first web page's site ("github.com"), else "New
+  /// workspace" (a New Page's `dew://newpage` is no site).
+  static func provisionalTitle(for pages: [BrowserTab]) -> String {
+    let host = pages.lazy.compactMap { page -> String? in
+      guard let url = page.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+      return url.host()
+    }.first { !$0.isEmpty }
+    guard var host else { return "New workspace" }
+    if host.hasPrefix("www.") { host.removeFirst(4) }
+    return host
+  }
+
+  /// A new workspace in the person's own style, holding nothing yet: a drop on "+", Move › Create new workspace and a new
+  /// window with every workspace shown make it as W does, never a throwaway quick workspace. Named
+  /// by the caller, or left for the person to name.
+  @discardableResult
+  public func createUntitledWorkspace(tabs: [BrowserTab] = [], goTo: Bool = true, editTitle: Bool = true) -> Workspace {
+    createWorkspace(title: "", icon: "", tabs: tabs, goTo: goTo, editTitle: editTitle && goTo)
   }
 
   /// ⇧W / ⌃W / ⇧⌘N, "New incognito workspace", the move modal: an incognito workspace (private + auto-closing) with a

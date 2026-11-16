@@ -723,7 +723,34 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(effects.undoStack.isEmpty, "cancelling Q creates no undo entries")
   }
 
-  func testCancelledTemporaryWorkspaceReturnsToItsHiddenSource() {
+  /// Q from an applet, cancelled: the applet is open again over its workspace, not the page under it.
+  func testCancelledQReturnsToTheAppletItWasPressedOn() {
+    let a = tab("a")
+    actions.goToTab(a)
+    let applet = actions.addApplet(url: URL(string: "https://linear.app")!, open: true)!
+    XCTAssertTrue(library.activeApplet === applet)
+    let fresh = actions.openQuick()!
+    XCTAssertNil(library.activeApplet)
+    actions.discardNewPage(fresh)
+    XCTAssertTrue(library.currentWorkspace === ws)
+    XCTAssertTrue(library.activeApplet === applet)
+    XCTAssertTrue(ws.primaryTab === a, "the page under it is as it was")
+  }
+
+  /// From a page: no applet opens on the way back.
+  func testCancelledQPressedOnAPageOpensNoApplet() {
+    let a = tab("a")
+    let applet = actions.addApplet(url: URL(string: "https://linear.app")!, open: true)!
+    actions.goToTab(a)
+    XCTAssertNil(library.activeApplet)
+    let fresh = actions.openQuick()!
+    actions.discardNewPage(fresh)
+    XCTAssertTrue(library.currentWorkspace === ws)
+    XCTAssertNil(library.activeApplet)
+    XCTAssertTrue(applet.isApplet)
+  }
+
+  func testCancelledQReturnsToItsHiddenSource() {
     let shared = Workspace(id: Workspace.sharedWithMeWorkspaceId, title: "Shared with me")
     library.addToWorkspaces(shared)
     actions.goToWorkspace(shared)
