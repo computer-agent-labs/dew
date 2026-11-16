@@ -413,15 +413,16 @@ struct ModifierChip: View {
 }
 
 /// A modifier chip that doesn't apply here (Replace in ⌘K): its room only, nothing drawn, read or clicked, as
-/// `ModifierChip` at opacity 0 kept it, without the button, its keycap and its state (about 1 ms each per opening).
-/// `ModifierChip` with `DEW_COMMAND_ROWS_OLD=1`.
+/// `ModifierChip` at opacity 0 kept it, without the button, its keycap and its state (about 1 ms each at every
+/// opening). `ModifierChip` with `DEW_COMMAND_ROWS_OLD=1`.
 struct ModifierChipRoom: View {
+  @Environment(\.displayScale) private var displayScale
   let modifier: LazySearchModifiers
 
   var body: some View {
     // `ChipKeyLabel`'s layout: the key (`BarKeys`, one token), 7 pt, the word; in the chip's padding.
     HStack(spacing: 7) {
-      let glyph = CommandBarKeys.GlyphSizes.size(KeyGlyph.face(for: ModifierChip.token(modifier)))
+      let glyph = CommandBarKeys.GlyphSizes.size(KeyGlyph.face(for: ModifierChip.token(modifier)), scale: displayScale)
       let cap = CommandBarKeys.capSize(glyph)
       Color.clear.frame(width: cap.width, height: cap.height + CommandBarKeys.travel)
       ChipKeyLabel.word(modifier.shortText, down: false)
