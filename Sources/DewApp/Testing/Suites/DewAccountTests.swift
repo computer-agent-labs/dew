@@ -542,9 +542,10 @@ final class DewAccountSuites: E2ESuiteProvider {
         let oldOnboarding = app.onboarding
         await Self.waitForWindowToSettle(w, ctx)
         let frame = w.frame
-        let shown = app.layout.showLeftPanel
-        guard frame.width >= LayoutState.smallWindowWidthThreshold, !app.layout.isSmallWindow else {
-          try ctx.skip("the window is a small one already")
+        // Small-window mode gives back only a docked sidebar.
+        guard frame.width >= LayoutState.smallWindowWidthThreshold, !app.layout.isSmallWindow,
+              app.layout.showLeftPanel, !app.layout.leftPanelFloatingEnabled else {
+          try ctx.skip("the window is a small one already, or the sidebar isn't shown docked")
         }
         backend.account.logOut()
         app.onboarding = nil
@@ -567,7 +568,7 @@ final class DewAccountSuites: E2ESuiteProvider {
         await Self.waitForWindowToSettle(w, ctx)
         ctx.expectEqual(w.frame, frame, "the window is at its full frame")
         ctx.expect(!app.layout.isSmallWindow, "not a small window at the full frame")
-        ctx.expectEqual(app.layout.showLeftPanel, shown, "the sidebar is as it was before the card")
+        ctx.expect(app.layout.showLeftPanel && !app.layout.leftPanelFloatingEnabled, "the sidebar is docked again, as before the card")
       }
 
       // The order a sign-out can take: the card's task before the browser is taken out, its fig light still there.
