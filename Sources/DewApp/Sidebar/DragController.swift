@@ -787,7 +787,7 @@ final class DragController {
       // drag's section labels go.
       FolderDropIn.mark("gulp")
       panel.gulp(into: { [weak window] in window.flatMap { FolderIconAnchors.screenCenter(of: id, in: $0) } },
-                 duration: FolderDropIn.gulpDuration, landsAt: FolderDropIn.landsAt) { [weak self] in self?.landDropIn(id) }
+                 duration: Motion.duration(FolderDropIn.gulpDuration), landsAt: FolderDropIn.landsAt) { [weak self] in self?.landDropIn(id) }
     } else {
       panel?.orderOut(nil)
       panel?.clear()

@@ -137,7 +137,7 @@ final class NowPlayingNotesView: NSView {
     let leave = CABasicAnimation(keyPath: "opacity")
     leave.fromValue = air.presentation()?.opacity ?? air.opacity
     leave.toValue = 0
-    leave.duration = 0.3
+    leave.duration = Motion.duration(0.3)
     air.opacity = 0
     air.add(leave, forKey: "leave")
     CATransaction.commit()

@@ -765,7 +765,7 @@ final class ToolbarBandFillView: NSView {
     let animation = CABasicAnimation(keyPath: "opacity")
     animation.fromValue = 0
     animation.toValue = 1
-    animation.duration = Self.fadeDuration
+    animation.duration = Motion.duration(Self.fadeDuration)
     animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     fill.add(animation, forKey: "fadeIn")
     CATransaction.commit()
@@ -1498,7 +1498,7 @@ final class PresentationCoverView: NSView {
         let animation = CABasicAnimation(keyPath: "opacity")
         animation.fromValue = from
         animation.toValue = 0
-        animation.duration = 0.12
+        animation.duration = Motion.duration(0.12)
         animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
         CATransaction.setCompletionBlock { [weak self] in
           guard let self, self.fadeGeneration == generation else { return }

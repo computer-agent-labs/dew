@@ -8,16 +8,21 @@ import SwiftUI
 /// gradient) sliding to their places on the render server, while the main thread builds the real cards hidden; when the
 /// slide ends the shapes go and the real cards show, in one commit.
 ///
-/// About 150 ms ease-out, the next ring out 20 ms later (190 ms at most with three rings in view). Any key, click or
+/// About 150 ms ease-out, the next ring out 20 ms later (190 ms at most with three rings in view), as designed; they play
+/// at the app's length (`Motion`), as does `latestEnd`. Any key, click or
 /// scroll ends it at once and is then handled as usual. Off with Reduce Motion, with animations off, and with
 /// `defaults write <bundle id> WorkspaceOverviewFan -bool NO`.
 enum WorkspaceOverviewFan {
   /// The defaults key that turns it off (on when absent).
   static let defaultsKey = "WorkspaceOverviewFan"
-  static let duration: CFTimeInterval = 0.15
-  static let ringDelay: CFTimeInterval = 0.02
+  /// The slide, the ring's delay and the latest end at the app's length (`Motion`): 0.15 / 0.02 / 0.35 s designed.
+  static var duration: CFTimeInterval { Motion.duration(0.15) }
+  static var ringDelay: CFTimeInterval { Motion.duration(0.02) }
   /// When the fan ends whatever its slide did: past its longest slide (three rings: 150 + 2 × 20 ms) and a frame.
-  static let latestEnd: CFTimeInterval = 0.35
+  static var latestEnd: CFTimeInterval { Motion.duration(0.35) }
+
+  /// The last opening's slides as scheduled: each shape's length and delay (s; tests check them load-independently).
+  @MainActor static var lastScheduled: [(duration: CFTimeInterval, delay: CFTimeInterval)] = []
 
   /// Whether the sheet opens with the fan now.
   @MainActor static var isOn: Bool {
@@ -116,6 +121,7 @@ private struct WorkspaceOverviewFanView: NSViewRepresentable {
         return
       }
       let now = CACurrentMediaTime()
+      WorkspaceOverviewFan.lastScheduled = []
       CATransaction.begin()
       CATransaction.setCompletionBlock { [weak self] in MainActor.assumeIsolated { self?.finish() } }
       for slide in slides {
@@ -136,6 +142,7 @@ private struct WorkspaceOverviewFanView: NSViewRepresentable {
         move.fillMode = .backwards
         move.timingFunction = CAMediaTimingFunction(name: .easeOut)
         shape.add(move, forKey: "fan")
+        WorkspaceOverviewFan.lastScheduled.append((move.duration, move.beginTime - now))
       }
       CATransaction.commit()
     }

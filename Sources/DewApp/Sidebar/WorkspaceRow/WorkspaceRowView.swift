@@ -514,6 +514,8 @@ final class WorkspaceRowView: NSView {
     var t0: Double
     var reverse: Bool
     var completion: () -> Void
+    /// Its timeline's speeds, taken when it starts (`timelineSpeeds`).
+    var speeds = WorkspaceRowView.timelineSpeeds
   }
   private var drip: Drip?
   /// E2E: where the drop is coming from or going back into now (row coordinates), while the drip runs.
@@ -523,8 +525,19 @@ final class WorkspaceRowView: NSView {
   var dripTimeScale: Double = 1
   /// E2E (`glass legibility:`): the drip held at this time (s), so a capture sees the moving shape over the rows.
   var dripHeldAt: Double?
-  /// Closing runs the opening backwards (an exact inverse), a little quicker, as a dismissal is.
-  private static let closingSpeed = 1.4
+  /// Closing runs the opening backwards (an exact inverse), a little quicker, as a dismissal is: as designed, 0.73 s open, 0.52 s closed.
+  nonisolated private static let closingSpeed = 1.4
+  /// The lengths (replacing the app's 25 % here): the whole opening settles in 400 ms and the whole
+  /// closing in 300 ms. The drip's one timeline (pour, drip, bounce, spread, the tiles' fade-in and the light: 0.73 s)
+  /// plays forward at 0.73 / 0.4 = 1.825× and backward at 0.73 / 0.3 = 2.433× (its designed 1.4× close, × 1.74), so
+  /// every part keeps its curve and its place in the timeline. With Reduce Motion or "Allow Animations" off (or
+  /// `Motion.factor` 1 in tests) it plays as designed, as before (`Motion.effectiveFactor`).
+  nonisolated static let openLength: Double = 0.4, closeLength: Double = 0.3
+  /// The timeline's speeds now: (opening, closing), in timeline seconds per second.
+  nonisolated static var timelineSpeeds: (open: Double, close: Double) {
+    guard Motion.effectiveFactor != 1 else { return (1, closingSpeed) }
+    return (WorkspaceDripGeometry.duration / openLength, WorkspaceDripGeometry.duration / closeLength)
+  }
   /// The material never covers the title's glyph: a hole the size of the icon's bubble (which is the same colour) where
   /// the drop is born and goes back.
   private let materialMask = CAShapeLayer()
@@ -551,7 +564,7 @@ final class WorkspaceRowView: NSView {
     guard let drip else { return nil }
     if let held = dripHeldAt { return held }
     let elapsed = (CACurrentMediaTime() - drip.start) / max(0.01, dripTimeScale)
-    return drip.reverse ? drip.t0 - elapsed * Self.closingSpeed : drip.t0 + elapsed
+    return drip.reverse ? drip.t0 - elapsed * drip.speeds.close : drip.t0 + elapsed * drip.speeds.open
   }
 
   func animateOpen(generation: UInt64) {
@@ -774,7 +787,7 @@ final class WorkspaceRowView: NSView {
     let a = CAKeyframeAnimation(keyPath: "transform.translation.x")
     a.values = [0, CGFloat(-step) * 4, 0]
     a.keyTimes = [0, 0.35, 1]
-    a.duration = 0.28
+    a.duration = Motion.duration(0.28)
     a.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeInEaseOut)]
     l.add(a, forKey: "row.nudge")
   }
@@ -809,7 +822,7 @@ final class WorkspaceRowView: NSView {
     let a = CABasicAnimation(keyPath: keyPath)
     a.fromValue = from
     a.toValue = value
-    a.duration = duration
+    a.duration = Motion.duration(duration)
     a.timingFunction = CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1)
     CATransaction.begin()
     CATransaction.setDisableActions(true)

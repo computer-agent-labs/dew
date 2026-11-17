@@ -396,13 +396,13 @@ struct TabRowView: View {
     pressRelease?.cancel()
     if down {
       pressStart = Date()
-      withAnimation(.easeOut(duration: 0.06)) { pressed = true }
+      withAnimation(Motion.scaled(.easeOut(duration: 0.06))) { pressed = true }
     } else {
       let wait = Self.minPress - Date().timeIntervalSince(pressStart)
       pressRelease = Task { @MainActor in
         if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
         guard !Task.isCancelled else { return }
-        withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) { pressed = false }
+        withAnimation(Motion.scaled(.spring(response: 0.22, dampingFraction: 0.82))) { pressed = false }
       }
     }
   }

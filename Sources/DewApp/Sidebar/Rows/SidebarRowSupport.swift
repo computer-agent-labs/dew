@@ -110,7 +110,8 @@ extension AnyTransition {
     let insertion = AnyTransition.modifier(active: PivotYEffect(angle: reversed ? angle : -angle), identity: PivotYEffect(angle: 0))
     let removal = AnyTransition.modifier(active: PivotYEffect(angle: reversed ? -angle : angle), identity: PivotYEffect(angle: 0))
     guard policy.enabled else { return .identity }
-    return .asymmetric(insertion: insertion.animation(.easeIn(duration: time).delay(time)), removal: removal.animation(.easeOut(duration: time)))
+    return .asymmetric(insertion: insertion.animation(Motion.scaled(.easeIn(duration: time).delay(time))),
+                       removal: removal.animation(Motion.scaled(.easeOut(duration: time))))
   }
 }
 

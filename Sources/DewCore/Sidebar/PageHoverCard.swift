@@ -65,10 +65,12 @@ public enum PageHoverCardTiming {
   public static let lifetime: TimeInterval = DewToolTipTiming.lifetime(for: .reveal)
   /// The page's picture starts decoding this long before its card shows.
   public static let pictureLead: TimeInterval = 0.1
-  public static let fadeIn: TimeInterval = 0.12
-  public static let fadeOut: TimeInterval = 0.1
+  /// Its fades and glide, at the app's length (`Motion`): 0.12 / 0.1 / 0.18 s designed. Not through `AnimationPolicy`
+  /// anywhere (that would scale them twice).
+  public static var fadeIn: TimeInterval { Motion.duration(0.12) }
+  public static var fadeOut: TimeInterval { Motion.duration(0.1) }
   /// Moving over to the next row.
-  public static let glide: TimeInterval = 0.18
+  public static var glide: TimeInterval { Motion.duration(0.18) }
 }
 
 /// Where a card goes for a page row (all in screen points, y up).

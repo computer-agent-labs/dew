@@ -240,6 +240,7 @@ final class FadingDropTargetView: NSView {
   private static func fade(_ layer: CALayer?, from: Float, to: Float) {
     guard let layer else { return }
     fadeCount += 1
+    let duration = Motion.duration(duration)
     lastFade = (from, to, duration)
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = from
