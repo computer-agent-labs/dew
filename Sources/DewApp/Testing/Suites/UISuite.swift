@@ -1221,8 +1221,8 @@ final class UISuites: E2ESuiteProvider {
       }
       s.test("shell: build and record the tree, then quit through applicationWillTerminate", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
         let (d, w) = try await ctx.shell()
-        _ = try await ctx.workspace(d, "Persist B", tree: [("b1", []), ("b2", ["b2a"])])
-        let a = try await ctx.workspace(d, "Persist A", tree: [("a1", ["a1x", "a1y"]), ("a2", []), ("a3", []), ("a4", [])])
+        _ = try await ctx.workspace(d, "Persist B", tree: [("b1", []), ("b2", ["b2a"])], keep: true)
+        let a = try await ctx.workspace(d, "Persist A", tree: [("a1", ["a1x", "a1y"]), ("a2", []), ("a3", []), ("a4", [])], keep: true)
         let first = a.order[0]
         let r = try await ctx.drag(d, w, a["a3"], onto: first, above: true, indent: false)     // a3 to the top
         await ctx.afterDrop(d, r, "persist drag")
@@ -1481,12 +1481,20 @@ extension E2EContext {
   /// Fresh workspace with a tree given as [(name, [child names])] created through the normal use cases. Tab URLs are
   /// fixture pages (`/tab?n=<name>`) unless `urls` is given. `order` is the resulting MODEL order (creation rules
   /// decide positions, e.g. top-level tabs go first when the workspace has no active tab).
-  /// The workspace goes when the test ends (after the test's own cleanups): left behind, one per test, a spec of a few
-  /// suites filled the workspace column until the "+" scrolled out of it (the guides' New workspace step then had
-  /// nothing to point at).
-  func workspace(_ d: any E2EShellDriving, _ title: String, tree: [(String, [String])], urls: [URL]? = nil) async throws -> E2ETree {
+  /// The workspace goes when the test ends, after all of the test's `onCleanup` bodies (`onLateCleanup`): left behind,
+  /// one per test, a spec of a few suites filled the workspace column until the "+" scrolled out of it (the guides' New
+  /// workspace step then had nothing to point at). It stays when `keep` is set (a relaunch's first launch records it for
+  /// the next one) and when the test asked for the real quit (`E2ERunner.requestRealQuit`): the quit starts once the
+  /// test's cleanups are done, and the quit suites check what the app does with these pages live and shown as it quits.
+  func workspace(_ d: any E2EShellDriving, _ title: String, tree: [(String, [String])], urls: [URL]? = nil,
+                 keep: Bool = false) async throws -> E2ETree {
     let ws = await d.e2eCreateWorkspace(title: "E2E \(title) \(Int.random(in: 100...999))")
-    onCleanup { await d.e2eDeleteWorkspace(id: ws) }
+    if !keep {
+      onLateCleanup { [runner] in
+        guard !runner.realQuitRequested else { return }
+        await d.e2eDeleteWorkspace(id: ws)
+      }
+    }
     await d.e2eSelectWorkspace(id: ws)
     try await waitUntil("workspace \(title) current", timeout: 3) { d.e2eCurrentWorkspaceID() == ws }
     var list: [URL] = [], parents: [Int?] = [], names: [String] = []

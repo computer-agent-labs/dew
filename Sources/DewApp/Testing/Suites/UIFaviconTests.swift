@@ -15,7 +15,7 @@ extension UISuites {
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let urls = [try ctx.fixture("/favicon/page", ["mode": "session", "color": "16a34a"]),
                   try ctx.fixture("/favicon/page", ["mode": "drawn", "color": "7c3aed"])]
-      let t = try await ctx.workspace(d, "Persist Favicons", tree: [("session", []), ("drawn", [])], urls: urls)
+      let t = try await ctx.workspace(d, "Persist Favicons", tree: [("session", []), ("drawn", [])], urls: urls, keep: true)
       if E2EPrivacy.enabled {
         // The copied shared applet set may already be full. Keep it intact and give only these new fixtures
         // their own cookie/profile scope, which also provides an empty applet set across the relaunch.

@@ -39,6 +39,8 @@ final class E2EContext {
   var guardWindow: NSWindow?
   /// Things to clean up when the test ends (browsers, windows, observers).
   private var cleanups: [@MainActor () async -> Void] = []
+  /// Run after every `onCleanup` body, in the order they were added (`onLateCleanup`).
+  private var lateCleanups: [@MainActor () async -> Void] = []
   /// The step running now (a step cut short by the test timeout never gets a record).
   private(set) var openStep: (name: String, startMs: Double)?
   /// Set when the test body returns or throws (the timeout doesn't cancel it).
@@ -118,11 +120,18 @@ final class E2EContext {
     return image
   }
 
+  /// Runs when the test ends, whatever its outcome; the last added runs first.
   func onCleanup(_ body: @escaping @MainActor () async -> Void) { cleanups.append(body) }
+
+  /// Runs when the test ends, after every `onCleanup` body (those undo what the test did in what it made: a workspace's
+  /// deletion goes here, so they still find it), in the order added.
+  func onLateCleanup(_ body: @escaping @MainActor () async -> Void) { lateCleanups.append(body) }
 
   func runCleanups() async {
     for c in cleanups.reversed() { await c() }
     cleanups.removeAll()
+    for c in lateCleanups { await c() }
+    lateCleanups.removeAll()
   }
 
   // MARK: Assertions
