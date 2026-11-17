@@ -128,7 +128,9 @@ run_app() {
     python3 "$ROOT/Tests/E2E/tools/engine-guard-kill.py" "$APP" "$PROFILE" "$out" --launch-1 "$launch1" &
     local watcher=$!
     for i in {1..200}; do [[ -f "$out/kill-armed" ]] && break; kill -0 $watcher 2>/dev/null || break; sleep 0.05; done
-    [[ -f "$out/kill-armed" ]] || { log "the kill watcher didn't start"; kill $watcher 2>/dev/null; wait $watcher; return 4; }
+    # Not armed: its checks failed (a marker already in the root: see its results.json) or it didn't start. The later
+    # launches would mean nothing, so this stops them.
+    [[ -f "$out/kill-armed" ]] || { kill $watcher 2>/dev/null; wait $watcher; log "the kill watcher didn't arm (exit $?): see $out/results.json"; return 4; }
     open -n "${app_env[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; kill $watcher; return 4; }
     wait $watcher
     return $?
