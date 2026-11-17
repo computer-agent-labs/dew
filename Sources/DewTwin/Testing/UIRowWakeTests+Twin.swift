@@ -317,29 +317,34 @@ extension UISuites {
     }
 
     // A page row makes the controls it may show (the hover's ⋯, the lock and ✓; the slot's faces; the grip's place;
-    // "(N pages)"; Save; the nudge) and their tooltips the first time each shows, and keeps them; at rest it has none, and
-    // the accessibility tree shows the same buttons as before: none at rest, ⋯ and ✓ while hovered, none once the pointer
-    // has gone. A swipe preview's copies are draw-only: no tooltips or tracking areas, no observation off screen.
-    // `DEW_ROW_CONTROLS_EAGER=1` / `DEW_PREVIEW_ROWS_FULL=1` (the old paths): what's made is logged, not checked; the
-    // accessibility checks hold either way.
+    // "(N pages)"; Save; the nudge) and their tooltips the first time each shows, and keeps them; the accessibility tree
+    // shows the same buttons as before: none at rest, ⋯ and ✓ while hovered, none once the pointer has gone. Also:
+    // - a new row is checked apart (made, at rest: none made), and reuse apart (a row handed another page keeps what it
+    //   made, and shows the new page's face): the list's own row may be a reused one that made controls for another page;
+    // - hovering the list's row makes only the controls it hasn't made, and keeps the ones it has;
+    // - a swipe's preview copies, with the workspace row on and a neighbour built: draw-only, with no tooltip or tracking
+    //   area (the ← after a hovered locked parent's caret too), not observing off screen; a swipe begun after its pages
+    //   changed off screen (a load finished, an icon loaded, sub-pages hidden) draws them as they are in its first frame,
+    //   with nothing moving; a change while it's on screen moves as before; the swipe let go, they stop observing again.
+    // `DEW_ROW_CONTROLS_EAGER=1` / `DEW_PREVIEW_ROWS_FULL=1` (the old paths): what's made is logged, not checked, and full
+    // preview copies are checked to be full rows observing; the accessibility checks hold either way.
     s.test("sidebar: a page row makes its buttons as they first show and keeps them, with the same elements (twin)",
-           timeout: 40, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
+           timeout: 90, requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-      let t = try await ctx.workspace(d, "Row controls", tree: [("a", []), ("b", [])])
+      let t = try await ctx.workspace(d, "Row controls", tree: [("a", []), ("b", []), ("r", ["s"])])
       let page = try ctx.unwrap(UUID(uuidString: t["b"]).flatMap(app.library.tab(withID:)), "page b")
+      let parent = try ctx.unwrap(UUID(uuidString: t["r"]).flatMap(app.library.tab(withID:)), "page r")
       let space = try ctx.unwrap(page.workspace, "the test's workspace")
-      @MainActor func rows() -> (list: TwinTabRow?, previews: [TwinTabRow]) {
-        var list: TwinTabRow?
-        var previews: [TwinTabRow] = []
+      let eager = TwinTabRow.controlsEager
+      @MainActor func listRow() -> TwinTabRow? {
+        var found: TwinTabRow?
         @MainActor func walk(_ view: NSView) {
-          if let row = view as? TwinTabRow, row.window === w {
-            if row.isPreview || row.drawOnly { previews.append(row) } else if row.tab === page { list = row }
-          }
-          for sub in view.subviews { walk(sub) }
+          if found == nil, let row = view as? TwinTabRow, row.window === w, !row.isPreview, !row.drawOnly, row.tab === page { found = row }
+          for sub in view.subviews where found == nil { walk(sub) }
         }
         if let content = w.contentView { walk(content) }
-        return (list, previews)
+        return found
       }
       /// The row's buttons in the accessibility tree, by id (`tabRow.options`, `tabRow.done`, `tabRow.lock`).
       @MainActor func elements(_ row: TwinTabRow) -> Set<String> {
@@ -350,20 +355,58 @@ extension UISuites {
         await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
       }
       try await ctx.waitUntil("page b's row at rest", timeout: 5) {
-        space.liveState.hoveringTab == nil && rows().list?.testState.laidOut == true
+        space.liveState.hoveringTab == nil && listRow()?.testState.laidOut == true
       }
-      let row = try ctx.unwrap(rows().list, "page b's row")
-      let eager = TwinTabRow.controlsEager
-      let rest = row.controlsForTesting
-      ctx.log("at rest: made [\(rest.made.joined(separator: " "))], \(rest.subviews) subviews, \(rest.tooltips) control tooltips, "
-              + "\(rest.trackingAreas) tracking areas\(eager ? " (DEW_ROW_CONTROLS_EAGER=1)" : "")")
+
+      // A new row, made as the list makes one (out of the window, at the list's width), at rest: none of its controls made.
+      @MainActor func content(_ tab: BrowserTab) -> RowContent {
+        RowContent(app: app, kind: .page(tab, .main, isSubTab: false, card: nil))
+      }
+      let fresh = try ctx.unwrap(content(page).view(reusing: nil) as? TwinTabRow, "a new row for page b")
+      let made = fresh.controlsForTesting
+      fresh.frame = NSRect(x: 0, y: 0, width: 260, height: Metrics.tabRowPitch)
+      fresh.layoutSubtreeIfNeeded()
+      let freshRest = fresh.controlsForTesting
+      ctx.log("a new row: made [\(made.made.joined(separator: " "))] as made, [\(freshRest.made.joined(separator: " "))] laid out at rest, "
+              + "\(freshRest.tooltips) control tooltips\(eager ? " (DEW_ROW_CONTROLS_EAGER=1)" : "")")
       if !eager {
-        ctx.expect(rest.made.isEmpty, "a row at rest has made none of its controls", rest.made.joined(separator: " "))
-        ctx.expect(rest.tooltips == 0, "nor their tooltips", "\(rest.tooltips)")
+        ctx.expect(made.made.isEmpty && made.tooltips == 0, "a new row has made none of its controls, nor their tooltips",
+                   "\(made.made) \(made.tooltips)")
+        ctx.expect(freshRest.made.isEmpty && freshRest.tooltips == 0, "laid out at rest it still has none",
+                   "\(freshRest.made) \(freshRest.tooltips)")
       }
+      ctx.expect(fresh.drawnForTesting.face == "favicon", "its slot shows the favicon", fresh.drawnForTesting.face)
+      // Reuse: handed a parent whose sub-pages are hidden, the same row makes the caret and "(1 page)" it shows at rest;
+      // handed page b again, it keeps them (the same views, not shown) and its slot shows the favicon at once.
+      let parentCollapsed = parent.collapseChildren
+      ctx.onCleanup { if parent.collapseChildren != parentCollapsed { app.actions.toggleCollapse(parent) } }
+      if !parent.collapseChildren { app.actions.toggleCollapse(parent) }
+      let reused = content(parent).view(reusing: fresh)
+      ctx.expect(reused === fresh, "a row handed another page is the same row (reused)")
+      fresh.layoutSubtreeIfNeeded()
+      let onParent = fresh.controlsForTesting
+      ctx.expect(onParent.made.contains("caret") && onParent.made.contains("count") && fresh.drawnForTesting.face == "caret",
+                 "on the parent with its sub-pages hidden it makes and shows the caret and \"(1 page)\"",
+                 "\(onParent.made) \(fresh.drawnForTesting.face)")
+      _ = content(page).view(reusing: fresh)
+      fresh.layoutSubtreeIfNeeded()
+      let back = fresh.controlsForTesting
+      ctx.expect(back.made == onParent.made && back.views == onParent.views && back.subviews == onParent.subviews,
+                 "handed page b again it keeps what it made (the same views), made for no other page",
+                 "\(back.made) \(back.subviews) vs \(onParent.made) \(onParent.subviews)")
+      ctx.expect(fresh.drawnForTesting.face == "favicon", "and its slot shows page b's favicon", fresh.drawnForTesting.face)
+      if parent.collapseChildren != parentCollapsed { app.actions.toggleCollapse(parent) }
+
+      // The list's row (made for this page, or reused from another and keeping what it made then): at rest no button of
+      // it is in the accessibility tree.
+      let row = try ctx.unwrap(listRow(), "page b's row")
+      let rest = row.controlsForTesting
+      ctx.log("the list's row at rest: made [\(rest.made.joined(separator: " "))], \(rest.subviews) subviews, \(rest.tooltips) control "
+              + "tooltips, \(rest.trackingAreas) tracking areas (a reused row keeps what it made for another page)")
       ctx.expect(elements(row).isEmpty, "at rest no button of the row is in the accessibility tree", "\(elements(row).sorted())")
 
-      // Hovered past 0.3 s: ✓ at once, ⋯ and the lock after; their elements and anchors as before.
+      // Hovered past 0.3 s: ✓ at once, ⋯ and the lock after; their elements and anchors as before. Only the ones it hadn't
+      // made are made (one view each); the ones it had are the same views.
       let frame = row.convert(row.bounds, to: nil)
       await E2EInput.hover(to: NSPoint(x: frame.midX, y: frame.midY), in: w)
       let id = page.id.uuidString
@@ -374,6 +417,11 @@ extension UISuites {
       ctx.log("hovered: made [\(hovered.made.joined(separator: " "))], \(hovered.subviews) subviews, \(hovered.tooltips) control tooltips")
       ctx.expect(["more", "lock", "done"].allSatisfy(hovered.made.contains), "hovered, ⋯, the lock and ✓ are made",
                  hovered.made.joined(separator: " "))
+      let kept = rest.views.filter { hovered.views[$0.key] != $0.value }.map(\.key)
+      ctx.expect(kept.isEmpty, "the controls it had made are kept, not made again", kept.sorted().joined(separator: " "))
+      ctx.expect(hovered.subviews - rest.subviews == hovered.made.count - rest.made.count,
+                 "only the controls it hadn't made are made, one view each",
+                 "\(rest.subviews) → \(hovered.subviews) subviews, \(rest.made.count) → \(hovered.made.count) made")
       ctx.expect(elements(row).isSuperset(of: ["tabRow.options", "tabRow.done"]), "⋯ and ✓ are in the accessibility tree",
                  "\(elements(row).sorted())")
 
@@ -385,7 +433,8 @@ extension UISuites {
         space.liveState.hoveringTab == nil && elements(row).isEmpty
       }
       let after = row.controlsForTesting
-      ctx.expect(after.made == hovered.made && after.subviews == hovered.subviews && after.tooltips == hovered.tooltips,
+      ctx.expect(after.made == hovered.made && after.views == hovered.views && after.subviews == hovered.subviews
+                   && after.tooltips == hovered.tooltips,
                  "the pointer gone, the row keeps what it made (nothing made or taken away)",
                  "\(after.made) \(after.subviews) \(after.tooltips) vs \(hovered.made) \(hovered.subviews) \(hovered.tooltips)")
       // Hovered again: nothing new is made, and the same buttons show.
@@ -394,26 +443,157 @@ extension UISuites {
         UIAnchors.frame("tabRow.options.\(id)", in: w) != nil && UIAnchors.frame("tabRow.done.\(id)", in: w) != nil
       }
       let again = row.controlsForTesting
-      ctx.expect(again.made == hovered.made && again.subviews == hovered.subviews && again.tooltips == hovered.tooltips,
+      ctx.expect(again.made == hovered.made && again.views == hovered.views && again.subviews == hovered.subviews
+                   && again.tooltips == hovered.tooltips,
                  "hovered again, nothing more is made", "\(again.made) \(again.subviews) vs \(hovered.made) \(hovered.subviews)")
       if let content = w.contentView {
         await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
       }
 
-      // A swipe's preview copies (with the workspace row on).
-      let previews = rows().previews
-      guard !previews.isEmpty else {
-        ctx.log("no swipe preview copies in this window (workspace row off)")
+      // A swipe's preview copies: the workspace row on (restored after), a neighbour with a parent page (shown there) and
+      // another page, built and settled beside this workspace's column.
+      if app.layout.isSmallWindow {
+        ctx.log("small window: the sidebar is forced floating, no workspace row; the preview copies aren't checked here")
         return
       }
-      let drawOnly = previews.filter { $0.drawOnly }
-      ctx.log("preview copies: \(previews.count), draw-only \(drawOnly.count)\(TwinTabRow.previewRowsFull ? " (DEW_PREVIEW_ROWS_FULL=1)" : "")")
-      if !TwinTabRow.previewRowsFull {
-        ctx.expect(drawOnly.count == previews.count, "every preview copy is draw-only", "\(drawOnly.count) of \(previews.count)")
-        let tracked = drawOnly.filter { $0.ownsTrackingAreas || $0.controlsForTesting.trackingAreas > 0 || $0.controlsForTesting.tooltips > 0 }
-        ctx.expect(tracked.isEmpty, "no preview copy has a tooltip or a tracking area", "\(tracked.count) do")
-        try await ctx.waitUntil("preview copies off screen not observing", timeout: 3) { drawOnly.allSatisfy { $0.settledForTesting } }
+      try workspaceRowOn(ctx, app)
+      let n = try await ctx.workspace(d, "Row controls next", tree: [("p", ["c"]), ("q", [])])
+      let p = try ctx.unwrap(UUID(uuidString: n["p"]).flatMap(app.library.tab(withID:)), "page p")
+      let q = try ctx.unwrap(UUID(uuidString: n["q"]).flatMap(app.library.tab(withID:)), "page q")
+      let neighbour = try ctx.unwrap(p.workspace, "the neighbour workspace")
+      app.actions.goToTab(p)
+      try await ctx.waitUntil("p shown in its workspace", timeout: 5) { neighbour.primaryTab === p }
+      await d.e2eSelectWorkspace(id: t.ws)
+      try await ctx.waitUntil("the test's workspace current", timeout: 5) { app.currentWorkspace === space }
+      let controller = try ctx.unwrap(app.workspaceRow, "workspace row controller")
+      /// The neighbour's page rows in the swipe's previews.
+      @MainActor func copies() -> [TwinTabRow] {
+        var out: [TwinTabRow] = []
+        @MainActor func walk(_ view: NSView) {
+          if let row = view as? TwinTabRow, row.tab.workspace === neighbour { out.append(row) }
+          for sub in view.subviews { walk(sub) }
+        }
+        if let swipe = controller.swipe.view { walk(swipe) }
+        return out
       }
+      @MainActor func copy(_ tab: BrowserTab) -> TwinTabRow? { copies().first { $0.tab === tab } }
+      try await ctx.waitUntil("the neighbour's preview built and settled, with its page rows", timeout: 10) {
+        controller.swipe.view?.previewsSettledForTesting == true && copy(p) != nil && copy(q) != nil
+      }
+      let found = copies()
+      ctx.log("preview copies of the neighbour's pages: \(found.count), draw-only \(found.filter { $0.drawOnly }.count)"
+              + "\(TwinTabRow.previewRowsFull ? " (DEW_PREVIEW_ROWS_FULL=1)" : "")")
+      if TwinTabRow.previewRowsFull {
+        ctx.expect(found.allSatisfy { !$0.drawOnly }, "DEW_PREVIEW_ROWS_FULL=1: every preview copy is a full row, as before")
+        try await ctx.waitUntil("DEW_PREVIEW_ROWS_FULL=1: the copies observe their pages off screen too, as before", timeout: 3) {
+          copies().allSatisfy { $0.observesForTesting }
+        }
+        return
+      }
+      @MainActor func drawOnlyContract(_ when: String) {
+        let rows = copies()
+        ctx.expect(!rows.isEmpty && rows.allSatisfy { $0.drawOnly }, "every preview copy is draw-only (\(when))",
+                   "\(rows.filter { $0.drawOnly }.count) of \(rows.count)")
+        let tracked = rows.filter { $0.ownsTrackingAreas || $0.controlsForTesting.trackingAreas > 0 || $0.controlsForTesting.tooltips > 0 }
+        ctx.expect(tracked.isEmpty, "no preview copy has a tooltip or a tracking area, nor may own one (\(when))",
+                   tracked.map { "\($0.tab.title ?? "?"): \($0.controlsForTesting.made)" }.joined(separator: "; "))
+      }
+      @MainActor func parked() -> Bool { copies().allSatisfy { $0.settledForTesting && !$0.observesForTesting } }
+      drawOnlyContract("parked")
+      try await ctx.waitUntil("the copies off screen, not observing", timeout: 3) { parked() }
+
+      // What's changed on p and q here, put back after; a swipe left open let go.
+      let saved = (onlyColorLoaded: app.preferences.onlyColorLoadedTabIcons, pLoad: p.liveState.loadState,
+                   pContent: p.liveState.mainContentLoadedAt, pPending: p.liveState.navigationPendingSince, qLoad: q.liveState.loadState,
+                   pCollapsed: p.collapseChildren, pLocked: p.locked, pLockedURL: p.lockedURL)
+      ctx.onCleanup {
+        // A swipe left on screen by a failed wait: a new one takes its place and is let go.
+        if controller.swipe.isActive, let token = controller.debugBeginSwipe() { controller.debugSwipe(token, amount: 0, complete: true) }
+        p.liveState.sidebarHover = .none
+        p.locked = saved.pLocked
+        p.lockedURL = saved.pLockedURL
+        if p.collapseChildren != saved.pCollapsed { app.actions.toggleCollapse(p) }
+        p.liveState.loadState = saved.pLoad
+        p.liveState.mainContentLoadedAt = saved.pContent
+        p.liveState.navigationPendingSince = saved.pPending
+        q.liveState.loadState = saved.qLoad
+        app.preferences.onlyColorLoadedTabIcons = saved.onlyColorLoaded
+      }
+      /// A swipe begun (the copies come on screen and are laid out for its first frame before it returns).
+      @MainActor func begin() throws -> UUID {
+        try ctx.unwrap(controller.debugBeginSwipe(), "a swipe")
+      }
+      @MainActor func letGo(_ token: UUID) async throws {
+        controller.debugSwipe(token, amount: 0, complete: true)
+        try await ctx.waitUntil("the swipe let go", timeout: 3) { !controller.swipe.isActive }
+        try await ctx.waitUntil("the copies off screen again, not observing", timeout: 3) { parked() }
+      }
+
+      // On screen once: p loading at 30 %, q not loaded (its icon faded: only loaded pages' icons in colour).
+      app.preferences.onlyColorLoadedTabIcons = true
+      p.liveState.mainContentLoadedAt = nil
+      p.liveState.navigationPendingSince = nil
+      p.liveState.loadState = .loading(0.3)
+      q.liveState.loadState = .notLoaded
+      let first = try begin()
+      let pCopy = try ctx.unwrap(copy(p), "p's copy"), qCopy = try ctx.unwrap(copy(q), "q's copy")
+      ctx.expect(pCopy.testState.current && pCopy.drawnForTesting.fillCurrent && qCopy.testState.current,
+                 "on screen, the copies draw p loading and q not loaded, as they are")
+      try await letGo(first)
+
+      // Off screen: p's load finishes, q loads, p's sub-page is hidden. Longer than any of their motions would run.
+      p.liveState.loadState = .loaded(nil)
+      q.liveState.loadState = .loaded(nil)
+      app.actions.toggleCollapse(p)
+      await ctx.sleep(0.8)
+      ctx.expect(parked(), "off screen the copies don't wake for those changes")
+
+      // The swipe's first frame (nothing awaited since it began): both draw their pages as they are, nothing moving.
+      let second = try begin()
+      let pNow = try ctx.unwrap(copy(p), "p's copy"), qNow = try ctx.unwrap(copy(q), "q's copy")
+      let pDrawn = pNow.drawnForTesting, qDrawn = qNow.drawnForTesting
+      ctx.log("first frame: p motions [\(pDrawn.motions.joined(separator: " "))], fill current \(pDrawn.fillCurrent), face "
+              + "\(pDrawn.face); q motions [\(qDrawn.motions.joined(separator: " "))]"
+              + "\(AnimationPolicy.app.enabled ? "" : " (animations off: nothing would move anyway)")")
+      ctx.expect(pNow === pCopy && qNow === qCopy, "the copies on screen are the ones that waited off screen")
+      ctx.expect(pNow.testState.current && pNow.testState.laidOut && qNow.testState.current && qNow.testState.laidOut,
+                 "in the swipe's first frame both copies draw their pages as they are now")
+      ctx.expect(pDrawn.fillCurrent, "p's fill is full there: its load finished off screen")
+      ctx.expect(pDrawn.face == "caret" && pNow.controlsForTesting.made.contains("caret") && pNow.controlsForTesting.made.contains("count"),
+                 "p's slot shows its caret and \"(1 page)\" there", "\(pDrawn.face) \(pNow.controlsForTesting.made)")
+      ctx.expect(pDrawn.motions.isEmpty && qDrawn.motions.isEmpty,
+                 "nothing that changed off screen moves in that frame (no fill spring, icon fade or slot turn)",
+                 "p [\(pDrawn.motions.joined(separator: " "))] q [\(qDrawn.motions.joined(separator: " "))]")
+      drawOnlyContract("on screen")
+      // On screen they observe from the next update flush; a change then moves as it would on any row.
+      TwinUpdateCycle.shared.flush()
+      ctx.expect(pNow.observesForTesting && qNow.observesForTesting, "on screen the copies observe their pages")
+      app.actions.toggleCollapse(p)
+      TwinUpdateCycle.shared.flush()
+      controller.swipe.view?.layoutSubtreeIfNeeded()
+      let moved = pNow.drawnForTesting
+      ctx.log("p's sub-page shown again while on screen: face \(moved.face), motions [\(moved.motions.joined(separator: " "))]")
+      ctx.expect(moved.face == "favicon" && pNow.testState.current, "p's slot shows its favicon again", moved.face)
+      if AnimationPolicy.app.enabled {
+        ctx.expect(!moved.motions.isEmpty, "a change while on screen moves (the slot turns), as on a list row")
+      }
+      try await letGo(second)
+      drawOnlyContract("parked again")
+
+      // The ← after the caret: p locked on another address, its page hovered (the list's hover, which a preview reads), its
+      // sub-page shown; drawn in the copy as today's preview draws it, with no pointer, hover area or tooltip.
+      p.locked = true
+      p.lockedURL = URL(string: "https://example.com/w125-locked-elsewhere")
+      p.liveState.sidebarHover = .row
+      ctx.expect(p.canGoBackToLockedURL, "p can go back to its locked page")
+      let third = try begin()
+      let pBack = try ctx.unwrap(copy(p), "p's copy")
+      ctx.expect(pBack.controlsForTesting.made.contains("backAfter") && pBack.drawnForTesting.face == "caret",
+                 "p's copy draws its caret and the ← after it", "\(pBack.controlsForTesting.made) \(pBack.drawnForTesting.face)")
+      drawOnlyContract("with the ← after p's caret, on screen")
+      try await letGo(third)
+      p.liveState.sidebarHover = .none
+      drawOnlyContract("with the ← after p's caret, parked")
     }
   }
 }
