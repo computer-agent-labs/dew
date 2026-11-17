@@ -810,7 +810,23 @@ extension UISuites {
         w.performZoom(nil)
         return await ctx.poll(timeout: 3) { w.frame != before }
       }
+      // The Window ▸ Zoom item as the menu bar validates it (the target AppKit finds for its nil-targeted action), so a
+      // greyed-out item would show here: `performZoom(nil)` above skips menu validation.
+      @MainActor func zoomItemEnabled() -> Bool? {
+        func find(_ menu: NSMenu) -> NSMenuItem? {
+          for item in menu.items {
+            if item.action == #selector(NSWindow.performZoom(_:)) { return item }
+            if let sub = item.submenu, let found = find(sub) { return found }
+          }
+          return nil
+        }
+        guard let main = NSApp.mainMenu, let item = find(main) else { return nil }
+        guard let target = NSApp.target(forAction: #selector(NSWindow.performZoom(_:)), to: nil, from: item) else { return false }
+        return (target as? NSMenuItemValidation)?.validateMenuItem(item) ?? true
+      }
       try await ctx.waitUntil("a fig light's button is in the window", timeout: 5) { surfaces().contains { !$0.isHiddenOrHasHiddenAncestor } }
+      let zoomItemWithoutModal = try ctx.unwrap(zoomItemEnabled(), "the Window menu's Zoom item")
+      ctx.expect(zoomItemWithoutModal, "without a modal the Window menu's Zoom item is on")
       // Control, no modal: Window ▸ Zoom zooms here, and back.
       guard await zoomChanges() else { try ctx.skip("Window ▸ Zoom changes nothing on this screen without a modal") }
       await ctx.sleep(0.6)
@@ -837,7 +853,8 @@ extension UISuites {
       ctx.expect(surfaces().allSatisfy(\.isHiddenOrHasHiddenAncestor), "after the key change the buttons are still hidden")
       ctx.expect(buttons.allSatisfy { !$0.isEnabled }, "after the key change the hidden buttons are still off")
 
-      // Window ▸ Zoom behind the command bar.
+      // Window ▸ Zoom behind the command bar: the menu item is on, and it zooms.
+      ctx.expect(zoomItemEnabled() == true, "behind the command bar the Window menu's Zoom item is on (not greyed out)")
       let zoomed = await zoomChanges()
       ctx.expect(zoomed, "behind the command bar Window ▸ Zoom still zooms the window")
       if zoomed {
