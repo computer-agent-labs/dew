@@ -416,9 +416,10 @@ extension UISuites {
       let keepOnScreen = w.convertToScreen(keep)
       ctx.expect(bubble.maxX <= keepOnScreen.minX - DewToolTipMetrics.gap + 1 && abs(bubble.midY - keepOnScreen.midY) < 1,
                  "on the button's left, level with it", "bubble \(bubble) button \(keepOnScreen)")
-      // Faded in: the bubble beside Peek's buttons.
+      // Faded in: the bubble beside Peek's buttons. Our own windows only (the bubble's and the main window): a capture of
+      // the screen asks macOS for screen-capture approval, which a new build's first run raised on the test Macs.
       await ctx.sleep(0.25)
-      if let frame = tip()?.frame, let image = E2ECapture.screenImage(in: keepOnScreen.union(frame).insetBy(dx: -70, dy: -70)),
+      if let tipWindow = tip(), let image = E2ECapture.windowsImage([CGWindowID(tipWindow.windowNumber), CGWindowID(w.windowNumber)]),
          let png = E2ECapture.pngData(image) {
         ctx.attach(png, name: "tooltip-peek-keep.png", allowedWhenPrivate: E2EPrivacy.keepsCaptures)
       }
