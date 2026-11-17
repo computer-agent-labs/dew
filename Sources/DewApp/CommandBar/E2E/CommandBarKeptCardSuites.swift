@@ -86,7 +86,8 @@ extension CommandTrackSuites {
       }
 
       /// The window's accessibility elements, pages' own left out, in tree order: where each one's middle is (screen
-      /// points, from the top) and its role, subrole, title, label, value, identifier.
+      /// points, from the top) and its role, subrole, title, label, value, identifier. A walk cut short (over 20,000
+      /// elements) fails the test: a partial read would pass the checks below without reading the card.
       @MainActor func axElements() -> [(middle: CGPoint, line: String)] {
         func string(_ e: AXUIElement, _ attribute: String) -> String {
           var v: CFTypeRef?
@@ -129,7 +130,20 @@ extension CommandTrackSuites {
         for window in list where frame(window).map({ abs($0.minX - windowArea.minX) < 1 && abs($0.minY - windowArea.minY) < 1 && abs($0.width - windowArea.width) < 1 }) == true {
           walk(window, 0)
         }
+        if visited >= 20000 { ctx.expect(false, "the window's accessibility tree read whole", "\(visited) elements") }
         return found
+      }
+
+      /// Reads what VoiceOver reads in `rect` until `done` holds of it (SwiftUI makes some elements at the first read,
+      /// and the tree can trail the screen), for at most 3 s; the last read.
+      @MainActor func readsSettled(in rect: NSRect, until done: ([String]) -> Bool) async -> [String] {
+        let deadline = Date().addingTimeInterval(3)
+        var lines = reads(axElements(), in: rect)
+        while !done(lines), Date() < deadline {
+          await ctx.sleep(0.2)
+          lines = reads(axElements(), in: rect)
+        }
+        return lines
       }
 
       /// Of `elements`, those whose middle is in `rect` (window coordinates).
@@ -145,30 +159,32 @@ extension CommandTrackSuites {
       /// The open card's frame (the same at each opening: a closed kept card lies there).
       var cardRect: NSRect?
 
-      /// What VoiceOver reads of the open card, read twice (the first read makes some of SwiftUI's elements, the second
-      /// has them all). ⌘K's Commands list offers Split Screen, not Replace: only the chip it offers is read.
+      /// What VoiceOver reads of the open card (`readsSettled`). ⌘K's Commands list offers Split Screen, not Replace: only
+      /// the chip it offers is read.
       @MainActor func checkOpenCardReads(_ opener: String, _ when: String) async throws {
         let rect = try ctx.unwrap(UIAnchors.frame("commandBar.panel", in: w), "the card's frame")
         if cardRect == nil { cardRect = rect }
-        _ = axElements()
-        await ctx.sleep(0.3)
-        let lines = reads(axElements(), in: rect)
+        let replace = "lazySearch.modifier.\(LazySearchModifiers.here.rawValue)"
+        let split = "lazySearch.modifier.\(LazySearchModifiers.side.rawValue)"
+        let lines = await readsSettled(in: rect) { lines in
+          lines.contains { $0.hasPrefix("AXTextField") }
+            && (opener != "⌘K" || (lines.contains { $0.hasSuffix(split) } && !lines.contains { $0.hasSuffix(replace) }))
+        }
         ctx.expect(lines.contains { $0.hasPrefix("AXTextField") }, "\(opener), \(when): VoiceOver reads the card's field",
                    "\(lines.count) elements")
         guard opener == "⌘K" else { return }
         let chips = lines.filter { $0.contains("lazySearch.modifier.") }
-        ctx.expect(!chips.contains { $0.hasSuffix("lazySearch.modifier.\(LazySearchModifiers.here.rawValue)") },
+        ctx.expect(!chips.contains { $0.hasSuffix(replace) },
                    "\(opener), \(when): VoiceOver doesn't read the Replace chip, which ⌘K doesn't offer", chips.joined(separator: "; "))
-        ctx.expect(chips.contains { $0.hasSuffix("lazySearch.modifier.\(LazySearchModifiers.side.rawValue)") },
+        ctx.expect(chips.contains { $0.hasSuffix(split) },
                    "\(opener), \(when): VoiceOver reads the Split Screen chip", chips.joined(separator: "; "))
       }
 
       /// The closed card adds nothing to what VoiceOver reads where it lies.
       @MainActor func checkClosedCardReadsNothing(_ opener: String) async throws {
         let rect = try ctx.unwrap(cardRect, "the card's frame")
-        _ = axElements()
-        await ctx.sleep(0.3)
-        ctx.expectEqual(reads(axElements(), in: rect), reads(beforeAnyOpening, in: rect),
+        let before = reads(beforeAnyOpening, in: rect)
+        ctx.expectEqual(await readsSettled(in: rect) { $0 == before }, before,
                         "\(opener): VoiceOver reads nothing of the closed card (as before the bar ever opened)")
       }
 
@@ -182,6 +198,7 @@ extension CommandTrackSuites {
       try await selectPage()
       await ctx.sleep(0.3)
       _ = axElements()
+      await ctx.sleep(0.3)
       beforeAnyOpening = axElements()
 
       for (opener, query) in [("⌘K", "a"), ("⌘T", "github"), ("Space", "github"), ("⌘L", "github")] {
