@@ -871,6 +871,8 @@ final class TwinSiteSuggestionCard: NSView {
   private let never = NSButton(title: "", target: nil, action: nil)
   private var neverTarget: TwinLinkRulesView.Target?
   private var shownOnce = false
+  /// The theme's accent as the menu opened (layout reads no state).
+  private let accent: NSColor
 
   init?(suggestions: Suggestions, site: String, app: AppState, close: @escaping () -> Void) {
     guard let suggestion = suggestions.offer(at: .site(site)) else { return nil }
@@ -878,6 +880,7 @@ final class TwinSiteSuggestionCard: NSView {
     self.app = app
     self.close = close
     self.suggestion = suggestion
+    accent = app.palette.accent
     super.init(frame: .zero)
     wantsLayer = true
     fill.actions = ["path": NSNull(), "fillColor": NSNull(), "frame": NSNull()]
@@ -900,7 +903,6 @@ final class TwinSiteSuggestionCard: NSView {
       button.setAccessibilityLabel(text)
       addSubview(button)
     }
-    let accent = app.palette.accent
     take.color = accent.opacity(0.3)
     take.hoveredColor = accent.opacity(0.2)
     notNow.color = NSColor.secondaryLabelColor.opacity(0.3)
@@ -991,7 +993,6 @@ final class TwinSiteSuggestionCard: NSView {
     fill.path = TwinShapes.continuous(bounds, radius: 8)
     fill.fillColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
     guard let suggestion else { return }
-    let accent = app.palette.accent
     if let drawn = TwinSymbols.image(suggestion.icon, pointSize: 13, color: accent, appearance: appearance, scale: scale) {
       icon.contents = drawn.image
       icon.contentsScale = drawn.scale
