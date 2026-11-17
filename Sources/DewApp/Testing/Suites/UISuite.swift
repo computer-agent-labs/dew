@@ -1152,6 +1152,7 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Side views' toggles pressed again while the right panel opens (UISideViewToggleTests.swift)
       addSideViewToggleTests(s)
+      addCheatSheetKeptTests(s)
 
       // MARK: ⌥[ / ⌥] walk the recently used pages (UILastAccessedTests.swift)
       addLastAccessedTests(s)

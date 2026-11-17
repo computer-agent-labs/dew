@@ -75,16 +75,22 @@ struct KeptCheatSheetSlot: NSViewRepresentable {
   @Environment(Palette.self) private var palette: Palette?
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.animationPolicy) private var animationPolicy
+  /// Its side card is kept closed (`SidePaneCard.parked`). Passed in, not through the environment: a change there would
+  /// update every platform view in the card at the close (their `updateNSView`, some redrawing), not only this slot.
+  var parked = false
 
   func makeNSView(context: Context) -> KeptCheatSheetSlotView {
     let slot = KeptCheatSheetSlotView()
     let kept = KeptCheatSheet.kept(in: app, commands: commands)
-    slot.hold(kept.host.superview == nil ? kept : KeptCheatSheet(commands: commands))
+    // A card that comes in kept closed (the sheet asked for while the panel opens on it): held hidden, its showing
+    // counted when it opens.
+    slot.hold(kept.host.superview == nil ? kept : KeptCheatSheet(commands: commands), parked: parked)
     return slot
   }
 
   func updateNSView(_ slot: KeptCheatSheetSlotView, context: Context) {
     slot.sheet?.update(palette: palette, colorScheme: colorScheme, animationPolicy: animationPolicy)
+    slot.park(parked)
   }
 
   static func dismantleNSView(_ slot: KeptCheatSheetSlotView, coordinator: ()) {
@@ -94,27 +100,92 @@ struct KeptCheatSheetSlot: NSViewRepresentable {
 
 final class KeptCheatSheetSlotView: NSView {
   private(set) var sheet: KeptCheatSheet?
+  /// Its side card is kept closed (`SidePaneCard.parked`): the sheet stays in the window, not drawn from the close's first
+  /// frame (its card goes at once), its hosting view hidden after `hideDelay` (no clicks, keyboard, cursor rects or
+  /// accessibility), put back to how a new one starts then, and shown again at the next opening: it never leaves the
+  /// window, so it never joins it again.
+  private var parked = false
+  private var startsOver = false
+  private var parkGeneration = 0
+  /// How long a closed sheet waits, not drawn (its card at opacity 0), before its hosting view is hidden and the sheet put
+  /// back to how a new one starts: past the close's frames, so that work never lands on them.
+  static let hideDelay: Duration = .milliseconds(600)
 
   override var isFlipped: Bool { true }
 
-  func hold(_ sheet: KeptCheatSheet) {
+  func hold(_ sheet: KeptCheatSheet, parked: Bool = false) {
     self.sheet = sheet
-    sheet.model.shown()
+    self.parked = parked
+    sheet.host.isHidden = parked
+    sheet.host.setAccessibilityHidden(parked)
+    autoresizesSubviews = !parked
+    if !parked { sheet.model.shown() }
     sheet.host.frame = bounds
     addSubview(sheet.host)
   }
 
+  /// Kept closed, it takes no clicks or scrolls over the page under its place (not left to SwiftUI's hit testing).
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    parked ? nil : super.hitTest(point)
+  }
+
+  /// The card closed (`true`, the sheet kept here) or opened again (`false`).
+  func park(_ now: Bool) {
+    guard now != parked, let sheet else { return }
+    parked = now
+    parkGeneration &+= 1
+    if now {
+      // A hidden field keeps no keyboard (its field editor is inside the hosting view while it edits).
+      if let window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: sheet.host) {
+        window.makeFirstResponder(nil)
+      }
+      startsOver = true
+      let generation = parkGeneration
+      // Out of VoiceOver's reach right after the close's first frame (not in its turn), not only once hidden.
+      _ = ScheduledWork.afterCommit { [weak self] in
+        guard let self, self.parkGeneration == generation, self.parked, let sheet = self.sheet else { return }
+        sheet.host.setAccessibilityHidden(true)
+      }
+      Task { @MainActor [weak self] in
+        try? await Task.sleep(for: Self.hideDelay)
+        guard let self, self.parkGeneration == generation, self.parked, let sheet = self.sheet else { return }
+        sheet.host.isHidden = true
+        // Not resized with its card while hidden (a window resize): placed again as it opens.
+        self.autoresizesSubviews = false
+        // As a new sheet starts, unseen.
+        self.startsOver = false
+        sheet.model.reset()
+      }
+    } else {
+      sheet.host.frame = bounds
+      autoresizesSubviews = true
+      sheet.host.isHidden = false
+      sheet.host.setAccessibilityHidden(false)
+      if startsOver {
+        startsOver = false
+        sheet.model.reset()
+      }
+      sheet.model.shown()
+    }
+  }
+
   override func layout() {
     super.layout()
-    sheet?.host.frame = bounds
+    // Hidden while kept closed: not laid out at every step of a window resize (placed again as it opens).
+    guard let host = sheet?.host, !host.isHidden else { return }
+    host.frame = bounds
   }
 
   /// The sheet goes back to the window, put back to how a new one starts.
   func release() {
     guard let sheet else { return }
     self.sheet = nil
+    parkGeneration &+= 1
     guard sheet.host.superview === self else { return }
+    autoresizesSubviews = true
     sheet.host.removeFromSuperview()
+    sheet.host.isHidden = false
+    sheet.host.setAccessibilityHidden(false)
     sheet.model.reset()
   }
 }

@@ -12,6 +12,8 @@ struct RootView: View {
   /// see-through with live glass (`MaxGlassWallpaperView` decides, per window, as the backdrop and the desktop change).
   @State private var wallpaperBacked = false
   #endif
+  /// The cheat sheet has been shown in this window: from then on it stays in the window while closed (`sidePlace`).
+  @State private var keptSide = KeptSidePanel()
 
   var body: some View {
     let _ = ShellPerfCounters.noteRootBody()
@@ -165,9 +167,20 @@ struct RootView: View {
       .animation(AnimationPolicy.app(PeekModalContainer.openSpring), value: ModalLayer.peekShown(app))
     PaneCard(pane: .main, card: geo.mainCard, band: geo.toolbarBand, content: geo.mainContent, cornerRadius: geo.cornerRadius)
       .dewToolTipUnderPanel()
-    if let sideCard = geo.sideCard, let sideContent = geo.sideContent {
-      SidePaneCard(card: sideCard, band: geo.toolbarBand, content: sideContent, cornerRadius: geo.cornerRadius,
-                   isOverlay: app.rightPanel.showHover)
+    // Shown, or the cheat sheet kept closed (`sidePlace`): one place in the tree either way, so closing and opening
+    // it again never takes its views out of the window.
+    let side = sidePlace(geo, size: size)
+    if let side {
+      SidePaneCard(card: side.card, band: side.band, content: side.content, cornerRadius: geo.cornerRadius,
+                   isOverlay: !side.parked && app.rightPanel.showHover, parked: side.parked)
+        .dewToolTipUnderPanel()
+        // Kept closed, it goes at once when another side view takes the panel (nothing of it is drawn to fade out).
+        .transition(side.parked ? .identity : .opacity)
+    }
+    // Hover mode (a page dragged with the panel closed) over a kept cheat sheet: the drop target in a card of its own, the
+    // cheat sheet's staying as it is (it would be made again at the drop).
+    if side?.parked == true, app.rightPanel.showHover, let card = geo.sideCard, let content = geo.sideContent {
+      SidePaneCard(card: card, band: geo.toolbarBand, content: content, cornerRadius: geo.cornerRadius, isOverlay: true)
         .dewToolTipUnderPanel()
     }
     // Override key dim over each web area; like the modal layers, the fading dim
@@ -224,6 +237,28 @@ struct RootView: View {
       return [main]
     }
     return [main, side]
+  }
+
+  /// Where the side card goes: the open panel's place, or, for a closed cheat sheet shown before in this window, the place
+  /// it opens at, hidden (`SidePaneCard.parked`).
+  private func sidePlace(_ geo: ShellGeometry, size: CGSize) -> SidePaneCard.Place? {
+    let hover = app.rightPanel.showHover
+    let parks = keptSide.kept && SidePaneCard.keepsClosed(app)
+    if let card = geo.sideCard, let content = geo.sideContent, !(parks && hover) {
+      if !hover, SidePaneCard.keepsClosed(app) { keptSide.kept = true }
+      return SidePaneCard.Place(card: card, content: content, band: geo.toolbarBand, parked: false)
+    }
+    // Closed, opening (its width comes a step later: `RightPanelState.openStepDelay`), or open only for a drag's drop
+    // target (hover mode).
+    guard parks else { return nil }
+    let width = app.rightPanel.openWidth
+    guard width > 0 else { return nil }
+    var open = input(size: size)
+    open.rightPanelWidth = width
+    open.rightPanelOverlay = false
+    let opened = ShellGeometry(open)
+    guard let card = opened.sideCard, let content = opened.sideContent else { return nil }
+    return SidePaneCard.Place(card: card, content: content, band: opened.toolbarBand, parked: true)
   }
 
   private func input(size: CGSize) -> ShellGeometry.Input { .shell(of: app, windowSize: size) }
