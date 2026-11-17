@@ -558,10 +558,15 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     if container?.window != nil {
       scrollToActive()
     }
+    var released = false
     for table in tables.compactMap({ $0 as? TabListNSTableView }) where table.holdsContent {
       table.holdsContent = false
       table.prepareContent(in: table.visibleRect)
+      released = true
     }
+    // A hover sample taken while the tables were held saw nothing in view (`visibleRect` is empty then): sampled again
+    // now that the rows are in view, for a pointer resting on the list when no scroll follows.
+    if released { scheduleHoverReconcile() }
   }
 
   /// Stops a scroll still sliding to the previous workspace's active page (`scrollRowToVisible(animated:)`, 0.2 s): it
