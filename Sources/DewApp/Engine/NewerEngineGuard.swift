@@ -38,7 +38,7 @@ enum NewerEngineGuard {
                                                                     engineMajor: engineMajor) else { return }
     NSLog("Dew: data in %@ was last opened by Chromium %ld, newer than this build's %ld: not starting the engine",
           root.path, dataMajor, engineMajor)
-    refuse()
+    refuse(dataMajor: dataMajor, engineMajor: engineMajor, e2eOutput: options.e2eOutput)
   }
 
   /// After CefInitialize succeeded (`DewEngineBootstrap.engineInitialized`): records this build's Chromium.
@@ -77,7 +77,12 @@ enum NewerEngineGuard {
     return .download(dmg)
   }
 
-  private static func refuse() -> Never {
+  /// What an E2E run with `--engine-data-guard` checks from outside (`engine-guard-refuse`,
+  /// `Tests/E2E/tools/engine-guard-refusal.py`): the app never reaches its E2E runner, so it says here what it decided
+  /// and what the alert shows, just before the alert.
+  static let e2eRefusalFile = "engine-guard-refused.json"
+
+  private static func refuse(dataMajor: Int, engineMajor: Int, e2eOutput: URL?) -> Never {
     NSApp.setActivationPolicy(.regular)
     AppActivation.activate(ignoringOtherApps: true)
     let offer = offer()
@@ -95,6 +100,13 @@ enum NewerEngineGuard {
       alert.informativeText = "This version can't open it safely. Install the latest Dew to carry on."
     }
     alert.addButton(withTitle: "Quit")
+    if let e2eOutput {
+      let shown: [String: Any] = ["dataMajor": dataMajor, "engineMajor": engineMajor, "messageText": alert.messageText,
+                                  "informativeText": alert.informativeText, "buttons": alert.buttons.map(\.title)]
+      if let data = try? JSONSerialization.data(withJSONObject: shown, options: [.prettyPrinted, .sortedKeys]) {
+        try? data.write(to: e2eOutput.appendingPathComponent(e2eRefusalFile), options: .atomic)
+      }
+    }
     let answer = alert.runModal()
     if answer == .alertFirstButtonReturn {
       switch offer {

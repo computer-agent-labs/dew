@@ -5,12 +5,13 @@ The app was opened with `--engine-data-guard` on the data root launch 1 (`engine
 script set `Engine.json` to a newer Chromium major. The guard runs in `main` before the E2E runner, so the app never
 writes its pid or results: this tool finds the app by its executable and `--user-data-dir`, then checks
 - no engine: no process of the app's helpers for this profile, nothing the app started, no engine log,
-- the decision: the app's own log line names the data's major and the major it read from the loaded framework,
+- the decision and the alert: the app writes them to `<out>/engine-guard-refused.json` just before the alert (the
+  data's major, the major it read from the loaded framework, the alert's text and buttons),
 - the alert: a window of the app on screen (the window server's list, CoreGraphics through osascript's ObjC bridge:
   no Apple Events, no System Events, nothing macOS asks consent for), then a scripted dismissal (SIGTERM) ends it,
 - the app ends within 10 s, and the marker is still the newer one (a refusal writes nothing).
-Writes `<out>/results.json` in the runner's format. Exit 0 pass, 1 a check failed, 3 only ENV (no window list or log
-here). Python 3.9 (the Macs' /usr/bin/python3); never prints other processes' arguments.
+Writes `<out>/results.json` in the runner's format. Exit 0 pass, 1 a check failed, 3 only ENV (no window list here).
+Python 3.9 (the Macs' /usr/bin/python3); never prints other processes' arguments.
 """
 import argparse
 import datetime
@@ -23,6 +24,10 @@ import signal
 import subprocess
 import sys
 import time
+
+MESSAGE = "Your data was last opened by a newer version of Dew"
+INFORMATIVE = "This version can't open it safely"
+
 
 def profile_paths(profile):
     return {str(profile.absolute()), str(profile.resolve())}
@@ -87,19 +92,6 @@ JSON.stringify({total: all.length, mine: all.filter(w => w.kCGWindowOwnerPID == 
   width: (w.kCGWindowBounds || {}).Width, height: (w.kCGWindowBounds || {}).Height}))});
 """
 
-def refusal_log_line(pid):
-    """(the app's refusal line from the unified log, None) or (None, why not)."""
-    try:
-        r = subprocess.run(['log', 'show', '--last', '5m', '--style', 'compact', '--predicate',
-                            'processIdentifier == %d AND eventMessage CONTAINS "not starting the engine"' % pid],
-                           capture_output=True, text=True, timeout=90)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return None, str(e)
-    for line in r.stdout.splitlines():
-        if 'not starting the engine' in line:
-            # Only the decision: the data root's path, the rest of the line, stays out.
-            return line[line.index('last opened by'):], None
-    return None, 'no refusal line for pid %d (exit %d)' % (pid, r.returncode)
 
 class Results:
     def __init__(self):
@@ -200,19 +192,23 @@ def main():
     r.check('no engine: no engine log was written', not engine_log.exists() and not accounts_log, 'an engine log exists')
     r.check('the E2E runner never started (the check runs before it)', not (args.out / 'pid').exists(), 'pid file written')
 
-    # What the app decided, from its own log line (NewerEngineGuard.checkBeforeStart), while the alert is up.
+    # What the app decided and what its alert shows: it writes them to the E2E output just before the alert
+    # (NewerEngineGuard.e2eRefusalFile), since it never reaches its E2E runner.
     expected_major = before.get('chromiumMajor') if isinstance(before, dict) else None
-    if alive(pid):
-        line, log_error = refusal_log_line(pid)
-        if line is not None:
-            m = re.search(r'last opened by Chromium (\d+), newer than this build\'s (\d+): not starting the engine', line)
-            got = (int(m.group(1)), int(m.group(2))) if m else None
-            r.check('the app refused: the data\'s %d is newer than the loaded framework\'s major, read before the engine'
-                    % args.newer, got == (args.newer, expected_major),
-                    'logged (data, build) = %r, expected %r' % (got, (args.newer, expected_major)))
-        else:
-            r.env('the app refused: the data\'s %d is newer than the loaded framework\'s major, read before the engine'
-                  % args.newer, 'unified log: %s' % log_error)
+    try:
+        shown = json.loads((args.out / 'engine-guard-refused.json').read_text())
+    except (OSError, ValueError):
+        shown = None
+    note('the app wrote: %r' % (shown,))
+    shown = shown if isinstance(shown, dict) else {}
+    r.check('the app refused: the data\'s %d is newer than the major it read from the loaded framework (launch 1\'s)'
+            % args.newer, shown and (shown.get('dataMajor'), shown.get('engineMajor')) == (args.newer, expected_major),
+            'refusal file: %r, expected (%r, %r)' % (shown or None, args.newer, expected_major))
+    r.check('the alert says the data was last opened by a newer Dew', shown.get('messageText') == MESSAGE,
+            'messageText: %r' % shown.get('messageText'))
+    r.check('the alert says this version can\'t open it safely', INFORMATIVE in str(shown.get('informativeText')),
+            'informativeText: %r' % shown.get('informativeText'))
+    r.check('the alert offers Quit', 'Quit' in (shown.get('buttons') or []), 'buttons: %r' % shown.get('buttons'))
 
     if alive(pid):
         # A scripted dismissal: macOS's quit signal, as a logout or `kill` sends it, ends the waiting app.
