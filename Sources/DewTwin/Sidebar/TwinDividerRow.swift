@@ -455,7 +455,9 @@ final class TwinDividerRow: NSView {
     guard renameField == nil else { return }
     TwinRenameFocus.dropLeftoverEditor(in: window)
     TwinRenameFocus.session &+= 1  // a new rename session as its field is made
-    let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 12, weight: .semibold), autoFocus: true, accent: app.palette.accent)
+    // The keys at once, not a turn later (`TwinRenameFocus.focusNow`).
+    let focusesNow = TwinRenameFocus.focusesNow(self)
+    let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 12, weight: .semibold), autoFocus: !focusesNow, accent: app.palette.accent)
     field.endsOnClickAway = true
     field.drawsBackground = false
     field.isBezeled = false
@@ -475,6 +477,7 @@ final class TwinDividerRow: NSView {
     field.delegate = self
     addSubview(field)
     renameField = field
+    if focusesNow { TwinRenameFocus.focusNow(field) }
   }
 
   private func commitRename() {
@@ -610,6 +613,36 @@ enum TwinRenameFocus {
         end()
       }
     }
+  }
+
+  /// Whether a rename's new field, about to be made in `row`, takes the keys at once (`focusNow`): the row is in a window
+  /// and shown. Otherwise the field is made with `SidebarNSTextField`'s autoFocus, which takes them a turn after the field
+  /// joins a window.
+  static func focusesNow(_ row: NSView) -> Bool { row.window != nil && !row.isHiddenOrHasHiddenAncestor }
+
+  /// A rename's new field (made without autoFocus, `focusesNow`) takes the keys now, its words selected, as autoFocus does
+  /// a turn later. In that turn a typed key went to the window, where a letter is a Dew shortcut: after repro-tabload's
+  /// 120 live pages the hop ran 46 ms after the key-down of "Reading"'s R, which opened "Remind me to:" (Todo, `r`); the
+  /// field got "eading" and the modal took the Return (twin-input.log 29659/29716). The pipeline's rule is
+  /// today's (a field or its editor first responder: no shortcut); the field just had to have the keys. The window saying
+  /// no now: the hop, once.
+  static func focusNow(_ field: NSTextField) {
+    guard let window = field.window else { return }
+    if take(field, in: window) { return }
+    DispatchQueue.main.async { [weak field] in
+      MainActor.assumeIsolated {
+        guard let field, let window = field.window else { return }
+        _ = take(field, in: window)
+      }
+    }
+  }
+
+  /// `field` has the keys (already, or now), with its words selected when it takes them now.
+  private static func take(_ field: NSTextField, in window: NSWindow) -> Bool {
+    if let editor = field.currentEditor(), window.firstResponder === editor { return true }
+    guard window.makeFirstResponder(field) else { return false }
+    field.currentEditor()?.selectedRange = NSRange(location: 0, length: (field.stringValue as NSString).length)
+    return true
   }
 
   /// A field editor left with the keys by a field no longer in the window, or hidden, lets go of them, so the new field

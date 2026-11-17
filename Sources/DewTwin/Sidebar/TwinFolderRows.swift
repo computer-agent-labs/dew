@@ -504,7 +504,9 @@ final class TwinFolderRow: NSView {
     guard renameField == nil else { return }
     TwinRenameFocus.dropLeftoverEditor(in: window)
     TwinRenameFocus.session &+= 1  // a new rename session as its field is made
-    let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 13, weight: .semibold), autoFocus: true, accent: app.palette.accent)
+    // The keys at once, not a turn later: a key typed in that turn ran a Dew shortcut (`TwinRenameFocus.focusNow`).
+    let focusesNow = TwinRenameFocus.focusesNow(self)
+    let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 13, weight: .semibold), autoFocus: !focusesNow, accent: app.palette.accent)
     field.endsOnClickAway = true
     field.drawsBackground = false
     field.isBezeled = false
@@ -524,6 +526,7 @@ final class TwinFolderRow: NSView {
     field.delegate = self
     addSubview(field)
     renameField = field
+    if focusesNow { TwinRenameFocus.focusNow(field) }
   }
 
   private func commitRename() {

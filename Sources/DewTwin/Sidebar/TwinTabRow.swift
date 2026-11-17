@@ -1666,7 +1666,9 @@ final class TwinTabRow: NSView {
       return
     }
     guard renameField == nil else { return }
-    let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 13), autoFocus: true, accent: app.palette.accent)
+    // The keys at once, not a turn later: a key typed in that turn ran a Dew shortcut (`TwinRenameFocus.focusNow`).
+    let focusesNow = TwinRenameFocus.focusesNow(self)
+    let field = SidebarNSTextField(fieldFont: .systemFont(ofSize: 13), autoFocus: !focusesNow, accent: app.palette.accent)
     field.endsOnClickAway = true
     field.drawsBackground = false
     field.backgroundColor = .clear
@@ -1683,6 +1685,7 @@ final class TwinTabRow: NSView {
     field.delegate = self
     addSubview(field)
     renameField = field
+    if focusesNow { TwinRenameFocus.focusNow(field) }
     // A page without a custom title gets Dew Agent's suggestion in the field.
     renameWithDew = false
     if tab.overriddenTitle == nil {
