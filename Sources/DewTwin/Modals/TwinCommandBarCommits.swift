@@ -84,7 +84,10 @@ enum TwinCommandBarCommits {
 
   /// Openings are recorded: under E2E but not a perf run (`UIAnchors.underE2E`: `--e2e-frames=off` turns it off, so perf
   /// runs pay no observer), or with `DEW_TWIN_COUNTS=1`. Read once.
-  static let records = TwinCounts.isOn || UIAnchors.underE2E
+  /// `DEW_TWIN_CMDBAR_COMMITS=1`: only these commit lines, without `DEW_TWIN_COUNTS`' per-class counters (which cost ~0.9 s
+  /// per ⌘T on a big profile, Measure 4-3), so the lines time the opening itself.
+  static let linesOnly = ProcessInfo.processInfo.environment["DEW_TWIN_CMDBAR_COMMITS"] == "1"
+  static let records = TwinCounts.isOn || linesOnly || UIAnchors.underE2E
 
   /// The last opening's first commit (only while `records`).
   private(set) static var firstCommit: FirstCommit?
@@ -113,7 +116,7 @@ enum TwinCommandBarCommits {
     caughtUpMs = nil
     caughtUpParts = nil
     laidOutBeforeTyping = nil
-    logs = TwinCounts.isOn
+    logs = TwinCounts.isOn || linesOnly
     lastWall = keyTime
     lastCPU = mainThreadCPU()
     let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
