@@ -96,9 +96,9 @@ final class WorkspaceRowView: NSView {
     material.opacity = 0
     materialHost.layer?.addSublayer(material)
     #if DEW_MAX_GLASS
-    // A sublayer: it takes the material's opacity and its mask (the drop's circle) as the material's own shadow did.
-    materialShadow.fillColor = NSColor.black.cgColor
-    materialShadowMask.fillRule = .evenOdd
+    // A sublayer: it takes the material's opacity and its mask (the drop's circle) as the material's own shadow did. No
+    // fill: the shadow is drawn from its shadowPath alone.
+    materialShadow.fillColor = nil
     materialShadow.mask = materialShadowMask
     material.addSublayer(materialShadow)
     #endif
@@ -770,14 +770,9 @@ final class WorkspaceRowView: NSView {
   /// The material's shadow follows its shape: on the material itself, or (our glass) on its outside-only layer.
   private func setShadowPath(_ path: CGPath?) {
     #if DEW_MAX_GLASS
-    materialShadow.path = path
     materialShadow.shadowPath = path
-    materialShadowMask.path = path.map { shape in
-      let outside = CGMutablePath()
-      outside.addRect(bounds.insetBy(dx: -200, dy: -200))
-      outside.addPath(shape)
-      return outside
-    }
+    // Outside the shape as the material fills it (the drop and its neck overlap on purpose).
+    materialShadowMask.path = path.map { WorkspaceDripGeometry.outside(of: $0, in: bounds) }
     #else
     material.shadowPath = path
     #endif
