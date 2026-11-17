@@ -1118,7 +1118,8 @@ extension UISuites {
       // The frames, in the window's points from its top-left corner.
       var frames = await layout()
       let size = try ctx.unwrap(w.contentView?.bounds.size, "the window's content size")
-      ctx.expectEqual(rect(frames["window"])?.size, size, "the window's size")
+      // Read apart from the content view ui state reads: the window's frame, less any title bar.
+      ctx.expectEqual(rect(frames["window"])?.size, w.contentRect(forFrameRect: w.frame).size, "the window's size")
       let topBar = try ctx.unwrap(rect(frames["topBar"]), "the top bar's frame")
       let mainCard = try ctx.unwrap(rect(frames["mainCard"]), "the page card's frame")
       let sidebar = try ctx.unwrap(rect(frames["sidebar"]), "the sidebar's frame while it shows")
