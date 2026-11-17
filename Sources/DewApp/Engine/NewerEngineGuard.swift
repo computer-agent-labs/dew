@@ -6,7 +6,8 @@ import Sparkle
 /// Keeps an older Dew from opening data a newer Dew's engine has upgraded (`EngineDataMarker`): an old build reopened
 /// from an old disk image or a copy in Downloads after an engine update, or a re-shipped older engine.
 ///
-/// Before the engine starts, the marker in the Mac's data root is compared with this build's Chromium; a newer one
+/// Right after the profile lock is taken (`main`), before the run record, the accounts' folders or the engine touch the
+/// data root, the marker there is compared with this build's Chromium; a newer one
 /// shows "Your data was last opened by a newer version of Dew" with Update Dew (Sparkle's own update window, published
 /// builds only) or Quit, and Dew quits without starting the engine. After a clean engine start the marker is written with
 /// this build's Chromium.

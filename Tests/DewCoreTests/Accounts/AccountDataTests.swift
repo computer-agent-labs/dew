@@ -99,6 +99,23 @@ final class AccountDataTests: XCTestCase {
     XCTAssertEqual(try fm.contentsOfDirectory(atPath: aside[0].path), ["stray.txt"])
   }
 
+  /// The newer-engine data guard's marker is the Mac's: neither the first division nor a later launch's sweep takes it,
+  /// or an older Dew would open data a newer engine upgraded without ever seeing it.
+  func testTheEngineMarkerStaysInTheRoot() throws {
+    try writeLegacyProfile()
+    let marker = #"{"chromiumMajor": 158}"#
+    try write(EngineDataMarker.fileName, marker)
+    let data = try launch(nil)
+    XCTAssertEqual(read(EngineDataMarker.fileName, in: root), marker, "stays at the first division")
+    XCTAssertNil(read(EngineDataMarker.fileName, in: data.folder), "and isn't the account's")
+    _ = try launch(nil)
+    XCTAssertEqual(read(EngineDataMarker.fileName, in: root), marker, "and at later launches")
+    XCTAssertFalse(fm.fileExists(atPath: root.appendingPathComponent(AccountDataFolders.leftOverDirectoryName).path),
+                   "nothing put aside")
+    XCTAssertEqual(EngineDataMarker.decide(markerData: EngineDataMarker.read(in: root), engineMajor: 156),
+                   .refuse(dataMajor: 158, engineMajor: 156))
+  }
+
   func testDataFromBeforeAccountsMovesIntoAFolderAndTheMacsFilesStay() throws {
     try writeLegacyProfile()
     let data = try launch(nil, settings: ["preferredColorScheme": "dark", "dewAgentModel": "default"])

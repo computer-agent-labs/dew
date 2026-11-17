@@ -139,6 +139,9 @@ MainActor.assumeIsolated {
       try? FileManager.default.removeItem(at: item)
     }
   }
+  // Data a newer Dew's engine upgraded (`EngineDataMarker`): an older build says so and quits before it touches anything
+  // in the folder (its run record, the accounts' folders, the engine).
+  NewerEngineGuard.checkBeforeStart(launchOptions)
   // Recorded before the engine starts: a crash while it starts is this run's too (AppDelegate.lookForPreviousRunCrashes).
   LaunchMarks.mark("main.lockTaken")
   if !launchOptions.engineHarness { AppDelegate.recordRun(options: launchOptions) }
