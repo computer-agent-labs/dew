@@ -1153,6 +1153,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Preferences rows take effect (UIPreferencesTests.swift)
       addPreferencesTests(s)
 
+      // MARK: Settings › Shortcuts: recording keys keeps the app answering (UIShortcutsRecordingTests.swift)
+      addShortcutsRecordingTests(s)
+
       // MARK: Tweak records: Settings › Tweaks, the switches, versions (UITweaksTests.swift)
       addTweaksTests(s)
       addSuggestionsTests(s)
