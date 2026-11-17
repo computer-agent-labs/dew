@@ -113,6 +113,8 @@ final class AppState {
   @ObservationIgnored private(set) var workspaceRow: WorkspaceRowController!
   /// The player card at the bottom of the sidebar: the page playing that this window isn't showing.
   @ObservationIgnored private(set) var nowPlaying: NowPlayingController!
+  /// A site's suggestion as a toast, when that's the style (c1, for the pick).
+  @ObservationIgnored private(set) var siteSuggestionToaster: SiteSuggestionToaster!
   @ObservationIgnored private var lastActiveTabID: UUID?
   /// Web area focus requested by `setKeyboardFocus` that the engine hasn't delivered yet (see `focusedArea`).
   @ObservationIgnored var pendingKeyboardFocus: (area: FocusArea, until: Date)?
@@ -190,6 +192,7 @@ final class AppState {
     commandHold = CommandHoldMonitor(app: self)
     workspaceRow = WorkspaceRowController(app: self)
     nowPlaying = NowPlayingController(app: self)
+    siteSuggestionToaster = SiteSuggestionToaster(app: self)
     // Observe the app, not a Magic-tinted window: its appearance must not feed back into the system input.
     appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
       Task { @MainActor [weak self] in
@@ -240,6 +243,7 @@ final class AppState {
     // dropped against the closed window's targets). First, while the window still counts as open.
     if sidebar.isDragging { dragController.finish() }
     isClosed = true
+    siteSuggestionToaster?.stop()
     isActiveWindow = false
     displayDebounce?.cancel()
     nextTurnRefreshPending = false
@@ -266,6 +270,9 @@ final class AppState {
     frames.newWorkspaceButton = sidebar.dropFrames.newWorkspaceButton
     frames.newWorkspaceButtonPinned = sidebar.dropFrames.newWorkspaceButtonPinned
     frames.newWorkspaceButtonOwner = sidebar.dropFrames.newWorkspaceButtonOwner
+    // So does Shared with me in the bottom bar (`SidebarBottomWorkspaceButton`), for the same reason; it clears its own
+    // when it goes.
+    frames.bottomBarWorkspaces = sidebar.dropFrames.bottomBarWorkspaces
     sidebar.dropFrames = frames
   }
 
@@ -638,7 +645,7 @@ final class AppState {
       if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
     case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints, .pagePreviews,
          .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
-         .peekLockedPageLinks:
+         .peekLockedPageLinks, .suggestions:
       break
     case .allowCommandLineControl:
       services.commandLine?.update()
@@ -769,6 +776,9 @@ struct SidebarDropFrames {
   var workspaces: [UUID: CGRect] = [:]
   /// Tiles in the scrolling column (the others are pinned below it).
   var scrollingWorkspaceIDs: Set<UUID> = []
+  /// The special workspaces' buttons in the sidebar's bottom bar with the workspace row on (Shared with me,
+  /// `SidebarBottomWorkspaceButton`): their own, as the row resets `workspaces` whenever its tiles move or it closes.
+  var bottomBarWorkspaces: [UUID: CGRect] = [:]
   /// Visible part of the scrolling workspace column.
   var workspaceListViewport: CGRect?
   var newWorkspaceButton: CGRect?
@@ -782,7 +792,7 @@ struct SidebarDropFrames {
 
   /// The part of a tile that is on screen (nil when scrolled out of the column).
   func visibleWorkspaceFrame(_ id: UUID) -> CGRect? {
-    guard let frame = workspaces[id] else { return nil }
+    guard let frame = workspaces[id] else { return bottomBarWorkspaces[id] }
     guard scrollingWorkspaceIDs.contains(id), let viewport = workspaceListViewport else { return frame }
     let visible = frame.intersection(viewport)
     return visible.isNull || visible.isEmpty ? nil : visible
@@ -803,6 +813,7 @@ struct SidebarDropFrames {
     for id in workspaces.keys {
       if let f = visibleWorkspaceFrame(id), f.contains(point), let full = workspaces[id] { return (id, full) }
     }
+    for (id, frame) in bottomBarWorkspaces where workspaces[id] == nil && frame.contains(point) { return (id, frame) }
     return nil
   }
 }

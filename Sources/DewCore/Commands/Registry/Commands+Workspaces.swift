@@ -142,8 +142,8 @@ extension Commands {
                           icon: .symbol("wand.and.stars"),
                           category: .workspaces, keywords: "tidy organize organise sort group folders dewAgent", priority: .medium)
       }) { inv in
-        guard let workspace = inv.context.currentWorkspace else { return }
-        inv.context.tidyWorkspace(workspace.id)
+        guard let workspace = inv.workspaceID else { return }
+        inv.context.tidyWorkspace(workspace)
       },
     ]
   }
