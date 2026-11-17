@@ -419,6 +419,102 @@ final class ShelvesTests: XCTestCase {
     XCTAssertEqual(env.modals.modal, .shelves)
   }
 
+  /// Save page takes every page selected in the sidebar (as Tag page did): the new ones to Unsorted, the first selected on
+  /// top; when all are on Shelves already, the picker for all of them. The selection ends.
+  func testSavePageTakesTheSidebarSelection() throws {
+    let context = PreviewCommandContext.sample()
+    let library = BrowserLibrary()
+    context.shelfLibrary = library
+    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    let web = context.tabs.filter { $0.url.map(ShelfItem.canSave) ?? false }
+    XCTAssertGreaterThanOrEqual(web.count, 3)
+    let picked = Array(web.prefix(3))
+    library.saveToUnsorted(url: try XCTUnwrap(picked[2].url), title: picked[2].title, at: t0)
+
+    context.selectedTabIDs = picked.map(\.id)
+    env.run(.savePage, keyboardShortcut: true)
+    XCTAssertEqual(library.unsortedPages.map(\.url), [picked[0].url, picked[1].url, picked[2].url], "the new two on top, in order")
+    XCTAssertEqual(context.toasts.last?.title, "Saved 2 pages to Unsorted")
+    XCTAssertTrue(context.selectedTabIDs.isEmpty, "the selection ends")
+    XCTAssertNil(env.modals.modal)
+
+    context.selectedTabIDs = picked.map(\.id)
+    env.run(.savePage, keyboardShortcut: true)
+    let pages = picked.map { ShelfPickerRequest.Page(url: $0.url!, title: $0.overriddenTitle ?? $0.title) }
+    XCTAssertEqual(env.modals.modal, .shelfPicker(ShelfPickerRequest(pages: pages)), "all saved: the picker, for all three")
+  }
+
+  /// The picker's pick moves a page there and only there; its ⌥ pick puts a copy there too, keeping it where it is.
+  func testPickingMovesAPageAndOptionPickingAddsACopy() throws {
+    let library = BrowserLibrary()
+    let page = url("https://a.com/doc")
+    let work = library.addShelf(title: "Work", at: t0)
+    let reading = library.addShelf(title: "Reading", at: t0)
+    library.saveToUnsorted(url: page, title: "Doc", at: t0)
+
+    library.alsoPlacePage(url: page, title: "ignored", in: work.id, at: t0 + 1)
+    XCTAssertEqual(Set(library.shelvedPages(for: page).compactMap(\.parentID)), [ShelfItem.unsortedID, work.id], "kept in Unsorted too")
+    XCTAssertEqual(library.shelfChildren(of: work.id).first?.title, "Doc", "with the title it has on Shelves")
+    XCTAssertEqual(library.shelfChildren(of: work.id).first?.addedAt, t0, "and when it was first kept")
+    library.alsoPlacePage(url: page, title: "Doc", in: work.id, at: t0 + 2)
+    XCTAssertEqual(library.shelfChildren(of: work.id).count, 1, "nothing new where it is already")
+
+    library.movePage(url: page, title: "Doc", to: reading.id, at: t0 + 3)
+    XCTAssertEqual(library.shelvedPages(for: page).compactMap(\.parentID), [reading.id], "a pick: there, and only there")
+
+    library.alsoPlacePage(url: page, title: "Doc", in: work.id, at: t0 + 4)
+    library.movePage(url: page, title: "Doc", to: work.id, at: t0 + 5)
+    XCTAssertEqual(library.shelvedPages(for: page).compactMap(\.parentID), [work.id], "picking a place it's in keeps that copy")
+  }
+
+  /// A pick that takes a page off its other places can be undone: the copies come back as they were,
+  /// and a row the pick made goes.
+  func testAPickThatRemovesCopiesCanBeUndone() {
+    let library = BrowserLibrary()
+    let page = url("https://a.com/doc")
+    let work = library.addShelf(title: "Work", at: t0)
+    let reading = library.addShelf(title: "Reading", at: t0)
+    let later = library.addShelf(title: "Later", at: t0)
+    library.placePage(url: page, title: "Doc", in: work.id, at: t0)
+    library.alsoPlacePage(url: page, title: "Doc", in: reading.id, at: t0)
+    let before = library.shelvedPages(for: page).sorted { $0.id < $1.id }
+
+    let move = library.movePages([(page, "Doc")], to: later.id, at: t0 + 1)
+    XCTAssertEqual(library.shelvedPages(for: page).compactMap(\.parentID), [later.id])
+    XCTAssertEqual(move.removedCopies, 1, "one copy moved, the other taken off")
+    XCTAssertTrue(move.made.isEmpty, "a copy moved: no row made")
+    library.undoMove(move)
+    XCTAssertEqual(library.shelvedPages(for: page).sorted { $0.id < $1.id }, before, "both back where they were")
+
+    // "New shelf: X": Undo takes the shelf the pick made away again, now empty.
+    let made = library.addShelf(title: "Made", at: t0)
+    let onNew = library.movePages([(page, "Doc")], to: made.id, madeShelf: true, at: t0 + 2)
+    XCTAssertEqual(onNew.removedCopies, 1)
+    library.undoMove(onNew)
+    XCTAssertNil(library.shelfItem(made.id), "the shelf the pick made goes with Undo")
+    XCTAssertEqual(library.shelvedPages(for: page).sorted { $0.id < $1.id }, before)
+
+    let single = library.movePages([(url("https://b.com"), "B")], to: later.id, at: t0)
+    XCTAssertEqual(single.removedCopies, 0, "a page on no shelf: nothing taken off")
+    XCTAssertEqual(single.made.count, 1)
+    library.undoMove(single)
+    XCTAssertFalse(library.isShelved(url("https://b.com")), "the row the pick made goes")
+  }
+
+  /// A row keeps whether its title is one the person gave it (`keepsTitle`) across a relaunch.
+  func testAKeptTitleIsSavedAndReadBack() async throws {
+    let db = try AppDatabase.inMemory()
+    let library = BrowserLibrary()
+    let store = SessionStore(database: db, library: library)
+    store.startAutosave()
+    let shelf = library.addShelf(title: "Work", at: t0)
+    library.addShelfItems([ShelfItem(parentID: shelf.id, sortKey: 1, kind: .page, title: "Mine", url: url("https://a.com"), addedAt: t0,
+                                     keepsTitle: true)])
+    await store.waitForWrites()
+    let restored = try SessionStore.loadLibrary(from: db)
+    XCTAssertEqual(restored.shelvedPages(for: url("https://a.com")).map(\.keepsTitle), [true])
+  }
+
   func testOnlyWebPagesCanBeSaved() {
     XCTAssertTrue(ShelfItem.canSave(url("https://a.com/x")))
     XCTAssertTrue(ShelfItem.canSave(url("http://a.com")))
@@ -462,6 +558,7 @@ final class ShelvesTests: XCTestCase {
       let commandS = save.first { $0 == Shortcut("s", .command) }
       XCTAssertEqual(commandS?.layerBehind, true, "the page has ⌘S first")
       XCTAssertTrue((mapping[.saveSidePage] ?? []).contains(Shortcut("b", .shift)))
+      XCTAssertEqual(mapping[.showShelves], [Shortcut("b", .option)], "⌥B shows Shelves, beside b and ⇧B")
       XCTAssertTrue((mapping[.doneMainPage] ?? []).contains(Shortcut("d", .command)), "⌘D stays Done")
     }
   }
@@ -491,7 +588,8 @@ final class ShelvesTests: XCTestCase {
     XCTAssertEqual(context.selectedTabIDs, selected, "the selection stays")
 
     env.run(.savePage, keyboardShortcut: true)
-    guard case .shelfPicker = env.modals.modal else { return XCTFail("the picker") }
+    guard case .shelfPicker(let request) = env.modals.modal else { return XCTFail("the picker") }
+    XCTAssertEqual(request.tabID, mini.id)
     XCTAssertEqual(env.modals.showingInMiniWindowTabID, mini.id, "shown in the mini-window")
   }
 }

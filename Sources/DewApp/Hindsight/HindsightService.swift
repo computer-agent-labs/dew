@@ -70,12 +70,15 @@ final class HindsightService: HindsightControlling {
   }
 
   var isOn: Bool { preferences.settings.isOn }
+  /// `start` ran (E2E: at a launch, after the window's first frame).
+  private(set) var started = false
 
   // MARK: On and off
 
   /// At launch: starts watching when Hindsight is on (the store is opening since `init`; the keep period runs once it's
   /// open); while it's off, counts toward the offer.
   func start() {
+    started = true
     if isOn { startWatching() } else { startOfferClock() }
   }
 
