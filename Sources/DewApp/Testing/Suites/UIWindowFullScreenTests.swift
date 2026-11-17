@@ -614,14 +614,14 @@ extension UISuites {
       let titleBar = [window.standardWindowButton(.closeButton), window.standardWindowButton(.miniaturizeButton), window.titleBarZoomButton]
       ctx.expect(titleBar.allSatisfy { $0?.isHidden == true }, "\(name): the title bar's stoplights are hidden")
       ctx.expect(window.standardWindowButton(.zoomButton)?.isHidden == false, "\(name): the fig light's button isn't")
-      // Its pictures are only saved, never checked, and wait for `DEW_E2E_SCREEN_CAPTURE=1` like the other window-server
+      // Its pictures are only saved, never checked, and wait for `--e2e-screen-capture` like the other window-server
       // captures: where the app holds Screen Recording (macOS 27), even a capture of our own window raises the "bypass
       // the private window picker" prompt, which only a person can answer, and seals the run INVALID (test Macs, 16 Nov).
-      let captures = ProcessInfo.processInfo.environment["DEW_E2E_SCREEN_CAPTURE"] == "1"
+      let captures = E2ECapture.screenCaptureRequested
       if captures {
         ctx.capture(window, "\(name)-fig-light-only")
       } else {
-        ctx.log("\(name): no captures (DEW_E2E_SCREEN_CAPTURE=1 turns them on)")
+        ctx.log("\(name): no captures (\(E2ECapture.screenCaptureOptIn) turns them on)")
       }
       let fig = try ctx.unwrap(window.standardWindowButton(.zoomButton), "\(name): the fig light's button")
       let light = fig.convert(fig.bounds, to: nil)

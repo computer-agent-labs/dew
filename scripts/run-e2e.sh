@@ -27,6 +27,10 @@
 #   --release       Release configuration (default Debug)
 #   --mock          force the MockBrowserEngine (--mock-engine)
 #   --no-capture    do not pass --in-process-gpu (production GPU mode; pixel checks are skipped)
+#   --screen-capture  pass --e2e-screen-capture: tests may also capture the screen (a region, other apps' windows), not
+#                   only Dew's own windows. Off by default: on macOS 27 that raises the Screen Recording request or the
+#                   "bypass the system private window picker" prompt, which takes the keyboard. DEW_E2E_SCREEN_CAPTURE=1
+#                   in this script's environment does the same.
 #   --timeout SEC   whole-run timeout (default 900)
 #   --extra "ARGS"  extra app arguments (space separated)
 #   --keep-profile  keep the throwaway --user-data-dir
@@ -61,6 +65,7 @@ while (( $# )); do
     --release) CONFIG=Release ;;
     --mock) MOCK=1 ;;
     --no-capture) CAPTURE=0 ;;
+    --screen-capture) export DEW_E2E_SCREEN_CAPTURE=1 ;;
     --timeout) TIMEOUT="$2"; shift ;;
     --extra) EXTRA="$2"; shift ;;
     --keep-profile) KEEP=1 ;;
@@ -103,6 +108,7 @@ run_app() {
   [[ -n "$DEW_E2E_REAL_PROFILE" ]] && args+=(--e2e-private)
   (( DEW_E2E_STRICT_FG )) || args+=(--e2e-allow-inactive)
   (( DEW_E2E_CAPTURE )) && args+=(--in-process-gpu)
+  [[ "${DEW_E2E_SCREEN_CAPTURE:-}" == 1 ]] && args+=(--e2e-screen-capture)
   (( DEW_E2E_MOCK )) && args+=(--mock-engine)
   [[ -n "$DEW_E2E_EXTRA" ]] && args+=(${(z)DEW_E2E_EXTRA})
   [[ -n "${DEW_E2E_PHASE_EXTRA:-}" ]] && args+=(${(z)DEW_E2E_PHASE_EXTRA})
