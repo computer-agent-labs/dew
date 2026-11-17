@@ -18,6 +18,20 @@ final class TwinFavicon: NSView {
   /// A page row's favicon (`SidebarRowRenderCounters`, today's `countsRenders`).
   var countsRenders = false
   var size: CGFloat = 15 { didSet { if size != oldValue { needsLayout = true } } }
+  /// Off (a swipe preview's draw-only row while its preview is off screen): it reads its page as it's given it and
+  /// doesn't observe it; turned on, it reads again now and observes from the next turn, as a page handed over does.
+  var observes = true {
+    didSet {
+      guard observes != oldValue else { return }
+      if observes {
+        observe()
+      } else {
+        observeLater.cancel()
+        observation?.cancel()
+        observation = nil
+      }
+    }
+  }
   var cornerRadius: CGFloat = 3.2 { didSet { if cornerRadius != oldValue { needsLayout = true } } }
   private let imageLayer = TwinStillLayer()
   private let plate = TwinStillLayer()
@@ -111,6 +125,11 @@ final class TwinFavicon: NSView {
     observation?.cancel()
     observation = nil
     shown = Shown(tab, feed, app)
+    needsLayout = true
+    guard observes else {
+      observeLater.cancel()
+      return
+    }
     // Its observation on the next turn: a reused row hands it its page inside the table's layout (`TwinObserveLater`).
     observeLater.start { [weak self] in
       guard let self else { return }
