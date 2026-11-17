@@ -980,6 +980,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Empty workspace: New Page row + wallpaper from the first frames (UIEmptyWorkspaceTests.swift)
       addEmptyWorkspaceTests(s)
+      // An empty workspace's New Page button turns into its New Page (UIEmptyWorkspaceNewPageTests.swift)
+      addEmptyWorkspaceNewPageTests(s)
       // MARK: Quick, the one inbox Q goes to (UIQuickWorkspaceTests.swift)
       addQuickWorkspaceTests(s)
 
@@ -1217,6 +1219,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Settings › General › Theme's pictures as stills (UISettingsLookPictureTests.swift)
       addSettingsLookPictureTests(s)
+      // MARK: Settings › Shortcuts: recording keys keeps the app answering (UIShortcutsRecordingTests.swift)
+      addShortcutsRecordingTests(s)
 
       // MARK: Tweak records: Settings › Tweaks, the switches, versions (UITweaksTests.swift)
       addTweaksTests(s)

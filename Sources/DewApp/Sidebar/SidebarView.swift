@@ -225,7 +225,8 @@ struct TabColumnView: View {
     let toRow = titleToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
     let hasMain = !workspace.primaryTabs.isEmpty || !workspace.folders.isEmpty
     let hasSide = !workspace.secondaryTabs.isEmpty
-    if !hasMain && !hasSide { return toRow }
+    // An empty workspace's unused New Page is in its button's place, as far from the title (`loneFreshNewPage`).
+    if !hasMain && !hasSide || SidebarRowsBuilder.showsLoneFreshNewPage(workspace) { return toRow }
     if hasMain && hasSide { return titleToActions }
     return LockedSection.isShown(in: workspace) ? toRow : titleToActions
   }

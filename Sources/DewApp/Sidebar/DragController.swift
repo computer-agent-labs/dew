@@ -479,6 +479,12 @@ final class DragController {
   /// off the list's rows).
   private var lastEdgeTrack: (point: CGPoint, parts: [DragEdgeScroll.Part]?)?
 
+  /// The list scrolled (a wheel or trackpad scroll under a still pointer, as well as the edge scroll's own): the next
+  /// edge-scroll frame tracks the pointer again, as the parts it compares don't carry the scroll offset.
+  func listScrolledUnderDrag() {
+    lastEdgeTrack = nil
+  }
+
   /// The page at `point` over the list (`overList`, when the list takes it) or elsewhere: the list scrolls while it's
   /// held in a zone on its edge, and stops when it leaves the zone.
   private func updateEdgeScroll(at point: CGPoint, overList: Bool) {
@@ -512,7 +518,7 @@ final class DragController {
   /// tracked again when the list scrolled or its parts moved under it (or the pointer moved), so the slot follows the
   /// rows going by. Otherwise only the zone's wait goes on, on the same clock, so a still pointer's wait runs out when it
   /// did. Rows remade in place under a still pointer are tracked at the next move or the release, as outside a zone
-  /// (`handleMouseUp` always tracks again; a pointer move is tracked by its own event).
+  /// (the release tracks again, `handleMouseUp`; a pointer move is tracked by its own event).
   private func edgeScrollTick() {
     let now = CACurrentMediaTime()
     let dt = min(1.0 / 30, max(0, now - lastEdgeScrollTick))
