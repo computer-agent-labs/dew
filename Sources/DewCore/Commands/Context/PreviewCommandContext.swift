@@ -219,6 +219,7 @@ public final class PreviewCommandContext: CommandContext {
     record("createWorkspace(\(title),private:\(isPrivate))")
     return workspace.id
   }
+  public func leaveEmptyQuick() { record("leaveEmptyQuick") }
   @discardableResult public func openQuick() -> UUID? {
     let quick = workspaces.first(where: \.isQuick) ?? {
       let ws = WorkspaceSummary(id: Workspace.quickWorkspaceId, title: Workspace.quickTitle, icon: Workspace.quickIcon, isSpecial: true,

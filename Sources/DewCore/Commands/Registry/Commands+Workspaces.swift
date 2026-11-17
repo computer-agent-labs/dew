@@ -20,6 +20,10 @@ extension Commands {
         CommandRow(title: "Quick", subtitle: "pages that don't have a home yet", icon: .symbol("bolt.fill"),
                    category: .workspaces, keywords: "quick inbox scratchpad new page search", priority: .medium)
       }) { inv in
+        // Already up over Quick's New Page (Quick picked again from its tile): it stays, with what's typed in it (a
+        // present would make a new one, `ModalCenter.present`).
+        if inv.env.modals.modal?.isLazySearch == true, inv.context.currentWorkspace?.isQuick == true,
+           let shown = inv.context.primaryTabID, inv.context.tab(shown)?.isFreshNewPage == true { return }
         guard inv.context.openQuick() != nil else { return }
         inv.env.presentLazySearch()
       },

@@ -693,6 +693,12 @@ public final class LazySearchModel {
       performTab(id, side: side, here: here, duplicate: duplicate)
       finish()
 
+    case .workspace(let id) where id == Workspace.quickWorkspaceId:
+      // Quick as Q: this search goes first, then Q's New Page and its own Lazy Search. Going there
+      // first, this one's dismissal would close the new one.
+      finish()
+      env.run(.goToQuick)
+
     case .workspace(let id):
       ctx.goToWorkspace(id)
       finish()

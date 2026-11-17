@@ -393,6 +393,10 @@ extension CommandEnvironment: ModalCenterDelegate {
     }
     if let workspace = context.currentWorkspace, workspace.closesWhenEmpty, context.tabs(inWorkspace: workspace.id).isEmpty {
       context.goToLastAccessedWorkspace()
+    } else if let workspace = context.currentWorkspace, workspace.isQuick, context.tabs(inWorkspace: workspace.id).isEmpty {
+      // Lazy Search cancelled over an empty Quick with no New Page of its own (⌘L there): Quick closes as with its last
+      // page.
+      context.leaveEmptyQuick()
     }
   }
 

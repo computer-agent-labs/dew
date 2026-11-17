@@ -673,7 +673,7 @@ final class WorkspaceRowController {
 
   /// A workspace picked in the row. With ⌘ held the row stays out, for ⌘2, ⌘3… or another click.
   func picked(_ workspace: Workspace) {
-    app.actions.goToWorkspace(workspace)
+    app.pickWorkspace(workspace)
     state.dismiss(keepCommand: true)
     endFeedback()
     keyboardFocus = nil

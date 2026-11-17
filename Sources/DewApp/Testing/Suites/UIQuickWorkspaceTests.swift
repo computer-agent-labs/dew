@@ -69,38 +69,53 @@ extension UISuites {
       ctx.expect(!commands.e2eIsCommandBarOpen, "Lazy Search closed")
     }
 
-    // Esc after Q goes back to where Q was pressed even when Quick holds other pages; Q pressed in Quick stays there, on the
-    // page it showed. The command and click-out, as above.
-    s.test("Quick: Esc after Q returns to its source even with pages in Quick, and stays when Q was pressed in Quick",
+    // Picking Quick's tile is Q: it opens Lazy Search as the shortcut does. Esc: Quick empty, it closes back where the
+    // window was; Quick with pages, the window stays there on the page it showed last. Runs what the tile and Esc run
+    // (`pickWorkspace`, Lazy Search's click-out), not the pointer and keys, so it needs no key window.
+    s.test("Quick: its tile opens Lazy Search as Q does; Esc closes an empty Quick and stays in one with pages",
            requires: [.shellDriver, .commandDriver, .fixtures]) { ctx in
       let (d, _) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
-      let home = try await ctx.workspace(d, "Q with pages in Quick", tree: [("home", [])])
+      let home = try await ctx.workspace(d, "Quick's tile", tree: [("home", [])])
       await d.e2eSelectTab(id: home["home"])
       let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick")
+      try ctx.require(quick.tabs.isEmpty, "Quick starts empty", "\(quick.tabs.count) pages")
+
+      app.pickWorkspace(quick)   // the tile
+      try await ctx.waitUntil("the tile goes to Quick and opens Lazy Search", timeout: 3) {
+        app.currentWorkspace === quick && quick.primaryTab?.isFreshNewPage == true && commands.e2eIsCommandBarOpen
+      }
+      env.modals.clickOut(keyboardShortcut: true)   // Esc
+      try await ctx.waitUntil("Esc in an empty Quick goes back where the window was", timeout: 4) {
+        d.e2eCurrentWorkspaceID() == home.ws && !commands.e2eIsCommandBarOpen
+      }
+      ctx.expect(quick.tabs.isEmpty && quick.isGrayedOut, "Quick is empty and grayed again")
+
       let kept = try ctx.unwrap(app.actions.createTab(in: quick, url: try ctx.fixture("/tab", ["n": "kept"])), "a page in Quick")
       ctx.onCleanup { app.actions.removingTab(kept, userInitiated: false, canUndo: false) }
-
-      env.run(.goToQuick, keyboardShortcut: true)
-      try await ctx.waitUntil("Q goes to Quick", timeout: 3) { app.currentWorkspace === quick && commands.e2eIsCommandBarOpen }
-      env.modals.clickOut(keyboardShortcut: true)
-      try await ctx.waitUntil("Esc returns to where Q was pressed though Quick has a page", timeout: 4) {
-        d.e2eCurrentWorkspaceID() == home.ws
-      }
-
       app.actions.goToTab(kept)
       try await ctx.waitUntil("Quick shows its page", timeout: 3) { app.currentWorkspace === quick && quick.primaryTab === kept }
-      env.run(.goToQuick, keyboardShortcut: true)
-      try await ctx.waitUntil("Q in Quick opens a New Page there", timeout: 3) {
+      await d.e2eSelectTab(id: home["home"])
+      try await ctx.waitUntil("back home", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
+
+      env.run(.goToQuick, keyboardShortcut: true)   // Q
+      try await ctx.waitUntil("Q goes to Quick", timeout: 3) { app.currentWorkspace === quick && commands.e2eIsCommandBarOpen }
+      env.modals.clickOut(keyboardShortcut: true)
+      try await ctx.waitUntil("Esc stays in Quick, on its page", timeout: 4) {
+        app.currentWorkspace === quick && quick.primaryTab === kept && !commands.e2eIsCommandBarOpen
+      }
+      ctx.expect(!quick.tabs.contains(where: \.isFreshNewPage), "the unused New Page goes")
+
+      app.pickWorkspace(quick)   // the tile, in Quick: as Q there
+      try await ctx.waitUntil("the tile in Quick opens a New Page there", timeout: 3) {
         quick.primaryTab?.isFreshNewPage == true && commands.e2eIsCommandBarOpen
       }
       env.modals.clickOut(keyboardShortcut: true)
       try await ctx.waitUntil("Esc stays in Quick on the page it showed", timeout: 4) {
         app.currentWorkspace === quick && quick.primaryTab === kept && !commands.e2eIsCommandBarOpen
       }
-      ctx.expect(!quick.tabs.contains(where: \.isFreshNewPage), "the unused New Page goes")
     }
 
     s.test("browser host: queued creation cannot replace a newer page or a dismantled pane", requires: [.shellDriver]) { ctx in

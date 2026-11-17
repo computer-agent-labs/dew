@@ -157,6 +157,44 @@ final class ModalCenterTests: XCTestCase {
     XCTAssertFalse(context.log.contains("goToLastAccessedWorkspace"))
   }
 
+  /// Lazy Search cancelled over an empty Quick with no New Page of its own (⌘L there): Quick closes as with its last page
+  /// (`leaveEmptyQuick`, a no-op once the prune above has left it), not to the workspace used last.
+  func testCancellingLazySearchOverAnEmptyQuickClosesQuick() {
+    context.workspaces[0].isSpecial = true
+    context.workspaces[0].isQuick = true
+    context.tabs.removeAll()
+    env.presentLazySearch()
+    env.modals.clickOut(keyboardShortcut: true)
+    XCTAssertTrue(context.log.contains("leaveEmptyQuick"))
+    XCTAssertFalse(context.log.contains("goToLastAccessedWorkspace"))
+  }
+
+  /// Quick's ⌘ number is Q: Quick with a New Page and Lazy Search; another workspace's number only switches.
+  func testQuicksNumberOpensLazySearchAsQDoes() throws {
+    context.workspaces = Array(context.workspaces.prefix(1))
+    context.workspaces.append(WorkspaceSummary(id: Workspace.quickWorkspaceId, title: Workspace.quickTitle, icon: Workspace.quickIcon,
+                                               isSpecial: true, isQuick: true))
+    let quickIndex = try XCTUnwrap(context.numberedWorkspaceIDs.firstIndex(of: Workspace.quickWorkspaceId))
+    env.run(.goToWorkspace(0))
+    XCTAssertFalse(env.modals.modal?.isLazySearch == true, "another workspace's number only switches")
+    env.run(.goToWorkspace(quickIndex))
+    XCTAssertTrue(context.log.contains("openQuick"))
+    XCTAssertEqual(context.currentWorkspaceID, Workspace.quickWorkspaceId)
+    XCTAssertTrue(env.modals.modal?.isLazySearch == true)
+  }
+
+  /// Quick picked again while its Lazy Search is up over its New Page: the same search stays, with what's typed in it.
+  func testQuickPickedAgainKeepsItsLazySearch() {
+    context.workspaces[0].isSpecial = true
+    context.workspaces[0].isQuick = true
+    _ = context.createTab(url: BrowserTab.newPageURL, options: TabOpenOptions(switchToTab: true))
+    env.presentLazySearch()
+    let shown = env.modals.modalID
+    env.run(.goToQuick)
+    XCTAssertEqual(env.modals.modalID, shown, "not presented again")
+    XCTAssertFalse(context.log.contains("openQuick"))
+  }
+
   func testModalsPresentedFromAMiniWindowShowThere() {
     let mini = UUID()
     context.miniWindowTabID = mini

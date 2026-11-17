@@ -119,15 +119,21 @@ public final class BrowserActions {
   }
 
   /// Esc on a New Page's command bar: the unused page goes as one left behind does, shown or not, and its pane goes back
-  /// to what it showed before (`goToSubsequentTabAfterRemoving`). Through `removeTab`, one made in a locked folder
-  /// stayed and Esc put up "It's locked!". The New Page Q opened in Quick goes back to where Q was pressed, its workspace
-  /// and window and the applet open there, whether or not Quick holds other pages (Esc after Q is
-  /// "cancel", as after ⌘T).
+  /// to what it showed before (`goToSubsequentTabAfterRemoving`). Not through `removeTab`, which keeps one made in a
+  /// locked folder and puts up "It's locked!". In Quick: with pages left, the window stays in
+  /// Quick on the page it showed before the New Page (`pageBefore`); emptied, Quick closes back where the window came
+  /// from (`leaveEmptiedQuick`, run by the prune, the one way back), and when Q (or the tile) was pressed in another
+  /// window still showing that workspace, that window comes forward again (`returnFromQuick`). A window closed or moved
+  /// on since: nothing more.
   public func discardNewPage(_ tab: BrowserTab) {
     guard tab.isFreshNewPage else { return }
-    let quickSource = tab.workspace?.isQuick == true ? tab.liveState.quickSource : nil
+    let quick = tab.workspace?.isQuick == true ? tab.workspace : nil
+    let quickSource = quick != nil ? tab.liveState.quickSource : nil
     pruneFreshNewPage(tab)
-    if let quickSource { returnFromQuick(to: quickSource) }
+    guard let quick, quick.tabs.isEmpty, let quickSource, let back = quickSource.workspace, back !== quick,
+          back.archivedTimestamp == nil, library.workspaces.contains(back), library.isShownInOtherWindow(back)
+    else { return }
+    returnFromQuick(to: quickSource)
   }
 
   private func switchWorkspace(to workspace: Workspace) {
@@ -169,7 +175,7 @@ public final class BrowserActions {
   /// grayed, and the window goes back to where it was before Quick, that workspace with its page and the applet open over
   /// it. Gone, archived or shown in another window since: the workspace used last in this window. Undo of the close
   /// brings the page back in Quick and goes there again. Organize's closes leave Quick shown (`keepsQuickShown`).
-  func leaveEmptiedQuick(_ quick: Workspace) {
+  public func leaveEmptiedQuick(_ quick: Workspace) {
     guard quick.isQuick, quick.tabs.isEmpty, !keepsQuickShown, library.currentWorkspace === quick else { return }
     let source = quick.liveState.cameFrom
     quick.liveState.cameFrom = nil
@@ -1253,9 +1259,11 @@ public final class BrowserActions {
     return ws
   }
 
-  /// Q: goes to Quick (the window showing it comes forward) and opens a New Page there, the one already waiting if
-  /// there is one; the caller opens the command bar. That page remembers where Q was pressed, so Esc on it goes back
-  /// there (`discardNewPage`); pressed in Quick, Esc stays in Quick on the page it showed.
+  /// Q: goes to Quick, the one shared workspace for pages that don't have a home yet (the window showing it comes
+  /// forward), and opens a New Page there, the one already waiting if there is one; the caller opens the command bar.
+  /// Picking Quick by hand (its tile, ⌘ number, the sheet) is the same. Esc on that page (`discardNewPage`) stays in
+  /// Quick on its last page while it holds others, else
+  /// Quick closes back where the window was; the page remembers where Q was pressed for when that was another window.
   @discardableResult
   public func openQuick() -> BrowserTab? {
     let quick = ensureQuick()

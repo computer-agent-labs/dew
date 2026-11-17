@@ -1,7 +1,8 @@
 import XCTest
 @testable import DewCore
 
-/// Quick, the one inbox: one fixed workspace, Dew's own, last; Q goes there and Esc comes back;
+/// Quick, the one inbox: one fixed workspace, Dew's own, last; Q goes there and Esc stays on its
+/// last page, or closes it back where the window was when it's empty;
 /// nothing in it is locked; its name, icon, profile and place are Dew's; it never goes.
 @MainActor
 final class QuickWorkspaceTests: XCTestCase {
@@ -74,11 +75,14 @@ final class QuickWorkspaceTests: XCTestCase {
 
   // MARK: Q and Esc
 
-  /// Esc after Q goes back to where Q was pressed, though Quick holds other pages.
-  func testEscAfterQReturnsWhereQWasPressedEvenWithPagesInQuick() throws {
+  /// Esc after Q with other pages in Quick: the window stays in Quick, on the page it showed there last.
+  func testEscAfterQWithPagesInQuickStaysOnItsLastPage() throws {
     let quick = actions.ensureQuick()
+    let older = Fixture.tab("https://older.example", in: quick)
     let kept = Fixture.tab("https://kept.example", in: quick)
     let a = Fixture.tab("https://a.example", in: home)
+    actions.goToTab(older)
+    actions.goToTab(kept)
     actions.goToTab(a)
     let page = try XCTUnwrap(actions.openQuick())
     XCTAssertTrue(library.currentWorkspace === quick)
@@ -88,10 +92,51 @@ final class QuickWorkspaceTests: XCTestCase {
     XCTAssertEqual(effects.newPageCommandBarRequests, [], "the caller opens the command bar")
 
     actions.discardNewPage(page)
-    XCTAssertTrue(library.currentWorkspace === home)
+    XCTAssertTrue(library.currentWorkspace === quick, "Quick holds pages: it stays")
+    XCTAssertTrue(quick.primaryTab === kept, "on the page visited there last, not its first or next one")
+    XCTAssertEqual(quick.tabs, [older, kept], "the unused New Page goes")
     XCTAssertTrue(home.primaryTab === a)
-    XCTAssertEqual(quick.tabs, [kept], "the unused New Page goes")
     XCTAssertTrue(effects.undoStack.isEmpty)
+  }
+
+  /// Esc after Q in an empty Quick: Quick closes back to where Q was pressed, on its page.
+  func testEscAfterQInAnEmptyQuickGoesBackWhereQWasPressed() throws {
+    let quick = actions.ensureQuick()
+    let work = Fixture.workspace("Work", in: library)
+    let a = Fixture.tab("https://a.example", in: home)
+    let b = Fixture.tab("https://b.example", in: work)
+    let other = Fixture.tab("https://other.example", in: work)
+    actions.goToTab(a)
+    actions.goToTab(other)
+    actions.goToTab(b)
+    let page = try XCTUnwrap(actions.openQuick())
+    actions.discardNewPage(page)
+    XCTAssertTrue(quick.tabs.isEmpty)
+    XCTAssertTrue(quick.isGrayedOut)
+    XCTAssertTrue(library.currentWorkspace === work)
+    XCTAssertTrue(work.primaryTab === b)
+  }
+
+  /// Q pressed in window A while window B showed an empty Quick: B comes forward with the New Page; Esc closes Quick in
+  /// B (back where B came from) and brings A forward again.
+  func testEscAfterQFromAnotherWindowBringsThatWindowBack() throws {
+    let quick = actions.ensureQuick()
+    let work = Fixture.workspace("Work", in: library)
+    let a = Fixture.tab("https://a.example", in: home)
+    let b = Fixture.tab("https://b.example", in: work)
+    actions.goToTab(b)
+    actions.goToWorkspace(quick)    // window B: Work, then Quick
+    XCTAssertTrue(quick.liveState.cameFrom?.workspace === work)
+    library.currentWorkspace = home // window A in front, B behind on Quick
+    library.otherWindowsWorkspaces = [quick]
+    actions.goToTab(a)
+    let page = try XCTUnwrap(actions.openQuick())
+    XCTAssertTrue(page.liveState.quickSource?.workspace === home)
+    XCTAssertTrue(library.currentWorkspace === quick, "B came forward")
+    library.otherWindowsWorkspaces = [home]
+    actions.discardNewPage(page)
+    XCTAssertTrue(quick.tabs.isEmpty)
+    XCTAssertTrue(library.currentWorkspace === home, "A in front again, on its workspace")
   }
 
   /// Q pressed in Quick: Esc stays in Quick, on the page it showed.

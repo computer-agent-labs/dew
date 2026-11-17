@@ -367,6 +367,11 @@ extension AppState: CommandContext {
     return id
   }
 
+  func leaveEmptyQuick() {
+    guard let quick = currentWorkspace, quick.isQuick else { return }
+    actions.leaveEmptiedQuick(quick)
+  }
+
   @discardableResult
   func createPrivateWorkspace() -> UUID? { actions.createPrivateWorkspace().id }
 
@@ -378,6 +383,16 @@ extension AppState: CommandContext {
   }
 
   func goToWorkspace(_ workspaceID: UUID) { library.workspace(withID: workspaceID).map { actions.goToWorkspace($0) } }
+
+  /// A workspace picked by hand (its tile in the sidebar, the bottom bar or the workspace row): Quick opens as Q does, a
+  /// New Page with Lazy Search over it, as its keyboard shortcut does; any other workspace is gone to.
+  func pickWorkspace(_ workspace: Workspace) {
+    if workspace.isQuick, let env = commandSystem?.env {
+      env.run(.goToQuick)
+    } else {
+      actions.goToWorkspace(workspace)
+    }
+  }
   func goToNextWorkspace() { actions.goToNextWorkspace() }
   func goToPreviousWorkspace() { actions.goToPreviousWorkspace() }
   func goToLastAccessedWorkspace() { actions.goToLastAccessedWorkspace() }
