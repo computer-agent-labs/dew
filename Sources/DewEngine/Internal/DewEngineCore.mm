@@ -1700,18 +1700,29 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   return DewProfileKindShared;
 }
 
-// `block` in the turn after Core Animation's commit of the frame being built now (its observer is 2000000): queued from
-// an observer after it, so what the block makes (a browser's ghost window) is committed in its own turn, not held until
-// the next wake.
-static void DewRunAfterCommit(void (^block)(void)) {
+// `block` in the turn after the first Core Animation commit (its observer is 2000000) made while `view` is in a window:
+// the frame that shows it is out before the block runs (SwiftUI can put a view in its window a pass after the change that
+// asked for it). Queued from an observer after the commit, so what the block makes (a browser's ghost window) is committed
+// in its own turn. At the latest 0.25 s after the ask, in a window or not (a page that never shows still loads).
+static void DewRunAfterShownCommit(NSView* view, void (^block)(void)) {
+  __weak NSView* weakView = view;
+  const CFAbsoluteTime asked = CFAbsoluteTimeGetCurrent();
   CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(
-      kCFAllocatorDefault, kCFRunLoopBeforeWaiting | kCFRunLoopExit, false, 2000001, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+      kCFAllocatorDefault, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 2000001, ^(CFRunLoopObserverRef o, CFRunLoopActivity) {
+        if (weakView.window == nil && CFAbsoluteTimeGetCurrent() - asked < 0.25) {
+          return;
+        }
+        CFRunLoopObserverInvalidate(o);
         CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, block);
         CFRunLoopWakeUp(CFRunLoopGetMain());
       });
   CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
   CFRelease(observer);
   CFRunLoopWakeUp(CFRunLoopGetMain());  // asked from inside a before-waiting observer: still another turn
+  // The fallback needs a pass to run in.
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.26 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+  });
 }
 
 // MARK: Browsers
@@ -1761,7 +1772,7 @@ static void DewRunAfterCommit(void (^block)(void)) {
                          }];
   };
   if (afterCommit) {
-    DewRunAfterCommit(create);
+    DewRunAfterShownCommit(browser.hostView, create);
   } else {
     create();
   }
