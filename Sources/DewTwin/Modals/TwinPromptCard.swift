@@ -205,6 +205,9 @@ final class TwinPromptCard: NSView {
       if let editor = self.window?.firstResponder as? NSTextView, editor.hasMarkedText() { return event }
       for spec in self.specs where !spec.triggerKeys.isEmpty {
         if event.matches(keyCapTokens: spec.triggerKeys) {
+          if TwinInputLog.isOn {
+            TwinInputLog.note("modal key \(spec.triggerKeys.joined(separator: "+")) pressed \(spec.title) on \(self.title.stringValue.prefix(40))")
+          }
           spec.action()
           return nil
         }

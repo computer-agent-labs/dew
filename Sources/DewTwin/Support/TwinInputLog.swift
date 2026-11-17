@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import DewCore
 import ObjectiveC
 import QuartzCore
 
@@ -23,6 +24,10 @@ private func twinInputDemangle(_ mangled: UnsafePointer<CChar>, _ length: Int, _
 ///   chain, `focusedArea`, the displayed and model pages (and whether the displayed page's view is in the window),
 ///   a pending keyboard focus.
 /// - `card main defer|apply <tab>`: the main page card deferring a page to the root's layout, and showing one.
+/// - `modal <screen> <id> by <callers>`: each command modal as it's presented (`CommandEnvironment.modalPresented`), with
+///   ten frames, so the one that presented it shows (a lone "Got it!" card came up while a new folder's name was
+///   being typed; the `responder` line it caused stops five frames short of who presented it). `keyDown ⏎|⎋` too, with
+///   the focus, and `modal key <keys> pressed <button> on <card>` when a prompt card's monitor takes one.
 /// Off, nothing is swapped. Diagnostic only: remove once both causes are known (`git grep -n TwinInputLog`).
 @MainActor
 enum TwinInputLog {
@@ -59,6 +64,18 @@ enum TwinInputLog {
     swap(NSApplication.self, "sendEvent:", #selector(NSApplication.twinInput_sendEvent(_:)))
     swap(NSView.self, "addCursorRect:cursor:", #selector(NSView.twinInput_addCursorRect(_:cursor:)))
     note("start: \(ProcessInfo.processInfo.arguments.dropFirst().joined(separator: " ").prefix(300))")
+  }
+
+  /// The main window's command modals as they're presented (`TwinModalLayer`), once: who presented each.
+  private static var watchingModals = false
+  static func watchModals(_ env: CommandEnvironment) {
+    guard isOn, !watchingModals else { return }
+    watchingModals = true
+    let previous = env.modalPresented
+    env.modalPresented = { modal, modalID in
+      note("modal \(modal.screenName) \(modalID.uuidString.prefix(8)) by \(callers(depth: 10))")
+      previous?(modal, modalID)
+    }
   }
 
   private static func swap(_ cls: AnyClass, _ original: String, _ replacement: Selector) {
@@ -121,10 +138,10 @@ enum TwinInputLog {
     return "custom@" + String(UInt(bitPattern: ObjectIdentifier(cursor).hashValue) & 0xfffff, radix: 16)
   }
 
-  /// Up to five frames that asked, past this file's own: `Image:symbol` (Dew's own demangled).
-  nonisolated static func callers() -> String {
+  /// Up to `depth` (five) frames that asked, past this file's own: `Image:symbol` (Dew's own demangled).
+  nonisolated static func callers(depth: Int = 5) -> String {
     var found: [String] = []
-    for number in Thread.callStackReturnAddresses.dropFirst(2) where found.count < 5 {
+    for number in Thread.callStackReturnAddresses.dropFirst(2) where found.count < depth {
       guard let pointer = UnsafeRawPointer(bitPattern: number.uintValue) else { continue }
       var info = Dl_info()
       guard dladdr(pointer, &info) != 0 else { continue }
@@ -262,7 +279,9 @@ extension NSWindow {
 extension NSApplication {
   /// Before Dew's own routing (`DewApplication.sendEvent`'s super, where the key monitors run).
   @objc nonisolated func twinInput_sendEvent(_ event: NSEvent) {
-    if Thread.isMainThread, event.type == .keyDown, !event.modifierFlags.intersection([.command, .control]).isEmpty {
+    // ⏎ and ⎋ alone too: a modal's buttons take them.
+    if Thread.isMainThread, event.type == .keyDown,
+       !event.modifierFlags.intersection([.command, .control]).isEmpty || [36, 76, 53].contains(event.keyCode) {
       let keys = event.modifierFlags.intersection([.command, .control, .option, .shift]).description(of: event)
       // On the main thread (checked above): the window is only read there.
       nonisolated(unsafe) let window = event.window
@@ -279,7 +298,11 @@ private extension NSEvent.ModifierFlags {
     if contains(.option) { text += "⌥" }
     if contains(.shift) { text += "⇧" }
     if contains(.command) { text += "⌘" }
-    return text + (event.charactersIgnoringModifiers ?? "?")
+    switch event.keyCode {
+    case 36, 76: return text + "⏎"
+    case 53: return text + "⎋"
+    default: return text + (event.charactersIgnoringModifiers ?? "?")
+    }
   }
 }
 

@@ -76,7 +76,11 @@ final class TwinModalLayer: NSView {
       addSubview(switcher, positioned: .below, relativeTo: panelShadow)
       recentPages = switcher
     }
-    if miniWindowTabID == nil { system.modalHostingView = self }
+    if miniWindowTabID == nil {
+      system.modalHostingView = self
+      // DEW_TWIN_COUNTS=1: each command modal and who presented it, into twin-input.log.
+      TwinInputLog.watchModals(system.env)
+    }
     // Value-compared: `modal` changes only with a new `modalID` (`ModalCenter.present`).
     observation = TwinObservation(value: { [weak self] () -> TwinReads in
       var r = TwinReads()
