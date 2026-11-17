@@ -62,12 +62,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     PowerOffQuit.install()   // after AppKit's own quit handler, which it wraps
     #if DEW_MAX_GLASS
     MaxGlass.log(MaxGlass.arm)   // the "max glass" twin's arm, for every perf result (MaxGlass.swift)
+    #if DEW_MAX_GLASS_LAB   // the lab's keys and strict exit; the product build (GLASS=own) has neither
     if MaxGlass.strict, MaxGlass.fellBack {
       MaxGlass.log("VOID: our glass was asked for, and this macOS draws Apple's (unsupported)")
       fflush(stderr)
       _exit(78)
     }
     if MaxGlass.mode == .own { installMaxGlassBackdropKey() }
+    #endif
     // The desktop picture of each screen a window will open on, glazed off the main thread before the first window: the
     // saved frames, read as `openAccountData` will (`MainWindowController.frameKey`, `BrowserWindows.savedWindowsKey`).
     let early = accountData.map(AccountDataWiring.accountDefaults) ?? Self.profileDefaults(options)
@@ -76,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // In the look the theme will give the window (`Palette.resolvedColorScheme`), not only the Mac's.
     let systemIsDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     MaxGlassWallpaper.prewarm(windowFrames: frames, looks: MaxGlassWallpaper.launchLooks(defaults: early, systemIsDark: systemIsDark))
+    #if DEW_MAX_GLASS_LAB
     if MaxGlassCloseTrace.enabled {
       // Every key's timestamp, so a close's line starts at the Esc that caused it (`MaxGlassCloseTrace`).
       _ = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -85,7 +88,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
     }
     #endif
+    #endif
+    #if !DEW_MAX_GLASS || DEW_MAX_GLASS_LAB   // today's app and the lab; never the product glass build
     MaxGlassCensus.startIfAsked()
+    #endif
     _ = DewFont.registerBundledFonts()
     do {
       try openAccountData(firstLaunch: true)
@@ -996,7 +1002,7 @@ private final class SidePanelWindowBox {
   weak var value: AppState?
 }
 
-#if DEW_MAX_GLASS
+#if DEW_MAX_GLASS_LAB
 extension AppDelegate {
   /// The max glass lab: ⌃⌥⌘G cycles the frame's backdrop (wallpaper, live, plain) while Dew runs, to
   /// compare them by eye; a toast names the one now showing and what it measured. ⌃⌥⌘C cycles the glass's colour

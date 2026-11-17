@@ -1328,12 +1328,14 @@ public final class MaxGlassWallpaperView: NSView {
       proof = line
       MaxGlass.log("window \(window.windowNumber) \(line)")
     }
+    #if DEW_MAX_GLASS_LAB
     if MaxGlass.strict, MaxGlassWallpaper.voids(shows: shows, asked: backdrop) {
       // A measured run asked for one backdrop and this window draws another: void, loudly (`MaxGlass.strict`).
       MaxGlass.log("VOID window \(window.windowNumber): asked backdrop=\(backdrop.rawValue), drew \(line)")
       fflush(stderr)
       _exit(78)   // not exit(): no teardown while WebKit, Metal and Core Animation threads still run
     }
+    #endif
     let nowBacked = MaxGlassWallpaper.backed(shows: shows)
     if nowBacked != backed {
       backed = nowBacked
