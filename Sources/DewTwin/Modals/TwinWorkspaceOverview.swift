@@ -36,7 +36,9 @@ import DewCore
 /// ahead of the way the strip moves and one behind (`WorkspaceOverviewState.drawFlag`, `beginDrawing`); cards further off
 /// are bare frames until the strip comes near, and a card keeps its pages once drawn while the sheet is up (main
 /// 0b0d25426, `WorkspaceOverviewCardSlot`). While the strip moves under a still pointer the cards take no hover or click
-/// (`pointerHeld`). The other cards in view come out from under this window's card as it opens (`Fan`, main 8bcebc568).
+/// (`pointerHeld`: the state's own hover guard does that here; the cards' hit test isn't held, as a click gives the
+/// pointer back before it goes on and a scroll's events must keep reaching the view it began on). The other cards in
+/// view come out from under this window's card as it opens (`Fan`, main 8bcebc568).
 /// Closing hides the modal layer in the closing key's frame (`CommandSystem.hideModalLayerUntilCommitted`, main
 /// bbdf94007); it shows again once the frame without the sheet is committed (`viewDidMoveToWindow`).
 ///
@@ -80,7 +82,7 @@ final class TwinWorkspaceOverview: NSView {
   private var navigable: TwinNavigableField!
   private var fieldKeys: FieldKeys?
   private let strip = StripScroll()
-  private let stripContent = StripContent()
+  private let stripContent = Base()
   private var stripScroller: Scroller!
   private var cardViews: [UUID: CardView] = [:]
   private var shownCards: [CardView] = []
@@ -210,7 +212,6 @@ final class TwinWorkspaceOverview: NSView {
       guard let self, self.drawing else { return }
       self.state.stripScrolled(to: self.strip.contentView.bounds.minX)
     }
-    stripContent.state = state
     // The opening's fan: flat shapes behind the cards (`.background` of the strip), until it ends.
     if let fan {
       fan.finished = { [weak state] in state?.endFan() }
@@ -1447,21 +1448,6 @@ extension TwinWorkspaceOverview {
       case .folder: return FolderRow(app: app)
       case .divider, .label: return LabelRow(app: app)
       }
-    }
-  }
-
-  /// The strip's cards. They take no hover or click while the strip moves under a still pointer
-  /// (`WorkspaceOverviewPointerHold`: `.allowsHitTesting(!state.pointerHeld)`); read when asked, as the state gives the
-  /// cards the pointer back before the move, click or new scroll that ends the hold goes on. A scroll's own events still
-  /// reach the view it began on (`CommandModalHostingView.hitTest`'s scroll target: today's later events of a scroll go
-  /// where its first went, past the hold); held, they went to the strip's clip view instead, which took no gesture it
-  /// hadn't begun, and the strip stopped after the first event.
-  final class StripContent: Base {
-    weak var state: WorkspaceOverviewState?
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-      guard state?.pointerHeld == true, NSApp.currentEvent?.type != .scrollWheel else { return super.hitTest(point) }
-      return nil
     }
   }
 
