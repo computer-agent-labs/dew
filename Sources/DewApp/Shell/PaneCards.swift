@@ -376,8 +376,9 @@ struct SidePaneCard: View {
   let content: CGRect
   let cornerRadius: CGFloat
   let isOverlay: Bool
-  /// The closed cheat sheet kept in the window (`RootView.sidePlace`), at the place it opens at: not drawn, no clicks, out
-  /// of the accessibility tree; its kept sheet's hosting view hidden once its fade has run (`KeptCheatSheetSlotView`).
+  /// The closed cheat sheet kept in the window (`RootView.sidePlace`), at the place it opens at: not drawn, no clicks; its
+  /// kept sheet out of the accessibility tree from the close's first frame and its hosting view hidden once its fade has
+  /// run (`KeptCheatSheetSlotView`).
   /// Opening it shows the same views again, which no longer leave and join the window at every close and open: with an
   /// assistive app running (an AX client: VoiceOver, window managers, launchers, password managers), SwiftUI updates its
   /// accessibility focus for each hosting view joining the window.
@@ -422,7 +423,8 @@ struct SidePaneCard: View {
     .animation(nil, value: parked)
     .opacity(parked ? 0 : 1)
     .allowsHitTesting(!parked)
-    .accessibilityHidden(parked)
+    // Not `.accessibilityHidden(parked)`: flipping it made SwiftUI redo the card's accessibility in the close's turn (an
+    // assistive app running); the slot hides its sheet from VoiceOver itself, and the rest of the card has no element.
   }
 
   /// The side card as it casts the levitation shadow: a page card's (`PaneCard.shadowCard`), a side view's own frame, none
