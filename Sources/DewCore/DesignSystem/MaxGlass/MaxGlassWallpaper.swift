@@ -1535,7 +1535,8 @@ public final class MaxGlassFrameUnderlay: NSView {
   private let shapeMask = CAShapeLayer()
   private let holeMask = CAShapeLayer()
   private var mirrors: [CALayer] = []
-  private var observer: NSObjectProtocol?
+  /// The window's picture notice, while active (removed with the view).
+  private let observers = MaxGlassObservers()
 
   /// Whether the owner shows its surface now (the row is out): the pictures are followed only then.
   public var active = false { didSet { if active != oldValue { follow() } } }
@@ -1596,18 +1597,15 @@ public final class MaxGlassFrameUnderlay: NSView {
   }
 
   private func follow() {
-    if let observer { NotificationCenter.default.removeObserver(observer) }
-    observer = nil
+    observers.replace(with: [])
     if active, let window {
-      observer = NotificationCenter.default.addObserver(forName: MaxGlassWallpaperView.picturesDidChange, object: window,
-                                                        queue: .main) { [weak self] _ in
+      observers.replace(with: [NotificationCenter.default.addObserver(forName: MaxGlassWallpaperView.picturesDidChange, object: window,
+                                                                      queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.sync() }
-      }
+      }])
     }
     sync()
   }
-
-  deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 
   /// The window's pictures, mirrored at their place under this view (same contents: no copy, no second glaze).
   public func sync() {
