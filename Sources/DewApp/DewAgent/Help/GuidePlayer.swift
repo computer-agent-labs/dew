@@ -61,11 +61,8 @@ final class GuidePlayer {
   /// The person's keys for a command, as notes show them ("⌥⌘S"); nil when it has none.
   static func keys(_ id: CommandID, env: CommandEnvironment?) -> String? { env?.shortcuts.glyphs(for: id) }
 
-  /// A step's note as the card shows it: the person's keys, and the one override key set now.
-  private func noteText(_ note: String) -> String {
-    let key = Guide.overrideKeyName(env?.settings.settings.overrideModifier ?? .function)
-    return Guide.note(note, overrideKey: key) { Self.keys(CommandID($0), env: self.env) }
-  }
+  /// A step's note as the card shows it: the person's keys, and the one override key set now (as the chat's card).
+  private func noteText(_ note: String) -> String { Guide.shown(note, env: env) }
 
   // MARK: Playing
 
@@ -214,7 +211,7 @@ final class GuidePlayer {
     release()
     card.finished = true
     card.done = true
-    card.note = guide.done ?? ""
+    card.note = noteText(guide.done ?? "")
     pointedAt = nil
     markWindow?.orderOut(nil)
     layoutCard(near: nil)
@@ -401,11 +398,11 @@ final class GuidePlayer {
     if let target { avoid.append(target.insetBy(dx: -GuideMarkWindow.outset, dy: -GuideMarkWindow.outset)) }
     // Lazy Search's panel, its field and the results under it, as tall as they are now.
     if let panel = locate("commandBar.panel")?.screen { avoid.append(panel.insetBy(dx: -8, dy: -8)) }
-    let frame = GuideCardPlacement.place(size: size, near: target, in: window.frame, screen: bounds, avoid: avoid, gap: 3)
+    let frame = GuideCardPlacement.place(size: size, near: target, in: window.frame, screen: bounds, avoid: avoid, gap: 1)
     let glass = frame.insetBy(dx: GuideCardPanel.inset, dy: GuideCardPanel.inset)
     let notch = target.flatMap {
       GuideCardPlacement.notch(card: glass, control: $0.insetBy(dx: -GuideMarkWindow.outset, dy: -GuideMarkWindow.outset),
-                               margin: GuideCardShape.halfBase + 14)
+                               margin: GuideCardShape.halfBase + Metrics.tabRowCornerRadius)
     }
     if card.notch?.edge != notch?.edge || card.notch?.offset != notch?.offset { card.notch = notch }
     panel.level = NSWindow.Level(rawValue: (markWindow?.level.rawValue ?? NSWindow.Level.normal.rawValue + 1) + 1)
@@ -450,7 +447,7 @@ final class GuideMarkWindow: NSPanel {
 /// The card: a panel that never becomes key (typing stays in Lazy Search or the page), its buttons clickable at once.
 final class GuideCardPanel: NSPanel {
   /// Room around the card's glass for its notch and shadow.
-  static let inset: CGFloat = GuideCardShape.depth + 2
+  static let inset: CGFloat = GuideCardShape.depth + 5
 
   init(model: GuideCardModel, palette: Palette) {
     super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)

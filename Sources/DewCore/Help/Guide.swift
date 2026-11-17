@@ -92,7 +92,10 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
   /// `note` with `{keys:<command>}` as the person's keys (`keys` gives them, nil when the command has none: then the
   /// words in brackets around it go too, "(press {keys:x})" → "") and `{overrideKey}` as `overrideKey`.
   public static func note(_ note: String, overrideKey: String = overrideKeyName(.function), keys: (String) -> String?) -> String {
-    let note = note.replacingOccurrences(of: overrideKeyToken, with: overrideKey)
+    // The token as one character that's neither a bracket nor a brace while the keys are filled in, so "(hold
+    // {overrideKey} and press {keys:x})" is still one bracketed part ("fn (Globe)" has brackets of its own), then the key.
+    let mark = "\u{E000}"
+    let note = note.replacingOccurrences(of: overrideKeyToken, with: mark)
     let pattern = try! NSRegularExpression(pattern: #"( ?\((?:[^(){}]*)\{keys:([A-Za-z0-9._-]+)\}(?:[^(){}]*)\))|\{keys:([A-Za-z0-9._-]+)\}"#)
     var out = note
     for match in pattern.matches(in: note, range: NSRange(note.startIndex..., in: note)).reversed() {
@@ -108,7 +111,16 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
         out.replaceSubrange(whole, with: keys(String(note[command])) ?? "")
       }
     }
-    return out
+    return out.replacingOccurrences(of: mark, with: overrideKey)
+  }
+
+  /// `note` as Dew shows it to the person, on the guide's card in the chat and on the player's: their keys from `env`,
+  /// and the one override key set there now.
+  @MainActor
+  public static func shown(_ note: String, env: CommandEnvironment?) -> String {
+    Self.note(note, overrideKey: overrideKeyName(env?.settings.settings.overrideModifier ?? .function)) {
+      env?.shortcuts.glyphs(for: CommandID($0))
+    }
   }
 
   /// The anchor `point` names, with `{front}` as `front` (the page in front's id).
@@ -129,6 +141,16 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
     if writtenByDewAgent {
       // Dew Agent's own words on Dew's card and overlay: held to a note's rules, the title a few words.
       if title.count > 60 { problems.append("\(id)'s title is \(title.count) characters (60 at most)") }
+      // The card shows the title on every step: one that's a step's control's name reads as pointing at that control
+      // while a later step's box is on another (2026-11-17).
+      func plain(_ text: String) -> String {
+        text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+      }
+      for (i, step) in steps.enumerated() where step.point.hasPrefix("settings.") {
+        guard let setting = DewSettings.setting(String(step.point.dropFirst("settings.".count))),
+              let label = UIAnchors.place(for: setting)?.label, plain(label) == plain(title) else { continue }
+        problems.append("\(id)'s title is the name of the control step \(i + 1) points at (\(label)): the card shows the title on every step, so name what the guide shows them")
+      }
       for (what, text) in [("title", title), ("done", done)].compactMap({ pair in pair.1.map { (pair.0, $0) } }) {
         if text.count > Self.noteLimit { problems.append("\(id)'s \(what) is \(text.count) characters (\(Self.noteLimit) at most)") }
         if text.contains("://") || text.contains("www.") { problems.append("\(id)'s \(what) has a link") }
