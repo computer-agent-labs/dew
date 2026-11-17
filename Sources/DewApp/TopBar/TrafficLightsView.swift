@@ -65,6 +65,7 @@ private struct TrafficLightButton: View {
       if let action {
         Button(action: action) { light }
           .buttonStyle(.dewPlain)
+          // Pointer action: none — the lights' glyphs
           .onHover { hover($0) }
           .accessibilityLabel(label ?? "")
       } else {

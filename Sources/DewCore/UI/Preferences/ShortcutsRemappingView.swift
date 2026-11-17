@@ -227,6 +227,7 @@ struct ShortcutRemapRow: View {
     .frame(minHeight: SettingsMetrics.rowMinHeight + 4, alignment: .center)
     .contentShape(Rectangle())
     .cmdHover { active = $0 }
+    // Pointer action: shortcut-row-menu
     .contextMenu {
       Button("Duplicate") { env.keyboard.recording = (command.id, nil) }
     }

@@ -663,6 +663,7 @@ final class UISuites: E2ESuiteProvider {
       // to that Space for the exit animation and back.
       s.test("html fullscreen: Exit full screen clicked in the browser window closes the video window where it is, without a Space change",
              timeout: 60, requires: shell.union([.foreground])) { ctx in
+        try ctx.requireSpaceSwitching()
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Fullscreen placeholder", tree: [("A", [])])
         let id = t.order[0]
@@ -747,6 +748,7 @@ final class UISuites: E2ESuiteProvider {
 
       s.test("html fullscreen: a second window's video asked for as that window comes forward from the first video's Space goes full screen too",
              timeout: 90, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+        try ctx.requireSpaceSwitching()
         let (d, w) = try await ctx.shell()
         let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
         let first = try ctx.unwrap(delegate.appState, "app state")
@@ -1106,6 +1108,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: Row hover over the favicon / title / buttons (UISidebarHoverTests.swift)
       addSidebarHoverTests(s)
 
+      // MARK: An assistive app asking late reads the column's pages (UISidebarAccessibilityTests.swift)
+      addSidebarAccessibilityTests(s)
+
       // MARK: Folders and dividers of Main pages (UISidebarFolderTests.swift)
       addSidebarFolderTests(s)
 
@@ -1147,6 +1152,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Tweak records: Settings › Tweaks, the switches, versions (UITweaksTests.swift)
       addTweaksTests(s)
+      addSuggestionsTests(s)
+      addSuggestionMakersTests(s)
+      addSiteSuggestionToastTests(s)
 
       // MARK: Workspace profiles: toggles move the shown page (UIWorkspaceProfileTests.swift)
       addWorkspaceProfileTests(s)
@@ -1170,6 +1178,12 @@ final class UISuites: E2ESuiteProvider {
       addAppletsTests(s)
       // MARK: More windows on one session (UIWindowsTests.swift)
       addWindowsTests(s)
+      // MARK: A window takes its frame before its content is laid out (UILaunchFrameTests.swift)
+      addLaunchFrameTests(s)
+      // MARK: Launch work the first picture doesn't need waits until it's drawn (UILaunchAfterShowTests.swift)
+      addLaunchAfterShowTests(s)
+      // MARK: Background services start after the window's first frame (UILaunchServicesTests.swift)
+      addLaunchServicesTests(s)
       // MARK: A Dock click keeps the window that was in front (UIDockReopenTests.swift)
       addDockReopenTests(s)
       // MARK: A closed window's pages are freed, with their processes (UIClosedWindowMemoryTests.swift)
@@ -1471,6 +1485,16 @@ extension E2EContext {
     try await waitUntil("video window finished entering full screen", timeout: 5) { entered }
     await sleep(0.3)
     return fw
+  }
+
+  /// For a test that brings a window forward from a full-screen Space and needs macOS to go to that window's Space:
+  /// with Desktop & Dock's "When switching to an application, switch to a Space with open windows for the application"
+  /// off (`com.apple.dock workspaces-auto-swoosh`), macOS makes the window key and stays where it is (a test Mac had it
+  /// off from 2026-11-13 to 11-16, and both html fullscreen Space tests timed out there).
+  func requireSpaceSwitching() throws {
+    if CFPreferencesCopyAppValue("workspaces-auto-swoosh" as CFString, "com.apple.dock" as CFString) as? Bool == false {
+      try envBlocked("Desktop & Dock: \"switch to a Space with open windows for the application\" is off (com.apple.dock workspaces-auto-swoosh): macOS doesn't go to a window brought forward from a full-screen Space")
+    }
   }
 
   func isDisplayed(_ d: any E2EShellDriving, _ w: NSWindow, _ id: String) -> Bool {
@@ -1818,7 +1842,51 @@ final class QuitSuites: E2ESuiteProvider {
         ctx.log("visible windows in NSApp.windows order before the quit: \(order.joined(separator: ", "))")
         ctx.runner.requestRealQuit()
       }
+    }] + Self.quitMarksSuites()
+  }
+
+  /// The quit timing pass (`scripts/run-e2e.sh quit-marks`, `DEW_QUIT_MARKS=1`): a seed launch makes ten live pages and
+  /// quits; six launches after it on the same profile each find the ten pages back (the session the last quit wrote),
+  /// show each one so all ten are live, and quit through the real ⌘Q. The script keeps each launch's `dew quit:` lines
+  /// (`app-stderr.txt`), times the exit and the helpers' exit from outside, and `Tests/E2E/tools/quit-split.mjs` reads them.
+  private static func quitMarksSuites() -> [E2ESuite] {
+    var suites = [E2ESuite("quit-marks-seed", explicitOnly: true) { s in
+      s.summary = "Quit timing pass, launch 0: ten fixture pages in a workspace of their own, each shown once, then the real ⌘Q (double tap). Its quit isn't counted; the six launches after it restore the pages and quit the same way."
+      s.test("ten live pages, then quit via ⌘Q", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+        let (d, w) = try await ctx.shell()
+        let t = try await ctx.workspace(d, "Quit marks", tree: (1...10).map { ("\($0)", []) })
+        try await Self.showEach(ctx, d, w, t.order)
+        try ctx.persistExpected(["quitMarksWorkspace": t.ws, "quitMarksPages": t.order.joined(separator: ",")])
+        ctx.metric("quit.pages", Double(t.order.count), unit: "count")
+        ctx.runner.requestRealQuit()
+      }
     }]
+    for n in 1...6 {
+      suites.append(E2ESuite("quit-marks-\(n)", explicitOnly: true) { s in
+        s.summary = "Quit timing pass, launch \(n) of 6: the seed's ten pages are back in their workspace, the current one (what the last quit saved); each is shown, then the real ⌘Q (double tap)."
+        s.test("the ten pages are back; each shown, then quit via ⌘Q", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+          let (d, w) = try await ctx.shell()
+          let exp = ctx.persistedExpected()
+          let ws = try ctx.unwrap(exp["quitMarksWorkspace"], "seed record (did quit-marks-seed run on this profile?)")
+          let pages = try ctx.unwrap(exp["quitMarksPages"], "seed pages").split(separator: ",").map(String.init)
+          ctx.expectEqual(d.e2eCurrentWorkspaceID(), ws, "the workspace at the last quit is current again")
+          ctx.expectEqual(ctx.order(d, ws), pages, "its ten pages are back, in order")
+          try await Self.showEach(ctx, d, w, pages)
+          ctx.metric("quit.pages", Double(pages.count), unit: "count")
+          ctx.runner.requestRealQuit()
+        }
+      })
+    }
+    return suites
+  }
+
+  /// Shows each page once (so it is live), waits for its page to load, then a second for things to settle.
+  private static func showEach(_ ctx: E2EContext, _ d: any E2EShellDriving, _ w: NSWindow, _ ids: [String]) async throws {
+    for id in ids {
+      try await ctx.clickRow(d, w, id)
+      _ = try await ctx.readyBrowser(d, w, id)
+    }
+    await ctx.sleep(1)
   }
 
   /// Three live pages, each shown once, and the third in a mini-window.
