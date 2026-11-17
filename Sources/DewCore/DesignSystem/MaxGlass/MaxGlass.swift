@@ -38,7 +38,9 @@ import Observation
 /// `MaxGlassColourSet.next(window:)`, `MaxGlassCloseTrace`, the toast and `MaxGlassCensus`'s start. Still compiled into
 /// the product, but unreachable there (each reads a switch that is off or empty): `MaxGlass.tests`' readers, `proofFile`'s
 /// writer and `MaxGlassWallpaper.voids` (pure, kept for its tests). The product logs the kind of desktop only, never a
-/// picture's path (`MaxGlassDesktop.Source.logged`).
+/// picture's path (`MaxGlassDesktop.Source.logged`). Debug builds of both (never Release) also have the E2E's
+/// `MaxGlassBackdrop.showForTests` (`MaxGlassBackdrop+Tests.swift`), which switches the backdrop in-process for a test; it
+/// reads no argument or environment variable.
 public enum MaxGlass {
   public enum Mode: String, Sendable { case own, system, off, offAll = "offall" }
   public enum Filter: String, Sendable { case own, apple }
