@@ -578,24 +578,26 @@ final class AppState {
   /// it.
   static let rootAnimationsWhole = ProcessInfo.processInfo.environment["DEW_ROOT_ANIMATIONS_WHOLE"] == "1" || toastsInRoot
 
+  /// `DEW_RESIZE_WRITE_EVERY_EVENT=1` (read once): dragging the sidebar's divider writes its live width on every drag
+  /// event as before, not at most once per display frame (`SidebarLiveResizeWriter`; perf comparison).
+  /// Also on with `DEW_ROOT_ANIMATIONS_WHOLE=1` and the switches below it.
+  static let resizeWritesEveryEvent = ProcessInfo.processInfo.environment["DEW_RESIZE_WRITE_EVERY_EVENT"] == "1"
+    || rootAnimationsWhole
+
+  /// `DEW_DROP_FRAMES_ALWAYS=1` (read once): the workspace column's drop targets (its tiles, its "+", its visible part)
+  /// follow every layout and scroll as before, not only during a drag that can use them (`SidebarUIState.dropFramesLive`;
+  /// perf comparison). Also on with `DEW_RESIZE_WRITE_EVERY_EVENT=1` and the switches below it.
+  static let dropFramesAlways = ProcessInfo.processInfo.environment["DEW_DROP_FRAMES_ALWAYS"] == "1" || resizeWritesEveryEvent
+
   /// `DEW_PEEK_IN_ROOT=1` (read once): Peek, the pages' questions and pop-ups (`ModalLayer`) are drawn in the root view as
-  /// before, not in their own layer (`ModalLayerHost`; perf comparison). Also on
-  /// with `DEW_DROP_FRAMES_ALWAYS=1` and the switches below it.
-  static let peekInRoot = ProcessInfo.processInfo.environment["DEW_PEEK_IN_ROOT"] == "1" || dropFramesAlways
+  /// before, not in their own layer (`ModalLayer.install`; perf comparison). Also on with `DEW_DROP_FRAMES_ALWAYS=1` and
+  /// the switches below it, and with `DEW_COMMAND_LAYER_IN_ROOT=1`: the command layer must stay above this one.
+  static let peekInRoot = ProcessInfo.processInfo.environment["DEW_PEEK_IN_ROOT"] == "1" || dropFramesAlways || commandLayerInRoot
 
   /// `DEW_PALETTE_WRITE_ALWAYS=1` (read once): every palette update writes its inputs and outputs as before, even when
   /// they come out the same as the current ones (`Palette.writesEqualUpdates`; perf comparison). Also on with
   /// `DEW_PEEK_IN_ROOT=1` and the switches below it.
   static let paletteWritesAlways = ProcessInfo.processInfo.environment["DEW_PALETTE_WRITE_ALWAYS"] == "1" || peekInRoot
-
-  /// `DEW_DROP_FRAMES_ALWAYS=1` (read once): the workspace column's drop targets (its tiles, its "+", its visible part)
-  /// follow every layout and scroll as before, not only during a drag that can use them (`SidebarUIState.dropFramesLive`;
-  /// perf comparison). Also on with `DEW_RESIZE_WRITE_EVERY_EVENT=1` and the switches below it. That rung
-  /// (`DEW_RESIZE_WRITE_EVERY_EVENT`, `resizeWritesEveryEvent`) is read here by name.
-  static let dropFramesAlways: Bool = {
-    let env = ProcessInfo.processInfo.environment
-    return env["DEW_DROP_FRAMES_ALWAYS"] == "1" || env["DEW_RESIZE_WRITE_EVERY_EVENT"] == "1" || rootAnimationsWhole
-  }()
 
   /// A workspace switch showed its pages in its turn; hiding the pages left behind waits for the window's commit
   /// (`finishSwitchAfterCommit`). Every engine sync until then only shows.
@@ -942,7 +944,8 @@ final class SidebarUIState {
   /// Workspace switched while the sidebar is hidden → the switcher HUD flashes.
   var flashWorkspaceSwitcher = false
   @ObservationIgnored var flashTask: Task<Void, Never>?
-  /// Live width while the resize divider is dragged (nil otherwise).
+  /// Live width while the resize divider is dragged (nil otherwise): each display frame's first event (the latest once
+  /// the pointer stops), written at most once a frame (`SidebarLiveResizeWriter`).
   var liveResizeWidth: CGFloat?
   var isDragging: Bool { tabDrag != nil || workspaceDrag != nil || appletDrag != nil }
   /// Frames (window top-left coordinates) of non-list drop targets, registered by their views.

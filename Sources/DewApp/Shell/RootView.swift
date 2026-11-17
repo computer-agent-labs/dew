@@ -63,19 +63,15 @@ struct RootView: View {
         }
         // Modal layers take clicks only while a modal is presented: a dismissed modal fades out, SwiftUI still
         // hit-tests views in a removal transition, and the fading backdrop swallowed the first click into the page for
-        // ~150 ms after Esc / ⏎ / auto-dismiss. The shell's layer (Peek, the pages' questions, pop-ups) lives in its own
-        // hosting view, so a change in a modal doesn't lay out the whole shell (`ModalLayerHost`), as the command layer
-        // does (beside this view: `CommandLayer`); each is click- and hover-transparent while none of its modals shows
-        // (`ModalLayerHostingView.hitTest`, `CommandLayerHostingView.hitTest`, `CommandModalHostingView.hitTest`). In the
-        // root (`DEW_PEEK_IN_ROOT=1`) the shell's layer is gated here.
-        if !app.requiresSignIn {
-          if AppState.peekInRoot {
-            ModalLayer(geometry: geo)
-              .allowsHitTesting(app.modals.current != nil)
-              .dewToolTipLayer(.modal)
-          } else {
-            ModalLayerHost(app: app, geometry: geo)
-          }
+        // ~150 ms after Esc / ⏎ / auto-dismiss. The shell's layer (Peek, the pages' questions, pop-ups) is drawn in a
+        // layer of its own beside this view, under the command layer, so a change in a modal doesn't lay out the whole
+        // shell (`ModalLayer.install`), as the command layer does; each is click- and hover-transparent while none of its
+        // modals shows (`ModalLayerHostingView.hitTest`, `CommandLayerHostingView.hitTest`). In the root
+        // (`DEW_PEEK_IN_ROOT=1`) the shell's layer is gated here.
+        if AppState.peekInRoot, !app.requiresSignIn {
+          ModalLayer(geometry: geo)
+            .allowsHitTesting(app.modals.current != nil)
+            .dewToolTipLayer(.modal)
         }
         // The command modals are drawn in a layer of their own beside this view, so the bar's updates (each key typed
         // in it) don't lay out the whole shell (`CommandLayer`). `DEW_COMMAND_LAYER_IN_ROOT=1`: here, as before.

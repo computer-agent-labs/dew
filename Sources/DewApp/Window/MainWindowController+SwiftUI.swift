@@ -32,6 +32,12 @@ extension MainWindowController {
     CommandLayer.install(above: root, app: app)
   }
 
+  /// Peek, the pages' questions and pop-ups in their own layer, beside the root in the window's frame view, under the
+  /// command layer, made here, outside any SwiftUI update (`ModalLayer.install`); nil with `DEW_PEEK_IN_ROOT=1`.
+  static func makeModalLayer(above root: NSView, app: AppState) -> NSView? {
+    ModalLayer.install(above: root, app: app)
+  }
+
   /// Runs `body` with the shell's animations off (a live resize follows the window's edge instead of a spring).
   func withoutShellAnimation(_ body: () -> Void) {
     var transaction = Transaction()

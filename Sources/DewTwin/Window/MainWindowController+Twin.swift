@@ -26,6 +26,11 @@ extension MainWindowController {
   /// The bar's layout-at-once still reaches the twin's layer: it sets `AppState.commandLayerView` itself.
   static func makeCommandLayer(above root: NSView, app: AppState) -> NSView? { nil }
 
+  /// None: the twin's Peek, pages' questions and pop-ups are in its root (`TwinShellModalLayer`, its
+  /// `ModalLayerHostingView`), AppKit views whose layout never lays out the root; the frame-view layer is for SwiftUI's
+  /// sake (a hosting view held in the root's tree shared the root's updates).
+  static func makeModalLayer(above root: NSView, app: AppState) -> NSView? { nil }
+
   /// Runs `body` with the shell's animations off (a live resize follows the window's edge instead of a spring).
   func withoutShellAnimation(_ body: () -> Void) {
     TwinMotion.withoutAnimations(body)

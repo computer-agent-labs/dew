@@ -2,8 +2,8 @@ import DewCore
 import SwiftUI
 
 /// The main window's UI-track modals (`ModalLayer`: Peek, the pages' questions and prompts, pop-ups, What's New, the
-/// agents' questions, the setup preview) in their own `NSHostingView`, placed where the layer sits in the window's root
-/// view (as `CommandModalLayerHost` does for the command modals and `ToastLayerHost` for the toasts).
+/// agents' questions, the setup preview) in their own `NSHostingView`, beside the window's root view (as `CommandLayer`
+/// does for the command modals and `ToastLayer` for the toasts).
 ///
 /// Inside the root hosting view every change in a modal (Peek's eye opening, its find bar, a pop-up's size, a prompt's
 /// field) ran the root's layout, hover hit-testing and display-list passes over the whole shell; here that work stays
@@ -15,76 +15,69 @@ import SwiftUI
 /// keeps SwiftUI's "no assistive app" state and hides the layer from VoiceOver.
 ///
 /// The root's animations don't reach another hosting view, so the layer applies the same set (`ShellAnimations`, and a
-/// focus-mode toggle's curve) to the shell geometry it's drawn with: a Peek follows the cards behind it as they move.
+/// focus-mode toggle's curve) to the shell geometry it works out itself from the same state: a Peek follows the cards
+/// behind it as they move.
+///
+/// The layer's hosting view is made by the window's controller (`ModalLayer.install`), outside any SwiftUI update, and
+/// sits beside the root in the window's frame view, right under the command layer (Lazy Search opens over a Peek) and
+/// over everything the root draws (the theme picker, an extension's pop-up), as it did in the root. A hosting view made
+/// during the root's update (a representable's `makeNSView`, as the toast layer found) shares the root's updates
+/// wherever it is put, and one made outside it but held in a slot in the root's tree still did: every change in a modal
+/// laid the root out too, as many root layouts as layer layouts (Peek's find bar on a test Mac: 28-30 root layouts with
+/// either, 28-31 with `DEW_PEEK_IN_ROOT=1`). The inactive window's dim, over the root before, is drawn in the command
+/// layer above this one (`WindowDimInCommandLayer`), so a Peek in an inactive window is dimmed as before; the "what's under
+/// the pointer" checks hit-test from the frame view, as a click goes.
 ///
 /// While no modal shows the view takes no click or hover; while one shows it takes them all (the backdrop covers the
 /// window), except over the shown sidebar under a page's question (`ModalLayer.clickThrough`) beside its card
 /// (`ModalCardArea`), as in the root.
-/// `DEW_PEEK_IN_ROOT=1` keeps the layer in the root (`AppState.peekInRoot`).
-struct ModalLayerHost: NSViewRepresentable {
-  let app: AppState
-  let geometry: ShellGeometry
-  @Environment(\.colorScheme) private var colorScheme
-  @Environment(\.animationPolicy) private var animationPolicy
-
-  private func root(_ cards: ModalCardBox) -> ModalLayerRoot {
-    ModalLayerRoot(app: app, geometry: geometry, colorScheme: colorScheme, animationPolicy: animationPolicy, cards: cards)
-  }
-
-  func makeCoordinator() -> ModalCardBox { ModalCardBox() }
-
-  func makeNSView(context: Context) -> ModalLayerHostingView {
-    let view = ModalLayerHostingView(rootView: root(context.coordinator))
-    view.sizingOptions = []
-    view.safeAreaRegions = []
-    view.geometry = geometry
-    view.cards = context.coordinator
-    view.clickThrough = { [weak app, weak view] in
-      guard let app, let modal = app.modals.current else { return nil }
-      guard let geometry = view?.geometry else { return .zero }
-      return ModalLayer.clickThrough(modal, geometry: geometry, app: app)
-    }
-    return view
-  }
-
-  func updateNSView(_ view: ModalLayerHostingView, context: Context) {
-    view.geometry = geometry
-    view.rootView = root(context.coordinator)
-  }
-
-  func sizeThatFits(_ proposal: ProposedViewSize, nsView: ModalLayerHostingView, context: Context) -> CGSize? {
-    geometry.input.windowSize
+/// `DEW_PEEK_IN_ROOT=1` (also on with `DEW_COMMAND_LAYER_IN_ROOT=1` and the ladder) keeps the layer in the root
+/// (`AppState.peekInRoot`).
+extension ModalLayer {
+  /// Puts the modal layer right above `content` (the window's root hosting view) in its frame view, on its frame: under
+  /// the command and toast layers (`CommandLayer.install`, `ToastLayer.install`, which go first).
+  @MainActor static func install(above content: NSView, app: AppState) -> ModalLayerHostingView? {
+    guard !AppState.peekInRoot, let frameView = content.superview, let host = ModalLayerHostingView.make(app: app) else { return nil }
+    host.frame = content.frame
+    host.autoresizingMask = [.width, .height]
+    host.identifier = .dewLayerOverContent   // the engine asks it what a page's mouse event is over (Peek's page)
+    frameView.addSubview(host, positioned: .above, relativeTo: content)
+    return host
   }
 }
 
-/// `ModalLayerHost`'s root view: what the root drew for the layer (`ModalLayer` with its tooltip layer), with the
-/// environment the modals read forwarded.
+/// The modal layer's root view: what the root drew for the layer (`ModalLayer` with its tooltip layer), on the shell's
+/// geometry worked out as the root does, with the environment the modals read (the app, its palette and library, the
+/// colour scheme the root prefers, the animation policy).
 struct ModalLayerRoot: View {
   let app: AppState
-  let geometry: ShellGeometry
-  let colorScheme: ColorScheme
-  let animationPolicy: AnimationPolicy
   let cards: ModalCardBox
 
   var body: some View {
-    let motion = ShellMotionValues(geo: geometry, app: app)
-    ModalLayer(geometry: geometry)
-      .dewToolTipLayer(.modal)
-      .frame(width: geometry.input.windowSize.width, height: geometry.input.windowSize.height, alignment: .topLeading)
-      .coordinateSpace(.named(ModalCardArea.coordinateSpace))
-      .onPreferenceChange(ModalCardArea.Key.self) { [cards] rects in
-        MainActor.assumeIsolated { cards.rects = rects }
+    GeometryReader { proxy in
+      let geometry = ShellGeometry(.shell(of: app, windowSize: proxy.size))
+      let motion = ShellMotionValues(geo: geometry, app: app)
+      // Not on the sign-in card, as in the root.
+      if !app.requiresSignIn {
+        ModalLayer(geometry: geometry)
+          .dewToolTipLayer(.modal)
+          .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+          .coordinateSpace(.named(ModalCardArea.coordinateSpace))
+          .onPreferenceChange(ModalCardArea.Key.self) { [cards] rects in
+            MainActor.assumeIsolated { cards.rects = rects }
+          }
+          // The root's `.transaction` override for a focus-mode toggle doesn't reach here: its curve, innermost, as there.
+          .animationWrapper(.slowSmooth, value: app.focus.focusMode)
+          // Not keyed to the window's key state: the whole-root animations switch turns `peekInRoot` on.
+          .modifier(ShellAnimations(values: motion))
       }
-      // The root's `.transaction` override for a focus-mode toggle doesn't reach here: its curve, innermost, as there.
-      .animationWrapper(.slowSmooth, value: app.focus.focusMode)
-      // Not keyed to the window's key state: the whole-root animations switch turns `peekInRoot` on.
-      .modifier(ShellAnimations(values: motion))
-      .environment(app)
-      .environment(app.palette)
-      .environment(app.library)
-      .environment(\.colorScheme, colorScheme)
-      .environment(\.animationPolicy, animationPolicy)
-      .ignoresSafeArea()
+    }
+    .environment(\.colorScheme, app.showsWelcomeCard ? app.palette.signInColorScheme : app.palette.resolvedColorScheme)
+    .sidebarAnimationPolicy(app)
+    .environment(app)
+    .environment(app.palette)
+    .environment(app.library)
+    .ignoresSafeArea()
   }
 }
 
@@ -111,10 +104,26 @@ final class ModalCardBox {
 final class ModalLayerHostingView: NSHostingView<ModalLayerRoot> {
   var clickThrough: () -> CGRect? = { nil }
   var cards = ModalCardBox()
-  /// The shell's geometry the layer was last drawn with.
-  var geometry: ShellGeometry?
   /// Layout passes of the modal layer (perf harness: what the root's `SidebarCellCounters.rootLayouts` no longer counts).
   static var layouts = 0
+
+  /// The window's modal layer for `app` (`MainWindowController`, outside any SwiftUI update); nil with
+  /// `DEW_PEEK_IN_ROOT=1`.
+  @MainActor static func make(app: AppState) -> ModalLayerHostingView? {
+    guard !AppState.peekInRoot else { return nil }
+    let cards = ModalCardBox()
+    let view = ModalLayerHostingView(rootView: ModalLayerRoot(app: app, cards: cards))
+    view.sizingOptions = []
+    view.safeAreaRegions = []
+    view.cards = cards
+    view.clickThrough = { [weak app, weak view] in
+      guard let app, !app.requiresSignIn, let modal = app.modals.current else { return nil }
+      guard let view else { return .zero }
+      let geometry = ShellGeometry(.shell(of: app, windowSize: view.bounds.size))
+      return ModalLayer.clickThrough(modal, geometry: geometry, app: app)
+    }
+    return view
+  }
 
   override func layout() {
     super.layout()
@@ -131,7 +140,7 @@ final class ModalLayerHostingView: NSHostingView<ModalLayerRoot> {
     return super.hitTest(point)
   }
 
-  /// The modal layer in `view`'s tree (the window's content view), if it has one (tests).
+  /// The modal layer in `view`'s tree (the window's frame view), if it has one (tests).
   static func find(in view: NSView) -> ModalLayerHostingView? {
     if let host = view as? ModalLayerHostingView { return host }
     for subview in view.subviews {

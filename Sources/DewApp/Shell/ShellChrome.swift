@@ -15,6 +15,8 @@ struct SidebarResizeDivider: View {
   @State private var showBar = false
   @State private var dragStartWidth: CGFloat?
   @State private var hoverTask: Task<Void, Never>?
+  /// Made on the first drag (the divider's struct is made again on every root render).
+  @State private var liveWidth: SidebarLiveResizeWriter?
 
   var body: some View {
     ZStack {
@@ -44,11 +46,16 @@ struct SidebarResizeDivider: View {
         .onChanged { value in
           let start = dragStartWidth ?? app.layout.savedLeftPanelWidth
           if dragStartWidth == nil { dragStartWidth = start }
-          app.sidebar.liveResizeWidth = LayoutState.rubberBandedWidth(start + value.translation.width)
+          // The root lays out the whole shell for each write: at most one a display frame, each frame's first event.
+          let writer = liveWidth ?? SidebarLiveResizeWriter()
+          if liveWidth == nil { liveWidth = writer }
+          writer.moved(to: LayoutState.rubberBandedWidth(start + value.translation.width), app: app)
         }
         .onEnded { value in
           let start = dragStartWidth ?? app.layout.savedLeftPanelWidth
           dragStartWidth = nil
+          // A width still waiting for its frame is dropped: the release's width is written now, whatever came before.
+          liveWidth?.ended()
           app.sidebar.liveResizeWidth = nil
           withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {
             app.layout.leftPanelWidth = min(Metrics.sidebarMaxWidth, start + value.translation.width)
@@ -59,6 +66,9 @@ struct SidebarResizeDivider: View {
     .simultaneousGesture(TapGesture(count: 2).onEnded {
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel.toggle() }
     })
+    .e2eFrame("sidebar.resizeDivider")
+    // Gone mid-drag (the sidebar hidden by a key): its display link stops with it.
+    .onDisappear { liveWidth?.ended() }
     .offset(x: x - 4, y: top)
   }
 }
