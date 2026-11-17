@@ -157,8 +157,8 @@ extension UISuites {
       try await ctx.waitUntil("split screen hidden, in Hidden", timeout: 3) {
         !layout().contains(.splitScreen) && shown("buttonEditor.hidden.splitScreen") && !shown("buttonEditor.hidden.empty")
       }
-      ctx.expect(app.toasts.visibleToasts.contains { $0.title.hasPrefix("Removed ") && $0.action?.title == "Undo" },
-                 "a toast says it was removed, with Undo", app.toasts.visibleToasts.map(\.title).joined(separator: ", "))
+      ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Hid Side page" && $0.action?.title == "Undo" },
+                 "a toast says it was hidden, with Undo", app.toasts.visibleToasts.map(\.title).joined(separator: ", "))
       do {
         let savedScheme = app.preferences.colorScheme
         defer { app.preferences.colorScheme = savedScheme; app.updatePalette() }
@@ -233,6 +233,9 @@ extension UISuites {
       let page = pageView.convert(pageView.bounds, to: nil)
       await E2EInput.drag(from: renameAt, to: NSPoint(x: page.midX, y: page.minY + 60), in: w)
       try await ctx.waitUntil("dragged off: removed", timeout: 3) { !layout().titleBar.contains(.command(rename)) }
+      // A command isn't hidden (only built-ins are): it's gone, and the toast says so.
+      ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Removed Rename page" && $0.action?.title == "Undo" },
+                 "a command's toast says it was removed, with Undo", app.toasts.visibleToasts.map(\.title).joined(separator: ", "))
       ctx.expect(env.modals.modal == nil, "the drag didn't run it")
 
       // Esc ends customizing (and never resets); Settings' entry starts it.

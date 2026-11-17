@@ -214,7 +214,8 @@ final class ButtonEditing {
     if let refusal = app.preferences.buttonLayout.place(item, in: place, counting: BarButtons.counting(app)) { Self.say(refusal, app: app) }
   }
 
-  /// Removes a button from its place (its −, Remove, dragged off; a built-in is hidden), with a toast whose Undo (⌘Z too) puts it back where
+  /// Removes a button from its place (its −, Remove, dragged off; a built-in is hidden), with a toast ("Hid Side page",
+  /// "Removed Rename page") whose Undo (⌘Z too) puts it back where
   /// it was: the − disc covers much of a title-bar button, so a click meant for the button can remove it.
   static func remove(_ item: ButtonLayout.Item, from place: ButtonLayout.Place, app: AppState) {
     let list = app.preferences.buttonLayout.items(place)
@@ -223,7 +224,9 @@ final class ButtonEditing {
     app.preferences.buttonLayout.remove(item, from: place)
     guard !app.preferences.buttonLayout.items(place).contains(item) else { return }
     let name = BarButtons.title(item, app: app)
-    let title = "Removed \(name)"
+    // A built-in goes to the panel's Hidden; a command or a space is gone (the pick of "Hidden").
+    let hidden: Bool = { if case .builtIn = item { return true } else { return false } }()
+    let title = "\(hidden ? "Hid" : "Removed") \(name)"
     app.effects.registerUndo(title: title, stack: false, undo: { [weak app] in
       guard let app else { return }
       if case .builtIn(.backForward) = item {
