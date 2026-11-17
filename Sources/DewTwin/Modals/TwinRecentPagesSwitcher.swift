@@ -114,7 +114,9 @@ final class TwinRecentPagesSwitcher: NSView {
     return super.hitTest(point) ?? self
   }
 
+  // Pointer action: none — a click beside the card cancels the switcher
   override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a click beside the card cancels the switcher
   override func mouseUp(with event: NSEvent) { env.recentPages.cancel() }
 
   private func sync() {
@@ -216,7 +218,9 @@ final class TwinRecentPagesSwitcher: NSView {
   /// The card takes its own clicks (today's sits in front of the tap that cancels): only a page does something.
   final class Card: NSView {
     override var isFlipped: Bool { true }
+    // Pointer action: none — the card takes its clicks
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — the card takes its clicks
     override func mouseUp(with event: NSEvent) {}
   }
 
@@ -413,7 +417,9 @@ final class TwinRecentPagesSwitcher: NSView {
       return min(width, ceil(CGFloat(CTLineGetTypographicBounds(cut, nil, nil, nil))))
     }
 
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { tap?() }
     }

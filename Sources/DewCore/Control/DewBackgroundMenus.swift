@@ -57,7 +57,7 @@ public enum DewBackgroundMenus {
   /// The marked control at `point` when it's what a click there reaches. SwiftUI draws it inside its hosting view, so
   /// the window's hit test lands in that hosting view (on the view itself or a container of SwiftUI's), never on the
   /// mark: it counts only when the hit is in the mark's own hosting view and isn't another AppKit control. A layer over
-  /// it in a hosting view of its own (Dew's modals, `CommandModalHostingView`) takes the hit, so a control under Settings
+  /// it in a hosting view of its own (Dew's modals, the command layer's) takes the hit, so a control under Settings
   /// isn't listed. Something SwiftUI draws over it in the same hosting view can't be told apart.
   static func markOnTop(at point: NSPoint, in window: NSWindow, hit: NSView?) -> MenuControlProbeView? {
     guard let hit, !(hit is NSControl), let hitHost = hostingView(holding: hit) else { return nil }

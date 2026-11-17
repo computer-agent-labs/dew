@@ -478,6 +478,7 @@ final class TwinPrefGridTile: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
@@ -489,9 +490,13 @@ final class TwinPrefGridTile: NSView {
     if window == nil, hovering { hovering = false }
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
   }
@@ -1096,14 +1101,19 @@ final class TwinImportOptionsButton: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovering = true; refresh() }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; refresh() }
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }
@@ -1164,12 +1174,15 @@ final class TwinImportIconDrag: NSView, NSDraggingSource {
   }
 
   override var mouseDownCanMoveWindow: Bool { false }
+  // Pointer action: permission-drag
   override func mouseDown(with event: NSEvent) {}
 
+  // Pointer action: permission-drag
   override func mouseDragged(with event: NSEvent) {
     let url = Bundle.main.bundleURL
     let item = NSDraggingItem(pasteboardWriter: url as NSURL)
     item.setDraggingFrame(bounds, contents: NSWorkspace.shared.icon(forFile: url.path))
+    // Pointer action: permission-drag
     beginDraggingSession(with: [item], event: event, source: self)
   }
 
@@ -2044,8 +2057,10 @@ final class TwinImportFoldersRow: NSView {
   }
 
   // `.plain`: no press look; a click that ends on the row opens the page.
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
 
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
   }

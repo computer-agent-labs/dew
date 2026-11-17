@@ -335,11 +335,13 @@ final class TwinSuggestionList: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — keeps the suggestions up
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — keeps the suggestions up
   override func mouseEntered(with event: NSEvent) { keepAlive?() }
 
   final class FlippedView: NSView {
@@ -437,14 +439,18 @@ final class TwinSuggestionList: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — highlights the suggestion
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — highlights the suggestion
     override func mouseEntered(with event: NSEvent) { enter?() }
     /// A press keeps the list alive through the field's blur (clicks can arrive without a prior hover).
+    // Pointer action: none — keeps the suggestions up while pressed
     override func mouseDown(with event: NSEvent) { press?() }
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { tap?() }
     }

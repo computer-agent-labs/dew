@@ -22,8 +22,14 @@ final class CommandSystem {
   /// Site preferences (Preferences › Websites › Settings, website settings list, page settings popover). Set by the app:
   /// `SitePreferencesHost(store: LibrarySitePreferenceStore(library:onChange:), engine: engine)`.
   var sitePreferences: SitePreferencesHost?
-  /// The command modal layer's own hosting view (`CommandModalLayerHost`), laid out at once when a key opens the bar.
-  weak var modalHostingView: NSView?
+  /// The command modal layer's own hosting view, laid out at once when a key opens the bar: the active window's
+  /// (`CommandLayer`, in its frame view), or with `DEW_COMMAND_LAYER_IN_ROOT=1` the one in its root
+  /// (`CommandModalLayerHost`).
+  var modalHostingView: NSView? {
+    AppState.commandLayerInRoot ? modalHostingViewInRoot : (env.context as? AppState)?.commandLayerView
+  }
+  /// `CommandModalLayerHost`'s hosting view (`DEW_COMMAND_LAYER_IN_ROOT=1`).
+  weak var modalHostingViewInRoot: NSView?
 
   /// - Parameters:
   ///   - userDataDirectory: settings persist to `<dir>/commands.json` (isolated per `--user-data-dir`).

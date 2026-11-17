@@ -353,12 +353,15 @@ final class TwinWorkspaceActions: NSView {
       defer { TwinLaunchTally.end("workspaceActions.trackingAreas", launchTally) }
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: clear-hover
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: clear-hover
     override func mouseEntered(with event: NSEvent) { if isEnabled, !sweeping, canHover?() ?? true { setHover(true) } }
+    // Pointer action: clear-hover
     override func mouseExited(with event: NSEvent) { setHover(false) }
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
@@ -369,7 +372,9 @@ final class TwinWorkspaceActions: NSView {
       super.viewDidHide()
       setHover(false)
     }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       action?()

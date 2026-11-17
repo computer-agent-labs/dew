@@ -551,10 +551,12 @@ final class OnboardingSystem {
   // MARK: Default browser
 
   func refreshDefaultBrowser() {
-    let appURL = defaultBrowserForSnapshots ?? DefaultBrowser.systemDefaultBrowser()
-    dewIsDefault = appURL.flatMap { Bundle(url: $0)?.bundleIdentifier } == Bundle.main.bundleIdentifier
-    defaultBrowserURL = appURL
-    defaultBrowserName = appURL.map { FileManager.default.displayName(atPath: $0.path).replacingOccurrences(of: ".app", with: "") }
+    // The launch's first look was taken on another thread while the engine started (`LaunchPrefetch`); later ones here.
+    let early = LaunchPrefetch.takeDefaultBrowser()
+    let browser = defaultBrowserForSnapshots.map(DefaultBrowserApp.init(url:)) ?? early ?? DefaultBrowserApp.current()
+    dewIsDefault = browser.bundleIdentifier == Bundle.main.bundleIdentifier
+    defaultBrowserURL = browser.url
+    defaultBrowserName = browser.name
   }
 
   /// "Make Dew my default": asks macOS (the system shows its prompt) and waits for the answer: macOS's no, or a yes

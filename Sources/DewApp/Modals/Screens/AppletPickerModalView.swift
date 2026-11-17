@@ -78,6 +78,7 @@ struct AppletPickerModalView: View {
                 AppletAddressRow(choice: choice, highlighted: highlight == offset)
                   .id(Self.scrollID(section, choice))
                   .onTapGesture { choose(offset, flat: flat) }
+                  // Pointer action: none — highlights the applet
                   .onHover { if $0 { hover(offset) } }
                   .e2eFrame("appletPicker.\(choice.id)")
               } else {
@@ -87,6 +88,7 @@ struct AppletPickerModalView: View {
                     AppletChoiceTile(choice: choice, highlighted: highlight == offset + i)
                       .id(Self.scrollID(section, choice))
                       .onTapGesture { choose(offset + i, flat: flat) }
+                      // Pointer action: none — highlights the applet
                       .onHover { if $0 { hover(offset + i) } }
                       .e2eFrame("appletPicker.\(choice.id)")
                   }

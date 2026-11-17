@@ -678,13 +678,16 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: CGRect(x: 0, y: TwinShelves.headHeight, width: bounds.width, height: TwinShelves.cardHeight),
                               options: [.mouseEnteredAndExited, .activeAlways], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { setHovered(true) }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { setHovered(false) }
 
   override func viewDidMoveToWindow() {
@@ -890,12 +893,16 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — highlights the row
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
+    // Pointer action: none — highlights the row
     override func mouseEntered(with event: NSEvent) { onPointer?(convert(event.locationInWindow, from: nil)) }
+    // Pointer action: none — highlights the row
     override func mouseMoved(with event: NSEvent) { onPointer?(convert(event.locationInWindow, from: nil)) }
+    // Pointer action: none — highlights the row
     override func mouseExited(with event: NSEvent) { onPointer?(nil) }
   }
 
@@ -1041,7 +1048,9 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     }
 
     // `onTapGesture`: a click (down and up on the row) opens it; no pointing hand.
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { onOpen?(page) }
     }
@@ -1079,7 +1088,9 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       glyph.frame = CGRect(x: (bounds.width - image.size.width) / 2, y: (bounds.height - image.size.height) / 2, width: image.size.width,
                            height: image.size.height)
     }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }
@@ -1152,7 +1163,9 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
       super.layout()
       if let drawn { glyph.frame = drawn.frame.offsetBy(dx: bounds.midX - 9, dy: bounds.midY - 9) }
     }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }
@@ -1202,6 +1215,7 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
                              height: image.size.height)
       }
     }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { onOpen?() }
     override func accessibilityPerformPress() -> Bool { onOpen?(); return true }
   }
@@ -1289,16 +1303,21 @@ final class TwinShelfCard: NSView, NSTextFieldDelegate, NSPopoverDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     // The pointer's always followed; while disabled the hover fill is the rest colour (`hoveredColor` in `layout`).
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) {
       pointerInside = true
       super.mouseEntered(with: event)
     }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) {
       pointerInside = false
       super.mouseExited(with: event)
     }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { if isEnabled { super.mouseDown(with: event) } }
+    // Pointer action: none — a button
     override func mouseDragged(with event: NSEvent) { if isEnabled { super.mouseDragged(with: event) } }
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) { if isEnabled { super.mouseUp(with: event) } }
     override func accessibilityPerformPress() -> Bool {
       guard isEnabled else { return false }
@@ -1466,13 +1485,16 @@ final class TwinNewShelfCard: NSView, NSTextFieldDelegate {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: CGRect(x: 0, y: TwinShelves.headHeight, width: bounds.width, height: TwinShelves.cardHeight),
                               options: [.mouseEnteredAndExited, .activeAlways], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
 
   override func viewDidMoveToWindow() {
@@ -1481,7 +1503,9 @@ final class TwinNewShelfCard: NSView, NSTextFieldDelegate {
   }
 
   // `onTapGesture { naming = true }` on the card (not its caption line); no pointing hand.
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     if card.frame.contains(convert(event.locationInWindow, from: nil)) { beginNaming() }
   }

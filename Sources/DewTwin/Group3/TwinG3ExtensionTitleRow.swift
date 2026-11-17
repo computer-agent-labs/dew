@@ -438,12 +438,15 @@ final class TwinExtensionIconButton: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hover(true) }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hover(false) }
 
   /// The hover fill fades in `layout()`; the puzzle piece's ink (primary 50 → 60 %) crossfades on the same 0.1 s ease
@@ -460,7 +463,9 @@ final class TwinExtensionIconButton: NSView {
     needsLayout = true
   }
 
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { pressed = true }
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     defer { pressed = false }
     guard pressed, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
@@ -478,6 +483,7 @@ final class TwinExtensionIconButton: NSView {
     }
   }
 
+  // Pointer action: extension-menu
   override func menu(for event: NSEvent) -> NSMenu? {
     guard interactive, let info else { return nil }
     var items: [DewMenuItem] = [.button(info.name, image: system.icon(info.id).map { TwinG3Images.resized($0, to: 16) }, enabled: false) {}]
@@ -942,15 +948,20 @@ final class TwinExtensionNavButton: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
   // `.cmdHover`: the hover look while the pointer is on it.
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovered = true; needsLayout = true }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovered = false; needsLayout = true }
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
   }
@@ -1193,17 +1204,22 @@ final class TwinExtensionSettingsTile: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: CGRect(origin: .zero, size: TwinPinnedExtensionsSection.tile),
                               options: [.mouseEnteredAndExited, .activeAlways, .cursorUpdate], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovered = true; needsLayout = true }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovered = false; needsLayout = true }
   /// `.dewPointerStyle(.link)`.
   override func cursorUpdate(with event: NSEvent) { NSCursor.pointingHand.set() }
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     if CGRect(origin: .zero, size: TwinPinnedExtensionsSection.tile).contains(convert(event.locationInWindow, from: nil)) { open() }
   }
@@ -1259,13 +1275,16 @@ final class TwinExtensionSettingsTile: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the pointer's look
       let area = NSTrackingArea(rect: .zero, options: [.cursorUpdate, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
     override func cursorUpdate(with event: NSEvent) { NSCursor.pointingHand.set() }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { tap?() }
     }
@@ -1359,16 +1378,20 @@ final class TwinAddExtensionTile: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: CGRect(origin: .zero, size: TwinPinnedExtensionsSection.tile),
                               options: [.mouseEnteredAndExited, .activeAlways, .cursorUpdate], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovered = true; needsLayout = true }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovered = false; needsLayout = true }
   override func cursorUpdate(with event: NSEvent) { NSCursor.pointingHand.set() }
   /// `.opensMenu(items)`: the menu opens on the press, under the tile.
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {
     TwinMenus.menu(items).popUp(positioning: nil, at: CGPoint(x: 0, y: TwinPinnedExtensionsSection.tile.height + 2), in: self)
   }

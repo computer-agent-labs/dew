@@ -70,6 +70,7 @@ public struct ToastStack<Item: Identifiable, Card: View>: View {
     .padding([.top, .horizontal], Self.clipMargin)
     .clipShape(ToastStackClip(roomBelow: glass ? Self.glassShadowRoom : 0))
     .padding(.bottom, Self.bottomMargin)
+    // Pointer action: toast-hover
     .onHover(perform: onHover)
     .shadow(color: .black.opacity(glass ? 0 : 0.05), radius: 20)
     .shadow(color: .black.opacity(glass ? 0 : 0.06), radius: 10)
@@ -210,6 +211,7 @@ public struct ToastClearAllButton: View {
     }
     .buttonStyle(.dewPlain)
     .scaleEffect(hovering ? 1.02 : 1)
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .animationWrapper(.interactiveSpring(), value: hovering)
     .allowsHitTesting(true)

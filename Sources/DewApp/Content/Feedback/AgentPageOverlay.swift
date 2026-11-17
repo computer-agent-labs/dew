@@ -510,6 +510,7 @@ private struct AgentBannerButton: View {
       }
       .contentShape(shape)
       .scaleEffect(configuration.isPressed ? 0.97 : 1)
+      // Pointer action: none — the hover look
       .onHover { hovering = $0 }
   }
 }

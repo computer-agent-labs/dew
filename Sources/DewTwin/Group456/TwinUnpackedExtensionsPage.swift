@@ -462,7 +462,9 @@ final class TwinUnpackedChevron: NSView {
   override var isFlipped: Bool { true }
   override func accessibilityChildren() -> [Any]? { [] }
   override func accessibilityPerformPress() -> Bool { action(); return true }
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { action() } }
 
   func setOpen(_ open: Bool, animation: Animation?) {
@@ -542,18 +544,22 @@ final class TwinUnpackedAddButton: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if tracking == nil {
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  // Pointer action: none — the hover look
   override func mouseMoved(with event: NSEvent) {
     guard !hovering, item?.state == .added else { return }
     hovering = true
     needsLayout = true
   }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
 
   func update(item: ImportFolderExtensions.Item, offer: ImportFolderExtensions, accent: NSColor) {
@@ -578,8 +584,10 @@ final class TwinUnpackedAddButton: NSView {
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? { isHidden || !frame.contains(point) ? nil : self }
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
 
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     press()
@@ -751,7 +759,9 @@ final class TwinUnpackedLink: NSView {
   override var intrinsicContentSize: NSSize { TwinUnpackedText.size(label) }
   override func accessibilityChildren() -> [Any]? { [] }
   override func accessibilityPerformPress() -> Bool { action?(); return true }
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() } }
 
   override func layout() {

@@ -16,7 +16,8 @@ extension CommandSystem {
   }
 
   /// Put above the window content (below toasts): backdrop + current modal (Lazy Search, alerts, …), in its own hosting
-  /// view (`CommandModalLayerHost`).
+  /// view (`CommandModalLayerHost`). Only with `DEW_COMMAND_LAYER_IN_ROOT=1`: the main window's controller makes the
+  /// layer beside the root otherwise (`CommandLayer`).
   func modalLayer(windowSize: CGSize, topBarHeight: CGFloat) -> some View {
     CommandModalLayerHost(system: self, windowSize: windowSize, topBarHeight: topBarHeight)
   }

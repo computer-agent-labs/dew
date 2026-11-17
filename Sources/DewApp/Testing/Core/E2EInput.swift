@@ -27,12 +27,32 @@ extension WindowInput {
   /// and toast hover seemed to work with posted moves. Warping needs no permission but only works while the app is
   /// active; background runs never move the user's cursor: the posted event moves the test's own pointer there
   /// (`E2EVirtualPointer`: the pointer location, tracking-area events, the window under it).
+  ///
+  /// Typing hides the pointer until it moves (`NSCursor.setHiddenUntilMouseMoves`: Lazy Search's arrows, any text field),
+  /// and a warp isn't a move: hidden, the pointer reached no hover for the rest of the run (measured on a test Mac: a
+  /// spec typing in the bar failed every later hover spec). It's shown first, as a person's next move would.
+  /// Where the window server gives the real pointer to another app's window (macOS 27's Notification Center over the
+  /// main display, an alert), Dew sees no hover at all: that spot is noted (`coveredSpots`) and a failing test is ENV.
   static func hover(to point: NSPoint, in window: NSWindow, modifiers: NSEvent.ModifierFlags = []) async {
     if NSApp.isActive, !E2EBackground.enabled, let primary = NSScreen.screens.first {
+      NSCursor.setHiddenUntilMouseMoves(false)
       let screen = window.convertPoint(toScreen: point)
       CGWarpMouseCursorPosition(CGPoint(x: screen.x, y: primary.frame.maxY - screen.y))
+      noteCoveredSpot(screen)
     }
     await move(to: point, in: window, modifiers: modifiers)
+  }
+
+  /// Hover spots whose window, to the window server, is another app's ("<owner> at (x, y)"), oldest first.
+  static private(set) var coveredSpots: [String] = []
+
+  private static func noteCoveredSpot(_ screen: NSPoint) {
+    let number = NSWindow.windowNumber(at: screen, belowWindowWithWindowNumber: 0)
+    guard number > 0, NSApp.window(withWindowNumber: number) == nil else { return }
+    let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(number)) as? [[String: Any]])?.first
+    guard (info?[kCGWindowOwnerPID as String] as? Int32) != ProcessInfo.processInfo.processIdentifier else { return }
+    let owner = info?[kCGWindowOwnerName as String] as? String ?? "window \(number)"
+    coveredSpots.append("\(owner) at (\(Int(screen.x)), \(Int(screen.y)))")
   }
 
   enum Easing: Sendable { case linear, easeInOut }

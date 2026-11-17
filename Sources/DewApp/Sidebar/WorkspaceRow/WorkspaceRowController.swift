@@ -85,9 +85,9 @@ final class WorkspaceRowController {
   @ObservationIgnored weak var sidebarAnchor: NSView?
   @ObservationIgnored private var deferredTitle: (CGRect, CGRect, CGRect, CGRect)?
 
-  /// One line of tiles: a page row's pill (the row is sized and spaced as a page row). More rows
-  /// make it taller (`rowFrame`).
-  static let rowHeight: CGFloat = WorkspaceGridPlan.slotHeight
+  /// One line of tiles, 12 pt above and below them as at their sides. More rows make it taller
+  /// (`rowFrame`).
+  static let rowHeight: CGFloat = WorkspaceGridPlan.lineHeight
   /// E2E posts its own events (the hardware's modifier state knows nothing of them).
   static let postedInput = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") }
   static let gap: CGFloat = 4
@@ -165,6 +165,7 @@ final class WorkspaceRowController {
   init(app: AppState) { self.app = app }
 
   func install() {
+    // Pointer action: workspace-row-hover, workspace-swipe
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .mouseExited, .leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp, .scrollWheel,
                                                           .keyDown]) { [weak self] event in
       nonisolated(unsafe) let e = event
@@ -365,7 +366,7 @@ final class WorkspaceRowController {
     startPendingOpen()
   }
 
-  /// Under the title's pill, as tall as its tiles' rows (`WorkspaceGridPlan`: one line is a page row's pill).
+  /// Under the title's pill, as tall as its tiles' rows (`WorkspaceGridPlan`).
   private func refreshRowFrame() {
     let title = titleFrame
     let height = WorkspaceRowSlots.plan(app, width: title.width).height
@@ -507,8 +508,9 @@ final class WorkspaceRowController {
       if swipeSession != nil || swipe.isActive { supersedeSwipe() }
       // A click needs the real page under it now (a swipe chain held the panes); one on the cover itself only shows it.
       if app.presentationHold != nil {
+        // From the frame view, as the click goes: the command and toast layers sit beside the content view there.
         let onCover = view?.window?.contentView.flatMap { content in
-          content.hitTest(content.convert(event.locationInWindow, from: nil)) is PresentationCoverView
+          (content.superview ?? content).hitTest(event.locationInWindow) is PresentationCoverView
         } ?? false
         app.releasePresentation(fade: false)
         if onCover { return true }
@@ -612,6 +614,7 @@ final class WorkspaceRowController {
     iconDwell?.cancel(); iconDwell = nil
   }
 
+  // Pointer action: workspace-row-hover
   private func hoverQualified() {
     cancelDwells()
     // Read now, not from cached flags (a late timer, a pointer that moved without an event).
@@ -681,13 +684,8 @@ final class WorkspaceRowController {
   /// The icon was pressed from the keyboard (Full Keyboard Access, VoiceOver): ← → Return work on the row.
   @ObservationIgnored private var keyboardMode = false
 
-  /// The ring's order, as the tiles read: the workspaces, then the block (the special ones).
-  private var keyboardOrder: [UUID] {
-    WorkspaceRowSlots.plan(app, width: rowFrame.width).order.compactMap { item in
-      guard case .workspace(let id) = item else { return nil }
-      return id
-    }
-  }
+  /// The ring's order, as the tiles read.
+  private var keyboardOrder: [UUID] { WorkspaceRowSlots.plan(app, width: rowFrame.width).order }
 
   private func moveKeyboardFocus(_ step: Int) {
     let order = keyboardOrder
@@ -960,6 +958,7 @@ final class WorkspaceRowController {
     workspaceRowLog.debug("swipe began")
     watchSwipe(session)
     // + (fingers right with natural scrolling): toward the previous workspace, as a page's back swipe.
+    // Pointer action: workspace-swipe
     event.trackSwipeEvent(options: [.lockDirection], dampenAmountThresholdMin: next == nil ? 0 : -1,
                           max: previous == nil ? 0 : 1) { [weak self] amount, phase, isComplete, stop in
       MainActor.assumeIsolated {

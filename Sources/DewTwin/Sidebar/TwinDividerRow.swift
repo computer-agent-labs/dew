@@ -514,12 +514,14 @@ final class TwinDividerRow: NSView {
     activatingPress = (!(window?.isKeyWindow ?? true) || !NSApp.isActive) ? event?.eventNumber : nil
     return true
   }
+  // Pointer action: folder-drag
   override func mouseDown(with event: NSEvent) {
     mouseDownPoint = convert(event.locationInWindow, from: nil)
     dragBlocked = activatingPress != nil && activatingPress == event.eventNumber  // only that press
     activatingPress = nil
   }
 
+  // Pointer action: folder-drag
   override func mouseDragged(with event: NSEvent) {
     guard !dragBlocked, let start = mouseDownPoint, !app.sidebar.isDragging, !isRenaming else { return }
     let at = convert(event.locationInWindow, from: nil)
@@ -529,6 +531,7 @@ final class TwinDividerRow: NSView {
     }
   }
 
+  // Pointer action: folder-drag, folder-double-click
   override func mouseUp(with event: NSEvent) {
     defer { mouseDownPoint = nil }
     // Each click of a double-click too, as today's Button fires on both: a double-click leaves it open or closed as it
@@ -537,11 +540,13 @@ final class TwinDividerRow: NSView {
     app.actions.toggleCollapse(divider)
     // The rename starts as the second click is let go, after its toggle (today's `TapGesture(count: 2).onEnded`), not on
     // the second press: the field came in under the pointer before that press's release, which then missed the row.
+    // Pointer action: folder-double-click
     if event.clickCount >= 2 { app.sidebar.renamingFolderItemID = divider.id }
   }
 
 
 
+  // Pointer action: folder-menu
   override func menu(for event: NSEvent) -> NSMenu? {
     return TwinMenus.menu(TwinDividerMenu.items(for: divider, folder: folder, app: app))
   }

@@ -449,6 +449,7 @@ final class TwinToasts: NSView {
       self.moved = moved
       self.exited = exited
       super.init()
+      // Pointer action: toast-hover
       view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInActiveApp, .inVisibleRect],
                                           owner: self))
     }
@@ -456,7 +457,9 @@ final class TwinToasts: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    // Pointer action: toast-hover
     override func mouseMoved(with event: NSEvent) { moved() }
+    // Pointer action: toast-hover
     override func mouseExited(with event: NSEvent) { exited() }
   }
 
@@ -626,12 +629,15 @@ final class TwinToasts: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { clip.removeTrackingArea(tracking) }
+    // Pointer action: toast-hover
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     clip.addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: toast-hover
   override func mouseEntered(with event: NSEvent) { app.toasts.isHovered = true }
+  // Pointer action: toast-hover
   override func mouseExited(with event: NSEvent) { app.toasts.isHovered = false }
 
   final class FlippedView: NSView {
@@ -724,12 +730,15 @@ final class TwinToasts: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) { hovering = true; label.textColor = NSColor.secondaryLabelColor.opacity(0.9); grow() }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovering = false; label.textColor = NSColor.secondaryLabelColor.opacity(0.7); grow() }
 
     /// `scaleEffect(hovering ? 1.02 : 1)` about its centre, on `animationWrapper(.interactiveSpring(), value: hovering)`.
@@ -742,7 +751,9 @@ final class TwinToasts: NSView {
                               animation: animation)
     }
     override func hitTest(_ point: NSPoint) -> NSView? { isEnabled ? super.hitTest(point) : nil }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       guard isEnabled, bounds.contains(drawnLocation(of: event)) else { return }
       action?()
@@ -1138,7 +1149,9 @@ final class TwinToasts: NSView {
       }
     }
 
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       // Where it's drawn, as the stack's hit test has it: on an older card it's scaled, and moving while it grows.
       guard bounds.contains(drawnLocation(of: event)) else { return }

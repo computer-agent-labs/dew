@@ -132,6 +132,8 @@ final class AppState {
   @ObservationIgnored private(set) var isClosed = false
   /// The window (set by `MainWindowController`).
   @ObservationIgnored weak var window: NSWindow?
+  /// The window's command modal layer beside its root (`CommandLayer`); nil with `DEW_COMMAND_LAYER_IN_ROOT=1`.
+  @ObservationIgnored weak var commandLayerView: NSView?
 
   // Window state
   var isFullScreen = false
@@ -276,6 +278,9 @@ final class AppState {
     frames.newWorkspaceButton = sidebar.dropFrames.newWorkspaceButton
     frames.newWorkspaceButtonPinned = sidebar.dropFrames.newWorkspaceButtonPinned
     frames.newWorkspaceButtonOwner = sidebar.dropFrames.newWorkspaceButtonOwner
+    // So does Shared with me in the bottom bar (`SidebarBottomWorkspaceButton`), for the same reason; it clears its own
+    // when it goes.
+    frames.bottomBarWorkspaces = sidebar.dropFrames.bottomBarWorkspaces
     sidebar.dropFrames = frames
   }
 
@@ -560,30 +565,39 @@ final class AppState {
   /// comparison). Also on with `DEW_SWITCH_SYNC_SAME_TURN=1` or `DEW_SIDE_PAGE_DEBOUNCE=1`.
   static let toastsInRoot = ProcessInfo.processInfo.environment["DEW_TOASTS_IN_ROOT"] == "1" || switchSyncSameTurn
 
+  /// `DEW_COMMAND_LAYER_IN_ROOT=1` (read once): the main window's command modals (⌘K, Lazy Search, the ⌘T card) and the
+  /// inactive window's dim are drawn in the root view as before, the modals in a hosting view a representable makes
+  /// (`CommandModalLayerHost`), not in the layer the window's controller puts beside the root (`CommandLayer`) (perf
+  /// comparison). Also on with `DEW_TOASTS_IN_ROOT=1` and the switches that turn it on: the toasts' layer must stay
+  /// above this one.
+  static let commandLayerInRoot = ProcessInfo.processInfo.environment["DEW_COMMAND_LAYER_IN_ROOT"] == "1" || toastsInRoot
+
   /// `DEW_ROOT_ANIMATIONS_WHOLE=1` (read once): the shell's animations sit on the whole root view as before
   /// (`ShellAnimations`): a key-window change animates the whole root on its 0.2 s curve, not only the dim layer, the
   /// custom stoplights and the toast layer (perf comparison). Also on with `DEW_TOASTS_IN_ROOT=1` and the switches below
   /// it.
   static let rootAnimationsWhole = ProcessInfo.processInfo.environment["DEW_ROOT_ANIMATIONS_WHOLE"] == "1" || toastsInRoot
 
+  /// `DEW_RESIZE_WRITE_EVERY_EVENT=1` (read once): dragging the sidebar's divider writes its live width on every drag
+  /// event as before, not at most once per display frame (`SidebarLiveResizeWriter`; perf comparison).
+  /// Also on with `DEW_ROOT_ANIMATIONS_WHOLE=1` and the switches below it.
+  static let resizeWritesEveryEvent = ProcessInfo.processInfo.environment["DEW_RESIZE_WRITE_EVERY_EVENT"] == "1"
+    || rootAnimationsWhole
+
+  /// `DEW_DROP_FRAMES_ALWAYS=1` (read once): the workspace column's drop targets (its tiles, its "+", its visible part)
+  /// follow every layout and scroll as before, not only during a drag that can use them (`SidebarUIState.dropFramesLive`;
+  /// perf comparison). Also on with `DEW_RESIZE_WRITE_EVERY_EVENT=1` and the switches below it.
+  static let dropFramesAlways = ProcessInfo.processInfo.environment["DEW_DROP_FRAMES_ALWAYS"] == "1" || resizeWritesEveryEvent
+
   /// `DEW_PEEK_IN_ROOT=1` (read once): Peek, the pages' questions and pop-ups (`ModalLayer`) are drawn in the root view as
-  /// before, not in their own layer (`ModalLayerHost`; perf comparison). Also on
-  /// with `DEW_DROP_FRAMES_ALWAYS=1` and the switches below it.
-  static let peekInRoot = ProcessInfo.processInfo.environment["DEW_PEEK_IN_ROOT"] == "1" || dropFramesAlways
+  /// before, not in their own layer (`ModalLayer.install`; perf comparison). Also on with `DEW_DROP_FRAMES_ALWAYS=1` and
+  /// the switches below it, and with `DEW_COMMAND_LAYER_IN_ROOT=1`: the command layer must stay above this one.
+  static let peekInRoot = ProcessInfo.processInfo.environment["DEW_PEEK_IN_ROOT"] == "1" || dropFramesAlways || commandLayerInRoot
 
   /// `DEW_PALETTE_WRITE_ALWAYS=1` (read once): every palette update writes its inputs and outputs as before, even when
   /// they come out the same as the current ones (`Palette.writesEqualUpdates`; perf comparison). Also on with
   /// `DEW_PEEK_IN_ROOT=1` and the switches below it.
   static let paletteWritesAlways = ProcessInfo.processInfo.environment["DEW_PALETTE_WRITE_ALWAYS"] == "1" || peekInRoot
-
-  /// `DEW_DROP_FRAMES_ALWAYS=1` (read once): the workspace column's drop targets (its tiles, its "+", its visible part)
-  /// follow every layout and scroll as before, not only during a drag that can use them (`SidebarUIState.dropFramesLive`;
-  /// perf comparison). Also on with `DEW_RESIZE_WRITE_EVERY_EVENT=1` and the switches below it. That rung
-  /// (`DEW_RESIZE_WRITE_EVERY_EVENT`, `resizeWritesEveryEvent`) is read here by name.
-  static let dropFramesAlways: Bool = {
-    let env = ProcessInfo.processInfo.environment
-    return env["DEW_DROP_FRAMES_ALWAYS"] == "1" || env["DEW_RESIZE_WRITE_EVERY_EVENT"] == "1" || rootAnimationsWhole
-  }()
 
   /// A workspace switch showed its pages in its turn; hiding the pages left behind waits for the window's commit
   /// (`finishSwitchAfterCommit`). Every engine sync until then only shows.
@@ -930,7 +944,8 @@ final class SidebarUIState {
   /// Workspace switched while the sidebar is hidden → the switcher HUD flashes.
   var flashWorkspaceSwitcher = false
   @ObservationIgnored var flashTask: Task<Void, Never>?
-  /// Live width while the resize divider is dragged (nil otherwise).
+  /// Live width while the resize divider is dragged (nil otherwise): each display frame's first event (the latest once
+  /// the pointer stops), written at most once a frame (`SidebarLiveResizeWriter`).
   var liveResizeWidth: CGFloat?
   var isDragging: Bool { tabDrag != nil || workspaceDrag != nil || appletDrag != nil }
   /// Frames (window top-left coordinates) of non-list drop targets, registered by their views.
@@ -950,6 +965,9 @@ struct SidebarDropFrames {
   var workspaces: [UUID: CGRect] = [:]
   /// Tiles in the scrolling column (the others are pinned below it).
   var scrollingWorkspaceIDs: Set<UUID> = []
+  /// The special workspaces' buttons in the sidebar's bottom bar with the workspace row on (Shared with me,
+  /// `SidebarBottomWorkspaceButton`): their own, as the row resets `workspaces` whenever its tiles move or it closes.
+  var bottomBarWorkspaces: [UUID: CGRect] = [:]
   /// Visible part of the scrolling workspace column.
   var workspaceListViewport: CGRect?
   var newWorkspaceButton: CGRect?
@@ -963,7 +981,7 @@ struct SidebarDropFrames {
 
   /// The part of a tile that is on screen (nil when scrolled out of the column).
   func visibleWorkspaceFrame(_ id: UUID) -> CGRect? {
-    guard let frame = workspaces[id] else { return nil }
+    guard let frame = workspaces[id] else { return bottomBarWorkspaces[id] }
     guard scrollingWorkspaceIDs.contains(id), let viewport = workspaceListViewport else { return frame }
     let visible = frame.intersection(viewport)
     return visible.isNull || visible.isEmpty ? nil : visible
@@ -996,6 +1014,7 @@ struct SidebarDropFrames {
     for id in workspaces.keys {
       if let f = visibleWorkspaceFrame(id), f.contains(point), let full = workspaces[id] { return (id, full) }
     }
+    for (id, frame) in bottomBarWorkspaces where workspaces[id] == nil && frame.contains(point) { return (id, frame) }
     return nil
   }
 }

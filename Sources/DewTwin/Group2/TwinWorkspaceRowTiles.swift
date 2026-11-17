@@ -1,13 +1,13 @@
 import AppKit
 import DewCore
 
-// The workspace row's tiles (Sidebar/WorkspaceRow/WorkspaceRowContent.swift's `WorkspaceRowStrip`, `WorkspaceRowPinned`,
-// `WorkspaceRowTile`, `WorkspaceRowIcon` and `WorkspaceRowPressStyle`, in AppKit): placed at the plan's slots
-// (`WorkspaceRowSlots`), hovered by the row (`WorkspaceRowController.hoveredTile`, not their own tracking), numbered while
-// ⌘ is held on a still, open row. No "+" in the row (it moved to the sidebar's bottom-right corner,
-// where it opens the create menu, `SidebarCreateButton`).
+// The workspace row's tiles (Sidebar/WorkspaceRow/WorkspaceRowContent.swift's `WorkspaceRowStrip`, `WorkspaceRowTile`,
+// `WorkspaceRowIcon` and `WorkspaceRowPressStyle`, in AppKit): placed at the plan's slots (`WorkspaceRowSlots`), hovered
+// by the row (`WorkspaceRowController.hoveredTile`, not their own tracking), numbered while ⌘ is held on a still, open
+// row. Only the regular workspaces: Shared with me is in the sidebar's bottom bar (`TwinSidebarBottomWorkspaceButton`,
+// 2026-11-16), the "+" in its bottom-right corner (`SidebarCreateButton`, 2026-11-14).
 
-/// What both containers share: the tiles by id, kept across updates, at the plan's slots.
+/// The tiles by id, kept across updates, at the plan's slots.
 @MainActor
 class TwinWorkspaceRowTileContainer: NSView {
   let app: AppState
@@ -46,8 +46,8 @@ class TwinWorkspaceRowTileContainer: NSView {
     for tile in tiles.values { tile.stop() }
   }
 
-  /// The cells this container draws: the scrolling part's, or the block's.
-  func cells(_ plan: WorkspaceGridPlan, width: CGFloat) -> [(item: WorkspaceGridPlan.Item, slot: CGRect, place: Int?)] { [] }
+  /// The cells this container draws.
+  func cells(_ plan: WorkspaceGridPlan, width: CGFloat) -> [(id: UUID, slot: CGRect, place: Int?)] { [] }
 
   /// Whether this container reports plan changes to the controller (the strip does, as today's `onChange(of: plan)`).
   var reportsPlan: Bool { false }
@@ -60,7 +60,8 @@ class TwinWorkspaceRowTileContainer: NSView {
     let numbers = WorkspaceRowSlots.numbers(app)
     var keep = Set<UUID>()
     for cell in cells(plan, width: width) {
-      guard case .workspace(let id) = cell.item, let workspace = byID[id] else { continue }
+      let id = cell.id
+      guard let workspace = byID[id] else { continue }
       keep.insert(id)
       let tile = tiles[id] ?? {
         let tile = TwinWorkspaceRowTile(app: app, controller: controller, workspace: workspace)
@@ -94,32 +95,21 @@ class TwinWorkspaceRowTileContainer: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     for cell in cells(plan, width: width) {
-      // The tile at its own width (`WorkspaceRowSlots.pitch`), centred in its slot.
-      let w = min(WorkspaceRowSlots.pitch, cell.slot.width)
-      let frame = CGRect(x: cell.slot.midX - w / 2, y: cell.slot.minY, width: w, height: cell.slot.height)
-      if case .workspace(let id) = cell.item { tiles[id]?.frame = frame }
+      // The tile is its slot (its cell centred in it takes the click, as `tile(at:)` finds it).
+      tiles[cell.id]?.frame = cell.slot
     }
     CATransaction.commit()
   }
 }
 
-/// The scrolling part: the regular workspaces (and a special one waiting to join the block), in the plan's slots.
+/// The workspaces, in the plan's slots (they scroll past three rows).
 @MainActor
 final class TwinWorkspaceRowStrip: TwinWorkspaceRowTileContainer {
-  override func cells(_ plan: WorkspaceGridPlan, width: CGFloat) -> [(item: WorkspaceGridPlan.Item, slot: CGRect, place: Int?)] {
-    plan.flow.enumerated().map { index, cell in (cell.item, plan.flowSlot(cell, width: width), index) }
+  override func cells(_ plan: WorkspaceGridPlan, width: CGFloat) -> [(id: UUID, slot: CGRect, place: Int?)] {
+    plan.cells.enumerated().map { index, cell in (cell.id, plan.slot(cell, width: width), index) }
   }
 
   override var reportsPlan: Bool { true }
-}
-
-/// The anchored block: the special workspaces (the agent's, Shared with me); the row's right end in one line, a column
-/// beside the workspaces' rows otherwise.
-@MainActor
-final class TwinWorkspaceRowPinned: TwinWorkspaceRowTileContainer {
-  override func cells(_ plan: WorkspaceGridPlan, width: CGFloat) -> [(item: WorkspaceGridPlan.Item, slot: CGRect, place: Int?)] {
-    plan.block.map { cell in (cell.item, plan.blockSlot(cell, width: width), nil) }
-  }
 }
 
 /// A row tile's press (`WorkspaceRowPressStyle`): like a page row's key, the chip goes flat and sinks half a point, held at
@@ -266,11 +256,13 @@ class TwinWorkspaceRowTileBase: NSView {
   var draggable: Bool { false }
   func beginDrag() {}
 
+  // Pointer action: workspace-drag
   override func mouseDown(with event: NSEvent) {
     mouseDownPoint = convert(event.locationInWindow, from: nil)
     press.down()
   }
 
+  // Pointer action: workspace-drag
   override func mouseDragged(with event: NSEvent) {
     // `DragGesture(minimumDistance: 10)`: the press ends as the drag starts.
     guard let start = mouseDownPoint else { return }
@@ -282,6 +274,7 @@ class TwinWorkspaceRowTileBase: NSView {
     }
   }
 
+  // Pointer action: workspace-drag
   override func mouseUp(with event: NSEvent) {
     let wasDown = mouseDownPoint != nil
     mouseDownPoint = nil
@@ -301,9 +294,20 @@ class TwinWorkspaceRowTileBase: NSView {
 @MainActor
 final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
   let workspace: Workspace
-  /// Its place in the scrolling part's order (nil: in the block).
+  /// Its place in the row's order (nil: not in the row, the sidebar's bottom bar's).
   var place: Int? { didSet { if place != oldValue { needsLayout = true } } }
   var number: Int? { didSet { if number != oldValue { needsLayout = true } } }
+  /// Drawn in the sidebar's bottom bar (`TwinSidebarBottomWorkspaceButton`: `WorkspaceRowIcon` at the row's size), not
+  /// the row: its button takes the pointer, so the tile takes none, and it's hovered by the button, not the row.
+  var inBottomBar = false {
+    didSet {
+      guard inBottomBar != oldValue else { return }
+      setAccessibilityElement(!inBottomBar)
+      show(Shown(self))
+    }
+  }
+  /// Its button's hover (in the bottom bar).
+  var bottomBarHovered = false { didSet { if bottomBarHovered != oldValue { show(Shown(self)) } } }
   private let icon = TwinStillLayer()
   private let corner = TwinStillLayer()
   private let dot = TwinStillLayer()
@@ -332,7 +336,7 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     setAccessibilityIdentifier("workspaceRow.tile.\(workspace.id.uuidString)")
     E2EViewFramesTwin.tag(self, "workspaceRow.tile.\(workspace.id.uuidString)")
     let tip = TwinToolTip(on: self, app: app, side: .below) { [weak self] in
-      guard let self, self.controller.isSettledIdle else { return [] }
+      guard let self, !self.inBottomBar, self.controller.isSettledIdle else { return [] }
       return [self.tip]
     }
     tip.showWhen = { [weak self] in self.map { $0.isHovered } ?? false }
@@ -345,6 +349,9 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
   }
 
   override var tileID: UUID? { workspace.id }
+
+  // In the bottom bar, its button takes every click.
+  override func hitTest(_ point: NSPoint) -> NSView? { inBottomBar ? nil : super.hitTest(point) }
 
   /// What the tile shows (WorkspaceRowTile's and WorkspaceRowIcon's inputs), read in its observation: `layout()` reads
   /// only this.
@@ -380,8 +387,8 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       dropTarget = ws.liveState.isTabDropTarget
       dragPlaceholder = app.sidebar.workspaceDrag?.draggingWorkspace === ws
       sidebarDragging = app.sidebar.isDragging
-      hovered = controller.hoveredTile == ws.id
-      focused = controller.keyboardFocus == ws.id
+      hovered = tile.inBottomBar ? tile.bottomBarHovered : controller.hoveredTile == ws.id
+      focused = !tile.inBottomBar && controller.keyboardFocus == ws.id
       elsewhere = !selected && app.isShownInAnotherWindow(ws)
       let shown: WorkspaceIcon = placeholder ? .symbolOrEmoji("plus") : ws.workspaceIcon
       icon = shown
@@ -448,6 +455,9 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     TwinLayerMotion.replace(chip, "transform", to: NSValue(caTransform3D: t), animation: TwinWorkspaceRowPress.motion)
   }
 
+  /// The icon at 15 pt (2026-11-16; it was 18): the glyph, its corners and its frame with it (`WorkspaceRowIcon`'s `k`).
+  static let iconScale: CGFloat = WorkspaceRowSlots.iconSize / 18
+
   /// How far right of centre today's row draws an emoji: its glyph is bare text in the icon's 20 pt frame (no fixed size),
   /// so a 21 pt emoji is laid out 20 pt wide and drawn from that frame's left edge, half a point right of centre.
   private static func emojiOverflow(_ icon: WorkspaceIcon, loaded: NSImage?) -> CGFloat {
@@ -459,8 +469,9 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       glyph = fallback
     }
     guard case .emoji(let emoji) = SidebarGlyph.resolve(glyph) else { return 0 }
-    let width = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: 15, weight: .medium)]).size().width
-    return max(0, width - 20) / 2
+    let k = Self.iconScale
+    let width = NSAttributedString(string: emoji, attributes: [.font: NSFont.systemFont(ofSize: 15 * k, weight: .medium)]).size().width
+    return max(0, width - 20 * k) / 2
   }
 
   /// Where the icon sits before it's moved onto the window's pixels (layout draws it; a move only places it again).
@@ -495,14 +506,16 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     if shownElsewhere {
       glass.update(rect: cell, cornerRadius: WorkspaceRowSlots.cellRadius, dark: ColorMath.isDark(appearance))
     }
-    // Every icon in the same 18 pt box (an emoji, a symbol and a picture take the same room), in a 20 pt frame.
+    // Every icon in the same box (an emoji, a symbol and a picture take the same room): 15 pt (it was 18), in a frame
+    // 20 pt at that scale.
     let placeholder = shown.placeholder
     let iconShown: WorkspaceIcon = shown.icon ?? .symbolOrEmoji("plus")
     let key = IconKey(icon: iconShown, loaded: shown.loaded, accent: placeholder ? shown.accent : nil, appearance: appearance.name,
                       scale: scale)
     if drawnIcon?.key != key,
-       let drawn = TwinWorkspaceIcon.draw(iconShown, loaded: key.loaded, color: key.accent, fontSize: 15, weight: .medium, box: 18,
-                                          imageCornerRadius: 4, maxGlyphWidth: 20, appearance: appearance, scale: scale) {
+       let drawn = TwinWorkspaceIcon.draw(iconShown, loaded: key.loaded, color: key.accent, fontSize: 15 * Self.iconScale, weight: .medium,
+                                          box: WorkspaceRowSlots.iconSize, imageCornerRadius: 4 * Self.iconScale,
+                                          maxGlyphWidth: 20 * Self.iconScale, appearance: appearance, scale: scale) {
       drawnIcon = (key, drawn, Self.emojiOverflow(iconShown, loaded: shown.loaded))
       icon.contents = drawn.image
       icon.contentsScale = scale
@@ -512,7 +525,8 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       // On the window's pixel grid, as SwiftUI places its text: a glyph drawn between pixels sat about half a point off
       // today's. The tile itself sits at a fraction of a point (a slot is the row's width over its columns), so the icon is
       // rounded in the window's pixels, not the tile's.
-      iconFrame = drawn.frame.offsetBy(dx: cell.midX - 9 + overflow, dy: cell.midY - 9)
+      let half = WorkspaceRowSlots.iconSize / 2
+      iconFrame = drawn.frame.offsetBy(dx: cell.midX - half + overflow, dy: cell.midY - half)
       resnap()
     }
     icon.opacity = 1
@@ -579,6 +593,7 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     return drawn.map { ($0, size) }
   }
 
+  // Pointer action: workspace-menu
   override func menu(for event: NSEvent) -> NSMenu? {
     TwinMenus.menu(TwinWorkspaceMenu.items(for: workspace, app: app))
   }

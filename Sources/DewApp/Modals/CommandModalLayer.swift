@@ -147,7 +147,7 @@ struct CommandModalLayerHost: NSViewRepresentable {
     view.receivesEvents = { [weak modals, weak recentPages] in
       recentPages?.isVisible == true || (modals.map { CommandModalLayer.showsContent($0) } ?? false)
     }
-    system.modalHostingView = view
+    system.modalHostingViewInRoot = view
     return view
   }
 
@@ -324,6 +324,7 @@ struct ModalBackdrop: View {
     }
     .contentShape(Rectangle())
     .onTapGesture(perform: tap)
+    // Pointer action: dialog-blur
     .onHover { hovering in
       hoverTask?.cancel()
       guard blur, peekEnabled else { return }

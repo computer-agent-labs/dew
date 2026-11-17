@@ -241,6 +241,7 @@ extension TwinLazySearch {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
@@ -253,15 +254,20 @@ extension TwinLazySearch {
                               animation: animatesHover ? AnimationPolicy.app(.fastSnap) : nil)
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) { setHovered(true) }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { setHovered(false) }
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       if window == nil { setHovered(false) }  // `cmdHover`'s `onDisappear`
     }
     override var isHidden: Bool { didSet { if isHidden { setHovered(false) } } }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { press.down(self) }
+    // Pointer action: none — a button
     override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       press.up(self)
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
@@ -398,6 +404,7 @@ extension TwinLazySearch {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
@@ -413,9 +420,13 @@ extension TwinLazySearch {
       resized?(motion)
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) { setHovering(true) }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { setHovering(false) }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { remove() }
     }
@@ -494,6 +505,7 @@ extension TwinLazySearch {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
@@ -506,15 +518,20 @@ extension TwinLazySearch {
       restyle(effectiveAppearance)
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) { setHovered(true) }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { setHovered(false) }
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       if window == nil { setHovered(false) }  // `cmdHover`'s `onDisappear`
     }
     override var isHidden: Bool { didSet { if isHidden { setHovered(false) } } }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { press.down(self) }
+    // Pointer action: none — a button
     override func mouseDragged(with event: NSEvent) { press.dragged(event, in: self) }
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       press.up(self)
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
@@ -643,14 +660,19 @@ extension TwinLazySearch {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }

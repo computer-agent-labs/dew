@@ -401,6 +401,7 @@ final class TwinG3GlyphButton: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
@@ -417,10 +418,15 @@ final class TwinG3GlyphButton: NSView {
     restyle(animated: true, spring: pressSpring)
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovering = true; restyle(animated: true) }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; restyle(animated: true) }
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { setPressed(true) }
+  // Pointer action: none — a button
   override func mouseDragged(with event: NSEvent) { setPressed(bounds.contains(convert(event.locationInWindow, from: nil))) }
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     let inside = bounds.contains(convert(event.locationInWindow, from: nil))
     setPressed(false)
@@ -982,18 +988,24 @@ final class TwinG3TextButton: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovering = true; restyle() }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; restyle() }
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { pressed = true; restyle() }
+  // Pointer action: none — a button
   override func mouseDragged(with event: NSEvent) {
     let inside = bounds.contains(convert(event.locationInWindow, from: nil))
     if inside != pressed { pressed = inside; restyle() }
   }
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     let inside = bounds.contains(convert(event.locationInWindow, from: nil))
     pressed = false
@@ -1176,6 +1188,7 @@ final class TwinExtensionAnchoredPopupLayer: NSView {
 
   private func startMonitor() {
     guard monitor == nil else { return }
+    // Pointer action: none — a click outside closes the popup
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
       guard let self else { return event }
       return self.handle(event)

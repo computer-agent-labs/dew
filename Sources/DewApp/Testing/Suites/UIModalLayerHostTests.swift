@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// Peek, the pages' questions and pop-ups are drawn in a layer of their own
-/// (`ModalLayerHost`), so a change in a modal doesn't lay out the whole shell. The same Peek as before: Esc and a click
+/// beside the root (`ModalLayer.install`), so a change in a modal doesn't lay out the whole shell. The same Peek as before: Esc and a click
 /// beside it close it, the first click after it closed reaches the page, an assistive app finds its buttons, a prompt()
 /// card takes the keys. `DEW_PEEK_IN_ROOT=1` (or `DEW_DROP_FRAMES_ALWAYS=1` and the switches below it, the ladder)
 /// keeps the layer in the root as before: run both arms. Counters are a provisional diagnostic, never a
@@ -16,10 +16,12 @@ extension UISuites {
       let system = try ctx.unwrap(app.commandSystem, "command system")
       let inRoot = AppState.peekInRoot
       ctx.log(inRoot ? "DEW_PEEK_IN_ROOT=1 (or a later switch of the ladder): the modals are drawn in the root"
-                     : "own layer: the modals are drawn in ModalLayerHost")
+                     : "own layer: the modals are drawn in their layer beside the root")
       let content = try ctx.unwrap(w.contentView, "the window's content view")
-      ctx.expect((ModalLayerHostingView.find(in: content) != nil) == !inRoot,
-                 inRoot ? "no modal layer of its own in the root arm" : "the modal layer has its own hosting view")
+      let frameView = content.superview ?? content
+      // Where the layer is: today's beside the root under the command layer (UIModalLayerHostTests+SwiftUI.swift), the
+      // twin's in its root (Sources/DewTwin/Testing/UIModalLayerHostTests+Twin.swift).
+      try Self.expectModalLayerPlaced(ctx, content: content, frameView: frameView, inRoot: inRoot)
 
       let t = try await ctx.workspace(d, "Modal layer", tree: [("page", [])])
       let page = t["page"]
@@ -81,6 +83,18 @@ extension UISuites {
         ctx.expect(opened.hostLayouts >= 1, "the Peek is laid out in its own layer", "\(opened.hostLayouts) layer layouts")
       }
       ctx.capture(w, "modal-layer-peek-open")
+      // The same Peek in an inactive window (another window key): dimmed as before (the dim is over the modal layer).
+      let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 160, height: 90), styleMask: [.titled], backing: .buffered, defer: false)
+      other.isReleasedWhenClosed = false
+      other.makeKeyAndOrderFront(nil)
+      let resigned = await ctx.poll(timeout: 3) { !app.isKeyWindow }
+      await ctx.sleep(0.6)   // the dim's 0.2 s fade
+      ctx.log("Peek in an inactive window: inactive \(resigned), Peek still shown \(peek() != nil)")
+      ctx.capture(w, "modal-layer-peek-inactive")
+      other.orderOut(nil)
+      w.makeKeyAndOrderFront(nil)
+      _ = await ctx.poll(timeout: 3) { app.isKeyWindow }
+      await ctx.sleep(0.4)
 
       // 2. At rest, a change in the Peek only (its find bar): in its own layer, the root doesn't re-render.
       let find = try ctx.unwrap(app.runtime.peekFind(for: first), "the Peek's find")
@@ -100,6 +114,18 @@ extension UISuites {
       try await ctx.waitUntil("Esc: the Peek's bar closes", timeout: 3) { !find.isFinding }
       await ctx.sleep(0.3)
       ctx.expect(peek() != nil, "Esc in the find field: the Peek stays")
+
+      // 2b. While it's open, its page loads again (the Peek's load bar, its title): the root's share of that.
+      start = counts()
+      // A fixture reload can start and finish between two polls: the new document's own origin time tells it reloaded.
+      let origin = try await ctx.js(first, "String(performance.timeOrigin)").string
+      _ = try await ctx.js(first, "(setTimeout(() => location.reload(), 0), true)")
+      try await ctx.waitUntil("the Peek's page has loaded again", timeout: 10) {
+        guard !first.state.isLoading else { return false }
+        return (try? await ctx.js(first, "String(performance.timeOrigin)").string).map { $0 != origin } ?? false
+      }
+      await ctx.sleep(0.5)
+      _ = report("peek_load", since: start)
 
       // 3. Esc closes it; the first click after reaches the page.
       start = counts()
@@ -134,16 +160,41 @@ extension UISuites {
       await E2EInput.press(.escape, in: w)
       try await ctx.waitUntil("Esc closes the Peek (VoiceOver step)", timeout: 3) { peek() == nil }
 
+      // 5b. A pop-up with a size (window.open with features), shown as the layer's pop-up card: counts only.
+      try await ctx.waitUntil("the page is whole (pop-up)", timeout: 3) { whole() }
+      @MainActor func popup() -> (any BrowserHandle)? {
+        guard case .popup(let handle, _)? = app.modals.current, !app.runtime.isPeek(handle) else { return nil }
+        return handle
+      }
+      start = counts()
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#wopen-features", handle: b), in: w)
+      if await ctx.poll(timeout: 6, { popup() != nil }), let handle = popup() {
+        _ = await ctx.poll(timeout: 10) { !handle.state.isLoading }
+        await ctx.sleep(0.6)
+        _ = report("popup", since: start)
+        app.runtime.closePopup(handle)
+        app.modals.dismissPopup(browserID: handle.id)
+        try await ctx.waitUntil("the pop-up card closes", timeout: 3) { app.modals.current == nil }
+      } else {
+        ctx.log("no pop-up card for window.open with features (\(String(describing: app.modals.current))): no pop-up counts")
+      }
+
       // 6. A page's prompt() card in the same layer takes the keys from the page.
       try await ctx.waitUntil("the page is whole (prompt)", timeout: 3) { whole() }
       tab.locked = false
       b.focusContent()
       _ = try await ctx.js(b, "setTimeout(function () { var a = prompt('Name?', ''); document.title = 'Answered ' + a; }, 0), true")
+      start = counts()
       try await ctx.waitUntil("prompt()'s card shows", timeout: 10) {
         if case .jsDialog? = app.modals.current { return true } else { return false }
       }
       await ctx.sleep(0.5)
-      await E2EInput.type("dew\n", in: w)
+      _ = report("prompt_shown", since: start)
+      start = counts()
+      await E2EInput.type("dew", in: w)
+      await ctx.sleep(0.3)
+      _ = report("prompt_typing", since: start)
+      await E2EInput.type("\n", in: w)
       try await ctx.waitUntil("the page got the answer", timeout: 10) { tab.title == "Answered dew" }
     }
   }

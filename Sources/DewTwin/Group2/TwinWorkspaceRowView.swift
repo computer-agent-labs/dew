@@ -3,10 +3,11 @@ import DewCore
 import QuartzCore
 
 /// The workspace row on screen (Sidebar/WorkspaceRow/WorkspaceRowView.swift's `WorkspaceRowView`, in AppKit throughout):
-/// an AppKit view laid over the sidebar under the title, its tiles (`TwinWorkspaceRowTile`) in two native containers (the
-/// workspaces, which scroll past three rows; the anchored block: the special ones), placed by `WorkspaceGridPlan`
-/// (one line, or balanced rows beside the block's column); everything that moves moved by Core Animation. Nothing is laid
-/// out again while it moves: the containers sit at their final frames under a mask.
+/// an AppKit view laid over the sidebar under the title, its tiles (`TwinWorkspaceRowTile`) in a native container (the
+/// workspaces, which scroll past three rows; Shared with me is the sidebar's bottom bar's, `TwinSidebarBottomWorkspaceButton`),
+/// placed by `WorkspaceGridPlan` (one line, or balanced rows, 12 pt in from every side, 18 pt apart); everything that
+/// moves moved by Core Animation. Nothing is laid out again while it moves: the container sits at its final frame under a
+/// mask.
 ///
 /// Opening (`WorkspaceDripGeometry`): the row is one liquid shape that pours out of the title icon's lifted circle on a
 /// thick neck, drips, then stretches left and right into the row; one CA shape layer is the whole material while it moves
@@ -33,23 +34,17 @@ final class TwinWorkspaceRowView: NSView {
   private let content = Flipped()
   private let scroll = TwinWorkspaceRowScrollView()
   private var regularHost: TwinWorkspaceRowStrip?
-  private var pinnedHost: TwinWorkspaceRowPinned?
   private var colors = Colors()
   private var edgeScrollTimer: Timer?
-  /// The hairline between the workspaces and the anchored block (Shared with me).
-  private let divider = TwinStillLayer()
   private var edgeScrollStep: CGFloat = 0
   private var colorObservation: TwinObservation?
-  /// The workspaces the plan places (the regular ones in the row's order, a dragged tile at its place; the special ones),
-  /// kept from their observation: the plan is worked out from these and the row's width, so `layout()` reads no app
-  /// state.
+  /// The workspaces the plan places (the regular ones in the row's order, a dragged tile at its place), kept from their
+  /// observation: the plan is worked out from these and the row's width, so `layout()` reads no app state.
   private struct PlanIDs: Equatable {
     var regular: [UUID] = []
-    var special: [UUID] = []
     init() {}
     @MainActor init(_ app: AppState) {
       regular = WorkspaceRowSlots.regular(app).map(\.id)
-      special = WorkspaceRowSlots.special(app).map(\.id)
     }
   }
   private var planIDs = PlanIDs()
@@ -60,14 +55,13 @@ final class TwinWorkspaceRowView: NSView {
   struct Colors: Equatable {
     var surface: NSColor = .windowBackgroundColor
     var highlight: NSColor = .white
-    var divider: NSColor = .separatorColor
     var dark = false
     /// On a glass frame: how much of `surface` fills the frame's glass (`Palette.frameGlassFillOpacity`); nil on a solid one.
     var glassOpacity: Double?
 
-    /// `WorkspaceRowPlacement`'s colours: the sidebar's (the frame colour), primary at 20 % (dark) / 16 % for the hairline.
+    /// `WorkspaceRowPlacement`'s colours: the sidebar's (the frame colour).
     @MainActor static func current(_ app: AppState, dark: Bool) -> Colors {
-      Colors(surface: app.palette.background, highlight: .white, divider: NSColor.labelColor.opacity(dark ? 0.2 : 0.16), dark: dark,
+      Colors(surface: app.palette.background, highlight: .white, dark: dark,
              glassOpacity: app.palette.glassFrame ? app.palette.frameGlassFillOpacity(dark: dark) : nil)
     }
   }
@@ -107,8 +101,6 @@ final class TwinWorkspaceRowView: NSView {
     scroll.verticalScrollElasticity = .none
     scroll.contentView.postsBoundsChangedNotifications = true
     content.addSubview(scroll)
-    divider.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull()]
-    content.layer?.addSublayer(divider)
     shelf.isHidden = true
     NotificationCenter.default.addObserver(self, selector: #selector(clipScrolled), name: NSView.boundsDidChangeNotification,
                                            object: scroll.contentView)
@@ -129,9 +121,6 @@ final class TwinWorkspaceRowView: NSView {
     let regular = TwinWorkspaceRowStrip(app: app, controller: controller)
     scroll.documentView = regular
     regularHost = regular
-    let pinned = TwinWorkspaceRowPinned(app: app, controller: controller)
-    content.addSubview(pinned)
-    pinnedHost = pinned
     planIDs = PlanIDs(app)
     planObservation = TwinObservation(value: { [weak self] in self?.app.map { PlanIDs($0) } ?? PlanIDs() }, changed: { [weak self] _ in
       guard let self, let app = self.app else { return }
@@ -157,7 +146,6 @@ final class TwinWorkspaceRowView: NSView {
     colorObservation?.cancel()
     planObservation?.cancel()
     regularHost?.stop()
-    pinnedHost?.stop()
   }
 
   private func syncColors() {
@@ -182,7 +170,6 @@ final class TwinWorkspaceRowView: NSView {
     material.shadowOpacity = colors.dark ? 0.45 : 0.115
     material.shadowRadius = 1.5
     material.shadowOffset = CGSize(width: 0.75, height: 1.25 * (isFlippedLayerGeometry ? 1 : -1))
-    divider.backgroundColor = colors.divider.cgColor(in: appearance)
     restBackground.show(fill: colors.surface, glassOpacity: colors.glassOpacity, dark: colors.dark)
   }
 
@@ -221,7 +208,7 @@ final class TwinWorkspaceRowView: NSView {
   /// Where the tiles go for the panel's width now (`WorkspaceGridPlan`).
   private var plan: WorkspaceGridPlan {
     // `WorkspaceRowSlots.plan(app, width:)`, from the ids its observation kept.
-    WorkspaceGridPlan(regular: planIDs.regular, special: planIDs.special, create: false, across: WorkspaceGridPlan.across(width: bounds.width))
+    WorkspaceGridPlan(planIDs.regular, across: WorkspaceGridPlan.across(width: bounds.width))
   }
 
   // The row moved (its applets above grew, the swipe docked): its tiles keep their frames, so their glyphs snap again.
@@ -245,22 +232,11 @@ final class TwinWorkspaceRowView: NSView {
     CATransaction.setDisableActions(true)
     shelf.frame = b
     content.frame = b
-    // The scrolling part: all the workspaces' rows, the plan's rows of them in view.
-    let flowWidth = max(1, plan.flowWidth(width: b.width))
-    scroll.frame = CGRect(x: 0, y: 0, width: flowWidth, height: min(b.height, plan.viewportHeight))
-    regularHost?.frame = CGRect(x: 0, y: 0, width: flowWidth, height: max(plan.flowHeight, scroll.frame.height))
+    // All the workspaces' rows, the plan's rows of them in view.
+    let width = max(1, b.width)
+    scroll.frame = CGRect(x: 0, y: 0, width: width, height: min(b.height, plan.height))
+    regularHost?.frame = CGRect(x: 0, y: 0, width: width, height: max(plan.contentHeight, scroll.frame.height))
     regularHost?.rowWidth = b.width
-    pinnedHost?.rowWidth = b.width
-    // The block, and the hairline before it: short in one line, the block's height beside the rows.
-    let block = plan.blockFrame(width: b.width)
-    pinnedHost?.frame = block ?? .zero
-    pinnedHost?.isHidden = block == nil
-    divider.isHidden = block == nil
-    if let block {
-      let hairline = 1 / (window?.backingScaleFactor ?? 2)
-      let inset: CGFloat = plan.isLine ? (WorkspaceGridPlan.slotHeight - 18) / 2 : 7
-      divider.frame = CGRect(x: block.minX - hairline / 2, y: inset, width: hairline, height: max(0, b.height - 2 * inset))
-    }
     material.frame = b
     maskLayer.frame = b
     restBackground.frame = b.insetBy(dx: -Self.bleed, dy: -Self.bleed)
@@ -287,9 +263,7 @@ final class TwinWorkspaceRowView: NSView {
 
   /// Every tile's glyph back onto the window's pixels (the row moved or scrolled under tiles that kept their frames).
   private func resnapTiles() {
-    for host in [regularHost as NSView?, pinnedHost] {
-      for tile in host?.subviews ?? [] { (tile as? TwinWorkspaceRowTileBase)?.resnap() }
-    }
+    for tile in regularHost?.subviews ?? [] { (tile as? TwinWorkspaceRowTileBase)?.resnap() }
   }
 
   @objc private func clipScrolled() {
@@ -343,16 +317,17 @@ final class TwinWorkspaceRowView: NSView {
     CATransaction.commit()
   }
 
-  /// The scrolling tiles whose rows are wholly in view (their numbers show; a cut one's would be cut too).
+  /// The tiles whose rows are wholly in view (their numbers show; a cut one's would be cut too).
   private func updateVisibleSlots() {
     updateEdgeFades()
     let plan = plan
     let clip = scroll.contentView.bounds
-    let across = max(1, plan.isLine ? plan.flow.count : plan.flowColumns)
-    // A row under an edge's fade doesn't count (its cell sits 4 pt inside its slot).
-    let above: CGFloat = clip.minY > 0.5 ? 8 : 0, below: CGFloat = clip.minY < maxScroll - 0.5 ? 12 : 0
-    let first = Int(((clip.minY + above) / WorkspaceGridPlan.rowPitch).rounded(.up))
-    let last = Int(((clip.maxY - below - WorkspaceGridPlan.slotHeight) / WorkspaceGridPlan.rowPitch).rounded(.down))
+    let across = max(1, plan.columns)
+    // A row's cell under an edge's fade (12 pt above, 16 pt below, `updateEdgeFades`) doesn't count.
+    let above: CGFloat = clip.minY > 0.5 ? 12 : 0, below: CGFloat = clip.minY < maxScroll - 0.5 ? 16 : 0
+    let pitch = WorkspaceGridPlan.rowPitch, edge = WorkspaceGridPlan.edge
+    let first = max(0, Int(((clip.minY + above - edge) / pitch).rounded(.up)))
+    let last = Int(((clip.maxY - below - edge - WorkspaceGridPlan.cell) / pitch).rounded(.down))
     let range = first * across..<max(first, last + 1) * across
     // Compared with what it last wrote, not read back from the controller (app state, in a layout pass).
     if shownVisibleSlots != range {
@@ -367,20 +342,20 @@ final class TwinWorkspaceRowView: NSView {
     reveal(current)
   }
 
-  /// `workspace`'s tile wholly in view and clear of the edges' fades, a peek of the row before or after it showing,
-  /// without animating (one in the block always is).
+  /// `workspace`'s tile wholly in view and clear of the edges' fades, a peek of the row before or after it showing
+  /// (the row's own edge at the first and last rows), without animating.
   func reveal(_ workspace: Workspace) {
     layoutSubtreeIfNeeded()
     let plan = plan
-    guard let cell = plan.flow.first(where: { $0.item == .workspace(workspace.id) }) else { return }
+    guard let cell = plan.cells.first(where: { $0.id == workspace.id }) else { return }
     let clip = scroll.contentView.bounds
-    let top = CGFloat(cell.row) * WorkspaceGridPlan.rowPitch, bottom = top + WorkspaceGridPlan.slotHeight
-    let before: CGFloat = cell.row > 0 ? WorkspaceGridPlan.peek : 0
-    let after: CGFloat = cell.row < plan.flowRows - 1 ? WorkspaceGridPlan.peek : 0
-    if top - before < clip.minY {
-      scroll(to: top - before)
-    } else if bottom + after > clip.maxY {
-      scroll(to: bottom + after - clip.height)
+    let slot = plan.slot(cell, width: bounds.width)
+    let top = cell.row > 0 ? slot.minY - WorkspaceGridPlan.peek : 0
+    let bottom = cell.row < plan.allRows - 1 ? slot.maxY + WorkspaceGridPlan.peek : plan.contentHeight
+    if top < clip.minY {
+      scroll(to: top)
+    } else if bottom > clip.maxY {
+      scroll(to: bottom - clip.height)
     }
   }
 
@@ -426,7 +401,7 @@ final class TwinWorkspaceRowView: NSView {
   /// The tiles' frames for drags (`SidebarDropFrames`): from the plan's slots, only once the row is open.
   func registerDropFrames() {
     guard controller?.isInteractive == true, let app = controller?.app, let window, let contentView = window.contentView,
-          let regularHost, let pinnedHost else { return }
+          let regularHost else { return }
     let height = contentView.bounds.height
     func toWindow(_ r: CGRect, from view: NSView) -> CGRect {
       let w = view.convert(r, to: nil)
@@ -436,15 +411,11 @@ final class TwinWorkspaceRowView: NSView {
     var frames = app.sidebar.dropFrames
     frames.workspaces = [:]
     frames.scrollingWorkspaceIDs = []
-    // The "+" isn't the row's (it's the sidebar's bottom-right corner's, `SidebarCreateButton`): its frame is left alone.
-    for placed in plan.flow {
-      guard case .workspace(let id) = placed.item else { continue }
-      frames.workspaces[id] = toWindow(cell(plan.flowSlot(placed, width: bounds.width)), from: regularHost)
-      frames.scrollingWorkspaceIDs.insert(id)
-    }
-    for placed in plan.block {
-      guard case .workspace(let id) = placed.item else { continue }
-      frames.workspaces[id] = toWindow(cell(plan.blockSlot(placed, width: bounds.width)), from: pinnedHost)
+    // The "+" and Shared with me aren't the row's (the sidebar's bottom bar's, `SidebarCreateButton` and
+    // `TwinSidebarBottomWorkspaceButton`): their frames are left alone.
+    for placed in plan.cells {
+      frames.workspaces[placed.id] = toWindow(cell(plan.slot(placed, width: bounds.width)), from: regularHost)
+      frames.scrollingWorkspaceIDs.insert(placed.id)
     }
     frames.workspaceListViewport = toWindow(scroll.contentView.bounds, from: scroll.contentView)
     app.sidebar.dropFrames = frames
@@ -468,17 +439,9 @@ final class TwinWorkspaceRowView: NSView {
   func tile(at point: CGPoint) -> UUID? {
     guard bounds.contains(point) else { return nil }
     let plan = plan
-    func id(_ item: WorkspaceGridPlan.Item) -> UUID? {
-      guard case .workspace(let id) = item else { return nil }
-      return id
-    }
-    if let block = plan.blockFrame(width: bounds.width), block.contains(point) {
-      let local = CGPoint(x: point.x - block.minX, y: point.y - block.minY)
-      return plan.block.first { cell(plan.blockSlot($0, width: bounds.width)).contains(local) }.flatMap { id($0.item) }
-    }
     guard scroll.frame.contains(point) else { return nil }
     let local = CGPoint(x: point.x - scroll.frame.minX, y: point.y - scroll.frame.minY + scroll.contentView.bounds.minY)
-    return plan.flow.first { cell(plan.flowSlot($0, width: bounds.width)).contains(local) }.flatMap { id($0.item) }
+    return plan.cells.first { cell(plan.slot($0, width: bounds.width)).contains(local) }?.id
   }
 
   // MARK: Hit testing
@@ -494,6 +457,7 @@ final class TwinWorkspaceRowView: NSView {
   }
 
   /// Nothing reaches the pages under the row (the controller sends the row's gestures to `scrollRow` anyway).
+  // Pointer action: none — scrolls over the row stay off the page
   override func scrollWheel(with event: NSEvent) {}
 
   /// A scroll gesture that began over the row, wherever the pointer is now: its workspaces' rows move up and down.
@@ -846,6 +810,7 @@ private final class TwinRowDisplayLinkProxy: NSObject {
 
 /// The workspaces' rows: they scroll up and down only (a sideways swipe over the row moves nothing).
 final class TwinWorkspaceRowScrollView: NSScrollView {
+  // Pointer action: none — the row scrolls up and down only
   override func scrollWheel(with event: NSEvent) {
     guard abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) || event.phase == [] && event.momentumPhase != [] else { return }
     super.scrollWheel(with: event)

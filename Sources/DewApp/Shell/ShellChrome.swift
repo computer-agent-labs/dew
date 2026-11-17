@@ -15,6 +15,8 @@ struct SidebarResizeDivider: View {
   @State private var showBar = false
   @State private var dragStartWidth: CGFloat?
   @State private var hoverTask: Task<Void, Never>?
+  /// Made on the first drag (the divider's struct is made again on every root render).
+  @State private var liveWidth: SidebarLiveResizeWriter?
 
   var body: some View {
     ZStack {
@@ -26,6 +28,7 @@ struct SidebarResizeDivider: View {
     .frame(width: 8, height: height)
     .contentShape(Rectangle())
     .dewPointerStyle(.frameResize(position: .trailing))
+    // Pointer action: sidebar-resize
     .onHover { inside in
       hoverTask?.cancel()
       if inside {
@@ -38,24 +41,34 @@ struct SidebarResizeDivider: View {
       }
     }
     .gesture(
+      // Pointer action: sidebar-resize
       DragGesture(minimumDistance: 0, coordinateSpace: .global)
         .onChanged { value in
           let start = dragStartWidth ?? app.layout.savedLeftPanelWidth
           if dragStartWidth == nil { dragStartWidth = start }
-          app.sidebar.liveResizeWidth = LayoutState.rubberBandedWidth(start + value.translation.width)
+          // The root lays out the whole shell for each write: at most one a display frame, each frame's first event.
+          let writer = liveWidth ?? SidebarLiveResizeWriter()
+          if liveWidth == nil { liveWidth = writer }
+          writer.moved(to: LayoutState.rubberBandedWidth(start + value.translation.width), app: app)
         }
         .onEnded { value in
           let start = dragStartWidth ?? app.layout.savedLeftPanelWidth
           dragStartWidth = nil
+          // A width still waiting for its frame is dropped: the release's width is written now, whatever came before.
+          liveWidth?.ended()
           app.sidebar.liveResizeWidth = nil
           withAppAnimation(.interactiveSpring(dampingFraction: 0.5)) {
             app.layout.leftPanelWidth = min(Metrics.sidebarMaxWidth, start + value.translation.width)
           }
         }
     )
+    // Pointer action: sidebar-resize
     .simultaneousGesture(TapGesture(count: 2).onEnded {
       withAppAnimation(.fastSnap) { app.layout.showLeftPanel.toggle() }
     })
+    .e2eFrame("sidebar.resizeDivider")
+    // Gone mid-drag (the sidebar hidden by a key): its display link stops with it.
+    .onDisappear { liveWidth?.ended() }
     .offset(x: x - 4, y: top)
   }
 }
@@ -78,9 +91,11 @@ struct SplitHandleView: View {
       .opacity(dragStart != nil ? 0.7 : 1)
       .frame(width: gutterWidth, height: 80)
       .contentShape(Rectangle())
+      // Pointer action: split-resize
       .onHover { hovering = $0 }
       .dewPointerStyle(.frameResize(position: .leading))
       .gesture(
+        // Pointer action: split-resize
         DragGesture(minimumDistance: 0, coordinateSpace: .global)
           .onChanged { value in
             let start = dragStart ?? (app.rightPanel.showing ? app.rightPanel.width : 0)
@@ -103,6 +118,7 @@ struct SplitHandleView: View {
             app.refreshDisplayedTabs()
           }
       )
+      // Pointer action: split-resize
       .simultaneousGesture(TapGesture(count: 2).onEnded {
         withAppAnimation(.fastSnap) { app.rightPanel.toggleShowing() }
         app.refreshDisplayedTabs()
@@ -306,6 +322,7 @@ struct ModalLayer: View {
           // it closes it.
           Color.clear
             .contentShape(Rectangle())
+            // Pointer action: backdrop-click
             .onTapGesture { Self.backdropTapped(modal, in: app.modals, app: app) }
           ForEach(Array(geometry.peekBlurred.enumerated()), id: \.offset) { _, page in
             PeekBlurView(cornerRadius: geometry.cornerRadius, size: page.size)
@@ -316,6 +333,7 @@ struct ModalLayer: View {
         } else {
           Color(white: 0.6).opacity(0.3).blendMode(.luminosity)
             .contentShape(Path { p in p.addRect(CGRect(origin: .zero, size: size)); p.addRect(open) }, eoFill: true)
+            // Pointer action: backdrop-click
             .onTapGesture { Self.backdropTapped(modal, in: app.modals, app: app) }
         }
         if case .popup(let handle, let sourceID) = modal, app.runtime.isPeek(handle) {
@@ -946,6 +964,7 @@ private struct PeekButtonStyle: ButtonStyle {
           else if hovering { shape.fill(Color.primary.opacity(0.06)).allowsHitTesting(false) }
         }
         .contentShape(shape)
+        // Pointer action: none — the hover look
         .onHover { hovering = $0 }
     }
   }

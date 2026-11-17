@@ -11,7 +11,8 @@ import DewCore
 ///
 /// A stuck or crashed page frosts over with its card; the page's pop-ups show over it at its size, and a Peek of its links
 /// over the card (the page cut back and blurred); the command modals presented while it was key over the page. A page that
-/// has committed nothing for 20 s says "Still waiting for <host>…" over it (not while it's stuck or crashed). The toasts
+/// has committed nothing for 20 s says "Still waiting for <host>…" over it (not while it's stuck or crashed). A Chromium
+/// page Dew can't open (blocked, `DewBlockedPages.h`) gets Dew's error card over Chromium's page, as in a pane. The toasts
 /// show over the card while it's key.
 @MainActor
 final class TwinMiniWindowRoot: NSView {
@@ -31,6 +32,10 @@ final class TwinMiniWindowRoot: NSView {
   private let trouble: TwinPageTroubleOverlay
   /// "Still waiting for <host>…" (`SlowPageOverlay`), under the trouble card; gone, with its toast, while that shows.
   private var slowPage: TwinSlowPageOverlay?
+  /// A Chromium page Dew can't open (`ErrorPageContent.showsInMiniWindow`): Dew's card (`TwinErrorPage`, as in a pane)
+  /// over Chromium's error page and its "Your organization doesn't allow…", above "Still waiting…" and under the trouble
+  /// card. Other errors keep Chromium's page, which retries by itself. A new card for each error (today's `.id(error)`).
+  private var errorPage: (error: LoadError, view: TwinErrorPage)?
   private let ground = TwinStillLayer()
   private let outline = TwinStillShapeLayer()
   private var tip: TwinMiniWindowTip?
@@ -118,6 +123,7 @@ final class TwinMiniWindowRoot: NSView {
     r.add(tab.liveState.isFullscreen)
     r.add(tab.liveState.isFinding)
     r.add(tab.liveState.trouble)
+    r.add(shownError)
     r.add(state.showsTip)
     r.add(state.showWorkspaceList)
     r.add(state.looksKey)
@@ -175,6 +181,7 @@ final class TwinMiniWindowRoot: NSView {
     updateFindBar(fullscreen: fullscreen)
     updateQuestion()
     updateSlowPage()
+    updateErrorPage()
     updateTip(question: question)
     needsLayout = true
   }
@@ -197,13 +204,37 @@ final class TwinMiniWindowRoot: NSView {
         view.layer?.cornerCurve = .continuous
         view.layer?.masksToBounds = true
         if trouble.superview == nil { addSubview(trouble, positioned: .above, relativeTo: host) }
-        addSubview(view, positioned: .below, relativeTo: trouble)
+        // Under a blocked page's error card when one shows (today's ZStack order), else under the trouble card.
+        addSubview(view, positioned: .below, relativeTo: errorPage?.view ?? trouble)
         slowPage = view
       }
     } else if let view = slowPage {
       view.removeFromSuperview()
       slowPage = nil
     }
+  }
+
+  /// The page's load error when Dew's card shows for it here (only a blocked page's; read by `readShown` and `update`).
+  private var shownError: LoadError? {
+    guard let error = tab.liveState.loadState.error, ErrorPageContent.showsInMiniWindow(code: error.code) else { return nil }
+    return error
+  }
+
+  /// Dew's error card for a blocked page (made here, never in a layout pass): over "Still waiting…", under the trouble card.
+  private func updateErrorPage() {
+    guard let error = shownError else {
+      errorPage?.view.removeFromSuperview()
+      errorPage = nil
+      return
+    }
+    guard errorPage?.error != error else { return }
+    errorPage?.view.removeFromSuperview()
+    let view = TwinErrorPage(app: app, tab: tab, error: error)
+    view.layer?.cornerCurve = .continuous
+    view.layer?.masksToBounds = true
+    if trouble.superview == nil { addSubview(trouble, positioned: .above, relativeTo: host) }
+    addSubview(view, positioned: .below, relativeTo: trouble)
+    errorPage = (error, view)
   }
 
   /// The first link from another app: under the header's right end, pointing at its ways out.
@@ -348,7 +379,9 @@ final class TwinMiniWindowRoot: NSView {
   /// A click beside the Peek (on the page) closes it, as in the main window.
   final class PeekCatcher: NSView {
     var tap: (() -> Void)?
+    // Pointer action: backdrop-click
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: backdrop-click
     override func mouseUp(with event: NSEvent) { tap?() }
   }
 
@@ -379,6 +412,8 @@ final class TwinMiniWindowRoot: NSView {
     trouble.layer?.masksToBounds = true
     slowPage?.frame = page
     slowPage?.layer?.cornerRadius = max(0, radius - inset)
+    errorPage?.view.frame = page
+    errorPage?.view.layer?.cornerRadius = max(0, radius - inset)
     ground.isHidden = fullscreen
     ground.frame = page
     ground.shadowPath = TwinShapes.continuous(CGRect(origin: .zero, size: page.size), radius: max(0, radius - inset))
@@ -876,6 +911,7 @@ final class TwinMiniWindowActions: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
@@ -893,10 +929,15 @@ final class TwinMiniWindowActions: NSView {
                               animation: AnimationPolicy.app(on ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3)))
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) { hovering = true; onHover?(true); needsLayout = true }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovering = false; onHover?(false); needsLayout = true }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { setPressed(true) }
+    // Pointer action: none — a button
     override func mouseDragged(with event: NSEvent) { setPressed(bounds.contains(convert(event.locationInWindow, from: nil))) }
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       setPressed(false)
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
@@ -1049,7 +1090,9 @@ extension TwinMiniWindowRoot {
 
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { takesClicks ? super.hitTest(point) : nil }
+    // Pointer action: none — a click beside the question answers no
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a click beside the question answers no
     override func mouseUp(with event: NSEvent) { tap?() }
   }
 }

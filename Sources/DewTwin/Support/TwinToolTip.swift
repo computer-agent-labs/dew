@@ -112,6 +112,7 @@ final class TwinToolTip: NSResponder {
     self.kind = kind
     self.layer = layer
     super.init()
+    // Pointer action: none — shows a control's tooltip
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     host.addTrackingArea(area)
     tracking = area
@@ -214,11 +215,13 @@ final class TwinToolTip: NSResponder {
     writtenHelp = text
   }
 
+  // Pointer action: none — shows a control's tooltip
   override func mouseEntered(with event: NSEvent) {
     droppedByRow = false
     state.hover(true, kind: kind, layer: shownLayer, inLane: inLane, hidden: hiddenWhen?() == true)
   }
 
+  // Pointer action: none — shows a control's tooltip
   override func mouseExited(with event: NSEvent) {
     droppedByRow = false
     state.hover(false, kind: kind, layer: shownLayer, inLane: inLane, hidden: false)
@@ -336,10 +339,14 @@ final class TwinToolTip: NSResponder {
     // Not unless the pointer is on the control, with nothing over it: the hover can still say it is after the pointer
     // left (a control that moved or was hidden under a still pointer), or see it through what covers the control (a
     // mini-window, the floating sidebar over the top bar). One bubble at a time: another up whose control the pointer is
-    // on keeps it, and this one doesn't show.
-    if window == nil, !pointerIsOnControl(slack: 2, hitTest: false) || !state.mayPresent() {
-      Task { @MainActor [weak self] in self?.state.dismiss() }
-      return
+    // on keeps it, and this one doesn't show. The pointer already past the control (moving fast along a row of buttons)
+    // is a leave: the next control's tooltip still shows at once (today's `DewToolTipAnchor`, a9b8e5872).
+    if window == nil {
+      let found = pointerFound(slack: 2, hitTest: false)
+      if found != .onControl || !state.mayPresent() {
+        Task { @MainActor [weak self] in self?.state.pointerChecked(found == .left ? .left : .lost) }
+        return
+      }
     }
     shown = (rows, layout, dark)
     let isNew = window == nil
@@ -418,9 +425,23 @@ final class TwinToolTip: NSResponder {
     DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.checkPointer(slack: 2) } }
   }
 
+  /// The pointer gone off the control before its hover's exit came (a quick move along a row of buttons) is a leave:
+  /// the next button's tooltip still shows at once (`DewToolTipTiming.warmWindow`). Covered, hidden or gone, the next
+  /// one waits.
   private func checkPointer(slack: CGFloat) {
     guard window != nil else { return }
-    if !pointerIsOnControl(slack: slack, hitTest: true) { state.dismiss() }
+    state.pointerChecked(pointerFound(slack: slack, hitTest: true))
+  }
+
+  /// Where the pointer is for the control (today's `DewToolTipAnchor.Coordinator.pointerFound`): on it with nothing over
+  /// it; off it, past the slack (a leave); or where the control is but not seen there (covered, hidden, its window gone).
+  private func pointerFound(slack: CGFloat, hitTest: Bool) -> TwinToolTipState.Pointer {
+    let onControl = pointerIsOnControl(slack: slack, hitTest: hitTest)
+    guard !onControl, let host, let window = host.window, window.isVisible, !host.isHiddenOrHasHiddenAncestor else {
+      return TwinToolTipState.pointer(onControl: onControl, control: nil, pointer: .zero, slack: slack)
+    }
+    return TwinToolTipState.pointer(onControl: false, control: host.convert(host.bounds, to: nil),
+                                    pointer: window.mouseLocationOutsideOfEventStream, slack: slack)
   }
 
   /// The pointer is on the control, within `slack` points, and nothing is over the control there: no other window (a

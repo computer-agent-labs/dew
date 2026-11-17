@@ -671,6 +671,7 @@ final class TwinModalSearchList: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — highlights the row
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
@@ -678,8 +679,11 @@ final class TwinModalSearchList: NSView {
 
     // The highlight follows the pointer onto a row only (`onHover`'s enter): after a key move, nudging the pointer on a row
     // leaves the highlight where the keys put it.
+    // Pointer action: none — highlights the row
     override func mouseEntered(with event: NSEvent) { onHover?() }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { onClick?() }
     }

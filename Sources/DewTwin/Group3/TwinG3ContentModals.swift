@@ -462,7 +462,9 @@ final class TwinAgentScopeChooser: NSView {
       label.frame = CGRect(x: ((bounds.width - w) / 2).rounded(), y: ((bounds.height - s.height) / 2).rounded(), width: w, height: s.height)
     }
 
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { tap?() }
     }
@@ -791,7 +793,9 @@ final class TwinDeviceChooserModal: TwinG3Modal {
         name.frame = CGRect(x: x - 2, y: (bounds.height - n.height) / 2, width: max(0, min(n.width, room + 4)), height: n.height)
       }
 
+      // Pointer action: none — a button
       override func mouseDown(with event: NSEvent) {}
+      // Pointer action: none — a button
       override func mouseUp(with event: NSEvent) {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { tap?() }
       }

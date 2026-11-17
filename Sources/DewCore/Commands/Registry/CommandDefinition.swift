@@ -80,6 +80,13 @@ public struct CommandDefinition: Identifiable {
   public var hasRow: Bool { row != nil }
 }
 
+/// What a command acts on when it's named, not taken from the window: a page (`dew run <id> --tab`, Dew Agent's `run`), or a
+/// workspace (`--workspace`).
+public enum CommandInvocationTarget: Sendable, Equatable {
+  case page(UUID)
+  case workspace(UUID)
+}
+
 /// Invocation context handed to a command.
 @MainActor
 public struct CommandInvocation {
@@ -88,17 +95,31 @@ public struct CommandInvocation {
   public let keyboardShortcut: Bool
   /// `NSEvent.characters` of the triggering key event, if any.
   public let eventCharacters: String?
+  /// A named page or workspace: in place of the window's main, side, mini-window or selected pages (`tabID`,
+  /// `withSelectionTarget`), or its current workspace (`workspaceID`). Only the commands that read their target through
+  /// these take one (`DewAgentAppTiers`, a test runs each).
+  public let target: CommandInvocationTarget?
 
   public var context: any CommandContext { env.context }
   public var modals: ModalCenter { env.modals }
 
-  public init(env: CommandEnvironment, keyboardShortcut: Bool, eventCharacters: String? = nil) {
-    self.env = env; self.keyboardShortcut = keyboardShortcut; self.eventCharacters = eventCharacters
+  public init(env: CommandEnvironment, keyboardShortcut: Bool, eventCharacters: String? = nil, target: CommandInvocationTarget? = nil) {
+    self.env = env; self.keyboardShortcut = keyboardShortcut; self.eventCharacters = eventCharacters; self.target = target
   }
 
   public var source: ActionOrigin { keyboardShortcut ? .keyboardShortcut : .app }
 
+  /// The workspace a workspace command acts on: the named one, the named page's, else the current one.
+  public var workspaceID: UUID? {
+    switch target {
+    case .workspace(let id)?: return id
+    case .page(let id)?: return context.tab(id)?.workspaceID
+    case nil: return context.currentWorkspaceID
+    }
+  }
+
   public func tabID(_ target: CommandTarget) -> UUID? {
+    if case .page(let id)? = self.target { return id }
     switch target {
     case .activeTab: return context.activeTabID
     case .miniWindowAndPrimaryTab: return context.miniWindowOrPrimaryTabID
@@ -112,7 +133,9 @@ public struct CommandInvocation {
   /// mini-window's page wins over the main window's selection, which stays (D / ⌘W in a mini-window act on its page,
   /// not on the sidebar's selected pages).
   public func withSelectionTarget(_ target: CommandTarget, _ body: (ModalTarget) -> Void) {
-    if let miniWindowTabID = context.miniWindowTabID, target.includesMiniWindow {
+    if case .page(let id)? = self.target {
+      body(.tab(id))
+    } else if let miniWindowTabID = context.miniWindowTabID, target.includesMiniWindow {
       body(.tab(miniWindowTabID))
     } else if context.isSelectMode {
       body(.selection(context.selectedTabIDs))

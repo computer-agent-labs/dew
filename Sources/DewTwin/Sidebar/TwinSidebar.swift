@@ -116,6 +116,10 @@ final class TwinSidebar: NSView {
   /// Made while the option is on; shown while there's a workspace.
   private var cornerAllWorkspaces: TwinAllWorkspacesButton?
   private var cornerCreate: SidebarCreateButton?
+  /// The special workspaces (Shared with me) between the two corners, as one centred group (`SidebarBottomWorkspaceButton`,
+  /// 2026-11-16): they come and go, and there may be more than one.
+  private var bottomWorkspaces: [TwinSidebarBottomWorkspaceButton] = []
+  private var bottomObservation: TwinObservation?
   /// This window has a workspace to list (`updateWorkspace`): the corner buttons show only then.
   private var hasWorkspace = false
   /// The workspace row on with no workspace yet (SidebarView's `else if row`): the column's "+" was the way to make one, so
@@ -184,6 +188,7 @@ final class TwinSidebar: NSView {
     E2EViewFramesTwin.tag(self, "sidebar")
     // A link or a file dropped on the page list from another app (or a page) opens it as a page (`TabListTable`'s
     // `.onDrop(of: [.url, .fileURL])`).
+    // Pointer action: sidebar-drop
     registerForDraggedTypes([.URL, .fileURL])
   }
 
@@ -200,6 +205,7 @@ final class TwinSidebar: NSView {
   override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { externalDrop(sender) }
 
   /// Each link or file a page in the listed workspace, shown.
+  // Pointer action: sidebar-drop
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     guard externalDrop(sender) != [] else { return false }
     let workspace = Self.columnWorkspace(app)
@@ -297,6 +303,23 @@ final class TwinSidebar: NSView {
     syncRow()
     syncPinnedPlus()
     needsLayout = true
+    finishListSwitch()
+  }
+
+  /// A workspace switch holds the list's rows until the list is laid out at the new workspace's size, where its kept row
+  /// views are given the rows in view where it ends up (`TabListController.setWorkspace` → `finishSwitchScroll`). Today's
+  /// list is laid out in the same pass as its `updateNSView` (SwiftUI lays out the representable right after updating
+  /// it), so nothing else runs while the rows are held. The twin's switch comes in the update cycle's flush, and the
+  /// window's own layout came only after the rest of the flush, its constraint pass and, after a run loop's exit, the next
+  /// event: a held table tiled or scrolled in between (a long list scrolled far down taking a short one's rows, the pinned
+  /// New Page row or the Side section's top moving) put every row view out of its empty visible rect and into the reuse
+  /// queue, so none was given its new row in place and every row in view left the window and joined it again
+  /// (UISidebarSwitchRowsTests, the long and short workspaces: 114 joined over 6 switches). So the column is laid out
+  /// here, as today's is, from what `shown` now holds; nothing when no switch is waiting or the list has no window (the
+  /// switch's own next-turn finish covers that).
+  private func finishListSwitch() {
+    guard window != nil, controller.tables.contains(where: { ($0 as? TabListNSTableView)?.holdsContent == true }) else { return }
+    layoutSubtreeIfNeeded()
   }
 
   /// `else if row { NewWorkspaceButton(hasWorkspaces: false, pinned: true) }`: only with the row on and no workspace; gone,
@@ -344,12 +367,20 @@ final class TwinSidebar: NSView {
       addSubview(create, positioned: .below, relativeTo: panelHeader)
       cornerAllWorkspaces = all
       cornerCreate = create
+      bottomObservation = TwinObservation(value: { [weak self] in self?.readBottomWorkspaces() ?? [] }, changed: { [weak self] _ in
+        self?.syncBottomWorkspaces()
+      })
+      syncBottomWorkspaces()
     } else {
       // Gone: the create menu closes and the "+" lets go of its drop target (its `viewDidMoveToWindow`).
       cornerAllWorkspaces?.removeFromSuperview()
       cornerCreate?.removeFromSuperview()
       cornerAllWorkspaces = nil
       cornerCreate = nil
+      bottomObservation?.cancel()
+      bottomObservation = nil
+      for button in bottomWorkspaces { button.stop(); button.removeFromSuperview() }
+      bottomWorkspaces = []
       rowView?.uninstall()
       rowView?.removeFromSuperview()
       swipeView?.uninstall()
@@ -424,6 +455,7 @@ final class TwinSidebar: NSView {
     if !shown {
       cornerCreate?.resetHover()
       cornerAllWorkspaces?.resetHover()
+      for button in bottomWorkspaces { button.resetHover() }
     }
     if shown { shownPlacement = current }
     // SidebarView's frame and the column in it move on the change's curve (locking or floating the panel on screen), with
@@ -541,6 +573,40 @@ final class TwinSidebar: NSView {
   }
 
   /// The corner buttons show (the workspace row on, with a workspace).
+  /// What the bottom bar's special workspaces show, read under observation: which, and each one's name, news and whether
+  /// it's the current one (its accessibility).
+  private struct BottomWorkspace: Equatable {
+    var id: UUID
+    var title: String
+    var badge: Bool
+    var current: Bool
+  }
+
+  private func readBottomWorkspaces() -> [BottomWorkspace] {
+    WorkspaceRowSlots.special(app).map {
+      BottomWorkspace(id: $0.id, title: $0.displayTitle, badge: $0.showBadge, current: $0 === app.currentWorkspace)
+    }
+  }
+
+  /// One button per special workspace this window draws, kept by id, in their order.
+  private func syncBottomWorkspaces() {
+    let special = WorkspaceRowSlots.special(app)
+    var old = Dictionary(bottomWorkspaces.map { ($0.workspace.id, $0) }, uniquingKeysWith: { first, _ in first })
+    var next: [TwinSidebarBottomWorkspaceButton] = []
+    for workspace in special {
+      let button = old.removeValue(forKey: workspace.id) ?? {
+        let made = TwinSidebarBottomWorkspaceButton(app: app, workspace: workspace)
+        addSubview(made, positioned: .below, relativeTo: panelHeader)
+        return made
+      }()
+      button.refreshAccessibility()
+      next.append(button)
+    }
+    for gone in old.values { gone.stop(); gone.removeFromSuperview() }
+    bottomWorkspaces = next
+    needsLayout = true
+  }
+
   private var showsCorners: Bool { cornerAllWorkspaces != nil && hasWorkspace }
 
   /// Where the column and the player card under it end: 6 pt above the workspace row's corner buttons (their 35 pt row,
@@ -595,12 +661,15 @@ final class TwinSidebar: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     guard hoverArea == nil else { return }
+    // Pointer action: none — notes the pointer is over the sidebar
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     hoverArea = area
   }
 
+  // Pointer action: none — notes the pointer is over the sidebar
   override func mouseEntered(with event: NSEvent) { app.layout.hoveringLeftPanel = true }
+  // Pointer action: none — notes the pointer is over the sidebar
   override func mouseExited(with event: NSEvent) { app.layout.hoveringLeftPanel = false }
 
   /// `onDisappear`: the window's sidebar gone, it has no frame.
@@ -698,6 +767,17 @@ final class TwinSidebar: NSView {
     if let create = cornerCreate {
       create.isHidden = !showsCorners
       TwinLayerMotion.set(create, frame: CGRect(x: left + columnWidth - side, y: cornerY, width: side, height: side), animation: layoutMotion)
+    }
+    // The special workspaces between them, one group 4 pt apart, centred in the room the two corners leave.
+    if !bottomWorkspaces.isEmpty {
+      let count = CGFloat(bottomWorkspaces.count)
+      let group = count * side + (count - 1) * 4
+      var x = left + side + (columnWidth - 2 * side - group) / 2
+      for button in bottomWorkspaces {
+        button.isHidden = !showsCorners
+        TwinLayerMotion.set(button, frame: CGRect(x: x, y: cornerY, width: side, height: side), animation: layoutMotion)
+        x += side + 4
+      }
     }
     // No workspace with the row on: the "+" with its 3 pt padding at the top-left, 8 pt in and 1 pt down (SidebarView's
     // leading `VStack`).

@@ -291,7 +291,9 @@ class TwinShellModalLayer: NSView {
       return hole.contains(local) ? nil : super.hitTest(point)
     }
 
+    // Pointer action: backdrop-click
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: backdrop-click
     override func mouseUp(with event: NSEvent) { tap?() }
   }
 }
@@ -878,14 +880,19 @@ final class TwinPeekButtons: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { setPressed(true) }
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       setPressed(false)
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
@@ -1124,6 +1131,7 @@ final class TwinPopupStack: NSView {
       dim.opacity > 0.5 ? (frame.contains(point) ? self : nil) : super.hitTest(point)
     }
 
+    // Pointer action: none — the card takes its clicks
     override func mouseDown(with event: NSEvent) {}
   }
 

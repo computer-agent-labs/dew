@@ -46,6 +46,7 @@ struct FolderPeekView: View {
       list
     }
     .frame(width: Self.width)
+    // Pointer action: folder-peek
     .onHover { FolderPeek.pointerInPeek($0, app: app) }
     // On the next turn: the bubble's window takes the keyboard as it's shown.
     .onAppear { DispatchQueue.main.async { fieldFocused = true } }
@@ -166,6 +167,7 @@ struct FolderPeekView: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
+    // Pointer action: none — highlights the row
     .onHover { hoveredID = $0 ? page.id : (hoveredID == page.id ? nil : hoveredID) }
     .id(page.id)
     .accessibilityIdentifier("folderPeek.page.\(page.id.uuidString)")

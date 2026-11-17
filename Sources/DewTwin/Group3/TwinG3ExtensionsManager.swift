@@ -215,16 +215,19 @@ final class TwinExtensionsManager: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — the hover look
     override func mouseMoved(with event: NSEvent) {
       let over = !infoButton.isHidden && infoButton.frame.contains(convert(event.locationInWindow, from: nil))
       if over != infoHovered { infoHovered = over; needsLayout = true }
     }
 
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) {
       if infoHovered { infoHovered = false; needsLayout = true }
     }
@@ -378,9 +381,11 @@ final class TwinExtensionsManager: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { acceptsClicks ? super.hitTest(point) : nil }
 
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if buttonPlate.frame.contains(convert(event.locationInWindow, from: nil)) { gotIt?() }
     }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
   }
 
@@ -661,7 +666,9 @@ final class TwinExtensionsManager: NSView {
     override func accessibilityChildren() -> [Any]? { [] }
     override func accessibilityPerformPress() -> Bool { system.openUnpackedExtensionsPage(); return true }
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { system.openUnpackedExtensionsPage() }
     }
@@ -753,12 +760,15 @@ final class TwinExtensionsManager: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) { hover?(true) }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hover?(false) }
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
@@ -880,6 +890,7 @@ final class TwinExtensionsManager: NSView {
       layer?.addSublayer(edge)
       if let content, !isEmpty { addSubview(content) }
       addSubview(line)
+      // Pointer action: extension-drag
       registerForDraggedTypes([.string])
       E2EViewFramesTwin.tag(self, "extension.section.\(target)")
     }
@@ -940,6 +951,7 @@ final class TwinExtensionsManager: NSView {
 
     override func draggingExited(_ sender: NSDraggingInfo?) { exited?(target) }
 
+    // Pointer action: extension-drag
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
       guard let id = sender.draggingPasteboard.string(forType: .string) else { return false }
       let target = target
@@ -1189,14 +1201,19 @@ final class TwinExtensionsManager: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) { hovered = true; needsLayout = true }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovered = false; needsLayout = true }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       if installed { system.uninstall(entry.id) } else { openDetail() }
@@ -1371,20 +1388,26 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovered = true; needsLayout = true }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovered = false; pinHovered = false; needsLayout = true }
+  // Pointer action: none — the hover look
   override func mouseMoved(with event: NSEvent) {
     let over = pin.superview != nil && pin.frame.contains(convert(event.locationInWindow, from: nil))
     if over != pinHovered { pinHovered = over; needsLayout = true }
   }
 
+  // Pointer action: extension-drag
   override func mouseDown(with event: NSEvent) { mouseDownAt = event.locationInWindow }
 
+  // Pointer action: extension-drag
   override func mouseDragged(with event: NSEvent) {
     guard draggable, let start = mouseDownAt else { return }
     let p = event.locationInWindow
@@ -1404,9 +1427,11 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
     grayscale = grey
     item.setDraggingFrame(bounds, contents: image)
     dragBegan?()
+    // Pointer action: extension-drag
     beginDraggingSession(with: [item], event: event, source: self)
   }
 
+  // Pointer action: extension-drag
   override func mouseUp(with event: NSEvent) {
     defer { mouseDownAt = nil }
     guard mouseDownAt != nil, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
@@ -1430,6 +1455,7 @@ final class TwinExtensionManagerTile: NSView, NSDraggingSource {
   func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .move }
 
   /// `ExtensionTileMenu`.
+  // Pointer action: extension-menu
   override func menu(for event: NSEvent) -> NSMenu? {
     let model = system.model
     let system = system

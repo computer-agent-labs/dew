@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import DewCore
 
 /// Synthetic input that goes through the real AppKit paths, shared by `dew ui` and the E2E tests (`E2EInput`, which adds
 /// the tests' own gestures).
@@ -22,7 +23,8 @@ enum WindowInput {
   /// Told about each event before it's delivered (the E2E runner keeps a log of them).
   static var onDispatch: (@MainActor (NSEvent) -> Void)?
 
-  /// Events `dew ui` posts, by time (`postingForDew`): not the person's (`AgentTakeoverWatch`).
+  /// Events `dew ui` posts, by time (`postingForDew`, or posted while a command delivers, `AgentInput.inCommand`): not
+  /// the person's (`AgentTakeoverWatch`, `AgentInput`). Sent ones (`.send`) are handled inside the command already.
   private static var ownTimes: [TimeInterval] = []
   private static var postingForDew = false
 
@@ -35,8 +37,25 @@ enum WindowInput {
 
   static func isOwn(_ event: NSEvent) -> Bool { ownTimes.contains { abs($0 - event.timestamp) < 0.000_001 } }
 
+  /// Events a command sent straight to a window or the app (`.send`), by time: handled inside the command, but Chromium
+  /// can hand a key back through `-[NSApplication sendEvent:]` later, and that one is the agent's too (`isAgents`). Apart
+  /// from `ownTimes`, which the takeover watch reads.
+  private static var sentTimes: [TimeInterval] = []
+
+  /// A command sent `event` itself.
+  static func noteSentByAgent(_ event: NSEvent) {
+    if AgentInput.inCommand { sentTimes = sentTimes.suffix(31) + [event.timestamp] }
+  }
+
+  /// An agent's: posted or sent by a `dew` command (`DewApplication.sendEvent`, `AgentInput`).
+  static func isAgents(_ event: NSEvent) -> Bool { isOwn(event) || sentTimes.contains { abs($0 - event.timestamp) < 0.000_001 } }
+
   static func dispatch(_ event: NSEvent, via: Delivery? = nil) {
-    if postingForDew { ownTimes = ownTimes.suffix(31) + [event.timestamp] }
+    if postingForDew || (AgentInput.inCommand && (via ?? delivery) == .post) {
+      ownTimes = ownTimes.suffix(31) + [event.timestamp]
+    } else {
+      noteSentByAgent(event)
+    }
     if event.type == .flagsChanged {
       modifiersDown = event.modifierFlags.intersection(modifierMask)
       modifiersWindow = event.windowNumber

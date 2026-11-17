@@ -563,13 +563,17 @@ final class TwinWorkspaceSettings: NSView, NSTextFieldDelegate {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) { hovering = true; name.textColor = NSColor.labelColor.opacity(0.9) }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovering = false; name.textColor = NSColor.labelColor.opacity(0.7) }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { if isEnabledButton { action?() } }
   }
 }

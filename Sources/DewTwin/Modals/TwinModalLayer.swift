@@ -77,7 +77,11 @@ final class TwinModalLayer: NSView {
       recentPages = switcher
     }
     if miniWindowTabID == nil {
-      system.modalHostingView = self
+      // Where a key that opens the bar lays the bar out at once (`CommandSystem.modalHostingView`): this window's
+      // layer (`AppState.commandLayerView`; today's is `CommandLayer`'s, beside the root), or with
+      // `DEW_COMMAND_LAYER_IN_ROOT=1` the root's (`modalHostingViewInRoot`). The twin's is this view in either arm.
+      app.commandLayerView = self
+      system.modalHostingViewInRoot = self
       // DEW_TWIN_COUNTS=1: each command modal and who presented it, into twin-input.log.
       TwinInputLog.watchModals(system.env)
     }
@@ -462,11 +466,14 @@ final class TwinModalLayer: NSView {
     /// A release over the modal (or anything else over the backdrop), or after a drag, closes nothing either, as a tap
     /// gesture doesn't.
     private var pressedAt: NSPoint?
+    // Pointer action: backdrop-click
     override func mouseDown(with event: NSEvent) { pressedAt = event.locationInWindow }
+    // Pointer action: backdrop-click
     override func mouseDragged(with event: NSEvent) {
       guard let start = pressedAt else { return }
       if hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) > 10 { pressedAt = nil }
     }
+    // Pointer action: backdrop-click
     override func mouseUp(with event: NSEvent) {
       guard pressedAt != nil else { return }
       pressedAt = nil
@@ -488,13 +495,17 @@ final class TwinModalLayer: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: dialog-blur
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: dialog-blur
     override func mouseEntered(with event: NSEvent) { hover(event) }
+    // Pointer action: dialog-blur
     override func mouseMoved(with event: NSEvent) { hover(event) }
+    // Pointer action: dialog-blur
     override func mouseExited(with event: NSEvent) { setHovering(false) }
 
     /// On the backdrop only when it's what the pointer would click (the modal over it takes its own hover).

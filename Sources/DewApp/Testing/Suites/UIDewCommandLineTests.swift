@@ -144,8 +144,11 @@ extension UISuites {
       ctx.expectEqual(chained?["scrollY"] as? Int, pageAtEnd + 100, "and it says where the page ended")
       ctx.expectEqual((await dew("scroll", "50", "--selector", "#frame", "--tab", behindID)).json.flatMap { ($0 as? [String: Any])?["scroller"] as? String }, "frame", "over a frame it says so, with no made-up number")
       ctx.expectEqual(await dew("scroll", "top", "--selector", "#frame", "--tab", behindID).status, 1, "dew scroll top refuses a frame")
+      // Chromium 156 draws a page with no window for a screenshot (154 gave no frame, and the command said to dew go to it).
       let behindShot = await dew("screenshot", "behind.png", "--tab", behindID)
-      ctx.expect(behindShot.status == 1 && behindShot.stderr.contains("dew go"), "with no window it has no picture, and says what to do", behindShot.stderr)
+      let behindPicture = behindShot.json as? [String: Any]
+      ctx.expect(behindShot.status == 0 && (behindPicture?["width"] as? Int ?? 0) > 0 && (behindPicture?["height"] as? Int ?? 0) > 0,
+                 "with no window it still has a picture", "\(behindShot.status) \(behindShot.stderr)")
       ctx.expect(app.primaryTabID?.uuidString == id, "none of that switched the page in front")
 
       // A limit shorter than the 3 s a navigation gets to begin: nothing began, so it isn't a page still loading.

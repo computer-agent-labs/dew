@@ -99,6 +99,7 @@ final class TwinSignInModal: TwinG3Modal {
     name.onSubmit = { [weak self] in self?.submitName() }
     name.onEdit = { [weak self] in self?.updateEnabled() }
 
+    // Pointer action: sign-in-drop
     registerForDraggedTypes([.URL, .string])
     // `onAppear`.
     if case .failed = account?.signInStep { account?.resetSignIn() }
@@ -613,6 +614,7 @@ final class TwinSignInModal: TwinG3Modal {
 
   override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
 
+  // Pointer action: sign-in-drop
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     guard let backend, let account else { return false }
     let board = sender.draggingPasteboard
@@ -937,20 +939,25 @@ private final class TwinSignInModalLink: NSView, TwinSignInModalPiece {
     if let tracking { removeTrackingArea(tracking) }
     tracking = nil
     guard basic else { return }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovering = true; updateAlpha() }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; updateAlpha() }
 
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {
     guard isEnabledLink else { return }
     pressed = true
     updateAlpha()
   }
 
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     guard pressed else { return }
     pressed = false
@@ -1085,19 +1092,24 @@ private final class TwinSignInModalButton: NSView, TwinSignInModalPiece {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
 
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {
     guard isEnabledButton else { return }
     setPressed(true)
   }
 
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     guard pressed else { return }
     setPressed(false)

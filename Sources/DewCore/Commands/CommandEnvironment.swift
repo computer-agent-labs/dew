@@ -186,6 +186,20 @@ public final class CommandEnvironment {
     }
   }
 
+  /// Runs `id` on a named page or workspace (`CommandInvocationTarget`), in `window`'s context when that isn't the active
+  /// one (the window that shows the target), then acts on the active window again. The same `perform` the command bar
+  /// runs. False when the command doesn't exist or browser commands are held.
+  @discardableResult
+  public func run(_ id: CommandID, target: CommandInvocationTarget, in window: (any CommandContext)? = nil) -> Bool {
+    guard allowsBrowserCommands(), let definition = definition(id) else { return false }
+    lastExecutedCommandID = id
+    let active = context
+    if let window, window !== active { context = window }
+    defer { if context !== active { context = active } }
+    definition.perform(CommandInvocation(env: self, keyboardShortcut: false, target: target))
+    return true
+  }
+
   /// `global` commands run even when Dew shortcuts are blocked. Focus mode is global iff "Enter and Leave Focus
   /// mode with the same shortcut" is on and the preference isn't Prefer Website.
   public func isGlobal(_ id: CommandID) -> Bool {

@@ -121,6 +121,7 @@ final class ComebackPictureNSView: NSView {
 
   private func watchInput() {
     guard monitor == nil else { return }
+    // Pointer action: none — a click or scroll ends the page's picture
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) { [weak self] event in
       if let self, event.window === self.window, self.window != nil,
          self.bounds.contains(self.convert(event.locationInWindow, from: nil)) {
