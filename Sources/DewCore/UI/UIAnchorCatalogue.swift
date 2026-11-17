@@ -98,6 +98,7 @@ extension UIAnchors {
     "quit-protection": SettingPlace("Ask before quitting", .general),
     "reduce-hints": SettingPlace("Tips and shortcut hints", .general),
     "page-previews": SettingPlace("Page previews", .general),
+    "suggestions": SettingPlace("Suggestions", .general),
     "search-engine": SettingPlace("Search engine", .general),
     "blur-behind-search": SettingPlace("Blur behind Lazy Search", .general),
     "theme": SettingPlace("Theme", .general),
