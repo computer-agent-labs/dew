@@ -54,6 +54,13 @@ public struct WorkspaceDripGeometry: Sendable {
   /// Where the drop lands: under the icon, kept a drop's width inside the row.
   public var landX: CGFloat { min(max(source.x, row.minX + Self.dropRadius + 4), row.maxX - Self.dropRadius - 4) }
 
+  /// The region outside `shape` as a non-zero fill covers it, within `bounds` grown by 200 pt: where the moving row's
+  /// shadow may show (`WorkspaceRowView`, our glass: never under its translucent fill). A boolean subtract: the drop and
+  /// its neck overlap on purpose, and an even-odd `bounds + shape` counted their overlap as outside.
+  public static func outside(of shape: CGPath, in bounds: CGRect) -> CGPath {
+    CGPath(rect: bounds.insetBy(dx: -200, dy: -200), transform: nil).subtracting(shape, using: .winding)
+  }
+
   // MARK: Sampling
 
   public struct Frame {
