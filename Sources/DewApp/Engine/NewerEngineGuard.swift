@@ -42,8 +42,10 @@ enum NewerEngineGuard {
   /// After CefInitialize succeeded (`DewEngineBootstrap.engineInitialized`): records this build's Chromium.
   static func recordStart(_ options: LaunchOptions) {
     guard applies(options), DewEngineBootstrap.engineInitialized else { return }
+    let major = DewEngineBootstrap.chromiumMajorVersion
+    guard major > 0 else { return }
     let version = DewEngineBootstrap.chromiumVersion
-    let marker = EngineDataMarker(chromiumMajor: DewEngineBootstrap.chromiumMajorVersion,
+    let marker = EngineDataMarker(chromiumMajor: major,
                                   chromiumVersion: version.isEmpty ? nil : version,
                                   appBuild: AppVersion.isPublished() ? AppVersion.build() : nil)
     do {
