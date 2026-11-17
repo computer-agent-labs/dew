@@ -82,11 +82,11 @@ enum EngineWiring {
     DewEngineBootstrap.setAppActivationPolicy(mayActivate: { !AppActivation.suppressed },
                                               activate: { AppActivation.activate(ignoringOtherApps: true) })
     LaunchMarks.mark("engine.optionsMade")
-    let started = DewEngineBootstrap.start(options: engineOptions)
-    // Once Chromium has opened the data (also when the start then failed its self-check): this build's engine. (The
-    // check, `NewerEngineGuard.checkBeforeStart`, ran in main before anything touched the folder.)
-    NewerEngineGuard.recordStart(options)
-    if let engine = started {
+    // Before Chromium can open (and upgrade) the data: Engine.json says this build's engine from here on, kept even if
+    // the start crashes, hangs or fails; a failed write stops here. (The check, `NewerEngineGuard.checkBeforeStart`, ran
+    // in main before anything touched the folder.)
+    NewerEngineGuard.markBeforeStart(options)
+    if let engine = DewEngineBootstrap.start(options: engineOptions) {
       LaunchMarks.mark("engine.bootstrapped")
       // Safety net: Chromium must be shut down (CefShutdown) before the process exits, whoever owns quit. The app
       // delegate normally awaits `engine.shutdown()` (terminateLater); this synchronous pass is then a no-op.

@@ -78,20 +78,74 @@ final class EngineDataMarkerTests: XCTestCase {
     XCTAssertEqual(EngineDataMarker.decide(markerData: data(json), engineMajor: 158), .refuse(dataMajor: 160, engineMajor: 158))
   }
 
-  func testWriteRoundTripsAndSkipsAnUnchangedMarker() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent("EngineDataMarkerTests-\(UUID().uuidString)")
+  private func tempRoot() -> URL {
+    FileManager.default.temporaryDirectory.appendingPathComponent("EngineDataMarkerTests-\(UUID().uuidString)")
+  }
+
+  /// Before the engine starts the marker only goes up: none, an unreadable one or an older major is written over; the
+  /// same or a newer major is left exactly as it is.
+  func testTheWriteBeforeStartOnlyRaisesTheMajor() throws {
+    let root = tempRoot()
     defer { try? FileManager.default.removeItem(at: root) }
     let marker = EngineDataMarker(chromiumMajor: 156, chromiumVersion: "156.0.8078.80", appBuild: 42)
-    XCTAssertTrue(try marker.write(in: root))  // creates the folder
+    XCTAssertEqual(marker.markBeforeStart(in: root), .raised)  // no file (and no folder) yet
     XCTAssertEqual(EngineDataMarker.read(in: root).flatMap(EngineDataMarker.parse), marker)
-    XCTAssertFalse(try marker.write(in: root))
-    // Over a corrupt file, and over an older or newer engine's.
+    XCTAssertEqual(marker.markBeforeStart(in: root), .unchanged)
+
+    // Over a corrupt file, and over an older engine's.
     try Data("garbage".utf8).write(to: EngineDataMarker.url(in: root))
-    XCTAssertTrue(try marker.write(in: root))
+    XCTAssertEqual(marker.markBeforeStart(in: root), .raised)
     XCTAssertEqual(EngineDataMarker.read(in: root).flatMap(EngineDataMarker.parse), marker)
-    let newer = EngineDataMarker(chromiumMajor: 158)
-    XCTAssertTrue(try newer.write(in: root))
+    let older = Data(#"{"chromiumMajor": 154}"#.utf8)
+    try older.write(to: EngineDataMarker.url(in: root))
+    XCTAssertEqual(marker.markBeforeStart(in: root), .raised)
+    XCTAssertEqual(EngineDataMarker.read(in: root).flatMap(EngineDataMarker.parse), marker)
+
+    // The same major from another build, and a newer engine's: not a byte changes.
+    for kept in [#"{"chromiumMajor": 156, "chromiumVersion": "156.0.8078.81", "appBuild": 41}"#, #"{"chromiumMajor": 158}"#] {
+      try Data(kept.utf8).write(to: EngineDataMarker.url(in: root))
+      XCTAssertEqual(marker.markBeforeStart(in: root), .unchanged, kept)
+      XCTAssertEqual(EngineDataMarker.read(in: root), Data(kept.utf8), kept)
+    }
     XCTAssertEqual(EngineDataMarker.decide(markerData: EngineDataMarker.read(in: root), engineMajor: 156),
                    .refuse(dataMajor: 158, engineMajor: 156))
+  }
+
+  /// A framework that didn't load (major 0) writes nothing, not even over a missing or corrupt file.
+  func testAnUnknownMajorWritesNothing() throws {
+    let root = tempRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    XCTAssertEqual(EngineDataMarker(chromiumMajor: 0).markBeforeStart(in: root), .unchanged)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    try Data("garbage".utf8).write(to: EngineDataMarker.url(in: root))
+    XCTAssertEqual(EngineDataMarker(chromiumMajor: 0).markBeforeStart(in: root), .unchanged)
+    XCTAssertEqual(EngineDataMarker.read(in: root), Data("garbage".utf8))
+  }
+
+  /// A raising write that fails says so (the engine must not start then), and leaves what was there.
+  func testAFailedRaisingWriteStopsTheStart() throws {
+    let parent = tempRoot()
+    defer { try? FileManager.default.removeItem(at: parent) }
+    // The data root's place is taken by a file: no folder can be made there.
+    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+    let blocked = parent.appendingPathComponent("root")
+    try Data().write(to: blocked)
+    guard case .failed = EngineDataMarker(chromiumMajor: 158).markBeforeStart(in: blocked) else {
+      return XCTFail("a write that can't happen must fail")
+    }
+    // A folder that can't be written, holding an older major: the start stops, and the old marker is still there.
+    let root = parent.appendingPathComponent("read-only")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let older = Data(#"{"chromiumMajor": 156}"#.utf8)
+    try older.write(to: EngineDataMarker.url(in: root))
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: root.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path) }
+    guard case .failed = EngineDataMarker(chromiumMajor: 158).markBeforeStart(in: root) else {
+      return XCTFail("a raising write into a read-only folder must fail")
+    }
+    XCTAssertEqual(EngineDataMarker.read(in: root), older)
+    // The same folder, nothing to raise: no write, so nothing fails.
+    XCTAssertEqual(EngineDataMarker(chromiumMajor: 156).markBeforeStart(in: root), .unchanged)
   }
 }

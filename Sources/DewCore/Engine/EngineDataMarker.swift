@@ -4,9 +4,10 @@ import Foundation
 ///
 /// Chromium upgrades its stores (History, Web Data, Login Data, cookies, IndexedDB, Preferences) when a newer version
 /// opens a profile, and Dew's engines do no downgrade handling, so an older engine can lose or damage what a newer one
-/// left. A Dew whose engine is older than the marker says so and doesn't start its engine (`decide`); after a clean
-/// engine start it writes its own (`EngineWiring`, `NewerEngineGuard`). A missing or unreadable marker is unknown: the
-/// engine starts and the marker is written.
+/// left. A Dew whose engine is older than the marker says so and doesn't start its engine (`decide`). Just before its
+/// engine starts it raises the marker to its own Chromium (`markBeforeStart`, from `EngineWiring`), so the file means
+/// "CefInitialize was called on this data": a start that crashes or hangs inside it still leaves the marker. A missing or
+/// unreadable marker is unknown: the engine starts and the marker is written.
 public struct EngineDataMarker: Codable, Equatable, Sendable {
   /// In the Mac's data root (`LaunchOptions.resolvedUserDataDirectory`), next to `Accounts/` and the profile lock, so it
   /// covers every account's website data and Chromium's Mac-wide Local State whichever layout the engine root has.
@@ -82,14 +83,29 @@ public struct EngineDataMarker: Codable, Equatable, Sendable {
   /// The marker file's bytes in `root`, nil when there is none or it can't be read.
   public static func read(in root: URL) -> Data? { try? Data(contentsOf: url(in: root)) }
 
-  /// Writes `self` to `root` in one step (a temporary file renamed over the old one), unless the file already says the
-  /// same. Returns whether it wrote.
-  @discardableResult
-  public func write(in root: URL) throws -> Bool {
-    let file = Self.url(in: root)
-    if let existing = Self.read(in: root), Self.parse(existing) == self { return false }
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    try encoded().write(to: file, options: .atomic)
-    return true
+  /// What `markBeforeStart` did.
+  public enum BeforeStart: Equatable, Sendable {
+    /// The file had no marker, an unreadable one or an older major: it now holds this one.
+    case raised
+    /// The file already holds this major or a newer one (left alone), or this marker's major is unknown (0: the
+    /// framework didn't load), which writes nothing.
+    case unchanged
+    /// The write that would have raised the major failed (`reason`): the engine must not start, or it could upgrade
+    /// the data with no marker saying so.
+    case failed(reason: String)
+  }
+
+  /// Just before the engine starts: raises the marker in `root` to `self` in one step (a temporary file renamed over the
+  /// old one). It only ever raises the major; an equal or newer marker is left as it is.
+  public func markBeforeStart(in root: URL) -> BeforeStart {
+    guard chromiumMajor > 0 else { return .unchanged }
+    if let existing = Self.read(in: root).flatMap(Self.parse), existing.chromiumMajor >= chromiumMajor { return .unchanged }
+    do {
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+      try encoded().write(to: Self.url(in: root), options: .atomic)
+      return .raised
+    } catch {
+      return .failed(reason: error.localizedDescription)
+    }
   }
 }

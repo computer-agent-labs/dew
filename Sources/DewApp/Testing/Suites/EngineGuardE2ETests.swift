@@ -7,10 +7,13 @@ import DewEngine
 ///
 /// Launch 1, `engine-guard-write` (this suite, in the app): a fresh root with no marker starts the engine as usual, the
 /// framework was loaded early to read its version (`cef_version_info` before `CefInitialize`), and `Engine.json` holds
-/// this build's Chromium. Launch 2, `engine-guard-refuse`, is the runner's (the app never gets as far as the E2E
-/// runner): it sets the marker to a newer major and checks from outside that no engine starts, the alert is on screen
-/// (and is the front app when run in front with `--no-activate`) and a SIGTERM ends the app
-/// (`Tests/E2E/tools/engine-guard-refusal.py`); pressing Quit is a hand check.
+/// this build's Chromium, written before Chromium made anything in the engine root. Launch 2, `engine-guard-kill`, is
+/// the runner's: a fresh root again, the app SIGKILLed the moment `Engine.json` appears (as a start that crashes or
+/// hangs inside CefInitialize); the file is whole and holds this major (`Tests/E2E/tools/engine-guard-kill.py`; the
+/// suite below only fails if the app wasn't killed). Launch 3, `engine-guard-refuse`, is the runner's too (the app
+/// never gets as far as the E2E runner): on the killed launch's root it sets the marker to a newer major and checks from
+/// outside that no engine starts, the alert is on screen (and is the front app when run in front with `--no-activate`)
+/// and a SIGTERM ends the app (`Tests/E2E/tools/engine-guard-refusal.py`); pressing Quit is a hand check.
 final class EngineGuardE2ESuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("engine-guard-write", explicitOnly: true) { s in
@@ -45,6 +48,38 @@ final class EngineGuardE2ESuites: E2ESuiteProvider {
         ctx.expect(EngineDataMarker.decide(markerData: data, engineMajor: major) == .start, "this build would start on its own marker")
         ctx.expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Left over/\(EngineDataMarker.fileName)").path),
                    "the marker wasn't put aside")
+
+        // The order (`NewerEngineGuard.markBeforeStart`): on this fresh root the marker was written before Chromium made
+        // its first file in the engine root. Equal or newer majors are never rewritten, so its time is that first write.
+        let fm = FileManager.default
+        let markerWritten = try ctx.unwrap(
+          try? EngineDataMarker.url(in: root).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+          "Engine.json's modification time")
+        let engineRoot = EngineWiring.engineRoot(options)
+        var made: [(String, Date)] = []
+        for _ in 0..<50 {  // Local State is saved a moment after the start; chromium.log only once Chromium logs
+          made = ["Local State", "chromium.log"].compactMap { name in
+            let url = engineRoot.appendingPathComponent(name)
+            guard fm.fileExists(atPath: url.path),
+                  let born = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate else { return nil }
+            return (name, born)
+          }
+          if !made.isEmpty { break }
+          await ctx.sleep(0.2)
+        }
+        try ctx.require(!made.isEmpty, "Chromium made Local State or chromium.log in the engine root", engineRoot.lastPathComponent)
+        for (name, born) in made {
+          let ms = born.timeIntervalSince(markerWritten) * 1000
+          ctx.log("\(name) made \(String(format: "%.1f", ms)) ms after Engine.json was written")
+          ctx.expect(markerWritten <= born, "Engine.json was written before Chromium made \(name) (its modification time isn't after the file's creation)",
+                     String(format: "%.1f ms", ms))
+        }
+      }
+    },
+    E2ESuite("engine-guard-kill", explicitOnly: true) { s in
+      s.summary = "The newer-engine data guard, launch 2: killed by the runner as Engine.json appears (Tests/E2E/tools/engine-guard-kill.py)"
+      s.test("This launch is SIGKILLed by the runner the moment Engine.json appears, before it gets this far") { ctx in
+        ctx.expect(false, "the runner's SIGKILL came after the E2E runner started: the kill test didn't kill the start")
       }
     }]
   }
