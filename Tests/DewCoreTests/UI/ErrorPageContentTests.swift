@@ -54,6 +54,21 @@ final class ErrorPageContentTests: XCTestCase {
     XCTAssertEqual(try XCTUnwrap(page(-302, url: nil)).text, "It's probably related to the \"scheme\" at the start of the link.")
   }
 
+  func testBlockedChromiumPageIsDewCantOpenWithEditLink() throws {
+    let p = try XCTUnwrap(page(-22, url: URL(string: "chrome://history-sync-optin/"), canGoBack: true))
+    XCTAssertEqual(p.icon, "🙈")
+    XCTAssertEqual(p.title, "Dew can't open this page…")
+    XCTAssertEqual(p.text, "It's probably related to the \"chrome://\" at the start of the link.")
+    XCTAssertEqual(p.action, .editURL)
+  }
+
+  func testOnlyABlockedPageShowsDewsCardInAMiniWindow() {
+    XCTAssertTrue(ErrorPageContent.showsInMiniWindow(code: -22))
+    for code in [-105, -106, -302, -301, -200, -3] {
+      XCTAssertFalse(ErrorPageContent.showsInMiniWindow(code: code), "\(code): Chromium's own page, which retries")
+    }
+  }
+
   func testWebsiteDown() throws {
     for code in [-102, -104, -109] {
       let p = try XCTUnwrap(page(code))

@@ -107,6 +107,7 @@ struct LazySearchRow: View {
     }
     .padding(.horizontal, 8)
     .contentShape(Rectangle())
+    // Pointer action: none — the hover look
     .onHover { rowHovered = $0 }
   }
 
@@ -136,6 +137,9 @@ struct LazySearchRow: View {
     } else if pointerOver, option.isRemovablePage {
       // Arc's ✕ on a suggestion: removes the page from history (⌘⌫ does the same), Undo in the toast.
       RemoveSuggestionButton(help: "Remove from history", shortcut: ["command", "\u{7F}"]) { model.removePage(option) }
+    } else if pointerOver, case .suggestion = option.action {
+      // A suggestion: not now (it doesn't come back).
+      RemoveSuggestionButton(help: "Not now", shortcut: []) { model.dismissSuggestion(option) }
     } else if pointerOver, option.isClosablePage {
       // An open page: closes it (Chrome's tab search has the same ✕), Undo with ⌘Z.
       RemoveSuggestionButton(help: "Close page", shortcut: []) { model.closePage(option) }
@@ -447,6 +451,7 @@ struct ModeChip: View {
         .embossed(cornerRadius: 8)
     }
     .contentShape(Rectangle())
+    // Pointer action: none — the hover look
     .onHover { over in
       withAnimation(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.86)) {
         hovering = over
@@ -593,6 +598,7 @@ private struct RemoveSuggestionButton: View {
         .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
     .buttonStyle(.dewPlain)
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .dewToolTip(help, shortcut: shortcut)
     .accessibilityLabel(help)

@@ -118,7 +118,8 @@ final class MainThreadSampler: @unchecked Sendable {
         entry["image"] = (image as NSString).lastPathComponent
         entry["load"] = String(UInt(bitPattern: info.dli_fbase), radix: 16)
         let own = image.contains("/Dew.app/") && !image.contains("Chromium Embedded Framework")
-        if !own, let name = info.dli_sname { entry["symbol"] = String(cString: name) }
+        // Dew's own frames keep their offset for `atos`; a Debug build's exported names come too (mangled).
+        if let name = info.dli_sname, !own || image.hasSuffix(".debug.dylib") { entry["symbol"] = String(cString: name) }
       }
       entries.append(entry)
     }
