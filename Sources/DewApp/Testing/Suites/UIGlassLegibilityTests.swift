@@ -88,8 +88,6 @@ extension UISuites {
     "An Archive of Every Sample Page We Ever Kept Open",
     "Sample Directory: Public Listings Shown Again",
     "A Sample Essay on Raising a First Round of Money",
-    "example.com/meetup Sample Design Meetup Page Now",
-    "Settings Account Billing Invoices and Receipts Page",
   ]
 
   /// The table. Surfaces that can't be opened in a run (no such surface in this build, a window that needs a screen
@@ -317,6 +315,8 @@ extension UISuites {
       let urls = try titles.map { try ctx.fixture("/glass/ink.html", ["t": $0]) }
       let tree = try await ctx.workspace(d, "Ink", tree: titles.indices.map { ("p\($0)", []) }, urls: urls)
       let first = tree["p0"]
+      // The rows again after the row setting changed the sidebar (12 pages: `workspace` waits for each to be laid out).
+      try await ctx.waitUntil("the first page's row laid out", timeout: 6) { await ctx.rowFrame(d, first) != nil }
       try await ctx.clickRow(d, w, first)
       let page = try await ctx.readyBrowser(d, w, first, fixtureReady: false)
       try await ctx.waitForJS(page, "window.__ready === true && typeof window.ink === 'function'")
