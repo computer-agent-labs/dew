@@ -292,6 +292,15 @@ public final class CommandEnvironment {
 
   // MARK: Lazy Search
 
+  /// `command` opens the command bar, so keys typed right after its shortcut are meant for its field: the commands that
+  /// always do (`CommandID.opensCommandBar`), and the ⌘ number that is Quick's (it is Q, `goToWorkspace(_:)`).
+  public func opensCommandBar(_ command: CommandID) -> Bool {
+    if CommandID.opensCommandBar.contains(command) { return true }
+    let numbered = context.numberedWorkspaceIDs.prefix(9)
+    guard let index = numbered.firstIndex(of: Workspace.quickWorkspaceId) else { return false }
+    return command == .goToWorkspace(index)
+  }
+
   public func presentLazySearch(inSide: Bool = false, createLastTab: Bool = false, keyboardShortcut: Bool = false) {
     modals.present(.lazySearch(LazySearchRequest(modifiers: inSide ? .side : nil, createLastTab: createLastTab)), keyboardShortcut: keyboardShortcut)
   }
@@ -393,6 +402,10 @@ extension CommandEnvironment: ModalCenterDelegate {
     }
     if let workspace = context.currentWorkspace, workspace.closesWhenEmpty, context.tabs(inWorkspace: workspace.id).isEmpty {
       context.goToLastAccessedWorkspace()
+    } else if let workspace = context.currentWorkspace, workspace.isQuick, context.tabs(inWorkspace: workspace.id).isEmpty {
+      // Lazy Search cancelled over an empty Quick with no New Page of its own (⌘L there): Quick closes as with its last
+      // page.
+      context.leaveEmptyQuick()
     }
   }
 

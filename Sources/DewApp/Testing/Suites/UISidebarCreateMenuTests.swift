@@ -194,8 +194,10 @@ extension UISuites {
       let w2 = try ctx.unwrap(second.window, "second window")
       ctx.onCleanup { if !second.isClosed { w2.close() } }
       try await ctx.waitUntil("the second window is active", timeout: 4) { windows.active === second }
-      ctx.expect(E2EViewFrames.frame("sidebar.create", in: w2) != nil || !second.workspaceRow.isOn,
-                 "the second window, on a new empty workspace, has its corner + too")
+      // A new window lays out in its first frame (its frame is set before its content), so its corner + is waited for.
+      try await ctx.waitUntil("the second window, on a new empty workspace, has its corner + too", timeout: 2) {
+        E2EViewFrames.frame("sidebar.create", in: w2) != nil || !second.workspaceRow.isOn
+      }
       // Deterministic, no timing: the run itself (what a pick runs once its popover has gone) for the first window while
       // the second is the active one does nothing, in either window. (The pick's waiting for its popover is
       // `DeferredPicks`, unit-tested.)
