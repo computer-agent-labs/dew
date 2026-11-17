@@ -27,8 +27,8 @@ private struct E2EFramesHiddenKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-  /// The views under it are kept but not shown (the closed command bar's card, `CommandModalLayer`): their tagged
-  /// frames read as hidden (`UIAnchors.frame` finds none), as if they weren't there.
+  /// The views under it are kept but not shown (the closed command bar's card, `CommandModalLayer`): their anchors
+  /// read as hidden (`UIAnchors.frame` finds none), as if they weren't there.
   public var e2eFramesHidden: Bool {
     get { self[E2EFramesHiddenKey.self] }
     set { self[E2EFramesHiddenKey.self] = newValue }

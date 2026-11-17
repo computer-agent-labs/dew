@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import DewCore
 
 /// The command bar's card is kept between openings (`CommandModalLayer`, `LazySearchView.isShown`) and must open as a new
@@ -6,7 +7,8 @@ import DewCore
 /// first screen, close; open again: the field as at the first opening (empty; ⌘L's has the address, selected), the
 /// first row highlighted, the list at its top, the field focused, and the first key typed lands in it, also typed with
 /// the opening key in one go (not ⌘L). With `DEW_COMMAND_CARD_FRESH=1` (or `DEW_PALETTE_CACHE_OFF=1`) the card is made
-/// afresh and the same must hold.
+/// afresh and the same must hold. VoiceOver reads the open card as a new one (⌘K: not the Replace chip, which doesn't
+/// apply there) and nothing of the closed card.
 extension CommandTrackSuites {
   static func commandBarKeptCardTests(_ s: E2ESuite) {
     let web: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine]
@@ -83,6 +85,109 @@ extension CommandTrackSuites {
         try await ctx.waitUntil("\(opener): the bar's field has the keyboard", timeout: 3) { fieldFocused() }
       }
 
+      /// The window's accessibility elements, pages' own left out, in tree order: where each one's middle is (screen
+      /// points, from the top) and its role, subrole, title, label, value, identifier. A walk cut short (over 20,000
+      /// elements) fails the test: a partial read would pass the checks below without reading the card.
+      @MainActor func axElements() -> [(middle: CGPoint, line: String)] {
+        func string(_ e: AXUIElement, _ attribute: String) -> String {
+          var v: CFTypeRef?
+          guard AXUIElementCopyAttributeValue(e, attribute as CFString, &v) == .success, let v else { return "" }
+          if let s = v as? String { return s }
+          if let n = v as? NSNumber { return n.stringValue }
+          return ""
+        }
+        func frame(_ e: AXUIElement) -> CGRect? {
+          var p: CFTypeRef?, s: CFTypeRef?
+          guard AXUIElementCopyAttributeValue(e, kAXPositionAttribute as CFString, &p) == .success,
+                AXUIElementCopyAttributeValue(e, kAXSizeAttribute as CFString, &s) == .success, let p, let s,
+                CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
+          var point = CGPoint.zero, size = CGSize.zero
+          AXValueGetValue(p as! AXValue, .cgPoint, &point)   // swiftlint:disable:this force_cast
+          AXValueGetValue(s as! AXValue, .cgSize, &size)     // swiftlint:disable:this force_cast
+          return CGRect(origin: point, size: size)
+        }
+        var found: [(middle: CGPoint, line: String)] = []
+        var visited = 0
+        func walk(_ e: AXUIElement, _ depth: Int) {
+          visited += 1
+          // (A page's elements: the closed card lies over the page, and the page's own tree isn't the bar's.)
+          guard depth < 60, visited < 20000, string(e, kAXRoleAttribute as String) != "AXWebArea" else { return }
+          if let f = frame(e) {
+            found.append((CGPoint(x: f.midX, y: f.midY),
+                          [kAXRoleAttribute, kAXSubroleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute,
+                           kAXIdentifierAttribute].map { string(e, $0 as String) }.joined(separator: " | ")))
+          }
+          var kids: CFTypeRef?
+          guard AXUIElementCopyAttributeValue(e, kAXChildrenAttribute as CFString, &kids) == .success, let list = kids as? [AXUIElement] else { return }
+          for k in list { walk(k, depth + 1) }
+        }
+        var windows: CFTypeRef?
+        let appElement = AXUIElementCreateApplication(getpid())
+        guard AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windows) == .success,
+              let list = windows as? [AXUIElement] else { return [] }
+        let top = NSScreen.screens.first?.frame.maxY ?? w.frame.maxY
+        let windowArea = CGRect(x: w.frame.minX, y: top - w.frame.maxY, width: w.frame.width, height: w.frame.height)
+        for window in list where frame(window).map({ abs($0.minX - windowArea.minX) < 1 && abs($0.minY - windowArea.minY) < 1 && abs($0.width - windowArea.width) < 1 }) == true {
+          walk(window, 0)
+        }
+        if visited >= 20000 { ctx.expect(false, "the window's accessibility tree read whole", "\(visited) elements") }
+        return found
+      }
+
+      /// Reads what VoiceOver reads in `rect` until `done` holds of it (SwiftUI makes some elements at the first read,
+      /// and the tree can trail the screen), for at most 3 s; the last read.
+      @MainActor func readsSettled(in rect: NSRect, until done: ([String]) -> Bool) async -> [String] {
+        let deadline = Date().addingTimeInterval(3)
+        var lines = reads(axElements(), in: rect)
+        while !done(lines), Date() < deadline {
+          await ctx.sleep(0.2)
+          lines = reads(axElements(), in: rect)
+        }
+        return lines
+      }
+
+      /// Of `elements`, those whose middle is in `rect` (window coordinates).
+      @MainActor func reads(_ elements: [(middle: CGPoint, line: String)], in rect: NSRect) -> [String] {
+        let screen = w.convertToScreen(rect)
+        let top = NSScreen.screens.first?.frame.maxY ?? screen.maxY
+        let area = CGRect(x: screen.minX, y: top - screen.maxY, width: screen.width, height: screen.height)
+        return elements.filter { area.contains($0.middle) }.map(\.line)
+      }
+
+      /// What VoiceOver reads in the window before the bar's first opening (no card in it yet).
+      var beforeAnyOpening: [(middle: CGPoint, line: String)] = []
+      /// The open card's frame (the same at each opening: a closed kept card lies there).
+      var cardRect: NSRect?
+
+      /// What VoiceOver reads of the open card (`readsSettled`). ⌘K's Commands list offers Split Screen, not Replace: only
+      /// the chip it offers is read.
+      @MainActor func checkOpenCardReads(_ opener: String, _ when: String) async throws {
+        let rect = try ctx.unwrap(UIAnchors.frame("commandBar.panel", in: w), "the card's frame")
+        if cardRect == nil { cardRect = rect }
+        let replace = "lazySearch.modifier.\(LazySearchModifiers.here.rawValue)"
+        let split = "lazySearch.modifier.\(LazySearchModifiers.side.rawValue)"
+        let lines = await readsSettled(in: rect) { lines in
+          lines.contains { $0.hasPrefix("AXTextField") }
+            && (opener != "⌘K" || (lines.contains { $0.hasSuffix(split) } && !lines.contains { $0.hasSuffix(replace) }))
+        }
+        ctx.expect(lines.contains { $0.hasPrefix("AXTextField") }, "\(opener), \(when): VoiceOver reads the card's field",
+                   "\(lines.count) elements")
+        guard opener == "⌘K" else { return }
+        let chips = lines.filter { $0.contains("lazySearch.modifier.") }
+        ctx.expect(!chips.contains { $0.hasSuffix(replace) },
+                   "\(opener), \(when): VoiceOver doesn't read the Replace chip, which ⌘K doesn't offer", chips.joined(separator: "; "))
+        ctx.expect(chips.contains { $0.hasSuffix(split) },
+                   "\(opener), \(when): VoiceOver reads the Split Screen chip", chips.joined(separator: "; "))
+      }
+
+      /// The closed card adds nothing to what VoiceOver reads where it lies.
+      @MainActor func checkClosedCardReadsNothing(_ opener: String) async throws {
+        let rect = try ctx.unwrap(cardRect, "the card's frame")
+        let before = reads(beforeAnyOpening, in: rect)
+        ctx.expectEqual(await readsSettled(in: rect) { $0 == before }, before,
+                        "\(opener): VoiceOver reads nothing of the closed card (as before the bar ever opened)")
+      }
+
       @MainActor func close(_ opener: String) async throws {
         await E2EInput.press(.escape, in: w)
         try await ctx.waitUntil("\(opener): Esc closes the bar", timeout: 3) { !c.e2eIsCommandBarOpen }
@@ -90,12 +195,19 @@ extension CommandTrackSuites {
       }
 
       // ⌘L opens with the page's address in the field, selected: it must come back the same, and selected.
+      try await selectPage()
+      await ctx.sleep(0.3)
+      _ = axElements()
+      await ctx.sleep(0.3)
+      beforeAnyOpening = axElements()
+
       for (opener, query) in [("⌘K", "a"), ("⌘T", "github"), ("Space", "github"), ("⌘L", "github")] {
         var first = Opening(text: "", field: "", highlighted: 0, filter: "none")
         var firstField: NavigableNSTextField?
 
         try await ctx.step("\(opener): open, type, arrow down past the first screen, close") {
           try await open(opener)
+          try await checkOpenCardReads(opener, "first opening")
           first = try opening()
           firstField = CommandBarFieldRegistry.field
           ctx.log("\(opener) opens with \(first)")
@@ -124,6 +236,7 @@ extension CommandTrackSuites {
           ctx.expect(CommandBarFieldRegistry.field == nil, "no command bar field while it's closed")
           ctx.expect(E2EViewFrames.ids(prefix: "lazySearch.", in: w).isEmpty, "nothing of the closed bar is found on screen",
                      E2EViewFrames.ids(prefix: "lazySearch.", in: w).joined(separator: ", "))
+          try await checkClosedCardReadsNothing(opener)
         }
 
         try await ctx.step("\(opener): opened again, as a new bar: empty, first row, top of the list, field focused") {
@@ -138,6 +251,7 @@ extension CommandTrackSuites {
           let editor = try ctx.unwrap(w.firstResponder as? NSTextView, "the field editor")
           ctx.expectEqual(editor.selectedRange(), NSRange(location: 0, length: (editor.string as NSString).length),
                           "the field's text selected, as a new bar's is")
+          try await checkOpenCardReads(opener, "opened again")
           ctx.capture(w, "kept-card-\(opener)-reopened")
           await E2EInput.type("q", in: w)
           try await ctx.waitUntil("\(opener): the first key typed lands", timeout: 3) { c.e2eCommandBarText == "q" }

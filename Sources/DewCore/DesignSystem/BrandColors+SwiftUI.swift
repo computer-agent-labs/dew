@@ -88,7 +88,8 @@ public extension DewImage {
   }
 
   /// Glass noise tile (`noise.imageset`, tile it at 3% overlay).
-  static var noise: Image { Image("noise", bundle: .dewCore) }
+  /// Texture only: VoiceOver doesn't read it (it read "noise" on the command bar's glass before macOS 26).
+  static var noise: Image { Image(decorative: "noise", bundle: .dewCore) }
 
   /// The Dew logo in Dew's windows and pages: the full tile of the app icon picked in Settings › App icon (`dew`,
   /// `luna`, `nebula`, `neptune` or `mars`; `Logo icon/logo_icon*.imageset`), with its Light look and its Dark one.
