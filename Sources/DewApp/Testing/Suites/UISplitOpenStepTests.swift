@@ -46,21 +46,30 @@ extension UISuites {
       let old = AppState.splitOpensOld
       if old { ctx.log("DEW_SPLIT_OLD=1: the old open (the page after the width step); its check is turned around") }
 
-      /// At the end of every main run-loop pass from the press on (after the window's commit): the first pass whose
-      /// panel has its width, and whether the side page was the side card's page in it (shown and in the window).
+      /// At the end of every main run-loop pass from the press on (after the window's commit): whether the side views'
+      /// Home was in the window at any of them (its rows' E2E anchors), and the first pass whose main card had moved (its
+      /// page's container laid out narrower: SwiftUI has drawn the opened panel).
       @MainActor final class OpenPass {
-        var seen: Bool?
+        var homeSeen = false
         var at: CFTimeInterval?
+        var base: CGRect?
       }
-      let sideTabID = side.id
+      let mainTabID = try ctx.unwrap(UUID(uuidString: mainID), "main page id")
+      @MainActor func mainCardFrame(_ app: AppState) -> CGRect? {
+        guard let tab = app.displayedPrimaryTab, tab.id == mainTabID,
+              let container = app.runtime.browser(for: tab)?.view.superview, container.window != nil else { return nil }
+        return container.convert(container.bounds, to: nil)
+      }
       @MainActor func watchOpen(_ record: OpenPass) -> CFRunLoopObserver? {
+        record.base = mainCardFrame(app)
         let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
         let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 2_000_010) { [weak app] _, _ in
           MainActor.assumeIsolated {
-            guard let app, record.seen == nil, app.rightPanel.showing else { return }
-            let shown = app.displayedSecondaryTab
-            record.seen = shown?.id == sideTabID && shown.flatMap { app.runtime.browser(for: $0)?.view.window } === app.window
-            record.at = CACurrentMediaTime()
+            guard let app, let window = app.window else { return }
+            if UIAnchors.frame("sideView.home.askDew", in: window) != nil { record.homeSeen = true }
+            if record.at == nil, let base = record.base, let now = mainCardFrame(app), abs(now.maxX - base.maxX) >= 0.5 {
+              record.at = CACurrentMediaTime()
+            }
           }
         }
         if let observer { CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes) }
@@ -99,13 +108,11 @@ extension UISuites {
           try await ctx.waitUntil("\(arm) round \(round): the side page is in the window", timeout: 2) {
             app.displayedSecondaryTab === side && browser.view.window === w
           }
-          if let observer { CFRunLoopObserverInvalidate(observer) }
           let label = "\(arm) round \(round)"
-          if let at = record.at { opens.append((at - t0) * 1000) }
           if old {
-            ctx.expect(record.seen == false, "\(label): (old open) the pass that opens the card doesn't have the side page yet")
+            ctx.expect(record.homeSeen, "\(label): (old open) the side card was made as the side views' Home first")
           } else {
-            ctx.expect(record.seen == true, "\(label): the pass that opens the card already has the side page in it")
+            ctx.expect(!record.homeSeen, "\(label): the side card is made as the page's at once: the side views' Home never in the window")
           }
           ctx.expect(panel.sideViewType == .sideWebView && PaneToolbarTint.sideShowsPage(app), "\(label): the side card is the page's card")
           // The keyboard and the engine follow after the commit, as before: the side page is visible to the engine.
@@ -116,6 +123,9 @@ extension UISuites {
             ctx.expect(visible, "\(label): the side page is visible to the engine")
           }
           await ShellPerf.settle(ctx, since: t0)
+          if let observer { CFRunLoopObserverInvalidate(observer) }
+          if let at = record.at { opens.append((at - t0) * 1000) }
+          if !old { ctx.expect(!record.homeSeen, "\(label): still no Home in the window once the open has settled") }
           if round == 1 { ctx.capture(w, "split-open-\(ax ? "ax" : "noax")") }
           if ax {
             let n = readAXTree()
@@ -138,8 +148,8 @@ extension UISuites {
         let sorted = opens.sorted()
         if !sorted.isEmpty {
           let median = sorted[sorted.count / 2]
-          ctx.metric("split_open_step.\(ax ? "ax" : "noax").key_to_open_pass_ms", median, unit: "ms")
-          ctx.log(String(format: "%@: key → the pass that opens the card, median %.1f ms (%@)", arm, median,
+          ctx.metric("split_open_step.\(ax ? "ax" : "noax").key_to_main_card_move_ms", median, unit: "ms")
+          ctx.log(String(format: "%@: key → the pass where the main card first moves, median %.1f ms (%@)", arm, median,
                          opens.map { String(format: "%.1f", $0) }.joined(separator: ", ")))
         }
       }
