@@ -198,6 +198,11 @@ final class ModalCenterTests: XCTestCase {
     env.run(.goToQuick)
     XCTAssertEqual(env.modals.modalID, shown, "not presented again")
     XCTAssertFalse(context.log.contains("openQuick"))
+    // ⌥⌘N's floating search is not Quick's: Quick gets its own.
+    env.presentQuickSearch()
+    env.run(.goToQuick)
+    XCTAssertTrue(context.log.contains("openQuick"))
+    XCTAssertTrue(env.modals.modal?.isLazySearch == true && env.modals.modal?.isQuickSearch == false)
   }
 
   func testModalsPresentedFromAMiniWindowShowThere() {
