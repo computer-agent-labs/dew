@@ -223,6 +223,7 @@ extension UISuites {
         }
       }
       ctx.log("glass legibility table (share of the text's detail through the glass; limit \(E2EGlassLegibility.limit)):\n" + rows.joined(separator: "\n"))
+      _ = ctx.attach(Data(rows.joined(separator: "\n").utf8), name: "glass-legibility-table.txt", allowedWhenPrivate: true)
     }
   }
 
@@ -468,6 +469,7 @@ extension UISuites {
       lines.append(String(format: "Reduce Motion: underlay ahead of the tint at most %.3f opening, %.3f closing", opening, closing))
       #endif
       ctx.log("glass pour table:\n" + lines.joined(separator: "\n"))
+      _ = ctx.attach(Data(lines.joined(separator: "\n").utf8), name: "glass-pour-table.txt", allowedWhenPrivate: true)
     }
   }
 
@@ -549,6 +551,7 @@ extension UISuites {
         try await rig.ink(true, rows: true)
       }
       ctx.log("glass shadow table:\n" + lines.joined(separator: "\n"))
+      _ = ctx.attach(Data(lines.joined(separator: "\n").utf8), name: "glass-shadow-table.txt", allowedWhenPrivate: true)
     }
   }
 
