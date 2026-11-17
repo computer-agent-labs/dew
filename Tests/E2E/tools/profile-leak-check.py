@@ -25,7 +25,8 @@ def secrets(db_path):
     # without its -shm can't be opened in place (SQLite must create the -shm beside it), and opening in place could write
     # into the snapshot. The copy keeps the log's rows, so nothing only in it is missed. The copy sits in a folder only
     # this user can open (mkdtemp makes it 0700) in this Mac's own temp folder, and is removed when the read ends, also on
-    # an error or a stop signal (main turns SIGTERM and SIGHUP into an exit).
+    # an error or a stop signal (main turns SIGTERM and SIGHUP into an exit). The source must be closed (both callers pass
+    # a closed profile copy): the database and its log are copied one after the other, without a lock.
     with tempfile.TemporaryDirectory(prefix="dew-leak-check-") as tmp:
         copy = os.path.join(tmp, "Dew.sqlite")
         shutil.copyfile(db_path, copy)   # a missing database raises here: never let SQLite make an empty one
