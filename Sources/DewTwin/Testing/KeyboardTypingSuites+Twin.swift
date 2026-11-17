@@ -27,3 +27,9 @@ extension CommandTrackSuites {
     return .recorded(problem: first.summary)
   }
 }
+
+// CommandBarCloseSuites: the twin's rows only ever laid out the rows whose page changed, with or without
+// DEW_COMMAND_CLOSE_OLD=1, so the old arm's "every row in view" check is today's renderer only.
+extension CommandTrackSuites {
+  static var closeOldArmLaysOutEveryRow: Bool { false }
+}

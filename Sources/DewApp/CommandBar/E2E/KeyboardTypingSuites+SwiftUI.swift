@@ -13,3 +13,8 @@ extension CommandTrackSuites {
     .unavailable("today's app records no commits (one SwiftUI transaction; the screen check covers it)")
   }
 }
+
+// CommandBarCloseSuites: in today's app DEW_COMMAND_CLOSE_OLD=1 lays out every row in view on the bar's close.
+extension CommandTrackSuites {
+  static var closeOldArmLaysOutEveryRow: Bool { true }
+}
