@@ -426,6 +426,9 @@ final class TwinSitePreferencesView: NSView {
   private let tabID: UUID?
   /// `@Environment(\.dismiss)`: the site menu's popover closes ("Hide something…").
   var dismiss: (() -> Void)?
+  /// The suggestion's card went (Not now, Never): its host takes the new `height(width:)` (the title's popover shrinks
+  /// with it, as today's SwiftUI popover sizes to its content).
+  var heightChanged: (() -> Void)?
   private var clearedWebsiteData = false
   private var shownTweaks: [UUID] = []
   private let favicon = TwinStillLayer()
@@ -474,6 +477,7 @@ final class TwinSitePreferencesView: NSView {
       card.onGone = { [weak self] in
         self?.needsLayout = true
         self?.superview?.needsLayout = true
+        self?.heightChanged?()
       }
       addSubview(card)
       suggestionCard = card

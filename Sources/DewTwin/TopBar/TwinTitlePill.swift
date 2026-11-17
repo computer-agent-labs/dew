@@ -910,6 +910,13 @@ final class TwinTitlePill: NSView {
     popover.contentViewController = controller
     popover.contentSize = size
     content.dismiss = { [weak popover] in popover?.close() }
+    // The suggestion's card gone: the popover takes the menu's new height (else the rows move up over an empty band).
+    content.heightChanged = { [weak popover, weak content] in
+      guard let content else { return }
+      let size = CGSize(width: 350, height: content.height(width: 350))
+      content.frame.size = size
+      popover?.contentSize = size
+    }
     popover.show(relativeTo: bounds, of: self, preferredEdge: isFlipped ? .maxY : .minY)
     sitePopover = popover
     sitePopoverFor = (tab.id, host)
