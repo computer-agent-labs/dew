@@ -164,7 +164,7 @@ MainActor.assumeIsolated {
     GlassIntro.compileEarly(.signIn)
   }
   // While the engine starts (its framework's load and CefInitialize, on this thread): the database's open, the library's
-  // rows, the fonts and the default browser's lookup, on another thread (`LaunchPrefetch`; not with DEW_LAUNCH_SERIAL=1).
+  // rows, the fonts and the default browser's lookup, on another thread (`LaunchPrefetch`; only with DEW_LAUNCH_PREFETCH=1).
   if !launchOptions.engineHarness { LaunchPrefetch.start(dataDirectory: launchOptions.dataDirectory) }
   LaunchMarks.mark("engine.makeStart")
   let engine = EngineWiring.makeEngine(launchOptions)
