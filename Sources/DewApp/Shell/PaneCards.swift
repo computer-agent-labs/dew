@@ -418,10 +418,13 @@ struct SidePaneCard: View {
         sideContent
       }
     }
-    // Kept, closing or opening: everything in it at its place at once; only its opacity moves, as the fade a new card
-    // came in with (`.opacity` insertion) or a removed one left with.
+    // Kept, closing or opening: everything in it at its place at once; opening, only its opacity moves, as the fade a new
+    // card came in with (`.opacity` insertion).
     .animation(nil, value: parked)
     .opacity(parked ? 0 : 1)
+    // Closing, at once (a removed card went in one frame, no fade: measured frame by frame);
+    // a fade here made the close show up to ~10-30 ms later.
+    .transaction(value: parked) { if parked { $0.animation = nil } }
     .allowsHitTesting(!parked)
     // Not `.accessibilityHidden(parked)`: flipping it made SwiftUI redo the card's accessibility in the close's turn (an
     // assistive app running); the slot hides its sheet from VoiceOver itself, and the rest of the card has no element.
