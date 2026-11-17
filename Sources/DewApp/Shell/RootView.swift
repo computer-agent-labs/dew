@@ -65,8 +65,9 @@ struct RootView: View {
         // hit-tests views in a removal transition, and the fading backdrop swallowed the first click into the page for
         // ~150 ms after Esc / ⏎ / auto-dismiss. The shell's layer (Peek, the pages' questions, pop-ups) lives in its own
         // hosting view, so a change in a modal doesn't lay out the whole shell (`ModalLayerHost`), as the command layer
-        // does; each is click- and hover-transparent while none of its modals shows (`ModalLayerHostingView.hitTest`,
-        // `CommandModalHostingView.hitTest`). In the root (`DEW_PEEK_IN_ROOT=1`) the shell's layer is gated here.
+        // does (beside this view: `CommandLayer`); each is click- and hover-transparent while none of its modals shows
+        // (`ModalLayerHostingView.hitTest`, `CommandLayerHostingView.hitTest`, `CommandModalHostingView.hitTest`). In the
+        // root (`DEW_PEEK_IN_ROOT=1`) the shell's layer is gated here.
         if !app.requiresSignIn {
           if AppState.peekInRoot {
             ModalLayer(geometry: geo)
@@ -76,7 +77,9 @@ struct RootView: View {
             ModalLayerHost(app: app, geometry: geo)
           }
         }
-        if !app.requiresSignIn, app.isActiveWindow, let commands = app.commandSystem {
+        // The command modals are drawn in a layer of their own beside this view, so the bar's updates (each key typed
+        // in it) don't lay out the whole shell (`CommandLayer`). `DEW_COMMAND_LAYER_IN_ROOT=1`: here, as before.
+        if AppState.commandLayerInRoot, !app.requiresSignIn, app.isActiveWindow, let commands = app.commandSystem {
           // Modals sit below the top bar strip's laid-out height whether or not the URL row shows.
           commands.modalLayer(windowSize: proxy.size, topBarHeight: geo.topBar.maxY)
         }
@@ -89,12 +92,16 @@ struct RootView: View {
             .opacity(app.isKeyWindow ? 1 : 0)
             .allowsHitTesting(true)
         }
-        if whole {
-          if !app.isKeyWindow {
-            Color(white: 0.37).opacity(0.12).allowsHitTesting(false)
+        // The inactive window's dim, over the command modals too: in their layer with them, unless they're here
+        // (`WindowDimInCommandLayer`).
+        if AppState.commandLayerInRoot {
+          if whole {
+            if !app.isKeyWindow {
+              Color(white: 0.37).opacity(0.12).allowsHitTesting(false)
+            }
+          } else {
+            KeyWindowDim()
           }
-        } else {
-          KeyWindowDim()
         }
       }
       // For the parts that fade with the key state themselves (`keyWindowFade`): the dim and the stoplights.

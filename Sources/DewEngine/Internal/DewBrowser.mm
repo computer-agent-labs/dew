@@ -767,7 +767,100 @@ static BOOL SkipsKeySearch(NSView* view) {
   }
   return NO;
 }
+// Chromium's `_hasOpenMouseDown` (a drag started in this page keeps its events); nil when there's no such BOOL ivar.
+static NSNumber* RWHVHasOpenMouseDown(NSView* rwhv) {
+  Ivar iv = class_getInstanceVariable(rwhv.class, "_hasOpenMouseDown");
+  const char* type = iv ? ivar_getTypeEncoding(iv) : nullptr;
+  if (!type || (type[0] != 'c' && type[0] != 'B')) {
+    return nil;
+  }
+  return @(*(BOOL*)((uint8_t*)(__bridge void*)rwhv + ivar_getOffset(iv)));
+}
+
+// What Chromium's -shouldIgnoreMouseEvent: asks the window's content view, asked of what's over it: Dew's layers beside
+// the content view in the frame view marked `dew.layerOverContent` (the command layer, CommandLayer.swift, and the
+// toast layer, ToastLayerHost.swift), so never AppKit's title bar over a page's top. Asked of the content view, a page
+// under a layer would be what the pointer is over: a page under the command bar's backdrop would take the pointer's
+// moves. Nil when no layer takes the point (Chromium's own answer stands).
+static NSView* HitOverContentView(NSWindow* w, NSPoint pointInWindow) {
+  NSView* content = w.contentView;
+  NSView* frame = content.superview;
+  if (!frame) {
+    return nil;
+  }
+  NSArray<NSView*>* subviews = frame.subviews;
+  NSUInteger own = [subviews indexOfObjectIdenticalTo:content];
+  if (own == NSNotFound) {
+    return nil;
+  }
+  const NSPoint point = [frame convertPoint:pointInWindow fromView:nil];
+  for (NSUInteger i = subviews.count; i > own + 1; --i) {
+    NSView* layer = subviews[i - 1];
+    if (![layer.identifier isEqualToString:@"dew.layerOverContent"]) {
+      continue;
+    }
+    if (NSView* hit = [layer hitTest:point]) {
+      return hit;
+    }
+  }
+  return nil;
+}
+
+// Chromium 156's `enum class AcceptMouseEvents` (content/public/browser/render_widget_host_view_mac_delegate.h), what
+// -acceptsMouseEventsOption returns (an int underneath).
+enum : int {
+  kAcceptMouseEventsWhenInActiveWindow = 0,   // only when the window is active
+  kAcceptMouseEventsWhenInActiveApp = 1,      // when any window of the app is active
+  kAcceptMouseEventsAlways = 2,
+};
+
+// Chromium's walk in -shouldIgnoreMouseEvent: from `hit`: another page's view on the way (a drag of this page aside),
+// or not this page's view.
+static BOOL RWHVIgnoresHit(NSView* rwhv, NSView* hit, BOOL openMouseDown) {
+  BOOL hitSelf = NO;
+  for (NSView* v = hit; v; v = v.superview) {
+    if (v == rwhv) {
+      hitSelf = YES;
+    }
+    if ([v isKindOfClass:rwhv.class] && v != rwhv && !openMouseDown) {
+      return YES;
+    }
+  }
+  return !hitSelf && !openMouseDown;
+}
+
 static void InstallRWHVHooks(Class cls) {
+  SEL ignoreSel = NSSelectorFromString(@"shouldIgnoreMouseEvent:");
+  Hook(cls, ignoreSel, ^id(IMP orig) {
+    return ^BOOL(NSView* self, NSEvent* e) {
+      const BOOL ignore = ((BOOL (*)(id, SEL, id))orig)(self, ignoreSel, e);
+      NSWindow* w = self.window;
+      NSView* over = w ? HitOverContentView(w, e.locationInWindow) : nil;
+      NSNumber* openMouseDown = over ? RWHVHasOpenMouseDown(self) : nil;
+      if (!over || !openMouseDown) {
+        return ignore;
+      }
+      // Chromium's AcceptMouseEvents policy first, as it does before its walk: a move in a window or app it doesn't take
+      // them in stays dropped. Unknown: Chromium's answer stands.
+      if (e.type == NSEventTypeMouseMoved) {
+        SEL optionSel = NSSelectorFromString(@"acceptsMouseEventsOption");
+        if (![self respondsToSelector:optionSel]) {
+          return ignore;
+        }
+        const int option = ((int (*)(id, SEL))objc_msgSend)(self, optionSel);
+        if (option == kAcceptMouseEventsWhenInActiveWindow && !w.isMainWindow && !w.isKeyWindow) {
+          return YES;
+        }
+        if (option == kAcceptMouseEventsWhenInActiveApp && !NSApp.isActive) {
+          return YES;
+        }
+        if (option < kAcceptMouseEventsWhenInActiveWindow || option > kAcceptMouseEventsAlways) {
+          return ignore;
+        }
+      }
+      return RWHVIgnoresHit(self, over, openMouseDown.boolValue);
+    };
+  });
   for (NSString* name in @[ @"nextValidKeyView", @"previousValidKeyView" ]) {
     SEL keySel = NSSelectorFromString(name);
     Hook(cls, keySel, ^id(IMP orig) {
@@ -5035,7 +5128,10 @@ void DewNotePersonInput(NSEvent* event) {
   if (!content) {
     return;
   }
-  NSView* hit = [content hitTest:[content.superview convertPoint:event.locationInWindow fromView:nil]];
+  // A page in one of Dew's marked layers over the content view (HitOverContentView) is what the click reached, not the
+  // page under it; anywhere else the content view answers, as before (AppKit's title bar never takes the credit).
+  NSView* hit = HitOverContentView(event.window, event.locationInWindow)
+      ?: [content hitTest:[content.superview convertPoint:event.locationInWindow fromView:nil]];
   for (NSView* v = hit; v; v = v.superview) {
     if ([v isKindOfClass:DewHostView.class]) {
       [((DewHostView*)v).owner notePersonInput];

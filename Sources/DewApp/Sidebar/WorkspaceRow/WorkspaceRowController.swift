@@ -508,8 +508,9 @@ final class WorkspaceRowController {
       if swipeSession != nil || swipe.isActive { supersedeSwipe() }
       // A click needs the real page under it now (a swipe chain held the panes); one on the cover itself only shows it.
       if app.presentationHold != nil {
+        // From the frame view, as the click goes: the command and toast layers sit beside the content view there.
         let onCover = view?.window?.contentView.flatMap { content in
-          content.hitTest(content.convert(event.locationInWindow, from: nil)) is PresentationCoverView
+          (content.superview ?? content).hitTest(event.locationInWindow) is PresentationCoverView
         } ?? false
         app.releasePresentation(fade: false)
         if onCover { return true }

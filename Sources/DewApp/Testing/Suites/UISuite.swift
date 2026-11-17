@@ -1180,6 +1180,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: A page dropped into a closed folder is swallowed by a Core Animation move (UISidebarGulpTests.swift)
       addSidebarGulpTests(s)
 
+      // MARK: ⌘K, Lazy Search and the ⌘T card drawn in a layer beside the root (UICommandLayerTests.swift)
+      addCommandLayerTests(s)
+
       // MARK: macOS puts the one-time code bubble under the caret (UIAutofillAnchorTests.swift)
       addAutofillAnchorTests(s)
 

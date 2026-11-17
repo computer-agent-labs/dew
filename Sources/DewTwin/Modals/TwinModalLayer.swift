@@ -77,7 +77,11 @@ final class TwinModalLayer: NSView {
       recentPages = switcher
     }
     if miniWindowTabID == nil {
-      system.modalHostingView = self
+      // Where a key that opens the bar lays the bar out at once (`CommandSystem.modalHostingView`): this window's
+      // layer (`AppState.commandLayerView`; today's is `CommandLayer`'s, beside the root), or with
+      // `DEW_COMMAND_LAYER_IN_ROOT=1` the root's (`modalHostingViewInRoot`). The twin's is this view in either arm.
+      app.commandLayerView = self
+      system.modalHostingViewInRoot = self
       // DEW_TWIN_COUNTS=1: each command modal and who presented it, into twin-input.log.
       TwinInputLog.watchModals(system.env)
     }

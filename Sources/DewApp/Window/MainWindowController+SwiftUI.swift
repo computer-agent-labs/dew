@@ -26,6 +26,12 @@ extension MainWindowController {
     ToastLayer.install(above: root, app: app)
   }
 
+  /// The command modals' own layer with the inactive window's dim, beside the root in the window's frame view, under the
+  /// toasts' layer, made here, outside any SwiftUI update (`CommandLayer`); nil with `DEW_COMMAND_LAYER_IN_ROOT=1`.
+  static func makeCommandLayer(above root: NSView, app: AppState) -> NSView? {
+    CommandLayer.install(above: root, app: app)
+  }
+
   /// Runs `body` with the shell's animations off (a live resize follows the window's edge instead of a spring).
   func withoutShellAnimation(_ body: () -> Void) {
     var transaction = Transaction()
