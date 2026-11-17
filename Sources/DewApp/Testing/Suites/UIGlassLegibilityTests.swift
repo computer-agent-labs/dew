@@ -309,6 +309,10 @@ extension UISuites {
       ctx.log("glass: Apple's Liquid Glass (today's app)")
       #endif
 
+      // Enough workspaces that the open row is three lines deep over the page rows (one line of
+      // two workspaces lay over the hairline only).
+      let icons = ["🎮", "🦅", "☀️", "🔥", "🧑‍💻", "📖", "🆕", "😈", "🤖", "🌿", "🛠️", "🌈", "🎨", "💬"]
+      for (i, icon) in icons.enumerated() { _ = await d.e2eCreateWorkspace(title: "\(icon) Glass \(i)") }
       let titles = Self.glassInkTitles
       let urls = try titles.map { try ctx.fixture("/glass/ink.html", ["t": $0]) }
       let tree = try await ctx.workspace(d, "Ink", tree: titles.indices.map { ("p\($0)", []) }, urls: urls)
