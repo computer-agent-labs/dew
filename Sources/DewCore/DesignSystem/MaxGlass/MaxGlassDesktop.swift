@@ -254,8 +254,14 @@ public enum MaxGlassDesktop {
 
   /// Where window `window` (a window number; nil: none, the Space showing) is on `screen`.
   @MainActor public static func locate(_ screen: NSScreen, window: Int? = nil) -> Where {
+    locate(screen, window: window, in: managedDisplaySpaces())
+  }
+
+  /// `locate` in `displays` (`managedDisplaySpaces`, fetched once): several screens located for one WindowServer call
+  /// (`MaxGlassWallpaper.prewarmScreens`).
+  @MainActor static func locate(_ screen: NSScreen, window: Int? = nil, in displays: [[String: Any]]?) -> Where {
     let display = displayUUID(screen)
-    let entry = display.flatMap(displaySpaces)
+    let entry = display.flatMap { id in displays.flatMap { displaySpaces(id, in: $0) } }
     let current = (entry?["Current Space"] as? [String: Any])?["uuid"] as? String
     let own = window.flatMap { number in entry.flatMap { spaceOf(window: number, in: $0) } }
     let list = ((entry?["Spaces"] as? [[String: Any]]) ?? []).compactMap { $0["uuid"] as? String }
@@ -950,13 +956,17 @@ public enum MaxGlassDesktop {
   private typealias SpacesFn = @convention(c) (Int32) -> Unmanaged<CFArray>?
   private typealias WindowSpacesFn = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
 
-  /// `display`'s entry in SkyLight's list of Spaces (or the main display's, for a screen with no Spaces of its own).
-  private static func displaySpaces(_ display: String) -> [String: Any]? {
+  /// SkyLight's list of Spaces, every display's entry: one WindowServer call. nil when SkyLight is missing.
+  static func managedDisplaySpaces() -> [[String: Any]]? {
     let handle = UnsafeMutableRawPointer(bitPattern: -2)   // RTLD_DEFAULT
-    guard let c = dlsym(handle, "CGSMainConnectionID"), let s = dlsym(handle, "CGSCopyManagedDisplaySpaces"),
-          let displays = unsafeBitCast(s, to: SpacesFn.self)(unsafeBitCast(c, to: ConnectionFn.self)())?.takeRetainedValue()
-            as? [[String: Any]] else { return nil }
-    return displays.first { ($0["Display Identifier"] as? String) == display }
+    guard let c = dlsym(handle, "CGSMainConnectionID"), let s = dlsym(handle, "CGSCopyManagedDisplaySpaces") else { return nil }
+    return unsafeBitCast(s, to: SpacesFn.self)(unsafeBitCast(c, to: ConnectionFn.self)())?.takeRetainedValue()
+      as? [[String: Any]]
+  }
+
+  /// `display`'s entry in `displays` (`managedDisplaySpaces`; the main display's, for a screen with no Spaces of its own).
+  private static func displaySpaces(_ display: String, in displays: [[String: Any]]) -> [String: Any]? {
+    displays.first { ($0["Display Identifier"] as? String) == display }
       ?? displays.first { ($0["Display Identifier"] as? String) == "Main" }
   }
 }

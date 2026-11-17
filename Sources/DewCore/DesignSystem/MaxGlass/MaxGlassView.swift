@@ -140,7 +140,7 @@ private struct MaxGlassRepresentable: NSViewRepresentable {
 /// owner window): the filter chain is set again then, and only then (no per-frame cost). Apple's thin edge line on the
 /// small glass is drawn over the fill, by the surface (`MaxGlassRimOverlay`), not here.
 final class MaxGlassView: NSView {
-  /// SwiftUI hands the outline over on every update (each frame of a sidebar slide, for every tile): lay out again only
+  /// The outline may be handed over on every update (each frame of a sidebar slide, for every tile): lay out again only
   /// when the cut really changed, so a glass that just moves costs no layer work.
   var outline: MaxGlassOutline = .rect(radius: 0, continuous: false) {
     didSet { if !outline.sameCut(as: oldValue) { cutChanged = true; needsLayout = true } }
@@ -260,8 +260,8 @@ final class MaxGlassView: NSView {
     }
   }
 
-  /// Under another superview the layers above may flip otherwise: a free path's cut is laid out again
-  /// (`MaxGlassOutline.mask`).
+  /// Under another superview or in another window the layers above may flip otherwise (a host laid out before it went
+  /// in its window counted a shorter chain): a free path's cut is laid out again (`MaxGlassOutline.mask`).
   override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
     if case .path = outline { cutChanged = true; needsLayout = true }
@@ -269,6 +269,7 @@ final class MaxGlassView: NSView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    if case .path = outline { cutChanged = true; needsLayout = true }
     matchWindowOpacity()
     if let window {
       for name in MaxGlassKeyLook.windowNotifications + MaxGlassKeyLook.orderNotifications {
@@ -279,7 +280,7 @@ final class MaxGlassView: NSView {
   }
 
   /// Also when the window turns opaque or see-through while this glass shows (its screen's picture became readable or
-  /// not): SwiftUI updates the view then, after the window's opacity has changed.
+  /// not): its host calls it as the window's backing changes, after the window's opacity has changed.
   func matchWindowOpacity() {
     guard let window, MaxGlassRecipe.isSupported else { return }
     let aware = !window.isOpaque

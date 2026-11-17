@@ -14,30 +14,152 @@ final class MaxGlassMultiScreenTests: XCTestCase {
   // MARK: Other displays glazed ahead
 
   func testEachScreensShowingDesktopIsGlazedAheadOnlyWithTwoOrMore() {
-    let one = MaxGlassWallpaper.screenPlan(attached: [1], held: [])
+    let one = MaxGlassWallpaper.screenPlan(attached: [1], looks: [false], held: [])
     XCTAssertTrue(one.want.isEmpty, "one display: nothing to glaze ahead (no read, no cost)")
     XCTAssertTrue(one.release.isEmpty)
 
-    let two = MaxGlassWallpaper.screenPlan(attached: [1, 2], held: [])
+    let two = MaxGlassWallpaper.screenPlan(attached: [1, 2], looks: [false], held: [])
     XCTAssertEqual(two.want.map { $0.screen }, [1, 2], "one viewer per display")
-    XCTAssertEqual(two.want.map { $0.viewer }, [MaxGlassWallpaper.screenViewer(1), MaxGlassWallpaper.screenViewer(2)])
-    XCTAssertNotEqual(MaxGlassWallpaper.screenViewer(1), MaxGlassWallpaper.screenViewer(2))
+    XCTAssertEqual(two.want.map { $0.viewer },
+                   [MaxGlassWallpaper.screenViewer(1, dark: false), MaxGlassWallpaper.screenViewer(2, dark: false)])
+    XCTAssertNotEqual(MaxGlassWallpaper.screenViewer(1, dark: false), MaxGlassWallpaper.screenViewer(2, dark: false))
     XCTAssertTrue(two.release.isEmpty)
   }
 
   func testAScreenThatGoesLetsItsViewerGo() {
-    let held: Set<AnyHashable> = [MaxGlassWallpaper.screenViewer(1), MaxGlassWallpaper.screenViewer(2),
-                                  MaxGlassWallpaper.screenViewer(3)]
-    let swapped = MaxGlassWallpaper.screenPlan(attached: [1, 3, 4], held: held)
+    let held: Set<AnyHashable> = [MaxGlassWallpaper.screenViewer(1, dark: false), MaxGlassWallpaper.screenViewer(2, dark: false),
+                                  MaxGlassWallpaper.screenViewer(3, dark: false)]
+    let swapped = MaxGlassWallpaper.screenPlan(attached: [1, 3, 4], looks: [false], held: held)
     XCTAssertEqual(swapped.want.map { $0.screen }, [1, 3, 4])
-    XCTAssertEqual(swapped.release, [MaxGlassWallpaper.screenViewer(2)], "display 2 unplugged: its picture's viewer goes")
+    XCTAssertEqual(swapped.release, [MaxGlassWallpaper.screenViewer(2, dark: false)],
+                   "display 2 unplugged: its picture's viewer goes")
 
-    let down = MaxGlassWallpaper.screenPlan(attached: [1], held: held)
+    let down = MaxGlassWallpaper.screenPlan(attached: [1], looks: [false], held: held)
     XCTAssertTrue(down.want.isEmpty)
     XCTAssertEqual(Set(down.release), held, "down to one display: every one goes")
   }
 
-  /// Two displays at the cap (`cap(screens: 2)`, 12 a display): a window on each glazes its 12, and each display's
+  /// Windows in two looks (a Light and a Dark one, or an incognito window) each have their own viewer per
+  /// display, so neither moves the other's want; a look no window has any more lets its viewers go.
+  func testEachLookInUseHasItsOwnViewerPerDisplay() {
+    let both = MaxGlassWallpaper.screenPlan(attached: [1, 2], looks: [true, false], held: [])
+    XCTAssertEqual(both.want.map { "\($0.screen) \($0.dark)" }, ["1 false", "2 false", "1 true", "2 true"])
+    XCTAssertEqual(Set(both.want.map { $0.viewer }).count, 4, "one viewer per display and look")
+    XCTAssertNotEqual(MaxGlassWallpaper.screenViewer(1, dark: false), MaxGlassWallpaper.screenViewer(1, dark: true))
+
+    let darkGone = MaxGlassWallpaper.screenPlan(attached: [1, 2], looks: [false], held: Set(both.want.map { $0.viewer }))
+    XCTAssertEqual(darkGone.want.map { $0.viewer },
+                   [MaxGlassWallpaper.screenViewer(1, dark: false), MaxGlassWallpaper.screenViewer(2, dark: false)])
+    XCTAssertEqual(Set(darkGone.release),
+                   [MaxGlassWallpaper.screenViewer(1, dark: true), MaxGlassWallpaper.screenViewer(2, dark: true)],
+                   "the dark window left: the dark pictures glazed ahead go, the light ones stay")
+  }
+
+  /// A picture glazed ahead in one look wakes only the windows of that look on that desktop (either key look),
+  /// so two windows in different looks don't wake each other in turn.
+  func testAGlazeWakesOnlyWindowsOfItsLook() {
+    let base = MaxGlassWallpaper.Base(screen: 1, source: "file /a.heic fill", file: nil, size: CGSize(width: 1512, height: 982),
+                                      scale: 2, space: "sRGB")
+    let other = MaxGlassWallpaper.Base(screen: 2, source: "file /a.heic fill", file: nil, size: CGSize(width: 1512, height: 982),
+                                       scale: 2, space: "sRGB")
+    XCTAssertTrue(MaxGlassWallpaper.concerns(landed: base, landedDark: true, wanted: base, wantedDark: true))
+    XCTAssertFalse(MaxGlassWallpaper.concerns(landed: base, landedDark: true, wanted: base, wantedDark: false),
+                   "the dark pair glazed ahead for a dark window wakes no light window on that desktop")
+    XCTAssertFalse(MaxGlassWallpaper.concerns(landed: other, landedDark: true, wanted: base, wantedDark: true))
+    XCTAssertTrue(MaxGlassWallpaper.concerns(landed: nil, landedDark: nil, wanted: base, wantedDark: false), "no base: every window")
+    XCTAssertTrue(MaxGlassWallpaper.concerns(landed: base, wanted: base), "no look named: any look, as before")
+  }
+
+  /// A window whose own desktop falls back to live glass (a shuffle or sun-following desktop) still has the other
+  /// displays' pictures glazed ahead once it's on screen; only its first show and the measurement switch hold it.
+  func testOtherDisplaysAreGlazedAheadEvenWhenItsOwnDesktopFallsBack() {
+    XCTAssertTrue(MaxGlassWallpaper.glazesScreensAhead(firstShow: false, ownDrawable: false, noPrewarm: false),
+                  "its own display unreadable, the display it may be dragged to readable: glazed ahead")
+    XCTAssertTrue(MaxGlassWallpaper.glazesScreensAhead(firstShow: false, ownDrawable: true, noPrewarm: false))
+    XCTAssertFalse(MaxGlassWallpaper.glazesScreensAhead(firstShow: true, ownDrawable: false, noPrewarm: false),
+                   "not queued ahead of its own first picture")
+    XCTAssertFalse(MaxGlassWallpaper.glazesScreensAhead(firstShow: false, ownDrawable: true, noPrewarm: true))
+  }
+
+  /// Display A shows a static picture, B a time-of-day one: B's next image is when the screens are read again
+  /// (the glaze-ahead timer) and when a window lying across both draws again (its own timer, with its spans' desktops).
+  func testATimeOfDayDesktopOnAnotherDisplayDecidesWhenToReadAgain() {
+    let picture = URL(fileURLWithPath: "/Users/me/Pictures/static.jpg")
+    let timed = URL(fileURLWithPath: "/System/Library/Desktop Pictures/Sonoma.heic")
+    let info = MaxGlassDesktop.Dynamic(times: [0.25, 0.75], timeImages: [2, 7])
+    let dynamic: (URL) -> MaxGlassDesktop.Dynamic? = { $0 == timed ? info : nil }
+    let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date(timeIntervalSince1970: 1_794_800_000))!
+    let a = MaxGlassDesktop.Source.file(picture)
+    let b = MaxGlassDesktop.Source.image(timed, index: 2, look: "from 06:00")
+    XCTAssertNil(MaxGlassWallpaper.earliestChange([a], after: noon, dynamic: dynamic), "A alone never changes by itself")
+    let due = MaxGlassWallpaper.earliestChange([a, b], after: noon, dynamic: dynamic)
+    XCTAssertEqual(due, MaxGlassDesktop.nextChange(b, after: noon, dynamic: dynamic), "B's next image, though A is the window's own")
+    XCTAssertEqual(due.map { Calendar.current.component(.hour, from: $0) }, 18)
+    XCTAssertNil(MaxGlassWallpaper.earliestChange([], after: noon, dynamic: dynamic))
+  }
+
+  /// A span's picture of the same desktop stays up while another look is made (an appearance change not cached
+  /// yet), as the window's own layer keeps it; a changed desktop shows the stand-in instead.
+  @MainActor func testASpanKeepsItsPictureWhileAnotherLookOfTheSameDesktopIsMade() {
+    let same = MaxGlassWallpaper.DesktopChange(inLayer: "file /b.heic fill", wanted: "file /b.heic fill", sameScreen: true,
+                                               firstShow: false, visible: true)
+    XCTAssertEqual(same.meanwhile, .old, "Light to Dark on a straddled display: the old picture until the new one lands")
+    let changed = MaxGlassWallpaper.DesktopChange(inLayer: "file /b.heic fill", wanted: "file /c.heic fill", sameScreen: true,
+                                                  firstShow: false, visible: true)
+    XCTAssertEqual(changed.meanwhile, .standIn, "another desktop: never the old picture")
+    let none = MaxGlassWallpaper.DesktopChange(inLayer: nil, wanted: "file /b.heic fill", sameScreen: true, firstShow: false,
+                                               visible: true)
+    XCTAssertEqual(none.meanwhile, .standIn, "a span that showed a fill: the stand-in")
+  }
+
+  // MARK: Span pictures' lifetime
+
+  /// The view and its `deinit` name a span's viewer the same way: one per window and display.
+  func testASpanViewerIsOnePerWindowAndDisplay() {
+    let one = NSObject(), two = NSObject()
+    XCTAssertEqual(MaxGlassWallpaper.spanViewer(ObjectIdentifier(one), 2), MaxGlassWallpaper.spanViewer(ObjectIdentifier(one), 2))
+    XCTAssertNotEqual(MaxGlassWallpaper.spanViewer(ObjectIdentifier(one), 2), MaxGlassWallpaper.spanViewer(ObjectIdentifier(one), 3))
+    XCTAssertNotEqual(MaxGlassWallpaper.spanViewer(ObjectIdentifier(one), 2), MaxGlassWallpaper.spanViewer(ObjectIdentifier(two), 2))
+  }
+
+  /// A window that leaves a display (or its window, or the desktop-picture backdrop) takes that display's layer off and
+  /// lets its picture go: no longer pinned in the book, so it can be evicted.
+  @MainActor func testDroppedSpansLeaveTheViewAndReleaseTheirPictures() {
+    struct Span { let id: UInt32; let layer: CALayer }
+    let owner = NSObject(), id = ObjectIdentifier(owner)
+    let host = CALayer()
+    let spans = [Span(id: 2, layer: CALayer()), Span(id: 3, layer: CALayer())]
+    for span in spans { host.addSublayer(span.layer) }
+    var b = MaxGlassPictureBook<String, Int>(cap: 16, sibling: { $0.hasSuffix("'") ? String($0.dropLast()) : $0 + "'" },
+                                             family: { AnyHashable($0.replacingOccurrences(of: "'", with: "")) })
+    for span in spans {
+      let key = "screen \(span.id) showing"
+      b.want(key, by: MaxGlassWallpaper.spanViewer(id, span.id))
+      for look in [key, key + "'"] where b.begin(look) { XCTAssertTrue(b.land(look, 0)) }
+    }
+    XCTAssertTrue(b.kept.isSuperset(of: ["screen 2 showing", "screen 3 showing"]), "spans' pictures are on screen: pinned")
+
+    var released: [AnyHashable] = []
+    let left = MaxGlassWallpaper.dropSpans(spans, keeping: [3], owner: id, id: { $0.id }, layer: { $0.layer }) {
+      released.append($0); b.unwant($0)
+    }
+    XCTAssertEqual(left.map { $0.id }, [3], "moved off display 2")
+    XCTAssertNil(spans[0].layer.superlayer, "display 2's layer is taken off")
+    XCTAssertTrue(spans[1].layer.superlayer === host)
+    XCTAssertEqual(released, [MaxGlassWallpaper.spanViewer(id, 2)])
+    XCTAssertFalse(b.kept.contains("screen 2 showing"), "display 2's picture isn't pinned any more")
+    XCTAssertTrue(b.kept.contains("screen 3 showing"))
+
+    let gone = MaxGlassWallpaper.dropSpans(left, keeping: [], owner: id, id: { $0.id }, layer: { $0.layer }) {
+      released.append($0); b.unwant($0)
+    }
+    XCTAssertTrue(gone.isEmpty, "out of its window: every span goes")
+    XCTAssertNil(spans[1].layer.superlayer)
+    XCTAssertEqual(released.last, MaxGlassWallpaper.spanViewer(id, 3))
+    XCTAssertTrue(b.kept.isEmpty, "nothing pinned for the window's spans")
+  }
+
+  /// Two displays at the cap (`cap(screens: 2)`, 12 a display), windows in one look: a window on each glazes its 12, and each display's
   /// showing desktop glazed ahead is the desktop its window already shows (no new picture). With a window on one display
   /// only, the other's pair fits that display's unused room. Nothing a window shows or glazed ahead is evicted.
   func testGlazingOtherScreensAheadFitsTheCap() {
@@ -65,6 +187,47 @@ final class MaxGlassMultiScreenTests: XCTestCase {
     for screen in ["A", "B"] {
       for picture in ["showing", "space 1", "space 2", "space 3", "look", "next"] {
         XCTAssertTrue(b.contains("\(screen) \(picture)") && b.contains("\(screen) \(picture)'"), "\(screen) \(picture) kept")
+      }
+    }
+  }
+
+  /// Two windows in different looks on two displays (A light, B dark), each with its 12, and each display's
+  /// showing desktop glazed ahead in both looks: A dark and B light are new pairs, A light and B dark are the windows'
+  /// own. All 28 fit `cap(screens: 2, looks: 2)`; the one-look cap (24) would evict 4 and glaze them again.
+  func testGlazingOtherScreensAheadInTwoLooksFitsTheCap() {
+    let cap = MaxGlassWallpaper.cap(screens: 2, looks: 2)
+    XCTAssertEqual(cap, 28)
+    XCTAssertEqual(MaxGlassWallpaper.cap(screens: 2, looks: 1), 24)
+    XCTAssertEqual(MaxGlassWallpaper.cap(screens: 1, looks: 2), 16, "one display: nothing glazed ahead, the floor")
+    var b = MaxGlassPictureBook<String, Int>(cap: cap, sibling: { $0.hasSuffix("'") ? String($0.dropLast()) : $0 + "'" },
+                                             family: { AnyHashable($0.replacingOccurrences(of: "'", with: "")) })
+    func glaze(_ key: String, by viewer: AnyHashable, ahead: Bool) {
+      b.want(key, by: viewer, ahead: ahead)
+      for look in [key, key + "'"] where b.begin(look) { XCTAssertTrue(b.land(look, 0), look) }
+    }
+    func window(on screen: String, dark: Bool) {
+      let look = dark ? "dark" : "light"
+      glaze("\(screen) showing \(look)", by: "window \(screen)", ahead: false)
+      for other in ["space 1", "space 2", "space 3", "look", "next"] {
+        glaze("\(screen) \(other) \(look)", by: "window \(screen) \(other)", ahead: true)
+      }
+    }
+    window(on: "A", dark: false)
+    window(on: "B", dark: true)
+    let plan = MaxGlassWallpaper.screenPlan(attached: [1, 2], looks: [false, true], held: [])
+    for want in plan.want {
+      glaze("\(want.screen == 1 ? "A" : "B") showing \(want.dark ? "dark" : "light")", by: want.viewer, ahead: true)
+    }
+    XCTAssertEqual(b.count, cap, "12 a window and 2 new pairs glazed ahead")
+    for screen in ["A", "B"] {
+      for look in ["light", "dark"] {
+        XCTAssertTrue(b.contains("\(screen) showing \(look)") && b.contains("\(screen) showing \(look)'"),
+                      "\(screen) \(look) glazed ahead and kept")
+      }
+    }
+    for (screen, look) in [("A", "light"), ("B", "dark")] {
+      for picture in ["space 1", "space 2", "space 3", "look", "next"] {
+        XCTAssertTrue(b.contains("\(screen) \(picture) \(look)"), "\(screen) \(picture) kept")
       }
     }
   }

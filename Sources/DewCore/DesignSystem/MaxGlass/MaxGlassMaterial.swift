@@ -100,9 +100,15 @@ public final class MaxGlassMaterialView: NSView {
   public override var isFlipped: Bool { true }
   public override func hitTest(_ point: NSPoint) -> NSView? { passesClicks ? nil : super.hitTest(point) }
 
-  /// Under another superview the layers above may flip otherwise: a free path's cut is laid out again.
+  /// Under another superview or in another window the layers above may flip otherwise: a free path's cut is laid out
+  /// again.
   public override func viewDidMoveToSuperview() {
     super.viewDidMoveToSuperview()
+    if case .path = outline { needsLayout = true }
+  }
+
+  public override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
     if case .path = outline { needsLayout = true }
   }
 
