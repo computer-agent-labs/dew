@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import DewEngine
 
 /// `dew://extensions` is Chromium's extension management page under Dew's name (`EnginePages`): typed as `dew://`,
 /// `chrome://` or SigmaOS's `sigma://`, the page is Chromium's and the page keeps (and the top bar shows) `dew://`.
@@ -70,6 +71,549 @@ extension UISuites {
                  "none of them shows it")
       ctx.expect(tab.url == own, "the page itself keeps its address", "\(tab.url?.absoluteString ?? "nil")")
       ctx.expect(b.state.url == own, "and shows its own page", "\(b.state.url?.absoluteString ?? "nil")")
+    }
+
+    // Chromium pages that abort the browser process (`DewBlockedPages.h`) fail like a page that doesn't exist: Chromium's
+    // URL blocklist turns them away, its error page is a history entry at their address with Dew's "can't open this
+    // page" card over it, and the page before it unloads. Every spelling Chromium reads as one, every way to one: typed,
+    // sent, a new or restored page, a page's own navigation or window, an extension's tab, incognito, a mini-window.
+    // lens-overlay (which aborts Dew before any blocklist is asked) opens as Dew's stand-in, and keeps the address it was
+    // given. Dew still runs.
+    s.test("dew pages: Chromium pages that quit Dew fail like a page that doesn't exist, with Dew's card, in history",
+           timeout: 240, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let f = try ctx.unwrap(ctx.fixtures, "fixtures")
+      let tree = try await ctx.workspace(d, "Blocked Chromium pages", tree: [("page", [])])
+      let id = tree["page"]
+      try await ctx.clickRow(d, w, id)
+      let b = try await ctx.readyBrowser(d, w, id)
+      let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "page tab")
+      let code = Int(DewBlockedPageNetError)
+      let before = Set(app.library.workspaces.flatMap(\.tabs).map(\.id))
+      ctx.onCleanup { for t in app.library.workspaces.flatMap(\.tabs) where !before.contains(t.id) { app.actions.removeTab(t, canUndo: false) } }
+      @MainActor func newTabs() -> [BrowserTab] { app.library.workspaces.flatMap(\.tabs).filter { !before.contains($0.id) } }
+
+      // Failed at chrome://<host> (any path or query), or at `shown` itself when it opened Dew's stand-in: Dew's card on
+      // the page, Chromium's error page in the engine.
+      @MainActor func fails(_ what: String, _ h: any BrowserHandle, _ t: BrowserTab, host: String, shown: URL? = nil) async throws {
+        try await ctx.waitUntil("\(what): Dew's card for \(shown?.absoluteString ?? "chrome://" + host)", timeout: 8) {
+          h.state.lastError?.code == code && !h.state.isLoading && t.liveState.loadState.error?.code == code
+            && (shown.map { h.state.lastError?.failedURL == $0 } ?? (h.state.lastError?.failedURL?.host == host))
+        }
+        let failed = h.state.lastError?.failedURL
+        if let shown {
+          ctx.expect(h.state.url == shown, "\(what): the engine reports the address it was given", "\(h.state.url?.absoluteString ?? "nil")")
+          ctx.expect(!(h.state.title ?? "").contains("dew-blocked"), "\(what): and titles it so", h.state.title ?? "nil")
+        } else {
+          ctx.expect(failed?.scheme == "chrome", "\(what): the address is chrome://\(host)", "\(failed?.absoluteString ?? "nil")")
+          ctx.expect(h.state.url?.host == host, "\(what): the engine is at it", "\(h.state.url?.absoluteString ?? "nil")")
+        }
+        let doc = try await ctx.js(h, "location.href")
+        ctx.expect(doc == .string("chrome-error://chromewebdata/"), "\(what): Chromium's error page, not the page", "\(doc)")
+      }
+      @MainActor func showsPage(_ what: String, _ url: URL) async throws {
+        try await ctx.waitUntil("\(what): \(url.absoluteString)", timeout: 8) {
+          b.state.url == url && b.state.lastError == nil && tab.liveState.loadState.error == nil && !b.state.isLoading
+        }
+        let doc = try await ctx.js(b, "location.href")
+        ctx.expect(doc == .string(url.absoluteString), "\(what): the page itself, live", "\(doc)")
+      }
+
+      // A history entry like any failed load: the page before it unloads (its sound and timers stop, no back-forward
+      // cache), Back is that page again, Forward and Reload the error again.
+      let a = try ctx.fixture("/tab", ["n": "a"])
+      app.runtime.navigate(tab, to: a)
+      try await showsPage("a web page", a)
+      await f.clearReport("blocked.alive")
+      await f.clearReport("blocked.hide")
+      _ = try await ctx.js(b, """
+        (() => {
+          let n = 0;
+          setInterval(() => fetch('/__report?key=blocked.alive', {method: 'POST', body: String(++n)}).catch(() => {}), 100);
+          addEventListener('pagehide', e => navigator.sendBeacon('/__report?key=blocked.hide', 'persisted=' + e.persisted));
+          const c = new AudioContext(), o = c.createOscillator(), g = c.createGain();
+          g.gain.value = 0.02; o.connect(g); g.connect(c.destination); o.start();
+          return true;
+        })()
+        """, userGesture: true)
+      try await ctx.waitUntil("the page plays a sound", timeout: 5) { b.state.isAudible }
+      let history = try ctx.unwrap(URL(string: "chrome://history-sync-optin"), "history-sync-optin")
+      app.runtime.navigate(tab, to: history)
+      try await fails("typed over a page", b, tab, host: "history-sync-optin")
+      ctx.expect(app.runtime.canGoBack(tab), "Back is on: the page before it is in history")
+      try await ctx.waitUntil("the page before it is silent", timeout: 5) { !b.state.isAudible }
+      let hidden = await f.report("blocked.hide")
+      ctx.expect(hidden == .string("persisted=false"), "the page before it unloaded, not kept in the back-forward cache", "\(hidden)")
+      let ticks = await f.report("blocked.alive")
+      await ctx.sleep(1)
+      let later = await f.report("blocked.alive")
+      ctx.expect(ticks == later && ticks != .null, "its timers stopped", "\(ticks) then \(later)")
+      app.runtime.goBack(tab)
+      try await showsPage("Back", a)
+      ctx.expect(b.state.canGoForward, "Forward is on")
+      app.runtime.goForward(tab)
+      try await fails("Forward", b, tab, host: "history-sync-optin")
+      app.runtime.reload(tab)
+      await ctx.sleep(1)
+      try await fails("Reload", b, tab, host: "history-sync-optin")
+      await ctx.sleep(0.5)  // the card's spring-in
+      ctx.capture(w, "blocked page card typed")
+
+      // Typed (as the command bar's Go to reads it) or sent as it is (`dew open`, Dew Agent, sync): every page, in the
+      // spellings Chromium reads as it. lens-overlay opens as chrome://lens-overlay.
+      @MainActor func host(_ page: String) -> String { URL(string: page)?.host ?? "" }
+      var spellings: [(address: String, host: String, typed: Bool)] = []
+      for (i, page) in DewBlockedEnginePageAddresses().enumerated() {
+        spellings.append(([page, page.uppercased() + "/?from=e2e", page + "/#f"][i % 3], host(page), i % 2 == 0))
+      }
+      spellings += [("chrome:sync-confirmation", "sync-confirmation", true), ("about:signout-confirmation", "signout-confirmation", true),
+                    ("view-source:chrome://profile-customization", "profile-customization", true),
+                    ("chrome://%68istory-sync-optin", "history-sync-optin", false), ("chrome-untrusted:lens-overlay", "lens-overlay", false),
+                    ("CHROME-UNTRUSTED://Lens-Overlay/x?y", "lens-overlay", false),
+                    ("view-source:chrome-untrusted://lens-overlay", "lens-overlay", false)]
+      for s in spellings {
+        let url = try ctx.unwrap(s.typed ? SearchNavigation.url(for: s.address, engine: .google, forceSearch: false) : URL(string: s.address),
+                                 "address for \(s.address)")
+        app.runtime.navigate(tab, to: url)
+        try await fails(s.typed ? "typed \(s.address)" : "sent \(s.address)", b, tab, host: s.host,
+                        shown: s.host == "lens-overlay" ? url : nil)
+      }
+
+      // A new page on one (`dew open` into a new page, sync), and a page whose browser is made when it's shown (a restored
+      // page): no page before it.
+      for page in ["chrome://sync-confirmation", "chrome-untrusted://lens-overlay"] {
+        let newID = await d.e2eCreateTab(url: try ctx.unwrap(URL(string: page), page), workspaceID: tree.ws, parentID: nil, select: true)
+        let newTab = try ctx.unwrap(UUID(uuidString: newID).flatMap { app.library.tab(withID: $0) }, "new page")
+        try await ctx.waitUntil("its browser", timeout: 10) { d.e2eBrowser(tabID: newID) != nil }
+        let nb = try ctx.unwrap(d.e2eBrowser(tabID: newID), "new page's browser")
+        try await fails("a new page on \(page)", nb, newTab, host: host(page), shown: page.hasPrefix("chrome-untrusted:") ? URL(string: page) : nil)
+        ctx.expect(!app.runtime.canGoBack(newTab), "\(page) as a new page: no Back")
+        if page == "chrome://sync-confirmation" {
+          await ctx.sleep(0.5)
+          ctx.capture(w, "blocked page card new page")
+        }
+      }
+      let workspace = try ctx.unwrap(app.library.workspaces.first { $0.id.uuidString == tree.ws }, "workspace")
+      let restored = try ctx.unwrap(app.actions.createTab(in: workspace, url: try ctx.unwrap(URL(string: "chrome://profile-customization"), "p"),
+                                                          switchToTab: true), "restored page")
+      app.runtime.ensureBrowser(for: restored)
+      try await ctx.waitUntil("the restored page's browser", timeout: 10) { d.e2eBrowser(tabID: restored.id.uuidString) != nil }
+      try await fails("a restored page", try ctx.unwrap(d.e2eBrowser(tabID: restored.id.uuidString), "restored browser"), restored,
+                      host: "profile-customization")
+      await d.e2eSelectTab(id: id)
+
+      // A Chromium page's own navigation and window (chrome://extensions, the one Chromium page a person opens): an error
+      // entry like any, and a new page holding the error.
+      let extensions = try ctx.unwrap(URL(string: "chrome://extensions"), "extensions")
+      app.runtime.navigate(tab, to: extensions)
+      _ = try await ctx.waitForJS(b, "location.href.startsWith('chrome://extensions') && document.readyState === 'complete'", timeout: 10)
+      _ = try await ctx.js(b, "location.href = 'chrome://signin-dice-web-intercept.top-chrome', 1", userGesture: true)
+      try await fails("chrome://extensions' own navigation", b, tab, host: "signin-dice-web-intercept.top-chrome")
+      app.runtime.goBack(tab)
+      try await ctx.waitUntil("Back: chrome://extensions", timeout: 8) {
+        b.state.url?.host == "extensions" && b.state.lastError == nil && !b.state.isLoading
+      }
+      let opened = Set(newTabs().map(\.id))
+      _ = try await ctx.js(b, "window.open('chrome://unexportable-keys-internals'), 1", userGesture: true)
+      try await ctx.waitUntil("chrome://extensions' window: a new page", timeout: 8) { newTabs().contains { !opened.contains($0.id) } }
+      let popup = try ctx.unwrap(newTabs().first { !opened.contains($0.id) }, "window page")
+      try await fails("chrome://extensions' window", try ctx.unwrap(d.e2eBrowser(tabID: popup.id.uuidString), "window browser"), popup,
+                      host: "unexportable-keys-internals")
+      await d.e2eSelectTab(id: id)
+
+      // An extension's chrome.tabs.create: Chrome makes the tab itself, Dew adopts it as a page.
+      _ = try await ctx.probeExtension()
+      let c = try ctx.fixture("/tab", ["n": "extension"])
+      app.runtime.navigate(tab, to: c)
+      try await showsPage("the extension's page", c)
+      _ = try await ctx.waitForJS(b, "document.documentElement.getAttribute('data-dewprobe') === 'cs-ran'", timeout: 15)
+      let beforeExtension = Set(newTabs().map(\.id))
+      _ = try await ctx.js(b, "(window.postMessage({type: 'dewprobe-request', what: 'open-tab', url: 'chrome://bluetooth-internals'}, '*'), true)")
+      try await ctx.waitUntil("the extension's tab: a new page", timeout: 15) { newTabs().contains { !beforeExtension.contains($0.id) } }
+      let extensionTab = try ctx.unwrap(newTabs().first { !beforeExtension.contains($0.id) }, "extension tab")
+      try await ctx.waitUntil("its browser", timeout: 10) { d.e2eBrowser(tabID: extensionTab.id.uuidString) != nil }
+      try await fails("an extension's tabs.create", try ctx.unwrap(d.e2eBrowser(tabID: extensionTab.id.uuidString), "extension tab browser"),
+                      extensionTab, host: "bluetooth-internals")
+      await d.e2eSelectTab(id: id)
+
+      // Incognito: its profile has the blocklist too.
+      let from = try ctx.unwrap(app.currentWorkspace, "current workspace")
+      let incognito = app.actions.createPrivateWorkspace()
+      let privateTab = try ctx.unwrap(app.actions.createTab(in: incognito, url: history, switchToTab: true), "incognito page")
+      app.runtime.ensureBrowser(for: privateTab)
+      try await ctx.waitUntil("the incognito page's browser", timeout: 10) { d.e2eBrowser(tabID: privateTab.id.uuidString) != nil }
+      try await fails("incognito", try ctx.unwrap(d.e2eBrowser(tabID: privateTab.id.uuidString), "incognito browser"), privateTab,
+                      host: "history-sync-optin")
+      app.actions.goToWorkspace(from)
+      app.actions.removeTab(privateTab, canUndo: false)
+
+      // A mini-window draws Dew's card too, not Chromium's "Your organization doesn't allow you to view this site".
+      guard !OpenInWorkspaceUseCase.externalLinkPlan(for: try ctx.fixture("/tab"), in: app.library).closePopOut else {
+        ctx.expect(false, "a mini-window to try: this profile opens links from other apps in the main window")
+        return
+      }
+      let (_, miniTab, mini) = try await ctx.externalMiniWindow(d, "/tab", makeKey: false)  // drawn whether key or not
+      let mb = try ctx.unwrap(d.e2eBrowser(tabID: miniTab.id.uuidString), "mini-window browser")
+      try await ctx.waitUntil("the mini-window's page loaded", timeout: 10) { !mb.state.isLoading && mb.state.lastError == nil }
+      await ctx.sleep(0.5)
+      // Dew's card in the mini-window's page: its emoji and accent button colour the middle of the page, where Chromium's
+      // grey error page (and the pale page before it) has nothing colourful. Counted on the window's own capture.
+      @MainActor func colourfulPoints(_ image: CGImage?) -> Int {
+        guard let image else { return -1 }
+        let scale = CGFloat(image.width) / mini.frame.width
+        var count = 0
+        for x in stride(from: mini.frame.width * 0.3, to: mini.frame.width * 0.7, by: 3) {
+          for y in stride(from: mini.frame.height * 0.3, to: mini.frame.height * 0.85, by: 3) {
+            guard let p = E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x, y: y), scale: scale) else { continue }
+            if max(p.r, p.g, p.b) - min(p.r, p.g, p.b) > 90 { count += 1 }
+          }
+        }
+        return count
+      }
+      let pageBefore = colourfulPoints(E2ECapture.windowImage(mini))
+      app.runtime.navigate(miniTab, to: try ctx.unwrap(URL(string: "chrome://managed-user-profile-notice"), "managed-user-profile-notice"))
+      try await fails("in a mini-window", mb, miniTab, host: "managed-user-profile-notice")
+      ctx.expect(ErrorPageContent.showsInMiniWindow(code: code), "the mini-window draws Dew's card for it")
+      await ctx.sleep(1)  // the card's spring-in
+      let withCard = colourfulPoints(ctx.capture(mini, "blocked page card mini-window"))
+      ctx.log("mini-window: \(pageBefore) colourful points on the page before, \(withCard) with the card")
+      ctx.expect(pageBefore >= 0 && pageBefore < 5 && withCard >= 20, "Dew's card shows in the mini-window",
+                 "\(pageBefore) before, \(withCard) with the card")
+
+      // Dew still loads pages.
+      let after = try ctx.fixture("/tab", ["n": "after"])
+      app.runtime.navigate(tab, to: after)
+      try await showsPage("a web page again", after)
+    }
+
+    // Every Chromium page fails like a page that doesn't exist (`DewBlockedPages.h`): Chromium's URL blocklist is
+    // `chrome://*` and `chrome-untrusted://*`, its allow-list extensions, print preview and Chromium's notices. A page
+    // that works in Chrome, one that's blank or refused in Dew, a made-up one: Dew's card, a history entry. What opens
+    // Dew's stand-in (print preview's page as a page, chrome-untrusted://, devtools://, Chromium's commands) fails the
+    // same way and keeps the address it was given.
+    s.test("dew pages: every Chromium page but extensions, print preview and the notices fails with Dew's card, commands too",
+           timeout: 240, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let tree = try await ctx.workspace(d, "Every Chromium page", tree: [("page", [])])
+      let id = tree["page"]
+      try await ctx.clickRow(d, w, id)
+      let b = try await ctx.readyBrowser(d, w, id)
+      let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "page tab")
+      let code = Int(DewBlockedPageNetError)
+      ctx.expectEqual(DewEngineURLBlocklist(), ["chrome://*", "chrome-untrusted://*"], "the blocklist is every Chromium page")
+
+      @MainActor func typed(_ address: String) throws -> URL {
+        try ctx.unwrap(SearchNavigation.url(for: address, engine: .google, forceSearch: false), "address for \(address)")
+      }
+      @MainActor func fails(_ what: String, _ url: URL, host: String? = nil) async throws {
+        try await ctx.waitUntil("\(what): Dew's card", timeout: 8) {
+          b.state.lastError?.code == code && !b.state.isLoading && tab.liveState.loadState.error?.code == code
+            && (host.map { b.state.lastError?.failedURL?.host == $0 } ?? (b.state.lastError?.failedURL == url))
+        }
+        if host == nil {
+          ctx.expect(b.state.url == url, "\(what): the page keeps the address it was given", "\(b.state.url?.absoluteString ?? "nil")")
+          ctx.expect(tab.url == url, "\(what): and the top bar shows it", "\(tab.url?.absoluteString ?? "nil")")
+          ctx.expect(!(b.state.title ?? "").contains("dew-blocked"), "\(what): titled with it", b.state.title ?? "nil")
+        }
+        ctx.expect(!b.state.isCrashed, "\(what): the page didn't crash")
+        let doc = try await ctx.js(b, "location.href")
+        ctx.expect(doc == .string("chrome-error://chromewebdata/"), "\(what): Chromium's error page, not the page", "\(doc)")
+      }
+      @MainActor func opens(_ what: String, _ url: URL, host: String) async throws {
+        let page = try await ctx.waitForJS(b, "location.protocol === 'chrome:' && location.host === '\(host)' && document.readyState === 'complete'", timeout: 10)
+        ctx.expect(page == .bool(true), "\(what): Chromium's page", "\(page)")
+        ctx.expect(b.state.lastError == nil && tab.liveState.loadState.error == nil, "\(what): no error",
+                   "\(b.state.lastError.map { "\($0.code)" } ?? "none")")
+      }
+
+      // Pages that work in Chrome, pages that were blank or refused in Dew, CEF 156's newest, one that doesn't exist.
+      for address in ["chrome://settings", "chrome://settings/passwords", "chrome://version", "chrome://flags", "chrome://history",
+                      "chrome://downloads", "chrome://password-manager", "chrome://gpu", "chrome://net-internals", "chrome://terms",
+                      "chrome://new-tab-page", "chrome://newtab", "chrome://webui-gallery", "chrome://critical-actions-internals",
+                      "chrome://dew-e2e-no-such-page", "chrome:settings", "about:version"] {
+        let url = try typed(address)
+        app.runtime.navigate(tab, to: url)
+        let host = address.hasPrefix("about:") ? String(address.dropFirst(6)) : (address.hasPrefix("chrome:settings") ? "settings" : URL(string: address)?.host ?? "")
+        try await fails("typed \(address)", url, host: host == "newtab" ? "new-tab-page" : host)  // Chromium's own rewrite
+      }
+
+      // The pages Dew keeps: extension management (dew://extensions), Chromium's open-source notices.
+      for (address, host) in [("chrome://extensions/shortcuts", "extensions"), ("chrome://credits", "credits"), ("chrome://license", "license")] {
+        let url = try typed(address)
+        app.runtime.navigate(tab, to: url)
+        try await opens("typed \(address)", url, host: host)
+      }
+
+      // Print preview's pages opened as a page, and DevTools' front end: Dew's stand-in.
+      for address in ["chrome://print", "chrome-untrusted://print", "devtools://devtools/bundled/devtools_app.html"] {
+        let url = try typed(address)
+        app.runtime.navigate(tab, to: url)
+        try await fails("typed \(address)", url)
+        if address.hasPrefix("devtools:") {
+          await ctx.sleep(0.5)  // the card's spring-in
+          ctx.capture(w, "blocked page card devtools")
+        }
+      }
+
+      // Chromium's commands, from a web page: Dew's card and a history entry, where Chromium alone would refuse them
+      // silently and leave the command's address over the page before. Those that crash or hang only the page's renderer
+      // or say memory is low; the browser's own are last, in their own test.
+      let start = try ctx.fixture("/tab", ["n": "commands"])
+      for address in ["chrome://kill", "chrome://crash", "chrome://hang", "chrome://shorthang", "chrome://crash/rust", "chrome://gpucrash",
+                      "chrome://memory-pressure-moderate", "CHROME://KILL/?x=1", "about:crash", "view-source:chrome://kill",
+                      "about://kill", "about:/crash", "view-source:about://kill"] {
+        app.runtime.navigate(tab, to: start)
+        try await ctx.waitUntil("the web page before \(address)", timeout: 8) { b.state.url == start && !b.state.isLoading && b.state.lastError == nil }
+        let url = try typed(address)
+        app.runtime.navigate(tab, to: url)
+        try await fails("typed \(address)", url)
+        ctx.expect(app.runtime.canGoBack(tab), "typed \(address): Back is on")
+        if address == "chrome://kill" {
+          await ctx.sleep(0.5)
+          ctx.capture(w, "blocked page card command")
+          app.runtime.goBack(tab)
+          try await ctx.waitUntil("Back: the web page", timeout: 8) { b.state.url == start && b.state.lastError == nil && !b.state.isLoading }
+          app.runtime.goForward(tab)
+          try await fails("Forward to chrome://kill", url)
+        }
+      }
+      let after = try ctx.fixture("/tab", ["n": "after"])
+      app.runtime.navigate(tab, to: after)
+      try await ctx.waitUntil("a web page again", timeout: 8) { b.state.url == after && b.state.lastError == nil && !b.state.isLoading }
+    }
+
+    // An extension's chrome.tabs.create: Chrome makes the tab, Dew adopts it. A blocked page gets the card with no API
+    // error (password managers link to chrome://settings/passwords); print preview's page as a page opens Dew's stand-in;
+    // Chrome's own blank tab (tabs.create({})) is about:blank, the same tab to the extension.
+    s.test("dew pages: an extension's tab on a Chromium page shows Dew's card, its blank tab is about:blank and keeps its id",
+           timeout: 120, requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let tree = try await ctx.workspace(d, "Extension tabs on Chromium pages", tree: [("page", [])])
+      let id = tree["page"]
+      try await ctx.clickRow(d, w, id)
+      let b = try await ctx.readyBrowser(d, w, id)
+      let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "page tab")
+      let code = Int(DewBlockedPageNetError)
+      let before = Set(app.library.workspaces.flatMap(\.tabs).map(\.id))
+      ctx.onCleanup { for t in app.library.workspaces.flatMap(\.tabs) where !before.contains(t.id) { app.actions.removeTab(t, canUndo: false) } }
+      @MainActor func newTabs() -> [BrowserTab] { app.library.workspaces.flatMap(\.tabs).filter { !before.contains($0.id) } }
+
+      _ = try await ctx.probeExtension()
+      let c = try ctx.fixture("/tab", ["n": "extension"])
+      app.runtime.navigate(tab, to: c)
+      try await ctx.waitUntil("the extension's page", timeout: 8) { b.state.url == c && !b.state.isLoading }
+      _ = try await ctx.waitForJS(b, "document.documentElement.getAttribute('data-dewprobe') === 'cs-ran'", timeout: 15)
+
+      /// tabs.create({url}) ('' for none): the extension's answer and the page Dew made of the tab.
+      @MainActor func create(_ url: String) async throws -> (answer: JSONValue, tab: BrowserTab, browser: any BrowserHandle) {
+        await d.e2eSelectTab(id: id)
+        let opened = Set(newTabs().map(\.id))
+        _ = try await ctx.js(b, "document.documentElement.removeAttribute('data-dewprobe-opentab'), " +
+                                "(window.postMessage({type: 'dewprobe-request', what: 'open-tab', url: \(ctx.jsString(url))}, '*'), true)")
+        let answer = try await ctx.waitForJS(b, "document.documentElement.getAttribute('data-dewprobe-opentab')", timeout: 10)
+        try await ctx.waitUntil("tabs.create '\(url)': a new page", timeout: 15) { newTabs().contains { !opened.contains($0.id) } }
+        let t = try ctx.unwrap(newTabs().first { !opened.contains($0.id) }, "the extension's tab")
+        try await ctx.waitUntil("its browser", timeout: 10) { d.e2eBrowser(tabID: t.id.uuidString) != nil }
+        return (JSONValue.parse(answer.string ?? ""), t, try ctx.unwrap(d.e2eBrowser(tabID: t.id.uuidString), "its browser"))
+      }
+
+      for (url, host) in [("chrome://settings/passwords", "settings"), ("chrome://print", "print")] {
+        let made = try await create(url)
+        ctx.expect(made.answer["tabId"].int != nil && made.answer["error"].string == nil, "tabs.create '\(url)': a tab, no error", "\(made.answer)")
+        try await ctx.waitUntil("tabs.create '\(url)': Dew's card", timeout: 10) {
+          made.browser.state.lastError?.code == code && made.browser.state.lastError?.failedURL?.host == host && !made.browser.state.isLoading
+            && made.tab.liveState.loadState.error?.code == code
+        }
+        ctx.expect(made.browser.state.url?.scheme == "chrome" && made.browser.state.url?.host == host,
+                   "tabs.create '\(url)': the page shows the address it opened", "\(made.browser.state.url?.absoluteString ?? "nil")")
+        let doc = try await ctx.js(made.browser, "location.href")
+        ctx.expect(doc == .string("chrome-error://chromewebdata/"), "tabs.create '\(url)': Chromium's error page, not the page", "\(doc)")
+      }
+
+      let blank = try await create("")
+      let tabID = try ctx.unwrap(blank.answer["tabId"].int, "tabs.create({}): a tab (\(blank.answer))")
+      try await ctx.waitUntil("tabs.create({}): about:blank", timeout: 10) {
+        blank.browser.state.url?.absoluteString == "about:blank" && blank.browser.state.lastError == nil && !blank.browser.state.isLoading
+      }
+      ctx.expect(blank.tab.liveState.loadState.error == nil, "tabs.create({}): no card")
+      ctx.expect(!app.runtime.canGoBack(blank.tab), "tabs.create({}): Back is off (Chrome's New Tab page never opened)")
+      await d.e2eSelectTab(id: blank.tab.id.uuidString)
+      await ctx.sleep(0.8)
+      ctx.capture(w, "extension blank tab")
+      await d.e2eSelectTab(id: id)
+      _ = try await ctx.js(b, "document.documentElement.removeAttribute('data-dewprobe-taburl'), " +
+                              "(window.postMessage({type: 'dewprobe-request', what: 'tab-url', tabId: \(tabID)}, '*'), true)")
+      let asked = try await ctx.waitForJS(b, "document.documentElement.getAttribute('data-dewprobe-taburl')", timeout: 10)
+      let known = JSONValue.parse(asked.string ?? "")
+      ctx.expect(known["tabId"].int == tabID && known["url"].string == "about:blank",
+                 "tabs.get(\(tabID)): the extension's tab is that page, at about:blank", "\(known)")
+
+      // tabs.update of that tab to DevTools' front end: Chromium 156 refuses it to every extension, the debugger
+      // permission or not (`OnBeforeBrowse` would give it Dew's card if one ever got through); the tab stays blank.
+      let devtools = "devtools://devtools/bundled/devtools_app.html"
+      _ = try await ctx.js(b, "document.documentElement.removeAttribute('data-dewprobe-updatetab'), " +
+                              "(window.postMessage({type: 'dewprobe-request', what: 'update-tab', tabId: \(tabID), url: \(ctx.jsString(devtools))}, '*'), true)")
+      let updated = JSONValue.parse(try await ctx.waitForJS(b, "document.documentElement.getAttribute('data-dewprobe-updatetab')", timeout: 10).string ?? "")
+      ctx.expect(updated["error"].string?.contains("devtools://") == true, "tabs.update '\(devtools)': Chromium refuses it", "\(updated)")
+      await ctx.sleep(0.5)
+      ctx.expect(blank.browser.state.url?.absoluteString == "about:blank" && blank.browser.state.lastError == nil,
+                 "tabs.update '\(devtools)': the tab stays blank", "\(blank.browser.state.url?.absoluteString ?? "nil")")
+    }
+
+    // Print preview is Chromium's chrome://print in its own sheet, with its preview in a chrome-untrusted://print frame:
+    // both are on the allow-list, so the preview renders (the fixture prints one red square).
+    s.test("dew pages: print preview renders its preview with every other Chromium page blocked", timeout: 90,
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let page = try ctx.fixture("/dew/print-preview.html")
+      let tree = try await ctx.workspace(d, "Print preview", tree: [("page", [])], urls: [page])
+      let id = tree["page"]
+      try await ctx.clickRow(d, w, id)
+      let b = try await ctx.readyBrowser(d, w, id)
+      let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "page tab")
+      try await ctx.waitUntil("the page", timeout: 10) { b.state.url == page && !b.state.isLoading }
+      let windows = Set(NSApp.windows.map(ObjectIdentifier.init))
+      b.printPage()
+      // The sheet is a window of its own; its preview shows red once rendered.
+      @MainActor func redPoints(_ image: CGImage?, _ window: NSWindow) -> Int {
+        guard let image else { return -1 }
+        let scale = CGFloat(image.width) / window.frame.width
+        var count = 0
+        for x in stride(from: 0, to: window.frame.width, by: 6) {
+          for y in stride(from: 0, to: window.frame.height, by: 6) {
+            guard let p = E2ECapture.pixel(image, atTopLeftPoint: CGPoint(x: x, y: y), scale: scale) else { continue }
+            if p.r > 180 && p.g < 90 && p.b < 90 { count += 1 }
+          }
+        }
+        return count
+      }
+      var sheet: NSWindow?
+      var red = 0
+      do {
+        try await ctx.waitUntil("print preview's sheet with its preview", timeout: 20, poll: 0.5) {
+          sheet = NSApp.windows.first { $0.isVisible && !windows.contains(ObjectIdentifier($0)) && $0.frame.width > 200 }
+          guard let sheet else { return false }
+          red = redPoints(E2ECapture.windowImage(sheet), sheet)
+          return red > 200
+        }
+      } catch {
+        ctx.log("print preview: \(sheet.map { "\(type(of: $0)) \($0.frame)" } ?? "no sheet"), \(red) red points")
+        if let sheet { ctx.capture(sheet, "print preview not rendered") }
+        throw error
+      }
+      ctx.log("print preview: \(red) red points")
+      await ctx.sleep(0.5)
+      ctx.capture(try ctx.unwrap(sheet, "sheet"), "print preview")
+      // The preview closes with the page going elsewhere.
+      let after = try ctx.fixture("/tab", ["n": "after-print"])
+      app.runtime.navigate(tab, to: after)
+      try await ctx.waitUntil("the preview closed", timeout: 10) { sheet?.isVisible != true && b.state.url == after }
+    }
+
+    // Every profile but Personal is its own Chromium profile, with the blocklist and allow-list too: its extension
+    // management (Chromium's chrome://extensions, hidden) and dew://extensions in its workspaces still work.
+    s.test("dew pages: a workspace on another profile manages its extensions and opens dew://extensions", timeout: 120,
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let profile = app.actions.createProfile(name: "E2E Chromium pages \(Int.random(in: 1000...9999))")
+      ctx.onCleanup { app.actions.deleteProfile(profile.id) }
+      let tree = try await ctx.workspace(d, "Another profile's pages", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      ctx.onCleanup { await d.e2eDeleteWorkspace(id: tree.ws) }
+      let ws = try ctx.unwrap(UUID(uuidString: tree.ws).flatMap { app.library.workspace(withID: $0) }, "workspace")
+      let tab = try ctx.unwrap(UUID(uuidString: tree["a"]).flatMap { app.library.tab(withID: $0) }, "tab")
+      try await ctx.clickRow(d, w, tree["a"])
+      app.actions.setProfile(profile.id, for: ws)
+      try await ctx.waitUntil("a browser in the profile's own Chromium profile", timeout: 60, poll: 0.1) {
+        app.runtime.browser(for: tab)?.profile == profile.engineProfile && tab.liveState.loadState == .loaded(nil)
+      }
+      var listed: [ExtensionInfo]?
+      try await ctx.waitUntil("the profile's extension management answers", timeout: 40, poll: 0.5) {
+        listed = await DewEngineBootstrap.isolatedProfileExtensions(app.engine, profileID: profile.id.uuidString)
+        return listed != nil
+      }
+      ctx.log("the profile's extensions: \(listed?.count ?? -1)")
+      let b = try ctx.unwrap(app.runtime.browser(for: tab), "browser")
+      app.runtime.navigate(tab, to: try ctx.unwrap(URL(string: "dew://extensions"), "dew://extensions"))
+      let page = try await ctx.waitForJS(b, "location.href.startsWith('chrome://extensions') && !!document.querySelector('extensions-manager')", timeout: 15)
+      ctx.expect(page == .bool(true), "dew://extensions in the profile's workspace: Chromium's extensions page", "\(page)")
+      ctx.expect(b.state.lastError == nil, "no error", "\(b.state.lastError.map { "\($0.code)" } ?? "none")")
+    }
+
+    // devtools:// typed opens Dew's stand-in (above); Dew's own Show DevTools opens DevTools its own way, never through a
+    // load, so its front end still loads.
+    s.test("dew pages: Show DevTools still opens DevTools with every Chromium page blocked", timeout: 60,
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let tree = try await ctx.workspace(d, "DevTools", tree: [("page", [])])
+      try await ctx.clickRow(d, w, tree["page"])
+      let b = try await ctx.readyBrowser(d, w, tree["page"])
+      let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+      b.showDevTools()
+      @MainActor func frontEnds() async -> [String] {
+        let (result, _) = await DewEngineBootstrap.devTools(b, method: "Target.getTargets", params: nil)
+        return (JSONValue.parse(result ?? "")["targetInfos"].array ?? []).compactMap { $0["url"].string }
+          .filter { $0.hasPrefix("devtools://devtools/bundled/") }
+      }
+      var found: [String] = []
+      try await ctx.waitUntil("DevTools' front end loaded", timeout: 15, poll: 0.5) {
+        found = await frontEnds()
+        return !found.isEmpty
+      }
+      ctx.log("DevTools front end: \(found.map { String($0.prefix(60)) })")
+      let window = NSApp.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible }
+      ctx.expect(window != nil, "DevTools' window shows")
+      if let window {
+        await ctx.sleep(1.5)
+        ctx.capture(window, "devtools window")
+        window.close()
+      }
+    }
+
+    // Last, apart: Chromium's commands for the whole browser (quit, crash it). Through Dew's stand-in they fail like any
+    // page; Chromium would refuse them itself anyway with every Chromium page blocked. If Dew dies here, the last "about
+    // to" line says which.
+    s.test("dew pages: zz Chromium's browser commands fail like a page, typed or as a new page, and Dew still runs", timeout: 120,
+           requires: [.shellDriver, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let tree = try await ctx.workspace(d, "Browser commands", tree: [("page", [])])
+      let id = tree["page"]
+      try await ctx.clickRow(d, w, id)
+      let b = try await ctx.readyBrowser(d, w, id)
+      let tab = try ctx.unwrap(UUID(uuidString: id).flatMap { app.library.tab(withID: $0) }, "page tab")
+      let code = Int(DewBlockedPageNetError)
+      let before = Set(app.library.workspaces.flatMap(\.tabs).map(\.id))
+      ctx.onCleanup { for t in app.library.workspaces.flatMap(\.tabs) where !before.contains(t.id) { app.actions.removeTab(t, canUndo: false) } }
+      let start = try ctx.fixture("/tab", ["n": "browser-commands"])
+      for address in ["chrome://quit", "chrome://inducebrowsercrashforrealz", "chrome://crash/browser/use-after-free",
+                      "about://inducebrowsercrashforrealz"] {
+        let url = try ctx.unwrap(URL(string: address), address)
+        ctx.log("about to load \(address)")
+        app.runtime.navigate(tab, to: start)
+        try await ctx.waitUntil("the web page before \(address)", timeout: 8) { b.state.url == start && !b.state.isLoading && b.state.lastError == nil }
+        app.runtime.navigate(tab, to: url)
+        try await ctx.waitUntil("\(address): Dew's card", timeout: 8) {
+          b.state.lastError?.code == code && b.state.lastError?.failedURL == url && !b.state.isLoading
+        }
+        ctx.expect(b.state.url == url, "\(address): the page keeps it", "\(b.state.url?.absoluteString ?? "nil")")
+        ctx.log("about to open \(address) as a new page")
+        let newID = await d.e2eCreateTab(url: url, workspaceID: tree.ws, parentID: nil, select: true)
+        try await ctx.waitUntil("its browser", timeout: 10) { d.e2eBrowser(tabID: newID) != nil }
+        let nb = try ctx.unwrap(d.e2eBrowser(tabID: newID), "new page's browser")
+        try await ctx.waitUntil("\(address) as a new page: Dew's card", timeout: 8) {
+          nb.state.lastError?.code == code && nb.state.lastError?.failedURL == url && !nb.state.isLoading
+        }
+        await d.e2eSelectTab(id: id)
+        ctx.log("survived \(address)")
+      }
+      let after = try ctx.fixture("/tab", ["n": "after-commands"])
+      app.runtime.navigate(tab, to: after)
+      try await ctx.waitUntil("Dew still loads pages", timeout: 8) { b.state.url == after && b.state.lastError == nil && !b.state.isLoading }
     }
   }
 }

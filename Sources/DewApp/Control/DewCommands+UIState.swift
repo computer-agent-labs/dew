@@ -44,6 +44,7 @@ extension DewCommands {
       var tab: String?
       if case .accountPreferences(let category) = current { tab = (env.modals.shownPreferencesCategory ?? category ?? .general).name }
       modal = DewUIState.Modal(name: Self.modalKind(current), tab: tab, inMiniWindow: env.modals.showingInMiniWindow)
+      if current == .workspaceOverview, let sheet = WorkspaceOverviewState.shown { modal?.workspaces = Self.workspaceSheet(sheet) }
     }
     let page = (app.activeTabID ?? app.primaryTabID).flatMap(app.tab).map(Self.uiPage)
     let side = app.secondaryTabID.flatMap(app.tab).map(Self.uiPage)
@@ -55,7 +56,38 @@ extension DewCommands {
       commandBar: app.commandSystem?.currentLazySearchModel.map { Self.commandBar($0) },
       modal: modal, questions: questionPresenters(app).flatMap(\.stack).map(Self.questionName),
       toasts: app.toasts.visibleToasts.map(\.title), menus: openMenus.map(Self.uiMenu),
-      focus: focus(in: active, app: app))
+      focus: focus(in: active, app: app), layout: layout(app.activeApp, modals: env.modals))
+  }
+
+  /// The active main window's frames, from the input its `RootView` lays out with, at its content view's size; the
+  /// command modal's card when it shows there (`CommandModalLayer`). None over the sign-in or setup card.
+  func layout(_ app: AppState, modals: ModalCenter) -> DewUIState.Layout? {
+    guard !app.showsWelcomeCard, let view = delegate?.services?.windows.controller(of: app)?.window?.contentView else { return nil }
+    let geo = ShellGeometry(.shell(of: app, windowSize: view.bounds.size))
+    var card: DewUIState.ModalCard?
+    if !app.requiresSignIn, app.isActiveWindow, let modal = modals.modal, CommandModalLayer.showsContent(modals) {
+      card = DewUIState.Layout.modalCard(for: modal, windowSize: geo.input.windowSize, topBarBottom: geo.topBar.maxY)
+    }
+    return DewUIState.Layout(geo, modalCard: card)
+  }
+
+  /// The Workspaces sheet's strip and laid-out cards in window points from the top left (`DewUIState.WorkspaceSheet`).
+  static func workspaceSheet(_ state: WorkspaceOverviewState) -> DewUIState.WorkspaceSheet? {
+    guard let host = state.app.commandSystem?.modalHostingView, let window = host.window else { return nil }
+    func topLeft(_ rect: CGRect) -> CGRect {
+      let base = host.convert(rect, to: nil)
+      return CGRect(x: base.minX, y: window.frame.height - base.maxY, width: base.width, height: base.height)
+    }
+    let strip = topLeft(state.stripFrame)
+    let frames = state.cardFrames
+    let cards = WorkspaceOverview.workspaces(in: state.app.library).compactMap { workspace -> DewUIState.WorkspaceSheet.Card? in
+      guard let frame = frames[workspace.id] else { return nil }
+      let rect = topLeft(frame)
+      return DewUIState.WorkspaceSheet.Card(name: workspace.displayTitle, x: rect.minX, y: rect.minY, width: rect.width,
+                                            height: rect.height, current: workspace.id == state.current?.id,
+                                            pages: state.rowsShown.contains(workspace.id))
+    }
+    return DewUIState.WorkspaceSheet(x: strip.minX, y: strip.minY, width: strip.width, height: strip.height, cards: cards)
   }
 
   /// Where pages' questions show: `app`'s window first (the one `dew` acts on by default), then every other open window
@@ -98,7 +130,9 @@ extension DewCommands {
     if forAgentTool, case .history = model.filter { history = true }
     var unlisted = 0
     let rows: [DewUIState.Row] = options.prefix(DewUIState.maxRows).enumerated().compactMap { i, option in
-      if option.fromHindsight || history {
+      // A suggestion says what the person keeps doing (c1): not for agent tools either.
+      let suggestion: Bool = if forAgentTool, case .suggestion = option.action { true } else { false }
+      if option.fromHindsight || history || suggestion {
         unlisted += 1
         return nil
       }
@@ -107,7 +141,8 @@ extension DewCommands {
                             url: option.url?.absoluteString, shortcut: option.keycaps.flatMap(Self.keys),
                             disabled: option.disabled, selected: i == selected)
     }
-    let why = history ? "History is the person's (dew history isn't open to dew mcp either)" : "what Hindsight kept of pages the person read"
+    let why = history ? "History is the person's (dew history isn't open to dew mcp either)"
+      : "what Hindsight kept of pages the person read, or Dew's suggestion from what they do"
     let completion = model.ghostText.completion
     var filter: String?
     switch model.filter {
@@ -194,7 +229,8 @@ extension DewCommands {
     if let view = responder as? NSView {
       for tab in app.windowVisibleTabs {
         guard let browser = app.runtime.browser(for: tab), view === browser.view || view.isDescendant(of: browser.view) else { continue }
-        return DewUIState.Focus(kind: "page", area: tab.id == app.secondaryTabID ? "secondary" : "primary")
+        return DewUIState.Focus(kind: "page", area: tab.id == app.secondaryTabID ? "secondary" : "primary",
+                                editable: browser.state.isEditableFocused)
       }
     }
     let kind = responder === window ? "none" : "other"
