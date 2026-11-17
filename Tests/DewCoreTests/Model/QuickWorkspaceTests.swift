@@ -139,6 +139,30 @@ final class QuickWorkspaceTests: XCTestCase {
     XCTAssertTrue(library.currentWorkspace === home, "A in front again, on its workspace")
   }
 
+  /// The same with an unused Side New Page in Quick too: Esc takes both away, and the way back goes with the last one:
+  /// A comes forward again once Quick is empty.
+  func testEscAfterQFromAnotherWindowWithASideNewPageBringsThatWindowBack() throws {
+    let quick = actions.ensureQuick()
+    let work = Fixture.workspace("Work", in: library)
+    let a = Fixture.tab("https://a.example", in: home)
+    let b = Fixture.tab("https://b.example", in: work)
+    actions.goToTab(b)
+    actions.goToWorkspace(quick)
+    let side = try XCTUnwrap(actions.newPage(inSide: true, in: quick, openCommandBar: false))
+    XCTAssertTrue(side.workspace === quick && side.isFreshNewPage)
+    library.currentWorkspace = home
+    library.otherWindowsWorkspaces = [quick]
+    actions.goToTab(a)
+    let page = try XCTUnwrap(actions.openQuick())
+    XCTAssertTrue(library.currentWorkspace === quick)
+    library.otherWindowsWorkspaces = [home]
+    actions.discardNewPage(page)
+    XCTAssertTrue(side.liveState.quickSource?.workspace === home, "the Side New Page carries the way back")
+    actions.discardNewPage(side)
+    XCTAssertTrue(quick.tabs.isEmpty)
+    XCTAssertTrue(library.currentWorkspace === home, "A in front again")
+  }
+
   /// Q pressed in Quick: Esc stays in Quick, on the page it showed.
   func testQPressedInQuickThenEscStaysInQuickOnItsPage() throws {
     let quick = actions.ensureQuick()

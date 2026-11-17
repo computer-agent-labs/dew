@@ -177,10 +177,15 @@ final class ModalCenterTests: XCTestCase {
     let quickIndex = try XCTUnwrap(context.numberedWorkspaceIDs.firstIndex(of: Workspace.quickWorkspaceId))
     env.run(.goToWorkspace(0))
     XCTAssertFalse(env.modals.modal?.isLazySearch == true, "another workspace's number only switches")
+    XCTAssertTrue(env.opensCommandBar(.goToWorkspace(quickIndex)), "keys typed after it wait for its bar")
+    XCTAssertFalse(env.opensCommandBar(.goToWorkspace(0)))
     env.run(.goToWorkspace(quickIndex))
     XCTAssertTrue(context.log.contains("openQuick"))
     XCTAssertEqual(context.currentWorkspaceID, Workspace.quickWorkspaceId)
     XCTAssertTrue(env.modals.modal?.isLazySearch == true)
+    let shown = env.modals.modalID
+    env.run(.goToWorkspace(quickIndex))
+    XCTAssertEqual(env.modals.modalID, shown, "pressed again: the same search, with what's typed in it")
   }
 
   /// Quick picked again while its Lazy Search is up over its New Page: the same search stays, with what's typed in it.

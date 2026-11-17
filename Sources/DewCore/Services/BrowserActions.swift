@@ -130,6 +130,11 @@ public final class BrowserActions {
     let quick = tab.workspace?.isQuick == true ? tab.workspace : nil
     let quickSource = quick != nil ? tab.liveState.quickSource : nil
     pruneFreshNewPage(tab)
+    // Only an unused New Page left (the Side one, its Esc next in the same cancel): it carries the way back.
+    if let quick, let quickSource, !quick.tabs.isEmpty, quick.tabs.allSatisfy(\.isFreshNewPage),
+       let left = quick.tabs.first(where: { $0.liveState.quickSource == nil }) {
+      left.liveState.quickSource = quickSource
+    }
     guard let quick, quick.tabs.isEmpty, let quickSource, let back = quickSource.workspace, back !== quick,
           back.archivedTimestamp == nil, library.workspaces.contains(back), library.isShownInOtherWindow(back)
     else { return }

@@ -449,8 +449,7 @@ extension Commands {
         guard index < numbered.count else { return }
         // Quick's number is Q: picking Quick opens Lazy Search, as its keyboard shortcut does.
         if numbered[index] == Workspace.quickWorkspaceId {
-          guard inv.context.openQuick() != nil else { return }
-          inv.env.presentLazySearch()
+          inv.env.run(.goToQuick)
           return
         }
         inv.context.goToWorkspace(numbered[index])

@@ -513,7 +513,7 @@ final class KeyboardMonitor {
   /// A key-down is going to the page: if the page passing on it opens the command bar, keys typed until it answers wait.
   private func awaitPageIfOpensCommandBar(_ event: NSEvent, snapshot: KeyboardFocusSnapshot) {
     guard awaitingPage == nil, snapshot.isWebContent,
-          let command = pipeline.secondPassCommand(KeyEvent(event), snapshot: snapshot), CommandID.opensCommandBar.contains(command) else { return }
+          let command = pipeline.secondPassCommand(KeyEvent(event), snapshot: snapshot), pipeline.env.opensCommandBar(command) else { return }
     let timestamp = event.timestamp
     awaitingPage = (timestamp, event.windowNumber, [])
     // A page that keeps the key never says so: then the held keys go to it after a moment.
