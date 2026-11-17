@@ -406,6 +406,10 @@ if [[ -n "$SOURCE_PROFILE" ]]; then
     exit 4
   fi
 fi
+# Input a test left held (a modifier key, a drag's button), let go by the runner after that test (E2EHeldModifiers).
+for f in "$DEST"/*/held-input.txt(N); do
+  while IFS= read -r line; do log "⚠︎ ${line#* }"; done < "$f"
+done
 REPORTS=()
 for r in "${RESULTS[@]}"; do
   rel="${r#$WORK/out-}"; f="$DEST/${rel%%/*}/results.json"; [[ -f "$f" ]] && REPORTS+=("$f")

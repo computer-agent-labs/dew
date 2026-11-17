@@ -62,6 +62,8 @@ final class AppServices {
   @ObservationIgnored var updater: AppUpdater?
   /// Page tweaks in pages (`PageTweakRuntime`), installed once the app's own load hooks are set.
   @ObservationIgnored private(set) var pageTweaks: PageTweakRuntime!
+  /// Suggestions: what Dew saw on this Mac, in the account's folder, never synced.
+  @ObservationIgnored private(set) var suggestions: Suggestions!
   /// The downloaded update waiting for a restart ("0.0.4"): the Update ready card under the pages (`UpdateReadyCard`).
   var readyUpdateVersion: String?
   /// What that card shows: Update ready, Restarting…, Downloading…, Couldn't download, or Check for updates' answers
@@ -110,20 +112,26 @@ final class AppServices {
     self.defaults = defaults
     self.machineDefaults = machineDefaults ?? defaults
     self.accountData = accountData
+    LaunchMarks.mark("services.initStart")
     dataDirectory = userDataDirectory
     Self.servicesMade += 1
     let dbURL = userDataDirectory.appendingPathComponent("Dew.sqlite")
+    LaunchMarks.mark("db.openStart")
     database = try AppDatabase.open(at: dbURL)
+    LaunchMarks.mark("db.opened")
     // Before the library loads: its tidy-up puts the Locked section's pages first only with the section on.
     LockedSection.isEnabled = Preferences.lockedSectionEnabled(in: defaults)
     let library = try SessionStore.loadLibrary(from: database)
+    LaunchMarks.mark("services.libraryLoaded")
     // A failed tidy-up never stops a launch: the rows wait for the next one.
     try? SessionStore.deleteRowsLeftOut(by: library, in: database)
+    LaunchMarks.mark("services.rowsTidied")
     // ⌥ held while Dew opened: it starts with every tweak off, the way out of one that breaks things.
     library.tweaksHeldThisLaunch = Self.openedWithOption
     self.library = library
     // Custom icons saved under another folder (the Mac's root, before each account had its own data) are this folder's.
     WorkspaceIconFiles.relocate(library.workspaces + library.archivedWorkspaces, to: userDataDirectory)
+    LaunchMarks.mark("services.iconsRelocated")
     session = SessionStore(database: database, library: library)
     history = HistoryStore(database: database)
     scheduler = ClockScheduler()
@@ -136,13 +144,18 @@ final class AppServices {
     runtime = TabRuntime(engine: engine, library: library, actions: actions, preferences: preferences, history: history)
     undoStack = UndoStack()
     downloads = DownloadsModel()
+    LaunchMarks.mark("services.beforeWindows")
     windows = BrowserWindows(services: self)
     AppExtras.core?.runtimeReady(self)
     pageTweaks = PageTweakRuntime(services: self)
+    suggestions = Suggestions(file: userDataDirectory.appendingPathComponent("suggestions.json"))
+    suggestions.isOn = { [preferences] in preferences.suggestions }
+    installSuggestionMakers()
     actions.effects = windows
     runtime.host = windows
     // Watching clicks from the start: the session's first ⌘⌥-click is known by its keys too, not by those still held.
     _ = LinkClickModifiers.shared
+    // Pointer action: link-command-click, link-shift-click, link-peek
     runtime.linkClickModifiers = { LinkClickModifiers.shared.current() }
     runtime.onVisitRecorded = { [weak self] result, tabID in
       self?.historyIndex.noteVisit(result, tabID: tabID)
@@ -156,7 +169,9 @@ final class AppServices {
       FaviconLoader.shared.store(image, for: url)
     }
     PageScripts.youTubeHardwareVideo = preferences.preferHardwareVideoOnYouTube
+    LaunchMarks.mark("services.beforeUserScripts")
     engine.setUserScripts(PageScripts.all)
+    LaunchMarks.mark("services.initEnd")
   }
 
   /// Data from before the Locked section, with it on (Classic sidebar off): its locked pages and folders go
@@ -222,6 +237,7 @@ final class AppServices {
     // The account's last active day (its other Macs read it: `Tips`): a key pressed, a click or a scroll in Dew by the
     // person, not a launch (macOS reopens Dew after a restart, an update relaunches it), coming to the front, or `dew ui`
     // driving Dew (`AutofillSystem.isPersonEvent`). Once a day: the check until then is one comparison.
+    // Pointer action: none — notes the account was used today
     activityMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) {
       [weak tips] event in
       MainActor.assumeIsolated { if AutofillSystem.isPersonEvent(event) { tips?.noteActive() } }
