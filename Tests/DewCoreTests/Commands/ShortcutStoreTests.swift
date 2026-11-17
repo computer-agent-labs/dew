@@ -26,6 +26,35 @@ final class ShortcutStoreTests: XCTestCase {
 
   // MARK: Defaults
 
+  /// The defaults are kept per mapping mode (every Shortcuts row asks for them when it's drawn): the kept mapping is the
+  /// mode's own, and switching the mode gives the other mode's, as `isDefault` and `isDefaultMapping` see them.
+  func testDefaultMappingFollowsTheModeAndIsDefaultUsesIt() {
+    let (store, _) = makeStore()
+    XCTAssertEqual(store.defaultStandardMapping, DefaultShortcuts.defaults(for: .modern))
+    XCTAssertEqual(store.defaultStandardMapping, DefaultShortcuts.defaults(for: .modern), "asked again: the same mapping")
+    XCTAssertTrue(store.isDefault(.reloadPage))
+    XCTAssertTrue(store.isDefaultMapping)
+
+    store.setShortcuts([Shortcut("8", [.control, .option, .shift])], for: .reloadPage)
+    XCTAssertFalse(store.isDefault(.reloadPage), "changed")
+    XCTAssertTrue(store.isDefault(.nextPage), "another command keeps its defaults")
+    XCTAssertFalse(store.isDefaultMapping)
+    store.resetToDefault(.reloadPage)
+    XCTAssertTrue(store.isDefault(.reloadPage), "reverted")
+
+    store.settings.settings.shortcutMappingMode = .traditional
+    store.rebuild()
+    XCTAssertEqual(store.defaultStandardMapping, DefaultShortcuts.defaults(for: .traditional), "Traditional's defaults once switched")
+    XCTAssertNotEqual(DefaultShortcuts.defaults(for: .traditional), DefaultShortcuts.defaults(for: .modern))
+    XCTAssertTrue(store.isDefaultMapping, "Traditional's mapping is its defaults")
+    for entry in store.standardMapping.entries { XCTAssertTrue(store.isDefault(entry.id), "\(entry.id.rawValue) in Traditional") }
+
+    store.settings.settings.shortcutMappingMode = .modern
+    store.rebuild()
+    XCTAssertEqual(store.defaultStandardMapping, DefaultShortcuts.defaults(for: .modern), "and Modern's back")
+    XCTAssertTrue(store.isDefaultMapping)
+  }
+
   func testModernDefaultsTableSpotChecks() {
     let (store, _) = makeStore()
     XCTAssertEqual(store.shortcuts(for: .lazySearch), [Shortcut(.space), Shortcut("/")])

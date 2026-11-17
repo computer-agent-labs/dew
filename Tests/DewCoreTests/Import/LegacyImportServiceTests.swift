@@ -115,8 +115,9 @@ final class LegacyImportServiceTests: XCTestCase {
     XCTAssertEqual(item?.visitCountScore, 200)
   }
 
-  /// An item with no visits keeps no last-visit date (not year 1), and tags keep their order.
-  func testNoVisitItemsAndTagOrder() throws {
+  /// An item with no visits keeps no last-visit date (not year 1), and SigmaOS's tags become shelves in their order
+  /// (`TagShelves`), with no tag rows written.
+  func testNoVisitItemsAndTagsBecomeShelvesInOrder() throws {
     let db = try AppDatabase.inMemory()
     var s = snapshot()
     let tags = [LegacyTag(id: UUID(), name: "Read", color: "red"), LegacyTag(id: UUID(), name: "Work", color: "blue"),
@@ -124,11 +125,15 @@ final class LegacyImportServiceTests: XCTestCase {
     s.tags = tags
     s.history = [LegacyHistoryItem(id: UUID(), url: "https://bookmark.com", overriddenTitle: "Saved", faviconURL: nil, visitCountScore: 0,
                                    visitCount: 0, lastVisitTime: nil, visits: [], tagIDs: [tags[1].id])]
-    try LegacyImportService(library: BrowserLibrary(), database: db).apply(s)
+    let library = BrowserLibrary()
+    try LegacyImportService(library: library, database: db).apply(s)
     let item = try XCTUnwrap(try db.writer.read { db in try HistoryItemRecord.fetchOne(db) })
     XCTAssertNil(item.lastVisitAt)
-    let order = try db.writer.read { db in try TagRecord.order(Column("sortKey")).fetchAll(db).map(\.name) }
-    XCTAssertEqual(order, ["Read", "Work", "Later"])
+    XCTAssertEqual(library.shelves.map(\.title), ["Read", "Work", "Later"])
+    XCTAssertEqual(library.shelves.map(\.icon), ["🔴", "🔵", "🟢"])
+    let work = try XCTUnwrap(library.shelves.first { $0.title == "Work" })
+    XCTAssertEqual(library.shelfChildren(of: work.id).map(\.title), ["Saved"], "the page with its custom title")
+    XCTAssertEqual(try db.writer.read { db in try TagRecord.fetchCount(db) + HistoryItemTagRecord.fetchCount(db) }, 0)
   }
 
   /// The old default row (Preferences › External links: "Preview links in mini-window", "Preferred workspace";

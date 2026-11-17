@@ -1,24 +1,95 @@
 import CoreGraphics
+import Foundation
 import CoreImage
 import Metal
 
 /// Key-colour extraction for wallpapers and favicons: Lanczos downscale to fit 200pt, `CIKMeans` (3 passes,
 /// non-perceptual), `CIAreaAverage`. Rendered components are read raw into the theme maths.
-/// Synchronous and CPU/GPU bound: call off the main actor. The Core Image contexts are created once and shared
-/// (`CIContext` is thread-safe; creating one — and its Metal device — per call cost more than the extraction itself).
+/// Synchronous and CPU/GPU bound: call off the main actor. The Core Image contexts are shared while in use
+/// (`CIContext` is thread-safe; creating one — and its Metal device — per call cost more than the extraction itself),
+/// and let go once idle (`SharedContexts`).
 public enum KeyColorExtraction {
-  /// `averageColor`'s context (no colour management).
-  private nonisolated(unsafe) static let averageContext = CIContext(options: [.workingColorSpace: NSNull()])
-  /// `keyColors`' context: Display P3 working/output space, on the system Metal device when there is one.
-  private nonisolated(unsafe) static let keyColorsContext: CIContext? = {
-    guard let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) else { return nil }
+  /// `averageColor`'s context (no colour management) and `keyColors`' context (Display P3 working/output space, on the
+  /// system Metal device when there is one), shared between calls.
+  static let shared = SharedContexts(releaseAfter: SharedContexts.keepAlways ? nil : SharedContexts.idleRelease) {
+    let average = CIContext(options: [.workingColorSpace: NSNull()])
+    guard let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) else { return (average, nil) }
     let options: [CIContextOption: Any] = [.workingColorSpace: colorSpace, .outputColorSpace: colorSpace]
-    return MTLCreateSystemDefaultDevice().map { CIContext(mtlDevice: $0, options: options) } ?? CIContext(options: options)
-  }()
+    return (average, MTLCreateSystemDefaultDevice().map { CIContext(mtlDevice: $0, options: options) } ?? CIContext(options: options))
+  }
+
+  /// The two shared contexts, made on first use and let go `releaseAfter` seconds after the last call ended (a call
+  /// in that time keeps them). Once they had run one favicon, their Metal shader and pipeline caches stayed in Dew's
+  /// memory for as long as it ran (~150 MB at rest); a burst of favicons (a workspace's pages loading) still shares
+  /// one pair. Thread-safe: callers run on any thread, at the same time.
+  final class SharedContexts: @unchecked Sendable {
+    /// Seconds without a call before the contexts go.
+    static let idleRelease: TimeInterval = 10
+    /// Kill switch: `DEW_KEYCOLOR_CONTEXTS_ALWAYS=1` keeps the contexts for the app's life, as before.
+    static let keepAlways = ProcessInfo.processInfo.environment["DEW_KEYCOLOR_CONTEXTS_ALWAYS"] == "1"
+
+    private let lock = NSLock()
+    private let make: () -> (CIContext, CIContext?)
+    private let releaseAfter: TimeInterval?
+    private let queue = DispatchQueue(label: "dew.keycolor.contexts", qos: .utility)
+    private var contexts: (CIContext, CIContext?)?
+    private var inUse = 0
+    private var generation = 0
+    private var madeCount = 0
+    /// How many times the contexts were made (tests).
+    var made: Int { lock.withLock { madeCount } }
+
+    /// `releaseAfter` nil: never let go.
+    init(releaseAfter: TimeInterval?, make: @escaping () -> (CIContext, CIContext?)) {
+      self.releaseAfter = releaseAfter
+      self.make = make
+    }
+
+    /// Whether the contexts are held now (tests).
+    var isHeld: Bool { lock.withLock { contexts != nil } }
+
+    /// Runs `body` with the contexts, making them if they were let go.
+    func use<T>(_ body: (_ average: CIContext, _ keyColors: CIContext?) -> T) -> T {
+      let pair: (CIContext, CIContext?) = lock.withLock {
+        inUse += 1
+        generation += 1
+        if let pair = contexts { return pair }
+        let pair = make()
+        contexts = pair
+        madeCount += 1
+        return pair
+      }
+      defer { finished() }
+      return body(pair.0, pair.1)
+    }
+
+    private func finished() {
+      let idleSince: Int? = lock.withLock {
+        inUse -= 1
+        return inUse == 0 ? generation : nil
+      }
+      guard let idleSince, let releaseAfter else { return }
+      queue.asyncAfter(deadline: .now() + releaseAfter) { [weak self] in self?.release(ifIdleSince: idleSince) }
+    }
+
+    /// Lets the contexts go now unless a call runs (tests).
+    func letGoIfIdle() { release(ifIdleSince: lock.withLock { generation }) }
+
+    /// Lets the contexts go if no call started since `generation` and none runs.
+    private func release(ifIdleSince generation: Int) {
+      let pair: (CIContext, CIContext?)? = lock.withLock {
+        guard inUse == 0, self.generation == generation else { return nil }
+        defer { contexts = nil }
+        return contexts
+      }
+      _ = pair   // released here, outside the lock
+    }
+  }
 
   /// Where the Core Image work runs.
   public enum Renderer: Sendable {
-    /// The shared contexts (GPU when available): fast for repeated small inputs such as favicons; they keep caches.
+    /// The shared contexts (GPU when available): fast for repeated small inputs such as favicons; they keep caches
+    /// until idle (`SharedContexts`).
     case shared
     /// Software contexts created for the call and released with it, so no GPU resources or caches outlive it (one-off
     /// extractions from large images such as the new-page wallpaper: the shared Metal contexts kept ~360 MB after one
@@ -39,10 +110,15 @@ public enum KeyColorExtraction {
   public static func colors(of image: CGImage, precision: Precision = .high, adjustAccent: Bool = true, targetSaturation: Double = ColorMath.defaultColorfulTargetSaturation,
                             renderer: Renderer = .shared) -> WallpaperColors {
     var result = WallpaperColors()
-    let contexts = renderer == .shared ? (averageContext, keyColorsContext) : (softwareAverageContext(), softwareKeyColorsContext())
-    result.average = averageColor(of: image, rounded: true, context: contexts.0)
+    let (average, extracted): (RGBA?, [RGBA]?) = {
+      func run(_ averageContext: CIContext, _ keyColorsContext: CIContext?) -> (RGBA?, [RGBA]?) {
+        (averageColor(of: image, rounded: true, context: averageContext), keyColors(of: image, count: precision.rawValue, context: keyColorsContext))
+      }
+      return renderer == .shared ? shared.use(run) : run(softwareAverageContext(), softwareKeyColorsContext())
+    }()
+    result.average = average
 
-    guard let extracted = keyColors(of: image, count: precision.rawValue, context: contexts.1), !extracted.isEmpty else { return result }
+    guard let extracted, !extracted.isEmpty else { return result }
 
     var accent = extracted.max { $0.colorfulScore(targetSaturation: targetSaturation) < $1.colorfulScore(targetSaturation: targetSaturation) }
     if adjustAccent, let current = accent {
@@ -72,7 +148,7 @@ public enum KeyColorExtraction {
 
   /// `NSImage.averageColor(croppedToTop200:rounded:)`.
   public static func averageColor(of image: CGImage, croppedToTop200: Bool = false, rounded: Bool = false) -> RGBA? {
-    averageColor(of: image, croppedToTop200: croppedToTop200, rounded: rounded, context: averageContext)
+    shared.use { average, _ in averageColor(of: image, croppedToTop200: croppedToTop200, rounded: rounded, context: average) }
   }
 
   private static func averageColor(of image: CGImage, croppedToTop200: Bool = false, rounded: Bool, context: CIContext) -> RGBA? {
@@ -92,7 +168,7 @@ public enum KeyColorExtraction {
 
   /// `NSImage.extractKeyNSColors(number:rounded:)`: `count` k-means cluster colours.
   public static func keyColors(of image: CGImage, count: Int, rounded: Bool = false) -> [RGBA]? {
-    keyColors(of: image, count: count, rounded: rounded, context: keyColorsContext)
+    shared.use { _, keyColors in self.keyColors(of: image, count: count, rounded: rounded, context: keyColors) }
   }
 
   private static func keyColors(of image: CGImage, count: Int, rounded: Bool = false, context: CIContext?) -> [RGBA]? {
@@ -116,12 +192,12 @@ public enum KeyColorExtraction {
     return colors
   }
 
-  /// `averageContext`'s options on the software renderer.
+  /// The shared average context's options on the software renderer.
   private static func softwareAverageContext() -> CIContext {
     CIContext(options: [.workingColorSpace: NSNull(), .useSoftwareRenderer: true, .cacheIntermediates: false])
   }
 
-  /// `keyColorsContext`'s options on the software renderer.
+  /// The shared key-colours context's options on the software renderer.
   private static func softwareKeyColorsContext() -> CIContext? {
     guard let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) else { return nil }
     return CIContext(options: [.workingColorSpace: colorSpace, .outputColorSpace: colorSpace, .useSoftwareRenderer: true, .cacheIntermediates: false])
