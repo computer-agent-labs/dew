@@ -179,7 +179,7 @@ final class EdgeRevealController {
     settleGeneration += 1
     let generation = settleGeneration
     if AnimationPolicy.app.enabled {
-      withAnimation(.fastSnap, completionCriteria: .logicallyComplete) { layout.showLeftPanel = true } completion: { [weak self] in
+      withAnimation(Motion.scaled(.fastSnap), completionCriteria: .logicallyComplete) { layout.showLeftPanel = true } completion: { [weak self] in
         MainActor.assumeIsolated { self?.settled(generation) }
       }
     } else {

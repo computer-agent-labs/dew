@@ -789,12 +789,13 @@ final class PeekButtonColumnView: NSView {
     layer.opacity = 1
     CATransaction.commit()
     guard AnimationPolicy.app.enabled else { return }
-    let begin = layer.convertTime(CACurrentMediaTime(), from: nil) + Self.delay
+    let begin = layer.convertTime(CACurrentMediaTime(), from: nil) + Motion.duration(Self.delay)
+    let response = Motion.response(Self.response)
     for (keyPath, from, to) in [("opacity", 0.0, 1.0), ("transform.translation.x", Double(Self.slide), 0)] {
       let spring = CASpringAnimation(keyPath: keyPath)
       spring.mass = 1
-      spring.stiffness = pow(2 * .pi / Self.response, 2)
-      spring.damping = 4 * .pi * Self.damping / Self.response
+      spring.stiffness = pow(2 * .pi / response, 2)
+      spring.damping = 4 * .pi * Self.damping / response
       spring.fromValue = from
       spring.toValue = to
       spring.duration = spring.settlingDuration
@@ -860,9 +861,9 @@ struct PeekBrowserView: NSViewRepresentable {
 /// opening, the blur shrinking with the page.
 enum PeekSpring {
   /// SwiftUI's `spring(response:dampingFraction:)` as Core Animation's: stiffness (2π / response)², damping
-  /// 4π · fraction / response, mass 1.
+  /// 4π · fraction / response, mass 1; at the app's length (`Motion`), as `openSpring` comes through `AnimationPolicy`.
   static func animation(_ keyPath: String, from: Any?, to: Any) -> CASpringAnimation {
-    let response = PeekModalContainer.openResponse
+    let response = Motion.response(PeekModalContainer.openResponse)
     let animation = CASpringAnimation(keyPath: keyPath)
     animation.mass = 1
     animation.stiffness = pow(2 * .pi / response, 2)

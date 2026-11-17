@@ -147,10 +147,13 @@ final class LayerSymbolNSView: NSView {
   }
 
   /// The Core Animation curve of `animation`: the shell's springs exactly (stiffness and damping of `fastSnap` and
-  /// `slowSmooth`, mass 1, as `PeekSpring` makes Peek's), else the animation AppKit makes for it (an alpha change of
+  /// `slowSmooth` at the app's length, mass 1, as `PeekSpring` makes Peek's), else the animation AppKit makes for it (an alpha change of
   /// `probe`), or nil (the change snaps). A hidden probe made none: the probe is a zero-size view, shown.
   private func caAnimation(for animation: Animation) -> CABasicAnimation? {
-    for (token, response) in [(Animation.fastSnap, 0.12), (Animation.slowSmooth, 0.4)] where animation == token {
+    // Through `AnimationPolicy` a token comes at the app's length (`Motion.scaled`); a raw one as designed.
+    let tokens = [(Animation.fastSnap, Animation.fastSnapResponse), (Animation.slowSmooth, Animation.slowSmoothResponse)]
+    let lengths = tokens.flatMap { token, designed in [(Motion.scaled(token), Motion.response(designed)), (token, designed)] }
+    for (token, response) in lengths where animation == token {
       let spring = CASpringAnimation()
       spring.mass = 1
       spring.stiffness = pow(2 * .pi / response, 2)

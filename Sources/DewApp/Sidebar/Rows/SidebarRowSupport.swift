@@ -80,7 +80,7 @@ struct PulsingModifier: ViewModifier {
         .scaleEffect(isActive ? intensity.rawValue : 1)
         .onAppear { isActive = true }
         .onDisappear { isActive = false }
-        .animationWrapper(.spring(response: intensity == .mega ? 2 : 1, dampingFraction: 0), value: isActive)
+        .loopAnimationWrapper(.spring(response: intensity == .mega ? 2 : 1, dampingFraction: 0), value: isActive)
     } else {
       content
     }

@@ -308,7 +308,7 @@ final class ModalBackdropNSView: NSView {
     fade += 1
     let generation = fade
     let host = host
-    NSAnimationContext.animate(shown ? .slowSmooth : .fastSnap) {
+    NSAnimationContext.animate(shown ? Motion.slowSmooth : Motion.fastSnap) {
       host.animator().alphaValue = shown ? 1 : 0
     } completion: { [weak self] in
       MainActor.assumeIsolated {
