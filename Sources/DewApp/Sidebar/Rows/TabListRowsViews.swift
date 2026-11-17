@@ -107,6 +107,8 @@ struct PageDropOutline: View {
 struct EmptyTabsDropAreaView: View {
   let section: TabListSection
   let isTargeted: Bool
+  /// Empty Quick's own line (`EmptyAreaCopy.quick`).
+  var quick = false
   @Environment(Palette.self) private var palette
 
   /// The room above and below the outline in its row.
@@ -114,8 +116,8 @@ struct EmptyTabsDropAreaView: View {
 
   /// The row's height in a row `width` wide: its text, the padding around it and the room above and below, and with
   /// `icon` the split screen's icon above the text (`SideSectionPlacement.dropAreaIconRoom`).
-  static func height(for section: TabListSection, width: CGFloat, icon: Bool = false) -> CGFloat {
-    TabListRowMetrics.emptyDropAreaHeight(for: section, width: width, icon: icon)
+  static func height(for section: TabListSection, width: CGFloat, icon: Bool = false, quick: Bool = false) -> CGFloat {
+    TabListRowMetrics.emptyDropAreaHeight(for: section, width: width, icon: icon, quick: quick)
   }
 
   var body: some View {
@@ -128,7 +130,7 @@ struct EmptyTabsDropAreaView: View {
           Image(systemName: "rectangle.righthalf.inset.fill.arrow.right")
             .font(.system(size: 22, weight: .regular))
         }
-        Text(EmptyAreaCopy.text(for: section))
+        Text(EmptyAreaCopy.text(for: section, quick: quick))
           .font(.system(.body).weight(.medium))
           .multilineTextAlignment(.center)
       }

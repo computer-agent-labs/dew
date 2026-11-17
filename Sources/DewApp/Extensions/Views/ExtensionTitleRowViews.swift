@@ -112,7 +112,8 @@ struct ExtensionIconButton: View {
     .modifier(IconFrameReporter(system: system, id: info.id,
                                 enabled: interactive && app.isActiveWindow && workspaceID != nil && workspaceID == system.currentWorkspaceID))
     if interactive {
-      // By the extension's id, never its name (the runner's check: how many are known, how many active).
+      // By the extension's id, never its name (the runner's check: how many are known, how many active). Each main
+      // window's sidebar draws its own: a runner counts within the active window's element.
       button.accessibilityIdentifier("extension.\(info.id)")
       // Pointer action: extension-menu
         .e2eFrame("extension.pinned.\(workspaceID?.uuidString ?? "global").\(info.id)").contextMenu {

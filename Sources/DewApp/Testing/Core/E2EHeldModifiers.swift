@@ -41,7 +41,7 @@ enum E2EHeldModifiers {
         + "session 0x\(String(before.session.rawValue, radix: 16)))"
       // A background run's input stays in the app, so a key held for the whole Mac there is the person's: never let it go.
       if E2EBackground.enabled {
-        lines.append("modifier key left held after \(test): \(words); not let go (background run: it's the person's)")
+        lines.append("modifier key down at the end of \(test): \(words); not let go (background run: the person's)")
       } else {
         postRelease(from: before.hid.union(before.session))
         var after = heldNow()

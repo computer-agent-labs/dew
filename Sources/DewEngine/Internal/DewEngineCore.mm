@@ -1257,8 +1257,8 @@ void DewActivateApp(void) {
     CefString(&rs.cache_path) = dew::ToStd([self sharedProfilePath]);
     rs.persist_session_cookies = 1;
     const bool marks = dew::LaunchMarksOn();
-    const double made0 = marks ? dew::NowMs() : 0;
     dew::LaunchMark("engine.accountContextStart");
+    const double made0 = marks ? dew::NowMs() : 0;
     _accountContext = CefRequestContext::CreateContext(rs, new dew::RequestContextHandler(_accountContextKey));
     if (marks) {
       dew::LaunchNoteContextMade(dew::NowMs() - made0);
@@ -1370,8 +1370,8 @@ void DewActivateApp(void) {
       CefString(&rs.cache_path) = dew::ToStd(dir);
       rs.persist_session_cookies = 1;
       const bool marks = dew::LaunchMarksOn();
-      const double made0 = marks ? dew::NowMs() : 0;
       dew::LaunchMark("engine.firstIsolatedContextStart");
+      const double made0 = marks ? dew::NowMs() : 0;
       CefRefPtr<CefRequestContext> ctx =
           CefRequestContext::CreateContext(rs, new dew::RequestContextHandler(DewProfileContextKey(kind, profileID)));
       if (marks) {

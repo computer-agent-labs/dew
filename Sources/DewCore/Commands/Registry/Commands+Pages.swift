@@ -248,6 +248,7 @@ public extension CommandEnvironment {
   func copyLink(_ tabID: UUID) {
     guard let tab = context.tab(tabID), let url = tab.url else { return }
     context.copyToPasteboard(url.absoluteString)
+    recordSuggestionSignal?(.addressChecked, tabID)
     // The page's own address: Paste and Go doesn't offer it back.
     if let count = context.pasteboardTextChangeCount() { copySeen = (count, now(), true) }
     context.showToast(ToastRequest(title: "Link copied", subtitle: url.absoluteString, icon: "link.circle.fill", importance: .critical,

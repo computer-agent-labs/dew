@@ -643,7 +643,8 @@ struct FolderMenuContent: View {
     // (`LockedSection`).
     // (Not with Classic sidebar on: no Locked section.) Read from the preferences, which the menu observes: a flip keeps
     // the folder's row (`RowUpdate.keep`), and `LockedSection.isEnabled`, a plain static, wouldn't draw it again.
-    if app.preferences.lockedSectionEnabled {
+    // (Nor in Quick: nothing is locked there.)
+    if app.preferences.lockedSectionEnabled, folder.workspace?.isQuick != true {
       Button { app.actions.setLocked(!folder.isLocked, for: folder) } label: {
         Label(folder.isLocked ? "Unlock Folder" : "Lock Folder", systemImage: folder.isLocked ? "lock.open" : "lock")
       }

@@ -213,7 +213,8 @@ struct EmptyAreaCell: View {
   let section: TabListSection
   @Environment(AppState.self) private var app
   var body: some View {
-    EmptyTabsDropAreaView(section: section, isTargeted: app.sidebar.tabDrag?.hoveredTarget == .emptyArea(section))
+    EmptyTabsDropAreaView(section: section, isTargeted: app.sidebar.tabDrag?.hoveredTarget == .emptyArea(section),
+                          quick: app.sidebar.tabDrag == nil && app.currentWorkspace?.isQuick == true && app.currentWorkspace?.tabs.isEmpty == true)
   }
 }
 

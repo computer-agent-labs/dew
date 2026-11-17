@@ -15,11 +15,3 @@ extension UISuites {
     })
   }
 }
-
-/// A pane's page host driven by hand ("browser host: queued creation…"): `update(tab)` is a host's update for `tab` into
-/// the one container (`view`), as a pane's host is reused for another page; `dismantle()` the container going.
-struct E2EPageHostRace {
-  let view: BrowserContainerView
-  let update: @MainActor (BrowserTab) -> Void
-  let dismantle: @MainActor () -> Void
-}

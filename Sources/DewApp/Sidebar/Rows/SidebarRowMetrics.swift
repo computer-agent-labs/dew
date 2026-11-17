@@ -77,8 +77,8 @@ enum TabListRowMetrics {
 
   /// A section's "Drop a page here" area: its text's height at `width`, the icon's room when it shows one.
   @MainActor
-  static func emptyDropAreaHeight(for section: TabListSection, width: CGFloat, icon: Bool = false) -> CGFloat {
-    let text = EmptyAreaCopy.text(for: section) as NSString
+  static func emptyDropAreaHeight(for section: TabListSection, width: CGFloat, icon: Bool = false, quick: Bool = false) -> CGFloat {
+    let text = EmptyAreaCopy.text(for: section, quick: quick) as NSString
     let h = text.boundingRect(with: NSSize(width: max(100, width - 36), height: 200), options: [.usesLineFragmentOrigin],
                               attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).height
     return ceil(h) + 36 + 2 * emptyDropAreaVerticalInset + (icon ? SideSectionPlacement.dropAreaIconRoom : 0)
