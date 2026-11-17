@@ -1108,9 +1108,11 @@ final class TwinRootView: NSView {
     signInCard?.frame = bounds
     setupCard?.cornerRadius = state.input.windowCornerRadius
     setupCard?.frame = bounds
-    // The command modals stay over the setup (RootView shows them whenever signed in).
+    // The command modals stay over the setup (RootView shows them whenever signed in). The desktop picture (max glass) stays
+    // under everything, the cards too, as today's RootView draws `MaxGlassWallpaperBackground` whether or not a welcome card
+    // shows: hidden here, it stayed hidden after sign-in and setup, and the frame showed the window's plain colour.
     for view in subviews where view !== signInCard && view !== setupCard && view !== toastsView && view !== keyDim && view !== standInDesktop
-      && view !== setupDesktop && view !== modalLayer {
+      && view !== setupDesktop && view !== modalLayer && !isDesktopPicture(view) {
       view.isHidden = view.isHidden || shows
       if !shows, view === frameBackground || view === cardShadow || view === mainCard || view === topBar || view === sidebar
         || view === splitHandle || view === agentGlows || view === agentLabels || view === mainDim || view === sideDim
@@ -1118,6 +1120,15 @@ final class TwinRootView: NSView {
         view.isHidden = false
       }
     }
+  }
+
+  /// The max glass desktop picture's view (none without max glass).
+  private func isDesktopPicture(_ view: NSView) -> Bool {
+    #if DEW_MAX_GLASS
+    return view === maxGlassWallpaper
+    #else
+    return false
+    #endif
   }
 
   private var colorScheme: ColorScheme {
