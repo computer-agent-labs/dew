@@ -30,6 +30,23 @@ final class EngineDataMarkerTests: XCTestCase {
     XCTAssertEqual(EngineDataMarker.decide(markerData: data(#"{"chromiumMajor": 158}"#), engineMajor: 0), .start)
   }
 
+  /// Someone's own Dew checks; dev copies and test runs don't, unless asked to (`--engine-data-guard`).
+  func testOnlyOwnDewChecksUnlessForced() {
+    XCTAssertTrue(EngineDataMarker.guardApplies(devOrTest: false, automated: false, forced: false))
+    XCTAssertFalse(EngineDataMarker.guardApplies(devOrTest: true, automated: false, forced: false))
+    XCTAssertFalse(EngineDataMarker.guardApplies(devOrTest: false, automated: true, forced: false))
+    XCTAssertFalse(EngineDataMarker.guardApplies(devOrTest: true, automated: true, forced: false))
+    XCTAssertTrue(EngineDataMarker.guardApplies(devOrTest: true, automated: false, forced: true))
+  }
+
+  /// A higher major refuses whatever the rest of the version says; a marker from a later 156 doesn't.
+  func testOnlyTheMajorDecides() {
+    XCTAssertEqual(EngineDataMarker.decide(markerData: data(#"{"chromiumMajor": 156, "chromiumVersion": "156.9.9999.1"}"#),
+                                           engineMajor: 156), .start)
+    XCTAssertEqual(EngineDataMarker.decide(markerData: data(#"{"chromiumMajor": 157, "chromiumVersion": "157.0.1.0"}"#),
+                                           engineMajor: 156), .refuse(dataMajor: 157, engineMajor: 156))
+  }
+
   /// A newer Dew may add fields: the major still decides.
   func testUnknownFieldsAreIgnored() {
     let json = #"{"chromiumMajor": 160, "chromiumVersion": "160.0.1.2", "appBuild": 99, "somethingNew": [1, 2]}"#
@@ -40,7 +57,7 @@ final class EngineDataMarkerTests: XCTestCase {
   func testWriteRoundTripsAndSkipsAnUnchangedMarker() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("EngineDataMarkerTests-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
-    let marker = EngineDataMarker(chromiumMajor: 156, chromiumVersion: "156.0.7680.12", appBuild: 42)
+    let marker = EngineDataMarker(chromiumMajor: 156, chromiumVersion: "156.0.8078.80", appBuild: 42)
     XCTAssertTrue(try marker.write(in: root))  // creates the folder
     XCTAssertEqual(EngineDataMarker.read(in: root).flatMap(EngineDataMarker.parse), marker)
     XCTAssertFalse(try marker.write(in: root))
