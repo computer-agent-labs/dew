@@ -716,6 +716,7 @@ struct LazySearchClimbReport: Codable {
         }
       case .settings: kind = "settings"; target = "settings"
       case .pasteAndGo: kind = "paste-and-go"; target = "paste-and-go"
+      case .suggestion(let id): kind = "suggestion"; target = "suggestion:\(id)"
       case .answerAgent: kind = "answer-agent"; target = "answer-agent"
       case .stopAgent: kind = "stop-agent"; target = "stop-agent"
       case .openInApp(let place, _): kind = "app-place"; url = place; target = place.absoluteString

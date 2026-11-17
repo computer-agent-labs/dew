@@ -405,6 +405,22 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(ws.tabs[1].parent?.title, "a")
   }
 
+  /// Dew Agent's Undo for one close (`restoreClosedPage(_:)` by id) brings back that page and its subpages, not the person's last close;
+  /// Dew's own ⌘Z for it afterwards does nothing more.
+  func testRestoreClosedPageByIDBringsBackThatPageOnly() {
+    let a = tab("a"); tab("a1", parent: a); let b = tab("b"); tab("c")
+    actions.removeTab(a)
+    actions.removeTab(b)
+    XCTAssertEqual(Set(order), ["c"])
+    XCTAssertTrue(actions.restoreClosedPage(a.id))
+    XCTAssertEqual(Set(order), ["a", "a1", "c"], "a and its subpage back; b, closed after it, stays closed")
+    XCTAssertFalse(actions.restoreClosedPage(a.id), "once")
+    effects.performUndo()
+    XCTAssertEqual(Set(order), ["a", "a1", "b", "c"], "Dew's undo of the last close brings b")
+    effects.performUndo()
+    XCTAssertEqual(order.count, 4, "and its undo of a's close finds it already back")
+  }
+
   func testLockedTabAsksBeforeDone() {
     let a = tab("a"); a.locked = true
     actions.removeTab(a)
@@ -522,6 +538,70 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertFalse(a.liveState.pendingDeletion)
     XCTAssertTrue(library.currentWorkspace === ws)
     XCTAssertTrue(ws.primaryTab === a)
+  }
+
+  /// A closed page picked from Recent Pages comes back where it was (here: the Side pane of a workspace the window has
+  /// left) and is shown, whatever was done since; its Undo step then has nothing left to do.
+  func testRestoringAClosedPagePutsItBackWhereItWasAndShowsIt() {
+    let a = tab("a")
+    actions.goToTab(a)
+    let side = actions.createTab(in: ws, url: URL(string: "https://side.com")!, displayInSideView: true)!
+    let other = Fixture.workspace("Other", in: library)
+    let there = Fixture.tab("https://there.com", in: other)
+    actions.removeTab(side)
+    actions.toggleLock(a, notify: false)   // done since
+    actions.goToWorkspace(other)
+    actions.goToTab(there)
+    XCTAssertTrue(actions.restoreClosedPage(side))
+    XCTAssertTrue(library.currentWorkspace === ws, "shown: its workspace is in front")
+    XCTAssertTrue(side.workspace === ws)
+    XCTAssertTrue(side.displayInSideView)
+    XCTAssertTrue(ws.secondaryTab === side)
+    XCTAssertFalse(side.liveState.pendingDeletion)
+    XCTAssertTrue(a.locked, "what was done since stays done")
+    XCTAssertFalse(actions.recentlyClosed.contains { $0 === side })
+    XCTAssertEqual(other.tabs.count, 1, "no copy was opened in the workspace that was in front")
+
+    // Its own Undo step, when its turn comes, undoes nothing more, and says so to ⇧⌘T (which passes over it): also
+    // when the page was closed again since (that close has its own step).
+    XCTAssertEqual([actions.closeUndosPassedOver, actions.closeUndosRun], [0, 1])
+    XCTAssertFalse(actions.restoreClosedPage(side), "it isn't closed any more")
+    actions.removingTab(side, userInitiated: false, canUndo: false)
+    let order = ws.tabs.map(\.id)
+    effects.undoStack.first?.undo()
+    XCTAssertEqual(ws.tabs.map(\.id), order)
+    XCTAssertTrue(side.liveState.pendingDeletion)
+    XCTAssertEqual([actions.closeUndosPassedOver, actions.closeUndosRun], [1, 1])
+  }
+
+  /// Undo of a shelf's Open leaves Recent Pages as it was (`keepingRecentlyClosed`): a page its pages pushed out is
+  /// back in the list, and still comes back where it was.
+  func testRecentPagesKeptAsTheyWereStillBringTheirPagesBack() {
+    let a = tab("a"); _ = tab("b")
+    actions.removeTab(a)
+    actions.keepingRecentlyClosed {
+      for i in 0..<BrowserActions.recentlyClosedLimit { actions.removingTab(tab("t\(i)"), userInitiated: false, canUndo: false) }
+    }
+    XCTAssertEqual(actions.recentlyClosed.map(\.id), [a.id])
+    XCTAssertTrue(actions.restoreClosedPage(a))
+    XCTAssertEqual(order.first, "a")
+  }
+
+  /// A subpage that went with its page comes back with it, and is the one shown. A page closed without an Undo can't
+  /// come back this way.
+  func testRestoringAClosedSubpageBringsItsPageBackToo() {
+    let a = tab("a"); let a1 = tab("a1", parent: a); let b = tab("b")
+    actions.goToTab(b)
+    actions.removeTab(a)
+    XCTAssertTrue(a1.liveState.pendingDeletion)
+    XCTAssertTrue(actions.restoreClosedPage(a1))
+    XCTAssertEqual(order, ["a", "a1", "b"])
+    XCTAssertTrue(a1.parent === a)
+    XCTAssertTrue(ws.primaryTab === a1, "the page picked is the one shown")
+
+    actions.removeTab(b, userInitiated: false, canUndo: false)
+    XCTAssertFalse(actions.restoreClosedPage(b), "closed without an Undo: its address opens instead")
+    XCTAssertTrue(b.liveState.pendingDeletion)
   }
 
   func testFreshNewPageIsPrunedWhenLeavingIt() {
@@ -681,6 +761,71 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(effects.splitScreenOpen, true)
   }
 
+  /// A Side New Page takes the right panel from Dew Agent: given up, Dew Agent is back, and the Side page that was there is
+  /// still the workspace's Side page. From a hidden panel, the panel hides again.
+  func testAnUnusedSideNewPageGivesTheRightPanelBack() {
+    let a = tab("a")
+    actions.goToTab(a)
+    let side = actions.createTab(in: ws, url: URL(string: "https://side.com")!, displayInSideView: true)!
+    actions.setSecondary(side, in: ws)
+    effects.panel = RightPanelShown(showing: true, view: .assistant)
+    let fresh = actions.newPage(inSide: true, openCommandBar: false)!
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .sideWebView), "the split screen, for the New Page")
+    actions.discardNewPage(fresh)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .assistant), "Dew Agent again")
+    XCTAssertTrue(ws.secondaryTab === side)
+    XCTAssertTrue(ws.primaryTab === a)
+
+    effects.panel = RightPanelShown(showing: false, view: .sideWebView)
+    let again = actions.newPage(inSide: true, openCommandBar: false)!
+    XCTAssertEqual(effects.panel?.showing, true)
+    actions.discardNewPage(again)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: false, view: .sideWebView), "hidden again")
+    XCTAssertTrue(ws.secondaryTab === side)
+
+    // With no Side page there at all: the panel as it was, here Downloads.
+    actions.removeTab(side, userInitiated: false, canUndo: false)
+    effects.panel = RightPanelShown(showing: true, view: .downloadManager)
+    let alone = actions.newPage(inSide: true, openCommandBar: false)!
+    actions.discardNewPage(alone)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .downloadManager))
+    XCTAssertNil(ws.secondaryTab)
+  }
+
+  /// The panel changed while the Side New Page was shown (Dew Agent took it): given up, the New Page leaves it there.
+  func testAnUnusedSideNewPageLeavesAPanelThatChangedSince() {
+    tab("a")
+    effects.panel = RightPanelShown(showing: true, view: .downloadManager)
+    let fresh = actions.newPage(inSide: true, openCommandBar: false)!
+    effects.panel = RightPanelShown(showing: true, view: .assistant)
+    actions.discardNewPage(fresh)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .assistant), "not back on Downloads")
+    XCTAssertNil(fresh.workspace)
+  }
+
+  /// Taken from the split screen whose Side page went meanwhile: the panel closes, not opens again with nothing in it.
+  func testAnUnusedSideNewPageClosesASplitScreenLeftWithoutAPage() {
+    tab("a")
+    let side = actions.createTab(in: ws, url: URL(string: "https://side.com")!, displayInSideView: true)!
+    actions.goToTab(side)
+    XCTAssertEqual(effects.panel, RightPanelShown(showing: true, view: .sideWebView))
+    let fresh = actions.newPage(inSide: true, openCommandBar: false)!
+    actions.removeTab(side, userInitiated: false, canUndo: false)
+    actions.discardNewPage(fresh)
+    XCTAssertNil(ws.secondaryTab)
+    XCTAssertEqual(effects.panel?.showing, false)
+  }
+
+  /// A Side New Page that gets an address keeps the split screen: nothing is put back when it's closed later.
+  func testASideNewPageThatWasUsedDoesNotGiveThePanelBack() {
+    tab("a")
+    effects.panel = RightPanelShown(showing: true, view: .assistant)
+    let fresh = actions.newPage(inSide: true, openCommandBar: false)!
+    fresh.url = URL(string: "https://used.com")!
+    actions.removeTab(fresh)
+    XCTAssertNotEqual(effects.panel, RightPanelShown(showing: true, view: .assistant))
+  }
+
   /// The window leaves the workspace with its New Page unused (⌘T, then another workspace): coming back shows the page
   /// that was shown, and the workspace left isn't brought forward for it.
   func testLeavingAWorkspaceWithAnUnusedNewPageKeepsThePageShownBeforeIt() {
@@ -694,8 +839,10 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(order, ["a", "b"])
   }
 
-  /// Quick stays when a page in it closes and leaves it empty.
+  /// Quick stays when a page in it closes and leaves it empty, and the window goes back to where Q
+  /// was pressed (Quick "closes" with its last page).
   func testQuickStaysWhenEmptied() {
+    let source = library.currentWorkspace
     _ = actions.openQuick()
     let quick = library.currentWorkspace!
     XCTAssertTrue(quick.isQuick)
@@ -704,7 +851,7 @@ final class BrowserActionsTests: XCTestCase {
     actions.removeTab(t)
     XCTAssertTrue(quick.tabs.isEmpty)
     XCTAssertTrue(library.workspaces.contains(quick))
-    XCTAssertTrue(library.currentWorkspace === quick)
+    XCTAssertTrue(library.currentWorkspace === source)
   }
 
   /// Esc after Q (`discardNewPage`) goes back to where Q was pressed, the initial workspace too (it has no access stamp
@@ -723,14 +870,43 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(effects.undoStack.isEmpty, "cancelling Q creates no undo entries")
   }
 
-  func testCancelledTemporaryWorkspaceReturnsToItsHiddenSource() {
+  /// Q from an applet, cancelled: the applet is open again over its workspace, not the page under it.
+  func testCancelledQReturnsToTheAppletItWasPressedOn() {
+    let a = tab("a")
+    actions.goToTab(a)
+    let applet = actions.addApplet(url: URL(string: "https://linear.app")!, open: true)!
+    XCTAssertTrue(library.activeApplet === applet)
+    let fresh = actions.openQuick()!
+    XCTAssertNil(library.activeApplet)
+    actions.discardNewPage(fresh)
+    XCTAssertTrue(library.currentWorkspace === ws)
+    XCTAssertTrue(library.activeApplet === applet)
+    XCTAssertTrue(ws.primaryTab === a, "the page under it is as it was")
+  }
+
+  /// From a page: no applet opens on the way back.
+  func testCancelledQPressedOnAPageOpensNoApplet() {
+    let a = tab("a")
+    let applet = actions.addApplet(url: URL(string: "https://linear.app")!, open: true)!
+    actions.goToTab(a)
+    XCTAssertNil(library.activeApplet)
+    let fresh = actions.openQuick()!
+    actions.discardNewPage(fresh)
+    XCTAssertTrue(library.currentWorkspace === ws)
+    XCTAssertNil(library.activeApplet)
+    XCTAssertTrue(applet.isApplet)
+  }
+
+  /// Q pressed on an empty Shared with me, cancelled: it hid as the window left it, so Quick closes to the workspace used
+  /// last, as Lazy Search's Esc does for an empty Shared with me (`modalCenterLazySearchClickOut`), not to a hidden one.
+  func testCancelledQFromAHiddenSourceGoesToTheLastUsed() {
     let shared = Workspace(id: Workspace.sharedWithMeWorkspaceId, title: "Shared with me")
     library.addToWorkspaces(shared)
     actions.goToWorkspace(shared)
     let fresh = actions.openQuick()!
     XCTAssertTrue(shared.isHidden, "the empty special workspace hides after Q opens")
     actions.discardNewPage(fresh)
-    XCTAssertTrue(library.currentWorkspace === shared, "cancellation returns to its source even when hidden")
+    XCTAssertTrue(library.currentWorkspace === ws, "not the hidden Shared with me, nor the emptied Quick")
     XCTAssertTrue(effects.undoStack.isEmpty)
   }
 

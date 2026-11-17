@@ -130,7 +130,8 @@ extension DewCommands {
       params["captureBeyondViewport"] = true
       params["clip"] = ["x": 0, "y": 0, "width": width, "height": min(height, 16_000), "scale": 1] as [String: any Sendable]
     }
-    // A page behind another has no window to draw for, awake or not (tried: `fromSurface` either way gets no frame).
+    // A page behind another has no window, and Chromium 156 draws it for the capture all the same (154 gave no frame);
+    // waking is for a page in a window that's hidden.
     if browser.view.window != nil {
       guard try await withTimeout(seconds: 6, { [self] in try await wake(summary, browser); return "" }) != nil else {
         throw Failure("the page isn't answering (a script still running?), so it can't draw")
@@ -490,9 +491,12 @@ extension DewCommands {
   }
 
   private func uiKeys(_ shortcuts: [Shortcut], in window: NSWindow) async throws {
-    for shortcut in shortcuts {
+    for (index, shortcut) in shortcuts.enumerated() {
       // What Return opens is the bar's text now: earlier keys of this run may have made it a script.
       if shortcut.key == .return {
+        // Earlier keys' effects come a beat after them: settled while still the agent's, before the access question
+        // may wait for the person (`AgentInput.outside`).
+        if index > 0, isAsking { await WindowInput.settle(0.05) }
         try await requireAgentAccessForCommandBarScript()
         try requireNoAgentQuestion()
         try requireNoPermissionQuestion(in: window)
@@ -516,7 +520,10 @@ extension DewCommands {
       } else {
         // Not the key window: straight to the window (the app's key monitors don't see it; dew press runs Dew's shortcuts).
         for type in [NSEvent.EventType.keyDown, .keyUp] {
-          if let event = WindowInput.keyEvent(type, key: key, modifiers: flags, in: window) { window.sendEvent(event) }
+          if let event = WindowInput.keyEvent(type, key: key, modifiers: flags, in: window) {
+            WindowInput.noteSentByAgent(event)
+            window.sendEvent(event)
+          }
         }
         try? await Task.sleep(for: .milliseconds(30))
       }
