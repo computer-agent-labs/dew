@@ -123,9 +123,11 @@ run_app() {
   if [[ "$spec" == engine-guard-refuse ]]; then
     local launch1="$out/engine-json-launch-1.json"
     [[ -f "$PROFILE/Engine.json" ]] && cp "$PROFILE/Engine.json" "$launch1"
-    print -r -- '{"chromiumMajor": 158}' > "$PROFILE/Engine.json"
+    # One above what launch 1 wrote (the engine this build runs), so the test holds on any engine version.
+    local newer=$(( $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["chromiumMajor"])' "$launch1" 2>/dev/null || echo 999) + 1 ))
+    print -r -- "{\"chromiumMajor\": $newer}" > "$PROFILE/Engine.json"
     open -n "${app_env[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
-    python3 "$ROOT/Tests/E2E/tools/engine-guard-refusal.py" "$APP" "$PROFILE" "$out" --newer 158 --launch-1 "$launch1"
+    python3 "$ROOT/Tests/E2E/tools/engine-guard-refusal.py" "$APP" "$PROFILE" "$out" --newer "$newer" --launch-1 "$launch1"
     return $?
   fi
   open -n "${app_env[@]}" "${app_out[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
