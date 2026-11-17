@@ -11,17 +11,23 @@
 //   renderer's pid).
 // - "dew.ping" after a person's input to the page, answered at once on this (main) thread: a page stuck in its script
 //   answers only once it gets going again (Dew's "not responding" watch, DewBrowser).
+// - Chromium patch 0027: pages' frames at the display's rate or 60 Hz ("High refresh rate", live) ← "dew.hz", the command
+//   line and extra_info
 #include "helper_app.h"
 
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
 #include <unistd.h>
 
 #include <cstdlib>
+#include <cstring>
 
 #include <functional>
 #include <map>
 #include <string>
 #include <vector>
 
+#include "include/cef_command_line.h"
 #include "include/cef_load_handler.h"
 #include "include/cef_render_process_handler.h"
 #include "include/cef_v8.h"
@@ -59,6 +65,74 @@ const std::string kSkipScripts =
     getenv("DEW_ENGINE_SKIP_SCRIPTS") ? "," + std::string(getenv("DEW_ENGINE_SKIP_SCRIPTS")) + "," : "";
 bool SkipScript(const std::string& name) {
   return kNoPageScripts || (!kSkipScripts.empty() && kSkipScripts.find("," + name + ",") != std::string::npos);
+}
+
+// A Dew export of the loaded CEF framework (nullptr if it has none), and how the lookup went in `lookup`.
+void* FrameworkExport(const char* symbol, std::string& lookup) {
+  // CefScopedLibraryLoader loaded the framework (RTLD_LOCAL): reopen that image under the name dyld knows it by, as
+  // the engine does for the other dew_* exports (DewRequests.mm's FrameworkHandle). Only the framework binary
+  // itself: in a helper, CefScopedSandboxContext has loaded the framework's Libraries/libcef_sandbox.dylib first, and
+  // that image (no such export) would come first in dyld's list. If a no-load reopen gives no handle, a plain reopen
+  // with the library loader's own flags, which finds the loaded image.
+  lookup = "no framework image";
+  std::string skipped;  // images inside the framework that aren't its binary, ahead of it
+  for (uint32_t i = 0, n = _dyld_image_count(); i < n; i++) {
+    const char* name = _dyld_get_image_name(i);
+    if (!name) {
+      continue;
+    }
+    const char* tail = strstr(name, "/Chromium Embedded Framework.framework/");
+    const size_t len = strlen(name);
+    constexpr char kBinary[] = "/Chromium Embedded Framework";
+    if (!tail) {
+      continue;
+    }
+    if (len < sizeof(kBinary) - 1 || strcmp(name + len - (sizeof(kBinary) - 1), kBinary) != 0) {
+      skipped += std::string(skipped.empty() ? "" : ", ") + (strrchr(name, '/') + 1);
+      continue;
+    }
+    dlerror();
+    void* handle = dlopen(name, RTLD_LAZY | RTLD_LOCAL | RTLD_NOLOAD);
+    if (!handle) {
+      const char* e = dlerror();
+      lookup = std::string("dlopen(NOLOAD) failed: ") + (e ? e : "?");
+      handle = dlopen(name, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST);
+    }
+    if (!handle) {
+      const char* e = dlerror();
+      lookup += std::string("; dlopen failed: ") + (e ? e : "?");
+      continue;
+    }
+    dlerror();
+    if (void* found = dlsym(handle, symbol)) {
+      lookup = std::string(lookup.rfind("dlopen(NOLOAD) failed", 0) == 0 ? "found by a plain reopen after " + lookup
+                                                                          : "found by a no-load reopen") +
+               (skipped.empty() ? "" : "; skipped before it: " + skipped);
+      return found;
+    }
+    const char* e = dlerror();
+    lookup = std::string("no symbol in ") + name + ": " + (e ? e : "?");
+  }
+  return nullptr;
+}
+
+// Chromium patch 0027 ("High refresh rate", live): with ThrottleMainFrameTo60Hz on (the engine turns it on for every
+// renderer when it has the patch), dew_main_frame_full_rate_v1(1) lets this renderer's pages draw at the display's
+// rate, and 0 holds them to 60 Hz again, from their next frame. The browser process sends the rate on the command line
+// (kMainFrameFullRateSwitch, only when the switch is live), with a Dew page's extra_info, and on each change
+// (kMsgMainFrameRate).
+using MainFrameFullRateFn = int (*)(int full_rate);
+constexpr char kMainFrameFullRateSwitch[] = "dew-main-frame-full-rate";
+constexpr char kMsgMainFrameRate[] = "dew.hz";
+
+void SetMainFrameFullRate(bool full_rate) {
+  static const MainFrameFullRateFn fn = [] {
+    std::string lookup;
+    return reinterpret_cast<MainFrameFullRateFn>(FrameworkExport("dew_main_frame_full_rate_v1", lookup));
+  }();
+  if (fn) {
+    fn(full_rate ? 1 : 0);
+  }
 }
 
 struct UserScript {
@@ -1534,9 +1608,22 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
 
   // CEF makes a browser object here per page view, so a page can have two for a moment (a navigation's new view, with
   // the same browser id): its data is the page's, kept until the last of them goes.
+  // The renderer's High refresh rate at its start (patch 0027), before any page: only when the browser process says
+  // the switch is live (an engine without the patch never has the switch).
+  void OnWebKitInitialized() override {
+    CefRefPtr<CefCommandLine> command_line = CefCommandLine::GetGlobalCommandLine();
+    if (command_line && command_line->HasSwitch(kMainFrameFullRateSwitch)) {
+      SetMainFrameFullRate(command_line->GetSwitchValue(kMainFrameFullRateSwitch).ToString() == "1");
+    }
+  }
+
   void OnBrowserCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDictionaryValue> extra_info) override {
     ++browser_objects_[browser->GetIdentifier()];
     BrowserData& d = browsers_[browser->GetIdentifier()];
+    if (extra_info && extra_info->HasKey("mainFrameFullRate")) {
+      // The rate of now (a spare renderer may have started before the last change).
+      SetMainFrameFullRate(extra_info->GetBool("mainFrameFullRate"));
+    }
     if (extra_info) {
       // The scripts the browser was created with: never older ones over those an update ("dew.scripts") brought.
       const int version = extra_info->HasKey("scriptsVersion") ? extra_info->GetInt("scriptsVersion") : -1;
@@ -1713,6 +1800,10 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
         d.version = version;
         d.scripts = ParseScripts(args->GetList(1));
       }
+      return true;
+    }
+    if (name == kMsgMainFrameRate) {
+      SetMainFrameFullRate(message->GetArgumentList()->GetBool(0));
       return true;
     }
     if (name == kMsgShown) {

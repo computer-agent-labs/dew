@@ -33,6 +33,54 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.metric("boot.rss_mb", Double(snap.residentBytes) / 1_048_576, unit: "MB")
       }
 
+      // "High refresh rate" (Chromium patch 0027): a page's own frames (rAF) at the display's rate while plugged in and at
+      // 60 on battery with "When plugged in", switched on the open page without a reload. The power source is the
+      // measurement override (`HighRefreshRateWatch.setForcedOnBattery`): a test Mac can't be unplugged. Needs a display
+      // faster than 60 Hz (ProMotion, or a virtual 120 Hz one) and an engine with the patch; ENV otherwise.
+      s.test("frame rate: High refresh rate When plugged in: 120 plugged in, 60 on battery, live (patch 0027)", requires: web) { ctx in
+        guard DewEngineBootstrap.mainFrameRateIsLive else {
+          try ctx.envBlocked("engine without Chromium patch 0027 (no dew_main_frame_full_rate_v1): the rate is chosen at launch")
+        }
+        let watch = try ctx.unwrap(HighRefreshRateWatch.shared, "the High refresh rate watch")
+        let br = try await ctx.openBrowser(try ctx.fixture("/engine/basic.html", ["via": "hz"]))
+        ctx.onCleanup { br.handle.close(force: true); br.host.close() }
+        let hz = (br.window.screen ?? NSScreen.main)?.maximumFramesPerSecond ?? 60
+        guard hz >= 100 else { try ctx.envBlocked("the display runs at \(hz) Hz: 60 and full rate look the same") }
+        let saved = (watch.mode, watch.forcedOnBattery)
+        ctx.onCleanup { watch.setMode(saved.0); watch.setForcedOnBattery(saved.1) }
+        _ = try await ctx.js(br.handle, "window.__hzMark = 'same document'; true")
+        @MainActor func rate() async throws -> Double {
+          await ctx.sleep(0.3)  // the change reaches the renderer, and its next frame
+          return try await ctx.js(br.handle, """
+            (async () => await new Promise(done => {
+              let frames = 0; const t0 = performance.now();
+              function frame(t) { frames++; if (t - t0 < 1500) requestAnimationFrame(frame); else done(frames * 1000 / (t - t0)); }
+              requestAnimationFrame(frame);
+            }))()
+            """, timeout: 10).double ?? 0
+        }
+        ctx.expect(watch.setMode(.pluggedIn), "the choice applies now")
+        ctx.expect(watch.setForcedOnBattery(false), "plugged in applies now")
+        let pluggedIn = try await rate()
+        watch.setForcedOnBattery(true)
+        let onBattery = try await rate()
+        watch.setForcedOnBattery(false)
+        let back = try await rate()
+        watch.setMode(.off)
+        let off = try await rate()
+        ctx.metric("hz.display", Double(hz), unit: "Hz")
+        ctx.metric("hz.raf_plugged_in", pluggedIn, unit: "fps")
+        ctx.metric("hz.raf_on_battery", onBattery, unit: "fps")
+        ctx.metric("hz.raf_plugged_in_again", back, unit: "fps")
+        ctx.metric("hz.raf_off", off, unit: "fps")
+        ctx.expect(pluggedIn > 90, "plugged in: rAF at the display's rate", "\(pluggedIn) fps")
+        ctx.expect(onBattery > 50 && onBattery < 70, "on battery: rAF at 60", "\(onBattery) fps")
+        ctx.expect(back > 90, "plugged in again: back to the display's rate", "\(back) fps")
+        ctx.expect(off > 50 && off < 70, "Off: rAF at 60", "\(off) fps")
+        let mark = try await ctx.js(br.handle, "window.__hzMark || ''").string
+        ctx.expectEqual(mark, "same document", "switched without a reload")
+      }
+
       s.test("input: 12 consecutive real clicks all reach the page (hit-test diagnostics)", requires: web) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/focus/editable.html"))
         let targets = ["#button", "#plain", "#checkbox", "#button", "#plain", "#text", "#button", "#plain", "#ce", "#button", "#plain", "#textarea"]

@@ -21,6 +21,10 @@ public struct EngineOptions: Sendable {
   public var extraSwitches: [String: String?]
   /// Run helper processes in Chromium's seatbelt sandbox.
   public var sandboxed: Bool
+  /// "High refresh rate" switches without a restart where the engine can (Chromium patch 0027; `DewEngineSettings`):
+  /// pages start at the display's rate when `mainFrameFullRate`, and `DewEngineBootstrap.setMainFrameFullRate` changes it.
+  public var liveMainFrameRate = false
+  public var mainFrameFullRate = false
   public init(userDataDirectory: URL, accountProfile: String? = nil, useMockKeychain: Bool = false, inProcessGPU: Bool = false, remoteDebuggingPort: Int? = nil,
               unpackedExtensions: [URL] = [], extraSwitches: [String: String?] = [:], sandboxed: Bool = true) {
     self.userDataDirectory = userDataDirectory
@@ -52,6 +56,8 @@ public enum DewEngineBootstrap {
     settings.unpackedExtensions = options.unpackedExtensions
     settings.extraSwitches = options.extraSwitches.mapValues { $0 ?? "" }
     settings.sandboxed = options.sandboxed
+    settings.liveMainFrameRate = options.liveMainFrameRate
+    settings.mainFrameFullRate = options.mainFrameFullRate
     var exitCode: Int32 = 0
     guard let core = DewEngineCore.start(with: settings, exitCode: &exitCode) else {
       lastExitCode = exitCode
@@ -185,6 +191,16 @@ public enum DewEngineBootstrap {
 
   /// Tests: a switch on the browser process's Chromium command line (nil: absent, "": no value).
   @MainActor public static func chromiumSwitch(_ name: String) -> String? { DewEngineCore.chromiumSwitchValue(name) }
+
+  /// "High refresh rate" (Chromium patch 0027): pages' own frames at the display's rate, or at 60 Hz, from their next
+  /// frame. False when it can't switch live (an engine without the patch, or not started with `liveMainFrameRate`).
+  @MainActor @discardableResult
+  public static func setMainFrameFullRate(_ fullRate: Bool) -> Bool {
+    DewEngineCore.sharedIfStarted()?.setMainFrameFullRate(fullRate) ?? false
+  }
+
+  /// Whether "High refresh rate" switches live in this engine (`setMainFrameFullRate`).
+  @MainActor public static var mainFrameRateIsLive: Bool { DewEngineCore.sharedIfStarted()?.mainFrameRateIsLive ?? false }
 
   /// Message pump statistics (cumulative; see `-[DewEngineCore pumpStats]`) for perf runs. `recentMaxMs` covers the time since
   /// the previous read, so one reader at a time.

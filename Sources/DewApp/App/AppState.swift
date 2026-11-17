@@ -644,9 +644,12 @@ final class AppState {
       // Turned on (with Classic sidebar on): every workspace's locked pages first, as before.
       if preferences.orderedLockedTabList { actions.orderLockedTabsFirst() }
     case .showLinksOnHover, .enableAutomaticPageSuspension, .reduceHints, .pagePreviews,
-         .showUrlInTitleBar, .prefer60FPS, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
+         .showUrlInTitleBar, .enableNudges, .onlyColorLoadedTabIcons, .glassBackground, .peekAppletLinks,
          .peekLockedPageLinks, .suggestions:
       break
+    case .prefer60FPS:
+      // The switch (`dew settings high-refresh-rate`) moved "High refresh rate" to Always or Off.
+      HighRefreshRateWatch.shared?.setMode(preferences.highRefreshRate)
     case .allowCommandLineControl:
       services.commandLine?.update()
       if preferences.allowCommandLineControl { (NSApp.delegate as? AppDelegate)?.agentPermissions?.switchTurnedOn() }

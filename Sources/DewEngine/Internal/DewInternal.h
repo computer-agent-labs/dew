@@ -41,6 +41,7 @@
 #define DEW_MSG_PROCESS "dew.pid"           // browser → frame [query]; frame → browser [query, renderer pid]
 #define DEW_MSG_CONTENT "dew.content"       // browser → main frame [generation] at its commit; frame → browser [generation, renderer pid] once that document reached DOMContentLoaded
 #define DEW_MSG_PING "dew.ping"             // browser → main frame [id] after a person's input; frame → browser [id, renderer pid] (its main thread is free)
+#define DEW_MSG_MAIN_FRAME_RATE "dew.hz"  // browser → frame [fullRate(bool)]: High refresh rate changed (patch 0027)
 #define DEW_MSG_SHOWN "dew.shown"           // browser → frame [shown(bool)]: Dew shows the page (`setVisible`); also at frame attach
 
 /// Measures a decoded top strip (8-bit RGBA, `width` × `height`, rows top to bottom, in sRGB) for the toolbar band,
@@ -142,6 +143,10 @@ void SetExtensionPriorityMode(NSString* mode);
 // (<root>/<profile>/<name>) is a new off-the-record profile of that profile, not of the root's initial one, and nothing
 // is written at that path. Without it CEF makes an off-the-record profile of the initial profile and creates the folder.
 bool OffTheRecordOfProfileSupported();
+// Chromium patch 0027 is in the loaded CEF framework: it exports dew_main_frame_full_rate_v1, which the renderer-side
+// app calls to lift ThrottleMainFrameTo60Hz in its renderer ("High refresh rate", live). Never called in the browser
+// process: looked up to decide whether the switch is live (`DewEngineSettings.liveMainFrameRate`).
+bool MainFrameFullRateExported();
 // The name of a private page's context's cache_path, in its profile's folder (`kOffTheRecordFolderPrefix` + serial).
 extern NSString* const kOffTheRecordFolderPrefix;
 // A context's cache_path is an off-the-record profile's: empty (a child of the initial profile), or a private page's
