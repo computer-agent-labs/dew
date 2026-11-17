@@ -4,7 +4,9 @@ import DewCore
 /// A panel's glass (LiquidGlass.swift's `PanelGlass`: `FrameGlass` + `GlassRim`, in AppKit): Apple's Liquid Glass in the
 /// panel's continuous corners, the theme's frame colour inside it at the appearance's glass fill (incognito's 94 %), and
 /// the rim: a 0.75 pt dark line on the edge (black 14 % light / 30 % dark) and a 1 pt light line just inside it, white
-/// fading down (90 / 45 / 20 / 35 % light, 32 % at the peak dark). Before macOS 26: the frame colour, solid.
+/// fading down (90 / 45 / 20 / 35 % light, 32 % at the peak dark). Before macOS 26: the frame colour, solid. No noise
+/// texture, and its rims are layers: nothing of the glass is in VoiceOver's tree (today's noise tile is decorative,
+/// 9323ccb5e).
 @MainActor
 final class TwinPanelGlass: NSView {
   /// Fading out on its close (`TwinRootView.fadeOutSidePanel`): still drawn, but the pointer goes through it and

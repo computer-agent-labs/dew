@@ -204,7 +204,8 @@ final class TwinLazySearch: NSView {
 
   /// The kept card closes (`TwinModalLayer`): hidden (out of clicks, VoiceOver and the E2E frames), its field lets go of
   /// the keyboard and belongs to no presentation, and it follows nothing (its observation goes: a closed card reads
-  /// nothing, a held ⌘ elsewhere in the window doesn't reach it). Its bounce and halo stop.
+  /// nothing, a held ⌘ elsewhere in the window doesn't reach it). Its bounce and halo stop. Its leftover parts are hidden
+  /// one by one too (`hideLeftovers`), as today's closed card hides its own (eef8a07bf).
   func close() {
     guard isShown else { return }
     isShown = false
@@ -215,6 +216,7 @@ final class TwinLazySearch: NSView {
     removeHalo()
     setModePressed(false, animation: nil)
     field.leave()
+    hideLeftovers()
     isHidden = true
     removeOwnShadow()
   }
@@ -267,12 +269,25 @@ final class TwinLazySearch: NSView {
     tabChip.startOver()
     for (_, chip) in modifierChips { chip.startOver() }
     syncModelParts()
+    hideLeftovers()
     isShown = true
     isHidden = false
     field.startOver(Self.fieldConfig(model, sessionID: sessionID, insertion: nil, count: model.flatOptions.count, isWarmUp: isWarmUp))
     observation = TwinObservation(value: { [weak self] in self?.readState() ?? TwinReads() }, changed: { [weak self] _ in self?.update() })
     blockHoverBriefly()
     update()
+  }
+
+  /// What one opening showed in the header and the footer goes hidden: the key chips (⌘T's Replace chip, which ⌘K's
+  /// list doesn't offer), History's pick bar and footer, the ghost completion. `layout()` shows again only what this
+  /// opening asks for (`shown`), so the card shown again never gives VoiceOver a part the last opening left (today's
+  /// eef8a07bf: the open card no longer unhides what's hidden in it). Unhiding the card (`isHidden`) never unhides a part
+  /// hidden on its own, as SwiftUI's `.accessibilityHidden(false)` round the card did.
+  private func hideLeftovers() {
+    tabChip.isHidden = true
+    for (_, chip) in modifierChips { chip.isHidden = true }
+    for view in [pickCount, removePicked, cancelPicks, viewMore, removeResults] as [NSView] { view.isHidden = true }
+    ghost.isHidden = true
   }
 
   @available(*, unavailable)
