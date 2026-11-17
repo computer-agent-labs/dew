@@ -711,7 +711,10 @@ struct TitleBarPill: View {
   /// both windows); a mini-window's pill, its address bar, also fills while hovered (the main window's stays bare,
   /// 2026-09-29).
   private var titleClickArea: some View {
-    Button { app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id))) } label: {
+    Button {
+      app.commandSystem?.env.recordSuggestionSignal?(.addressChecked, tab.id)
+      app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
+    } label: {
       Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(Rectangle())
     }
     .buttonStyle(PressReportingButtonStyle { pressingTitle = $0 })
@@ -769,6 +772,7 @@ struct TitleBarPill: View {
     guard let url = tab.url else { return }
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(url.absoluteString, forType: .string)
+    app.commandSystem?.env.recordSuggestionSignal?(.addressChecked, tab.id)
     app.toasts.post(Toast(title: "Copied link", text: url.host() ?? url.absoluteString, icon: "link", iconColorRole: side ? .accentAlt : .accent))
   }
 }

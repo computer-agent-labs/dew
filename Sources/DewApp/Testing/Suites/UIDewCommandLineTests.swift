@@ -259,6 +259,40 @@ extension UISuites {
       ctx.expectEqual(await dew("no-such-command").status, 2, "an unknown command exits 2")
     }
 
+    // A temporary workspace asked for is Quick, the one inbox for pages without a home: nothing is
+    // made, and scripts that ask for one keep working. It switches as `workspaces go` does, without Lazy Search.
+    s.test("dew cli: workspaces new --temporary answers with Quick and makes nothing", timeout: 60,
+           requires: [.shellDriver, .commandDriver]) { [self] ctx in
+      let (d, _) = try await ctx.shell()
+      let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
+      let app = try ctx.unwrap(delegate.appState, "app state")
+      let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let (dewArgs, _) = try await dewTool(ctx, delegate)
+      @MainActor func dew(_ args: String...) async -> DewResult { await dewArgs(args) }
+      let home = try await ctx.workspace(d, "Temporary from dew", tree: [("home", [])])
+      await d.e2eSelectTab(id: home["home"])
+      try await ctx.waitUntil("home in front", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
+      let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick")
+      let before = Set(app.library.workspaces.map(\.id))
+
+      let behind = await dew("workspaces", "new", "Scratch", "--temporary", "--background")
+      try ctx.require(behind.status == 0, "dew workspaces new --temporary --background", behind.stderr)
+      ctx.expectEqual((behind.json as? [String: Any])?["id"] as? String, quick.id.uuidString, "it answers with Quick")
+      ctx.expectEqual(Set(app.library.workspaces.map(\.id)), before, "no workspace made")
+      ctx.expectEqual(d.e2eCurrentWorkspaceID(), home.ws, "--background stays where it was")
+
+      let refused = await dew("workspaces", "new", "--temporary", "--private")
+      ctx.expect(refused.status == 2, "Quick isn't private: refused", refused.stderr)
+      ctx.expectEqual(Set(app.library.workspaces.map(\.id)), before, "still none made")
+
+      let shown = await dew("workspaces", "new", "--temporary")
+      try ctx.require(shown.status == 0, "dew workspaces new --temporary", shown.stderr)
+      try await ctx.waitUntil("it goes to Quick", timeout: 3) { app.currentWorkspace === quick }
+      ctx.expect(!commands.e2eIsCommandBarOpen, "as `workspaces go`: no Lazy Search")
+      ctx.expectEqual(Set(app.library.workspaces.map(\.id)), before, "and still none made")
+      await d.e2eSelectTab(id: home["home"])
+    }
+
     s.test("dew cli: batch runs many steps in one call and stops at the first that fails; long output comes in parts",
            timeout: 180, requires: [.shellDriver, .fixtures, .realEngine]) { [self] ctx in
       let (d, _) = try await ctx.shell()

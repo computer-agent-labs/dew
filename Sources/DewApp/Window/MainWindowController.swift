@@ -37,6 +37,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   init(app: AppState, frame: NSRect? = nil) {
     self.app = app
     MainWindow.installDragRegionHold()
+    LaunchMarks.mark("controller.windowStart")
     let window = MainWindow(contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
                             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                             backing: .buffered, defer: false)
@@ -46,6 +47,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.isOpaque = false
     window.backgroundColor = .clear
     window.contentMinSize = NSSize(width: Metrics.windowMinSize.width, height: Metrics.windowMinSize.height)
+    LaunchMarks.mark("controller.windowMade")
     app.layout.windowCornerRadius = WindowCorners.radius(of: window)
     app.engine.setPictureInPictureCorners(radius: ShellGeometry.pageCornerRadius(windowCornerRadius: app.layout.windowCornerRadius),
                                           continuous: WindowCorners.layerCurve == .continuous)
@@ -66,19 +68,27 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
       app.engine.setPageWindowMovesHeld(moving, in: window)
     }
 
+    LaunchMarks.mark("root.viewStart")
     let root = RootView()
       .environment(app)
       .environment(app.palette)
       .environment(app.library)
       .sidebarAnimationPolicy(app)
+    LaunchMarks.mark("root.rootValueMade")
     let hosting = RootHostingView(rootView: root)
+    LaunchMarks.mark("root.hostingMade")
     hosting.sizingOptions = []
     window.contentView = hosting
+    LaunchMarks.mark("root.viewMade")
     super.init(window: window)
+    LaunchMarks.mark("controller.superInit")
     window.delegate = self
     app.window = window
+    LaunchMarks.mark("controller.windowSet")
     restoreFrame(frame ?? app.defaults.string(forKey: Self.frameKey).map(NSRectFromString))
+    LaunchMarks.mark("controller.frameRestored")
     followSignInGate()
+    LaunchMarks.mark("controller.gateFollowed")
   }
 
   @available(*, unavailable)
@@ -108,7 +118,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// The sign-in card never is: it enters full screen once signed in.
   func showAndRestoreFullScreen(_ fullScreen: Bool? = nil) {
     guard let window else { return }
+    LaunchMarks.mark("window.show")
+    LaunchMarks.beforeFirstShow(window)
     window.makeKeyAndOrderFront(nil)
+    LaunchMarks.mark("window.shown")
     restoreFullScreen(fullScreen)
   }
 
@@ -335,7 +348,7 @@ final class MainWindow: NSWindow {
 
   /// What holds the window's cursor rects (AppKit's switch is one bit: one owner keeps it, so a motion's hold ending can't
   /// turn them back on in the middle of a page drag).
-  enum CursorRectsHold: Hashable { case motion, drag }
+  enum CursorRectsHold: Hashable { case motion, drag, strip }
 
   /// Turns `reason`'s hold on or off: cursor rects go off with the first hold (if they were on) and come back, rebuilt once,
   /// with the last.
@@ -484,7 +497,16 @@ final class MainWindow: NSWindow {
   private(set) static var dragRegionRebuilds = 0
   private(set) static var dragRegionRebuildsAtOnce = 0
   private var dragRegionHoldReleased = false
-  private var holdsDragRegions: Bool { isShellMoving && !dragRegionHoldReleased }
+  private var holdsDragRegions: Bool { (isShellMoving && !dragRegionHoldReleased) || sheetHoldsDragRegions }
+
+  /// The Workspaces sheet is up over the window: its drag regions are rebuilt when it goes, not on each frame its strip
+  /// scrolls. Each rebuild asks the root hosting view whether it takes the keyboard, and SwiftUI answers by walking the
+  /// focus order of every row the sheet has drawn: about a quarter of the main thread while the strip scrolled on 21
+  /// workspaces and 1,714 pages (wso-speed profile, 2026-11-16). A mouse-down still rebuilds them first, so a click or a
+  /// window drag meets the current shape. When it goes they're rebuilt after that turn's commit, not in its frame.
+  var sheetHoldsDragRegions = false {
+    didSet { if oldValue, !sheetHoldsDragRegions, dragRegionsStale { scheduleDragRegionFlush() } }
+  }
   private var dragRegionFlush: CFRunLoopObserver?
 
   /// One AppKit rebuild, timed as a switch part (`drag.regions`).
@@ -637,11 +659,14 @@ extension NSWindow {
 final class RootHostingView<Content: View>: NSHostingView<Content> {
 
   override func layout() {
+    let launchFirst = LaunchMarks.isOn && !LaunchMarks.rootDone
+    if launchFirst { LaunchMarks.mark("root.firstLayoutStart") }
     let t0 = CACurrentMediaTime()
     super.layout()
     SidebarCellCounters.rootLayouts += 1
     SidebarCellCounters.rootLayoutMs += (CACurrentMediaTime() - t0) * 1000
     SwitchCost.add("layout.root", ms: (CACurrentMediaTime() - t0) * 1000)
+    if launchFirst { LaunchMarks.rootLaidOut() }
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
     (window as? MainWindow)?.noteShellLayout()
   }
