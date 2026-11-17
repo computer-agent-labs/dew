@@ -1335,6 +1335,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   NSInteger _pendingZoomSet;
   // State
   NSURL* _url;
+  BOOL _keepsLoadedURL;  // made blank after a `loadURL:`: its first about:blank isn't the address
   NSString* _title;
   BOOL _isLoading;
   double _progress;
@@ -1731,7 +1732,11 @@ static NSURL* WithoutCrashingPage(NSURL* url) {
   DewPumpNoteActivity();  // a browser is created: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   url = url ? WithoutCrashingPage(url) : nil;
   std::string u = url ? ToStd(url.absoluteString) : std::string("about:blank");
-  _url = url;
+  if (url) {
+    _url = url;
+  } else if (_url) {
+    _keepsLoadedURL = YES;  // made blank: keeps the address a `loadURL:` before it set (a browser made after the commit)
+  }
   _browserView = CefBrowserView::CreateBrowserView(_client, u, [self browserSettings], extraInfo, _requestContext,
                                                    _bvDelegate);
   CefWindow::CreateTopLevelWindow(new GhostWindowDelegate(self, _browserView, [self initialGhostBounds]));
@@ -3480,6 +3485,12 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 - (void)onAddressChange:(NSURL*)url {
   if ([url.absoluteString hasPrefix:@"chrome-error://"]) {
     return;
+  }
+  if (_keepsLoadedURL) {
+    if ([url.absoluteString isEqualToString:@"about:blank"]) {
+      return;  // the blank it was made at, before the queued load: the address stays the load's
+    }
+    _keepsLoadedURL = NO;
   }
   BOOL hostChanged = ![url.host isEqualToString:_url.host];
   _url = url;
