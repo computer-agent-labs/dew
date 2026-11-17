@@ -1737,46 +1737,7 @@ final class QuitSuites: E2ESuiteProvider {
     [E2ESuite("quit-clean", explicitOnly: true) { s in
       s.summary = "≥5 tabs incl. a popup modal and a mini-window, then quit via the real ⌘Q (double tap) path. The script asserts exit ≤ 10 s and no crash report for the pid."
       s.test("prepare tabs + popup + mini-window, then quit via ⌘Q", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
-        let (d, w) = try await ctx.shell()
-        let t = try await ctx.workspace(d, "Quit", tree: [("1", []), ("2", []), ("3", []), ("4", []), ("5", []), ("opener", [])],
-                                        urls: try (1...5).map { try ctx.fixture("/tab", ["n": "\($0)"]) }
-                                          + [try ctx.fixture(ctx.runner.engineIsMock ? "/tab" : "/popup/opener.html", ["n": "99"])])
-        for id in t.order where id != t["opener"] {
-          try await ctx.clickRow(d, w, id)
-          _ = await ctx.poll(timeout: 5) { ctx.isDisplayed(d, w, id) }
-        }
-        // Mini-window with a live page.
-        await d.e2eOpenMiniWindow(tabID: t["5"])
-        try await ctx.waitUntil("mini-window open", timeout: 5) { d.e2eMiniWindow(tabID: t["5"]) != nil }
-        if let mini = d.e2eMiniWindow(tabID: t["5"]) { ctx.env.registerOwnWindow(mini) }
-        // Popup modal (window.open with features) left open.
-        try await ctx.env.ensureForeground(w)
-        try await ctx.clickRow(d, w, t["opener"])
-        try await ctx.waitUntil("opener displayed", timeout: 5) { ctx.isDisplayed(d, w, t["opener"]) }
-        if ctx.runner.engineIsMock {
-          try await ctx.clickMockLink(d, w, tabID: t["opener"], index: 2)
-        } else {
-          let b = try await ctx.readyBrowser(d, w, t["opener"])
-          await E2EInput.click(at: try await ctx.windowPoint(for: "#open-manual", handle: b), in: w)
-        }
-        try await ctx.waitUntil("popup modal presented", timeout: 8) { d.e2ePresentedPopupTabID() != nil }
-        let live = d.e2eLiveBrowserCount() ?? -1
-        ctx.metric("quit.live_browsers_before_quit", Double(live), unit: "count")
-        ctx.log("state before quit: \(ctx.order(d, t.ws).count) tabs, popup open, mini-window open, \(live) live browsers; quitting via ⌘Q ⌘Q")
-        if ctx.runner.options.passthroughSwitches.keys.contains("e2e-quit-fullscreen-exit") {
-          if !w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) }
-          try await ctx.waitUntil("full-screen entered before quit race", timeout: 8) { w.styleMask.contains(.fullScreen) }
-          await ctx.sleep(1.5) // Finish entering; the runner sends Cmd-Q immediately after requesting exit.
-          ctx.expect(w.styleMask.contains(.fullScreen), "quit race starts in full-screen")
-        }
-        if ctx.runner.options.passthroughSwitches.keys.contains("e2e-quit-signed-out") {
-          let app = try ctx.unwrap(ctx.runner.appDelegate?.appState, "app for signed-out quit")
-          app.backend?.account.logOut()
-          app.onboarding = nil
-          app.enforcesAccountGate = true
-          try await ctx.waitUntil("welcome gate visible before quit", timeout: 5) { app.requiresSignIn }
-          _ = try await ctx.visibleControl("signin.google", in: w, "sign-in card's Continue with Google", timeout: 12)
-        }
+        try await Self.prepareCleanQuit(ctx)
         ctx.runner.requestRealQuit()
       }
     },
@@ -1820,29 +1781,78 @@ final class QuitSuites: E2ESuiteProvider {
     E2ESuite("quit-two-windows", explicitOnly: true) { s in
       s.summary = "Two browser windows on two workspaces, the first in front, then the real ⌘Q (double tap). As the quit starts the windows leave the screen one by one: the script asserts the one behind didn't become the active window, so the current workspace the session saves last (the next launch's first window) is the one at the quit, plus the quit-clean checks."
       s.test("two windows on two workspaces, the first in front, then ⌘Q", requires: [.shellDriver, .foreground, .fixtures]) { ctx in
-        let (d, w) = try await ctx.shell()
-        let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
-        let windows = try ctx.unwrap(first.services.windows, "windows")
-        let a = try await ctx.workspace(d, "Quit A", tree: [("a", [])], urls: [try ctx.fixture("/tab", ["n": "1"])])
-        let b = try await ctx.workspace(d, "Quit B", tree: [("b", [])], urls: [try ctx.fixture("/tab", ["n": "2"])])
-        let workspaceB = try ctx.unwrap(first.library.workspaces.first { $0.id.uuidString == b.ws }, "workspace B")
-        await d.e2eSelectWorkspace(id: b.ws)
-        _ = try await ctx.readyBrowser(d, w, b["b"])
-        await d.e2eSelectWorkspace(id: a.ws)
-        _ = try await ctx.readyBrowser(d, w, a["a"])
-        let second = windows.openWindow(showing: workspaceB, frame: NSRect(x: w.frame.minX + 60, y: w.frame.minY + 40, width: 900, height: 640),
-                                        makeKey: false)
-        let w2 = try ctx.unwrap(second.window, "second window")
-        ctx.env.registerOwnWindow(w2)
-        try await ctx.waitUntil("B's page shows in the second window", timeout: 10) { d.e2eBrowser(tabID: b["b"])?.view.window === w2 }
-        try await ctx.env.ensureForeground(w)
-        try await ctx.waitUntil("the first window is key and the active one", timeout: 4) { w.isKeyWindow && windows.active === first }
-        ctx.expect(first.library.currentWorkspace?.id.uuidString == a.ws, "the current workspace is A, the first window's")
-        let order = NSApp.windows.filter(\.isVisible).map { $0 === w ? "first" : $0 === w2 ? "second" : "other" }
-        ctx.log("visible windows in NSApp.windows order before the quit: \(order.joined(separator: ", "))")
+        try await Self.prepareTwoWindowsQuit(ctx)
         ctx.runner.requestRealQuit()
       }
-    }] + Self.quitMarksSuites()
+    }] + Self.quitMarksSuites() + Self.quitStressSuites()
+  }
+
+  /// quit-clean's state: five pages and an opener, a mini-window with a live page and a popup modal left open.
+  private static func prepareCleanQuit(_ ctx: E2EContext) async throws {
+    let (d, w) = try await ctx.shell()
+    let t = try await ctx.workspace(d, "Quit", tree: [("1", []), ("2", []), ("3", []), ("4", []), ("5", []), ("opener", [])],
+                                    urls: try (1...5).map { try ctx.fixture("/tab", ["n": "\($0)"]) }
+                                      + [try ctx.fixture(ctx.runner.engineIsMock ? "/tab" : "/popup/opener.html", ["n": "99"])])
+    for id in t.order where id != t["opener"] {
+      try await ctx.clickRow(d, w, id)
+      _ = await ctx.poll(timeout: 5) { ctx.isDisplayed(d, w, id) }
+    }
+    // Mini-window with a live page.
+    await d.e2eOpenMiniWindow(tabID: t["5"])
+    try await ctx.waitUntil("mini-window open", timeout: 5) { d.e2eMiniWindow(tabID: t["5"]) != nil }
+    if let mini = d.e2eMiniWindow(tabID: t["5"]) { ctx.env.registerOwnWindow(mini) }
+    // Popup modal (window.open with features) left open.
+    try await ctx.env.ensureForeground(w)
+    try await ctx.clickRow(d, w, t["opener"])
+    try await ctx.waitUntil("opener displayed", timeout: 5) { ctx.isDisplayed(d, w, t["opener"]) }
+    if ctx.runner.engineIsMock {
+      try await ctx.clickMockLink(d, w, tabID: t["opener"], index: 2)
+    } else {
+      let b = try await ctx.readyBrowser(d, w, t["opener"])
+      await E2EInput.click(at: try await ctx.windowPoint(for: "#open-manual", handle: b), in: w)
+    }
+    try await ctx.waitUntil("popup modal presented", timeout: 8) { d.e2ePresentedPopupTabID() != nil }
+    let live = d.e2eLiveBrowserCount() ?? -1
+    ctx.metric("quit.live_browsers_before_quit", Double(live), unit: "count")
+    ctx.log("state before quit: \(ctx.order(d, t.ws).count) tabs, popup open, mini-window open, \(live) live browsers; quitting via ⌘Q ⌘Q")
+    if ctx.runner.options.passthroughSwitches.keys.contains("e2e-quit-fullscreen-exit") {
+      if !w.styleMask.contains(.fullScreen) { w.toggleFullScreen(nil) }
+      try await ctx.waitUntil("full-screen entered before quit race", timeout: 8) { w.styleMask.contains(.fullScreen) }
+      await ctx.sleep(1.5) // Finish entering; the runner sends Cmd-Q immediately after requesting exit.
+      ctx.expect(w.styleMask.contains(.fullScreen), "quit race starts in full-screen")
+    }
+    if ctx.runner.options.passthroughSwitches.keys.contains("e2e-quit-signed-out") {
+      let app = try ctx.unwrap(ctx.runner.appDelegate?.appState, "app for signed-out quit")
+      app.backend?.account.logOut()
+      app.onboarding = nil
+      app.enforcesAccountGate = true
+      try await ctx.waitUntil("welcome gate visible before quit", timeout: 5) { app.requiresSignIn }
+      _ = try await ctx.visibleControl("signin.google", in: w, "sign-in card's Continue with Google", timeout: 12)
+    }
+  }
+
+  /// quit-two-windows' state: two browser windows on two workspaces, the first in front and the active one.
+  private static func prepareTwoWindowsQuit(_ ctx: E2EContext) async throws {
+    let (d, w) = try await ctx.shell()
+    let first = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    let windows = try ctx.unwrap(first.services.windows, "windows")
+    let a = try await ctx.workspace(d, "Quit A", tree: [("a", [])], urls: [try ctx.fixture("/tab", ["n": "1"])])
+    let b = try await ctx.workspace(d, "Quit B", tree: [("b", [])], urls: [try ctx.fixture("/tab", ["n": "2"])])
+    let workspaceB = try ctx.unwrap(first.library.workspaces.first { $0.id.uuidString == b.ws }, "workspace B")
+    await d.e2eSelectWorkspace(id: b.ws)
+    _ = try await ctx.readyBrowser(d, w, b["b"])
+    await d.e2eSelectWorkspace(id: a.ws)
+    _ = try await ctx.readyBrowser(d, w, a["a"])
+    let second = windows.openWindow(showing: workspaceB, frame: NSRect(x: w.frame.minX + 60, y: w.frame.minY + 40, width: 900, height: 640),
+                                    makeKey: false)
+    let w2 = try ctx.unwrap(second.window, "second window")
+    ctx.env.registerOwnWindow(w2)
+    try await ctx.waitUntil("B's page shows in the second window", timeout: 10) { d.e2eBrowser(tabID: b["b"])?.view.window === w2 }
+    try await ctx.env.ensureForeground(w)
+    try await ctx.waitUntil("the first window is key and the active one", timeout: 4) { w.isKeyWindow && windows.active === first }
+    ctx.expect(first.library.currentWorkspace?.id.uuidString == a.ws, "the current workspace is A, the first window's")
+    let order = NSApp.windows.filter(\.isVisible).map { $0 === w ? "first" : $0 === w2 ? "second" : "other" }
+    ctx.log("visible windows in NSApp.windows order before the quit: \(order.joined(separator: ", "))")
   }
 
   /// The quit timing pass (`scripts/run-e2e.sh quit-marks`, `DEW_QUIT_MARKS=1`): a seed launch makes ten live pages and
@@ -1858,6 +1868,7 @@ final class QuitSuites: E2ESuiteProvider {
         try await Self.showEach(ctx, d, w, t.order)
         try ctx.persistExpected(["quitMarksWorkspace": t.ws, "quitMarksPages": t.order.joined(separator: ",")])
         ctx.metric("quit.pages", Double(t.order.count), unit: "count")
+        try await Self.leaveQuitTraces(ctx, d, w, t.order, launch: 0)
         ctx.runner.requestRealQuit()
       }
     }]
@@ -1870,14 +1881,109 @@ final class QuitSuites: E2ESuiteProvider {
           let ws = try ctx.unwrap(exp["quitMarksWorkspace"], "seed record (did quit-marks-seed run on this profile?)")
           let pages = try ctx.unwrap(exp["quitMarksPages"], "seed pages").split(separator: ",").map(String.init)
           ctx.expectEqual(d.e2eCurrentWorkspaceID(), ws, "the workspace at the last quit is current again")
+          // The page that was loading at the last ⌘Q (`leaveQuitTraces`) is back too; it goes, so the ten are as before.
+          let loading = try ctx.unwrap(exp["quitMarksLoading"], "the last launch's loading page")
+          ctx.expect(ctx.order(d, ws).contains(loading), "the page loading at the last ⌘Q is back")
+          await d.e2eCloseTab(id: loading)
           ctx.expectEqual(ctx.order(d, ws), pages, "its ten pages are back, in order")
           try await Self.showEach(ctx, d, w, pages)
           ctx.metric("quit.pages", Double(pages.count), unit: "count")
+          try await Self.checkQuitTraces(ctx, d, w, pages)
+          try await Self.leaveQuitTraces(ctx, d, w, pages, launch: n)
           ctx.runner.requestRealQuit()
         }
       })
     }
     return suites
+  }
+
+  /// Right before the quit: an eleventh page starts a load that streams for two minutes (still loading at ⌘Q); the last
+  /// page goes to an address of this launch's own, its load committed and ended but its visit not waited for in history;
+  /// it sets a cookie and localStorage to this launch's token and, on `pagehide` (which comes as the quit closes the
+  /// page, inside the engine's close), a second token to both. The quit follows at once. The next launch checks all of it
+  /// is back (`checkQuitTraces`): whatever the quit's waits are, what a page wrote before and during ⌘Q is kept.
+  private static func leaveQuitTraces(_ ctx: E2EContext, _ d: any E2EShellDriving, _ w: NSWindow, _ pages: [String], launch: Int) async throws {
+    let ws = try ctx.unwrap(d.e2eCurrentWorkspaceID(), "the current workspace")
+    let token = "q\(launch)-\(UUID().uuidString.prefix(8).lowercased())"
+    let hideToken = "h\(launch)-\(UUID().uuidString.prefix(8).lowercased())"
+    let loading = await d.e2eCreateTab(url: try ctx.fixture("/slow-body", ["ms": "120000", "chunks": "240"]), workspaceID: ws,
+                                       parentID: nil, select: true)
+    try await ctx.waitUntil("the eleventh page is loading", timeout: 10) {
+      d.e2eBrowser(tabID: loading).map { $0.state.isLoading && $0.state.url?.path == "/slow-body" } ?? false
+    }
+    let last = try ctx.unwrap(pages.last, "a page")
+    try await ctx.clickRow(d, w, last)
+    let b = try await ctx.readyBrowser(d, w, last)
+    b.load(try ctx.fixture("/tab", ["n": "10", "quitmarks": token]))
+    try await ctx.waitForJS(b, "location.search.includes(\(ctx.jsString(token))) && window.__ready === true", timeout: 10)
+    // Its load ended (TabRuntime records the visit then, in a task of its own); the quit doesn't wait for the visit.
+    try await ctx.waitUntil("its load ended", timeout: 5) { !b.state.isLoading && b.state.url?.absoluteString.contains(token) == true }
+    let visited = try ctx.unwrap(b.state.url, "the page's address")
+    _ = try await ctx.js(b, """
+      (document.cookie = 'quitmarks=\(token); max-age=86400; path=/; samesite=lax',
+       localStorage.setItem('quitmarks', \(ctx.jsString(token))),
+       addEventListener('pagehide', () => {
+         document.cookie = 'quithide=\(hideToken); max-age=86400; path=/; samesite=lax';
+         localStorage.setItem('quithide', \(ctx.jsString(hideToken)));
+       }), true)
+      """)
+    let leftAt = Date().timeIntervalSince1970
+    ctx.expect(d.e2eBrowser(tabID: loading)?.state.isLoading == true, "the eleventh page is still loading as the quit starts")
+    try ctx.persistExpected(["quitMarksToken": token, "quitMarksHideToken": hideToken, "quitMarksVisit": visited.absoluteString,
+                             "quitMarksLeftAt": "\(leftAt)", "quitMarksLoading": loading])
+    ctx.log("launch \(launch): a visit, a cookie and localStorage written, a pagehide handler set, a page loading; quitting at once")
+  }
+
+  /// The last launch's `leaveQuitTraces`: the page that was loading is back (then closed, so the ten are as before), the
+  /// visit made right before ⌘Q is in history (a visit to its address from before the quit: this launch loads it again),
+  /// and the cookie and localStorage tokens, the ones set before ⌘Q and the ones `pagehide` set during it, are this site's.
+  private static func checkQuitTraces(_ ctx: E2EContext, _ d: any E2EShellDriving, _ w: NSWindow, _ pages: [String]) async throws {
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    let exp = ctx.persistedExpected()
+    let token = try ctx.unwrap(exp["quitMarksToken"], "the last launch's token")
+    let hideToken = try ctx.unwrap(exp["quitMarksHideToken"], "the last launch's pagehide token")
+    let visited = try ctx.unwrap(exp["quitMarksVisit"].flatMap(URL.init(string:)), "the last launch's visit")
+    let leftAt = try ctx.unwrap(exp["quitMarksLeftAt"].flatMap(Double.init), "when the last launch quit")
+    let visits = try await app.history.visits(for: visited)
+    ctx.expect(visits.contains { $0.visitedAt.timeIntervalSince1970 <= leftAt }, "the visit made right before the last ⌘Q is in history",
+               "\(visits.count) visit(s) to that address")
+    let b = try await ctx.readyBrowser(d, w, try ctx.unwrap(pages.last, "a page"))
+    let r = try await ctx.js(b, """
+      (() => { const c = n => (document.cookie.split('; ').find(x => x.startsWith(n + '=')) || '').slice(n.length + 1) || null;
+               return {cookie: c('quitmarks'), local: localStorage.getItem('quitmarks'),
+                       hideCookie: c('quithide'), hideLocal: localStorage.getItem('quithide')} })()
+      """)
+    ctx.expectEqual(r["cookie"].string, token, "the cookie set right before the last ⌘Q is back")
+    ctx.expectEqual(r["local"].string, token, "the localStorage set right before the last ⌘Q is back")
+    ctx.expectEqual(r["hideCookie"].string, hideToken, "the cookie the page's pagehide set during the last quit is back")
+    ctx.expectEqual(r["hideLocal"].string, hideToken, "the localStorage the page's pagehide set during the last quit is back")
+  }
+
+  // MARK: quit-stress
+
+  /// Launches in `scripts/run-e2e.sh quit-stress`.
+  static let quitStressLaunches = 50
+
+  /// The quit stress (`scripts/run-e2e.sh quit-stress`): launches on a fresh profile each, each quit with the real ⌘Q while
+  /// Chromium has under way what the old fixed settle wait could absorb: DevTools on two pages (in windows of their own;
+  /// one asked to dock), a video in Picture in Picture, a page still loading, a download in progress and
+  /// the probe extension's service worker at work. Then odd launches set up quit-clean's windows, even ones
+  /// quit-two-windows'. The script checks each quit as it does theirs: exit ≤ 10 s, no crash report, no watchdog,
+  /// CefShutdown not skipped, every process of the app gone.
+  private static func quitStressSuites() -> [E2ESuite] {
+    (1...quitStressLaunches).map { n in
+      E2ESuite("quit-stress-\(n)", explicitOnly: true) { s in
+        let shape = n.isMultiple(of: 2) ? "quit-two-windows" : "quit-clean"
+        s.summary = "Quit stress, launch \(n) of \(quitStressLaunches): two DevTools windows (one asked to dock), a video in Picture in Picture, a page still loading, a download in progress, the probe extension's service worker at work; then \(shape)'s windows and the real ⌘Q (double tap), with \(shape)'s checks."
+        s.test("Chromium busy, \(shape)'s windows, then quit via ⌘Q", timeout: 240,
+               requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+          let busy = try await QuitStress.start(ctx)
+          if n.isMultiple(of: 2) { try await Self.prepareTwoWindowsQuit(ctx) } else { try await Self.prepareCleanQuit(ctx) }
+          busy.expectStillBusy()
+          ctx.runner.requestRealQuit()
+        }
+      }
+    }
   }
 
   /// Shows each page once (so it is live), waits for its page to load, then a second for things to settle.
@@ -1904,6 +2010,130 @@ final class QuitSuites: E2ESuiteProvider {
     let live = d.e2eLiveBrowserCount() ?? -1
     ctx.metric("quit.live_browsers_before_quit", Double(live), unit: "count")
     ctx.log("state before quit: \(live) live browsers, mini-window open")
+  }
+}
+
+
+/// What `quit-stress` leaves under way at ⌘Q, and the check that it still is, right before the quit. Each part is set up
+/// on its own: one that fails is a failed check, and the quit still comes with the rest under way.
+@MainActor
+private final class QuitStress {
+  let ctx: E2EContext
+  private var video: BrowserTab?
+  private var loading: (any BrowserHandle)?
+  private var download: Int?
+  private var devToolsWindow: NSWindow?
+  private var docked = false
+  private weak var app: AppState?
+
+  private init(_ ctx: E2EContext) { self.ctx = ctx }
+
+  static func start(_ ctx: E2EContext) async throws -> QuitStress {
+    let s = QuitStress(ctx)
+    let (d, w) = try await ctx.shell()
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    s.app = app
+    let t = try await ctx.workspace(d, "Quit stress", tree: [("tools1", []), ("tools2", []), ("video", []), ("download", []), ("loading", [])],
+                                    urls: [try ctx.fixture("/tab", ["n": "1"]), try ctx.fixture("/tab", ["n": "2"]),
+                                           try ctx.fixture("/media/video.html"), try ctx.fixture("/downloads/"),
+                                           try ctx.fixture("/tab", ["n": "5"])])
+    func part(_ what: String, _ body: () async throws -> Void) async {
+      do { try await body() } catch { ctx.expect(false, what, "\(error)") }
+    }
+
+    // DevTools on two pages, each in a window of its own (how Dew opens it); the second is then asked to dock (DevTools'
+    // ⌘⇧D, "restore last dock position"). Dew's DevTools didn't dock in 50 of 50 launches (16 Nov 2026), so docking is
+    // logged and counted, not required: both stay in windows of their own.
+    await part("DevTools in a window of its own") {
+      try await ctx.clickRow(d, w, t["tools1"])
+      s.devToolsWindow = try await openDevTools(ctx, try await ctx.readyBrowser(d, w, t["tools1"]))
+    }
+    await part("DevTools docked") {
+      try await ctx.clickRow(d, w, t["tools2"])
+      let window = try await openDevTools(ctx, try await ctx.readyBrowser(d, w, t["tools2"]))
+      NSApp.activate()
+      window.makeKeyAndOrderFront(nil)
+      await ctx.sleep(1)   // its frontend loaded and focused
+      await E2EInput.press("d", modifiers: [.command, .shift], in: window)
+      s.docked = await ctx.poll(timeout: 5) { !window.isVisible }
+      ctx.log("the second page's DevTools \(s.docked ? "docked (its window left the screen)" : "stays in a window of its own")")
+      try await ctx.env.ensureForeground(w)
+    }
+    ctx.metric("quit_stress.devtools_docked", s.docked ? 1 : 0, unit: "count")
+
+    await part("a video in Picture in Picture") {
+      try await ctx.clickRow(d, w, t["video"])
+      let vb = try await ctx.readyBrowser(d, w, t["video"])
+      let video = try ctx.unwrap(UUID(uuidString: t["video"]).flatMap { app.library.tab(withID: $0) }, "the video's page")
+      try await ctx.waitForJS(vb, "document.getElementById('main').readyState >= 1", timeout: 10)
+      _ = try await ctx.js(vb, "document.getElementById('main').requestPictureInPicture().then(() => true)", userGesture: true)
+      try await ctx.waitUntil("the video is in Picture in Picture", timeout: 8) { video.liveState.isInPictureInPicture }
+      s.video = video
+      try await ctx.env.ensureForeground(w)
+    }
+
+    await part("a download in progress") {
+      // 100 MB at 64 KB/s, into a folder in the profile (the script deletes the throwaway profile).
+      let folder = app.services.dataDirectory.appending(path: "e2e-quit-stress-downloads", directoryHint: .isDirectory)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      app.preferences.downloadsFolder = folder
+      try await ctx.clickRow(d, w, t["download"])
+      let db = try await ctx.readyBrowser(d, w, t["download"])
+      let known = Set(app.downloads.entries.map(\.id))
+      _ = try await ctx.js(db, """
+        (() => { const a = document.createElement('a');
+                 a.href = '/download/slow?size=104857600&rate=65536&name=e2e-quit-stress.bin';
+                 document.body.appendChild(a); a.click(); a.remove(); return true })()
+        """, userGesture: true)
+      try await ctx.waitUntil("the download is under way", timeout: 10) {
+        s.download = app.downloads.entries.first { !known.contains($0.id) && $0.state == .inProgress }?.id
+        return s.download != nil
+      }
+    }
+
+    await part("a page still loading") {
+      // A body that streams for two minutes.
+      try await ctx.clickRow(d, w, t["loading"])
+      let lb = try await ctx.readyBrowser(d, w, t["loading"])
+      lb.load(try ctx.fixture("/slow-body", ["ms": "120000", "chunks": "240"]))
+      try await ctx.waitUntil("the page is loading", timeout: 10) { lb.state.isLoading && lb.state.url?.path == "/slow-body" }
+      s.loading = lb
+    }
+
+    await part("the extension's service worker at work") {
+      // Until after the quit: storage writes every 20 ms and a fetch that hangs.
+      try await ctx.clickRow(d, w, t["tools1"])
+      let pb = try await ctx.readyBrowser(d, w, t["tools1"])
+      _ = try await ctx.js(pb, "(window.postMessage({type: 'dewprobe-request', what: 'busy', ms: 120000}, '*'), true)")
+      let busy = try await ctx.waitForJS(pb, "JSON.parse(document.documentElement.getAttribute('data-dewprobe-busy') || 'null')", timeout: 15)
+      ctx.expectEqual(busy["busy"].bool, true, "the extension's service worker is at work")
+    }
+    return s
+  }
+
+  /// Right before ⌘Q: what was set up is still under way.
+  func expectStillBusy() {
+    let downloading = download.map { id in app?.downloads.entries.first { $0.id == id }?.state == .inProgress } ?? false
+    let pip = video?.liveState.isInPictureInPicture ?? false
+    let loadingNow = loading?.state.isLoading ?? false
+    let window = devToolsWindow?.isVisible ?? false
+    ctx.log("at ⌘Q: Picture in Picture \(pip), download in progress \(downloading), page loading \(loadingNow), DevTools window \(window), docked \(docked)")
+    ctx.expect(pip, "the video is still in Picture in Picture at ⌘Q")
+    ctx.expect(downloading, "the download is still in progress at ⌘Q")
+    ctx.expect(loadingNow, "the page is still loading at ⌘Q")
+    ctx.expect(window, "the first DevTools window is still open at ⌘Q")
+  }
+
+  /// Opens DevTools for |b| (Dew's own way: in a window of its own) and returns that window.
+  private static func openDevTools(_ ctx: E2EContext, _ b: any BrowserHandle) async throws -> NSWindow {
+    let before = Set(NSApp.windows.map(ObjectIdentifier.init))
+    b.showDevTools()
+    var window: NSWindow?
+    try await ctx.waitUntil("a DevTools window opens", timeout: 10, poll: 0.1) {
+      window = NSApp.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame.width > 200 }
+      return window != nil
+    }
+    return try ctx.unwrap(window, "the DevTools window")
   }
 }
 
