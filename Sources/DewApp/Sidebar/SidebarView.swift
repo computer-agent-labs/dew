@@ -145,11 +145,16 @@ struct SidebarView: View {
           }
           NowPlayingSlot()
           // The workspace row has no column to end with the All workspaces tile: it sits in the sidebar's bottom-left
-          // corner instead, and the "+" with its create menu in the bottom-right one (after Arc's: out of
-          // the row).
+          // corner instead, the "+" with its create menu in the bottom-right one (after Arc's: out of the
+          // row), and the special workspaces between them (out of the row too), as one group centred in the
+          // bar: they come and go, and there will be more than one.
           if row {
             HStack(spacing: 0) {
               AllWorkspacesButton(compact: true)
+              Spacer(minLength: 0)
+              HStack(spacing: 4) {
+                ForEach(WorkspaceRowSlots.special(app)) { SidebarBottomWorkspaceButton(workspace: $0) }
+              }
               Spacer(minLength: 0)
               SidebarCreateButton()
             }
@@ -216,7 +221,8 @@ struct TabColumnView: View {
     let toRow = titleToFirstPage - (Metrics.tabRowPitch - Metrics.tabPillHeight) / 2
     let hasMain = !workspace.primaryTabs.isEmpty || !workspace.folders.isEmpty
     let hasSide = !workspace.secondaryTabs.isEmpty
-    if !hasMain && !hasSide { return toRow }
+    // An empty workspace's unused New Page is in its button's place, as far from the title (`loneFreshNewPage`).
+    if !hasMain && !hasSide || SidebarRowsBuilder.showsLoneFreshNewPage(workspace) { return toRow }
     if hasMain && hasSide { return titleToActions }
     return LockedSection.isShown(in: workspace) ? toRow : titleToActions
   }
@@ -347,6 +353,54 @@ enum SidebarCornerButton {
   static let radius: CGFloat = WorkspaceRowSlots.cellRadius * scale
 }
 
+/// A special workspace (Quick on the left, then Shared with me) in the sidebar's bottom bar with the workspace
+/// row on, between All workspaces and the "+" (out of the row): the row's tile at the row's size, in a
+/// cell the corner buttons' size. A click goes to it, a page dropped on it moves there, and it has the tiles' menu; it
+/// isn't dragged (the special workspaces keep their place).
+struct SidebarBottomWorkspaceButton: View {
+  let workspace: Workspace
+  @Environment(AppState.self) private var app
+  @State private var hovering = false
+
+  var body: some View {
+    Button {
+      app.pickWorkspace(workspace)
+    } label: {
+      // The row's own tile, at the row's size (it matches the workspaces' icons), centred in the
+      // corner buttons' cell so the bar keeps one line.
+      WorkspaceRowIcon(workspace: workspace, isSelected: workspace === app.currentWorkspace, isHovered: hovering,
+                       isDropTarget: workspace.liveState.isTabDropTarget, isDragPlaceholder: false)
+        .frame(width: WorkspaceRowSlots.cell, height: WorkspaceRowSlots.cell)
+        .e2eFrame("sidebar.bottomWorkspace.tile.\(workspace.id.uuidString)")
+        .frame(width: SidebarCornerButton.cell, height: SidebarCornerButton.cell)
+        // The whole cell takes the click (its chip is clear at rest), as the buttons beside it.
+        .contentShape(Rectangle())
+    }
+    // Pressed as a tile in the row is.
+    .buttonStyle(WorkspaceRowPressStyle())
+    .dewPointerStyle(.link)
+    // Pointer action: none — the hover look
+    .onHover { hovering = $0 }
+    .dewToolTip([tooltip], side: .above)
+    // Pointer action: workspace-menu
+    .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
+    .accessibilityLabel(workspace.showBadge ? "\(workspace.displayTitle), unread" : workspace.displayTitle)
+    .accessibilityAddTraits(workspace === app.currentWorkspace ? [.isButton, .isSelected] : .isButton)
+    .e2eFrame("sidebar.bottomWorkspace.\(workspace.id.uuidString)")
+    .background(GeometryReader { g in
+      Color.clear
+        .onAppear { app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = g.frame(in: .global) }
+        .onChange(of: g.frame(in: .global)) { _, f in app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = f }
+    })
+    .onDisappear { app.sidebar.dropFrames.bottomBarWorkspaces[workspace.id] = nil }
+  }
+
+  private var tooltip: DewToolTip {
+    let number = WorkspaceRowSlots.numbers(app)[workspace.id]
+    return DewToolTip(workspace.displayTitle, shortcut: number.map { app.keycaps(.goToWorkspace($0 - 1)) } ?? [])
+  }
+}
+
 /// The workspace column's last tile: opens the Workspaces sheet (`WorkspaceOverviewModalView`). Quiet at rest as "+" is,
 /// on the frame's hover chip under the pointer and while the sheet is up.
 struct AllWorkspacesButton: View {
@@ -400,7 +454,7 @@ struct WorkspaceTileButton: View {
     let drag = app.sidebar.workspaceDrag
     let isDropTarget = workspace.liveState.isTabDropTarget
     Button {
-      app.actions.goToWorkspace(workspace)
+      app.pickWorkspace(workspace)
     } label: {
       WorkspaceTileView(workspace: workspace,
                         isSelected: workspace === app.currentWorkspace,
@@ -418,6 +472,9 @@ struct WorkspaceTileButton: View {
     .buttonStyle(BouncyButtonStyle.workspace)
     // Only an icon on the tile: VoiceOver reads the workspace's name.
     .accessibilityLabel(workspace.displayTitle)
+    // On the button, the element a client outside the app finds and clicks: inside its label (the tile's drawing, also
+    // the ⌘ switcher's and the drag preview's) a Button's one element took it, if at all, and the switcher's copy too.
+    .accessibilityIdentifier("workspaceTile.\(workspace.id.uuidString)")
     // The pointing hand on every tile: a click on the current one still acts (closes the right panel without a side
     // page, clears the badge).
     .dewPointerStyle(.link)
@@ -541,7 +598,7 @@ private struct WorkspaceRowPlacement: View {
     let frame = controller.rowFrame
     let dark = colorScheme == .dark
     WorkspaceRowHost(controller: controller, colors: WorkspaceRowView.Colors(
-      surface: NSColor(palette.background), highlight: .white, divider: NSColor(Color.primary.opacity(dark ? 0.2 : 0.16)), dark: dark,
+      surface: NSColor(palette.background), highlight: .white, dark: dark,
       glassOpacity: palette.glassFrame ? palette.frameGlassFillOpacity(dark: dark) : nil))
       .frame(width: max(1, frame.width), height: max(WorkspaceRowController.rowHeight, frame.height))
       .allowsHitTesting(controller.isVisible)

@@ -379,6 +379,9 @@ public final class WorkspaceLiveState {
   }
   public var hoveringTab: BrowserTab?
   public var lastAccessed: Date?
+  /// Quick only: the workspace this window showed before it went to Quick, and the applet open over it. Closing Quick's
+  /// last page goes back there, as if Quick had closed (`BrowserActions.leaveEmptiedQuick`).
+  @ObservationIgnored public var cameFrom: TabLiveState.QuickSource?
   /// A dragged page hovers this workspace's tile (drop target highlight). Per workspace, so a drag start / drop
   /// doesn't re-render every tile.
   public var isTabDropTarget = false

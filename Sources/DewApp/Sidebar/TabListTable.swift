@@ -562,10 +562,15 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     if container?.window != nil {
       scrollToActive()
     }
+    var released = false
     for table in tables.compactMap({ $0 as? TabListNSTableView }) where table.holdsContent {
       table.holdsContent = false
       table.prepareContent(in: table.visibleRect)
+      released = true
     }
+    // A hover sample taken while the tables were held saw nothing in view (`visibleRect` is empty then): sampled again
+    // now that the rows are in view, for a pointer resting on the list when no scroll follows.
+    if released { scheduleHoverReconcile() }
   }
 
   /// Stops a scroll still sliding to the previous workspace's active page (`scrollRowToVisible(animated:)`, 0.2 s): it
@@ -621,18 +626,30 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case snap
     /// Everything re-created (another workspace).
     case reload
+    /// Classic sidebar flipped: the rows of both sidebars stay in their cells, and only the rows one sidebar has and the
+    /// other hasn't (the hairline, the New Page buttons, the Side section's line, a label) come or go, at once; a reload
+    /// when the pages' rows differ (`keepRowsAcrossSwitch`).
+    case keep
   }
 
   /// The model side of the rows (section lists), kept until the model changes: during a drag only the projection
   /// changes, so a move re-projects the cached lists instead of re-reading (and re-observing) every tab.
   private var base: SidebarRowsBuilder.Base?
 
-  /// Classic sidebar flipped (`AppServices.lockedSectionSwitched`): the rows are made again from the model, at once.
+  /// Classic sidebar flipped (`AppServices.lockedSectionSwitched`): the rows are read again from the model, at once. The
+  /// tables keep the rows both sidebars have (`RowUpdate.keep`); `DEW_CLASSIC_SWITCH_RELOAD=1` (or an earlier
+  /// one) makes every row again, as before.
   func rebuildForLockedSectionSwitch() {
     base = nil
     container?.dropCopies()
+    switchingSidebars = !SidebarDragFixes.classicSwitchReloads
+    if SidebarDragFixes.classicSwitchReloads { SidebarCellCounters.classicSwitchReloads += 1 }
+    defer { switchingSidebars = false }
     rebuild(animated: false)
   }
+
+  /// The pass running is Classic sidebar's flip (`rebuildForLockedSectionSwitch`).
+  private var switchingSidebars = false
 
   private func rebuild(animated: Bool) {
     guard let workspace else { return }
@@ -695,7 +712,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     let dropTops = dragJustEnded && animated && app.preferences.enableAnimations ? mainRowTops() : nil
     builtDuringDrag = dragging
     if dragJustEnded { dropPassAfterRelease = CACurrentMediaTime() - app.dragController.releaseTime }
-    let update: RowUpdate = !animated ? .reload : dragJustEnded ? .snap : .animated
+    let update: RowUpdate = !animated ? (switchingSidebars ? .keep : .reload) : dragJustEnded ? .snap : .animated
     let pinnedRowTops = container?.pinnedRowTops
     apply(newRows, update: update)
     let animate = update == .animated && app.preferences.enableAnimations
@@ -801,20 +818,32 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     guard let table, let sideTable else { rows = newRows; return }
     let old = rows, oldStart = sideStart
     // A row kept on a folder's card whose ends changed (a page came or went next to it) draws its new part of the card.
-    defer { if update != .reload { refreshCards(from: old) } }
-    guard old.map(\.id) != newRows.map(\.id) else {
+    var keepsCells = update != .reload
+    defer { if keepsCells { refreshCards(from: old) } }
+    // The same rows in both sidebars still have some drawn their own way in each (labels, buttons): `.keep` sees to them.
+    guard old.map(\.id) != newRows.map(\.id) || update == .keep else {
       rows = newRows
       return
     }
     let state = signposter.beginInterval("applyRows")
     defer { signposter.endInterval("applyRows", state) }
-    if update == .reload, !SidebarSwitchFixes.reusesCells {
+    if update == .keep {
+      if keepRowsAcrossSwitch(from: old, oldStart: oldStart, to: newRows) {
+        SidebarCellCounters.classicSwitchKeeps += 1
+        return
+      }
+      // The pages' rows differ between the two sidebars (the Locked section's first update put locked pages above the
+      // line, a locked folder moved up): every row is made again, as before.
+      keepsCells = false
+      SidebarCellCounters.classicSwitchReloads += 1
+    }
+    if update == .reload || update == .keep, !SidebarSwitchFixes.reusesCells {
       rows = newRows
       table.reloadData()
       sideTable.reloadData()
       return
     }
-    if update == .reload {
+    if update == .reload || update == .keep {
       // Every row goes and the new ones come in, at once, without `reloadData`: that purged the tables' cells, and a
       // workspace switch tore down every row's hosting view and made new ones (on a 491-page workspace the teardown
       // alone was ~11 % of the main thread's switch time). Removed this way, the cells wait for reuse and the new
@@ -859,8 +888,60 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     }
   }
 
+  /// Classic sidebar flipped (`RowUpdate.keep`): when each table's pages, folders and dividers are the same rows in the
+  /// same order in both sidebars, they keep their cells, and only the other rows each sidebar has its own way (the
+  /// hairline, the New Page buttons, the Side section's line, a label) come or go, at once. A row of those both have
+  /// stays where it has the same pages before it. The rows that stayed and aren't pages are configured again and asked
+  /// their height (a label or the hairline as the list's first row is shorter); the page rows follow the switch
+  /// themselves (`TabRowView.showsLock`), their cards through `refreshCards`. False, nothing changed: the pages' rows
+  /// differ, or the rows both have come in another order.
+  private func keepRowsAcrossSwitch(from old: [SidebarRow], oldStart: Int, to newRows: [SidebarRow]) -> Bool {
+    guard let table, let sideTable else { return false }
+    let newStart = SidebarRowsBuilder.sideSectionStart(in: newRows) ?? newRows.count
+    let parts: [(NSTableView, [SidebarRow], [SidebarRow])] = [(table, Array(old[..<oldStart]), Array(newRows[..<newStart])),
+                 (sideTable, Array(old[oldStart...]), Array(newRows[newStart...]))]
+    var plans: [(table: NSTableView, plan: SidebarSwitchRows)] = []
+    for (part, before, after) in parts {
+      guard let plan = SidebarSwitchRows(from: before, to: after) else { return false }
+      plans.append((part, plan))
+    }
+    rows = newRows
+    lastSlides = [:]
+    for (part, plan) in plans where !plan.removals.isEmpty || !plan.insertions.isEmpty {
+      NSAnimationContext.runAnimationGroup { ctx in
+        ctx.duration = 0
+        ctx.allowsImplicitAnimation = false
+        part.beginUpdates()
+        if !plan.removals.isEmpty { part.removeRows(at: plan.removals, withAnimation: []) }
+        if !plan.insertions.isEmpty { part.insertRows(at: plan.insertions, withAnimation: []) }
+        part.endUpdates()
+      }
+    }
+    for (part, plan) in plans where !plan.keptOthers.isEmpty {
+      let partRows = part === table ? Array(rows[..<sideStart]) : Array(rows[sideStart...])
+      for i in plan.keptOthers {
+        guard let cell = part.view(atColumn: 0, row: i, makeIfNecessary: false) as? HostingCellView else { continue }
+        configure(cell, for: partRows[i], atTop: isListTop(i, in: part))
+      }
+      NSAnimationContext.runAnimationGroup { ctx in
+        ctx.duration = 0
+        ctx.allowsImplicitAnimation = false
+        part.noteHeightOfRows(withIndexesChanged: plan.keptOthers)
+      }
+    }
+    SidebarCellCounters.classicSwitchRowsChanged += plans.reduce(0) { $0 + $1.plan.removals.count + $1.plan.insertions.count }
+    return true
+  }
+
   private static func isActions(_ row: SidebarRow?) -> Bool {
     if case .actions? = row?.kind { return true } else { return false }
+  }
+
+  /// Main's New Page button and a New Page's row, one in place of the other.
+  private static func isButtonPageSwap(_ a: SidebarRow, _ b: SidebarRow) -> Bool {
+    func isButton(_ row: SidebarRow) -> Bool { if case .createPage(.main) = row.kind { return true } else { return false } }
+    func isNewPage(_ row: SidebarRow) -> Bool { if case .tab(let t, .main) = row.kind { return t.isNewPage } else { return false } }
+    return (isButton(a) && isNewPage(b)) || (isNewPage(a) && isButton(b))
   }
 
   /// Rows of `rows` that were in `old` with other card ends (`SidebarRow.card`, not part of a row's identity) are given
@@ -946,6 +1027,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       guard case .createPage = newRows[i].kind else { return false }
       return swappedButtons.contains(newRows[i].id) || insertions.contains(i)
     })
+    // An empty workspace's button turning into its New Page, or back (`SidebarRowsBuilder.loneFreshNewPage`): one row
+    // for the other in the same place. The one going leaves at once and the other fades in there; nothing slides.
+    if removals.count == 1, removals == insertions, let i = removals.first, Self.isButtonPageSwap(old[i], newRows[i]) {
+      return .layout(table, removals: removals, insertions: insertions, fadeIn: [], origins: [:], rows: newRows)
+    }
     if animate, visibleRowGoesAway, !swapsBack { return .fade(table, removals: removals, insertions: insertions) }
     // The table's own animation moved the row views frame by frame on the main thread, and every frame laid each moving
     // row out again and recomputed the window's drag margins and cursor.
@@ -1026,7 +1112,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .tab, .createPage, .folder, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight
     case .emptyDropArea(let section):
-      let natural = EmptyTabsDropAreaView.height(for: section, width: table.bounds.width)
+      let natural = EmptyTabsDropAreaView.height(for: section, width: table.bounds.width,
+                                                  quick: workspace?.isQuick == true && workspace?.tabs.isEmpty == true)
       return section == .side ? max(natural, sideDropAreaHeight ?? 0) : natural
     }
   }
@@ -1638,6 +1725,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // A scroll step that crosses no edge where the pinned row or a stuck label would change keeps them as they are.
     if SidebarDragFixes.stuckLabelsEveryStep || !stickyHolds() { updatePinnedRow() } else { SidebarCellCounters.stickySkips += 1 }
     scheduleHoverReconcile()
+    app.dragController.listScrolledUnderDrag()
   }
 
   /// Bumped whenever `rows` changes (`StickyInputs`).
@@ -1707,6 +1795,28 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       }
     }
     updateStuckLabels()
+  }
+
+  /// What's wrong with the rows against a fresh reading of the model (tests: Classic sidebar's flip kept the right rows,
+  /// `keepRowsAcrossSwitch`): the rows themselves, each table's row count, and every cell made showing its own row.
+  /// Empty when all is right.
+  func rowsMismatchFreshReading() -> [String] {
+    guard let workspace, let table, let sideTable else { return ["no list"] }
+    let fresh = SidebarRowsBuilder.rows(from: SidebarRowsBuilder.base(for: workspace),
+                                        drag: app.sidebar.tabDrag)
+    var wrong: [String] = []
+    if fresh.map(\.id) != rows.map(\.id) { wrong.append("rows: \(rows.count) listed, \(fresh.count) read afresh") }
+    if table.numberOfRows != sideStart { wrong.append("Main's table: \(table.numberOfRows) rows, \(sideStart) listed") }
+    if sideTable.numberOfRows != rows.count - sideStart {
+      wrong.append("Side's table: \(sideTable.numberOfRows) rows, \(rows.count - sideStart) listed")
+    }
+    for i in rows.indices {
+      guard let (part, row) = place(ofRow: i), row < part.numberOfRows,
+            let cell = part.view(atColumn: 0, row: row, makeIfNecessary: false) as? HostingCellView else { continue }
+      if cell.rowID != rows[i].id { wrong.append("row \(i): its cell shows \(cell.rowID?.kind.rawValue ?? 255), not \(rows[i].id.kind.rawValue)") }
+      if abs(part.rect(ofRow: row).height - rowHeight(rows[i], in: part, at: row)) > 0.5 { wrong.append("row \(i): height") }
+    }
+    return wrong
   }
 
   /// The pinned row and stuck label each part would have now, read afresh, against what it has (tests: a scroll step
@@ -1991,6 +2101,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // area) starts afresh in another workspace's list, as a new cell did: no state, hover or animation carried over
     // from the last workspace's row in the cell it reuses.
     let switchKey = row.id.tabID == nil ? generation : 0
+    cell.rowID = row.id
     cell.set(AnyView(content(for: row, atTop: atTop)
       .id(switchKey)
       .transaction(value: RowKey(id: row.id, switchKey: switchKey)) { $0.disablesAnimations = true }
@@ -2139,9 +2250,58 @@ enum SidebarDragFixes {
   /// refresh, which can come after the list's row pass (the closed row's fade, the folder cards), as before
   /// (`showNextIfShownClosed`).
   static let closeRowFirst = stuckLabelsEveryStep || on("DEW_CLOSE_ROW_FIRST")
+  /// `DEW_CLASSIC_SWITCH_RELOAD=1` (or an earlier one): Classic sidebar's flip makes every row of the list again, as before,
+  /// instead of keeping the rows both sidebars have (`TabListController.keepRowsAcrossSwitch`).
+  static let classicSwitchReloads = closeRowFirst || on("DEW_CLASSIC_SWITCH_RELOAD")
   /// `DEW_CLOSE_UNLOAD_NOW=1` (or an earlier one): a closed page's browser closes in the close itself, as before, not
   /// after the window's commit that shows the next page (`TabRuntime.unload(_:afterCommit:)`).
   static let closeUnloadsNow = closeRowFirst || on("DEW_CLOSE_UNLOAD_NOW")
+}
+
+/// One table's rows across Classic sidebar's flip (`TabListController.keepRowsAcrossSwitch`): its pages, folders,
+/// dividers and empty folders' drop areas (the pages' rows) are the same rows in the same order in both sidebars, and
+/// keep their cells. Every other row stays where it has the same pages' rows before it in both, in the same order, and
+/// the rest go (`removals`, old indexes) or come (`insertions`, new indexes), as `NSTableView` takes them in one update.
+/// Nil when the pages' rows differ, or the rows that would stay come in another order: the list is made again.
+struct SidebarSwitchRows: Equatable {
+  var removals = IndexSet()
+  var insertions = IndexSet()
+  /// New indexes of the rows that stayed and aren't pages' rows (configured again, their height asked again).
+  var keptOthers = IndexSet()
+
+  static func isPageRow(_ row: SidebarRow) -> Bool {
+    switch row.kind {
+    case .tab, .folder, .divider, .folderDropArea: return true
+    default: return false
+    }
+  }
+
+  init?(from old: [SidebarRow], to new: [SidebarRow]) {
+    guard old.filter(Self.isPageRow).map(\.id) == new.filter(Self.isPageRow).map(\.id) else { return nil }
+    /// Each row's key: its id and how many pages' rows come before it.
+    func keys(_ rows: [SidebarRow]) -> [(id: SidebarRow.RowID, pagesBefore: Int, isPage: Bool)] {
+      var pages = 0
+      return rows.map { row in
+        let page = Self.isPageRow(row)
+        defer { if page { pages += 1 } }
+        return (row.id, pages, page)
+      }
+    }
+    struct Slot: Hashable { let id: SidebarRow.RowID; let pagesBefore: Int }
+    let before = keys(old), after = keys(new)
+    let oldSlots = Set(before.filter { !$0.isPage }.map { Slot(id: $0.id, pagesBefore: $0.pagesBefore) })
+    let newSlots = Set(after.filter { !$0.isPage }.map { Slot(id: $0.id, pagesBefore: $0.pagesBefore) })
+    let both = oldSlots.intersection(newSlots)
+    func stays(_ key: (id: SidebarRow.RowID, pagesBefore: Int, isPage: Bool)) -> Bool {
+      key.isPage || both.contains(Slot(id: key.id, pagesBefore: key.pagesBefore))
+    }
+    // What stays must be the same rows in the same order in both, or the table's rows would be others than `new`.
+    guard before.filter(stays).map(\.id) == after.filter(stays).map(\.id) else { return nil }
+    for (i, key) in before.enumerated() where !stays(key) { removals.insert(i) }
+    for (i, key) in after.enumerated() {
+      if !stays(key) { insertions.insert(i) } else if !key.isPage { keptOthers.insert(i) }
+    }
+  }
 }
 
 /// The scroll offsets around a part's offset for which its pinned row or stuck label, read at that offset, comes out the
@@ -2239,6 +2399,11 @@ final class DragFrameGate: NSObject {
   /// Row passes that started with the main pane still showing a closed page while the workspace had its next one (none
   /// with the change on, but within 0.1 s of the last switch or close).
   static var rowPassesBeforeNextShown = 0
+  /// Classic sidebar's flips: list passes that kept the rows both sidebars have, those that made every row again (the
+  /// pages' rows differed), and the rows that came or went in the kept ones (`keepRowsAcrossSwitch`).
+  static var classicSwitchKeeps = 0
+  static var classicSwitchReloads = 0
+  static var classicSwitchRowsChanged = 0
   static var layouts = 0
   static var configures = 0
   /// Row cells made (`HostingCellView`s).
@@ -2250,6 +2415,13 @@ final class DragFrameGate: NSObject {
   static var rootLayoutMs = 0.0
   /// Distinct row views laid out since the last reset (perf harness only).
   static var distinct: Set<ObjectIdentifier>?
+  /// The page rows' titles as last drawn, struck through or not, by page (E2E only: nil, as shipped, costs one check per
+  /// title drawn). A row that missed a change it depends on keeps its old entry.
+  static var titlesStruck: [UUID: Bool]?
+  static func noteTitle(_ id: UUID, struck: Bool) {
+    guard titlesStruck != nil else { return }
+    titlesStruck?[id] = struck
+  }
   /// What marked row views as needing layout, by the call stack that did, since the last reset (perf harness only;
   /// nil, as shipped, costs one check per invalidation).
   static var invalidations: [String: Int]?
@@ -2345,6 +2517,8 @@ private final class UnclippedRowView: NSTableRowView {
 /// Reusable table cell hosting a SwiftUI row.
 final class HostingCellView: NSTableCellView {
   private let hosting = RowHostingView(rootView: AnyView(EmptyView()))
+  /// The row it was last given (tests: `rowsMismatchFreshReading`).
+  var rowID: SidebarRow.RowID?
 
   init(identifier: NSUserInterfaceItemIdentifier) {
     super.init(frame: .zero)

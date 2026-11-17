@@ -246,15 +246,16 @@ extension BrowserLibrary {
     put(item)
   }
 
-  /// Puts the page with `url`'s address in folder `folderID` (Unsorted, a shelf or a folder): the copy already on Shelves
-  /// moves there (Unsorted's first), or a new one is made. To the top of Unsorted, to the end anywhere else. Nil when
-  /// `folderID` isn't a folder.
+  /// Puts the page with `url`'s address in folder `folderID` (Unsorted, a shelf or a folder): the copy already there
+  /// stays, else the copy already on Shelves moves there (Unsorted's first), else a new one is made. To the top of
+  /// Unsorted, to the end anywhere else. Nil when `folderID` isn't a folder.
   @discardableResult
   public func placePage(url: URL, title: String, in folderID: String, at date: Date = Date()) -> ShelfItem? {
     if folderID == ShelfItem.unsortedID { ensureUnsorted(at: date) }
     guard let folder = shelfItems[folderID], folder.kind == .folder else { return nil }
     let siblings = shelfChildren(of: folderID)
-    var page = shelvedPages(for: url).first
+    let copies = shelvedPages(for: url)
+    var page = copies.first { $0.parentID == folderID } ?? copies.first
       ?? ShelfItem(parentID: folderID, sortKey: 0, kind: .page, title: title, url: url, addedAt: date)
     if page.parentID == folderID, shelfItems[page.id] != nil { return page }
     page.parentID = folderID
@@ -262,6 +263,78 @@ extension BrowserLibrary {
     // Into Unsorted it starts aging now; out of it, it stops (shelves don't fade) and keeps when it was first kept.
     if folderID == ShelfItem.unsortedID { page.addedAt = date }
     if page.title.isEmpty { page.title = title }
+    put(page)
+    return page
+  }
+
+  /// The shelf picker's pick (`ShelfPickerModalView`): the page goes to `folderID` and only there, its other copies taken
+  /// off (a page tags had put on several shelves, one ⌥ added). Nil when `folderID` isn't a folder.
+  @discardableResult
+  public func movePage(url: URL, title: String, to folderID: String, at date: Date = Date()) -> ShelfItem? {
+    guard var kept = placePage(url: url, title: title, in: folderID, at: date) else { return nil }
+    let others = shelvedPages(for: url).filter { $0.id != kept.id }
+    // A title the person gave the page (`keepsTitle`) stays with the copy kept, whichever copy that is (an ⌥ copy's
+    // place can keep the unflagged one).
+    if !kept.keepsTitle, let flagged = others.first(where: \.keepsTitle) {
+      kept.keepsTitle = true
+      kept.title = flagged.title
+      put(kept)
+    }
+    if !others.isEmpty { removeShelfItems(others.map(\.id)) }
+    return kept
+  }
+
+  /// What a pick changed, for its Undo (`movePages`): every copy of the pages as it was, and the rows the pick made.
+  public struct ShelfMove: Sendable, Equatable {
+    public var before: [ShelfItem] = []
+    public var made: [String] = []
+    /// Copies a pick took off Shelves (a page that was on several places): the picker says so, with Undo.
+    public var removedCopies = 0
+    /// The shelf the pick was made for ("New shelf: X"), which Undo takes away again when it's left empty.
+    public var madeShelf: String?
+  }
+
+  /// The picker's pick for several pages at once (`movePage` each), with what Undo needs.
+  @discardableResult
+  public func movePages(_ pages: [(url: URL, title: String)], to folderID: String, madeShelf: Bool = false,
+                        at date: Date = Date()) -> ShelfMove {
+    var move = ShelfMove(madeShelf: madeShelf ? folderID : nil)
+    var seen = Set<String>()
+    for page in pages {
+      for copy in shelvedPages(for: page.url) where seen.insert(copy.id).inserted { move.before.append(copy) }
+    }
+    let known = Set(move.before.map(\.id))
+    for page in pages {
+      if let kept = movePage(url: page.url, title: page.title, to: folderID, at: date), !known.contains(kept.id) { move.made.append(kept.id) }
+    }
+    move.removedCopies = move.before.filter { shelfItems[$0.id] == nil }.count
+    return move
+  }
+
+  /// Undo of `movePages`: the rows it made go, every copy comes back as it was.
+  public func undoMove(_ move: ShelfMove) {
+    if !move.made.isEmpty { removeShelfItems(move.made) }
+    addShelfItems(move.before)
+    if let shelf = move.madeShelf, shelfItems[shelf] != nil, shelfChildren(of: shelf).isEmpty { removeShelfItems([shelf]) }
+  }
+
+  /// The picker's ⌥ pick ("Also here"): a copy of the page in `folderID` too, where it is staying as it is. Nothing new when
+  /// one is there already. To the top of Unsorted (aging from now), to the end anywhere else, keeping the title it has
+  /// on Shelves. Nil when `folderID` isn't a folder.
+  @discardableResult
+  public func alsoPlacePage(url: URL, title: String, in folderID: String, at date: Date = Date()) -> ShelfItem? {
+    if folderID == ShelfItem.unsortedID { ensureUnsorted(at: date) }
+    guard let folder = shelfItems[folderID], folder.kind == .folder else { return nil }
+    let copies = shelvedPages(for: url)
+    if let there = copies.first(where: { $0.parentID == folderID }) { return there }
+    let siblings = shelfChildren(of: folderID)
+    let isUnsorted = folderID == ShelfItem.unsortedID
+    let sortKey = (isUnsorted ? SortKey.between(nil, siblings.first?.sortKey) : SortKey.between(siblings.last?.sortKey, nil)) ?? 0
+    // Its title on Shelves, a kept one first (`keepsTitle`, which the copy keeps too).
+    let source = copies.first(where: \.keepsTitle) ?? copies.first
+    let known = source.map(\.title).flatMap { $0.isEmpty ? nil : $0 }
+    let page = ShelfItem(parentID: folderID, sortKey: sortKey, kind: .page, title: known ?? title, url: url,
+                         addedAt: isUnsorted ? date : (copies.first?.addedAt ?? date), keepsTitle: source?.keepsTitle ?? false)
     put(page)
     return page
   }

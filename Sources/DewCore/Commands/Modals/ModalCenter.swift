@@ -12,6 +12,8 @@ public protocol ModalCenterDelegate: AnyObject {
   func modalCenterToggleExtensionPopup(_ extensionID: String)
   /// Blur behind Lazy Search: only when not in Replace mode and the main page isn't a new page.
   func modalCenterShouldBlur(for request: LazySearchRequest) -> Bool
+  /// Before the modal changes: nothing has been invalidated for it yet, so what's committed here goes out on its own.
+  func modalCenterWillChange(from oldValue: Modal?, to newValue: Modal?)
   func modalCenterDidChange(from oldValue: Modal?, to newValue: Modal?)
 }
 
@@ -47,6 +49,7 @@ public final class ModalCenter {
   /// Present (replacing any current modal) or dismiss with `nil`.
   public func present(_ newValue: Modal?, keyboardShortcut: Bool? = nil) {
     let oldValue = modal
+    delegate?.modalCenterWillChange(from: oldValue, to: newValue)
     modalID = UUID()
     modal = newValue
     escapeOverride = nil

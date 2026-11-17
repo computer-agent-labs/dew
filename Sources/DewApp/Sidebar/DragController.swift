@@ -475,6 +475,12 @@ final class DragController {
   /// off the list's rows).
   private var lastEdgeTrack: (point: CGPoint, parts: [DragEdgeScroll.Part]?)?
 
+  /// The list scrolled (a wheel or trackpad scroll under a still pointer, as well as the edge scroll's own): the next
+  /// edge-scroll frame tracks the pointer again, as the parts it compares don't carry the scroll offset.
+  func listScrolledUnderDrag() {
+    lastEdgeTrack = nil
+  }
+
   /// The page at `point` over the list (`overList`, when the list takes it) or elsewhere: the list scrolls while it's
   /// held in a zone on its edge, and stops when it leaves the zone.
   private func updateEdgeScroll(at point: CGPoint, overList: Bool) {
@@ -508,7 +514,7 @@ final class DragController {
   /// tracked again when the list scrolled or its parts moved under it (or the pointer moved), so the slot follows the
   /// rows going by. Otherwise only the zone's wait goes on, on the same clock, so a still pointer's wait runs out when it
   /// did. Rows remade in place under a still pointer are tracked at the next move or the release, as outside a zone
-  /// (`handleMouseUp` always tracks again; a pointer move is tracked by its own event).
+  /// (the release tracks again, `handleMouseUp`; a pointer move is tracked by its own event).
   private func edgeScrollTick() {
     let now = CACurrentMediaTime()
     let dt = min(1.0 / 30, max(0, now - lastEdgeScrollTick))
@@ -705,7 +711,7 @@ final class DragController {
     } else if let session = app.sidebar.workspaceDrag {
       if let point = topLeftPoint(event), let (id, _) = app.sidebar.dropFrames.workspace(at: point) {
         if app.workspaceRow.isOn {
-          // The row: only on a regular tile (Shared with me, the "+", the hairline and the row's padding leave the order
+          // The row: only on a regular tile (Shared with me and the "+" in the bottom bar, and the row's padding leave the order
           // as it was). The dragged tile's own placeholder counts: the row draws it at its projected place,
           // so it is what's under the pointer once the tile has moved, and the session's place is what the drop commits
           // (its own place until it has moved: no change).
