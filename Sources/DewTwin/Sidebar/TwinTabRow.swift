@@ -594,6 +594,9 @@ final class TwinTabRow: NSView {
     }
     takeLoadFill(loadFill)
     syncRename()
+    // Just read: a row given its page out of the window (a cell from the reuse queue) doesn't read it again as it joins
+    // (`resumeObserving`); its observations start on the next turn, or once it's back if it isn't by then.
+    observingPaused = false
     // The observations themselves on the next turn: a reused cell gets its page inside the table's layout
     // (`TwinObserveLater`).
     observeLater.start { [weak self] in self?.startObserving() }
@@ -603,6 +606,11 @@ final class TwinTabRow: NSView {
   private let observeLater = TwinObserveLater()
 
   private func startObserving() {
+    // Left the window before its turn came: it observes once back (`resumeObserving`).
+    if window == nil, !Self.observesOutOfWindow {
+      observingPaused = true
+      return
+    }
     let shownBefore = TwinCounts.isOn ? TwinCounts.fires["TwinTabRow.shown", default: 0] : 0
     defer {
       if TwinCounts.isOn {
@@ -798,6 +806,8 @@ final class TwinTabRow: NSView {
 
     @MainActor init(_ row: TwinTabRow) {
       if TwinCounts.isOn { TwinCounts.fires["TwinTabRow.shown", default: 0] += 1 }
+      // A reading in an observation (a write woke the row), by page, while a test counts.
+      if TwinTabRow.shownWakes != nil, TwinObservation.trackingDepth > 0 { TwinTabRow.shownWakes![row.tab.id, default: 0] += 1 }
       // Read outside a tracking: the window's inputs as they are now (inside one, as last read; their change tells it).
       row.inputs?.refreshIfStale()
       let tab = row.tab, app = row.app
@@ -809,18 +819,36 @@ final class TwinTabRow: NSView {
       if let inputs { dragged = tab.liveState.isDraggedInSidebar && inputs.drag != nil } else {
         dragged = tab.liveState.isDraggedInSidebar && app.sidebar.tabDrag != nil
       }
-      let appletOpen = row.appletOpen
       self.hovered = hovered
       gripHovered = hovered && tab.liveState.sidebarHover == .grip
       // A swipe's preview shows its workspace as it will look once current (`inCurrentWorkspace`, `sideShown`), without
       // reading the window's switch state; a list row reads it from its cell (`cellCurrent`).
       let preview = row.isPreview
-      pill = TabRowPill(tab: tab, inCurrentWorkspace: row.inCurrentWorkspace,
-                        appletOpen: !preview && row.windowAppletOpen,
-                        sideShown: preview ? tab.workspace?.secondaryTab != nil : row.windowSplitShowsSide, hovered: hovered,
-                        isDragPlaceholder: dragged)
+      let workspace = tab.workspace
+      // Its workspace's focused pane and select mode, watched once for all its rows (`TwinRowSpace`); nil: read
+      // on the workspace.
+      let space = inputs?.space(for: workspace)
+      if TwinRowSpace.off {
+        let appletOpen = row.appletOpen
+        pill = TabRowPill(tab: tab, inCurrentWorkspace: row.inCurrentWorkspace,
+                          appletOpen: !preview && row.windowAppletOpen,
+                          sideShown: preview ? tab.workspace?.secondaryTab != nil : row.windowSplitShowsSide, hovered: hovered,
+                          isDragPlaceholder: dragged)
+        activeInList = tab.isActiveInTabList(appletOpen: appletOpen)
+      } else {
+        // `TabRowPill(tab:…)` and `isActiveInTabList`, worked out once with the same answers, reading less: the applet
+        // only for a row of the current workspace, the focused pane only for a page in a pane (`activeInList`).
+        let inCurrent = row.inCurrentWorkspace
+        let applet = inCurrent && !preview && row.windowAppletOpen
+        let isPrimary = tab.isPrimary, isSecondary = tab.isSecondary
+        let active = TwinTabRow.activeInList(tab, isPrimary: isPrimary, isSecondary: isSecondary, appletOpen: applet, space: space)
+        pill = TabRowPill(isActive: active, isPrimary: isPrimary, isSecondary: isSecondary, inCurrentWorkspace: inCurrent,
+                          appletOpen: applet,
+                          sideShown: preview ? tab.workspace?.secondaryTab != nil : row.windowSplitShowsSide, hovered: hovered,
+                          isDragPlaceholder: dragged)
+        activeInList = active
+      }
       highlighted = row.isHighlighted
-      activeInList = tab.isActiveInTabList(appletOpen: appletOpen)
       if let common {
         accent = common.accent
         accentAlt = common.accentAlt
@@ -854,11 +882,19 @@ final class TwinTabRow: NSView {
       let notLoaded = fed?.notLoaded ?? tab.liveState.isNotLoaded
       faviconActive = !(common?.onlyColorLoadedTabIcons ?? app.preferences.onlyColorLoadedTabIcons) || highlighted || (!notLoaded && !(fed?.isNativePage ?? tab.isNativePage))
       renaming = (common.map(\.renamingTabID) ?? app.sidebar.renamingTabID) == tab.id
-      let workspace = tab.workspace
-      selectMode = workspace?.isSelectMode == true
-      if selectMode, let chosen = workspace?.liveState.selection {
-        selected = chosen.contains(tab)
-        parentSelected = tab.parent.map { chosen.contains($0) } ?? false
+      if let space {
+        let chosen = space.selection
+        selectMode = !chosen.isEmpty
+        if selectMode {
+          selected = chosen.contains(ObjectIdentifier(tab))
+          parentSelected = tab.parent.map { chosen.contains(ObjectIdentifier($0)) } ?? false
+        }
+      } else {
+        selectMode = workspace?.isSelectMode == true
+        if selectMode, let chosen = workspace?.liveState.selection {
+          selected = chosen.contains(tab)
+          parentSelected = tab.parent.map { chosen.contains($0) } ?? false
+        }
       }
       collapsed = tab.collapseChildren
       visibleChildren = tab.childTabs.filter { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }.count
@@ -898,6 +934,23 @@ final class TwinTabRow: NSView {
       pillPressTracking = TabRowView.pillPressTracking || (common?.keyboardNavigation ?? FullKeyboardAccess.shared.isOn)
     }
   }
+
+  /// `BrowserTab.isActiveInTabList(appletOpen:)`, the same answer, reading the workspace's focused pane only for a page in
+  /// a pane: for any other page it's false whichever pane has the keyboard, so a write of the focused pane (⌘T and
+  /// a page shown write it as it already is) no longer wakes every row. `isPrimary` / `isSecondary` read the workspace's
+  /// pane pages only for the page in them (`primaryOf`). The focused pane from `space` (written only when it changes),
+  /// else the workspace's.
+  private static func activeInList(_ tab: BrowserTab, isPrimary: Bool, isSecondary: Bool, appletOpen: Bool,
+                                   space: TwinRowSpace?) -> Bool {
+    guard isPrimary || isSecondary else { return false }
+    let focusSecondary = space?.focusSecondary ?? (tab.workspace?.liveState.focusedOn == .secondary)
+    if focusSecondary { return isSecondary }
+    return !appletOpen && isPrimary
+  }
+
+  /// Readings of what a row shows made in an observation (a write woke it), by page, while a test counts (nil: not
+  /// counting; `UIRowWakeTests+Twin.swift`).
+  static var shownWakes: [UUID: Int]?
 
   private var shown = Shown() {
     // Its tooltips' `rowHovered` reads `shown.hovered`, which their own observations can't follow: told here as it
@@ -954,6 +1007,50 @@ final class TwinTabRow: NSView {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("tabRow.moveToWindow", launchTally) }
     super.viewDidMoveToWindow()
+    if window == nil { pauseObserving() } else if observingPaused { resumeObserving() }
+  }
+
+  // MARK: Out of the window
+
+  /// `DEW_ROWS_OBSERVE_OUT_OF_WINDOW=1`: a row out of its window keeps observing its page, as before.
+  static let observesOutOfWindow = ProcessInfo.processInfo.environment["DEW_ROWS_OBSERVE_OUT_OF_WINDOW"] == "1"
+
+  /// Its observations are off while it's out of a window (`pauseObserving`), until it's back.
+  private var observingPaused = false
+
+  /// Out of the window (a cell waiting in the table's reuse queue, a row taken out of a list): nothing it shows can be
+  /// seen, so it stops observing its page and the window; each write that reached it read its ~30 inputs again for a row
+  /// no one sees. Its observations are dropped, not only told to wait: a cancelled one never runs again. Back in a window
+  /// it reads what it shows once and observes again (`resumeObserving`).
+  private func pauseObserving() {
+    guard !Self.observesOutOfWindow, !observingPaused else { return }
+    observingPaused = true
+    observeLater.cancel()
+    observation?.cancel()
+    observation = nil
+    progressObservation?.cancel()
+    progressObservation = nil
+    if TwinCounts.isOn { TwinCounts.fires["TwinTabRow.paused", default: 0] += 1 }
+  }
+
+  /// Back in a window: what it shows read once now (as a page handed over is, so the row is drawn as it is in this
+  /// pass, not a turn late), then observed again on the next turn (`startObserving`, which compares once more). A row
+  /// kept in the list across a switch that left the window and came back is the same row, its state as it was.
+  private func resumeObserving() {
+    observingPaused = false
+    if TwinCounts.isOn { TwinCounts.fires["TwinTabRow.resumed", default: 0] += 1 }
+    let now = Shown(self)
+    if now != shown {
+      shown = now
+      syncRename()
+      needsLayout = true
+    }
+    let fill = loadFill
+    if fill != LoadFill(progress: fillProgress, shows: fillShows) {
+      takeLoadFill(fill)
+      moveLoadFill()
+    }
+    observeLater.start { [weak self] in self?.startObserving() }
   }
 
   override func layout() {

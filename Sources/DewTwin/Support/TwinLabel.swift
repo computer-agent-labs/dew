@@ -47,9 +47,160 @@ class TwinLabel: NSTextField {
     // Launch tally: every TwinLabel's measuring until the first layout ends (the window's, not only the sidebar's).
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("label.measure", launchTally) }
+    // Measured once for what it's measured from: a label is asked its size several times in one pass (its own
+    // layout, its superview's, a row's sizing), and each answer measured its text twice (`super` and the cell's). 4-3's
+    // counts: 12-16k asks per press-second. Kept while its words, font, cell and width (when it wraps) stay the same;
+    // every setter that can change them clears it, and AppKit's own invalidation does too (`invalidateIntrinsicContentSize`).
+    // While it's being edited, or with `DEW_LABEL_MEASURE_EACH=1`, measured each time as before.
+    guard !Self.measuresEachTime, currentEditor() == nil else { return measureText() }
+    let key = MeasureKey(self)
+    if let measured, measured.key == key {
+      if TwinCounts.isOn { TwinCounts.fires["TwinLabel.size.kept", default: 0] += 1 }
+      return measured.size
+    }
+    let size = measureText()
+    measured = (key, size)
+    return size
+  }
+
+  /// Its text's size: the cell's natural width (with its 2 pt inset either side), never narrower than `super`'s.
+  private func measureText() -> NSSize {
+    Self.measures &+= 1
+    if TwinCounts.isOn { TwinCounts.fires["TwinLabel.size.measured", default: 0] += 1 }
     let size = super.intrinsicContentSize
     guard let cell, size.width != NSView.noIntrinsicMetric else { return size }
     return NSSize(width: max(size.width, ceil(cell.cellSize.width)), height: size.height)
+  }
+
+  // MARK: The size kept
+
+  /// `DEW_LABEL_MEASURE_EACH=1`: every ask measures the text again, as before.
+  static let measuresEachTime = ProcessInfo.processInfo.environment["DEW_LABEL_MEASURE_EACH"] == "1"
+  /// How many times any `TwinLabel` measured its text (E2E: `UIRowWakeTests+Twin.swift`).
+  private(set) static var measures = 0
+
+  /// The last size and what it was measured from.
+  private var measured: (key: MeasureKey, size: NSSize)?
+
+  /// What a label's size is measured from, besides the attributes of an attributed string (their setters clear the size):
+  /// its words, font and cell, its width only when it wraps (a one-line label's size doesn't depend on it), and the
+  /// window's scale.
+  private struct MeasureKey: Equatable {
+    var text: String
+    var font: NSFont?
+    var wraps: Bool
+    var scrollable: Bool
+    var lineBreakMode: UInt
+    var lineBreakStrategy: UInt
+    var truncatesLastLine: Bool
+    var alignment: Int
+    var maximumLines: Int
+    var preferredWidth: CGFloat
+    var singleLine: Bool
+    var bezeled: Bool
+    var bordered: Bool
+    var editable: Bool
+    var controlSize: UInt
+    /// Its width when it wraps (its lines break there), else -1.
+    var width: CGFloat
+    var scale: CGFloat
+
+    @MainActor init(_ label: TwinLabel) {
+      text = label.stringValue
+      font = label.font
+      let cell = label.cell
+      wraps = cell?.wraps ?? false
+      scrollable = cell?.isScrollable ?? false
+      lineBreakMode = label.lineBreakMode.rawValue
+      lineBreakStrategy = label.lineBreakStrategy.rawValue
+      truncatesLastLine = cell?.truncatesLastVisibleLine ?? false
+      alignment = label.alignment.rawValue
+      maximumLines = label.maximumNumberOfLines
+      preferredWidth = label.preferredMaxLayoutWidth
+      singleLine = label.usesSingleLineMode
+      bezeled = label.isBezeled
+      bordered = label.isBordered
+      editable = label.isEditable
+      controlSize = label.controlSize.rawValue
+      let breaksLines = wraps || label.lineBreakMode == .byWordWrapping || label.lineBreakMode == .byCharWrapping
+      width = breaksLines ? label.bounds.width : -1
+      scale = label.window?.backingScaleFactor ?? 0
+    }
+  }
+
+  /// Measured again at the next ask.
+  private func forgetSize() { measured = nil }
+
+  override func invalidateIntrinsicContentSize() {
+    measured = nil
+    super.invalidateIntrinsicContentSize()
+  }
+  override func invalidateIntrinsicContentSize(for cell: NSCell) {
+    measured = nil
+    super.invalidateIntrinsicContentSize(for: cell)
+  }
+
+  // Every setter that can change the size clears it, whether or not AppKit invalidates the size for it.
+  override var stringValue: String {
+    get { super.stringValue }
+    set { forgetSize(); super.stringValue = newValue }
+  }
+  override var attributedStringValue: NSAttributedString {
+    get { super.attributedStringValue }
+    set { forgetSize(); super.attributedStringValue = newValue }
+  }
+  override var objectValue: Any? {
+    get { super.objectValue }
+    set { forgetSize(); super.objectValue = newValue }
+  }
+  override var placeholderString: String? {
+    get { super.placeholderString }
+    set { forgetSize(); super.placeholderString = newValue }
+  }
+  override var placeholderAttributedString: NSAttributedString? {
+    get { super.placeholderAttributedString }
+    set { forgetSize(); super.placeholderAttributedString = newValue }
+  }
+  override var font: NSFont? {
+    get { super.font }
+    set { forgetSize(); super.font = newValue }
+  }
+  override var alignment: NSTextAlignment {
+    get { super.alignment }
+    set { forgetSize(); super.alignment = newValue }
+  }
+  override var lineBreakMode: NSLineBreakMode {
+    get { super.lineBreakMode }
+    set { forgetSize(); super.lineBreakMode = newValue }
+  }
+  override var maximumNumberOfLines: Int {
+    get { super.maximumNumberOfLines }
+    set { forgetSize(); super.maximumNumberOfLines = newValue }
+  }
+  override var preferredMaxLayoutWidth: CGFloat {
+    get { super.preferredMaxLayoutWidth }
+    set { forgetSize(); super.preferredMaxLayoutWidth = newValue }
+  }
+  override var usesSingleLineMode: Bool {
+    get { super.usesSingleLineMode }
+    set { forgetSize(); super.usesSingleLineMode = newValue }
+  }
+  override var formatter: Formatter? {
+    get { super.formatter }
+    set { forgetSize(); super.formatter = newValue }
+  }
+  override var cell: NSCell? {
+    get { super.cell }
+    set { forgetSize(); super.cell = newValue }
+  }
+  override var controlSize: NSControl.ControlSize {
+    get { super.controlSize }
+    set { forgetSize(); super.controlSize = newValue }
+  }
+  /// Fonts and attributes set for an appearance come through the setters above; cleared here too, for any that don't.
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    forgetSize()
   }
 }
 

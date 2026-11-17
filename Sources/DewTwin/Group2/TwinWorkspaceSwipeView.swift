@@ -557,7 +557,14 @@ final class TwinWorkspaceColumnPreview: NSView {
     switch row.kind {
     case .actions, .lockDropArea, .emptyDropArea, .folderDropArea: return nil
     case .sideLockLine: return RowContent(app: app, kind: .sideLockLine)
-    case .tab(let tab, let section): return RowContent(app: app, kind: .page(tab, section, isSubTab: tab.isSubTab, card: row.card))
+    case .tab(let tab, let section):
+      // The window's inputs as the list's page rows read them (`TwinRowInputs`: the palette, the preferences, the drag),
+      // not the palette and the preferences on each row: a palette write (Magic's New Page, ⌘T) woke every row of
+      // the five previews, each tracking them itself. The same values from the same sources; a preview row reads none of
+      // its pane parts (`isPreview`). Nil with `DEW_ROW_INPUTS_EACH=1`: it reads the window's, as before.
+      var content = RowContent(app: app, kind: .page(tab, section, isSubTab: tab.isSubTab, card: row.card))
+      content.inputs = TwinRowInputs.of(app)
+      return content
     case .header(let section): return RowContent(app: app, kind: .sectionLabel(section, atTop: atTop))
     case .createPage(let section): return RowContent(app: app, kind: .createPage(section))
     case .folder(let folder): return RowContent(app: app, kind: .folder(folder, card: row.card))
