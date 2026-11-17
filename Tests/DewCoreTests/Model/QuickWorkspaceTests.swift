@@ -121,14 +121,27 @@ final class QuickWorkspaceTests: XCTestCase {
     XCTAssertTrue(library.currentWorkspace === home)
   }
 
-  /// A New Page made in Quick any other way (⌘T) has no source: Esc stays in Quick.
+  /// A New Page made in Quick any other way (⌘T) has no source: Esc stays in Quick, on the page it showed.
   func testANewPageMadeInQuickWithoutQHasNoSource() throws {
     let quick = actions.ensureQuick()
-    actions.goToWorkspace(quick)
+    let kept = Fixture.tab("https://kept.example", in: quick)
+    actions.goToTab(kept)
     let page = try XCTUnwrap(actions.newPage(openCommandBar: false))
     XCTAssertNil(page.liveState.quickSource)
     actions.discardNewPage(page)
     XCTAssertTrue(library.currentWorkspace === quick)
+    XCTAssertTrue(quick.primaryTab === kept)
+  }
+
+  /// ⌘T in an empty Quick, then Esc: its only page went, so Quick closes back to where the window came from.
+  func testEscOnTheOnlyNewPageInQuickClosesQuick() throws {
+    let quick = actions.ensureQuick()
+    actions.goToWorkspace(quick)
+    let page = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    XCTAssertTrue(page.workspace === quick)
+    actions.discardNewPage(page)
+    XCTAssertTrue(quick.tabs.isEmpty)
+    XCTAssertTrue(library.currentWorkspace === home)
   }
 
   // MARK: Nothing locked in Quick
@@ -230,17 +243,130 @@ final class QuickWorkspaceTests: XCTestCase {
     XCTAssertTrue(library.workspaces.contains(quick))
   }
 
-  func testQuickStaysWhenItsLastPageCloses() {
+  /// Quick's last page closed: Quick "closes". It stays, grayed, and the window goes back to the
+  /// workspace it showed before Quick, on the page it showed there. Undo brings the page back in Quick and goes there.
+  func testClosingQuicksLastPageGoesBackWhereYouWere() {
     let quick = actions.ensureQuick()
+    let work = Fixture.workspace("Work", in: library)
+    let a = Fixture.tab("https://a.example", in: home)
+    let b = Fixture.tab("https://b.example", in: work)
+    let other = Fixture.tab("https://other.example", in: work)
+    actions.goToTab(a)
+    actions.goToTab(b)
     let page = Fixture.tab("https://only.example", in: quick)
     actions.goToTab(page)
+    XCTAssertTrue(library.currentWorkspace === quick)
+    actions.removeTab(page)
+    XCTAssertTrue(quick.tabs.isEmpty)
+    XCTAssertTrue(library.workspaces.contains(quick), "Quick stays")
+    XCTAssertTrue(quick.isGrayedOut)
+    XCTAssertTrue(library.currentWorkspace === work, "back where it came from, not the workspace used before that")
+    XCTAssertTrue(work.primaryTab === b, "on the page it showed")
+    XCTAssertEqual(work.tabs, [b, other])
+
+    effects.performUndo()
+    XCTAssertTrue(library.currentWorkspace === quick)
+    XCTAssertTrue(quick.primaryTab === page)
+    actions.removeTab(page)
+    XCTAssertTrue(library.currentWorkspace === work, "and back again")
+  }
+
+  /// Come to Quick by a ⌥[ walk (not chosen), its last page closed: back to the workspace the walk came from, not the
+  /// page used last.
+  func testClosingQuicksLastPageAfterAWalkGoesBackWhereTheWalkCameFrom() {
+    let quick = actions.ensureQuick()
+    let work = Fixture.workspace("Work", in: library)
+    let page = Fixture.tab("https://only.example", in: quick)
+    let a = Fixture.tab("https://a.example", in: home)
+    let b = Fixture.tab("https://b.example", in: work)
+    actions.goToTab(page)
+    actions.goToTab(a)
+    actions.goToTab(b)
+    actions.goToPreviousLastAccessedTab(from: b)
+    XCTAssertTrue(library.currentWorkspace === home)
+    actions.goToPreviousLastAccessedTab(from: a)
+    XCTAssertTrue(library.currentWorkspace === quick)
+    actions.voluntaryChange = false
+    actions.removeTab(page)
+    XCTAssertTrue(quick.tabs.isEmpty)
+    XCTAssertTrue(library.currentWorkspace === home, "where the walk came from, not the page used last")
+    XCTAssertTrue(home.primaryTab === a)
+  }
+
+  /// Come to Quick by a ⌥[ walk, its last page moved to another workspace: the window follows the page there.
+  func testMovingQuicksLastPageAfterAWalkFollowsThePage() {
+    let quick = actions.ensureQuick()
+    let work = Fixture.workspace("Work", in: library)
+    let page = Fixture.tab("https://only.example", in: quick)
+    let a = Fixture.tab("https://a.example", in: home)
+    let b = Fixture.tab("https://b.example", in: work)
+    actions.goToTab(page)
+    actions.goToTab(a)
+    actions.goToTab(b)
+    actions.goToPreviousLastAccessedTab(from: b)
+    actions.goToPreviousLastAccessedTab(from: a)
+    XCTAssertTrue(library.currentWorkspace === quick)
+    actions.voluntaryChange = false
+    actions.moveTab(page, to: work)
+    XCTAssertTrue(page.workspace === work)
+    XCTAssertTrue(library.currentWorkspace === work, "the window follows the page")
+    XCTAssertTrue(work.primaryTab === page)
+  }
+
+  /// Not the last page: the window stays in Quick, on its next page.
+  func testClosingAPageWithOthersLeftStaysInQuick() {
+    let quick = actions.ensureQuick()
+    let one = Fixture.tab("https://one.example", in: quick)
+    let two = Fixture.tab("https://two.example", in: quick)
+    actions.goToTab(one)
+    actions.removeTab(one)
+    XCTAssertTrue(library.currentWorkspace === quick)
+    XCTAssertTrue(quick.primaryTab === two)
+  }
+
+  /// The workspace Quick was come to from went since: the workspace used last in this window.
+  func testClosingQuicksLastPageWhenWhereYouCameFromWentGoesToTheLastUsed() {
+    let quick = actions.ensureQuick()
+    let work = Fixture.workspace("Work", in: library)
+    actions.goToWorkspace(work)
+    actions.goToWorkspace(home)
+    actions.goToWorkspace(work)
+    let page = Fixture.tab("https://only.example", in: quick)
+    actions.goToTab(page)
+    actions.deleteWorkspace(work, undoable: false, userInitiated: false)
+    XCTAssertTrue(library.currentWorkspace === quick)
+    actions.removeTab(page)
+    XCTAssertTrue(library.currentWorkspace === home)
+    XCTAssertTrue(library.workspaces.contains(quick))
+  }
+
+  /// Quick opened with nowhere to go back to (the app started on it): the workspace used last, and Quick, emptied,
+  /// still never goes, also once the window leaves it.
+  func testQuickStaysWhenItsLastPageClosesWithNowhereRemembered() {
+    let quick = actions.ensureQuick()
+    actions.goToWorkspace(Fixture.workspace("Work", in: library))
+    actions.goToWorkspace(home)
+    let page = Fixture.tab("https://only.example", in: quick)
+    library.currentWorkspace = quick
+    quick.primaryTab = page
     actions.noteNavigation(in: quick)
     actions.removeTab(page)
     XCTAssertTrue(quick.tabs.isEmpty)
     XCTAssertTrue(library.workspaces.contains(quick))
-    XCTAssertTrue(library.currentWorkspace === quick, "the window stays on it")
+    XCTAssertTrue(library.currentWorkspace === home)
     actions.windowDidLeave(quick)
     XCTAssertTrue(library.workspaces.contains(quick))
+  }
+
+  /// A page closed in Quick while the window shows another workspace (Dew Agent, `dew tab close`): the window stays put.
+  func testClosingQuicksLastPageFromElsewhereLeavesTheWindowAlone() {
+    let quick = actions.ensureQuick()
+    let work = Fixture.workspace("Work", in: library)
+    let page = Fixture.tab("https://only.example", in: quick)
+    actions.goToWorkspace(work)
+    actions.removeTab(page, userInitiated: false)
+    XCTAssertTrue(library.currentWorkspace === work)
+    XCTAssertTrue(quick.tabs.isEmpty)
   }
 
   /// The person's last workspace deleted: Quick, and no Home is made.

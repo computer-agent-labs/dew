@@ -154,7 +154,7 @@ extension UISuites {
       BrowserHostView.dismantleNSView(view, coordinator: coordinator)
     }
 
-    s.test("Quick: marking its last page done leaves Quick empty, and the previous page comes back whole", timeout: 90,
+    s.test("Quick: marking its last page done closes Quick back to where you were, and the previous page comes back whole", timeout: 90,
            requires: [.shellDriver, .commandDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -178,14 +178,13 @@ extension UISuites {
         ctx.expect(d.e2eNewWorkspaceButtonFrame() != nil, "the create button is there")
         try await ctx.env.ensureForeground(w)
         await E2EInput.press("d", in: w)
-        try await ctx.waitUntil("its last page closes and Quick stays, empty", timeout: 5) {
-          page.workspace == nil && quick.tabs.isEmpty && app.currentWorkspace === quick
+        try await ctx.waitUntil("its last page closes and the window goes back where Q was pressed", timeout: 5) {
+          page.workspace == nil && quick.tabs.isEmpty && app.currentWorkspace === shared
         }
         ctx.expect(app.library.workspaces.contains(quick), "Quick isn't deleted when emptied")
         await ctx.sleep(0.3)
         ctx.expect(app.runtime.browser(for: page) == nil, "closed page stays unloaded")
         ctx.expect(browser.view.window == nil, "closed browser stays detached")
-        app.actions.goToWorkspace(shared)
         try await ctx.waitUntil("the previous page is displayed again", timeout: 5) {
           app.displayedPrimaryTab === home && ctx.isDisplayed(d, w, homeID)
         }

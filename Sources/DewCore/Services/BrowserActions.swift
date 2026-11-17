@@ -53,6 +53,9 @@ public final class BrowserActions {
   /// The previous change was voluntary (user navigated) → successor after removal is next/previous;
   /// otherwise last-accessed. (Was the static `Workspace.voluntaryChange`.)
   @ObservationIgnored public var voluntaryChange = true
+  /// Set while Organize closes pages in Quick: its sheet is over Quick and nothing it does changes what the window shows,
+  /// so Quick emptied by it stays shown (`leaveEmptiedQuick`).
+  @ObservationIgnored public var keepsQuickShown = false
   /// ⌥[ / ⌥] is switching pages: nothing is stamped meanwhile.
   @ObservationIgnored private var steppingLastAccessed = false
   /// The page ⌥[ / ⌥] last went to, and its stamp, until another page is used.
@@ -133,6 +136,10 @@ public final class BrowserActions {
     // Shown in another window: that window comes forward with it (`BrowserLibrary.windowStateDidChange`), and the one
     // the switch came from keeps its workspace and applet as they are.
     let leavesPrevious = !library.isShownInOtherWindow(workspace)
+    // To Quick from what this window showed: closing Quick's last page comes back here (`leaveEmptiedQuick`).
+    if leavesPrevious, workspace.isQuick, let previous {
+      workspace.liveState.cameFrom = .init(workspace: previous, applet: library.activeApplet)
+    }
     if leavesPrevious { library.activeApplet = nil }
     library.currentWorkspace = workspace
     voluntaryChange = true
@@ -156,6 +163,22 @@ public final class BrowserActions {
   func checkToClosePrivateWorkspace(_ workspace: Workspace) {
     guard workspace.closesWhenEmpty, workspace.isPrivate, workspace.tabs.isEmpty, library.workspaces.contains(workspace) else { return }
     deleteWorkspace(workspace, undoable: everNavigated.contains(workspace.id), userInitiated: false)
+  }
+
+  /// Quick's last page closed while this window shows it: Quick "closes", it stays in the bottom bar,
+  /// grayed, and the window goes back to where it was before Quick, that workspace with its page and the applet open over
+  /// it. Gone, archived or shown in another window since: the workspace used last in this window. Undo of the close
+  /// brings the page back in Quick and goes there again. Organize's closes leave Quick shown (`keepsQuickShown`).
+  func leaveEmptiedQuick(_ quick: Workspace) {
+    guard quick.isQuick, quick.tabs.isEmpty, !keepsQuickShown, library.currentWorkspace === quick else { return }
+    let source = quick.liveState.cameFrom
+    quick.liveState.cameFrom = nil
+    if let source, let back = source.workspace, back !== quick, back.archivedTimestamp == nil,
+       library.workspaces.contains(back), !library.isShownInOtherWindow(back) {
+      returnFromQuick(to: source)
+    } else {
+      goToLastAccessedWorkspace()
+    }
   }
 
   /// Call when a tab in `workspace` navigated to a real page: an incognito workspace emptied after that closes with Undo.
@@ -355,9 +378,11 @@ public final class BrowserActions {
     let panelTakenSince = panelNow != nil && panelNow != splitScreen
     if unusedNewPage, let before = pageBefore(tab, in: workspace) {
       if primary { setPrimary(before, in: workspace) } else { setSecondary(before, in: workspace) }
-    } else if voluntaryChange || unusedNewPage {
+    } else if voluntaryChange || unusedNewPage || (workspace.isQuick && action == .remove) {
       // (An unused New Page with nothing to go back to stays in its list: never the page used last anywhere, which
-      // can be another workspace's.)
+      // can be another workspace's.) A page closed in Quick: its pane goes to Quick's next page however the window came to
+      // Quick (a ⌥[ walk), never to a page used last elsewhere; with none left, Quick closes back where the window came
+      // from (`leaveEmptiedQuick`). A page moved out of it is still followed.
       if TabRemovalSelection.removedTabIsLast(tab, in: workspace) {
         goToPreviousTab(in: workspace, primary: primary, userInitiated: false)
       } else {
@@ -610,6 +635,7 @@ public final class BrowserActions {
     noteClosed([tab] + removedChildren)
 
     checkToClosePrivateWorkspace(workspace)
+    leaveEmptiedQuick(workspace)
 
     guard canUndo else { return }
     let removed = removedChildren

@@ -839,8 +839,10 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(order, ["a", "b"])
   }
 
-  /// Quick stays when a page in it closes and leaves it empty.
+  /// Quick stays when a page in it closes and leaves it empty, and the window goes back to where Q
+  /// was pressed (Quick "closes" with its last page).
   func testQuickStaysWhenEmptied() {
+    let source = library.currentWorkspace
     _ = actions.openQuick()
     let quick = library.currentWorkspace!
     XCTAssertTrue(quick.isQuick)
@@ -849,7 +851,7 @@ final class BrowserActionsTests: XCTestCase {
     actions.removeTab(t)
     XCTAssertTrue(quick.tabs.isEmpty)
     XCTAssertTrue(library.workspaces.contains(quick))
-    XCTAssertTrue(library.currentWorkspace === quick)
+    XCTAssertTrue(library.currentWorkspace === source)
   }
 
   /// Esc after Q (`discardNewPage`) goes back to where Q was pressed, the initial workspace too (it has no access stamp

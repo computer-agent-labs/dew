@@ -143,8 +143,10 @@ final class ModalCenterTests: XCTestCase {
     }
   }
 
-  /// Quick stays when it's empty: Esc on a New Page there leaves the window on it.
-  func testCancellingLazySearchInAnEmptyQuickStaysThere() {
+  /// Esc on a New Page in an empty Quick: the command layer only discards the page and asks for no workspace switch of
+  /// its own; Quick closing back to where the window came from is `BrowserActions`' (`leaveEmptiedQuick`,
+  /// QuickWorkspaceTests.testEscOnTheOnlyNewPageInQuickClosesQuick).
+  func testCancellingLazySearchInAnEmptyQuickOnlyDiscardsThePage() {
     context.workspaces[0].isSpecial = true
     context.workspaces[0].isQuick = true
     context.tabs.removeAll()
