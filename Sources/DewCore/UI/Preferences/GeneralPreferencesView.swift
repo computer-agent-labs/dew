@@ -58,6 +58,7 @@ struct GeneralPreferencesView: View {
         SettingsToggle("Page previews", subtitle: "Rest the pointer on a page in the sidebar to see it.", isOn: pref(.pagePreviews))
           .uiAnchor("settings.page-previews")
         SettingsToggle("Suggestions", subtitle: "Dew suggests a change when you repeat something.", isOn: pref(.suggestions))
+          .uiAnchor("settings.suggestions")
       }
 
       SettingsGroup("Search") {

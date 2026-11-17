@@ -16,6 +16,7 @@
 #include <cmath>
 #import "DewClient.h"
 #import "DewPersonInput.h"
+#import "DewPumpActivity.h"
 #import "DewScrollInput.h"
 #include "DewTopSampleBackoff.h"
 #include <libproc.h>
@@ -1626,6 +1627,7 @@ static NSURL* WithStandIn(NSURL* url) {
 }
 
 - (void)createWithURL:(NSURL*)url extraInfo:(CefRefPtr<CefDictionaryValue>)extraInfo {
+  DewPumpNoteActivity();  // a browser is created: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   url = url ? WithStandIn(url) : nil;
   std::string u = url ? ToStd(url.absoluteString) : std::string("about:blank");
   _url = url;
@@ -2321,6 +2323,7 @@ static NSURL* WithStandIn(NSURL* url) {
 }
 
 + (void)setGhostMovesHeld:(BOOL)held forWindow:(NSWindow*)window {
+  DewPumpNoteActivity();  // a shell motion starts or ends: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   NSHashTable<NSWindow*>* windows = GhostMovesHeldWindows();
   if (held) {
     [windows addObject:window];
@@ -3023,6 +3026,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   if (!url) {
     return;
   }
+  DewPumpNoteActivity();  // a navigation starts: the message pump keeps its busy bound for 2 s (DewPumpBound.h)
   url = WithStandIn(url);
   _url = url;
   _chromeMadeFirstPage = NO;
@@ -3038,6 +3042,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)goBack {
+  DewPumpNoteActivity();  // a navigation starts (DewPumpBound.h)
   [self clearError];
   [self endDiscard];
   if (_cefBrowser) {
@@ -3046,6 +3051,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)goForward {
+  DewPumpNoteActivity();  // a navigation starts (DewPumpBound.h)
   [self clearError];
   [self endDiscard];
   if (_cefBrowser) {
@@ -3204,6 +3210,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)reloadIgnoringCache:(BOOL)ignoringCache {
+  DewPumpNoteActivity();  // a navigation starts (DewPumpBound.h)
   [self clearError];
   [self endDiscard];
   if (_isCrashed) {

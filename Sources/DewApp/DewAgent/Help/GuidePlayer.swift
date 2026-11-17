@@ -290,7 +290,8 @@ final class GuidePlayer {
     let panel = app.commandSystem?.currentLazySearchModel != nil ? locate("commandBar.panel")?.screen : nil
     if let found {
       missingSince = nil
-      card.missing = false
+      // The card is observed: write only a change, or its view runs again on every timer tick.
+      if card.missing { card.missing = false }
       // Nothing moved and the card says the same: nothing to lay out again.
       let drawn = Drawn(screen: found.screen, panel: panel, done: card.done, index: stepIndex, missing: false)
       if drawn == lastDrawn, cardPanel?.isVisible == true, markWindow?.isVisible == true {
@@ -306,7 +307,8 @@ final class GuidePlayer {
       pointedAt = nil
       markWindow?.orderOut(nil)
       if missingSince == nil { missingSince = Date() }
-      card.missing = Date().timeIntervalSince(missingSince ?? Date()) > 1.2
+      let missing = Date().timeIntervalSince(missingSince ?? Date()) > 1.2
+      if card.missing != missing { card.missing = missing }
       // The card where it was and saying the same: not measured again.
       let drawn = Drawn(screen: nil, panel: panel, done: card.done, index: stepIndex, missing: card.missing)
       guard drawn != lastDrawn || cardPanel?.isVisible != true else { return }

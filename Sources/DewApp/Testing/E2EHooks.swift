@@ -61,9 +61,14 @@ enum E2EHooks {
       }
     })
     startLaunchProbe(appDelegate: appDelegate, timeline: timeline)
+    // Input that reaches Dew while it launches (`E2ELaunchInputs`; only with its switches).
+    observers.append(nc.addObserver(forName: NSApplication.willFinishLaunchingNotification, object: nil, queue: .main) { _ in
+      MainActor.assumeIsolated { E2ELaunchInputs.atWillFinishLaunching(options: options, appDelegate: appDelegate) }
+    })
     observers.append(nc.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: .main) { _ in
       MainActor.assumeIsolated {
         timeline.mark("didFinishLaunching")
+        E2ELaunchInputs.atDidFinishLaunching(options: options, appDelegate: appDelegate)
         if let key = NSApp.keyWindow, !runner.environment.isEngineOwned(key) { timeline.mark("firstWindowKey") }
         // Let the shell finish its first layout pass before driving it.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { MainActor.assumeIsolated { runner.start() } }

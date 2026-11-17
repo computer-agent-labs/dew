@@ -144,8 +144,83 @@ public struct DewUIState: Codable, Equatable, Sendable {
     public var secure: Bool
     /// The view's class, for what the kinds above don't name.
     public var view: String?
-    public init(kind: String, area: String, label: String? = nil, value: String? = nil, secure: Bool = false, view: String? = nil) {
+    /// For a page: whether one of its text fields (an input, a text area, editable text) has the keyboard, as the engine
+    /// reports it. Nothing of the page is read for it. Nil for anything but a page.
+    public var editable: Bool?
+    public init(kind: String, area: String, label: String? = nil, value: String? = nil, secure: Bool = false, view: String? = nil,
+                editable: Bool? = nil) {
       self.kind = kind; self.area = area; self.label = label; self.value = value; self.secure = secure; self.view = view
+      self.editable = editable
+    }
+  }
+
+  /// A frame in the main window, in points from its top-left corner (`dew ui click`'s points).
+  public struct Rect: Codable, Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+    public init(x: Double, y: Double, width: Double, height: Double) { self.x = x; self.y = y; self.width = width; self.height = height }
+    public init(_ rect: CGRect) {
+      self.init(x: Double(rect.minX), y: Double(rect.minY), width: Double(rect.width), height: Double(rect.height))
+    }
+  }
+
+  /// A command modal's card, where `CommandModalLayer` puts it: its top always; its width and left edge when the modal
+  /// has a set width, its height when it has a set height (nil: it sizes itself).
+  public struct ModalCard: Codable, Equatable, Sendable {
+    public var x: Double?
+    public var y: Double
+    public var width: Double?
+    public var height: Double?
+    public init(x: Double? = nil, y: Double, width: Double? = nil, height: Double? = nil) {
+      self.x = x; self.y = y; self.width = width; self.height = height
+    }
+  }
+
+  /// Where the shell puts its parts in the active main window (`ShellGeometry`, the input `RootView` lays out with):
+  /// frames only, so a runner outside the app can aim at them and check them without reading what's in them.
+  public struct Layout: Codable, Equatable, Sendable {
+    /// The main window's content size.
+    public var window: Rect
+    /// The sidebar's column (under the top bar; inside `sidebarPanel` when floating); nil while it's hidden.
+    public var sidebar: Rect?
+    /// The floating sidebar's panel; nil while it's docked or hidden.
+    public var sidebarPanel: Rect?
+    /// The main page's card (its toolbar band included).
+    public var mainCard: Rect
+    /// The side page's card in split screen.
+    public var sideCard: Rect?
+    /// The top bar strip (always laid out; `topBar` says whether its URL row shows).
+    public var topBar: Rect
+    /// The command modal shown in the main window.
+    public var modalCard: ModalCard?
+    public init(window: Rect, sidebar: Rect? = nil, sidebarPanel: Rect? = nil, mainCard: Rect, sideCard: Rect? = nil, topBar: Rect,
+                modalCard: ModalCard? = nil) {
+      self.window = window; self.sidebar = sidebar; self.sidebarPanel = sidebarPanel; self.mainCard = mainCard; self.sideCard = sideCard
+      self.topBar = topBar; self.modalCard = modalCard
+    }
+
+    /// From the shell's geometry: the sidebar's frames only while it shows (a hidden one is laid out past the window's
+    /// edge).
+    public init(_ geo: ShellGeometry, modalCard: ModalCard? = nil) {
+      let size = geo.input.windowSize
+      let shown = geo.input.sidebarVisible
+      self.init(window: Rect(x: 0, y: 0, width: Double(size.width), height: Double(size.height)),
+                sidebar: shown ? Rect(geo.sidebar) : nil, sidebarPanel: shown ? geo.sidebarPanel.map(Rect.init) : nil,
+                mainCard: Rect(geo.mainCard), sideCard: geo.sideCard.map(Rect.init), topBar: Rect(geo.topBar), modalCard: modalCard)
+    }
+
+    /// `modal`'s card as `CommandModalLayer` places it in a window `windowSize` big whose top bar ends at
+    /// `topBarBottom`: centred, at `ModalLayout`'s top offset, below the top bar unless it's the spinner; its width
+    /// clamped to the window's.
+    public static func modalCard(for modal: DewCore.Modal, windowSize: CGSize, topBarBottom: CGFloat) -> ModalCard {
+      let dimensions = ModalLayout.dimensions(for: modal)
+      let top = ModalLayout.topOffset(for: modal, windowHeight: windowSize.height)
+        + (ModalLayout.addsTopBarHeight(modal) ? topBarBottom : 0)
+      let width = dimensions.width.map { min($0, windowSize.width) }
+      return ModalCard(x: width.map { Double((windowSize.width - $0) / 2) }, y: Double(top), width: width.map(Double.init),
+                       height: dimensions.height.map(Double.init))
     }
   }
 
@@ -170,14 +245,16 @@ public struct DewUIState: Codable, Equatable, Sendable {
   /// Menus being shown (a context menu, a page's `<select>`), outermost first.
   public var menus: [Menu]
   public var focus: Focus
+  /// The active main window's frames; nil while it shows the sign-in or setup card, or there's no main window.
+  public var layout: Layout?
 
   public init(appActive: Bool, windows: [Window], scale: Double, workspace: String? = nil, page: Page? = nil, sidePage: Page? = nil,
               sidebar: String, topBar: Bool = true, focusMode: Bool = false, rightPanel: String? = nil, commandBar: CommandBar? = nil,
-              modal: Modal? = nil, questions: [String] = [], toasts: [String] = [], menus: [Menu] = [], focus: Focus) {
+              modal: Modal? = nil, questions: [String] = [], toasts: [String] = [], menus: [Menu] = [], focus: Focus, layout: Layout? = nil) {
     self.appActive = appActive; self.windows = windows; self.scale = scale; self.workspace = workspace; self.page = page
     self.sidePage = sidePage; self.sidebar = sidebar; self.topBar = topBar; self.focusMode = focusMode; self.rightPanel = rightPanel
     self.commandBar = commandBar; self.modal = modal; self.questions = questions; self.toasts = toasts; self.menus = menus
-    self.focus = focus
+    self.focus = focus; self.layout = layout
   }
 
   /// The command bar's rows past this many are counted, not listed.
@@ -265,8 +342,25 @@ public struct DewUIState: Codable, Equatable, Sendable {
     var focusText = focus.kind
     if let label = focus.label, !label.isEmpty { focusText += " \"\(label)\"" }
     if focus.secure { focusText += " (secure: its text isn't shown)" } else if let value = focus.value { focusText += " = \"\(value)\"" }
-    if focus.kind == "page" { focusText += " (\(focus.area))" } else if let view = focus.view, focus.kind == "other" { focusText += " (\(view))" }
+    if focus.kind == "page" {
+      focusText += " (\(focus.area))"
+      if focus.editable == true { focusText += ", in a text field" }
+    } else if let view = focus.view, focus.kind == "other" { focusText += " (\(view))" }
     add("focus", focusText)
+    if let layout {
+      func frame(_ r: Rect) -> String { "\(Int(r.x)),\(Int(r.y)) \(Int(r.width))×\(Int(r.height))" }
+      var parts = ["top bar " + frame(layout.topBar), "page card " + frame(layout.mainCard)]
+      if let sidebar = layout.sidebar { parts.insert("sidebar " + frame(sidebar), at: 0) }
+      if let panel = layout.sidebarPanel { parts.insert("sidebar panel " + frame(panel), at: 1) }
+      if let side = layout.sideCard { parts.append("side card " + frame(side)) }
+      if let card = layout.modalCard {
+        var text = "modal card top \(Int(card.y))"
+        if let x = card.x, let width = card.width { text += ", \(Int(x))… \(Int(width)) wide" }
+        if let height = card.height { text += ", \(Int(height)) tall" }
+        parts.append(text)
+      }
+      add("layout", parts.joined(separator: "; "))
+    }
     return lines.joined(separator: "\n")
   }
 }
