@@ -192,10 +192,28 @@ final class MaxGlassMultiScreenTests: XCTestCase {
     root.addSublayer(red)
     CATransaction.flush()
     let tree = try XCTUnwrap(container.layer, label)
+    let facts = "tree \(tree.bounds) in \(tree.superlayer.map { "\(type(of: $0))" } ?? "nothing"), "
+      + "\(tree.sublayers?.count ?? 0) sublayers, glass layer \(root.frame) in \(root.superlayer === tree ? "the tree" : "another layer"), "
+      + "top-down \(MaxGlassOutline.liesTopDown(root)), flips \(tree.isGeometryFlipped)/\(root.isGeometryFlipped), "
+      + "mask \(root.mask.map { "\(type(of: $0))" } ?? "none")"
     // Drawn on its own (the window's frame view may hold it): AppKit has laid it out and cut the glass already; a flip
     // above it would turn the whole drawing over, which the marker shows.
     tree.removeFromSuperlayer()
+    let bytes = try render(tree, size: size)
+    // Which way up: the marker's blue at the drawing's first rows or its last.
+    func blue(_ row: Int) -> Bool {
+      let i = (row * Int(size.width) + 185) * 4
+      return bytes[i] > 200 && bytes[i + 1] < 60 && bytes[i + 2] < 60
+    }
+    let first = blue(4), last = blue(Int(size.height) - 5)
+    let inked = stride(from: 3, to: bytes.count, by: 4).filter { bytes[$0] > 0 }.count
+    XCTAssertNotEqual(first, last, "\(label): the marker is drawn at one end (first rows \(first), last rows \(last); "
+                      + "\(inked) pixels drawn; \(facts))")
+    return Drawn(bytes: bytes, width: Int(size.width), height: Int(size.height), topDown: first)
+  }
 
+  /// `tree` drawn by `CARenderer` into a BGRA texture of `size` (one pixel a point), its bytes row by row.
+  @MainActor private func render(_ tree: CALayer, size: CGSize) throws -> [UInt8] {
     let device = try XCTUnwrap(MTLCreateSystemDefaultDevice(), "no Metal device")
     let queue = try XCTUnwrap(device.makeCommandQueue())
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: Int(size.width),
@@ -207,24 +225,37 @@ final class MaxGlassMultiScreenTests: XCTestCase {
                                                               kCARendererColorSpace as String: CGColorSpace(name: CGColorSpace.sRGB)!])
     renderer.layer = tree
     renderer.bounds = CGRect(origin: .zero, size: size)
-    renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
-    renderer.addUpdate(renderer.bounds)
-    renderer.render()
-    renderer.endFrame()
-    let done = try XCTUnwrap(queue.makeCommandBuffer())
-    done.commit()
-    done.waitUntilCompleted()
+    // The tree's move into the renderer's context is committed by a transaction, not by setting `layer`.
+    CATransaction.flush()
     var bytes = [UInt8](repeating: 0, count: Int(size.width * size.height) * 4)
-    texture.getBytes(&bytes, bytesPerRow: Int(size.width) * 4, from: MTLRegionMake2D(0, 0, Int(size.width), Int(size.height)),
-                     mipmapLevel: 0)
-    // Which way up: the marker's blue at the drawing's first rows or its last.
-    func blue(_ row: Int) -> Bool {
-      let i = (row * Int(size.width) + 185) * 4
-      return bytes[i] > 200 && bytes[i + 1] < 60 && bytes[i + 2] < 60
+    for _ in 0..<2 {   // a second frame, in case the first had nothing committed yet
+      renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
+      renderer.addUpdate(renderer.bounds)
+      renderer.render()
+      renderer.endFrame()
+      let done = try XCTUnwrap(queue.makeCommandBuffer())
+      done.commit()
+      done.waitUntilCompleted()
+      texture.getBytes(&bytes, bytesPerRow: Int(size.width) * 4,
+                       from: MTLRegionMake2D(0, 0, Int(size.width), Int(size.height)), mipmapLevel: 0)
+      if bytes.contains(where: { $0 != 0 }) { break }
     }
-    let first = blue(4), last = blue(Int(size.height) - 5)
-    XCTAssertNotEqual(first, last, "\(label): the marker is drawn at one end (first rows \(first), last rows \(last))")
-    return Drawn(bytes: bytes, width: Int(size.width), height: Int(size.height), topDown: first)
+    return bytes
+  }
+
+  /// The drawing itself, on plain layers: a red band at the top of an unflipped tree comes out in the texture, at the
+  /// end `draw` reads as the top when its marker is there.
+  @MainActor func testTheRendererDrawsAPlainTree() throws {
+    let size = CGSize(width: 200, height: 100)
+    let tree = CALayer()
+    tree.frame = CGRect(origin: .zero, size: size)
+    let band = CALayer()
+    band.frame = CGRect(x: 0, y: 90, width: 200, height: 10)   // the top, Core Animation's own way (y up)
+    band.backgroundColor = CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
+    tree.addSublayer(band)
+    let bytes = try render(tree, size: size)
+    func red(_ row: Int) -> Bool { bytes[(row * 200 + 100) * 4 + 2] > 200 }
+    XCTAssertTrue(red(4) != red(95), "the band is at one end (first rows \(red(4)), last rows \(red(95)))")
   }
 }
 #endif
