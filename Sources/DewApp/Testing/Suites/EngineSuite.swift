@@ -48,7 +48,7 @@ final class EngineSuites: E2ESuiteProvider {
         guard hz >= 100 else { try ctx.envBlocked("the display runs at \(hz) Hz: 60 and full rate look the same") }
         let saved = (watch.mode, watch.forcedOnBattery)
         ctx.onCleanup { watch.setMode(saved.0); watch.setForcedOnBattery(saved.1) }
-        _ = try await ctx.js(br.handle, "window.__hzMark = 'same document'; true")
+        _ = try await ctx.js(br.handle, "(window.__hzMark = 'same document', true)")
         @MainActor func rate() async throws -> Double {
           await ctx.sleep(0.3)  // the change reaches the renderer, and its next frame
           return try await ctx.js(br.handle, """

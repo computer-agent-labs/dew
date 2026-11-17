@@ -90,6 +90,7 @@ public final class Preferences {
   public var highRefreshRate: HighRefreshRate {
     didSet {
       defaults.set(highRefreshRate.rawValue, forKey: Keys.highRefreshRateMode)
+      defaults.set(highRefreshRate == .on, forKey: Keys.highRefreshRate)  // written even when unset: what older builds read
       if prefer60FPS != (highRefreshRate != .on) { prefer60FPS = highRefreshRate != .on }
     }
   }
