@@ -776,7 +776,8 @@ static NSNumber* RWHVHasOpenMouseDown(NSView* rwhv) {
 // the content view in the frame view marked `dew.layerOverContent` (today the command layer, CommandLayer.swift, and the
 // toast layer, ToastLayerHost.swift; the Peek layer once it lands), so never AppKit's title bar over a page's top.
 // Asked of the content view, a page under a layer was what the pointer was over: a click into Peek's page was dropped
-// as one for the page under it, and a page under the command bar's backdrop took the pointer's moves. Nil when no layer takes the point (Chromium's own answer stands).
+// as one for the page under it, and a page under the command bar's backdrop took the pointer's moves. Nil when no layer
+// takes the point (Chromium's own answer stands).
 static NSView* HitOverContentView(NSWindow* w, NSPoint pointInWindow) {
   NSView* content = w.contentView;
   NSView* frame = content.superview;
