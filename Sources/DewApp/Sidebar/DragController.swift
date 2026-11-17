@@ -1249,27 +1249,21 @@ class DragPreviewPanelBase: NSPanel {
   /// Drops the preview (and the drag session it references) once hidden: the subclass's.
   func clear() {}
 
-  /// Draws `stepScale` (the SwiftUI arm's steps). Today's preview rescales its SwiftUI (DragController+SwiftUI.swift
-  /// overrides this); by default (the twin's AppKit preview) `scaler`'s layer is scaled about the cursor point at once,
-  /// as the Core Animation arm's shrink is (`FolderGulpPath.pivotTranslation`).
-  func stepScaleChanged() {
-    guard let layer = scaler.layer else { return }
-    var transform = CATransform3DIdentity
-    if stepScale != 1 {
-      // The cursor point in the mover's space (the panel's, unflipped), and the layer's anchor from the view's frame.
-      let pivot = CGPoint(x: frame.width / 2, y: frame.height - cursorOffsetFromTop)
-      let anchor = CGPoint(x: scaler.frame.minX + layer.anchorPoint.x * scaler.frame.width,
-                           y: scaler.frame.minY + layer.anchorPoint.y * scaler.frame.height)
-      let shift = FolderGulpPath.pivotTranslation(scale: stepScale, pivot: pivot, position: anchor)
-      transform = CATransform3DMakeScale(stepScale, stepScale, 1)
-      transform.m41 = shift.dx
-      transform.m42 = shift.dy
-    }
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    layer.transform = transform
-    CATransaction.commit()
+  /// Draws `stepScale` (the SwiftUI arm's steps): the subclass's. Today's preview rescales its SwiftUI
+  /// (DragController+SwiftUI.swift); the twin's scales `gulpScaler`'s layer (DragPreview+Twin.swift).
+  func stepScaleChanged() {}
+
+  /// For a subclass that draws `stepScale` on the preview's layer (the twin's): `scaler`'s layer, the point a step
+  /// scales it about (the cursor point) and the layer's anchor (from the view's frame), both in the mover's space (the
+  /// panel's, unflipped), as the Core Animation arm's shrink takes them (`FolderGulpPath.pivotTranslation`).
+  var gulpScaler: (layer: CALayer, pivot: CGPoint, anchor: CGPoint)? {
+    guard let layer = scaler.layer else { return nil }
+    let pivot = CGPoint(x: frame.width / 2, y: frame.height - cursorOffsetFromTop)
+    let anchor = CGPoint(x: scaler.frame.minX + layer.anchorPoint.x * scaler.frame.width,
+                         y: scaler.frame.minY + layer.anchorPoint.y * scaler.frame.height)
+    return (layer, pivot, anchor)
   }
+
   override var canBecomeKey: Bool { false }
   override var canBecomeMain: Bool { false }
 
