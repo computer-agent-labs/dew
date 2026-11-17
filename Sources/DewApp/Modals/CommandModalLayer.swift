@@ -41,6 +41,7 @@ struct CommandModalLayer: View {
         let dimensions = ModalLayout.dimensions(for: bar.modal)
         let ownShadow = !LazySearchView.layoutEveryKey && LiquidGlass.isAvailable
         LazySearchView(model: bar.model, sessionID: bar.id, isShown: shown)
+          .barLinks(CommandModalContent.barLink(system.env))
           .environment(\.lazySearchDrawsOwnShadow, ownShadow)
           .frame(width: dimensions.width.map { min($0, windowSize.width) }, height: dimensions.height)
           .compositingGroup()
@@ -378,18 +379,21 @@ struct CommandModalContent: View {
 
   private var env: CommandEnvironment { system.env }
 
+  /// A link in the bar (a rates credit's licence) opens as a Dew page, as Dew Agent's links do, and the bar closes (not the default browser). The kept card's too (`CommandModalLayer`).
+  static func barLink(_ env: CommandEnvironment) -> @MainActor (URL) -> OpenURLAction.Result {
+    { [env] url in
+      guard let app = env.context as? AppState, let web = DewAgentLinkPolicy.webURL(url) else { return .discarded }
+      env.modals.dismiss()
+      _ = app.actions.createTab(in: app.currentWorkspace, url: web, switchToTab: true, displayInSideView: false)
+      return .handled
+    }
+  }
+
   var body: some View {
     switch modal {
     case .lazySearch(let request):
       LazySearchView(model: system.lazySearchModel(modalID: modalID, request: request), sessionID: modalID)
-        // A link in the bar (a rates credit's licence) opens as a Dew page, as Dew Agent's links do, and the bar closes
-        // (not the default browser).
-        .barLinks { [env] url in
-          guard let app = env.context as? AppState, let web = DewAgentLinkPolicy.webURL(url) else { return .discarded }
-          env.modals.dismiss()
-          _ = app.actions.createTab(in: app.currentWorkspace, url: web, switchToTab: true, displayInSideView: false)
-          return .handled
-        }
+        .barLinks(Self.barLink(env))
 
     case .sensitiveOperation(let operation):
       ModalDialogView(title: operation.presentedTitle, icon: operation.presentedIcon, text: operation.message,
