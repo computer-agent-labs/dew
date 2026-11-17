@@ -930,8 +930,9 @@ final class TwinSiteSuggestionCard: NSView {
     never.target = target
     never.action = #selector(TwinLinkRulesView.Target.run)
     addSubview(never)
-    for (view, id) in [(take as NSView, "sitePreferences.suggestion.take"), (notNow, "sitePreferences.suggestion.notNow"),
-                       (never, "sitePreferences.suggestion.never")] {
+    let tagged: [(NSView, String)] = [(take, "sitePreferences.suggestion.take"), (notNow, "sitePreferences.suggestion.notNow"),
+                                      (never, "sitePreferences.suggestion.never")]
+    for (view, id) in tagged {
       view.setAccessibilityIdentifier(id)
       E2EViewFramesTwin.tag(view, id)
     }
