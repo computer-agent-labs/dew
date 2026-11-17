@@ -139,8 +139,8 @@ final class MaxGlassSpatialGlazeTests: XCTestCase {
                                                          context: renderer))
       XCTAssertNotEqual(try bytes(c3Key), try bytes(c2Key), "dark \(dark): the key look takes the two blurs")
     }
-    let base = MaxGlassWallpaper.Base(screen: 1, source: "test", modified: nil, size: CGSize(width: 64, height: 40),
-                                      space: "sRGB")
+    let base = MaxGlassWallpaper.Base(screen: 1, source: "test", file: nil, size: CGSize(width: 64, height: 40),
+                                      scale: 2, space: "sRGB")
     func key(_ key: Bool, _ set: MaxGlassColour.Constants) -> MaxGlassWallpaper.Key {
       MaxGlassWallpaper.Key(base: base, dark: true, key: key, colour: set)
     }

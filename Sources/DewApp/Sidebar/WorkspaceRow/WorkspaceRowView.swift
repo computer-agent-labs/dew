@@ -91,11 +91,25 @@ final class WorkspaceRowView: NSView {
 
   // MARK: Content
 
+  #if DEW_MAX_GLASS
+  /// The window's wallpaper state for the row's own hosting views (they don't inherit the window root's environment):
+  /// their glass over the frame is clear over the desktop picture, as everywhere else on the frame.
+  let maxGlassHost = MaxGlassHostState()
+  #endif
+
   func install(app: AppState, controller: WorkspaceRowController) {
     self.controller = controller
     guard regularHost == nil else { return }
+    #if DEW_MAX_GLASS
+    let host = maxGlassHost
+    #endif
     let env: (AnyView) -> AnyView = { view in
+      #if DEW_MAX_GLASS
+      AnyView(view.environment(app).environment(app.palette).environment(app.library).sidebarAnimationPolicy(app)
+        .maxGlassHostState(host))
+      #else
       AnyView(view.environment(app).environment(app.palette).environment(app.library).sidebarAnimationPolicy(app))
+      #endif
     }
     let regular = NSHostingView(rootView: env(AnyView(WorkspaceRowStrip(controller: controller))))
     regular.sizingOptions = []
@@ -716,6 +730,9 @@ struct WorkspaceRowHost: NSViewRepresentable {
 
   func makeNSView(context: Context) -> WorkspaceRowView {
     let view = WorkspaceRowView(frame: .zero)
+    #if DEW_MAX_GLASS
+    view.maxGlassHost.wallpaperWindow = context.environment.maxGlassWallpaperWindow
+    #endif
     view.install(app: controller.app, controller: controller)
     view.setColors(colors)
     controller.view = view
@@ -723,6 +740,10 @@ struct WorkspaceRowHost: NSViewRepresentable {
   }
 
   func updateNSView(_ view: WorkspaceRowView, context: Context) {
+    #if DEW_MAX_GLASS
+    let wallpaperWindow = context.environment.maxGlassWallpaperWindow
+    if view.maxGlassHost.wallpaperWindow != wallpaperWindow { view.maxGlassHost.wallpaperWindow = wallpaperWindow }
+    #endif
     view.setColors(colors)
     if controller.view !== view { controller.view = view }
   }

@@ -4,7 +4,8 @@ import Observation
 
 /// The "max glass" twin (2026-11-12): a build of Dew whose glass is drawn by our own backdrop layer
 /// (`MaxGlassView`) instead of Apple's Liquid Glass, to measure what the glass costs and what ours saves. Compiled only
-/// with `make build GLASS=max` (the `DEW_MAX_GLASS` condition); today's app has none of this.
+/// with `make build GLASS=max` (the `DEW_MAX_GLASS` condition); today's app has none of this (but `MaxGlassCensus`,
+/// which does nothing without its launch argument).
 ///
 /// The arm is fixed at launch, so a view never switches between kinds of glass while it's on screen:
 /// - `--dew-glass=own` (the twin's default): our glass.
@@ -25,8 +26,9 @@ import Observation
 /// - `--dew-glass-colour=c3|c2|c1|old`: the colour constants the glass starts with (`MaxGlassColour.Constants`;
 ///   default `c3` (`c2` plus the desktop picture's two blurs); `old` also by `--dew-glass-test=oldcolour`). ⌃⌥⌘C
 ///   cycles them while Dew runs (`MaxGlassColourSet`), so they can be compared by eye in one copy.
-/// Each is also read from the environment (`DEW_GLASS=system`, `DEW_GLASS_SCALE`, `DEW_GLASS_AREA`, `DEW_GLASS_FILTER`;
-/// `open --env`), as the measuring rig sets its switches; a launch argument wins over the environment.
+/// Each is also read from the environment (`DEW_GLASS=system`, `DEW_GLASS_SCALE`, `DEW_GLASS_FILTER`, `DEW_GLASS_BACKDROP`,
+/// `DEW_GLASS_FILL`, `DEW_GLASS_COLOUR`; `open --env`), as the measuring rig sets its switches; a launch argument wins over
+/// the environment.
 public enum MaxGlass {
   public enum Mode: String, Sendable { case own, system, off, offAll = "offall" }
   public enum Filter: String, Sendable { case own, apple }
@@ -125,27 +127,24 @@ public enum MaxGlass {
   /// for runners that don't keep the app's output.
   public static let proofFile: String? = value("--dew-glass-proof=")
 
-  /// Measurement only (`--dew-glass-test=a,b`, `DEW_GLASS_TEST`): switches that take one piece out of the desktop
-  /// picture, to find what makes its ⌘T/⌘K close a frame or two later:
-  /// - `seethrough`: the desktop picture drawn, the window left see-through (not opaque);
+  /// Measurement only (`--dew-glass-test=a,b`, `DEW_GLASS_TEST`): switches that take one piece out, or put one in, for an
+  /// A/B. Every switch the code reads, and only those:
+  /// - `seethrough`: the desktop picture drawn, the window left see-through (not opaque). The candidate default under
+  ///   study (chosen on its capture-free timing and Speedometer, MotionMark and power against the opaque window);
   /// - `nopicture`: the window opaque, its desktop layer empty (the plain window colour under the clear glass);
   /// - `nobackdrop`: every one of our backdrop layers off, fills and tones kept (what the backdrops cost in a move);
   /// - `keeptitlebar`: AppKit's filterless titlebar backdrop left on in the opaque window (`MaxGlassWallpaperView`), as before;
   /// - `noaware`: no AppKit material samples behind the window (its backdrop sees only Dew's own layers);
-  /// - `opaquebg`: the system's window colour (the default again since 2026-11-14; kept so older arm lists still read);
-  /// - `clearbg`: a clear window colour (the default 2026-11-13 to 14: closes on time, loses the WindowServer saving);
-  /// - `solidbg`: a plain opaque colour as the window's background, in place of the system's window colour;
-  /// - `opaquelayer`: the window's colour clear, the desktop layer itself opaque;
-  /// - `opaquecontent`: the system's window colour kept, and the window's root view reporting itself opaque;
-  /// - `alpha999`: the system's window colour at 0.999 alpha (AppKit still paints it, WindowServer blends again);
-  /// - `modalopaque`: the command bar's host view reports itself opaque (a close's redraw stops there);
+  /// - `modalopaque`: the command bar's host view reports itself opaque in every window (a close's redraw stops there);
+  /// - `nomodalopaque`: it doesn't, even in a window lying opaque over its picture (where it does by default);
   /// - `closetrace`: one `MaxGlass: close` line per command-bar close, key → handler → layout → commit (`MaxGlassCloseTrace`);
-  /// - `panelclear`: the system's window colour kept, cleared just before a command panel closes and back 0.6 s later;
   /// - `liveframe`: the desktop picture and the opaque window kept, but the frame's and sidebar's glass drawn live (as in
-  ///   the real-glass arm), so the shell's view tree is the same as there.
+  ///   the real-glass arm), so the shell's view tree is the same as there;
   /// - `dumplaid`: every desktop laid out (before blur and colour) saved next to the proof file (`MaxGlassWallpaper`);
   /// - `allspaces`: main windows show on every Space (they follow a Space switch, as a window carried along does);
-  /// - `noprewarm`: other Spaces' desktops aren't glazed ahead (`MaxGlassWallpaperView.prewarmSpaces`; the A/B).
+  /// - `noprewarm`: other Spaces' desktops aren't glazed ahead (`MaxGlassWallpaperView.prewarmSpaces`; the A/B);
+  /// - `oldcolour`: the glass starts in the colour set `old` (as `--dew-glass-colour=old`);
+  /// - `spatial`: live glass's second backdrop while `c3` shows (trial only, `MaxGlassSpatial.liveTrial`).
   /// Never set in normal use; the arm line names them.
   public static let tests: Set<String> = Set((value("--dew-glass-test=") ?? "").split(separator: ",").map(String.init))
 

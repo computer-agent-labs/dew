@@ -218,11 +218,13 @@ public enum MaxGlassDesktop {
       self.dark = dark; self.now = now; self.stockTarget = stockTarget
     }
 
+    /// The real Mac. A picture's image count, primary image and desktop metadata come from `facts` (read once per file
+    /// version, not on every refresh).
     @MainActor public static var live: Mac {
-      Mac(fileExists: { FileManager.default.fileExists(atPath: $0) }, imageCount: MaxGlassDesktop.imageCount,
-          dynamic: MaxGlassDesktop.dynamic, aerials: MaxGlassDesktop.loadAerials, dark: macIsDark,
+      Mac(fileExists: { FileManager.default.fileExists(atPath: $0) }, imageCount: { MaxGlassDesktop.facts($0).count },
+          dynamic: { MaxGlassDesktop.facts($0).dynamic }, aerials: MaxGlassDesktop.loadAerials, dark: macIsDark,
           stockTarget: try? FileManager.default.destinationOfSymbolicLink(atPath: stockPicture))
-        .with { $0.primaryImage = { url in CGImageSourceCreateWithURL(url as CFURL, nil).map(CGImageSourceGetPrimaryImageIndex) ?? 0 } }
+        .with { $0.primaryImage = { MaxGlassDesktop.facts($0).primary } }
     }
 
     func with(_ change: (inout Mac) -> Void) -> Mac { var copy = self; change(&copy); return copy }
@@ -399,7 +401,7 @@ public enum MaxGlassDesktop {
 
   /// A time-of-day picture's next image (nil for any other desktop): glazed ahead, so the window swaps it in on time.
   public static func nextImage(_ source: Source, after date: Date = Date(),
-                               dynamic: (URL) -> Dynamic? = MaxGlassDesktop.dynamic) -> Source? {
+                               dynamic: (URL) -> Dynamic? = { MaxGlassDesktop.facts($0).dynamic }) -> Source? {
     guard case let .image(url, index, _) = source, let when = nextChange(source, after: date, dynamic: dynamic),
           let info = dynamic(url), let (next, time) = timeImage(info, at: when), next != index else { return nil }
     return .image(url, index: next, look: time)
@@ -628,7 +630,8 @@ public enum MaxGlassDesktop {
   }
 
   /// When a time-of-day picture next changes image (nil for any other desktop): the window draws again then.
-  public static func nextChange(_ source: Source, after date: Date = Date(), dynamic: (URL) -> Dynamic? = MaxGlassDesktop.dynamic) -> Date? {
+  public static func nextChange(_ source: Source, after date: Date = Date(),
+                                dynamic: (URL) -> Dynamic? = { MaxGlassDesktop.facts($0).dynamic }) -> Date? {
     guard case let .image(url, _, look) = source, look.hasPrefix("from "), let info = dynamic(url), !info.times.isEmpty
     else { return nil }
     let start = Calendar.current.startOfDay(for: date)
@@ -639,8 +642,11 @@ public enum MaxGlassDesktop {
 
   /// A picture's `apple_desktop` metadata (`apr`, `h24`, `solar`: base64 property lists). nil when it has none.
   nonisolated public static func dynamic(_ url: URL) -> Dynamic? {
-    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-          let meta = CGImageSourceCopyMetadataAtIndex(source, 0, nil) else { return nil }
+    CGImageSourceCreateWithURL(url as CFURL, nil).flatMap(dynamic)
+  }
+
+  nonisolated private static func dynamic(_ source: CGImageSource) -> Dynamic? {
+    guard let meta = CGImageSourceCopyMetadataAtIndex(source, 0, nil) else { return nil }
     func tag(_ name: String) -> [String: Any]? {
       guard let value = CGImageMetadataCopyStringValueWithPath(meta, nil, "apple_desktop:\(name)" as CFString) as String?,
             let data = Data(base64Encoded: value) else { return nil }
@@ -861,9 +867,62 @@ public enum MaxGlassDesktop {
 
   // MARK: The Mac
 
-  nonisolated static func imageCount(_ url: URL) -> Int {
-    CGImageSourceCreateWithURL(url as CFURL, nil).map(CGImageSourceGetCount) ?? 0
+  nonisolated static func imageCount(_ url: URL) -> Int { facts(url).count }
+
+  /// A file's version: its size, inode and both dates (`stat`). The status-change date moves on any rewrite, even one
+  /// that keeps the modification date (`cp -p`, a wallpaper app writing to the same path), and a file replaced whole
+  /// has a new inode: a new version is never taken for the old one. nil when the file can't be read.
+  public struct FileStamp: Hashable, Sendable {
+    let size: Int64
+    let inode: UInt64
+    let modified: Int64
+    let changed: Int64
   }
+
+  nonisolated public static func stamp(_ url: URL) -> FileStamp? {
+    var info = stat()
+    guard stat(url.path, &info) == 0 else { return nil }
+    func ns(_ t: timespec) -> Int64 { Int64(t.tv_sec) * 1_000_000_000 + Int64(t.tv_nsec) }
+    return FileStamp(size: Int64(info.st_size), inode: UInt64(info.st_ino), modified: ns(info.st_mtimespec),
+                     changed: ns(info.st_ctimespec))
+  }
+
+  /// What a picture file says about itself (ImageIO): how many images, the primary one, the desktop metadata.
+  public struct Facts: Sendable, Equatable {
+    public var count: Int
+    public var primary: Int
+    public var dynamic: Dynamic?
+  }
+
+  /// `url`'s facts, read once per file version (`stamp`) and kept: a window's refresh asks for them up to five times
+  /// (the resolver's image count, a dynamic picture's metadata three times, the primary image), and every window
+  /// refreshes on every glaze landing, so each ask is one `stat`, not the file opened on the main thread.
+  /// Any thread.
+  nonisolated public static func facts(_ url: URL) -> Facts {
+    guard let stamp = stamp(url) else { return Facts(count: 0, primary: 0, dynamic: nil) }
+    let path = url.standardizedFileURL.path
+    factsLock.lock()
+    if let kept = factsCache[path], kept.stamp == stamp { factsLock.unlock(); return kept.facts }
+    factsLock.unlock()
+    let facts = readFacts(url)
+    factsLock.lock()
+    if factsCache.count >= 64 { factsCache.removeAll() }   // a handful of desktops in use: never grows
+    factsCache[path] = (stamp, facts)
+    factsReads += 1
+    factsLock.unlock()
+    return facts
+  }
+
+  nonisolated private static func readFacts(_ url: URL) -> Facts {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return Facts(count: 0, primary: 0, dynamic: nil) }
+    return Facts(count: CGImageSourceGetCount(source), primary: CGImageSourceGetPrimaryImageIndex(source),
+                 dynamic: dynamic(source))
+  }
+
+  nonisolated(unsafe) private static var factsCache: [String: (stamp: FileStamp, facts: Facts)] = [:]
+  /// How many times a file's facts were read from the file (tests).
+  nonisolated(unsafe) static var factsReads = 0
+  private static let factsLock = NSLock()
 
   @MainActor static func displayUUID(_ screen: NSScreen) -> String? {
     guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,

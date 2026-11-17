@@ -57,11 +57,8 @@ public final class ModalCenter {
     showingInMiniWindowTabID = newValue?.canShowInMiniWindow(miniWindowTabID: miniWindowTab) == true ? miniWindowTab : nil
     keyboardShortcutModal = nil
     #if DEW_MAX_GLASS
-    // The max glass twin's `panelclear` switch: its window drops its background colour just before a panel goes.
-    if oldValue != nil, newValue == nil {
-      MaxGlassCloseTrace.closing()
-      NotificationCenter.default.post(name: MaxGlassWallpaperView.panelWillClose, object: nil)
-    }
+    // Max glass's `closetrace` switch: a command-bar close's line starts here.
+    if oldValue != nil, newValue == nil { MaxGlassCloseTrace.closing() }
     #endif
     delegate?.modalCenterDidChange(from: oldValue, to: newValue)
   }

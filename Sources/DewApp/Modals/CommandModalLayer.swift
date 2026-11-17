@@ -116,10 +116,13 @@ final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
   var receivesEvents: () -> Bool = { false }
 
   #if DEW_MAX_GLASS
-  /// The max glass twin's `modalopaque` measuring switch: the bar's host reports itself opaque, so a close's redraw stops
-  /// at it instead of reaching the window frame. Its layer stays non-opaque, so nothing turns black.
+  /// The max glass twin: in a window lying opaque over its desktop picture, the bar's host reports itself opaque, so a
+  /// close's redraw stops at it instead of reaching the window frame; `nomodalopaque` turns it off,
+  /// the `modalopaque` measuring switch on everywhere. Asked of this host's own window (`liesOpaque`), never of another
+  /// window's. Its layer stays non-opaque, so nothing turns black.
   override var isOpaque: Bool {
-    MaxGlass.tests.contains("modalopaque") || (MaxGlassWallpaperView.windowOpaque && !MaxGlass.tests.contains("nomodalopaque"))
+    MaxGlass.tests.contains("modalopaque")
+      || (MaxGlassWallpaperView.liesOpaque(window) && !MaxGlass.tests.contains("nomodalopaque"))
       || super.isOpaque
   }
   #endif
