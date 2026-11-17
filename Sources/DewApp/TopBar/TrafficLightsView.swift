@@ -263,6 +263,7 @@ final class NativeZoomButtonNSView: TopBarTrackingNSView {
     reportHoverUnderPointer()
   }
 
+  // Pointer action: none — the hidden zoom button's hover look
   override func mouseEntered(with event: NSEvent) {
     guard !isHiddenOrHasHiddenAncestor else { return }
     super.mouseEntered(with: event)
