@@ -196,7 +196,7 @@ enum AgentEdgeLabel {
   /// The part of the card's top edge (window x) the label may use, or nil: no title row (`band` 0) or no frame above the
   /// card. The title row's empty part when it has room for the dot and Stop, else the edge's left end.
   @MainActor static func room(for tabID: UUID, card: CGRect, band: CGFloat) -> ClosedRange<CGFloat>? {
-    if E2EViewFrames.enabled { lastCheck[tabID] = "card \(card) band \(band) gap \(String(describing: AgentPresence.shared.titleGaps[tabID]))" }
+    if UIAnchors.underE2E { lastCheck[tabID] = "card \(card) band \(band) gap \(String(describing: AgentPresence.shared.titleGaps[tabID]))" }
     guard band > 0, card.minY >= leastMargin else { return nil }
     let least = AgentPresence.shared.pauses[tabID] == nil ? compactWidth : pausedCompactWidth
     if let gap = AgentPresence.shared.titleGaps[tabID] {
@@ -551,6 +551,7 @@ private struct AgentBannerButton: View {
       }
       .contentShape(shape)
       .scaleEffect(configuration.isPressed ? 0.97 : 1)
+      // Pointer action: none — the hover look
       .onHover { hovering = $0 }
   }
 }

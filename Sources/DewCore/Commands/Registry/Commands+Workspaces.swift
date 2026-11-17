@@ -15,14 +15,25 @@ extension Commands {
         inv.context.startEditingWorkspace(id, attribute: .title)
       },
 
+      // Q opens Quick, the one shared workspace for pages that don't have a home yet, with a New Page and the command
+      // bar; picking Quick by hand runs it too. Esc stays in Quick on its last page, or closes an emptied Quick back
+      // where the window was (`BrowserActions.discardNewPage`).
       CommandDefinition(.goToQuick, fixedRow: {
         CommandRow(title: "Quick", subtitle: "pages that don't have a home yet", icon: .symbol("bolt.fill"),
                    category: .workspaces, keywords: "quick inbox scratchpad new page search", priority: .medium)
       }) { inv in
+        // Already up over Quick's New Page (Quick picked again from its tile): it stays, with what's typed in it (a
+        // present would make a new one, `ModalCenter.present`).
+        // Only the plain one Q presents: not ⌥⌘N's floating one, a Side one, one prefilled or filtered, one editing a
+        // page's address, or one in a mini-window.
+        if case .lazySearch(let request) = inv.env.modals.modal, request == LazySearchRequest(),
+           !inv.env.modals.showingInMiniWindow, inv.context.currentWorkspace?.isQuick == true,
+           let shown = inv.context.primaryTabID, inv.context.tab(shown)?.isFreshNewPage == true { return }
         guard inv.context.openQuick() != nil else { return }
         inv.env.presentLazySearch()
       },
 
+      // Quick's name, icon and settings are Dew's.
       CommandDefinition(.editWorkspaceTitle, row: { env in
         CommandRow(title: "Rename workspace", subtitle: "change workspace name", icon: .symbol("paintbrush.pointed.fill"),
                    disabled: env.context.currentWorkspace?.isQuick == true, category: .workspaces, keywords: "edit modify group", priority: .medium)
@@ -140,8 +151,8 @@ extension Commands {
                           icon: .symbol("wand.and.stars"),
                           category: .workspaces, keywords: "tidy organize organise sort group folders dewAgent", priority: .medium)
       }) { inv in
-        guard let workspace = inv.context.currentWorkspace else { return }
-        inv.context.tidyWorkspace(workspace.id)
+        guard let workspace = inv.workspaceID else { return }
+        inv.context.tidyWorkspace(workspace)
       },
     ]
   }

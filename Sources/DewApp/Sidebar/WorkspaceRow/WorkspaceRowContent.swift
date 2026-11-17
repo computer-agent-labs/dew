@@ -2,24 +2,22 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// The workspace row's icons (`WorkspaceRowView` hosts them; Core Animation moves them), sized as a page row: 36 pt
-/// slots, every icon in the same 28 pt cell (an emoji and a picture take the same room, so the gaps are even). `WorkspaceGridPlan` places them (2026-11-09/10): one line while everything fits, then the workspaces in
-/// balanced rows beside the anchored block's column (the special workspaces), the workspaces scrolling past three rows.
-/// No "+" in the row (it moved to the sidebar's bottom-right corner, where it opens the create menu,
-/// `SidebarCreateButton`). Their places are the plan's slots, so their drop frames are worked out natively rather than
-/// reported by SwiftUI.
+/// The workspace row's icons (`WorkspaceRowView` hosts them; Core Animation moves them), every icon in the same 28 pt
+/// cell (an emoji and a picture take the same room, so the gaps are even). `WorkspaceGridPlan` places
+/// them (2026-11-09/10): one line while everything fits, then the workspaces in balanced rows, scrolling past
+/// three rows, 12 pt in from every side of the row and 18 pt apart at least (2026-11-16). Only the regular
+/// workspaces: Shared with me sits in the sidebar's bottom bar (`SidebarBottomWorkspaceButton`, 2026-11-16), and
+/// the "+" in its bottom-right corner (`SidebarCreateButton`, 2026-11-14). Their places are the plan's slots, so
+/// their drop frames are worked out natively rather than reported by SwiftUI.
 enum WorkspaceRowSlots {
-  /// A tile's own width in its slot (the slot is `WorkspaceGridPlan.pitch(width:)` wide, never less).
-  static let pitch: CGFloat = WorkspaceGridPlan.minimumPitch
-  /// A slot's height: a page row's pill.
-  static let height: CGFloat = WorkspaceGridPlan.slotHeight
   /// The cell: the selected workspace's chip, the hover's, the drop target's.
-  static let cell: CGFloat = 28
-  /// From a slot's edges to its cell.
-  static let insetX: CGFloat = (pitch - cell) / 2
-  static let insetY: CGFloat = (height - cell) / 2
-  /// The row's 10 pt corners minus the 4 pt above the cell: concentric.
-  static let cellRadius: CGFloat = Metrics.tabRowCornerRadius - insetY
+  static let cell: CGFloat = WorkspaceGridPlan.cell
+  /// From a slot's top to its cell.
+  static let insetY: CGFloat = (WorkspaceGridPlan.slotHeight - cell) / 2
+  /// The chip's corners (a page row's 10 pt corners less the 4 pt the row once had above the cell).
+  static let cellRadius: CGFloat = 6
+  /// The workspace's icon in its cell (15 pt; it was 18).
+  static let iconSize: CGFloat = 15
 
   /// The regular workspaces in the row's order (a dragged tile at its projected place).
   @MainActor static func regular(_ app: AppState) -> [Workspace] {
@@ -27,14 +25,14 @@ enum WorkspaceRowSlots {
     return app.sidebar.workspaceDrag?.projected(regular) ?? regular
   }
 
+  /// The special workspaces this window draws (Shared with me): the sidebar's bottom bar's, not the row's.
   @MainActor static func special(_ app: AppState) -> [Workspace] {
     app.drawnWorkspaces.filter(\.isSpecial)
   }
 
   /// Where the tiles go across `width` (`WorkspaceGridPlan`).
   @MainActor static func plan(_ app: AppState, width: CGFloat) -> WorkspaceGridPlan {
-    WorkspaceGridPlan(regular: regular(app).map(\.id), special: special(app).map(\.id), create: false,
-                      across: WorkspaceGridPlan.across(width: width))
+    WorkspaceGridPlan(regular(app).map(\.id), across: WorkspaceGridPlan.across(width: width))
   }
 
   @MainActor static func byID(_ app: AppState) -> [UUID: Workspace] {
@@ -49,7 +47,7 @@ enum WorkspaceRowSlots {
   }
 }
 
-/// The scrolling part: the regular workspaces (and a special one waiting to join the block), in the plan's slots.
+/// The workspaces, in the plan's slots (they scroll past three rows).
 struct WorkspaceRowStrip: View {
   let controller: WorkspaceRowController
   @Environment(AppState.self) private var app
@@ -60,10 +58,10 @@ struct WorkspaceRowStrip: View {
     let byID = WorkspaceRowSlots.byID(app)
     let numbers = WorkspaceRowSlots.numbers(app)
     ZStack(alignment: .topLeading) {
-      ForEach(Array(plan.flow.enumerated()), id: \.element.item) { index, cell in
-        if case .workspace(let id) = cell.item, let workspace = byID[id] {
-          let slot = plan.flowSlot(cell, width: width)
-          WorkspaceRowTile(controller: controller, workspace: workspace, slot: index, number: numbers[id])
+      ForEach(Array(plan.cells.enumerated()), id: \.element.id) { index, cell in
+        if let workspace = byID[cell.id] {
+          let slot = plan.slot(cell, width: width)
+          WorkspaceRowTile(controller: controller, workspace: workspace, slot: index, number: numbers[cell.id])
             .frame(width: slot.width, height: slot.height)
             .offset(x: slot.minX, y: slot.minY)
         }
@@ -76,39 +74,13 @@ struct WorkspaceRowStrip: View {
   }
 }
 
-/// The anchored block: the special workspaces (the agent's, Shared with me); the row's right end in one line, a column
-/// beside the workspaces' rows otherwise.
-struct WorkspaceRowPinned: View {
-  let controller: WorkspaceRowController
-  @Environment(AppState.self) private var app
-
-  var body: some View {
-    let width = controller.rowFrame.width
-    let plan = WorkspaceRowSlots.plan(app, width: width)
-    let byID = WorkspaceRowSlots.byID(app)
-    let numbers = WorkspaceRowSlots.numbers(app)
-    ZStack(alignment: .topLeading) {
-      ForEach(plan.block, id: \.item) { cell in
-        if case .workspace(let id) = cell.item, let workspace = byID[id] {
-          let slot = plan.blockSlot(cell, width: width)
-          WorkspaceRowTile(controller: controller, workspace: workspace, slot: nil, number: numbers[id])
-            .frame(width: slot.width, height: slot.height)
-            .offset(x: slot.minX, y: slot.minY)
-        }
-      }
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .accessibilityHidden(!controller.isInteractive)
-  }
-}
-
 /// A workspace in the row: the column's tile, a click goes to it, a drag moves it (regular ones), its menu, its name
 /// as a tooltip below it, and its ⌘ number once the row is open.
 struct WorkspaceRowTile: View {
   let controller: WorkspaceRowController
   let workspace: Workspace
-  /// Its place in the scrolling part's order (nil: in the block).
-  let slot: Int?
+  /// Its place in the row's order.
+  let slot: Int
   let number: Int?
   @Environment(AppState.self) private var app
 
@@ -116,7 +88,7 @@ struct WorkspaceRowTile: View {
     let drag = app.sidebar.workspaceDrag
     // Numbers and tooltips only on a row that's open and still (no drag, no menu).
     let showsNumber = controller.isSettledIdle && app.sidebar.showWorkspaceNumbers
-      && (slot.map { controller.fullyVisibleSlots.contains($0) } ?? true)
+      && controller.fullyVisibleSlots.contains(slot)
     Button {
       guard controller.isInteractive else { return }
       controller.picked(workspace)
@@ -142,8 +114,9 @@ struct WorkspaceRowTile: View {
           }
         }
         .contentShape(Rectangle())
+        // Pointer action: workspace-drag
         .gesture(DragGesture(minimumDistance: 10).onChanged { _ in
-          guard controller.isInteractive, !workspace.isSpecial else { return }
+          guard controller.isInteractive else { return }
           app.dragController.beginWorkspaceDrag(workspace)
         })
     }
@@ -151,8 +124,10 @@ struct WorkspaceRowTile: View {
     .dewPointerStyle(.link)
     // The row says which tile the pointer is on (`hoveredTile`), not SwiftUI's hover.
     .dewToolTip(controller.isSettledIdle ? [tooltip] : [], side: .below, externalHover: controller.hoveredTile == workspace.id)
+    // Pointer action: workspace-menu
     .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
-    .frame(width: WorkspaceRowSlots.pitch, height: WorkspaceRowSlots.height)
+    // Centred in its slot (the cell takes the click, as `tile(at:)` finds it).
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(accessibilityLabel)
     .accessibilityAddTraits(workspace === app.currentWorkspace ? [.isButton, .isSelected] : .isButton)
@@ -200,11 +175,13 @@ struct WorkspaceRowIcon: View {
         // A press sinks it half a point, as a page row's key (no emboss on the selected one: 2026-11-08).
         .offset(x: pressed ? 0.5 : 0, y: pressed ? 1 : 0)
       if shownElsewhere { PressedInGlass(cornerRadius: WorkspaceRowSlots.cellRadius).allowsHitTesting(false) }
-      // Every icon in the same 18 pt box: an emoji, a symbol and a picture take the same room (the gaps were uneven).
+      // Every icon in the same box: an emoji, a symbol and a picture take the same room (the gaps were uneven).
+      // 15 pt (2026-11-16; it was 18), the glyph, its corners and its slot with it.
+      let k = WorkspaceRowSlots.iconSize / 18
       SidebarIconView(icon: icon, color: nil,
-                      font: .system(size: 15).weight(.medium), size: 18, ignoreSizeForIcons: true, imageCornerRadius: 4,
-                      maxGlyphWidth: 20)
-        .frame(width: 20, height: 20)
+                      font: .system(size: 15 * k).weight(.medium), size: WorkspaceRowSlots.iconSize, ignoreSizeForIcons: true,
+                      imageCornerRadius: 4 * k, maxGlyphWidth: 20 * k)
+        .frame(width: 20 * k, height: 20 * k)
         // A workspace that's always there (Quick), while it's empty: grayed out (2026-11-16), a little less while
         // it's the one shown or under the pointer.
         .saturation(workspace.isGrayedOut ? 0 : 1)
