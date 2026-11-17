@@ -88,10 +88,13 @@ enum LaunchMarks {
     guard isOn, !showWatched else { return }
     showWatched = true
     stepTotals("beforeShow")
-    // Once, when this turn's run loop is about to wait: right after Core Animation's commit observer (order 2000000) has
-    // committed the show. (A transaction's completion block would wait for the animations added in it too.)
-    let committed = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue, false,
-                                                       2_000_001) { _, _ in LaunchMarks.mark("window.firstCommitDone") }
+    // Once, at this turn's end (the run loop about to wait, or a run of it ending), right after Core Animation's commit
+    // observer (order 2000000, on the same two activities) has committed the show. (A transaction's completion block would
+    // wait for the animations added in it too.)
+    let ends = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    let committed = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, ends, false, 2_000_001) { _, _ in
+      LaunchMarks.mark("window.firstCommitDone")
+    }
     CFRunLoopAddObserver(CFRunLoopGetMain(), committed, .commonModes)
     occlusionObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
                                                                object: window, queue: .main) { [weak window] _ in
