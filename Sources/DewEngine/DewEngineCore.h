@@ -80,6 +80,10 @@ NS_SWIFT_UI_ACTOR
 /// Create a Chrome toolbar (location bar only) in every ghost window so native extension action
 /// popups can anchor. Default NO (no toolbar: native popups are disabled).
 @property(nonatomic) BOOL chromeToolbar;
+/// Called on the main thread right after the CEF framework is loaded, before CefInitialize (not when the load fails).
+/// The load makes PartitionAlloc's malloc zone the process's default zone (the framework's static initializer): work on
+/// other threads that allocates with `malloc` must not straddle that switch (`LaunchPrefetch`), so it starts here.
+@property(nonatomic, copy, nullable) void (^frameworkLoaded)(void);
 @end
 
 NS_SWIFT_UI_ACTOR

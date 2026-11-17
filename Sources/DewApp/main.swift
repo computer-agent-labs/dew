@@ -163,11 +163,12 @@ MainActor.assumeIsolated {
        setupCompleted: OnboardingStateStore(userDataDirectory: launchOptions.dataDirectory).load().completed) {
     GlassIntro.compileEarly(.signIn)
   }
-  // While the engine starts (its framework's load and CefInitialize, on this thread): the database's open, the library's
-  // rows, the fonts and the default browser's lookup, on another thread (`LaunchPrefetch`; not with DEW_LAUNCH_SERIAL=1).
-  if !launchOptions.engineHarness { LaunchPrefetch.start(dataDirectory: launchOptions.dataDirectory) }
+  // While the engine starts (CefInitialize, on this thread): the database's open, the library's rows, the fonts and the
+  // default browser's lookup, on another thread (`LaunchPrefetch`; not with DEW_LAUNCH_SERIAL=1). Started once the
+  // engine's framework is loaded, never before: its load switches the process's malloc zone, and SQLite work running
+  // across that switch can spin forever (LaunchPrefetch's notes).
   LaunchMarks.mark("engine.makeStart")
-  let engine = EngineWiring.makeEngine(launchOptions)
+  let engine = EngineWiring.makeEngine(launchOptions, afterFrameworkLoad: LaunchPrefetch.starter(for: launchOptions))
   LaunchMarks.mark("engine.made")
   if launchOptions.engineHarness {
     EngineHarness.run(engine: engine, options: launchOptions)

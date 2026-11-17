@@ -1,0 +1,36 @@
+import AppKit
+import DewCore
+
+/// Launch stress (explicit only; `scripts/run-e2e.sh launch-stress-b1` … `-b4`): one launch per suite, each on a fresh profile
+/// (`--reset-state`), that only waits for the main window. A launch that never gets there (the runner's per-launch
+/// `--timeout` ends it, and the script samples it first) is the failure this looks for: the database's open on the
+/// prefetch thread racing the engine framework's load (`LaunchPrefetch`). Each launch also checks what rules that race
+/// out whatever the timing: the prefetch started under the malloc zone the app ends with (the framework's load switches
+/// it). If the prefetch starts before the load again, that check fails on every launch, not one in twenty.
+final class LaunchStressSuites: E2ESuiteProvider {
+  /// Launches in `scripts/run-e2e.sh launch-stress-b1` … `-b4`.
+  static let launches = 100
+
+  override func suites() -> [E2ESuite] {
+    (1...Self.launches).map { n in
+      E2ESuite("launch-stress-\(n)", explicitOnly: true) { s in
+        s.summary = "Launch stress, launch \(n) of \(Self.launches): a fresh profile's launch shows its main window."
+        s.test("fresh profile: the main window shows", timeout: 30, requires: [.shellDriver]) { ctx in
+          guard let d = E2EDrivers.shell else { try ctx.skip("E2EShellDriving not registered") }
+          await d.e2eWaitUntilReady()
+          let w = try ctx.unwrap(d.e2eMainWindow, "main window")
+          _ = ctx.expect(w.isVisible, "main window visible")
+          ctx.log("launch \(n): window shown \(String(format: "%.2f", Date().timeIntervalSince(E2EProcessStart.date))) s after process start")
+          if LaunchPrefetch.isSerial {
+            _ = ctx.expect(LaunchPrefetch.defaultZoneAtStart == nil, "serial launch: no prefetch")
+          } else {
+            let atStart = LaunchPrefetch.defaultZoneAtStart, now = LaunchPrefetch.defaultZoneName()
+            ctx.log("default malloc zone: \(atStart ?? "-") when the prefetch started, \(now ?? "-") now")
+            _ = ctx.expect(atStart != nil && atStart == now, "the prefetch started under the malloc zone the app ends with",
+                           "at start \(atStart ?? "nil"), now \(now ?? "nil")")
+          }
+        }
+      }
+    }
+  }
+}

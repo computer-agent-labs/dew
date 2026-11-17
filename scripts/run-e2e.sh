@@ -11,6 +11,8 @@
 #                   quit-stress = fifty launches, a fresh profile each, quit via ⌘Q with two DevTools windows,
 #                   Picture in Picture, a page loading, a download and an extension's service worker under way; odd
 #                   ones with quit-clean's windows, even ones with quit-two-windows' (each checked as those are)
+#                   launch-stress-b1 … -b4 = 25 launches each (of 100), a fresh profile each, that only wait for the main
+#                   window; a launch past --timeout is sampled (hang-sample.txt) and ended, and the next launch goes on
 #                   account-migration = two launches on one profile: account-migration-seed (data as a build from
 #                   before accounts keeps it, --account-data=off), then account-migration-verify (this build's update
 #                   with --account-data: everything is in the account's folder and profiles)
@@ -125,6 +127,7 @@ run_app() {
   while kill -0 "$pid" 2>/dev/null; do
     if (( SECONDS - start > DEW_E2E_TIMEOUT )); then
       log "TIMEOUT after ${DEW_E2E_TIMEOUT}s — terminating pid $pid"
+      [[ "$spec" == launch-stress-* ]] && { sample "$pid" 3 -file "$out/hang-sample.txt" >/dev/null 2>&1; log "HANG sampled: $out/hang-sample.txt"; }
       kill -TERM "$pid" 2>/dev/null; sleep 3
       kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null; sleep 1
       echo timeout > "$out/killed"
@@ -165,6 +168,7 @@ run_app() {
   fi
   # Helpers exit with the browser process; ReportCrash writes .ips files a few seconds after a crash.
   local crash_wait=10; [[ -s "$out/quit-requested" ]] && crash_wait=12   # ReportCrash can take several seconds
+  [[ "$spec" == launch-stress-* ]] && crash_wait=2
   mkdir -p "$out/crash-external"
   local waited=0 found=0
   while (( waited < crash_wait * 2 )); do
@@ -376,6 +380,8 @@ case "$SPEC" in
     PHASES=("quit-marks-seed:1" "quit-marks-1:0" "quit-marks-2:0" "quit-marks-3:0" "quit-marks-4:0" "quit-marks-5:0" "quit-marks-6:0")
     [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_QUIT_MARKS=1 "* ]] || export DEW_E2E_APP_ENV="${DEW_E2E_APP_ENV:+$DEW_E2E_APP_ENV }DEW_QUIT_MARKS=1" ;;
   quit-stress) PHASES=(); for n in {1..50}; do PHASES+=("quit-stress-$n:1"); done ;;   # QuitSuites.quitStressLaunches
+  launch-stress-b[1-4])   # a batch of 25 of LaunchStressSuites' 100 launches (short jobs on a shared Mac)
+    PHASES=(); b=${SPEC#launch-stress-b}; for n in {$(( (b - 1) * 25 + 1 ))..$(( b * 25 ))}; do PHASES+=("launch-stress-$n:1"); done ;;
   all) PHASES=("all:1" "covered-windows:1") ;;   # A launch of its own: see keep_showing.
   account-migration)
     PHASES=("account-migration-seed:1" "account-migration-verify:0")
@@ -396,7 +402,8 @@ for phase in "${PHASES[@]}"; do
     "$ROOT/scripts/with-gui-lock.sh" $queue_mode "$0" --launch-phase "$spec" "$out" "$reset" ${${CONFIG:#Debug}:+--release}; prc=$?
   RESULTS+=("$out/results.json")
   (( prc > RC )) && RC=$prc
-  [[ $prc == 4 || $prc == 75 ]] && break
+  # Launch stress counts hung launches: a timeout ends that launch only.
+  [[ $prc == 75 || ( $prc == 4 && "$SPEC" != launch-stress-b* ) ]] && break
 done
 
 # ---- collect ----
