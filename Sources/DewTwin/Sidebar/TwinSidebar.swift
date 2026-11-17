@@ -297,6 +297,23 @@ final class TwinSidebar: NSView {
     syncRow()
     syncPinnedPlus()
     needsLayout = true
+    finishListSwitch()
+  }
+
+  /// A workspace switch holds the list's rows until the list is laid out at the new workspace's size, where its kept row
+  /// views are given the rows in view where it ends up (`TabListController.setWorkspace` → `finishSwitchScroll`). Today's
+  /// list is laid out in the same pass as its `updateNSView` (SwiftUI lays out the representable right after updating
+  /// it), so nothing else runs while the rows are held. The twin's switch comes in the update cycle's flush, and the
+  /// window's own layout came only after the rest of the flush, its constraint pass and, after a run loop's exit, the next
+  /// event: a held table tiled or scrolled in between (a long list scrolled far down taking a short one's rows, the pinned
+  /// New Page row or the Side section's top moving) put every row view out of its empty visible rect and into the reuse
+  /// queue, so none was given its new row in place and every row in view left the window and joined it again
+  /// (UISidebarSwitchRowsTests, the long and short workspaces: 114 joined over 6 switches). So the column is laid out
+  /// here, as today's is, from what `shown` now holds; nothing when no switch is waiting or the list has no window (the
+  /// switch's own next-turn finish covers that).
+  private func finishListSwitch() {
+    guard window != nil, controller.tables.contains(where: { ($0 as? TabListNSTableView)?.holdsContent == true }) else { return }
+    layoutSubtreeIfNeeded()
   }
 
   /// `else if row { NewWorkspaceButton(hasWorkspaces: false, pinned: true) }`: only with the row on and no workspace; gone,
