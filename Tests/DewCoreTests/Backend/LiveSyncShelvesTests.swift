@@ -327,6 +327,58 @@ final class LiveSyncShelvesTests: XCTestCase {
     XCTAssertEqual(pages(c), 600)
   }
 
+  /// A backup that fails changes nothing: the account's rows aren't applied beside this Mac's (which would show B 2,400
+  /// pages, unmet), and the meeting happens once a backup can be made.
+  func testAFailedBackupBeforeTheMeetingChangesNothing() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    let b = await LiveMac("mac-b", server: server)
+    importTree(a)
+    importTree(b)
+    try await a.start()
+    try await a.round()
+    try await a.round()
+    // A folder under a file can't be made.
+    let blocker = FileManager.default.temporaryDirectory.appendingPathComponent("LiveSyncShelvesTests-\(UUID().uuidString)")
+    try Data().write(to: blocker)
+    defer { try? FileManager.default.removeItem(at: blocker) }
+    b.configureLive = { $0.backupDirectory = blocker.appendingPathComponent("Backups", isDirectory: true) }
+    try await b.start()
+    try await b.round()
+    XCTAssertFalse(b.live.state.shelvesJoined, "not met without its backup")
+    XCTAssertEqual(pages(b), 1200, "and nothing of the account's applied beside B's own")
+    XCTAssertFalse(server.rows(LiveSyncRecords.bookmark).contains { $0.device == "mac-b" })
+
+    let backups = FileManager.default.temporaryDirectory.appendingPathComponent("LiveSyncShelvesTests-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: backups) }
+    b.live.backupDirectory = backups
+    try await b.round()
+    try await b.round()
+    XCTAssertTrue(b.live.state.shelvesJoined)
+    XCTAssertEqual(pages(b), 1200)
+    XCTAssertEqual(serverPages, 1200)
+  }
+
+  /// A Mac with no Shelves of its own has nothing to meet twice: it doesn't wait for another Mac's upload, and takes what's
+  /// there (the rest comes as it's sent).
+  func testAMacWithNoShelvesOfItsOwnDoesNotWait() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    let b = await LiveMac("mac-b", server: server)
+    importTree(a)
+    let resume = cutOffAfter500()
+    try await a.start()
+    try await a.round()
+    resume()
+    try await b.start()
+    XCTAssertTrue(b.live.state.shelvesJoined, "met at once")
+    XCTAssertFalse(b.live.waitsForShelves)
+    XCTAssertGreaterThan(pages(b), 0, "A's rows so far show")
+    try await a.round()
+    try await a.round()
+    try await b.round()
+    XCTAssertEqual(pages(b), 1200)
+    XCTAssertEqual(serverPages, 1200)
+  }
+
   /// After "Reset account", Shelves meet again, and a Mac waits for the resetting Mac's new upload to finish.
   func testAfterResetAccountShelvesMeetAgainWithoutTwins() async throws {
     let a = await LiveMac("mac-a", server: server)

@@ -104,6 +104,8 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored private var shelvesWaitSince: Double?
   /// "Sync now" during that wait: the next sync meets whatever the account has.
   @ObservationIgnored private var meetShelvesNow = false
+  /// A sync when that wait ends (an idle Mac has no other sync to notice it).
+  @ObservationIgnored private var shelvesWaitTask: Task<Void, Never>?
 
   public init(backend: DewBackend, sources: LiveSyncSources, session: SessionStore?, history: HistoryStore?) {
     account = backend.account
@@ -171,6 +173,8 @@ public final class LiveSyncService: LiveSyncTap {
 
   private func deactivate() {
     pushTask?.cancel()
+    shelvesWaitTask?.cancel()
+    shelvesWaitTask = nil
     pollTask?.cancel()
     cookieTask?.cancel()
     pushTask = nil
@@ -454,39 +458,54 @@ public final class LiveSyncService: LiveSyncTap {
   /// half-way through its upload and never comes back doesn't keep this Mac's Shelves from syncing for good.
   private func meetShelves(same: () -> Bool) async {
     guard let ledger, !ledger.state.shelvesJoined, !ledger.state.joining, ledger.state.afterReset == nil else { return }
-    if let uploading = Self.shelvesUploading(ledger.state, device: config.deviceID), !meetShelvesNow {
+    let prefix = LiveSyncRecords.bookmark + "/"
+    func own() -> Set<String> { Set(library.shelfItems.keys.filter { ledger.state.base[prefix + $0] == nil }) }
+    // A Mac with no Shelves of its own has nothing to meet twice: it takes what's there now.
+    let hasOwn = !own().isEmpty
+    if hasOwn, let uploading = Self.shelvesUploading(ledger.state, device: config.deviceID), !meetShelvesNow {
       let since = shelvesWaitSince ?? nowMS
-      shelvesWaitSince = since
-      guard nowMS - since >= Self.resetWait * 1000 else {
+      let left = since + Self.resetWait * 1000 - nowMS
+      if shelvesWaitSince == nil {
+        shelvesWaitSince = since
+        // A sync when the wait ends, however idle this Mac is then.
+        shelvesWaitTask?.cancel()
+        shelvesWaitTask = Task { [weak self] in
+          try? await Task.sleep(for: .milliseconds(Int(max(0, left)) + 1000))
+          guard !Task.isCancelled, let self else { return }
+          self.shelvesWaitTask = nil
+          await self.syncNow()
+        }
+      }
+      guard left <= 0 else {
         Logger(subsystem: "com.dewbrowser.macos", category: "live-sync").notice("shelves wait for another Mac's upload (\(uploading.count, privacy: .public) devices)")
         return
       }
     }
-    // The account's rows first, then what this Mac's give way to.
-    var summary = LiveSyncApplySummary()
-    apply(LiveSyncEngine.unappliedPlan(ledger.state).only(LiveSyncRecords.bookmark), summary: &summary)
-    let prefix = LiveSyncRecords.bookmark + "/"
-    func meeting() -> BrowserLibrary.ShelvesMeeting {
-      library.shelvesMeeting(own: Set(library.shelfItems.keys.filter { ledger.state.base[prefix + $0] == nil }))
-    }
-    var plan = meeting()
-    if plan.dropped > 0 {
+    // Backed up before anything changes (applied first, a failed backup would leave the account's rows beside this
+    // Mac's, unmet): when this Mac has rows of its own and the account has rows they may give way to.
+    let accountHasRows = ledger.state.base.contains { $0.key.hasPrefix(prefix) && !$0.value.isDeleted }
+    if hasOwn && accountHasRows {
       do {
         try await backUp()
       } catch {
-        // Nothing dropped without its backup: tried again with the next sync.
+        // Nothing changed: tried again with the next sync.
         Logger(subsystem: "com.dewbrowser.macos", category: "live-sync").error("shelves: backup before meeting failed")
         return
       }
       guard same(), self.ledger === ledger, !ledger.state.shelvesJoined else { return }
-      plan = meeting()
     }
+    // The account's rows, then what this Mac's give way to, in one main-actor turn.
+    var summary = LiveSyncApplySummary()
+    apply(LiveSyncEngine.unappliedPlan(ledger.state).only(LiveSyncRecords.bookmark), summary: &summary)
+    let plan = library.shelvesMeeting(own: own())
     library.take(plan)
     if !plan.isEmpty {
       Logger(subsystem: "com.dewbrowser.macos", category: "live-sync")
         .notice("shelves met the account's: \(plan.dropped, privacy: .public) gave way, \(plan.moved, privacy: .public) moved")
     }
     shelvesWaitSince = nil
+    shelvesWaitTask?.cancel()
+    shelvesWaitTask = nil
     meetShelvesNow = false
     let records = LiveSyncRecords.bookmarkRecords(library)
     ledger.mutate { state -> Set<String> in
@@ -557,6 +576,9 @@ public final class LiveSyncService: LiveSyncTap {
       if visits.count < fetched.count { visitsPending = true }
       guard !changes.isEmpty || !visits.isEmpty else { break }
       let sent = ledger.state.pending
+      // Caught up again only once this push's answer, and any pull after it, reach the end (a later pull cut off must
+      // not leave an earlier one's word standing).
+      caughtUp = false
       let page = try await api.pushRecords(changes + visits, deviceID: config.deviceID, epoch: ledger.state.epoch,
                                            after: ledger.state.cursor, token: token)
       serverAnswers += 1
@@ -642,6 +664,8 @@ public final class LiveSyncService: LiveSyncTap {
     var cursor = after
     var keys = Set<String>()
     while same() {
+      // Caught up again only once this pull reaches the end.
+      caughtUp = false
       let page = try await api.pullRecords(after: cursor, token: token)
       serverAnswers += 1
       guard same() else { return (nil, keys) }
