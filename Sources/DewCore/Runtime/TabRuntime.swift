@@ -729,6 +729,8 @@ public final class TabRuntime {
   /// Dew Agent is off for it (a private page or popup). Nil when no page has that browser.
   public func downloadSource(_ browser: BrowserID) -> (tab: BrowserTab, dewAgentIsOff: Bool)? {
     if let tab = tabIDByBrowser[browser].flatMap(findTab) { return (tab, dewAgentIsOff(on: tab)) }
+    // A Peek kept as a page before Chromium made its browser is a page's under its earlier id.
+    if let tab = browsers.first(where: { $0.value.id == browser }).flatMap({ findTab($0.key) }) { return (tab, dewAgentIsOff(on: tab)) }
     // A Peek made after its card showed is registered under its handle's id from before Chromium made the browser; the
     // download reports the browser's own (`registeredID(of:)`, by the handle).
     let id = popups[browser] != nil ? browser : popupHandles.first(where: { $0.value.id == browser })?.key ?? browser

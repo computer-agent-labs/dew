@@ -578,7 +578,8 @@ struct PeekModalContainer: View {
       .offset(x: card.minX, y: card.minY)
       // The buttons slide in after the card, run by Core Animation (`PeekButtonColumn`): a SwiftUI slide and fade
       // re-rendered them every frame on the main thread while the Peek's page loads.
-      PeekButtonColumn(entrance: handle.id, environment: buttonEnvironment, count: buttonCount) {
+      // The handle, not its id (it changes once a Peek made after its card shows gets its browser): one entrance a Peek.
+      PeekButtonColumn(entrance: ObjectIdentifier(handle), environment: buttonEnvironment, count: buttonCount) {
         buttons
       }
       .frame(width: frames.buttons.width + 2 * PeekButtonColumnView.overflow, height: frames.buttons.height + 2 * PeekButtonColumnView.overflow)
