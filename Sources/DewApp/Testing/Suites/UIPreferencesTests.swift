@@ -145,8 +145,8 @@ extension UISuites {
     }
 
     // Settings › Advanced "High refresh rate" (`HighRefreshRate`): a menu of Off, Always and When plugged in, When plugged
-    // in on a Mac that never chose (2026-11-17). A pick switches open pages at once on an engine with Chromium patch
-    // 0027 and asks for a restart without it, as the switch did.
+    // in on a Mac that never chose. A pick that changes the rate switches open pages at once on an
+    // engine with Chromium patch 0027 and asks for a restart without it, as the switch did.
     s.test("settings: High refresh rate offers Off, Always and When plugged in, When plugged in by default", requires: shell) { ctx in
       let (_, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -169,9 +169,12 @@ extension UISuites {
       let menu = try ctx.unwrap(listed, "the High refresh rate menu in its row")
       ctx.expectEqual(menu.map(\.title), ["Off", "Always", "When plugged in"], "its choices")
       ctx.expectEqual(menu.map(\.checked), [false, false, true], "When plugged in is the one chosen")
-      try ctx.unwrap(menu.first { $0.title == "Always" }, "Always").pick()
-      try await ctx.waitUntil("Always chosen", timeout: 2) { app.preferences.highRefreshRate == .on }
-      ctx.expect(!app.preferences.prefer60FPS, "the switch's key says Always too (what older builds read)")
+      // The choice that changes the rate pages started with (Always and When plugged in agree while plugged in).
+      let startedFull = HighRefreshRateWatch.shared?.pagesAtFullRate ?? true
+      let pick: HighRefreshRate = startedFull ? .off : .on
+      try ctx.unwrap(menu.first { $0.title == pick.title }, pick.title).pick()
+      try await ctx.waitUntil("\(pick.title) chosen", timeout: 2) { app.preferences.highRefreshRate == pick }
+      ctx.expectEqual(app.preferences.prefer60FPS, pick != .on, "the switch's key follows (what older builds read)")
       if DewEngineBootstrap.mainFrameRateIsLive {
         await ctx.sleep(0.5)
         if case .accountPreferences(.advanced) = env.modals.modal {} else { ctx.expect(false, "patch 0027: no restart alert") }
