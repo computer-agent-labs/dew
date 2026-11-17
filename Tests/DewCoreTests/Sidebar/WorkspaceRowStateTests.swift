@@ -239,7 +239,10 @@ final class WorkspaceDripGeometryTests: XCTestCase {
   /// neck overlap, which an even-odd cut-out (bounds + shape) counted as outside, showing the shadow inside the drop.
   func testTheShadowsOutsideNeverReachesInsideTheShape() {
     var naiveLeaks = 0
-    for t in stride(from: 0.0, through: WorkspaceDripGeometry.duration, by: 0.03) {
+    // Every 0.03 s, and every 0.005 s while the neck thins to a hairline and snaps (two nearly touching curves).
+    let times = Array(stride(from: 0.0, through: WorkspaceDripGeometry.duration, by: 0.03))
+      + Array(stride(from: WorkspaceDripGeometry.pourEnd, through: WorkspaceDripGeometry.land, by: 0.005))
+    for t in times {
       let shape = g.frame(at: t).path
       let outside = WorkspaceDripGeometry.outside(of: shape, in: g.row)
       let naive = CGMutablePath()
@@ -251,8 +254,9 @@ final class WorkspaceDripGeometryTests: XCTestCase {
         for y in stride(from: box.minY, through: box.maxY, by: 1) {
           let p = CGPoint(x: x, y: y)
           let inShape = shape.contains(p, using: .winding)
-          // Within half a point of an edge is the anti-aliased rim either way.
-          let rim = [CGPoint(x: x - 0.5, y: y), CGPoint(x: x + 0.5, y: y), CGPoint(x: x, y: y - 0.5), CGPoint(x: x, y: y + 0.5)]
+          // Within half a point of an edge (straight and diagonal neighbours) is the anti-aliased rim either way.
+          let rim = [(-0.5, 0.0), (0.5, 0.0), (0.0, -0.5), (0.0, 0.5), (-0.36, -0.36), (0.36, -0.36), (-0.36, 0.36), (0.36, 0.36)]
+            .map { CGPoint(x: x + $0.0, y: y + $0.1) }
           guard rim.allSatisfy({ shape.contains($0, using: .winding) == inShape }) else { continue }
           if inShape {
             filled += 1
