@@ -4004,6 +4004,18 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
       return;
     }
     _evictReloadAsked = YES;
+    if (!_active) {
+      // Asked while hidden: it counts for the show that follows in this turn (a switch asks just before it shows the
+      // page), not for a later one (a `dew` command asked for a hidden page: if its reload didn't start, showing it
+      // asks again).
+      __weak DewBrowser* weakSelf = self;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        DewBrowser* s = weakSelf;
+        if (s && !s->_active) {
+          s->_evictReloadAsked = NO;
+        }
+      });
+    }
     [self clearError];  // an error the page had before it was freed isn't this load's
     _cefBrowser->Reload();
     return;
