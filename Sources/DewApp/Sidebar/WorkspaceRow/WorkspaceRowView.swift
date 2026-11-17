@@ -4,9 +4,8 @@ import QuartzCore
 import SwiftUI
 
 /// The workspace row on screen (`WorkspaceRowController`): an AppKit view laid over the sidebar under the title, its
-/// tiles drawn by SwiftUI in two hosting views (the workspaces, which scroll past three rows; the anchored block: the
-/// special ones), placed by `WorkspaceGridPlan` (one line, or balanced rows beside the block's column), everything
-/// that moves moved by Core Animation (the team's rule: AppKit owns where things are and how they move, SwiftUI draws
+/// tiles drawn by SwiftUI in a hosting view (the workspaces, which scroll past three rows), placed by
+/// `WorkspaceGridPlan` (one line, or balanced rows), everything that moves moved by Core Animation (the team's rule: AppKit owns where things are and how they move, SwiftUI draws
 /// what's inside). Nothing is laid out again while it moves: the hosting views sit at their final frames under a mask.
 ///
 /// Opening (a merge of three references, `WorkspaceDripGeometry`): the row is one liquid shape that pours
@@ -33,17 +32,13 @@ final class WorkspaceRowView: NSView {
   private let content = FlippedView()
   private let scroll = WorkspaceRowScrollView()
   private var regularHost: NSHostingView<AnyView>?
-  private var pinnedHost: NSHostingView<AnyView>?
   private var colors = Colors()
   private var edgeScrollTimer: Timer?
-  /// The hairline between the workspaces and the anchored block (Shared with me).
-  private let divider = CALayer()
   private var edgeScrollStep: CGFloat = 0
 
   struct Colors: Equatable {
     var surface: NSColor = .windowBackgroundColor
     var highlight: NSColor = .white
-    var divider: NSColor = .separatorColor
     var dark = false
     /// On a glass frame: how much of `surface` fills the frame's glass (`Palette.frameGlassFillOpacity`); nil on a solid one.
     var glassOpacity: Double?
@@ -83,7 +78,6 @@ final class WorkspaceRowView: NSView {
     scroll.verticalScrollElasticity = .none
     scroll.contentView.postsBoundsChangedNotifications = true
     content.addSubview(scroll)
-    content.layer?.addSublayer(divider)
     shelf.isHidden = true
     NotificationCenter.default.addObserver(self, selector: #selector(clipScrolled), name: NSView.boundsDidChangeNotification,
                                            object: scroll.contentView)
@@ -107,10 +101,6 @@ final class WorkspaceRowView: NSView {
     regular.sizingOptions = []
     scroll.documentView = regular
     regularHost = regular
-    let pinned = NSHostingView(rootView: env(AnyView(WorkspaceRowPinned(controller: controller))))
-    pinned.sizingOptions = []
-    content.addSubview(pinned)
-    pinnedHost = pinned
     restEnvironment = env
     needsLayout = true
   }
@@ -135,7 +125,6 @@ final class WorkspaceRowView: NSView {
       material.shadowOpacity = colors.dark ? 0.45 : 0.115
       material.shadowRadius = 1.5
       material.shadowOffset = CGSize(width: 0.75, height: 1.25 * (isFlippedLayerGeometry ? 1 : -1))
-      divider.backgroundColor = colors.divider.cgColor
     }
     if let env = restEnvironment {
       restBackground.rootView = env(AnyView(WorkspaceRowRestBackground(fill: Color(nsColor: colors.surface), glassOpacity: colors.glassOpacity,
@@ -175,10 +164,10 @@ final class WorkspaceRowView: NSView {
 
   // MARK: Layout (the plan's slots)
 
-  /// Where the tiles go for the panel's width now (`WorkspaceGridPlan`): one line, or the workspaces' rows beside the
-  /// block's column. The SwiftUI tiles are drawn from the same plan, so their slots are worked out here, natively.
+  /// Where the tiles go for the panel's width now (`WorkspaceGridPlan`): one line, or the workspaces' rows. The SwiftUI
+  /// tiles are drawn from the same plan, so their slots are worked out here, natively.
   private var plan: WorkspaceGridPlan {
-    guard let app = controller?.app else { return WorkspaceGridPlan(regular: [], special: [], create: false, across: 6) }
+    guard let app = controller?.app else { return WorkspaceGridPlan([], across: 6) }
     return WorkspaceRowSlots.plan(app, width: bounds.width)
   }
 
@@ -191,20 +180,10 @@ final class WorkspaceRowView: NSView {
     CATransaction.setDisableActions(true)
     shelf.frame = b
     content.frame = b
-    // The scrolling part: all the workspaces' rows, the plan's rows of them in view.
-    let flowWidth = max(1, plan.flowWidth(width: b.width))
-    scroll.frame = CGRect(x: 0, y: 0, width: flowWidth, height: min(b.height, plan.viewportHeight))
-    regularHost?.frame = CGRect(x: 0, y: 0, width: flowWidth, height: max(plan.flowHeight, scroll.frame.height))
-    // The block, and the hairline before it: short in one line, the block's height beside the rows.
-    let block = plan.blockFrame(width: b.width)
-    pinnedHost?.frame = block ?? .zero
-    pinnedHost?.isHidden = block == nil
-    divider.isHidden = block == nil
-    if let block {
-      let hairline = 1 / (window?.backingScaleFactor ?? 2)
-      let inset: CGFloat = plan.isLine ? (WorkspaceGridPlan.slotHeight - 18) / 2 : 7
-      divider.frame = CGRect(x: block.minX - hairline / 2, y: inset, width: hairline, height: max(0, b.height - 2 * inset))
-    }
+    // All the workspaces' rows, the plan's rows of them in view.
+    let width = max(1, b.width)
+    scroll.frame = CGRect(x: 0, y: 0, width: width, height: min(b.height, plan.height))
+    regularHost?.frame = CGRect(x: 0, y: 0, width: width, height: max(plan.contentHeight, scroll.frame.height))
     material.frame = b
     maskLayer.frame = b
     restBackground.frame = b.insetBy(dx: -Self.bleed, dy: -Self.bleed)
@@ -279,16 +258,17 @@ final class WorkspaceRowView: NSView {
     CATransaction.commit()
   }
 
-  /// The scrolling tiles whose rows are wholly in view (their numbers show; a cut one's would be cut too).
+  /// The tiles whose rows are wholly in view (their numbers show; a cut one's would be cut too).
   private func updateVisibleSlots() {
     updateEdgeFades()
     let plan = plan
     let clip = scroll.contentView.bounds
-    let across = max(1, plan.isLine ? plan.flow.count : plan.flowColumns)
-    // A row under an edge's fade doesn't count (its cell sits 4 pt inside its slot).
-    let above: CGFloat = clip.minY > 0.5 ? 8 : 0, below: CGFloat = clip.minY < maxScroll - 0.5 ? 12 : 0
-    let first = Int(((clip.minY + above) / WorkspaceGridPlan.rowPitch).rounded(.up))
-    let last = Int(((clip.maxY - below - WorkspaceGridPlan.slotHeight) / WorkspaceGridPlan.rowPitch).rounded(.down))
+    let across = max(1, plan.columns)
+    // A row's cell under an edge's fade (12 pt above, 16 pt below, `updateEdgeFades`) doesn't count.
+    let above: CGFloat = clip.minY > 0.5 ? 12 : 0, below: CGFloat = clip.minY < maxScroll - 0.5 ? 16 : 0
+    let pitch = WorkspaceGridPlan.rowPitch, edge = WorkspaceGridPlan.edge
+    let first = max(0, Int(((clip.minY + above - edge) / pitch).rounded(.up)))
+    let last = Int(((clip.maxY - below - edge - WorkspaceGridPlan.cell) / pitch).rounded(.down))
     let range = first * across..<max(first, last + 1) * across
     if controller?.fullyVisibleSlots != range { controller?.fullyVisibleSlots = range }
   }
@@ -299,20 +279,20 @@ final class WorkspaceRowView: NSView {
     reveal(current)
   }
 
-  /// `workspace`'s tile wholly in view and clear of the edges' fades, a peek of the row before or after it showing,
-  /// without animating (one in the block always is).
+  /// `workspace`'s tile wholly in view and clear of the edges' fades, a peek of the row before or after it showing
+  /// (the row's own edge at the first and last rows), without animating.
   func reveal(_ workspace: Workspace) {
     layoutSubtreeIfNeeded()
     let plan = plan
-    guard let cell = plan.flow.first(where: { $0.item == .workspace(workspace.id) }) else { return }
+    guard let cell = plan.cells.first(where: { $0.id == workspace.id }) else { return }
     let clip = scroll.contentView.bounds
-    let top = CGFloat(cell.row) * WorkspaceGridPlan.rowPitch, bottom = top + WorkspaceGridPlan.slotHeight
-    let before: CGFloat = cell.row > 0 ? WorkspaceGridPlan.peek : 0
-    let after: CGFloat = cell.row < plan.flowRows - 1 ? WorkspaceGridPlan.peek : 0
-    if top - before < clip.minY {
-      scroll(to: top - before)
-    } else if bottom + after > clip.maxY {
-      scroll(to: bottom + after - clip.height)
+    let slot = plan.slot(cell, width: bounds.width)
+    let top = cell.row > 0 ? slot.minY - WorkspaceGridPlan.peek : 0
+    let bottom = cell.row < plan.allRows - 1 ? slot.maxY + WorkspaceGridPlan.peek : plan.contentHeight
+    if top < clip.minY {
+      scroll(to: top)
+    } else if bottom > clip.maxY {
+      scroll(to: bottom - clip.height)
     }
   }
 
@@ -358,7 +338,7 @@ final class WorkspaceRowView: NSView {
   /// The tiles' frames for drags (`SidebarDropFrames`): from the plan's slots, only once the row is open.
   func registerDropFrames() {
     guard controller?.isInteractive == true, let app = controller?.app, let window, let contentView = window.contentView,
-          let regularHost, let pinnedHost else { return }
+          let regularHost else { return }
     let height = contentView.bounds.height
     func toWindow(_ r: CGRect, from view: NSView) -> CGRect {
       let w = view.convert(r, to: nil)
@@ -368,15 +348,11 @@ final class WorkspaceRowView: NSView {
     var frames = app.sidebar.dropFrames
     frames.workspaces = [:]
     frames.scrollingWorkspaceIDs = []
-    // The "+" isn't the row's (it's the sidebar's bottom-right corner's, `SidebarCreateButton`): its frame is left alone.
-    for placed in plan.flow {
-      guard case .workspace(let id) = placed.item else { continue }
-      frames.workspaces[id] = toWindow(cell(plan.flowSlot(placed, width: bounds.width)), from: regularHost)
-      frames.scrollingWorkspaceIDs.insert(id)
-    }
-    for placed in plan.block {
-      guard case .workspace(let id) = placed.item else { continue }
-      frames.workspaces[id] = toWindow(cell(plan.blockSlot(placed, width: bounds.width)), from: pinnedHost)
+    // The "+" and Shared with me aren't the row's (the sidebar's bottom bar's, `SidebarCreateButton` and
+    // `SidebarBottomWorkspaceButton`): their frames are left alone.
+    for placed in plan.cells {
+      frames.workspaces[placed.id] = toWindow(cell(plan.slot(placed, width: bounds.width)), from: regularHost)
+      frames.scrollingWorkspaceIDs.insert(placed.id)
     }
     frames.workspaceListViewport = toWindow(scroll.contentView.bounds, from: scroll.contentView)
     app.sidebar.dropFrames = frames
@@ -400,17 +376,9 @@ final class WorkspaceRowView: NSView {
   func tile(at point: CGPoint) -> UUID? {
     guard bounds.contains(point) else { return nil }
     let plan = plan
-    func id(_ item: WorkspaceGridPlan.Item) -> UUID? {
-      guard case .workspace(let id) = item else { return nil }
-      return id
-    }
-    if let block = plan.blockFrame(width: bounds.width), block.contains(point) {
-      let local = CGPoint(x: point.x - block.minX, y: point.y - block.minY)
-      return plan.block.first { cell(plan.blockSlot($0, width: bounds.width)).contains(local) }.flatMap { id($0.item) }
-    }
     guard scroll.frame.contains(point) else { return nil }
     let local = CGPoint(x: point.x - scroll.frame.minX, y: point.y - scroll.frame.minY + scroll.contentView.bounds.minY)
-    return plan.flow.first { cell(plan.flowSlot($0, width: bounds.width)).contains(local) }.flatMap { id($0.item) }
+    return plan.cells.first { cell(plan.slot($0, width: bounds.width)).contains(local) }?.id
   }
 
   // MARK: Hit testing
@@ -426,6 +394,7 @@ final class WorkspaceRowView: NSView {
   }
 
   /// Nothing reaches the pages under the row (the controller sends the row's gestures to `scrollRow` anyway).
+  // Pointer action: none — scrolls over the row stay off the page
   override func scrollWheel(with event: NSEvent) {}
 
   /// A scroll gesture that began over the row, wherever the pointer is now: its workspaces' rows move up and down.
@@ -730,6 +699,7 @@ final class FlippedView: NSView {
 
 /// The workspaces' rows: they scroll up and down only (a sideways swipe over the row moves nothing).
 final class WorkspaceRowScrollView: NSScrollView {
+  // Pointer action: none — the row scrolls up and down only
   override func scrollWheel(with event: NSEvent) {
     guard abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX) || event.phase == [] && event.momentumPhase != [] else { return }
     super.scrollWheel(with: event)

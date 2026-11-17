@@ -65,6 +65,8 @@ public struct HelpChange: Codable, Equatable, Sendable, Identifiable {
     /// A command's shortcuts before and after (`ShortcutStore`'s strings), and those of the command its keys were taken
     /// from.
     case shortcut(command: String, title: String, before: [String], after: [String], other: String?, otherBefore: [String]?)
+    /// A step Dew Agent took in Dew (`DewAgentAppTiers`): a page locked, a workspace made, pages closed.
+    case dew(DewAgentAppStep)
   }
   public var id: UUID
   public var what: What
@@ -86,19 +88,34 @@ public struct HelpChange: Codable, Equatable, Sendable, Identifiable {
     case .shortcut(_, let title, let before, let after, _, _):
       func written(_ list: [String]) -> String { list.isEmpty ? "no shortcut" : list.map(keys).joined(separator: ", ") }
       return "\(title): \(written(before)) → \(written(after))"
+    case .dew(let step): return step.line
     }
+  }
+
+  /// A row that only offers Go to it (`workspaces go`): nothing was done, so it's no change (not in the changes Dew
+  /// Agent lists, no checkmark).
+  public var isOfferOnly: Bool {
+    if case .dew(let step) = what { return step.undo == nil && step.goTo != nil }
+    return false
+  }
+
+  /// A setting this version of Dew doesn't have (the research engine): kept in the list, but not a change Dew Agent can
+  /// undo.
+  @MainActor var settingIsGone: Bool {
+    if case .setting(let setting) = what { return DewSettings.setting(setting.key) == nil }
+    return false
+  }
+
+  /// Its Undo can do something: a Dew step with no way back (Actual size, Tidy's own Undo) has none.
+  public var canUndo: Bool {
+    if case .dew(let step) = what { return step.undo != nil }
+    return true
   }
 
   /// `line` with a long text's whole values (`HelpSettingChange.fullLine`).
   public var fullLine: String {
     if case .setting(let change) = what { return change.fullLine }
     return line
-  }
-
-  /// A setting Dew no longer has (the research engine): kept in the list, but not a change Dew Agent can undo.
-  @MainActor var settingIsGone: Bool {
-    if case .setting(let setting) = what { return DewSettings.setting(setting.key) == nil }
-    return false
   }
 }
 
@@ -114,8 +131,14 @@ public final class HelpChangeLedger {
     self.defaults = defaults; self.key = key
   }
 
+  /// One that can't be read (a kind of change a later build added) is left out alone; the rest stay.
+  struct Lenient: Decodable {
+    var change: HelpChange?
+    init(from decoder: any Decoder) throws { change = try? HelpChange(from: decoder) }
+  }
+
   public var changes: [HelpChange] {
-    get { (defaults.data(forKey: key)).flatMap { try? JSONDecoder().decode([HelpChange].self, from: $0) } ?? [] }
+    get { (defaults.data(forKey: key)).flatMap { try? JSONDecoder().decode([Lenient].self, from: $0) }?.compactMap(\.change) ?? [] }
     set { defaults.set(try? JSONEncoder().encode(Array(newValue.suffix(Self.capacity))), forKey: key) }
   }
 
@@ -132,8 +155,8 @@ public final class HelpChangeLedger {
 
   /// What Dew Agent reads when asked to undo: the last changes not undone yet, newest first.
   public func recentText(limit: Int = 10) -> String {
-    // A setting that's gone isn't a switch Dew Agent can undo.
-    let open = changes.filter { !$0.undone && !$0.settingIsGone }.suffix(limit).reversed()
+    // An offer (Go to it) changed nothing: "undo that" mustn't read it as a switch Dew Agent made. Nor a setting that's gone.
+    let open = changes.filter { !$0.undone && !$0.isOfferOnly && !$0.settingIsGone }.suffix(limit).reversed()
     guard !open.isEmpty else { return "Help hasn't changed anything that could be undone." }
     let f = ISO8601DateFormatter()
     return open.map { "\(f.string(from: $0.at)): \($0.fullLine)" }.joined(separator: "\n")
