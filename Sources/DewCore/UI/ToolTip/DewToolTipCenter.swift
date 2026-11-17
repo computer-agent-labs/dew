@@ -54,11 +54,31 @@ public final class DewToolTipCenter {
     for session in active.allObjects { session.retry() }
   }
 
-  /// `session`'s control went from under the pointer with no hover change (its window moved, its view was hidden): its
-  /// tooltip goes, and the next one waits again.
+  /// `session`'s control went from under the pointer with no hover change (its window moved, its view was hidden, or
+  /// something covers it): its tooltip goes, and the next one waits again. Not a control moved inside its window from
+  /// under a still pointer: the pointer is off it then, which is a leave (`left`, `DewToolTipPointer.left`).
   func dismiss(_ session: DewToolTipSession) {
     timing.reset()
     session.dismiss()
+  }
+
+  /// The pointer went off `session`'s control before its hover's exit came (a quick move along a row of buttons, or a
+  /// test's warp, which moves the real pointer before its events follow): its tooltip goes as on that exit
+  /// (`DewToolTipSession.hover`), so the next one still shows at once. One that wasn't up yet goes without touching
+  /// the timing: the pointer passed over its control on the way to the next.
+  func left(_ session: DewToolTipSession) {
+    if session.presented, !session.alwaysWaits { timing.hid(at: ProcessInfo.processInfo.systemUptime) }
+    session.dismiss()
+  }
+
+  /// What a check of the pointer found for `session`'s control (`DewToolTipAnchor.Coordinator`): off it is a leave
+  /// (`left`), covered, hidden or gone a dismissal (`dismiss`: the next one waits).
+  func pointerChecked(_ found: DewToolTipPointer, _ session: DewToolTipSession) {
+    switch found {
+    case .onControl: break
+    case .left: left(session)
+    case .lost: dismiss(session)
+    }
   }
 
   func add(_ session: DewToolTipSession) {
@@ -166,5 +186,27 @@ public final class DewToolTipCenter {
     for session in active.allObjects {
       if session.presented { session.dismiss() } else { session.wait() }
     }
+  }
+}
+
+/// Where the pointer is for a control with a tooltip, as `DewToolTipAnchor.Coordinator` checks it while the bubble
+/// waits to show or is up.
+enum DewToolTipPointer: Equatable {
+  /// On the control, with nothing over it there.
+  case onControl
+  /// Off the control (give or take the check's slack): the pointer left it, whether or not its hover's exit came yet.
+  case left
+  /// Where the control is, but the control can't be seen there: something is over it (another window, a panel laid
+  /// over it), or it is hidden or gone with its window.
+  case lost
+
+  /// - Parameters:
+  ///   - onControl: the pointer is on the control and nothing is over it (`pointerIsOnControl`).
+  ///   - control: the control's frame in its window's coordinates; nil when it is hidden or its window isn't visible.
+  ///   - pointer: the pointer, in the same coordinates.
+  static func found(onControl: Bool, control: CGRect?, pointer: CGPoint, slack: CGFloat) -> Self {
+    if onControl { return .onControl }
+    guard let control else { return .lost }
+    return control.insetBy(dx: -slack, dy: -slack).contains(pointer) ? .lost : .left
   }
 }
