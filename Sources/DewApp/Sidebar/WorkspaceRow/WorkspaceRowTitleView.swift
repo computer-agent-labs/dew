@@ -272,6 +272,7 @@ private final class WorkspaceTitleBubbleView: NSView {
         FrameGlass(fill: fill, shape: Circle(), fillOpacity: glassOpacity)
           #if DEW_MAX_GLASS
           .environment(\.maxGlassOverDesktop, true)   // on the frame: clear over wallpaper glass (MaxGlassWallpaper)
+          .maxGlassContactRim(Circle())
           #endif
       } else {
         Circle().fill(fill)
