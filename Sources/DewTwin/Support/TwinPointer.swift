@@ -90,13 +90,16 @@ final class TwinPointer: NSResponder {
   }
 
   /// Sets the cursor again from the view under the pointer, in the window it's over, unless that's the window it left
-  /// (that window's own enter and cursor update follow its exit).
+  /// (that window's own enter and cursor update follow its exit). Only in the key window, as AppKit's own cursor rects
+  /// and cursor updates (and `refresh`): with another window key (the sidebar create menu's popover), a button under the
+  /// pointer in a window behind it shows no hand in today's app (ui/sidebar create menu "the arrow once the pointer
+  /// leaves it", the pointer off the "×" onto a bottom-bar workspace button, which this set to the hand).
   private static func setAgain(leaving leftNumber: Int) {
     // Not with a button held: a drag or a press has the cursor its own way.
     guard NSApp.isActive, NSEvent.pressedMouseButtons == 0 else { return }
     let number = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
     guard number != leftNumber, let window = NSApp.windows.first(where: { $0.windowNumber == number }),
-          let content = window.contentView else { return }
+          window.isKeyWindow, let content = window.contentView else { return }
     let root = content.superview ?? content
     let windowPoint = window.mouseLocationOutsideOfEventStream
     // The view hit there, then up: the first view with a pointer of its own sets it (as `owns` decides); none: the
