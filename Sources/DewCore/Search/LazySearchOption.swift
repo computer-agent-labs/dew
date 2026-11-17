@@ -47,6 +47,8 @@ public enum LazySearchAction: Equatable, Sendable {
   case stopAgent(id: String, stop: Bool)
   /// A place in a web app (`AppScopes`): opened in that app's page (its applet, or an open page of it), else a new one.
   case openInApp(url: URL, appID: String)
+  /// The suggestion Dew offers (`Suggestions`): takes it.
+  case suggestion(id: String)
 
   /// Action text on the highlighted row.
   public var verb: String {
@@ -75,6 +77,7 @@ public enum LazySearchAction: Equatable, Sendable {
     case .answerAgent(_, let done, _): return done ? "Reply" : "Can't"
     case .stopAgent(_, let stop): return stop ? "Stop" : "Resume"
     case .openInApp: return "Open"
+    case .suggestion: return "Do it"
     }
   }
 
@@ -106,6 +109,7 @@ public enum LazySearchAction: Equatable, Sendable {
     case .answerAgent: return "answerAgent"
     case .stopAgent: return "stopAgent"
     case .openInApp: return "openInApp"
+    case .suggestion: return "suggestion"
     }
   }
 }
@@ -242,7 +246,7 @@ public struct LazySearchOption: Identifiable, Equatable, Sendable {
     case .historyVisit: return [.side]
     case .historyItem, .tab, .search, .goTo, .omnibox, .pasteAndGo, .openInApp: return .all
     case .workspace, .applet, .folder, .setUpHindsight, .copyAnswer, .setting, .askHelp, .report, .ask, .enterMode, .settings,
-         .answerAgent, .stopAgent: return []
+         .answerAgent, .stopAgent, .suggestion: return []
     case .command, .reword, .askDew: return [.side]
     case .optionFilter(let filter): return filter == .ai ? [] : [.side]
     }

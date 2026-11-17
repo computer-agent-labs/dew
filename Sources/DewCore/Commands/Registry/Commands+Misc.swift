@@ -447,6 +447,11 @@ extension Commands {
       list.append(CommandDefinition(.goToWorkspace(index)) { inv in
         let numbered = inv.context.numberedWorkspaceIDs
         guard index < numbered.count else { return }
+        // Quick's number is Q: picking Quick opens Lazy Search, as its keyboard shortcut does.
+        if numbered[index] == Workspace.quickWorkspaceId {
+          inv.env.run(.goToQuick)
+          return
+        }
         inv.context.goToWorkspace(numbered[index])
       })
     }

@@ -388,6 +388,7 @@ std::string LiveBrowserSummary() {
 }
 
 void Client::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
+  LaunchMark("engine.firstBrowserCreated");
   Log("OnAfterCreated id=%d kind=%d", browser->GetIdentifier(), (int)kind_);
   LiveBrowsers()[browser->GetIdentifier()] = browser;
   // Created while quitting (e.g. by an extension): closed right away so it can't outlive CefShutdown. One Chrome made
@@ -537,6 +538,7 @@ void Client::OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> fram
   if (!frame->IsMain()) {
     return;
   }
+  LaunchMark("engine.firstLoadStart");
   if (DewBrowser* b = Resolve(browser)) {
     [b onLoadStartMainFrame:ToURL(frame->GetURL())];
   }
@@ -546,6 +548,7 @@ void Client::OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
   if (!frame->IsMain()) {
     return;
   }
+  LaunchMark("engine.firstLoadEnd");
   if (DewBrowser* b = Resolve(browser)) {
     [b onLoadEndMainFrame:httpStatusCode];
     [b onMainFrameLoadEnded:frame];
@@ -622,6 +625,28 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
   }
   const bool main = frame->IsMain();
   const bool post = request->GetMethod().ToString() == "POST";
+  // A Chromium page or DevTools' front end reached some other way than Dew's own load (an extension's tabs.update, a
+  // tab Chrome made): what opens a stand-in opens that instead, and a tab Chrome made on a New Tab page opens
+  // about:blank (`DewBlockedPages.h`). Dew's own DevTools never comes here (its client resolves no page), and nothing but
+  // Dew reaches chrome-untrusted://.
+  NSString* lowerScheme = url.scheme.lowercaseString;
+  if (main && ([lowerScheme isEqualToString:@"chrome"] || [lowerScheme isEqualToString:@"devtools"])) {
+    const bool standIn = BlockedPageStandIn(url) != nil;
+    const bool newTab = !standIn && [b isChromeMadeFirstPage] && IsEngineNewTabPage(url);
+    if (standIn || newTab) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (b.isClosed) {
+          return;
+        }
+        if (newTab) {
+          [b openBlankForChromeNewTabPage];
+        } else {
+          [b loadURL:url];
+        }
+      });
+      return true;
+    }
+  }
   if (main && is_redirect) {
     // The pending navigation goes on at its new address, also when it's cancelled here (its abort names that address).
     [b onMainFrameNavigationStarted:url redirect:YES post:post];
@@ -750,6 +775,7 @@ bool Client::OnOpenURLFromTab(CefRefPtr<CefBrowser> browser,
 }
 
 void Client::OnRenderViewReady(CefRefPtr<CefBrowser> browser) {
+  LaunchMark("engine.firstRenderViewReady");
   if (DewBrowser* b = Resolve(browser)) {
     [b onProcessMessage:"dew.renderviewready" args:nullptr frame:nullptr];
   }
