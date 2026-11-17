@@ -313,6 +313,7 @@ struct ModalOptionList: View {
             ModalOptionRow(option: option, highlighted: highlight.index == index, primary: primary)
               .id(option.id)
               .onTapGesture { choose(index) }
+              // Pointer action: none — highlights the row
               .onHover { hovering in if hovering { highlight.hover(index) } }
           }
         }

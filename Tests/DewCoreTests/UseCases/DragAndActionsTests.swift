@@ -405,6 +405,22 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(ws.tabs[1].parent?.title, "a")
   }
 
+  /// Dew Agent's Undo for one close (`restoreClosedPage(_:)` by id) brings back that page and its subpages, not the person's last close;
+  /// Dew's own ⌘Z for it afterwards does nothing more.
+  func testRestoreClosedPageByIDBringsBackThatPageOnly() {
+    let a = tab("a"); tab("a1", parent: a); let b = tab("b"); tab("c")
+    actions.removeTab(a)
+    actions.removeTab(b)
+    XCTAssertEqual(Set(order), ["c"])
+    XCTAssertTrue(actions.restoreClosedPage(a.id))
+    XCTAssertEqual(Set(order), ["a", "a1", "c"], "a and its subpage back; b, closed after it, stays closed")
+    XCTAssertFalse(actions.restoreClosedPage(a.id), "once")
+    effects.performUndo()
+    XCTAssertEqual(Set(order), ["a", "a1", "b", "c"], "Dew's undo of the last close brings b")
+    effects.performUndo()
+    XCTAssertEqual(order.count, 4, "and its undo of a's close finds it already back")
+  }
+
   func testLockedTabAsksBeforeDone() {
     let a = tab("a"); a.locked = true
     actions.removeTab(a)

@@ -454,7 +454,23 @@ struct LazySearchOptionsBuilder {
       }
     }
     sections.append(section("", emptyBarCommands()))
-    return sections
+    return withSuggestion(sections)
+  }
+
+  /// A suggestion (`Suggestions`): one quiet row, right under the bar's first row (the page you
+  /// were last on, Paste and go, an agent asking), never first: the highlight starts on the first row, so ⏎ and ⌘⏎ keep
+  /// doing what they did. What ⏎ does shows on it when highlighted, ⌘⏎ never again, its ✕ not now. At
+  /// most one a day; never in incognito.
+  private func withSuggestion(_ sections: [LazySearchSection]) -> [LazySearchSection] {
+    guard let s = snapshot.suggestion, !model.isPrivate, let first = sections.first, let lead = first.options.first else { return sections }
+    var row = LazySearchOption(id: "Suggestion|\(s.id)", action: .suggestion(id: s.id), secondaryAction: .neverSuggest, title: s.title,
+                               subtitle: s.detail.map { "– \($0)" }, icon: .symbol(s.icon), rightText: "Suggestion")
+    row.verb = s.actionTitle
+    // Untitled (the empty bar shows no group names): its id is its row's, never the same as the rest's.
+    let head = section("", [lead])
+    var rest = first
+    rest.options = Array(first.options.dropFirst())
+    return [head, section("", [row]), rest].filter { !$0.options.isEmpty } + sections.dropFirst()
   }
 
   /// The two commands always on the empty bar: every command (Tab opens it too), and customer

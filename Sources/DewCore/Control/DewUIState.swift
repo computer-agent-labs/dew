@@ -79,7 +79,40 @@ public struct DewUIState: Codable, Equatable, Sendable {
     public var tab: String?
     /// In a mini-window rather than the main window.
     public var inMiniWindow: Bool
-    public init(name: String, tab: String? = nil, inMiniWindow: Bool = false) { self.name = name; self.tab = tab; self.inMiniWindow = inMiniWindow }
+    /// The Workspaces sheet's strip and cards, while it's the modal.
+    public var workspaces: WorkspaceSheet?
+    public init(name: String, tab: String? = nil, inMiniWindow: Bool = false, workspaces: WorkspaceSheet? = nil) {
+      self.name = name; self.tab = tab; self.inMiniWindow = inMiniWindow; self.workspaces = workspaces
+    }
+  }
+
+  /// Where the Workspaces sheet's strip and its laid-out cards are, in window points from the window's top left (as
+  /// `dew ui click` takes them), and which cards have their pages drawn: for a timing rig or an agent to find this
+  /// workspace's card, aim a scroll at the strip, and see when the cards in view have their pages.
+  public struct WorkspaceSheet: Codable, Equatable, Sendable {
+    public struct Card: Codable, Equatable, Sendable {
+      public var name: String
+      public var x: Double
+      public var y: Double
+      public var width: Double
+      public var height: Double
+      /// This window's workspace.
+      public var current: Bool
+      /// Its pages (or its placeholder) are drawn; otherwise only its name, or its frame.
+      public var pages: Bool
+      public init(name: String, x: Double, y: Double, width: Double, height: Double, current: Bool, pages: Bool) {
+        self.name = name; self.x = x; self.y = y; self.width = width; self.height = height; self.current = current; self.pages = pages
+      }
+    }
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+    /// The cards laid out now, in the strip's order (cards far out of the strip may be missing).
+    public var cards: [Card]
+    public init(x: Double, y: Double, width: Double, height: Double, cards: [Card]) {
+      self.x = x; self.y = y; self.width = width; self.height = height; self.cards = cards
+    }
   }
 
   public struct MenuItem: Codable, Equatable, Sendable {
@@ -187,6 +220,14 @@ public struct DewUIState: Codable, Equatable, Sendable {
     if !topBar { add("top bar", "hidden") }
     if let modal {
       add("modal", modal.name + (modal.tab.map { " › \($0)" } ?? "") + (modal.inMiniWindow ? " (in a mini-window)" : ""))
+      if let sheet = modal.workspaces {
+        func rect(_ x: Double, _ y: Double, _ w: Double, _ h: Double) -> String { "\(Int(x)),\(Int(y)) \(Int(w))×\(Int(h))" }
+        let drawn = sheet.cards.filter(\.pages).count
+        add("", "strip \(rect(sheet.x, sheet.y, sheet.width, sheet.height)), \(sheet.cards.count) cards laid out, \(drawn) with their pages")
+        if let card = sheet.cards.first(where: \.current) {
+          add("", "this workspace's card \(rect(card.x, card.y, card.width, card.height))\(card.pages ? "" : " (pages not drawn yet)")")
+        }
+      }
     } else {
       add("modal", "none")
     }

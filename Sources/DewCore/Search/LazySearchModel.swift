@@ -355,11 +355,19 @@ public final class LazySearchModel {
     return false
   }
 
+  /// A suggestion's ✕: not now, and it doesn't come back. The bar stays open, without it.
+  public func dismissSuggestion(_ option: LazySearchOption) {
+    guard case .suggestion(let id) = option.action else { return }
+    env.suggestions?.dismiss(id: id)
+    refreshSnapshot()
+  }
+
   public func secondaryText(_ action: LazySearchSecondaryAction) -> String {
     switch action {
     case .duplicate: return "Duplicate"
     case .stopAgent: return "Stop"
     case .resumeAgent: return "Resume"
+    case .neverSuggest: return "Never suggest this"
     }
   }
 
@@ -368,6 +376,7 @@ public final class LazySearchModel {
     case .duplicate: return "duplicate"
     case .stopAgent: return "stop the agent"
     case .resumeAgent: return "let it go on"
+    case .neverSuggest: return "never suggest this"
     }
   }
 
@@ -376,6 +385,7 @@ public final class LazySearchModel {
     case .duplicate: return .symbol("doc.on.doc")
     case .stopAgent: return .symbol("stop.circle")
     case .resumeAgent: return .symbol("play.circle")
+    case .neverSuggest: return .symbol("nosign")
     }
   }
 
@@ -546,6 +556,7 @@ public final class LazySearchModel {
     // A removed History row still on its way out opens nothing.
     guard !option.disabled, !isHistoryLeaving(option) else { return }
     let secondary = useSecondaryAction ? option.secondaryAction : nil
+    env.lazySearchChoices += 1
     perform(option, sectionTitle: flatSectionTitles[index], secondaryAction: secondary)
   }
 
@@ -566,6 +577,13 @@ public final class LazySearchModel {
       if env.modals.modal?.isLazySearch == true { env.modals.dismiss() }
     }
 
+    if case .suggestion(let id) = option.action {
+      // Taken (⏎) or never again (⌘⏎): the bar closes; taking it makes the change with its own toast and Undo.
+      if secondaryAction == .neverSuggest { env.suggestions?.never(id: id) } else { env.suggestions?.take(id: id) }
+      finish()
+      return
+    }
+
     if secondaryAction == .stopAgent || secondaryAction == .resumeAgent {
       // Stays open: the row turns to "stopped" (or back) where it is.
       if let agentID = option.agentID { env.lazySearchStopAgent?(agentID, secondaryAction == .stopAgent) }
@@ -574,6 +592,10 @@ public final class LazySearchModel {
     }
 
     switch option.action {
+    case .suggestion:
+      // Taken above.
+      finish()
+
     case .askDew:
       askDew()
 
