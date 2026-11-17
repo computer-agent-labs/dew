@@ -47,7 +47,9 @@ struct CommandModalLayer: View {
           .padding(.top, ModalLayout.addsTopBarHeight(bar.modal) ? topBarHeight : 0)
           .opacity(shown ? 1 : 0)
           .allowsHitTesting(shown)
-          .accessibilityHidden(!shown)
+          // Not `.accessibilityHidden(!shown)` here: on the open card, `false` overrode what's hidden inside it (⌘K's
+          // Replace chip, which doesn't apply there, was read by VoiceOver). The closed card hides its own parts
+          // (`LazySearchView.isShown`).
           .environment(\.e2eFramesHidden, !shown)
       }
       if let modal = modals.modal, shows, shownBar == nil {

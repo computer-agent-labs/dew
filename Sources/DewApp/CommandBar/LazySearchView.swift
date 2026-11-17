@@ -63,7 +63,9 @@ struct LazySearchView: View {
     // list, chips or footer (each opening makes them again) and no highlight colour.
     let selectedColor = isShown ? highlightColor(for: model.selectedOption) : .primary
     VStack(alignment: .leading, spacing: 0) {
-      if model.isPrivate { IncognitoSearchBanner() }
+      // (Closed, the card's parts left in it are hidden from VoiceOver one by one, never the card as a whole: a
+      // `.accessibilityHidden(false)` round it would show what's hidden inside it, such as a chip that doesn't apply.)
+      if model.isPrivate { IncognitoSearchBanner().accessibilityHidden(!isShown) }
       header(selectedColor: selectedColor, optionCount: options.count)
       // Made again at each opening: its rows' own state (hover, a shake) and its scroll position start over.
       if isShown { list.id(sessionID) }
@@ -196,6 +198,7 @@ struct LazySearchView: View {
     }
     .frame(width: 25, alignment: .leading)
     .padding(.leading, 4)
+    .accessibilityHidden(!isShown)
   }
 
   private var showsModeChip: Bool {
@@ -327,6 +330,7 @@ struct LazySearchView: View {
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .allowsHitTesting(false)
+            .accessibilityHidden(!isShown)
         }
         .clipped()
         .uiAnchor("commandBar.field")
