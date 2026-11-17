@@ -232,8 +232,11 @@ final class ButtonEditing {
   static func say(_ refusal: ButtonLayout.Refusal, app: AppState) {
     switch refusal {
     case .full(let place):
-      let limit = "Each bar takes \(ButtonLayout.maxOwnButtons) of your own."
+      let limit = place == .sidebar ? "The sidebar takes \(ButtonLayout.maxOwnSidebarButtons) of your own."
+        : "Each bar takes \(ButtonLayout.maxOwnButtons) of your own."
       app.toasts.post(Toast(title: "The \(place.title.lowercased()) is full", text: limit, icon: "rectangle.badge.xmark", iconColorRole: .failure))
+    case .fixed(.sidebarToggle):
+      app.toasts.post(Toast(title: "The sidebar button stays at the left", icon: "sidebar.left", iconColorRole: .failure))
     case .fixed:
       app.toasts.post(Toast(title: "Back and forward stay at the left", icon: "chevron.left", iconColorRole: .failure))
     case .edge:
@@ -812,9 +815,11 @@ private struct PanelRow: View {
     .contextMenu {
       Button("Add to the Top Bar") { app.buttonEditing.add(option.commandID, to: .topBar, app: app) }
       Button("Add to the Title Bar") { app.buttonEditing.add(option.commandID, to: .titleBar, app: app) }
+      Button("Add to the Sidebar") { app.buttonEditing.add(option.commandID, to: .sidebar, app: app) }
     }
     .accessibilityLabel(option.title)
     .accessibilityAction(named: "Add to the title bar") { app.buttonEditing.add(option.commandID, to: .titleBar, app: app) }
+    .accessibilityAction(named: "Add to the sidebar") { app.buttonEditing.add(option.commandID, to: .sidebar, app: app) }
     .accessibilityIdentifier("buttonEditor.result.\(option.commandID.rawValue)")
     .e2eFrame("buttonEditor.result.\(option.commandID.rawValue)")
   }
@@ -907,13 +912,13 @@ struct HiddenButton: Identifiable, Hashable {
 
   @MainActor private static func position(of item: ButtonLayout.Item, in list: [ButtonLayout.Item], place: ButtonLayout.Place,
                                           env: CommandEnvironment?, library: BrowserLibrary?) -> String {
-    let name = "the \(place.title.lowercased())"
+    let name = place == .sidebar ? "the sidebar's row" : "the \(place.title.lowercased())"
     guard let index = list.firstIndex(of: item),
           let previous = list[..<index].last(where: { item in
             if case .unknown = item { return false }
             return !item.isSpace
           }) else { return "At the start of \(name)" }
-    let after = ButtonOverflowList.describe(previous, env: env, library: library).title
+    let after = previous == .builtIn(.sidebarToggle) ? "the sidebar button" : ButtonOverflowList.describe(previous, env: env, library: library).title
     return "In \(name), after \(after)"
   }
 }

@@ -57,7 +57,7 @@ struct TopBarView: View {
         // floating panel, which has its own, it keeps only its width (so the URL row stays put): its controls would show
         // through the panel's glass, and be found twice.
         let covered = geometry.sidebarPanelShown
-        TopBarLeftSegment(width: geometry.topBarLeftSegmentWidth, rowTop: rowTop)
+        TopBarLeftSegment(width: geometry.topBarLeftSegmentWidth, rowTop: rowTop, editable: !covered)
           .toolbarBand(sidebarVisible ? nil : mainTint)
           .opacity(covered ? 0 : 1)
           .allowsHitTesting(!covered)
@@ -186,12 +186,14 @@ struct TopBarView: View {
   }
 }
 
-/// Left segment: stoplights (hidden in full screen), `sidebar.left`, then Lazy Search at the segment's end over a
-/// sidebar. Only the magnifier (2026-11-07): the Command Line (⌘K) is Lazy Search's "Search all Dew Commands" row, and
-/// Clear sits on the workspace's own row (`WorkspaceActionsRow`). Dragged narrower than the narrowest sidebar (letting
-/// go there hides it), Lazy Search hides when it no longer fits instead of spilling onto the page's row, as a page's
-/// title does (report, 2026-10-13). The stoplights and the sidebar toggle stay: the segment grows past the sidebar to
-/// keep them, pushing the page's row along.
+/// Left segment: stoplights (hidden in full screen), `sidebar.left`, then the sidebar's row at the segment's end over a
+/// sidebar ("Your buttons", `ButtonLayout.sidebar`): by default Lazy Search alone, as main has it (the
+/// Command Line (⌘K) is Lazy Search's "Search all Dew Commands" row, and Clear sits on the workspace's own row,
+/// `WorkspaceActionsRow`). The person's own buttons and any built-in moved here join it; what doesn't fit folds into
+/// its "…" (`ButtonFold`, picked as the row is laid out). Dragged narrower than the narrowest sidebar (letting go there
+/// hides it), its buttons hide when they no longer fit instead of spilling onto the page's row, as a page's title does
+/// (report, 2026-10-13). The stoplights and the sidebar toggle stay: the segment grows past the sidebar to keep them,
+/// pushing the page's row along.
 struct TopBarLeftSegment: View {
   let width: CGFloat?
   /// Row top in the strip (`TopBarView.rowTop`), in line with the URL row.
@@ -202,6 +204,9 @@ struct TopBarLeftSegment: View {
   var minX: CGFloat = 0
   /// Heads the floating sidebar's panel (`SidebarContainer`), over the main card.
   var floating = false
+  /// Customizable ("Your buttons"): not the strip's segment while the floating panel covers it (the panel's is), nor the
+  /// panel's while it's hidden (still mounted off screen): the two would register the same drop area.
+  var editable = true
   /// The stoplights' distance from the window's left edge over a docked sidebar, on the frame.
   static let stoplightsInset: CGFloat = 15
   /// Their distance on the main card's band (the sidebar hidden) and on the floating panel over it: the space the
@@ -211,7 +216,11 @@ struct TopBarLeftSegment: View {
   static let cardStoplightsInset: CGFloat = 23
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
+  @State private var showingOverflow = false
   private var sidebarVisible: Bool { width != nil }
+
+  /// Customizing the buttons, in this segment.
+  private var isEditing: Bool { editable && app.buttonEditing.isEditing }
 
   /// Space before the stoplights. In full screen (no stoplights) the sidebar toggle starts at `stoplightsInset`: its
   /// glyph then sits as far in as the split-screen one.
@@ -226,15 +235,7 @@ struct TopBarLeftSegment: View {
         if !app.isFullScreen {
           TrafficLightsView().padding(.trailing, 5)
         }
-        if let width, width < Metrics.sidebarMinWidth {
-          // The first that fits (the last when none does).
-          ViewThatFits(in: .horizontal) {
-            buttons(search: true)
-            buttons(search: false)
-          }
-        } else {
-          buttons(search: true)
-        }
+        buttons
       }
       .padding(.leading, leading)
       .padding(.trailing, Metrics.appMargin)
@@ -255,9 +256,12 @@ struct TopBarLeftSegment: View {
     }, identifier: "topbar.dragStrip.left", customizeButtons: { [app] in app.customizeButtons() }))
   }
 
-  /// The buttons after the stoplights: the sidebar toggle, then Lazy Search at the segment's end, over a sidebar only.
+  /// The buttons after the stoplights: the sidebar toggle, then the row's at the segment's end over a sidebar (on the
+  /// band, after it).
   @ViewBuilder
-  private func buttons(search: Bool) -> some View {
+  private var buttons: some View {
+    let editing = isEditing
+    let items = BarButtons.shown(.sidebar, app: app)
     HStack(spacing: 10) {
       Button {
         withAppAnimation(.fastSnap) { app.layout.toggleLeftPanel(focusMode: app.focus.focusMode) }
@@ -268,18 +272,78 @@ struct TopBarLeftSegment: View {
       .dewToolTip([DewToolTip(sidebarToggleTitle, shortcut: app.keycaps(.toggleLeftPanel))])
       .accessibilityIdentifier("topbar.sidebarToggle")
       .uiAnchor("topbar.sidebarToggle")
-      // Left out when hidden: it would still take the spacing before it.
-      if search {
+      // Left out when empty: it would still take the spacing before it.
+      if !items.isEmpty || editing {
         if sidebarVisible { Spacer(minLength: 0) }
-        Button { app.openCommandBar?(CommandBarRequest(mode: .search)) } label: {
-          Image(systemName: "magnifyingglass")
-        }
-        .buttonStyle(TopBarButtonStyle())
-        .dewToolTip([DewToolTip("Lazy Search", shortcut: app.keycaps(.lazySearch))])
-        .accessibilityIdentifier("topbar.lazySearch")
-        .uiAnchor("topbar.lazySearch")
+        row(items, editing: editing)
+          // Offered all the room after the toggle (the spacer takes what's left), so it folds only when short of it.
+          .layoutPriority(1)
+          // On the main card's band (the sidebar hidden) it folds as it would over the sidebar shown: it never takes the
+          // page's row's room.
+          .frame(maxWidth: sidebarVisible ? nil : bandRoom, alignment: .leading)
       }
     }
+    // The whole row takes drops while customizing (left of the first: before it).
+    .background {
+      if editing { ButtonEditingProbe { app.buttonEditing.setBarProbe($0, present: $1, for: .sidebar) } }
+    }
+    .e2eFrame("topbar.sidebarRow")
+  }
+
+  /// The row's buttons as wide as the room lets them be: the first variant that fits (`ButtonFold`), its "…" listing the
+  /// rest. Narrower than the narrowest sidebar, the ones with no room hide instead, with no "…".
+  private func row(_ items: [ButtonLayout.Item], editing: Bool) -> some View {
+    let folds = (width ?? .infinity) >= Metrics.sidebarMinWidth
+    return ViewThatFits(in: .horizontal) {
+      ForEach(ButtonFold.variants(items)) { fold in
+        HStack(spacing: 5) {
+          ForEach(fold.shown, id: \.self) { item in
+            rowButton(item)
+              .editableButton(item, in: .sidebar, app: app, id: "sidebar.\(item.id)", enabled: editable)
+          }
+          if folds, !fold.folded.isEmpty {
+            Button { showingOverflow.toggle() } label: { Image(systemName: "ellipsis") }
+              .buttonStyle(TopBarButtonStyle())
+              .dewToolTip([DewToolTip("More buttons")])
+              .accessibilityLabel("More buttons")
+              .accessibilityIdentifier("topbar.overflow.sidebar")
+              .e2eFrame("topbar.overflow.sidebar")
+              .popover(isPresented: $showingOverflow, arrowEdge: .bottom) {
+                ButtonOverflowList(app: app, items: fold.folded, place: .sidebar) { showingOverflow = false }
+                  .inWindowAppearance()
+              }
+          }
+        }
+      }
+    }
+    // While customizing: an empty row is still somewhere to drop (a button wide), and the outline is drawn inside the
+    // buttons' own frame, so nothing moves or grows.
+    .frame(minWidth: editing && items.isEmpty ? 44 : nil, minHeight: editing && items.isEmpty ? Metrics.topBarButtonHeight : nil)
+    .overlay {
+      if editing { ButtonEditing.outline }
+    }
+  }
+
+  /// One of the row's buttons: Lazy Search as it always was here, any other as the top bar draws it.
+  @ViewBuilder private func rowButton(_ item: ButtonLayout.Item) -> some View {
+    if item == .builtIn(.lazySearch) {
+      Button { app.openCommandBar?(CommandBarRequest(mode: .search)) } label: {
+        Image(systemName: "magnifyingglass")
+      }
+      .buttonStyle(TopBarButtonStyle())
+      .dewToolTip([DewToolTip("Lazy Search", shortcut: app.keycaps(.lazySearch))])
+      .accessibilityIdentifier("topbar.lazySearch")
+      .uiAnchor("topbar.lazySearch")
+    } else {
+      TopBarItemButton(item: item)
+    }
+  }
+
+  /// The row's room on the band: what it would have over the sidebar at its saved width, after the window's buttons, the
+  /// toggle and their spacing (from the window's metrics, not measured).
+  private var bandRoom: CGFloat {
+    let lights = app.isFullScreen ? 0 : CGFloat(3) * Metrics.stoplightSize + 2 * Metrics.stoplightSpacing + 5 + 10
+    return max(0, app.layout.savedLeftPanelWidth - Self.stoplightsInset - lights - Metrics.topBarButtonMaxWidth - 10 - Metrics.appMargin)
   }
 
   private var sidebarToggleTitle: String {

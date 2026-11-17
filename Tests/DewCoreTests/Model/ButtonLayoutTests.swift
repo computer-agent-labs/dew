@@ -103,7 +103,7 @@ final class ButtonLayoutTests: XCTestCase {
     let newer = ["focusMode", "dewAgent", "downloads", "splitScreen", "widget:a", "widget:b", "widget:c", "widget:d", "command:lockMainPage"]
     let storage: [String: [String]] = ["topBar": newer,
                                        "titleBar": ["backForward", "reload", "copyLink", "widget:e", "widget:f", "widget:g", "widget:h"],
-                                       "removed": []]
+                                       "sidebar": ["sidebarToggle", "lazySearch"], "removed": []]
     var layout = ButtonLayout(storage: storage)!
     XCTAssertEqual(layout.storage, storage, "written back exactly as it came")
     XCTAssertEqual(layout.ownCount(.topBar), 1, "only Lock page counts")
@@ -119,6 +119,54 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertFalse(layout.contains(.dewAgent))
     XCTAssertEqual(layout.storage["dock"], ["dewAgent"])
     XCTAssertTrue(layout.removedBuiltIns.isEmpty, "not taken away either")
+  }
+
+  // MARK: The sidebar's row
+
+  func testAResetLayoutsSidebarRowIsMainsRow() {
+    // Main's row: the sidebar button, then Lazy Search. No clean-up, no Command Line.
+    XCTAssertEqual(ButtonLayout.standard.sidebar, [.builtIn(.sidebarToggle), .builtIn(.lazySearch)])
+    var layout = ButtonLayout.standard
+    layout.add(lock, to: .sidebar)
+    XCTAssertNil(layout.place(.builtIn(.lazySearch), in: .topBar, from: .sidebar))
+    layout = .standard
+    XCTAssertEqual(layout.sidebar, [.builtIn(.sidebarToggle), .builtIn(.lazySearch)], "Reset to default gives main's row")
+    XCTAssertEqual(ButtonLayout(storage: ["topBar": [], "titleBar": []])?.sidebar, [.builtIn(.sidebarToggle), .builtIn(.lazySearch)],
+                   "a layout stored before the row was a place gets main's row")
+  }
+
+  func testTheCleanUpAndCommandLineNeverComeBack() {
+    // A dev build kept them in the row: dropped as read, wherever they are, and never put back. So are the
+    // person's own buttons for Reminders, which Dew doesn't have.
+    let stored = ButtonLayout(storage: ["topBar": ["focusMode", "commandLine", "command:toggleTodos"],
+                                        "titleBar": ["backForward", "reload", "copyLink", "command:createTodoMain", "command:createTodoSide"],
+                                        "sidebar": ["sidebarToggle", "cleanUp", "commandLine", "lazySearch"],
+                                        "removed": ["cleanUp", "dewAgent"]])!
+    XCTAssertEqual(stored.sidebar, [.builtIn(.sidebarToggle), .builtIn(.lazySearch)])
+    XCTAssertEqual(stored.topBar.first, .builtIn(.focusMode))
+    XCTAssertFalse(stored.storage.values.joined().contains("cleanUp"))
+    XCTAssertFalse(stored.storage.values.joined().contains("commandLine"))
+    XCTAssertFalse(stored.storage.values.joined().contains { $0.contains("Todo") }, "no Reminders button")
+    XCTAssertEqual(stored.titleBar.filter(\.isOwn), [])
+    XCTAssertEqual(stored.removedBuiltIns, [.dewAgent])
+  }
+
+  func testTheSidebarButtonStaysFirstAndCantBeTakenAway() {
+    var layout = ButtonLayout.standard
+    XCTAssertEqual(layout.place(.builtIn(.sidebarToggle), in: .topBar, from: .sidebar), .fixed(.sidebarToggle))
+    layout.remove(.builtIn(.sidebarToggle), from: .sidebar)
+    XCTAssertEqual(layout, .standard)
+    XCTAssertNil(layout.place(.builtIn(.splitScreen), in: .sidebar, before: .builtIn(.sidebarToggle), from: .topBar))
+    XCTAssertEqual(layout.sidebar.first, .builtIn(.sidebarToggle), "nothing goes before it")
+  }
+
+  func testTheSidebarTakesThreeOfYourOwn() {
+    var layout = ButtonLayout.standard
+    let ids: [CommandID] = [.lockMainPage, .renameMainPage, .copyLinkMainPage, .moveMainPage]
+    for id in ids.prefix(3) { XCTAssertTrue(layout.add(id, to: .sidebar)) }
+    XCTAssertFalse(layout.add(ids[3], to: .sidebar))
+    XCTAssertEqual(layout.place(.command(.moveMainPage), in: .sidebar, from: .topBar), .full(.sidebar))
+    XCTAssertTrue(layout.add(ids[3], to: .sidebar, counting: { $0 != .lockMainPage }), "one that can't run takes no place")
   }
 
   // MARK: Commands that can't run here

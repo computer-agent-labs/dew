@@ -1,10 +1,12 @@
 import Foundation
 
-/// "Your buttons": which buttons the top bar's right-hand cluster and the title bar (the
-/// page's title pill) show, in what order. The person adds a button for any command-bar command (up to `maxOwnButtons`
-/// in each place), takes built-in ones away, moves any of them along or between the places, and puts a space between two
-/// buttons to group them, by hand (Safari-style, in the bars themselves: "Customize Buttons…") or, later, through a tweak,
-/// which sets this same value. Back and forward stay at the title bar's left.
+/// "Your buttons": which buttons the top bar's right-hand cluster, the title bar (the
+/// page's title pill) and the sidebar's top row (after the window's buttons)
+/// show, in what order. The person adds a button for any command-bar command (up to `maxOwnButtons(in:)` in each place),
+/// takes built-in ones away, moves any of them along or between the places, and puts a space between two buttons to group
+/// them, by hand (Safari-style, in the bars themselves: "Customize Buttons…") or, later, through a tweak, which sets this
+/// same value. Back and forward stay at the title bar's left, the sidebar button at the sidebar row's left: the sidebar
+/// can always be brought back.
 ///
 /// Removing a button never removes its command or its shortcut. The buttons that only show when they apply (Picture in
 /// Picture, passwords, translate) aren't in the layout: they keep coming and going as before, next to Copy link
@@ -19,12 +21,13 @@ import Foundation
 public struct ButtonLayout: Hashable, Sendable {
   public enum Place: String, CaseIterable, Sendable {
     // In this order a built-in found in two places stays in the first.
-    case topBar, titleBar
+    case topBar, titleBar, sidebar
 
     public var title: String {
       switch self {
       case .topBar: return "Top bar"
       case .titleBar: return "Title bar"
+      case .sidebar: return "Sidebar"
       }
     }
   }
@@ -36,17 +39,26 @@ public struct ButtonLayout: Hashable, Sendable {
     /// Shown while the pointer is over the title bar (in the top bar, always).
     case reload
     case copyLink
+    /// Shows and hides the sidebar, at the sidebar row's left (never moved or taken away: the sidebar could be lost).
+    case sidebarToggle
+    case lazySearch
 
-    /// Where it is by default (and goes back to when put back).
+    /// Where it is by default (and goes back to when put back). The sidebar's row: the sidebar button and Lazy Search,
+    /// nothing else.
     public var defaultPlace: Place {
       switch self {
       case .focusMode, .dewAgent, .downloads, .splitScreen: return .topBar
       case .backForward, .reload, .copyLink: return .titleBar
+      case .sidebarToggle, .lazySearch: return .sidebar
       }
     }
 
-    /// Back and forward stay at the title bar's left; the others go anywhere in either place.
-    public var movable: Bool { self != .backForward }
+    /// Back and forward stay at the title bar's left, the sidebar button at the sidebar row's left; the others go
+    /// anywhere in any place.
+    public var movable: Bool { self != .backForward && self != .sidebarToggle }
+
+    /// The sidebar button can't be taken away (nothing else shows a hidden docked sidebar with the mouse).
+    public var removable: Bool { self != .sidebarToggle }
 
     public var title: String {
       switch self {
@@ -57,6 +69,8 @@ public struct ButtonLayout: Hashable, Sendable {
       case .backForward: return "Back and forward"
       case .reload: return "Reload"
       case .copyLink: return "Copy link"
+      case .sidebarToggle: return "Sidebar"
+      case .lazySearch: return "Lazy Search"
       }
     }
 
@@ -70,6 +84,8 @@ public struct ButtonLayout: Hashable, Sendable {
       case .backForward: return .symbol("chevron.left")
       case .reload: return .symbol("arrow.clockwise")
       case .copyLink: return .symbol("link")
+      case .sidebarToggle: return .symbol("sidebar.left")
+      case .lazySearch: return .symbol("magnifyingglass")
       }
     }
 
@@ -83,6 +99,8 @@ public struct ButtonLayout: Hashable, Sendable {
       case .backForward: return .goBack
       case .reload: return .reloadPage
       case .copyLink: return .copyLinkMainPage
+      case .sidebarToggle: return .toggleLeftPanel
+      case .lazySearch: return .lazySearch
       }
     }
   }
@@ -155,6 +173,19 @@ public struct ButtonLayout: Hashable, Sendable {
 
   /// Buttons the person may add to each bar: up to 4 in each.
   public static let maxOwnButtons = 4
+  /// The sidebar's row shares its width with the window's buttons and the sidebar's own (about 75 pt left at the
+  /// sidebar's narrowest): 3 of the person's own, the rest folding into its "…" when it's narrow.
+  public static let maxOwnSidebarButtons = 3
+
+  public static func maxOwnButtons(in place: Place) -> Int { place == .sidebar ? maxOwnSidebarButtons : maxOwnButtons }
+
+  /// Built-ins this place doesn't have (an earlier dev build put the clean-up and the Command Line in the sidebar's
+  /// row; Clear is on the workspace's row now and ⌘ in Lazy Search), and the person's own buttons for commands
+  /// that are gone (Snooze, Reminders): dropped as a layout is read, never kept as a newer build's
+  /// token or put back.
+  static let retiredTokens: Set<String> = ["cleanUp", "commandLine", "command:snoozeMainPage", "command:snoozeSidePage",
+                                           "command:toggleSnoozedTabs", "command:createTodoMain", "command:createTodoSide",
+                                           "command:toggleTodos"]
 
   /// Which of the person's own buttons count toward `maxOwnButtons`: the ones whose command can run here. One that's off,
   /// for another workspace, or an AI one with Ask Dew off is hidden and doesn't take a place.
@@ -162,9 +193,9 @@ public struct ButtonLayout: Hashable, Sendable {
 
   /// Why a button can't go where it was dropped.
   public enum Refusal: Equatable, Sendable {
-    /// That place has `maxOwnButtons` of the person's own already.
+    /// That place has `maxOwnButtons(in:)` of the person's own already.
     case full(Place)
-    /// Back and forward stay at the title bar's left.
+    /// Back and forward stay at the title bar's left, the sidebar button at the sidebar row's left.
     case fixed(BuiltIn)
     /// A space goes between two buttons: not first, last, or next to another space.
     case edge
@@ -174,19 +205,23 @@ public struct ButtonLayout: Hashable, Sendable {
 
   public private(set) var topBar: [Item]
   public private(set) var titleBar: [Item]
+  public private(set) var sidebar: [Item]
   /// Built-ins the person took away, by raw value (a newer build's names kept as they are).
   public private(set) var removed: [String]
   /// Lists a newer build stores that this one doesn't know: kept as they are.
   public private(set) var otherLists: [String: [String]] = [:]
 
-  /// Today's fixed buttons: focus mode, Dew Agent, downloads, side page; back / forward, reload, copy link.
-  public static let standard = ButtonLayout(topBar: defaults(.topBar), titleBar: defaults(.titleBar), removed: [])
+  /// Today's fixed buttons: focus mode, Dew Agent, downloads, side page; back / forward, reload, copy link; the sidebar
+  /// button and Lazy Search.
+  public static let standard = ButtonLayout(topBar: defaults(.topBar), titleBar: defaults(.titleBar), sidebar: defaults(.sidebar), removed: [])
 
   private static func defaults(_ place: Place) -> [Item] { BuiltIn.allCases.filter { $0.defaultPlace == place }.map(Item.builtIn) }
 
-  public init(topBar: [Item], titleBar: [Item], removed: [String] = []) {
+  /// `sidebar` empty: its built-ins in their default order (a layout from before the sidebar's row was a place).
+  public init(topBar: [Item], titleBar: [Item], sidebar: [Item] = [], removed: [String] = []) {
     self.topBar = topBar
     self.titleBar = titleBar
+    self.sidebar = sidebar
     self.removed = removed
     normalize()
   }
@@ -195,6 +230,7 @@ public struct ButtonLayout: Hashable, Sendable {
     switch place {
     case .topBar: return topBar
     case .titleBar: return titleBar
+    case .sidebar: return sidebar
     }
   }
 
@@ -210,7 +246,7 @@ public struct ButtonLayout: Hashable, Sendable {
   }
 
   public func canAdd(to place: Place, counting: Counting = { _ in true }) -> Bool {
-    ownCount(place, counting: counting) < Self.maxOwnButtons
+    ownCount(place, counting: counting) < Self.maxOwnButtons(in: place)
   }
 
   /// The built-ins the person took away, to put back.
@@ -242,6 +278,7 @@ public struct ButtonLayout: Hashable, Sendable {
   }
 
   public mutating func remove(_ item: Item, from place: Place) {
+    if case .builtIn(let b) = item, !b.removable { return }
     update(place) { $0.removeAll { $0 == item } }
     if case .builtIn(let b) = item, !removed.contains(b.rawValue) { removed.append(b.rawValue) }
     normalize()
@@ -295,26 +332,27 @@ public struct ButtonLayout: Hashable, Sendable {
     switch place {
     case .topBar: change(&topBar)
     case .titleBar: change(&titleBar)
+    case .sidebar: change(&sidebar)
     }
   }
 
-  /// Back and forward: drawn at the title bar's left whatever their place in the list.
+  /// Back and forward, and the sidebar button: drawn at their place's left whatever their place in the list.
   static func isFixed(_ item: Item) -> Bool {
     if case .builtIn(let b) = item { return !b.movable }
     return false
   }
 
   /// One of each per place, each built-in in one place only (the first's copy wins, `Place`'s order) and the fixed ones
-  /// in their own place only, first; removed ones out, missing ones (neither out nor removed:
+  /// in their own place only, first; removed ones out (never the sidebar button), missing ones (neither out nor removed:
   /// a built-in this layout predates) back in their default place, unless a newer build keeps it in a list of its own
   /// (`otherLists`). Spaces only between two buttons (`spacedOut`), numbered in order. Nothing else is cut: the limits
   /// (`maxOwnButtons(in:)`) hold when a button is added or moved (`add`, `place`), so a layout another build or a tweak
   /// wrote, with more of the person's own or a newer build's tokens, is kept as it is and goes back up as it came.
   private mutating func normalize() {
     var removedSet = Set<String>()
-    removed = removed.filter { removedSet.insert($0).inserted }
+    removed = removed.filter { BuiltIn(rawValue: $0)?.removable != false && !Self.retiredTokens.contains($0) && removedSet.insert($0).inserted }
     numberSpaces()
-    var placed = Set(otherLists.values.joined().compactMap { BuiltIn(rawValue: $0) })
+    var placed = Set(otherLists.values.joined().compactMap { BuiltIn(rawValue: $0) }.filter(\.removable))
     // A command's button in one place only (the first's copy wins, as a built-in's).
     var commands = Set<CommandID>()
     for place in Place.allCases {
@@ -385,18 +423,22 @@ public struct ButtonLayout: Hashable, Sendable {
 
   // MARK: Storage (preferences, live sync, tweaks)
 
-  /// `{"topBar": [token], "titleBar": [token], "removed": [name]}`: a built-in's name, `command:<id>`, `space`, or a
-  /// newer build's; and a newer build's lists, as they were.
+  /// `{"topBar": [token], "titleBar": [token], "sidebar": [token], "removed": [name]}`: a built-in's name,
+  /// `command:<id>`, `space`, or a newer build's; and a newer build's lists, as they were.
   public var storage: [String: [String]] {
-    otherLists.merging(["topBar": topBar.map(\.token), "titleBar": titleBar.map(\.token), "removed": removed]) { _, own in own }
+    otherLists.merging(["topBar": topBar.map(\.token), "titleBar": titleBar.map(\.token), "sidebar": sidebar.map(\.token),
+                        "removed": removed]) { _, own in own }
   }
 
-  private static let storageKeys: Set<String> = ["topBar", "titleBar", "removed"]
+  private static let storageKeys: Set<String> = ["topBar", "titleBar", "sidebar", "removed"]
 
-  /// A stored layout; nil (none stored, or not one) is today's buttons.
+  /// A stored layout; nil (none stored, or not one) is the default buttons. One stored before the sidebar's row was a
+  /// place has its built-ins in their default order. The retired tokens (`retiredTokens`) go, wherever they are.
   public init?(storage: [String: Any]?) {
     guard let storage, let top = storage["topBar"] as? [String], let title = storage["titleBar"] as? [String] else { return nil }
-    self.init(topBar: top.map(Item.init(token:)), titleBar: title.map(Item.init(token:)), removed: storage["removed"] as? [String] ?? [])
+    let sidebar = storage["sidebar"] as? [String] ?? []
+    func items(_ tokens: [String]) -> [Item] { tokens.filter { !Self.retiredTokens.contains($0) }.map(Item.init(token:)) }
+    self.init(topBar: items(top), titleBar: items(title), sidebar: items(sidebar), removed: storage["removed"] as? [String] ?? [])
     for (key, value) in storage where !Self.storageKeys.contains(key) {
       if let list = value as? [String] { otherLists[key] = list }
     }

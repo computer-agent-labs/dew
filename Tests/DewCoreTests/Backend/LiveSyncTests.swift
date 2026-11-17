@@ -465,7 +465,7 @@ final class LiveSyncTwoMacsTests: XCTestCase {
     // A is a newer build: tokens and a list this build doesn't know, more than this build's limits.
     let newer: [String: [String]] = [
       "topBar": ["focusMode", "dewAgent", "downloads", "splitScreen", "widget:a", "widget:b", "widget:c", "widget:d", "command:lockMainPage"],
-      "titleBar": ["backForward", "reload", "copyLink"], "sidebar": ["sidebarToggle", "cleanUp", "commandLine", "lazySearch"],
+      "titleBar": ["backForward", "reload", "copyLink"], "sidebar": ["sidebarToggle", "lazySearch"],
       "removed": [], "dock": ["widget:e"]]
     a.preferences.buttonLayout = try XCTUnwrap(ButtonLayout(storage: newer))
     try await Task.sleep(for: .milliseconds(50))

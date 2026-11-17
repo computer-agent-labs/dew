@@ -38,7 +38,9 @@ enum BarButtons {
   static func shown(_ place: ButtonLayout.Place, app: AppState) -> [ButtonLayout.Item] {
     ButtonLayout.spacedOut(app.preferences.buttonLayout.items(place).filter { item in
       switch item {
-      case .builtIn(.backForward), .builtIn(.reload): return place == .topBar && item == .builtIn(.reload)
+      case .builtIn(.backForward), .builtIn(.reload): return place != .titleBar && item == .builtIn(.reload)
+      // Drawn by the sidebar's row itself, first (`TopBarLeftSegment`).
+      case .builtIn(.sidebarToggle): return false
       case .builtIn(let b): return applies(b, app: app)
       case .command(let id): return runs(id, app: app)
       case .space: return true

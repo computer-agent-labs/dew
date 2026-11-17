@@ -437,6 +437,354 @@ extension UISuites {
       ctx.expect(layout().topBar.filter(\.isOwn).count == 3, "the others stay")
     }
 
+    // The sidebar's top row, a third place: main's row by default (the
+    // sidebar button and Lazy Search), customized where it is, in every state of the sidebar.
+    s.test("your buttons: the sidebar's row is a third place: main's row by default, moves, a space, reset, narrow, hidden and floating sidebars",
+           timeout: 120, requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = app.preferences.buttonLayout, savedScheme = app.preferences.colorScheme
+      let savedWidth = app.layout.leftPanelWidth, savedFloating = app.layout.leftPanelFloatingEnabled
+      defer {
+        app.buttonEditing.done()
+        app.preferences.buttonLayout = saved
+        app.preferences.colorScheme = savedScheme
+        app.updatePalette()
+        app.layout.leftPanelFloatingEnabled = savedFloating
+        app.layout.leftPanelWidth = savedWidth
+      }
+      app.preferences.buttonLayout = .standard
+      app.layout.leftPanelFloatingEnabled = false
+      app.layout.leftPanelWidth = 260
+      @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
+      @MainActor func frame(_ id: String, _ what: String) async throws -> CGRect { try await ctx.visibleControl(id, in: w, what) }
+      let layout = { app.preferences.buttonLayout }
+      /// Where a button is as the drop sees it (`ButtonEditing`'s probes), in the window's points: SwiftUI's frame of one
+      /// that just moved can be a step behind.
+      @MainActor func dropFrame(_ item: ButtonLayout.Item, in place: ButtonLayout.Place, _ what: String) async throws -> CGRect {
+        // Held still for 0.15 s: a move just before slides the bar's buttons along (`.fastSnap`), and a point read mid-slide
+        // lands before the one next to it.
+        var found: CGRect?
+        try await ctx.waitUntil("\(what) laid out and still", timeout: 3) {
+          w.contentView?.layoutSubtreeIfNeeded()
+          let before = app.buttonEditing.itemFrames(place)[item]
+          await ctx.sleep(0.15)
+          found = app.buttonEditing.itemFrames(place)[item]
+          return found != nil && found == before
+        }
+        // From the content's top left there; the window's points (from its bottom left) for the input.
+        let top = try ctx.unwrap(found, what), height = try ctx.unwrap(w.contentView?.bounds.height, "content height")
+        return CGRect(x: top.minX, y: height - top.maxY, width: top.width, height: top.height)
+      }
+      /// A bar's button dragged (its own drag surface) to just inside another's left edge: it lands before that one. Both
+      /// points are on screen, and `drawn` (the target's control as SwiftUI draws it, the copy on screen) is where the drop
+      /// aims: a copy of a place off screen (the hidden floating panel's row) registering the frames would put the drop there.
+      @MainActor func drag(_ item: ButtonLayout.Item, from source: ButtonLayout.Place, before target: ButtonLayout.Item,
+                           in place: ButtonLayout.Place, drawn: String? = nil, _ what: String) async throws {
+        let from = try await dropFrame(item, in: source, what), to = try await dropFrame(target, in: place, "where \(what) goes")
+        let content = try ctx.unwrap(w.contentView?.bounds, "content bounds")
+        for (point, name) in [(CGPoint(x: from.midX, y: from.midY), what), (CGPoint(x: to.midX, y: to.midY), "where \(what) goes")]
+          where !content.contains(point) {
+          throw E2EFailure(description: "\(name) is off screen: \(point) outside \(content)")
+        }
+        if let drawn {
+          let seen = try ctx.unwrap(E2EViewFrames.frame(drawn, in: w), "\(drawn) on screen")
+          let gap = hypot(seen.midX - to.midX, seen.midY - to.midY)
+          if gap > 40 { throw E2EFailure(description: "the drop aims \(Int(gap)) pt from \(drawn) as drawn: \(to) vs \(seen)") }
+        }
+        let gesture = await E2EDragGesture.begin(at: NSPoint(x: from.midX + 4, y: from.midY + 4), in: w)
+        await gesture.move(to: NSPoint(x: to.minX + 3, y: to.midY), duration: 0.4)
+        await gesture.hover(0.2)
+        await gesture.release()
+      }
+      /// The panel's Space dragged (the window's mouse watch) to just inside a button's left edge.
+      @MainActor func dragSpace(before target: ButtonLayout.Item, in place: ButtonLayout.Place) async throws {
+        w.contentView?.layoutSubtreeIfNeeded()
+        let from = try await frame("buttonEditor.space", "the panel's Space"), to = try await dropFrame(target, in: place, "where the space goes")
+        await E2EInput.drag(from: NSPoint(x: from.midX, y: from.midY), to: NSPoint(x: to.minX + 3, y: to.midY), in: w)
+      }
+      /// The frames of these controls as drawn now (the ones shown).
+      @MainActor func drawn(_ ids: [String]) -> [String: CGRect] {
+        Dictionary(uniqueKeysWithValues: ids.compactMap { id in E2EViewFrames.frame(id, in: w).map { (id, $0) } })
+      }
+      /// A "…" list's window showing `id`, once it has opened all the way (a popover grows in), and that control's frame
+      /// in it.
+      @MainActor func openList(_ id: String) async throws -> (NSWindow, CGRect) {
+        let (list, _) = try await E2EWindowHelpers.frameInAnyWindow(ctx, id, timeout: 3)
+        try await ctx.waitUntil("the list opened", timeout: 3) {
+          let before = list.frame
+          await ctx.sleep(0.15)
+          return list.frame.width >= 250 && list.frame == before
+        }
+        await ctx.sleep(0.2)
+        return (list, try ctx.unwrap(E2EViewFrames.frame(id, in: list), id))
+      }
+      @MainActor func captureBoth(_ name: String) async {
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.preferences.colorScheme = scheme
+          app.updatePalette()
+          await ctx.sleep(0.5)
+          ctx.capture(w, "\(name)-\(scheme.rawValue)")
+        }
+        app.preferences.colorScheme = savedScheme
+        app.updatePalette()
+      }
+
+      let ids = try await ctx.workspace(d, "Sidebar row", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let tabID = try ctx.unwrap(UUID(uuidString: ids["a"]), "tab id")
+      let tab = try ctx.unwrap(app.library.tab(withID: tabID), "tab")
+      try await ctx.clickRow(d, w, ids["a"])
+      try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
+
+      // By default the row is main's, exactly: the sidebar button, then Lazy Search at the end. No clean-up, no ⌘.
+      try await ctx.waitUntil("main's row", timeout: 3) {
+        shown("topbar.sidebarToggle") && shown("topbar.lazySearch") && !shown("topbar.overflow.sidebar")
+      }
+      ctx.expectEqual(layout().sidebar, [.builtIn(.sidebarToggle), .builtIn(.lazySearch)], "the row's buttons")
+      ctx.expect(!shown("topbar.cleanUp") && !shown("topbar.commandLine"), "no clean-up or Command Line in the row")
+      let toggle = try await frame("topbar.sidebarToggle", "the sidebar button"), search = try await frame("topbar.lazySearch", "Lazy Search")
+      ctx.expect(search.minX > toggle.maxX + 40, "Lazy Search at the row's end", "\(toggle.maxX) → \(search.minX)")
+
+      // Customizing: nothing moves; a − on Lazy Search, none on the sidebar button.
+      await ctx.sleep(0.3)
+      let rest = YourButtonsLayout.controls(in: w)
+      env.run(.editButtons)
+      try await ctx.waitUntil("the row is editable", timeout: 3) {
+        app.buttonEditing.isEditing && shown("buttonEditor.remove.sidebar.lazySearch") && shown("buttonEditor.panel")
+      }
+      await ctx.sleep(0.4)
+      YourButtonsLayout.expectSame(rest, in: w, ctx, "the docked sidebar's row and the bars")
+      ctx.expect(!shown("buttonEditor.remove.sidebar.sidebarToggle"), "the sidebar button has no −")
+      await captureBoth("buttons-sidebar-customize")
+
+      // Split screen's button into the row, before Lazy Search; a space between them; then Lazy Search to the top bar.
+      try await drag(.builtIn(.splitScreen), from: .topBar, before: .builtIn(.lazySearch), in: .sidebar, "the side page's button")
+      try await ctx.waitUntil("in the row, before Lazy Search", timeout: 3) {
+        layout().sidebar == [.builtIn(.sidebarToggle), .builtIn(.splitScreen), .builtIn(.lazySearch)]
+          && shown("buttonEditor.remove.sidebar.splitScreen") && !layout().topBar.contains(.builtIn(.splitScreen))
+      }
+      try await dragSpace(before: .builtIn(.lazySearch), in: .sidebar)
+      try await ctx.waitUntil("a space between them, drawn", timeout: 3) {
+        layout().sidebar.contains { $0.isSpace } && !E2EViewFrames.ids(prefix: "buttonEditor.remove.sidebar.space", in: w).isEmpty
+      }
+      await captureBoth("buttons-sidebar-space")
+      try await drag(.builtIn(.lazySearch), from: .sidebar, before: .builtIn(.focusMode), in: .topBar, "Lazy Search")
+      try await ctx.waitUntil("Lazy Search leads the top bar", timeout: 3) {
+        layout().topBar.first == .builtIn(.lazySearch) && layout().sidebar == [.builtIn(.sidebarToggle), .builtIn(.splitScreen)]
+      }
+      // Reset: main's row again.
+      let reset = try await frame("buttonEditor.reset", "Reset to default")
+      await E2EInput.click(at: NSPoint(x: reset.midX, y: reset.midY), in: w)
+      try await ctx.waitUntil("main's row again", timeout: 3) {
+        layout().isStandard && layout().sidebar == [.builtIn(.sidebarToggle), .builtIn(.lazySearch)] && shown("topbar.lazySearch")
+      }
+      app.buttonEditing.done()
+      try await ctx.waitUntil("customizing ended", timeout: 3) { !app.buttonEditing.isEditing }
+
+      // The narrowest docked sidebar with three of the person's own: the last-placed fold into the row's "…", inside the
+      // sidebar; customizing keeps it so.
+      for id: CommandID in [.lockMainPage, .renameMainPage, .copyLinkMainPage] { app.preferences.buttonLayout.add(id, to: .sidebar) }
+      app.layout.leftPanelWidth = LayoutState.minLeftPanelWidth
+      try await ctx.waitUntil("the row's \"…\"", timeout: 3) { shown("topbar.overflow.sidebar") }
+      await ctx.sleep(0.5)
+      let overflow = try await frame("topbar.overflow.sidebar", "the row's \"…\"")
+      let sidebarEdge = try ctx.unwrap(E2EViewFrames.frame("sidebar", in: w), "the sidebar").maxX
+      ctx.expect(overflow.maxX <= sidebarEdge, "the row's \"…\" is on the sidebar", "\(overflow.maxX) of \(sidebarEdge)")
+      ctx.expect(shown("topbar.lazySearch") && !shown("topbar.own.\(CommandID.copyLinkMainPage.rawValue)"), "Lazy Search stays, the last-placed folded")
+      await captureBoth("buttons-sidebar-narrow")
+      let narrowRest = YourButtonsLayout.controls(in: w)
+      env.run(.editButtons)
+      try await ctx.waitUntil("customizing", timeout: 3) { app.buttonEditing.isEditing && shown("buttonEditor.panel") }
+      await ctx.sleep(0.4)
+      YourButtonsLayout.expectSame(narrowRest, in: w, ctx, "the narrow sidebar's row and the bars")
+      await captureBoth("buttons-sidebar-narrow-customize")
+      // Its "…" holds the folded ones to edit.
+      await E2EInput.click(at: NSPoint(x: overflow.midX, y: overflow.midY), in: w)
+      let (list, _) = try await openList("buttonOverflow.remove.command:\(CommandID.copyLinkMainPage.rawValue)")
+      ctx.capture(list, "buttons-sidebar-overflow-list-customize")
+      list.orderOut(nil)
+      app.buttonEditing.done()
+      try await ctx.waitUntil("customizing ended", timeout: 3) { !app.buttonEditing.isEditing }
+
+      // Hidden: the row rides on the main card's band, folding as it would over the sidebar (its saved width).
+      app.layout.showLeftPanel = false
+      try await ctx.waitUntil("the row on the band", timeout: 3) {
+        app.layout.leftPanelWidth == 0 && shown("topbar.sidebarToggle") && shown("topbar.overflow.sidebar")
+      }
+      await ctx.sleep(0.5)
+      let bandTitle = try ctx.unwrap(E2EViewFrames.frame("topbar.titleArea", in: w), "the page's title")
+      ctx.expect(bandTitle.width >= ButtonFit.titleMinimum - 1, "the page's title keeps its room beside the band's row", "\(bandTitle.width) pt")
+      ctx.capture(w, "buttons-sidebar-band")
+
+      // Floating and shown: the panel's own row is the one customized (the strip's under it isn't), once.
+      app.layout.leftPanelFloatingEnabled = true
+      app.layout.leftPanelWidth = 300
+      app.layout.showLeftPanel = true
+      try await ctx.waitUntil("the floating panel", timeout: 3) { app.layout.sidebarVisible && E2EViewFrames.frame("sidebar", in: w) != nil }
+      await ctx.sleep(0.6)
+      let floatingRest = YourButtonsLayout.controls(in: w)
+      env.run(.editButtons)
+      try await ctx.waitUntil("customizing", timeout: 3) { app.buttonEditing.isEditing && shown("buttonEditor.remove.sidebar.lazySearch") }
+      await ctx.sleep(0.4)
+      let copies = E2EViewFrames.frames("buttonEditor.remove.sidebar.lazySearch", in: w)
+      if copies.count != 1 { throw E2EFailure(description: "the sidebar's row is customizable \(copies.count) times: \(copies)") }
+      YourButtonsLayout.expectSame(floatingRest, in: w, ctx, "the floating panel's row and the bars")
+      await captureBoth("buttons-sidebar-floating-customize")
+      app.buttonEditing.done()
+      try await ctx.waitUntil("customizing ended", timeout: 3) { !app.buttonEditing.isEditing }
+
+      // The floating panel hidden again: it stays mounted off screen; only the row in sight (on the band) is customized,
+      // and a top-bar button dropped on it lands there.
+      app.layout.showLeftPanel = false
+      try await ctx.waitUntil("the panel hidden", timeout: 3) {
+        app.layout.leftPanelWidth == 0 && E2EViewFrames.frame("topbar.sidebarToggle", in: w).map { $0.minX > 0 } == true
+      }
+      await ctx.sleep(0.8)
+      env.run(.editButtons)
+      try await ctx.waitUntil("the band's row is editable", timeout: 3) { app.buttonEditing.isEditing && shown("buttonEditor.remove.sidebar.lazySearch") }
+      await ctx.sleep(0.3)
+      let hiddenCopies = E2EViewFrames.frames("buttonEditor.remove.sidebar.lazySearch", in: w)
+      if hiddenCopies.count != 1 { throw E2EFailure(description: "the sidebar's row is customizable \(hiddenCopies.count) times: \(hiddenCopies)") }
+      try await drag(.builtIn(.dewAgent), from: .topBar, before: .builtIn(.lazySearch), in: .sidebar, drawn: "topbar.lazySearch", "Dew Agent")
+      try await ctx.waitUntil("Dew Agent in the band's row, before Lazy Search", timeout: 3) {
+        let row = layout().sidebar
+        guard let a = row.firstIndex(of: .builtIn(.dewAgent)), let l = row.firstIndex(of: .builtIn(.lazySearch)) else { return false }
+        return a < l && !layout().topBar.contains(.builtIn(.dewAgent))
+      }
+    }
+
+    // A space dropped into the docked row after other drops sometimes wasn't drawn (about 1 in 5): the drop's
+    // change was made in `withAnimation`, whose flush of what the drag left pending drew some views that then never saw
+    // it. Ten rounds of the same drops, each drawn.
+    s.test("your buttons: a space dropped into the docked row after other drops is drawn, every time", timeout: 150,
+           requires: [.shellDriver, .fixtures]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = app.preferences.buttonLayout, savedScheme = app.preferences.colorScheme
+      let savedWidth = app.layout.leftPanelWidth, savedFloating = app.layout.leftPanelFloatingEnabled
+      defer {
+        app.buttonEditing.done()
+        app.preferences.buttonLayout = saved
+        app.preferences.colorScheme = savedScheme
+        app.updatePalette()
+        app.layout.leftPanelFloatingEnabled = savedFloating
+        app.layout.leftPanelWidth = savedWidth
+      }
+      app.preferences.buttonLayout = .standard
+      app.layout.leftPanelFloatingEnabled = false
+      app.layout.leftPanelWidth = 260
+      @MainActor func shown(_ id: String) -> Bool { E2EViewFrames.frame(id, in: w) != nil }
+      @MainActor func frame(_ id: String, _ what: String) async throws -> CGRect { try await ctx.visibleControl(id, in: w, what) }
+      let layout = { app.preferences.buttonLayout }
+      /// Where a button is as the drop sees it (`ButtonEditing`'s probes), in the window's points: SwiftUI's frame of one
+      /// that just moved can be a step behind.
+      @MainActor func dropFrame(_ item: ButtonLayout.Item, in place: ButtonLayout.Place, _ what: String) async throws -> CGRect {
+        // Held still for 0.15 s: a move just before slides the bar's buttons along (`.fastSnap`), and a point read mid-slide
+        // lands before the one next to it.
+        var found: CGRect?
+        try await ctx.waitUntil("\(what) laid out and still", timeout: 3) {
+          w.contentView?.layoutSubtreeIfNeeded()
+          let before = app.buttonEditing.itemFrames(place)[item]
+          await ctx.sleep(0.15)
+          found = app.buttonEditing.itemFrames(place)[item]
+          return found != nil && found == before
+        }
+        // From the content's top left there; the window's points (from its bottom left) for the input.
+        let top = try ctx.unwrap(found, what), height = try ctx.unwrap(w.contentView?.bounds.height, "content height")
+        return CGRect(x: top.minX, y: height - top.maxY, width: top.width, height: top.height)
+      }
+      /// A bar's button dragged (its own drag surface) to just inside another's left edge: it lands before that one. Both
+      /// points are on screen, and `drawn` (the target's control as SwiftUI draws it, the copy on screen) is where the drop
+      /// aims: a copy of a place off screen (the hidden floating panel's row) registering the frames would put the drop there.
+      @MainActor func drag(_ item: ButtonLayout.Item, from source: ButtonLayout.Place, before target: ButtonLayout.Item,
+                           in place: ButtonLayout.Place, drawn: String? = nil, _ what: String) async throws {
+        let from = try await dropFrame(item, in: source, what), to = try await dropFrame(target, in: place, "where \(what) goes")
+        let content = try ctx.unwrap(w.contentView?.bounds, "content bounds")
+        for (point, name) in [(CGPoint(x: from.midX, y: from.midY), what), (CGPoint(x: to.midX, y: to.midY), "where \(what) goes")]
+          where !content.contains(point) {
+          throw E2EFailure(description: "\(name) is off screen: \(point) outside \(content)")
+        }
+        if let drawn {
+          let seen = try ctx.unwrap(E2EViewFrames.frame(drawn, in: w), "\(drawn) on screen")
+          let gap = hypot(seen.midX - to.midX, seen.midY - to.midY)
+          if gap > 40 { throw E2EFailure(description: "the drop aims \(Int(gap)) pt from \(drawn) as drawn: \(to) vs \(seen)") }
+        }
+        let gesture = await E2EDragGesture.begin(at: NSPoint(x: from.midX + 4, y: from.midY + 4), in: w)
+        await gesture.move(to: NSPoint(x: to.minX + 3, y: to.midY), duration: 0.4)
+        await gesture.hover(0.2)
+        await gesture.release()
+      }
+      /// The panel's Space dragged (the window's mouse watch) to just inside a button's left edge.
+      @MainActor func dragSpace(before target: ButtonLayout.Item, in place: ButtonLayout.Place) async throws {
+        w.contentView?.layoutSubtreeIfNeeded()
+        let from = try await frame("buttonEditor.space", "the panel's Space"), to = try await dropFrame(target, in: place, "where the space goes")
+        await E2EInput.drag(from: NSPoint(x: from.midX, y: from.midY), to: NSPoint(x: to.minX + 3, y: to.midY), in: w)
+      }
+      /// The frames of these controls as drawn now (the ones shown).
+      @MainActor func drawn(_ ids: [String]) -> [String: CGRect] {
+        Dictionary(uniqueKeysWithValues: ids.compactMap { id in E2EViewFrames.frame(id, in: w).map { (id, $0) } })
+      }
+      /// A "…" list's window showing `id`, once it has opened all the way (a popover grows in), and that control's frame
+      /// in it.
+      @MainActor func openList(_ id: String) async throws -> (NSWindow, CGRect) {
+        let (list, _) = try await E2EWindowHelpers.frameInAnyWindow(ctx, id, timeout: 3)
+        try await ctx.waitUntil("the list opened", timeout: 3) {
+          let before = list.frame
+          await ctx.sleep(0.15)
+          return list.frame.width >= 250 && list.frame == before
+        }
+        await ctx.sleep(0.2)
+        return (list, try ctx.unwrap(E2EViewFrames.frame(id, in: list), id))
+      }
+      @MainActor func captureBoth(_ name: String) async {
+        for scheme in [ColorSchemeSetting.light, .dark] {
+          app.preferences.colorScheme = scheme
+          app.updatePalette()
+          await ctx.sleep(0.5)
+          ctx.capture(w, "\(name)-\(scheme.rawValue)")
+        }
+        app.preferences.colorScheme = savedScheme
+        app.updatePalette()
+      }
+
+      let ids = try await ctx.workspace(d, "Space loop", tree: [("a", [])], urls: [try ctx.fixture("/nav/a.html")])
+      let tabID = try ctx.unwrap(UUID(uuidString: ids["a"]), "tab id")
+      let tab = try ctx.unwrap(app.library.tab(withID: tabID), "tab")
+      try await ctx.clickRow(d, w, ids["a"])
+      try await ctx.waitUntil("the page loaded", timeout: 10) { tab.liveState.loadState == .loaded(nil) }
+
+      var misses = 0
+      for round in 0..<10 {
+        app.preferences.buttonLayout = .standard
+        await ctx.sleep(0.5)
+        env.run(.editButtons)
+        try await ctx.waitUntil("customizing", timeout: 3) { app.buttonEditing.isEditing && shown("buttonEditor.remove.sidebar.lazySearch") }
+        await ctx.sleep(0.3)
+        try await drag(.builtIn(.splitScreen), from: .topBar, before: .builtIn(.lazySearch), in: .sidebar, "the side page's button")
+        try await ctx.waitUntil("split in row", timeout: 3) { layout().sidebar.contains(.builtIn(.splitScreen)) }
+        try await dragSpace(before: .builtIn(.dewAgent), in: .topBar)
+        try await ctx.waitUntil("top space", timeout: 3) { layout().topBar.contains { $0.isSpace } }
+        try await dragSpace(before: .builtIn(.lazySearch), in: .sidebar)
+        try await ctx.waitUntil("row space in layout", timeout: 3) { layout().sidebar.contains { $0.isSpace } }
+        var drawnOK = false
+        for _ in 0..<30 {
+          await ctx.sleep(0.1)
+          if E2EViewFrames.ids(prefix: "buttonEditor.remove.sidebar.space", in: w).count == 1 { drawnOK = true; break }
+        }
+        ctx.log("round \(round): drawn \(drawnOK)")
+        if !drawnOK {
+          misses += 1
+          ctx.log("missed: layout \(layout().sidebar.map(\.id)), drawn \(E2EViewFrames.ids(prefix: "buttonEditor.remove.sidebar", in: w))")
+          ctx.capture(w, "space-not-drawn-\(round)")
+        }
+        app.buttonEditing.done()
+        try await ctx.waitUntil("done", timeout: 3) { !app.buttonEditing.isEditing }
+      }
+      ctx.expect(misses == 0, "every space drawn", "\(misses) of 10 missed")
+    }
+
     // A download starting adds Downloads to the cluster, which keeps its buttons (keyed by how many
     // showed, the cluster was torn down and rebuilt: the focus button's layer, Dew Agent, the side page's button). And at the
     // window's least width with a wide sidebar, the right-hand buttons stay in the window (the page's row is cut instead).
