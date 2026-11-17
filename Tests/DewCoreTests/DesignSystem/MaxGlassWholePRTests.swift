@@ -96,8 +96,12 @@ final class MaxGlassWholePRTests: XCTestCase {
       return try redSize(try XCTUnwrap(MaxGlassWallpaper.layOut(picture, canvas: canvas)))
     }
     // On a 1× screen its 200 px are 200 pt (100 px of canvas); on a 2× one 100 pt (50 px), whichever screen is main.
-    XCTAssertEqual(try laid(scale: 1), CGSize(width: 100, height: 50))
-    XCTAssertEqual(try laid(scale: 2), CGSize(width: 50, height: 25))
+    // Within a pixel: centred at a half pixel, an edge row is only half covered.
+    for (scale, expected) in [(CGFloat(1), CGSize(width: 100, height: 50)), (2, CGSize(width: 50, height: 25))] {
+      let size = try laid(scale: scale)
+      XCTAssertEqual(size.width, expected.width, accuracy: 1, "scale \(scale)")
+      XCTAssertEqual(size.height, expected.height, accuracy: 1, "scale \(scale)")
+    }
     // A canvas made for a screen takes that screen's scale, and the cache tells the two apart.
     let source = MaxGlassDesktop.Source.colour(red: 1, green: 0, blue: 0)
     for scale: CGFloat in [1, 2] {
