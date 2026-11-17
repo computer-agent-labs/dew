@@ -43,9 +43,10 @@ public enum DewEngineBootstrap {
   /// `userDataDirectory`, even when the start then failed its self-check and returned nil.
   @MainActor public private(set) static var engineInitialized = false
 
-  /// The Chromium major version this build's engine was built with (156), known before it starts.
+  /// The Chromium major version of the framework this app loads (156), read from the framework before the engine
+  /// starts; 0 when it can't be loaded.
   @MainActor public static var chromiumMajorVersion: Int { DewEngineCore.chromiumMajorVersion }
-  /// This build's whole Chromium version ("156.0.7680.12").
+  /// The framework's whole Chromium version ("156.0.8078.80"), "" when it can't be loaded.
   @MainActor public static var chromiumVersion: String { DewEngineCore.chromiumVersion }
 
   /// Initializes Chromium. Call from `main` after `DewApplication.shared` exists and before `NSApp.run()`.

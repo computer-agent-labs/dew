@@ -11,14 +11,20 @@ import Sparkle
 /// builds only) or Quit, and Dew quits without starting the engine. After a clean engine start the marker is written with
 /// this build's Chromium.
 ///
-/// Automated runs (an E2E suite, the engine harness, an `--e2e-output` run, speed runs) skip it: no check, no marker.
-/// Their data folders are their own and fresh, and an alert must never hold an unattended run. Dev copies
-/// (`scripts/dev-app.sh`) keep it: their folders are their own too, so only a copy one Dew upgraded refuses an older one.
+/// Only someone's own Dew (`EngineDataMarker.guardApplies`): dev copies and test runs (another bundle id, an E2E suite,
+/// the engine harness, an `--e2e-output` or speed run) neither check nor write. Their data folders are their own, an
+/// alert must never hold an unattended run, and an agent may open one folder with builds on different engines.
+/// `--engine-data-guard` turns it on in a dev copy, to try it by hand.
 @MainActor
 enum NewerEngineGuard {
+  /// The launch flag that turns the guard on in a dev copy or test run.
+  static let forceSwitch = "engine-data-guard"
+
   /// Whether this launch checks and writes the marker.
   static func applies(_ options: LaunchOptions) -> Bool {
-    !(options.e2eSuite != nil || options.engineHarness || options.e2eOutput != nil)
+    EngineDataMarker.guardApplies(devOrTest: options.isDevOrTestLaunch,
+                                  automated: options.e2eSuite != nil || options.engineHarness || options.e2eOutput != nil,
+                                  forced: options.passthroughSwitches[forceSwitch] != nil)
   }
 
   /// Before the engine starts: returns when it may start, otherwise tells the person and quits (never returns).
@@ -36,8 +42,9 @@ enum NewerEngineGuard {
   /// After CefInitialize succeeded (`DewEngineBootstrap.engineInitialized`): records this build's Chromium.
   static func recordStart(_ options: LaunchOptions) {
     guard applies(options), DewEngineBootstrap.engineInitialized else { return }
+    let version = DewEngineBootstrap.chromiumVersion
     let marker = EngineDataMarker(chromiumMajor: DewEngineBootstrap.chromiumMajorVersion,
-                                  chromiumVersion: DewEngineBootstrap.chromiumVersion,
+                                  chromiumVersion: version.isEmpty ? nil : version,
                                   appBuild: AppVersion.isPublished() ? AppVersion.build() : nil)
     do {
       try marker.write(in: options.resolvedUserDataDirectory)
