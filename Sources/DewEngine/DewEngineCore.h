@@ -343,6 +343,10 @@ NS_SWIFT_UI_ACTOR
 /// commit-point observer. Each histogram's `recentMaxMs` covers the time since the previous read (every read resets it),
 /// so it expects a single reader.
 - (NSDictionary<NSString*, id>*)pumpStats;
+/// Launch marks (DEW_LAUNCH_MARKS=1): pump turns since the process started (`pumpMs`, `pumpTurns`, `pumpMaxMs`) and the
+/// request contexts made (`contexts`, `contextsMs`, main-thread time of the CreateContext calls). Off, the ms and contexts
+/// stay 0. Main thread (the pump totals are main-thread state); resets nothing.
++ (NSDictionary<NSString*, id>*)launchStats;
 /// Freeze heartbeat: `longTurns` (pump turns that ran 2 s or more), `longestTurnMs`, `longPipeWrites` (browser-pipe writes
 /// that took 2 s or more), `reports` (freeze reports written to dew-engine.log), `lastReport` {number, turn, pipeWrite,
 /// at, log} once there is one, `watchdogTicks`. Any thread; resets nothing.

@@ -251,7 +251,7 @@ extension UISuites {
       await ctx.sleep(0.5)
       let row = try ctx.unwrap(app.workspaceRow, "workspace row controller")
       let original = try ctx.unwrap(app.currentWorkspace, "current")
-      let list = app.library.visibleWorkspacesInThisWindow
+      let list = app.library.steppableWorkspacesInThisWindow
       let index = try ctx.unwrap(list.firstIndex(of: original), "current index")
       let next = list[index + 1]
       let native = try ctx.unwrap(row.swipe.view, "native carousel")
@@ -348,7 +348,7 @@ extension UISuites {
 
       // Quick swipes, as a person swipes (2026-11-08): each new gesture starts while the last one is still settling
       // after the fingers lifted (AppKit's spring, before its completion). Each lands, so they keep going.
-      let list = app.library.visibleWorkspacesInThisWindow
+      let list = app.library.steppableWorkspacesInThisWindow
       let start = try ctx.unwrap(app.currentWorkspace.flatMap { list.firstIndex(of: $0) }, "current index")
       @MainActor func flick(_ i: Int, _ direction: CGFloat, settle: [CGFloat]) async throws {
         let token = try ctx.unwrap(row.debugBeginSwipe(), "swipe \(i)")
@@ -548,7 +548,7 @@ extension UISuites {
       let url = try ctx.fixture("/theme/none.html")
       var trees: [E2ETree] = []
       for k in 0..<4 { trees.append(try await ctx.workspace(d, "Chain \(k)", tree: [("chain page \(k)", [])], urls: [url])) }
-      let list = app.library.visibleWorkspacesInThisWindow
+      let list = app.library.steppableWorkspacesInThisWindow
       let spaces = try trees.map { tree in try ctx.unwrap(list.first { $0.id.uuidString == tree.ws }, "workspace \(tree.ws)") }
       let indices = spaces.compactMap { list.firstIndex(of: $0) }
       guard indices == Array(indices[0]..<(indices[0] + 4)) else { try ctx.skip("fixture workspaces aren't side by side") }
@@ -634,7 +634,7 @@ extension UISuites {
       try workspaceRowOn(ctx, app)
       _ = try await ctx.workspace(d, "Row swipe A", tree: [("a1", [])])
       _ = try await ctx.workspace(d, "Row swipe B", tree: [("b1", [])])
-      let list = app.library.visibleWorkspacesInThisWindow
+      let list = app.library.steppableWorkspacesInThisWindow
       try ctx.require(list.count >= 3, "three workspaces or more", "\(list.count)")
       let sidebar = try ctx.unwrap(E2EViewFrames.frame("sidebar", in: w), "the sidebar")
       // Over the page list, below the title and its row.
