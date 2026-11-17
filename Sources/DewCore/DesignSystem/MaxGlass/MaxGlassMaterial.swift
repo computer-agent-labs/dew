@@ -56,7 +56,7 @@ public enum MaxGlassMaterial: Sendable, Equatable {
 
 /// An AppKit view drawing a `MaxGlassMaterial`. `behindWindow` samples what's behind the window (WindowServer), else
 /// only Dew's own layers under it; fixed when it's made. With `--dew-glass=offall` it draws the fill and tone without a
-/// backdrop.
+/// backdrop. With Increase Contrast its fill is denser (`MaxGlassRecipe.contrastFill`), as the system's materials go.
 ///
 /// Unlike `MaxGlassView`, a `behindWindow` material doesn't follow its window turning opaque over the desktop picture
 /// (`MaxGlassView.matchWindowOpacity`): it keeps sampling behind the window. Dormant: the ones made
@@ -136,7 +136,8 @@ public final class MaxGlassMaterialView: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    fill.backgroundColor = recipe.fill
+    fill.backgroundColor = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+      ? MaxGlassRecipe.contrastFill(recipe.fill) : recipe.fill
     tone.backgroundColor = recipe.tone
     tone.compositingFilter = recipe.toneBlend
     let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
