@@ -4,8 +4,8 @@ import DewCore
 /// An assistive app that first asks after the sidebar was built (VoiceOver turned on later, Accessibility Inspector,
 /// the speed runner) found the column empty: no page rows, no New Page, until the sidebar was hidden and shown again.
 ///
-/// It only shows while this app hasn't been asked for its elements yet: run on its own (or first in a run), as the
-/// focused `ui/sidebar*` run does.
+/// It only shows while this app hasn't been asked for its elements yet: run it on its own (or first in a run). In a
+/// longer run, such as `ui/sidebar*`, an earlier test can ask first, and then it passes either way.
 extension UISuites {
   func addSidebarAccessibilityTests(_ s: E2ESuite) {
     s.test("sidebar: an assistive app asking late reads the column's pages", requires: [.shellDriver, .fixtures]) { ctx in
