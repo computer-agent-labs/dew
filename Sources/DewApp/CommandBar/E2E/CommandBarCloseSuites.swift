@@ -44,7 +44,7 @@ extension CommandTrackSuites {
         var commitEnd: TimeInterval?
         var rows = (n: 0, ms: 0.0), roots = (n: 0, ms: 0.0)
       }
-      struct Close { var old: Bool; var key: String; var commitEnd: Double; var rows: Int; var rowMs: Double; var roots: Int; var rootMs: Double; var frame: Double? }
+      struct Close { var old: Bool; var commitEnd: Double; var rows: Int; var rowMs: Double; var roots: Int; var rootMs: Double; var frame: Double? }
       var closes: [Close] = []
       var stills: [Bool: (open: E2ERegion, closed: E2ERegion)] = [:]
       @MainActor func region(_ name: String) throws -> E2ERegion {
@@ -72,7 +72,6 @@ extension CommandTrackSuites {
             try await ctx.waitUntil("\(arm): back on the first page", timeout: 5) { app.currentWorkspace === ws && ctx.isDisplayed(d, w, p0) }
             await ctx.sleep(0.6)
           }
-          let key = "Esc"
           await press(Self.keyEvents("t", modifiers: .command, in: w))
           try await ctx.waitUntil("\(arm): ⌘T's bar and its New Page", timeout: 3) {
             c.e2eIsCommandBarOpen && ws.primaryTab?.isFreshNewPage == true && ws.tabs.count == pages + 1
@@ -111,11 +110,11 @@ extension CommandTrackSuites {
           await press(Self.keyEvents(.escape, in: w))
           let closed = await ctx.poll(timeout: 3) { !c.e2eIsCommandBarOpen && ctx.isDisplayed(d, w, p0) && ws.tabs.count == pages }
           if !closed {
-            ctx.log("\(arm) \(key) #\(round): bar open \(c.e2eIsCommandBarOpen), page shown \(ctx.isDisplayed(d, w, p0)), pages \(ws.tabs.count) of \(pages), "
+            ctx.log("\(arm) Esc #\(round): bar open \(c.e2eIsCommandBarOpen), page shown \(ctx.isDisplayed(d, w, p0)), pages \(ws.tabs.count) of \(pages), "
               + "main page a New Page \(ws.primaryTab?.isFreshNewPage == true), first responder \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "none")")
             ctx.capture(w, "close-rows-\(arm)-\(round)-not-closed")
           }
-          try ctx.require(closed, "\(arm): \(key) closed the bar, the New Page gone, the page back")
+          try ctx.require(closed, "\(arm): Esc closed the bar, the New Page gone, the page back")
           await ctx.sleep(0.6)
           for o in observers { CFRunLoopObserverInvalidate(o) }
           let frames = sampler?.stop() ?? []
@@ -125,11 +124,11 @@ extension CommandTrackSuites {
           }
           let end = try ctx.unwrap(box.commitEnd, "\(arm): the commit that shows the closing")
           if round > 0 {
-            closes.append(Close(old: old, key: key, commitEnd: (end - t0) * 1000, rows: box.rows.n, rowMs: box.rows.ms,
+            closes.append(Close(old: old, commitEnd: (end - t0) * 1000, rows: box.rows.n, rowMs: box.rows.ms,
                                 roots: box.roots.n, rootMs: box.roots.ms, frame: first))
           }
-          ctx.log(String(format: "close %@ %@ #%d: commit end %.1f ms, rows %d / %.1f ms, roots %d / %.1f ms, first frame %@ (AX tree %d)",
-                         arm, key, round, (end - t0) * 1000, box.rows.n, box.rows.ms, box.roots.n, box.roots.ms,
+          ctx.log(String(format: "close %@ Esc #%d: commit end %.1f ms, rows %d / %.1f ms, roots %d / %.1f ms, first frame %@ (AX tree %d)",
+                         arm, round, (end - t0) * 1000, box.rows.n, box.rows.ms, box.roots.n, box.roots.ms,
                          first.map { String(format: "%.1f ms", $0) } ?? "-", axElements))
           if let openStill {
             let closedStill = try region("close-rows-\(arm)-closed")

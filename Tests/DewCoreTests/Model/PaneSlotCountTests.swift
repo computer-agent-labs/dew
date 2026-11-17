@@ -10,15 +10,18 @@ final class PaneSlotCountTests: XCTestCase {
   private var library: BrowserLibrary!
   private var ws: Workspace!
   private var other: Workspace!
+  private var shipped = false
 
   override func setUp() async throws {
+    shipped = BrowserTab.readsPaneSlotsEachTime
+    BrowserTab.readsPaneSlotsEachTime = false
     library = Fixture.library()
     ws = Fixture.workspace("W", in: library)
     other = Fixture.workspace("O", in: library)
   }
 
   override func tearDown() async throws {
-    BrowserTab.readsPaneSlotsEachTime = false
+    BrowserTab.readsPaneSlotsEachTime = shipped
   }
 
   private func assertSameAsWorkspace(_ tabs: [BrowserTab], file: StaticString = #filePath, line: UInt = #line) {
