@@ -127,11 +127,11 @@ run_app() {
     # One above what launch 1 wrote (the engine this build runs), so the test holds on any engine version.
     local newer=$(( $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["chromiumMajor"])' "$launch1" 2>/dev/null || echo 999) + 1 ))
     print -r -- "{\"chromiumMajor\": $newer}" > "$PROFILE/Engine.json"
-    # Run in front, the app is started with --no-activate and its alert must still be the front app.
-    local -a front=()
-    (( ${#BG_ARGS} )) || front=(--expect-front)
-    (( ${#front} )) && args+=(--no-activate)
-    open -n "${app_env[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
+    # Run in front, the app is started behind the front app (open -g) with --no-activate, so only the guard's own
+    # activation can bring its alert forward: the alert must be the front app.
+    local -a front=() front_open=()
+    (( ${#BG_ARGS} )) || { front=(--expect-front); front_open=(-g); args+=(--no-activate); }
+    open -n "${app_env[@]}" "${BG_OPEN[@]}" "${front_open[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
     python3 "$ROOT/Tests/E2E/tools/engine-guard-refusal.py" "$APP" "$PROFILE" "$out" --newer "$newer" --launch-1 "$launch1" "${front[@]}"
     return $?
   fi
