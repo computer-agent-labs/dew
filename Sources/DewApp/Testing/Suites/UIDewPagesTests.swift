@@ -362,7 +362,8 @@ extension UISuites {
       // or say memory is low; the browser's own are last, in their own test.
       let start = try ctx.fixture("/tab", ["n": "commands"])
       for address in ["chrome://kill", "chrome://crash", "chrome://hang", "chrome://shorthang", "chrome://crash/rust", "chrome://gpucrash",
-                      "chrome://memory-pressure-moderate", "CHROME://KILL/?x=1", "about:crash", "view-source:chrome://kill"] {
+                      "chrome://memory-pressure-moderate", "CHROME://KILL/?x=1", "about:crash", "view-source:chrome://kill",
+                      "about://kill", "about:/crash", "view-source:about://kill"] {
         app.runtime.navigate(tab, to: start)
         try await ctx.waitUntil("the web page before \(address)", timeout: 8) { b.state.url == start && !b.state.isLoading && b.state.lastError == nil }
         let url = try typed(address)
@@ -438,6 +439,7 @@ extension UISuites {
         blank.browser.state.url?.absoluteString == "about:blank" && blank.browser.state.lastError == nil && !blank.browser.state.isLoading
       }
       ctx.expect(blank.tab.liveState.loadState.error == nil, "tabs.create({}): no card")
+      ctx.expect(!app.runtime.canGoBack(blank.tab), "tabs.create({}): Back is off (Chrome's New Tab page never opened)")
       await d.e2eSelectTab(id: blank.tab.id.uuidString)
       await ctx.sleep(0.8)
       ctx.capture(w, "extension blank tab")
@@ -448,6 +450,17 @@ extension UISuites {
       let known = JSONValue.parse(asked.string ?? "")
       ctx.expect(known["tabId"].int == tabID && known["url"].string == "about:blank",
                  "tabs.get(\(tabID)): the extension's tab is that page, at about:blank", "\(known)")
+
+      // tabs.update of that tab to DevTools' front end: Chromium 156 refuses it to every extension, the debugger
+      // permission or not (`OnBeforeBrowse` would give it Dew's card if one ever got through); the tab stays blank.
+      let devtools = "devtools://devtools/bundled/devtools_app.html"
+      _ = try await ctx.js(b, "document.documentElement.removeAttribute('data-dewprobe-updatetab'), " +
+                              "(window.postMessage({type: 'dewprobe-request', what: 'update-tab', tabId: \(tabID), url: \(ctx.jsString(devtools))}, '*'), true)")
+      let updated = JSONValue.parse(try await ctx.waitForJS(b, "document.documentElement.getAttribute('data-dewprobe-updatetab')", timeout: 10).string ?? "")
+      ctx.expect(updated["error"].string?.contains("devtools://") == true, "tabs.update '\(devtools)': Chromium refuses it", "\(updated)")
+      await ctx.sleep(0.5)
+      ctx.expect(blank.browser.state.url?.absoluteString == "about:blank" && blank.browser.state.lastError == nil,
+                 "tabs.update '\(devtools)': the tab stays blank", "\(blank.browser.state.url?.absoluteString ?? "nil")")
     }
 
     // Print preview is Chromium's chrome://print in its own sheet, with its preview in a chrome-untrusted://print frame:
@@ -577,7 +590,8 @@ extension UISuites {
       let before = Set(app.library.workspaces.flatMap(\.tabs).map(\.id))
       ctx.onCleanup { for t in app.library.workspaces.flatMap(\.tabs) where !before.contains(t.id) { app.actions.removeTab(t, canUndo: false) } }
       let start = try ctx.fixture("/tab", ["n": "browser-commands"])
-      for address in ["chrome://quit", "chrome://inducebrowsercrashforrealz", "chrome://crash/browser/use-after-free"] {
+      for address in ["chrome://quit", "chrome://inducebrowsercrashforrealz", "chrome://crash/browser/use-after-free",
+                      "about://inducebrowsercrashforrealz"] {
         let url = try ctx.unwrap(URL(string: address), address)
         ctx.log("about to load \(address)")
         app.runtime.navigate(tab, to: start)

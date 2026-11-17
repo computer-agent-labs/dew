@@ -622,18 +622,23 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
   }
   const bool main = frame->IsMain();
   const bool post = request->GetMethod().ToString() == "POST";
-  // A Chromium page reached some other way than Dew's own load (an extension's tabs.update, a tab Chrome made): what
-  // opens a stand-in opens that instead, and a tab Chrome made on a New Tab page opens about:blank (`DewBlockedPages.h`).
-  // chrome:// only: devtools:// is DevTools' own front end here, and nothing but Dew reaches chrome-untrusted://.
-  if (main && [url.scheme.lowercaseString isEqualToString:@"chrome"]) {
-    NSURL* replacement = BlockedPageStandIn(url) ? url : nil;
-    if (!replacement && [b isChromeMadeFirstPage] && IsEngineNewTabPage(url)) {
-      replacement = [NSURL URLWithString:@"about:blank"];
-    }
-    if (replacement) {
+  // A Chromium page or DevTools' front end reached some other way than Dew's own load (an extension's tabs.update, a
+  // tab Chrome made): what opens a stand-in opens that instead, and a tab Chrome made on a New Tab page opens
+  // about:blank (`DewBlockedPages.h`). Dew's own DevTools never comes here (its client resolves no page), and nothing but
+  // Dew reaches chrome-untrusted://.
+  NSString* lowerScheme = url.scheme.lowercaseString;
+  if (main && ([lowerScheme isEqualToString:@"chrome"] || [lowerScheme isEqualToString:@"devtools"])) {
+    const bool standIn = BlockedPageStandIn(url) != nil;
+    const bool newTab = !standIn && [b isChromeMadeFirstPage] && IsEngineNewTabPage(url);
+    if (standIn || newTab) {
       dispatch_async(dispatch_get_main_queue(), ^{
-        if (!b.isClosed) {
-          [b loadURL:replacement];
+        if (b.isClosed) {
+          return;
+        }
+        if (newTab) {
+          [b openBlankForChromeNewTabPage];
+        } else {
+          [b loadURL:url];
         }
       });
       return true;

@@ -427,6 +427,10 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)replaceChromeMadePage;
 /// A tab Chrome made whose first page isn't decided yet (its first navigation, or before the app gets it).
 - (BOOL)isChromeMadeFirstPage;
+/// A tab Chrome made on a New Tab page opens about:blank in its place (`replaceChromeMadePage`, or its first navigation).
+- (void)openBlankForChromeNewTabPage;
+/// It did: Chrome made it on a New Tab page (a Web Store install's anchor tab is dropped by that, whatever it shows now).
+- (BOOL)openedForChromeNewTabPage;
 /// Turns the Chrome window that holds this browser into a ghost as soon as Chrome shows it (polling fallback).
 - (void)beginForeignWindowAdoption;
 /// Runs `block` once this browser's Chrome window is known, or Chrome never made one (≤ 5 s); not if it closes first.

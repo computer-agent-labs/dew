@@ -1873,8 +1873,9 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
         if (!s2 || browser.isClosed) {
           return;
         }
+        // A New Tab page opens about:blank as soon as it starts (`openedForChromeNewTabPage`): dropped all the same.
         if (url.length == 0 || [url hasPrefix:@"chrome://new-tab-page"] || [url hasPrefix:@"chrome://newtab"] ||
-            [url hasPrefix:@"chrome-search://"]) {
+            [url hasPrefix:@"chrome-search://"] || browser.openedForChromeNewTabPage) {
           dew::Log("closing Chrome's post-install tab (%s)", logged.c_str());
           [browser close:YES];
           return;

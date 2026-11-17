@@ -1231,6 +1231,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   // Freed in place (patch 0009, -discard) and not loading again yet: no document, the history kept.
   BOOL _discarded;
   BOOL _chromeMadeFirstPage;  // a tab Chrome made, before its first page is decided (`isChromeMadeFirstPage`)
+  BOOL _openedForChromeNewTabPage;  // a tab Chrome made on a New Tab page, about:blank since (`openedForChromeNewTabPage`)
   int _popupsInPageHold;  // patch 0011's hold while popups are drawn in the page, 0 when none
   // Freed in place and no document committed since (its reload commits at the next main-frame load start, or fails):
   // what's on screen is the empty document content left there, so nothing is measured or taken from it.
@@ -1674,7 +1675,6 @@ static NSURL* WithStandIn(NSURL* url) {
 
 - (void)replaceChromeMadePage {
   CefRefPtr<CefBrowser> b = _cefBrowser;
-  _chromeMadeFirstPage = NO;
   if (!b) {
     return;
   }
@@ -1685,12 +1685,25 @@ static NSURL* WithStandIn(NSURL* url) {
   if (!url && b->GetMainFrame()) {
     url = ToURL(b->GetMainFrame()->GetURL());
   }
+  if (!url.absoluteString.length) {
+    return;  // no first page yet: its first navigation decides (`OnBeforeBrowse`)
+  }
+  _chromeMadeFirstPage = NO;
   if (IsEngineNewTabPage(url)) {
-    Log("Chrome-made tab %ld on a New Tab page: opens about:blank", (long)self.handleIdentifier);
-    [self loadURL:[NSURL URLWithString:@"about:blank"]];
+    [self openBlankForChromeNewTabPage];
   } else if (BlockedPageStandIn(url)) {
     [self loadURL:url];
   }
+}
+
+- (void)openBlankForChromeNewTabPage {
+  Log("Chrome-made tab %ld on a New Tab page: opens about:blank", (long)self.handleIdentifier);
+  _openedForChromeNewTabPage = YES;
+  [self loadURL:[NSURL URLWithString:@"about:blank"]];
+}
+
+- (BOOL)openedForChromeNewTabPage {
+  return _openedForChromeNewTabPage;
 }
 
 - (BOOL)hasForeignWindow {
@@ -5810,7 +5823,9 @@ static const NSTimeInterval kUnresponsiveDelay = 15;  // Chromium's hang delay (
   if (!_url) {
     return;
   }
-  NSURL* src = [NSURL URLWithString:[@"view-source:" stringByAppendingString:_url.absoluteString]];
+  // The address the page shows (a stand-in's is the address it stands in for, `DewBlockedPageShownURL`), so the new
+  // tab opens its stand-in in turn rather than the stand-in's own source.
+  NSURL* src = [NSURL URLWithString:[@"view-source:" stringByAppendingString:self.url.absoluteString]];
   [self onOpenURLFromTab:src disposition:DewDispositionNewForegroundTab userGesture:YES];
 }
 

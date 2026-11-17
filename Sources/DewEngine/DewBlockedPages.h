@@ -86,8 +86,30 @@ static inline NSSet<NSString*>* DewEngineCommandHosts(void) {
 
 static NSString* const DewBlockedPageStandInHost = @"dew-blocked";
 
+/// The host Chromium reads in what follows a standard scheme's colon (`//kill/x`, `/kill`, `kill`, `\\kill`): the
+/// slashes before it skipped, up to the next slash, unescaped, lowercase. Chromium reads `about:<rest>` as
+/// `chrome:<rest>` (its URL fixup), so `about://kill` and `about:/quit` are `chrome://kill` and `chrome://quit`.
+static inline NSString* DewBlockedPageHostAfterColon(NSString* rest) {
+  static NSCharacterSet* slashes;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    slashes = [NSCharacterSet characterSetWithCharactersInString:@"/\\"];
+  });
+  NSUInteger start = 0;
+  while (start < rest.length && [slashes characterIsMember:[rest characterAtIndex:start]]) {
+    start++;
+  }
+  NSString* host = [rest substringFromIndex:start];
+  NSRange end = [host rangeOfCharacterFromSet:slashes];
+  if (end.location != NSNotFound) {
+    host = [host substringToIndex:end.location];
+  }
+  return (host.stringByRemovingPercentEncoding ?: host).lowercaseString;
+}
+
 /// Whether an address read as `scheme://host/path` (canonical: lowercase scheme and host, as Chromium reads it) opens
-/// the stand-in rather than itself. `about:<command>` is Chromium's `chrome://<command>`.
+/// the stand-in rather than itself. `about:<command>` is Chromium's `chrome://<command>`, slashes or not (an about:
+/// address has no host of its own: what follows its colon is its path).
 static inline BOOL DewBlockedPageNeedsStandIn(NSString* scheme, NSString* host, NSString* path) {
   if ([scheme isEqualToString:@"chrome-untrusted"] || [scheme isEqualToString:@"devtools"]) {
     return YES;
@@ -96,10 +118,34 @@ static inline BOOL DewBlockedPageNeedsStandIn(NSString* scheme, NSString* host, 
     return [host isEqualToString:@"print"] || [DewEngineCommandHosts() containsObject:host];
   }
   if ([scheme isEqualToString:@"about"]) {
-    NSString* page = [path.lowercaseString componentsSeparatedByString:@"/"].firstObject ?: @"";
-    return [DewEngineCommandHosts() containsObject:page];
+    NSString* rest = host.length ? [NSString stringWithFormat:@"//%@%@", host, path] : path;
+    return [DewEngineCommandHosts() containsObject:DewBlockedPageHostAfterColon(rest)];
   }
   return NO;
+}
+
+/// `DewBlockedPageNeedsStandIn` for an address as text, without CEF: view-source: off, the scheme before the first
+/// colon, the host after it as Chromium reads a standard address (its query and fragment off). The engine decides with
+/// Chromium's own parse (`dew::BlockedPageStandIn`); this one decides which stand-ins report their address back.
+static inline BOOL DewBlockedAddressNeedsStandIn(NSString* address) {
+  NSString* a = [address stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  while ([a.lowercaseString hasPrefix:@"view-source:"]) {
+    a = [a substringFromIndex:12];
+  }
+  NSRange colon = [a rangeOfString:@":"];
+  if (colon.location == NSNotFound || colon.location == 0) {
+    return NO;
+  }
+  NSString* scheme = [a substringToIndex:colon.location].lowercaseString;
+  NSString* rest = [a substringFromIndex:NSMaxRange(colon)];
+  NSRange end = [rest rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"?#"]];
+  if (end.location != NSNotFound) {
+    rest = [rest substringToIndex:end.location];
+  }
+  if ([scheme isEqualToString:@"about"]) {
+    return DewBlockedPageNeedsStandIn(scheme, @"", rest);
+  }
+  return DewBlockedPageNeedsStandIn(scheme, DewBlockedPageHostAfterColon(rest), @"/");
 }
 
 /// A New Tab page (Chrome's blank tab): a tab Chrome makes on one (an extension's `tabs.create({})`) opens about:blank.
@@ -121,7 +167,9 @@ static inline NSString* DewBlockedPageStandInAddress(NSString* address) {
   return [NSString stringWithFormat:@"chrome://%@/?%@", DewBlockedPageStandInHost, encoded];
 }
 
-/// What a browser reports for `url`: the address a stand-in stands in for, or `url` as it is.
+/// What a browser reports for `url`: the address a stand-in stands in for, or `url` as it is. Only an address that
+/// opens the stand-in itself: anyone can type or open `chrome://dew-blocked/?https%3A%2F%2F…`, and that stays what it
+/// is rather than a website the page never loaded (which a restore, sync or Dew's navigation policy would act on).
 static inline NSURL* _Nullable DewBlockedPageShownURL(NSURL* _Nullable url) {
   if (!url || ![url.scheme.lowercaseString isEqualToString:@"chrome"] ||
       ![url.host.lowercaseString isEqualToString:DewBlockedPageStandInHost]) {
@@ -129,7 +177,7 @@ static inline NSURL* _Nullable DewBlockedPageShownURL(NSURL* _Nullable url) {
   }
   NSURLComponents* parts = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
   NSString* address = parts.percentEncodedQuery.stringByRemovingPercentEncoding;
-  NSURL* shown = address.length ? [NSURL URLWithString:address] : nil;
+  NSURL* shown = address.length && DewBlockedAddressNeedsStandIn(address) ? [NSURL URLWithString:address] : nil;
   return shown ?: url;
 }
 

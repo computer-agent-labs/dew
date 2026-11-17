@@ -179,6 +179,12 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
       .then(function (t) { sendResponse({tabId: t.id}); }, function (e) { sendResponse({error: e.message}); });
     return true;
   }
+  if (msg.type === 'update-tab' && typeof msg.tabId === 'number' && typeof msg.url === 'string') {
+    // chrome.tabs.update of one of its tabs to an address (dew pages E2E: DevTools' front end, which Chromium refuses).
+    chrome.tabs.update(msg.tabId, {url: msg.url}).then(function (t) { sendResponse({tabId: t.id}); },
+                                                      function (e) { sendResponse({error: e.message}); });
+    return true;
+  }
   if (msg.type === 'tab-url' && typeof msg.tabId === 'number') {
     // The address Chrome has for one of its tabs (dew pages E2E: the tab an extension made keeps its id).
     chrome.tabs.get(msg.tabId).then(function (t) { sendResponse({tabId: t.id, url: t.url, pendingUrl: t.pendingUrl || null}); },
