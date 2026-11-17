@@ -36,6 +36,12 @@ final class WorkspaceRowView: NSView {
   /// read through; the frame's picture under it hides them and reads as the frame, one sheet of glass. Where the window
   /// has no picture (live glass), the moving material is the frame colour, opaque, and the still background live glass.
   private let frameUnderlay = MaxGlassFrameUnderlay()
+  /// The material's emboss shadow, outside its shape only (as `EmbossedEdges` clips the still background's): drawn by the
+  /// material itself it lay under the translucent fill too, darkening the moving row against the still one (
+  /// dark: (20,30,45) mid-pour against (22,38,61) at rest).
+  private let materialShadow = CAShapeLayer()
+  private let materialShadowMask = CAShapeLayer()
+  private static let shadowRoom: CGFloat = 20
   #endif
   /// The underlay's layer (nil without our glass): with Reduce Motion it fades with the tint, so neither shows the
   /// bare picture before the other (opening) or after it (closing).
@@ -90,6 +96,13 @@ final class WorkspaceRowView: NSView {
     addSubview(restBackground)
     material.opacity = 0
     materialHost.layer?.addSublayer(material)
+    #if DEW_MAX_GLASS
+    // A sublayer: it takes the material's opacity and its mask (the drop's circle) as the material's own shadow did. No
+    // fill: the shadow is drawn from its shadowPath alone.
+    materialShadow.fillColor = nil
+    materialShadow.mask = materialShadowMask
+    material.addSublayer(materialShadow)
+    #endif
     shelf.wantsLayer = true
     shelf.layer?.mask = maskLayer
     shelf.layer?.opacity = 0
@@ -169,10 +182,15 @@ final class WorkspaceRowView: NSView {
       material.fillColor = colors.glassOpacity.flatMap { solid.copy(alpha: CGFloat($0)) } ?? solid
       #endif
       // `EmbossedEdges`'s shadow, exactly: black 11.5 % (45 % dark), 1.5 pt blur, 0.75 pt right and 1.25 pt down.
-      material.shadowColor = NSColor.black.cgColor
-      material.shadowOpacity = colors.dark ? 0.45 : 0.115
-      material.shadowRadius = 1.5
-      material.shadowOffset = CGSize(width: 0.75, height: 1.25 * (isFlippedLayerGeometry ? 1 : -1))
+      #if DEW_MAX_GLASS
+      let shadowed: CALayer = materialShadow
+      #else
+      let shadowed: CALayer = material
+      #endif
+      shadowed.shadowColor = NSColor.black.cgColor
+      shadowed.shadowOpacity = colors.dark ? 0.45 : 0.115
+      shadowed.shadowRadius = 1.5
+      shadowed.shadowOffset = CGSize(width: 0.75, height: 1.25 * (isFlippedLayerGeometry ? 1 : -1))
     }
     if let env = restEnvironment {
       #if DEW_MAX_GLASS
@@ -242,6 +260,13 @@ final class WorkspaceRowView: NSView {
     regularHost?.frame = CGRect(x: 0, y: 0, width: width, height: max(plan.contentHeight, scroll.frame.height))
     materialHost.frame = b
     material.frame = b
+    #if DEW_MAX_GLASS
+    materialShadow.frame = material.bounds
+    // A mask shows nothing past its own bounds: room for the shadow beyond the row's (blur and offset reach ~4 pt), in
+    // the material's coordinates.
+    materialShadowMask.frame = materialShadow.bounds.insetBy(dx: -Self.shadowRoom, dy: -Self.shadowRoom)
+    materialShadowMask.bounds.origin = CGPoint(x: -Self.shadowRoom, y: -Self.shadowRoom)
+    #endif
     maskLayer.frame = b
     #if DEW_MAX_GLASS
     frameUnderlay.frame = b
@@ -645,7 +670,7 @@ final class WorkspaceRowView: NSView {
       showResting()
     } else if ended {
       material.path = nil
-      material.shadowPath = nil
+      setShadowPath(nil)
       #if DEW_MAX_GLASS
       frameUnderlay.setShape(nil)
       #endif
@@ -659,6 +684,17 @@ final class WorkspaceRowView: NSView {
       // them.
       restBackground.layer?.opacity = frame.lightAlpha > 0 ? 1 : 0
       material.opacity = Float(1 - frame.lightAlpha)
+      #if DEW_MAX_GLASS
+      // Over the frame's picture nothing can show through, so the still background fades in over the moving one with
+      // its light, and the moving one fades under it just so the two together stay the still tint: still at `l` over
+      // moving at `(1 − l) / (1 − l·a)` (a = the glass's fill) is the still look alone at every `l`. Stacked, the still
+      // glass's fill went over the moving one's: lighter in light by up to 16/255 at 0.70 s (a test Mac).
+      if frameUnderlay.isShowing, let a = colors.glassOpacity, frame.lightAlpha > 0 {
+        let l = Float(frame.lightAlpha)
+        restBackground.layer?.opacity = l
+        material.opacity = (1 - l) / max(0.001, 1 - l * Float(a))
+      }
+      #endif
     }
     CATransaction.commit()
     if ended {
@@ -703,6 +739,7 @@ final class WorkspaceRowView: NSView {
     }
     material.path = nil
     #if DEW_MAX_GLASS
+    setShadowPath(nil)
     frameUnderlay.setShape(nil)
     #endif
     CATransaction.commit()
@@ -738,11 +775,22 @@ final class WorkspaceRowView: NSView {
   /// The row's one shape: its material and its shadow, and (`mask`) the tiles' mask.
   private func setShape(_ path: CGPath, mask: Bool) {
     material.path = path
-    material.shadowPath = path
+    setShadowPath(path)
     #if DEW_MAX_GLASS
     frameUnderlay.setShape(path)
     #endif
     if mask { maskLayer.path = path }
+  }
+
+  /// The material's shadow follows its shape: on the material itself, or (our glass) on its outside-only layer.
+  private func setShadowPath(_ path: CGPath?) {
+    #if DEW_MAX_GLASS
+    materialShadow.shadowPath = path
+    // Outside the shape as the material fills it (the drop and its neck overlap on purpose).
+    materialShadowMask.path = path.map { WorkspaceDripGeometry.outside(of: $0, in: bounds) }
+    #else
+    material.shadowPath = path
+    #endif
   }
 
   /// `layer.keyPath` to `value`, from where it is on screen now (so a reversal never jumps).
@@ -781,6 +829,7 @@ private struct WorkspaceRowRestBackground: View {
           // frame, and the page rows under the row hidden. Where the frame shows no picture (live glass, a see-through
           // window, the picture view hidden), live: glass on glass.
           .environment(\.maxGlassOverDesktop, overFramePicture)
+          .maxGlassContactRim(shape)
           #endif
       } else {
         shape.fill(fill)

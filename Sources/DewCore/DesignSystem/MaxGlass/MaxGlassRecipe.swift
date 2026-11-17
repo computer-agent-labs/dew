@@ -337,6 +337,12 @@ enum MaxGlassRim {
   /// The line's colour: black in light glass, white in dark.
   static func colour(dark: Bool) -> (white: CGFloat, alpha: CGFloat) { dark ? (1, darkAlpha) : (0, lightAlpha) }
 
+  /// The contact line just outside a glass that sits on the frame (the open workspace row, the title's circle, the
+  /// embossed cards): Apple's glass in today's app draws a dark device pixel all round such a glass, which is what
+  /// lifts it off the frame on its left side too. Measured on a test Mac / -5 against today's app (the E2E
+  /// `glass legibility, shadow`): black at this opacity over the frame.
+  static func contactAlpha(dark: Bool) -> CGFloat { dark ? 0.6 : 0.45 }
+
   /// Drawn on our own glass only: Apple's (`system`, or ⌃⌥⌘G's `apple`) has its own, and the off arms have no glass.
   static func drawn(mode: MaxGlass.Mode, backdrop: MaxGlass.Backdrop) -> Bool { mode == .own && backdrop != .apple }
 }
