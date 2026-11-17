@@ -367,7 +367,7 @@ struct SidebarBottomWorkspaceButton: View {
 
   var body: some View {
     Button {
-      app.actions.goToWorkspace(workspace)
+      app.pickWorkspace(workspace)
     } label: {
       // The row's own tile, at the row's size (it matches the workspaces' icons), centred in the
       // corner buttons' cell so the bar keeps one line.
@@ -457,7 +457,7 @@ struct WorkspaceTileButton: View {
     let drag = app.sidebar.workspaceDrag
     let isDropTarget = workspace.liveState.isTabDropTarget
     Button {
-      app.actions.goToWorkspace(workspace)
+      app.pickWorkspace(workspace)
     } label: {
       WorkspaceTileView(workspace: workspace,
                         isSelected: workspace === app.currentWorkspace,
@@ -475,6 +475,9 @@ struct WorkspaceTileButton: View {
     .buttonStyle(BouncyButtonStyle.workspace)
     // Only an icon on the tile: VoiceOver reads the workspace's name.
     .accessibilityLabel(workspace.displayTitle)
+    // On the button, the element a client outside the app finds and clicks: inside its label (the tile's drawing, also
+    // the ⌘ switcher's and the drag preview's) a Button's one element took it, if at all, and the switcher's copy too.
+    .accessibilityIdentifier("workspaceTile.\(workspace.id.uuidString)")
     // The pointing hand on every tile: a click on the current one still acts (closes the right panel without a side
     // page, clears the badge).
     .dewPointerStyle(.link)
