@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import DewEngine
 import SwiftUI
 
 /// Preferences: the Preferences modal's rows change what they say. Clicks
@@ -140,6 +141,46 @@ extension UISuites {
       try await ctx.waitUntil("Later returns to Settings › Websites", timeout: 2) {
         if case .accountPreferences(.websiteSettings(.settings)) = env.modals.modal { return true }
         return false
+      }
+    }
+
+    // Settings › Advanced "High refresh rate" (`HighRefreshRate`): a menu of Off, Always and When plugged in, When plugged
+    // in on a Mac that never chose (2026-11-17). A pick switches open pages at once on an engine with Chromium patch
+    // 0027 and asks for a restart without it, as the switch did.
+    s.test("settings: High refresh rate offers Off, Always and When plugged in, When plugged in by default", requires: shell) { ctx in
+      let (_, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let saved = app.preferences.highRefreshRate
+      defer {
+        env.modals.dismiss()
+        app.setHighRefreshRate(saved)
+      }
+      ctx.expectEqual(saved, .pluggedIn, "a Mac that never chose: When plugged in")
+      ctx.expectEqual(HighRefreshRateWatch.shared?.mode, .pluggedIn, "…and the launch went by it")
+      env.modals.present(.accountPreferences(.advanced))
+      let row = try await ctx.visibleControl("settings.high-refresh-rate", in: w, "High refresh rate", scrollingIn: "preferences.advanced.list")
+      ctx.capture(w, "preferences-high-refresh-rate")
+      // The menu as a click on it lists it (`dew ui click`), read from the row's control without opening it.
+      var listed: [DewMenuEntry]?
+      for x in stride(from: row.maxX - 4, to: row.midX, by: -8) where listed == nil {
+        listed = DewBackgroundMenus.items(at: NSPoint(x: x, y: row.midY), in: w)
+      }
+      let menu = try ctx.unwrap(listed, "the High refresh rate menu in its row")
+      ctx.expectEqual(menu.map(\.title), ["Off", "Always", "When plugged in"], "its choices")
+      ctx.expectEqual(menu.map(\.checked), [false, false, true], "When plugged in is the one chosen")
+      try ctx.unwrap(menu.first { $0.title == "Always" }, "Always").pick()
+      try await ctx.waitUntil("Always chosen", timeout: 2) { app.preferences.highRefreshRate == .on }
+      ctx.expect(!app.preferences.prefer60FPS, "the switch's key says Always too (what older builds read)")
+      if DewEngineBootstrap.mainFrameRateIsLive {
+        await ctx.sleep(0.5)
+        if case .accountPreferences(.advanced) = env.modals.modal {} else { ctx.expect(false, "patch 0027: no restart alert") }
+      } else {
+        try await ctx.waitUntil("no patch 0027: \"Preferences changed\" shows", timeout: 2) {
+          if case .modalAlert(let content, _) = env.modals.modal { return content.title == "Preferences changed" }
+          return false
+        }
+        ctx.capture(w, "preferences-high-refresh-rate-restart")
       }
     }
 
