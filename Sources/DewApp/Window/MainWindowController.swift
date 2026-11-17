@@ -659,13 +659,14 @@ extension NSWindow {
 final class RootHostingView<Content: View>: NSHostingView<Content> {
 
   override func layout() {
-    LaunchMarks.mark("root.firstLayoutStart")
+    let launchFirst = LaunchMarks.isOn && !LaunchMarks.rootDone
+    if launchFirst { LaunchMarks.mark("root.firstLayoutStart") }
     let t0 = CACurrentMediaTime()
     super.layout()
     SidebarCellCounters.rootLayouts += 1
     SidebarCellCounters.rootLayoutMs += (CACurrentMediaTime() - t0) * 1000
     SwitchCost.add("layout.root", ms: (CACurrentMediaTime() - t0) * 1000)
-    LaunchMarks.rootLaidOut()
+    if launchFirst { LaunchMarks.rootLaidOut() }
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
     (window as? MainWindow)?.noteShellLayout()
   }

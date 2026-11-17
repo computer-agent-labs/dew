@@ -133,7 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                       background: AppActivation.suppressedAtLaunch,
                                                       arguments: ProcessInfo.processInfo.arguments)
       let playsGlassIntro = firstLaunch && !introHeldBack && app.onboarding != nil && !app.requiresSignIn && !introStore.hasPlayed && GlassIntro.canPlay
-      LaunchMarks.stepTotals("atControllerStart")
+      if firstLaunch { LaunchMarks.stepTotals("atControllerStart") }   // not again at an account switch
       LaunchMarks.mark("window.controllerStart")
       let controller = MainWindowController(app: app)
       LaunchMarks.mark("window.controllerMade")
