@@ -286,6 +286,71 @@ final class DewToolTipLayoutTests: XCTestCase {
     XCTAssertEqual(timing.delay(for: .hint, reduceHints: false, now: 100.1), 0.3)
   }
 
+  // MARK: The pointer off the control before its exit came
+
+  func testThePointerOffItsControlIsALeaveAndCoveredIsADismissal() {
+    let control = CGRect(x: 100, y: 100, width: 28, height: 28)
+    func found(_ onControl: Bool, _ pointer: CGPoint, control: CGRect? = control) -> DewToolTipPointer {
+      DewToolTipPointer.found(onControl: onControl, control: control, pointer: pointer, slack: 8)
+    }
+    XCTAssertEqual(found(true, CGPoint(x: 110, y: 110)), .onControl)
+    // On the next button already (a quick move, a test's warp), the exit still to come.
+    XCTAssertEqual(found(false, CGPoint(x: 150, y: 110)), .left)
+    XCTAssertEqual(found(false, CGPoint(x: 110, y: 90)), .left)
+    // Where the control is, within the hover's slack, but not seen there: something over it.
+    XCTAssertEqual(found(false, CGPoint(x: 110, y: 110)), .lost)
+    XCTAssertEqual(found(false, CGPoint(x: 134, y: 110)), .lost)
+    // Hidden, or its window gone.
+    XCTAssertEqual(found(false, CGPoint(x: 150, y: 110), control: nil), .lost)
+  }
+
+  @MainActor
+  func testALeaveBeforeTheExitStillShowsTheNextHintAtOnce() {
+    let center = DewToolTipCenter.shared
+    let saved = center.timing
+    defer { center.timing = saved }
+    center.timing = DewToolTipTiming()
+    let session = DewToolTipSession()
+    session.presented = true
+    defer { session.presented = false }
+    center.pointerChecked(.left, session)
+    let now = ProcessInfo.processInfo.systemUptime
+    XCTAssertEqual(center.timing.delay(for: .hint, reduceHints: false, now: now), 0)
+    // The control covered, hidden or gone: the next one waits.
+    center.pointerChecked(.lost, session)
+    XCTAssertNil(center.timing.lastHidAt)
+    XCTAssertEqual(center.timing.delay(for: .hint, reduceHints: false, now: now), 0.3)
+  }
+
+  @MainActor
+  func testAControlPassedOverOnTheWayLeavesTheTimingAsItWas() {
+    // Its tooltip wasn't up yet (it would have shown at once): the one after it still shows at once.
+    let center = DewToolTipCenter.shared
+    let saved = center.timing
+    defer { center.timing = saved }
+    center.timing = DewToolTipTiming()
+    let now = ProcessInfo.processInfo.systemUptime
+    center.timing.hid(at: now)
+    center.pointerChecked(.left, DewToolTipSession())
+    XCTAssertEqual(center.timing.lastHidAt, now)
+    center.pointerChecked(.onControl, DewToolTipSession())
+    XCTAssertEqual(center.timing.lastHidAt, now)
+  }
+
+  @MainActor
+  func testLeavingAControlInsideARowWarmsNothing() {
+    let center = DewToolTipCenter.shared
+    let saved = center.timing
+    defer { center.timing = saved }
+    center.timing = DewToolTipTiming()
+    let session = DewToolTipSession()
+    session.inLane = true
+    session.presented = true
+    defer { session.presented = false }
+    center.pointerChecked(.left, session)
+    XCTAssertNil(center.timing.lastHidAt)
+  }
+
   // MARK: Text
 
   @MainActor
