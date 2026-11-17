@@ -1,5 +1,6 @@
 import AppKit
 import DewCore
+import DewEngine
 import Observation
 
 /// Minimal repros for engine/UI triage : after a 500-tab stress, new tabs must still load.
@@ -89,6 +90,15 @@ final class ReproSuites: E2ESuiteProvider {
         // An earlier wait watched the focus count alone, and only over its own two samples.
         let triggers = (d as? E2EShellAdapter)?.app?.library.currentWorkspace.flatMap { $0.id.uuidString == ws ? ActiveRowTriggers($0) : nil }
         ctx.onCleanup { triggers?.stop() }
+        if triggers == nil { ctx.log("the list's slide triggers can't be watched (no shell adapter, or another workspace current): the waits see the scroll only") }
+        // Whether page `id`'s own browser says it has the keyboard focus (DewBrowser's `firstResponderInside`). It turns true
+        // in the same call that reports the focus to `TabRuntime.focusChanged`, which bumps `pageFocusCount` and so starts
+        // the slide; the window's first responder alone can be inside the page's views before that report. nil
+        // where the engine has no such flag (then the first responder is checked alone).
+        @MainActor func engineSaysFocused(_ id: String) -> Bool? {
+          guard let b = d.e2eBrowser(tabID: id) else { return false }
+          return (DewEngineBootstrap.diagnostics(b)["firstResponderInside"] as? NSNumber)?.boolValue
+        }
         // The slide's room: it starts a turn after a write and runs 0.2 s (`scrollRowToVisible(animated:)`).
         let slideRoom: TimeInterval = 0.3
         @MainActor func scrollOrigin() -> NSPoint? { d.e2eSidebarScrollView()?.contentView.bounds.origin }
@@ -111,28 +121,37 @@ final class ReproSuites: E2ESuiteProvider {
           }
           return ok
         }
-        // After a close, the page shown in its place takes the keyboard focus (`AppState.focusDisplayedPage`) and the list
-        // slides to its row (`TabListTable.trackActiveTab`). A drag set up before the slide is over has its row slid away
-        // under the press. Waits on that page by id: `successor`, the active page right after the close,
-        // displayed with the first responder inside its page view and the focus count above `before` (read before the
-        // close, so the closed page's own earlier focus can't count: the first responder must be in the successor). Then
-        // its row in view, the list still and no slide trigger for `slideRoom` (`listSettled`). Not assertions: each says
-        // why when it gives up. Logs how long each took, so a run shows where the close's focus and slide landed.
+        // After a close, the page shown in its place takes the keyboard focus and the list slides to its row
+        // (`TabListTable.trackActiveTab`). A drag set up before that slide is over has its row slid away under the
+        // press. The focus comes late: `AppState.focusDisplayedPage` asks for it 50 ms after the close's
+        // refresh, and a page whose views aren't in place yet takes it only once they are (DewBrowser `_wantsFocus`,
+        // `focusContent` again after the reparent): ~0.4 s after the close, where the first drag's row then
+        // slid away (`source row frame` nil ~0.42 s after the close, 5 of 6 runs). Earlier waits took the first
+        // responder inside the active page's views and a focus count above the one before the close, and were done
+        // ~0.1-0.2 s after it, before that report.
+        // Waits on that page by id: `successor`, the active page right after the close (`removeTab` picks it in the call),
+        // shown, with its own browser saying it has the focus (`engineSaysFocused`, the report that bumps the count), the
+        // first responder inside its views, and the focus count above `before`. Then its row in view, the list still and
+        // no slide trigger for `slideRoom` (`listSettled`). Not assertions: each says why when it gives up. Logs how long
+        // each took and the slide triggers since the close, so a run shows where the close's focus and slide landed.
         @MainActor func pageInItsPlaceFocused(since before: Int?, successor: String?, closedAt: UInt64, _ why: String) async {
           var responderName = "nil"
+          var engineFocus: Bool?
           var focusedAt: UInt64?
           let landed = await ctx.poll(timeout: 5) {
             responderName = (w.firstResponder).map { String(describing: type(of: $0)) } ?? "nil"
-            guard let active = d.e2eActiveTabID(), successor == nil || active == successor, ctx.isDisplayed(d, w, active),
-                  let page = d.e2ePageView(tabID: active),
+            guard let active = d.e2eActiveTabID(), successor == nil || active == successor, ctx.isDisplayed(d, w, active) else { return false }
+            engineFocus = engineSaysFocused(active)
+            guard engineFocus != false, let page = d.e2ePageView(tabID: active),
                   let responder = w.firstResponder as? NSView, responder === page || responder.isDescendant(of: page) else { return false }
             if let before, let now = focusCount(), now <= before { return false }
             focusedAt = e2eNowNs()
             return true
           }
           if !landed {
-            ctx.log("\(why): focus never landed in 5 s (active \(d.e2eActiveTabID() ?? "nil"), successor \(successor ?? "nil"), first "
-                    + "responder \(responderName), focus count \(before ?? -1) → \(focusCount() ?? -1))")
+            ctx.log("\(why): focus never landed in 5 s (active \(d.e2eActiveTabID() ?? "nil"), successor \(successor ?? "nil"), its "
+                    + "browser says focused \(engineFocus.map { "\($0)" } ?? "n/a"), first responder \(responderName), focus count "
+                    + "\(before ?? -1) → \(focusCount() ?? -1); slide triggers since the close: \(triggers?.describe(since: closedAt) ?? "unseen"))")
           }
           var settled = false
           let inView = await ctx.poll(timeout: 3) {
@@ -147,12 +166,14 @@ final class ReproSuites: E2ESuiteProvider {
                     + "\(active.flatMap { d.e2eSidebarRowFrame(tabID: $0) }.map { "\($0)" } ?? "nil"), list still \(settled))")
           }
           ctx.log("\(why): focus in the page shown after \(ms(focusedAt)), list still after \(ms(inView ? e2eNowNs() : nil)) "
-                  + "(focus count \(before ?? -1) → \(focusCount() ?? -1), \(triggers?.count ?? -1) slide triggers so far)")
+                  + "(focus count \(before ?? -1) → \(focusCount() ?? -1); slide triggers since the close: "
+                  + "\(triggers?.describe(since: closedAt) ?? "unseen"))")
         }
         // Row `id` revealed (not animated, `e2eRevealTab`) and held: its frame there and the same over three samples a
         // frame apart, with no slide trigger and no scroll between them. A row that moves anyway is revealed again (at
         // most 3 times), and the log says what moved it; then the drag reads the frame and asserts on it as before.
         @MainActor func revealHeld(_ id: String, _ why: String) async {
+          let started = e2eNowNs()
           for attempt in 1...3 {
             await d.e2eRevealTab(id: id)
             _ = await listSettled("\(why): after revealing its row")
@@ -168,8 +189,11 @@ final class ReproSuites: E2ESuiteProvider {
             ctx.log("\(why): its row didn't hold after the reveal (try \(attempt)): frame \(f0.map { "\($0)" } ?? "nil") → "
                     + "\(f.map { "\($0)" } ?? "nil"), scroll \(o0.map { "\($0)" } ?? "nil") → \(scrollOrigin().map { "\($0)" } ?? "nil"), "
                     + "slide triggers \(t0 ?? -1) → \(triggers?.count ?? -1), focus count \(c0 ?? -1) → \(focusCount() ?? -1), "
-                    + "active \(d.e2eActiveTabID() ?? "nil")")
+                    + "active \(d.e2eActiveTabID() ?? "nil"); slide triggers since the first reveal: "
+                    + "\(triggers?.describe(since: started) ?? "unseen")")
           }
+          ctx.log("\(why): gave up holding its row after 3 reveals; the drag reads its frame as it is now "
+                  + "(\(d.e2eSidebarRowFrame(tabID: id).map { "\($0)" } ?? "out of view"))")
         }
         @MainActor func newTabLoads(_ label: String) async throws -> Bool {
           let id = await d.e2eCreateTab(url: try ctx.fixture("/tab", ["n": "9999"]), workspaceID: ws, parentID: nil, select: true)
@@ -211,13 +235,17 @@ final class ReproSuites: E2ESuiteProvider {
 
 /// Counts the writes to what `TabListTable.trackActiveTab` watches in a workspace (its main and side pages, `focusedOn`,
 /// `pageFocusCount`), each of which slides the list back to the active page's row, and when the last one was. Noted a turn
-/// after the write, as the list's own slide starts. Re-armed after each, as the list does.
+/// after the write, as the list's own slide starts. Re-armed after each, as the list does. Keeps the last few with what
+/// each changed ("same" for a set to the value it had), for the waits' logs.
 @MainActor
 private final class ActiveRowTriggers {
+  private typealias Inputs = (main: UUID?, side: UUID?, focusedOn: FocusedPane, focusCount: Int)
   private weak var workspace: Workspace?
   private var stopped = false
   private(set) var count = 0
   private var lastNs = e2eNowNs()
+  private var seen: Inputs?
+  private var events: [(ns: UInt64, what: String)] = []
 
   init(_ workspace: Workspace) {
     self.workspace = workspace
@@ -229,19 +257,40 @@ private final class ActiveRowTriggers {
 
   func stop() { stopped = true }
 
+  /// The writes noted since `ns`, each with its time after `ns` and what it changed ("none" when there were none).
+  func describe(since ns: UInt64) -> String {
+    let after = events.filter { $0.ns >= ns }
+    guard !after.isEmpty else { return "none" }
+    return after.map { "+\(Int(Double($0.ns &- ns) / 1e6)) ms \($0.what)" }.joined(separator: ", ")
+  }
+
   private func track() {
     guard !stopped, let ws = workspace else { return }
-    _ = withObservationTracking {
-      (ws.primaryTab, ws.secondaryTab, ws.liveState.focusedOn, ws.liveState.pageFocusCount)
+    seen = withObservationTracking {
+      (main: ws.primaryTab?.id, side: ws.secondaryTab?.id, focusedOn: ws.liveState.focusedOn, focusCount: ws.liveState.pageFocusCount)
     } onChange: { [weak self] in
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
           guard let self, !self.stopped else { return }
           self.count += 1
           self.lastNs = e2eNowNs()
+          let old = self.seen
           self.track()
+          self.note(from: old, to: self.seen)
         }
       }
     }
+  }
+
+  private func note(from old: Inputs?, to new: Inputs?) {
+    var what: [String] = []
+    if let old, let new {
+      if old.main != new.main { what.append("main page") }
+      if old.side != new.side { what.append("side page") }
+      if old.focusedOn != new.focusedOn { what.append("focusedOn \(new.focusedOn)") }
+      if old.focusCount != new.focusCount { what.append("focus count \(old.focusCount) → \(new.focusCount)") }
+    }
+    events.append((lastNs, what.isEmpty ? "same" : what.joined(separator: " + ")))
+    if events.count > 32 { events.removeFirst(events.count - 32) }
   }
 }
