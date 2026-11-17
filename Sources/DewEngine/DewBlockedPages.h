@@ -86,8 +86,9 @@ static inline NSSet<NSString*>* DewEngineCommandHosts(void) {
 
 static NSString* const DewBlockedPageStandInHost = @"dew-blocked";
 
-/// The host Chromium reads in what follows a standard scheme's colon (`//kill/x`, `/kill`, `kill`, `\\kill`): the
-/// slashes before it skipped, up to the next slash, unescaped, lowercase. Chromium reads `about:<rest>` as
+/// The host Chromium reads in what follows a standard scheme's colon (`//kill/x`, `/kill`, `kill`, `\\kill`,
+/// `//user:pass@kill:80/`): the slashes before it skipped, up to the next slash, without a user name or port, unescaped,
+/// lowercase. Chromium reads `about:<rest>` as
 /// `chrome:<rest>` (its URL fixup), so `about://kill` and `about:/quit` are `chrome://kill` and `chrome://quit`.
 static inline NSString* DewBlockedPageHostAfterColon(NSString* rest) {
   static NSCharacterSet* slashes;
@@ -103,6 +104,14 @@ static inline NSString* DewBlockedPageHostAfterColon(NSString* rest) {
   NSRange end = [host rangeOfCharacterFromSet:slashes];
   if (end.location != NSNotFound) {
     host = [host substringToIndex:end.location];
+  }
+  NSRange user = [host rangeOfString:@"@" options:NSBackwardsSearch];
+  if (user.location != NSNotFound) {
+    host = [host substringFromIndex:NSMaxRange(user)];
+  }
+  NSRange port = [host rangeOfString:@":"];
+  if (port.location != NSNotFound) {
+    host = [host substringToIndex:port.location];
   }
   return (host.stringByRemovingPercentEncoding ?: host).lowercaseString;
 }

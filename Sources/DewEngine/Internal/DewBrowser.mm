@@ -1231,7 +1231,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   // Freed in place (patch 0009, -discard) and not loading again yet: no document, the history kept.
   BOOL _discarded;
   BOOL _chromeMadeFirstPage;  // a tab Chrome made, before its first page is decided (`isChromeMadeFirstPage`)
-  BOOL _openedForChromeNewTabPage;  // a tab Chrome made on a New Tab page, about:blank since (`openedForChromeNewTabPage`)
+  BOOL _openedForChromeNewTabPage;  // a tab Chrome made on a New Tab page, about:blank since and going nowhere else
   int _popupsInPageHold;  // patch 0011's hold while popups are drawn in the page, 0 when none
   // Freed in place and no document committed since (its reload commits at the next main-frame load start, or fails):
   // what's on screen is the empty document content left there, so nothing is measured or taken from it.
@@ -3706,6 +3706,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 
 - (void)onMainFrameNavigationStarted:(NSURL*)url redirect:(BOOL)redirect post:(BOOL)post {
   _chromeMadeFirstPage = NO;
+  if (![url.absoluteString isEqualToString:@"about:blank"]) {
+    _openedForChromeNewTabPage = NO;  // on its way somewhere (an extension's tabs.update): no longer a blank anchor tab
+  }
   _pendingNavigationURL = url;
   _lastNavigationIsPost = post;  // a redirect can turn a POST into a GET (302, 303)
   if (_navigationPendingSince && redirect) {

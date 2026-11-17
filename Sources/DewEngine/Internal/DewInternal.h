@@ -429,7 +429,8 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (BOOL)isChromeMadeFirstPage;
 /// A tab Chrome made on a New Tab page opens about:blank in its place (`replaceChromeMadePage`, or its first navigation).
 - (void)openBlankForChromeNewTabPage;
-/// It did: Chrome made it on a New Tab page (a Web Store install's anchor tab is dropped by that, whatever it shows now).
+/// It did, and no main-frame navigation elsewhere has started since (an extension's `tabs.update`): a Web Store
+/// install's anchor tab, dropped by that though it's about:blank by then.
 - (BOOL)openedForChromeNewTabPage;
 /// Turns the Chrome window that holds this browser into a ghost as soon as Chrome shows it (polling fallback).
 - (void)beginForeignWindowAdoption;

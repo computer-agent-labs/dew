@@ -74,13 +74,15 @@
                                @"chrome://crash/rust", @"chrome://print", @"chrome://print/#x", @"chrome-untrusted://print/",
                                @"chrome-untrusted://lens-overlay", @"devtools://devtools/bundled/devtools_app.html",
                                @"about:crash", @"about://kill", @"about:/crash", @"ABOUT://Quit/", @"about:kill?x=1",
-                               @"view-source:chrome://kill", @"view-source:about://kill", @" chrome://hang " ]) {
+                               @"view-source:chrome://kill", @"view-source:about://kill", @" chrome://hang ",
+                               @"chrome://user@kill", @"chrome://kill:80/", @"chrome://u:p@quit/" ]) {
     XCTAssertTrue(DewBlockedAddressNeedsStandIn(address), @"%@", address);
   }
   for (NSString* address in @[ @"chrome://settings", @"chrome://extensions", @"chrome://credits", @"chrome://new-tab-page",
                                @"chrome://dew-blocked/?chrome%3A%2F%2Fkill", @"chrome://printing", @"about:blank",
                                @"about://blank", @"about:srcdoc", @"https://crash/", @"https://example.com/?chrome://kill",
-                               @"dew://newpage", @"javascript:alert(1)", @"kill", @"", @":kill" ]) {
+                               @"dew://newpage", @"javascript:alert(1)", @"kill", @"", @":kill",
+                               @"chrome://kill@settings/", @"chrome://settings:80/kill" ]) {
     XCTAssertFalse(DewBlockedAddressNeedsStandIn(address), @"%@", address);
   }
 }
@@ -95,7 +97,8 @@
 
 - (void)testTheStandInReportsTheAddressItStandsIn {
   for (NSString* address in @[ @"chrome://crash", @"chrome-untrusted://print/", @"devtools://devtools/bundled/inspector.html?a=1&b=%20#x",
-                               @"view-source:chrome://kill", @"about:crash", @"about://kill", @"view-source:about://kill" ]) {
+                               @"view-source:chrome://kill", @"about:crash", @"about://kill", @"view-source:about://kill",
+                               @"chrome://u:p@quit/" ]) {
     NSString* standIn = DewBlockedPageStandInAddress(address);
     XCTAssertTrue([standIn hasPrefix:@"chrome://dew-blocked/?"], @"%@", standIn);
     NSURL* standInURL = [NSURL URLWithString:standIn];
