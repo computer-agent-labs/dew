@@ -62,7 +62,8 @@ extension UISuites {
     let t = try await ctx.workspace(d, "New Page click", tree: [("S", [])] + (1...30).map { (String(format: "p%02d", $0), []) })
     let pageS = try ctx.unwrap(UUID(uuidString: t["S"]).flatMap(app.findTab), "S")
     let ws = try ctx.unwrap(pageS.workspace, "the front workspace")
-    let list = try ctx.unwrap(app.dragController.tabList, "tab list")
+    // Read each time: the sidebar's list is made again when the mode changes (Classic sidebar off brings the workspace row).
+    @MainActor func tabList() throws -> TabListController { try ctx.unwrap(app.dragController.tabList, "tab list") }
     let content = try ctx.unwrap(w.contentView, "content view")
     let region = content.convert(content.bounds, to: nil)
 
@@ -76,6 +77,7 @@ extension UISuites {
       if app.currentWorkspace !== ws || ws.primaryTab !== pageS { await d.e2eSelectTab(id: pageS.id.uuidString) }
       _ = try await ctx.readyBrowser(d, w, pageS.id.uuidString)
       await E2EInput.move(to: NSPoint(x: content.bounds.maxX - 60, y: content.bounds.midY), in: w)
+      let list = try tabList()
       _ = await ctx.poll(timeout: 2) {
         list.tables.allSatisfy { table in
           (0..<table.numberOfRows).allSatisfy { table.rowView(atRow: $0, makeIfNecessary: false)?.layer?.animationKeys()?.isEmpty ?? true }
@@ -83,7 +85,8 @@ extension UISuites {
       }
       await ctx.sleep(0.35)
     }
-    @MainActor func newPageRow() -> NSPoint? {
+    @MainActor func newPageRow() throws -> NSPoint? {
+      let list = try tabList()
       guard let index = list.rows.firstIndex(where: { $0.debugID == "create.main" }), let (table, row) = list.place(ofRow: index) else { return nil }
       if !table.visibleRect.intersects(table.rect(ofRow: row)) { table.scrollRowToVisible(row) }
       let frame = table.convert(table.rect(ofRow: row), to: nil)
@@ -106,7 +109,8 @@ extension UISuites {
             let arm = old ? "old" : "new"
             AppEffects.newPageOld = old
             try await ready()
-            let point = try ctx.unwrap(newPageRow(), "\(mode): the New Page row")
+            let point = try ctx.unwrap(try newPageRow(), "\(mode): the New Page row")
+            let list = try tabList()
             if axOn { _ = Self.axReadAll() }
             await ctx.sleep(0.2)
             let before = live()
@@ -177,7 +181,10 @@ extension UISuites {
         let new = clicks["new"] ?? [], old = clicks["old"] ?? []
         ctx.expect(new.allSatisfy(\.oneFrame), "\(tag): every click's card came in the same commit as the New Page and its row",
                    "\(new.filter(\.oneFrame).count) of \(new.count)")
-        ctx.log("\(tag): DEW_NEWPAGE_OLD=1 arm's card commit carried the New Page and its row in \(old.filter(\.oneFrame).count) of \(old.count)")
+        // The probe tells the arms apart: before, the card's commit had neither (the row and the pane came a commit later).
+        ctx.expect(!old.isEmpty && old.filter(\.oneFrame).count < old.count,
+                   "\(tag): with DEW_NEWPAGE_OLD=1 the card's commit came without the New Page or its row",
+                   "\(old.filter(\.oneFrame).count) of \(old.count) had both")
         let (nFirst, oFirst) = (Self.median(new.map(\.first)), Self.median(old.map(\.first)))
         let (nStill, oStill) = (Self.median(new.map(\.still)), Self.median(old.map(\.still)))
         ctx.log(String(format: "%@ medians (n %d / %d): first change %.1f vs old %.1f ms; still %.1f vs old %.1f ms (%+.1f)",
