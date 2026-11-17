@@ -357,6 +357,7 @@ final class HTMLFullscreenWindow: NSWindow {
   /// See `MainWindow.keyEventFallback`: ⌘W and the PiP shortcut (`KeyboardFocusSnapshot.Window.other`).
   var keyEventFallback: (@MainActor (NSEvent) -> NSEvent?)?
 
+  // Pointer action: none — keys only
   override func sendEvent(_ event: NSEvent) {
     guard event.type == .keyDown || event.type == .keyUp, let fallback = keyEventFallback else { return super.sendEvent(event) }
     if let event = fallback(event) { super.sendEvent(event) }

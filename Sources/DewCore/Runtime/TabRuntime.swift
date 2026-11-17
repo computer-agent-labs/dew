@@ -85,6 +85,9 @@ public final class TabRuntime {
   public let preferences: Preferences
   public let history: HistoryStore?
   public weak var host: (any TabRuntimeHost)?
+  /// Set once the app's quit starts: a page Chromium brings forward as it closes it (Picture in Picture's "back to
+  /// tab", `window.focus`) no longer goes to that page, so the current workspace stays the one at the quit.
+  public var quitting = false
   /// Called before every main-frame navigation with the navigating page's tab (nil for browsers without one); returning
   /// true cancels it (the app handled the URL, e.g. a Dew sign-in link).
   public var navigationInterceptor: (@MainActor (URL, UUID?) -> Bool)?
@@ -700,6 +703,7 @@ public final class TabRuntime {
   /// pages ask "Open subpage?" there.
   private func opensInPeek(_ disposition: OpenDisposition, from browser: any BrowserHandle, source: BrowserTab) -> Bool {
     guard tab(for: browser) === source, !source.liveState.pendingDeletion else { return false }
+    // Pointer action: link-peek
     let modifiers = linkClickModifiers().intersection([.command, .option, .shift, .control])
     switch disposition {
     case .newWindow, .newBackgroundTab:
@@ -721,6 +725,7 @@ public final class TabRuntime {
   private func peeksLinkClick(_ request: NavigationRequest, in browser: any BrowserHandle, source: BrowserTab) -> Bool {
     guard request.userGesture, request.transition == "link", !source.liveState.pendingDeletion,
           source.isApplet ? preferences.peekAppletLinks : source.locked && preferences.peekLockedPageLinks,
+          // Pointer action: link-peek
           linkClickModifiers().intersection([.command, .option, .shift, .control]).isEmpty,
           let from = SiteMatching.host(of: browser.state.url ?? source.url), let to = SiteMatching.host(of: request.url),
           !SiteMatching.sameSite(from, to),
@@ -1469,9 +1474,11 @@ public final class TabRuntime {
     let request = AddToHistoryUseCase.Request(url: url, title: state.title, favicon: state.faviconURL,
                                               workspaceId: tab.workspace?.id, tabId: tab.id)
     let tabID = tab.id
-    Task { @MainActor [weak tab, weak self] in
+    // A page on Shelves with a title the person gave it gets it back (`ShelfItem.keepsTitle`), as a tagged page did. Its
+    // shelf row keeps it, so a Clear history doesn't take it.
+    if let kept = library.shelvedPages(for: url).first(where: \.keepsTitle), !kept.title.isEmpty { tab.overriddenTitle = kept.title }
+    Task { @MainActor [weak self] in
       guard let result = try? await history.recordVisit(request) else { return }
-      if let title = result.titleForTab, let tab { tab.overriddenTitle = title }
       self?.onVisitRecorded?(result, tabID)
     }
   }
@@ -1539,6 +1546,7 @@ public final class TabRuntime {
     // click's, to a web address: a script's own window (an ad's) or a blank one it fills in later (a sign-in's) opens as
     // before. A form sent to a new page is loaded by its address (the engine doesn't tell it from a link).
     if peeks.contains(id), userGesture, disposition == .newForegroundTab, let url, url.scheme == "http" || url.scheme == "https",
+       // Pointer action: link-peek
        !LeftoverPages.isAuthorizationPage(url), linkClickModifiers().intersection([.command, .option, .shift, .control]).isEmpty {
       browser.load(url)
       return .handled
@@ -1619,6 +1627,7 @@ public final class TabRuntime {
     case .newPictureInPicture:
       child.delegate = delegateProxy
       host?.presentPictureInPictureWindow(child, for: source)
+    // Pointer action: link-shift-click
     case .newWindow:
       // ⇧-click: new tab in the other pane, switched to, no parent.
       let inSide = !(source?.displayInSideView ?? false)
@@ -1629,6 +1638,7 @@ public final class TabRuntime {
         tab.liveState.opener = source
         didOpenPage(tab, from: source, foreground: true)
       }
+    // Pointer action: link-command-click
     case .newBackgroundTab, .newForegroundTab, .offTheRecord, .other, .currentTab, .saveToDisk:
       if let source, source.liveState.miniWindowID != nil, disposition == .newForegroundTab || disposition == .newBackgroundTab,
          askBeforeOpeningSubpage(child, from: source) { return }
@@ -2040,7 +2050,7 @@ public final class TabRuntime {
   }
 
   fileprivate func activationRequested(_ browser: any BrowserHandle, _ reason: ActivationReason) {
-    guard let tab = tab(for: browser) else { return }
+    guard !quitting, let tab = tab(for: browser) else { return }
     actions.goToTab(tab, userInitiated: false)
   }
 
@@ -2469,6 +2479,7 @@ public final class TabRuntime {
     func browser(_ browser: any BrowserHandle, requestsActivation reason: ActivationReason) { runtime?.activationRequested(browser, reason) }
     func browser(_ browser: any BrowserHandle, didHoverLink url: URL?) {
       let tab = runtime?.tab(for: browser)
+      // Pointer action: link-hover
       if let tab, tab.liveState.hoveredLinkURL != url { tab.liveState.hoveredLinkURL = url }
       runtime?.host?.linkHovered(url, in: tab)
     }

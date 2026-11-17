@@ -247,6 +247,7 @@ struct SignInWelcomeButton: View {
         }
       }
       .buttonStyle(Style(hovering: hovering))
+      // Pointer action: none — the hover look
       .onHover { hovering = $0 }
       .opacity(shown)
       .offset(y: 8 * (1 - shown))
