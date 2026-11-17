@@ -62,6 +62,8 @@ final class AppServices {
   @ObservationIgnored var updater: AppUpdater?
   /// Page tweaks in pages (`PageTweakRuntime`), installed once the app's own load hooks are set.
   @ObservationIgnored private(set) var pageTweaks: PageTweakRuntime!
+  /// Suggestions: what Dew saw on this Mac, in the account's folder, never synced.
+  @ObservationIgnored private(set) var suggestions: Suggestions!
   /// The downloaded update waiting for a restart ("0.0.4"): the Update ready card under the pages (`UpdateReadyCard`).
   var readyUpdateVersion: String?
   /// What that card shows: Update ready, Restarting…, Downloading…, Couldn't download, or Check for updates' answers
@@ -139,10 +141,14 @@ final class AppServices {
     windows = BrowserWindows(services: self)
     AppExtras.core?.runtimeReady(self)
     pageTweaks = PageTweakRuntime(services: self)
+    suggestions = Suggestions(file: userDataDirectory.appendingPathComponent("suggestions.json"))
+    suggestions.isOn = { [preferences] in preferences.suggestions }
+    installSuggestionMakers()
     actions.effects = windows
     runtime.host = windows
     // Watching clicks from the start: the session's first ⌘⌥-click is known by its keys too, not by those still held.
     _ = LinkClickModifiers.shared
+    // Pointer action: link-command-click, link-shift-click, link-peek
     runtime.linkClickModifiers = { LinkClickModifiers.shared.current() }
     runtime.onVisitRecorded = { [weak self] result, tabID in
       self?.historyIndex.noteVisit(result, tabID: tabID)
@@ -235,6 +241,7 @@ final class AppServices {
     // The account's last active day (its other Macs read it: `Tips`): a key pressed, a click or a scroll in Dew by the
     // person, not a launch (macOS reopens Dew after a restart, an update relaunches it), coming to the front, or `dew ui`
     // driving Dew (`AutofillSystem.isPersonEvent`). Once a day: the check until then is one comparison.
+    // Pointer action: none — notes the account was used today
     activityMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) {
       [weak tips] event in
       MainActor.assumeIsolated { if AutofillSystem.isPersonEvent(event) { tips?.noteActive() } }

@@ -57,6 +57,8 @@ public struct LazySearchSnapshot: Sendable {
   public var commands: [CommandRowSnapshot]
   public var extensions: [ExtensionSummary]
   public var searchEngine: SearchEngine
+  /// The day's currency rates kept on the Mac (`CurrencyRatesStore`), for conversions among the answers.
+  public var currencyRates: CurrencyRates?
   /// Settings › AI has Ask Dew on (and "AI"): Lazy Search may list its Ask Dew row.
   public var askDewOn = true
   /// The person's reports (Help › Your reports), from `ReportsStore`'s copy on the Mac: the bar finds them by title or
@@ -96,6 +98,8 @@ public struct LazySearchSnapshot: Sendable {
   public var agents: [LazySearchAgent] = []
   /// Something was copied in the last 5 minutes (text or a link) and not pasted with the bar yet: Paste and Go's row.
   public var freshCopy = false
+  /// The suggestion Dew offers now (`Suggestions.offer`): the empty list's quiet row. Nil in incognito.
+  public var suggestion: LazySearchSuggestion?
   public var walkthroughOnPagesStep: Bool
   /// Keycaps of the Command Line's own shortcut (the "Search all Dew Commands" row), `[]` when it has none.
   public var commandLineKeycaps: [String] = ["command", "k"]
@@ -315,6 +319,7 @@ public struct LazySearchSnapshot: Sendable {
     cache.tabTokens = snapshot.tabTokens
     let shownIDs = Set(snapshot.workspaces.map(\.id))
     snapshot.folders = ctx.folders.filter { shownIDs.contains($0.workspaceID) }
+    snapshot.currencyRates = env.backend?.currencyRates.rates
     snapshot.askDewOn = env.backend?.ai.isOn(.chat) ?? true
     snapshot.reports = ReportSummary.of(env.backend?.reports.reports ?? [])
     snapshot.applets = ctx.appletIDs.compactMap { ctx.tab($0) }
@@ -340,6 +345,13 @@ public struct LazySearchSnapshot: Sendable {
                                       version: library.shelvesVersion, previous: cache.shelfIndex)
       }
       snapshot.setShelves(cache.shelfIndex ?? ShelfIndex())
+    }
+    // A suggestion of Dew's own (a site's is a toast and its site menu). Not in incognito, nor while an agent is at work.
+    if let suggestions = env.suggestions, !snapshot.isPrivateWorkspace, !snapshot.agents.contains(where: \.isWorking) {
+      if let s = suggestions.offer(at: .commandBar) {
+        snapshot.suggestion = LazySearchSuggestion(id: s.id, title: s.title, detail: s.detail, actionTitle: s.actionTitle, icon: s.icon)
+        suggestions.shown(s)
+      }
     }
     return snapshot
   }

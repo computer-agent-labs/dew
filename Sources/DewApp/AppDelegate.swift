@@ -295,6 +295,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       return commands.monitor.handleWindowKeyEvent(event)
     }
     app.focus.shortcutModeProvider = { [weak env = commands?.env] in env?.currentShortcutMode ?? .preferDew }
+    app.focus.overrideGivesKeysProvider = { [weak env = commands?.env] in env?.overrideGivesDewTheKeys ?? false }
   }
 
   /// The browser window's state that `responder` is in, else the active one's (the keyboard resolver asks about the
@@ -361,7 +362,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     importer.importLegacySigmaOS = { [weak self] in if let app = self?.appState { LegacyImportFlow.run(app: app) } }
     self.importer = importer
-    // Lazy Search lists the agents asking a question or at work (`AppChatExtras.commandsMade`).
+    // Lazy Search's suggestion row.
+    env.suggestions = app.services.suggestions
+    env.recordSuggestionSignal = { [weak app] signal, tabID in app?.services.record(signal, page: tabID.flatMap { app?.findTab($0) }) }
+    // The agents in the commands' and Lazy Search's view: Esc ends "Send to Agent"'s picking first, Lazy Search lists
+    // the agents asking a question or at work, suggestions wait while one acts (`AppChatExtras.commandsMade`).
     AppExtras.appChat?.commandsMade(env, app: app)
     PermissionGuide.shared.defaults = importer.defaults
     PermissionGuide.shared.relaunchApp = { [weak env] in env?.relaunchApp() }
