@@ -97,7 +97,14 @@ struct AgentEdgeGlows: View {
     let presence = AgentPresence.shared
     if let tab, let mark = presence.marks[tab.id], presence.questions[tab.id] == nil, presence.pauses[tab.id] == nil,
        presence.markersHidden == 0, tab.liveState.miniWindowID == nil, !tab.liveState.inFullscreenWindow {
-      AgentEdgeGlow(colour: AgentPresence.colour(of: mark.key, mark.colour, else: palette.accent), cornerRadius: geometry.cornerRadius)
+      let colour = AgentPresence.colour(of: mark.key, mark.colour, else: palette.accent)
+      Group {
+        if AgentGlowDrawing.swiftUI {
+          AgentEdgeGlow(colour: colour, cornerRadius: geometry.cornerRadius)
+        } else {
+          AgentEdgeGlowLayer(colour: colour, cornerRadius: geometry.cornerRadius)
+        }
+      }
         .frame(width: card.width, height: card.height)
         .e2eFrame("agent.glow.\(tab.id.uuidString)")
         .position(x: card.midX, y: card.midY)
@@ -107,7 +114,9 @@ struct AgentEdgeGlows: View {
 }
 
 /// The glow along a card's edge: a soft light inside it in the colour, no line (the soft light,
-/// a bit stronger), breathing slowly so it reads as "something is happening" without pulling the eye.
+/// a bit stronger), breathing slowly so it reads as "something is happening" without pulling the eye. Its numbers
+/// (`AgentGlowLook`) are drawn by one Core Animation layer (`AgentEdgeGlowLayer`); this SwiftUI view, which breathes by a
+/// `repeatForever` animation SwiftUI drives on the main thread, is kept behind `DEW_AGENT_GLOW_SWIFTUI=1`.
 private struct AgentEdgeGlow: View {
   let colour: Color
   let cornerRadius: CGFloat
@@ -117,13 +126,13 @@ private struct AgentEdgeGlow: View {
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: cornerRadius, style: WindowCorners.style)
-    shape.strokeBorder(colour.opacity(breathing ? 0.36 : 0.54), lineWidth: 18)
-      .blur(radius: 14.5)
+    shape.strokeBorder(colour.opacity(breathing ? AgentGlowLook.dimOpacity : AgentGlowLook.brightOpacity), lineWidth: AgentGlowLook.lineWidth)
+      .blur(radius: AgentGlowLook.blurRadius)
       .clipShape(shape)
       .allowsHitTesting(false)
       .onAppear {
-        guard policy.enabled, !reduceMotion else { return }
-        withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) { breathing = true }
+        guard policy.enabled, !reduceMotion, !AgentGlowDrawing.stillForTests else { return }
+        withAnimation(.easeInOut(duration: AgentGlowLook.breathDuration).repeatForever(autoreverses: true)) { breathing = true }
       }
   }
 }
