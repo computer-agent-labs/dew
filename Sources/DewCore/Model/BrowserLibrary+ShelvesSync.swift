@@ -38,6 +38,7 @@ extension BrowserLibrary {
   /// - otherwise a shelf meets the account's shelf of the same name, and a folder the account's folder of that name in
   ///   the same place (ignoring case, one to one, Unsorted aside: it has one id everywhere), and their rows go in;
   /// - a page whose address the account already has in that folder goes;
+  /// - a page that goes keeps a title the person gave it (`keepsTitle`) on the account's copy, unless that has its own;
   /// - the rest stays as it is (moved into the account's folder when its own met one, after the account's rows).
   /// So two Macs that imported the same bookmarks, or saved the same pages, end with one of each. Folders that would go
   /// deeper than `ShelfItem.maxFolderDepth` aren't kept: their rows go in the deepest folder kept (as import does).
@@ -51,12 +52,16 @@ extension BrowserLibrary {
     for item in shelfItems.values where !own.contains(item.id) {
       if let id = item.sourceID, bySource[id] == nil { bySource[id] = item }
     }
-    var addresses: [String: Set<String>] = [:]
-    func accountAddresses(_ folderID: String) -> Set<String> {
+    var addresses: [String: [String: ShelfItem]] = [:]
+    /// The account's pages in a folder by address (the first of each).
+    func accountPages(_ folderID: String) -> [String: ShelfItem] {
       if let known = addresses[folderID] { return known }
-      let keys = Set(accountChildren(folderID).compactMap { $0.isPage ? $0.url.map(ShelfItem.addressKey) : nil })
-      addresses[folderID] = keys
-      return keys
+      var pages: [String: ShelfItem] = [:]
+      for child in accountChildren(folderID) where child.isPage {
+        if let url = child.url, pages[ShelfItem.addressKey(url)] == nil { pages[ShelfItem.addressKey(url)] = child }
+      }
+      addresses[folderID] = pages
+      return pages
     }
     var lastKey: [String: Double] = [:]
     func appendKey(in parentID: String?) -> Double {
@@ -68,6 +73,17 @@ extension BrowserLibrary {
     var claimed = Set<String>()
     var removed = Set<String>()
     var changed: [String: ShelfItem] = [:]
+    /// A page of this Mac's giving way to the account's: a title the person gave it (`keepsTitle`) stays, on the account's
+    /// copy, unless that one has a kept title of its own (as a pick in the shelf picker keeps one).
+    func giveWay(_ item: ShelfItem, to account: ShelfItem) {
+      removed.insert(item.id)
+      guard item.keepsTitle else { return }
+      var kept = changed[account.id] ?? account
+      guard !kept.keepsTitle else { return }
+      kept.title = item.title
+      kept.keepsTitle = true
+      changed[account.id] = kept
+    }
 
     // An account with no rows yet: nothing to meet, this Mac's all go up.
     guard own.count < shelfItems.count else { return meeting }
@@ -93,12 +109,12 @@ extension BrowserLibrary {
       let moved = item.parentID != into
       switch item.kind {
       case .page:
-        if let id = item.sourceID, bySource[id]?.kind == .page {
-          removed.insert(item.id)
+        if let id = item.sourceID, let account = bySource[id], account.kind == .page {
+          giveWay(item, to: account)
           continue
         }
-        if let into, !own.contains(into), let url = item.url, accountAddresses(into).contains(ShelfItem.addressKey(url)) {
-          removed.insert(item.id)
+        if let into, !own.contains(into), let url = item.url, let account = accountPages(into)[ShelfItem.addressKey(url)] {
+          giveWay(item, to: account)
           continue
         }
         if moved {

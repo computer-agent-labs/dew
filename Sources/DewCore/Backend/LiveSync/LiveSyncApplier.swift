@@ -583,6 +583,7 @@ public struct LiveSyncApplier {
         if let v = f["added"]?.date { item.addedAt = v }
         if let v = f["source"] { item.source = v.string }
         if let v = f["sourceId"] { item.sourceID = v.string }
+        if let v = f["keepsTitle"]?.bool { item.keepsTitle = v }
         if item.isPage && item.url == nil { fail(key); made.remove(id); continue }
         if item.isUnsorted { item.parentID = nil; item.kind = .folder; item.url = nil }
         items[id] = item

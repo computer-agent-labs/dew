@@ -507,7 +507,7 @@ public final class LiveSyncService: LiveSyncTap {
     library.take(plan)
     if !plan.isEmpty {
       Logger(subsystem: "com.dewbrowser.macos", category: "live-sync")
-        .notice("shelves met the account's: \(plan.dropped, privacy: .public) gave way, \(plan.moved, privacy: .public) moved")
+        .notice("shelves met the account's: \(plan.dropped, privacy: .public) gave way, \(plan.moved, privacy: .public) moved or changed")
     }
     resetShelvesWait()
     let records = LiveSyncRecords.bookmarkRecords(library)

@@ -380,8 +380,9 @@ public enum LiveSyncRecords {
   /// A row of Shelves: where it is (`parent`, nil for a shelf; `order`, its sort key), what it is, and when it was
   /// added. `source` and `sourceId` (the browser it was imported from, and its id there) go too: a re-import on any Mac
   /// then finds a page another Mac imported and moved, or a shelf it renamed, and adds nothing twice (Chrome and Firefox
-  /// keep a bookmark's id across the devices their own sync reaches). A page whose address another Mac can't open, or
-  /// that's too long for a record, has none (it stays on this Mac).
+  /// keep a bookmark's id across the devices their own sync reaches). `keepsTitle` too: a title the person gave the page
+  /// comes back on a visit on every Mac. A page whose address another Mac can't open, or that's too long for a record,
+  /// has none (it stays on this Mac).
   static func bookmarkRecord(_ item: ShelfItem) -> LiveFields? {
     var url = LiveValue.null
     if item.kind == .page {
@@ -398,6 +399,7 @@ public enum LiveSyncRecords {
       "added": LiveValue(seconds(item.addedAt)),
       "source": LiveValue(item.source),
       "sourceId": LiveValue(item.sourceID),
+      "keepsTitle": .bool(item.keepsTitle),
     ]
   }
 

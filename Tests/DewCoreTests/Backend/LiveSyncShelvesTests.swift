@@ -243,6 +243,61 @@ final class LiveSyncShelvesTests: XCTestCase {
     XCTAssertTrue(server.rows(LiveSyncRecords.bookmark).allSatisfy { $0.deletedAt == nil }, "nothing deleted")
   }
 
+  /// A title the person gave a page (`keepsTitle`, from tags moved to Shelves) goes to the other Mac with it.
+  func testAKeptTitleGoesToTheOtherMac() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    let b = await LiveMac("mac-b", server: server)
+    importChrome(into: a.library, now: date(a))
+    let reading = try XCTUnwrap(shelf(a.library, "Reading"))
+    a.library.addShelfItems([ShelfItem(id: "kept", parentID: reading.id, sortKey: 5, kind: .page, title: "My name for it",
+                                       url: URL(string: "https://named.example"), addedAt: date(a), keepsTitle: true)])
+    try await a.start()
+    try await a.round()
+    XCTAssertEqual(server.rows(LiveSyncRecords.bookmark).first { $0.id == "kept" }?.fields["keepsTitle"] as? Bool, true)
+    try await b.start()
+    XCTAssertEqual(b.library.shelfItem("kept")?.keepsTitle, true)
+    XCTAssertEqual(b.library.shelfItem("kept")?.title, "My name for it")
+    XCTAssertEqual(page(b.library, "Essay")?.keepsTitle, false)
+    XCTAssertEqual(b.library.shelfItems, a.library.shelfItems)
+  }
+
+  /// The first meeting: a page of B's that gives way (by browser id or by address) keeps the title the person gave it on
+  /// the account's copy, unless that copy has a kept title of its own.
+  func testAPageThatGivesWayKeepsItsTitleOnTheAccountsCopy() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    let b = await LiveMac("mac-b", server: server)
+    importChrome(into: a.library, now: date(a))
+    a.library.saveToUnsorted(url: URL(string: "https://kept.example")!, title: "Kept", at: date(a))
+    func keep(_ library: BrowserLibrary, _ title: String, as name: String) throws {
+      var item = try XCTUnwrap(page(library, title))
+      item.title = name
+      item.keepsTitle = true
+      library.storeShelfItems(removing: [], setting: [item])
+    }
+    try keep(a.library, "Guide", as: "A's guide")
+    importChrome(into: b.library, now: date(b) - 3600)
+    b.library.saveToUnsorted(url: URL(string: "https://kept.example/")!, title: "Kept", at: date(b))
+    try keep(b.library, "Essay", as: "My essay")
+    try keep(b.library, "Kept", as: "My kept")
+    try keep(b.library, "Guide", as: "B's guide")
+    try await a.start()
+    try await a.round()
+    try await b.start()
+    try await b.round()
+    try await a.round()
+
+    for mac in [a, b] {
+      let library = mac.library
+      XCTAssertEqual(page(library, "My essay")?.keepsTitle, true, "by browser id: \(mac.deviceID)")
+      XCTAssertEqual(library.unsortedPages.map(\.title), ["My kept"], "by address in the folder")
+      XCTAssertEqual(library.unsortedPages.first?.keepsTitle, true)
+      XCTAssertNotNil(page(library, "A's guide"), "the account's own kept title stays")
+      XCTAssertNil(page(library, "B's guide"))
+      XCTAssertEqual(library.shelfItems.values.filter(\.isPage).count, 6)
+    }
+    XCTAssertEqual(a.library.shelfItems, b.library.shelfItems)
+  }
+
   /// The same 1,200-page import on two Macs, A's first upload cut off after 500 rows (lid closed, network lost; or a
   /// first upload of 20,000, which takes two syncs): B waits for A's upload to finish before meeting, instead of meeting
   /// the part that came and sending twins of the rest.
