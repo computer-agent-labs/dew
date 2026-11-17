@@ -63,7 +63,8 @@ enum TwinTabRowMenu {
   /// move them to another folder (in this workspace or another one it can move to), as pages or as a new divider; take
   /// them out of their folder.
   static func folderItems(for tab: BrowserTab, pages: [BrowserTab], app: AppState) -> [DewMenuItem] {
-    guard let workspace = tab.workspace, !workspace.isSpecial, FolderLayout.isMain(tab) else { return [] }
+    // Folders in Quick too (Organize makes them there), not in Shared with me.
+    guard let workspace = tab.workspace, !workspace.isSharedWithMe, FolderLayout.isMain(tab) else { return [] }
     let roots = pages.filter { $0.parent.map { !pages.contains($0) } ?? true }.filter(FolderLayout.isMain)
     let shared = app.actions.sharedFolder(of: roots)
     var items: [DewMenuItem] = [.divider]
@@ -75,7 +76,7 @@ enum TwinTabRowMenu {
       }
     })
     let elsewhere = app.library.visibleWorkspaces.filter {
-      $0 !== workspace && !$0.isSpecial && app.actions.canMove(tab, to: $0) && !FolderLayout.shownFolders(of: $0).isEmpty
+      $0 !== workspace && !$0.isSharedWithMe && app.actions.canMove(tab, to: $0) && !FolderLayout.shownFolders(of: $0).isEmpty
     }
     let here = FolderLayout.shownFolders(of: workspace).filter { $0 !== shared }
     let entries = { (folders: [PageFolder]) -> [DewMenuItem] in
@@ -118,11 +119,14 @@ enum TwinTabRowMenu {
       for t in selectionOrTab { app.effects.unload(t) }
     })
     items.append(.divider)
-    if isSelectMode {
-      items.append(.button("Lock all", systemImage: "lock") { app.actions.lockTabs(selectionOrTab, locked: true) })
-      items.append(.button("Unlock all", systemImage: "lock.open") { app.actions.lockTabs(selectionOrTab, locked: false) })
-    } else {
-      items.append(.button(tab.locked ? "Unlock" : "Lock", systemImage: tab.locked ? "lock.open" : "lock") { app.actions.toggleLock(tab) })
+    // Nothing is locked in Quick.
+    if workspace?.isQuick != true {
+      if isSelectMode {
+        items.append(.button("Lock all", systemImage: "lock") { app.actions.lockTabs(selectionOrTab, locked: true) })
+        items.append(.button("Unlock all", systemImage: "lock.open") { app.actions.lockTabs(selectionOrTab, locked: false) })
+      } else {
+        items.append(.button(tab.locked ? "Unlock" : "Lock", systemImage: tab.locked ? "lock.open" : "lock") { app.actions.toggleLock(tab) })
+      }
     }
     items.append(.menu("Locked Navigation", systemImage: "lock.rotation", enabled: !isSelectMode && tab.locked, [
       .button("Reset to Locked URL", systemImage: "arrow.left", enabled: tab.canGoBackToLockedURL) {
@@ -178,12 +182,13 @@ enum TwinTabRowMenu {
     if !isSelectMode, app.actions.editsApplets(in: workspace) {
       items.append(.button("Pin as Applet", systemImage: "square.grid.3x2", enabled: app.actions.canPinAsApplet(tab)) { app.actions.pinAsApplet(tab) })
     }
-    let targets = app.library.visibleWorkspaces.filter { $0 !== workspace && !$0.isSpecial && app.actions.canMove(tab, to: $0) }
+    // Not across the private browsing boundary (`BrowserActions.canMove`). Quick takes pages too (pages without a home yet;
+    // 2026-11-16), not Shared with me.
+    let targets = app.library.visibleWorkspaces.filter { $0 !== workspace && !$0.isSharedWithMe && app.actions.canMove(tab, to: $0) }
     items.append(.menu("Move to…", systemImage: "arrow.left.arrow.right", targets.map { target in
       .button(target.titleWithIcon()) { for (i, t) in roots.enumerated() { app.actions.moveTab(t, to: target, stackUndo: i != 0) } }
     } + [.divider, .button("Create new workspace") {
-      // Private pages go to a new private workspace; the others to one named for its pages (no more
-      // throwaway quick workspaces).
+      // Private pages go to a new private workspace; the others to one named for its pages, then by Dew Agent (no more throwaway quick workspaces).
       if tab.isPrivatePage {
         let ws = app.actions.createPrivateWorkspace(goTo: false)
         for (i, t) in roots.enumerated() { app.actions.moveTab(t, to: ws, stackUndo: i != 0) }
@@ -227,12 +232,25 @@ enum TwinTabRowMenu {
 }
 
 /// A workspace's tile and title menu (Sidebar/SidebarView.swift's `WorkspaceContextMenuContent`): its name greyed as a
-/// heading, Rename, Change Icon, More Settings…, then Clean up and Delete (a quick workspace) or Archive, then Show All
-/// Workspaces (the Workspaces sheet).
+/// heading, Rename, Change Icon, More Settings…, then Clean up and Delete (an incognito workspace that closes once empty)
+/// or Archive, then Show All Workspaces (the Workspaces sheet). Quick's: its name, Organize…, Clear, Show All Workspaces.
 @MainActor
 enum TwinWorkspaceMenu {
   static func items(for workspace: Workspace, app: AppState) -> [DewMenuItem] {
-    [
+    if workspace.isQuick {
+      // Quick's name, icon and settings are Dew's, and it's never archived or deleted.
+      return [
+        .button(workspace.titleWithIcon(), enabled: false) {},
+        .divider,
+        .button("Organize…", enabled: AppExtras.appChat?.canOrganize(workspace, in: app) == true) {
+          AppExtras.appChat?.organize(workspace, in: app)
+        },
+        .button("Clear", enabled: workspace.tabs.contains(where: LockedSection.isClearTarget)) { app.actions.confirmClearWorkspace(workspace) },
+        .divider,
+        .button("Show All Workspaces") { app.commandSystem?.env.run(.showAllWorkspaces) },
+      ]
+    }
+    return [
       .button("Settings for \(workspace.titleWithIcon())", enabled: false) {},
       .divider,
       .button("Rename") { app.actions.goToWorkspace(workspace); workspace.liveState.editingAttribute = .title },
@@ -286,7 +304,8 @@ enum TwinFolderMenu {
     // (`LockedSection`). Not with Classic sidebar on: no Locked section. Read from the preferences, as today's
     // `FolderMenuContent` does since a flip keeps the folder's row (`RowUpdate.keep`); the twin makes the menu as it opens,
     // so a kept row's menu is read afresh anyway.
-    if app.preferences.lockedSectionEnabled {
+    // (Nor in Quick: nothing is locked there.)
+    if app.preferences.lockedSectionEnabled, folder.workspace?.isQuick != true {
       items.append(.button(folder.isLocked ? "Unlock Folder" : "Lock Folder", systemImage: folder.isLocked ? "lock.open" : "lock") {
         app.actions.setLocked(!folder.isLocked, for: folder)
       })
