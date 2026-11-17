@@ -1,4 +1,3 @@
-import AppKit
 import CoreGraphics
 import Foundation
 import SwiftUI
@@ -111,6 +110,8 @@ public enum Metrics {
 ///   `animationPolicy(_:)`), so an animation written the house way gets it with nothing more;
 /// - Core Animation and AppKit motions take `Motion.duration(_:)` / `Motion.response(_:)`;
 /// - the few SwiftUI animations that skip the policy on purpose take `Motion.scaled(_:)`.
+/// This part is Foundation only (the AppKit twin compiles it too); `Motion.scaled` and the presets rebuilt for AppKit
+/// are in `Animation.swift`, the system's Reduce Motion in `Motion+ReduceMotion.swift`.
 /// Loops (pulses, shimmers, spinners, glows) keep their period, and waits before a motion (hover rests, dismiss times)
 /// keep theirs: neither is a move. With "Allow Animations" off, or Reduce Motion on, every animation keeps its designed
 /// length (`effectiveFactor`), so what animates then, and how, is as before: the policy's animations are instant with
@@ -145,58 +146,8 @@ public enum Motion {
   /// A spring's response (SwiftUI's `response`, Core Animation's stiffness (2π / response)²), in seconds.
   public static func response(_ seconds: Double) -> Double { seconds * effectiveFactor }
 
-  /// `animation` played at `effectiveFactor` of its length: the same curve and bounce, `speed` times as fast.
-  public static func scaled(_ animation: Animation) -> Animation {
-    let factor = effectiveFactor
-    return factor == 1 ? animation : animation.speed(1 / factor)
-  }
-
-  /// `scaled(_:)` for an optional animation (nil stays nil: no animation).
-  @_disfavoredOverload
-  public static func scaled(_ animation: Animation?) -> Animation? { animation.map { scaled($0) } }
-
-  /// `fastSnap` / `slowSmooth` rebuilt at the app's length (response × `factor`, still critically damped), for AppKit's
-  /// `NSAnimationContext.animate(_:)`, which takes the spring's own terms rather than a `.speed`.
-  public static var fastSnap: Animation { spring(response: Animation.fastSnapResponse) }
-  public static var slowSmooth: Animation { spring(response: Animation.slowSmoothResponse) }
-
-  private static func spring(response designed: Double) -> Animation {
-    let d = response(designed)
-    return Animation.interpolatingSpring(stiffness: pow(2 * .pi / d, 2), damping: 4 * .pi / d)
-  }
-
   /// A first-launch intro length: designed, or at `factor` with `introScaled`.
   public static func intro(_ seconds: Double) -> Double { introScaled ? duration(seconds) : seconds }
-}
-
-/// The system's Reduce Motion, read once and then kept by its change notification (the policy asks on every animated
-/// change, so it's not read from `NSWorkspace` each time).
-private enum SystemReduceMotion {
-  private static let lock = NSLock()
-  private nonisolated(unsafe) static var cached: Bool?
-
-  static var value: Bool {
-    lock.lock()
-    if let cached { lock.unlock(); return cached }
-    lock.unlock()
-    let now = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    lock.lock()
-    let first = cached == nil
-    cached = now
-    lock.unlock()
-    if first { observe() }
-    return now
-  }
-
-  private static func observe() {
-    NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
-                                                      object: nil, queue: nil) { _ in
-      let now = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-      lock.lock()
-      cached = now
-      lock.unlock()
-    }
-  }
 }
 
 public extension Animation {
