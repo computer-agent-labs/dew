@@ -338,6 +338,25 @@ final class FolderLayoutTests: XCTestCase {
     _ = (b1, d)
   }
 
+  /// A page of a folder marked as done, picked from Recent Pages, comes back in its folder (the folder with it); the
+  /// Undo then brings the rest, and no second folder.
+  func testAPageOfAFolderMarkedAsDoneComesBackInItsFolder() {
+    let a = tab("a"); let b = tab("b"); let b1 = tab("b1", parent: b); let c = tab("c")
+    let f = folder("F")
+    put(b, in: f); put(c, in: f)
+    FolderLayout.normalize(ws)
+    actions.markFolderAsDone(f)
+    XCTAssertTrue(ws.folders.isEmpty)
+    XCTAssertTrue(actions.restoreClosedPage(b1), "a subpage that went with its page")
+    XCTAssertEqual(ws.folders, [f])
+    XCTAssertEqual(shown, ["a", "[F]", "b", "b1"])
+    effects.performUndo()
+    XCTAssertEqual(ws.folders, [f])
+    XCTAssertEqual(Set(FolderLayout.pages(in: f).map { $0.title ?? "" }), ["b", "b1", "c"])
+    XCTAssertEqual(shown.prefix(2), ["a", "[F]"])
+    _ = (a, c)
+  }
+
   func testMarkingAFolderAsDoneKeepsLockedPagesAndTheFolder() throws {
     let a = tab("a"); let b = tab("b")
     let f = folder("F")

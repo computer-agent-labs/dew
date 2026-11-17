@@ -12,12 +12,19 @@ struct WorkspaceOverviewCardView: View {
   let card: WorkspaceOverview.Card
   /// The workspaces its pages' menus offer (its own kind's; its own is left out there).
   let moveTargets: [Workspace]
+  /// Its pages are drawn; a card the strip doesn't show yet keeps only its frame (`WorkspaceOverviewCardSlot`).
+  var drawsRows = true
   @Environment(Palette.self) private var palette: Palette?
   @Environment(\.colorScheme) private var colorScheme
   private var theme: CommandTheme { CommandTheme(palette) }
   /// The list's scroll view's height, which its room under the rows fills.
   @State private var listHeight: CGFloat = 0
   private var workspace: Workspace { card.workspace }
+
+  /// The list's fades: about two thirds of a row at the top, a row at the bottom (the sidebar's 12 and 16 pt, at the
+  /// cards' size).
+  static let fadeTop: CGFloat = 20
+  static let fadeBottom: CGFloat = 32
 
   var body: some View {
     let radius = ShellGeometry.cardCornerRadius(windowCornerRadius: state.app.layout.windowCornerRadius)
@@ -81,6 +88,7 @@ struct WorkspaceOverviewCardView: View {
     .contentShape(shape)
     .dewPointerStyle(state.dragging == nil ? .link : nil)
     // Every move, not only its entry: a hover held back while the pointer rested counts once it moves on the card.
+    // Pointer action: none — raises the card under the pointer
     .onContinuousHover { phase in
       if case .active = phase { state.hover(workspace.id, true) } else { state.hover(workspace.id, false) }
     }
@@ -92,7 +100,7 @@ struct WorkspaceOverviewCardView: View {
     .animationWrapper(.easeOut(duration: 0.15), value: raised)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(accessibilityTitle)
-    .e2eFrame("workspaceOverview.card.\(workspace.id.uuidString)")
+    .uiAnchor("workspaceOverview.card.\(workspace.id.uuidString)")
   }
 
   private var accessibilityTitle: String {
@@ -173,13 +181,15 @@ struct WorkspaceOverviewCardView: View {
   // MARK: Pages
 
   @ViewBuilder private var list: some View {
-    if card.hidesPages {
+    if !drawsRows {
+      Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+    } else if card.hidesPages {
       placeholder(title: "\(card.pageCount) incognito \("page".pluralize(count: card.pageCount))",
                   text: "Open this workspace to see its pages", custom: .incognito)
     } else if card.rows.isEmpty {
       placeholder(title: "No pages yet", text: nil, custom: nil)
     } else {
-      ScrollView(.vertical, showsIndicators: false) {
+      WorkspaceOverviewFadingScroll(axis: .vertical, leading: Self.fadeTop, trailing: Self.fadeBottom) {
         LazyVStack(alignment: .leading, spacing: 2) {
           ForEach(card.rows) { row in
             rowView(row)
@@ -303,11 +313,13 @@ struct WorkspaceOverviewPageRow: View {
      // No fill of its own, hovered or shown: the card is what rises.
      .contentShape(shape)
      // Only starts the drag: the state follows the pointer from there (`WorkspaceOverviewState.beginDrag`).
+     // Pointer action: page-drag-to-workspace
      .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .global).onChanged { state.beginDrag(tab, at: $0.location) },
               isEnabled: canMove)
     }
     .buttonStyle(WorkspaceOverviewLabelButtonStyle(dims: false))
     .opacity(dragged ? 0.35 : 1)
+    // Pointer action: page-drag-to-workspace
     .contextMenu {
       if canMove {
         let targets = moveTargets.filter { $0 !== tab.workspace }

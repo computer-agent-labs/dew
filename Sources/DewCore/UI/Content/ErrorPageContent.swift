@@ -38,6 +38,9 @@ public struct ErrorPageContent: Equatable, Sendable {
     public static let fileNotFound = -6
     public static let timedOut = -7
     public static let networkChanged = -21
+    /// ERR_BLOCKED_BY_ADMINISTRATOR: a Chromium page that would abort Dew, turned away by the profile's URL blocklist
+    /// (`DewBlockedPages.h`); Dew sets no other block.
+    public static let blockedPage = -22
     public static let connectionClosed = -100
     public static let connectionReset = -101
     public static let connectionRefused = -102
@@ -83,7 +86,7 @@ public struct ErrorPageContent: Equatable, Sendable {
     case NetError.timedOut, NetError.connectionTimedOut:
       return .init(icon: slow, title: "This website is sloooow!",
                    text: "Something seems to be wrong with the server at \(site).", action: .reload)
-    case NetError.unknownURLScheme, NetError.disallowedURLScheme:
+    case NetError.unknownURLScheme, NetError.disallowedURLScheme, NetError.blockedPage:
       return .init(icon: "🙈", title: "Dew can't open this page…",
                    text: "It's probably related to the \"\(url?.scheme?.appending("://") ?? "scheme")\" at the start of the link.",
                    action: .editURL)
@@ -121,6 +124,12 @@ public struct ErrorPageContent: Equatable, Sendable {
       return .init(icon: confused, title: "Something is going on…",
                    text: "If it means anything to you, the error code is \(code).", action: .reload)
     }
+  }
+
+  /// A mini-window shows Chromium's own error page (it retries on its own timer), except for these, whose page would
+  /// say "Your organization doesn't allow you to view this site": Dew's card is drawn over it there too.
+  public static func showsInMiniWindow(code: Int) -> Bool {
+    code == NetError.blockedPage
   }
 
   /// The old page showed the system's `NSURLErrorServerCertificateUntrusted` description; Chromium only
