@@ -59,7 +59,8 @@ extension UISuites {
 
     let seeded = try await WorkspaceOverviewSpeedSuites.seed(ctx, app)
     ctx.log("seeded \(seeded.sizes.count) workspaces, \(seeded.sizes.reduce(0, +)) pages")
-    let t = try await ctx.workspace(d, "New Page click", tree: [("S", [])] + (1...30).map { (String(format: "p%02d", $0), []) })
+    // New pages list newest first: made in this order, S is the first page, right under the New Page row (in view).
+    let t = try await ctx.workspace(d, "New Page click", tree: (1...30).reversed().map { (String(format: "p%02d", $0), []) } + [("S", [])])
     let pageS = try ctx.unwrap(UUID(uuidString: t["S"]).flatMap(app.findTab), "S")
     let ws = try ctx.unwrap(pageS.workspace, "the front workspace")
     // Read each time: the sidebar's list is made again when the mode changes (Classic sidebar off brings the workspace row).
