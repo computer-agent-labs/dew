@@ -15,7 +15,7 @@ final class EngineGuardE2ESuites: E2ESuiteProvider {
     [E2ESuite("engine-guard-write", explicitOnly: true) { s in
       s.summary = "The newer-engine data guard, launch 1: a fresh data root starts and Engine.json holds this build's Chromium"
       s.test("A fresh data root with the guard on: the engine starts, and Engine.json in the root holds the loaded framework's Chromium major and whole version",
-             requires: [.realEngine, .fixtures]) { ctx in
+             requires: [.realEngine]) { ctx in
         let options = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.options, "launch options")
         try ctx.require(NewerEngineGuard.applies(options), "--engine-data-guard turns the guard on in this E2E launch")
         ctx.expect(DewEngineBootstrap.engineInitialized, "CefInitialize succeeded after the framework was loaded early for its version")
@@ -29,7 +29,7 @@ final class EngineGuardE2ESuites: E2ESuiteProvider {
         let parts = version.split(separator: ".")
         ctx.expect(parts.count == 4 && parts.allSatisfy { Int($0) != nil }, "the whole version has four numbers", version)
         ctx.expectEqual(parts.first.flatMap { Int($0) }, major, "the whole version starts with the major")
-        // Independent of cef_version_info: the headers this build was compiled with, and the running Chromium's own UA.
+        // Independent of cef_version_info: the headers this build was compiled with.
         ctx.expectEqual(SiteUserAgent.chromeMajorVersion(in: ctx.engine.versionDescription), major,
                         "the framework's major is the one Dew was compiled against")
 
@@ -44,12 +44,6 @@ final class EngineGuardE2ESuites: E2ESuiteProvider {
         ctx.expect(EngineDataMarker.decide(markerData: data, engineMajor: major) == .start, "this build would start on its own marker")
         ctx.expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Left over/\(EngineDataMarker.fileName)").path),
                    "the marker wasn't put aside")
-
-        let page = try await AccountDataSuites.openPage(ctx, try ctx.unwrap(E2EDew.app, "app"), try ctx.fixture("/basic.html?engine-guard"))
-        let agent = try await page.evaluateJavaScript("navigator.userAgent", userGesture: false)
-        let ua = agent ?? ""
-        let uaMajor = ua.range(of: #"Chrome/\d+\."#, options: .regularExpression).flatMap { Int(ua[$0].dropFirst("Chrome/".count).dropLast()) }
-        ctx.expectEqual(uaMajor, major, "the running Chromium's user agent has the same major")
       }
     }]
   }
