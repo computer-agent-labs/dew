@@ -773,11 +773,10 @@ static NSNumber* RWHVHasOpenMouseDown(NSView* rwhv) {
 }
 
 // What Chromium's -shouldIgnoreMouseEvent: asks the window's content view, asked of what's over it: Dew's layers beside
-// the content view in the frame view marked `dew.layerOverContent` (today the command layer, CommandLayer.swift, and the
-// toast layer, ToastLayerHost.swift; the Peek layer once it lands), so never AppKit's title bar over a page's top.
-// Asked of the content view, a page under a layer was what the pointer was over: a click into Peek's page was dropped
-// as one for the page under it, and a page under the command bar's backdrop took the pointer's moves. Nil when no layer
-// takes the point (Chromium's own answer stands).
+// the content view in the frame view marked `dew.layerOverContent` (the command layer, CommandLayer.swift, and the
+// toast layer, ToastLayerHost.swift), so never AppKit's title bar over a page's top. Asked of the content view, a page
+// under a layer would be what the pointer is over: a page under the command bar's backdrop would take the pointer's
+// moves. Nil when no layer takes the point (Chromium's own answer stands).
 static NSView* HitOverContentView(NSWindow* w, NSPoint pointInWindow) {
   NSView* content = w.contentView;
   NSView* frame = content.superview;
