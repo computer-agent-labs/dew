@@ -73,9 +73,10 @@ struct WorkspaceMoveModalView: View {
   private func moveTabs(to workspaceID: UUID) {
     guard let env else { return }
     let ids = target.tabIDs
-    for (index, tabID) in ids.enumerated() {
+    let before = env.context.undoChangeCount
+    for tabID in ids {
       if let parentID = env.context.tab(tabID)?.parentID, ids.contains(parentID) { continue }
-      env.context.moveTab(tabID, toWorkspace: workspaceID, stackUndo: index > 0)
+      env.context.moveTab(tabID, toWorkspace: workspaceID, stackUndo: env.context.undoChangeCount > before)
     }
     env.context.selectedTabIDs = []
   }
