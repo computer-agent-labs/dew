@@ -25,7 +25,8 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
     /// A command run first (one the person sees happen, that brings the anchor on screen: Settings at a section, a
     /// workspace's settings). Runs when the step starts, or when Next comes to it.
     public var open: String?
-    /// What the card says: plain text, ≤ 140 characters once `{keys:<command>}` is the person's keys for it.
+    /// What the card says: plain text, ≤ 140 characters once `{keys:<command>}` is the person's keys for it and
+    /// `{overrideKey}` the key they hold to give Dew the keys, as set now (`overrideKeyName`).
     public var note: String
     /// When the step is done (`GuideCondition`). Checked as the step starts too: one that already holds is skipped.
     public var until: String
@@ -79,9 +80,19 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
     "showHelp", "showWhatsNew",
   ]
 
+  /// Stands for the override key in a note: the one key set now, never both (naming both, as in "fn (or Control)",
+  /// confuses). A guide can't know ahead which it is (Dew Agent writes it before the person might flip it), so it says this.
+  public static let overrideKeyToken = "{overrideKey}"
+
+  /// The override key as a note names it: fn, the Globe key, unless Control is set.
+  public static func overrideKeyName(_ modifier: OverrideModifier) -> String {
+    modifier == .control ? "Control" : "fn (Globe)"
+  }
+
   /// `note` with `{keys:<command>}` as the person's keys (`keys` gives them, nil when the command has none: then the
-  /// words in brackets around it go too, "(press {keys:x})" → "").
-  public static func note(_ note: String, keys: (String) -> String?) -> String {
+  /// words in brackets around it go too, "(press {keys:x})" → "") and `{overrideKey}` as `overrideKey`.
+  public static func note(_ note: String, overrideKey: String = overrideKeyName(.function), keys: (String) -> String?) -> String {
+    let note = note.replacingOccurrences(of: overrideKeyToken, with: overrideKey)
     let pattern = try! NSRegularExpression(pattern: #"( ?\((?:[^(){}]*)\{keys:([A-Za-z0-9._-]+)\}(?:[^(){}]*)\))|\{keys:([A-Za-z0-9._-]+)\}"#)
     var out = note
     for match in pattern.matches(in: note, range: NSRange(note.startIndex..., in: note)).reversed() {
