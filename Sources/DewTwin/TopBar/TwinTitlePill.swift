@@ -841,9 +841,11 @@ final class TwinTitlePill: NSView {
     }
   }
 
-  /// The title's click: the command bar edits (replaces) this page's address.
+  /// The title's click: the command bar edits (replaces) this page's address. A look at the address counts towards the
+  /// website-name suggestion (`SuggestionSignal.addressChecked`).
   private func editAddress() {
     guard let tab else { return }
+    app.commandSystem?.env.recordSuggestionSignal?(.addressChecked, tab.id)
     app.openCommandBar?(CommandBarRequest(mode: .editURL(tabID: tab.id)))
   }
 
@@ -995,6 +997,7 @@ final class TwinTitlePill: NSView {
     guard let tab, let url = tab.url else { return }
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(url.absoluteString, forType: .string)
+    app.commandSystem?.env.recordSuggestionSignal?(.addressChecked, tab.id)
     app.toasts.post(Toast(title: "Copied link", text: url.host() ?? url.absoluteString, icon: "link", iconColorRole: side ? .accentAlt : .accent))
   }
 }

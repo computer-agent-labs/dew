@@ -434,6 +434,8 @@ final class TwinSitePreferencesView: NSView {
   private let resetLabel = TwinLabel(labelWithString: "Reset")
   private var items: [Item] = []
   private var observation: TwinObservation?
+  /// Dew's suggestion for this site, on top (not on a private page): made once, as the menu opens.
+  private var suggestionCard: TwinSiteSuggestionCard?
 
   private enum Item {
     case section(NSTextField)
@@ -467,6 +469,15 @@ final class TwinSitePreferencesView: NSView {
     }
     reset.setAccessibilityLabel("Reset")
     addSubview(reset)
+    if !editor.isPrivate, let host = editor.host, let suggestions = env.suggestions,
+       let card = TwinSiteSuggestionCard(suggestions: suggestions, site: SiteMatching.site(of: host), app: app, close: { [weak self] in self?.dismiss?() }) {
+      card.onGone = { [weak self] in
+        self?.needsLayout = true
+        self?.superview?.needsLayout = true
+      }
+      addSubview(card)
+      suggestionCard = card
+    }
     observation = TwinObservation(read: { [weak self] in
       guard let self else { return }
       _ = self.editor.revision
@@ -727,6 +738,7 @@ final class TwinSitePreferencesView: NSView {
 
   func height(width: CGFloat) -> CGFloat {
     var h: CGFloat = 12 + max(ceil(title.intrinsicContentSize.height), 15)
+    if let card = suggestionCard, card.suggestion != nil { h += 10 + card.height(width: width - 28) }
     for item in items {
       switch item {
       case let .section(label): h += 10 + 10 + ceil(label.intrinsicContentSize.height)
@@ -769,6 +781,12 @@ final class TwinSitePreferencesView: NSView {
     let ts = title.intrinsicContentSize
     title.frame = CGRect(x: x - 2, y: y, width: min(ts.width, max(0, reset.frame.minX - 6 - x + 4)), height: ts.height)
     y += max(ts.height, rs.height, 15)
+    if let card = suggestionCard, card.suggestion != nil {
+      y += 10
+      let h = card.height(width: inner)
+      card.frame = CGRect(x: 14, y: y, width: inner, height: h)
+      y += h
+    }
     for item in items {
       switch item {
       case let .section(label):
@@ -824,5 +842,184 @@ final class TwinSitePreferencesView: NSView {
         y += h
       }
     }
+  }
+}
+
+/// The site menu's suggestion (`SiteSuggestionCard`, DewCore/UI/Preferences/SitePreferencesViews.swift; `Suggestions`,
+/// in AppKit): the one Dew offers for this site, on top, worked out as the menu opens; nothing
+/// when there's none. 10 pt in, primary at 5 % behind it (r8): its symbol (accent, 16 pt wide) 8 pt before its title
+/// (13 pt, wrapping) over its detail (11 pt, secondary); 8 pt under them and 24 pt in, its button (the accent, slim) and Not
+/// now (secondary, slim) on one row when they fit, else one above the other (the button cut in its middle); 8 pt under, Never
+/// suggest this (a link, caption). Taking it closes the menu; Not now and Never take the card away.
+@MainActor
+final class TwinSiteSuggestionCard: NSView {
+  private let suggestions: Suggestions
+  private let app: AppState
+  /// Closes the menu once it's taken.
+  private let close: () -> Void
+  private(set) var suggestion: Suggestion?
+  /// The card went (Not now, Never): the menu lays itself out again without it.
+  var onGone: (() -> Void)?
+  private let fill = TwinStillShapeLayer()
+  private let icon = TwinStillLayer()
+  private let title = TwinWrapLabel(wrappingLabelWithString: "")
+  private let detail = TwinWrapLabel(wrappingLabelWithString: "")
+  private let take = TwinStandardButton()
+  private let takeLabel = TwinLabel(labelWithString: "")
+  private let notNow = TwinStandardButton()
+  private let notNowLabel = TwinLabel(labelWithString: "Not now")
+  private let never = NSButton(title: "", target: nil, action: nil)
+  private var neverTarget: TwinLinkRulesView.Target?
+  private var shownOnce = false
+
+  init?(suggestions: Suggestions, site: String, app: AppState, close: @escaping () -> Void) {
+    guard let suggestion = suggestions.offer(at: .site(site)) else { return nil }
+    self.suggestions = suggestions
+    self.app = app
+    self.close = close
+    self.suggestion = suggestion
+    super.init(frame: .zero)
+    wantsLayer = true
+    fill.actions = ["path": NSNull(), "fillColor": NSNull(), "frame": NSNull()]
+    layer?.addSublayer(fill)
+    icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "frame": NSNull()]
+    layer?.addSublayer(icon)
+    title.font = TwinSettings.titleFont
+    title.stringValue = suggestion.title
+    detail.font = TwinSettings.subtitleFont
+    detail.textColor = NSColor.labelColor.opacity(0.62)
+    detail.stringValue = suggestion.detail ?? ""
+    detail.isHidden = suggestion.detail == nil
+    for label in [title, detail] { label.isSelectable = false; addSubview(label) }
+    for (button, label, text) in [(take, takeLabel, suggestion.actionTitle), (notNow, notNowLabel, "Not now")] {
+      label.stringValue = text
+      label.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize)
+      label.textColor = .labelColor
+      label.lineBreakMode = .byTruncatingMiddle
+      button.content.addSubview(label)
+      button.setAccessibilityLabel(text)
+      addSubview(button)
+    }
+    let accent = app.palette.accent
+    take.color = accent.opacity(0.3)
+    take.hoveredColor = accent.opacity(0.2)
+    notNow.color = NSColor.secondaryLabelColor.opacity(0.3)
+    notNow.hoveredColor = NSColor.secondaryLabelColor.opacity(0.2)
+    take.action = { [weak self] in
+      guard let self, let suggestion = self.suggestion else { return }
+      self.suggestions.take(suggestion)
+      self.close()
+    }
+    notNow.action = { [weak self] in
+      guard let self, let suggestion = self.suggestion else { return }
+      self.suggestions.dismiss(suggestion)
+      self.gone()
+    }
+    never.isBordered = false
+    never.attributedTitle = NSAttributedString(string: "Never suggest this", attributes: [
+      .font: NSFont.systemFont(ofSize: NSFont.preferredFont(forTextStyle: .caption1).pointSize), .foregroundColor: NSColor.linkColor,
+    ])
+    let target = TwinLinkRulesView.Target { [weak self] in
+      guard let self, let suggestion = self.suggestion else { return }
+      self.suggestions.never(suggestion)
+      self.gone()
+    }
+    neverTarget = target
+    never.target = target
+    never.action = #selector(TwinLinkRulesView.Target.run)
+    addSubview(never)
+    for (view, id) in [(take as NSView, "sitePreferences.suggestion.take"), (notNow, "sitePreferences.suggestion.notNow"),
+                       (never, "sitePreferences.suggestion.never")] {
+      view.setAccessibilityIdentifier(id)
+      E2EViewFramesTwin.tag(view, id)
+    }
+    E2EViewFramesTwin.tag(self, "sitePreferences.suggestion")
+    setAccessibilityElement(false)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// Today's `.onAppear { suggestions.shownInSiteMenu(suggestion) }`: once, the first time it's in a window.
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    guard window != nil, !shownOnce, let suggestion else { return }
+    shownOnce = true
+    suggestions.shownInSiteMenu(suggestion)
+  }
+
+  private func gone() {
+    suggestion = nil
+    isHidden = true
+    onGone?()
+  }
+
+  private static let textX: CGFloat = 10 + 16 + 8
+
+  private func textHeight(_ label: NSTextField, width: CGFloat) -> CGFloat {
+    guard !label.isHidden, !label.stringValue.isEmpty else { return 0 }
+    return ceil(label.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)).height ?? 0)
+  }
+
+  private func buttonSize(_ label: NSTextField) -> CGSize {
+    let l = label.intrinsicContentSize
+    return CGSize(width: ceil(l.width) - 4 + 20, height: ceil(l.height) + 4)
+  }
+
+  /// Its action and Not now on one row when they fit, else one above the other (`ViewThatFits`).
+  private func buttonsFit(width: CGFloat) -> Bool {
+    buttonSize(takeLabel).width + 8 + buttonSize(notNowLabel).width <= width - 10 - 24
+  }
+
+  func height(width: CGFloat) -> CGFloat {
+    guard suggestion != nil else { return 0 }
+    let textWidth = max(0, width - Self.textX - 10)
+    let t = textHeight(title, width: textWidth), d = textHeight(detail, width: textWidth)
+    let text = t + (d > 0 ? 2 + d : 0)
+    let take = buttonSize(takeLabel).height, not = buttonSize(notNowLabel).height
+    let buttons = buttonsFit(width: width) ? max(take, not) : take + 6 + not
+    return 10 + max(text, 16) + 8 + buttons + 8 + ceil(never.intrinsicContentSize.height) + 10
+  }
+
+  override func layout() {
+    super.layout()
+    let appearance = effectiveAppearance
+    let scale = window?.backingScaleFactor ?? 2
+    fill.frame = bounds
+    fill.path = TwinShapes.continuous(bounds, radius: 8)
+    fill.fillColor = NSColor.labelColor.opacity(0.05).cgColor(in: appearance)
+    guard let suggestion else { return }
+    let accent = app.palette.accent
+    if let drawn = TwinSymbols.image(suggestion.icon, pointSize: 13, color: accent, appearance: appearance, scale: scale) {
+      icon.contents = drawn.image
+      icon.contentsScale = drawn.scale
+      icon.frame = CGRect(x: 10 + (16 - drawn.size.width) / 2, y: 10 + max(0, (title.font?.boundingRectForFont.height ?? 16) - drawn.size.height) / 2,
+                          width: drawn.size.width, height: drawn.size.height)
+    }
+    let textWidth = max(0, bounds.width - Self.textX - 10)
+    let t = textHeight(title, width: textWidth), d = textHeight(detail, width: textWidth)
+    title.frame = CGRect(x: Self.textX - 2, y: 10, width: textWidth + 4, height: t)
+    detail.frame = CGRect(x: Self.textX - 2, y: title.frame.maxY + 2, width: textWidth + 4, height: d)
+    var y = 10 + max(t + (d > 0 ? 2 + d : 0), 16) + 8
+    let x: CGFloat = 10 + 24
+    let ts = buttonSize(takeLabel), ns = buttonSize(notNowLabel)
+    if buttonsFit(width: bounds.width) {
+      take.frame = CGRect(x: x, y: y, width: ts.width, height: ts.height)
+      notNow.frame = CGRect(x: take.frame.maxX + 8, y: y, width: ns.width, height: ns.height)
+      y += max(ts.height, ns.height)
+    } else {
+      take.frame = CGRect(x: x, y: y, width: min(ts.width, max(0, bounds.width - x - 10)), height: ts.height)
+      notNow.frame = CGRect(x: x, y: take.frame.maxY + 6, width: ns.width, height: ns.height)
+      y = notNow.frame.maxY
+    }
+    for (button, label) in [(take, takeLabel), (notNow, notNowLabel)] {
+      let l = label.intrinsicContentSize
+      label.frame = CGRect(x: 8, y: 2, width: max(0, min(l.width, button.bounds.width - 16)), height: l.height)
+    }
+    y += 8
+    let n = never.intrinsicContentSize
+    never.frame = CGRect(x: x, y: y, width: n.width, height: n.height)
   }
 }

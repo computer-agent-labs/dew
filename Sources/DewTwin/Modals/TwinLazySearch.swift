@@ -1300,7 +1300,7 @@ final class TwinLazySearch: NSView {
       let showsHints = option.style == .standard && !option.disabled && highlighted
       // The ✕ under the pointer only (⌘⌫ from the keyboard).
       let pointerOver = rowHovered || LazySearchRow.forceHover
-      if showsHints, pointerOver, option.shelfItemID != nil || option.isRemovablePage || option.isClosablePage {
+      if showsHints, pointerOver, option.shelfItemID != nil || option.isRemovablePage || option.isSuggestion || option.isClosablePage {
         let button = removeButton ?? {
           let button = PageRemoveButton(app: owner?.app)
           addSubview(button)
@@ -1316,6 +1316,10 @@ final class TwinLazySearch: NSView {
           // Removes the page from history (⌘⌫ does the same), Undo in the toast.
           button.show(help: "Remove from history", shortcut: ["command", "\u{7F}"])
           button.action = { [weak owner = self.owner] in _ = owner?.model.removePage(option) }
+        } else if option.isSuggestion {
+          // A suggestion: not now (it doesn't come back).
+          button.show(help: "Not now", shortcut: [])
+          button.action = { [weak owner = self.owner] in owner?.model.dismissSuggestion(option) }
         } else {
           // An open page: closes it, Undo with ⌘Z.
           button.show(help: "Close page", shortcut: [])
@@ -1503,7 +1507,7 @@ final class TwinLazySearch: NSView {
       guard on != rowHovered else { return }
       rowHovered = on
       // Only a page row shows anything for it (its ✕).
-      if let option, option.shelfItemID != nil || option.isRemovablePage || option.isClosablePage { owner?.rowHoverChanged() }
+      if let option, option.shelfItemID != nil || option.isRemovablePage || option.isSuggestion || option.isClosablePage { owner?.rowHoverChanged() }
     }
 
     // The highlight follows the pointer as it comes onto a row only (`onHover`'s enter), never as it moves on one: after
@@ -2894,5 +2898,13 @@ enum LazySearchView {
       }
     }
     return sections.isEmpty ? 0 : height + 8
+  }
+}
+
+private extension LazySearchOption {
+  /// Dew's suggestion row (`Suggestions`): its ✕ is Not now (`LazySearchRow.removeButton`).
+  var isSuggestion: Bool {
+    if case .suggestion = action { return true }
+    return false
   }
 }

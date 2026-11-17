@@ -420,6 +420,9 @@ enum TwinGeneralPreferences {
           TwinSettings.Row(title: "Page previews", subtitle: "Rest the pointer on a page in the sidebar to see it.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.pagePreviews) },
                                             set: { ctx.setBoolPreference(.pagePreviews, $0) })),
+          TwinSettings.Row(title: "Suggestions", subtitle: "Dew suggests a change when you repeat something.",
+                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.suggestions) },
+                                            set: { ctx.setBoolPreference(.suggestions, $0) })),
         ]),
         TwinSettings.Group(title: "Search", footer: nil, rows: [
           TwinSettings.Row(title: "Search engine", subtitle: "Where Lazy Search sends a search.", control: .picker(id: nil, titles: engines.map(\.displayTitle),
