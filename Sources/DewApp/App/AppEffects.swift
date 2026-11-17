@@ -342,6 +342,27 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   var isSplitScreenOpen: Bool { app.rightPanel.showing && app.rightPanel.sideViewType == .sideWebView }
 
+  /// Out while it's opening too (`showing` reads its width, which comes a step later). An extension's own view (its
+  /// popup or side panel docked there) isn't one to put back: it goes when the panel is taken, so there is nothing to
+  /// say for it (`nil`).
+  var rightPanelShown: RightPanelShown? {
+    guard !app.rightPanel.sideViewType.isModal else { return nil }
+    return RightPanelShown(showing: app.rightPanel.isShowingOrOpening, view: app.rightPanel.sideViewType)
+  }
+
+  func restoreRightPanel(_ shown: RightPanelShown) {
+    guard rightPanelShown != shown else { return }
+    if shown.showing {
+      app.rightPanel.sideViewType = shown.view
+      app.rightPanel.showing = true
+    } else {
+      // Closed first, as it shows now; its view changes behind it (as an extension's side panel is hidden).
+      app.rightPanel.showing = false
+      app.rightPanel.sideViewType = shown.view
+    }
+    app.refreshDisplayedTabs()
+  }
+
   func showSideHome() {
     if app.rightPanel.sideViewType == .sideWebView { app.rightPanel.sideViewType = .home }
   }
@@ -422,6 +443,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       tab = made
       // A redirect before its first load re-applies the rules (`externalLinkDidRedirect`).
       tab.liveState.openingFromExternalLink = true
+      tab.liveState.cameFromOtherApp = true
     }
     if plan.closePopOut {
       if miniWindows.isOpen(tab) {

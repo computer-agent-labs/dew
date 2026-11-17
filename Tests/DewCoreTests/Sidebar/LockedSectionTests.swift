@@ -434,6 +434,33 @@ final class LockedSectionTests: XCTestCase {
     XCTAssertTrue(effects.confirmations.isEmpty, "no \"It's locked!\"")
   }
 
+  /// Esc on its command bar (`discardNewPage`): it goes though it's locked, back to the page that was shown.
+  func testANewPageInALockedFolderIsGivenUpWithoutAWarning() throws {
+    let l = tab("l", locked: true)
+    let f = folder("F", locked: true); put(l, in: f)
+    tab("a"); let b = tab("b")
+    actions.goToTab(b)
+    let page = try XCTUnwrap(actions.newPage(in: f, openCommandBar: false))
+    XCTAssertTrue(page.locked)
+    actions.discardNewPage(page)
+    XCTAssertNil(page.workspace)
+    XCTAssertTrue(ws.primaryTab === b)
+    XCTAssertTrue(effects.confirmations.isEmpty, "no \"It's locked!\"")
+  }
+
+  /// A New Page the person locked themselves stays, also without the warning; a page with an address isn't touched.
+  func testGivingUpANewPageLeavesALockedOneAndRealPages() throws {
+    let a = tab("a")
+    actions.goToTab(a)
+    let page = try XCTUnwrap(actions.newPage(openCommandBar: false))
+    actions.toggleLock(page)
+    actions.discardNewPage(page)
+    XCTAssertTrue(page.workspace === ws)
+    XCTAssertTrue(effects.confirmations.isEmpty)
+    actions.discardNewPage(a)
+    XCTAssertTrue(a.workspace === ws)
+  }
+
   func testUnlockingAPageLetsGoOfItsLockedSubpages() {
     let l = tab("l", locked: true); let l1 = tab("l1", parent: l, locked: true); let l2 = tab("l2", parent: l); tab("a")
     actions.toggleLock(l)
