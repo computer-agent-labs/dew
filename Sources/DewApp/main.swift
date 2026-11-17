@@ -40,10 +40,26 @@ final class DewApplication: DewEngineApplication {
 
   private static let pointerInput: Set<NSEvent.EventType> = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown]
 
+  /// Input that's someone's: the person's, or an agent's that a `dew` command sent (`AgentInput`).
+  private static let personOrAgentInput: Set<NSEvent.EventType> = [
+    .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged, .otherMouseDown,
+    .otherMouseUp, .otherMouseDragged, .mouseMoved, .scrollWheel, .keyDown, .keyUp, .flagsChanged,
+  ]
+
   // Pointer action: new-workspace-click-outside
   override func sendEvent(_ event: NSEvent) {
     // The message pump's bound (DewPumpBound.h): the paths below that return before `super.sendEvent` count too.
     Self.notePumpActivity(for: event)
+    guard Self.personOrAgentInput.contains(event.type) else { return dispatchEvent(event) }
+    // Whose it is decides what it may press (`AgentInput`): an agent's when a command is sending it now, or sent or
+    // posted it earlier (`WindowInput.isAgents`: a key Chromium hands back); the person's otherwise, even while a command
+    // runs or waits for them.
+    MainActor.assumeIsolated {
+      AgentInput.handling(byAgent: AgentInput.inCommand || WindowInput.isAgents(event)) { dispatchEvent(event) }
+    }
+  }
+
+  private func dispatchEvent(_ event: NSEvent) {
     if [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type),
        MainActor.assumeIsolated({ takesPress?(event) }) == true { return }
     if event.type == .keyDown || event.type == .keyUp, MainActor.assumeIsolated({ dropsKeyEvent?(event) }) == true { return }

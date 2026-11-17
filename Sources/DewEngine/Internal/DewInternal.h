@@ -26,6 +26,7 @@
 
 #import <DewEngine/DewBrowser.h>
 #import <DewEngine/DewEngineCore.h>
+#import <DewEngine/DewBlockedPages.h>
 #import <DewEngine/DewTypes.h>
 
 // Process-message names shared with the renderer (Sources/Helper/helper_app.mm).

@@ -57,6 +57,39 @@ public final class TwinToolTipState {
   /// Gone with no hover change (hidden, its window moved it from under the pointer).
   public func dismiss() { DewToolTipCenter.shared.dismiss(session) }
 
+  /// Where the pointer is for the control, as the twin's pointer check finds it (today's `DewToolTipPointer`).
+  public enum Pointer: Equatable {
+    /// On the control, with nothing over it there.
+    case onControl
+    /// Off the control (give or take the check's slack): it left, whether or not its hover's exit came yet.
+    case left
+    /// Where the control is, but it can't be seen there: covered, hidden, or gone with its window.
+    case lost
+
+    fileprivate var shared: DewToolTipPointer {
+      switch self {
+      case .onControl: .onControl
+      case .left: .left
+      case .lost: .lost
+      }
+    }
+  }
+
+  /// `DewToolTipPointer.found`: `control` is the control's frame in its window (nil when it is hidden or its window
+  /// isn't visible), `pointer` the pointer in the same coordinates.
+  public static func pointer(onControl: Bool, control: CGRect?, pointer: CGPoint, slack: CGFloat) -> Pointer {
+    switch DewToolTipPointer.found(onControl: onControl, control: control, pointer: pointer, slack: slack) {
+    case .onControl: .onControl
+    case .left: .left
+    case .lost: .lost
+    }
+  }
+
+  /// What a check of the pointer found (`DewToolTipCenter.pointerChecked`): off the control is a leave, so the next
+  /// button's tooltip still shows at once after a quick move that got there before this one's exit; covered, hidden or
+  /// gone is a dismissal (the next one waits).
+  public func pointerChecked(_ found: Pointer) { DewToolTipCenter.shared.pointerChecked(found.shared, session) }
+
   /// The control is gone.
   public func end() { session.end() }
 

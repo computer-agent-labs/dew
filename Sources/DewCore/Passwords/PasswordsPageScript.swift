@@ -332,7 +332,7 @@ public enum PasswordsPageScript {
   // script is always eager: the watch hands it every change at once, with no rest, as its own observer did. A sign-in
   // drawn late lights the key button as soon as it appears, even for a moment, and a form taken away counts as sent
   // straight away, whether the person or the page filled it in.
-  function changed() {
+  function changed(records) {
     var gone = (watchedPass && !watchedPass.isConnected) || (watchedNew && !watchedNew.isConnected) ||
                (watchedUser && !watchedUser.isConnected && !watchedPass && !watchedNew);
     if (gone) {
@@ -345,7 +345,13 @@ public enum PasswordsPageScript {
       var c = firstLoginPassword();
       if (c) watch(c);
     }
-    if (NATIVE) settleTypeWatch();
+    if (NATIVE) settleTypeWatch(mayHaveNewInputs(records));
+  }
+  // Records with nothing added can't hold a new input box (the K1 watch's boxes are only looked up again otherwise).
+  function mayHaveNewInputs(records) {
+    if (!records || typeof records.length !== 'number' || typeof records === 'string') return true;
+    for (var i = 0; i < records.length; i++) if (records[i] && records[i].addedNodes && records[i].addedNodes.length) return true;
+    return false;
   }
   // Native path. Eager while a field is watched (a form taken away after typing is saved at once) or while the frame
   // has a password box this script doesn't watch: a sign-in hidden now and shown later by style or class, or a box not
@@ -356,15 +362,27 @@ public enum PasswordsPageScript {
   }
   // K1: a box that becomes a password box (no box added, so no signal), while no password is watched: looked at when
   // its type changes, not at the next change as before.
-  var typeObserver = null, typeObserving = false;
-  function settleTypeWatch() {
+  // Each <input> is observed on its own, not the page with `subtree`: a subtree registration of any kind, even one
+  // filtered to `type`, makes Blink put a transient registration on every node removed anywhere in the document
+  // (MutationObserverRegistration::ObservedSubtreeNodeWillDetach), which costs a page that churns its DOM as much as the
+  // page-wide childList observer the native path takes away. An input added
+  // later comes with the engine's wake (or the eager observer's records), whose tick looks the inputs up again here.
+  var typeObserver = null, typeObserving = false, typeRound = 0, TYPE_OPTIONS = { attributes: true, attributeFilter: ['type'] };
+  var inputsOf = document.getElementsByTagName ? document.getElementsByTagName('input') : null;
+  function settleTypeWatch(lookAgain) {
     var want = !watchedPass && !watchedNew && document.readyState !== 'loading';
-    if (want === typeObserving || !TypeObserver || !document.documentElement) return;
+    if (!TypeObserver || !inputsOf) return;
+    if (want === typeObserving && (!want || lookAgain === false)) return;
     try {
       if (!typeObserver) typeObserver = new TypeObserver(function () { changed(); if (watchHandle) watchHandle.wake(); });
-      if (want) observeType(typeObserver, document.documentElement, { attributes: true, attributeFilter: ['type'], subtree: true });
-      else disconnectType(typeObserver);
-      typeObserving = want;
+      if (!want) { disconnectType(typeObserver); typeObserving = false; typeRound++; return; }
+      for (var i = 0; i < inputsOf.length; i++) {
+        var el = inputsOf[i];
+        if (el.__dewPwTypeRound === typeRound) continue;
+        el.__dewPwTypeRound = typeRound;
+        observeType(typeObserver, el, TYPE_OPTIONS);
+      }
+      typeObserving = true;
     } catch (e) {}
   }
   if (typeof fields.watch === 'function') {
