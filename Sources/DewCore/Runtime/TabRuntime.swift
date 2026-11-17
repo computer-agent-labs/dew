@@ -764,11 +764,16 @@ public final class TabRuntime {
     actions.fx.present(toast: ActionToast(title: "Peek closed", icon: "eye.slash", primary: !source.displayInSideView, showsUndo: true))
   }
 
+  /// Peek's browser is made at once, before its card shows, as before (`DEW_PEEK_OPEN_OLD=1`; kill switch).
+  static let peekOpensOld = ProcessInfo.processInfo.environment["DEW_PEEK_OPEN_OLD"] == "1"
+
   /// `url` in a new browser, in Peek over `source` (a link clicked in it; Undo of a closed Peek): where `source` is now, its
-  /// mini-window or the main window.
+  /// mini-window or the main window. The card shows first: Chromium makes the browser in the turn after the frame that
+  /// opens it (making it took ~22 ms on an M2 before the card's first frame, 2.24), and its page loads from there.
   private func showInPeek(_ url: URL, over source: BrowserTab, signIn: LeftoverPages.SignInTrail? = nil) {
     guard !source.liveState.pendingDeletion, source.workspace != nil || source.isApplet else { return }
-    let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: expectedProfile(for: source)))
+    let handle = engine.createBrowser(BrowserConfig(initialURL: nil, profile: expectedProfile(for: source),
+                                                    createsAfterCommit: !Self.peekOpensOld))
     handle.load(url)
     // A sign-in Peek brought back (Undo) is followed again, where its sign-in was (a code to type).
     followSignIn(handle, openedBy: source, isPopup: false, followsOwnSite: true)

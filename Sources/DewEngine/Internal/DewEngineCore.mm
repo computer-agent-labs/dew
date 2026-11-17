@@ -1700,13 +1700,27 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   return DewProfileKindShared;
 }
 
+// `block` in the turn after Core Animation's commit of the frame being built now (its observer is 2000000): queued from
+// an observer after it, so what the block makes (a browser's ghost window) is committed in its own turn, not held until
+// the next wake.
+static void DewRunAfterCommit(void (^block)(void)) {
+  CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(
+      kCFAllocatorDefault, kCFRunLoopBeforeWaiting | kCFRunLoopExit, false, 2000001, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, block);
+        CFRunLoopWakeUp(CFRunLoopGetMain());
+      });
+  CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+  CFRelease(observer);
+}
+
 // MARK: Browsers
 
 - (DewBrowser*)createBrowserWithURL:(NSURL*)url
                        profileKind:(DewProfileKind)kind
                          profileID:(NSString*)profileID
                    backgroundColor:(NSColor*)backgroundColor
-                            hidden:(BOOL)hidden {
+                            hidden:(BOOL)hidden
+                       afterCommit:(BOOL)afterCommit {
   // Quitting or switching: closed, never made, and no profile is looked up for it (a switch's would be the last
   // account's, made again).
   const BOOL refused = _quitting || _shutDown || _switching;
@@ -1726,19 +1740,30 @@ static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL inco
   }
   [self registerBrowser:browser];
   __weak DewEngineCore* weakSelf = self;
-  [self whenProfileReady:kind
-               profileID:profileID
-                     run:^{
-                       DewEngineCore* s = weakSelf;
-                       if (!s || browser.isClosed || s->_quitting || s->_shutDown) {
-                         return;
-                       }
-                       CefRefPtr<CefDictionaryValue> info = [s makeExtraInfo];
-                       if (info) {
-                         info->SetBool("shown", browser.isVisible);  // F65: the renderer's print hold, from the first document
-                       }
-                       [browser createWithURL:url extraInfo:info];
-                     }];
+  void (^create)(void) = ^{
+    DewEngineCore* engine = weakSelf;
+    if (!engine || browser.isClosed) {
+      return;
+    }
+    [engine whenProfileReady:kind
+                   profileID:profileID
+                         run:^{
+                           DewEngineCore* s = weakSelf;
+                           if (!s || browser.isClosed || s->_quitting || s->_shutDown) {
+                             return;
+                           }
+                           CefRefPtr<CefDictionaryValue> info = [s makeExtraInfo];
+                           if (info) {
+                             info->SetBool("shown", browser.isVisible);  // F65: the renderer's print hold, from the first document
+                           }
+                           [browser createWithURL:url extraInfo:info];
+                         }];
+  };
+  if (afterCommit) {
+    DewRunAfterCommit(create);
+  } else {
+    create();
+  }
   return browser;
 }
 

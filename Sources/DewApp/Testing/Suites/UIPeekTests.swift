@@ -201,6 +201,108 @@ extension UISuites {
       }
     }
 
+    s.test("peek open: a plain click to another site shows its card before Chromium makes its browser (DEW_PEEK_OPEN_OLD=1: made first), its page loads in it where it opened, and Undo brings it back the same way",
+           requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      let (d, w) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let old = ProcessInfo.processInfo.environment["DEW_PEEK_OPEN_OLD"] == "1"
+      let t = try await ctx.workspace(d, "Peek open", tree: [("page", [])])
+      let page = t["page"]
+      let tab = try ctx.unwrap(UUID(uuidString: page).flatMap { app.library.tab(withID: $0) }, "page")
+      try await ctx.clickRow(d, w, page)
+      let b = try await ctx.readyBrowser(d, w, page, fixtureReady: false)
+      try await ctx.loadFixture(b, "/popup/links.html")
+      tab.locked = true
+      tab.lockedURL = tab.url
+      let lockedOn = app.preferences.peekLockedPageLinks
+      app.preferences.peekLockedPageLinks = true
+      // At each commit: the first one with a Peek up, and whether its page's Chromium view was in it then.
+      var firstCommit: (at: CFTimeInterval, chromium: Bool)?
+      @MainActor func peek() -> (any BrowserHandle)? {
+        guard case .popup(let handle, _)? = app.modals.current, app.runtime.isPeek(handle) else { return nil }
+        return handle
+      }
+      @MainActor func hasChromium(_ v: NSView) -> Bool {
+        NSStringFromClass(type(of: v)).contains("WebContentsViewCocoa") || v.subviews.contains { hasChromium($0) }
+      }
+      let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue,
+                                                         true, 2_500_000) { _, _ in
+        MainActor.assumeIsolated {
+          guard firstCommit == nil, let p = peek() else { return }
+          firstCommit = (CACurrentMediaTime(), hasChromium(p.view))
+        }
+      }
+      CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+      ctx.onCleanup {
+        CFRunLoopObserverInvalidate(observer)
+        app.preferences.peekLockedPageLinks = lockedOn
+        tab.locked = false
+        if case .popup(let handle, _)? = app.modals.current { app.runtime.closePopup(handle); app.modals.dismissPopup(browserID: handle.id) }
+      }
+      _ = try await b.evaluateJavaScript("""
+        (() => { const a = document.createElement('a'); a.id = 'other-site'; a.className = 'btn'; a.textContent = 'another site';
+          const u = new URL('/popup/child.html?via=open', location.href);
+          u.hostname = location.hostname === 'localhost' ? '127.0.0.1' : 'localhost';
+          a.href = u.href; document.body.prepend(a); return u.href; })()
+        """, userGesture: false)
+      let point = try await ctx.windowPoint(for: "#other-site", handle: b)
+      let lockedAt = b.state.url
+      @MainActor func whole() -> Bool { b.view.superview?.layer?.mask == nil }
+
+      /// Opens it (`step`; `open` clicks or undoes) and checks it: shown, made when the arm says, loaded where it opened.
+      @MainActor func opened(_ step: String, _ open: () async -> Void) async throws -> Double {
+        try await ctx.waitUntil("\(step): the page is whole", timeout: 3) { whole() && peek() == nil }
+        await ctx.sleep(0.3)
+        firstCommit = nil
+        let t0 = CACurrentMediaTime()
+        await open()
+        try await ctx.waitUntil("\(step): Peek shows", timeout: 6) { firstCommit != nil }
+        let first = try ctx.unwrap(firstCommit, "first commit")
+        let ms = (first.at - t0) * 1000
+        if old {
+          ctx.expect(first.chromium, "\(step): DEW_PEEK_OPEN_OLD=1: its browser was made before the card's first frame")
+        } else {
+          ctx.expect(!first.chromium, "\(step): the card's first frame came before Chromium made its browser")
+        }
+        let p = try ctx.unwrap(peek(), "peek")
+        try await ctx.waitUntil("\(step): its page loads in it", timeout: 10) {
+          p.state.url?.query()?.contains("via=open") == true && !p.state.isLoading && hasChromium(p.view)
+        }
+        try await ctx.waitUntil("\(step): its buttons show", timeout: 3) { E2EViewFrames.frame("peek.close", in: w) != nil }
+        try await ctx.waitUntil("\(step): it opened like an eye: its mask is gone", timeout: 3) { p.view.superview?.layer?.mask == nil }
+        await ctx.sleep(0.4)
+        // The page fills its card; Chromium's view fills the page (made at the card's size, or resized to it).
+        let card = p.view.convert(p.view.bounds, to: nil)
+        let container = try ctx.unwrap(b.view.superview, "the locked page's container")
+        let pageCard = container.convert(container.bounds, to: nil)
+        ctx.expect(abs((card.minX - pageCard.minX) - (pageCard.maxX - card.maxX)) < 3 && card.minX - pageCard.minX > 40,
+                   "\(step): centred over the page", "card \(card) page \(pageCard)")
+        let size = (try? await p.evaluateJavaScript("[innerWidth, innerHeight].join('x')")) ?? nil
+        let wh = (size ?? "").split(separator: "x").compactMap { Double($0) }
+        ctx.expect(wh.count == 2 && abs(wh[0] - card.width) <= 1.5 && abs(wh[1] - card.height) <= 1.5,
+                   "\(step): the page is laid out at its card's size", "page \(size ?? "-") card \(card.size)")
+        ctx.expectEqual(b.state.url, lockedAt, "\(step): the locked page stays where it was")
+        ctx.log("\(step): click → the card's first commit \(Int(ms)) ms (\(old ? "browser made first" : "browser made after it"))")
+        return ms
+      }
+
+      var times: [Double] = []
+      for round in 1...3 {
+        times.append(try await opened("click \(round)") { await E2EInput.click(at: point, in: w) })
+        if round == 3 { ctx.capture(w, "peek-open-other-site") }
+        await E2EInput.press(.escape, in: w)
+        try await ctx.waitUntil("click \(round): Peek closed", timeout: 3) { peek() == nil && app.modals.current == nil }
+      }
+      // Undo makes it again the same way (`showInPeek`).
+      ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Peek closed" && $0.action?.title == "Undo" }, "“Peek closed” with Undo")
+      times.append(try await opened("Undo") { await E2EInput.press("z", in: w) })
+      await E2EInput.press(.escape, in: w)
+      try await ctx.waitUntil("Undo: Peek closed", timeout: 3) { peek() == nil }
+      let sorted = times.sorted()
+      ctx.metric("peek.open.first_commit_ms", sorted[sorted.count / 2])
+      ctx.expect(ctx.children(d, t.ws, of: page).isEmpty, "nothing left behind")
+    }
+
     s.test("peek perf: it opens as smoothly as a new page and closes without a hitch, its page behind doesn't resize, its buttons' tooltips show on time",
            requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()

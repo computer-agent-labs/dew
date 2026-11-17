@@ -134,11 +134,14 @@ NS_SWIFT_UI_ACTOR
 /// The second half: `name`'s profiles are the shared and isolated ones from now on.
 - (void)openAccountProfile:(NSString*)name;
 
+/// `afterCommit`: the Chromium browser is made in the turn after the frame being built now is committed (the returned
+/// browser's view, background and `loadURL:` work at once; a load waits for it), not at once.
 - (DewBrowser*)createBrowserWithURL:(nullable NSURL*)url
                        profileKind:(DewProfileKind)kind
                          profileID:(nullable NSString*)profileID
                    backgroundColor:(NSColor*)backgroundColor
-                            hidden:(BOOL)hidden;
+                            hidden:(BOOL)hidden
+                       afterCommit:(BOOL)afterCommit;
 
 - (void)setUserScripts:(NSArray<DewUserScript*>*)scripts;
 
