@@ -122,9 +122,7 @@ enum MotionLengthChecks {
     let list = try ctx.unwrap(MotionMeasure.find(TabListNSTableView.self, in: w.contentView)?.enclosingScrollView, "the sidebar's list")
     let sidebarX: @MainActor () -> Double? = { Double(list.convert(list.bounds, to: nil).minX) }
     let backdropAlpha: @MainActor () -> Double? = {
-      // The backdrop's host view (its only subview), as drawn mid-fade.
-      (MotionMeasure.find(ModalBackdropNSView.self, in: w.contentView?.superview)?.subviews.first?.layer?.presentation()?.opacity)
-        .map { Double($0) }
+      (MotionMeasure.find(ModalBackdropNSView.self, in: w.contentView?.superview)?.e2eHostOpacity).map { Double($0) }
     }
     return [
       Move(name: "sidebar.hide", token: Animation.fastSnapResponse, sample: sidebarX, act: { rig.press(.toggleLeftPanel) },

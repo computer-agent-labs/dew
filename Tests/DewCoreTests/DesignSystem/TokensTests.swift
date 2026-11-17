@@ -60,9 +60,6 @@ final class MotionTests: XCTestCase {
       // A loop keeps its period.
       let pulse = Animation.spring(response: 1, dampingFraction: 0)
       XCTAssertEqual(AnimationPolicy.enabled.loop(pulse), pulse)
-      // The first-launch intro keeps its designed length until `introScaled` is flipped.
-      XCTAssertFalse(Motion.introScaled)
-      XCTAssertEqual(Motion.intro(6), 6)
     }
   }
 

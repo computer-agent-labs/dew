@@ -113,9 +113,11 @@ public enum Metrics {
 /// This part is Foundation only (the AppKit twin compiles it too); `Motion.scaled` and the presets rebuilt for AppKit
 /// are in `Animation.swift`, the system's Reduce Motion in `Motion+ReduceMotion.swift`.
 /// Loops (pulses, shimmers, spinners, glows) keep their period, and waits before a motion (hover rests, dismiss times)
-/// keep theirs: neither is a move. With "Allow Animations" off, or Reduce Motion on, every animation keeps its designed
-/// length (`effectiveFactor`), so what animates then, and how, is as before: the policy's animations are instant with
-/// animations off, and the few that animate anyway (`Motion.scaled`, AppKit's) play as designed.
+/// keep theirs: neither is a move. The first-launch intro (`FirstLaunchIntro`, `GlassIntro`, `SignInIntro`) takes none of
+/// it, deliberately: the intro always plays as designed. With "Allow Animations" off, or Reduce Motion
+/// on, every animation keeps its designed length (`effectiveFactor`), so what animates then, and how, is as before: the
+/// policy's animations are instant with animations off, and the few that animate anyway (`Motion.scaled`, AppKit's)
+/// play as designed.
 public enum Motion {
   /// The share of each animation's designed length it plays in, Reduce Motion aside (`effectiveFactor`). Only tests
   /// change it (to compare with 1).
@@ -133,10 +135,6 @@ public enum Motion {
   /// The factor in effect now: `factor`, or 1 with Reduce Motion on or "Allow Animations" off (as designed: as before).
   public static var effectiveFactor: Double { reduceMotion || !animationsAllowed ? 1 : factor }
 
-  /// Whether the first-launch intro (`FirstLaunchIntro`, `GlassIntro`, `SignInIntro`) plays at `factor` too. Off: it
-  /// keeps its designed 6 s (flip this one line to include it).
-  public static let introScaled = false
-
   /// How much faster than designed an animation plays.
   public static var speed: Double { 1 / effectiveFactor }
 
@@ -145,9 +143,6 @@ public enum Motion {
 
   /// A spring's response (SwiftUI's `response`, Core Animation's stiffness (2π / response)²), in seconds.
   public static func response(_ seconds: Double) -> Double { seconds * effectiveFactor }
-
-  /// A first-launch intro length: designed, or at `factor` with `introScaled`.
-  public static func intro(_ seconds: Double) -> Double { introScaled ? duration(seconds) : seconds }
 }
 
 public extension Animation {
