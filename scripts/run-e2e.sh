@@ -14,6 +14,10 @@
 #                   account-migration = two launches on one profile: account-migration-seed (data as a build from
 #                   before accounts keeps it, --account-data=off), then account-migration-verify (this build's update
 #                   with --account-data: everything is in the account's folder and profiles)
+#                   engine-guard = two launches on one profile, both with --engine-data-guard: engine-guard-write
+#                   (a fresh root starts and Engine.json holds this build's Chromium), then engine-guard-refuse (the
+#                   script sets Engine.json to a newer major; judged from outside by Tests/E2E/tools/engine-guard-refusal.py:
+#                   no engine, the alert on screen, Quit ends the app)
 # Options:
 #   --no-build      use the existing build
 #   --app APP       test this exact packaged app (implies --no-build)
@@ -114,6 +118,15 @@ run_app() {
   [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_QUIT_MARKS=1 "* ]] && quit_marks=1
   if [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_"(QUIT|LAUNCH)"_MARKS=1 "* ]]; then
     : > "$out/app-stderr.txt"; app_out=(--stderr "$out/app-stderr.txt")
+  fi
+  # The newer-engine refusal stops the app in main, before its E2E runner: this launch is judged from outside.
+  if [[ "$spec" == engine-guard-refuse ]]; then
+    local launch1="$out/engine-json-launch-1.json"
+    [[ -f "$PROFILE/Engine.json" ]] && cp "$PROFILE/Engine.json" "$launch1"
+    print -r -- '{"chromiumMajor": 158}' > "$PROFILE/Engine.json"
+    open -n "${app_env[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
+    python3 "$ROOT/Tests/E2E/tools/engine-guard-refusal.py" "$APP" "$PROFILE" "$out" --newer 158 --launch-1 "$launch1"
+    return $?
   fi
   open -n "${app_env[@]}" "${app_out[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
   # Wait for the runner to write its pid.
@@ -380,6 +393,9 @@ case "$SPEC" in
   account-migration)
     PHASES=("account-migration-seed:1" "account-migration-verify:0")
     PHASE_EXTRA=(account-migration-seed "--account-data=off" account-migration-verify "--account-data") ;;
+  engine-guard)
+    PHASES=("engine-guard-write:1" "engine-guard-refuse:0")
+    PHASE_EXTRA=(engine-guard-write "--engine-data-guard" engine-guard-refuse "--engine-data-guard") ;;
   *) PHASES=("$SPEC:1") ;;
 esac
 
