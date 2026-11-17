@@ -46,6 +46,7 @@ struct SidebarCreateButton: View {
     .dewPointerStyle(.link)
     // The hand stays while the menu's popover has the keyboard (`HeldPointingHand`).
     .background(HeldPointingHand(trigger: open).allowsHitTesting(false))
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .accessibilityLabel(open ? "Close create menu" : "Create")
     .accessibilityValue(open ? "Expanded" : "Collapsed")
@@ -177,17 +178,21 @@ final class HeldPointingHandView: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let area { removeTrackingArea(area) }
+    // Pointer action: none — the pointer's look
     let new = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
                              owner: self)
     addTrackingArea(new)
     area = new
   }
 
+  // Pointer action: none — the pointer's look
   override func mouseEntered(with event: NSEvent) { setHand() }
 
+  // Pointer action: none — the pointer's look
   override func mouseMoved(with event: NSEvent) { setHand() }
 
   /// The hand set here would stay over the sidebar while the menu is open; closed, the button's pointer style has it.
+  // Pointer action: none — the pointer's look
   override func mouseExited(with event: NSEvent) {
     if trigger, !E2EBackground.enabled { NSCursor.arrow.set() }
   }
@@ -361,6 +366,7 @@ struct SidebarCreateMenu: View {
     .buttonStyle(.dewPlain)
     .disabled(!enabled)
     .dewPointerStyle(enabled ? .link : nil)
+    // Pointer action: none — highlights the item
     .onHover { inside in
       if inside, enabled { selected = item } else if selected == item { selected = nil }
     }

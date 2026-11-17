@@ -1439,10 +1439,48 @@ class ChromiumUIObserver : public CefPreferenceObserver {
   IMPLEMENT_REFCOUNTING(ChromiumUIObserver);
 };
 
+// Every Chromium page fails like a page that doesn't exist, but the few Dew keeps (`DewBlockedPages.h`): the profile's
+// URL blocklist and allow-list, plain preferences (no policy: chrome://management still says the browser isn't
+// managed). Saved with the profile, so they're there before the next launch's first page; written again only when a
+// list changes. The allow-list first: for the moment between the two, the old blocklist with the new allow-list.
+static void ApplyURLList(CefRefPtr<CefRequestContext> context, const char* pref, NSArray<NSString*>* filters,
+                         BOOL incognito) {
+  if (!context->HasPreference(pref)) {
+    dew::Log("blocked pages: %s not registered in this Chromium", pref);
+    return;
+  }
+  CefRefPtr<CefListValue> list = CefListValue::Create();
+  for (NSUInteger i = 0; i < filters.count; ++i) {
+    list->SetString(i, filters[i].UTF8String);
+  }
+  CefRefPtr<CefValue> value = CefValue::Create();
+  value->SetList(list);
+  CefRefPtr<CefValue> current = context->GetPreference(pref);
+  if (current && current->IsEqual(value)) {
+    return;
+  }
+  if (!context->CanSetPreference(pref)) {
+    dew::Log("blocked pages: %s is managed (policy); left as it is", pref);
+    return;
+  }
+  CefString error;
+  if (!context->SetPreference(pref, value, error)) {
+    dew::Log("blocked pages: %s not set (%s)", pref, error.ToString().c_str());
+    return;
+  }
+  dew::Log("blocked pages: %s, %lu filters set%s", pref, (unsigned long)filters.count, incognito ? " (incognito)" : "");
+}
+
+static void ApplyBlockedPages(CefRefPtr<CefRequestContext> context, BOOL incognito) {
+  ApplyURLList(context, "policy.url_allowlist", DewEngineURLAllowlist(), incognito);
+  ApplyURLList(context, "policy.url_blocklist", DewEngineURLBlocklist(), incognito);
+}
+
 static void ApplyProfileSettings(CefRefPtr<CefRequestContext> context, BOOL incognito) {
   if (!context) {
     return;
   }
+  ApplyBlockedPages(context, incognito);
   ApplyChromiumUIOff(context);
   context->SetChromeColorScheme(g_colorScheme, 0);
   if (g_thirdPartyCookiesAllowed) {
@@ -1864,8 +1902,9 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
         if (!s2 || browser.isClosed) {
           return;
         }
+        // A New Tab page opens about:blank as soon as it starts (`openedForChromeNewTabPage`): dropped all the same.
         if (url.length == 0 || [url hasPrefix:@"chrome://new-tab-page"] || [url hasPrefix:@"chrome://newtab"] ||
-            [url hasPrefix:@"chrome-search://"]) {
+            [url hasPrefix:@"chrome-search://"] || browser.openedForChromeNewTabPage) {
           dew::Log("closing Chrome's post-install tab (%s)", logged.c_str());
           [browser close:YES];
           return;
@@ -1924,6 +1963,7 @@ static BOOL DewIsInternalManagementURL(NSString* url) {
 // The app decides where it shows by what it is (an extension's popup window or a tab), so it waits for Chrome's window:
 // usually tens of milliseconds, the time Chrome takes to show it.
 - (void)deliverUnparentedBrowser:(DewBrowser*)browser {
+  [browser replaceChromeMadePage];
   __weak DewEngineCore* weakSelf = self;
   __weak DewBrowser* weakBrowser = browser;
   [browser whenForeignWindowKnown:^{

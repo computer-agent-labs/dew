@@ -443,6 +443,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       tab = made
       // A redirect before its first load re-applies the rules (`externalLinkDidRedirect`).
       tab.liveState.openingFromExternalLink = true
+      tab.liveState.cameFromOtherApp = true
     }
     if plan.closePopOut {
       if miniWindows.isOpen(tab) {

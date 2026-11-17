@@ -37,6 +37,7 @@ extension TabRuntime {
   }
 
   func installLinkContextMenu() {
+    // Pointer action: link-right-click
     contextMenuProviders[Self.linkContextMenuKey] = PageContextMenuProvider(
       items: { _, context in
         TabRuntime.opensAsPage(context.linkURL) ? OpenAs.items(prefix: "link", noun: "Link") : []
