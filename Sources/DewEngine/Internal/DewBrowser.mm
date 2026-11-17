@@ -308,9 +308,9 @@ static BOOL IsSuppressedOverlay(NSWindow* w) {
 
 // An adopted Chrome window's tab strip, toolbar and location bar sit above the host view, out of sight (the ghost is
 // extended by the web contents' insets). A child widget window reaching into that band was placed from there:
-//  - a dialog centred over the web contents: tab- and browser-modal dialogs (print preview, passkeys, Chrome's
-//    confirmations) are placed at the middle of the contents with their top 3 px above the toolbar's bottom
-//    (kConstrainedWindowOverlap). Kept: the page needs its answer.
+//  - a dialog centred over the web contents: tab- and browser-modal dialogs (print preview, Chrome's confirmations;
+//    its passkey dialogs too, which Dew doesn't let show) are placed at the middle of the contents with their
+//    top 3 px above the toolbar's bottom (kConstrainedWindowOverlap). Kept: the page needs its answer.
 //  - a bubble anchored at the location bar's left icon (TOP_LEFT arrow: device choosers, FedCM, site info). Kept as
 //    before: a page's request waits on it (Dew's own choosers aren't there yet).
 //  - anything else is anchored further right in the toolbar: the app menu and extension buttons ("<extension> is
@@ -331,8 +331,8 @@ static DewChromeUIPlacement ChromeUIPlacement(NSWindow* child, NSWindow* parent)
   if (NSIsEmptyRect(web)) {
     // No Chrome UI above the web contents (Chromium patch 0019 gives Chrome's own windows none; or nothing measured
     // yet): no band. A window centred over the page is the page's: a tab-modal dialog, which fades in click-through (and
-    // may first show short: Chrome's security key dialog at 56 pt, then 300), or Chrome's "Press Esc to exit full screen"
-    // bubble, which Dew's own pages show too. Kept, so F29's overlay rule doesn't take them.
+    // may first show short: Chrome's security key dialog did at 56 pt, then 300), or Chrome's "Press Esc to exit full
+    // screen" bubble, which Dew's own pages show too. Kept, so the non-interactive overlay rule doesn't take them.
     const NSRect content = [parent contentRectForFrameRect:parent.frame];
     return fabs(NSMidX(f) - NSMidX(content)) <= 2 ? DewChromeUIKept : DewChromeUIOutside;
   }

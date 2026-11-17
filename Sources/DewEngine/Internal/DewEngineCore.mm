@@ -593,12 +593,14 @@ class App : public CefApp, public CefBrowserProcessHandler {
     // and while that request is open (up to 30 s); at background priority otherwise, so an idle password manager no
     // longer competes with the page. DEW_ENGINE_EXTENSION_BROAD_VOTER=1 keeps the voter (a fallback);
     // DEW_ENGINE_EXTENSION_LEASE_SECONDS sets the lease (1–60; test arms 3, 10, 30).
-    // Measurement switches: each leaves one
-    // piece of Dew's own work on pages out, for speed and power arms. None is set in normal use; each is logged.
+    // Measurement switches: each leaves one piece of Dew's own work on pages out, for speed and
+    // power arms. None is set in normal use; each is logged.
+    // DEW_ENGINE_CHROMIUM_PASSKEYS (tests' positive control) lets WebAuthn flows through to Chromium's own UI.
     for (const char* arm : {"DEW_ENGINE_NO_PAGE_SCRIPTS", "DEW_ENGINE_NO_COLOR_OBSERVER", "DEW_ENGINE_NO_EDIT_OBSERVER",
                             "DEW_ENGINE_NO_MEDIA_OBSERVER", "DEW_ENGINE_NO_FOCUS_REPORTS", "DEW_ENGINE_SKIP_SCRIPTS",
                             "DEW_ENGINE_NO_TOP_SAMPLE", "DEW_ENGINE_NO_PAGE_PICTURE", "DEW_ENGINE_NO_EXTENSION_SW_VOTER",
-                            "DEW_ENGINE_KEY_SEARCH_ON_HIDE", "DEW_ENGINE_NO_NATIVE_FORM_SIGNAL"}) {
+                            "DEW_ENGINE_KEY_SEARCH_ON_HIDE", "DEW_ENGINE_NO_NATIVE_FORM_SIGNAL",
+                            "DEW_ENGINE_CHROMIUM_PASSKEYS"}) {
       if (const char* v = getenv(arm)) {
         Log("engine: measurement switch %s=%s", arm, v);
       }

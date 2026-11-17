@@ -859,8 +859,275 @@ extension SelfTestRunner {
     let fedcmResult = await eval(t.handle, "window.fedcmResult") ?? "nil"
     check("fedcm-off", api == "\"undefined,undefined,undefined\"" && fedcm, "api=\(api) result=\(fedcmResult)")
 
+    // Before the print checks: a print preview left waiting in a localhost page holds that site's renderer, where the
+    // passkey fixture runs (measured: its first evals waited 3 minutes once).
+    await passkeyChecks()
     await chromeBubbleChecks()
     await printChecks(t)
+    t.handle.close(force: true)
+  }
+
+  // MARK: No Chromium passkey UI
+
+  /// The value a page expression gives, decoded (`eval` returns it as JSON).
+  func evalValue(_ h: any BrowserHandle, _ js: String, gesture: Bool = false) async -> Any? {
+    guard let text = await eval(h, js, gesture: gesture), let data = text.data(using: .utf8) else { return nil }
+    return try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
+  }
+
+  /// The flows the app lets through to Chromium's own passkey UI (DEW_ENGINE_CHROMIUM_PASSKEYS, read by the renderer
+  /// helper too): empty in the app. Set, the passkey checks are the positive control: what Chromium shows is a note and
+  /// a capture, and the checks are ENV.
+  var chromiumPasskeyFlows: String { ProcessInfo.processInfo.environment["DEW_ENGINE_CHROMIUM_PASSKEYS"] ?? "" }
+
+  /// A click into a page element, as a person's (CDP mouse events are trusted).
+  func clickElement(_ h: any BrowserHandle, _ selector: String) async {
+    let xy = await evalValue(h, "(() => { const b = document.querySelector('\(selector)').getBoundingClientRect(); return [b.x + 10, b.y + b.height / 2]; })()") as? [Double] ?? [0, 0]
+    for type in ["mousePressed", "mouseReleased"] {
+      let p = "{\"type\":\"\(type)\",\"x\":\(xy.first ?? 0),\"y\":\(xy.count > 1 ? xy[1] : 0),\"button\":\"left\",\"clickCount\":1}"
+      _ = await DewEngineBootstrap.devTools(h, method: "Input.dispatchMouseEvent", params: p)
+    }
+  }
+
+  /// Dew shows none of Chromium's passkey UI, and sites see a browser with no passkeys, security keys or phones to
+  /// offer (the renderer helper's kPasskeyGate). On a sign-in page like big sites' (`passkey.html`, on localhost: an IP
+  /// address is no relying party): the API is there; passkey autofill unavailable; a conditional request started anyway
+  /// stays pending, and a click into the email field and typing show no Chromium dropdown; modal sign-ins (a security
+  /// key, a passkey or phone choice, a phone's QR code), an immediate sign-in (158) and a create reject at once with
+  /// NotAllowedError and no dialog; a fresh frame has the same; a password manager's page script (as Bitwarden's) still
+  /// answers conditional requests itself; the stand-ins look like the originals. The profile kinds are checked in
+  /// `profiles`, Chrome-created tabs in `chrometabs`.
+  func passkeyChecks() async {
+    let control = !chromiumPasskeyFlows.isEmpty
+    let page = altFixtures.appendingPathComponent("passkey.html")
+    let t = await openTab(page)
+    func result(_ key: String) async -> String { await evalValue(t.handle, "window.__passkey[\(jsString(key))] || 'none'") as? String ?? "nil" }
+    func ms(_ key: String) async -> Int { await evalValue(t.handle, "window.__passkey[\(jsString(key + "Ms"))] ?? -1") as? Int ?? -1 }
+    func reload(_ query: String) async {
+      t.handle.load(URL(string: page.absoluteString + "?" + query)!)
+      _ = await waitLoaded(t.handle)
+      await sleepSeconds(0.3)
+    }
+    func outcome(_ name: String, _ ok: Bool, _ detail: String) {
+      if control {
+        envBlocked(name, "control (DEW_ENGINE_CHROMIUM_PASSKEYS=\(chromiumPasskeyFlows)): \(detail)")
+        notes.append("passkey control \(name): \(detail)")
+      } else {
+        check(name, ok, detail)
+      }
+    }
+
+    let api = await evalValue(t.handle, "[typeof PublicKeyCredential, typeof navigator.credentials.get, typeof navigator.credentials.create, typeof PublicKeyCredential.isConditionalMediationAvailable].join(',')") as? String ?? "nil"
+    check("passkey-api-present", api == "function,function,function,function", "typeof: \(api)")
+
+    let caps = await evalValue(t.handle, "Promise.all([PublicKeyCredential.isConditionalMediationAvailable(), PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(), PublicKeyCredential.getClientCapabilities()]).then(([cma, uvpaa, caps]) => ({cma, uvpaa, caps}))") as? [String: Any] ?? [:]
+    let capabilities = caps["caps"] as? [String: Any] ?? [:]
+    let offKeys = ["conditionalGet", "conditionalCreate", "hybridTransport", "immediateGet", "passkeyPlatformAuthenticator", "userVerifyingPlatformAuthenticator"]
+    let on = offKeys.filter { capabilities[$0] as? Bool != false }
+    outcome("passkey-conditional-unavailable", caps["cma"] as? Bool == false && caps["uvpaa"] as? Bool == false && on.isEmpty,
+            "isConditionalMediationAvailable=\(caps["cma"] ?? "nil") isUVPAA=\(caps["uvpaa"] ?? "nil") capabilities not false: \(on) (all: \(capabilities.keys.sorted().map { "\($0)=\(capabilities[$0]!)" }.joined(separator: " ")))")
+
+    // Passkey autofill started anyway (some sites don't ask first): a click into the email field and typing, as a person.
+    // Chromium opens its dropdown only in a key window: without one, its absence proves nothing (ENV).
+    _ = await eval(t.handle, "startConditional(true)", gesture: true)
+    await sleepSeconds(0.5)
+    var keyAtClick = false
+    let dropdown = await widgetsShown(linger: 2.5) {
+      keyAtClick = self.inputReady()
+      await self.clickElement(t.handle, "#email")
+      await sleepSeconds(1.0)
+      await self.typeInto(t.handle, selector: "#email", "d")
+      await sleepSeconds(0.5)
+      self.captureWithChildren(control ? "passkey-email-field-chromium" : "passkey-email-field")
+    }
+    let pending = await result("conditional")
+    let dropdownDetail = "conditional request \(pending); Chromium windows: \(dropdown.isEmpty ? "none" : describe(dropdown))"
+    if !keyAtClick && dropdown.isEmpty {
+      envBlocked("passkey-conditional-no-dropdown", "host window not key (Chromium shows its dropdown only in a key window): \(dropdownDetail)")
+    } else {
+      outcome("passkey-conditional-no-dropdown", dropdown.isEmpty && pending == "pending", dropdownDetail)
+    }
+    _ = await eval(t.handle, "abortConditional(); true")
+    let aborted = await evalWait(t.handle, "window.__passkey.conditional", equals: "\"rejected:AbortError\"", timeout: 3) ?? "nil"
+    outcome("passkey-conditional-aborts", aborted == "\"rejected:AbortError\"", "after abort: \(aborted)")
+
+    // Modal sign-ins and a create: rejected at once, no dialog.
+    for kind in ["usb", "discoverable", "hybrid", "create"] {
+      await reload("flow=\(kind)")
+      let call = kind == "create" ? "createPasskey()" : "modalGet('\(kind)')"
+      let key = kind == "create" ? "create" : "get-\(kind)"
+      var settled = ""
+      let dialogs = await widgetsShown(linger: 2) {
+        _ = await self.eval(t.handle, "setTimeout(() => \(call), 0); true", gesture: true)
+        settled = await self.evalWait(t.handle, "window.__passkey[\(self.jsString(key))] || 'none'", equals: "\"rejected:NotAllowedError\"", timeout: 2) ?? "nil"
+        await sleepSeconds(1.0)
+        if kind == "usb" || kind == "hybrid" {
+          self.captureWithChildren(control ? "passkey-\(kind)-chromium" : "passkey-\(kind)")
+        }
+      }
+      let took = await ms(key)
+      let name = kind == "create" ? "passkey-create-rejects" : "passkey-modal-get-rejects-\(kind)"
+      outcome(name, settled == "\"rejected:NotAllowedError\"" && took >= 0 && took < 1000 && dialogs.isEmpty,
+              "\(key): \(settled) after \(took) ms; Chromium windows: \(dialogs.isEmpty ? "none" : describe(dialogs))")
+    }
+    // Immediate sign-ins (Chromium 158's uiMode 'immediate', after a click: passwords only, a passkey, a uiMode that
+    // turns into 'immediate'): rejected at once, no sign-in sheet.
+    for kind in ["password", "passkey", "tamper"] {
+      await reload("flow=immediate-\(kind)")
+      let key = "immediate-\(kind)"
+      var settled = ""
+      let dialogs = await widgetsShown(linger: 2) {
+        await self.clickElement(t.handle, "#email")
+        _ = await self.eval(t.handle, "setTimeout(() => immediateGet('\(kind)'), 0); true", gesture: true)
+        settled = await self.evalWait(t.handle, "window.__passkey[\(self.jsString(key))] || 'none'", equals: "\"rejected:NotAllowedError\"", timeout: 2) ?? "nil"
+        await sleepSeconds(1.0)
+        if kind == "password" { self.captureWithChildren(control ? "passkey-immediate-chromium" : "passkey-immediate") }
+      }
+      let took = await ms(key)
+      outcome("passkey-immediate-rejects-\(kind)", settled == "\"rejected:NotAllowedError\"" && took >= 0 && took < 1000 && dialogs.isEmpty,
+              "\(key): \(settled) after \(took) ms; Chromium windows: \(dialogs.isEmpty ? "none" : describe(dialogs))")
+    }
+    // Digital Credentials (a phone shows an ID), with a dialog of Chromium's own: rejected at once, no dialog. (Secure
+    // Payment Confirmation isn't stopped: with no passkey to match it ends with AbortError and no window.)
+    for (kind, call) in [("digital", "digitalGet()")] {
+      await reload("flow=\(kind)")
+      var settled = ""
+      let dialogs = await widgetsShown(linger: 2) {
+        _ = await self.eval(t.handle, "setTimeout(() => \(call), 0); true", gesture: true)
+        settled = await self.evalWait(t.handle, "window.__passkey[\(self.jsString(kind))] || 'none'", equals: "\"rejected:NotAllowedError\"", timeout: 2) ?? "nil"
+        await sleepSeconds(1.0)
+        self.captureWithChildren(control ? "passkey-\(kind)-chromium" : "passkey-\(kind)")
+      }
+      let took = await ms(kind)
+      outcome("passkey-digital-rejects", settled == "\"rejected:NotAllowedError\"" && took >= 0 && took < 1000 && dialogs.isEmpty,
+              "\(kind): \(settled) after \(took) ms; Chromium windows: \(dialogs.isEmpty ? "none" : describe(dialogs))")
+    }
+
+    // Measurements, not in routine runs (SELFTEST_PASSKEY_MEASURE=1): what the stand-ins cost at commit (a
+    // note, both arms: 200 frames with no src, then 200 loading a small page), and the case they don't cover (below).
+    let measure = ProcessInfo.processInfo.environment["SELFTEST_PASSKEY_MEASURE"] == "1"
+    if measure {
+      await reload("flow=cost")
+      var costs: [[String: Any]] = []
+      for _ in 0..<3 { costs.append(await evalValue(t.handle, "frameCost(200)") as? [String: Any] ?? [:]) }
+      func median(_ key: String) -> Double { let v = costs.compactMap { ($0[key] as? NSNumber)?.doubleValue }.sorted(); return v.isEmpty ? -1 : v[v.count / 2] }
+      let allLetThrough = chromiumPasskeyFlows.split(separator: ",").contains("all")
+      let cost = "passkey stand-in cost (\(control ? "control: DEW_ENGINE_CHROMIUM_PASSKEYS=\(chromiumPasskeyFlows)\(allLetThrough ? ", no stand-ins, no context made at commit" : ", the other flows stopped")" : "stand-ins on")): 200 frames without src \(median("blank")) ms, 200 frames loading basic.html \(median("loaded")) ms (medians of 3: \(costs))"
+      notes.append(cost)
+      progress("NOTE \(cost)")
+    }
+
+    if control {
+      // Whatever Chromium left open goes with the page.
+      t.handle.close(force: true)
+      return
+    }
+
+    // A fresh frame (a page reaching for an untouched original) has its own stand-ins.
+    await reload("flow=frame")
+    let frame = await evalValue(t.handle, """
+      (async () => {
+        const f = document.createElement('iframe'); document.body.append(f);
+        const w = f.contentWindow;
+        const cma = await w.PublicKeyCredential.isConditionalMediationAvailable();
+        const t0 = performance.now();
+        const got = await w.navigator.credentials.get({publicKey: {challenge: new Uint8Array(32), rpId: location.hostname, allowCredentials: [{type: 'public-key', id: new Uint8Array(16), transports: ['usb']}]}}).then(() => 'resolved', e => 'rejected:' + e.name);
+        return {cma, got, ms: Math.round(performance.now() - t0)};
+      })()
+      """, gesture: true) as? [String: Any] ?? [:]
+    check("passkey-fresh-frame", frame["cma"] as? Bool == false && frame["got"] as? String == "rejected:NotAllowedError" && (frame["ms"] as? Int ?? 9999) < 1000,
+          "about:blank frame: \(frame)")
+
+    // Windows whose document hasn't committed yet: an iframe on its way to a slow src, a popup with no URL. Reached in a
+    // later task, they have the stand-ins (added in a microtask once their interfaces are there). Reached in the same
+    // script that made them, before it ends, they don't (not covered; with SELFTEST_PASSKEY_MEASURE=1 a note, with what
+    // Chromium did: its security key dialog, raised on purpose, so not in routine runs).
+    await reload("flow=unready")
+    var unready: [String: Any] = [:]
+    let unreadyDialogs = await widgetsShown(linger: 1.5) {
+      unready = await self.evalValue(t.handle, "unreadyLater()", gesture: true) as? [String: Any] ?? [:]
+    }
+    check("passkey-unready-window",
+          unready["frame"] as? String == "rejected:NotAllowedError" && unready["frameCma"] as? Bool == false &&
+            (unready["popup"] as? String == "rejected:NotAllowedError" && unready["popupCma"] as? Bool == false || unready["popup"] as? String == "no popup") &&
+            unreadyDialogs.isEmpty,
+          "reached in a later task: \(unready); Chromium windows: \(unreadyDialogs.isEmpty ? "none" : describe(unreadyDialogs))")
+    if measure {
+      await reload("flow=unready-same")
+      var same: [String: Any] = [:]
+      let sameDialogs = await widgetsShown(linger: 1.5) {
+        same = await self.evalValue(t.handle, "unreadySameScript()", gesture: true) as? [String: Any] ?? [:]
+        if !self.visibleChromiumWidgets().isEmpty { self.captureWithChildren("passkey-unready-same-script") }
+      }
+      _ = await eval(t.handle, "window.__unreadyPopup && window.__unreadyPopup.close(); true")
+      let sameNote = "passkey-unready-same-script (not covered): \(same); Chromium windows: \(sameDialogs.isEmpty ? "none" : describe(sameDialogs))"
+      notes.append(sameNote)
+      progress("NOTE \(sameNote)")
+    }
+
+    // A page trying to slip past: a publicKey getter that answers undefined the first time (the stand-in reads it once,
+    // Blink sees that answer), the container's toStringTag changed, options given as a function, `this` not a container.
+    await reload("flow=tamper")
+    let tamper = await evalValue(t.handle, """
+      (async () => {
+        const out = {};
+        let reads = 0;
+        out.secondRead = await race(navigator.credentials.get({ get publicKey() { return reads++ === 0 ? undefined : usbOptions().publicKey; } }));
+        out.reads = reads;
+        out.functionOptions = await race(navigator.credentials.get(Object.assign(function () {}, usbOptions())));
+        out.otherThis = await race(CredentialsContainer.prototype.get.call({}, usbOptions()));
+        Object.defineProperty(CredentialsContainer.prototype, Symbol.toStringTag, { value: 'Other', configurable: true });
+        out.tag = await race(navigator.credentials.get(usbOptions()));
+        return out;
+      })()
+      """, gesture: true) as? [String: Any] ?? [:]
+    check("passkey-gate-tamper",
+          tamper["reads"] as? Int == 1 && (tamper["secondRead"] as? String ?? "").hasPrefix("rejected:") && tamper["secondRead"] as? String != "rejected:NotAllowedError" &&
+            tamper["functionOptions"] as? String == "rejected:NotAllowedError" && tamper["otherThis"] as? String == "rejected:NotAllowedError" &&
+            tamper["tag"] as? String == "rejected:NotAllowedError",
+          "\(tamper) (second read: Blink sees no publicKey, its own error)")
+
+    // A password manager's page script (as Bitwarden's) answers conditional requests itself: passkey autofill is
+    // available then, its answer wins the race (Dew's stand-in keeps the browser's side pending), and a modal request it
+    // hands back to the browser ends cleanly.
+    await reload("flow=manager")
+    let manager = await evalValue(t.handle, """
+      (async () => {
+        installManager(300);
+        const cma = await PublicKeyCredential.isConditionalMediationAvailable();
+        const caps = await PublicKeyCredential.getClientCapabilities();
+        await startConditional(false);
+        await new Promise(r => setTimeout(r, 800));
+        await modalGet('usb', 'handedBack');
+        return {cma, conditionalGet: caps.conditionalGet, conditional: window.__passkey.conditional, handedBack: window.__passkey.handedBack};
+      })()
+      """, gesture: true) as? [String: Any] ?? [:]
+    check("passkey-manager-wrapper",
+          manager["cma"] as? Bool == true && manager["conditionalGet"] as? Bool == true &&
+            manager["conditional"] as? String == "resolved:string" && manager["handedBack"] as? String == "rejected:NotAllowedError",
+          "with a manager's wrapper: \(manager)")
+
+    // The stand-ins look like the originals; calls that aren't WebAuthn go to them.
+    await reload("flow=shape")
+    let shape = await evalValue(t.handle, """
+      (async () => {
+        const g = navigator.credentials.get, c = PublicKeyCredential.isConditionalMediationAvailable;
+        let constructed; try { new g(); constructed = 'constructed'; } catch (e) { constructed = e.name; }
+        const other = await navigator.credentials.get({password: true}).then(r => 'resolved:' + (r === null ? 'null' : typeof r), e => 'rejected:' + e.name);
+        // Blink builds these locally: the stand-in hands password and federated through as given, not as booleans.
+        const made = r => 'resolved:' + (r === null ? 'null' : r.constructor.name), failed = e => 'rejected:' + e.name;
+        const password = await navigator.credentials.create({password: {id: 'ada', password: 'test-only'}}).then(made, failed);
+        const federated = await navigator.credentials.create({federated: {id: 'ada', provider: 'https://idp.test'}}).then(made, failed);
+        return [g.name, g.length, Function.prototype.toString.call(g).includes('[native code]'), constructed, 'prototype' in g,
+                c.name, c.length, Object.getOwnPropertyDescriptor(CredentialsContainer.prototype, 'get').enumerable, other,
+                password, federated];
+      })()
+      """) as? [Any] ?? []
+    let shapeText = shape.map { "\($0)" }.joined(separator: ",")
+    check("passkey-stand-in-shape", shapeText == "get,0,1,TypeError,0,isConditionalMediationAvailable,0,1,resolved:null," +
+            "resolved:PasswordCredential,resolved:FederatedCredential",
+          "name,length,native,new,prototype,cma name,cma length,enumerable,password get,password create,federated create: " +
+            "\(shapeText)")
     t.handle.close(force: true)
   }
 
@@ -3187,15 +3454,36 @@ extension SelfTestRunner {
       check("chrometab-chrome-ui-settles", afterToggles.ok && abs(topAfterToggles - topBefore) < 2 && (noTopUI || limited >= 1),
             "steps ok \(toggles)/20 (others: \(Set(toggleResults.filter { $0 != "\"ok\"" }))) inset top \(topBefore) → \(topAfterToggles), updates \(dT["foreignInsetUpdates"] ?? "?"), seconds past the limit \(limited); \(afterToggles.detail)")
 
-      // A tab-modal dialog of a Chrome-created tab is the page's: it reaches into the hidden toolbar (Chrome puts its top
-      // 3 px above the toolbar's bottom) but stays visible, clickable and able to take the keyboard. Chrome's "Use your
-      // security key" dialog: WebAuthn limited to USB keys, on localhost (an IP address is no relying party).
-      let webauthnPage = altFixtures.appendingPathComponent("basic2.html").absoluteString + "?c=webauthn"
-      _ = await eval(bu, "location.href = \(jsString(webauthnPage)); 'ok'")
-      _ = await waitUntil(8) { (bu.state.url?.absoluteString ?? "").contains("c=webauthn") && !bu.state.isLoading }
+      // No Chromium passkey UI in a Chrome-created tab either: passkey autofill unavailable, a security key sign-in
+      // rejected at once, no dialog (on localhost: an IP address is no relying party).
+      let passkeyPage = altFixtures.appendingPathComponent("passkey.html").absoluteString + "?c=chrometab"
+      _ = await eval(bu, "location.href = \(jsString(passkeyPage)); 'ok'")
+      _ = await waitUntil(8) { (bu.state.url?.absoluteString ?? "").contains("c=chrometab") && !bu.state.isLoading }
       await sleepSeconds(0.3)
+      let passkeyChildrenBefore = Set(chromeWidgetChildren().map { ObjectIdentifier($0) })
+      let cma = await evalValue(bu, "PublicKeyCredential.isConditionalMediationAvailable()") as? Bool
+      _ = await eval(bu, "setTimeout(() => modalGet('usb'), 0); 'ok'", gesture: true)
+      let passkeyGet = await evalWait(bu, "window.__passkey['get-usb'] || 'none'", equals: "\"rejected:NotAllowedError\"", timeout: 2) ?? "nil"
+      await sleepSeconds(1.5)
+      let passkeyDialogs = chromeWidgetChildren().filter { !passkeyChildrenBefore.contains(ObjectIdentifier($0)) }
+      if !chromiumPasskeyFlows.isEmpty {
+        envBlocked("chrometab-no-passkey-ui", "control (DEW_ENGINE_CHROMIUM_PASSKEYS=\(chromiumPasskeyFlows)): cma=\(cma.map(String.init) ?? "nil") get=\(passkeyGet) dialogs \(passkeyDialogs.map { "\($0.className) \(NSStringFromRect($0.frame))" })")
+        // Chromium's dialog is up with the request pending: a new document ends both, so the print preview below
+        // isn't kept behind it.
+        _ = await eval(bu, "location.href = \(jsString(passkeyPage + "-again")); 'ok'")
+        _ = await waitUntil(8) { (bu.state.url?.absoluteString ?? "").contains("chrometab-again") && !bu.state.isLoading }
+        _ = await waitUntil(3) { passkeyDialogs.allSatisfy { !$0.isVisible } }
+      } else {
+        check("chrometab-no-passkey-ui", cma == false && passkeyGet == "\"rejected:NotAllowedError\"" && passkeyDialogs.isEmpty,
+              "isConditionalMediationAvailable=\(cma.map(String.init) ?? "nil") security key get: \(passkeyGet); new Chromium child windows: \(passkeyDialogs.map { "\($0.className) \(NSStringFromRect($0.frame))" }) \(chromeUIWindowCounts(bu))")
+      }
+
+      // A tab-modal dialog of a Chrome-created tab is the page's: it reaches into the hidden toolbar (Chrome puts its top
+      // 3 px above the toolbar's bottom) but stays visible, clickable and able to take the keyboard. Chrome's print
+      // preview (an allowed exception; until a later change this was Chrome's "Use your security key" dialog, which Dew no longer
+      // shows). Last: the page waits on the preview until the tab closes.
       let dialogsBefore = Set(chromeWidgetChildren().map { ObjectIdentifier($0) })
-      _ = await eval(bu, "setTimeout(() => { window.__webauthn = navigator.credentials.get({publicKey: {challenge: new Uint8Array(32), timeout: 20000, userVerification: 'discouraged', allowCredentials: [{type: 'public-key', id: new Uint8Array(16), transports: ['usb']}]}}).then(() => 'ok', e => 'ERR ' + e.name); }, 0); 'ok'", gesture: true)
+      _ = await eval(bu, "setTimeout(() => print(), 0); 'ok'", gesture: true)
       var dialog: NSWindow?
       _ = await waitUntil(8) {
         dialog = self.chromeWidgetChildren().first { !dialogsBefore.contains(ObjectIdentifier($0)) && $0.frame.width > 200 && $0.frame.height > 100 }
@@ -3204,16 +3492,15 @@ extension SelfTestRunner {
       await sleepSeconds(0.5)
       if let dlg = dialog {
         check("chrometab-tab-modal-dialog-shown", dlg.alphaValue > 0.5 && !dlg.ignoresMouseEvents && dlg.canBecomeKey,
-              "security key dialog \(dlg.className) \(NSStringFromRect(dlg.frame)) alpha=\(dlg.alphaValue) ignoresMouse=\(dlg.ignoresMouseEvents) canBecomeKey=\(dlg.canBecomeKey) \(chromeUIWindowCounts(bu))")
+              "print preview \(dlg.className) \(NSStringFromRect(dlg.frame)) alpha=\(dlg.alphaValue) ignoresMouse=\(dlg.ignoresMouseEvents) canBecomeKey=\(dlg.canBecomeKey) \(chromeUIWindowCounts(bu))")
       } else {
-        let result = await eval(bu, "Promise.race([window.__webauthn || Promise.resolve('no call'), new Promise(r => setTimeout(() => r('pending'), 300))])")
         let others = NSApp.windows.filter { $0.isVisible && $0.className.contains("NativeWidget") && !DewEngineBootstrap.isGhostWindow($0) }
           .map { "\($0.className) \(NSStringFromRect($0.frame)) alpha=\($0.alphaValue) parent=\($0.parent.map { DewEngineBootstrap.isGhostWindow($0) ? "ghost" : $0.className } ?? "none")" }
-        check("chrometab-tab-modal-dialog-shown", false, "no security key dialog (call: \(result ?? "nil")): Chromium windows \(others) \(chromeUIWindowCounts(bu)) page=\(bu.state.url?.absoluteString ?? "nil")")
+        check("chrometab-tab-modal-dialog-shown", false, "no print preview: Chromium windows \(others) \(chromeUIWindowCounts(bu)) page=\(bu.state.url?.absoluteString ?? "nil") title=\(bu.state.title ?? "nil")")
       }
       _ = await closeChromeTab(br, control: control)
     } else {
-      for name in ["chrometab-extension-apis", "chrometab-toolbar-bubble-hidden", "chrometab-acceptor-skips-toolbar-bubble", "chrometab-chrome-ui-fullscreen", "chrometab-chrome-ui-settles", "chrometab-tab-modal-dialog-shown"] {
+      for name in ["chrometab-extension-apis", "chrometab-toolbar-bubble-hidden", "chrometab-acceptor-skips-toolbar-bubble", "chrometab-chrome-ui-fullscreen", "chrometab-chrome-ui-settles", "chrometab-no-passkey-ui", "chrometab-tab-modal-dialog-shown"] {
         check(name, false, "no Chrome-created tab: " + br.detail.joined(separator: " | "))
       }
     }
@@ -4097,6 +4384,15 @@ extension SelfTestRunner {
     check("dashlane-installed", dashID != nil, "id=\(dashID ?? "nil") installed=\(ext.installed.map { "\($0.name)@\($0.version)" })")
     guard let dashID else { return }
     await sleepSeconds(3)  // service worker start
+    // Dashlane opens its onboarding page in a tab of its own after the install, at a moment of its own: arriving after a
+    // login page opened, it came in front and took the page's focus or the capture (measured twice, 2026-11-17). Waited
+    // for (up to 10 s) and closed first.
+    let onboardingPrefix = "chrome-extension://\(dashID)/"
+    @MainActor func onboarding() -> [HarnessTab] { harness.tabs.filter { ($0.handle.state.url?.absoluteString ?? "").hasPrefix(onboardingPrefix) } }
+    _ = await waitUntil(10) { !onboarding().isEmpty }
+    let onboardingTabs = onboarding()
+    for tab in onboardingTabs { tab.handle.close(force: true) }
+    notes.append("Dashlane onboarding tabs closed before the login pages: \(onboardingTabs.count)")
     var pages: [(String, URL)] = [("fixture", fixture("login.html"))]
     for u in (env["SELFTEST_DASHLANE_URLS"] ?? "https://account.ycombinator.com/").split(separator: ",") {
       if let url = URL(string: String(u)) { pages.append((url.host ?? "page", url)) }
@@ -4354,8 +4650,31 @@ extension SelfTestRunner {
             "wrote=\(wrote) back to false=\(back) after \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
       t.handle.close(force: true)
       _ = await waitUntil(5) { DewEngineBootstrap.isClosed(t.handle) }
+      await passkeyOffCheck(label, profile)
     }
     await engine.deleteProfileData(.isolated(id: isolatedID))
+  }
+
+  /// In one kind of profile: passkey autofill unavailable, and a security key sign-in rejected at once with no
+  /// Chromium dialog (the stand-in is the renderer's, the same for every profile; this pins it there).
+  func passkeyOffCheck(_ label: String, _ profile: ProfileKind) async {
+    let name = "passkey-off-\(label)"
+    let t = harness.newTab(url: URL(string: altFixtures.appendingPathComponent("passkey.html").absoluteString + "?profile=\(label)")!, profile: profile)
+    let loaded = await waitLoaded(t.handle)
+    var settled = ""
+    let cma = await evalValue(t.handle, "PublicKeyCredential.isConditionalMediationAvailable()") as? Bool
+    let dialogs = await widgetsShown(linger: 1.5) {
+      _ = await self.eval(t.handle, "setTimeout(() => modalGet('usb'), 0); true", gesture: true)
+      settled = await self.evalWait(t.handle, "window.__passkey['get-usb'] || 'none'", equals: "\"rejected:NotAllowedError\"", timeout: 2) ?? "nil"
+    }
+    if !chromiumPasskeyFlows.isEmpty {
+      envBlocked(name, "control (DEW_ENGINE_CHROMIUM_PASSKEYS=\(chromiumPasskeyFlows)): cma=\(cma.map(String.init) ?? "nil") get=\(settled) Chromium windows: \(describe(dialogs))")
+    } else {
+      check(name, loaded && cma == false && settled == "\"rejected:NotAllowedError\"" && dialogs.isEmpty,
+            "loaded=\(loaded) profile=\(t.handle.profile) isConditionalMediationAvailable=\(cma.map(String.init) ?? "nil") security key get: \(settled); Chromium windows: \(dialogs.isEmpty ? "none" : describe(dialogs))")
+    }
+    t.handle.close(force: true)
+    _ = await waitUntil(5) { DewEngineBootstrap.isClosed(t.handle) }
   }
 
   /// A workspace's page moves to the new cookie jar at once when Separate Profiles / Incognito is toggled (the app's
