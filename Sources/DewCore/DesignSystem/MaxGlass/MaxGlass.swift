@@ -181,7 +181,7 @@ public final class MaxGlassBackdrop {
   public static let shared = MaxGlassBackdrop()
   public static let didChange = Notification.Name("MaxGlassBackdropDidChange")
 
-  public private(set) var backdrop: MaxGlass.Backdrop = MaxGlass.initialBackdrop
+  public internal(set) var backdrop: MaxGlass.Backdrop = MaxGlass.initialBackdrop   // set by tests too (+Tests)
 
   /// What ⌃⌥⌘G steps through: Apple's glass, then ours (the plain frame is a fallback, by launch argument only).
   public static let cycle: [MaxGlass.Backdrop] = [.apple, .wallpaper, .live]
@@ -311,17 +311,4 @@ public enum MaxGlassColourSet {
                         layouts.reduce(0) { $0 + $1.ms }, list))
   }
 }
-#if DEBUG
-extension MaxGlassBackdrop {
-  /// E2E only (Debug builds): shows `backdrop` now, as the lab's ⌃⌥⌘G would; every main window follows it. In the product
-  /// the live backdrop is only a fallback (a desktop that can't be read), which a test can't make on a shared Mac: the
-  /// glass legibility table uses this to open the workspace row over the page rows with live glass (the row's resting glass stayed clear there).
-  public func showForTests(_ backdrop: MaxGlass.Backdrop) {
-    guard backdrop != self.backdrop else { return }
-    self.backdrop = backdrop
-    MaxGlass.log("backdrop shown for a test: \(backdrop.rawValue)")
-    NotificationCenter.default.post(name: Self.didChange, object: nil)
-  }
-}
-#endif
 #endif
