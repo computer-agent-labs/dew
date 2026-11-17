@@ -337,8 +337,14 @@ final class TwinSidebar: NSView {
     }
   }
 
+  /// `DEW_WS_COLUMN_KEPT=1`: with the workspace row on, the workspace column stays in the window hidden, as before.
+  /// Off (the default): it leaves the window while the row is on and comes back when it's turned off, as today's sidebar
+  /// has no column with the row on (`SidebarView`'s `if !row { WorkspaceListView() }`).
+  static let workspaceColumnKept = ProcessInfo.processInfo.environment["DEW_WS_COLUMN_KEPT"] == "1"
+
   /// The workspace row option: on, the column's views (applets to the list, and the update card) move into the swipe view's
   /// live column and the row's title takes the workspace title's place, the row lying over the column; off, back here.
+  /// The workspace column leaves the window while the row is on (`workspaceColumnKept`).
   private func syncRow() {
     let on = app.workspaceRow.isOn
     guard on != (swipeView != nil) else { return }
@@ -371,7 +377,16 @@ final class TwinSidebar: NSView {
         self?.syncBottomWorkspaces()
       })
       syncBottomWorkspaces()
+      if !Self.workspaceColumnKept {
+        // Hidden first, as `layout()` hides it with the row on: its "+" lets go of the drop target and its tiles' reported
+        // frames go (`TwinWorkspaceColumn.isHidden`); then out of the window, with its tiles, layers and tracking areas.
+        workspaceColumn.isHidden = true
+        workspaceColumn.removeFromSuperview()
+      }
     } else {
+      // Back where it was made (just above the panel's background, under the rest), before the column's views come back;
+      // `layout()` shows it.
+      if workspaceColumn.superview !== self { addSubview(workspaceColumn, positioned: .above, relativeTo: panelBackground) }
       // Gone: the create menu closes and the "+" lets go of its drop target (its `viewDidMoveToWindow`).
       cornerAllWorkspaces?.removeFromSuperview()
       cornerCreate?.removeFromSuperview()
