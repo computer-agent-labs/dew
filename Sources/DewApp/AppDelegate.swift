@@ -628,8 +628,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presentWhatsNewOnceReady(app: app)
         return
       }
-      if let lastSeen { services?.backend?.reports.quietFixes = (lastSeen + 1)...build }
-      app.modals.present(.whatsNew(releases, since: lastSeen))
+      if let lastSeen {
+        services?.backend?.reports.quietFixes = (lastSeen + 1)...build
+        // Every release since `lastSeen` on the card (the ones the line below logs); older ones under Earlier updates.
+        app.modals.present(.whatsNew(history.card(afterUpdateFrom: lastSeen, currentBuild: build, currentVersion: Self.shortVersion)))
+      }
       AppUpdater.log.notice("whatsNew show builds=\(releases.map(\.build).map(String.init).joined(separator: ","), privacy: .public)")
     }
     app.machineDefaults.set(build, forKey: WhatsNewSchedule.lastSeenBuildKey)
@@ -643,8 +646,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     guard let reports = services?.backend?.reports else { return }
     Task { @MainActor [weak app] in
       await reports.presentFixes(since: since, build: build, ready: { app.map(Self.isFreeForWhatsNew) ?? false }) {
-        guard let app else { return }
-        app.modals.present(.whatsNew([], since: since))
+        guard let app, let history = self.whatsNewHistory else { return }
+        app.modals.present(.whatsNew(history.card(afterUpdateFrom: since, currentBuild: build, currentVersion: Self.shortVersion)))
         AppUpdater.log.notice("whatsNew fixes since=\(since) build=\(build)")
       }
     }
@@ -671,13 +674,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  /// What's New… in the app menu: the latest releases this build knows about.
+  /// What's New… in the app menu: the newest release with notes, the ones before it under Earlier updates.
   @objc func showWhatsNew(_ sender: Any?) {
-    guard let app = appState, let history = whatsNewHistory, let build = AppVersion.build() else { return }
-    let releases = history.releases(upTo: build)
-    guard !releases.isEmpty else { return }
-    app.modals.present(.whatsNew(Array(releases.prefix(10))))
+    guard let app = appState, let history = whatsNewHistory, let build = AppVersion.build(),
+          let card = history.menuCard(currentBuild: build, currentVersion: Self.shortVersion) else { return }
+    app.modals.present(.whatsNew(card))
   }
+
+  /// The version the update card's title names ("0.0.96"): this app's, as published.
+  static var shortVersion: String { AppVersion.value("CFBundleShortVersionString", in: Bundle.main.infoDictionary) ?? "" }
 
   /// About Dew, with the version people see ("0.0.4 (5)" or "Development").
   @objc func showAboutPanel(_ sender: Any?) {
