@@ -84,7 +84,9 @@ enum NewerEngineGuard {
 
   private static func refuse(dataMajor: Int, engineMajor: Int, e2eOutput: URL?) -> Never {
     NSApp.setActivationPolicy(.regular)
-    AppActivation.activate(ignoringOtherApps: true)
+    // The alert is the whole launch, so it comes forward even with --no-activate (AppActivation would keep it behind
+    // the front app with nothing saying why Dew didn't open). Only a background test run stays behind.
+    if !E2EBackground.enabled { NSApp.activate(ignoringOtherApps: true) }
     let offer = offer()
     let alert = NSAlert()
     alert.alertStyle = .critical

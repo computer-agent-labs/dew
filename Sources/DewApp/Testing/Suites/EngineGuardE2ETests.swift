@@ -9,7 +9,8 @@ import DewEngine
 /// framework was loaded early to read its version (`cef_version_info` before `CefInitialize`), and `Engine.json` holds
 /// this build's Chromium. Launch 2, `engine-guard-refuse`, is the runner's (the app never gets as far as the E2E
 /// runner): it sets the marker to a newer major and checks from outside that no engine starts, the alert is on screen
-/// and Quit ends the app (`Tests/E2E/tools/engine-guard-refusal.py`).
+/// (and is the front app when run in front with `--no-activate`) and a SIGTERM ends the app
+/// (`Tests/E2E/tools/engine-guard-refusal.py`); pressing Quit is a hand check.
 final class EngineGuardE2ESuites: E2ESuiteProvider {
   override func suites() -> [E2ESuite] {
     [E2ESuite("engine-guard-write", explicitOnly: true) { s in
