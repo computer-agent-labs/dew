@@ -31,10 +31,30 @@ public struct EngineDataMarker: Codable, Equatable, Sendable {
     case refuse(dataMajor: Int, engineMajor: Int)
   }
 
-  /// Whether a launch checks and writes the marker: someone's own Dew only. A dev copy or test run (`devOrTest`, another
-  /// bundle id) or an unattended run (`automated`) skips it, unless `forced` (`--engine-data-guard`, to try it by hand).
-  public static func guardApplies(devOrTest: Bool, automated: Bool, forced: Bool) -> Bool {
-    forced || (!devOrTest && !automated)
+  /// Whether a launch checks and writes the marker: someone's own Dew (the real bundle id) unless it's an unattended run
+  /// (`automated`: an E2E suite or UI scenario, the engine harness, an `--e2e-output` or speed run, `--skip-onboarding`).
+  /// Dev copies and the update gate's copies (another bundle id, their own data folders) skip it unless `forced`
+  /// (`--engine-data-guard`, to try it by hand). Nothing else (`--no-activate`, a mock backend) turns it off: the real
+  /// app's data is the data it protects.
+  public static func guardApplies(productionIdentity: Bool, automated: Bool, forced: Bool) -> Bool {
+    forced || (productionIdentity && !automated)
+  }
+
+  /// Whether Sparkle can replace this copy of the app where it is. It refuses a copy macOS runs from a randomized
+  /// read-only place (App Translocation: an app opened from Downloads before it was moved) or from a read-only volume
+  /// (the disk image itself) before it reads the feed.
+  public static func canUpdateInPlace(appPath: String, onReadOnlyVolume: Bool) -> Bool {
+    !onReadOnlyVolume && !appPath.contains("/AppTranslocation/")
+  }
+
+  /// The disk image new installs download, where the publisher puts it (`download/Dew.dmg`): beside the root
+  /// `appcast.xml`, so a channel's feed (`stable/appcast.xml`, `beta/appcast.xml`) looks one folder up. Nil for a feed
+  /// address that isn't http(s).
+  public static func downloadURL(feedURL: URL) -> URL? {
+    guard let scheme = feedURL.scheme?.lowercased(), scheme == "https" || scheme == "http" else { return nil }
+    var folder = feedURL.deletingLastPathComponent()
+    if ["stable", "beta"].contains(folder.lastPathComponent) { folder = folder.deletingLastPathComponent() }
+    return folder.appendingPathComponent("download/Dew.dmg", isDirectory: false)
   }
 
   /// Whether an engine of Chromium `engineMajor` may open the data root whose marker file holds `data` (nil: no file).
