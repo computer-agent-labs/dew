@@ -37,6 +37,8 @@ final class TwinToasts: NSView {
   private var order: [String] = []
   private var observation: TwinObservation?
   private var shownStack = false
+  /// Cards that went down with the stack (`update`), until its motion ends: gone at once if it comes back up first.
+  private var leavingWithStack: [Card] = []
   private var lastHovered = false
   private var lastCount = 0
   private var tracking: NSTrackingArea?
@@ -300,12 +302,22 @@ final class TwinToasts: NSView {
     // The stack comes up from below the window when the first card arrives, and goes back down after the last.
     let stackShown = !toasts.isEmpty
     if stackShown { shadows.last?.isHidden = false }
-    if stackShown != shownStack {
+    // The cards that come or go with the stack itself ride it (its `.move(edge: .bottom)`): SwiftUI runs a card's own
+    // `.transition(.move(edge: .bottom).combined(with: .opacity))` only when it joins or leaves a stack already on screen
+    // (`ToastStack`'s ForEach), never for the views inserted or removed with their container (`ToastStackView`'s
+    // `if !toasts.isEmpty`). The twin slid and faded the first card inside the clip as the clip came up on the same
+    // 0.55-damped spring: twice the travel, so it still moved ~0.2 s after today's (ui/focus mode's F presses).
+    let stackMoves = stackShown != shownStack
+    // When the stack's own motion ends (a card leaving with it goes then).
+    var stackMotionEnds: TimeInterval = 0
+    if stackMoves {
       shownStack = stackShown
       let below = clipFrame.offsetBy(dx: 0, dy: bounds.height - clipFrame.minY)
       let enter = AnimationPolicy.app(.spring(response: 0.5, dampingFraction: 0.55))
-      if animated, let enter { moves = max(moves, enter.duration) }
+      if animated, let enter { moves = max(moves, enter.duration); stackMotionEnds = enter.duration }
       if stackShown {
+        for card in leavingWithStack { card.removeFromSuperview() }
+        leavingWithStack = []
         clip.frame = below
         TwinLayerMotion.set(clip, frame: clipFrame, animation: animated ? enter : nil)
       } else {
@@ -338,7 +350,12 @@ final class TwinToasts: NSView {
       // through it), revealed whole while the stack is hovered.
       card.setPeek(ToastStackLayout.peekAmount(position: position) + Metrics.tabRowCornerRadius, height: heights[index],
                    revealed: !(glass && position > 0 && !hovered), animation: inserted.contains(toast.id) ? nil : motion)
-      if inserted.contains(toast.id) {
+      if inserted.contains(toast.id), stackMoves {
+        // Arriving with the stack: at its place and look, as the clip brings it up.
+        TwinLayerMotion.set(card, frame: target, animation: nil)
+        TwinLayerMotion.set(card.layer!, "opacity", to: CGFloat(opacity), animation: nil)
+        card.setScale(scale, animation: nil)
+      } else if inserted.contains(toast.id) {
         // `.move(edge: .bottom).combined(with: .opacity)`, inside the clip.
         card.frame = target.offsetBy(dx: 0, dy: clipFrame.height - target.minY)
         card.layer?.opacity = 0
@@ -355,10 +372,17 @@ final class TwinToasts: NSView {
       guard let card = cards[id] else { continue }
       cards[id] = nil
       card.leave()
-      let gone = card.frame.offsetBy(dx: 0, dy: clipFrame.height - card.frame.minY)
-      TwinLayerMotion.set(card, frame: gone, animation: motion)
-      TwinLayerMotion.set(card.layer!, "opacity", to: 0, animation: motion)
-      DispatchQueue.main.asyncAfter(deadline: .now() + (motion?.duration ?? 0)) { [weak self] in
+      // Leaving with the stack: it stays as it is and goes down with the clip, then goes.
+      let ridesStack = stackMoves && !stackShown
+      if ridesStack {
+        leavingWithStack.append(card)
+      } else {
+        let gone = card.frame.offsetBy(dx: 0, dy: clipFrame.height - card.frame.minY)
+        TwinLayerMotion.set(card, frame: gone, animation: motion)
+        TwinLayerMotion.set(card.layer!, "opacity", to: 0, animation: motion)
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + (ridesStack ? stackMotionEnds : motion?.duration ?? 0)) { [weak self] in
+        self?.leavingWithStack.removeAll { $0 === card }
         card.removeFromSuperview()
         self?.checkHand()
       }
