@@ -1268,6 +1268,8 @@ void Client::OnFrameAttached(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> 
   DewEngineCore* engine = [DewEngineCore current];
   if (engine && frame) {
     [engine sendUserScriptsToFrame:frame];
+    // The High refresh rate of now (patch 0027): a renderer started before the last change has only this.
+    [engine sendMainFrameRateToFrame:frame];
   }
   // And whether Dew shows the page: a renderer that came after the browser's creation (another site, a frame of its
   // own) has only this.

@@ -53,6 +53,7 @@ final class HighRefreshRateWatch {
     }, context)?.takeRetainedValue() else { return }
     source = made
     CFRunLoopAddSource(CFRunLoopGetMain(), made, .defaultMode)
+    powerSourceChanged()  // a plug or unplug since `start` (the engine started in between)
   }
 
   /// The choice changed (Settings, `dew settings`). Returns whether it took effect now (false: after a restart).
@@ -85,11 +86,5 @@ final class HighRefreshRateWatch {
     guard DewEngineBootstrap.mainFrameRateIsLive else { return fullRate == pagesAtFullRate }
     pagesAtFullRate = fullRate
     return DewEngineBootstrap.setMainFrameFullRate(fullRate)
-  }
-
-  /// For `dew` diagnostics and E2E.
-  var diagnostics: [String: Any] {
-    ["mode": mode.rawValue, "onBattery": onBattery.map { $0 as Any } ?? NSNull(), "forced": forcedOnBattery != nil,
-     "pagesAtFullRate": pagesAtFullRate, "live": DewEngineBootstrap.mainFrameRateIsLive]
   }
 }

@@ -212,7 +212,8 @@ public final class Preferences {
     case .pagePreviews: pagePreviews = value
     case .orderedLockedTabList: orderedLockedTabList = value
     case .showUrlInTitleBar: showURLInTitleBar = value
-    case .prefer60FPS: prefer60FPS = value
+    // The switch (`dew settings high-refresh-rate`) says Always (false) or Off (true), whatever the choice was.
+    case .prefer60FPS: highRefreshRate = value ? .off : .on
     case .enableNudges: enableNudges = value
     case .onlyColorLoadedTabIcons: onlyColorLoadedTabIcons = value
     case .glassBackground: glassBackground = value

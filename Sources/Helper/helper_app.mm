@@ -11,8 +11,8 @@
 //   renderer's pid).
 // - "dew.ping" after a person's input to the page, answered at once on this (main) thread: a page stuck in its script
 //   answers only once it gets going again (Dew's "not responding" watch, DewBrowser).
-// - Chromium patch 0027: pages' frames at the display's rate or 60 Hz ("High refresh rate", live) ← "dew.hz", the command
-//   line and extra_info
+// - Chromium patch 0027: pages' frames at the display's rate or 60 Hz ("High refresh rate", live) ← the command line, then
+//   "dew.hz" at each frame attach and change
 #include "helper_app.h"
 
 #include <dlfcn.h>
@@ -119,8 +119,7 @@ void* FrameworkExport(const char* symbol, std::string& lookup) {
 // Chromium patch 0027 ("High refresh rate", live): with ThrottleMainFrameTo60Hz on (the engine turns it on for every
 // renderer when it has the patch), dew_main_frame_full_rate_v1(1) lets this renderer's pages draw at the display's
 // rate, and 0 holds them to 60 Hz again, from their next frame. The browser process sends the rate on the command line
-// (kMainFrameFullRateSwitch, only when the switch is live), with a Dew page's extra_info, and on each change
-// (kMsgMainFrameRate).
+// (kMainFrameFullRateSwitch, only when the switch is live), then at each frame attach and each change (kMsgMainFrameRate).
 using MainFrameFullRateFn = int (*)(int full_rate);
 constexpr char kMainFrameFullRateSwitch[] = "dew-main-frame-full-rate";
 constexpr char kMsgMainFrameRate[] = "dew.hz";
@@ -1620,10 +1619,6 @@ class HelperApp : public CefApp, public CefRenderProcessHandler, public CefLoadH
   void OnBrowserCreated(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDictionaryValue> extra_info) override {
     ++browser_objects_[browser->GetIdentifier()];
     BrowserData& d = browsers_[browser->GetIdentifier()];
-    if (extra_info && extra_info->HasKey("mainFrameFullRate")) {
-      // The rate of now (a spare renderer may have started before the last change).
-      SetMainFrameFullRate(extra_info->GetBool("mainFrameFullRate"));
-    }
     if (extra_info) {
       // The scripts the browser was created with: never older ones over those an update ("dew.scripts") brought.
       const int version = extra_info->HasKey("scriptsVersion") ? extra_info->GetInt("scriptsVersion") : -1;

@@ -211,8 +211,7 @@ final class PreferencesParityTests: XCTestCase {
     let prefs = Preferences(defaults: defaults)
     XCTAssertEqual(EnginePreferences.launchFeatures(prefs, onBattery: true), ["ThrottleMainFrameTo60Hz"],
                    "the default (When plugged in) on battery: 60 FPS")
-    prefs.setBool(.prefer60FPS, true)    // the switch off: not Always, so the default stays
-    prefs.highRefreshRate = .off
+    prefs.setBool(.prefer60FPS, true)    // the switch off: Off
     XCTAssertEqual(EnginePreferences.launchFeatures(Preferences(defaults: defaults), onBattery: false), ["ThrottleMainFrameTo60Hz"],
                    "Off (the older prefer 60 FPS), read at the next launch")
     prefs.setBool(.prefer60FPS, false)   // "High refresh rate (120 FPS)" on

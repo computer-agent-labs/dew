@@ -337,9 +337,10 @@ NSArray<NSString*>* ChromiumPatches() {
 
 // "High refresh rate", live (Chromium patch 0027, `DewEngineSettings.liveMainFrameRate`): every renderer starts with
 // ThrottleMainFrameTo60Hz, and the renderer-side app lifts it while `g_mainFrameFullRate` (dew_main_frame_full_rate_v1).
-// A renderer learns the rate from its command line when it starts (kMainFrameFullRateSwitch), from a Dew page's
-// extra_info when its browser is made there (a spare renderer started before a change), and from DEW_MSG_MAIN_FRAME_RATE
-// on each change. Set on the UI (main) thread; read there, the atomics only so a stray read elsewhere is defined.
+// A renderer learns the rate from its command line when it starts (kMainFrameFullRateSwitch), and from
+// DEW_MSG_MAIN_FRAME_RATE at each frame attach (a spare renderer started before a change, a cross-site navigation's new
+// renderer; never from extra_info, which CEF hands every renderer of a page as it was at the page's creation) and on
+// each change. Set on the UI (main) thread; read there, the atomics only so a stray read elsewhere is defined.
 std::atomic<bool> g_mainFrameRateLive{false};
 std::atomic<bool> g_mainFrameFullRate{false};
 constexpr char kMainFrameFullRateSwitch[] = "dew-main-frame-full-rate";
@@ -2267,10 +2268,6 @@ static NSString* const kWebStoreLabelScript =
   CefRefPtr<CefDictionaryValue> info = CefDictionaryValue::Create();
   info->SetInt("scriptsVersion", _scriptsVersion);
   info->SetList("scripts", [self userScriptList]);
-  if (dew::g_mainFrameRateLive.load(std::memory_order_relaxed)) {
-    // A spare renderer started before the last change takes the rate of now with its first page.
-    info->SetBool("mainFrameFullRate", dew::g_mainFrameFullRate.load(std::memory_order_relaxed));
-  }
   return info;
 }
 
@@ -2288,7 +2285,8 @@ static NSString* const kWebStoreLabelScript =
     return YES;
   }
   dew::Log("engine: high refresh rate: pages at %s", fullRate ? "the display's rate" : "60 Hz");
-  // Every frame of every page: a renderer that holds only a page's cross-site frame gets it too (repeats are harmless).
+  // Every frame of every Dew page: a renderer that holds only a page's cross-site frame gets it too (repeats are
+  // harmless). Browsers Dew doesn't list here (extension popups and side panels) get it with their next frame attach.
   for (DewBrowser* b in _browsers.allValues) {
     CefRefPtr<CefBrowser> cb = b.cefBrowser;
     if (!cb) {
@@ -2297,16 +2295,19 @@ static NSString* const kWebStoreLabelScript =
     std::vector<CefString> ids;
     cb->GetFrameIdentifiers(ids);
     for (const auto& fid : ids) {
-      CefRefPtr<CefFrame> f = cb->GetFrameByIdentifier(fid);
-      if (!f || !f->IsValid()) {
-        continue;
-      }
-      CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_MAIN_FRAME_RATE);
-      msg->GetArgumentList()->SetBool(0, fullRate);
-      f->SendProcessMessage(PID_RENDERER, msg);
+      [self sendMainFrameRateToFrame:cb->GetFrameByIdentifier(fid)];
     }
   }
   return YES;
+}
+
+- (void)sendMainFrameRateToFrame:(CefRefPtr<CefFrame>)frame {
+  if (!dew::g_mainFrameRateLive.load(std::memory_order_relaxed) || !frame || !frame->IsValid()) {
+    return;
+  }
+  CefRefPtr<CefProcessMessage> msg = CefProcessMessage::Create(DEW_MSG_MAIN_FRAME_RATE);
+  msg->GetArgumentList()->SetBool(0, dew::g_mainFrameFullRate.load(std::memory_order_relaxed));
+  frame->SendProcessMessage(PID_RENDERER, msg);
 }
 
 // MARK: Cookies & data

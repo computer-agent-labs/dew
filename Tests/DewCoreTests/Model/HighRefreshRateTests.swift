@@ -53,9 +53,16 @@ final class HighRefreshRateTests: XCTestCase {
     XCTAssertEqual(Preferences(defaults: defaults).highRefreshRate, .off)
   }
 
-  func testTheSwitchSetOnTheDefaultKeepsWhenPluggedIn() {
+  func testTheSwitchTurnedOffOnTheDefaultIsOff() {
     let prefs = Preferences(defaults: defaults)
-    prefs.setBool(.prefer60FPS, true)  // `dew settings high-refresh-rate false`: already not Always
+    prefs.setBool(.prefer60FPS, true)  // `dew settings high-refresh-rate false`: 60 FPS, plugged in too
+    XCTAssertEqual(prefs.highRefreshRate, .off)
+    XCTAssertEqual(Preferences(defaults: defaults).highRefreshRate, .off, "read back at the next launch")
+  }
+
+  func testMirroringTheSwitchKeepsWhenPluggedIn() {
+    let prefs = Preferences(defaults: defaults)
+    prefs.prefer60FPS = true  // what `highRefreshRate`'s didSet writes back: not a choice
     XCTAssertEqual(prefs.highRefreshRate, .pluggedIn)
     XCTAssertEqual(Preferences(defaults: defaults).highRefreshRate, .pluggedIn, "not read back as Off at the next launch")
   }
@@ -88,8 +95,8 @@ final class HighRefreshRateTests: XCTestCase {
     prefs.setBool(.prefer60FPS, true)
     XCTAssertEqual(prefs.highRefreshRate, .off, "the switch off from Always is Off")
     prefs.highRefreshRate = .pluggedIn
-    prefs.setBool(.prefer60FPS, true)  // already 60: When plugged in stays
-    XCTAssertEqual(prefs.highRefreshRate, .pluggedIn)
+    prefs.setBool(.prefer60FPS, true)  // turned off: Off, not When plugged in
+    XCTAssertEqual(prefs.highRefreshRate, .off)
   }
 
   func testASwitchTurnedOnByAnOlderBuildWinsOverAStaleChoice() {

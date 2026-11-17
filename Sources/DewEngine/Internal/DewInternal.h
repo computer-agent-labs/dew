@@ -312,6 +312,8 @@ void DewForgetProfileExtensionStates(void);
 - (nullable NSString*)accountFilesPath;
 - (CefRefPtr<CefDictionaryValue>)makeExtraInfo;
 - (void)sendUserScriptsToFrame:(CefRefPtr<CefFrame>)frame;
+// "High refresh rate" (patch 0027): the rate of now to a frame's renderer, while the switch is live.
+- (void)sendMainFrameRateToFrame:(CefRefPtr<CefFrame>)frame;
 /// Chrome's post-install New Tab (bubble anchor) opened within `seconds` is closed instead of adopted.
 - (void)registerBrowser:(DewBrowser*)browser;
 - (void)unregisterBrowser:(DewBrowser*)browser;

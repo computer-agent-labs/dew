@@ -79,6 +79,23 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expect(off > 50 && off < 70, "Off: rAF at 60", "\(off) fps")
         let mark = try await ctx.js(br.handle, "window.__hzMark || ''").string
         ctx.expectEqual(mark, "same document", "switched without a reload")
+        // On battery, the page goes to another site: a new renderer, which takes the rate of now (60) at its frame's
+        // attach, not the one the page was made with (extra_info, plugged in at launch).
+        watch.setMode(.pluggedIn)
+        watch.setForcedOnBattery(true)
+        var other = try ctx.unwrap(URLComponents(url: try ctx.fixture("/engine/basic.html", ["via": "hz-site"]), resolvingAgainstBaseURL: false),
+                                   "the fixture's address")
+        other.host = "localhost"  // a site of its own (the fixtures are on 127.0.0.1)
+        br.handle.load(try ctx.unwrap(other.url, "the other site's address"))
+        var host = ""
+        for _ in 0..<50 where host != "localhost" {
+          await ctx.sleep(0.2)
+          host = (try? await ctx.js(br.handle, "location.hostname").string) ?? ""
+        }
+        ctx.expectEqual(host, "localhost", "the other site loaded")
+        let otherSite = try await rate()
+        ctx.metric("hz.raf_other_site_on_battery", otherSite, unit: "fps")
+        ctx.expect(otherSite > 50 && otherSite < 70, "another site on battery: rAF at 60", "\(otherSite) fps")
       }
 
       // "High refresh rate" on any engine: the launch's choice (`EnginePreferences.launchFeatures`, from the power source
