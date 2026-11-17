@@ -711,15 +711,19 @@ struct TabRowIcon: View {
 /// A page row's icon greys over half a second when its page is freed (and colours again when it loads), with the
 /// title's 0.1 s dim alongside. About 60 frames of SwiftUI work for each row, and pages are mostly freed while no one
 /// looks: the 60 s suspension pass and the memory budget's relief run while Dew is hidden, minimised or covered. Then
-/// the row takes its new look at once, and nothing is seen to differ: with a Dew window on screen the fade plays as
-/// before. `DEW_UNSEEN_ROW_FADE_OLD=1` (or `true`, `yes`): the fade always plays, as before.
+/// the row takes its new look at once: with a Dew window on screen, or Dew in front, the fade plays as before.
+/// `DEW_UNSEEN_ROW_FADE_OLD=1` (or `true`, `yes`): the fade always plays, as before.
 @MainActor
 enum UnseenRowFade {
   static let old = ["1", "true", "yes"].contains(ProcessInfo.processInfo.environment["DEW_UNSEEN_ROW_FADE_OLD"]?.lowercased() ?? "")
-  /// Whether a row's fade plays now: some part of a Dew window is on screen (`NSApplication.occlusionState`: false
-  /// while Dew is hidden, every window minimised or covered, or the display asleep). Read in a body, not observed:
-  /// it adds no update of its own.
-  static var plays: Bool { old || NSApplication.shared.occlusionState.contains(.visible) }
+  /// Whether a row's fade plays now. It's left out only when Dew isn't the active app and no part of its windows is on
+  /// screen (`NSApplication.occlusionState`: Dew hidden, every window minimised or covered, the display asleep).
+  /// Active counts as seen: the occlusion answer comes a little after a ⌘-Tab, an unhide or an un-minimise, and the
+  /// fade must not be lost then. E2E background mode (windows on another desktop, only `NSWindow`'s occlusion faked)
+  /// plays it too, so its numbers stay those of a Dew on screen. Read in a body, not observed: no update of its own.
+  static var plays: Bool {
+    old || E2EBackground.enabled || NSApplication.shared.isActive || NSApplication.shared.occlusionState.contains(.visible)
+  }
 }
 
 /// `FaviconView`: 15 pt, r3.2; engine favicon first, then the favicon URL, then the site's icon from Google's service;
