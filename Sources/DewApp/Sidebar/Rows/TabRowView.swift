@@ -327,7 +327,7 @@ struct TabRowView: View {
                 .foregroundColor(.primary.opacity(0.8))
                 .colorMultiply(tab.displayInSideView ? palette.accentAlt : palette.accent)
                 .transition(.opacity)
-                .shimmering(active: true, animation: .linear(duration: 1.25).delay(0.25).repeatCount(4, autoreverses: true))
+                .shimmering(active: true, animation: .linear(duration: 1.25).delay(0.25).repeatCount(4, autoreverses: true), loop: true)
             }
           }
           .clipped()
