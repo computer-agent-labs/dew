@@ -707,6 +707,13 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     if case .actions? = row?.kind { return true } else { return false }
   }
 
+  /// Main's New Page button and a New Page's row, one in place of the other.
+  private static func isButtonPageSwap(_ a: SidebarRow, _ b: SidebarRow) -> Bool {
+    func isButton(_ row: SidebarRow) -> Bool { if case .createPage(.main) = row.kind { return true } else { return false } }
+    func isNewPage(_ row: SidebarRow) -> Bool { if case .tab(let t, .main) = row.kind { return t.isNewPage } else { return false } }
+    return (isButton(a) && isNewPage(b)) || (isNewPage(a) && isButton(b))
+  }
+
   /// Rows of `rows` that were in `old` with other card ends (`SidebarRow.card`, not part of a row's identity) are given
   /// their row again.
   private func refreshCards(from old: [SidebarRow]) {
@@ -790,6 +797,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       guard case .createPage = newRows[i].kind else { return false }
       return swappedButtons.contains(newRows[i].id) || insertions.contains(i)
     })
+    // An empty workspace's button turning into its New Page, or back (`SidebarRowsBuilder.loneFreshNewPage`): one row
+    // for the other in the same place. The one going leaves at once and the other fades in there; nothing slides.
+    if removals.count == 1, removals == insertions, let i = removals.first, Self.isButtonPageSwap(old[i], newRows[i]) {
+      return .layout(table, removals: removals, insertions: insertions, fadeIn: [], origins: [:], rows: newRows)
+    }
     if animate, visibleRowGoesAway, !swapsBack { return .fade(table, removals: removals, insertions: insertions) }
     // The table's own animation moved the row views frame by frame on the main thread, and every frame laid each moving
     // row out again and recomputed the window's drag margins and cursor.

@@ -965,6 +965,8 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Empty workspace: New Page row + wallpaper from the first frames (UIEmptyWorkspaceTests.swift)
       addEmptyWorkspaceTests(s)
+      // An empty workspace's New Page button turns into its New Page (UIEmptyWorkspaceNewPageTests.swift)
+      addEmptyWorkspaceNewPageTests(s)
       // MARK: Quick, the one inbox Q goes to (UIQuickWorkspaceTests.swift)
       addQuickWorkspaceTests(s)
 
