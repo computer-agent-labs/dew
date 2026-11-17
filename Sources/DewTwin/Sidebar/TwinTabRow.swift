@@ -519,6 +519,8 @@ final class TwinTabRow: NSView {
   /// and the tooltips and tracking areas on them.
   struct ControlsForTesting {
     var made: [String]
+    /// Each made control's view, by its name in `made` (a control kept is the same view).
+    var views: [String: ObjectIdentifier]
     var subviews: Int
     var tooltips: Int
     var trackingAreas: Int
@@ -526,11 +528,38 @@ final class TwinTabRow: NSView {
   var controlsForTesting: ControlsForTesting {
     let named: [(String, NSView?)] = [("more", moreButton), ("lock", lockButton), ("done", doneButton), ("audio", audioButton),
                                       ("mini", miniButton), ("caret", caretButton), ("back", backButton), ("select", selectButton),
-                                      ("grip", gripProbe), ("count", count), ("save", save), ("nudge", nudge)]
-    let made = named.filter { $0.1 != nil }
+                                      ("grip", gripProbe), ("count", count), ("save", save), ("nudge", nudge),
+                                      ("backAfter", backAfter)]
+    var views: [String: ObjectIdentifier] = [:]
+    for (name, view) in named { if let view { views[name] = ObjectIdentifier(view) } }
     func areas(_ view: NSView) -> Int { view.trackingAreas.count + view.subviews.reduce(0) { $0 + areas($1) } }
-    return ControlsForTesting(made: made.map(\.0), subviews: subviews.count,
-                              tooltips: actionTips.count + slotTips.count, trackingAreas: areas(self))
+    return ControlsForTesting(made: named.filter { $0.1 != nil }.map(\.0), views: views, subviews: subviews.count,
+                              tooltips: actionTips.count + slotTips.count + (backAfterTip == nil ? 0 : 1), trackingAreas: areas(self))
+  }
+
+  /// Tests: what the row draws now. `motions`: the motions running on its layers (and their masks), by layer
+  /// class and key; `fillCurrent`: the load fill at the width its page's loading gives now, in the pill it was laid out
+  /// in; `face`: the icon slot's face.
+  struct DrawnForTesting {
+    var motions: [String]
+    var fillCurrent: Bool
+    var face: String
+  }
+  var drawnForTesting: DrawnForTesting {
+    var motions: [String] = []
+    func walk(_ layer: CALayer) {
+      motions += (layer.animationKeys() ?? []).map { "\(type(of: layer)).\($0)" }
+      if let mask = layer.mask { walk(mask) }
+      for sublayer in layer.sublayers ?? [] { walk(sublayer) }
+    }
+    if let layer { walk(layer) }
+    let reading = loadFill
+    var fillCurrent = false
+    if let pill = lastPill, reading == LoadFill(progress: fillProgress, shows: fillShows) {
+      let want = Self.loadFillRect(reading.progress, in: pill), have = fill.frame
+      fillCurrent = abs(want.minX - have.minX) < 0.01 && abs(want.width - have.width) < 0.01 && abs(want.height - have.height) < 0.01
+    }
+    return DrawnForTesting(motions: motions, fillCurrent: fillCurrent, face: shownFace.map { "\($0)" } ?? "none")
   }
 
   /// `previewsDone` (✓ hovered while it shows): the title struck through, and the sub-pages' too (`setDonePreview`).
@@ -1295,20 +1324,22 @@ final class TwinTabRow: NSView {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("tabRow.moveToWindow", launchTally) }
     super.viewDidMoveToWindow()
-    if window == nil { pauseObserving() } else if observingPaused, !drawOnly || previewLive { resumeObserving() }
+    if window == nil { pauseObserving() } else if observingPaused, !drawOnly || previewLive { resumeObserving(asIs: drawOnly) }
   }
 
   // MARK: A swipe preview's draw-only row
 
   /// Its preview came on screen (a swipe began, or it stands in for the column after one) or left it. On screen it reads
-  /// what it shows now, at once (drawn as it is in the frame that shows it), and observes its page and its favicon from the
-  /// next update flush, as a list row does; off screen it stops observing and keeps what it drew. A list row: nothing.
+  /// what it shows now, at once, and draws it as it is in the frame that shows it (`drawNextAsIs`: what changed while it
+  /// was off screen takes its place without a motion, as today's live preview had taken it then), and observes its page
+  /// and its favicon from the next update flush, as a list row does, its later changes moving as a list row's; off screen
+  /// it stops observing and keeps what it drew. A list row: nothing.
   func setPreviewLive(_ live: Bool) {
     guard drawOnly, live != previewLive else { return }
     previewLive = live
     favicon.observes = live
     if live {
-      if window != nil { resumeObserving() }
+      if window != nil { resumeObserving(asIs: true) }
     } else {
       observingPaused = true
       observeLater.cancel()
@@ -1320,8 +1351,25 @@ final class TwinTabRow: NSView {
   }
 
   /// It may carry tracking areas (a swipe preview strips them): a list or full preview row; a draw-only one only once a
-  /// rename on its page made Save and the field there (Save's pointer and hover, the field's own).
-  var ownsTrackingAreas: Bool { !drawOnly || save != nil || renameField != nil }
+  /// view that may own some was added to it (`didAddSubview`: Save, the rename field, or any view but its favicon, its
+  /// labels, the grip's place and its draw-only buttons, the ← after the slot among them).
+  var ownsTrackingAreas: Bool { !drawOnly || holdsAreaOwner }
+
+  /// A view that may own tracking areas was added to this draw-only row: every path that adds one is caught here,
+  /// not where each is made.
+  private var holdsAreaOwner = false
+
+  override func didAddSubview(_ subview: NSView) {
+    super.didAddSubview(subview)
+    if drawOnly, !Self.ownsNoAreas(subview) { holdsAreaOwner = true }
+  }
+
+  /// A view a draw-only row adds that never carries a tracking area: its favicon, a label, the grip's place, a draw-only
+  /// button (no pointer, no hover area; `TwinTabActionButton.drawOnly`).
+  private static func ownsNoAreas(_ view: NSView) -> Bool {
+    if let button = view as? TwinTabActionButton { return button.drawOnly }
+    return view is TwinFavicon || view is TwinLabel || view is TwinClickThroughView
+  }
 
   /// Tests: settled for a count, a list row or a full preview row observing with nothing waiting; a draw-only
   /// row off screen by design not observing, with nothing waiting either.
@@ -1360,21 +1408,70 @@ final class TwinTabRow: NSView {
   /// focus, the palette) is taken at that flush, before AppKit lays out and draws, as its old observation took it
   /// (it waited for the next turn, so the returning frame could draw what it read here). The flush runs outside
   /// AppKit's layout tracking, so a row coming back inside the table's layout doesn't make the table observe it.
-  private func resumeObserving() {
+  ///
+  /// `asIs` (a draw-only preview row coming on screen): what changed while it was off screen is drawn as it is now
+  /// in that first frame (`drawNextAsIs`), not moved to from what it drew before (a load that finished there springing
+  /// the fill from its old width, an icon that loaded fading in, the slot turning to its caret): today's live preview took
+  /// each as it happened, off screen, and shows it settled.
+  private func resumeObserving(asIs: Bool = false) {
     observingPaused = false
     if TwinCounts.isOn { TwinCounts.fires["TwinTabRow.resumed", default: 0] += 1 }
     let now = Shown(self)
+    let fill = loadFill
+    let fillChanged = fill != LoadFill(progress: fillProgress, shows: fillShows)
+    if asIs, now != shown || fillChanged { drawNextAsIs() }
     if now != shown {
       shown = now
       syncRename()
       needsLayout = true
     }
-    let fill = loadFill
-    if fill != LoadFill(progress: fillProgress, shows: fillShows) {
+    if fillChanged {
       takeLoadFill(fill)
       moveLoadFill()
     }
     observeLater.startSoon { [weak self] in self?.startObserving() }
+  }
+
+  /// The next layout draws what the row shows as it is: what it last drew is forgotten (as for another page in its
+  /// cell, `forgetShownState`, but the press and the title's shimmer, which a preview's catching up leaves as they are),
+  /// so no part moves from it, and once that layout and its controls' own are done, any motion still running on the row's
+  /// layers ends where it was going (`finishMotions`). Its later changes move as before.
+  private func drawNextAsIs() {
+    stopSlides()
+    laidOutDepth = nil
+    laidOutShowsLock = nil
+    dotsHide?.cancel()
+    dotsHide = nil
+    shownActions = [:]
+    for work in actionHides.values { work.cancel() }
+    actionHides = [:]
+    lastProgress = nil
+    lastFillShows = nil
+    fillMovedSinceLayout = false
+    caretOpen = nil
+    titleBrightness = nil
+    backAfterShown = nil
+    faviconActive = nil
+    endLeaving()
+    shownFace = nil
+    drawsAsIs = true
+    needsLayout = true
+  }
+
+  /// The next layout is drawn as it is (`drawNextAsIs`).
+  private var drawsAsIs = false
+
+  /// The end of a layout drawn as it is: the row's controls (the lock's turn, a button's glyph, the favicon) laid out now,
+  /// not after, so their own changes are made, then every motion on the row's layers (and their masks) removed: each
+  /// layer's model value is already where it was going (`TwinLayerMotion`), so that's what the frame shows.
+  private func finishMotions() {
+    for view in subviews { view.layoutSubtreeIfNeeded() }
+    func finish(_ layer: CALayer) {
+      layer.removeAllAnimations()
+      if let mask = layer.mask { finish(mask) }
+      for sublayer in layer.sublayers ?? [] { finish(sublayer) }
+    }
+    if let layer { finish(layer) }
   }
 
   /// Tests (`UIRowWakeTests+Twin.swift`): the row observes its page now (not paused, its observation made and not
@@ -1399,6 +1496,10 @@ final class TwinTabRow: NSView {
   override func layout() {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("tabRow.layout", launchTally) }
+    // Drawn as it is (`drawNextAsIs`): its motions end after everything below, its slides included.
+    let asIs = drawsAsIs
+    drawsAsIs = false
+    defer { if asIs { finishMotions() } }
     layingOut = true
     defer { layingOut = false }
     super.layout()
@@ -1828,22 +1929,26 @@ final class TwinTabRow: NSView {
     let button = backAfter ?? {
       // Made as it first shows in a row already laid out for this page: that's its insertion, which moves.
       if !fresh { backAfterShown = false }
-      let button = TwinTabActionButton(symbol: "arrow.left")
+      // A draw-only row's (a swipe preview's, which reads the list's hover of its page) is drawn only: no pointer, hover
+      // area or tooltip.
+      let button = TwinTabActionButton(symbol: "arrow.left", drawOnly: drawOnly)
       button.action = { [weak self] in
         guard let self else { return }
         if let url = self.app.actions.resetToLockedURL(self.tab) { self.app.runtime.navigate(self.tab, to: url) }
       }
       button.setAccessibilityLabel("Go back to locked page")
-      button.onHover = { [weak self] on in self?.pageButtonHovered(on) }
+      if !drawOnly { button.onHover = { [weak self] on in self?.pageButtonHovered(on) } }
       button.layer?.opacity = 0
       addSubview(button)
-      let tip = TwinToolTip(on: button, app: app, side: .trailing) { [weak self] in
-        guard let self else { return [] }
-        return [DewToolTip("Go back to locked page",
-                           shortcut: self.tab.displayInSideView ? self.app.keycaps(.goBackToSideLockedUrl) : self.app.keycaps(.goBackToMainLockedUrl))]
+      if !drawOnly {
+        let tip = TwinToolTip(on: button, app: app, side: .trailing) { [weak self] in
+          guard let self else { return [] }
+          return [DewToolTip("Go back to locked page",
+                             shortcut: self.tab.displayInSideView ? self.app.keycaps(.goBackToSideLockedUrl) : self.app.keycaps(.goBackToMainLockedUrl))]
+        }
+        tip.rowHovered = { [weak self] in self?.hovered }
+        backAfterTip = tip
       }
-      tip.rowHovered = { [weak self] in self?.hovered }
-      backAfterTip = tip
       backAfter = button
       return button
     }()
