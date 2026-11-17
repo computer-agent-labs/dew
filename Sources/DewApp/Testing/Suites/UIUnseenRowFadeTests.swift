@@ -1,0 +1,155 @@
+import AppKit
+import DewCore
+
+/// A freed page's row greys its icon over half a second (`TabRowIcon`), about 60 frames of SwiftUI work, and only while
+/// a Dew window is on screen (`UnseenRowFade`): pages freed while Dew is hidden take their new look at once. The
+/// suspension pass decides the same pages either way. Counts and times only.
+extension UISuites {
+  func addUnseenRowFadeTests(_ s: E2ESuite) {
+    s.test("sidebar: pages freed while no Dew window is on screen grey their icons at once, without the half-second fade's frames; on screen the fade plays as before; the suspension pass frees the same pages (DEW_UNSEEN_ROW_FADE_OLD=1 arm too)",
+           timeout: 300, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
+      try await UnseenRowFadeE2E.run(ctx)
+    }
+  }
+}
+
+@MainActor
+enum UnseenRowFadeE2E {
+  /// The main run loop's turns while it runs: the longest, and their sum.
+  @MainActor final class Turns {
+    private(set) var longestMs = 0.0
+    private(set) var busyMs = 0.0
+    private var awokeAt: CFTimeInterval?
+    private var observer: CFRunLoopObserver?
+
+    func start() {
+      let o = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue,
+                                                 true, 0) { [weak self] _, activity in
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          let now = CACurrentMediaTime()
+          if activity == .afterWaiting { self.awokeAt = now; return }
+          guard let t = self.awokeAt else { return }
+          let ms = (now - t) * 1000
+          self.busyMs += ms
+          self.longestMs = max(self.longestMs, ms)
+          self.awokeAt = nil
+        }
+      }
+      CFRunLoopAddObserver(CFRunLoopGetMain(), o, .commonModes)
+      observer = o
+    }
+
+    func stop() {
+      if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+      observer = nil
+    }
+  }
+
+  struct Frames { var root: Int; var rows: Int; var longestMs: Double; var busyMs: Double }
+
+  /// `work`, then 1.5 s: the main window's root layouts (one a frame while a row animates), the rows' layouts, the
+  /// longest main turn and the main thread's busy time.
+  static func frames(_ work: () -> Void, _ ctx: E2EContext) async -> Frames {
+    let root0 = SidebarCellCounters.rootLayouts, rows0 = SidebarCellCounters.layouts
+    let turns = Turns()
+    turns.start()
+    work()
+    await ctx.sleep(1.5)
+    turns.stop()
+    return Frames(root: SidebarCellCounters.rootLayouts - root0, rows: SidebarCellCounters.layouts - rows0,
+                  longestMs: turns.longestMs, busyMs: turns.busyMs)
+  }
+
+  static func run(_ ctx: E2EContext) async throws {
+    let (d, w) = try await ctx.shell()
+    let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+    let runtime = app.runtime
+    try ctx.require(runtime.keepsHistoryWhenFreeing, "the engine frees pages in place")
+    try ctx.require(app.preferences.onlyColorLoadedTabIcons, "only loaded pages' icons in colour (the default)")
+    try ctx.require(app.preferences.enableAnimations, "animations on (the default)")
+    try ctx.require(runtime.preferences.enableAutomaticPageSuspension, "page suspension on (the default)")
+    let old = UnseenRowFade.old
+    ctx.log("arm: \(old ? "DEW_UNSEEN_ROW_FADE_OLD=1 (the fade always plays)" : "default (no fade while no Dew window is on screen)")")
+    // The app's own memory passes stay out of the way.
+    runtime.automaticPressureRelief = false
+    ctx.onCleanup { runtime.automaticPressureRelief = true }
+
+    // Six fixture pages, each shown once so it loads, then the first again: five hidden and loaded, their rows in view.
+    let names = (0..<6).map { "f\($0)" }
+    let tree = try await ctx.workspace(d, "Unseen", tree: names.map { ($0, []) })
+    for name in names {
+      await d.e2eSelectTab(id: tree[name])
+      _ = try await ctx.readyBrowser(d, w, tree[name])
+    }
+    await d.e2eSelectTab(id: tree["f0"])
+    _ = try await ctx.readyBrowser(d, w, tree["f0"])
+    ctx.onCleanup { if let ws = app.library.workspaces.first(where: { $0.id.uuidString == tree.ws }) {
+      app.actions.deleteWorkspace(ws, undoable: false, userInitiated: false) } }
+    func page(_ name: String) throws -> BrowserTab {
+      try ctx.unwrap(app.library.allTabs.first { $0.id.uuidString == tree[name] }, "page \(name)")
+    }
+    let hidden = try (1..<6).map { try page("f\($0)") }
+    try await ctx.env.ensureForeground(w)
+    w.makeFirstResponder(nil)
+    await ctx.sleep(1.5)
+
+    // On screen: one page freed (the pass's in-place free). Its icon greys over half a second, in both arms.
+    try ctx.require(NSApp.occlusionState.contains(.visible), "a Dew window on screen")
+    let seen = await frames({ _ = runtime.discard(hidden[0]) }, ctx)
+    ctx.log(String(format: "on screen, one page freed: %d root layouts, %d row layouts, longest turn %.1f ms, main busy %.1f ms",
+                   seen.root, seen.rows, seen.longestMs, seen.busyMs))
+    ctx.metric("unseen.on_screen.root_layouts", Double(seen.root), unit: "count")
+    ctx.metric("unseen.on_screen.longest_turn_ms", seen.longestMs)
+    ctx.expect(hidden[0].liveState.isDiscarded, "on screen: the page was freed")
+    ctx.expect(seen.root >= 20, "on screen: the fade plays (a root layout a frame for its half second)", "\(seen.root) root layouts")
+
+    // Dew hidden: the suspension pass, its clock 13 h on (every hidden page idle past `SuspensionPolicy.maxIdle`).
+    let later = Date().addingTimeInterval(13 * 3600)
+    let before = Set(runtime.suspensionCandidates.map(\.id))
+    let eligible = Set(SuspensionPolicy.tabsToSuspend(runtime.suspensionCandidates, now: later))
+    let expected = Set(hidden.dropFirst().map(\.id))
+    let shownID = try page("f0").id
+    ctx.expect(expected.isSubset(of: eligible) && !eligible.contains(shownID),
+               "the pass would free the four hidden loaded pages, not the shown one", "\(eligible.count) eligible")
+    NSApp.hide(nil)
+    ctx.onCleanup { if NSApp.isHidden { NSApp.unhide(nil) } }
+    try await ctx.waitUntil("no Dew window on screen", timeout: 5) { !NSApp.occlusionState.contains(.visible) }
+    await ctx.sleep(0.5)
+    let unseen = await frames({ runtime.runSuspensionPass(now: later) }, ctx)
+    // Freed: candidates before the pass that aren't now (freed in place or closed). The policy decided them.
+    let freedAll = before.subtracting(runtime.suspensionCandidates.map(\.id))
+    let freed = freedAll.intersection(expected)
+    ctx.log(String(format: "Dew hidden, the pass freed %d page(s): %d root layouts, %d row layouts, longest turn %.1f ms, main busy %.1f ms",
+                   freed.count, unseen.root, unseen.rows, unseen.longestMs, unseen.busyMs))
+    ctx.metric("unseen.hidden.root_layouts", Double(unseen.root), unit: "count")
+    ctx.metric("unseen.hidden.row_layouts_per_page", Double(unseen.rows) / Double(max(1, freed.count)), unit: "count")
+    ctx.metric("unseen.hidden.longest_turn_ms", unseen.longestMs)
+    ctx.metric("unseen.hidden.main_busy_ms", unseen.busyMs)
+    ctx.expect(freedAll == eligible, "Dew hidden: the pass freed exactly the pages its policy decided on",
+               "\(freedAll.count) freed, \(eligible.count) decided, \(freedAll.symmetricDifference(eligible).count) differ")
+    ctx.expect(expected.allSatisfy { id in hidden.first { $0.id == id }?.liveState.isDiscarded == true },
+               "this workspace's four were freed in place (history kept)")
+    if old {
+      ctx.expect(unseen.root >= 20, "old arm: the fade's frames run while no one sees them", "\(unseen.root) root layouts")
+    } else {
+      ctx.expect(unseen.root <= 8, "the rows took their new look without the fade's frames", "\(unseen.root) root layouts")
+      ctx.expect(unseen.rows <= 8 * freed.count, "a few row layouts per freed page, not a frame's worth each", "\(unseen.rows) row layouts")
+    }
+
+    // Back on screen: the rows show their freed look (as after a fade), and the fade plays again for the next one.
+    NSApp.unhide(nil)
+    try await ctx.env.ensureForeground(w)
+    try await ctx.waitUntil("a Dew window on screen again", timeout: 5) { NSApp.occlusionState.contains(.visible) }
+    await ctx.sleep(1)
+    ctx.expect(hidden.allSatisfy { $0.liveState.loadState == .notLoaded }, "every freed page reads as not loaded")
+    let next = try page("f0")
+    await d.e2eSelectTab(id: tree["f1"])
+    _ = try await ctx.readyBrowser(d, w, tree["f1"])
+    await ctx.sleep(1)
+    let again = await frames({ _ = runtime.discard(next) }, ctx)
+    ctx.log(String(format: "on screen again, one page freed: %d root layouts, longest turn %.1f ms", again.root, again.longestMs))
+    ctx.expect(next.liveState.isDiscarded, "on screen again: the page was freed")
+    ctx.expect(again.root >= 20, "on screen again: the fade plays", "\(again.root) root layouts")
+  }
+}

@@ -703,8 +703,23 @@ struct TabRowIcon: View {
     .compositingGroup()
     .opacity(showActive ? 1 : 0.35)
     .saturation(showActive ? 1.1 : 0.2)
-    .animationWrapper(.easeInOut(duration: 0.5), value: showActive)
+    // The body runs when `showActive` changes, so the check below is made as the fade would start (`UnseenRowFade`).
+    .animationWrapper(UnseenRowFade.plays ? .easeInOut(duration: 0.5) : nil, value: showActive)
   }
+}
+
+/// A page row's icon greys over half a second when its page is freed (and colours again when it loads), with the
+/// title's 0.1 s dim alongside. About 60 frames of SwiftUI work for each row, and pages are mostly freed while no one
+/// looks: the 60 s suspension pass and the memory budget's relief run while Dew is hidden, minimised or covered. Then
+/// the row takes its new look at once, and nothing is seen to differ: with a Dew window on screen the fade plays as
+/// before. `DEW_UNSEEN_ROW_FADE_OLD=1` (or `true`, `yes`): the fade always plays, as before.
+@MainActor
+enum UnseenRowFade {
+  static let old = ["1", "true", "yes"].contains(ProcessInfo.processInfo.environment["DEW_UNSEEN_ROW_FADE_OLD"]?.lowercased() ?? "")
+  /// Whether a row's fade plays now: some part of a Dew window is on screen (`NSApplication.occlusionState`: false
+  /// while Dew is hidden, every window minimised or covered, or the display asleep). Read in a body, not observed:
+  /// it adds no update of its own.
+  static var plays: Bool { old || NSApplication.shared.occlusionState.contains(.visible) }
 }
 
 /// `FaviconView`: 15 pt, r3.2; engine favicon first, then the favicon URL, then the site's icon from Google's service;
@@ -776,7 +791,7 @@ struct TabRowTitle: View {
     let loaded = shown.map { $0.isNativePage || !$0.notLoaded } ?? (tab.isNativePage || tab.liveState.loadState != .notLoaded)
     let rowTitle = shown?.title ?? tab.titleForTabRow
     let isNewPage = shown?.isNewPage ?? tab.isNewPage
-    let fade = animationPolicy(.easeInOut(duration: 0.1))
+    let fade = animationPolicy(UnseenRowFade.plays ? .easeInOut(duration: 0.1) : nil)
     let dim = loaded && !isHighlighted ? 0.7 : 1.0
     let children = tab.collapseChildren
       ? tab.childTabs.filter { !$0.liveState.pendingDeletion && $0.displayInSideView == tab.displayInSideView }.count : 0
