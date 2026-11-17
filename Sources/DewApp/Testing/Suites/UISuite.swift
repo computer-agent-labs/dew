@@ -1183,6 +1183,10 @@ final class UISuites: E2ESuiteProvider {
       // MARK: A page dropped into a closed folder is swallowed by a Core Animation move (UISidebarGulpTests.swift)
       addSidebarGulpTests(s)
 
+      // MARK: The twin's labels keep their size, and showing a page wakes only two rows (UIRowWakeTests+Twin.swift; none
+      // in today's app, UIRowWakeTests+SwiftUI.swift)
+      addRowWakeTests(s)
+
       // MARK: ⌘K, Lazy Search and the ⌘T card drawn in a layer beside the root (UICommandLayerTests.swift)
       addCommandLayerTests(s)
 

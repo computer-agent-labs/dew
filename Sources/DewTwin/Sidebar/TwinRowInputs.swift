@@ -83,6 +83,28 @@ final class TwinRowInputs {
     read()
   }
 
+  /// Each workspace's facts its page rows read (`TwinRowSpace`), by workspace.
+  @ObservationIgnored private var spaces: [ObjectIdentifier: TwinRowSpace] = [:]
+
+  /// `workspace`'s facts for its page rows (its focused pane, select mode), watched once here for all of them, fresh.
+  /// Made only outside an observation's tracking (a row given a page reads it there first): made inside one, what it reads
+  /// would be tracked on the row too. Nil then, for no workspace and with `DEW_ROW_FACTS_EACH=1`: the row reads the
+  /// workspace itself, as before.
+  func space(for workspace: Workspace?) -> TwinRowSpace? {
+    guard !TwinRowSpace.off, let workspace else { return nil }
+    let key = ObjectIdentifier(workspace)
+    if let space = spaces[key], space.workspace === workspace {
+      space.refreshIfStale()
+      return space
+    }
+    guard TwinObservation.trackingDepth == 0 else { return nil }
+    // A workspace gone: its facts go (a new one may have its address).
+    spaces = spaces.filter { $0.value.workspace != nil }
+    let space = TwinRowSpace(workspace)
+    spaces[key] = space
+    return space
+  }
+
   /// Reads the sources again if one was written since: before a row reads this outside a tracking.
   func refreshIfStale() {
     guard stale, TwinObservation.trackingDepth == 0 else { return }
@@ -142,3 +164,76 @@ final class TwinRowInputs {
 }
 
 nonisolated(unsafe) private var twinRowInputsKey: UInt8 = 0
+
+/// One workspace's facts its page rows read (`TwinTabRow.Shown`), as plain values written only when they change:
+/// whether its side pane has the keyboard (`liveState.focusedOn`) and its select mode's pages (`liveState.selection`).
+///
+/// Each row read those on the workspace itself, so a write of either woke every row of the workspace, the same value too:
+/// ⌘T and a page shown write `focusedOn = .primary` as it already is (`BrowserActions.goToTab`), and a drop or a folder
+/// move writes `selection = []` to an empty selection. Each woken row read its ~30 inputs again to find nothing changed.
+/// Now that write wakes this one reading, and a row is told only when the value changes. Only the rows in a pane read
+/// the focused pane at all (`TwinTabRow.activeInList`): what the rows show changes only for those.
+///
+/// Read as `TwinRowInputs` is: fresh outside a tracking (`refreshIfStale`), as last read inside one, the refresh queued
+/// for the change (this turn, `TwinUpdateCycle`) telling the rows.
+///
+/// `DEW_ROW_FACTS_EACH=1` (or `DEW_ROW_INPUTS_EACH=1`, the lane's earlier switch): the rows read the workspace, as before.
+@MainActor @Observable
+final class TwinRowSpace {
+  /// The side pane has the keyboard (`focusedOn == .secondary`).
+  private(set) var focusSecondary = false
+  /// Select mode's pages, by identity (`selection`; empty: not in select mode).
+  private(set) var selection: Set<ObjectIdentifier> = []
+
+  @ObservationIgnored private(set) weak var workspace: Workspace?
+  /// The selected pages themselves, kept so no identity in `selection` is a new page's while it's listed.
+  @ObservationIgnored private var selected: [BrowserTab] = []
+  @ObservationIgnored private var stale = false
+  @ObservationIgnored private var queued = false
+  @ObservationIgnored private var generation = 0
+
+  static let off = TwinRowInputs.off || ProcessInfo.processInfo.environment["DEW_ROW_FACTS_EACH"] == "1"
+
+  init(_ workspace: Workspace) {
+    self.workspace = workspace
+    read()
+  }
+
+  /// Reads the workspace again if it was written since: before a row reads this outside a tracking.
+  func refreshIfStale() {
+    guard stale, TwinObservation.trackingDepth == 0 else { return }
+    read()
+  }
+
+  private func markStale() {
+    stale = true
+    guard !queued else { return }
+    queued = true
+    TwinUpdateCycle.shared.enqueue { [weak self] in
+      guard let self else { return }
+      self.queued = false
+      self.read()
+    }
+  }
+
+  /// Reads the workspace, tracking it (once, here, for all its rows), and writes each value that changed.
+  private func read() {
+    guard let workspace else { return }
+    stale = false
+    generation &+= 1
+    let mine = generation
+    if TwinCounts.isOn { TwinCounts.fires["TwinRowSpace.read", default: 0] += 1 }
+    let now = withObservationTracking {
+      (workspace.liveState.focusedOn == .secondary, workspace.liveState.selection)
+    } onChange: { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.generation == mine else { return }
+        self.markStale()
+      }
+    }
+    if focusSecondary != now.0 { focusSecondary = now.0 }
+    let ids = Set(now.1.map { ObjectIdentifier($0) })
+    if selection != ids { selection = ids }
+    selected = now.1
+  }
+}

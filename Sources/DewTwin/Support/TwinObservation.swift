@@ -106,6 +106,11 @@ final class TwinObservation {
 
   func cancel() { cancelled = true }
 
+  /// Tests only (`UIRowWakeTests+Twin.swift`): a change reached it and its `changed` waits for the update flush.
+  var pendingForTesting: Bool { pending && !cancelled }
+  /// Tests only: not cancelled (it still runs on the next change).
+  var liveForTesting: Bool { !cancelled }
+
   private func track() {
     guard !cancelled else { return }
     Self.trackingDepth += 1
