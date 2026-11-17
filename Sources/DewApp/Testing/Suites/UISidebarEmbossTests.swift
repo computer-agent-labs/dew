@@ -49,11 +49,14 @@ extension UISuites {
 
       // The shadow, shifted down and right: darker than the same spot unselected (by a share of it: 11.5 % black in a light
       // sidebar, 45 % in a dark one). 1 pt right of the pill is past the rows' right edge, where the scroll view cut it
-      // off; 2.5 pt below it is past the row's own 2 pt, where the row view cut it off.
+      // off; 2.5 pt below it is past the row's own 2 pt, where the row view cut it off. There the shadow is its faint tail:
+      // on a 1x screen (a test Mac's) the point's pixel is the one 2 to 3 pt below, 3 levels darker in a light sidebar
+      // (luminance from 0.5 pt down in 0.5 pt steps: 196, 202, 202, 208, 208, 210, over 211): 1 % of the spot, where a
+      // cut-off shadow is 0.
       func darker(_ s: Double, than u: Double, by share: Double) -> Bool { u - s >= max(1.5, u * share) }
       ctx.expect(darker(selected.below1, than: unselected.below1, by: 0.03), "a shadow 1 pt below the pill", "\(selected) vs \(unselected)")
       ctx.expect(darker(selected.right1, than: unselected.right1, by: 0.03), "a shadow 1 pt right of the pill", "\(selected) vs \(unselected)")
-      ctx.expect(darker(selected.below25, than: unselected.below25, by: 0.015), "…and 2.5 pt below it, in the next row",
+      ctx.expect(darker(selected.below25, than: unselected.below25, by: 0.01), "…and 2.5 pt below it, in the next row",
                  "\(selected) vs \(unselected)")
       ctx.expect(abs(unselected.above - selected.above) < 4, "no shadow above the pill", "\(selected) vs \(unselected)")
     }
