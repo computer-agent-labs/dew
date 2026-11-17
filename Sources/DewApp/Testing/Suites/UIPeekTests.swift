@@ -290,7 +290,7 @@ extension UISuites {
         ctx.expect(abs((card.minX - pageCard.minX) - (pageCard.maxX - card.maxX)) < 3 && card.minX - pageCard.minX > 40,
                    "\(step): centred over the page", "card \(card) page \(pageCard)")
         let size = (try? await p.evaluateJavaScript("[innerWidth, innerHeight].join('x')")) ?? nil
-        let wh = (size ?? "").split(separator: "x").compactMap { Double($0) }
+        let wh = (size ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "\"")).split(separator: "x").compactMap { Double($0) }
         ctx.expect(wh.count == 2 && abs(wh[0] - card.width) <= 1.5 && abs(wh[1] - card.height) <= 1.5,
                    "\(step): the page is laid out at its card's size", "page \(size ?? "-") card \(card.size)")
         ctx.expectEqual(b.state.url, lockedAt, "\(step): the locked page stays where it was")
