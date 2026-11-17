@@ -26,6 +26,13 @@ final class MaxGlassProductTests: XCTestCase {
       XCTAssertEqual(MaxGlass.value(s.prefix, arguments: [], environment: [s.variable: value]), value, s.variable)
     }
   }
+
+  /// The arm line says it's the lab, and the lab logs the desktop in full.
+  func testTheLabSaysSoAndLogsTheDesktopInFull() {
+    XCTAssertEqual(MaxGlass.build, "lab")
+    let picture = MaxGlassDesktop.Source.file(URL(fileURLWithPath: "/Users/someone/Pictures/x.heic"))
+    XCTAssertEqual(picture.logged, "\(picture)")
+  }
   #else
   func testTheProductIgnoresEverySwitch() {
     for s in switches {
@@ -42,6 +49,23 @@ final class MaxGlassProductTests: XCTestCase {
     XCTAssertEqual(MaxGlass.filter, .own)
     XCTAssertEqual(MaxGlass.scale, 0.5)
     XCTAssertNil(MaxGlass.fill)
+  }
+
+  /// The arm line says it's the product, and the product logs the kind of desktop, never a path from the home folder.
+  func testTheProductSaysSoAndLogsOnlyTheKindOfDesktop() {
+    XCTAssertEqual(MaxGlass.build, "product")
+    let home = "/Users/someone/Pictures/x.heic"
+    let sources: [(MaxGlassDesktop.Source, String)] = [
+      (.file(URL(fileURLWithPath: home)), "picture"),
+      (.image(URL(fileURLWithPath: home), index: 2, look: "dark"), "picture"),
+      (.aerial(URL(fileURLWithPath: home), name: "Golden Gate"), "Aerial"),
+      (.colour(red: 0, green: 0, blue: 1), "colour"),
+      (.unreadable("unreadable file: picture \(home)"), "fallback: Dew couldn't read your desktop picture"),
+    ]
+    for (source, kind) in sources {
+      XCTAssertEqual(source.logged, kind)
+      XCTAssertFalse(source.logged.contains("/"), source.logged)
+    }
   }
 
   func testTheProductHasNoMeasuringSwitches() {

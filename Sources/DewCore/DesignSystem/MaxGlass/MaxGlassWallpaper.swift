@@ -610,7 +610,11 @@ public enum MaxGlassWallpaper {
     let made: String
     switch entry {
     case let .picture(image): made = "\(image.width)×\(image.height) px"
+    #if DEW_MAX_GLASS_LAB
     case let .failed(why): made = "failed (\(why))"
+    #else
+    case .failed: made = "failed"   // the product never logs the picture's path
+    #endif
     }
     let wait = waited.map { String(format: ", first show waited %.1f ms", $0) } ?? ""
     MaxGlass.log(String(format: "glaze %@ %@ %.1f ms (lay out %.1f, setup %.1f, glaze %.1f) %@ the main thread%@%@", "\(key)",
@@ -1232,6 +1236,9 @@ public final class MaxGlassWallpaperView: NSView {
     /// The layer's colour while a picture is made and the window has none of this screen's to keep up.
     var standIn: CGColor?
     let shows: String, why: String, brief: String
+    #if !DEW_MAX_GLASS_LAB
+    var loggedWhy: String?   // the product's log: the kind of desktop, never its path
+    #endif
     if reduce || backdrop != .wallpaper {
       wantedBase = nil
       MaxGlassWallpaper.unwant(ObjectIdentifier(self))
@@ -1296,6 +1303,9 @@ public final class MaxGlassWallpaperView: NSView {
         }
         let from = (reading.setting.isEmpty ? "" : " [\(reading.setting)]") + (place.label.map { " space=\($0)" } ?? "")
         (shows, why, brief) = MaxGlassWallpaper.line(drawable: drawable, standsIn: standsIn, source: drawn.source, from: from)
+        #if !DEW_MAX_GLASS_LAB
+        loggedWhy = (drawable ? (standsIn ? "stand-in until drawn: " : "") : "fallback, ") + drawn.source.kind
+        #endif
         if drawable {
           prewarmSpaces(screen: screen, place: place, dark: dark, reading: reading)
         } else {
@@ -1321,7 +1331,11 @@ public final class MaxGlassWallpaperView: NSView {
     pictureSource = contents == nil ? nil : shownSource
     shownKey = (screen.displayID, dark, key)
     // The proof line for this window: what its frame shows, and why (again whenever either changes).
+    #if DEW_MAX_GLASS_LAB
     let line = "backdrop=\(shows) (\(why))"
+    #else
+    let line = "backdrop=\(shows) (\(loggedWhy ?? why))"
+    #endif
     Self.shown[window.windowNumber] = Shown(shows: shows, why: why, brief: brief)
     shownNumber = window.windowNumber
     if line != proof {

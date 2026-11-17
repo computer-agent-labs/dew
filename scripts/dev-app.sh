@@ -102,6 +102,7 @@ label() { print -r -- "${1:h:h:h:t}/${1:t}" }
 INSTANCE="$INSTANCES/${name:-default}"
 PROFILE="$INSTANCE/profile"
 derived="$ROOT/build/DerivedData"
+(( maxglass && ownglass )) && { print -u2 "--max-glass and --own-glass: pick one"; exit 2 }
 (( maxglass )) && { derived="$ROOT/build/DerivedData-maxglass"; [[ -n "$title" ]] || title="Max Glass" }
 (( ownglass )) && { derived="$ROOT/build/DerivedData-ownglass"; [[ -n "$title" ]] || title="Own Glass" }
 APP="${app_override:-$derived/Build/Products/$config/Dew.app}"

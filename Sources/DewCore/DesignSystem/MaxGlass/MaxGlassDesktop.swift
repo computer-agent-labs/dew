@@ -43,6 +43,26 @@ public enum MaxGlassDesktop {
       }
     }
 
+    /// The kind of desktop alone (`picture`, `Aerial`, `colour`, or `fallback: <why, in plain words>`): never a file's
+    /// path, which holds the home folder.
+    public var kind: String {
+      switch self {
+      case .file, .image: "picture"
+      case .aerial: "Aerial"
+      case .swatch, .colour: "colour"
+      case let .unreadable(why): "fallback: " + MaxGlassDesktop.plainReason(why)
+      }
+    }
+
+    /// What a log line says of it: everything in the lab (`description`), the kind alone in the product (`GLASS=own`).
+    public var logged: String {
+      #if DEW_MAX_GLASS_LAB
+      description
+      #else
+      kind
+      #endif
+    }
+
     /// Short, for a toast: what it's drawn from (`Mac Purple`, `Sonoma, dark`, `the Golden Gate Aerial`), or for an
     /// unreadable desktop why, in plain words (`MaxGlassToast`).
     public var brief: String {
