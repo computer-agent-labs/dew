@@ -100,6 +100,12 @@ public final class MaxGlassMaterialView: NSView {
   public override var isFlipped: Bool { true }
   public override func hitTest(_ point: NSPoint) -> NSView? { passesClicks ? nil : super.hitTest(point) }
 
+  /// Under another superview the layers above may flip otherwise: a free path's cut is laid out again.
+  public override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    if case .path = outline { needsLayout = true }
+  }
+
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     apply()
@@ -111,14 +117,13 @@ public final class MaxGlassMaterialView: NSView {
     CATransaction.setDisableActions(true)
     for layer in [backdrop, fill, tone] { layer.frame = bounds }
     if case let .path(shape) = outline {
-      // A free path: cut by a mask (its corner radius alone would draw it as a plain rectangle). The path is top-left
-      // based; the hosted layer isn't flipped.
+      // A free path: cut by a mask (its corner radius alone would draw it as a plain rectangle), the right way up
+      // whatever the layers above flip (`MaxGlassOutline.mask`, as `MaxGlassView` cuts it).
       root.cornerRadius = 0
       root.masksToBounds = false
       let mask = shapeMask ?? CAShapeLayer()
       mask.frame = bounds
-      var flip = CGAffineTransform(translationX: 0, y: bounds.height).scaledBy(x: 1, y: -1)
-      mask.path = shape.path(in: bounds).cgPath.copy(using: &flip)
+      mask.path = MaxGlassOutline.mask(shape, in: bounds, for: root)
       if shapeMask == nil { shapeMask = mask; root.mask = mask }
     } else {
       if shapeMask != nil { root.mask = nil; shapeMask = nil }
