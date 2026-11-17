@@ -878,15 +878,21 @@ final class UISuites: E2ESuiteProvider {
         @MainActor func stat(_ h: any BrowserHandle, _ k: String) -> Int { (DewEngineBootstrap.diagnostics(h)[k] as? NSNumber)?.intValue ?? -1 }
         @MainActor func inside(_ h: any BrowserHandle) -> Bool { (DewEngineBootstrap.diagnostics(h)["firstResponderInside"] as? Bool) ?? false }
         let oldArm = ProcessInfo.processInfo.environment["DEW_ENGINE_KEY_SEARCH_ON_HIDE"] != nil
+        // The switch hides page A after the window's commit, and the window took the keyboard from it in the switch's
+        // turn already (`AppState.releaseKeysFromPagesLeftBehind`): its hide finds no focus to hand over, and AppKit
+        // asks it nothing. `DEW_SWITCH_SYNC_SAME_TURN=1`: hidden in the turn, it hands the focus over itself, as before.
+        let releasedInTurn = !AppState.switchSyncSameTurn
         let released = stat(brA, "focusReleasedOnHide"), after = stat(brA, "focusReleasedAfterHide")
         let skipped = stat(brA, "keySearchesSkipped")
         await d.e2eSelectWorkspace(id: b.ws)
         try await ctx.waitUntil("page B has the keyboard focus", timeout: 4) { inside(brB) && !inside(brA) }
         ctx.log("A hidden: the window had the focus right after +\(stat(brA, "focusReleasedOnHide") - released), moved by Dew after the hide +\(stat(brA, "focusReleasedAfterHide") - after), AppKit's asks answered with none +\(stat(brA, "keySearchesSkipped") - skipped)\(oldArm ? " (old arm)" : ""); first responder \(w.firstResponder.map { String(describing: type(of: $0)) } ?? "nil")")
         // Counted only when the window itself is first responder right after the hide: no view was picked, so no search.
-        ctx.expectEqual(stat(brA, "focusReleasedOnHide") - released, oldArm ? 0 : 1, "right after page A hid, the window had the focus")
+        ctx.expectEqual(stat(brA, "focusReleasedOnHide") - released, oldArm || releasedInTurn ? 0 : 1, "right after page A hid, the window had the focus")
         if !oldArm {
-          ctx.expect(stat(brA, "keySearchesSkipped") > skipped, "AppKit asked page A's views for the next key view and got none")
+          if !releasedInTurn {
+            ctx.expect(stat(brA, "keySearchesSkipped") > skipped, "AppKit asked page A's views for the next key view and got none")
+          }
           ctx.expectEqual(stat(brA, "focusReleasedAfterHide") - after, 0, "AppKit itself handed the focus over (no move by Dew after)")
         }
         ctx.expectEqual(w.firstResponder.map { String(describing: type(of: $0)) }, "RenderWidgetHostViewCocoa", "the page has it, not a sidebar view")
