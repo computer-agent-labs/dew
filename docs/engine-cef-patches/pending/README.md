@@ -5,10 +5,14 @@ release build): `scripts/build-codec-cef.sh` and the publisher's check only read
 so releases go out without it. The app must fall back when the patch's exports are missing.
 
 Waiting now: `0006-webauthn-embedder-window.patch` (system passkeys): the passkey sheet gets the window that holds
-the page. It is here so system passkeys land on 156; it was ported and compiled with the switch to 156.
+the page. It is here for the 158 copy: the 156 copy applies to CEF 158 unchanged (`git apply` on the refit's
+mirror tree; not compiled on 158). The 156 copy, ported and compiled with the switch to 156, is in `../8078/pending/`.
+
+0022 (external message pump) and 0026 (native form signal) went
+straight to the top level with the move to CEF 158, fitted to 158 (see `../REFIT.md`).
 
 Before that: 0011, 0012, 0013, 0014, 0016, 0017, 0018, 0019, 0020 and 0021 waited here (from 2026-11-04 on) and moved
-to the top level together on 2026-11-11, with the official 156 engine that holds them (see `../README.md`). 0015
+to the top level together on 2026-11-11, with the official 156 engine that holds them (see `../8078/README.md`). 0015
 (top-strip copy) never landed here. `0009-page-discard-in-place.patch` waited here from 2026-10-30
 until the release engine switched to the official build.
 

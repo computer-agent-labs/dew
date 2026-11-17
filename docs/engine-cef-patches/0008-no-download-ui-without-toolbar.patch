@@ -1,24 +1,30 @@
 diff --git a/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc b/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
-index 68ff793722..76594a894a 100644
+index 10b7682..329f66f 100644
 --- a/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
 +++ b/chrome/browser/ui/views/download/bubble/download_toolbar_ui_controller.cc
-@@ -859,7 +859,14 @@ void DownloadToolbarUIController::ShowPendingDownloadStartedAnimation() {
+@@ -514,7 +514,20 @@ void DownloadToolbarUIController::ShowPendingDownloadStartedAnimation() {
      return;
    }
    // Animation cleans itself up after it's done.
 -  if (auto* button = GetDownloadsButton(browser_view_)) {
 +  auto* button = GetDownloadsButton(browser_view_);
 +  // Dew: the animation flies to the downloads button; without a toolbar
-+  // on screen (CEF_CTT_NONE) there is nowhere to fly to.
-+  if (button &&
-+      (!button->IsDrawn() || button->GetBoundsInScreen().IsEmpty())) {
-+    return;
++  // on screen (CEF_CTT_NONE) there is nowhere to fly to. The button is a
++  // DownloadButton (no views::View) since Chromium 158: whether it is drawn
++  // comes from its bubble anchor, the button's view.
++  if (button) {
++    views::View* const view = GetPinnedToolbarActions(browser_view_)
++                                  ->GetBubbleAnchor(kActionShowDownloads)
++                                  .GetIfView();
++    if ((view && !view->IsDrawn()) || button->GetBoundsInScreen().IsEmpty()) {
++      return;
++    }
 +  }
 +  if (button) {
-     const ui::ColorProvider* color_provider = button->GetColorProvider();
      new DownloadBubbleStartedAnimationViews(
          web_contents, button->GetBoundsInScreen(),
-@@ -980,6 +987,19 @@ void DownloadToolbarUIController::OnBubbleAnchorAssembled(
+         button->GetColor(kColorDownloadToolbarButtonAnimationForeground),
+@@ -629,6 +642,19 @@ void DownloadToolbarUIController::OnBubbleAnchorAssembled(
    if (!anchor.has_value()) {
      return;
    }

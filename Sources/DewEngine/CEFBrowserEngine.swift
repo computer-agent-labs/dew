@@ -1,7 +1,7 @@
 import AppKit
 import DewCore
 
-/// `BrowserEngine` backed by Chromium (CEF 156, Chrome style, ghost-window reparenting).
+/// `BrowserEngine` backed by Chromium (CEF 158, Chrome style, ghost-window reparenting).
 @MainActor
 final class CEFBrowserEngine: NSObject, BrowserEngine, DewEngineDelegate {
   let core: DewEngineCore
