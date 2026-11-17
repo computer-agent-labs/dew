@@ -37,7 +37,7 @@ final class TwinModalLayer: NSView {
   private var shownModal: Modal?
   private var shown = false
   private var fade = 0
-  private var topBarHeight: CGFloat = 0
+  private(set) var topBarHeight: CGFloat = 0
   private var observation: TwinObservation?
   /// Ctrl-Tab's recent pages (`RecentPagesSwitcherView`), in the main window's layer.
   private var recentPages: TwinRecentPagesSwitcher?

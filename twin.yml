@@ -154,7 +154,7 @@ targets:
             - "Modals/Screens/SitePreferencesPopover.swift"
             - "Modals/Screens/WorkspaceOverviewCardView.swift"
             - "Modals/Screens/WorkspaceOverviewEdgeFade.swift"
-            - "Modals/Screens/WorkspaceOverviewFan.swift"
+            - "Modals/Screens/WorkspaceOverviewFan+SwiftUI.swift"
             - "Modals/Screens/WorkspaceOverviewModalView.swift"
             - "Modals/Screens/WorkspaceOverviewState+SwiftUI.swift"
             - "Modals/Views/AutoSyncPreferencesModalView.swift"
