@@ -51,7 +51,8 @@ enum LaunchPrefetch {
     guard !isSerial, pending == nil else { return }
     let databaseURL = AppServices.databaseURL(in: dataDirectory)
     let results = Results()
-    let work = DispatchWorkItem(qos: .userInitiated) {
+    // `@Sendable`: not isolated to the main actor (whose runtime check would stop the app on this queue).
+    let work = DispatchWorkItem(qos: .userInitiated) { @Sendable in
       if let database = try? AppDatabase.open(at: databaseURL) {
         results.database = database
         results.rows = try? SessionStore.readLibraryRows(from: database)
