@@ -118,6 +118,60 @@ extension UISuites {
       }
     }
 
+    // An empty Quick counts as closed for ⌘↓ / ⌘↑ and the row's swipes (2026-11-17): they pass over it, its tile
+    // and ⌘ number stay; with pages they land on it like any workspace, without Lazy Search. Runs the commands and the
+    // swipe's own callback path, not the keys and fingers, so it needs no key window.
+    s.test("Quick: ⌘↓ / ⌘↑ and swipes pass over it while it's empty and land on it with pages, without Lazy Search",
+           requires: [.shellDriver, .commandDriver, .fixtures]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      try workspaceRowOn(ctx, app)
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      let home = try await ctx.workspace(d, "Steps past Quick", tree: [("home", [])])
+      await d.e2eSelectTab(id: home["home"])
+      let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick")
+      try ctx.require(quick.tabs.isEmpty, "Quick starts empty", "\(quick.tabs.count) pages")
+      let steps = 2 * app.library.workspaces.count
+
+      var landed = 0
+      for command in [CommandID.nextWorkspace, .previousWorkspace] {
+        for _ in 0..<steps {
+          env.run(command)
+          if app.currentWorkspace === quick { landed += 1 }
+        }
+      }
+      ctx.expectEqual(landed, 0, "⌘↓ / ⌘↑ never land on an empty Quick")
+      ctx.expect(app.library.visibleWorkspacesInThisWindow.contains(quick), "its tile stays")
+
+      @MainActor func swipeNeighbours() throws -> [Workspace?] {
+        let token = try ctx.unwrap(row.debugBeginSwipe(), "swipe")
+        let both = [row.swipe.previous, row.swipe.next]
+        row.debugSwipe(token, amount: 0, complete: true)   // let go where it began
+        return both
+      }
+      var offered = 0
+      for workspace in app.library.visibleWorkspacesInThisWindow where workspace !== quick {
+        app.actions.goToWorkspace(workspace)
+        if try swipeNeighbours().contains(where: { $0 === quick }) { offered += 1 }
+        try await ctx.waitUntil("the swipe lets go", timeout: 3) { !row.swipe.isActive }
+      }
+      ctx.expectEqual(offered, 0, "no swipe has an empty Quick beside it")
+
+      app.actions.goToWorkspace(quick)
+      env.run(.nextWorkspace)
+      ctx.expect(app.currentWorkspace !== quick, "a window on an empty Quick still steps away")
+
+      let kept = try ctx.unwrap(app.actions.createTab(in: quick, url: try ctx.fixture("/tab", ["n": "stepped"])), "a page in Quick")
+      ctx.onCleanup { app.actions.removingTab(kept, userInitiated: false, canUndo: false) }
+      await d.e2eSelectTab(id: home["home"])
+      try await ctx.waitUntil("back home", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
+      for _ in 0..<steps where app.currentWorkspace !== quick { env.run(.nextWorkspace) }
+      ctx.expect(app.currentWorkspace === quick, "⌘↓ lands on Quick with pages")
+      ctx.expect(quick.primaryTab === kept && !commands.e2eIsCommandBarOpen, "on its page, with no Lazy Search")
+    }
+
     s.test("browser host: queued creation cannot replace a newer page or a dismantled pane", requires: [.shellDriver]) { ctx in
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let library = BrowserLibrary()
