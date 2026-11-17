@@ -81,6 +81,57 @@ final class EngineSuites: E2ESuiteProvider {
         ctx.expectEqual(mark, "same document", "switched without a reload")
       }
 
+      // "High refresh rate" on any engine: the launch's choice (`EnginePreferences.launchFeatures`, from the power source
+      // of that moment; `--power-source` stands in for it here) is on the browser's command line. With patch 0027 the
+      // engine always adds the throttle and each renderer lifts it while pages are at full rate. Without it (the 156
+      // release engine) the throttle is there exactly when pages started at 60, and a change (the choice or the power
+      // source) waits for a restart: the rate stays as launched, nothing is sent and nothing breaks.
+      s.test("frame rate: High refresh rate is chosen at launch from the power source; without patch 0027 it holds until a restart", requires: web) { ctx in
+        let watch = try ctx.unwrap(HighRefreshRateWatch.shared, "the High refresh rate watch")
+        let features = (DewEngineBootstrap.chromiumSwitch("enable-features") ?? "").split(separator: ",").map(String.init)
+        let throttled = features.contains(EnginePreferences.throttleTo60HzFeature)
+        let live = DewEngineBootstrap.mainFrameRateIsLive
+        let started = watch.pagesAtFullRate
+        ctx.metric("hz.live", live ? 1 : 0, unit: "bool")
+        ctx.metric("hz.started_full_rate", started ? 1 : 0, unit: "bool")
+        ctx.metric("hz.launch_on_battery", watch.onBattery.map { $0 ? 1 : 0 } ?? -1, unit: "bool")
+        ctx.expectEqual(started, watch.mode.pagesAtFullRate(onBattery: watch.onBattery), "the launch follows the choice and the power source")
+        if live {
+          ctx.expect(throttled, "patch 0027: the throttle is always on (each renderer lifts it)", features.joined(separator: ","))
+          return
+        }
+        ctx.expectEqual(throttled, !started, "no patch 0027: the throttle is on exactly when pages start at 60")
+        let br = try await ctx.openBrowser(try ctx.fixture("/engine/basic.html", ["via": "hz-launch"]))
+        ctx.onCleanup { br.handle.close(force: true); br.host.close() }
+        @MainActor func rate() async throws -> Double {
+          await ctx.sleep(0.3)
+          return try await ctx.js(br.handle, """
+            (async () => await new Promise(done => {
+              let frames = 0; const t0 = performance.now();
+              function frame(t) { frames++; if (t - t0 < 1500) requestAnimationFrame(frame); else done(frames * 1000 / (t - t0)); }
+              requestAnimationFrame(frame);
+            }))()
+            """, timeout: 10).double ?? 0
+        }
+        let before = try await rate()
+        let saved = (watch.mode, watch.forcedOnBattery)
+        ctx.onCleanup { watch.setMode(saved.0); watch.setForcedOnBattery(saved.1) }
+        // The other rate, both ways a person can ask for it: the choice, then the power source.
+        ctx.expect(!watch.setMode(started ? .off : .on), "the choice waits for a restart")
+        watch.setMode(.pluggedIn)
+        ctx.expect(!watch.setForcedOnBattery(started), "When plugged in: the power source waits for a restart too")
+        ctx.expectEqual(watch.pagesAtFullRate, started, "the engine was told nothing")
+        let after = try await rate()
+        ctx.metric("hz.raf_launch", before, unit: "fps")
+        ctx.metric("hz.raf_after_change", after, unit: "fps")
+        let hz = (br.window.screen ?? NSScreen.main)?.maximumFramesPerSecond ?? 60
+        ctx.metric("hz.display", Double(hz), unit: "Hz")
+        if hz >= 100 {
+          ctx.expect(started ? before > 90 : (before > 50 && before < 70), "rAF as launched", "\(before) fps")
+          ctx.expect(started ? after > 90 : (after > 50 && after < 70), "rAF still as launched after the change", "\(after) fps")
+        }
+      }
+
       s.test("input: 12 consecutive real clicks all reach the page (hit-test diagnostics)", requires: web) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/focus/editable.html"))
         let targets = ["#button", "#plain", "#checkbox", "#button", "#plain", "#text", "#button", "#plain", "#ce", "#button", "#plain", "#textarea"]

@@ -72,8 +72,9 @@ public extension EnginePreferences {
   /// it shows every site the API, so only with Settings › AI "Allow agents" on at launch.
   nonisolated static let webMCPFeature = "WebMCP"
 
-  /// `onBattery` is the power source at launch (`MacHealth.onBattery()`), for "When plugged in".
-  static func launchFeatures(_ preferences: Preferences, onBattery: Bool? = nil) -> [String] {
+  /// `onBattery` is the power source at launch (`MacHealth.onBattery()`, nil: a Mac without a battery), for "When plugged
+  /// in". On an engine without patch 0027 this choice holds until the next launch.
+  static func launchFeatures(_ preferences: Preferences, onBattery: Bool?) -> [String] {
     (preferences.highRefreshRate.pagesAtFullRate(onBattery: onBattery) ? [] : [throttleTo60HzFeature])
       + (preferences.allowCommandLineControl ? [webMCPFeature] : [])
   }

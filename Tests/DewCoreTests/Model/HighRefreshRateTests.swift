@@ -32,16 +32,32 @@ final class HighRefreshRateTests: XCTestCase {
 
   // MARK: Stored
 
-  func testUnsetIsTodaysOff() {
+  func testNeverChosenIsWhenPluggedIn() {
     let prefs = Preferences(defaults: defaults)
-    XCTAssertEqual(prefs.highRefreshRate, .off)
-    XCTAssertTrue(prefs.prefer60FPS)
+    XCTAssertEqual(prefs.highRefreshRate, .pluggedIn, "a new Mac, or the switch never touched in an earlier build")
+    XCTAssertTrue(prefs.prefer60FPS, "the switch (Always) is off")
     XCTAssertNil(defaults.object(forKey: Preferences.Keys.highRefreshRateMode), "nothing written until it's changed")
+    XCTAssertNil(defaults.object(forKey: Preferences.Keys.highRefreshRate))
   }
 
-  func testTheOldSwitchOnReadsAsAlways() {
+  func testTheOldSwitchKeepsItsChoice() {
     defaults.set(true, forKey: Preferences.Keys.highRefreshRate)
-    XCTAssertEqual(Preferences(defaults: defaults).highRefreshRate, .on)
+    XCTAssertEqual(Preferences(defaults: defaults).highRefreshRate, .on, "turned on in an earlier build: Always")
+    defaults.set(false, forKey: Preferences.Keys.highRefreshRate)
+    XCTAssertEqual(Preferences(defaults: defaults).highRefreshRate, .off, "turned off in an earlier build: Off stays")
+  }
+
+  func testAnEarlierStoredChoiceIsKept() {
+    defaults.set(true, forKey: "prefer60FPS")  // an earlier stored choice: 60 FPS
+    Preferences.moveLegacyKeys(in: defaults)
+    XCTAssertEqual(Preferences(defaults: defaults).highRefreshRate, .off)
+  }
+
+  func testTheSwitchSetOnTheDefaultKeepsWhenPluggedIn() {
+    let prefs = Preferences(defaults: defaults)
+    prefs.setBool(.prefer60FPS, true)  // `dew settings high-refresh-rate false`: already not Always
+    XCTAssertEqual(prefs.highRefreshRate, .pluggedIn)
+    XCTAssertEqual(Preferences(defaults: defaults).highRefreshRate, .pluggedIn, "not read back as Off at the next launch")
   }
 
   func testWhenPluggedInIsKeptAndTheSwitchSaysOffForOlderBuilds() {
@@ -92,7 +108,10 @@ final class HighRefreshRateTests: XCTestCase {
   func testLaunchFeaturesFollowThePowerSourceForWhenPluggedIn() {
     let prefs = Preferences(defaults: defaults)
     let throttle = [EnginePreferences.throttleTo60HzFeature]
-    XCTAssertEqual(EnginePreferences.launchFeatures(prefs, onBattery: false), throttle, "Off: today's launch")
+    XCTAssertEqual(EnginePreferences.launchFeatures(prefs, onBattery: true), throttle, "the default on battery: 60")
+    XCTAssertEqual(EnginePreferences.launchFeatures(prefs, onBattery: false), [], "the default plugged in: the display's rate")
+    prefs.highRefreshRate = .off
+    XCTAssertEqual(EnginePreferences.launchFeatures(prefs, onBattery: false), throttle, "Off: 60 plugged in too")
     prefs.highRefreshRate = .pluggedIn
     XCTAssertEqual(EnginePreferences.launchFeatures(prefs, onBattery: true), throttle, "on battery: 60")
     XCTAssertEqual(EnginePreferences.launchFeatures(prefs, onBattery: false), [], "plugged in: the display's rate")

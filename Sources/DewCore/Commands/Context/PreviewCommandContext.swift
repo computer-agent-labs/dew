@@ -37,7 +37,7 @@ public final class PreviewCommandContext: CommandContext {
     themePickerRequests += 1
   }
   public var notificationSetting: WebNotificationSetting = .all
-  public var highRefreshRate: HighRefreshRate = .off
+  public var highRefreshRate: HighRefreshRate = .pluggedIn
   /// What `setHighRefreshRate` answers (tests: an engine without patch 0027 answers false).
   public var highRefreshRateIsLive = true
   @discardableResult

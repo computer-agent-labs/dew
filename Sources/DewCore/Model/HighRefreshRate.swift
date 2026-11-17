@@ -1,8 +1,10 @@
 import Foundation
 
 /// Settings › Advanced "High refresh rate": when pages draw at the display's rate (120 FPS on a ProMotion display)
-/// instead of 60. Off is the default (`prefer60FPS`). Scrolling runs at the display's rate either way:
-/// only pages' own frames (rAF, style, layout, paint) are held to 60 (`EnginePreferences.throttleTo60HzFeature`).
+/// instead of 60. "When plugged in" is the default for anyone who never chose (`Preferences.storedHighRefreshRate`); Off
+/// was the earlier default (`prefer60FPS`) and stays for anyone who turned the switch off. Scrolling runs at the
+/// display's rate either way: only pages' own frames (rAF, style, layout, paint) are held to 60
+/// (`EnginePreferences.throttleTo60HzFeature`).
 ///
 /// "When plugged in" switches as the Mac is plugged in or unplugged, without a reload, on an engine with Chromium patch
 /// 0027 (`dew_main_frame_full_rate_v1`); on an engine without it, the choice is made at launch (the power source of
