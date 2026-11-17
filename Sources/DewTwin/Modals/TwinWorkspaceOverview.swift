@@ -1010,20 +1010,25 @@ extension TwinWorkspaceOverview {
     private var fanned = false
     /// Its pages are drawn (`WorkspaceOverviewCardView.drawsRows`).
     private var drawsRows: Bool { look == .pages }
-    private let clip = Surface()
-    private let lift = TwinStillLayer()
-    private let emboss = TwinEmboss()
-    private let header: Header
-    private let list = ListScroll()
-    private let listContent = Surface()
-    private let placeholder = Placeholder()
-    private let overlay = PassThrough()
-    private let stroke = TwinStillShapeLayer()
-    private let dropOutline = TwinDropOutline()
-    private let footer = PassThrough()
-    private let footerPill = TwinStillShapeLayer()
-    private let footerLit = TwinStillShapeLayer()
-    private let footerLabel = TwinLabel(labelWithString: "Drop pages here")
+    // What a card shows past its frame, made the first time it shows more than its frame (`buildBody`), and its page list
+    // the first time it draws its pages (`buildList`): a card the strip opens far from is its bare frame (`Color.clear`),
+    // and making every card's header, list and drop look as the sheet opened was most of its first frame's work.
+    private var built = false
+    private var listBuilt = false
+    private lazy var clip = Surface()
+    private lazy var lift = TwinStillLayer()
+    private lazy var emboss = TwinEmboss()
+    private lazy var header = Header(app: app, state: state, workspace: workspace)
+    private lazy var list = ListScroll()
+    private lazy var listContent = Surface()
+    private lazy var placeholder = Placeholder()
+    private lazy var overlay = PassThrough()
+    private lazy var stroke = TwinStillShapeLayer()
+    private lazy var dropOutline = TwinDropOutline()
+    private lazy var footer = PassThrough()
+    private lazy var footerPill = TwinStillShapeLayer()
+    private lazy var footerLit = TwinStillShapeLayer()
+    private lazy var footerLabel = TwinLabel(labelWithString: "Drop pages here")
     private var observation: TwinObservation?
     private var raiseObservation: TwinObservation?
     private var tracking: NSTrackingArea?
@@ -1063,61 +1068,10 @@ extension TwinWorkspaceOverview {
       self.workspace = workspace
       self.inViewAtOpening = inViewAtOpening
       flag = state.drawFlag(workspace.id)
-      header = Header(app: app, state: state, workspace: workspace)
       super.init(frame: .zero)
       wantsLayer = true
-      emboss.shadow.zPosition = -1
-      emboss.shadow.opacity = 0
-      emboss.light.opacity = 0
-      layer?.addSublayer(emboss.shadow)
-      clip.wantsLayer = true
-      clip.layer?.masksToBounds = true
-      clip.layer?.cornerCurve = .continuous
-      lift.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull(), "opacity": NSNull()]
-      lift.opacity = 0
-      clip.layer?.addSublayer(lift)
-      addSubview(clip)
-      emboss.light.zPosition = 10
-      layer?.addSublayer(emboss.light)
-      clip.addSubview(header)
-      list.wantsLayer = true
-      list.drawsBackground = false
-      list.hasVerticalScroller = false
-      list.hasHorizontalScroller = false
-      list.automaticallyAdjustsContentInsets = false
-      list.verticalScrollElasticity = .automatic
-      list.horizontalScrollElasticity = .none
-      list.documentView = listContent
-      list.onScroll = { [weak self] in self?.materialize() }
-      clip.addSubview(list)
-      // A click on the card's room (under and between the rows, the placeholder, the edges): its workspace.
-      let open: () -> Void = { [weak state, weak workspace] in if let workspace { state?.open(workspace) } }
-      clip.onClick = open
-      listContent.onClick = open
       // `.dewPointerStyle(state.dragging == nil ? .link : nil)`.
       TwinPointer.button(self) { [weak state] in state?.dragging == nil }
-      placeholder.isHidden = true
-      clip.addSubview(placeholder)
-      // Over the pages: the edge or the drop outline, and "Drop pages here".
-      overlay.wantsLayer = true
-      stroke.fillColor = nil
-      stroke.lineWidth = 0.5
-      stroke.actions = ["path": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
-      overlay.layer?.addSublayer(stroke)
-      dropOutline.layer.opacity = 0
-      overlay.layer?.addSublayer(dropOutline.layer)
-      footer.wantsLayer = true
-      footer.layer?.opacity = 0
-      footer.alphaValue = 0
-      for l in [footerPill, footerLit] {
-        l.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
-        footer.layer?.addSublayer(l)
-      }
-      footerLabel.font = .systemFont(ofSize: 12, weight: .medium)
-      footerLabel.isSelectable = false
-      footer.addSubview(footerLabel)
-      overlay.addSubview(footer)
-      clip.addSubview(overlay)
       setAccessibilityElement(true)
       setAccessibilityRole(.group)
       E2EViewFramesTwin.tag(self, "workspaceOverview.card.\(workspace.id.uuidString)")
@@ -1145,10 +1099,75 @@ extension TwinWorkspaceOverview {
       var pointed: Bool
     }
 
+    /// Its fill, the emboss and lift, the header, the placeholder, the edge and the drop look: made as the card first shows
+    /// more than its frame (its list waits for its pages, `buildList`).
+    private func buildBody() {
+      guard !built else { return }
+      built = true
+      emboss.shadow.zPosition = -1
+      emboss.shadow.opacity = 0
+      emboss.light.opacity = 0
+      layer?.addSublayer(emboss.shadow)
+      clip.wantsLayer = true
+      clip.layer?.masksToBounds = true
+      clip.layer?.cornerCurve = .continuous
+      lift.actions = ["bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "backgroundColor": NSNull(), "opacity": NSNull()]
+      lift.opacity = 0
+      clip.layer?.addSublayer(lift)
+      addSubview(clip)
+      emboss.light.zPosition = 10
+      layer?.addSublayer(emboss.light)
+      header.pointed = pointed
+      clip.addSubview(header)
+      // A click on the card's room (under and between the rows, the placeholder, the edges): its workspace.
+      clip.onClick = { [weak state, weak workspace] in if let workspace { state?.open(workspace) } }
+      placeholder.isHidden = true
+      clip.addSubview(placeholder)
+      // Over the pages: the edge or the drop outline, and "Drop pages here".
+      overlay.wantsLayer = true
+      stroke.fillColor = nil
+      stroke.lineWidth = 0.5
+      stroke.actions = ["path": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      overlay.layer?.addSublayer(stroke)
+      dropOutline.layer.opacity = 0
+      overlay.layer?.addSublayer(dropOutline.layer)
+      footer.wantsLayer = true
+      footer.layer?.opacity = 0
+      footer.alphaValue = 0
+      for l in [footerPill, footerLit] {
+        l.actions = ["path": NSNull(), "fillColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        footer.layer?.addSublayer(l)
+      }
+      footerLabel.font = .systemFont(ofSize: 12, weight: .medium)
+      footerLabel.isSelectable = false
+      footer.addSubview(footerLabel)
+      overlay.addSubview(footer)
+      clip.addSubview(overlay)
+    }
+
+    /// Its page list (a scroll view), under the placeholder and the edge: made as the card first draws its pages.
+    private func buildList() {
+      guard !listBuilt else { return }
+      buildBody()
+      listBuilt = true
+      list.wantsLayer = true
+      list.drawsBackground = false
+      list.hasVerticalScroller = false
+      list.hasHorizontalScroller = false
+      list.automaticallyAdjustsContentInsets = false
+      list.verticalScrollElasticity = .automatic
+      list.horizontalScrollElasticity = .none
+      list.documentView = listContent
+      list.onScroll = { [weak self] in self?.materialize() }
+      listContent.onClick = { [weak state, weak workspace] in if let workspace { state?.open(workspace) } }
+      list.isHidden = true
+      clip.addSubview(list, positioned: .below, relativeTo: placeholder)
+    }
+
     private func applyRaise() {
       raised = flag.raised
       pointed = flag.pointed
-      header.pointed = pointed
+      if built { header.pointed = pointed }
       needsLayout = true
       TwinPointer.refresh(self)
     }
@@ -1197,6 +1216,9 @@ extension TwinWorkspaceOverview {
 
     /// A search's card for it (nil: today's own card), from the sheet.
     func setSearch(searching: Bool, found: WorkspaceOverview.Card?) {
+      // No search before or now (each card as the sheet opens, and every card again at each update): nothing it reads
+      // changed, and observed afresh it built its card a second time.
+      guard searching || self.searching else { return }
       self.searching = searching
       self.found = found
       look = currentLook()
@@ -1258,6 +1280,7 @@ extension TwinWorkspaceOverview {
       }
       guard let model = read.model else { return }
       self.model = model
+      buildBody()
       header.show(model, elsewhere: read.elsewhere, profile: read.profile)
       rows = model.hidesPages ? [] : model.rows
       if model.hidesPages {
@@ -1278,17 +1301,23 @@ extension TwinWorkspaceOverview {
     /// Its list or the placeholder, from the card `apply` last took; neither while it doesn't draw its pages, only the
     /// room; nothing but its frame for the frame alone (`Color.clear`). Reads no state (`look` is set by its observation).
     private func showPages() {
-      // Its frame alone: no fill, edge, name or pages.
+      // Its frame alone: no fill, edge, name or pages (nothing made yet for a card that has only been its frame).
+      guard built else {
+        needsLayout = true
+        return
+      }
       clip.isHidden = look == .frame
       guard let model, look != .frame else {
         placeholder.isHidden = true
-        list.isHidden = true
+        if listBuilt { list.isHidden = true }
         needsLayout = true
         return
       }
       let draws = drawsRows
       placeholder.isHidden = !draws || !(model.hidesPages || model.rows.isEmpty)
-      list.isHidden = !draws || !placeholder.isHidden
+      let showsList = draws && placeholder.isHidden
+      if showsList { buildList() }
+      if listBuilt { list.isHidden = !showsList }
       // `.onChange(of: drawsRows, initial: true)`: its pages (or its placeholder) are drawn this showing.
       if draws { state.rowsShown.insert(workspace.id) }
       needsLayout = true
@@ -1314,6 +1343,13 @@ extension TwinWorkspaceOverview {
       let motion: Animation? = verdictMotion || raiseMotion ? .easeOut(duration: 0.15) : nil
       verdictMotion = false
       raiseMotion = false
+      guard built else {
+        // Its frame alone, never more yet: nothing drawn, only its opacity kept as a drawn card's.
+        let opacity: CGFloat = fanned ? 0 : refuses ? 0.45 : 1
+        if let l = layer { TwinLayerMotion.set(l, "opacity", to: opacity, animation: fanned ? nil : motion) }
+        alphaValue = opacity
+        return
+      }
       // The fill: whole for the raised card (a shade up in the dark), the others a step back.
       clip.frame = bounds
       clip.layer?.cornerRadius = radius
@@ -1341,8 +1377,10 @@ extension TwinWorkspaceOverview {
       let hh = header.height
       header.frame = CGRect(x: 0, y: 0, width: bounds.width, height: hh)
       let rest = CGRect(x: 0, y: hh, width: bounds.width, height: max(0, bounds.height - hh))
-      list.frame = rest
-      list.tile()
+      if listBuilt {
+        list.frame = rest
+        list.tile()
+      }
       placeholder.frame = rest
       layoutRows()
       // The edge (not on the raised card), or where a dragged page may go; "Drop pages here" at the bottom.
@@ -1394,6 +1432,7 @@ extension TwinWorkspaceOverview {
 
     /// The rows' places (8 pt in, 2 apart, 10 pt under the last), and the rows in sight made.
     private func layoutRows() {
+      guard listBuilt else { return }
       let width = list.bounds.width
       var y: CGFloat = 0
       rowFrames = rows.map { (row) -> CGRect in
@@ -1415,7 +1454,7 @@ extension TwinWorkspaceOverview {
 
     /// Makes the rows in sight (and 64 pt around), lets the others go.
     private func materialize() {
-      guard !list.isHidden else {
+      guard listBuilt, !list.isHidden else {
         for view in rowViews.values { view.removeFromSuperview() }
         rowViews = [:]
         return
