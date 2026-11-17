@@ -38,9 +38,17 @@ public enum SessionBackup {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
-    let url = directory.appendingPathComponent("\(prefix)\(formatter.string(from: now)).sqlite", isDirectory: false)
-    try await Task.detached(priority: .userInitiated) {
+    let stamp = "\(prefix)\(formatter.string(from: now))"
+    return try await Task.detached(priority: .userInitiated) {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      // A name no backup has (the clocks going back an hour, a corrected clock): an older backup is never opened,
+      // overwritten, or removed by the cleanup below, which only ever removes this call's own file.
+      var url = directory.appendingPathComponent("\(stamp).sqlite", isDirectory: false)
+      var n = 0
+      while ["", "-wal", "-shm", "-journal"].contains(where: { FileManager.default.fileExists(atPath: url.path + $0) }) {
+        n += 1
+        url = directory.appendingPathComponent("\(stamp)-\(n).sqlite", isDirectory: false)
+      }
       var destination: DatabaseQueue?
       do {
         let queue = try DatabaseQueue(path: url.path)
@@ -61,7 +69,7 @@ public enum SessionBackup {
         for suffix in ["", "-wal", "-shm", "-journal"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
         throw error
       }
+      return url
     }.value
-    return url
   }
 }
