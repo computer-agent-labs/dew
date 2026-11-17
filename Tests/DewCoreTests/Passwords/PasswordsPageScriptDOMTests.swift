@@ -637,32 +637,51 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     return try XCTUnwrap(stats as? [String: Any])
   }
 
-  /// A sign-in the page draws, fills in itself and takes away in a microtask of the same task (never focused).
-  private func saveOfASelfFilledSignInTakenAwayInAMicrotask(native: Bool) async throws -> Bool {
+  /// A sign-in the page draws and fills in itself (never focused), then takes away with `removal`, JS run in the task
+  /// that drew it with `a` as the sign-in's holder. "DUE" instead starts a page timer first, makes it due, then draws.
+  private func saveOfASelfFilledSignIn(native: Bool, takenAwayBy removal: String) async throws -> Bool {
     try await load("<div id='app'></div><div id='noise'></div>", native: native)
-    try await js("""
-      setTimeout(function () {
-        var a = document.getElementById('app'); a.innerHTML = \(Self.literal(Self.loginForm));
-        document.getElementById('u').value = 'pre'; document.getElementById('p').value = 'filled';
-        queueMicrotask(function () { a.textContent = ''; });
-      }, 10); 0
-      """)
+    let draw = """
+      a.innerHTML = \(Self.literal(Self.loginForm));
+      document.getElementById('u').value = 'pre'; document.getElementById('p').value = 'filled';
+      """
+    let task = removal == "DUE"
+      ? "setTimeout(function () { a.textContent = ''; }, 1); var t = performance.now(); while (performance.now() - t < 20) {}\n\(draw)"
+      : "\(draw)\n\(removal)"
+    try await js("setTimeout(function () { var a = document.getElementById('app');\n\(task)\n}, 10); 0")
     do { try await until(timeout: 1.5) { self.recorder.last("submit") != nil } } catch { return false }
     return recorder.last("submit")?["password"] as? String == "filled"
   }
 
-  /// ACCEPTED MISS (docs/engine-cef-patches/pending/0026-COVERAGE.md).
-  /// A sign-in the page fills in itself and takes away in a microtask of the task that drew it: design B saves it (its
-  /// observer's microtask runs first); patch 0026's native path does not, because the engine's wake is a posted task
-  /// that runs after the form is gone. No change in the page scripts can close it without the page-wide observer the
-  /// native path exists to remove. Only an engine change (0026 delivering its wake as a microtask) closes it; that
-  /// change flips the native half to saved, and this test must then change with it.
-  /// Not a new bug: do not "fix" this test by loosening the native half.
+  /// ACCEPTED MISSES (docs/engine-cef-patches/pending/0026-COVERAGE.md). A sign-in the page fills in
+  /// itself and takes away before the engine's wake runs: design B saves it (its observer's microtask runs at the end
+  /// of the task that drew it); patch 0026's native path does not, because the engine's wake is a posted task and the
+  /// form is gone when it runs. Exactly these two are accepted:
+  /// - taken away in a microtask of the task that drew it;
+  /// - taken away by a zero-delay page timer, `setTimeout(remove, 0)` or a timer already due, ahead of
+  ///   the wake. (Here the wake is the stand-in's 0 ms timer, queued after the page's; on the engine Blink doesn't
+  ///   promise which of the two task queues runs first.)
+  /// Nothing in the page scripts can close them without the page-wide observer the native path exists to remove. Only
+  /// an engine change (0026 delivering its wake as a microtask) closes them; it flips
+  /// the native halves to saved, and these tests must then change with it. Not new bugs: do not "fix" these tests by
+  /// loosening the native halves. Any other miss (a typed form, a frame with a password box, a longer delay) is not
+  /// accepted.
   func testASelfFilledSignInTakenAwayInAMicrotaskIsSavedByDesignBButIsTheNativePathsAcceptedMiss() async throws {
-    let designB = try await saveOfASelfFilledSignInTakenAwayInAMicrotask(native: false)
+    let removal = "queueMicrotask(function () { a.textContent = ''; });"
+    let designB = try await saveOfASelfFilledSignIn(native: false, takenAwayBy: removal)
     XCTAssertTrue(designB, "design B saves it")
-    let native = try await saveOfASelfFilledSignInTakenAwayInAMicrotask(native: true)
-    XCTAssertFalse(native, "the native path's accepted miss; an engine wake as a microtask would save it")
+    let native = try await saveOfASelfFilledSignIn(native: true, takenAwayBy: removal)
+    XCTAssertFalse(native, "accepted miss 253; an engine wake as a microtask would save it")
+  }
+
+  /// See the test above: the accepted miss 254, a zero-delay page timer (and one already due) ahead of the wake.
+  func testASelfFilledSignInTakenAwayByAZeroDelayTimerIsSavedByDesignBButIsTheNativePathsAcceptedMiss() async throws {
+    for removal in ["setTimeout(function () { a.textContent = ''; }, 0);", "DUE"] {
+      let designB = try await saveOfASelfFilledSignIn(native: false, takenAwayBy: removal)
+      XCTAssertTrue(designB, "design B saves it (\(removal))")
+      let native = try await saveOfASelfFilledSignIn(native: true, takenAwayBy: removal)
+      XCTAssertFalse(native, "accepted miss 254 (\(removal)); an engine wake as a microtask would save it")
+    }
   }
 
   /// Without the engine's flag (every WKWebView, and a CEF engine without 0026): design B as it was. `engineWake()` is a
