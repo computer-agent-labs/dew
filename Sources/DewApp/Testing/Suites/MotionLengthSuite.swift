@@ -281,8 +281,6 @@ enum MotionLengthChecks {
   static func offAndReduced(_ ctx: E2EContext) async throws {
     let (rig, track, _) = try await rig(ctx)
     let moves = try moves(rig, ctx)
-    // `rig` puts "Allow Animations" back as it was; on here, whatever happens below.
-    ctx.onCleanup { rig.app.setBoolPreference(.enableAnimations, true) }
     // The unscaled lengths: factor 1, animations on.
     Motion.factor = 1
     let today = await run(moves, rig: rig, track: track, pairs: 2, ctx)

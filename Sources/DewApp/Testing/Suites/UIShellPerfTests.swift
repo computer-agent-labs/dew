@@ -155,7 +155,7 @@ enum ShellPerf {
     if app.layout.isSmallWindow { try ctx.skip("small window: the sidebar is forced floating") }
     let restore = LagLayout.dock(app)
     let animations = app.preferences.enableAnimations
-    app.preferences.enableAnimations = true
+    app.setBoolPreference(.enableAnimations, true)
     let startWorkspace = app.currentWorkspace
     let startPage = app.currentWorkspace?.primaryTab
     // In the profile's largest workspace: the sidebar that moves holds its real rows (a fresh workspace has one or two).
@@ -190,7 +190,7 @@ enum ShellPerf {
     ctx.onCleanup {
       ShellPerfCounters.enabled = false
       ShellPerfCounters.reset()
-      app.preferences.enableAnimations = animations
+      app.setBoolPreference(.enableAnimations, animations)
       app.effects.setSplitScreen(open: false)
       restore()
     }
