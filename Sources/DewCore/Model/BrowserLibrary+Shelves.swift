@@ -240,6 +240,26 @@ extension BrowserLibrary {
     put(item)
   }
 
+  /// A page's name on Shelves (the pencil on a Shelves row, and Save page on a page renamed in the sidebar): every copy of
+  /// the page takes it, so ⌥ copies never disagree, and a visit gives it back (`keepsTitle`). An empty name, or the page's
+  /// own title (`ownTitle`, when known), gives the page its own title back: the copies show it and visits leave the page's
+  /// title alone.
+  public func renameShelfPage(url: URL, to title: String, ownTitle: String?) {
+    let copies = shelvedPages(for: url)
+    guard !copies.isEmpty else { return }
+    let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let own = ownTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let known = own?.isEmpty == false ? own : nil
+    let keeps = !name.isEmpty && name != known
+    for var copy in copies {
+      let newTitle = keeps ? name : (known ?? copy.title)
+      guard copy.title != newTitle || copy.keepsTitle != keeps else { continue }
+      copy.title = newTitle
+      copy.keepsTitle = keeps
+      put(copy)
+    }
+  }
+
   public func setShelfIcon(_ id: String, to icon: String) {
     guard var item = shelfItems[id], item.isShelf, !item.isUnsorted, item.icon != icon, !icon.isEmpty else { return }
     item.icon = icon

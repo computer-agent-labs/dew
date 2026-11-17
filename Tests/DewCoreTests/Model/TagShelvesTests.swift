@@ -342,6 +342,30 @@ final class TagShelvesTests: XCTestCase {
     XCTAssertNil(plain.overriddenTitle, "a page saved with its own title isn't renamed")
   }
 
+  /// The pencil on a Shelves row: the name it gives comes back on a visit, as a migrated custom title
+  /// does; a row saved with the page's title leaves the page's own title alone.
+  func testAPageRenamedOnShelvesGetsItsNameBackOnAVisit() async throws {
+    let library = Fixture.library()
+    let ws = Fixture.workspace("Home", in: library)
+    library.currentWorkspace = ws
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "tagshelves-\(UUID())")!),
+                                 effects: RecordingEffects())
+    let shelf = library.addShelf(title: "Work", at: t0)
+    let renamedURL = URL(string: "https://renamed.example")!, plainURL = URL(string: "https://plain.example")!
+    library.placePage(url: renamedURL, title: "Saved title", in: shelf.id, at: t0)
+    library.placePage(url: plainURL, title: "Saved title", in: shelf.id, at: t0)
+    library.renameShelfPage(url: renamedURL, to: "My name for it", ownTitle: "Saved title")
+    let renamed = Fixture.tab("https://renamed.example", in: ws)
+    let plain = Fixture.tab("https://plain.example", in: ws)
+    let runtime = TabRuntime(engine: MockBrowserEngine(loadDuration: .zero), library: library, actions: actions,
+                             preferences: actions.preferences, history: HistoryStore(database: try AppDatabase.inMemory()))
+    _ = try XCTUnwrap(runtime.ensureBrowser(for: renamed))
+    _ = try XCTUnwrap(runtime.ensureBrowser(for: plain))
+    try await Task.sleep(for: .milliseconds(200))
+    XCTAssertEqual(renamed.overriddenTitle, "My name for it")
+    XCTAssertNil(plain.overriddenTitle, "a plain saved row follows the page's own title")
+  }
+
   func testReadsTheTagsAndTaggedPagesFromHistory() throws {
     let db = try AppDatabase.inMemory()
     let workID = UUID().uuidString, readID = UUID().uuidString

@@ -39,7 +39,7 @@ extension Commands {
   /// The page a Save command keeps, with its address and title; nil when there's none Shelves can keep (`ShelfItem.canSave`).
   @MainActor
   /// `named`: the page a run names (`CommandInvocation.target`), in place of the window's.
-  static func savablePage(_ context: any CommandContext, _ target: CommandTarget, named: UUID? = nil) -> (url: URL, title: String)? {
+  static func savablePage(_ context: any CommandContext, _ target: CommandTarget, named: UUID? = nil) -> ShelfPickerRequest.Page? {
     let windowID: UUID? = switch target {
     case .activeTab: context.activeTabID
     case .miniWindowAndPrimaryTab: context.miniWindowOrPrimaryTabID
@@ -47,7 +47,13 @@ extension Commands {
     case .secondaryTab: context.secondaryTabID
     }
     guard let id = named ?? windowID, let tab = context.tab(id), let url = tab.url, ShelfItem.canSave(url) else { return nil }
-    return (url, tab.overriddenTitle ?? tab.title)
+    return page(tab, url)
+  }
+
+  /// A page to save: its title, or the name it was given in the sidebar with its own title beside it.
+  static func page(_ tab: TabSummary, _ url: URL) -> ShelfPickerRequest.Page {
+    guard let name = tab.overriddenTitle, !name.isEmpty, name != tab.title else { return ShelfPickerRequest.Page(url: url, title: tab.title) }
+    return ShelfPickerRequest.Page(url: url, title: name, ownTitle: tab.title)
   }
 
   @MainActor
@@ -59,11 +65,11 @@ extension Commands {
   /// `savablePage` names. A mini-window's page comes first, as for every page command (`withSelectionTarget`).
   @MainActor
   static func savablePages(_ context: any CommandContext, _ target: CommandTarget) -> [ShelfPickerRequest.Page] {
-    guard takesSelection(context, target) else { return savablePage(context, target).map { [ShelfPickerRequest.Page(url: $0.url, title: $0.title)] } ?? [] }
+    guard takesSelection(context, target) else { return savablePage(context, target).map { [$0] } ?? [] }
     var seen = Set<String>()
     return context.selectedTabIDs.compactMap { id in
       guard let tab = context.tab(id), let url = tab.url, ShelfItem.canSave(url), seen.insert(ShelfItem.addressKey(url)).inserted else { return nil }
-      return ShelfPickerRequest.Page(url: url, title: tab.overriddenTitle ?? tab.title)
+      return page(tab, url)
     }
   }
 
@@ -93,12 +99,16 @@ extension Commands {
     // A run that names a page (`dew run --tab`, Dew Agent) saves that page alone and leaves the selection as it is.
     let named: UUID? = if case .page(let id)? = inv.target { id } else { nil }
     let one = target == .secondaryTab || named != nil
-    let pages = one ? savablePage(inv.context, target, named: named).map { [ShelfPickerRequest.Page(url: $0.url, title: $0.title)] } ?? []
+    let pages = one ? savablePage(inv.context, target, named: named).map { [$0] } ?? []
       : savablePages(inv.context, target)
     guard !pages.isEmpty else { return }
     // The selection ends only when it was what was saved (not when a mini-window's page was).
     if !one && takesSelection(inv.context, target) { inv.context.selectedTabIDs = [] }
     let fresh = pages.filter { !library.isShelved($0.url) }
+    defer {
+      // A page renamed in the sidebar keeps that name on Shelves, given back on visits as a name given on Shelves is.
+      for page in pages where page.ownTitle != nil { library.renameShelfPage(url: page.url, to: page.title, ownTitle: page.ownTitle) }
+    }
     if fresh.isEmpty {
       // Over a mini-window's page when it was that page (`b` there): the picker shows in the mini-window.
       let miniWindowTab = target.includesMiniWindow ? inv.context.miniWindowTabID : nil

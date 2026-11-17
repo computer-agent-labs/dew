@@ -245,7 +245,7 @@ enum UIScenarios {
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
       wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewend, wsoverviewlong, wsoverviewlongkeys,
-      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead, shelvesexportcommand, shelvesexported
+      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead, shelvesexportcommand, shelvesexported, shelfrename, shelfrenameedit
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -873,7 +873,7 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(900))
       case .listmodal:
         app.commandSystem?.env.modals.present(.changePreferredColorScheme)
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit:
         // Shelves: empty; filled, Unsorted's pages at all three ages; the picker on a saved page;
         // Open on a shelf of 64 pages asking first.
         guard let env = app.commandSystem?.env else { return }
@@ -923,6 +923,13 @@ enum UIScenarios {
           let title = tab.overriddenTitle ?? tab.title ?? ""
           app.library.saveToUnsorted(url: url, title: title)
           env.modals.present(.shelfPicker(ShelfPickerRequest(url: url, title: title)))
+        case .shelfrename, .shelfrenameedit:
+          // A page row's pencil on hover (Serious Eats on Recipes), and its name being edited in place.
+          if let row = app.library.shelvedPages(for: URL(string: "https://www.seriouseats.com/")!).first {
+            ShelvesModalView.scenarioRows = .init(hovered: row.id, renaming: self == .shelfrenameedit ? row.id : nil,
+                                                  draft: "Serious Eats – weeknight ideas")
+          }
+          env.modals.present(.shelves)
         case .shelfpickeralso:
           // A page on Recipes and Baking, the picker up, ⌥ held: "Also here" on the highlighted Unsorted, "Here" on both.
           guard let tab = ws?.primaryTab, let url = tab.url else { return }
@@ -1685,8 +1692,9 @@ enum UIScenarios {
         app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported, .shelfrename, .shelfrenameedit:
         if self == .shelfpickeralso { DemoContent.postOption(false, in: app) }
+        ShelvesModalView.scenarioRows = .init()
         while app.modals.current != nil { app.modals.dismiss() }
         if self == .shelvesexported { app.toasts.dismiss(id: ShelfExport.toastID) }
         if self == .shelfopenedfolder, let ws = app.currentWorkspace, let folder = ws.folders.first(where: { $0.name == "Recipes" }) {

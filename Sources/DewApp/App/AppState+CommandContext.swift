@@ -693,6 +693,34 @@ extension AppState: CommandContext {
     effects.present(toast: ActionToast(title: title, subtitle: pages.count == 1 ? pages[0].title : "\(pages.count) pages",
                                        icon: "books.vertical", showsUndo: true))
   }
+  func renameShelfPage(_ id: String, to title: String) {
+    guard let url = library.shelfItem(id)?.url else { return }
+    // The page's own title: an open page's (not a name given it), else what history last saw it called.
+    let key = ShelfItem.addressKey(url)
+    if let open = library.allTabsIncludingArchived.first(where: { $0.url.map(ShelfItem.addressKey) == key }),
+       let own = open.title, !own.isEmpty {
+      renameShelfPage(url: url, to: title, ownTitle: own)
+      return
+    }
+    let history = history
+    Task { @MainActor [weak self] in
+      let own = try? await history.item(for: url)?.title
+      self?.renameShelfPage(url: url, to: title, ownTitle: own)
+    }
+  }
+
+  /// The rename, and open pages showing the name a visit gave them take the new one, or their own title back (else a
+  /// Save page there would keep the old name again).
+  private func renameShelfPage(url: URL, to title: String, ownTitle: String?) {
+    let before = library.shelvedPages(for: url).first(where: \.keepsTitle)?.title
+    library.renameShelfPage(url: url, to: title, ownTitle: ownTitle)
+    let after = library.shelvedPages(for: url).first(where: \.keepsTitle)?.title
+    guard let before, before != after else { return }
+    let key = ShelfItem.addressKey(url)
+    for tab in library.allTabsIncludingArchived where tab.overriddenTitle == before && tab.url.map(ShelfItem.addressKey) == key {
+      tab.overriddenTitle = after
+    }
+  }
   func startHidePick(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
     AppExtras.appChat?.startPick(tab, hiding: true, in: self)

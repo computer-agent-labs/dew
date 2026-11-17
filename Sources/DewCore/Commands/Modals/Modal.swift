@@ -228,7 +228,9 @@ public struct ShelfPickerRequest: Equatable, Sendable {
   public struct Page: Equatable, Sendable {
     public var url: URL
     public var title: String
-    public init(url: URL, title: String) { self.url = url; self.title = title }
+    /// The page's own title when `title` is a name given it in the sidebar: Save page keeps that name (`keepsTitle`).
+    public var ownTitle: String?
+    public init(url: URL, title: String, ownTitle: String? = nil) { self.url = url; self.title = title; self.ownTitle = ownTitle }
   }
   public var pages: [Page]
   /// The mini-window's page it was asked for (`b` there): the picker shows over that page (`Modal.canShowInMiniWindow`).

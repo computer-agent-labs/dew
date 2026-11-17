@@ -275,6 +275,8 @@ public protocol CommandContext: AnyObject {
   /// off other places, a "Moved to <placeName>" toast with Undo (which also takes `folderID` away when the pick made it,
   /// `madeShelf`, and it's left empty).
   func moveOnShelves(_ pages: [ShelfPickerRequest.Page], to folderID: String, placeName: String, madeShelf: Bool)
+  /// Shelves' rename of a page row (`BrowserLibrary.renameShelfPage`), the page's own title looked up for an empty name.
+  func renameShelfPage(_ id: String, to title: String)
   /// Shelves' Open: the shelf's pages as a folder in the current workspace (`BrowserActions.openShelf`). False when
   /// there's nothing to open.
   @discardableResult func openShelf(_ shelfID: String) -> Bool
@@ -427,6 +429,10 @@ public extension CommandContext {
   func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?) { shelfLibrary?.removeShelfItems(ids) }
   func moveOnShelves(_ pages: [ShelfPickerRequest.Page], to folderID: String, placeName: String, madeShelf: Bool) {
     shelfLibrary?.movePages(pages.map { ($0.url, $0.title) }, to: folderID, madeShelf: madeShelf)
+  }
+  func renameShelfPage(_ id: String, to title: String) {
+    guard let library = shelfLibrary, let url = library.shelfItems[id]?.url else { return }
+    library.renameShelfPage(url: url, to: title, ownTitle: nil)
   }
   @discardableResult func openShelf(_ shelfID: String) -> Bool { false }
   func exportShelves() {}

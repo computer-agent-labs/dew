@@ -6,6 +6,7 @@ import SwiftUI
 /// deeper folder named by its path). Unsorted's pages fade as they age (`ShelfAging`). Open puts a shelf's pages in this
 /// workspace as a folder and leaves the shelf as it is; ⋯ renames, changes the icon or deletes (Undo puts it back), and
 /// exports every shelf as a bookmarks file (`ShelfExport`).
+/// A page row's pencil renames the page, and visits give it that name (`BrowserLibrary.renameShelfPage`).
 struct ShelvesModalView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -13,6 +14,9 @@ struct ShelvesModalView: View {
   /// What ages are read against (`ShelvesModalView.clock`; a UI scenario sets it).
   var now: Date { Self.clock() }
   @MainActor static var clock: () -> Date = { Date() }
+  /// A UI scenario's hovered page row and the row being renamed, with its typed name (no pointer or keys there).
+  struct ScenarioRows { var hovered: String?; var renaming: String?; var draft = "" }
+  @MainActor static var scenarioRows = ScenarioRows()
 
   static let cardWidth = ArchivedWorkspacesModalView.cardWidth
   static let cardHeight = ArchivedWorkspacesModalView.cardHeight
@@ -123,6 +127,10 @@ private struct ShelfCardView: View {
   @State private var draft = ""
   @State private var pickingIcon = false
   @FocusState private var titleFocused: Bool
+  /// The page row being renamed (its pencil), and the name typed.
+  @State private var renamingRow: String?
+  @State private var rowDraft = ""
+  @FocusState private var rowFocused: Bool
 
   private var isUnsorted: Bool { shelfID == ShelfItem.unsortedID }
 
@@ -179,6 +187,12 @@ private struct ShelfCardView: View {
     .animationWrapper(.spring(), value: hoveringCard)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("shelves.card.\(shelfID)")
+    .onAppear {
+      let rows = ShelvesModalView.scenarioRows
+      let here = Set(sections.flatMap { $0.pages.map(\.id) })
+      if let id = rows.hovered, here.contains(id) { hoveredRow = id }
+      if let id = rows.renaming, here.contains(id) { rowDraft = rows.draft; renamingRow = id }
+    }
   }
 
   private func caption(count: Int) -> String {
@@ -256,11 +270,34 @@ private struct ShelfCardView: View {
       let hovered = hoveredRow == page.id
       HStack(spacing: 10) {
         IconGlyph(icon: page.rowIcon, font: .system(size: 13), size: 15, imageCornerRadius: 3.2)
-        Text(page.displayTitle)
-          .foregroundColor(Color.secondary.opacity(0.8))
-          .lineLimit(1)
-          .frame(maxWidth: .infinity, alignment: .leading)
-        if hovered {
+        if renamingRow == page.id {
+          // Empty gives the page its own title back (`BrowserLibrary.renameShelfPage`).
+          TextField("The page's own title", text: $rowDraft)
+            .textFieldStyle(.plain)
+            .focused($rowFocused)
+            .task { rowFocused = true }
+            .onSubmit { commitRowRename() }
+            .onExitCommand { renamingRow = nil }
+            .onChange(of: rowFocused) { _, focused in if !focused { commitRowRename() } }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("shelves.rowName.\(page.id)")
+        } else {
+          Text(page.displayTitle)
+            .foregroundColor(Color.secondary.opacity(0.8))
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if hovered && renamingRow != page.id {
+          Button {
+            rowDraft = page.title
+            renamingRow = page.id
+          } label: {
+            Image(systemName: "pencil").font(.system(size: 11, weight: .semibold)).foregroundColor(.secondary)
+              .frame(width: 22, height: 22)
+              .contentShape(Rectangle())
+          }
+          .buttonStyle(.dewPlain)
+          .accessibilityLabel("Rename \(page.displayTitle)")
           Button {
             if isUnsorted {
               env.context.removeFromShelves([page.id], toastTitle: "Cleared from Unsorted", subtitle: page.displayTitle)
@@ -280,7 +317,7 @@ private struct ShelfCardView: View {
       .frame(height: 36)
       .frame(maxWidth: .infinity, alignment: .leading)
       .contentShape(Rectangle())
-      .onTapGesture { openPage(page) }
+      .onTapGesture { if renamingRow != page.id { openPage(page) } }
       .cmdHover { hovering in
         if hovering { hoveredRow = page.id } else if hoveredRow == page.id { hoveredRow = nil }
       }
@@ -288,6 +325,15 @@ private struct ShelfCardView: View {
       .accessibilityAddTraits(.isButton)
       .accessibilityIdentifier("shelves.row.\(page.id)")
     }
+  }
+
+  /// The pencil's name, for every copy of the page; unchanged, nothing (a plain row isn't marked by just looking).
+  private func commitRowRename() {
+    guard let id = renamingRow else { return }
+    renamingRow = nil
+    guard let page = env.context.shelfLibrary?.shelfItem(id),
+          rowDraft.trimmingCharacters(in: .whitespacesAndNewlines) != page.title else { return }
+    env.context.renameShelfPage(id, to: rowDraft)
   }
 
   private func openPage(_ page: ShelfItem) {
