@@ -1213,10 +1213,11 @@ public final class BrowserActions {
     if workspace.secondaryTab == nil, !inOtherWindow { fx.setSplitScreen(open: false) }
   }
 
-  /// Next / previous and last accessed stay in this window: workspaces other windows show are skipped.
+  /// Next / previous and last accessed stay in this window: workspaces other windows show are skipped. Next / previous
+  /// also pass over an empty Quick (`steppableWorkspacesInThisWindow`).
   public func goToNextWorkspace() {
     guard let source = library.currentWorkspace else { return }
-    let visible = library.visibleWorkspacesInThisWindow
+    let visible = library.steppableWorkspacesInThisWindow
     guard !visible.isEmpty else { return }
     let newIndex = visible.firstIndex(of: source).map { ($0 + 1) % visible.count } ?? 0
     goToWorkspace(visible[newIndex])
@@ -1224,7 +1225,7 @@ public final class BrowserActions {
 
   public func goToPreviousWorkspace() {
     guard let source = library.currentWorkspace else { return }
-    let visible = library.visibleWorkspacesInThisWindow
+    let visible = library.steppableWorkspacesInThisWindow
     guard !visible.isEmpty, let oldIndex = visible.firstIndex(of: source) else { return }
     goToWorkspace(visible[(oldIndex - 1 + visible.count) % visible.count])
   }

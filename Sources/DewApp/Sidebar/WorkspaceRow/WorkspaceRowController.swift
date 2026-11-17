@@ -897,7 +897,7 @@ final class WorkspaceRowController {
   /// The fluid swipe: AppKit tracks the rest of the gesture (`trackSwipeEvent`), with its resistance past the ends and its
   /// own spring when the fingers lift; the column follows its amount. Only a finished swipe switches, once.
   private func trackSwipe(from event: NSEvent) {
-    let list = app.library.visibleWorkspacesInThisWindow
+    let list = app.library.steppableWorkspacesInThisWindow
     guard let current = app.currentWorkspace, let index = list.firstIndex(of: current) else { return }
     let previous = index > 0 ? list[index - 1] : nil
     let next = index + 1 < list.count ? list[index + 1] : nil
@@ -971,7 +971,7 @@ final class WorkspaceRowController {
 
   /// Test the exact callback path without pretending posted Quartz scrolls are a real trackpad stream.
   func debugBeginSwipe() -> UUID? {
-    let list = app.library.visibleWorkspacesInThisWindow
+    let list = app.library.steppableWorkspacesInThisWindow
     if swipe.isActive { supersedeSwipe() }
     guard let current = app.currentWorkspace, let index = list.firstIndex(of: current) else { return nil }
     cancelDwells()
@@ -1148,7 +1148,7 @@ final class WorkspaceRowController {
   }
 
   private func swipeSwitch(_ step: Int) {
-    let list = app.library.visibleWorkspacesInThisWindow
+    let list = app.library.steppableWorkspacesInThisWindow
     guard let current = app.currentWorkspace, let index = list.firstIndex(of: current) else { return }
     // No wrapping round: the row has two ends.
     let target = index + step

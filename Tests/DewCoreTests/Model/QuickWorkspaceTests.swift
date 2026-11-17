@@ -490,6 +490,47 @@ final class QuickWorkspaceTests: XCTestCase {
     XCTAssertTrue(library.workspaces.contains(made), "emptied, it stays")
   }
 
+  // MARK: Stepping past it
+
+  /// ⌘↓ / ⌘↑ (and the row's swipes, which step through the same list) pass over an empty Quick as if it were closed
+  /// (2026-11-17); one with pages is stepped onto like any workspace, and a window on an empty Quick steps away.
+  /// Its tile and ⌘ number stay.
+  func testNextAndPreviousSkipAnEmptyQuick() {
+    let work = actions.createWorkspace(title: "Work", icon: "💼", goTo: false)
+    let quick = actions.ensureQuick()
+    XCTAssertTrue(quick.isGrayedOut)
+    XCTAssertTrue(library.visibleWorkspacesInThisWindow.contains(quick), "its tile stays")
+    XCTAssertFalse(library.steppableWorkspacesInThisWindow.contains(quick))
+    for _ in 0..<(2 * library.workspaces.count) {
+      actions.goToNextWorkspace()
+      XCTAssertFalse(library.currentWorkspace === quick, "⌘↓ never lands on an empty Quick")
+    }
+    for _ in 0..<(2 * library.workspaces.count) {
+      actions.goToPreviousWorkspace()
+      XCTAssertFalse(library.currentWorkspace === quick, "⌘↑ never lands on an empty Quick")
+    }
+    actions.goToWorkspace(number: 3)
+    XCTAssertTrue(library.currentWorkspace === quick, "its ⌘ number still goes there")
+    XCTAssertTrue(library.steppableWorkspacesInThisWindow.contains(quick), "the window on it keeps its place")
+    actions.goToNextWorkspace()
+    XCTAssertFalse(library.currentWorkspace === quick, "and steps away")
+    actions.goToWorkspace(quick)
+    actions.goToPreviousWorkspace()
+    XCTAssertTrue(library.currentWorkspace === work, "back up from it too")
+
+    let page = Fixture.tab("https://kept.example", in: quick)
+    actions.goToWorkspace(home)
+    XCTAssertTrue(library.steppableWorkspacesInThisWindow.contains(quick))
+    var landed = false
+    for _ in 0..<library.workspaces.count where !landed {
+      actions.goToNextWorkspace()
+      landed = library.currentWorkspace === quick
+    }
+    XCTAssertTrue(landed, "Quick with pages is stepped onto")
+    XCTAssertTrue(quick.primaryTab === page, "on its page, with no New Page made")
+    XCTAssertEqual(quick.tabs, [page])
+  }
+
   // MARK: Numbers and ids
 
   /// ⌘1…⌘9: Dew's own after the person's, so no regular workspace's number moves.
