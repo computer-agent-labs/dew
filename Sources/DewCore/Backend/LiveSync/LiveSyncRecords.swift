@@ -51,11 +51,16 @@ public enum LiveSyncRecords {
   public nonisolated static let cookies = "cookies"
   /// A row of Shelves (`ShelfItem`): a shelf, a folder or a page, by its id.
   public nonisolated static let bookmark = "bookmark"
+  /// A Mac's "my Shelves are all up" (`LiveSyncService.meetShelves`): one record per device (its id), written once that
+  /// Mac met the account's Shelves and none of its bookmark changes are pending. A Mac about to meet waits while a
+  /// bookmark row on the server was last written by a device without one (its first upload isn't finished). Never
+  /// deleted; not in `structure`, so nothing takes its absence for a delete. Its field: `at` (seconds).
+  public nonisolated static let shelvesMet = "shelvesmet"
 
   /// In the order they're pushed (and their pending changes sorted): what a record points at comes first. Shelves go
   /// before the workspaces: after "Reset account", the other Macs wait for the account's workspaces before they join, so
   /// by then every bookmark row is there to meet theirs (`LiveSyncService.meetShelves`).
-  public nonisolated static let collections = [profile, bookmark, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
+  public nonisolated static let collections = [profile, bookmark, shelvesMet, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
                                                settings, commandSettings, remap, tips, visit, historyClear, cookies]
   /// The collections made from the library and the settings (a whole library's records cover these).
   public nonisolated static let structure: Set<String> = [profile, bookmark, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,

@@ -165,19 +165,37 @@ final class LiveSyncShelvesTests: XCTestCase {
     XCTAssertEqual(server.row(LiveSyncRecords.bookmark, try XCTUnwrap(page(a.library, "Late")).id)?.fields["parent"] as? String, ShelfItem.unsortedID)
   }
 
-  /// A page whose folder hasn't come waits (unapplied), and lands once the folder does.
-  func testAPageWhoseFolderHasNotComeWaits() async throws {
+  private func injectRow(_ id: String, parent: String?, kind: String, title: String, at t: Double, clock: Double) {
+    server.inject(LiveSyncRecords.bookmark, id, device: "mac-old", create: true,
+                  fields: ["parent": parent ?? NSNull(), "order": 0, "kind": kind, "title": title,
+                           "url": kind == "page" ? "https://\(id.lowercased()).example" : NSNull(), "icon": NSNull(), "added": clock,
+                           "source": NSNull(), "sourceId": NSNull()], at: t)
+  }
+
+  /// A page whose folder is on neither this Mac nor the server once a pull reached the end (refused there, or its delete
+  /// pruned) moves to Unsorted, instead of waiting for good.
+  func testAPageWhoseFolderIsNowhereMovesToUnsorted() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    try await a.start()
+    injectRow("P1", parent: "F1", kind: "page", title: "Orphan", at: a.clock * 1000, clock: a.clock)
+    try await a.round()
+    try await a.round()
+    XCTAssertEqual(a.library.shelfItem("P1")?.parentID, ShelfItem.unsortedID)
+    XCTAssertEqual(server.row(LiveSyncRecords.bookmark, "P1")?.fields["parent"] as? String, ShelfItem.unsortedID, "the move went up")
+  }
+
+  /// While a pull is cut off half-way, a page whose folder may still come waits, and lands in it once it does.
+  func testAPageWaitsForItsFolderWhileAPullIsCutOff() async throws {
     let a = await LiveMac("mac-a", server: server)
     try await a.start()
     let t = a.clock * 1000
-    server.inject(LiveSyncRecords.bookmark, "P1", device: "mac-old", create: true,
-                  fields: ["parent": "F1", "order": 0, "kind": "page", "title": "Waiting", "url": "https://wait.example", "icon": NSNull(),
-                           "added": a.clock, "source": NSNull(), "sourceId": NSNull()], at: t)
+    injectRow("P1", parent: "F1", kind: "page", title: "Waiting", at: t, clock: a.clock)
+    for i in 0..<520 { server.inject(LiveSyncRecords.site, "filler\(i).example", device: "mac-old", create: true, fields: ["zoom": NSNull()], at: t) }
+    injectRow("F1", parent: nil, kind: "folder", title: "Later", at: t, clock: a.clock)
+    server.pullsBeforeFailing = 1
     try await a.round()
-    XCTAssertNil(a.library.shelfItem("P1"))
-    server.inject(LiveSyncRecords.bookmark, "F1", device: "mac-old", create: true,
-                  fields: ["parent": NSNull(), "order": 0, "kind": "folder", "title": "Later", "url": NSNull(), "icon": "📚",
-                           "added": a.clock, "source": NSNull(), "sourceId": NSNull()], at: t)
+    XCTAssertNil(a.library.shelfItem("P1"), "it waits for its folder")
+    server.pullsBeforeFailing = nil
     try await a.round()
     XCTAssertEqual(a.library.shelfItem("P1")?.parentID, "F1")
     XCTAssertEqual(server.row(LiveSyncRecords.bookmark, "P1")?.device, "mac-old", "nothing sent back")
@@ -198,11 +216,16 @@ final class LiveSyncShelvesTests: XCTestCase {
     b.library.saveToUnsorted(url: URL(string: "https://mine.example")!, title: "Mine", at: date(b))
     let side = b.library.addShelf(title: "Side", at: date(b))
     b.library.placePage(url: URL(string: "https://side.example")!, title: "Side page", in: side.id, at: date(b))
+    let backups = FileManager.default.temporaryDirectory.appendingPathComponent("LiveSyncShelvesTests-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: backups) }
+    b.configureLive = { $0.backupDirectory = backups }
     try await a.start()
     try await a.round()
     try await b.start()
     try await b.round()
     try await a.round()
+    XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: backups.path).filter { $0.hasPrefix("before-account-session-") }.count, 1,
+                   "B's database backed up before its rows gave way")
 
     for mac in [a, b] {
       let library = mac.library
@@ -218,6 +241,142 @@ final class LiveSyncShelvesTests: XCTestCase {
     let bRows = server.rows(LiveSyncRecords.bookmark).filter { $0.device == "mac-b" }
     XCTAssertEqual(Set(bRows.compactMap { $0.fields["title"] as? String }), ["Only B", "Mine", "Side", "Side page"], "only B's own went up")
     XCTAssertTrue(server.rows(LiveSyncRecords.bookmark).allSatisfy { $0.deletedAt == nil }, "nothing deleted")
+  }
+
+  /// The same 1,200-page import on two Macs, A's first upload cut off after 500 rows (lid closed, network lost; or a
+  /// first upload of 20,000, which takes two syncs): B waits for A's upload to finish before meeting, instead of meeting
+  /// the part that came and sending twins of the rest.
+  private func importTree(_ mac: LiveMac, shelves: Int = 3, pages: Int = 400) {
+    let now = date(mac)
+    var plan = ShelfImportPlan(library: mac.library, source: "chrome", now: now)
+    for s in 0..<shelves {
+      plan.shelf(named: "Shelf \(s)", icon: nil, children: (0..<pages).map { p in
+        .bookmark(title: "Page \(s)-\(p)", url: "https://site\(s).example/\(p)", added: now, id: "g-\(s)-\(p)")
+      }, sourceID: "g-\(s)")
+    }
+    mac.library.addShelfItems(plan.items)
+  }
+
+  private func pages(_ mac: LiveMac) -> Int { mac.library.shelfItems.values.filter(\.isPage).count }
+  private var serverPages: Int { server.rows(LiveSyncRecords.bookmark).filter { $0.deletedAt == nil && $0.fields["kind"] as? String == "page" }.count }
+
+  /// A's upload stops after its first 500 bookmark rows, until `cutOff` is false.
+  private func cutOffAfter500() -> () -> Void {
+    let srv = server!
+    srv.beforePush = { if srv.rows(LiveSyncRecords.bookmark).count >= 500 { throw URLError(.networkConnectionLost) } }
+    return { srv.beforePush = nil }
+  }
+
+  func testAMeetingWaitsForAnotherMacsUploadToFinish() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    let b = await LiveMac("mac-b", server: server)
+    importTree(a)
+    importTree(b)
+    let resume = cutOffAfter500()
+    try await a.start()
+    try await a.round()
+    try await a.round()
+    resume()
+    try await b.start()
+    try await b.round()
+    XCTAssertFalse(b.live.state.shelvesJoined, "B waits")
+    XCTAssertTrue(b.live.waitsForShelves)
+    XCTAssertEqual(pages(b), 1200, "nothing of A's half-arrived Shelves shows beside B's own")
+    XCTAssertFalse(server.rows(LiveSyncRecords.bookmark).contains { $0.device == "mac-b" }, "nothing of B's went up")
+
+    try await a.round()
+    try await a.round()
+    XCTAssertNotNil(server.row(LiveSyncRecords.shelvesMet, "mac-a"), "A's upload is done")
+    try await b.round()
+    try await b.round()
+    try await a.round()
+    XCTAssertTrue(b.live.state.shelvesJoined)
+    XCTAssertEqual(pages(a), 1200)
+    XCTAssertEqual(pages(b), 1200)
+    XCTAssertEqual(serverPages, 1200)
+    XCTAssertNotNil(server.row(LiveSyncRecords.shelvesMet, "mac-b"))
+  }
+
+  /// A Mac that quit half-way through its upload and doesn't come back keeps B waiting 10 minutes at most; "Sync now"
+  /// ends the wait at once. B then meets what came (the rest of A's rows, if A ever sends them, may come twice: the
+  /// accepted limit).
+  func testAMeetingWaitsTenMinutesAtMostOrUntilSyncNow() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    let b = await LiveMac("mac-b", server: server)
+    let c = await LiveMac("mac-c", server: server)
+    importTree(a, shelves: 2, pages: 300)
+    importTree(b, shelves: 2, pages: 300)
+    importTree(c, shelves: 2, pages: 300)
+    _ = cutOffAfter500()
+    try await a.start()
+    try await a.round()
+    server.beforePush = nil
+    try await b.start()
+    XCTAssertFalse(b.live.state.shelvesJoined)
+    try await b.round(after: 300)
+    XCTAssertFalse(b.live.state.shelvesJoined, "still waiting after 5 minutes")
+    try await b.round(after: 301)
+    XCTAssertTrue(b.live.state.shelvesJoined, "met after 10")
+    XCTAssertEqual(pages(b), 600, "B's own rows filled what hadn't come")
+
+    try await c.start()
+    XCTAssertFalse(c.live.state.shelvesJoined, "C waits for A (B is done)")
+    c.live.askWhileWaiting()
+    try await c.round()
+    XCTAssertTrue(c.live.state.shelvesJoined, "Sync now meets at once")
+    XCTAssertEqual(pages(c), 600)
+  }
+
+  /// After "Reset account", Shelves meet again, and a Mac waits for the resetting Mac's new upload to finish.
+  func testAfterResetAccountShelvesMeetAgainWithoutTwins() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    let b = await LiveMac("mac-b", server: server)
+    importTree(a)
+    try await a.start()
+    try await a.round()
+    try await b.start()
+    try await b.round()
+    XCTAssertEqual(pages(b), 1200)
+
+    // A resets the account; its upload of the new account is cut off half-way.
+    a.live.resettingAccount()
+    server.reset()
+    let resume = cutOffAfter500()
+    try await a.round()
+    try await a.round()
+    resume()
+    try await b.round()
+    try await b.round()
+    XCTAssertFalse(b.live.state.shelvesJoined, "B waits for A's new upload")
+    try await a.round()
+    try await a.round()
+    try await b.round()
+    try await b.round()
+    try await a.round()
+    XCTAssertTrue(b.live.state.shelvesJoined)
+    XCTAssertEqual(pages(a), 1200)
+    XCTAssertEqual(pages(b), 1200)
+    XCTAssertEqual(serverPages, 1200)
+  }
+
+  /// A sync that hits its 40 pushes with more to send schedules the next push at once, so what's behind (the
+  /// workspaces' changes) doesn't wait for the next poll.
+  func testASyncAtItsPushCapGoesOnRightAway() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    a.configureLive = { $0.urgentDelay = .milliseconds(20) }
+    let big = a.library.addShelf(title: "Big", at: date(a))
+    a.library.addShelfItems((0..<20_500).map {
+      ShelfItem(parentID: big.id, sortKey: Double($0), kind: .page, title: "P\($0)", url: URL(string: "https://big.example/\($0)")!, addedAt: date(a))
+    })
+    try await a.start()
+    for _ in 0..<400 where a.live.state.hasPending || a.live.isSyncing { try await Task.sleep(for: .milliseconds(50)) }
+    XCTAssertEqual(server.rows(LiveSyncRecords.bookmark).filter { $0.deletedAt == nil }.count, 20_501)
+    // Deleting it: 20,501 deletes, 42 pushes; the sync that sends 40 of them schedules the rest.
+    a.library.removeShelfItems([big.id])
+    a.session.flush()
+    for _ in 0..<400 where a.live.state.hasPending || a.live.isSyncing { try await Task.sleep(for: .milliseconds(50)) }
+    XCTAssertFalse(a.live.state.hasPending, "everything went without another round")
+    XCTAssertEqual(server.rows(LiveSyncRecords.bookmark).filter { $0.deletedAt != nil }.count, 20_501)
   }
 
   /// After Shelves synced, importing again on the other Mac adds nothing twice: the browser ids came with the rows, so a
@@ -300,6 +459,15 @@ final class LiveSyncShelvesTests: XCTestCase {
 
   // MARK: Cost
 
+  /// Syncs until nothing is pending or syncing (a 20,000-row sync outlasts `LiveMac.settle`'s 10 s).
+  private func untilSent(_ mac: LiveMac) async throws {
+    for _ in 0..<20 {
+      for _ in 0..<1200 where mac.live.isSyncing { try await Task.sleep(for: .milliseconds(50)) }
+      guard mac.live.state.hasPending else { return }
+      try await mac.round()
+    }
+  }
+
   /// 20,000 imported pages: the first upload, a new Mac's download, and then one moved page (one change, one push).
   func testTwentyThousandPages() async throws {
     let a = await LiveMac("mac-a", server: server)
@@ -322,7 +490,7 @@ final class LiveSyncShelvesTests: XCTestCase {
     var clock = ContinuousClock.now
     let uploadWatch = MainThreadWatch()
     try await a.start()
-    try await a.round()
+    try await untilSent(a)
     let upload = ContinuousClock.now - clock
     let uploadStall = uploadWatch.stop()
     let uploadPushes = server.pushes
@@ -335,6 +503,7 @@ final class LiveSyncShelvesTests: XCTestCase {
     clock = ContinuousClock.now
     let downloadWatch = MainThreadWatch()
     try await b.start()
+    try await untilSent(b)
     let download = ContinuousClock.now - clock
     let downloadStall = downloadWatch.stop()
     XCTAssertEqual(b.library.shelfItems.count, a.library.shelfItems.count)

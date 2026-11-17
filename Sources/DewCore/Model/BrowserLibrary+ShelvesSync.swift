@@ -12,11 +12,30 @@ extension BrowserLibrary {
     for item in items { changeLog.touchBookmark(item.id) }
   }
 
-  /// What `meetAccountShelves` did: this Mac's rows that gave way to the account's like, and the ones moved into an
-  /// account folder.
+  /// What meeting the account's Shelves does (`shelvesMeeting`): this Mac's rows that give way to the account's like,
+  /// and the ones moved into an account folder.
   public struct ShelvesMeeting: Equatable, Sendable {
-    public var dropped = 0
-    public var moved = 0
+    public var removed: Set<String> = []
+    public var changed: [ShelfItem] = []
+    public var dropped: Int { removed.count }
+    public var moved: Int { changed.count }
+    public var isEmpty: Bool { removed.isEmpty && changed.isEmpty }
+  }
+
+  /// `shelvesMeeting`, done.
+  @discardableResult
+  public func meetAccountShelves(own: Set<String>) -> ShelvesMeeting {
+    let meeting = shelvesMeeting(own: own)
+    take(meeting)
+    return meeting
+  }
+
+  /// Makes a meeting's changes in one, each logged.
+  public func take(_ meeting: ShelvesMeeting) {
+    guard !meeting.isEmpty else { return }
+    storeShelfItems(removing: meeting.removed, setting: meeting.changed)
+    for id in meeting.removed { changeLog.touchBookmark(id) }
+    for item in meeting.changed { changeLog.touchBookmark(item.id) }
   }
 
   /// This Mac's Shelves meeting the account's for the first time (`LiveSyncService.meetShelves`), once the account's rows
@@ -30,8 +49,8 @@ extension BrowserLibrary {
   /// - the rest stays as it is (moved into the account's folder when its own met one, after the account's rows).
   /// So two Macs that imported the same bookmarks, or saved the same pages, end with one of each. Folders that would go
   /// deeper than `ShelfItem.maxFolderDepth` aren't kept: their rows go in the deepest folder kept (as import does).
-  @discardableResult
-  public func meetAccountShelves(own: Set<String>) -> ShelvesMeeting {
+  /// Works it out only (`take` makes it), so the service can back up what it drops first.
+  public func shelvesMeeting(own: Set<String>) -> ShelvesMeeting {
     var meeting = ShelvesMeeting()
     guard !own.isEmpty else { return meeting }
     let tree = shelfTree
@@ -76,7 +95,8 @@ extension BrowserLibrary {
     var queue: [(item: ShelfItem, into: String?, depth: Int)] = roots
     var next = 0
     while next < queue.count {
-      var (item, into, parentDepth) = queue[next]
+      var item = queue[next].item
+      let into = queue[next].into, parentDepth = queue[next].depth
       next += 1
       let moved = item.parentID != into
       switch item.kind {
@@ -93,7 +113,6 @@ extension BrowserLibrary {
           item.parentID = into
           item.sortKey = appendKey(in: into)
           changed[item.id] = item
-          meeting.moved += 1
         }
       case .folder:
         var match: ShelfItem?
@@ -123,17 +142,13 @@ extension BrowserLibrary {
           item.parentID = into
           item.sortKey = appendKey(in: into)
           changed[item.id] = item
-          meeting.moved += 1
         }
         depthCache[item.id] = parentDepth + 1
         queue += children.map { ($0, item.id, parentDepth + 1) }
       }
     }
-    meeting.dropped = removed.count
-    guard !removed.isEmpty || !changed.isEmpty else { return meeting }
-    storeShelfItems(removing: removed, setting: Array(changed.values))
-    for id in removed { changeLog.touchBookmark(id) }
-    for id in changed.keys { changeLog.touchBookmark(id) }
+    meeting.removed = removed
+    meeting.changed = Array(changed.values)
     return meeting
   }
 }
