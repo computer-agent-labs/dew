@@ -99,6 +99,7 @@ final class TwinWorkspaceSwipeView: NSView {
   /// out of sight behind the real column; after a switch it is the one just left, so a switch builds one preview, not two.
   private var neighbours: [Int: Workspace] {
     guard app.workspaceRow.isOn, let current = app.currentWorkspace else { return [:] }
+    // Where a swipe steps: every workspace with a tile, Quick, Agents and a shown Shared with me too (`visibleWorkspacesInThisWindow`, main ee1543911).
     let list = app.library.visibleWorkspacesInThisWindow
     guard let index = list.firstIndex(of: current) else { return [:] }
     var wanted: [Int: Workspace] = [:]
@@ -923,14 +924,11 @@ final class TwinWorkspaceColumnPreview: NSView {
         hat.frame = CGRect(x: x, y: (bounds.height - tinted.size.height) / 2, width: tinted.size.width, height: tinted.size.height)
         x += tinted.size.width - 3 + TwinWorkspaceRowTitle.nameGap
       }
-      let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
-      let italic = false
       name.attributedStringValue = NSAttributedString(string: ws.title, attributes: [
-        .font: italic ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font,
+        .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
         .kern: 0.1,
         .foregroundColor: NSColor.labelColor.opacity(0.9),
       ])
-      name.alphaValue = italic ? 0.7 : 1
       let s = name.intrinsicContentSize
       name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(s.height)) / 2, width: max(0, bounds.width - Metrics.tabPadding - x + 2),
                           height: ceil(s.height))
@@ -971,6 +969,7 @@ final class TwinWorkspaceColumnPreview: NSView {
       var canClear = false
       init() {}
       @MainActor init(_ app: AppState, _ workspace: Workspace) {
+        // Quick's broom is Organize; Shared with me has none.
         let tidy = AppExtras.sidebar?.tidy(workspace, app: app)
         showsTidy = tidy != nil
         canTidy = tidy?.canTidy ?? false

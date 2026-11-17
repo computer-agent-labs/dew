@@ -2,7 +2,7 @@ import AppKit
 import DewCore
 
 /// The workspace's title above its pages (Rows/WorkspaceViews.swift's `WorkspaceTitleView`, in AppKit): its name at 15 pt
-/// semibold, kerned 0.1, primary at 90 % (a quick workspace's italic at 70 %), its first letter on the page favicons'
+/// semibold, kerned 0.1, primary at 90 %, its first letter on the page favicons'
 /// edge, its icon 5 pt after; a 36 pt pill that fills with the frame's highlight while hovered (an interactive spring; 60 % while held), and the
 /// workspace settings' ⋯ at its end while hovered (0.12 s ease). A click opens the workspace's settings.
 ///
@@ -272,11 +272,7 @@ final class TwinWorkspaceTitle: NSView {
       hat.frame = CGRect(x: Metrics.tabContentInset - 1, y: (bounds.height - hatSize.height) / 2, width: hatSize.width, height: hatSize.height)
       hatWidth = hatSize.width + 5
     }
-    let italic = false
-    setTitle(shown.title, italic: italic)
-    let alpha: CGFloat = italic ? 0.7 : 1
-    if title.alphaValue != alpha { title.alphaValue = alpha }
-    icon.opacity = Float(alpha)
+    setTitle(shown.title)
     let box = Metrics.workspaceTitleIconSize
     let iconWidth: CGFloat = iconFrame == nil ? 0 : box
     let showsMore = hovering || editing
@@ -327,18 +323,17 @@ final class TwinWorkspaceTitle: NSView {
   }
 
   /// The name, its face and colour, set only when one of them changed.
-  private func setTitle(_ text: String, italic: Bool) {
-    guard text != shownTitle?.text || italic != shownTitle?.italic else { return }
-    shownTitle = (text, italic)
-    let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+  private func setTitle(_ text: String) {
+    guard text != shownTitle else { return }
+    shownTitle = text
     title.attributedStringValue = NSAttributedString(string: text, attributes: [
-      .font: italic ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font,
+      .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
       .kern: 0.1,
       .foregroundColor: NSColor.labelColor.opacity(0.9),
     ])
   }
 
-  private var shownTitle: (text: String, italic: Bool)?
+  private var shownTitle: String?
 
   override func updateTrackingAreas() {
     super.updateTrackingAreas()

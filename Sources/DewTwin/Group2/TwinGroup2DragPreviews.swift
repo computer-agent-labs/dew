@@ -34,7 +34,7 @@ enum TwinGroup2DragPreviews {
 }
 
 /// `WorkspaceTileView(isSelected: true)` at 38 pt: the selection's tile colour (r10), the unread glow in the accent, the
-/// icon (18 pt medium in a 24 pt box, images r5), the corner badge at full ink with the bolt's glow.
+/// icon (18 pt medium in a 24 pt box, images r5), the incognito corner badge at full ink.
 @MainActor
 final class TwinWorkspaceDragPreview: NSView {
   private let app: AppState
@@ -53,12 +53,10 @@ final class TwinWorkspaceDragPreview: NSView {
     var accent = NSColor.clear
     var background = NSColor.clear
     var showBadge = false
-    var placeholder = false
     var icon: WorkspaceIcon?
     var loaded: NSImage?
     var isPrivate = false
     var incognitoIcon = false
-    var bolt = false
 
     init() {}
 
@@ -68,7 +66,7 @@ final class TwinWorkspaceDragPreview: NSView {
       accent = palette.accent
       background = palette.background
       showBadge = workspace.showBadge
-      let shown: WorkspaceIcon = placeholder ? .symbolOrEmoji("plus") : workspace.workspaceIcon
+      let shown: WorkspaceIcon = workspace.workspaceIcon
       icon = shown
       loaded = TwinWorkspaceIcon.loadedImage(shown)
       isPrivate = workspace.isPrivate
@@ -114,23 +112,20 @@ final class TwinWorkspaceDragPreview: NSView {
     fill.shadowOpacity = palette.showBadge ? 0.5 : 0
     fill.shadowRadius = 4
     fill.shadowOffset = .zero
-    let placeholder = palette.placeholder
     let shown: WorkspaceIcon = palette.icon ?? .symbolOrEmoji("plus")
-    if let drawn = TwinWorkspaceIcon.draw(shown, loaded: palette.loaded, color: placeholder ? palette.accent : nil, fontSize: 18, weight: placeholder ? .semibold : .medium, box: 24,
+    if let drawn = TwinWorkspaceIcon.draw(shown, loaded: palette.loaded, color: nil, fontSize: 18, weight: .medium, box: 24,
                                           imageCornerRadius: 5, maxGlyphWidth: 38, appearance: appearance, scale: scale) {
       icon.contents = drawn.image
       icon.contentsScale = scale
       icon.frame = drawn.frame.offsetBy(dx: tile.midX - 12, dy: tile.midY - 12)
     }
-    // The badge 2 pt in from the icon box's top-right corner (12 pt box), full ink (picked); the bolt's glow (80 % r2, 30 % r5).
+    // The badge 2 pt in from the icon box's top-right corner (12 pt box), full ink (picked); no glow (only the quick
+    // workspaces' bolt glowed, and it went with them).
     let image: (image: CGImage, size: CGSize)?
-    var glows = false
+    let glows = false
     if palette.isPrivate {
       image = palette.incognitoIcon ? nil
         : DewImage.nsImage(named: DewSymbol.incognito.rawValue).flatMap { TwinWorkspaceRowTile.tint($0, .labelColor, pointSize: 9, appearance: appearance, scale: scale) }
-    } else if palette.bolt {
-      image = TwinSymbols.image("bolt.fill", pointSize: 8, color: .labelColor, appearance: appearance, scale: scale).map { ($0.image, $0.size) }
-      glows = true
     } else {
       image = nil
     }

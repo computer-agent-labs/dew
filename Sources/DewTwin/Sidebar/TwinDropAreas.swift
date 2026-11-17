@@ -60,15 +60,19 @@ final class TwinEmptyDropArea: NSView {
   private struct Shown: Equatable {
     var targeted = false
     var color = NSColor.clear
+    /// Empty Quick's own line (`EmptyAreaCopy.quick`), not during a drag (`EmptyAreaCell`).
+    var quick = false
     init() {}
     @MainActor init(_ view: TwinEmptyDropArea) {
       targeted = view.app.sidebar.tabDrag?.hoveredTarget == .emptyArea(view.section)
       color = view.section == .side ? view.app.palette.accentAlt : view.app.palette.accent
+      let ws = view.app.currentWorkspace
+      quick = view.app.sidebar.tabDrag == nil && ws?.isQuick == true && ws?.tabs.isEmpty == true
     }
   }
   private var shown = Shown()
   /// The words and ink last set (set again only when either changed).
-  private var shownText: (section: TabListSection, ink: NSColor)?
+  private var shownText: (section: TabListSection, quick: Bool, ink: NSColor)?
 
   @available(*, unavailable)
   required init?(coder: NSCoder) { fatalError() }
@@ -103,9 +107,9 @@ final class TwinEmptyDropArea: NSView {
     let area = CGRect(x: 0, y: inset, width: bounds.width, height: max(0, bounds.height - 2 * inset))
     outline.update(area, in: bounds, color: color, lit: shown.targeted, appearance: appearance)
     let ink = color.highlighted(.mild)
-    if shownText?.section != section || shownText?.ink != ink {
-      shownText = (section, ink)
-      text.attributedStringValue = NSAttributedString(string: EmptyAreaCopy.text(for: section), attributes: [
+    if shownText?.section != section || shownText?.quick != shown.quick || shownText?.ink != ink {
+      shownText = (section, shown.quick, ink)
+      text.attributedStringValue = NSAttributedString(string: EmptyAreaCopy.text(for: section, quick: shown.quick), attributes: [
         .font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: ink,
         .paragraphStyle: { let p = NSMutableParagraphStyle(); p.alignment = .center; return p }(),
       ])
