@@ -72,8 +72,8 @@ extension DewCommands {
     throw Failure("only the person can answer this (\(Self.questionName(question))): ask them to, in Dew, or dew dialog dismiss turns it down")
   }
 
-  /// Change nothing (MCP's `readOnlyHint`). A screenshot only writes its own file.
-  static let readOnlyCommands: Set<String> = ["version", "status", "windows", "tabs", "tab", "wait", "commands", "history", "text", "html",
+  /// Change nothing (MCP's `readOnlyHint`). A screenshot only writes its own file. Not `tab`: it renames and moves pages.
+  static let readOnlyCommands: Set<String> = ["version", "status", "windows", "tabs", "wait", "commands", "history", "text", "html",
                                               "elements", "screenshot", "snapshot"]
 
   /// What `dew`'s exit statuses mean, for agents (`dew mcp`'s errors, the skill). A command that exits with a new one says

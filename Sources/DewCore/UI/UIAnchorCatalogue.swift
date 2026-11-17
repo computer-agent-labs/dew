@@ -1,0 +1,160 @@
+import Foundation
+
+/// The anchors Help's guides may point at, each with a line on what it is: what Dew Agent reads when it writes a guide, and
+/// what a guide is checked against before it plays.
+///
+/// An id's part in `<…>` varies: `tabRow.lock.<page>` is `tabRow.lock.` and a page's id. Each is tagged with `.uiAnchor`
+/// (on in every build); `.e2eFrame` tags are for E2E tests only. `UIAnchorCatalogueTests` checks both ways against the
+/// sources: each entry here is still tagged, and each `.uiAnchor` is described here, so a renamed control breaks the
+/// build, not a guide.
+extension UIAnchors {
+  public struct Entry: Equatable, Sendable {
+    /// The id, or its pattern with the varying part in `<…>` at the end.
+    public let id: String
+    public let description: String
+
+    public init(_ id: String, _ description: String) {
+      self.id = id
+      self.description = description
+    }
+
+    /// The fixed part: the whole id, or what comes before `<`.
+    public var prefix: String { id.firstIndex(of: "<").map { String(id[..<$0]) } ?? id }
+    public var isPattern: Bool { id.contains("<") }
+
+    public func matches(_ anchor: String) -> Bool {
+      isPattern ? anchor.hasPrefix(prefix) && anchor.count > prefix.count : anchor == id
+    }
+  }
+
+  /// Dew's own controls, by where they are.
+  public static let shellAnchors: [Entry] = [
+    // Top bar
+    Entry("topbar.lazySearch", "Lazy Search, in the top bar: search your pages, history and the web, and run any of Dew's commands."),
+    Entry("topbar.dewAgent", "Dew Agent, in the top bar: ask Dew's assistant, about the page or about Dew."),
+    Entry("topbar.splitScreen", "Side page, in the top bar: opens a second page beside this one."),
+    Entry("topbar.sidebarToggle", "Shows or hides the sidebar."),
+    Entry("topbar.translator", "Translate, in the top bar while the page is in another language."),
+    Entry("commandBar.panel", "Lazy Search's panel while it's open: its field and the results under it."),
+    Entry("commandBar.field", "Lazy Search's text field, while Lazy Search is open: type a site, a page's name or a command."),
+    // Sidebar
+    Entry("sidebar", "The sidebar: the workspace's pages, folders and applets."),
+    Entry("sidebar.workspaceTitle", "The workspace's name at the top of the sidebar."),
+    Entry("sidebar.newWorkspace", "New workspace, under the workspaces on the sidebar's edge."),
+    Entry("sidebar.allWorkspaces", "All workspaces: every workspace on one screen, to switch, search or arrange them."),
+    Entry("sidebar.workspaceActions", "The row with Tidy and Clear, under the locked pages."),
+    Entry("sidebar.tidy", "Tidy: puts the workspace's related pages together, and a big group in a folder. It can be undone."),
+    Entry("sidebar.cleanUp", "Clear: closes the workspace's unlocked pages. Locked pages stay."),
+    Entry("tabRow.row.<page>", "A page's row in the sidebar. Its ⋯ and Done show with the pointer on it, its lock after a moment."),
+    Entry("tabRow.lock.<page>", "A page's lock, in its row once the pointer rests there a moment. Found on the page in front or under the pointer."),
+    Entry("tabRow.done.<page>", "Mark as done (closes the page), in a page's row while the pointer is on it."),
+    Entry("tabRow.options.<page>", "Page options (⋯), in a page's row while the pointer is on it."),
+    Entry("applets", "The applets at the top of the sidebar: sites pinned there, one click away."),
+    Entry("applets.add", "Add applets, at the top of the sidebar while there are none: pin a site there to keep it one click away."),
+    // Workspaces
+    Entry("workspaceRow.toggle", "The workspace's name above its pages (Classic sidebar off): shows the other workspaces."),
+    Entry("workspaceRow.settings", "Workspace settings (⋯), beside the workspace's name on hover (Classic sidebar off)."),
+    Entry("workspaceTitle.more", "Workspace settings (⋯), beside the workspace's name on hover."),
+    Entry("workspaceSettings.name", "The workspace's name, in its settings."),
+    Entry("workspaceSettings.icon", "The workspace's icon, in its settings."),
+    Entry("workspaceSettings.profile", "The workspace's profile, in its settings: workspaces on another profile have their own logins and cookies."),
+    Entry("workspaceOverview.search", "The search field in All workspaces."),
+    Entry("workspaceOverview.card.<workspace>", "A workspace's card in All workspaces."),
+    // On a page
+    Entry("findBar", "Find on page, over the top of the page."),
+    // Settings
+    Entry("preferences.category.<section>", "A section in the Settings window's list (General, Websites, Shortcuts, AI…)."),
+    Entry("preferences.close", "Closes the Settings window."),
+    Entry("preferences.shortcuts.search", "Search shortcuts, in Settings › Shortcuts: finds a command to change its keys."),
+    Entry("preferences.shortcuts.row.<command>", "A command's row in Settings › Shortcuts: click its keys to record new ones."),
+  ]
+
+  /// Where a setting's control is, as the person sees it: `DewSetting`'s section and title are `dew settings`'
+  /// grouping and wording, not the window's.
+  public struct SettingPlace: Sendable {
+    /// The control's label on screen.
+    public let label: String
+    /// Its Settings section; nil for the Shortcuts cheat sheet.
+    public let category: PreferencesCategory?
+    /// When the row shows at all ("with Classic sidebar on"); nil when it always does.
+    public let shownWhen: String?
+
+    public init(_ label: String, _ category: PreferencesCategory?, shownWhen: String? = nil) {
+      self.label = label
+      self.category = category
+      self.shownWhen = shownWhen
+    }
+
+    public var description: String {
+      let place = category.map { "in Settings › \($0.name)" } ?? "in the Shortcuts cheat sheet"
+      return "\(label), \(place)\(shownWhen.map { " (\($0))" } ?? "")."
+    }
+  }
+
+  /// Each setting's control by key (the AI features' switches are `place(for:)`'s). `UIAnchorCatalogueTests` checks
+  /// each label is in the sources and the E2E (`ui/anchors`) opens each section and finds the rows that always show.
+  public static let settingPlaces: [String: SettingPlace] = [
+    "downloads-folder": SettingPlace("Save downloads to", .general),
+    "quit-protection": SettingPlace("Ask before quitting", .general),
+    "reduce-hints": SettingPlace("Tips and shortcut hints", .general),
+    "page-previews": SettingPlace("Page previews", .general),
+    "suggestions": SettingPlace("Suggestions", .general),
+    "search-engine": SettingPlace("Search engine", .general),
+    "blur-behind-search": SettingPlace("Blur behind Lazy Search", .general),
+    "theme": SettingPlace("Theme", .general),
+    "animations": SettingPlace("Animations", .general),
+    "always-show-top-bar": SettingPlace("Always show the top bar", .general),
+    "url-in-title-bar": SettingPlace("Website name in the top bar", .general),
+    "preview-links": SettingPlace("Show a link's address on hover", .pagesAndLinks),
+    "peek-applet-links": SettingPlace("Peek links from applets", .pagesAndLinks),
+    "peek-locked-page-links": SettingPlace("Peek links from locked pages", .pagesAndLinks),
+    "locked-pages-first": SettingPlace("Keep locked pages on top", .pagesAndLinks, shownWhen: "with Classic sidebar on"),
+    "notifications": SettingPlace("Notifications from workspaces", .websiteSettings(.settings)),
+    "third-party-cookies": SettingPlace("Third-party cookies", .websiteSettings(.settings)),
+    "shortcut-mapping": SettingPlace("Shortcut style", .shortcuts),
+    "single-key-shortcuts": SettingPlace("Single-key shortcuts", .shortcuts, shownWhen: "with the Traditional shortcut style"),
+    "search-from-any-app": SettingPlace("Search from any app", .shortcuts),
+    "same-key-for-focus-mode": SettingPlace("One shortcut enters and leaves Focus mode", .shortcuts),
+    "shortcut-conflicts": SettingPlace("When shortcuts clash", .shortcuts),
+    "override-modifier": SettingPlace("Use Control as the override key", .shortcuts),
+    "expert-mode": SettingPlace("Expert Mode", nil),
+    "unload-unused-pages": SettingPlace("Unload unused pages", .advanced),
+    "fade-unloaded-icons": SettingPlace("Fade icons of unloaded pages", .advanced),
+    "high-refresh-rate": SettingPlace("High refresh rate (120 FPS)", .advanced),
+    "hardware-video-on-youtube": SettingPlace("Hardware video on YouTube", .advanced),
+    "classic-sidebar": SettingPlace("Classic sidebar", .advanced),
+    "ai": SettingPlace("AI", .dewAgent),
+    "translation-language": SettingPlace("Translate into", .dewAgent, shownWhen: "with AI and Reword and translate on"),
+    "tidy-instructions": SettingPlace("How Tidy sorts", .dewAgent, shownWhen: "with AI and Tidy pages on"),
+    "command-line": SettingPlace("Allow agents", .dewAgent),
+  ]
+
+  /// Where `setting`'s control is: `settingPlaces`, or an AI feature's switch (its own title, under AI while AI is on).
+  public static func place(for setting: DewSetting) -> SettingPlace? {
+    if let place = settingPlaces[setting.key] { return place }
+    guard let feature = AIFeature.synced.first(where: { $0.settingKey == setting.key }) else { return nil }
+    return SettingPlace(feature.title, .dewAgent, shownWhen: "with AI on")
+  }
+
+  /// Each of `DewSettings.all` that has a control: where it's changed, as `settings.<key>`.
+  public static var settingAnchors: [Entry] {
+    DewSettings.all.compactMap { setting in
+      guard settingsWithoutAnchor[setting.key] == nil, let place = place(for: setting) else { return nil }
+      return Entry("settings.\(setting.key)", place.description)
+    }
+  }
+
+  /// Settings with no control of their own to point at, and where they're changed instead.
+  public static let settingsWithoutAnchor: [String: String] = [
+    "tips": "No switch of its own: Settings › General's Tips and shortcut hints is reduce-hints.",
+    "glass-background": "No switch in Settings; `dew settings` and Dew Agent change it.",
+    "theme-colors": "The Custom theme's colours, in the theme picker that Custom opens (settings.theme).",
+  ]
+
+  public static var catalogue: [Entry] { shellAnchors + settingAnchors }
+
+  /// What `id` is, if guides may point at it.
+  public static func describe(_ id: String) -> String? {
+    catalogue.first { $0.matches(id) }?.description
+  }
+}

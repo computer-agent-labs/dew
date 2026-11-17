@@ -225,6 +225,7 @@ private struct DownloadRow: View {
     .padding(10)
     .background(palette.background.highlighted(.low))
     .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .onTapGesture(perform: openOrShow)
     .accessibilityIdentifier("sideView.downloads.row")

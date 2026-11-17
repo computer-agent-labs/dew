@@ -129,7 +129,6 @@ struct RootView: View {
     // with the chrome hidden it fades to an accent-tinted glass (`FrameBackground`).
     if app.showsStandInDesktop { StandInDesktopView() }
     FrameBackground(focusGlass: focusGlass, cornerRadius: app.layout.windowCornerRadius)
-    if palette.incognito { IncognitoWindowOutline(cornerRadius: app.layout.windowCornerRadius) }
 
     // Content layer. The cards' levitation shadow is one layer under them all, cut out by each, so the side card's
     // doesn't fall on the main page (none edge to edge: radius 0).
@@ -198,10 +197,17 @@ struct RootView: View {
     return [main, side]
   }
 
-  private func input(size: CGSize) -> ShellGeometry.Input {
+  private func input(size: CGSize) -> ShellGeometry.Input { .shell(of: app, windowSize: size) }
+}
+
+extension ShellGeometry.Input {
+  /// What `RootView` lays the shell out with in a window `windowSize` big; `dew ui state` reads its frames from the
+  /// same (`DewUIState.Layout`).
+  @MainActor
+  static func shell(of app: AppState, windowSize: CGSize) -> ShellGeometry.Input {
     ShellGeometry.Input(
       layout: app.layout,
-      windowSize: size,
+      windowSize: windowSize,
       sidebarWidth: app.sidebar.liveResizeWidth,
       rightPanelWidth: app.rightPanel.showing ? app.rightPanel.width : 0,
       rightPanelOverlay: app.rightPanel.showHover,
