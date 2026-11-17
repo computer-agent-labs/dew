@@ -367,7 +367,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   func dismissModal() { app.modals.dismiss() }
   func unload(_ tab: BrowserTab) {
     miniWindows.close(tabID: tab.id)
-    app.runtime.unload(tab)
+    // A closed page (marked done before its unload): its browser closes after the window's commit.
+    app.runtime.unload(tab, afterCommit: tab.liveState.pendingDeletion)
   }
 
   /// The group move's offer: how many links the profile's other workspaces have, with "Choose…"
