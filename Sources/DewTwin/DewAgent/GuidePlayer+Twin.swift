@@ -377,7 +377,7 @@ final class TwinGuideCardGlass: NSView {
   var notch: (edge: GuideCardPlacement.Edge, offset: CGFloat)? {
     didSet { if notch?.edge != oldValue?.edge || notch?.offset != oldValue?.offset { needsLayout = true } }
   }
-  private let shadow = TwinStillLayer()
+  private let outerShadow = TwinStillLayer()
   private let shadowMask = TwinStillShapeLayer()
   private let glassHost = NSView()
   private let glassMask = TwinStillShapeLayer()
@@ -398,17 +398,17 @@ final class TwinGuideCardGlass: NSView {
     background = palette.background
     super.init(frame: .zero)
     wantsLayer = true
-    for l in [shadow, shadowMask, glassMask, fill, tint, edge] as [CALayer] {
+    for l in [outerShadow, shadowMask, glassMask, fill, tint, edge] as [CALayer] {
       l.actions = ["path": NSNull(), "shadowPath": NSNull(), "bounds": NSNull(), "position": NSNull(), "fillColor": NSNull(),
                    "strokeColor": NSNull(), "shadowColor": NSNull(), "shadowOpacity": NSNull()]
     }
     // The shadow: its shape's shadow alone (no contents), cut out where the shape is, so it never shows through the glass.
-    shadow.shadowColor = NSColor.black.cgColor
-    shadow.shadowRadius = 3
-    shadow.shadowOffset = CGSize(width: 0, height: -1.5)
+    outerShadow.shadowColor = NSColor.black.cgColor
+    outerShadow.shadowRadius = 3
+    outerShadow.shadowOffset = CGSize(width: 0, height: -1.5)
     shadowMask.fillRule = .evenOdd
-    shadow.mask = shadowMask
-    layer?.addSublayer(shadow)
+    outerShadow.mask = shadowMask
+    layer?.addSublayer(outerShadow)
     glassHost.wantsLayer = true
     glassHost.layer?.mask = glassMask
     if #available(macOS 26, *), LiquidGlass.isAvailable {
@@ -471,7 +471,7 @@ final class TwinGuideCardGlass: NSView {
     super.layout()
     let appearance = effectiveAppearance
     let dark = ColorMath.isDark(appearance)
-    for l in [shadow, shadowMask, glassMask, fill, tint, edge] as [CALayer] { l.frame = bounds }
+    for l in [outerShadow, shadowMask, glassMask, fill, tint, edge] as [CALayer] { l.frame = bounds }
     glassHost.frame = bounds
     if drawn?.size != bounds.size || drawn?.edge != notch?.edge || drawn?.offset != notch?.offset {
       drawn = (bounds.size, notch?.edge, notch?.offset ?? 0)
@@ -480,7 +480,7 @@ final class TwinGuideCardGlass: NSView {
       fill.path = path
       tint.path = path
       edge.path = path
-      shadow.shadowPath = path
+      outerShadow.shadowPath = path
       let cut = CGMutablePath()
       cut.addRect(bounds.insetBy(dx: -Self.reach, dy: -Self.reach))
       cut.addPath(path)
@@ -497,6 +497,6 @@ final class TwinGuideCardGlass: NSView {
     // `AgentPointGlass.tint` (a selected page row's tint).
     tint.fillColor = NSColor.dewAgent.withAlphaComponent(0.25).cgColor(in: appearance)
     edge.strokeColor = NSColor.dewAgent.withAlphaComponent(dark ? 0.5 : 0.35).cgColor(in: appearance)
-    shadow.shadowOpacity = dark ? 0.45 : 0.14
+    outerShadow.shadowOpacity = dark ? 0.45 : 0.14
   }
 }
