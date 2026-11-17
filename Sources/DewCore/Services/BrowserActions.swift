@@ -1215,19 +1215,19 @@ public final class BrowserActions {
 
   /// Next / previous and last accessed stay in this window: workspaces other windows show are skipped. Next / previous
   /// also pass over an empty Quick (`steppableWorkspacesInThisWindow`).
-  public func goToNextWorkspace() {
-    guard let source = library.currentWorkspace else { return }
-    let visible = library.steppableWorkspacesInThisWindow
-    guard !visible.isEmpty else { return }
-    let newIndex = visible.firstIndex(of: source).map { ($0 + 1) % visible.count } ?? 0
-    goToWorkspace(visible[newIndex])
-  }
+  public func goToNextWorkspace() { stepWorkspace(through: library.steppableWorkspacesInThisWindow) }
 
   public func goToPreviousWorkspace() {
     guard let source = library.currentWorkspace else { return }
     let visible = library.steppableWorkspacesInThisWindow
     guard !visible.isEmpty, let oldIndex = visible.firstIndex(of: source) else { return }
     goToWorkspace(visible[(oldIndex - 1 + visible.count) % visible.count])
+  }
+
+  private func stepWorkspace(through visible: [Workspace]) {
+    guard let source = library.currentWorkspace, !visible.isEmpty else { return }
+    let newIndex = visible.firstIndex(of: source).map { ($0 + 1) % visible.count } ?? 0
+    goToWorkspace(visible[newIndex])
   }
 
   /// ⌘1…⌘9 (first nine workspaces the active window's sidebar draws).
@@ -1243,7 +1243,8 @@ public final class BrowserActions {
       .max(by: { $0.liveState.lastAccessed! < $1.liveState.lastAccessed! }) {
       goToWorkspace(last, userInitiated: false)
     } else {
-      goToNextWorkspace()
+      // Where the window goes when its workspace goes away: an empty Quick is still somewhere to land.
+      stepWorkspace(through: library.visibleWorkspacesInThisWindow)
     }
   }
 

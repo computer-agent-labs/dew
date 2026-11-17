@@ -531,6 +531,18 @@ final class QuickWorkspaceTests: XCTestCase {
     XCTAssertEqual(quick.tabs, [page])
   }
 
+  /// Last accessed with nothing used before (where a window goes when its workspace goes away) still steps onto an
+  /// empty Quick: skipping it is only for ⌘↓ / ⌘↑ and swipes.
+  func testLastAccessedWithNothingUsedStillStepsOntoAnEmptyQuick() {
+    let work = actions.createWorkspace(title: "Work", icon: "💼", goTo: false)
+    let quick = actions.ensureQuick()
+    library.currentWorkspace = work
+    library.workspaces.forEach { $0.liveState.lastAccessed = nil }
+    XCTAssertTrue(quick.isGrayedOut)
+    actions.goToLastAccessedWorkspace()
+    XCTAssertTrue(library.currentWorkspace === quick, "the next one in the window, Quick, as before")
+  }
+
   // MARK: Numbers and ids
 
   /// ⌘1…⌘9: Dew's own after the person's, so no regular workspace's number moves.
