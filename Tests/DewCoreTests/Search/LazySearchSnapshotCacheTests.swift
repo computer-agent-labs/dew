@@ -200,8 +200,6 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
     XCTAssertNil(LazySearchSnapshot(tabs: [a], primaryTabID: UUID()).frontTab(UUID()))
   }
 
-  /// An opening's model: the empty bar (Lazy Search, the command list) doesn't work the indexes out; typing does; and
-  /// every list is the one worked out at once (`DEW_COMMAND_OPEN_OLD=1`).
   /// An open page on Shelves keeps the small lift a tagged page had (`SearchCandidate.isSaved`, `setShelves`), the same
   /// whether the tab indexes are worked out at once or later (`tabIndexesLater`).
   func testAnOpenPageOnShelvesIsSavedWithIndexesWorkedOutLater() throws {
@@ -218,6 +216,8 @@ final class LazySearchSnapshotCacheTests: XCTestCase {
     XCTAssertTrue(later.tabCandidates.filter { $0.url != url }.allSatisfy { !$0.isSaved }, "only that page")
   }
 
+  /// An opening's model: the empty bar (Lazy Search, the command list) doesn't work the indexes out; typing does; and
+  /// every list is the one worked out at once (`DEW_COMMAND_OPEN_OLD=1`).
   func testOpeningListsAreTheSameWithIndexesWorkedOutLater() {
     makeLargeState()
     context.primaryTabID = context.tabs[4].id
