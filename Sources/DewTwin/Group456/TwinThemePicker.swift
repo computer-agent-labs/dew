@@ -106,7 +106,9 @@ final class TwinThemePickerPanel: NSView {
     return super.hitTest(point) ?? self
   }
 
+  // Pointer action: none — a click beside the picker closes it
   override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a click beside the picker closes it
   override func mouseUp(with event: NSEvent) {
     guard shown else { return }
     close()
@@ -351,7 +353,9 @@ final class TwinThemePickerView: NSView {
   }
 
   /// A click on the picker's own ground does nothing (it isn't "outside": the panel isn't put away).
+  // Pointer action: none — the picker takes its clicks
   override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — the picker takes its clicks
   override func mouseUp(with event: NSEvent) {}
 
   override func layout() {
@@ -640,6 +644,7 @@ final class TwinThemePickerView: NSView {
     /// lands under the pointer; a dot's drag in the frame's space, so the dot rides 3 pt above it.
     private var grabbedLift: CGFloat = 0
 
+    // Pointer action: theme-drag
     override func mouseDown(with event: NSEvent) {
       let point = convert(event.locationInWindow, from: nil)
       if let index = dot(at: point) {
@@ -652,6 +657,7 @@ final class TwinThemePickerView: NSView {
       move(grabbed, to: CGPoint(x: point.x, y: point.y + grabbedLift))
     }
 
+    // Pointer action: theme-drag
     override func mouseDragged(with event: NSEvent) {
       let point = convert(event.locationInWindow, from: nil)
       move(grabbed, to: CGPoint(x: point.x, y: point.y + grabbedLift))
@@ -661,6 +667,7 @@ final class TwinThemePickerView: NSView {
     /// the app's "Enable animations".
     private static let dotSpring = Animation.spring(response: 0.25, dampingFraction: 0.7)
 
+    // Pointer action: theme-drag
     override func mouseUp(with event: NSEvent) {
       ended()
       guard let was = dragging else { return }
@@ -870,7 +877,9 @@ final class TwinThemePickerView: NSView {
       return hypot(local.x - bounds.midX, local.y - bounds.midY) <= bounds.width / 2 ? self : nil
     }
 
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }
@@ -994,8 +1003,11 @@ final class TwinThemePickerView: NSView {
       needsLayout = true
     }
 
+    // Pointer action: theme-drag
     override func mouseDown(with event: NSEvent) { drag(event) }
+    // Pointer action: theme-drag
     override func mouseDragged(with event: NSEvent) { drag(event) }
+    // Pointer action: theme-drag
     override func mouseUp(with event: NSEvent) { ended() }
 
     private func adjust(_ by: Double) -> Bool {
@@ -1188,8 +1200,11 @@ final class TwinThemePickerView: NSView {
       }
     }
 
+    // Pointer action: theme-drag
     override func mouseDown(with event: NSEvent) { drag(event) }
+    // Pointer action: theme-drag
     override func mouseDragged(with event: NSEvent) { drag(event) }
+    // Pointer action: theme-drag
     override func mouseUp(with event: NSEvent) {
       turn = nil
       lastAngle = nil
@@ -1262,7 +1277,9 @@ final class TwinThemePickerView: NSView {
       setAccessibilityEnabled(isEnabled)
     }
 
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       action?()

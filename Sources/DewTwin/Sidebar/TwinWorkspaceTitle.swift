@@ -343,16 +343,21 @@ final class TwinWorkspaceTitle: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
 
   // Held: the pill at 60 % while the pointer is down on it (`PillPressButtonStyle`).
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { setPressed(true) }
+  // Pointer action: none — a button
   override func mouseDragged(with event: NSEvent) { setPressed(bounds.contains(convert(event.locationInWindow, from: nil))) }
 
   private func setPressed(_ on: Bool) {
@@ -361,6 +366,7 @@ final class TwinWorkspaceTitle: NSView {
     needsLayout = true
   }
 
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     setPressed(false)
     guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
@@ -374,6 +380,7 @@ final class TwinWorkspaceTitle: NSView {
     ws.liveState.editingAttribute = ws.liveState.editingAttribute == nil ? .settings : nil
   }
 
+  // Pointer action: workspace-menu
   override func menu(for event: NSEvent) -> NSMenu? {
     guard let ws = shownWorkspace else { return nil }
     return TwinMenus.menu(TwinWorkspaceMenu.items(for: ws, app: app))

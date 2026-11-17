@@ -42,6 +42,7 @@ struct SignInModalView: View {
         modalBody
       }
     }
+    // Pointer action: sign-in-drop
     .onDrop(of: [.url, .plainText], isTargeted: nil) { items in handleDrop(items) }
     .onAppear {
       if case .failed = account?.signInStep { account?.resetSignIn() }

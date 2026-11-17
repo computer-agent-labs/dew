@@ -186,12 +186,15 @@ final class TwinTopBarButton: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { setHovering(true) }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { setHovering(false) }
 
   private func setHovering(_ on: Bool) {
@@ -202,8 +205,10 @@ final class TwinTopBarButton: NSView {
     TwinLayerMotion.set(content, "transform.scale", to: scale, animation: AnimationPolicy.app(.interactiveSpring()))
   }
 
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
 
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     action?()

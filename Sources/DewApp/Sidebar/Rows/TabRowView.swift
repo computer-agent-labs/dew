@@ -185,10 +185,13 @@ struct TabRowView: View {
         }
         pillButton
         .offset(pressed ? Self.pressTravel : .zero)
+        // Pointer action: none — the press look
         .simultaneousGesture(DragGesture(minimumDistance: 0).updating($mouseDown) { _, down, _ in down = true })
         .onChange(of: mouseDown) { _, down in press(down) }
+        // Pointer action: page-double-click
         .simultaneousGesture(TapGesture(count: 2).onEnded { startRename() })
         .opacity(isDragPlaceholder ? 0 : 1)
+        // Pointer action: page-menu
         .contextMenu { TabRowMenuContent(tab: tab) }
         .overlay(MiddleClickView { [weak tab] in
           guard let tab else { return }
@@ -333,6 +336,7 @@ struct TabRowView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         // The nudge also needs the row's hover (`showRenameNudge`), whose end cancels this.
         .applyingIf(!preview) {
+          // Pointer action: page-double-click
           $0.onHover { inside in
             titleHoverTask?.cancel()
             guard inside, !app.sidebar.isDragging else { longHoverTitle = false; return }
@@ -888,7 +892,7 @@ private struct PillClick: View {
 
   var body: some View {
     configuration.label
-      // Pointer action: none — the pill button's own press (its click is the row's `Button`)
+      // Pointer action: none — the press look
       .gesture(DragGesture(minimumDistance: 0)
         .updating($wentFar) { value, wentFar, _ in
           if !wentFar, hypot(value.translation.width, value.translation.height) >= 10 { wentFar = true }

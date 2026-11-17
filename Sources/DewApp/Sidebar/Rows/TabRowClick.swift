@@ -6,11 +6,13 @@ extension AppState {
   /// shows its pop-up; a side page shows in the side pane (or toggles it, or takes the focus); the current main page takes
   /// the focus; any other page is gone to. SwiftUI-free, so the AppKit twin's row does the same.
   func clickTabRow(_ tab: BrowserTab, appletOpen: Bool) {
+    // Pointer action: page-command-click
     if NSApp.currentEvent?.modifierFlags.contains(.command) == true {
       actions.toggleSelection(tab)
       return
     }
     // ⇧-click: the pages from the last one picked to this one.
+    // Pointer action: page-shift-click
     if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
       actions.extendSelection(to: tab)
       return

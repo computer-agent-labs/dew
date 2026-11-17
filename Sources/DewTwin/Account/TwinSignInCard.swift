@@ -79,6 +79,7 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
     E2EViewFramesTwin.tag(email, "signin.email")
     E2EViewFramesTwin.tag(code, "signin.code")
     E2EViewFramesTwin.tag(name, "signin.name")
+    // Pointer action: sign-in-drop
     registerForDraggedTypes([.URL, .string])
     if case .failed = account?.signInStep { account?.resetSignIn() }
     observation = TwinObservation(read: { [weak self] in
@@ -501,6 +502,7 @@ final class TwinSignInCard: NSView, NSTextFieldDelegate {
 
   override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
 
+  // Pointer action: sign-in-drop
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     guard let backend, let account else { return false }
     let board = sender.draggingPasteboard
@@ -1115,7 +1117,9 @@ final class TwinSignInButton: NSView, TwinListRow {
     applyMotion()
   }
 
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { if isEnabledButton { press(true) } }
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     guard pressed else { return }
     press(false)
@@ -1172,6 +1176,7 @@ final class TwinSignInField: NSView {
     field.frame = CGRect(x: 12 - 2, y: (bounds.height - fh) / 2, width: bounds.width - 24 + 4, height: fh)
   }
 
+  // Pointer action: none — a click focuses the field
   override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(field) }
 }
 
@@ -1236,6 +1241,7 @@ final class TwinSignInFieldRow: NSView, TwinListRow {
     }
   }
 
+  // Pointer action: none — a click focuses the field
   override func mouseDown(with event: NSEvent) {
     guard !disabled, arrowBox.frame.contains(convert(event.locationInWindow, from: nil)) else { return super.mouseDown(with: event) }
     pressed = true
@@ -1243,6 +1249,7 @@ final class TwinSignInFieldRow: NSView, TwinListRow {
     needsLayout = true
   }
 
+  // Pointer action: none — a click focuses the field
   override func mouseUp(with event: NSEvent) {
     guard pressed else { return }
     pressed = false
@@ -1376,7 +1383,9 @@ final class TwinSignInLink: NSView, TwinListRow {
     label.frame = CGRect(x: -2, y: 0, width: s.width, height: s.height)
   }
 
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     guard isEnabled else { return }
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
@@ -1456,6 +1465,7 @@ final class TwinSignInFooter: NSView {
     link.frame = CGRect(x: label.frame.maxX - 4, y: 0, width: ks.width, height: ks.height)
   }
 
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     if link.frame.contains(convert(event.locationInWindow, from: nil)) { NSWorkspace.shared.open(DewURLs.privacyPolicy) }
   }

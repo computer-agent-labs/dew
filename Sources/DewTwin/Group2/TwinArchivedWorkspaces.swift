@@ -641,12 +641,15 @@ final class TwinArchivedWorkspaceCard: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { setHovered(true) }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { setHovered(false) }
 
   private func setHovered(_ on: Bool) {

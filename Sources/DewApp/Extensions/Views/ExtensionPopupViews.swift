@@ -281,6 +281,7 @@ struct ExtensionPopoverEventMonitor: NSViewRepresentable {
       super.viewDidMoveToWindow()
       stop()
       guard window != nil else { return }
+      // Pointer action: none — a click outside closes the popup
       monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
         guard let self else { return event }
         return self.handle(event)

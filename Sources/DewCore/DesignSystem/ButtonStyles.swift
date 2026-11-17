@@ -85,6 +85,7 @@ public struct TopBarButtonStyle: ButtonStyle {
         .environment(\.hoverScale, grown ? 1.2 : 1)
         .scaleEffect(grown ? 1.2 : 1)
         .animationWrapper(.interactiveSpring(), value: grown)
+        // Pointer action: none — the hover look
         .onHover { hovering in
           self.hovering = hovering
         }
@@ -149,6 +150,7 @@ public struct BasicButtonStyle: ButtonStyle {
       configuration.label
         .opacity(opacity)
         .animationWrapper(.interactiveSpring(), value: opacity)
+        // Pointer action: none — the hover look
         .onHover { hovered = $0 }
     }
   }
@@ -306,6 +308,7 @@ private struct StandardButtonBody: View {
       }
       .opacity((hovered ? style.hoveredOpacity : style.defaultOpacity) * (isEnabled ? 1 : StandardButtonStyle.disabledOpacity))
       .applyIf(style.scaleStyle == .button) { $0.scaleEffect(scale) }
+      // Pointer action: none — the hover look
       .onHover { pointerInside = $0 }
       .applyIf(style.animateHover) { $0.animationWrapper(.interactiveSpring(), value: hovered) }
       .animationWrapper(animatableIsPressed ? .interactiveSpring() : .spring(response: 0.2, dampingFraction: 0.3), value: animatableIsPressed)
@@ -502,6 +505,7 @@ private struct TabActionModifier: ViewModifier {
       // The whole box takes the click, not the glyph's pixels; its fill is clear at rest, which takes no clicks. Inside
       // a Button's label (`.tabIcon`, `TabBindingButtonStyle`) that makes the box the button; outside one it can't.
       .contentShape(Rectangle())
+      // Pointer action: none — the hover look
       .onHover { hovering = $0 }
       .dewPointerStyle(.link)
   }

@@ -324,6 +324,7 @@ struct ModalBackdrop: View {
     }
     .contentShape(Rectangle())
     .onTapGesture(perform: tap)
+    // Pointer action: dialog-blur
     .onHover { hovering in
       hoverTask?.cancel()
       guard blur, peekEnabled else { return }

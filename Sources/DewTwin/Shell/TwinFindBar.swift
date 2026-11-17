@@ -244,6 +244,7 @@ final class TwinFindBar: NSView, NSTextFieldDelegate {
     case #selector(NSResponder.insertNewline(_:)):
       guard hasQuery else { return true }
       if pendingFind != nil || find.findResult == nil { findNow(); return true }
+      // Pointer action: find-shift-click
       step(forward: NSApp.currentEvent?.modifierFlags.contains(.shift) != true)
       return true
     case #selector(NSResponder.cancelOperation(_:)):

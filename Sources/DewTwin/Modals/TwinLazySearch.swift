@@ -1478,6 +1478,7 @@ final class TwinLazySearch: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — highlights the row
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
@@ -1492,13 +1493,17 @@ final class TwinLazySearch: NSView {
 
     // The highlight follows the pointer as it comes onto a row only (`onHover`'s enter), never as it moves on one: after
     // a key moved the highlight, nudging the pointer leaves it where the keys put it.
+    // Pointer action: none — highlights the row
     override func mouseEntered(with event: NSEvent) { setRowHovered(true); owner?.hovered(index) }
+    // Pointer action: none — highlights the row
     override func mouseExited(with event: NSEvent) { setRowHovered(false) }
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
       if window == nil { rowHovered = false }
     }
+    // Pointer action: lazy-search-click
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: lazy-search-click
     override func mouseUp(with event: NSEvent) {
       guard let option, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       owner?.clicked(index, option: option)
@@ -1617,14 +1622,19 @@ final class TwinLazySearch: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }
@@ -1782,13 +1792,17 @@ final class TwinLazySearch: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — highlights the row
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — highlights the row
     override func mouseEntered(with event: NSEvent) { owner?.hovered(index) }
+    // Pointer action: lazy-search-click
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: lazy-search-click
     override func mouseUp(with event: NSEvent) {
       guard let option, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       owner?.clicked(index, option: option)
@@ -1991,14 +2005,18 @@ extension TwinLazySearch {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — highlights the row
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — highlights the row
     override func mouseEntered(with event: NSEvent) { owner?.hovered(index) }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
     /// The ⓘ toggles the credit; the line (8 pt in each side) chooses the row; the credit takes clicks only on its link.
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       let p = convert(event.locationInWindow, from: nil)
       guard let option, bounds.contains(p) else { return }
@@ -2580,13 +2598,17 @@ extension TwinLazySearch {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — highlights the row
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — highlights the row
     override func mouseEntered(with event: NSEvent) { owner?.hovered(index) }
+    // Pointer action: lazy-search-click
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: lazy-search-click
     override func mouseUp(with event: NSEvent) {
       guard let option, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       // The box picks (its own button); anywhere else the row opens (or, once something is picked, picks: `pickOnClick`).
@@ -2641,6 +2663,7 @@ extension TwinLazySearch {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
@@ -2654,6 +2677,7 @@ extension TwinLazySearch {
       TwinLayerMotion.replace(glyph, "opacity", to: on ? 1 : 0.85, animation: motion)
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) {
       setHovering(true)
       // The tooltip is made as the pointer first comes, and told of this entry.
@@ -2667,9 +2691,12 @@ extension TwinLazySearch {
         made.mouseEntered(with: event)
       }
     }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { setHovering(false) }
     override var isHidden: Bool { didSet { if isHidden { setHovering(false) } } }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { toggle?() }
     }
@@ -2780,11 +2807,13 @@ extension TwinLazySearch {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) {
       hovering = true
       restyle(tint: tint, appearance: effectiveAppearance)
@@ -2795,8 +2824,11 @@ extension TwinLazySearch {
         made.mouseEntered(with: event)
       }
     }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovering = false; restyle(tint: tint, appearance: effectiveAppearance) }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }
     }

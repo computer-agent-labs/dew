@@ -80,6 +80,7 @@ enum FolderPeek {
 
   /// The pointer moved onto or off a folder or divider row (`TabListController.reconcileHover`), or onto or off a
   /// folder row's ✓.
+  // Pointer action: folder-peek
   static func hoverChanged(_ app: AppState) {
     let sidebar = app.sidebar
     sidebar.peekTask?.cancel()
@@ -145,6 +146,7 @@ enum FolderPeek {
   }
 
   /// Shows the page: it opens under the folder, which stays closed.
+  // Pointer action: folder-peek
   static func open(_ page: BrowserTab, app: AppState) {
     close(app)
     app.actions.goToTab(page)

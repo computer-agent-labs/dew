@@ -40,6 +40,7 @@ import DewCore
   private func hold() {
     holds += 1
     guard observer == nil else { return }
+    // Pointer action: none — a click closes a list an agent opened
     personMonitor = NSEvent.addLocalMonitorForEvents(matching: DewNativeLists.personEvents) { [weak self] event in
       MainActor.assumeIsolated {
         if event.windowNumber != 0, !WindowInput.isSending, !WindowInput.isOwn(event) { self?.personInputAt = event.timestamp }

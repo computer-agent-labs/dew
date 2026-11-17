@@ -503,6 +503,7 @@ final class TwinBasicButton: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
@@ -512,9 +513,13 @@ final class TwinBasicButton: NSView {
   var onHover: ((Bool) -> Void)?
   var isHovering: Bool { hovering }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovering = true; refresh(); onHover?(true) }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; refresh(); onHover?(false) }
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { pressed = true; refresh() }
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     pressed = false
     refresh()
@@ -664,14 +669,18 @@ final class TwinShortcutRemapRow: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { setActive(true) }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { setActive(false) }
 
+  // Pointer action: shortcut-row-menu
   override func menu(for event: NSEvent) -> NSMenu? {
     let id = command.id
     return TwinMenus.menu([.button("Duplicate") { [weak self] in self?.env?.keyboard.recording = (id, nil) }])
@@ -791,7 +800,9 @@ final class TwinShortcutRemapRow: NSView {
       }
     }
 
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       row?.record(shortcut)

@@ -252,7 +252,13 @@ public final class PreviewCommandContext: CommandContext {
     return acceptsDewAgentQuestions
   }
   public func changeSettingFromSearch(key: String, to value: String) { record("changeSettingFromSearch(\(key),\(value))") }
-  public func isApplet(_ tabID: UUID) -> Bool { applets.contains { $0.id == tabID } }
+  public func isApplet(_ tabID: UUID) -> Bool { applets.contains { $0.id == tabID } || pinnedApplets.contains(tabID) }
+  /// Pages that can be pinned as applets (tests), and those pinned since.
+  public var pinnable: Set<UUID> = []
+  public private(set) var pinnedApplets: [UUID] = []
+  public func canPinAsApplet(_ tabID: UUID) -> Bool { pinnable.contains(tabID) && !isApplet(tabID) }
+  public func pinAsApplet(_ tabID: UUID) { pinnedApplets.append(tabID); record("pinAsApplet(\(tabID))") }
+  public func unpinApplet(_ tabID: UUID) { pinnedApplets.removeAll { $0 == tabID }; record("unpinApplet(\(tabID))") }
   public func goToApplet(_ tabID: UUID) { activeAppletID = tabID; record("goToApplet(\(tabID))") }
   public func goToNextWorkspace() { record("goToNextWorkspace") }
   public func goToPreviousWorkspace() { record("goToPreviousWorkspace") }

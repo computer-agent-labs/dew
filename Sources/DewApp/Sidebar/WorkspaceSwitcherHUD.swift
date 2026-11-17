@@ -37,6 +37,7 @@ final class CommandHoldMonitor {
   }
 
   func install() {
+    // Pointer action: none — a ⌘-click cancels holding ⌘
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
       nonisolated(unsafe) let e = event
       MainActor.assumeIsolated { self?.handle(e) }

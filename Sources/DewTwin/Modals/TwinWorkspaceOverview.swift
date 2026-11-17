@@ -43,6 +43,13 @@ import DewCore
 final class TwinWorkspaceOverview: NSView {
   static let cornerRadius: CGFloat = 18
   static let horizontalInset: CGFloat = 28
+  /// The strip's fade at a side with more cards past it (`WorkspaceOverviewModalView.stripFadeLength`): long enough
+  /// that a card cut close to the sheet's edge reads as fading out, not as cut.
+  static let stripFadeLength: CGFloat = 64
+  /// A card's list's fades (`WorkspaceOverviewCardView.fadeTop` / `fadeBottom`): about two thirds of a row at the top,
+  /// a row at the bottom.
+  static let listFadeTop: CGFloat = 20
+  static let listFadeBottom: CGFloat = 32
   /// 18 above the header's 38 pt line, 8 under it.
   static let headerHeight: CGFloat = 18 + 38 + 8
 
@@ -156,6 +163,8 @@ final class TwinWorkspaceOverview: NSView {
     addSubview(searchBox)
     E2EViewFramesTwin.tag(searchBox, "workspaceOverview.search")
     // The strip.
+    // Layer-backed for its fade mask (`EdgeFade`).
+    strip.wantsLayer = true
     strip.drawsBackground = false
     strip.hasHorizontalScroller = false
     strip.hasVerticalScroller = false
@@ -211,6 +220,7 @@ final class TwinWorkspaceOverview: NSView {
   /// The layer sizes the sheet from the window (`frame(in:topBarHeight:top:)`); this is only a stand-in, the window's
   /// room less no top bar.
   override var fittingSize: NSSize { WorkspaceOverviewLayout.size(in: superview?.bounds.size ?? .zero, topBarHeight: 0) }
+  // Pointer action: none — the sheet takes its clicks
   override func mouseDown(with event: NSEvent) {}
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
@@ -318,7 +328,9 @@ final class TwinWorkspaceOverview: NSView {
 
   // MARK: Scrolling the strip
 
-  private enum Anchor { case center, leading, trailing }
+  /// `UnitPoint(x: fraction, y: 0.5)` too: the card's point at that fraction of its width at the same fraction of the
+  /// strip's.
+  private enum Anchor { case center, leading, trailing, fraction(CGFloat) }
 
   /// `ScrollViewReader.scrollTo`: the card to the anchor (nil: the least move that shows it whole), within the strip's
   /// ends; on `duration`'s curve, or at once.
@@ -332,6 +344,7 @@ final class TwinWorkspaceOverview: NSView {
     case .center: x = frame.midX - visible.width / 2
     case .leading: x = frame.minX
     case .trailing: x = frame.maxX - visible.width
+    case .fraction(let f): x = frame.minX + f * (frame.width - visible.width)
     case nil:
       if frame.minX < visible.minX || frame.width > visible.width { x = frame.minX } else if frame.maxX > visible.maxX { x = frame.maxX - visible.width }
     }
@@ -345,14 +358,38 @@ final class TwinWorkspaceOverview: NSView {
   private func followScroll() {
     if state.highlight != lastHighlight {
       lastHighlight = state.highlight
-      if let card = lastHighlight { scrollStrip(to: card, anchor: nil, duration: 0.15, curve: Scroller.easeOut) }
+      if let card = lastHighlight { reveal(card) }
     }
     if state.scrollStep != lastScrollStep {
       lastScrollStep = state.scrollStep
       if let step = lastScrollStep {
-        scrollStrip(to: step.card, anchor: step.towardEnd ? .trailing : .leading, duration: 0.22, curve: Scroller.easeInOut)
+        let anchor = cardAnchor(toEnd: step.towardEnd).map(Anchor.fraction) ?? (step.towardEnd ? .trailing : .leading)
+        scrollStrip(to: step.card, anchor: anchor, duration: 0.22, curve: Scroller.easeInOut)
       }
     }
+  }
+
+  /// The fraction that brings a card in just inside the strip's fade at that side (`cardAnchor(toEnd:)`).
+  private func cardAnchor(toEnd: Bool) -> CGFloat? {
+    EdgeFade.anchor(item: WorkspaceOverviewLayout.cardWidth, viewport: strip.contentView.bounds.width, inset: Self.stripFadeLength,
+                    toEnd: toEnd)
+  }
+
+  /// The card the keys moved to, clear of the strip's fades (`reveal(_:proxy:)`): wholly in view between them, it stays
+  /// put; otherwise it comes in at the side it was past, just inside that side's fade. Near the strip's own end the scroll
+  /// stops at the end, where there's no fade.
+  private func reveal(_ id: UUID) {
+    layoutSubtreeIfNeeded()
+    let visible = strip.contentView.bounds
+    guard let card = cardViews[id], card.superview === stripContent, visible.width > 0 else {
+      scrollStrip(to: id, anchor: nil, duration: 0.15, curve: Scroller.easeOut)
+      return
+    }
+    let frame = card.frame
+    let left = visible.minX + Self.stripFadeLength, right = visible.maxX - Self.stripFadeLength
+    if frame.minX >= left - 0.5 && frame.maxX <= right + 0.5 { return }
+    let anchor = cardAnchor(toEnd: frame.maxX > right).map(Anchor.fraction)
+    scrollStrip(to: id, anchor: anchor, duration: 0.15, curve: Scroller.easeOut)
   }
 
   // MARK: Layout
@@ -431,6 +468,7 @@ final class TwinWorkspaceOverview: NSView {
       strip.contentView.scroll(to: CGPoint(x: maxX, y: 0))
       strip.reflectScrolledClipView(strip.contentView)
     }
+    strip.fade.update(strip)
     if !noMatch.isHidden {
       let ns = noMatch.intrinsicContentSize
       noMatch.frame = CGRect(x: stripRect.midX - ns.width / 2, y: stripRect.midY - ns.height / 2, width: ns.width, height: ns.height)
@@ -514,7 +552,9 @@ final class TwinWorkspaceOverview: NSView {
     private var down = false
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { down = bounds.contains(convert(event.locationInWindow, from: nil)) }
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       defer { down = false }
       guard down, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
@@ -927,6 +967,7 @@ extension TwinWorkspaceOverview {
       emboss.light.zPosition = 10
       layer?.addSublayer(emboss.light)
       clip.addSubview(header)
+      list.wantsLayer = true
       list.drawsBackground = false
       list.hasVerticalScroller = false
       list.hasHorizontalScroller = false
@@ -1000,13 +1041,17 @@ extension TwinWorkspaceOverview {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — raises the card under the pointer
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — raises the card under the pointer
     override func mouseEntered(with event: NSEvent) { state.hover(workspace.id, true) }
+    // Pointer action: none — raises the card under the pointer
     override func mouseMoved(with event: NSEvent) { state.hover(workspace.id, true) }
+    // Pointer action: none — raises the card under the pointer
     override func mouseExited(with event: NSEvent) { state.hover(workspace.id, false) }
 
     @available(*, unavailable)
@@ -1188,6 +1233,7 @@ extension TwinWorkspaceOverview {
         list.contentView.scroll(to: CGPoint(x: 0, y: maxY))
         list.reflectScrolledClipView(list.contentView)
       }
+      list.fade.update(list)
       materialize()
     }
 
@@ -1229,13 +1275,99 @@ extension TwinWorkspaceOverview {
     }
   }
 
-  /// The strip: tells the sheet when it scrolls (the cards near the view draw their pages).
+  /// The strip: tells the sheet when it scrolls (the cards near the view draw their pages). Faded left and right only
+  /// while more cards lie that way (the raised card's shadow room above and below stays whole).
   final class StripScroll: NSScrollView {
     var onScroll: (() -> Void)?
+    let fade = EdgeFade(horizontal: true, leading: TwinWorkspaceOverview.stripFadeLength, trailing: TwinWorkspaceOverview.stripFadeLength)
 
     override func reflectScrolledClipView(_ clipView: NSClipView) {
       super.reflectScrolledClipView(clipView)
+      fade.update(self)
       onScroll?()
+    }
+
+    override func layout() {
+      super.layout()
+      fade.update(self)
+    }
+  }
+
+  /// The sheet's scrolling parts fade out at an edge while more lies past it (`WorkspaceOverviewEdgeFade`, main 6ca57756f
+  /// and 36de4a386), as the sidebar's workspace grid does (`WorkspaceRowView.updateEdgeFades`): a gradient mask on the
+  /// scroll view's layer, opaque to clear, not a colour band (the sheet and the cards are glass). An edge with nothing past
+  /// it doesn't fade; one with anything past it (more than half a point) fades its whole length. The mask changes only
+  /// when an edge starts or stops fading or the scroll view's size changes: nothing per frame at rest, and a scroll
+  /// between the ends sets nothing.
+  @MainActor
+  final class EdgeFade {
+    let horizontal: Bool
+    let leading: CGFloat
+    let trailing: CGFloat
+    private let mask = CAGradientLayer()
+    private struct Shown: Equatable {
+      var before: Bool
+      var after: Bool
+      var size: CGSize
+      var down: Bool
+    }
+    private var shown: Shown?
+
+    init(horizontal: Bool, leading: CGFloat, trailing: CGFloat) {
+      self.horizontal = horizontal
+      self.leading = leading
+      self.trailing = trailing
+      mask.actions = ["bounds": NSNull(), "position": NSNull(), "frame": NSNull(), "colors": NSNull(), "locations": NSNull(),
+                      "startPoint": NSNull(), "endPoint": NSNull()]
+    }
+
+    /// The fades for where `scroll` is now (`WorkspaceOverviewEdgeFade.insets`).
+    func update(_ scroll: NSScrollView) {
+      guard let layer = scroll.layer, let document = scroll.documentView else { return }
+      let visible = scroll.contentView.bounds, content = document.frame
+      let before: Bool, after: Bool
+      if horizontal {
+        before = visible.minX - content.minX > 0.5
+        after = visible.width > 0 && content.maxX - visible.maxX > 0.5
+      } else {
+        before = visible.minY - content.minY > 0.5
+        after = visible.height > 0 && content.maxY - visible.maxY > 0.5
+      }
+      // The layer's own y runs down when AppKit flipped it.
+      let next = Shown(before: before, after: after, size: scroll.bounds.size, down: layer.isGeometryFlipped)
+      guard next != shown else { return }
+      shown = next
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      if before || after {
+        let length = Double(max(1, horizontal ? next.size.width : next.size.height))
+        let lead = before ? min(0.5, Double(leading) / length) : 0, trail = after ? min(0.5, Double(trailing) / length) : 0
+        let opaque = NSColor.black.cgColor, clear = NSColor.clear.cgColor
+        mask.frame = CGRect(origin: .zero, size: next.size)
+        if horizontal {
+          mask.startPoint = CGPoint(x: 0, y: 0.5)
+          mask.endPoint = CGPoint(x: 1, y: 0.5)
+        } else {
+          mask.startPoint = CGPoint(x: 0.5, y: next.down ? 0 : 1)
+          mask.endPoint = CGPoint(x: 0.5, y: next.down ? 1 : 0)
+        }
+        mask.colors = [before ? clear : opaque, opaque, opaque, after ? clear : opaque]
+        mask.locations = [0, NSNumber(value: lead), NSNumber(value: 1 - trail), 1]
+        if layer.mask !== mask { layer.mask = mask }
+      } else if layer.mask != nil {
+        layer.mask = nil
+      }
+      CATransaction.commit()
+    }
+
+    /// `WorkspaceOverviewEdgeFade.anchor`: the fraction an item `item` long is brought to so it sits `inset` from the
+    /// leading edge (`toEnd` false) or the trailing edge of a viewport `viewport` long, clear of that edge's fade. Nil
+    /// when it doesn't fit.
+    static func anchor(item: CGFloat, viewport: CGFloat, inset: CGFloat, toEnd: Bool) -> CGFloat? {
+      let room = viewport - item
+      guard room > 1 else { return nil }
+      let fraction = toEnd ? (viewport - inset - item) / room : inset / room
+      return min(1, max(0, fraction))
     }
   }
 
@@ -1245,12 +1377,21 @@ extension TwinWorkspaceOverview {
     var onScroll: (() -> Void)?
     private var sideways = false
     private var decided = false
+    /// Fades out at its bottom while more rows lie below, at its top once scrolled.
+    let fade = EdgeFade(horizontal: false, leading: TwinWorkspaceOverview.listFadeTop, trailing: TwinWorkspaceOverview.listFadeBottom)
 
     override func reflectScrolledClipView(_ clipView: NSClipView) {
       super.reflectScrolledClipView(clipView)
+      fade.update(self)
       onScroll?()
     }
 
+    override func layout() {
+      super.layout()
+      fade.update(self)
+    }
+
+    // Pointer action: none — a scroll goes sideways or up the sheet
     override func scrollWheel(with event: NSEvent) {
       // A gesture's axis is its first move's; a mouse wheel's, each tick's.
       if event.phase == .began || event.phase == .mayBegin { decided = false }
@@ -1399,11 +1540,14 @@ extension TwinWorkspaceOverview {
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) { pressed = true; needsLayout = true }
+    // Pointer action: none — a button
     override func mouseDragged(with event: NSEvent) {
       let inside = bounds.contains(convert(event.locationInWindow, from: nil))
       if inside != pressed { pressed = inside; needsLayout = true }
     }
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       let inside = bounds.contains(convert(event.locationInWindow, from: nil))
       pressed = false
@@ -1741,11 +1885,13 @@ extension TwinWorkspaceOverview {
     override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    // Pointer action: page-drag-to-workspace
     override func mouseDown(with event: NSEvent) {
       downAt = event.locationInWindow
       didDrag = false
     }
 
+    // Pointer action: page-drag-to-workspace
     override func mouseDragged(with event: NSEvent) {
       guard let downAt, !didDrag else { return }
       let p = event.locationInWindow
@@ -1760,6 +1906,7 @@ extension TwinWorkspaceOverview {
       }
     }
 
+    // Pointer action: page-drag-to-workspace
     override func mouseUp(with event: NSEvent) {
       let inside = bounds.contains(convert(event.locationInWindow, from: nil))
       let click = downAt != nil && !didDrag && inside
@@ -1769,6 +1916,7 @@ extension TwinWorkspaceOverview {
     }
 
     /// Only "Move to" (a page that can't move has no menu): the sheet opens no page.
+    // Pointer action: page-drag-to-workspace
     override func menu(for event: NSEvent) -> NSMenu? {
       let state = self.state
       let tab = self.tab

@@ -154,6 +154,7 @@ final class AppServices {
     runtime.holdsClosesAfterCommit = { [weak windows = self.windows] in windows?.open.contains { $0.nextTurnRefreshPending } ?? false }
     // Watching clicks from the start: the session's first ⌘⌥-click is known by its keys too, not by those still held.
     _ = LinkClickModifiers.shared
+    // Pointer action: link-command-click, link-shift-click, link-peek
     runtime.linkClickModifiers = { LinkClickModifiers.shared.current() }
     runtime.onVisitRecorded = { [weak self] result, tabID in
       self?.historyIndex.noteVisit(result, tabID: tabID)
@@ -250,6 +251,7 @@ final class AppServices {
     // person, not a launch (macOS reopens Dew after a restart, an update relaunches it), coming to the front, or `dew ui`
     // driving Dew (`AutofillSystem.isPersonEvent`). Once a day: the check until then is one comparison, made first
     // (the person check walks Dew's own recent inputs), unless `DEW_KEY_PATH_FULL=1`.
+    // Pointer action: none — notes the account was used today
     activityMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) {
       [weak tips] event in
       MainActor.assumeIsolated {

@@ -35,6 +35,7 @@ struct UpdateReadyCard: View {
       iconLead = 0.45
       iconPlays += 1
     }
+    // Pointer action: none — the hover look
     .onHover { entered in
       guard entered else { return }
       iconLead = 0
@@ -78,6 +79,7 @@ struct UpdateReadyCard: View {
         .contentShape(Circle())
     }
     .buttonStyle(.dewPlain)
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .dewToolTip([DewToolTip("Restart to get version \(version)")], side: .above)
     .accessibilityLabel("Restart now")

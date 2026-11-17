@@ -97,6 +97,7 @@ final class TwinTrafficLights: NSView {
     return CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil).contains(local) ? self : nil
   }
 
+  // Pointer action: none — the lights take their clicks
   override func mouseDown(with event: NSEvent) {}
 
   override var intrinsicContentSize: NSSize {
@@ -221,10 +222,12 @@ final class TwinTrafficLights: NSView {
       TwinLayerMotion.set(glyph, "opacity", to: on ? 1 : 0, animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
     }
 
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {
       if action == nil { super.mouseDown(with: event) }
     }
 
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       guard let action, contains(event) else { return }
       action()

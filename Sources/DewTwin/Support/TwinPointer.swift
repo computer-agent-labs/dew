@@ -14,6 +14,7 @@ final class TwinPointer: NSResponder {
     self.wants = wants
     super.init()
     TwinPointer.watchOtherWindowsLeaving()
+    // Pointer action: none — the pointer's look
     view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.cursorUpdate, .activeInActiveApp, .inVisibleRect], owner: self))
   }
 
@@ -72,6 +73,7 @@ final class TwinPointer: NSResponder {
   /// One monitor for the app, made with the first pointer; it only looks at exits.
   private static func watchOtherWindowsLeaving() {
     guard exitMonitor == nil else { return }
+    // Pointer action: none — the pointer's look (another window's cursor rect letting go)
     exitMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseExited) { event in
       nonisolated(unsafe) let e = event
       MainActor.assumeIsolated { exited(e) }
@@ -143,6 +145,7 @@ final class TwinPointer: NSResponder {
       self.contains = contains
       super.init()
       TwinPointer.watchOtherWindowsLeaving()
+      // Pointer action: none — the pointer's look
       view.addTrackingArea(NSTrackingArea(rect: .zero, options: [.cursorUpdate, .mouseMoved, .activeInActiveApp, .inVisibleRect], owner: self))
     }
 
@@ -150,6 +153,7 @@ final class TwinPointer: NSResponder {
     required init?(coder: NSCoder) { fatalError() }
 
     override func cursorUpdate(with event: NSEvent) { set(event) }
+    // Pointer action: none — the pointer's look
     override func mouseMoved(with event: NSEvent) { set(event) }
 
     private func set(_ event: NSEvent) {

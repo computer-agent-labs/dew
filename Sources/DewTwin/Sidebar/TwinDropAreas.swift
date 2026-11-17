@@ -246,6 +246,7 @@ final class TwinFolderDropArea: NSView {
     needsLayout = true
   }
 
+  // Pointer action: folder-menu
   override func menu(for event: NSEvent) -> NSMenu? {
     TwinMenus.menu(TwinFolderMenu.items(for: folder, app: app))
   }

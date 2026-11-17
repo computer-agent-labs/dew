@@ -288,7 +288,9 @@ final class TwinBackLink: NSView {
     label.frame = CGRect(x: x - 2, y: (bounds.height - ls.height) / 2, width: ls.width, height: ls.height)
   }
 
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     if NSPointInRect(convert(event.locationInWindow, from: nil), CGRect(x: 14, y: 0, width: bounds.width - 14, height: bounds.height)) { action() }
   }
@@ -439,24 +441,29 @@ final class TwinSelectableRow: NSView, TwinListRow, TwinAccentedRow {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) {
     guard hoverEnabled() else { return }
     hovering = true
     needsLayout = true
   }
 
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) {
     guard hoverEnabled() else { return }
     hovering = false
     needsLayout = true
   }
 
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     if bounds.contains(convert(event.locationInWindow, from: nil)) { toggle() }
   }
@@ -569,14 +576,19 @@ final class TwinSettingsMenuButton: NSView, NSPopoverDelegate {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     guard bounds.contains(convert(event.locationInWindow, from: nil)), model.hasChoices else { return }
     if popover != nil { close() } else { open() }
@@ -693,14 +705,19 @@ final class TwinMenuCellList: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       cell.select()
@@ -921,24 +938,29 @@ final class TwinTweakRow: NSView, TwinListRow, TwinAccentedRow, NSPopoverDelegat
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) {
     guard hoverEnabled() else { return }
     hovering = true
     needsLayout = true
   }
 
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) {
     guard hoverEnabled() else { return }
     hovering = false
     needsLayout = true
   }
 
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     let p = convert(event.locationInWindow, from: nil)
     guard bounds.contains(p) else { return }

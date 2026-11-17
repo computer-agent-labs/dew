@@ -19,6 +19,7 @@ final class TabListNSTableView: NSTableView {
 
   /// Right-click where there's no page, folder or divider (a section's label, the New Page row, a drop area): New Page,
   /// New Folder (`SidebarEmptySpaceMenu`).
+  // Pointer action: list-right-click
   override func menu(for event: NSEvent) -> NSMenu? {
     let index = row(at: convert(event.locationInWindow, from: nil))
     if let controller = delegate as? TabListController, controller.isEmptySpace(row: index, in: self) {
@@ -261,6 +262,7 @@ final class TabListContainerView: NSView {
 
   /// The pinned rows aren't inside the scroll views: wheel and trackpad scrolls over one (passed up from its view)
   /// scroll its part.
+  // Pointer action: none — a scroll over the pinned rows goes to the list
   override func scrollWheel(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
     let part = sideTop.map { point.y >= $0 } == true ? side : main
@@ -909,9 +911,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
 
   /// Another workspace's rows (a switch): the row views the tables have stay in the window and show the new workspace's
   /// rows where the list ends up. Removing every row and inserting the new ones sent each cell through the reuse queue:
-  /// out of the window and back in, and a row's hosting view joining the window, with an assistive app on (Raycast, a
-  /// password manager, a window manager), asks SwiftUI for its accessibility focus, which draws the row there and then
-  /// (3-14, a real profile: 72 % of the rows' ~28 ms there).
+  /// out of the window and back in, and with an assistive app on (Raycast, a password manager, a window manager) those
+  /// joins took 72 % of the rows' ~28 ms (3-14, a real profile).
   /// A table held for the list's layout pass (`setWorkspace`) keeps its views, first one at row 0, and only gets the
   /// new row count here; once the list has scrolled to where it ends up, the views move to the rows in view and are
   /// given them there (`placeKeptRowViews`), each once. A table not held gives them their rows at their places now.
@@ -1608,6 +1609,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   /// the area could stay empty with the pointer back over the rows, the moves over the list went unseen and the hover
   /// stayed where it was. Don't move it back onto the tables, or give the container a like `visibleRect`.
   func trackPointer(in list: NSView) {
+    // Pointer action: page-hover-card, folder-peek
     list.addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
                                          owner: pointer))
   }
@@ -2752,8 +2754,11 @@ final class RowFieldsFrameGate: NSObject {
 private final class PointerTracker: NSResponder {
   /// `true` for a move (inside the list), `false` for entering or leaving it.
   var onEvent: (@MainActor (_ moved: Bool) -> Void)?
+  // Pointer action: page-hover-card, folder-peek
   override func mouseEntered(with event: NSEvent) { onEvent?(false) }
+  // Pointer action: page-hover-card, folder-peek
   override func mouseMoved(with event: NSEvent) { onEvent?(true) }
+  // Pointer action: page-hover-card, folder-peek
   override func mouseExited(with event: NSEvent) { onEvent?(false) }
 }
 
@@ -2766,6 +2771,7 @@ final class TabListClipView: NSClipView {
   }
 
   /// Under the last row: the list's empty space (`SidebarEmptySpaceMenu`).
+  // Pointer action: list-right-click
   override func menu(for event: NSEvent) -> NSMenu? {
     if let table = documentView as? TabListNSTableView, let controller = table.delegate as? TabListController {
       return controller.emptySpaceMenu()

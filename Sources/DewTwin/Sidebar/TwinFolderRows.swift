@@ -431,6 +431,7 @@ final class TwinFolderRow: NSView {
     activatingPress = (!(window?.isKeyWindow ?? true) || !NSApp.isActive) ? event?.eventNumber : nil
     return true
   }
+  // Pointer action: folder-drag
   override func mouseDown(with event: NSEvent) {
     mouseDownPoint = convert(event.locationInWindow, from: nil)
     dragBlocked = activatingPress != nil && activatingPress == event.eventNumber  // only that press
@@ -439,6 +440,7 @@ final class TwinFolderRow: NSView {
   }
 
   /// 10 pt from where it went down, the folder is picked up with its pages, unless it's being renamed.
+  // Pointer action: folder-drag
   override func mouseDragged(with event: NSEvent) {
     press.dragged(event, in: self)
     guard !dragBlocked, let start = mouseDownPoint, !app.sidebar.isDragging, app.sidebar.renamingFolderItemID != folder.id else { return }
@@ -450,6 +452,7 @@ final class TwinFolderRow: NSView {
     }
   }
 
+  // Pointer action: folder-drag, folder-double-click
   override func mouseUp(with event: NSEvent) {
     press.up(self)
     defer { mouseDownPoint = nil }
@@ -460,6 +463,7 @@ final class TwinFolderRow: NSView {
     // The rename starts as the second click is let go, after its toggle (today's `TapGesture(count: 2).onEnded`). Started
     // on the second press, the name hid and the field came in under the pointer before that press's release, which then
     // missed the row: the double-click toggled it once.
+    // Pointer action: folder-double-click
     if event.clickCount >= 2 { app.sidebar.renamingFolderItemID = folder.id }
   }
 
@@ -536,6 +540,7 @@ final class TwinFolderRow: NSView {
     DispatchQueue.main.async { app.sidebar.renamingFolderItemID = nil }
   }
 
+  // Pointer action: folder-menu
   override func menu(for event: NSEvent) -> NSMenu? {
     return TwinMenus.menu(TwinFolderMenu.items(for: folder, app: app))
   }
@@ -1075,6 +1080,7 @@ class TwinTabActionButton: NSView {
     defer { TwinLaunchTally.end("actionButton.trackingAreas", launchTally) }
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
@@ -1091,7 +1097,9 @@ class TwinTabActionButton: NSView {
     needsLayout = true
   }
 
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { setHover(true) }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { setHover(false) }
   private func setPressed(_ on: Bool) {
     guard let pressScale, on != pressed else { return }
@@ -1110,6 +1118,7 @@ class TwinTabActionButton: NSView {
   /// that makes its window key (`allowsWindowActivationEvents`).
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+  // Pointer action: page-menu, folder-menu
   override func mouseDown(with event: NSEvent) {
     if opensMenuOnMouseDown {
       if isEnabled { action?() }
@@ -1117,14 +1126,17 @@ class TwinTabActionButton: NSView {
     }
     setPressed(true)
   }
+  // Pointer action: page-menu, folder-menu
   override func rightMouseDown(with event: NSEvent) {
     guard opensMenuOnMouseDown else { return super.rightMouseDown(with: event) }
     if isEnabled { action?() }
   }
+  // Pointer action: none — a button
   override func mouseDragged(with event: NSEvent) {
     guard !opensMenuOnMouseDown else { return }
     setPressed(bounds.contains(convert(event.locationInWindow, from: nil)))
   }
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     guard !opensMenuOnMouseDown else { return }
     setPressed(false)
@@ -1248,6 +1260,7 @@ final class TwinRenameButton: NSView {
     defer { TwinLaunchTally.end("renameButton.trackingAreas", launchTally) }
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
@@ -1260,7 +1273,9 @@ final class TwinRenameButton: NSView {
   }
 
   /// The hover's fill on an interactive spring (`animateHover`).
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovering = true; refill(AnimationPolicy.app(.interactiveSpring())) }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; refill(AnimationPolicy.app(.interactiveSpring())) }
 
   private func refill(_ animation: Animation?) {
@@ -1287,8 +1302,11 @@ final class TwinRenameButton: NSView {
   /// Today's is a SwiftUI `Button`, which since macOS 15 takes the click that makes its window key
   /// (`allowsWindowActivationEvents`).
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) { setPressed(true) }
+  // Pointer action: none — a button
   override func mouseDragged(with event: NSEvent) { setPressed(bounds.contains(convert(event.locationInWindow, from: nil))) }
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     setPressed(false)
     if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() }

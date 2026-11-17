@@ -417,19 +417,24 @@ final class TwinWorkspaceRowTitle: NSView {
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
     tracking = area
   }
 
   // One hover for the whole title.
+  // Pointer action: none — the hover look
   override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+  // Pointer action: none — the hover look
   override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
 
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {
     mouseDownInSwitcher = switcherFrame.contains(convert(event.locationInWindow, from: nil))
   }
 
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     defer { mouseDownInSwitcher = false }
     guard mouseDownInSwitcher, switcherFrame.contains(convert(event.locationInWindow, from: nil)) else { return }
@@ -449,6 +454,7 @@ final class TwinWorkspaceRowTitle: NSView {
     }]
   }
 
+  // Pointer action: workspace-menu
   override func menu(for event: NSEvent) -> NSMenu? {
     guard let ws = app.currentWorkspace, switcherFrame.contains(convert(event.locationInWindow, from: nil)) else { return nil }
     return TwinMenus.menu(TwinWorkspaceMenu.items(for: ws, app: app))
@@ -531,19 +537,24 @@ final class TwinWorkspaceRowTitle: NSView {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — the hover look
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
     }
 
+    // Pointer action: none — the hover look
     override func mouseEntered(with event: NSEvent) { hovering = true; needsLayout = true }
+    // Pointer action: none — the hover look
     override func mouseExited(with event: NSEvent) { hovering = false; needsLayout = true }
     override func viewWillMove(toWindow newWindow: NSWindow?) {
       super.viewWillMove(toWindow: newWindow)
       // Gone from under the pointer (the settings closed with the title unhovered): no exit comes.
       if newWindow == nil { hovering = false }
     }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       guard isEnabledButton, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
       action?()

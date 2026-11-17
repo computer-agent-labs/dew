@@ -72,8 +72,11 @@ final class TwinOverrideDim: NSView {
   }
 
   // Held: the click stops here, as on today's dim (a SwiftUI fill that takes hits).
+  // Pointer action: none — the dim takes the click
   override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — the dim takes the click
   override func rightMouseDown(with event: NSEvent) {}
+  // Pointer action: none — the dim takes the click
   override func otherMouseDown(with event: NSEvent) {}
 }
 

@@ -276,7 +276,9 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
                              width: image.size.width, height: image.size.height)
       }
     }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() } }
     override func accessibilityPerformPress() -> Bool { action?(); return true }
   }
@@ -305,7 +307,9 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
       let s = label.intrinsicContentSize
       label.frame = CGRect(x: (bounds.width - s.width) / 2, y: (bounds.height - s.height) / 2, width: s.width, height: s.height)
     }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { action?() } }
   }
 
@@ -466,6 +470,7 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
     override func updateTrackingAreas() {
       super.updateTrackingAreas()
       if let tracking { removeTrackingArea(tracking) }
+      // Pointer action: none — highlights the icon
       let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self)
       addTrackingArea(area)
       tracking = area
@@ -483,9 +488,13 @@ final class TwinIconPicker: NSView, NSTextFieldDelegate {
       if let index, cells.indices.contains(index) { setNeedsDisplay(cells[index].rect) }
     }
 
+    // Pointer action: none — highlights the icon
     override func mouseMoved(with event: NSEvent) { setHovered(cellIndex(event)) }
+    // Pointer action: none — highlights the icon
     override func mouseExited(with event: NSEvent) { setHovered(nil) }
+    // Pointer action: none — a button
     override func mouseDown(with event: NSEvent) {}
+    // Pointer action: none — a button
     override func mouseUp(with event: NSEvent) {
       guard let index = cellIndex(event) else { return }
       pick?(cells[index].value)
@@ -565,6 +574,7 @@ final class TwinIconCustomDrop: NSView {
     label.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .callout).pointSize)
     label.alignment = .center
     addSubview(label)
+    // Pointer action: workspace-icon-drop
     registerForDraggedTypes([.fileURL, .png, .tiff])
     setAccessibilityRole(.button)
     setAccessibilityElement(true)
@@ -597,7 +607,9 @@ final class TwinIconCustomDrop: NSView {
     label.frame = CGRect(x: -2, y: y, width: bounds.width + 4, height: lh)
   }
 
+  // Pointer action: none — a button
   override func mouseDown(with event: NSEvent) {}
+  // Pointer action: none — a button
   override func mouseUp(with event: NSEvent) {
     guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
     let panel = NSOpenPanel()
@@ -607,6 +619,7 @@ final class TwinIconCustomDrop: NSView {
 
   override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { .copy }
 
+  // Pointer action: workspace-icon-drop
   override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
     let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: nil) as? [URL] ?? []
     for url in urls { take(url) }
