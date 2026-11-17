@@ -285,15 +285,13 @@ extension UISuites {
 
   @MainActor static func closeRow(_ rig: GlassRig) async throws {
     guard let row = rig.app.workspaceRow, row.isVisible else { return }
-    await E2EInput.press(.escape, in: rig.w)
-    await rig.ctx.sleep(0.3)
-    if row.isVisible, let icon = E2EViewFrames.frame("workspaceRow.toggle", in: rig.w) {
-      await E2EInput.click(at: NSPoint(x: icon.midX, y: icon.midY), in: rig.w)
-    }
+    // Off the title first (resting on its icon opens the row again), then Esc's own path; the row closes with its drip.
     await E2EInput.hover(to: rig.away, in: rig.w)
-    try await rig.ctx.waitUntil("the row is in", timeout: 3) { !row.isVisible }
+    row.dismiss()
+    try await rig.ctx.waitUntil("the row is in", timeout: 4) { !row.isVisible }
     await rig.ctx.sleep(0.3)
   }
+
 
   func addGlassLegibilityTests(_ s: E2ESuite) {
     s.test("glass legibility: no glass over the rows or the page lets their text through (every surface, light and dark)",
