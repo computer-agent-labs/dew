@@ -56,6 +56,30 @@ final class LazySearchShelvesTests: XCTestCase {
     XCTAssertEqual(model.sections.map(\.title), ["Shelf", "Unsorted", "Recipes", "Recipes › Baking", "Recipes › Baking › Bread", "Swift"])
   }
 
+  /// A saved page you've visited keeps the saved lift: its history row (which has the visits, so it's
+  /// the one kept) carries it, and beats a slightly more visited page that isn't saved.
+  func testAVisitedSavedPageBeatsAVisitedPageThatIsntSaved() {
+    let saved = URL(string: "https://bake.example.com/saved")!, other = URL(string: "https://bake.example.com/other")!
+    context.history.append(HistoryEntry(url: other, lastVisitTitle: "Weekend bread plan", visitScore: 150))
+    context.history.append(HistoryEntry(url: saved, lastVisitTitle: "Weekend bread list", visitScore: 100))
+    library.placePage(url: saved, title: "Weekend bread list", in: baking.id)
+    let model = makeModel()
+    model.searchText = "weekend bread"
+    let pages = model.flatOptions.compactMap(\.url).filter { $0 == saved || $0 == other }
+    XCTAssertEqual(pages, [saved, other], "the saved page first, once")
+  }
+
+  /// "#", where tags were before they became shelves, leads with Bookmarks as "*" does.
+  func testHashOffersBookmarksLikeStar() throws {
+    let model = makeModel()
+    model.searchText = "#"
+    XCTAssertEqual(model.flatOptions.first?.title, "Bookmarks")
+    XCTAssertEqual(model.tabTargetIndex, 0)
+    XCTAssertTrue(model.handleTab())
+    XCTAssertEqual(model.filter, .bookmarks(scopeID: nil, path: nil))
+    XCTAssertEqual(model.mode(forKeyword: "#"), .filter(.bookmarks(scopeID: nil, path: nil)))
+  }
+
   func testTabStepsIntoAShelfAndAFolderAndDeleteStepsBackOut() throws {
     let model = makeModel(LazySearchRequest(filter: .bookmarks(scopeID: nil, path: nil)))
     let recipes = try XCTUnwrap(rows(model, "Shelf").firstIndex { $0.title == "Recipes" })

@@ -271,6 +271,10 @@ public protocol CommandContext: AnyObject {
   /// Takes these off Shelves (`BrowserLibrary.removeShelfItems`), with an Undo toast (`toastTitle`, `subtitle`) that puts
   /// them back; ⌘Z too.
   func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?)
+  /// The shelf picker's pick (`BrowserLibrary.movePages`): the pages to `folderID` and only there. When that took copies
+  /// off other places, a "Moved to <placeName>" toast with Undo (which also takes `folderID` away when the pick made it,
+  /// `madeShelf`, and it's left empty).
+  func moveOnShelves(_ pages: [ShelfPickerRequest.Page], to folderID: String, placeName: String, madeShelf: Bool)
   /// Shelves' Open: the shelf's pages as a folder in the current workspace (`BrowserActions.openShelf`). False when
   /// there's nothing to open.
   @discardableResult func openShelf(_ shelfID: String) -> Bool
@@ -419,6 +423,9 @@ public extension CommandContext {
   var tweakLibrary: BrowserLibrary? { nil }
   var shelfLibrary: BrowserLibrary? { nil }
   func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?) { shelfLibrary?.removeShelfItems(ids) }
+  func moveOnShelves(_ pages: [ShelfPickerRequest.Page], to folderID: String, placeName: String, madeShelf: Bool) {
+    shelfLibrary?.movePages(pages.map { ($0.url, $0.title) }, to: folderID, madeShelf: madeShelf)
+  }
   @discardableResult func openShelf(_ shelfID: String) -> Bool { false }
   func startHidePick(_ tabID: UUID) {}
   func runAICommand(_ prompt: String, tabID: UUID?) {}

@@ -202,6 +202,9 @@ public enum DewEngineBootstrap {
   /// Whether "High refresh rate" switches live in this engine (`setMainFrameFullRate`).
   @MainActor public static var mainFrameRateIsLive: Bool { DewEngineCore.sharedIfStarted()?.mainFrameRateIsLive ?? false }
 
+  /// Launch marks (DEW_LAUNCH_MARKS=1): pump turns since the process started and the request contexts made (`+[DewEngineCore launchStats]`).
+  @MainActor public static func launchStats() -> [String: Any] { DewEngineCore.launchStats() }
+
   /// Message pump statistics (cumulative; see `-[DewEngineCore pumpStats]`) for perf runs. `recentMaxMs` covers the time since
   /// the previous read, so one reader at a time.
   @MainActor public static func pumpStats(_ engine: any BrowserEngine) -> [String: Any] {

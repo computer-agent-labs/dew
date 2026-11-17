@@ -89,7 +89,9 @@ enum EngineWiring {
     // Chromium never brings Dew forward on its own: Dew's rules decide.
     DewEngineBootstrap.setAppActivationPolicy(mayActivate: { !AppActivation.suppressed },
                                               activate: { AppActivation.activate(ignoringOtherApps: true) })
+    LaunchMarks.mark("engine.optionsMade")
     if let engine = DewEngineBootstrap.start(options: engineOptions) {
+      LaunchMarks.mark("engine.bootstrapped")
       refreshRate.watchPowerSource()
       // Safety net: Chromium must be shut down (CefShutdown) before the process exits, whoever owns quit. The app
       // delegate normally awaits `engine.shutdown()` (terminateLater); this synchronous pass is then a no-op.
@@ -104,10 +106,13 @@ enum EngineWiring {
       // After start: a second copy that loses the profile lock (exit 24 below) must not touch the folder.
       let hosts = NativeMessagingHostSync(chromiumUserDataDirectory: engineOptions.userDataDirectory)
       hosts.start()
+      LaunchMarks.mark("engine.nativeHostsStarted")
       nativeMessagingHosts = hosts
       NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { _ in
         MainActor.assumeIsolated {
+          QuitMarks.mark("engine.safetyNetStart")
           if let e = EngineWiring.liveEngine { DewEngineBootstrap.shutdownNow(e) }
+          QuitMarks.mark("engine.safetyNetDone")
         }
       }
       if case let .some(.some(spec)) = options.passthroughSwitches["engine-quit-test"] { scheduleQuitTest(spec, output: options.e2eOutput) }
