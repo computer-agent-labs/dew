@@ -217,7 +217,9 @@ extension UISuites {
       let lockedOn = app.preferences.peekLockedPageLinks
       app.preferences.peekLockedPageLinks = true
       // At each commit: the first one with a Peek up, and whether its page's Chromium view was in it then.
-      var firstCommit: (at: CFTimeInterval, chromium: Bool)?
+      var firstCommit: (at: CFTimeInterval, chromium: Bool, url: URL?)?
+      // And the first commit with its Chromium view in it (made): its address then, before its page commits.
+      var madeURL: URL??
       @MainActor func peek() -> (any BrowserHandle)? {
         guard case .popup(let handle, _)? = app.modals.current, app.runtime.isPeek(handle) else { return nil }
         return handle
@@ -228,8 +230,9 @@ extension UISuites {
       let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue,
                                                          true, 2_500_000) { _, _ in
         MainActor.assumeIsolated {
-          guard firstCommit == nil, let p = peek() else { return }
-          firstCommit = (CACurrentMediaTime(), hasChromium(p.view))
+          guard let p = peek(), p.view.window === w, p.view.bounds.width > 0 else { return }
+          if firstCommit == nil { firstCommit = (CACurrentMediaTime(), hasChromium(p.view), p.state.url) }
+          if madeURL == nil, hasChromium(p.view) { madeURL = .some(p.state.url) }
         }
       }
       CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
@@ -254,6 +257,7 @@ extension UISuites {
         try await ctx.waitUntil("\(step): the page is whole", timeout: 3) { whole() && peek() == nil }
         await ctx.sleep(0.3)
         firstCommit = nil
+        madeURL = nil
         let t0 = CACurrentMediaTime()
         await open()
         try await ctx.waitUntil("\(step): Peek shows", timeout: 6) { firstCommit != nil }
@@ -264,6 +268,14 @@ extension UISuites {
         } else {
           ctx.expect(!first.chromium, "\(step): the card's first frame came before Chromium made its browser")
         }
+        // Its address is known from the start and kept when its browser is made (closed before its page commits, Undo
+        // still has it).
+        ctx.expect(first.url?.query()?.contains("via=open") == true, "\(step): the Peek's address is set at its first frame",
+                   "\(first.url?.absoluteString ?? "nil")")
+        try await ctx.waitUntil("\(step): its browser is made", timeout: 6) { madeURL != nil }
+        let made = madeURL.flatMap { $0 }
+        ctx.expect(made?.query()?.contains("via=open") == true, "\(step): the Peek's address is kept when its browser is made",
+                   "\(made?.absoluteString ?? "nil")")
         let p = try ctx.unwrap(peek(), "peek")
         try await ctx.waitUntil("\(step): its page loads in it", timeout: 10) {
           p.state.url?.query()?.contains("via=open") == true && !p.state.isLoading && hasChromium(p.view)

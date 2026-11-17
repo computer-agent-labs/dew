@@ -1602,7 +1602,9 @@ static NSURL* WithoutCrashingPage(NSURL* url) {
 - (void)createWithURL:(NSURL*)url extraInfo:(CefRefPtr<CefDictionaryValue>)extraInfo {
   url = url ? WithoutCrashingPage(url) : nil;
   std::string u = url ? ToStd(url.absoluteString) : std::string("about:blank");
-  _url = url;
+  if (url) {
+    _url = url;  // made blank: keeps the address a `loadURL:` before it set (a browser made after the commit)
+  }
   _browserView = CefBrowserView::CreateBrowserView(_client, u, [self browserSettings], extraInfo, _requestContext,
                                                    _bvDelegate);
   CefWindow::CreateTopLevelWindow(new GhostWindowDelegate(self, _browserView, [self initialGhostBounds]));
