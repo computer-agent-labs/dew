@@ -15,6 +15,10 @@ struct TabRowMenuContent: View {
   private var roots: [BrowserTab] { selectionOrTab.selectionRoots }
 
   var body: some View {
+    // Indent's "not across the hairline" (`SubtabUseCase.attachmentParent`) reads `LockedSection.isEnabled`, a plain
+    // static: the switch is read from the preferences too, which the menu observes, as a flip of Classic sidebar keeps
+    // the row (`RowUpdate.keep`).
+    let _ = app.preferences.lockedSectionEnabled
     Button { markDone() } label: { Label("Mark as done", systemImage: "checkmark") }
     Button { for t in selectionOrTab { app.effects.unload(t) } } label: { Label("Free (unload)", systemImage: "bolt.fill") }
       .disabled(!isSelectMode && !tab.liveState.hasBrowser)

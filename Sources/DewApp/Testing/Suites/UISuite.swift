@@ -962,9 +962,23 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Sidebar row animations (UISidebarAnimationTests.swift)
       addSidebarAnimationTests(s)
+      // MARK: Closing the shown page shows the next one before the row pass (UISidebarCloseTests.swift)
+      addSidebarCloseTests(s)
+      // MARK: A closed page's browser closes after the commit that shows the next page (UICloseUnloadAfterCommitTests.swift)
+      addCloseUnloadAfterCommitTests(s)
+      // MARK: Classic sidebar's flip keeps the rows both sidebars have (UISidebarClassicSwitchTests.swift)
+      addSidebarClassicSwitchTests(s)
+      // MARK: A workspace switch gives the rows in view their new rows in place (UISidebarSwitchRowsTests.swift)
+      addSidebarSwitchRowsTests(s)
+      // MARK: Page rows take their pages' title, favicon and load once a frame (UISidebarRowUpdateTests.swift)
+      addSidebarRowUpdateTests(s)
+      // MARK: A page row's pill is a tap button: same look, same clicks (UISidebarRowLookTests.swift)
+      addSidebarRowLookTests(s)
 
       // MARK: Empty workspace: New Page row + wallpaper from the first frames (UIEmptyWorkspaceTests.swift)
       addEmptyWorkspaceTests(s)
+      // An empty workspace's New Page button turns into its New Page (UIEmptyWorkspaceNewPageTests.swift)
+      addEmptyWorkspaceNewPageTests(s)
       // MARK: Quick, the one inbox Q goes to (UIQuickWorkspaceTests.swift)
       addQuickWorkspaceTests(s)
 
@@ -979,6 +993,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: The list scrolls under a page held on its edge; a page picked up low moves it up (UISidebarDragScrollTests.swift)
       addDragScrollTests(s)
+
+      // MARK: A page drag's rows at most once a display frame; the drop's at once (UISidebarDragFrameTests.swift)
+      addDragFrameTests(s)
 
       // MARK: Peek: a link shown over its page, and every way out (UIPeekTests.swift)
       addPeekTests(s)
@@ -1157,6 +1174,9 @@ final class UISuites: E2ESuiteProvider {
 
       // MARK: Preferences rows take effect (UIPreferencesTests.swift)
       addPreferencesTests(s)
+
+      // MARK: Settings › Shortcuts: recording keys keeps the app answering (UIShortcutsRecordingTests.swift)
+      addShortcutsRecordingTests(s)
 
       // MARK: Tweak records: Settings › Tweaks, the switches, versions (UITweaksTests.swift)
       addTweaksTests(s)

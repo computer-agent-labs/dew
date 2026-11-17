@@ -161,6 +161,11 @@ final class AppServices {
     installSuggestionMakers()
     actions.effects = windows
     runtime.host = windows
+    // A closed page's browser closes after the window's commit that shows the next page (`TabRuntime.unload(_:afterCommit:)`),
+    // and waits while a window's next-turn refresh (the next page's) hasn't run yet. `DEW_CLOSE_UNLOAD_NOW=1` (or an
+    // earlier switch of the lane): at once, as before.
+    runtime.closesBrowsersAfterCommit = !SidebarDragFixes.closeUnloadsNow
+    runtime.holdsClosesAfterCommit = { [weak windows = self.windows] in windows?.open.contains { $0.nextTurnRefreshPending } ?? false }
     // Watching clicks from the start: the session's first ⌘⌥-click is known by its keys too, not by those still held.
     _ = LinkClickModifiers.shared
     // Pointer action: link-command-click, link-shift-click, link-peek
@@ -209,7 +214,8 @@ final class AppServices {
   }
 
   /// Classic sidebar flipped: the Locked section comes in (its one-time update of older data the first time, locked pages
-  /// above the line) or goes (nothing moves: the pages stay in the order they have). Every window's list is made again.
+  /// above the line) or goes (nothing moves: the pages stay in the order they have). Every window's list keeps the rows
+  /// both sidebars have, and only the rest come or go (`TabListController.keepRowsAcrossSwitch`).
   func lockedSectionSwitched() {
     guard LockedSection.isEnabled != preferences.lockedSectionEnabled else { return }
     LockedSection.isEnabled = preferences.lockedSectionEnabled
