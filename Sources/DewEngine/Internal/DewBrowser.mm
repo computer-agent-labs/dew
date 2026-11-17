@@ -1235,6 +1235,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   // Freed because its renderer was evicted for memory (CEF 158's TS_EVICTED_FOR_MEMORY) while hidden: shown again, it
   // reloads its entry (the contents' renderer is gone, so a load-if-needed alone wouldn't).
   BOOL _evictedForMemory;
+  BOOL _evictReloadAsked;  // that reload was asked since the page was last hidden: asked once per show
   int _popupsInPageHold;  // patch 0011's hold while popups are drawn in the page, 0 when none
   // Freed in place and no document committed since (its reload commits at the next main-frame load start, or fails):
   // what's on screen is the empty document content left there, so nothing is measured or taken from it.
@@ -2610,6 +2611,7 @@ static void ScheduleChromiumOcclusionUpdateAfterCommit() {
   _container.hidden = !visible;
   if (!visible) {
     _wantsFocus = NO;
+    _evictReloadAsked = NO;  // an evicted page's reload is asked again when it shows next
     ++_pingDeadline;  // a hidden page isn't reported; its question stays out (the answer still means it recovered)
   }
   [self updateGhostVisibility];
@@ -3811,6 +3813,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     _mainRendererPID = 0;
     _mainRendererFrame.clear();
     _evictedForMemory = YES;
+    _evictReloadAsked = NO;
     [self markDiscarded];
     return;
   }
@@ -3996,7 +3999,11 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
   const dew::PageDiscardExports& e = dew::PageDiscard();
   if (_discarded && _evictedForMemory && _cefBrowser && !_closed) {
     // The flag stays until the load starts (-endDiscard): a reload that doesn't start (a form resubmission declined)
-    // is asked again the next time the page shows.
+    // is asked again the next time the page shows, not on every visibility sync meanwhile.
+    if (_evictReloadAsked) {
+      return;
+    }
+    _evictReloadAsked = YES;
     [self clearError];  // an error the page had before it was freed isn't this load's
     _cefBrowser->Reload();
     return;
