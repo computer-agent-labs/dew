@@ -34,6 +34,8 @@ extension AppDelegate {
   /// account has), in place. Once at a time; a request while one runs is the same switch (it reads the registry then).
   func switchAccountData() {
     guard !isSwitchingAccountData, accountData != nil else { return }
+    // The launch's later steps (`LaunchAfterShow`) run for the data they were made for before it closes.
+    afterShow?.runNow(.accountSwitch)
     isSwitchingAccountData = true
     Task { @MainActor in
       let clock = ContinuousClock()

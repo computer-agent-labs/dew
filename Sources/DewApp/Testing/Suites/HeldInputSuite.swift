@@ -1,0 +1,75 @@
+import AppKit
+import CoreGraphics
+import DewCore
+
+/// The runner lets go of input a test left held (explicit only; it presses ⌘ for the whole Mac, so it runs in front).
+/// Each pair: a test holds ⌘ down at the HID level (and in the app, and a drag's button), then fails or times out on
+/// purpose before any key-up; the next test must see nothing held, and the run's log must say what was let go.
+/// On a test Mac, 2026-11-15: ⌘ stayed down 26 minutes after a run failed partway, and later clicks became ⌘-clicks.
+final class HeldInputSuites: E2ESuiteProvider {
+  override func suites() -> [E2ESuite] {
+    [E2ESuite("held-input", explicitOnly: true) { s in
+      s.summary = "A test that fails or times out with ⌘ down leaves nothing held for the next test."
+
+      let failing = "fails on purpose with ⌘ held down"
+      s.test(failing, timeout: 20, requires: [.foreground], expectsFailure: true) { ctx in
+        try await Self.holdCommand(ctx, failing)
+        throw E2EFailure(description: "fails on purpose with ⌘ down and no key-up")
+      }
+      s.test("the next test sees no modifier held after a failure", timeout: 10, requires: [.foreground]) { ctx in
+        try Self.expectNothingHeld(ctx, after: failing)
+      }
+
+      let timingOut = "times out on purpose with ⌘ held down"
+      s.test(timingOut, timeout: 4, requires: [.foreground], expectsFailure: true) { ctx in
+        try await Self.holdCommand(ctx, timingOut)
+        try await Task.sleep(nanoseconds: 30_000_000_000)
+      }
+      s.test("the next test sees no modifier held after a timeout", timeout: 10, requires: [.foreground]) { ctx in
+        try Self.expectNothingHeld(ctx, after: timingOut)
+      }
+    }]
+  }
+
+  /// Set once the posted ⌘ down really showed in the Mac's key state (else the checks after it prove nothing).
+  private static var pressedForWholeMac: [String: Bool] = [:]
+
+  /// ⌘ down for the whole Mac (HID) and in the app, and a drag's button down in a test window; no key-up.
+  private static func holdCommand(_ ctx: E2EContext, _ name: String) async throws {
+    pressedForWholeMac[name] = false
+    guard CGPreflightPostEventAccess() else { throw E2EEnvBlocked(description: "no event-posting access: can't press ⌘ for the Mac") }
+    let w = try await ctx.testWindow("held-input")
+    let source = CGEventSource(stateID: .hidSystemState)
+    let down = CGEvent(keyboardEventSource: source, virtualKey: 55, keyDown: true)
+    down?.flags = .maskCommand
+    down?.post(tap: .cghidEventTap)
+    E2EInput.modifierTransitions([.command], down: true, in: w)
+    _ = await E2EDragGesture.begin(at: NSPoint(x: 60, y: 60), in: w)
+    let deadline = Date().addingTimeInterval(2)
+    while !commandHeld(), Date() < deadline { await ctx.sleep(0.05) }
+    let flags = E2EHeldModifiers.systemFlags()
+    guard commandHeld() else {
+      throw E2EEnvBlocked(description: "a posted ⌘ down didn't reach the Mac's key state (\(hex(flags)))")
+    }
+    ctx.log("⌘ down for the Mac: \(hex(flags))")
+    pressedForWholeMac[name] = true
+  }
+
+  private static func expectNothingHeld(_ ctx: E2EContext, after name: String) throws {
+    guard pressedForWholeMac[name] == true else { throw E2EEnvBlocked(description: "the test before couldn't press ⌘ for the Mac") }
+    ctx.expect(E2EHeldModifiers.heldNow().isEmpty, "no modifier held for the Mac", hex(E2EHeldModifiers.systemFlags()))
+    ctx.expect(WindowInput.modifiersDown.isEmpty, "none held in the app", "\(WindowInput.modifiersDown.rawValue)")
+    let notes = E2EHeldModifiers.notes.filter { $0.contains("after held-input/\(name):") }
+    let said = notes.joined(separator: " | ")
+    ctx.expect(notes.contains { $0.hasPrefix("modifier key left held") && $0.contains("for the whole Mac") && $0.hasSuffix("; let go") },
+               "the run's log says ⌘ was left held for the Mac and let go", said)
+    ctx.expect(notes.contains { $0.hasPrefix("modifier key left held") && $0.contains("in the app") }, "and in the app", said)
+    ctx.expect(notes.contains { $0.hasPrefix("drag left held") }, "and the drag's button", said)
+  }
+
+  private static func commandHeld() -> Bool { E2EHeldModifiers.heldNow().contains { $0.keyCode == 55 } }
+
+  private static func hex(_ flags: (hid: CGEventFlags, session: CGEventFlags)) -> String {
+    "hid 0x\(String(flags.hid.rawValue, radix: 16)), session 0x\(String(flags.session.rawValue, radix: 16))"
+  }
+}
