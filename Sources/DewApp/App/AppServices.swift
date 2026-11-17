@@ -104,6 +104,11 @@ final class AppServices {
   /// in the same launch starts the same way.
   static let openedWithOption = NSEvent.modifierFlags.contains(.option)
 
+  /// The data folder's database file.
+  nonisolated static func databaseURL(in userDataDirectory: URL) -> URL {
+    userDataDirectory.appendingPathComponent("Dew.sqlite")
+  }
+
   init(engine: any BrowserEngine, userDataDirectory: URL, defaults: UserDefaults = .standard, machineDefaults: UserDefaults? = nil,
        accountData: AccountData? = nil) throws {
     self.engine = engine
@@ -112,11 +117,14 @@ final class AppServices {
     self.accountData = accountData
     dataDirectory = userDataDirectory
     Self.servicesMade += 1
-    let dbURL = userDataDirectory.appendingPathComponent("Dew.sqlite")
-    database = try AppDatabase.open(at: dbURL)
+    let dbURL = Self.databaseURL(in: userDataDirectory)
+    // At a launch the database was opened and the library's rows read on another thread while the engine started
+    // (`LaunchPrefetch`); here, if that read failed or didn't run.
+    let early = LaunchPrefetch.takeLibrary(for: dbURL)
+    database = try early?.database ?? AppDatabase.open(at: dbURL)
     // Before the library loads: its tidy-up puts the Locked section's pages first only with the section on.
     LockedSection.isEnabled = Preferences.lockedSectionEnabled(in: defaults)
-    let library = try SessionStore.loadLibrary(from: database)
+    let library = try SessionStore.loadLibrary(from: database, rows: early?.rows)
     // A failed tidy-up never stops a launch: the rows wait for the next one.
     try? SessionStore.deleteRowsLeftOut(by: library, in: database)
     // ⌥ held while Dew opened: it starts with every tweak off, the way out of one that breaks things.

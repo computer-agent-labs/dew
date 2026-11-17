@@ -49,6 +49,12 @@ public final class WriteFence: @unchecked Sendable {
   }
 }
 
+/// The library's rows as read (`SessionStore.readLibraryRows`), before any of its objects are made. Values only, read once
+/// and handed to the main thread once (after the reading thread is done with them).
+public struct LibraryRows: @unchecked Sendable {
+  fileprivate let rows: SessionStore.StoredRows
+}
+
 /// Loads the workspace/tab graph at launch and persists model changes write-behind.
 ///
 /// The in-memory `BrowserLibrary` is the source of truth. Setters record into `ModelChangeLog`; the first
@@ -490,6 +496,12 @@ public final class SessionStore {
     }
   }
 
+  /// The rows `loadLibrary(from:rows:)` makes the library from. A read of the database and nothing else, so any thread:
+  /// at a launch it runs while the engine starts (the app's `LaunchPrefetch`).
+  nonisolated public static func readLibraryRows(from database: AppDatabase) throws -> LibraryRows {
+    LibraryRows(rows: try database.writer.read(StoredRows.fetch))
+  }
+
   /// A page's saved report: shown when this build has Dew Agent (`restorePageReport`), else kept as it was saved
   /// (`TabLiveState.keptReportJSON`) and written back, never dropped. A build without it keeps the report while its page
   /// moves on, so a summary of another address goes here, as it would have on the move (`PageReport.isAbout`).
@@ -498,10 +510,11 @@ public final class SessionStore {
     if tab.url.map(report.isAbout) ?? true { tab.liveState.pageReport = report }
   }
 
-  /// Rebuilds the graph from the database (session restore). Repairs tree invariants (depth ≤ 1,
-  /// children contiguous after their parent, same area as the parent).
-  public static func loadLibrary(from database: AppDatabase) throws -> BrowserLibrary {
-    let rows = try database.writer.read(StoredRows.fetch)
+  /// Rebuilds the graph from the database (session restore), from `rows` when they were read already (`readLibraryRows`,
+  /// from the same database with nothing written to it since). Repairs tree invariants (depth ≤ 1, children contiguous
+  /// after their parent, same area as the parent).
+  public static func loadLibrary(from database: AppDatabase, rows early: LibraryRows? = nil) throws -> BrowserLibrary {
+    let rows = try early?.rows ?? database.writer.read(StoredRows.fetch)
     let library = BrowserLibrary()
     var tabsByWorkspace: [String: [TabRecord]] = [:]
     for t in rows.tabs { tabsByWorkspace[t.workspaceId, default: []].append(t) }
