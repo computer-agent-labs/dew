@@ -8,6 +8,9 @@
 #                   the script asserts exit ≤ 10 s and no crash report for the pid)
 #                   quit-marks = the quit timing pass: seven launches on one profile with DEW_QUIT_MARKS=1, a seed with
 #                   ten live pages, then six that find them back and quit via ⌘Q (Tests/E2E/tools/quit-split.mjs reads them)
+#                   quit-stress = fifty launches, a fresh profile each, quit via ⌘Q with two DevTools windows,
+#                   Picture in Picture, a page loading, a download and an extension's service worker under way; odd
+#                   ones with quit-clean's windows, even ones with quit-two-windows' (each checked as those are)
 #                   account-migration = two launches on one profile: account-migration-seed (data as a build from
 #                   before accounts keeps it, --account-data=off), then account-migration-verify (this build's update
 #                   with --account-data: everything is in the account's folder and profiles)
@@ -372,6 +375,7 @@ case "$SPEC" in
   quit-marks)
     PHASES=("quit-marks-seed:1" "quit-marks-1:0" "quit-marks-2:0" "quit-marks-3:0" "quit-marks-4:0" "quit-marks-5:0" "quit-marks-6:0")
     [[ " ${DEW_E2E_APP_ENV:-} " == *" DEW_QUIT_MARKS=1 "* ]] || export DEW_E2E_APP_ENV="${DEW_E2E_APP_ENV:+$DEW_E2E_APP_ENV }DEW_QUIT_MARKS=1" ;;
+  quit-stress) PHASES=(); for n in {1..50}; do PHASES+=("quit-stress-$n:1"); done ;;   # QuitSuites.quitStressLaunches
   all) PHASES=("all:1" "covered-windows:1") ;;   # A launch of its own: see keep_showing.
   account-migration)
     PHASES=("account-migration-seed:1" "account-migration-verify:0")

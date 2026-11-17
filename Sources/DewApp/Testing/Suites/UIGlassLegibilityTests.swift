@@ -439,6 +439,34 @@ extension UISuites {
         }
         #endif
       }
+
+      #if DEW_MAX_GLASS
+      // Reduce Motion fades the row in and out (no pour): the underlay (the frame's picture) fades with the tint, never
+      // ahead of it opening or after it closing, which showed the bare picture for the fade.
+      view.reduceMotionForTests = true
+      ctx.onCleanup { row.view?.reduceMotionForTests = false }
+      @MainActor func worstLead(_ what: String) async -> Float {
+        var worst: Float = 0
+        for _ in 0..<30 {
+          if let o = view.fadeOpacitiesForTests { worst = max(worst, o.underlay - o.tint) }
+          await ctx.sleep(0.008)
+        }
+        ctx.log(String(format: "Reduce Motion, %@: the underlay at most %.3f ahead of the tint", what, worst))
+        return worst
+      }
+      try await clickIcon()
+      let opening = await worstLead("opening")
+      try await ctx.waitUntil("the row is out and still", timeout: 3) { row.isInteractive }
+      await E2EInput.hover(to: rig.away, in: w)
+      await ctx.sleep(0.4)
+      ctx.expect(view.fadeOpacitiesForTests.map { $0.underlay == 1 && $0.tint == 1 } == true, "Reduce Motion, open: underlay and tint fully in")
+      row.dismiss()
+      let closing = await worstLead("closing")
+      try await ctx.waitUntil("the row is in", timeout: 4) { !row.isVisible }
+      ctx.expect(opening <= 0.05, "Reduce Motion, opening: the underlay never shows ahead of the tint", String(format: "%.3f", opening))
+      ctx.expect(closing <= 0.05, "Reduce Motion, closing: the underlay never stays after the tint", String(format: "%.3f", closing))
+      lines.append(String(format: "Reduce Motion: underlay ahead of the tint at most %.3f opening, %.3f closing", opening, closing))
+      #endif
       ctx.log("glass pour table:\n" + lines.joined(separator: "\n"))
     }
   }
