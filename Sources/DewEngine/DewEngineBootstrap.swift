@@ -186,6 +186,9 @@ public enum DewEngineBootstrap {
   /// Tests: a switch on the browser process's Chromium command line (nil: absent, "": no value).
   @MainActor public static func chromiumSwitch(_ name: String) -> String? { DewEngineCore.chromiumSwitchValue(name) }
 
+  /// Launch marks (DEW_LAUNCH_MARKS=1): pump turns since the process started and the request contexts made (`+[DewEngineCore launchStats]`).
+  @MainActor public static func launchStats() -> [String: Any] { DewEngineCore.launchStats() }
+
   /// Message pump statistics (cumulative; see `-[DewEngineCore pumpStats]`) for perf runs. `recentMaxMs` covers the time since
   /// the previous read, so one reader at a time.
   @MainActor public static func pumpStats(_ engine: any BrowserEngine) -> [String: Any] {
@@ -259,6 +262,13 @@ public enum DewEngineBootstrap {
       if !devtools, b.url?.scheme == "file" { b.showDevTools(); devtools = true }
     }
     return out
+  }
+
+  /// Tests: the engine's pages still open (not its own internal ones, not closed): a close leaves none behind. Nil when
+  /// the engine isn't CEF.
+  @MainActor public static func openPageCount(_ engine: any BrowserEngine) -> Int? {
+    guard let e = engine.underlying as? CEFBrowserEngine else { return nil }
+    return e.core.allBrowsers().filter { !$0.isInternal && !$0.isClosed }.count
   }
 
   /// Test helper: runs `script` with a user gesture in the first page whose host is `host`; returns its result.

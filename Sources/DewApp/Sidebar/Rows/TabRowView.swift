@@ -48,6 +48,8 @@ struct TabRowView: View {
   /// least `minPress`, so a tap, its mouse up a few ms after its mouse down, shows it too.
   @State private var pressed = false
   @State private var pressStart = Date.distantPast
+  /// The pill's keyboard stop as it was when this rename started; nil when not renaming (`pillButton`).
+  @State private var keyboardStopAtRename: Bool?
   @State private var pressRelease: Task<Void, Never>?
   private static let minPress: TimeInterval = 0.09
   /// How far the key travels: onto its shadow's offset.
@@ -163,10 +165,7 @@ struct TabRowView: View {
             .frame(width: leftIconWidth)
             .padding(.leading, tabPadding)
         }
-        Button(action: click) {
-          label.tabDragSource(tab)
-        }
-        .buttonStyle(PillButtonStyle())
+        pillButton
         .offset(pressed ? Self.pressTravel : .zero)
         // Pointer action: none — the press look
         .simultaneousGesture(DragGesture(minimumDistance: 0).updating($mouseDown) { _, down, _ in down = true })
@@ -198,6 +197,7 @@ struct TabRowView: View {
     // Every way into rename (double-click, the context menu, commands) starts from the page's own custom title — empty
     // when it has none, so the title shows as the placeholder.
     .onChange(of: isRenaming) { _, renaming in
+      keyboardStopAtRename = renaming ? FullKeyboardAccess.shared.isOn : nil
       renameWithDew = false
       guard renaming else { return }
       renameText = tab.overriddenTitle ?? ""
@@ -215,6 +215,7 @@ struct TabRowView: View {
     // A recycled table cell hands this view another page while keeping its @State (the list keeps row views across
     // pages for scroll / drag performance): drop the previous page's rename text, hover and press, and its ✓ preview.
     .onChange(of: tab.id) { old, _ in
+      keyboardStopAtRename = isRenaming ? FullKeyboardAccess.shared.isOn : nil
       app.sidebar.hover.dropDonePreview(ofTabID: old)
       if app.sidebar.pageButtonHoverID == old { app.sidebar.pageButtonHoverID = nil }
       endHover()
@@ -237,6 +238,31 @@ struct TabRowView: View {
       app.sidebar.hover.setDonePreview(preview.on, for: tab)
     }
   }
+
+  /// The pill's button. Clicked, it runs `click`; VoiceOver's press too (it stays a `Button`). Its style triggers on a
+  /// tap and keeps no press state of its own (`PillTapButtonStyle`): the row draws its press itself (`pressed`), so
+  /// `ButtonStyle`'s press tracking was never seen, and it was about a quarter of each row's layout in a workspace
+  /// switch's frame. While keyboard navigation is on, the pill is the `ButtonStyle` button, as before: Tab stops on it,
+  /// with its focus ring, and Space presses it (`FullKeyboardAccess`). During a rename the pill stays the one it was when
+  /// the rename started (`keyboardStopAtRename`): the setting changing then doesn't build the rename field again, and a
+  /// rename's start or end never swaps the pill (a click that ends a rename isn't lost to it). `DEW_ROW_LAYOUT_OLD=1` (or
+  /// an earlier switch of the lane): the `ButtonStyle` always, as before.
+  @ViewBuilder
+  private var pillButton: some View {
+    if Self.pillPressTracking || (keyboardStopAtRename ?? FullKeyboardAccess.shared.isOn) {
+      Button(action: click) { label.tabDragSource(tab) }
+        .buttonStyle(PillButtonStyle())
+    } else {
+      Button(action: click) { label.tabDragSource(tab) }
+        .buttonStyle(PillTapButtonStyle())
+    }
+  }
+
+  /// The pill's button keeps `ButtonStyle`'s press tracking, as before (`pillButton`): `DEW_ROW_LAYOUT_OLD=1` or an
+  /// earlier switch of the lane. Tests set it to draw both in one run; rows given a cell after that take it.
+  static var pillPressTracking = SidebarDragFixes.rowLayoutOld
+  /// Tests: how many pills each style drew (true: the `ButtonStyle`). nil (one check) unless a test sets it.
+  static var pillStylesDrawn: [Bool: Int]?
 
   private struct LongHover: Equatable { var tabID: UUID; var hovered: Bool }
   private struct DonePreview: Equatable { var tabID: UUID; var on: Bool }
@@ -810,9 +836,46 @@ struct MiniWindowButton: View {
   }
 }
 
-/// The page row's button: just its label (the row draws its own press, `TabRowView.pressed`).
+/// The page row's button: just its label (the row draws its own press, `TabRowView.pressed`). With keyboard navigation
+/// on, or `DEW_ROW_LAYOUT_OLD=1` (`TabRowView.pillButton`).
 private struct PillButtonStyle: ButtonStyle {
-  func makeBody(configuration: Configuration) -> some View { configuration.label.dewButtonPointer() }
+  func makeBody(configuration: Configuration) -> some View {
+    let _ = TabRowView.pillStylesDrawn?[true, default: 0] += 1
+    return configuration.label.dewButtonPointer()
+  }
+}
+
+/// The page row's button: its label, triggered on the mouse up of a press that never moved 10 pt, as the `ButtonStyle`'s
+/// click was (a click that moves a few points still counts; past 10 pt it's the label's page drag,
+/// `TabDragSourceModifier`, and stays no click even if it comes back). It's the label's own gesture, not a simultaneous
+/// one, so the controls inside the label (✓, lock, mute, the caret, the select box) take their own presses. A click
+/// into an inactive window counts too, as it did. No press state, pressable gesture or focus ring of SwiftUI's button
+/// behaviour, which a `ButtonStyle` brings and the row never showed (`TabRowView.pillButton`).
+private struct PillTapButtonStyle: PrimitiveButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    let _ = TabRowView.pillStylesDrawn?[false, default: 0] += 1
+    return PillClick(configuration: configuration).dewButtonPointer()
+  }
+}
+
+/// `PillTapButtonStyle`'s press: one drag gesture from the mouse down, triggering on its mouse up unless it went 10 pt.
+private struct PillClick: View {
+  let configuration: PrimitiveButtonStyleConfiguration
+  /// This press went 10 pt from where it started: it stays no click, even back where it started. SwiftUI puts it back
+  /// when the press ends or is cancelled (the label's page drag takes the press at 10 pt), so no press leaves it set.
+  @GestureState private var wentFar = false
+
+  var body: some View {
+    configuration.label
+      .gesture(DragGesture(minimumDistance: 0)
+        .updating($wentFar) { value, wentFar, _ in
+          if !wentFar, hypot(value.translation.width, value.translation.height) >= 10 { wentFar = true }
+        }
+        .onEnded { value in
+          if !wentFar, hypot(value.translation.width, value.translation.height) < 10 { configuration.trigger() }
+        })
+      .allowsWindowActivationEvents(true)
+  }
 }
 
 // MARK: - The fields a page's loads change, as its row shows them

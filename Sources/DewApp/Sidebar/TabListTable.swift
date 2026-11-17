@@ -570,10 +570,15 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     if container?.window != nil {
       scrollToActive()
     }
+    var released = false
     for table in tables.compactMap({ $0 as? TabListNSTableView }) where table.holdsContent {
       table.holdsContent = false
       table.prepareContent(in: table.visibleRect)
+      released = true
     }
+    // A hover sample taken while the tables were held saw nothing in view (`visibleRect` is empty then): sampled again
+    // now that the rows are in view, for a pointer resting on the list when no scroll follows.
+    if released { scheduleHoverReconcile() }
   }
 
   /// Stops a scroll still sliding to the previous workspace's active page (`scrollRowToVisible(animated:)`, 0.2 s): it
@@ -942,6 +947,13 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     if case .actions? = row?.kind { return true } else { return false }
   }
 
+  /// Main's New Page button and a New Page's row, one in place of the other.
+  private static func isButtonPageSwap(_ a: SidebarRow, _ b: SidebarRow) -> Bool {
+    func isButton(_ row: SidebarRow) -> Bool { if case .createPage(.main) = row.kind { return true } else { return false } }
+    func isNewPage(_ row: SidebarRow) -> Bool { if case .tab(let t, .main) = row.kind { return t.isNewPage } else { return false } }
+    return (isButton(a) && isNewPage(b)) || (isNewPage(a) && isButton(b))
+  }
+
   /// Rows of `rows` that were in `old` with other card ends (`SidebarRow.card`, not part of a row's identity) are given
   /// their row again.
   private func refreshCards(from old: [SidebarRow]) {
@@ -1025,6 +1037,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       guard case .createPage = newRows[i].kind else { return false }
       return swappedButtons.contains(newRows[i].id) || insertions.contains(i)
     })
+    // An empty workspace's button turning into its New Page, or back (`SidebarRowsBuilder.loneFreshNewPage`): one row
+    // for the other in the same place. The one going leaves at once and the other fades in there; nothing slides.
+    if removals.count == 1, removals == insertions, let i = removals.first, Self.isButtonPageSwap(old[i], newRows[i]) {
+      return .layout(table, removals: removals, insertions: insertions, fadeIn: [], origins: [:], rows: newRows)
+    }
     if animate, visibleRowGoesAway, !swapsBack { return .fade(table, removals: removals, insertions: insertions) }
     // The table's own animation moved the row views frame by frame on the main thread, and every frame laid each moving
     // row out again and recomputed the window's drag margins and cursor.
@@ -1718,6 +1735,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // A scroll step that crosses no edge where the pinned row or a stuck label would change keeps them as they are.
     if SidebarDragFixes.stuckLabelsEveryStep || !stickyHolds() { updatePinnedRow() } else { SidebarCellCounters.stickySkips += 1 }
     scheduleHoverReconcile()
+    app.dragController.listScrolledUnderDrag()
   }
 
   /// Bumped whenever `rows` changes (`StickyInputs`).
@@ -2311,6 +2329,12 @@ enum SidebarDragFixes {
   /// `DEW_ROW_UPDATES_EACH=1` (or an earlier one): a page row draws its page's title, address, favicon and load start or
   /// stop as each comes, as before, instead of once per display frame at most (`SidebarRowFeed`).
   static let rowUpdatesEach = classicSwitchReloads || on("DEW_ROW_UPDATES_EACH")
+  /// `DEW_ROW_LAYOUT_OLD=1` (or an earlier one): a page row's pill is a `ButtonStyle` button, with SwiftUI's press
+  /// tracking the row never shows, as before, instead of a button that triggers on a tap (`TabRowView.pillButton`).
+  static let rowLayoutOld = rowUpdatesEach || on("DEW_ROW_LAYOUT_OLD")
+  /// `DEW_CLOSE_UNLOAD_NOW=1` (or an earlier one): a closed page's browser closes in the close itself, as before, not
+  /// after the window's commit that shows the next page (`TabRuntime.unload(_:afterCommit:)`).
+  static let closeUnloadsNow = closeRowFirst || on("DEW_CLOSE_UNLOAD_NOW")
   /// `DEW_ROWS_AFTER_SWITCH_OLD=1` (or an earlier one): a page row reads the window's current workspace itself, as
   /// before, so every row the list holds draws again on a switch, the cells waiting for reuse too (after the switch's
   /// frame, as they're hidden), instead of reading it from its cell (`RowCellCurrentWorkspace`).
