@@ -390,6 +390,7 @@ std::string LiveBrowserSummary() {
 }
 
 void Client::OnAfterCreated(CefRefPtr<CefBrowser> browser) {
+  LaunchMark("engine.firstBrowserCreated");
   Log("OnAfterCreated id=%d kind=%d", browser->GetIdentifier(), (int)kind_);
   LiveBrowsers()[browser->GetIdentifier()] = browser;
   // Created while quitting (e.g. by an extension): closed right away so it can't outlive CefShutdown. One Chrome made
@@ -540,6 +541,7 @@ void Client::OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> fram
   if (!frame->IsMain()) {
     return;
   }
+  LaunchMark("engine.firstLoadStart");
   if (DewBrowser* b = Resolve(browser)) {
     [b onLoadStartMainFrame:ToURL(frame->GetURL())];
   }
@@ -549,6 +551,7 @@ void Client::OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
   if (!frame->IsMain()) {
     return;
   }
+  LaunchMark("engine.firstLoadEnd");
   if (DewBrowser* b = Resolve(browser)) {
     [b onLoadEndMainFrame:httpStatusCode];
     [b onMainFrameLoadEnded:frame];
@@ -778,6 +781,7 @@ bool Client::OnOpenURLFromTab(CefRefPtr<CefBrowser> browser,
 }
 
 void Client::OnRenderViewReady(CefRefPtr<CefBrowser> browser) {
+  LaunchMark("engine.firstRenderViewReady");
   if (DewBrowser* b = Resolve(browser)) {
     [b onProcessMessage:"dew.renderviewready" args:nullptr frame:nullptr];
   }

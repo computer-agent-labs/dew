@@ -49,6 +49,9 @@ std::atomic<bool> g_running{false};
 std::atomic<bool> g_in_work{false};
 std::atomic<bool> g_reentered{false};
 uint64_t g_work_count = 0;
+// Launch marks (DEW_LAUNCH_MARKS=1 only): every turn's ms since the process started (main thread).
+double g_launch_work_ms = 0;
+double g_launch_work_max_ms = 0;
 std::atomic<uint64_t> g_schedule_count{0};
 double g_last_schedule = 0;
 
@@ -163,6 +166,20 @@ uint64_t g_immediate_at_last_end = 0;
 CFRunLoopObserverRef g_commit_observer = nullptr;
 uint64_t g_commit_gap_start = 0;
 
+// Quit (PumpQueueLooksEmpty): whether the last turn, from DoWork or PumpDrain, ended inside its slice (Chromium had no
+// immediate task left) and the immediate-schedule count at its end. Main thread only; apart from the statistics.
+// Kept only once the quit asks for it (PumpWatchQuit): browsing does no extra work per turn.
+bool g_quit_watch = false;
+bool g_turn_ended_full = true;
+uint64_t g_immediate_at_turn_end = 0;
+
+// |immediate_at_start|: the count before the turn. Work posted during it (after Chromium's last look at its queue, say)
+// makes the turn count as not empty, since its wake-up would otherwise be taken into the baseline.
+void NoteTurnEnd(uint64_t start, uint64_t end, uint64_t immediate_at_start) {
+  g_immediate_at_turn_end = g_immediate_schedule_count.load(std::memory_order_relaxed);
+  g_turn_ended_full = MsFromTicks(end - start) >= kFullSliceMs || g_immediate_at_turn_end != immediate_at_start;
+}
+
 void RecordStart(Wake wake, uint64_t start) {
   ++g_stats.wakes[wake];
   if (g_last_full) {
@@ -252,6 +269,7 @@ void DoWork(Wake wake) {
     return;
   }
   g_in_work = true;
+  const uint64_t immediate_at_start = g_quit_watch ? g_immediate_schedule_count.load(std::memory_order_relaxed) : 0;
   const uint64_t start = mach_absolute_time();
   const bool after_full = g_last_full;
   // This turn services Chromium's deadline if it has come; one still ahead stays (a new positive delay replaces it).
@@ -264,9 +282,20 @@ void DoWork(Wake wake) {
   ++g_work_count;
   g_in_work = false;
   const uint64_t end = mach_absolute_time();
+  if (LaunchMarksOn()) {
+    const double ms = MsFromTicks(end - start);
+    g_launch_work_ms += ms;
+    g_launch_work_max_ms = std::max(g_launch_work_max_ms, ms);
+    if (g_work_count == 1) {
+      LaunchMark("engine.firstPumpTurnDone");
+    }
+  }
   PumpWatchTurnEnd(start, end);
   RecordEnd(start, end);
   RecordWake(wake, MsFromTicks(end - start), serviced_deadline, after_full);
+  if (g_quit_watch) {
+    NoteTurnEnd(start, end, immediate_at_start);
+  }
   if (g_reentered) {
     g_reentered = false;
     g_source_self = true;
@@ -390,20 +419,46 @@ void PumpScheduleWork(int64_t delay_ms) {
 }
 
 void PumpDrain(double seconds) {
+  PumpDrainUntil(seconds, nil);
+}
+
+bool PumpDrainUntil(double seconds, bool (^done)(void)) {
   const double end = CFAbsoluteTimeGetCurrent() + seconds;
   while (CFAbsoluteTimeGetCurrent() < end) {
     if (!g_in_work) {
       g_in_work = true;
+      const uint64_t immediate_at_start = g_quit_watch ? g_immediate_schedule_count.load(std::memory_order_relaxed) : 0;
       const uint64_t start = mach_absolute_time();
       PumpWatchTurnBegin(start, "drain");
       @autoreleasepool {
         CefDoMessageLoopWork();
       }
       g_in_work = false;
-      PumpWatchTurnEnd(start, mach_absolute_time());
+      const uint64_t turnEnd = mach_absolute_time();
+      PumpWatchTurnEnd(start, turnEnd);
+      if (g_quit_watch) {
+        NoteTurnEnd(start, turnEnd, immediate_at_start);
+      }
     }
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, true);
+    // After the run-loop pass: Chromium closes windows with -performSelector:afterDelay: (default mode).
+    if (done && done()) {
+      return true;
+    }
   }
+  return false;
+}
+
+void PumpWatchQuit() {
+  if (!g_quit_watch) {
+    g_quit_watch = true;
+    g_turn_ended_full = true;  // no turn watched yet
+  }
+}
+
+bool PumpQueueLooksEmpty() {
+  return g_quit_watch && !g_in_work && !g_turn_ended_full &&
+         g_immediate_schedule_count.load(std::memory_order_relaxed) == g_immediate_at_turn_end;
 }
 
 bool PumpInWork() {
@@ -412,6 +467,12 @@ bool PumpInWork() {
 
 bool PumpReentered() {
   return g_reentered.load();
+}
+
+void PumpLaunchTotals(double* ms, uint64_t* count, double* max_ms) {
+  *ms = g_launch_work_ms;
+  *count = g_work_count;
+  *max_ms = g_launch_work_max_ms;
 }
 
 uint64_t PumpWorkCount() {
