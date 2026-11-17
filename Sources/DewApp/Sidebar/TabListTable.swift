@@ -1572,8 +1572,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
             let dim = CAKeyframeAnimation(keyPath: "opacity")
             dim.values = [1, 0.08, 0.08, 1]
             dim.keyTimes = [0, 0.2, 0.65, 1]
-            dim.duration = slide.duration
-            dim.beginTime = slide.beginTime
+            dim.duration = slide.duration  // motion: follows the slide
+            dim.beginTime = slide.beginTime  // motion: follows the slide
             dim.fillMode = .backwards
             layer.add(dim, forKey: "dew.dim")
           }

@@ -158,7 +158,7 @@ final class LayerSymbolNSView: NSView {
       spring.mass = 1
       spring.stiffness = pow(2 * .pi / response, 2)
       spring.damping = 4 * .pi / response
-      spring.duration = spring.settlingDuration
+      spring.duration = spring.settlingDuration  // motion: the spring is built at the app's response
       return spring
     }
     guard window != nil, let probeLayer = probe.layer else { return nil }

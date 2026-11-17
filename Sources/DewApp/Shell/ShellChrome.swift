@@ -245,7 +245,7 @@ final class FadingDropTargetView: NSView {
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = from
     fade.toValue = to
-    fade.duration = duration
+    fade.duration = duration  // motion: Motion.duration above
     fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
     layer.opacity = to
     layer.add(fade, forKey: "dew.fade")
@@ -799,8 +799,8 @@ final class PeekButtonColumnView: NSView {
       spring.damping = 4 * .pi * Self.damping / response
       spring.fromValue = from
       spring.toValue = to
-      spring.duration = spring.settlingDuration
-      spring.beginTime = begin
+      spring.duration = spring.settlingDuration  // motion: the spring is built at the app's response
+      spring.beginTime = begin  // motion: Motion.duration(Self.delay)
       spring.fillMode = .backwards
       layer.add(spring, forKey: "dew.peek.buttons.\(keyPath)")
     }
@@ -871,7 +871,7 @@ enum PeekSpring {
     animation.damping = 4 * .pi * PeekModalContainer.openDamping / response
     animation.fromValue = from
     animation.toValue = to
-    animation.duration = animation.settlingDuration
+    animation.duration = animation.settlingDuration  // motion: the spring is built at the app's response
     return animation
   }
 
