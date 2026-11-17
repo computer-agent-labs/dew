@@ -771,8 +771,14 @@ extension UISuites {
         let tile = try ctx.unwrap(E2EViewFrames.frame("sidebar.bottomWorkspace.tile.\(ws.id.uuidString)", in: w), "its tile")
         let rowTile = try ctx.unwrap(flow.first, "a tile in the row")
         ctx.expect(abs(tile.width - rowTile.width) < 0.5 && abs(tile.height - rowTile.height) < 0.5,
-                   "Shared with me's tile is the row's tiles' size", "\(tile.size) vs \(rowTile.size)")
-        ctx.expect(abs(tile.midX - button.midX) < 0.5 && abs(tile.midY - button.midY) < 0.5, "centred in its cell")
+                   "\(ws.displayTitle)'s tile is the row's tiles' size", "\(tile.size) vs \(rowTile.size)")
+        // The 35 pt cell leaves 3.5 pt on each side of the 28 pt tile: whole pixels on a Retina screen, but a 1x one
+        // (a test Mac's) puts the tile on a whole point, 3 on one side and 4 on the other. Within half a pixel, then.
+        let scale = w.backingScaleFactor
+        let offCentre = (x: tile.midX - button.midX, y: tile.midY - button.midY)
+        ctx.log("\(ws.displayTitle)'s tile \(tile) in its cell \(button), \(offCentre) off centre at \(scale)x")
+        ctx.expect(abs(offCentre.x) <= 0.5 / scale + 0.01 && abs(offCentre.y) <= 0.5 / scale + 0.01,
+                   "centred in its cell (within half a pixel)", "\(offCentre) at \(scale)x")
         previousMaxX = button.maxX
       }
       // The last workspace's row is below the rows in view; with it current, the row opens scrolled to it.
