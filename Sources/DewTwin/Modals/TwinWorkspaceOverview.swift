@@ -135,8 +135,8 @@ final class TwinWorkspaceOverview: NSView {
     self.env = env
     // `WorkspaceOverviewModalView.init`: the fan's slides from the sheet's size (`WorkspaceOverviewLayout.size` in the
     // modal layer's room), the cards in view at the opening, from under this window's card.
-    let layer = app.commandSystem?.modalHostingView as? TwinModalLayer
-    sheetSize = layer.map { WorkspaceOverviewLayout.size(in: $0.bounds.size, topBarHeight: $0.topBarHeight) } ?? .zero
+    let modalLayer = app.commandSystem?.modalHostingView as? TwinModalLayer
+    sheetSize = modalLayer.map { WorkspaceOverviewLayout.size(in: $0.bounds.size, topBarHeight: $0.topBarHeight) } ?? .zero
     var slides: [UUID: WorkspaceOverviewFan.Slide] = [:]
     if WorkspaceOverviewFan.isOn, sheetSize.width > 0, let current = app.currentWorkspace {
       let workspaces = WorkspaceOverview.workspaces(in: app.library)
@@ -2357,18 +2357,18 @@ extension TwinWorkspaceOverview {
 
 /// Today's names the shared code reads from the sheet's SwiftUI views (WorkspaceOverviewModalView.swift,
 /// WorkspaceOverviewCardView.swift): the twin's sheet is `TwinWorkspaceOverview`.
-enum WorkspaceOverviewModalView {
+@MainActor enum WorkspaceOverviewModalView {
   /// The strip's cards 28 pt in (`WorkspaceOverviewState.updateDemand` reads it).
   static let horizontalInset = TwinWorkspaceOverview.horizontalInset
 }
 
-enum WorkspaceOverviewCardView {
+@MainActor enum WorkspaceOverviewCardView {
   /// How many times a card has been evaluated (`TwinWorkspaceOverview.CardView.apply`; the speed test counts them while
   /// the strip moves).
-  @MainActor static var bodies = 0
+  static var bodies = 0
 }
 
-enum WorkspaceOverviewPageRow {
+@MainActor enum WorkspaceOverviewPageRow {
   /// The pages whose rows carry an E2E probe (nil: every row's); the speed test keeps each card's first row's only.
-  @MainActor static var probedPages: Set<UUID>?
+  static var probedPages: Set<UUID>?
 }
