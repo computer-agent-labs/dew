@@ -329,8 +329,9 @@ final class TwinTitlePill: NSView {
 
   // MARK: E2E ids
 
-  /// The ids as last tagged.
+  /// The ids as last tagged: the key, and each view's ids.
   private var taggedFor: String?
+  private var taggedIDs: [ObjectIdentifier: [String]] = [:]
 
   /// Today's `e2eFrame`s: `topbar[.side].*` or a mini-window's `miniWindow.*`; reload's and Picture in Picture's name
   /// their current symbol; the title and a mini-window's pill name their page.
@@ -351,7 +352,11 @@ final class TwinTitlePill: NSView {
       (self, [miniWindow ? "miniWindow.titleBar.\(id)" : side ? "topbar.side.titleBar" : "topbar.titleBar"]),
       (titleGroup, id.isEmpty ? [] : ["\(miniWindow ? "miniWindow" : "topbar").title.\(id)"]),
     ]
-    for (view, ids) in tags {
+    // Only the views whose ids changed: a load starting or ending changes reload's symbol alone, and taking off and
+    // putting back every view's probes made 19 or 20 cursor-rect invalidations each time (input logs: 138 in
+    // a run, in 7 bursts); a symbol change makes 2 now.
+    for (view, ids) in tags where taggedIDs[ObjectIdentifier(view)] != ids {
+      taggedIDs[ObjectIdentifier(view)] = ids
       E2EViewFramesTwin.untag(view)
       for id in ids { E2EViewFramesTwin.tag(view, id) }
     }
