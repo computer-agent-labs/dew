@@ -773,10 +773,10 @@ static NSNumber* RWHVHasOpenMouseDown(NSView* rwhv) {
 }
 
 // What Chromium's -shouldIgnoreMouseEvent: asks the window's content view, asked of what's over it: Dew's layers beside
-// the content view in the frame view (the command modals, the toasts, Peek and the pages' questions; marked
-// `dew.layerOverContent`, so never AppKit's title bar over a page's top). Asked of the content view, a page under a layer
-// was what the pointer was over: a click into Peek's page was dropped as one for the page under it, and a page under
-// the command bar's backdrop took the pointer's moves. Nil when no layer takes the point (Chromium's own answer stands).
+// the content view in the frame view marked `dew.layerOverContent` (today the command layer, CommandLayer.swift, and the
+// toast layer, ToastLayerHost.swift; the Peek layer once it lands), so never AppKit's title bar over a page's top.
+// Asked of the content view, a page under a layer was what the pointer was over: a click into Peek's page was dropped
+// as one for the page under it, and a page under the command bar's backdrop took the pointer's moves. Nil when no layer takes the point (Chromium's own answer stands).
 static NSView* HitOverContentView(NSWindow* w, NSPoint pointInWindow) {
   NSView* content = w.contentView;
   NSView* frame = content.superview;
@@ -800,6 +800,14 @@ static NSView* HitOverContentView(NSWindow* w, NSPoint pointInWindow) {
   }
   return nil;
 }
+
+// Chromium 156's `enum class AcceptMouseEvents` (content/public/browser/render_widget_host_view_mac_delegate.h), what
+// -acceptsMouseEventsOption returns (an int underneath).
+enum : int {
+  kAcceptMouseEventsWhenInActiveWindow = 0,   // only when the window is active
+  kAcceptMouseEventsWhenInActiveApp = 1,      // when any window of the app is active
+  kAcceptMouseEventsAlways = 2,
+};
 
 // Chromium's walk in -shouldIgnoreMouseEvent: from `hit`: another page's view on the way (a drag of this page aside),
 // or not this page's view.
@@ -828,21 +836,20 @@ static void InstallRWHVHooks(Class cls) {
         return ignore;
       }
       // Chromium's AcceptMouseEvents policy first, as it does before its walk: a move in a window or app it doesn't take
-      // them in stays dropped (content/public/browser/render_widget_host_view_mac_delegate.h: 0 the active window only,
-      // 1 the active app, 2 always). Unknown: Chromium's answer stands.
+      // them in stays dropped. Unknown: Chromium's answer stands.
       if (e.type == NSEventTypeMouseMoved) {
         SEL optionSel = NSSelectorFromString(@"acceptsMouseEventsOption");
         if (![self respondsToSelector:optionSel]) {
           return ignore;
         }
         const int option = ((int (*)(id, SEL))objc_msgSend)(self, optionSel);
-        if (option == 0 && !w.isMainWindow && !w.isKeyWindow) {
+        if (option == kAcceptMouseEventsWhenInActiveWindow && !w.isMainWindow && !w.isKeyWindow) {
           return YES;
         }
-        if (option == 1 && !NSApp.isActive) {
+        if (option == kAcceptMouseEventsWhenInActiveApp && !NSApp.isActive) {
           return YES;
         }
-        if (option < 0 || option > 2) {
+        if (option < kAcceptMouseEventsWhenInActiveWindow || option > kAcceptMouseEventsAlways) {
           return ignore;
         }
       }
@@ -5030,10 +5037,10 @@ void DewNotePersonInput(NSEvent* event) {
   if (!content) {
     return;
   }
-  // From the frame view, as the click goes: Dew's layers beside the content view (the command modals, the toasts, Peek)
-  // sit there, and a page in one is what the click reached, not the page under it.
-  NSView* root = content.superview ?: content;
-  NSView* hit = [root hitTest:event.locationInWindow];   // the frame view has no superview: window coordinates
+  // A page in one of Dew's marked layers over the content view (HitOverContentView) is what the click reached, not the
+  // page under it; anywhere else the content view answers, as before (AppKit's title bar never takes the credit).
+  NSView* hit = HitOverContentView(event.window, event.locationInWindow)
+      ?: [content hitTest:[content.superview convertPoint:event.locationInWindow fromView:nil]];
   for (NSView* v = hit; v; v = v.superview) {
     if ([v isKindOfClass:DewHostView.class]) {
       [((DewHostView*)v).owner notePersonInput];
