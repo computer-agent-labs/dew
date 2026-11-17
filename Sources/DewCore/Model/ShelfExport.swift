@@ -3,9 +3,10 @@ import Foundation
 /// Export bookmarks: everything on Shelves as a Netscape bookmarks file, the
 /// HTML layout Chrome, Safari, Firefox and the rest import. Unsorted is a folder "Unsorted" (newest first, as its card),
 /// then each shelf is a folder with its whole tree in order, empty folders included. The "Bar" shelf (browser import
-/// makes it from a bookmarks bar's loose pages) is the toolbar folder (`PERSONAL_TOOLBAR_FOLDER`), so its pages land on
-/// the other browser's bookmarks bar. Pages and folders carry `ADD_DATE` (Unix seconds) from when they were added;
-/// shelves' emoji aren't written (the format has no place for them).
+/// makes it from a bookmarks bar's loose pages) is marked as the toolbar folder (`PERSONAL_TOOLBAR_FOLDER`). What an
+/// importer does with that is its own: Chrome puts it on the bar when its bar is empty (else everything goes in an
+/// "Imported" folder there), Firefox only on a replace-all import. Pages and folders carry `ADD_DATE` (Unix seconds)
+/// from when they were added; shelves' emoji aren't written (the format has no place for them).
 public enum ShelfExport {
   /// What `html` wrote: the file, and the pages in it.
   public struct File: Sendable, Equatable {
@@ -107,7 +108,7 @@ public enum ShelfExport {
     return File(html: out, pages: pages)
   }
 
-  /// The shelf that goes on the other browser's bookmarks bar: the first named "Bar" (case and spaces aside), the name
+  /// The shelf marked as the toolbar folder: the first named "Bar" (case and spaces aside), the name
   /// browser import gives a bar's loose pages (`ShelfItem.barShelfTitle`). One renamed since is an ordinary folder.
   static func barShelf(_ shelves: [ShelfItem]) -> ShelfItem? {
     shelves.first { $0.title.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(ShelfItem.barShelfTitle) == .orderedSame }

@@ -906,8 +906,8 @@ enum UIScenarios {
             env.modals.present(.lazySearch(LazySearchRequest(filter: .bookmarks(scopeID: baking.id, path: baking.path))))
           }
         case .shelvesexportcommand:
-          // ⌘K with "export book" typed: Export bookmarks.
-          env.modals.present(.lazySearch(LazySearchRequest(text: "export book")))
+          // ⌘K (the commands filter, as `lazySearchCommands` opens it) with "export book" typed: Export bookmarks.
+          env.modals.present(.lazySearch(LazySearchRequest(text: "export book", filter: .command)))
         case .shelvesexported:
           // Shelves, and the toast Export bookmarks leaves once the file is written (the save panel is the system's).
           env.modals.present(.shelves)
