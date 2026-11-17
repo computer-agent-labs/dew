@@ -1546,6 +1546,12 @@ extension TwinWorkspaceOverview {
     var onScroll: (() -> Void)?
     let fade = EdgeFade(horizontal: true, leading: TwinWorkspaceOverview.stripFadeLength, trailing: TwinWorkspaceOverview.stripFadeLength)
 
+    /// Its own `scrollWheel` keeps AppKit's responsive scrolling off (as a card's list, and today's SwiftUI scroll view,
+    /// have it off): with it on, the strip followed a gesture from the event stream once it began, so a sideways gesture
+    /// a card's list hands it, or one sent to the window, didn't move it (wso-speed: 0 or 20 pt of ten 20 pt events).
+    // Pointer action: none — the strip scrolls sideways
+    override func scrollWheel(with event: NSEvent) { super.scrollWheel(with: event) }
+
     override func reflectScrolledClipView(_ clipView: NSClipView) {
       super.reflectScrolledClipView(clipView)
       fade.update(self)
