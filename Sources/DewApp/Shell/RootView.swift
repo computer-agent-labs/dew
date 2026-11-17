@@ -134,7 +134,6 @@ struct RootView: View {
     // with the chrome hidden it fades to an accent-tinted glass (`FrameBackground`).
     if app.showsStandInDesktop { StandInDesktopView() }
     FrameBackground(focusGlass: focusGlass, cornerRadius: app.layout.windowCornerRadius)
-    if palette.incognito { IncognitoWindowOutline(cornerRadius: app.layout.windowCornerRadius) }
 
     // Content layer. The cards' levitation shadow is one layer under them all, cut out by each, so the side card's
     // doesn't fall on the main page (none edge to edge: radius 0).

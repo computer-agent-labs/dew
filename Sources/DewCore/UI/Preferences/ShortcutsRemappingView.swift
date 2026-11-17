@@ -67,6 +67,7 @@ struct ShortcutsRemappingView: View {
                     ShortcutRemapRow(env: env, command: command, conflicting: conflictingSet,
                                      active: Binding(get: { activeCommand == command.id }, set: { activeCommand = $0 ? command.id : nil }))
                       .padding(.horizontal, SettingsMetrics.rowHorizontalPadding)
+                      .uiAnchor("preferences.shortcuts.row.\(command.id.rawValue)")
                   }
                 }
                 .settingsCard()
@@ -90,6 +91,7 @@ struct ShortcutsRemappingView: View {
               }
               HStack(spacing: 5) {
                 PrefSearchField(placeholder: "Search shortcuts", text: $searchText)
+                  .uiAnchor("preferences.shortcuts.search")
                 if !store.isDefaultMapping {
                   Spacer(minLength: 0)
                   Button("Reset to default") { confirmReset = true }
@@ -142,24 +144,30 @@ struct ShortcutsRemappingView: View {
       SettingsPicker("Shortcut style", subtitle: "Modern is easy to learn and friendly to single keys.", id: "Preferred Shortcut System",
                      selection: Binding(get: { settings.settings.shortcutMappingMode }, set: { env.setMappingMode($0) }),
                      choices: ShortcutMappingMode.allCases.map { DewChoice($0.title, $0) })
+      .uiAnchor("settings.shortcut-mapping")
       if settings.settings.shortcutMappingMode == .traditional {
         SettingsToggle("Single-key shortcuts", subtitle: "Shortcuts without ⌘, like pressing a letter.", id: "Allow single key shortcuts",
                        isOn: Binding(get: { settings.settings.enableSingleKeyShortcuts }, set: { settings.settings.enableSingleKeyShortcuts = $0 }))
+          .uiAnchor("settings.single-key-shortcuts")
       }
       // 2026-10-29: opt out here; its keys are remapped below ("Search from any app").
       SettingsToggle(searchFromAnyAppTitle, subtitle: "The search shows over the app in front; what you pick opens in a mini-window.",
                      isOn: Binding(get: { settings.settings.searchFromAnyApp }, set: { settings.settings.searchFromAnyApp = $0 }))
+        .uiAnchor("settings.search-from-any-app")
       SettingsToggle("One shortcut enters and leaves Focus mode", subtitle: "Off: Focus mode has its own key to leave.",
                      id: "Enter and Leave Focus mode with the same shortcut",
                      isOn: Binding(get: { settings.settings.mergeEnterAndExitFocusMode }, set: { settings.settings.mergeEnterAndExitFocusMode = $0 }))
+        .uiAnchor("settings.same-key-for-focus-mode")
       SettingsPicker("When shortcuts clash", subtitle: "Which wins when a website uses the same keys.", id: "If shortcuts conflict…", width: 260,
                      selection: Binding(get: { settings.settings.shortcutPreference }, set: { env.setShortcutPreference($0) }),
                      choices: ShortcutModePreference.allCases.map { DewChoice($0.text, $0) })
+      .uiAnchor("settings.shortcut-conflicts")
       SettingsToggle("Use Control as the override key",
                      subtitle: settings.settings.overrideModifier == .control ? "Update any shortcuts of yours that use Control."
                        : "Use it if the Globe (fn) key doesn't work for you.", id: "Use control as override modifier",
                      isOn: Binding(get: { settings.settings.overrideModifier == .control },
                                    set: { settings.settings.overrideModifier = $0 ? .control : .function }))
+        .uiAnchor("settings.override-modifier")
     }
   }
 }
@@ -219,6 +227,7 @@ struct ShortcutRemapRow: View {
     .frame(minHeight: SettingsMetrics.rowMinHeight + 4, alignment: .center)
     .contentShape(Rectangle())
     .cmdHover { active = $0 }
+    // Pointer action: shortcut-row-menu
     .contextMenu {
       Button("Duplicate") { env.keyboard.recording = (command.id, nil) }
     }

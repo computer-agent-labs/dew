@@ -66,6 +66,14 @@
       chrome.runtime.sendMessage({type: 'open-tab', url: e.data.url}, function (resp) { publish('opentab', resp || null); });
       return;
     }
+    if (e.data.what === 'update-tab') {
+      chrome.runtime.sendMessage({type: 'update-tab', tabId: e.data.tabId, url: e.data.url}, function (resp) { publish('updatetab', resp || null); });
+      return;
+    }
+    if (e.data.what === 'tab-url') {
+      chrome.runtime.sendMessage({type: 'tab-url', tabId: e.data.tabId}, function (resp) { publish('taburl', resp || null); });
+      return;
+    }
     if (e.data.what === 'set-popup' || e.data.what === 'open-popup') {
       chrome.runtime.sendMessage({type: e.data.what, popup: e.data.popup}, function (resp) { publish(e.data.what, resp || null); });
       return;

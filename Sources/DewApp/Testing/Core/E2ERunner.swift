@@ -179,6 +179,7 @@ final class E2ERunner {
     let lostBefore = lostClicks
     let focusBefore = environment.focusIntervals.count
     let inactiveBefore = environment.ranInactive
+    let coveredBefore = WindowInput.coveredSpots.count
     let signpost = e2eSignposter.beginInterval("test", id: e2eSignposter.makeSignpostID(), "\(suite.name, privacy: .public)/\(test.name, privacy: .public)")
     let outcome = await withTimeout(test.timeout, {
       defer { ctx.bodyEndedMs = ctx.elapsedMs }
@@ -227,6 +228,14 @@ final class E2ERunner {
         status = .envBlocked
         reason = "\(evidence.verdict); failure not attributable — \(reason ?? "")"
       }
+    }
+    // A hover that went to another app's window (`WindowInput.coveredSpots`): what it was for can't have happened.
+    if status == .failed || status == .error, !E2EBackground.enabled, WindowInput.coveredSpots.count > coveredBefore {
+      let spots = Array(WindowInput.coveredSpots.dropFirst(coveredBefore))
+      let shown = spots.prefix(3).joined(separator: ", ") + (spots.count > 3 ? " (+\(spots.count - 3))" : "")
+      ctx.log("⚠︎ the real pointer's spot belonged to another app's window: \(shown)")
+      status = .envBlocked
+      reason = "hover went to another app's window (\(shown)); failure not attributable — \(reason ?? "")"
     }
     // Cleanup failures are real failures even when the test body lost foreground focus.
     if case .finished = cleanupOutcome {} else {

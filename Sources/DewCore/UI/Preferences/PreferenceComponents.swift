@@ -298,7 +298,7 @@ public struct PrefCloseButton: View {
     .cmdHover { hovered = $0 }
     .accessibilityLabel("Close")
     .accessibilityIdentifier("preferences.close")
-    .e2eFrame("preferences.close")
+    .uiAnchor("preferences.close")
   }
 }
 

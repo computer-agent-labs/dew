@@ -110,6 +110,7 @@ struct WorkspaceTileView: View {
           .allowsHitTesting(false)
       }
     }
+    // Pointer action: none — the hover look
     .onHover { isHovered = $0 }
     .accessibilityIdentifier("workspaceTile.\(workspace.id.uuidString)")
   }
@@ -158,6 +159,7 @@ struct WorkspaceCreateButtonView: View {
         .padding(12)
     }
     .smoothCornerRadius(10)
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .pulsing(pulse && sidebarShown)
     .accessibilityIdentifier("workspace.create")
@@ -259,6 +261,7 @@ struct WorkspaceTitleView: View {
       }
       .buttonStyle(PillPressButtonStyle(pressed: $pressed))
       .dewPointerStyle(.link)
+      // Pointer action: workspace-menu
       .contextMenu { WorkspaceContextMenuContent(workspace: workspace) }
       .accessibilityIdentifier("workspaceTitle.settings")
       // It toggles the settings, as the ⋯ does: a click on either that cancels a new workspace goes through.
@@ -273,13 +276,14 @@ struct WorkspaceTitleView: View {
           .buttonStyle(.tabIcon)
           .frame(width: Metrics.leftIconWidth)
           .padding(.vertical, Metrics.tabPadding)
+          // Pointer action: none — the hover look
           .onHover { moreHovered = $0 }
           .onDisappear { moreHovered = false }
           // Beside it, not below it over Tidy and Clear.
           .dewToolTip(moreHovered && editing == nil ? [DewToolTip("Workspace settings")] : [], side: .trailing)
           .accessibilityLabel("Workspace settings")
           .background(NewWorkspaceClickCancel.SettingsToggleArea())
-          .e2eFrame("workspaceTitle.more")
+          .uiAnchor("workspaceTitle.more")
           .transition(.opacity.combined(with: .offset(x: 6)))
       }
     }
@@ -288,6 +292,7 @@ struct WorkspaceTitleView: View {
     .frame(height: Metrics.tabPillHeight)
     .background(RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous).fill(fill))
     .dewToolTipLane()
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .animationWrapper(.interactiveSpring(), value: hovering)
     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
@@ -310,7 +315,7 @@ struct WorkspaceTitleView: View {
     // Closed by its attribute (an extension opened from its tiles), it can go without its content hearing onDisappear:
     // it stayed counted as open, and the sidebar's swipes stopped (E2E, 2026-11-10).
     .onChange(of: editing == nil) { _, closed in if closed { app.layout.showingLeftPanelPopover = false } }
-    .e2eFrame("sidebar.workspaceTitle")
+    .uiAnchor("sidebar.workspaceTitle")
     // The column shows another workspace in this view (a switch): the popover closes without its
     // binding being told, so the workspace it was open for is cleared, and a click that closed it doesn't swallow the
     // next workspace's. Unless that click cancelled it (`closedByClickOutside`): its release on this title or ⋯ would
@@ -413,7 +418,7 @@ struct WorkspaceSettingsPopover: View {
                            pressedColor: .primary.opacity(0.05), radius: 10, horizontalPadding: 0, verticalPadding: 0, clipsLabel: false))
     .dewToolTip([DewToolTip("Change icon")])
     .accessibilityIdentifier("workspaceTitle.icon")
-    .e2eFrame("workspaceSettings.icon")
+    .uiAnchor("workspaceSettings.icon")
   }
 
   private var showCancel: Bool { newTitle.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -442,7 +447,7 @@ struct WorkspaceSettingsPopover: View {
     .background(palette.background.highlighted(.low))
     .smoothCornerRadius(10)
     .accessibilityIdentifier("workspaceTitle.rename")
-    .e2eFrame("workspaceSettings.name")
+    .uiAnchor("workspaceSettings.name")
   }
 
   private func mainAction() {
@@ -509,7 +514,7 @@ struct WorkspaceSettingsPopover: View {
       .disabled(workspace.isPrivate)
       .opacity(workspace.isPrivate ? 0.5 : 1)
     }
-    .e2eFrame("workspaceSettings.profile")
+    .uiAnchor("workspaceSettings.profile")
   }
 
   private func toggle(_ title: String, help: String, disabled: Bool = false, isOn: Binding<Bool>) -> some View {
@@ -618,6 +623,7 @@ struct WorkspaceIconEditor: View {
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.accent.opacity(0.1)))
       }
       .buttonStyle(.dewPlain)
+      // Pointer action: workspace-icon-drop
       .onDrop(of: [.image, .fileURL], isTargeted: nil) { providers in
         for p in providers {
           _ = p.loadObject(ofClass: URL.self) { url, _ in
@@ -681,6 +687,7 @@ struct IconCell: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.dewPlain)
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     .e2eFrame("workspaceSettings.iconCell.\(value)")
   }
