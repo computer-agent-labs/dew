@@ -112,7 +112,6 @@ struct WorkspaceTileView: View {
     }
     // Pointer action: none — the hover look
     .onHover { isHovered = $0 }
-    .accessibilityIdentifier("workspaceTile.\(workspace.id.uuidString)")
   }
 }
 
