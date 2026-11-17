@@ -77,11 +77,16 @@ enum EngineWiring {
       unpackedExtensions: options.unpackedExtensions,
       extraSwitches: switches,
       sandboxed: passthrough["no-sandbox-helpers"] == nil)
+    // Data a newer Dew's engine upgraded: an older engine must not open it (EngineDataMarker).
+    NewerEngineGuard.checkBeforeStart(options)
     // Chromium never brings Dew forward on its own: Dew's rules decide.
     DewEngineBootstrap.setAppActivationPolicy(mayActivate: { !AppActivation.suppressed },
                                               activate: { AppActivation.activate(ignoringOtherApps: true) })
     LaunchMarks.mark("engine.optionsMade")
-    if let engine = DewEngineBootstrap.start(options: engineOptions) {
+    let started = DewEngineBootstrap.start(options: engineOptions)
+    // Once Chromium has opened the data (also when the start then failed its self-check): this build's engine.
+    NewerEngineGuard.recordStart(options)
+    if let engine = started {
       LaunchMarks.mark("engine.bootstrapped")
       // Safety net: Chromium must be shut down (CefShutdown) before the process exits, whoever owns quit. The app
       // delegate normally awaits `engine.shutdown()` (terminateLater); this synchronous pass is then a no-op.
