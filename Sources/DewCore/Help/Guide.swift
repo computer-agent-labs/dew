@@ -164,9 +164,10 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
       // The card shows the title on every step: one that's a step's control's name reads as pointing at that control
       // while a later step's box is on another. Any control a step points at, and its name with a
       // word like "the" or "button" more or less ("The Lazy Search field"), or another name it goes by: "Lock" for a
-      // page's lock, a command's title for its row in Settings › Shortcuts.
-      for (i, step) in steps.enumerated() {
-        let anchor = Self.anchor(step.point, front: "00000000-0000-0000-0000-000000000000") ?? step.point
+      // page's lock, a command's title for its row in Settings › Shortcuts. A guide whose every step boxes the same
+      // control may have its name: no box is ever on another ("Find on page" over Find).
+      let anchors = steps.map { Self.anchor($0.point, front: "00000000-0000-0000-0000-000000000000") ?? $0.point }
+      for (i, anchor) in anchors.enumerated() where Set(anchors).count > 1 {
         let names = UIAnchors.names(anchor, commandTitle: commandTitle, workspaceName: workspaceName)
         guard let name = names.first(where: { Self.namesControl(title, $0) }) else { continue }
         problems.append("\(id)'s title is the name of the control step \(i + 1) points at (\(name)): the card shows the title on every step, so name what the guide shows them")
