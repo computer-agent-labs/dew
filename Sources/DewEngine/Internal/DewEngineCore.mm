@@ -1712,8 +1712,9 @@ static void DewRunAfterShownCommit(NSView* view, void (^block)(void)) {
         if (weakView.window == nil && CFAbsoluteTimeGetCurrent() - asked < 0.25) {
           return;
         }
+        void (^run)(void) = block;  // held here: invalidating the observer lets go of this handler and what it holds
         CFRunLoopObserverInvalidate(o);
-        CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, block);
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, run);
         CFRunLoopWakeUp(CFRunLoopGetMain());
       });
   CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
