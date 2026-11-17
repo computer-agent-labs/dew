@@ -181,7 +181,10 @@ public final class PreviewCommandContext: CommandContext {
   }
 
   public func renameTab(_ tabID: UUID, title: String) {
-    if let i = tabs.firstIndex(where: { $0.id == tabID }) { tabs[i].overriddenTitle = title.isEmpty ? nil : title }
+    if let i = tabs.firstIndex(where: { $0.id == tabID }) {
+      tabs[i].overriddenTitle = title.isEmpty ? nil : title
+      tabs[i].pageName = tabs[i].overriddenTitle
+    }
     record("renameTab(\(tabID),\(title))")
   }
   public func setTabLocked(_ tabIDs: [UUID], locked: Bool) {

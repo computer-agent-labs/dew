@@ -1,3 +1,4 @@
+import AppKit
 import DewCore
 import SwiftUI
 
@@ -130,7 +131,10 @@ private struct ShelfCardView: View {
   /// The page row being renamed (its pencil), and the name typed.
   @State private var renamingRow: String?
   @State private var rowDraft = ""
-  @FocusState private var rowFocused: Bool
+  /// Per row, so a field going away isn't read as the next row's focus loss.
+  @FocusState private var focusedRow: String?
+  /// While a row is being edited: a click anywhere but its field keeps the name (clicking empty space takes no focus).
+  @State private var clickMonitor: Any?
 
   private var isUnsorted: Bool { shelfID == ShelfItem.unsortedID }
 
@@ -187,6 +191,8 @@ private struct ShelfCardView: View {
     .animationWrapper(.spring(), value: hoveringCard)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("shelves.card.\(shelfID)")
+    .onChange(of: renamingRow) { _, row in watchClicks(while: row) }
+    .onDisappear { watchClicks(while: nil) }
     .onAppear {
       let rows = ShelvesModalView.scenarioRows
       let here = Set(sections.flatMap { $0.pages.map(\.id) })
@@ -274,11 +280,11 @@ private struct ShelfCardView: View {
           // Empty gives the page its own title back (`BrowserLibrary.renameShelfPage`).
           TextField("The page's own title", text: $rowDraft)
             .textFieldStyle(.plain)
-            .focused($rowFocused)
-            .task { rowFocused = true }
-            .onSubmit { commitRowRename() }
-            .onExitCommand { renamingRow = nil }
-            .onChange(of: rowFocused) { _, focused in if !focused { commitRowRename() } }
+            .focused($focusedRow, equals: page.id)
+            .task { focusedRow = page.id }
+            .onSubmit { commitRowRename(page.id) }
+            .onExitCommand { if renamingRow == page.id { renamingRow = nil } }
+            .onChange(of: focusedRow) { old, new in if old == page.id, new != page.id { commitRowRename(page.id) } }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("shelves.rowName.\(page.id)")
         } else {
@@ -289,6 +295,8 @@ private struct ShelfCardView: View {
         }
         if hovered && renamingRow != page.id {
           Button {
+            // Another row's edit is kept first (its focus loss came after this and read this row).
+            if let editing = renamingRow { commitRowRename(editing) }
             rowDraft = page.title
             renamingRow = page.id
           } label: {
@@ -327,9 +335,25 @@ private struct ShelfCardView: View {
     }
   }
 
-  /// The pencil's name, for every copy of the page; unchanged, nothing (a plain row isn't marked by just looking).
-  private func commitRowRename() {
-    guard let id = renamingRow else { return }
+  /// A click outside the field being edited keeps its name, a beat later so a button's own action (another row's
+  /// pencil, which keeps it too) goes first.
+  private func watchClicks(while row: String?) {
+    if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
+    clickMonitor = nil
+    guard let row else { return }
+    clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+      let hit = event.window?.contentView?.hitTest(event.locationInWindow)
+      if !(hit is NSTextView || hit is NSTextField) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { commitRowRename(row) }
+      }
+      return event
+    }
+  }
+
+  /// The pencil's name for row `id`, for every copy of the page; unchanged, nothing (a plain row isn't marked by just
+  /// looking). Only while `id` is the row being edited: a field's late focus loss doesn't end another row's edit.
+  private func commitRowRename(_ id: String) {
+    guard renamingRow == id else { return }
     renamingRow = nil
     guard let page = env.context.shelfLibrary?.shelfItem(id),
           rowDraft.trimmingCharacters(in: .whitespacesAndNewlines) != page.title else { return }

@@ -85,6 +85,21 @@ final class SessionStoreTests: XCTestCase {
     XCTAssertEqual(early.workspace(withID: home.id)?.tabs.map(\.id), [b.id])
   }
 
+  /// A tab's given name keeps the page it was given for (`v15-tab-title-address`) after a relaunch: Save page still knows
+  /// it's that page's name.
+  func testATabsNameKeepsItsPageAfterARelaunch() async throws {
+    let (store, library, db) = try makeStore()
+    let ws = Fixture.workspace("W", in: library)
+    let tab = Fixture.tab("https://a.com/page", title: "Page", in: ws)
+    library.currentWorkspace = ws
+    tab.overriddenTitle = "My name"
+    tab.overriddenTitleAddress = ShelfItem.addressKey(URL(string: "https://a.com/page")!)
+    await store.waitForWrites()
+    let restored = try XCTUnwrap(try SessionStore.loadLibrary(from: db).workspace(withID: ws.id)?.tabs.first)
+    XCTAssertEqual(restored.overriddenTitle, "My name")
+    XCTAssertEqual(restored.pageName, "My name")
+  }
+
   func testMoveWritesOneRowPlusChildren() async throws {
     let (store, library, _) = try makeStore()
     let ws = Fixture.workspace("W", in: library)

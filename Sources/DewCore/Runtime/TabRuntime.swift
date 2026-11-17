@@ -1583,7 +1583,10 @@ public final class TabRuntime {
     let tabID = tab.id
     // A page on Shelves with a title the person gave it gets it back (`ShelfItem.keepsTitle`), as a tagged page did. Its
     // shelf row keeps it, so a Clear history doesn't take it.
-    if let kept = library.shelvedPages(for: url).first(where: \.keepsTitle), !kept.title.isEmpty { tab.overriddenTitle = kept.title }
+    if let kept = library.shelvedPages(for: url).first(where: \.keepsTitle), !kept.title.isEmpty {
+      tab.overriddenTitle = kept.title
+      tab.overriddenTitleAddress = ShelfItem.addressKey(url)
+    }
     Task { @MainActor [weak self] in
       guard let result = try? await history.recordVisit(request) else { return }
       self?.onVisitRecorded?(result, tabID)

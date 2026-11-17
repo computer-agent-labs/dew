@@ -263,6 +263,10 @@ public struct AppDatabase: Sendable {
     m.registerMigration("v14-bookmark-keeps-title", foreignKeyChecks: .immediate) { db in
       try db.alter(table: "bookmark") { t in t.add(column: "keepsTitle", .boolean).notNull().defaults(to: false) }
     }
+    // The page a tab's given name belongs to (`BrowserTab.overriddenTitleAddress`): Save page keeps the name for it only.
+    m.registerMigration("v15-tab-title-address", foreignKeyChecks: .immediate) { db in
+      try db.alter(table: "tab") { t in t.add(column: "overriddenTitleAddress", .text) }
+    }
     return m
   }
 

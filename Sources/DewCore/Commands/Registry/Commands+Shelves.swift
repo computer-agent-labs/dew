@@ -50,9 +50,10 @@ extension Commands {
     return page(tab, url)
   }
 
-  /// A page to save: its title, or the name it was given in the sidebar with its own title beside it.
+  /// A page to save: its title, or the name it was given in the sidebar with its own title beside it. Only a name given to
+  /// this page (`TabSummary.pageName`): one left on the tab from a page before is no name of this one's.
   static func page(_ tab: TabSummary, _ url: URL) -> ShelfPickerRequest.Page {
-    guard let name = tab.overriddenTitle, !name.isEmpty, name != tab.title else { return ShelfPickerRequest.Page(url: url, title: tab.title) }
+    guard let name = tab.pageName, !name.isEmpty, name != tab.title else { return ShelfPickerRequest.Page(url: url, title: tab.title) }
     return ShelfPickerRequest.Page(url: url, title: name, ownTitle: tab.title)
   }
 

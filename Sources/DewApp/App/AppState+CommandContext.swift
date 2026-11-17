@@ -717,8 +717,9 @@ extension AppState: CommandContext {
     let after = library.shelvedPages(for: url).first(where: \.keepsTitle)?.title
     guard let before, before != after else { return }
     let key = ShelfItem.addressKey(url)
-    for tab in library.allTabsIncludingArchived where tab.overriddenTitle == before && tab.url.map(ShelfItem.addressKey) == key {
+    for tab in library.allTabsIncludingArchived where tab.overriddenTitle == before && tab.overriddenTitleAddress == key {
       tab.overriddenTitle = after
+      if after == nil { tab.overriddenTitleAddress = nil }
     }
   }
   func startHidePick(_ tabID: UUID) {
@@ -1010,6 +1011,7 @@ extension AppState: CommandContext {
                       isPoppedOut: tab.liveState.miniWindowID != nil,
                       historyEntryID: entry,
                       isPrivate: runtime.isPrivate(tab), privateWorkspaceID: tab.privateWorkspaceID)
+    snapshot.pageName = tab.pageName
     snapshot.isCapturingCamera = runtime.browser(for: tab)?.state.isCapturingCamera ?? false
     snapshot.isCapturingMicrophone = runtime.browser(for: tab)?.state.isCapturingMicrophone ?? false
     return snapshot

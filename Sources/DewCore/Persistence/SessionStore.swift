@@ -403,14 +403,16 @@ public final class SessionStore {
                        url: tab.url?.absoluteString, title: tab.title, overriddenTitle: tab.overriddenTitle, faviconURL: nil,
                        displayInSideView: tab.displayInSideView, locked: false, lockedURL: nil,
                        collapseChildren: tab.collapseChildren, lastAccessed: nil,
-                       createdAt: undated, dewAgentReport: nil, folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString)
+                       createdAt: undated, dewAgentReport: nil, folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString,
+                       overriddenTitleAddress: tab.overriddenTitleAddress)
     }
     return TabRecord(id: tab.id.uuidString, workspaceId: ws.id.uuidString, sortKey: tab.sortKey, parentId: tab.parent?.id.uuidString,
                      url: tab.url?.absoluteString, title: tab.title, overriddenTitle: tab.overriddenTitle,
                      faviconURL: tab.faviconURL?.absoluteString, displayInSideView: tab.displayInSideView,
                      locked: tab.locked, lockedURL: tab.lockedURL?.absoluteString, collapseChildren: tab.collapseChildren,
                      lastAccessed: tab.lastAccessed, createdAt: tab.createdAt, dewAgentReport: tab.liveState.savedReportJSON,
-                     folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString)
+                     folderId: tab.folderID?.uuidString, dividerId: tab.dividerID?.uuidString,
+                     overriddenTitleAddress: tab.overriddenTitleAddress)
   }
 
   /// A site's row (nil for one with no usable host, `SiteRecord.key(for:)`).
@@ -562,6 +564,7 @@ public final class SessionStore {
           guard let tid = UUID(uuidString: tr.id) else { continue }
           let tab = BrowserTab(id: tid, url: tr.url.flatMap(URL.init(string:)), title: tr.title, createdAt: tr.createdAt)
           tab.overriddenTitle = tr.overriddenTitle
+          tab.overriddenTitleAddress = tr.overriddenTitleAddress
           tab.faviconURL = tr.faviconURL.flatMap(URL.init(string:))
           tab.displayInSideView = tr.displayInSideView
           tab.locked = tr.locked

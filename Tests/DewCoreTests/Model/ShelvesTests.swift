@@ -567,6 +567,52 @@ final class ShelvesTests: XCTestCase {
     }
   }
 
+  /// Only the renamed page: a name left on the tab from the page before, by a visit to a page
+  /// with a kept name or by a rename there, isn't this page's name; `b` saves it under its own title, unmarked.
+  func testSavePageLeavesANameLeftOnTheTabFromAnotherPage() throws {
+    let context = PreviewCommandContext.sample()
+    let library = BrowserLibrary()
+    context.shelfLibrary = library
+    let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())
+    let id = try XCTUnwrap(context.primaryTabID)
+    let i = try XCTUnwrap(context.tabs.firstIndex { $0.id == id })
+    let tab = context.tabs[i]
+    let page = try XCTUnwrap(tab.url)
+    context.tabs[i].overriddenTitle = "Foo"   // shown on, but given to the page before
+    context.tabs[i].pageName = nil
+
+    env.run(.savePage, keyboardShortcut: true)
+    XCTAssertEqual(library.shelvedPages(for: page).map(\.title), [tab.title], "saved under the page's own title")
+    XCTAssertEqual(library.shelvedPages(for: page).map(\.keepsTitle), [false])
+
+    env.run(.savePage, keyboardShortcut: true)
+    XCTAssertEqual(library.shelvedPages(for: page).map(\.title), [tab.title], "b again renames nothing")
+    XCTAssertEqual(env.modals.modal, .shelfPicker(ShelfPickerRequest(url: page, title: tab.title)))
+  }
+
+  /// A tab's name is the page's it was given on (a sidebar rename, a visit's kept name): browsing on keeps showing it, but
+  /// it's no longer the page's name; back on that page it is again.
+  func testATabsNameBelongsToThePageItWasGivenOn() {
+    let library = BrowserLibrary()
+    let ws = Fixture.workspace("Home", in: library)
+    let actions = BrowserActions(library: library, preferences: Preferences(defaults: UserDefaults(suiteName: "shelves-\(UUID())")!),
+                                 effects: RecordingEffects())
+    let tab = Fixture.tab("https://a.example/one", title: "One", in: ws)
+    actions.renameTab(tab, as: "  My name ")
+    XCTAssertEqual(tab.pageName, "My name")
+
+    tab.url = URL(string: "https://a.example/two")
+    XCTAssertEqual(tab.overriddenTitle, "My name", "the tab still shows it")
+    XCTAssertNil(tab.pageName, "but it's not the second page's name")
+
+    tab.url = URL(string: "https://A.example/one/")
+    XCTAssertEqual(tab.pageName, "My name", "the same page again, as Shelves matches addresses")
+
+    actions.renameTab(tab, as: "")
+    XCTAssertNil(tab.overriddenTitle)
+    XCTAssertNil(tab.overriddenTitleAddress)
+  }
+
   func testOnlyWebPagesCanBeSaved() {
     XCTAssertTrue(ShelfItem.canSave(url("https://a.com/x")))
     XCTAssertTrue(ShelfItem.canSave(url("http://a.com")))

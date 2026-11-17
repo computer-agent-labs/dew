@@ -364,6 +364,7 @@ final class TagShelvesTests: XCTestCase {
     try await Task.sleep(for: .milliseconds(200))
     XCTAssertEqual(renamed.overriddenTitle, "My name for it")
     XCTAssertNil(plain.overriddenTitle, "a plain saved row follows the page's own title")
+    XCTAssertEqual(renamed.pageName, "My name for it", "the visit's name is that page's (Save page keeps it)")
   }
 
   func testReadsTheTagsAndTaggedPagesFromHistory() throws {

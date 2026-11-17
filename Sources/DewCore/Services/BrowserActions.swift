@@ -804,6 +804,7 @@ public final class BrowserActions {
   public func renameTab(_ tab: BrowserTab, as newTitle: String) {
     let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
     tab.overriddenTitle = trimmed.isEmpty ? nil : trimmed
+    tab.overriddenTitleAddress = trimmed.isEmpty ? nil : tab.url.map(ShelfItem.addressKey)
   }
 
   public func toggleCollapse(_ tab: BrowserTab) {

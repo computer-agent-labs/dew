@@ -27,6 +27,15 @@ public final class BrowserTab: Identifiable, Hashable, CustomStringConvertible {
   }
   public var title: String? { didSet { if oldValue != title { touch() } } }
   public var overriddenTitle: String? { didSet { if oldValue != overriddenTitle { touch() } } }
+  /// The page `overriddenTitle` was given for (`ShelfItem.addressKey`): set by a rename in the sidebar and by a visit that
+  /// put a name kept on Shelves back. The name stays on the tab as it browses on, but it's that page's name only.
+  public var overriddenTitleAddress: String? { didSet { if oldValue != overriddenTitleAddress { touch() } } }
+  /// The name given to the page showing now (`overriddenTitleAddress`), which Save page keeps on Shelves; nil for a name
+  /// left over from a page before it.
+  public var pageName: String? {
+    guard let overriddenTitle, !overriddenTitle.isEmpty, let url, overriddenTitleAddress == ShelfItem.addressKey(url) else { return nil }
+    return overriddenTitle
+  }
   public var faviconURL: URL? { didSet { if oldValue != faviconURL { touch() } } }
   public var displayInSideView: Bool = false { didSet { if oldValue != displayInSideView { touch() } } }
   public var locked: Bool = false { didSet { if oldValue != locked { touch() } } }

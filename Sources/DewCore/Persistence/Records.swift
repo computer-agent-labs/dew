@@ -86,6 +86,8 @@ public struct TabRecord: Codable, Sendable, Equatable, FetchableRecord, Persista
   /// The folder and divider the page is in (`BrowserTab.membership`).
   public var folderId: String? = nil
   public var dividerId: String? = nil
+  /// `BrowserTab.overriddenTitleAddress`.
+  public var overriddenTitleAddress: String? = nil
 }
 
 /// A profile (`BrowserProfile`), Personal's included, in order (`sortKey`).
