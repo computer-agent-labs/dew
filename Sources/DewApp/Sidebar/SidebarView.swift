@@ -471,6 +471,9 @@ struct WorkspaceTileButton: View {
     .buttonStyle(BouncyButtonStyle.workspace)
     // Only an icon on the tile: VoiceOver reads the workspace's name.
     .accessibilityLabel(workspace.displayTitle)
+    // On the button, the element a client outside the app finds and clicks: inside its label (the tile's drawing, also
+    // the ⌘ switcher's and the drag preview's) a Button's one element took it, if at all, and the switcher's copy too.
+    .accessibilityIdentifier("workspaceTile.\(workspace.id.uuidString)")
     // The pointing hand on every tile: a click on the current one still acts (closes the right panel without a side
     // page, clears the badge).
     .dewPointerStyle(.link)

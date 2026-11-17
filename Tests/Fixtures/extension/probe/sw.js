@@ -152,6 +152,18 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     sendResponse({tabId: sender.tab && sender.tab.id, windowId: sender.tab && sender.tab.windowId});
     return false;
   }
+  if (msg.type === 'busy') {
+    // quit-stress: the worker is running when the app quits: a storage write every 20 ms for |ms| (at most 120 s) and a
+    // fetch to the fixture server's /hang, which never answers.
+    const until = Date.now() + Math.min(Number(msg.ms) || 60000, 120000);
+    (function tick() {
+      chrome.storage.local.set({busyTick: Date.now()});
+      if (Date.now() < until) setTimeout(tick, 20);
+    })();
+    if (fixtureOrigin) fetch(fixtureOrigin + '/hang').catch(function () {});
+    sendResponse({busy: true, workerStarted: workerStarted, fetching: !!fixtureOrigin});
+    return false;
+  }
   if (msg.type === 'discard-tab') {
     // chrome.tabs.discard on the asking page's own tab: Dew alone frees pages (patch 0009), so Chrome refuses.
     const tabId = sender.tab && sender.tab.id;

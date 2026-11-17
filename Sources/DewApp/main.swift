@@ -48,6 +48,8 @@ final class DewApplication: DewEngineApplication {
 
   // Pointer action: new-workspace-click-outside
   override func sendEvent(_ event: NSEvent) {
+    // The message pump's bound (DewPumpBound.h): the paths below that return before `super.sendEvent` count too.
+    Self.notePumpActivity(for: event)
     guard Self.personOrAgentInput.contains(event.type) else { return dispatchEvent(event) }
     // Whose it is decides what it may press (`AgentInput`): an agent's when a command is sending it now, or sent or
     // posted it earlier (`WindowInput.isAgents`: a key Chromium hands back); the person's otherwise, even while a command
@@ -120,6 +122,7 @@ let app = DewApplication.shared
 
 MainActor.assumeIsolated {
   E2EBackground.install()  // background test runs: keep every window on the test desktop (before any window exists)
+  LaunchMarks.mark("main.start")
   let profile = launchOptions.resolvedUserDataDirectory
   try? FileManager.default.createDirectory(at: profile, withIntermediateDirectories: true)
   // One Dew per profile (`ProfileLock`), before anything else touches it. A second copy (`open -n`, another copy of the
@@ -139,13 +142,16 @@ MainActor.assumeIsolated {
     }
   }
   // Recorded before the engine starts: a crash while it starts is this run's too (AppDelegate.lookForPreviousRunCrashes).
+  LaunchMarks.mark("main.lockTaken")
   if !launchOptions.engineHarness { AppDelegate.recordRun(options: launchOptions) }
+  LaunchMarks.mark("main.runRecorded")
   // Whose data this launch opens (each account has its own): before the engine, whose
   // profile is in that folder.
   var accountData: AccountData?
   if !launchOptions.engineHarness {
     do { accountData = try AccountDataWiring.open(options: &launchOptions) } catch { AccountDataWiring.failed(error) }
   }
+  LaunchMarks.mark("main.accountDataOpened")
   // A launch the intro will play in (as `SignInIntro.start` decides it): its glass starts compiling now, while the engine
   // loads (`GlassIntro.compileEarly`). Signed out (as a first launch is), the sign-in card's look plays.
   let arguments = CommandLine.arguments
@@ -157,7 +163,12 @@ MainActor.assumeIsolated {
        setupCompleted: OnboardingStateStore(userDataDirectory: launchOptions.dataDirectory).load().completed) {
     GlassIntro.compileEarly(.signIn)
   }
+  // While the engine starts (its framework's load and CefInitialize, on this thread): the database's open, the library's
+  // rows, the fonts and the default browser's lookup, on another thread (`LaunchPrefetch`; not with DEW_LAUNCH_SERIAL=1).
+  if !launchOptions.engineHarness { LaunchPrefetch.start(dataDirectory: launchOptions.dataDirectory) }
+  LaunchMarks.mark("engine.makeStart")
   let engine = EngineWiring.makeEngine(launchOptions)
+  LaunchMarks.mark("engine.made")
   if launchOptions.engineHarness {
     EngineHarness.run(engine: engine, options: launchOptions)
   } else {
