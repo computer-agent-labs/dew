@@ -749,7 +749,8 @@ extension CommandTrackSuites {
       // kept. The twin settles a reused New Page in the bar's first commit only when its refresh is due next turn
       // (`AppState.twinFreshNewPageBehind`, 504a3aa45): it must wait here too. The reuse step above covers
       // ⌘T after the quiet interval. The first-commit check isn't made here: this bar's first commit has j's page under
-      // it on purpose (the twin's record says the page is behind), so only its record is logged.
+      // it on purpose (the twin's record says the page is behind), so only its record is logged, whichever case of
+      // `CommandBarFirstCommit` it is (the strict check of the steps above isn't applied).
       //
       // Conclusive only when the bar is seen open (and the page shown read) under 95 ms after `asked`, which is taken
       // before j's switch: ⌘T's request then came under 0.1 s after j's (the 100 ms path, whatever ⌘T's handler did), and
@@ -831,6 +832,7 @@ extension CommandTrackSuites {
             await ctx.sleep(0.3)
             continue
           }
+          let session = system.env.modals.modalID  // this opening's, before any key reaches its bar
           if app.mainPaneTab !== kept { problems.append("\(attempt): ⌘T didn't go to the kept New Page (\(facts))") }
           if atKey == nil {
             tries.append("\(attempt): ⌘T's key-down not seen")
@@ -855,8 +857,14 @@ extension CommandTrackSuites {
           if !c.e2eIsCommandBarOpen || c.e2eCommandBarText != typed || app.displayedPrimaryTab !== kept || own.primaryTab !== kept {
             problems.append("\(attempt): after the refresh, bar open \(c.e2eIsCommandBarOpen) with \"\(c.e2eCommandBarText)\", New Page shown \(app.displayedPrimaryTab === kept)")
           }
-          if case .recorded(problem: let problem?) = await Self.awaitCommandBarFirstCommit(session: system.env.modals.modalID, ctx: ctx) {
-            ctx.log("rapid reuse \(attempt), first commit (not judged here): \(problem)")
+          // Logged, never judged (see above): whatever the record says, including `.unattributable` (keys typed before
+          // the commit) and `.pending`, which the strict steps above count as problems.
+          switch await Self.awaitCommandBarFirstCommit(session: session, ctx: ctx) {
+          case .unavailable(let why): ctx.log("rapid reuse \(attempt), first commit not recorded: \(why)")
+          case .pending: ctx.log("rapid reuse \(attempt), no first commit recorded for the opening within 1 s (not judged here)")
+          case .recorded(problem: .none): ctx.log("rapid reuse \(attempt), first commit (not judged here): whole, with the New Page")
+          case .recorded(problem: let problem?): ctx.log("rapid reuse \(attempt), first commit (not judged here): \(problem)")
+          case .unattributable(let why): ctx.log("rapid reuse \(attempt), first commit (not judged here), keys typed before it: \(why)")
           }
           await E2EInput.press(.escape, in: w)
           try await ctx.waitUntil("Esc closes the command bar", timeout: 3) { !c.e2eIsCommandBarOpen }
