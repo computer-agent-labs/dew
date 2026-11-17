@@ -184,6 +184,8 @@ private struct AppletTile: View {
     .dewToolTip(tab.titleForTabRow)
     // Only a favicon on the tile: VoiceOver reads the page's name.
     .accessibilityLabel(tab.titleForTabRow)
+    // A page's place in the sidebar, by its id as its row's is (`tabRow.<id>`), for clients outside the app.
+    .accessibilityIdentifier("appletTile.\(tab.id.uuidString)")
     // Pointer action: applet-menu
     .contextMenu {
       // Not from a private workspace (`BrowserActions.editsApplets(in:)`).

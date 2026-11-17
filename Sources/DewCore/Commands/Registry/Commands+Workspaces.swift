@@ -15,11 +15,20 @@ extension Commands {
         inv.context.startEditingWorkspace(id, attribute: .title)
       },
 
-      // Q: Quick with a New Page and the command bar; Esc goes back to where Q was pressed.
+      // Q opens Quick, the one shared workspace for pages that don't have a home yet, with a New Page and the command
+      // bar; picking Quick by hand runs it too. Esc stays in Quick on its last page, or closes an emptied Quick back
+      // where the window was (`BrowserActions.discardNewPage`).
       CommandDefinition(.goToQuick, row: { _ in
         CommandRow(title: "Quick", subtitle: "pages that don't have a home yet", icon: .symbol("bolt.fill"),
                    category: .workspaces, keywords: "quick inbox scratchpad new page search", priority: .medium)
       }) { inv in
+        // Already up over Quick's New Page (Quick picked again from its tile): it stays, with what's typed in it (a
+        // present would make a new one, `ModalCenter.present`).
+        // Only the plain one Q presents: not ⌥⌘N's floating one, a Side one, one prefilled or filtered, one editing a
+        // page's address, or one in a mini-window.
+        if case .lazySearch(let request) = inv.env.modals.modal, request == LazySearchRequest(),
+           !inv.env.modals.showingInMiniWindow, inv.context.currentWorkspace?.isQuick == true,
+           let shown = inv.context.primaryTabID, inv.context.tab(shown)?.isFreshNewPage == true { return }
         guard inv.context.openQuick() != nil else { return }
         inv.env.presentLazySearch()
       },
@@ -142,8 +151,8 @@ extension Commands {
                           icon: .symbol("wand.and.stars"),
                           category: .workspaces, keywords: "tidy organize organise sort group folders dewAgent", priority: .medium)
       }) { inv in
-        guard let workspace = inv.context.currentWorkspace else { return }
-        inv.context.tidyWorkspace(workspace.id)
+        guard let workspace = inv.workspaceID else { return }
+        inv.context.tidyWorkspace(workspace)
       },
     ]
   }
