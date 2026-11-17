@@ -198,7 +198,13 @@ final class ModalCenterTests: XCTestCase {
     env.run(.goToQuick)
     XCTAssertEqual(env.modals.modalID, shown, "not presented again")
     XCTAssertFalse(context.log.contains("openQuick"))
-    // ⌥⌘N's floating search is not Quick's: Quick gets its own.
+    // A Side search is not Quick's: Quick gets its own (its next address opens in Main).
+    env.presentLazySearch(inSide: true)
+    let side = env.modals.modalID
+    env.run(.goToQuick)
+    XCTAssertNotEqual(env.modals.modalID, side)
+    if case .lazySearch(let request) = env.modals.modal { XCTAssertNil(request.modifiers) } else { XCTFail("Lazy Search") }
+    // Nor is ⌥⌘N's floating one.
     env.presentQuickSearch()
     env.run(.goToQuick)
     XCTAssertTrue(context.log.contains("openQuick"))

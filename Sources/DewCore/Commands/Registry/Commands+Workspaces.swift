@@ -24,8 +24,9 @@ extension Commands {
       }) { inv in
         // Already up over Quick's New Page (Quick picked again from its tile): it stays, with what's typed in it (a
         // present would make a new one, `ModalCenter.present`).
-        // Not ⌥⌘N's floating one, one in a mini-window, or one editing a page's address.
-        if case .lazySearch(let request) = inv.env.modals.modal, !request.opensInMiniWindow, request.tabID == nil,
+        // Only the plain one Q presents: not ⌥⌘N's floating one, a Side one, one prefilled or filtered, one editing a
+        // page's address, or one in a mini-window.
+        if case .lazySearch(let request) = inv.env.modals.modal, request == LazySearchRequest(),
            !inv.env.modals.showingInMiniWindow, inv.context.currentWorkspace?.isQuick == true,
            let shown = inv.context.primaryTabID, inv.context.tab(shown)?.isFreshNewPage == true { return }
         guard inv.context.openQuick() != nil else { return }
