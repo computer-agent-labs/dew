@@ -1566,6 +1566,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
   @objc private func listScrolled(_ note: Notification) {
     updatePinnedRow()
     scheduleHoverReconcile()
+    app.dragController.listScrolledUnderDrag()
   }
 
   /// Pins a copy of the New Page row on its part's bottom edge while the row is below it (a long Locked section above
