@@ -4,11 +4,11 @@ The patches in this folder are Dew's Chromium/CEF patches fitted to CEF branch 8
 engine since the move from CEF 156.0.15 (branch 8078, Chromium 156.0.8078.80). Chrome stable was 157 then, and CEF
 never made a 157 branch. The 156 set is in `8078/`.
 
-Same file names as the 156 set, applied the same way (name order, `git apply -p1` from `chromium/src`, CEF's files
-under `cef/`). The set is the 17 patches of the 156 release engine, plus 0022 (pending on 156), 0026 (native
-form signal) and 0027 (main frames at 60 Hz switched live, for High refresh
-rate's "When plugged in"; written for 158). `pending/0006` (system passkeys) is the 156 copy
-unchanged, because it applies cleanly on top. It was not reviewed or compiled beyond that.
+Same file names as the 156 set, applied the same way (name order, `git apply -p1` from `chromium/src`, CEF's files under
+`cef/`). The set is the 17 patches of the 156 release engine, plus 0022 (pending on 156), 0026 (native form signal) and
+0027 (main frames at 60 Hz switched live, for High refresh rate's "When plugged in"; written for 158). `pending/0006`
+(system passkeys) is the 156 copy unchanged, because it applies cleanly on top. It was not reviewed or compiled beyond
+that.
 
 The refit of the first 18 was done as a dry run and compiled in the 158 official dry-run engines (0012 needed one fix
 there, below); 0026's refit came after, on the engine `CEF158-0026` (one hunk, below), and 0027 on `CEF158-0027` (UUID
