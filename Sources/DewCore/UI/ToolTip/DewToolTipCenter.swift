@@ -13,7 +13,7 @@ public final class DewToolTipCenter {
 
   /// Whether a tooltip on `layer` may show in `window` right now (a modal is up, a tile is being dragged, ⌥⌘N's bar
   /// floats over another app). The app module sets it, and calls `dismissAll` when what it reads changes (`retryGated`
-  /// when a change only lets tooltips show again).
+  /// when a change only lets tooltips show again, `dismissShown` when a folder's peek opens).
   public var gate: @MainActor (NSWindow, DewToolTipLayer) -> Bool = { _, _ in true }
 
   /// Whether the pointer at `point` (window coordinates) is on a panel floating over `window`'s controls marked
@@ -46,6 +46,17 @@ public final class DewToolTipCenter {
   /// Takes every waiting or shown tooltip away, until the pointer leaves its control and comes back.
   public func dismissAll() {
     dismiss { _ in true }
+    NotificationCenter.default.post(name: Self.didDismissAll, object: self)
+  }
+
+  /// A folder's peek opened over where the window's tooltips go: the shown tooltips go (as with `dismissAll`), but one
+  /// still waiting keeps waiting. The gate holds it while the peek is up, and it shows as the peek closes
+  /// (`retryGated`) if the pointer is still on its control. The app sees the peek open a turn late
+  /// (`ToolTipGate.track`), so a wait can have begun after the peek opened: the pointer went straight to a top bar
+  /// button or onto the row's ✓. Taking that one away too left the control with no tooltip until the pointer left it
+  /// and came back.
+  public func dismissShown() {
+    dismiss { $0.presented }
     NotificationCenter.default.post(name: Self.didDismissAll, object: self)
   }
 
