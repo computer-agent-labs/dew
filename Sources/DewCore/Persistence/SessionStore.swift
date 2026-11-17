@@ -138,6 +138,18 @@ public final class SessionStore {
     await lastWrite?.value
   }
 
+  /// Whether every bookmark row `ids` names is in the database (read off the main actor): a save that went through
+  /// (`TagShelves.settle`).
+  public func hasBookmarkRows(_ ids: [String]) async -> Bool {
+    guard !ids.isEmpty else { return true }
+    let database = self.database
+    let stored = try? await Task.detached {
+      try database.writer.read { db in Set(try String.fetchAll(db, sql: "SELECT id FROM \(BookmarkRecord.databaseTableName)")) }
+    }.value
+    guard let stored else { return false }
+    return ids.allSatisfy(stored.contains)
+  }
+
   /// Writes everything now on the calling thread (app termination).
   /// Batches still queued on the writer are re-applied first, in order (idempotent upserts/deletes; a write already
   /// running finishes before ours — GRDB serializes writes), and the fence makes the writer skip them afterwards.
@@ -334,7 +346,8 @@ public final class SessionStore {
 
   static func record(for item: ShelfItem) -> BookmarkRecord {
     BookmarkRecord(id: item.id, parentId: item.parentID, sortKey: item.sortKey, kind: item.kind.rawValue, title: item.title,
-                   url: item.url?.absoluteString, icon: item.icon, addedAt: item.addedAt, source: item.source, sourceId: item.sourceID)
+                   url: item.url?.absoluteString, icon: item.icon, addedAt: item.addedAt, source: item.source, sourceId: item.sourceID,
+                   keepsTitle: item.keepsTitle)
   }
 
   static func shelfItem(from r: BookmarkRecord) -> ShelfItem? {
@@ -342,7 +355,7 @@ public final class SessionStore {
     let url = r.url.flatMap(URL.init(string:))
     if kind == .page, url == nil { return nil }
     return ShelfItem(id: r.id, parentID: r.parentId, sortKey: r.sortKey, kind: kind, title: r.title, url: kind == .page ? url : nil,
-                     icon: r.icon, addedAt: r.addedAt, source: r.source, sourceID: r.sourceId)
+                     icon: r.icon, addedAt: r.addedAt, source: r.source, sourceID: r.sourceId, keepsTitle: r.keepsTitle)
   }
 
   private static func json(_ value: LiveValue) -> String {

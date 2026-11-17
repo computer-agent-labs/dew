@@ -245,7 +245,7 @@ enum UIScenarios {
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
       wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewend, wsoverviewlong, wsoverviewlongkeys,
-      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported
+      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -862,7 +862,7 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(900))
       case .listmodal:
         app.commandSystem?.env.modals.present(.changePreferredColorScheme)
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead:
         // Shelves: empty; filled, Unsorted's pages at all three ages; the picker on a saved page;
         // Open on a shelf of 64 pages asking first.
         guard let env = app.commandSystem?.env else { return }
@@ -873,6 +873,9 @@ enum UIScenarios {
         }
         if self == .shelvesimported {
           DemoContent.seedImportedShelves(app: app)
+        } else if self == .tagshelves {
+          // Tags become shelves: a person's tags and an older import's "chrome" tag, moved.
+          DemoContent.seedTagShelves(app: app)
         } else if self != .shelvesempty {
           DemoContent.seedShelves(app: app)
         }
@@ -880,6 +883,9 @@ enum UIScenarios {
         case .shelvesstarlead:
           // `*` typed: the Bookmarks row first, with the tab key.
           env.modals.present(.lazySearch(LazySearchRequest(text: "*")))
+        case .shelveshashlead:
+          // `#`, where tags were: the same Bookmarks row.
+          env.modals.present(.lazySearch(LazySearchRequest(text: "#")))
         case .shelvesstarlist:
           // ★ Bookmarks (Tab on `*`): the shelves, then their pages under their path.
           env.modals.present(.lazySearch(LazySearchRequest(filter: .bookmarks(scopeID: nil, path: nil))))
@@ -896,6 +902,16 @@ enum UIScenarios {
           let title = tab.overriddenTitle ?? tab.title ?? ""
           app.library.saveToUnsorted(url: url, title: title)
           env.modals.present(.shelfPicker(ShelfPickerRequest(url: url, title: title)))
+        case .shelfpickeralso:
+          // A page on Recipes and Baking, the picker up, ⌥ held: "Also here" on the highlighted Unsorted, "Here" on both.
+          guard let tab = ws?.primaryTab, let url = tab.url else { return }
+          let title = tab.overriddenTitle ?? tab.title ?? ""
+          for path in ["Recipes", "Recipes › Baking"] {
+            if let place = app.library.shelfPlaces.first(where: { $0.path == path }) { app.library.alsoPlacePage(url: url, title: title, in: place.id) }
+          }
+          env.modals.present(.shelfPicker(ShelfPickerRequest(url: url, title: title)))
+          try? await Task.sleep(for: .milliseconds(500))
+          DemoContent.postOption(true, in: app)
         case .shelfopenedfolder:
           // Open on Recipes: its pages as a folder at the end of this workspace's Main (Baking and Bread as dividers),
           // its first page shown.
@@ -1648,7 +1664,8 @@ enum UIScenarios {
         app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead:
+        if self == .shelfpickeralso { DemoContent.postOption(false, in: app) }
         while app.modals.current != nil { app.modals.dismiss() }
         if self == .shelfopenedfolder, let ws = app.currentWorkspace, let folder = ws.folders.first(where: { $0.name == "Recipes" }) {
           for page in FolderLayout.pages(in: folder) { ws.removeFromTabs(page) }
@@ -1860,6 +1877,36 @@ enum DemoContent {
 
   private static func folder(_ title: String, in parent: String, library: BrowserLibrary, at date: Date) -> ShelfItem {
     library.addShelfFolder(title: title, in: parent, at: date)!
+  }
+
+  /// Shelves made from tags (`TagShelves`): Reading (teal) and Work (red) with a page on both, Recipes (green), and an
+  /// older import's "chrome" tag whose loose bookmark lands on a Chrome shelf.
+  static func seedTagShelves(app: AppState) {
+    let now = Date()
+    let day: TimeInterval = 86_400
+    let reading = TagShelves.Tag(id: UUID().uuidString, name: "Reading", color: "teal", sortKey: 0)
+    let work = TagShelves.Tag(id: UUID().uuidString, name: "Work", color: "red", sortKey: 1)
+    let recipes = TagShelves.Tag(id: UUID().uuidString, name: "Recipes", color: "green", sortKey: 2)
+    let chrome = TagShelves.Tag(id: UUID().uuidString, name: "chrome", color: "orange", sortKey: 3)
+    let pages: [TagShelves.Page] = [
+      .init(url: "https://www.swift.org/documentation/", title: "Swift.org – Documentation", lastVisit: now - 2 * day, tagIDs: [work.id, reading.id]),
+      .init(url: "https://www.quantamagazine.org/", title: "Quanta Magazine", lastVisit: now - 9 * day, tagIDs: [reading.id]),
+      .init(url: "https://www.theatlantic.com/technology/", title: "The Atlantic – Technology", lastVisit: now - 40 * day, tagIDs: [reading.id]),
+      .init(url: "https://linear.app/team/issues", title: "Linear – Issues", lastVisit: now - day, tagIDs: [work.id, chrome.id]),
+      .init(url: "https://www.figma.com/files", title: "Figma", lastVisit: now - 3 * day, tagIDs: [work.id]),
+      .init(url: "https://www.seriouseats.com/", title: "Serious Eats", lastVisit: now - 60 * day, tagIDs: [recipes.id, chrome.id]),
+      .init(url: "https://www.kingarthurbaking.com/recipes", title: "King Arthur Baking recipes", lastVisit: now - 20 * day, tagIDs: [recipes.id]),
+      .init(url: "https://news.ycombinator.com/", title: "Hacker News", lastVisit: now - 5 * day, tagIDs: [chrome.id]),
+    ]
+    app.library.shelveTags(TagShelves.Source(tags: [reading, work, recipes, chrome], pages: pages), now: now)
+  }
+
+  /// ⌥ pressed or let go, as the key would (a list watching ⌥ hears it: `ModalSearchList`).
+  static func postOption(_ down: Bool, in app: AppState) {
+    guard let event = NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: down ? .option : [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                       windowNumber: NSApp.keyWindow?.windowNumber ?? 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                       isARepeat: false, keyCode: 58) else { return }
+    NSApp.postEvent(event, atStart: false)
   }
 
   static func clearShelves(app: AppState) {
