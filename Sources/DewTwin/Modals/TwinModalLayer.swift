@@ -576,6 +576,8 @@ enum TwinCommandDialogs {
   static func showsNothing(_ modal: Modal) -> Bool {
     switch modal {
     case .extensionRequestPrompt, .extensionPermissionsPrompt, .extensionPopup: return true
+    // Organize's sheet with its session already gone (today's `if let … { }`, no else).
+    case .organizeQuick: return true
     default: return false
     }
   }
@@ -668,6 +670,9 @@ enum TwinCommandDialogs {
     // `BackendStubModalView`s, as today's: the screen's title and icon, why it isn't here, Got it!.
     case .moveLinkRules(let workspaceID):
       return TwinMoveLinkRulesModal(app: app, env: env, workspaceID: workspaceID)
+    case .organizeQuick:
+      // Organize's sheet: the private side's (`ModalsExtras.organizeQuick`).
+      return AppExtras.modals?.organizeQuick(app: app, env: env)
     case .askForName:
       return askForName(env: env, app: app)
     case .workspaceOverview:
