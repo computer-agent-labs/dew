@@ -725,6 +725,8 @@ extension AppState: CommandContext {
         }
       }, cleanup: nil)
       effects.present(toast: ActionToast(title: toastTitle, subtitle: title.flatMap { $0.isEmpty ? nil : $0 }, icon: "clock", showsUndo: true))
+      // A site whose last pages these were: what suggestions saw of it goes too, as with Clear history (c1).
+      await services.suggestions.pagesLeftHistory(urls, history: history)
       await reloadHistoryIndexAfterHistoryAnimates()
     }
   }

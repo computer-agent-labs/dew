@@ -135,6 +135,61 @@ final class SuggestionsTests: XCTestCase {
     XCTAssertNil(s.offer(at: .commandBar), "still one a day")
   }
 
+  /// History's Remove (c1): a site's last pages leaving history take what Dew saw of it and every id naming it; one of
+  /// several pages leaving keeps it; a subdomain is a site of its own, so docs.google.com going leaves google.com alone.
+  func testRemovingASitesLastPagesFromHistoryForgetsIt() async throws {
+    let history = HistoryStore(database: try AppDatabase.inMemory())
+    let pages = ["https://www.example.com/a", "https://example.com/b", "https://docs.google.com/d", "https://google.com/x",
+                 "https://linear.app/i/1"].map { URL(string: $0)! }
+    for url in pages { _ = try await history.recordVisit(.init(url: url, title: "t")) }
+    let ws = UUID().uuidString
+    var memory = SuggestionMemory()
+    for signal in [SuggestionSignal("zoomed", "example.com"), SuggestionSignal("zoomed", "docs.google.com"),
+                   SuggestionSignal("zoomed", "google.com"), SuggestionSignal("link-moved", "linear.app>\(ws)"),
+                   SuggestionSignal("address-checked")] {
+      memory.log.record(signal, at: clock)
+    }
+    memory.done = ["a", "site-zoom|example.com|125", "site-zoom|google.com|110", "link-rule|linear.app|\(ws)"]
+    memory.toasted = ["site-zoom|docs.google.com|125", "site-zoom|google.com|110"]
+    memory.neverKinds = ["site-zoom"]
+    memory.shownDay = SuggestionLog.day(clock)
+    memory.shownID = "link-rule|linear.app|\(ws)"
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("suggestions-\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    try JSONEncoder().encode(memory).write(to: file)
+    let (s, _) = center(file: file)
+    func remove(_ i: Int) async throws {
+      _ = try await history.remove(urls: [pages[i]])
+      await s.pagesLeftHistory([pages[i]], history: history)
+    }
+    let zoomed = { s.memory.log.signals(of: "zoomed").map(\.subject) }
+
+    // One of example.com's two pages (www. or not, one site): its counts and ids stay.
+    try await remove(1)
+    XCTAssertEqual(zoomed(), ["docs.google.com", "example.com", "google.com"])
+    XCTAssertTrue(s.memory.done.contains("site-zoom|example.com|125"))
+    // Its last page: they go.
+    try await remove(0)
+    XCTAssertEqual(zoomed(), ["docs.google.com", "google.com"])
+    XCTAssertFalse(s.memory.done.contains("site-zoom|example.com|125"))
+    // A subdomain's last page: its own go, its parent's stay.
+    try await remove(2)
+    XCTAssertEqual(zoomed(), ["google.com"])
+    XCTAssertEqual(s.memory.toasted, ["site-zoom|google.com|110"])
+    XCTAssertTrue(s.memory.done.contains("site-zoom|google.com|110"))
+    // A link rule's site: its moves, its dismissed id, and the day's one by name (one a day still holds).
+    XCTAssertEqual(s.memory.shownID, "link-rule|linear.app|\(ws)")
+    try await remove(4)
+    XCTAssertTrue(s.memory.log.signals(of: "link-moved").isEmpty)
+    XCTAssertEqual(s.memory.done, ["a", "site-zoom|google.com|110"], "Dew's own dismissed stays")
+    XCTAssertEqual(s.memory.shownID, "cleared")
+    XCTAssertEqual(s.memory.shownDay, SuggestionLog.day(clock))
+    XCTAssertEqual(s.memory.neverKinds, ["site-zoom"], "Never stays")
+    XCTAssertEqual(s.memory.log.days(SuggestionSignal("address-checked"), at: clock), 1, "Dew's own signals stay")
+    // Saved: a launch reads the same.
+    XCTAssertEqual(Suggestions(file: file).memory, s.memory)
+  }
+
   func testTheCommandBarsQuietRow() throws {
     let context = PreviewCommandContext.sample()
     let env = CommandEnvironment(context: context, settingsPersistence: InMemorySettingsPersistence())

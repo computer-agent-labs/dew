@@ -21,6 +21,14 @@ public struct SuggestionSignal: Hashable, Sendable, Codable {
   }
 
   var key: String { subject.isEmpty ? kind : "\(kind)|\(subject)" }
+
+  /// The one place a page's address becomes the site its signals and suggestion ids name: its exact host without "www."
+  /// (as site settings match, `PagePreference.normalizedHost`), so docs.google.com never turns into google.com. Every recorder goes through it, and so does forgetting a site whose pages left history.
+  public nonisolated static func host(of url: URL?) -> String? { PagePreference.normalizedHost(url?.host()?.lowercased()) }
+
+  /// The site it's about: a site's signal names its exact host first ("docs.google.com", "docs.google.com>…"); nil for
+  /// one about nothing.
+  var site: String? { subject.split(separator: ">", maxSplits: 1).first.map(String.init) }
 }
 
 /// What Dew saw lately, on this Mac: how many times each signal happened each day, for the last `keptDays` days.
@@ -62,6 +70,14 @@ public struct SuggestionLog: Equatable, Sendable, Codable {
   /// The signals of one kind seen lately, whatever their subject.
   public func signals(of kind: String) -> [SuggestionSignal] {
     signals.values.filter { $0.kind == kind }.sorted { $0.subject < $1.subject }
+  }
+
+  /// Every signal about these sites goes (their last pages left history: `Suggestions.forget(sites:)`).
+  mutating func forget(sites: Set<String>) {
+    for (key, signal) in signals where signal.site.map(sites.contains) == true {
+      signals[key] = nil
+      counts[key] = nil
+    }
   }
 
   /// Days older than `keptDays` go, and signals with no day left.
@@ -281,6 +297,32 @@ public final class Suggestions {
 
   /// A suggestion id that names what it's about (a site): `kind|subject…`.
   static func namesASite(_ id: String) -> Bool { id.contains("|") }
+
+  /// The site a suggestion id names: its exact host, second (`link-rule|linear.app|…`, `site-zoom|docs.google.com|125`).
+  static func site(ofID id: String) -> String? {
+    let parts = id.split(separator: "|", omittingEmptySubsequences: false)
+    return parts.count > 1 ? String(parts[1]) : nil
+  }
+
+  /// Pages left history (History's Remove, Lazy Search's): each site among them with no page left in history loses what
+  /// Dew saw of it, as Clear history does for every site (`forget(sites:)`). A site with other pages still in history
+  /// keeps its counts. Undo of the removal doesn't bring them back. Removing pages isn't synced, so other Macs keep theirs.
+  public func pagesLeftHistory(_ urls: [URL], history: HistoryStore) async {
+    let sites = Set(urls.compactMap(SuggestionSignal.host(of:)))
+    guard !sites.isEmpty, let gone = try? await history.sitesWithoutHistory(sites), !gone.isEmpty else { return }
+    forget(sites: gone)
+  }
+
+  /// These sites (exact hosts: a subdomain is a site of its own) are forgotten: their signals and every id naming them
+  /// (dismissed, taken, toasted; the day's one becomes "cleared", so one a day still holds). Never choices stay.
+  public func forget(sites: Set<String>) {
+    let names = { (id: String) in Self.site(ofID: id).map(sites.contains) == true }
+    memory.log.forget(sites: sites)
+    memory.done = memory.done.filter { !names($0) }
+    memory.toasted = memory.toasted.filter { !names($0) }
+    if let id = memory.shownID, names(id) { memory.shownID = "cleared" }
+    save()
+  }
 
   private func save() {
     guard let file, let data = try? JSONEncoder().encode(memory) else { return }
