@@ -223,7 +223,7 @@ final class MaxGlassWholePRTests: XCTestCase {
     let window = makeWindow(opaque: true)
     let host = NSHostingView(rootView: Color.clear.frame(width: 120, height: 40)
       .liquidGlass(in: Rectangle())
-      .environment(\.maxGlassOverDesktop, true)   // as the workspace row's resting glass
+      .environment(\.maxGlassOverDesktop, true)   // as the workspace title's circle, in a hosting view of its own
       .maxGlassHostState(state))
     host.frame = NSRect(x: 0, y: 0, width: 200, height: 100)
     window.contentView = host

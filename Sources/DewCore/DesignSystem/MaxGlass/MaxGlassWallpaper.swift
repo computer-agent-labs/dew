@@ -1006,6 +1006,7 @@ public final class MaxGlassWallpaperView: NSView {
   public override func viewWillMove(toWindow newWindow: NSWindow?) {
     super.viewWillMove(toWindow: newWindow)
     if newWindow == nil {
+      if let window, Self.byWindow.object(forKey: window) === self { Self.byWindow.removeObject(forKey: window) }
       storeWatch?.cancel(); storeWatch = nil
       if let window { Self.shown[window.windowNumber] = nil }
       shownNumber = nil
@@ -1048,6 +1049,7 @@ public final class MaxGlassWallpaperView: NSView {
     storeWatch?.cancel()
     storeWatch = nil
     guard let window else { return }
+    Self.byWindow.setObject(self, forKey: window)
     // Measurement only (`--dew-glass-test=allspaces`): the window shows on every Space, so it follows a Space switch as
     // a window carried to another Space does (the proof of a Space change on a test Mac, with no hand to drag it).
     if MaxGlass.tests.contains("allspaces") { window.collectionBehavior.insert(.canJoinAllSpaces) }
@@ -1350,6 +1352,24 @@ public final class MaxGlassWallpaperView: NSView {
     }
     matchTitlebar()
     place()
+    tellPictures()
+  }
+
+  // MARK: What the frame shows, for glass over Dew's content (`MaxGlassFrameUnderlay`)
+
+  /// Posted (object: the window) when what this view lays under the window changed: a picture, a stand-in or Reduce
+  /// Transparency colour, the window's opacity, or where the pictures lie in it (the window moved or resized).
+  public static let picturesDidChange = Notification.Name("MaxGlassWallpaperView.picturesDidChange")
+  /// Each window's view, weakly (set while the view is in it).
+  private static let byWindow = NSMapTable<NSWindow, MaxGlassWallpaperView>.weakToWeakObjects()
+  /// The view laying the desktop picture (or plain frame) under `window`, if it has one.
+  static func of(_ window: NSWindow) -> MaxGlassWallpaperView? { byWindow.object(forKey: window) }
+  /// The layers it lays under the window (the picture, and a straddled display's): what an underlay mirrors.
+  var pictureLayers: [CALayer] { layer?.sublayers ?? [] }
+
+  private func tellPictures() {
+    guard let window else { return }
+    NotificationCenter.default.post(name: Self.picturesDidChange, object: window)
   }
 
   /// Glazes the desktops of the screen's other Spaces ahead (`MaxGlassWallpaper.prewarmSpaces`), when the screen, the
@@ -1466,6 +1486,7 @@ public final class MaxGlassWallpaperView: NSView {
     CATransaction.setDisableActions(true)
     picture.frame = frame
     CATransaction.commit()
+    tellPictures()
   }
 }
 
@@ -1494,6 +1515,145 @@ public struct MaxGlassWallpaperBackground: NSViewRepresentable {
   }
 }
 
+// MARK: - Glass over Dew's own content that reads as the frame
+
+/// What the frame shows, laid under a surface that floats over Dew's own rows or pages yet is one sheet with the frame
+/// (the open workspace row, at rest and while it pours out, `WorkspaceRowView`): the window's own glazed desktop picture
+/// (`MaxGlassWallpaperView`'s layers, the same contents at the same place in the window, no second glaze and no live
+/// backdrop), over the window's opaque colour, so with Reduce Transparency it's the solid colour and with the plain
+/// backdrop the plain frame. The surface's clear glass (`maxGlassOverDesktop`) and its frame fill go over it, so it looks
+/// exactly like the frame next to it and nothing under it reads through: glass on glass has a design of its own.
+///
+/// Shown only while `active` and the window lies opaque over its picture (`MaxGlassWallpaperView.liesOpaque`); in a
+/// see-through window (live glass, Apple's) it hides itself (`isShowing` false) and the surface keeps its own live glass.
+/// Cut by its owner: `shape` (the surface's outline, top-left coordinates like the owner's) and `hole` (a part left
+/// uncovered, as the row's drip leaves the title icon's circle).
+public final class MaxGlassFrameUnderlay: NSView {
+  private let root = CALayer()
+  /// The window's colour, then the mirrored pictures; cut by `hole`.
+  private let inner = CALayer()
+  private let shapeMask = CAShapeLayer()
+  private let holeMask = CAShapeLayer()
+  private var mirrors: [CALayer] = []
+  private var observer: NSObjectProtocol?
+
+  /// Whether the owner shows its surface now (the row is out): the pictures are followed only then.
+  public var active = false { didSet { if active != oldValue { follow() } } }
+  /// Whether it lies under the surface now (active, in a window lying opaque over its picture).
+  public private(set) var isShowing = false
+  /// Told when `isShowing` changes (the owner's fill goes opaque without it).
+  public var onShowingChange: (@MainActor (Bool) -> Void)?
+
+  public override init(frame: NSRect) {
+    super.init(frame: frame)
+    layer = root   // layer-hosting: AppKit never draws into it or moves its sublayers
+    wantsLayer = true
+    root.isGeometryFlipped = true   // the view is flipped (as the row is): top-left, like the owner's paths
+    root.addSublayer(inner)
+    root.mask = shapeMask
+    holeMask.fillRule = .evenOdd
+    inner.mask = holeMask
+    isHidden = true
+  }
+
+  @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+  public override var isFlipped: Bool { true }
+  public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  /// The surface's outline now (each frame while it moves), in this view's coordinates.
+  public func setShape(_ path: CGPath?) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    shapeMask.path = path
+    CATransaction.commit()
+  }
+
+  /// A part left uncovered (nil: none), in this view's coordinates.
+  public func setHole(_ path: CGPath?) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    if let path {
+      let cut = CGMutablePath()
+      cut.addRect(CGRect(x: -10_000, y: -10_000, width: 20_000, height: 20_000))
+      cut.addPath(path)
+      holeMask.path = cut
+      inner.mask = holeMask
+    } else {
+      inner.mask = nil
+    }
+    CATransaction.commit()
+  }
+
+  public override func layout() {
+    super.layout()
+    sync()
+  }
+
+  public override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    follow()
+  }
+
+  private func follow() {
+    if let observer { NotificationCenter.default.removeObserver(observer) }
+    observer = nil
+    if active, let window {
+      observer = NotificationCenter.default.addObserver(forName: MaxGlassWallpaperView.picturesDidChange, object: window,
+                                                        queue: .main) { [weak self] _ in
+        MainActor.assumeIsolated { self?.sync() }
+      }
+    }
+    sync()
+  }
+
+  deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+
+  /// The window's pictures, mirrored at their place under this view (same contents: no copy, no second glaze).
+  public func sync() {
+    guard active, let window, MaxGlassWallpaperView.liesOpaque(window), let wall = MaxGlassWallpaperView.of(window),
+          let wallLayer = wall.layer else {
+      setShowing(false)
+      return
+    }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    inner.frame = root.bounds
+    // The window's own colour (its opaque base: the plain frame shows it under the frame's fill), in its appearance.
+    var base: CGColor?
+    effectiveAppearance.performAsCurrentDrawingAppearance { base = (window.backgroundColor ?? .windowBackgroundColor).cgColor }
+    inner.backgroundColor = base
+    let sources = wall.pictureLayers
+    while mirrors.count < sources.count {
+      let m = CALayer()
+      m.contentsGravity = .resize
+      m.minificationFilter = .linear
+      m.magnificationFilter = .linear
+      inner.addSublayer(m)
+      mirrors.append(m)
+    }
+    for (i, m) in mirrors.enumerated() {
+      guard i < sources.count else { m.isHidden = true; continue }
+      let s = sources[i]
+      m.isHidden = s.isHidden
+      m.contents = s.contents
+      m.contentsGravity = s.contentsGravity
+      m.contentsRect = s.contentsRect
+      m.backgroundColor = s.backgroundColor
+      m.frame = inner.convert(s.frame, from: wallLayer)
+    }
+    CATransaction.commit()
+    setShowing(true)
+  }
+
+  private func setShowing(_ showing: Bool) {
+    isHidden = !showing
+    guard showing != isShowing else { return }
+    isShowing = showing
+    onShowingChange?(showing)
+  }
+}
+
 // MARK: - Where a glass sits
 
 private struct OverDesktopKey: EnvironmentKey { static let defaultValue = false }
@@ -1502,10 +1662,14 @@ private struct WallpaperWindowKey: EnvironmentKey { static let defaultValue = fa
 
 public extension EnvironmentValues {
   /// The glass inside sits right on the desktop (the frame, the sign-in card, the incognito new page) or on the frame's
-  /// glass (the sidebar's tiles, rows and update card), not on Dew's own moving content: with wallpaper glass it's
-  /// clear, and the window's picture shows through it. Any live backdrop always on screen in the window would bring
-  /// WindowServer's cost back, wherever it is and however small (an opaque window with glass
-  /// on its frame still drew 7.68 W against 5.75 W).
+  /// glass with nothing but the frame ever under it (the selected page's pill, the workspace title's circle, the
+  /// sidebar's cards), not on Dew's own content: with wallpaper glass it's clear, and the window's picture shows
+  /// through it. Never alone on glass that can lie over Dew's rows or pages: there it lets the text under it read
+  /// through, where Apple's nested glass blurs it. Such glass is either live (peeks, cards, menus: no mark),
+  /// or lays the frame's own picture under itself first (`MaxGlassFrameUnderlay`: the open workspace row). The list of
+  /// marks and their reasons: `MaxGlassClearGlassListTests`; on screen: the E2E `glass legibility:` table. Any live
+  /// backdrop always on screen in the window would bring WindowServer's cost back, wherever it is and however small
+  /// (an opaque window with glass on its frame still drew 7.68 W against 5.75 W).
   var maxGlassOverDesktop: Bool {
     get { self[OverDesktopKey.self] }
     set { self[OverDesktopKey.self] = newValue }
