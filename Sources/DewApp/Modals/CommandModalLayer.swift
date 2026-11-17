@@ -114,9 +114,27 @@ struct CommandModalLayerRoot: View {
 /// Passes clicks / hover through to the window's content while no command modal shows.
 final class CommandModalHostingView: NSHostingView<CommandModalLayerRoot> {
   var receivesEvents: () -> Bool = { false }
+  /// Where a scroll's first event went, and when and where its last one came (weak: the view may go with its modal).
+  private weak var scrollTarget: NSView?
+  private var scrollLast: (time: TimeInterval, at: NSPoint)?
 
   override func hitTest(_ point: NSPoint) -> NSView? {
-    receivesEvents() ? super.hitTest(point) : nil
+    guard receivesEvents() else { return nil }
+    // A scroll's later events go where its first went: SwiftUI's hit test of the Workspaces sheet (every page row a
+    // button with a drag, on every card) took most of a frame, and the window asked it again on every event of a scroll
+    //.
+    if let event = NSApp.currentEvent, event.type == .scrollWheel {
+      let continues = event.phase == .changed || event.phase == .ended || event.phase == .cancelled || !event.momentumPhase.isEmpty
+        // A wheel's ticks (no phases) close together, the pointer still, are one scroll too.
+        || (event.phase.isEmpty
+          && (scrollLast.map { event.timestamp - $0.time < 0.25 && $0.at == event.locationInWindow } ?? false))
+      scrollLast = (event.timestamp, event.locationInWindow)
+      if continues, let view = scrollTarget, view.window === window { return view }
+      let view = super.hitTest(point)
+      scrollTarget = view
+      return view
+    }
+    return super.hitTest(point)
   }
 }
 
@@ -228,6 +246,7 @@ struct ModalBackdrop: View {
     }
     .contentShape(Rectangle())
     .onTapGesture(perform: tap)
+    // Pointer action: dialog-blur
     .onHover { hovering in
       hoverTask?.cancel()
       guard blur, peekEnabled else { return }

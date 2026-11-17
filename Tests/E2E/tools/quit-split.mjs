@@ -55,6 +55,11 @@ for (const phase of phases) {
     if (k.ms < confirmed.ms || k.name in relative) continue;
     relative[k.name] = k.ms - confirmed.ms;
   }
+  // Quiescence starts again when a late window comes: its wait is from the last start before the closing is done.
+  const closing = marks.find((k) => k.name === "engine.closingDone" && k.ms >= confirmed.ms);
+  const lastQuiet = [...marks].reverse()
+    .find((k) => k.name === "engine.quiescentStart" && k.ms >= confirmed.ms && (!closing || k.ms <= closing.ms));
+  if (lastQuiet) relative["engine.quiescentStart"] = lastQuiet.ms - confirmed.ms;
   const requested = readNumber(path.join(dir, "quit-requested"));
   const exited = readNumber(path.join(dir, "quit-exit-epoch-ms"));
   const treeGone = readNumber(path.join(dir, "quit-tree-gone-epoch-ms"));

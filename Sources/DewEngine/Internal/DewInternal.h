@@ -26,6 +26,7 @@
 
 #import <DewEngine/DewBrowser.h>
 #import <DewEngine/DewEngineCore.h>
+#import <DewEngine/DewBlockedPages.h>
 #import <DewEngine/DewTypes.h>
 
 // Process-message names shared with the renderer (Sources/Helper/helper_app.mm).
@@ -56,7 +57,20 @@ void SetLogLimitForTesting(off_t bytes);
 std::string ToStd(NSString* s);
 NSString* ToNS(const CefString& s);
 NSURL* _Nullable ToURL(const CefString& s);
+// The stand-in `url` opens instead of itself (`DewBlockedPages.h`), read as Chromium reads the address (any case,
+// escapes, view-source:), or nil to open it as it is.
+NSURL* _Nullable BlockedPageStandIn(NSURL* _Nullable url);
+// A New Tab page (`DewIsEngineNewTabPage`), read the same way.
+bool IsEngineNewTabPage(NSURL* _Nullable url);
 double NowMs();
+// Launch marks (DEW_LAUNCH_MARKS=1): `dew launch: <name> <ms since process start> ms` on stderr, once per name, the same
+// line as the app's LaunchMarks. Any thread. Off: one cached getenv check, nothing printed.
+void LaunchMark(const char* name);
+bool LaunchMarksOn();
+// Launch marks, on only: Chromium request contexts made (the account's and the profiles' CreateContext calls; not the
+// private-workspace one) and the ms they took on the main thread.
+void LaunchNoteContextMade(double ms);
+NSDictionary* LaunchEngineStats();
 // Chromium patch 0007's download exports (Safe Browsing verdicts) are in the loaded CEF framework.
 bool DownloadDangerSupported();
 // Chromium patch 0009's exports: a hidden page freed in place, keeping its history (all null without the patch;
@@ -183,6 +197,8 @@ void PumpWatchQuit();
 // task left, and none has been posted since (a post asks the pump for work). Delayed tasks don't count.
 bool PumpQueueLooksEmpty();
 uint64_t PumpWorkCount();
+// Launch marks: every pump turn's total ms (0 when off), count and longest since the process started.
+void PumpLaunchTotals(double* ms, uint64_t* count, double* max_ms);
 uint64_t PumpScheduleCount();
 NSDictionary* PumpStats();            // main thread: turn durations, wake reasons, waits after full slices (perf suites)
 bool PumpInWork();                    // any thread: a CefDoMessageLoopWork is running
@@ -424,6 +440,16 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)adoptPopupBrowserView:(CefRefPtr<CefBrowserView>)browserView;
 /// Adopts a browser that Chromium created in its own window (e.g. chrome.tabs.create).
 - (void)adoptForeignBrowser:(CefRefPtr<CefBrowser>)browser;
+/// A tab Chrome made, before the app gets it: on a New Tab page it opens about:blank, on an address that opens a stand-in
+/// (`DewBlockedPages.h`) it opens that.
+- (void)replaceChromeMadePage;
+/// A tab Chrome made whose first page isn't decided yet (its first navigation, or before the app gets it).
+- (BOOL)isChromeMadeFirstPage;
+/// A tab Chrome made on a New Tab page opens about:blank in its place (`replaceChromeMadePage`, or its first navigation).
+- (void)openBlankForChromeNewTabPage;
+/// It did, and no main-frame navigation elsewhere has started since (an extension's `tabs.update`): a Web Store
+/// install's anchor tab, dropped by that though it's about:blank by then.
+- (BOOL)openedForChromeNewTabPage;
 /// Turns the Chrome window that holds this browser into a ghost as soon as Chrome shows it (polling fallback).
 - (void)beginForeignWindowAdoption;
 /// Runs `block` once this browser's Chrome window is known, or Chrome never made one (≤ 5 s); not if it closes first.

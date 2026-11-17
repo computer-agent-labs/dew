@@ -442,6 +442,8 @@ final class DewCommands {
       "id": t.id.uuidString, "title": t.overriddenTitle ?? t.title, "url": orNull(t.url?.absoluteString), "flags": flags,
       "workspace": orNull(t.workspaceID?.uuidString), "parent": orNull(t.parentID?.uuidString), "loaded": loaded,
       "loading": loading,
+      // The folder it shows in (a subpage: its parent's), by id as its row's `folderRow.<id>`.
+      "folder": orNull(tab.flatMap { FolderLayout.folder(of: $0) }?.id.uuidString),
     ]
     if let number { data["number"] = number }
     return ([number.map(String.init) ?? "", Self.shortID(t.id), title, t.isFreshNewPage ? "" : Self.clip(t.url?.absoluteString ?? "", 50),
@@ -555,10 +557,10 @@ extension DewCommands {
     },
     Command(name: "status", usage: "status", summary: "Account, windows, the workspace and page in front, what's open over them.") { dew, _ in try dew.status() },
     Command(name: "windows", usage: "windows", summary: "The open windows (each shows one workspace).") { dew, _ in try dew.windows() },
-    Command(name: "workspaces", usage: "workspaces [new <title> [--private] [--icon <emoji>] [--background] | go <ws> | rename <ws> <title> | archive <ws> | unarchive <ws> | delete <ws> | next | previous]",
+    Command(name: "workspaces", usage: "workspaces [new <title> [--private] [--icon <emoji>] [--background] | new --temporary (Quick) | go <ws> | rename <ws> <title> | archive <ws> | unarchive <ws> | delete <ws> | next | previous]",
             summary: "Lists the workspaces, or makes, opens, renames, archives, brings back or deletes one.") { dew, args in try dew.workspaces(args) },
     Command(name: "tabs", usage: "tabs [--workspace <ws> | --all]", summary: "Lists the pages of the workspace in front (or another, or all).") { dew, args in try dew.tabs(args) },
-    Command(name: "tab", usage: "tab [<page>]", summary: "One page: its title, URL, state.") { dew, args in try dew.tabInfo(args) },
+    Command(name: "tab", usage: "tab [<page>] | rename <page> [<title>] | move <page> <ws>", summary: "One page: its title, URL, state. rename gives it a name of its own (none: its site's title); move sends it to another workspace.") { dew, args in try dew.tabInfo(args) },
     Command(name: "open", usage: "open <url or search> [--side] [--background] [--workspace <ws>] [--wait] [--settled] [--timeout s]",
             summary: "Opens a new page (as a side page with --side; without switching to it with --background).") { dew, args in try await dew.open(args) },
     Command(name: "go", usage: "go <page> [--settled] [--timeout s]", summary: "Switches to a page (and its workspace).") { dew, args in try await dew.go(args) },
@@ -576,7 +578,7 @@ extension DewCommands {
     Command(name: "close", usage: "close [<page>…]", summary: "Marks pages done (the active one by default); dew run undoLastAction brings them back.") { dew, args in try await dew.close(args) },
     Command(name: "commands", usage: "commands [<search>] [--all]",
             summary: "The command bar's commands: id, title, shortcut (--all: shortcut-only ones too).") { dew, args in try dew.listCommands(args) },
-    Command(name: "run", usage: "run <command id or title>", summary: "Runs a command, as picking it in the command bar does.") { dew, args in try await dew.asAgentInput { try await dew.runCommand(args) } },
+    Command(name: "run", usage: "run <command id or title> [--tab <page> | --workspace <ws>]", summary: "Runs a command, as picking it in the command bar does; on a named page or workspace (for the commands that take one) instead of what's in front.") { dew, args in try await dew.asAgentInput { try await dew.runCommand(args) } },
     Command(name: "press", usage: "press <keys>", summary: "Does what a shortcut does in Dew (cmd+t, shift+cmd+n, D…); keys Dew doesn't use go to the page.") { dew, args in try await dew.asAgentInput { try await dew.press(args) } },
     Command(name: "settings", usage: "settings [<search>] | get <key> | set <key> <value> | open [<section>]",
             summary: "Lists, reads and changes settings, or opens the Settings window.") { dew, args in try dew.settings(args) },
@@ -813,9 +815,16 @@ extension DewCommands {
     let rest = Array(args.positionals.dropFirst())
     switch verb.lowercased() {
     case "new", "create":
-      // Quick workspaces are one now, Quick: no more temporary ones to make.
-      guard !args.has("temporary") else {
-        throw Failure("there are no temporary workspaces any more: Quick is one workspace, for pages without a home yet (dew run goToQuick)", code: 2)
+      // A temporary workspace asked for is Quick, the one inbox for pages without a home, so scripts that ask for one
+      // keep working. Its name, icon and profile are Dew's; it switches as `go` does (no Lazy Search), unless
+      // --background.
+      if args.has("temporary") {
+        guard !args.has("private") else {
+          throw Failure("Quick isn't private: use --private alone for a private workspace", code: 2)
+        }
+        let quick = app.actions.ensureQuick()
+        if !args.has("background") { app.goToWorkspace(quick.id) }
+        return Output("pages without a home go in Quick (\(Self.shortID(quick.id)))", data: ["id": quick.id.uuidString, "quick": true])
       }
       let title = rest.joined(separator: " ")
       guard let id = app.createWorkspace(title: title.isEmpty ? "New Workspace" : title, icon: args[option: "icon"] ?? "",
@@ -885,6 +894,9 @@ extension DewCommands {
   }
 
   func tabInfo(_ args: DewArguments) throws -> Output {
+    if let verb = args.positionals.first?.lowercased(), verb == "rename" || verb == "move" {
+      return try changeTab(verb, Array(args.positionals.dropFirst()))
+    }
     let app = try app
     let t = try tab(args.positionals.first ?? args[option: "tab"])
     let (_, data) = tabRow(t, number: nil, app: app)
@@ -899,6 +911,35 @@ extension DewCommands {
       (data["flags"] as? [String]).map { $0.isEmpty ? "" : $0.joined(separator: ", ") } ?? "",
     ].filter { !$0.isEmpty }
     return Output(lines.joined(separator: "\n"), data: info)
+  }
+
+  /// `tab rename <page> [<title>]` (no title: its site's title again) and `tab move <page> <ws>`: what the Rename page and
+  /// Move page pickers do, with the value given, for an agent that can't type into them. Held to
+  /// `DewAgentPolicy` by their commands, as `run` is.
+  func changeTab(_ verb: String, _ rest: [String]) throws -> Output {
+    try requireBrowser()
+    let app = try app
+    if verb == "rename" {
+      guard let ref = rest.first else { throw Failure("usage: dew tab rename <page> [<title>]", code: 2) }
+      try refuseForAgentTool(.renameMainPage, title: "Rename page")
+      let t = try tab(ref)
+      let title = rest.dropFirst().joined(separator: " ")
+      app.renameTab(t.id, title: title)
+      let now = app.tab(t.id).map { $0.overriddenTitle ?? $0.title } ?? title
+      return Output(title.trimmingCharacters(in: .whitespaces).isEmpty ? "\(now): its own title again" : "renamed to \(now)",
+                    data: ["id": t.id.uuidString, "title": now])
+    }
+    guard rest.count >= 2 else { throw Failure("usage: dew tab move <page> <ws>", code: 2) }
+    try refuseForAgentTool(.moveMainPage, title: "Move page")
+    let t = try tab(rest[0])
+    let w = try workspace(rest.dropFirst().joined(separator: " "), partialTitles: false)
+    guard w.id != t.workspaceID else { return Output("it's already in \(w.title)", data: ["id": t.id.uuidString, "workspace": w.id.uuidString]) }
+    guard w.archivedAt == nil else { throw Failure("\(w.title) is archived: dew workspaces unarchive brings it back first") }
+    // Pages don't cross between incognito and other workspaces (`BrowserActions.canMove`).
+    guard t.isPrivate == w.isPrivate else { throw Failure("pages don't move between incognito and other workspaces") }
+    app.moveTab(t.id, toWorkspace: w.id, stackUndo: false)
+    guard app.tab(t.id)?.workspaceID == w.id else { throw Failure("Dew didn't move it") }
+    return Output("moved to \(w.title)", data: ["id": t.id.uuidString, "workspace": w.id.uuidString])
   }
 
   func open(_ args: DewArguments) async throws -> Output {
@@ -1070,27 +1111,61 @@ extension DewCommands {
 
   /// The command `text` names (an id or a title), if it may run now: what `dew run` and AppleScript's `run command`
   /// check before running one.
-  func runnableCommand(_ text: String) throws -> CommandID {
+  /// `targeted`: run on a named page or workspace (`--tab`, `--workspace`), so whether the row is disabled (which reads the
+  /// page in front) isn't the question.
+  func runnableCommand(_ text: String, targeted: Bool = false) throws -> CommandID {
     let env = try env
     try requireBrowser()
     let id = try command(text)
     // The person's whatever its state, so the refusal doesn't hang on whether it could run now.
     try refuseForAgentTool(id, title: env.row(id)?.title ?? id.rawValue)
-    if let row = env.row(id), row.disabled { throw Failure("\(row.title) can't run right now") }
+    if !targeted, let row = env.row(id), row.disabled { throw Failure("\(row.title) can't run right now") }
     try refuseIfAIOff(id)
     return id
   }
 
+  /// The commands `run --tab` / `--workspace` take: those that read their page or workspace from the invocation
+  /// (`CommandInvocation.target`), checked one by one (`DewAgentAppTiers`, and its test). Others act on what's in front.
+  static func takesTarget(_ id: CommandID) -> Bool {
+    guard let command = DewAgentAppTiers.command(id) else { return false }
+    return command.scope != .window
+  }
+
+  /// The window showing a workspace, if one does: a command on a named page runs in that window's context.
+  func window(showing workspaceID: UUID?) -> AppState? {
+    guard let workspaceID else { return nil }
+    return delegate?.services?.windows.open.first { !$0.isClosed && $0.currentWorkspace?.id == workspaceID }
+  }
+
   func runCommand(_ args: DewArguments) async throws -> Output {
     let env = try env
-    guard let text = args.rest(from: 0) else { throw Failure("usage: dew run <command id or title>", code: 2) }
-    let id = try runnableCommand(text)
-    // Many act on the page in front (reload, close, back): not while the person has it.
-    let waited = try await waitForPersonOnPageInFront()
+    guard let text = args.rest(from: 0) else { throw Failure("usage: dew run <command id or title> [--tab <page> | --workspace <ws>]", code: 2) }
+    let pageRef = args[option: "tab"], workspaceRef = args[option: "workspace"]
+    let targeted = pageRef != nil || workspaceRef != nil
+    let id = try runnableCommand(text, targeted: targeted)
+    var target: CommandInvocationTarget?
+    var targetWorkspace: UUID?
+    var targetPage: TabSummary?
+    if targeted {
+      guard Self.takesTarget(id) else {
+        throw Failure("\(env.row(id)?.title ?? id.rawValue) acts on what's in front: run it without --tab or --workspace", code: 2)
+      }
+      if let pageRef {
+        let page = try tab(pageRef)
+        target = .page(page.id); targetWorkspace = page.workspaceID; targetPage = page
+      } else if let workspaceRef {
+        let w = try workspace(workspaceRef, partialTitles: false)
+        target = .workspace(w.id); targetWorkspace = w.id
+      }
+    }
+    // Many act on the page in front (reload, close, back): not while the person has it. A named page waits for itself,
+    // as `close` does.
+    let waited: TimeInterval?
+    if let targetPage { waited = try await waitForPerson(targetPage) } else { waited = try await waitForPersonOnPageInFront() }
     let before = try overlayDescriptions(app)
     // Titles change with the state ("Open side page" / "Close side page"): the one that was picked.
     let title = env.row(id)?.title ?? id.rawValue
-    env.run(id)
+    if let target { env.run(id, target: target, in: window(showing: targetWorkspace)) } else { env.run(id) }
     // A command that opens something (the command bar, Rename, Settings) shows it a beat later.
     try? await Task.sleep(for: .milliseconds(120))
     let opened = try overlayDescriptions(app).filter { !before.contains($0) }

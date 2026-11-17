@@ -10,9 +10,9 @@ import SwiftUI
 /// (← / → only while nothing is typed; ⇥ / ⇧⇥ always), ↩ goes to the card's workspace, ⎋ clears the search, then
 /// closes.
 ///
-/// The cards are a plain row, not a lazy one: every card has a frame to drop on, wherever the strip is. A card draws its
-/// pages only once the strip shows it or nearly does (drawing every card's pages made the sheet slow to open and close
-/// on a big profile), and its list is lazy.
+/// The cards are a plain row, not a lazy one: every card has a frame to drop on, wherever the strip is. The strip opens
+/// on this window's card in its first layout, and only that card's pages are drawn in the first frame; the cards beside
+/// it draw theirs on the frames after it, and the others only as the strip brings them near (drawing every card's pages, then the strip's start before its own card, made the sheet slow to open and close).
 struct WorkspaceOverviewModalView: View {
   let env: CommandEnvironment
   let size: CGSize
@@ -21,14 +21,37 @@ struct WorkspaceOverviewModalView: View {
   private var theme: CommandTheme { CommandTheme(palette) }
   @State private var state: WorkspaceOverviewState
 
+  /// The opening fan's slides (`WorkspaceOverviewFan`), by card; empty when it's off.
+  private let fanSlides: [UUID: WorkspaceOverviewFan.Slide]
+
   init(app: AppState, env: CommandEnvironment, size: CGSize) {
     self.env = env
     self.size = size
-    _state = State(initialValue: WorkspaceOverviewState(app: app, modals: env.modals))
+    var slides: [UUID: WorkspaceOverviewFan.Slide] = [:]
+    if WorkspaceOverviewFan.isOn, let current = app.currentWorkspace {
+      let workspaces = WorkspaceOverview.workspaces(in: app.library)
+      let index = workspaces.firstIndex { $0.id == current.id } ?? 0
+      let opening = WorkspaceOverview.stripOpening(count: workspaces.count, current: index, stripWidth: size.width,
+                                                   inset: Self.horizontalInset, cardWidth: WorkspaceOverviewLayout.cardWidth,
+                                                   spacing: WorkspaceOverviewLayout.cardSpacing)
+      // The strip's cards start 6 pt down and leave 24 pt under them (the raised card's shadow); its height is the
+      // sheet's less its header (18 + 38 + 8).
+      let height = size.height - 64 - 6 - 24
+      for (i, slide) in WorkspaceOverviewFan.slides(opening: opening, current: index, inset: Self.horizontalInset,
+                                                     cardWidth: WorkspaceOverviewLayout.cardWidth,
+                                                     spacing: WorkspaceOverviewLayout.cardSpacing, top: 6, height: height) {
+        slides[workspaces[i].id] = slide
+      }
+    }
+    fanSlides = slides
+    _state = State(initialValue: WorkspaceOverviewState(app: app, modals: env.modals, fan: Set(slides.keys)))
   }
 
   static let cornerRadius: CGFloat = 18
   static let horizontalInset: CGFloat = 28
+  /// The strip's fade at a side with more cards past it: long enough that a card cut close to the sheet's edge (its
+  /// name a few points in) reads as fading out, not as cut: at 40 pt its name stayed mostly whole (`wsoverviewend`).
+  static let stripFadeLength: CGFloat = 64
 
   var body: some View {
     let app = state.app
@@ -62,7 +85,11 @@ struct WorkspaceOverviewModalView: View {
       env.modals.escapeOverride = { [state] in state.escape() }
       WorkspaceOverviewState.shown = state
     }
-    .onDisappear { state.cancelDrag() }
+    .onDisappear {
+      state.cancelDrag()
+      // Its views are down: the modal layer, hidden as it closed, shows again after this frame.
+      state.app.commandSystem?.modalLayerShowsAfterCommit()
+    }
     .onChange(of: state.query) { _, _ in state.queryChanged() }
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Workspaces")
@@ -148,18 +175,24 @@ struct WorkspaceOverviewModalView: View {
 
   private func strip(_ workspaces: [Workspace], found: [UUID: WorkspaceOverview.Card]?) -> some View {
     // The workspaces a page's menu offers, by kind (a page moves among its own kind).
-    let normal = WorkspaceOverview.moveTargets(in: state.app.library, incognito: false)
-    let incognito = WorkspaceOverview.moveTargets(in: state.app.library, incognito: true)
-    // The five cards around this window's own (kept inside the strip at its ends, where it can't centre on it).
+    let normal = WorkspaceOverview.moveTargets(among: workspaces, incognito: false)
+    let incognito = WorkspaceOverview.moveTargets(among: workspaces, incognito: true)
+    // The cards the strip shows (a search hides the ones without a match), in its order.
+    let order = found.map { found in workspaces.filter { found[$0.id] != nil }.map(\.id) } ?? workspaces.map(\.id)
+    // The strip opens on this window's card, centred (clamped at the strip's ends), in its first layout: no frame shows
+    // the strip's start first, and the cards in view are known before any geometry is.
     let currentIndex = workspaces.firstIndex { $0.id == state.current?.id } ?? 0
-    let opening = max(0, min(currentIndex - 2, workspaces.count - 5))
+    let opening = WorkspaceOverview.stripOpening(count: workspaces.count, current: currentIndex, stripWidth: size.width,
+                                                 inset: Self.horizontalInset, cardWidth: WorkspaceOverviewLayout.cardWidth,
+                                                 spacing: WorkspaceOverviewLayout.cardSpacing)
     return ScrollViewReader { proxy in
-      ScrollView(.horizontal, showsIndicators: false) {
+      // Faded left and right only: the raised card's shadow room above and below stays whole.
+      WorkspaceOverviewFadingScroll(axis: .horizontal, leading: Self.stripFadeLength, trailing: Self.stripFadeLength) {
         HStack(alignment: .top, spacing: WorkspaceOverviewLayout.cardSpacing) {
           ForEach(Array(workspaces.enumerated()), id: \.element.id) { index, workspace in
             WorkspaceOverviewCardSlot(state: state, workspace: workspace, searching: found != nil, found: found?[workspace.id],
                                       moveTargets: workspace.isPrivate ? incognito : normal,
-                                      nearCurrent: (opening...opening + 4).contains(index))
+                                      inViewAtOpening: opening.inView.contains(index))
               .id(workspace.id)
           }
         }
@@ -168,62 +201,124 @@ struct WorkspaceOverviewModalView: View {
         .padding(.top, 6)
         .padding(.bottom, 24)
         .frame(maxHeight: .infinity, alignment: .top)
+        .modifier(WorkspaceOverviewPointerHold(state: state))
       }
+      .defaultScrollAnchor(UnitPoint(x: opening.anchorX, y: 0), for: .initialOffset)
+      // The opening's fan: flat shapes behind the cards, coming out from under this window's card.
+      .background(alignment: .topLeading) {
+        WorkspaceOverviewFanLayer(state: state, slides: Array(fanSlides.values),
+                                  cornerRadius: ShellGeometry.cardCornerRadius(windowCornerRadius: state.app.layout.windowCornerRadius))
+      }
+      // One reading of where the strip is (not one per card): which cards are wanted follows it.
+      .onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.x }) { _, offset in state.stripScrolled(to: offset) }
       .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { state.stripFrame = $0 }
       .e2eFrame("workspaceOverview.strip")
-      .onAppear {
-        // Opens on the workspace this window shows; then the cards it shows draw their pages (`stripPlaced`).
-        DispatchQueue.main.async {
-          if let current = state.current?.id { proxy.scrollTo(current, anchor: .center) }
-          DispatchQueue.main.async { state.stripPlaced = true }
-        }
-      }
+      .onAppear { state.beginDrawing(order: order, stripWidth: size.width, offset: opening.offset) }
+      .onDisappear { state.endDrawing() }
+      .onChange(of: order) { _, order in state.stripChanged(order: order, stripWidth: size.width) }
+      .onChange(of: size.width) { _, width in state.stripChanged(order: order, stripWidth: width) }
       .onChange(of: state.highlight) { _, card in
         guard let card else { return }
-        withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(card) }
+        reveal(card, proxy: proxy)
       }
       .onChange(of: state.scrollStep) { _, step in
         guard let step else { return }
-        withAnimation(.easeInOut(duration: 0.22)) { proxy.scrollTo(step.card, anchor: step.towardEnd ? .trailing : .leading) }
+        let fraction = cardAnchor(toEnd: step.towardEnd)
+        withAnimation(.easeInOut(duration: 0.22)) {
+          proxy.scrollTo(step.card, anchor: fraction.map { UnitPoint(x: $0, y: 0.5) } ?? (step.towardEnd ? .trailing : .leading))
+        }
       }
+    }
+  }
+
+  /// The anchor that brings a card in just inside the strip's fade at that side.
+  private func cardAnchor(toEnd: Bool) -> CGFloat? {
+    WorkspaceOverviewEdgeFade.anchor(item: WorkspaceOverviewLayout.cardWidth, viewport: state.stripFrame.width,
+                                     inset: Self.stripFadeLength, toEnd: toEnd)
+  }
+
+  /// Scrolls the card the keys moved to in clear of the strip's fades: wholly in view between them, it stays put;
+  /// otherwise it comes in at the side it was past, just inside that side's fade. Near the strip's own end the scroll
+  /// stops at the end, where there's no fade (the end card's inset is less than a fade, and the scroll doesn't move).
+  private func reveal(_ card: UUID, proxy: ScrollViewProxy) {
+    let strip = state.stripFrame
+    guard let frame = state.cardFrames[card], strip.width > 0 else {
+      withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(card) }
+      return
+    }
+    let left = strip.minX + Self.stripFadeLength, right = strip.maxX - Self.stripFadeLength
+    if frame.minX >= left - 0.5 && frame.maxX <= right + 0.5 { return }
+    let toEnd = frame.maxX > right
+    let fraction = cardAnchor(toEnd: toEnd)
+    withAnimation(.easeOut(duration: 0.15)) {
+      proxy.scrollTo(card, anchor: fraction.map { UnitPoint(x: $0, y: 0.5) })
     }
   }
 }
 
+/// The cards take no hover or click while the strip moves under a still pointer (`WorkspaceOverviewState.pointerHeld`).
+/// Only this modifier reads the hold, so its turning on and off doesn't make the strip's cards again.
+private struct WorkspaceOverviewPointerHold: ViewModifier {
+  let state: WorkspaceOverviewState
+
+  func body(content: Content) -> some View {
+    content.allowsHitTesting(!state.pointerHeld)
+  }
+}
+
 /// A workspace's place in the strip: its card, or nothing while a search finds nothing in it.
+///
+/// What it draws depends on where it is: far from the view, only the card's frame (so a
+/// page can still be dropped on it, the keys and VoiceOver still find it), with no rows built; wanted (in view, or
+/// about to be), the card with its name and page count; once its turn comes (`WorkspaceOverviewState.drawFlag`), its
+/// pages too, kept until the sheet closes.
 struct WorkspaceOverviewCardSlot: View {
   let state: WorkspaceOverviewState
   let workspace: Workspace
   let searching: Bool
   let found: WorkspaceOverview.Card?
   let moveTargets: [Workspace]
-  /// One of the five cards around this window's own: the strip opens showing it, so it draws its pages from the first
-  /// frame.
-  let nearCurrent: Bool
-  /// The strip shows the card, or would within a card's width.
-  @State private var nearView = false
-  /// It has been near the view since the strip opened on this window's workspace: it draws its pages from then on
-  /// (until the sheet closes), so scrolling back doesn't draw them again.
-  @State private var drawn = false
+  /// The strip shows the card as it opens (`WorkspaceOverview.stripOpening`).
+  let inViewAtOpening: Bool
 
   var body: some View {
-    let card = searching
-      ? found
-      : WorkspaceOverview.card(for: workspace, current: state.current)
-    if let card {
-      WorkspaceOverviewCardView(state: state, card: card, moveTargets: moveTargets, drawsRows: drawn || nearCurrent)
+    if !searching || found != nil {
+      // Hidden while the fan runs; the click, key or scroll that ends it lands on the real card (`armFan`).
+      content
+        .modifier(WorkspaceOverviewFanHidden(flag: state.drawFlag(workspace.id)))
         .background(WorkspaceOverviewCardProbe(state: state, id: workspace.id))
-        .onGeometryChange(for: Bool.self) { proxy in
-          guard let shown = proxy.bounds(of: .scrollView) else { return true }
-          let margin = WorkspaceOverviewLayout.cardWidth + WorkspaceOverviewLayout.cardSpacing
-          return shown.minX - margin < proxy.size.width && shown.maxX + margin > 0
-        } action: { near in
-          nearView = near
-          if near && state.stripPlaced { drawn = true }
-        }
-        // Near the view before the strip got to this window's workspace: it counts once the strip is there.
-        .onChange(of: state.stripPlaced) { _, placed in if placed && nearView { drawn = true } }
     }
+  }
+
+  @ViewBuilder private var content: some View {
+    let flag = state.drawFlag(workspace.id)
+    if searching, let found {
+      WorkspaceOverviewCardView(state: state, card: found, moveTargets: moveTargets, drawsRows: flag.on)
+    } else if flag.on, let card = WorkspaceOverview.card(for: workspace, current: state.current) {
+      WorkspaceOverviewCardView(state: state, card: card, moveTargets: moveTargets, drawsRows: true)
+    } else if flag.near || inViewAtOpening {
+      WorkspaceOverviewCardView(state: state, card: WorkspaceOverview.header(for: workspace, current: state.current),
+                                moveTargets: moveTargets, drawsRows: false)
+    } else {
+      // Far from the view: its frame alone, as tall as a card, under the same id.
+      let count = workspace.tabs.filter { WorkspaceOverview.lists($0) }.count
+      Color.clear
+        .frame(width: WorkspaceOverviewLayout.cardWidth)
+        .frame(maxHeight: .infinity)
+        .accessibilityElement()
+        .accessibilityLabel("\(workspace.displayTitle), \(count) \("page".pluralize(count: count))")
+        .uiAnchor("workspaceOverview.card.\(workspace.id.uuidString)")
+    }
+  }
+}
+
+/// A card hidden under the opening fan's shape (`WorkspaceOverviewFan`). Only this modifier reads `fanned`: read in the
+/// slot's body, the fan's end made every fanned card again.
+private struct WorkspaceOverviewFanHidden: ViewModifier {
+  let flag: WorkspaceOverviewState.DrawFlag
+
+  func body(content: Content) -> some View {
+    content.opacity(flag.fanned ? 0 : 1)
   }
 }
 
@@ -233,11 +328,22 @@ private struct WorkspaceOverviewCardProbe: NSViewRepresentable {
   let id: UUID
 
   func makeNSView(context: Context) -> ProbeView { ProbeView() }
-  func updateNSView(_ view: ProbeView, context: Context) { state.setCardView(view, for: id) }
+  func updateNSView(_ view: ProbeView, context: Context) {
+    view.state = state
+    view.id = id
+    state.setCardView(view, for: id)
+  }
 
-  /// Takes no clicks.
+  /// Takes no clicks. Signs in again whenever it lands in a window: a card changing what it draws (its frame alone, its
+  /// name, its pages) can bring a new probe in without an update, and a drag reads where every card is from these.
   final class ProbeView: NSView {
+    weak var state: WorkspaceOverviewState?
+    var id: UUID?
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      if window != nil, let id { state?.setCardView(self, for: id) }
+    }
   }
 }
 

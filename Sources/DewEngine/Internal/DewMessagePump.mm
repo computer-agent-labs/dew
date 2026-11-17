@@ -37,6 +37,9 @@ std::atomic<bool> g_running{false};
 std::atomic<bool> g_in_work{false};
 std::atomic<bool> g_reentered{false};
 uint64_t g_work_count = 0;
+// Launch marks (DEW_LAUNCH_MARKS=1 only): every turn's ms since the process started (main thread).
+double g_launch_work_ms = 0;
+double g_launch_work_max_ms = 0;
 std::atomic<uint64_t> g_schedule_count{0};
 double g_last_schedule = 0;
 
@@ -222,6 +225,14 @@ void DoWork(Wake wake) {
   ++g_work_count;
   g_in_work = false;
   const uint64_t end = mach_absolute_time();
+  if (LaunchMarksOn()) {
+    const double ms = MsFromTicks(end - start);
+    g_launch_work_ms += ms;
+    g_launch_work_max_ms = std::max(g_launch_work_max_ms, ms);
+    if (g_work_count == 1) {
+      LaunchMark("engine.firstPumpTurnDone");
+    }
+  }
   PumpWatchTurnEnd(start, end);
   RecordEnd(start, end);
   if (g_quit_watch) {
@@ -362,6 +373,12 @@ bool PumpInWork() {
 
 bool PumpReentered() {
   return g_reentered.load();
+}
+
+void PumpLaunchTotals(double* ms, uint64_t* count, double* max_ms) {
+  *ms = g_launch_work_ms;
+  *count = g_work_count;
+  *max_ms = g_launch_work_max_ms;
 }
 
 uint64_t PumpWorkCount() {

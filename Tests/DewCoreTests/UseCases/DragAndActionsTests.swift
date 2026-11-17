@@ -405,6 +405,22 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(ws.tabs[1].parent?.title, "a")
   }
 
+  /// Dew Agent's Undo for one close (`restoreClosedPage(_:)` by id) brings back that page and its subpages, not the person's last close;
+  /// Dew's own ⌘Z for it afterwards does nothing more.
+  func testRestoreClosedPageByIDBringsBackThatPageOnly() {
+    let a = tab("a"); tab("a1", parent: a); let b = tab("b"); tab("c")
+    actions.removeTab(a)
+    actions.removeTab(b)
+    XCTAssertEqual(Set(order), ["c"])
+    XCTAssertTrue(actions.restoreClosedPage(a.id))
+    XCTAssertEqual(Set(order), ["a", "a1", "c"], "a and its subpage back; b, closed after it, stays closed")
+    XCTAssertFalse(actions.restoreClosedPage(a.id), "once")
+    effects.performUndo()
+    XCTAssertEqual(Set(order), ["a", "a1", "b", "c"], "Dew's undo of the last close brings b")
+    effects.performUndo()
+    XCTAssertEqual(order.count, 4, "and its undo of a's close finds it already back")
+  }
+
   func testLockedTabAsksBeforeDone() {
     let a = tab("a"); a.locked = true
     actions.removeTab(a)
@@ -823,8 +839,10 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertEqual(order, ["a", "b"])
   }
 
-  /// Quick stays when a page in it closes and leaves it empty.
+  /// Quick stays when a page in it closes and leaves it empty, and the window goes back to where Q
+  /// was pressed (Quick "closes" with its last page).
   func testQuickStaysWhenEmptied() {
+    let source = library.currentWorkspace
     _ = actions.openQuick()
     let quick = library.currentWorkspace!
     XCTAssertTrue(quick.isQuick)
@@ -833,7 +851,7 @@ final class BrowserActionsTests: XCTestCase {
     actions.removeTab(t)
     XCTAssertTrue(quick.tabs.isEmpty)
     XCTAssertTrue(library.workspaces.contains(quick))
-    XCTAssertTrue(library.currentWorkspace === quick)
+    XCTAssertTrue(library.currentWorkspace === source)
   }
 
   /// Esc after Q (`discardNewPage`) goes back to where Q was pressed, the initial workspace too (it has no access stamp
@@ -879,14 +897,16 @@ final class BrowserActionsTests: XCTestCase {
     XCTAssertTrue(applet.isApplet)
   }
 
-  func testCancelledQReturnsToItsHiddenSource() {
+  /// Q pressed on an empty Shared with me, cancelled: it hid as the window left it, so Quick closes to the workspace used
+  /// last, as Lazy Search's Esc does for an empty Shared with me (`modalCenterLazySearchClickOut`), not to a hidden one.
+  func testCancelledQFromAHiddenSourceGoesToTheLastUsed() {
     let shared = Workspace(id: Workspace.sharedWithMeWorkspaceId, title: "Shared with me")
     library.addToWorkspaces(shared)
     actions.goToWorkspace(shared)
     let fresh = actions.openQuick()!
     XCTAssertTrue(shared.isHidden, "the empty special workspace hides after Q opens")
     actions.discardNewPage(fresh)
-    XCTAssertTrue(library.currentWorkspace === shared, "cancellation returns to its source even when hidden")
+    XCTAssertTrue(library.currentWorkspace === ws, "not the hidden Shared with me, nor the emptied Quick")
     XCTAssertTrue(effects.undoStack.isEmpty)
   }
 
