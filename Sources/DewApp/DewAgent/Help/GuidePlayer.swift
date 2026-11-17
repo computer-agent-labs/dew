@@ -99,7 +99,10 @@ final class GuidePlayer {
     tickNow()
   }
 
-  private var fast = false
+  /// Whether the timer runs 30 times a second (a mouse button was down at the last tick), and how many ticks ran: the
+  /// cost test reads both.
+  private(set) var fast = false
+  private(set) var ticks = 0
 
   private func schedule(fast: Bool) {
     timer?.invalidate()
@@ -217,6 +220,7 @@ final class GuidePlayer {
   // MARK: Each moment
 
   private func tick() {
+    ticks += 1
     guard let guide, let app, let window = app.window else {
       // The window (or its app) is gone: so is the guide.
       if isPlaying { end() }
