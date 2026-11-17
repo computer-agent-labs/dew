@@ -125,6 +125,22 @@ extension UISuites {
         try await Self.closeRow(rig)
       }),
 
+      // The same row at rest in a window with live glass (our fallback where the desktop can't be read): no picture to
+      // lay under it, so its glass must be live, never clear over the rows.
+      GlassSurface(name: "workspace row, live backdrop", over: "rows", open: { rig in
+        try await Self.showBackdrop(rig, live: true)
+        let row = try rig.ctx.unwrap(rig.app.workspaceRow, "row controller")
+        let icon = try await rig.ctx.visibleControl("workspaceRow.toggle", in: rig.w, "the title's icon")
+        await E2EInput.hover(to: NSPoint(x: icon.midX, y: icon.midY), in: rig.w)
+        await E2EInput.click(at: NSPoint(x: icon.midX, y: icon.midY), in: rig.w)
+        try await rig.ctx.waitUntil("the row is out and still", timeout: 3) { row.isInteractive }
+        await rig.ctx.sleep(0.6)
+        return (rig.w, try Self.rowRect(rig))
+      }, close: { rig in
+        try await Self.closeRow(rig)
+        try await Self.showBackdrop(rig, live: false)
+      }, reference: { rig in try await Self.showBackdrop(rig, live: true) }),
+
       // The command layer's cards over the page: ⌘K, Lazy Search, ⌘T's card.
       Self.commandCard("⌘K command bar") { $0.env?.run(.lazySearchCommands) },
       Self.commandCard("Lazy Search") { $0.env?.presentLazySearch() },
@@ -282,6 +298,22 @@ extension UISuites {
     let f = try rig.ctx.unwrap(row.rowFrameInWindow, "the row's frame")
     let h = rig.w.contentView?.bounds.height ?? rig.w.frame.height
     return NSRect(x: f.minX, y: h - f.maxY, width: f.width, height: f.height).insetBy(dx: 10, dy: 8)
+  }
+
+  /// Our live backdrop in the main window, or back to the desktop picture (`MaxGlassBackdrop.showForTests`); skipped where
+  /// there's no such backdrop (Apple's glass in today's app).
+  @MainActor static func showBackdrop(_ rig: GlassRig, live: Bool) async throws {
+    #if DEW_MAX_GLASS && DEBUG
+    let want: MaxGlass.Backdrop = live ? .live : MaxGlass.initialBackdrop
+    MaxGlassBackdrop.shared.showForTests(want)
+    try await rig.ctx.waitUntil("the window shows \(want.rawValue)", timeout: 5) {
+      let shows = MaxGlassWallpaperView.shown[rig.w.windowNumber]?.shows
+      return live ? shows == "live" && !rig.w.isOpaque : shows != "live" || want == .live
+    }
+    await rig.ctx.sleep(0.8)
+    #else
+    if live { try rig.ctx.skip("no live backdrop of ours in this build (Apple's glass)") }
+    #endif
   }
 
   @MainActor static func closeRow(_ rig: GlassRig) async throws {

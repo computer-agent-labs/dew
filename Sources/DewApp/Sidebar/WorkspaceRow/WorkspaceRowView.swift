@@ -166,8 +166,16 @@ final class WorkspaceRowView: NSView {
       material.shadowOffset = CGSize(width: 0.75, height: 1.25 * (isFlippedLayerGeometry ? 1 : -1))
     }
     if let env = restEnvironment {
+      #if DEW_MAX_GLASS
+      // Its glass clear only where the frame's picture lies under it (the very question the underlay asks); in a see-through
+      // window (live glass, the live fallback) or with the picture view hidden, our live glass: never the page rows through
+      // clear glass.
+      let overFramePicture = MaxGlassFrameUnderlay.canShow(in: window)
+      #else
+      let overFramePicture = false
+      #endif
       restBackground.rootView = env(AnyView(WorkspaceRowRestBackground(fill: Color(nsColor: colors.surface), glassOpacity: colors.glassOpacity,
-                                                                       bleed: Self.bleed)))
+                                                                       bleed: Self.bleed, overFramePicture: overFramePicture)))
     }
   }
 
@@ -738,6 +746,8 @@ private struct WorkspaceRowRestBackground: View {
   /// On a glass frame: the frame's glass, as the update card and the floating sidebar's panel (`FrameGlass`).
   let glassOpacity: Double?
   let bleed: CGFloat
+  /// Max glass: the row lays the frame's picture under itself now (`MaxGlassFrameUnderlay.canShow`).
+  var overFramePicture = false
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: Metrics.tabRowCornerRadius, style: .continuous)
@@ -746,8 +756,9 @@ private struct WorkspaceRowRestBackground: View {
         FrameGlass(fill: fill, shape: shape, fillOpacity: glassOpacity)
           #if DEW_MAX_GLASS
           // Clear over the frame's own picture, which the row lays under itself (`frameUnderlay`): one sheet with the
-          // frame, and the page rows under the row hidden. Where the window has no picture (live glass), live.
-          .environment(\.maxGlassOverDesktop, true)
+          // frame, and the page rows under the row hidden. Where the frame shows no picture (live glass, a see-through
+          // window, the picture view hidden), live: glass on glass.
+          .environment(\.maxGlassOverDesktop, overFramePicture)
           #endif
       } else {
         shape.fill(fill)

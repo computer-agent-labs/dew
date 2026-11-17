@@ -274,8 +274,8 @@ public enum MaxGlassWallpaper {
 
     init(meanwhile: Meanwhile, waits: Bool) { self.meanwhile = meanwhile; self.waits = waits }
 
-    /// `inLayer`: the desktop of the picture in the layer. `visible`: the window is on screen (a hidden one, such as the
-    /// first refresh before SwiftUI applies the theme's look, never blocks the main thread).
+    /// `inLayer`: the desktop of the picture in the layer. `visible`: the window is on screen (a hidden one, such as
+    /// the first refresh before the theme's look is applied, never blocks the main thread).
     init(inLayer: String?, wanted: String, sameScreen: Bool, firstShow: Bool, visible: Bool) {
       meanwhile = sameScreen && inLayer == wanted ? .old : .standIn
       waits = firstShow && visible
@@ -868,9 +868,9 @@ final class MaxGlassRenderers<Renderer: AnyObject>: @unchecked Sendable {
 /// The wallpaper pictures' bookkeeping, apart from Core Image and the screens (tests): what's made, what's being made,
 /// and what each window wants. One glaze per key at a time (`begin`); a result is stored while its `family` (screen,
 /// desktop, size, colour space) is one a window wants, whatever the look, and dropped once none does (`land`): a window
-/// whose appearance flickers (dark → light → dark as SwiftUI applies it) keeps the glaze it started. Beyond `cap`, the
-/// least recently used go first, never one a window wants or its `sibling` (its other key look), so the pair a window
-/// shows survives any number of other screens and appearances.
+/// whose appearance flickers (dark → light → dark as the theme is applied) keeps the glaze it started. Beyond `cap`,
+/// the least recently used go first, never one a window wants or its `sibling` (its other key look), so the pair a
+/// window shows survives any number of other screens and appearances.
 struct MaxGlassPictureBook<Key: Hashable, Value> {
   /// Beyond it the least recently used go (at the next `land`).
   var cap: Int
@@ -1002,6 +1002,18 @@ public final class MaxGlassWallpaperView: NSView {
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
   public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  // Hidden (itself or an ancestor) or shown again: the frame stops or starts showing the picture, so an underlay mirroring
+  // it hides or shows with it (`MaxGlassFrameUnderlay.canShow`).
+  public override func viewDidHide() {
+    super.viewDidHide()
+    tellPictures()
+  }
+
+  public override func viewDidUnhide() {
+    super.viewDidUnhide()
+    tellPictures()
+  }
 
   public override func viewWillMove(toWindow newWindow: NSWindow?) {
     super.viewWillMove(toWindow: newWindow)
@@ -1151,7 +1163,7 @@ public final class MaxGlassWallpaperView: NSView {
 
   public override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
-    // SwiftUI sets the appearance again as the shell changes (a workspace switch): redraw only when light or dark changed.
+    // The appearance is set again as the shell changes (a workspace switch): redraw only when light or dark changed.
     let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     if shownKey?.dark != dark { refresh() }
   }
@@ -1185,8 +1197,9 @@ public final class MaxGlassWallpaperView: NSView {
   private var pictureScreen: UInt32?
   /// Not on screen yet: only a visible refresh of it may wait, and only for a glaze under way before it asked
   /// (`MaxGlassWallpaper.budget`); a hidden one never blocks the main thread. The first refresh comes from
-  /// `viewDidMoveToWindow`, before SwiftUI applies the theme's look (`preferredColorScheme`), which can differ from the
-  /// Mac's. Cleared at the first visible refresh, when the window first comes on screen, or 2 s after the first refresh.
+  /// `viewDidMoveToWindow`, before the theme's look is applied (`preferredColorScheme`), which can differ from the
+  /// Mac's. Cleared at the first visible refresh, when the window first comes on screen, or 2 s after the first
+  /// refresh.
   private var firstShow = true
   private var firstRefresh: CFTimeInterval?
 
@@ -1452,8 +1465,8 @@ public final class MaxGlassWallpaperView: NSView {
     return found
   }
 
-  /// The frame's fill, opaque, in the window's look (`MaxGlassWallpaper.standInFill`): the stand-in for a picture
-  /// being drawn. Before SwiftUI hands the theme over (`frameFill` nil), the window's plain colour.
+  /// The frame's fill, opaque, in the window's look (`MaxGlassWallpaper.standInFill`): the stand-in for a picture being
+  /// drawn. Before the root hands the theme over (`frameFill` nil), the window's plain colour.
   private func frameStandIn() -> CGColor {
     var colour = CGColor(gray: 0.5, alpha: 1)
     effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -1462,14 +1475,14 @@ public final class MaxGlassWallpaperView: NSView {
     return colour
   }
 
-  /// The theme's frame fill (`Palette.background`, the Custom theme's gradient), from SwiftUI
-  /// (`MaxGlassWallpaperBackground`). A stand-in showing takes the new one at once.
+  /// The theme's frame fill (`Palette.background`, the Custom theme's gradient), from the app's root (`RootView`). A
+  /// stand-in showing takes the new one at once.
   var frameFill: MaxGlassWallpaper.FrameFill? {
     didSet { if frameFill != oldValue, picture.contents == nil, picture.backgroundColor != nil { refresh() } }
   }
   /// The window's theme follows the Mac's look (`Palette.preferredColorScheme` nil): its glass look flips with the
-  /// Mac's (`MaxGlassWallpaper.lookAfterFlip`). nil until SwiftUI says. A change glazes ahead again for the desktop last
-  /// read (no new read, no redraw: a Magic page colour can change it on a page switch).
+  /// Mac's (`MaxGlassWallpaper.lookAfterFlip`). nil until the root says. A change glazes ahead again for the desktop
+  /// last read (no new read, no redraw: a Magic page colour can change it on a page switch).
   var followsMac: Bool? {
     didSet {
       guard followsMac != oldValue, prewarmed != nil, let last = lastPrewarm else { return }
@@ -1530,10 +1543,12 @@ public struct MaxGlassWallpaperBackground: NSViewRepresentable {
 /// backdrop the plain frame. The surface's clear glass (`maxGlassOverDesktop`) and its frame fill go over it, so it looks
 /// exactly like the frame next to it and nothing under it reads through: glass on glass has a design of its own.
 ///
-/// Shown only while `active` and the frame's glass is clear (`MaxGlassWallpaperView.frameIsClear`: the same `backed` the
-/// frame's clear glass follows); the pictures only while the frame shows them (`frameShowsPictures`), else the window's
-/// colour alone, as the frame then shows. In a window with live glass (Apple's, or ours as a fallback) it hides itself
-/// (`isShowing` false) and the surface keeps its own live glass.
+/// Shown only while `active` and `canShow`: the frame's glass is clear (`MaxGlassWallpaperView.frameIsClear`, the same
+/// `backed` the frame's clear glass follows), the window lies opaque over its picture, and the picture view is there, not
+/// hidden and not faded out. Otherwise it hides itself (`isShowing` false) and the surface keeps its own live glass:
+/// `canShow` is what the owner's clear glass asks too, so the two never disagree. The pictures are kept at their place in the window: synced when they change (`picturesDidChange`), on
+/// layout, and whenever this view or any view above it moves or resizes while active (a row moved by the applets above it
+/// without a resize, a sidebar that slides); each sync writes only what changed.
 /// Cut by its owner: `shape` (the surface's outline, top-left coordinates like the owner's) and `hole` (a part left
 /// uncovered, as the row's drip leaves the title icon's circle).
 public final class MaxGlassFrameUnderlay: NSView {
@@ -1552,6 +1567,16 @@ public final class MaxGlassFrameUnderlay: NSView {
   public private(set) var isShowing = false
   /// Told when `isShowing` changes (the owner's fill goes opaque without it).
   public var onShowingChange: (@MainActor (Bool) -> Void)?
+
+  /// Whether the frame of `window` shows its desktop picture (or plain frame) so an underlay can lie one sheet with it: the
+  /// frame's glass is clear (`frameIsClear`), the window lies opaque over it (`liesOpaque`: not live, not Apple's, not
+  /// `seethrough`), and its picture view is in it and drawn (not hidden, itself or by an ancestor, not faded out). A clear
+  /// glass that floats over Dew's content asks this too: clear only where its underlay can show, live glass otherwise.
+  public static func canShow(in window: NSWindow?) -> Bool {
+    guard let window, MaxGlassWallpaperView.liesOpaque(window), let wall = MaxGlassWallpaperView.of(window), wall.window === window,
+          wall.layer != nil, wall.frameIsClear, !wall.isHiddenOrHasHiddenAncestor, wall.alphaValue > 0 else { return false }
+    return true
+  }
 
   public override init(frame: NSRect) {
     super.init(frame: frame)
@@ -1604,33 +1629,48 @@ public final class MaxGlassFrameUnderlay: NSView {
     follow()
   }
 
+  public override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    if active { follow() }   // another chain of ancestors to follow
+  }
+
+  /// While active: the window's picture notice, and the frame notice of this view and of each view above it (a move of
+  /// any of them moves this view in the window without a layout here).
   private func follow() {
     observers.replace(with: [])
     if active, let window {
-      observers.replace(with: [NotificationCenter.default.addObserver(forName: MaxGlassWallpaperView.picturesDidChange, object: window,
-                                                                      queue: .main) { [weak self] _ in
+      let center = NotificationCenter.default
+      var tokens = [center.addObserver(forName: MaxGlassWallpaperView.picturesDidChange, object: window, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.sync() }
-      }])
+      }]
+      var view: NSView? = self
+      while let v = view {
+        tokens.append(center.addObserver(forName: NSView.frameDidChangeNotification, object: v, queue: nil) { [weak self] _ in
+          MainActor.assumeIsolated { self?.sync() }   // posted on the main thread, in the frame change
+        })
+        view = v.superview
+      }
+      observers.replace(with: tokens)
     }
     sync()
   }
 
   /// The window's pictures, mirrored at their place under this view (same contents: no copy, no second glaze).
   public func sync() {
-    // What the frame shows, from the frame's own source (not `liesOpaque`, the window's opacity: SwiftUI's
-    // `wallpaperBacked` and this could disagree).
-    guard active, let window, let wall = MaxGlassWallpaperView.of(window), wall.frameIsClear,
-          let wallLayer = wall.layer else {
+    // What the frame shows, from the frame's own source (`canShow`: its `backed`, the window's opacity, the picture view
+    // drawn), the same question the owner's clear glass asks.
+    guard active, let window, Self.canShow(in: window), let wall = MaxGlassWallpaperView.of(window) else {
       setShowing(false)
       return
     }
+    // Only what changed is written, so this can run on every move of the row or a view above it.
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    inner.frame = root.bounds
+    if inner.frame != root.bounds { inner.frame = root.bounds }
     // The window's own colour (its opaque base: the plain frame shows it under the frame's fill), in its appearance.
     var base: CGColor?
     effectiveAppearance.performAsCurrentDrawingAppearance { base = (window.backgroundColor ?? .windowBackgroundColor).cgColor }
-    inner.backgroundColor = base
+    if inner.backgroundColor != base { inner.backgroundColor = base }
     let sources = wall.frameShowsPictures ? wall.pictureLayers : []
     while mirrors.count < sources.count {
       let m = CALayer()
@@ -1641,21 +1681,28 @@ public final class MaxGlassFrameUnderlay: NSView {
       mirrors.append(m)
     }
     for (i, m) in mirrors.enumerated() {
-      guard i < sources.count else { m.isHidden = true; continue }
+      guard i < sources.count else {
+        if !m.isHidden { m.isHidden = true }
+        continue
+      }
       let s = sources[i]
-      m.isHidden = s.isHidden
-      m.contents = s.contents
-      m.contentsGravity = s.contentsGravity
-      m.contentsRect = s.contentsRect
-      m.backgroundColor = s.backgroundColor
-      m.frame = inner.convert(s.frame, from: wallLayer)
+      if m.isHidden != s.isHidden { m.isHidden = s.isHidden }
+      if (m.contents as AnyObject?) !== (s.contents as AnyObject?) { m.contents = s.contents }
+      if m.contentsGravity != s.contentsGravity { m.contentsGravity = s.contentsGravity }
+      if m.contentsRect != s.contentsRect { m.contentsRect = s.contentsRect }
+      if m.backgroundColor != s.backgroundColor { m.backgroundColor = s.backgroundColor }
+      // Its place through the views, not the layers: a view's frame is current the moment it changes, when its frame
+      // notice reaches here, while AppKit may move its backing layer later in the turn. The picture lies in the wall view's
+      // own coordinates (`place`), and this view's root layer is in its flipped coordinates (`isGeometryFlipped`).
+      let frame = wall.convert(s.frame, to: self)
+      if m.frame != frame { m.frame = frame }
     }
     CATransaction.commit()
     setShowing(true)
   }
 
   private func setShowing(_ showing: Bool) {
-    isHidden = !showing
+    if isHidden == showing { isHidden = !showing }
     guard showing != isShowing else { return }
     isShowing = showing
     onShowingChange?(showing)

@@ -311,4 +311,17 @@ public enum MaxGlassColourSet {
                         layouts.reduce(0) { $0 + $1.ms }, list))
   }
 }
+#if DEBUG
+extension MaxGlassBackdrop {
+  /// E2E only (Debug builds): shows `backdrop` now, as the lab's ⌃⌥⌘G would; every main window follows it. In the product
+  /// the live backdrop is only a fallback (a desktop that can't be read), which a test can't make on a shared Mac: the
+  /// glass legibility table uses this to open the workspace row over the page rows with live glass (the row's resting glass stayed clear there).
+  public func showForTests(_ backdrop: MaxGlass.Backdrop) {
+    guard backdrop != self.backdrop else { return }
+    self.backdrop = backdrop
+    MaxGlass.log("backdrop shown for a test: \(backdrop.rawValue)")
+    NotificationCenter.default.post(name: Self.didChange, object: nil)
+  }
+}
+#endif
 #endif
