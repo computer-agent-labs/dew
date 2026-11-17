@@ -622,6 +622,23 @@ bool Client::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
   }
   const bool main = frame->IsMain();
   const bool post = request->GetMethod().ToString() == "POST";
+  // A Chromium page reached some other way than Dew's own load (an extension's tabs.update, a tab Chrome made): what
+  // opens a stand-in opens that instead, and a tab Chrome made on a New Tab page opens about:blank (`DewBlockedPages.h`).
+  // chrome:// only: devtools:// is DevTools' own front end here, and nothing but Dew reaches chrome-untrusted://.
+  if (main && [url.scheme.lowercaseString isEqualToString:@"chrome"]) {
+    NSURL* replacement = BlockedPageStandIn(url) ? url : nil;
+    if (!replacement && [b isChromeMadeFirstPage] && IsEngineNewTabPage(url)) {
+      replacement = [NSURL URLWithString:@"about:blank"];
+    }
+    if (replacement) {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        if (!b.isClosed) {
+          [b loadURL:replacement];
+        }
+      });
+      return true;
+    }
+  }
   if (main && is_redirect) {
     // The pending navigation goes on at its new address, also when it's cancelled here (its abort names that address).
     [b onMainFrameNavigationStarted:url redirect:YES post:post];

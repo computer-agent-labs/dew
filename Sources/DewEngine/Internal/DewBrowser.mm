@@ -1230,6 +1230,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   BOOL _isCrashed;
   // Freed in place (patch 0009, -discard) and not loading again yet: no document, the history kept.
   BOOL _discarded;
+  BOOL _chromeMadeFirstPage;  // a tab Chrome made, before its first page is decided (`isChromeMadeFirstPage`)
   int _popupsInPageHold;  // patch 0011's hold while popups are drawn in the page, 0 when none
   // Freed in place and no document committed since (its reload commits at the next main-frame load start, or fails):
   // what's on screen is the empty document content left there, so nothing is measured or taken from it.
@@ -1374,11 +1375,12 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   }
   layer.backgroundColor = color;  // a view's own layer: no implicit animation
 }
+// A stand-in reports the address it stands in for (`DewBlockedPages.h`), here and in the other addresses below.
 - (NSURL*)url {
-  return _url;
+  return DewBlockedPageShownURL(_url);
 }
 - (NSString*)title {
-  return _title;
+  return DewBlockedPageShownTitle(_title);
 }
 - (BOOL)isLoading {
   return _isLoading;
@@ -1419,7 +1421,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   return _topEdgeSampled;
 }
 - (NSURL*)documentURL {
-  return _documentURL;
+  return DewBlockedPageShownURL(_documentURL);
 }
 - (NSURL*)topEdgePageURL {
   return _topEdgePageURL;
@@ -1474,7 +1476,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   return _errorDescription;
 }
 - (NSURL*)failedURL {
-  return _failedURL;
+  return DewBlockedPageShownURL(_failedURL);
 }
 - (NSDate*)mainContentLoadedAt {
   return _mainContentLoadedAt;
@@ -1483,7 +1485,7 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   return _navigationPendingSince;
 }
 - (NSURL*)pendingNavigationURL {
-  return _navigationPendingSince ? _pendingNavigationURL : nil;
+  return _navigationPendingSince ? DewBlockedPageShownURL(_pendingNavigationURL) : nil;
 }
 - (BOOL)failedLoadWasPost {
   return _errorCode != 0 && _failedLoadWasPost;
@@ -1579,28 +1581,51 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   return settings;
 }
 
-// A blocked chrome-untrusted:// page aborts Dew while its navigation starts, before Chromium's blocklist is asked
-// (`DewBlockedPages.h`): Dew's own loads open its blocklisted chrome:// stand-in instead, read as Chromium reads the
-// address (any case, escapes, view-source:). Anything else is loaded as it is.
-static NSURL* WithoutCrashingPage(NSURL* url) {
+// Read as Chromium reads the address: whitespace trimmed, view-source: off, any case and escapes.
+static bool ParsedAddress(NSURL* url, NSString** scheme, NSString** host, NSString** path) {
   NSString* address = [url.absoluteString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
   while ([address.lowercaseString hasPrefix:@"view-source:"]) {
     address = [address substringFromIndex:12];
   }
   CefURLParts parts;
   if (!address.length || !CefParseURL(ToStd(address), parts)) {
-    return url;
+    return false;
   }
-  NSString* standIn = DewBlockedPageStandIn(ToNS(CefString(&parts.scheme)), ToNS(CefString(&parts.host)));
+  *scheme = ToNS(CefString(&parts.scheme)).lowercaseString ?: @"";
+  *host = ToNS(CefString(&parts.host)).lowercaseString ?: @"";
+  *path = ToNS(CefString(&parts.path)) ?: @"";
+  return true;
+}
+
+namespace dew {
+
+NSURL* BlockedPageStandIn(NSURL* url) {
+  NSString *scheme, *host, *path;
+  if (!url || !ParsedAddress(url, &scheme, &host, &path) || !DewBlockedPageNeedsStandIn(scheme, host, path)) {
+    return nil;
+  }
+  return [NSURL URLWithString:DewBlockedPageStandInAddress(url.absoluteString)];
+}
+
+bool IsEngineNewTabPage(NSURL* url) {
+  NSString *scheme, *host, *path;
+  return url && ParsedAddress(url, &scheme, &host, &path) && DewIsEngineNewTabPage(scheme, host);
+}
+
+}  // namespace dew
+
+// Dew's own loads open an address's stand-in in its place (`DewBlockedPages.h`); anything else as it is.
+static NSURL* WithStandIn(NSURL* url) {
+  NSURL* standIn = BlockedPageStandIn(url);
   if (!standIn) {
     return url;
   }
-  Log("blocked page: %s opened as %s", ToStd(address).c_str(), standIn.UTF8String);
-  return [NSURL URLWithString:standIn] ?: url;
+  Log("blocked page: %s opened as its stand-in", ToStd(url.absoluteString).c_str());
+  return standIn;
 }
 
 - (void)createWithURL:(NSURL*)url extraInfo:(CefRefPtr<CefDictionaryValue>)extraInfo {
-  url = url ? WithoutCrashingPage(url) : nil;
+  url = url ? WithStandIn(url) : nil;
   std::string u = url ? ToStd(url.absoluteString) : std::string("about:blank");
   _url = url;
   _browserView = CefBrowserView::CreateBrowserView(_client, u, [self browserSettings], extraInfo, _requestContext,
@@ -1637,9 +1662,35 @@ static NSURL* WithoutCrashingPage(NSURL* url) {
   // window usually doesn't exist yet: claim it when Chrome first shows it (window hooks, see IsOrClaimGhost), with a
   // polling fallback.
   _cefBrowser = browser;
+  _chromeMadeFirstPage = YES;
   [self beginForeignWindowAdoption];
   [self registerDevToolsObserver];
   [self runAfterCreate];
+}
+
+- (BOOL)isChromeMadeFirstPage {
+  return _chromeMadeFirstPage;
+}
+
+- (void)replaceChromeMadePage {
+  CefRefPtr<CefBrowser> b = _cefBrowser;
+  _chromeMadeFirstPage = NO;
+  if (!b) {
+    return;
+  }
+  NSURL* url = nil;
+  if (CefRefPtr<CefNavigationEntry> e = b->GetHost()->GetVisibleNavigationEntry()) {
+    url = e->IsValid() ? ToURL(e->GetURL()) : nil;
+  }
+  if (!url && b->GetMainFrame()) {
+    url = ToURL(b->GetMainFrame()->GetURL());
+  }
+  if (IsEngineNewTabPage(url)) {
+    Log("Chrome-made tab %ld on a New Tab page: opens about:blank", (long)self.handleIdentifier);
+    [self loadURL:[NSURL URLWithString:@"about:blank"]];
+  } else if (BlockedPageStandIn(url)) {
+    [self loadURL:url];
+  }
 }
 
 - (BOOL)hasForeignWindow {
@@ -2959,8 +3010,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
   if (!url) {
     return;
   }
-  url = WithoutCrashingPage(url);
+  url = WithStandIn(url);
   _url = url;
+  _chromeMadeFirstPage = NO;
   [self clearError];
   [self endDiscard];
   __weak DewBrowser* weakSelf = self;
@@ -3120,8 +3172,8 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     }
     bool Visit(CefRefPtr<CefNavigationEntry> entry, bool current, int index, int total) override {
       DewNavigationEntry* e = [DewNavigationEntry new];
-      e.url = ToURL(entry->GetURL());
-      e.title = ToNS(entry->GetTitle());
+      e.url = DewBlockedPageShownURL(ToURL(entry->GetURL()));
+      e.title = DewBlockedPageShownTitle(ToNS(entry->GetTitle()));
       [list_ addObject:e];
       if (current) {
         current_ = index;
@@ -3640,6 +3692,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
 }
 
 - (void)onMainFrameNavigationStarted:(NSURL*)url redirect:(BOOL)redirect post:(BOOL)post {
+  _chromeMadeFirstPage = NO;
   _pendingNavigationURL = url;
   _lastNavigationIsPost = post;  // a redirect can turn a POST into a GET (302, 303)
   if (_navigationPendingSince && redirect) {
@@ -3981,7 +4034,12 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
   if (!d || !url) {
     return DewNavigationPolicyAllow;
   }
-  return [d browser:self decidePolicyForURL:url isMainFrame:main userGesture:gesture isRedirect:redirect transition:transition];
+  return [d browser:self
+      decidePolicyForURL:DewBlockedPageShownURL(url) ?: url
+             isMainFrame:main
+             userGesture:gesture
+              isRedirect:redirect
+              transition:transition];
 }
 
 // MARK: Renderer messages

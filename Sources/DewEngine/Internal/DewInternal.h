@@ -57,6 +57,11 @@ void SetLogLimitForTesting(off_t bytes);
 std::string ToStd(NSString* s);
 NSString* ToNS(const CefString& s);
 NSURL* _Nullable ToURL(const CefString& s);
+// The stand-in `url` opens instead of itself (`DewBlockedPages.h`), read as Chromium reads the address (any case,
+// escapes, view-source:), or nil to open it as it is.
+NSURL* _Nullable BlockedPageStandIn(NSURL* _Nullable url);
+// A New Tab page (`DewIsEngineNewTabPage`), read the same way.
+bool IsEngineNewTabPage(NSURL* _Nullable url);
 double NowMs();
 // Chromium patch 0007's download exports (Safe Browsing verdicts) are in the loaded CEF framework.
 bool DownloadDangerSupported();
@@ -417,6 +422,11 @@ extern BOOL DewInternalBrowsersUseAlloy;
 - (void)adoptPopupBrowserView:(CefRefPtr<CefBrowserView>)browserView;
 /// Adopts a browser that Chromium created in its own window (e.g. chrome.tabs.create).
 - (void)adoptForeignBrowser:(CefRefPtr<CefBrowser>)browser;
+/// A tab Chrome made, before the app gets it: on a New Tab page it opens about:blank, on an address that opens a stand-in
+/// (`DewBlockedPages.h`) it opens that.
+- (void)replaceChromeMadePage;
+/// A tab Chrome made whose first page isn't decided yet (its first navigation, or before the app gets it).
+- (BOOL)isChromeMadeFirstPage;
 /// Turns the Chrome window that holds this browser into a ghost as soon as Chrome shows it (polling fallback).
 - (void)beginForeignWindowAdoption;
 /// Runs `block` once this browser's Chrome window is known, or Chrome never made one (≤ 5 s); not if it closes first.
