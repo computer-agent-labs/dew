@@ -71,7 +71,8 @@ final class TwinSideViews: NSView {
     let type = String(describing: app.rightPanel.sideViewType)
     // The kept cheat sheet held while `DEW_RIGHT_PANEL_OPEN_OLD` was flipped on (a test, between presses), or a new one
     // held while it's flipped off: made again the way the switch says now, as today's card is.
-    if type == Self.cheatSheetType, let held = current, (held.view is KeptCheatSheetSlotView) == RightPanelOpen.old {
+    if type == Self.cheatSheetType, let held = current, held.type == type,
+       (held.view is KeptCheatSheetSlotView) == RightPanelOpen.old {
       releaseCurrent()
     }
     // The same side view again: the kept cheat sheet closed in place shows again.
