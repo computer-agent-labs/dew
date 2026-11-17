@@ -12,6 +12,9 @@ final class E2EScreenSampler: @unchecked Sendable {
     var image: CGImage?
     /// The capture drawn down to `grid` × `grid` cells, RGB per cell (`grid` > 0): a change in one part of the region.
     var cells: [UInt8] = []
+    /// The capture drawn down to `thumbnailWidth` pixels wide, RGBA (`thumbnails`): compared pixel by pixel
+    /// (`changedFraction`), for every capture, at a fraction of a whole image's memory.
+    var thumb: [UInt8]?
     func distance(to other: Sample) -> Double { max(abs(r - other.r), abs(g - other.g), abs(b - other.b)) }
     /// The largest change of one cell's channel from `other` (0–255; 0 without cells).
     func cellDistance(to other: Sample) -> Int {
@@ -35,8 +38,9 @@ final class E2EScreenSampler: @unchecked Sendable {
   private let finished = DispatchSemaphore(value: 0)
 
   /// Samples `rect` (window coordinates) of `window`; `keepsImages` keeps each capture (a frame strip); `grid` > 0 also
-  /// keeps each capture's `grid` × `grid` cells (`Sample.cells`).
-  @MainActor init?(window: NSWindow, rect: NSRect, keepsImages: Bool = false, grid: Int = 0) {
+  /// keeps each capture's `grid` × `grid` cells (`Sample.cells`); `thumbnails` keeps a small copy of every capture,
+  /// changed or not (`changedFraction`).
+  @MainActor init?(window: NSWindow, rect: NSRect, keepsImages: Bool = false, grid: Int = 0, thumbnails: Bool = false) {
     guard Self.createImage != nil, window.windowNumber > 0, let primary = NSScreen.screens.first else { return nil }
     // Global display coordinates: top-left origin of the primary display.
     let onScreen = window.convertToScreen(rect)
@@ -55,6 +59,7 @@ final class E2EScreenSampler: @unchecked Sendable {
             sample.image = image
             lastKept = sample
           }
+          if thumbnails { sample.thumb = Self.thumbnail(of: image) }
           append(sample)
         }
         // Leaves the window server and a core some room: the app being measured runs meanwhile.
@@ -80,6 +85,33 @@ final class E2EScreenSampler: @unchecked Sendable {
     let full = settled.distance(to: baseline)
     guard full >= 8 else { return nil }
     return samples.first { $0.time >= before && $0.distance(to: settled) <= full / 2 }?.time
+  }
+
+  static let thumbnailWidth = 64
+
+  /// `image` drawn down to `thumbnailWidth` pixels wide (its aspect kept), RGBA.
+  static func thumbnail(of image: CGImage) -> [UInt8]? {
+    let width = thumbnailWidth
+    let height = max(4, Int((Double(width) * Double(image.height) / Double(max(1, image.width))).rounded()))
+    var buffer = [UInt8](repeating: 0, count: width * height * 4)
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: &buffer, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.interpolationQuality = .medium
+    context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    return buffer
+  }
+
+  /// The share of pixels (0–1) that differ between two thumbnails of the same region by more than `threshold` in any
+  /// channel; nil when they can't be compared. A blinking caret or a few pixels of antialiasing stay far under 2 %.
+  static func changedFraction(_ a: [UInt8]?, _ b: [UInt8]?, threshold: Int = 24) -> Double? {
+    guard let a, let b, a.count == b.count, a.count >= 4 else { return nil }
+    var changed = 0
+    for i in stride(from: 0, to: a.count, by: 4) {
+      let d = max(abs(Int(a[i]) - Int(b[i])), abs(Int(a[i + 1]) - Int(b[i + 1])), abs(Int(a[i + 2]) - Int(b[i + 2])))
+      if d > threshold { changed += 1 }
+    }
+    return Double(changed) / Double(a.count / 4)
   }
 
   private var isStopped: Bool { lock.withLock { stopped } }
