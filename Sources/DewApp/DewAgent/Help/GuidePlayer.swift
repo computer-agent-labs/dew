@@ -57,6 +57,8 @@ final class GuidePlayer {
   /// The step is being passed because it was already so ("This page is already locked"): if that stops being so before
   /// it moves on (a click on the lock unlocked the page), the step is back on.
   private var passingAsAlready = false
+  /// The note the card shows, as written (with `{overrideKey}`): a step's, or its `already`.
+  private var shownNote = ""
 
   /// The person's keys for a command, as notes show them ("⌥⌘S"); nil when it has none.
   static func keys(_ id: CommandID, env: CommandEnvironment?) -> String? { env?.shortcuts.glyphs(for: id) }
@@ -183,6 +185,7 @@ final class GuidePlayer {
     card.index = index
     card.finished = false
     card.missing = false
+    shownNote = step.note
     card.note = noteText(step.note)
     card.done = false
     // Already true as it starts (Lazy Search is open, the side page shows a page): passed, with its ✓, and its `open`
@@ -194,7 +197,7 @@ final class GuidePlayer {
     if let condition, alreadyLocked || before.alreadyDone(condition, isShown: { self.locate($0) != nil }) {
       start = before
       passingAsAlready = alreadyLocked
-      if let already = step.already { card.note = noteText(already) }
+      if let already = step.already { shownNote = already; card.note = noteText(already) }
       card.done = true
       // Long enough to read a note that says it's already so.
       doneAt = Date().addingTimeInterval(step.already == nil ? 0 : 2.2)
@@ -246,12 +249,13 @@ final class GuidePlayer {
       passingAsAlready = false
       doneAt = nil
       card.done = false
+      shownNote = step.note
       card.note = noteText(step.note)
       start = state()
     }
-    // The override key switched while its note shows: the note names the one set now.
-    if step.note.contains(Guide.overrideKeyToken), !passingAsAlready, doneAt == nil {
-      let note = noteText(step.note)
+    // The override key switched while its note shows (the step's, or its `already`): the note names the one set now.
+    if shownNote.contains(Guide.overrideKeyToken) {
+      let note = noteText(shownNote)
       if card.note != note { card.note = note; lastDrawn = nil }
     }
     // Faster while a mouse button is down (a drag), back to 6 times a second after.

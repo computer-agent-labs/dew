@@ -123,6 +123,22 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
     }
   }
 
+  /// Words a title can add to a control's name and still be only its name ("The Lazy Search field").
+  static let nameFiller: Set<String> = ["the", "a", "an", "your", "its", "button", "field", "text", "switch", "toggle",
+                                        "row", "control", "option", "setting", "settings", "menu", "icon"]
+
+  /// Whether `title` is only `name`: the same words once case, punctuation, "'s" and `nameFiller` are gone. "Find Tidy"
+  /// isn't Tidy: it says what the guide does.
+  static func namesControl(_ title: String, _ name: String) -> Bool {
+    func words(_ text: String) -> [String] {
+      text.lowercased().replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: "'s", with: "")
+        .components(separatedBy: CharacterSet.alphanumerics.inverted)
+        .filter { !$0.isEmpty && !nameFiller.contains($0) }
+    }
+    let named = words(name)
+    return !named.isEmpty && words(title) == named
+  }
+
   /// The anchor `point` names, with `{front}` as `front` (the page in front's id).
   public static func anchor(_ point: String, front: String?) -> String? {
     guard point.contains("{front}") else { return point }
@@ -142,14 +158,12 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
       // Dew Agent's own words on Dew's card and overlay: held to a note's rules, the title a few words.
       if title.count > 60 { problems.append("\(id)'s title is \(title.count) characters (60 at most)") }
       // The card shows the title on every step: one that's a step's control's name reads as pointing at that control
-      // while a later step's box is on another (2026-11-17).
-      func plain(_ text: String) -> String {
-        text.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-      }
-      for (i, step) in steps.enumerated() where step.point.hasPrefix("settings.") {
-        guard let setting = DewSettings.setting(String(step.point.dropFirst("settings.".count))),
-              let label = UIAnchors.place(for: setting)?.label, plain(label) == plain(title) else { continue }
-        problems.append("\(id)'s title is the name of the control step \(i + 1) points at (\(label)): the card shows the title on every step, so name what the guide shows them")
+      // while a later step's box is on another. Any control a step points at, and its name with a
+      // word like "the" or "button" more or less ("The Lazy Search field").
+      for (i, step) in steps.enumerated() {
+        let anchor = Self.anchor(step.point, front: "00000000-0000-0000-0000-000000000000") ?? step.point
+        guard let name = UIAnchors.name(anchor), Self.namesControl(title, name) else { continue }
+        problems.append("\(id)'s title is the name of the control step \(i + 1) points at (\(name)): the card shows the title on every step, so name what the guide shows them")
       }
       for (what, text) in [("title", title), ("done", done)].compactMap({ pair in pair.1.map { (pair.0, $0) } }) {
         if text.count > Self.noteLimit { problems.append("\(id)'s \(what) is \(text.count) characters (\(Self.noteLimit) at most)") }

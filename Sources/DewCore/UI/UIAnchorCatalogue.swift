@@ -157,4 +157,20 @@ extension UIAnchors {
   public static func describe(_ id: String) -> String? {
     catalogue.first { $0.matches(id) }?.description
   }
+
+  /// The control's name as the person reads it: a setting's label on screen, or the start of its line here up to the
+  /// first ",", ":", "." or "(", or " while" ("Lazy Search, in the top bar: …" is Lazy Search, "Lazy Search's text
+  /// field, while …" Lazy Search's text field). Nil when guides may not point at `id`.
+  public static func name(_ id: String) -> String? {
+    if id.hasPrefix("settings."), let setting = DewSettings.setting(String(id.dropFirst("settings.".count))),
+       let place = place(for: setting) {
+      return place.label
+    }
+    guard let description = describe(id) else { return nil }
+    var name = Substring(description)
+    for end in [",", ":", ".", " (", " while"] {
+      if let range = name.range(of: end) { name = name[..<range.lowerBound] }
+    }
+    return name.trimmingCharacters(in: .whitespaces)
+  }
 }
