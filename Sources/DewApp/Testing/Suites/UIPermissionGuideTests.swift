@@ -264,7 +264,8 @@ extension UISuites {
       @MainActor func settingsFrame() throws -> NSRect { try ctx.unwrap(SystemSettingsWindow.frame(), "System Settings' window") }
       /// The strip from its own window, with where it sits. With `--e2e-capture-settings` also System Settings' window and
       /// the strip together, by window id (only those two windows): capturing another app's window makes macOS 26 ask to
-      /// "bypass the system private window picker" until that's allowed, so only on request.
+      /// "bypass the system private window picker" until that's allowed, so only on request, and only when the run also
+      /// turns screen captures on (`E2ECapture.screenCaptureOptIn`).
       let capturesSettings = ProcessInfo.processInfo.arguments.contains("--e2e-capture-settings")
       @MainActor func overSettings() -> Data? {
         guard let settingsID = SystemSettingsWindow.windowID(), let window = guide.window,
@@ -285,7 +286,7 @@ extension UISuites {
         if let png = overSettings() {
           ctx.attach(png, name: E2EContext.slug(name + " - over Settings") + ".png")
         } else {
-          ctx.log("\(name): no capture over Settings (Screen Recording: \(CGPreflightScreenCaptureAccess()))")
+          ctx.log("\(name): no capture over Settings (\(E2ECapture.screenCaptureSkipReason ?? "no picture from the window server"))")
         }
       }
       /// The strip alone (not docked: no System Settings frame to check it against).
