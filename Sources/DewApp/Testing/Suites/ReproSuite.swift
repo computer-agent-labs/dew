@@ -80,34 +80,64 @@ final class ReproSuites: E2ESuiteProvider {
         await d.e2eSelectWorkspace(id: ws)
         let urls = try (0..<500).map { try ctx.fixture("/tab", ["n": "\($0)"]) }
         _ = await d.e2eCreateTabs(urls: urls, parents: Array(repeating: nil, count: 500), workspaceID: ws)
-        // The list's scroll the same over two samples a turn apart: no scroll still sliding (a reveal, the slide to the
-        // active page's row). At most 1.5 s: not an assertion.
-        @MainActor func listSettled() async {
-          var last: NSPoint?
-          _ = await ctx.poll(timeout: 1.5, interval: 0.03) {
-            let origin = d.e2eSidebarScrollView()?.contentView.bounds.origin
-            defer { last = origin }
-            return origin != nil && origin == last
+        // How many times a page of this workspace has taken the keyboard focus (`WorkspaceLiveState.pageFocusCount`). Each
+        // bump makes the list slide back to the active page's row (`TabListTable.trackActiveTab`, a turn later, 0.2 s).
+        @MainActor func focusCount() -> Int? { (d as? E2EShellAdapter)?.app?.library.currentWorkspace?.liveState.pageFocusCount }
+        // The list's scroll and the focus count the same over two samples a turn apart: no reveal or slide still running,
+        // and no focus that starts one. Not an assertion: says why when it gives up (unless `quiet`), then the test goes on.
+        @MainActor func listSettled(_ why: String, timeout: TimeInterval = 1.5, quiet: Bool = false) async -> Bool {
+          var last: (NSPoint, Int?)?
+          var origin: NSPoint?
+          let ok = await ctx.poll(timeout: timeout, interval: 0.03) {
+            origin = d.e2eSidebarScrollView()?.contentView.bounds.origin
+            let now = origin.map { ($0, focusCount()) }
+            defer { last = now }
+            guard let now, let prev = last else { return false }
+            return now.0 == prev.0 && now.1 == prev.1
           }
+          if !ok, !quiet { ctx.log("\(why): the list never settled in \(timeout) s (scroll at \(origin.map { "\($0)" } ?? "nil"), focus count \(focusCount() ?? -1))") }
+          return ok
         }
-        // The page shown in place of a closed one takes the keyboard focus (`AppState.focusDisplayedPage`), and the
-        // list then slides to its row (`TabListTable.trackActiveTab`). A drag set up before that lands has its row slid
-        // away under the press ("drag not started"). Waits for it, at most 3 s: not an assertion.
-        @MainActor func pageInItsPlaceFocused() async {
-          _ = await ctx.poll(timeout: 3) {
+        // After a close, the page shown in its place takes the keyboard focus (`AppState.focusDisplayedPage`, measured
+        // ~0.4 s later) and the list then slides to its row (`TabListTable.trackActiveTab`). A drag set up before that
+        // lands has its row slid away under the press ("drag not started"). Waits on the signals themselves:
+        // the focus count bumped since `before` with the first responder inside the active page's view, then the active
+        // page's row in view and the list still over two turns. Older waits (the first responder inside the page, then
+        // one still pair of samples) were done ~0.1 s after the close (556 → 727 ms), before the ~0.4 s
+        // focus pass and its slide; the first drag's row then slid away. Not assertions: each says why when it gives up.
+        @MainActor func pageInItsPlaceFocused(since before: Int?, _ why: String) async {
+          var responderName = "nil"
+          let landed = await ctx.poll(timeout: 5) {
+            responderName = (w.firstResponder).map { String(describing: type(of: $0)) } ?? "nil"
             guard let active = d.e2eActiveTabID(), ctx.isDisplayed(d, w, active), let page = d.e2ePageView(tabID: active),
-                  let responder = w.firstResponder as? NSView else { return false }
-            return responder === page || responder.isDescendant(of: page)
+                  let responder = w.firstResponder as? NSView, responder === page || responder.isDescendant(of: page) else { return false }
+            guard let before, let now = focusCount() else { return true }
+            return now != before
           }
-          await listSettled()
+          if !landed {
+            ctx.log("\(why): focus never landed in 5 s (active \(d.e2eActiveTabID() ?? "nil"), first responder \(responderName), "
+                    + "focus count \(before ?? -1) → \(focusCount() ?? -1))")
+          }
+          var settled = false
+          let inView = await ctx.poll(timeout: 3) {
+            guard let active = d.e2eActiveTabID(), d.e2eSidebarRowFrame(tabID: active) != nil else { return false }
+            settled = await listSettled(why, timeout: 0.5, quiet: true)
+            return settled && d.e2eActiveTabID().flatMap { d.e2eSidebarRowFrame(tabID: $0) } != nil
+          }
+          if !inView {
+            let active = d.e2eActiveTabID()
+            ctx.log("\(why): the active page's row never settled in view in 3 s (row at "
+                    + "\(active.flatMap { d.e2eSidebarRowFrame(tabID: $0) }.map { "\($0)" } ?? "nil"), list still \(settled))")
+          }
         }
         @MainActor func newTabLoads(_ label: String) async throws -> Bool {
           let id = await d.e2eCreateTab(url: try ctx.fixture("/tab", ["n": "9999"]), workspaceID: ws, parentID: nil, select: true)
           let shown = await ctx.poll(timeout: 10) { ctx.isDisplayed(d, w, id) }
           let ok = shown ? await ctx.poll(timeout: 15) { (try? await ctx.js(d.e2eBrowser(tabID: id)!, "window.__result && window.__result.n").int) == 9999 } : false
           ctx.log("\(label): new tab displayed=\(shown) answered=\(ok) live=\(d.e2eLiveBrowserCount() ?? -1) helpers=\(E2EProcess.snapshot().helperCount)")
+          let before = focusCount()
           await d.e2eCloseTab(id: id)
-          await pageInItsPlaceFocused()
+          await pageInItsPlaceFocused(since: before, "\(label): after closing the new tab")
           return ok
         }
         ctx.expect(try await newTabLoads("after creating 500 model tabs"), "new tab loads after creating 500 model tabs")
@@ -115,8 +145,11 @@ final class ReproSuites: E2ESuiteProvider {
         for i in 0..<40 {
           let tabs = ctx.order(d, ws)
           let src = tabs[Int(rng.next() % UInt64(tabs.count))]
+          // Settled first (nothing sliding, no focus that starts a slide), then the reveal, then settled again; the drag
+          // reads the row's frame and presses with no await between (`drag(onto:)`).
+          _ = await listSettled("drag \(i): before revealing its row")
           await d.e2eRevealTab(id: src)
-          await listSettled()
+          _ = await listSettled("drag \(i): after revealing its row")
           let visible = tabs.filter { $0 != src && d.e2eSidebarRowFrame(tabID: $0) != nil }
           guard let dst = visible.randomElement() else { continue }
           _ = try? await ctx.drag(d, w, src, onto: dst, above: i % 2 == 0, indent: false, duration: 0.3, quiet: true)
