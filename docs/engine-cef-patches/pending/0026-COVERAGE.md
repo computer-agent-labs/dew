@@ -174,11 +174,17 @@ are not part of the watch and stay as they are.
 
 ## Narrow keepers for the uncovered cases
 
-- **K1 (type flip).** While the login script watches nothing, in a frame with the native path: a `MutationObserver` on
-  `documentElement` with `{attributes: true, attributeFilter: ['type'], subtree: true}`. It calls the login script's
-  `changed()` at the flip itself (B waits for the next `childList` change). Cost to measure: once any attribute observer
-  is registered, Blink walks the ancestors for every attribute change in the document (no records unless the name is
-  `type`). An engine-only alternative is a hunk in `HTMLInputElement::UpdateType` that calls
+- **K1 (type flip).** While the login script watches nothing, in a frame with the native path: one `MutationObserver`
+  registered on each `<input>` with `{attributes: true, attributeFilter: ['type']}`, no `subtree`. It calls the login
+  script's `changed()` at the flip itself (B waits for the next `childList` change). Inputs drawn later are registered
+  at the engine's wake for them (Blink signals every added input), or from the eager observer's records. Not a
+  `subtree` registration on `documentElement`: a subtree registration of any type makes Blink put a transient
+  registration on every child removed anywhere in the document (`MutationObserverRegistration::
+  ObservedSubtreeNodeWillDetach`, `Node::NotifyMutationObserversNodeWillDetach`), so the first K1 (on E26) cost
+  Speedometer what the page-wide `childList` observer did (44.37 with it, 44.43 with the switch off, 44.11 on the
+  release engine). Left: once any attribute observer is registered, Blink
+  walks the ancestors for every attribute change in the document (no records unless it's an input's `type`). An
+  engine-only alternative is a hunk in `HTMLInputElement::UpdateType` that calls
   `Document::DidChangeFormRelatedElementDynamically(kReassociate)` when a box becomes a password box. It is left out of
   this draft because it would also make Chrome's own agent re-extract forms, so Chrome's own behaviour changes, even with
   the signal off.

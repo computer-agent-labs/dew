@@ -46,6 +46,13 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
         return new Native(function (r, o) { window.__moCalls++; return cb(r, o); });
       };
       window.MutationObserver.prototype = Native.prototype;
+      // Observers asked for attribute changes in a whole subtree (`__attrSubtree`): patch 0026's K1 must not be one.
+      var observe = Native.prototype.observe;
+      window.__attrSubtree = 0;
+      Native.prototype.observe = function (target, options) {
+        if (options && options.subtree && (options.attributes || options.attributeFilter)) window.__attrSubtree++;
+        return observe.apply(this, arguments);
+      };
     })();
     window.dew = { postMessage: function (n, b) {
       try { window.__posted.push([n, JSON.parse(b).type, performance.now()]); } catch (e) {}
@@ -715,6 +722,27 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
       """)
     try await until(timeout: 5) { self.recorder.last("fields") != nil }
     try await js("clearInterval(window.__noise); 0")
+  }
+
+  /// K1 watches each input box's own `type`, never the page with `subtree` (a subtree registration of any kind puts a
+  /// transient registration on every node removed in the document). A box drawn after load and then made a password box
+  /// is still found at the flip: the engine's wake for the added box has its `type` watched too.
+  func testTheNativePathsTypeWatchIsPerBoxAndCoversABoxDrawnLater() async throws {
+    try await load("<div id='app'></div><div id='noise'></div>", native: true)
+    try await Task.sleep(for: .milliseconds(150))
+    let atLoad = try await js("window.__attrSubtree") as? Int
+    XCTAssertEqual(atLoad, 0, "no page-wide type observer")
+    let form = "<form id='f' action='javascript:void(0)'><input id='u' name='username' \(Self.field)><input id='p' type='text' name='secret' \(Self.field)></form>"
+    try await js("document.getElementById('app').innerHTML = \(Self.literal(form)); 0")
+    try await Task.sleep(for: .milliseconds(150))
+    XCTAssertNil(recorder.last("fields"), "no password box yet")
+    let before = try await stats()
+    XCTAssertEqual(before["observing"] as? Bool, false, "no password box: no page-wide observer")
+    try await js("document.getElementById('p').type = 'password'; 0")
+    try await until(timeout: 1) { self.recorder.last("fields") != nil }
+    XCTAssertEqual(recorder.last("fields")?["hasPassword"] as? Bool, true)
+    let after = try await js("window.__attrSubtree") as? Int
+    XCTAssertEqual(after, 0, "still none")
   }
 
   /// A watched sign-in keeps the page-wide observer, so taking the form away after typing is saved in the same turn; then
