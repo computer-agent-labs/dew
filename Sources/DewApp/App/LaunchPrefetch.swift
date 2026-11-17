@@ -43,6 +43,8 @@ enum LaunchPrefetch {
   }
 
   @MainActor private static var pending: Pending?
+  /// The work was waited for (a `DispatchWorkItem` can be waited for once only).
+  @MainActor private static var finished = false
   @MainActor private static var libraryTaken = false
   @MainActor private static var browserTaken = false
 
@@ -70,7 +72,7 @@ enum LaunchPrefetch {
   @MainActor static func takeLibrary(for databaseURL: URL) -> (database: AppDatabase, rows: LibraryRows?)? {
     guard let pending, !libraryTaken else { return nil }
     libraryTaken = true
-    pending.work.wait()
+    waitForWork(pending)
     let results = pending.results
     defer {
       results.database = nil
@@ -89,9 +91,16 @@ enum LaunchPrefetch {
   @MainActor static func takeDefaultBrowser() -> DefaultBrowserApp? {
     guard let pending, !browserTaken else { return nil }
     browserTaken = true
-    pending.work.wait()
+    waitForWork(pending)
     defer { releaseIfTaken() }
     return pending.results.defaultBrowser
+  }
+
+  /// Waits for the work the first time either result is taken; it has finished for the second.
+  @MainActor private static func waitForWork(_ pending: Pending) {
+    guard !finished else { return }
+    pending.work.wait()
+    finished = true
   }
 
   /// Both taken: nothing is kept.
