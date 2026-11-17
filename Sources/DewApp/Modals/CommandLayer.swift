@@ -97,8 +97,11 @@ final class CommandLayerHostingView: NSHostingView<CommandLayerRoot> {
     CommandModalHostingView.layoutMs += (CACurrentMediaTime() - t0) * 1000
   }
 
+  private var scroll = ScrollHitMemory()
+
   override func hitTest(_ point: NSPoint) -> NSView? {
-    receivesEvents() ? super.hitTest(point) : nil
+    guard receivesEvents() else { return nil }
+    return scroll.hitTest(point, in: self) { super.hitTest($0) }
   }
 }
 
