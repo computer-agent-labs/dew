@@ -471,6 +471,87 @@ extension UISuites {
     }
   }
 
+  /// The open row's drop shadow: how much darker the strips just outside each of its edges are with the row
+  /// out than with it in, the same pixels, the rows' titles blank (luminance 0…255; bands 0-2, 2-4, 4-6 and 6-10 pt
+  /// from the edge), at rest and held while it pours, light and dark. Each line is logged; the share kept against
+  /// today's app (`rowShadowFloor`).
+  func addGlassShadowTests(_ s: E2ESuite) {
+    s.test("glass legibility, shadow: the open workspace row casts its drop shadow round its edges, at rest and while it pours (light and dark)",
+           timeout: 600, requires: [.shellDriver, .captures, .fixtures, .foreground]) { ctx in
+      let rig = try await Self.glassInkRig(ctx)
+      let (app, w) = (rig.app, rig.w)
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      let view = try ctx.unwrap(row.view, "row view")
+      ctx.onCleanup { row.view?.dripHeldAt = nil }
+      let bands: [(CGFloat, CGFloat)] = [(0, 2), (2, 4), (4, 6), (6, 10)]
+      /// The mean luminance of each band outside each side of `r` (window, bottom-left), over the middle 60 % of that side.
+      @MainActor func strips(_ r: NSRect) throws -> [String: [Double]] {
+        let image = try ctx.unwrap(E2ECapture.windowImage(w), "window capture")
+        let height = w.contentView?.bounds.height ?? w.frame.height
+        let scale = CGFloat(image.width) / w.frame.width
+        func mean(_ strip: NSRect) -> Double {
+          guard let p = E2EGlassLegibility.Plane(image, strip, windowHeight: height, scale: scale), !p.values.isEmpty else { return .nan }
+          return p.values.reduce(0, +) / Double(p.values.count)
+        }
+        let v = r.insetBy(dx: 0, dy: r.height * 0.2), h = r.insetBy(dx: r.width * 0.2, dy: 0)
+        var out: [String: [Double]] = [:]
+        for (a, b) in bands {
+          out["left", default: []].append(mean(NSRect(x: r.minX - b, y: v.minY, width: b - a, height: v.height)))
+          out["right", default: []].append(mean(NSRect(x: r.maxX + a, y: v.minY, width: b - a, height: v.height)))
+          out["bottom", default: []].append(mean(NSRect(x: h.minX, y: r.minY - b, width: h.width, height: b - a)))
+          out["top", default: []].append(mean(NSRect(x: h.minX, y: r.maxY + a, width: h.width, height: b - a)))
+        }
+        return out
+      }
+      /// The row's shape now, in the window (bottom-left): at rest its frame, held its moving shape's bounds.
+      @MainActor func shapeRect(at t: Double?) throws -> NSRect {
+        let f = try ctx.unwrap(row.rowFrameInWindow, "the row's frame")
+        let wh = w.contentView?.bounds.height ?? w.frame.height
+        let rest = NSRect(x: f.minX, y: wh - f.maxY, width: f.width, height: f.height)
+        guard let t, let source = view.dripSourceForTests else { return rest }
+        let box = WorkspaceDripGeometry(source: source, sourceRadius: WorkspaceRowTitleView.bubble / 2, row: view.bounds,
+                                        rowCornerRadius: WorkspaceRowView.cornerRadius).frame(at: t).path.boundingBoxOfPath
+        return view.convert(box, to: nil)
+      }
+      @MainActor func clickIcon() async throws {
+        let icon = try await ctx.visibleControl("workspaceRow.toggle", in: w, "the title's icon")
+        await E2EInput.hover(to: NSPoint(x: icon.midX, y: icon.midY), in: w)
+        await E2EInput.click(at: NSPoint(x: icon.midX, y: icon.midY), in: w)
+      }
+      var lines: [String] = []
+      for scheme in [ColorSchemeSetting.light, .dark] {
+        app.colorScheme = scheme
+        await ctx.sleep(1.0)
+        try await rig.ink(false, rows: true)
+        for held in [nil, 0.60, 0.70] as [Double?] {
+          let phase = held.map { String(format: "pour %.2f s", $0) } ?? "at rest"
+          view.dripHeldAt = held
+          try await clickIcon()
+          try await ctx.waitUntil("the row is out", timeout: 3) { held == nil ? row.isInteractive : row.isVisible }
+          await E2EInput.hover(to: rig.away, in: w)
+          await ctx.sleep(held == nil ? 0.8 : 0.6)
+          let r = try shapeRect(at: held)
+          let out = try strips(r)
+          self.keepCrop(ctx, w, r, name: "glass-shadow-\(held.map { "pour-\(Int($0 * 100))" } ?? "rest")-\(scheme.rawValue)")
+          view.dripHeldAt = nil
+          await ctx.sleep(0.4)
+          try await Self.closeRow(rig)
+          await ctx.sleep(0.4)
+          let closed = try strips(r)
+          for side in ["left", "right", "bottom", "top"] {
+            let depth = zip(closed[side] ?? [], out[side] ?? []).map { $0.0 - $0.1 }
+            let line = "shadow, \(scheme.title), \(phase), \(side): darker by " + depth.map { String(format: "%.1f", $0) }.joined(separator: " / ")
+              + " (bands 0-2 / 2-4 / 4-6 / 6-10 pt; in " + (closed[side] ?? []).map { String(format: "%.0f", $0) }.joined(separator: " ") + ")"
+            ctx.log(line)
+            lines.append(line)
+          }
+        }
+        try await rig.ink(true, rows: true)
+      }
+      ctx.log("glass shadow table:\n" + lines.joined(separator: "\n"))
+    }
+  }
+
   /// The whole window, from a capture of the window itself (no screen capture), kept as an artifact.
   @MainActor private func keepWindow(_ ctx: E2EContext, _ window: NSWindow, name: String) {
     guard let image = E2ECapture.windowImage(window), let png = E2ECapture.pngData(image) else {
