@@ -119,6 +119,15 @@ final class TwinSetupView: NSView {
     wantsLayer = true
     addSubview(card)
     E2EViewFramesTwin.tag(self, "setup.card")
+    // The card at the setup's size before the first column and the app go in its slots (they take the slots' bounds):
+    // unlaid, the slots were 0 × 0 and the column laid itself out in no room, its parts shifted up by half the content
+    // (Start fresh ~90 pt from the top). A setup opened again in the card window is placed at this same size, so
+    // nothing laid it out again until some later pass: a click read from that frame went to the header's place (account/
+    // setup "opened again mid-setup": Pick your apps never came; earlier "Start fresh again in sight — nil").
+    card.frame = bounds
+    card.needsLayout = true
+    card.layoutSubtreeIfNeeded()
+    needsLayout = true
     showColumn(key: currentColumnKey, animated: false)
     showRight(welcome: page == .welcome, animated: false)
     observation = TwinObservation(read: { [weak self] in
