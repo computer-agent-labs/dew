@@ -1797,7 +1797,10 @@ final class EngineSuites: E2ESuiteProvider {
       // MARK: Crash recovery & lifecycle
       s.test("crash: renderer crash → isCrashed/renderProcessTerminated → recovers on load", requires: web) { ctx in
         let br = try await ctx.openBrowser(try ctx.fixture("/nav/a.html"))
-        br.handle.load(URL(string: "chrome://crash")!)
+        // DevTools' Page.crash: chrome://crash fails like any Chromium page (`DewBlockedPages.h`). Not awaited: the
+        // renderer never answers.
+        let handle = br.handle
+        Task { @MainActor in _ = await DewEngineBootstrap.devTools(handle, method: "Page.crash", params: nil) }
         let crashStart = Date().addingTimeInterval(-1)
         defer {
           // The renderer crash is intended: acknowledge renderer reports of this window (written up to ~20 s later)
@@ -1805,7 +1808,8 @@ final class EngineSuites: E2ESuiteProvider {
           ctx.runner.acknowledgeRendererCrashes(from: crashStart, to: Date().addingTimeInterval(25))
         }
         let crashed = await ctx.poll(timeout: 8) { br.state.isCrashed || !br.probe.renderTerminations.isEmpty }
-        if !crashed { try ctx.skip("chrome://crash not honoured by this engine build") }
+        ctx.expect(crashed, "the renderer crashed")
+        guard crashed else { return }
         _ = await ctx.poll(timeout: 2) { br.state.isCrashed && !br.probe.renderTerminations.isEmpty }   // two callbacks, one after the other
         ctx.expect(br.state.isCrashed, "state.isCrashed")
         ctx.expect(!br.probe.renderTerminations.isEmpty, "renderProcessTerminated delivered", "\(br.probe.renderTerminations)")
