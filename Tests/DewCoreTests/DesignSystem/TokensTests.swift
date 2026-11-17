@@ -53,10 +53,9 @@ final class MotionTests: XCTestCase {
       XCTAssertNotEqual(AnimationPolicy.enabled(.fastSnap), .fastSnap)
       XCTAssertNotEqual(Motion.scaled(Animation.fastSnap), Motion.scaled(Animation.slowSmooth))
       // AppKit's preset twins: the same spring at the shorter response.
-      XCTAssertEqual(Motion.fastSnap,
-                     Animation.interpolatingSpring(stiffness: pow(2 * .pi / 0.09, 2), damping: 4 * .pi / 0.09))
-      XCTAssertEqual(Motion.slowSmooth,
-                     Animation.interpolatingSpring(stiffness: pow(2 * .pi / 0.3, 2), damping: 4 * .pi / 0.3))
+      let (fast, slow) = (Animation.fastSnapResponse * 0.75, Animation.slowSmoothResponse * 0.75)   // 0.09 s, 0.3 s
+      XCTAssertEqual(Motion.fastSnap, Animation.interpolatingSpring(stiffness: pow(2 * .pi / fast, 2), damping: 4 * .pi / fast))
+      XCTAssertEqual(Motion.slowSmooth, Animation.interpolatingSpring(stiffness: pow(2 * .pi / slow, 2), damping: 4 * .pi / slow))
       // A loop keeps its period.
       let pulse = Animation.spring(response: 1, dampingFraction: 0)
       XCTAssertEqual(AnimationPolicy.enabled.loop(pulse), pulse)
