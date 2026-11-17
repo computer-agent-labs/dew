@@ -79,10 +79,11 @@ enum MotionMeasure {
     return (last.t - first.t, inFlight.count)
   }
 
-  /// Frames strictly between the start and the end value (an instant change has none).
-  nonisolated static func framesInBetween(_ points: [(t: CFTimeInterval, v: Double)], tolerance: Double = 0.5) -> Int {
-    guard let a = points.first?.v, let b = points.last?.v else { return 0 }
-    return points.filter { abs($0.v - a) > tolerance && abs($0.v - b) > tolerance }.count
+  /// Frames between the start and the end value, more than 2 % of the way from either (an instant change has none):
+  /// as a share of the move, so a 0…1 opacity counts as a 300 pt slide does.
+  nonisolated static func framesInBetween(_ points: [(t: CFTimeInterval, v: Double)]) -> Int {
+    guard let a = points.first?.v, let b = points.last?.v, abs(b - a) > 1e-3 else { return 0 }
+    return points.filter { let p = ($0.v - a) / (b - a); return p > 0.02 && p < 0.98 }.count
   }
 
   static func find<T: NSView>(_ type: T.Type, in view: NSView?) -> T? {
@@ -228,8 +229,8 @@ enum MotionLengthChecks {
     app.preferences.enableAnimations = true
     ctx.onCleanup {
       app.preferences.enableAnimations = animations
-      ToastSlideProbe.armed = false
-      ToastSlideProbe.samples = []
+      ToastSlideProbe.log.armed = false
+      ToastSlideProbe.log.samples = []
     }
     w.makeFirstResponder(nil)
     app.toasts.clearAll()
@@ -240,14 +241,14 @@ enum MotionLengthChecks {
       Motion.factor = factor
       var peaks: [Double] = [], settles: [Double] = [], ends: [Double] = []
       for _ in 0..<3 {
-        ToastSlideProbe.samples = []
-        ToastSlideProbe.armed = true
+        ToastSlideProbe.log.samples = []
+        ToastSlideProbe.log.armed = true
         let posted = CACurrentMediaTime()
         let id = "motion-length.check"
         app.toasts.post(Toast(id: id, title: "Motion check", text: "", icon: "checkmark.circle.fill", iconColorRole: .success))
         await ctx.sleep(1.2)
-        ToastSlideProbe.armed = false
-        let samples = ToastSlideProbe.samples
+        ToastSlideProbe.log.armed = false
+        let samples = ToastSlideProbe.log.samples
         app.toasts.dismiss(id: id)
         try await ctx.waitUntil("the toast went", timeout: 5) { app.toasts.visibleToasts.isEmpty }
         await ctx.sleep(1.0)
