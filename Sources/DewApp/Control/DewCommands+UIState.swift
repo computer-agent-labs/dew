@@ -44,6 +44,7 @@ extension DewCommands {
       var tab: String?
       if case .accountPreferences(let category) = current { tab = (env.modals.shownPreferencesCategory ?? category ?? .general).name }
       modal = DewUIState.Modal(name: Self.modalKind(current), tab: tab, inMiniWindow: env.modals.showingInMiniWindow)
+      if current == .workspaceOverview, let sheet = WorkspaceOverviewState.shown { modal?.workspaces = Self.workspaceSheet(sheet) }
     }
     let page = (app.activeTabID ?? app.primaryTabID).flatMap(app.tab).map(Self.uiPage)
     let side = app.secondaryTabID.flatMap(app.tab).map(Self.uiPage)
@@ -68,6 +69,25 @@ extension DewCommands {
       card = DewUIState.Layout.modalCard(for: modal, windowSize: geo.input.windowSize, topBarBottom: geo.topBar.maxY)
     }
     return DewUIState.Layout(geo, modalCard: card)
+  }
+
+  /// The Workspaces sheet's strip and laid-out cards in window points from the top left (`DewUIState.WorkspaceSheet`).
+  static func workspaceSheet(_ state: WorkspaceOverviewState) -> DewUIState.WorkspaceSheet? {
+    guard let host = state.app.commandSystem?.modalHostingView, let window = host.window else { return nil }
+    func topLeft(_ rect: CGRect) -> CGRect {
+      let base = host.convert(rect, to: nil)
+      return CGRect(x: base.minX, y: window.frame.height - base.maxY, width: base.width, height: base.height)
+    }
+    let strip = topLeft(state.stripFrame)
+    let frames = state.cardFrames
+    let cards = WorkspaceOverview.workspaces(in: state.app.library).compactMap { workspace -> DewUIState.WorkspaceSheet.Card? in
+      guard let frame = frames[workspace.id] else { return nil }
+      let rect = topLeft(frame)
+      return DewUIState.WorkspaceSheet.Card(name: workspace.displayTitle, x: rect.minX, y: rect.minY, width: rect.width,
+                                            height: rect.height, current: workspace.id == state.current?.id,
+                                            pages: state.rowsShown.contains(workspace.id))
+    }
+    return DewUIState.WorkspaceSheet(x: strip.minX, y: strip.minY, width: strip.width, height: strip.height, cards: cards)
   }
 
   /// Where pages' questions show: `app`'s window first (the one `dew` acts on by default), then every other open window
