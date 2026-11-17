@@ -113,6 +113,10 @@ NS_SWIFT_UI_ACTOR
 + (NSString*)logFileForTesting:(NSString*)path offTheRecord:(BOOL)offTheRecord fullPath:(BOOL)fullPath;
 /// This build's log keeps whole page addresses (a development build).
 + (BOOL)logKeepsFullAddresses;
+/// The Chromium version this build's engine was built with (cef_version.h): its major (156) and the whole of it
+/// ("156.0.7680.12"). Known before the engine starts (the newer-engine data guard, `EngineDataMarker`).
+@property(class, nonatomic, readonly) NSInteger chromiumMajorVersion;
+@property(class, nonatomic, readonly, copy) NSString* chromiumVersion;
 
 - (instancetype)init NS_UNAVAILABLE;
 

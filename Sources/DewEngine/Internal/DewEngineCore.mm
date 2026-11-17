@@ -899,6 +899,15 @@ void DewActivateApp(void) {
   return dew::kEngineLogFullAddresses;
 }
 
++ (NSInteger)chromiumMajorVersion {
+  return CHROME_VERSION_MAJOR;
+}
+
++ (NSString*)chromiumVersion {
+  return [NSString stringWithFormat:@"%d.%d.%d.%d", CHROME_VERSION_MAJOR, CHROME_VERSION_MINOR, CHROME_VERSION_BUILD,
+                                    CHROME_VERSION_PATCH];
+}
+
 + (DewEngineCore*)startWithSettings:(DewEngineSettings*)settings exitCode:(int*)exitCode {
   NSAssert(NSThread.isMainThread, @"DewEngineCore must start on the main thread");
   if (g_engine) {
