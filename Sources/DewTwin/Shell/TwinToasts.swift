@@ -312,7 +312,13 @@ final class TwinToasts: NSView {
     var stackMotionEnds: TimeInterval = 0
     if stackMoves {
       shownStack = stackShown
-      let below = clipFrame.offsetBy(dx: 0, dy: bounds.height - clipFrame.minY)
+      // `.move(edge: .bottom)` moves today's stack by its own height, and its Clear all row has none while Clear all is
+      // hidden (`ToastStack`'s HStack then holds only a Spacer). The clip keeps that row (`clearRow`), so it travels that
+      // much less: the cards start (and end) just below the window, where today's do, and the 0.55 spring's swings are
+      // today's size. With the whole row it went ~20 % further, and its last swing still moved the cards ~0.2 s after the
+      // shell had stopped (ui/focus mode's F presses). Leaving, only if Clear all was already out of sight.
+      let rowHidden = !showsClearAll && (stackShown || clearAll.layer?.opacity == 0)
+      let below = clipFrame.offsetBy(dx: 0, dy: bounds.height - clipFrame.minY - (rowHidden ? clearRow : 0))
       let enter = AnimationPolicy.app(.spring(response: 0.5, dampingFraction: 0.55))
       if animated, let enter { moves = max(moves, enter.duration); stackMotionEnds = enter.duration }
       if stackShown {
