@@ -189,7 +189,14 @@ final class TwinWorkspaceRowView: NSView {
     material.shadowOpacity = colors.dark ? 0.45 : 0.115
     material.shadowRadius = 1.5
     material.shadowOffset = CGSize(width: 0.75, height: 1.25 * (isFlippedLayerGeometry ? 1 : -1))
+    #if DEW_MAX_GLASS
+    // Its glass clear only where the frame's picture lies under it (the same question the underlay asks); in a see-through
+    // window, or with the picture view hidden, our live glass: never the page rows through clear glass.
+    restBackground.show(fill: colors.surface, glassOpacity: colors.glassOpacity, dark: colors.dark,
+                        overFramePicture: MaxGlassFrameUnderlay.canShow(in: window))
+    #else
     restBackground.show(fill: colors.surface, glassOpacity: colors.glassOpacity, dark: colors.dark)
+    #endif
   }
 
   override func viewDidChangeEffectiveAppearance() {
@@ -807,22 +814,24 @@ final class TwinWorkspaceRowView: NSView {
     override var isFlipped: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func show(fill color: NSColor, glassOpacity: Double?, dark: Bool) {
+    /// `overFramePicture` (max glass): the row lays the frame's picture under itself now (`MaxGlassFrameUnderlay.canShow`).
+    func show(fill color: NSColor, glassOpacity: Double?, dark: Bool, overFramePicture: Bool = false) {
       self.dark = dark
       let appearance = effectiveAppearance
       if let glassOpacity, #available(macOS 26, *) {
         let view = (glass as? TwinGlassView) ?? {
           let view = TwinGlassView()
-          #if DEW_MAX_GLASS
-          // Clear over the frame's own picture, which the row lays under itself (`frameUnderlay`): one sheet with the
-          // frame, and the page rows under the row hidden. Where the window has no picture (live glass), live.
-          view.overDesktop = true
-          #endif
           view.contentView = glassFill
           addSubview(view)
           glass = view
           return view
         }()
+        #if DEW_MAX_GLASS
+        // Clear over the frame's own picture, which the row lays under itself (`frameUnderlay`): one sheet with the frame,
+        // and the page rows under the row hidden. Where the frame shows no picture (live glass, a see-through window, the
+        // picture view hidden), live: glass on glass. Changes only when the window's backing does, never per frame.
+        view.overDesktop = overFramePicture
+        #endif
         view.cornerRadius = TwinWorkspaceRowView.cornerRadius
         glassFill.layer?.backgroundColor = color.cgColor(in: appearance)
         glassFill.alphaValue = glassOpacity

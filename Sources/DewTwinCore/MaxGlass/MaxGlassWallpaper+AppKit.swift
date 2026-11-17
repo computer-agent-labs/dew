@@ -908,6 +908,18 @@ public final class MaxGlassWallpaperView: NSView {
 
   public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+  // Hidden (itself or an ancestor) or shown again: the frame stops or starts showing the picture, so an underlay mirroring
+  // it hides or shows with it (`MaxGlassFrameUnderlay.canShow`).
+  public override func viewDidHide() {
+    super.viewDidHide()
+    tellPictures()
+  }
+
+  public override func viewDidUnhide() {
+    super.viewDidUnhide()
+    tellPictures()
+  }
+
   public override func viewWillMove(toWindow newWindow: NSWindow?) {
     super.viewWillMove(toWindow: newWindow)
     if newWindow == nil {
@@ -1375,10 +1387,13 @@ public final class MaxGlassWallpaperView: NSView {
 /// plain backdrop the plain frame. The surface's clear glass (`TwinMaxGlassView.overDesktop`) and its frame fill go
 /// over it, so it looks exactly like the frame next to it and nothing under it reads through.
 ///
-/// Shown only while `active` and the window lies opaque over its picture (`MaxGlassWallpaperView.liesOpaque`); in a
-/// see-through window (live glass, Apple's) it hides itself (`isShowing` false) and the surface keeps its own live glass.
-/// Cut by its owner: `shape` (the surface's outline, top-left coordinates like the owner's) and `hole` (a part left
-/// uncovered, as the row's drip leaves the title icon's circle).
+/// Shown only while `active` and the frame shows the picture (`canShow`: the window lies opaque over its picture, and its
+/// picture view is in it, not hidden and not see-through); otherwise it hides itself (`isShowing` false) and the surface keeps
+/// its own live glass (`canShow` is what the owner's clear glass asks too, so the two never disagree). Cut by its owner:
+/// `shape` (the surface's outline, top-left coordinates like the owner's) and `hole` (a part left uncovered, as the row's
+/// drip leaves the title icon's circle). The pictures are kept at their place in the window: synced when they change
+/// (`picturesDidChange`), on layout, and whenever this view or any view above it moves or resizes while active (a row that
+/// moves without changing its size, a sidebar that slides); each sync writes only what changed.
 public final class MaxGlassFrameUnderlay: NSView {
   private let root = CALayer()
   /// The window's colour, then the mirrored pictures; cut by `hole`.
@@ -1386,15 +1401,25 @@ public final class MaxGlassFrameUnderlay: NSView {
   private let shapeMask = CAShapeLayer()
   private let holeMask = CAShapeLayer()
   private var mirrors: [CALayer] = []
-  /// The window's picture notice, while active (removed with the view).
+  /// The window's picture notice and the frame notices of this view and its ancestors, while active (removed with the view).
   private let observers = MaxGlassObservers()
 
   /// Whether the owner shows its surface now (the row is out): the pictures are followed only then.
   public var active = false { didSet { if active != oldValue { follow() } } }
-  /// Whether it lies under the surface now (active, in a window lying opaque over its picture).
+  /// Whether it lies under the surface now (active, and `canShow` in its window).
   public private(set) var isShowing = false
   /// Told when `isShowing` changes (the owner's fill goes opaque without it).
   public var onShowingChange: (@MainActor (Bool) -> Void)?
+
+  /// Whether the frame of `window` shows its desktop picture (or plain frame) so an underlay can lie one sheet with it: the
+  /// window lies opaque over its picture (`MaxGlassWallpaperView.liesOpaque`: not live, not Apple's, not `seethrough`), and
+  /// its picture view is there and drawn (not hidden, itself or by an ancestor, and not faded out). A clear glass that
+  /// floats over Dew's content asks this too: clear only where its underlay can show, live glass otherwise.
+  public static func canShow(in window: NSWindow?) -> Bool {
+    guard let window, MaxGlassWallpaperView.liesOpaque(window), let wall = MaxGlassWallpaperView.of(window),
+          wall.window === window, wall.layer != nil, !wall.isHiddenOrHasHiddenAncestor, wall.alphaValue > 0 else { return false }
+    return true
+  }
 
   public override init(frame: NSRect) {
     super.init(frame: frame)
@@ -1447,31 +1472,46 @@ public final class MaxGlassFrameUnderlay: NSView {
     follow()
   }
 
+  public override func viewDidMoveToSuperview() {
+    super.viewDidMoveToSuperview()
+    if active { follow() }   // another chain of ancestors to follow
+  }
+
+  /// While active: the window's picture notice, and the frame notice of this view and of each view above it (a move of
+  /// any of them moves this view in the window without a layout here).
   private func follow() {
     observers.replace(with: [])
     if active, let window {
-      observers.replace(with: [NotificationCenter.default.addObserver(forName: MaxGlassWallpaperView.picturesDidChange, object: window,
-                                                                      queue: .main) { [weak self] _ in
+      let center = NotificationCenter.default
+      var tokens = [center.addObserver(forName: MaxGlassWallpaperView.picturesDidChange, object: window, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.sync() }
-      }])
+      }]
+      var view: NSView? = self
+      while let v = view {
+        tokens.append(center.addObserver(forName: NSView.frameDidChangeNotification, object: v, queue: nil) { [weak self] _ in
+          MainActor.assumeIsolated { self?.sync() }   // posted on the main thread, in the frame change
+        })
+        view = v.superview
+      }
+      observers.replace(with: tokens)
     }
     sync()
   }
 
-  /// The window's pictures, mirrored at their place under this view (same contents: no copy, no second glaze).
+  /// The window's pictures, mirrored at their place under this view (same contents: no copy, no second glaze). Writes only
+  /// what changed, so it can run on every move.
   public func sync() {
-    guard active, let window, MaxGlassWallpaperView.liesOpaque(window), let wall = MaxGlassWallpaperView.of(window),
-          let wallLayer = wall.layer else {
+    guard active, let window, Self.canShow(in: window), let wall = MaxGlassWallpaperView.of(window) else {
       setShowing(false)
       return
     }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    inner.frame = root.bounds
+    if inner.frame != root.bounds { inner.frame = root.bounds }
     // The window's own colour (its opaque base: the plain frame shows it under the frame's fill), in its appearance.
     var base: CGColor?
     effectiveAppearance.performAsCurrentDrawingAppearance { base = (window.backgroundColor ?? .windowBackgroundColor).cgColor }
-    inner.backgroundColor = base
+    if inner.backgroundColor != base { inner.backgroundColor = base }
     let sources = wall.pictureLayers
     while mirrors.count < sources.count {
       let m = CALayer()
@@ -1482,21 +1522,29 @@ public final class MaxGlassFrameUnderlay: NSView {
       mirrors.append(m)
     }
     for (i, m) in mirrors.enumerated() {
-      guard i < sources.count else { m.isHidden = true; continue }
+      guard i < sources.count else {
+        if !m.isHidden { m.isHidden = true }
+        continue
+      }
       let s = sources[i]
-      m.isHidden = s.isHidden
-      m.contents = s.contents
-      m.contentsGravity = s.contentsGravity
-      m.contentsRect = s.contentsRect
-      m.backgroundColor = s.backgroundColor
-      m.frame = inner.convert(s.frame, from: wallLayer)
+      if m.isHidden != s.isHidden { m.isHidden = s.isHidden }
+      if (m.contents as AnyObject?) !== (s.contents as AnyObject?) { m.contents = s.contents }
+      if m.contentsGravity != s.contentsGravity { m.contentsGravity = s.contentsGravity }
+      if m.contentsRect != s.contentsRect { m.contentsRect = s.contentsRect }
+      if m.backgroundColor != s.backgroundColor { m.backgroundColor = s.backgroundColor }
+      // Its place through the views, not the layers (today's converts layer to layer): a view's frame is current the moment
+      // it changes, when its frame notice reaches here, while AppKit may move its backing layer later in the turn. The
+      // picture lies in the wall view's own coordinates (`place`), and this view's root layer is in its flipped
+      // coordinates (`isGeometryFlipped`, as the owner's paths are).
+      let frame = wall.convert(s.frame, to: self)
+      if m.frame != frame { m.frame = frame }
     }
     CATransaction.commit()
     setShowing(true)
   }
 
   private func setShowing(_ showing: Bool) {
-    isHidden = !showing
+    if isHidden == showing { isHidden = !showing }
     guard showing != isShowing else { return }
     isShowing = showing
     onShowingChange?(showing)
