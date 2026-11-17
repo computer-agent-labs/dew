@@ -377,8 +377,8 @@ struct SidePaneCard: View {
   let cornerRadius: CGFloat
   let isOverlay: Bool
   /// The closed cheat sheet kept in the window (`RootView.sidePlace`), at the place it opens at: not drawn, no clicks; its
-  /// kept sheet out of the accessibility tree from the close's first frame and its hosting view hidden once its fade has
-  /// run (`KeptCheatSheetSlotView`).
+  /// kept sheet out of the accessibility tree from the close's first frame and its hosting view hidden after a moment
+  /// (`KeptCheatSheetSlotView.hideDelay`).
   /// Opening it shows the same views again, which no longer leave and join the window at every close and open: with an
   /// assistive app running (an AX client: VoiceOver, window managers, launchers, password managers), SwiftUI updates its
   /// accessibility focus for each hosting view joining the window.

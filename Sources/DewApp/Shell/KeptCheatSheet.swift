@@ -100,14 +100,15 @@ struct KeptCheatSheetSlot: NSViewRepresentable {
 
 final class KeptCheatSheetSlotView: NSView {
   private(set) var sheet: KeptCheatSheet?
-  /// Its side card is kept closed (`SidePaneCard.parked`): the sheet stays in the window, its hosting view hidden once
-  /// the close has faded (no drawing, clicks, keyboard, cursor rects or accessibility), put back to how a new one starts
-  /// then, and shown again at the next opening: it never leaves the window, so it never joins it again.
+  /// Its side card is kept closed (`SidePaneCard.parked`): the sheet stays in the window, not drawn from the close's first
+  /// frame (its card goes at once), its hosting view hidden after `hideDelay` (no clicks, keyboard, cursor rects or
+  /// accessibility), put back to how a new one starts then, and shown again at the next opening: it never leaves the
+  /// window, so it never joins it again.
   private var parked = false
   private var startsOver = false
   private var parkGeneration = 0
-  /// How long a closed sheet stays visible to its card's fade (fastSnap, 0.2 s) before it's hidden, with room for slow
-  /// frames.
+  /// How long a closed sheet waits, not drawn (its card at opacity 0), before its hosting view is hidden and the sheet put
+  /// back to how a new one starts: past the close's frames, so that work never lands on them.
   static let hideDelay: Duration = .milliseconds(600)
 
   override var isFlipped: Bool { true }
