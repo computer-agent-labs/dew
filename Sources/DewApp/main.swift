@@ -48,6 +48,8 @@ final class DewApplication: DewEngineApplication {
 
   // Pointer action: new-workspace-click-outside
   override func sendEvent(_ event: NSEvent) {
+    // The message pump's bound (DewPumpBound.h): the paths below that return before `super.sendEvent` count too.
+    Self.notePumpActivity(for: event)
     guard Self.personOrAgentInput.contains(event.type) else { return dispatchEvent(event) }
     // Whose it is decides what it may press (`AgentInput`): an agent's when a command is sending it now, or sent or
     // posted it earlier (`WindowInput.isAgents`: a key Chromium hands back); the person's otherwise, even while a command
