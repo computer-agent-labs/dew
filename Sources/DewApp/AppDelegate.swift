@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import os
 import DewCore
+import DewEngine
 import SwiftUI
 
 /// Builds the shared `AppServices` with the engine it is given (CEF or mock), restores the
@@ -818,6 +819,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     QuitMarks.watchQuit()
     // A first-launch intro playing: from now on it takes no focus, and the windows it slid aside come back (below).
     IntroStage.quitting = true
+    // A page brought forward as Chromium closes it doesn't switch the workspace the session saves last
+    // (DEW_QUIT_FOCUS_OLD=1: it does, as before).
+    if ProcessInfo.processInfo.environment["DEW_QUIT_FOCUS_OLD"] != "1" { appState?.runtime.quitting = true }
     Self.quitLog.notice("quit: flushing session, shutting the engine down")
     // The windows open now come back at the next launch.
     services?.windows.prepareForQuit()
@@ -1037,6 +1041,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   /// External link (Dew as default browser): `AppEffects.openLinkFromOtherApp`.
   func open(_ url: URL) {
+    // A link from another app (an Apple Event, never through `sendEvent:`): the message pump keeps its 33 ms bound.
+    notePumpActivity()
     // A SigmaOS `sigma://` link opens as its `dew://` page (never kept as it came).
     let url = BrowserTab.internalURL(url) ?? url
     NotificationCenter.default.post(name: ExitKeyKeeper.windowChosen, object: nil)  // a link from another app chose a window

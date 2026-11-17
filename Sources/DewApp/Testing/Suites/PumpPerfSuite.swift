@@ -17,7 +17,15 @@ final class PumpPerfSuites: E2ESuiteProvider {
       s.test("idle: one page shown, 3 × 8 s", timeout: 120, requires: shell.union([.fixtures])) { ctx in
         let (d, w) = try await ctx.shell()
         let app = try ctx.unwrap((d as? E2EShellAdapter)?.app, "app state")
-        try ctx.require(DewEngineBootstrap.pumpStats(app.engine)["turns"] != nil, "pump statistics available")
+        let stats = DewEngineBootstrap.pumpStats(app.engine)
+        try ctx.require(stats["turns"] != nil, "pump statistics available")
+        // The arm's rest bound reached the pump (DewPumpBound.h PumpRestBoundMs, read at install): 250 ms only for
+        // DEW_PUMP_BOUND_REST=1 exactly, 33 ms otherwise and with the old bound (DEW_PUMP_BOUND_OLD=1).
+        let env = ProcessInfo.processInfo.environment
+        let restBound = env["DEW_PUMP_BOUND_OLD"] != "1" && env["DEW_PUMP_BOUND_REST"] == "1" ? 250 : 33
+        let reported = (stats["idleBoundMs"] as? NSNumber)?.intValue
+        try ctx.require(reported == restBound, "the pump's rest bound is the arm's",
+                        "idleBoundMs \(reported.map(String.init) ?? "missing"), expected \(restBound)")
         let ids = try await ctx.workspace(d, "Pump idle", tree: [("calm", [])])
         let calm = try ctx.unwrap(ids["calm"], "tab")
         await d.e2eSelectTab(id: calm)
@@ -283,6 +291,17 @@ final class PumpWindow {
       ctx.metric(p + ".after_full_then_full_share", n("afterFullThenFull") / afterFull, unit: "ratio")
       ctx.metric(p + ".after_full_waited_ms_per_s", gap.sum / wall, unit: "ms/s")
     }
+    // The bound that follows activity (DewPumpBound.h): wakes and turn time by what woke the pump, and watchdog turns by
+    // what they found. An "unexplained" one found work with neither a Chromium deadline nor a full slice before it: a
+    // lower bound on missed wakes, since one another wake (the source, input) serviced first isn't counted.
+    for reason in ["source", "self", "chromiumTimer", "watchdog"] {
+      ctx.metric(p + ".wakes.\(reason)_per_s", n("wakes", reason) / wall, unit: "/s")
+      ctx.metric(p + ".wakes.\(reason)_turn_ms", n("wakeTurnMs", reason))
+    }
+    for kind in ["empty", "deadline", "continuation"] {
+      ctx.metric(p + ".watchdog_turns.\(kind)", n("watchdogTurns", kind), unit: "count")
+    }
+    ctx.metric(p + ".watchdog_turns.unexplained_at_least", n("watchdogTurns", "unexplained"), unit: "count")
     ctx.metric(p + ".commit_gap_max", commit.recentMax)
     ctx.metric(p + ".commit_gaps_over_33_per_s", atLeast(commit, 33) / wall, unit: "/s")
     ctx.metric(p + ".commit_gaps_over_16_per_s", atLeast(commit, 16.7) / wall, unit: "/s")
