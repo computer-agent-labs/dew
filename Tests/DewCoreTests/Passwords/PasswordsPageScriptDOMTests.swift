@@ -674,7 +674,10 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     XCTAssertFalse(native, "accepted miss 253; an engine wake as a microtask would save it")
   }
 
-  /// See the test above: the accepted miss 254, a zero-delay page timer (and one already due) ahead of the wake.
+  /// See the test above: the accepted miss of a zero-delay page timer (and one already due) ahead of the wake.
+  /// This pins the worst case, the stand-in's order (its wake is a 0 ms timer queued after the page's). On real
+  /// engines with patch 0026 (one E2E run each) the engine's wake ran first and both were saved; Blink doesn't promise
+  /// that order, so it stays an accepted possible miss.
   func testASelfFilledSignInTakenAwayByAZeroDelayTimerIsSavedByDesignBButIsTheNativePathsAcceptedMiss() async throws {
     for removal in ["setTimeout(function () { a.textContent = ''; }, 0);", "DUE"] {
       let designB = try await saveOfASelfFilledSignIn(native: false, takenAwayBy: removal)
