@@ -770,6 +770,7 @@ final class TwinPageCard: NSView {
       if newPage == nil, Self.showsNewPage(incoming), !isHiddenOrHasHiddenAncestor {
         if TwinNewPage.writePalette(app) { paletteAhead = true }
       }
+      if TwinInputLog.isOn { TwinInputLog.note("card main defer \(incoming.tab?.id.uuidString.prefix(8) ?? "nil") to the root's layout") }
       return
     }
     applyPage(animated: animated)
@@ -804,6 +805,9 @@ final class TwinPageCard: NSView {
   /// for the card's first layout.)
   private func applyPage(animated: Bool) {
     let tab = page.tab
+    if TwinInputLog.isOn, pane == .main, appliedTab !== tab {
+      TwinInputLog.note("card main apply \(tab?.id.uuidString.prefix(8) ?? "nil")\(topBeforePlace != nil ? " (root's layout)" : "")")
+    }
     appliedTab = tab
     container.layer?.cornerRadius = contentRadius
     if let report = reportLayer as? any PageReportOverlay, report.followedTab !== tab { report.follow(tab) }

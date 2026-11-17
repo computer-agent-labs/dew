@@ -187,6 +187,7 @@ final class TwinRootView: NSView {
     announced = true
     TwinBuild.announce()
     TwinCounts.startIfAsked()
+    TwinInputLog.startIfAsked()
   }
 
   /// What RootView's palette `.onChange(of:)`s compare.
