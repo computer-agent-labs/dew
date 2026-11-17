@@ -3807,13 +3807,9 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     // Ended for memory while hidden: freed, as Chrome discards such a tab instead of showing a sad tab; it loads again
     // when shown.
     Log("browser %ld: renderer evicted for memory while hidden: freed, reloads when shown", (long)_handleIdentifier);
-    _pingID = 0;
-    _inputSincePing = NO;
-    ++_pingDeadline;
-    _awaitingHangAnswer = _toldUnresponsive = NO;
+    [self callOffPing];  // a page reported stuck before it was hidden isn't any more (the app's card goes)
     _mainRendererPID = 0;
     _mainRendererFrame.clear();
-    _cefHangCallback = nullptr;
     _evictedForMemory = YES;
     [self markDiscarded];
     return;
@@ -3999,7 +3995,8 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
 - (void)reloadIfDiscarded {
   const dew::PageDiscardExports& e = dew::PageDiscard();
   if (_discarded && _evictedForMemory && _cefBrowser && !_closed) {
-    _evictedForMemory = NO;
+    // The flag stays until the load starts (-endDiscard): a reload that doesn't start (a form resubmission declined)
+    // is asked again the next time the page shows.
     [self clearError];  // an error the page had before it was freed isn't this load's
     _cefBrowser->Reload();
     return;
