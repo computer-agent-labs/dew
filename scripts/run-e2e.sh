@@ -411,7 +411,8 @@ for phase in "${PHASES[@]}"; do
   DEW_E2E_PHASE_EXTRA="${PHASE_EXTRA[$spec]:-}" \
     "$ROOT/scripts/with-gui-lock.sh" $queue_mode "$0" --launch-phase "$spec" "$out" "$reset" ${${CONFIG:#Debug}:+--release}; prc=$?
   RESULTS+=("$out/results.json")
-  (( prc > RC )) && RC=$prc
+  # A failed launch outranks a later one that was only ENV-blocked (3).
+  (( prc > RC && !(RC == 1 && prc == 3) || (RC == 3 && prc == 1) )) && RC=$prc
   [[ $prc == 4 || $prc == 75 ]] && break
 done
 

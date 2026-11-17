@@ -5,10 +5,13 @@ The app was opened with `--engine-data-guard` on the data root launch 1 (`engine
 script set `Engine.json` to a newer Chromium major. The guard runs in `main` before the E2E runner, so the app never
 writes its pid or results: this tool finds the app by its executable and `--user-data-dir`, then checks
 - no engine: no process of the app's helpers for this profile, nothing the app started, no engine log,
-- the alert: a window of the app on screen; through the accessibility tree its text and buttons, then Quit is pressed,
-- Quit ends the app (within 10 s), and the marker is still the newer one (a refusal writes nothing).
-Writes `<out>/results.json` in the runner's format. Exit 0 pass, 1 a check failed, 3 only ENV (no accessibility access
-or window list here). Python 3.9 (the Macs' /usr/bin/python3); never prints other processes' arguments.
+- the decision: the app's own log line names the data's major and the major it read from the loaded framework,
+- the alert: a window of the app on screen; with DEW_E2E_AX=1 (a Mac where System Events may be scripted with
+  accessibility access) its text and buttons through the accessibility tree, then Quit is pressed; otherwise a
+  scripted dismissal (SIGTERM) ends it,
+- the app ends within 10 s, and the marker is still the newer one (a refusal writes nothing).
+Writes `<out>/results.json` in the runner's format. Exit 0 pass, 1 a check failed, 3 only ENV (no window list or log
+here). Python 3.9 (the Macs' /usr/bin/python3); never prints other processes' arguments.
 """
 import argparse
 import datetime
@@ -114,6 +117,21 @@ String(pressed);
 """
 
 
+
+def refusal_log_line(pid):
+    """(the app's refusal line from the unified log, None) or (None, why not)."""
+    try:
+        r = subprocess.run(['log', 'show', '--last', '5m', '--style', 'compact', '--predicate',
+                            'processIdentifier == %d AND eventMessage CONTAINS "not starting the engine"' % pid],
+                           capture_output=True, text=True, timeout=90)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, str(e)
+    for line in r.stdout.splitlines():
+        if 'not starting the engine' in line:
+            # Only the decision: the data root's path, the rest of the line, stays out.
+            return line[line.index('last opened by'):], None
+    return None, 'no refusal line for pid %d (exit %d)' % (pid, r.returncode)
+
 class Results:
     def __init__(self):
         self.tests = []
@@ -213,9 +231,25 @@ def main():
     r.check('no engine: no engine log was written', not engine_log.exists() and not accounts_log, 'an engine log exists')
     r.check('the E2E runner never started (the check runs before it)', not (args.out / 'pid').exists(), 'pid file written')
 
-    # The alert through the accessibility tree, then Quit.
-    pressed, ax_error = False, None
+    # What the app decided, from its own log line (NewerEngineGuard.checkBeforeStart), while the alert is up.
+    expected_major = before.get('chromiumMajor') if isinstance(before, dict) else None
     if alive(pid):
+        line, log_error = refusal_log_line(pid)
+        if line is not None:
+            m = re.search(r'last opened by Chromium (\d+), newer than this build\'s (\d+): not starting the engine', line)
+            got = (int(m.group(1)), int(m.group(2))) if m else None
+            r.check('the app refused: the data\'s %d is newer than the loaded framework\'s major, read before the engine'
+                    % args.newer, got == (args.newer, expected_major),
+                    'logged (data, build) = %r, expected %r' % (got, (args.newer, expected_major)))
+        else:
+            r.env('the app refused: the data\'s %d is newer than the loaded framework\'s major, read before the engine'
+                  % args.newer, 'unified log: %s' % log_error)
+
+    # The alert through the accessibility tree, then Quit: only where System Events may be scripted and the runner has
+    # accessibility access (DEW_E2E_AX=1). Elsewhere macOS would ask for it with a consent window of its own.
+    pressed, ax_error = False, None
+    use_ax = os.environ.get('DEW_E2E_AX') == '1'
+    if alive(pid) and use_ax:
         ok, text = jxa(AX_READ_JS % pid)
         if ok:
             found = json.loads(text)
@@ -236,24 +270,36 @@ def main():
         if ax_error:
             note('accessibility unavailable: %s' % ax_error)
             r.env('the alert says the data was last opened by a newer Dew', 'accessibility: %s' % ax_error)
+    elif not use_ax:
+        r.add('the alert\'s text and Quit, through the accessibility tree', 'skipped',
+              'DEW_E2E_AX=1 not set (needs System Events scripting and accessibility access granted on this Mac)')
 
-    quit_t = time.monotonic()
-    while alive(pid) and time.monotonic() - quit_t < 10:
-        time.sleep(0.1)
-    exit_ms = int((time.monotonic() - quit_t) * 1000)
     if pressed:
+        quit_t = time.monotonic()
+        while alive(pid) and time.monotonic() - quit_t < 10:
+            time.sleep(0.1)
+        exit_ms = int((time.monotonic() - quit_t) * 1000)
         r.check('Quit ends the app within 10 s', not alive(pid), 'still running %d ms after Quit' % exit_ms,
                 metrics=[{'name': 'engine_guard.quit_exit_ms', 'unit': 'ms', 'value': exit_ms}])
     elif ax_error:
         r.env('Quit ends the app within 10 s', 'Quit not pressed (no accessibility access)')
-    elif alive(pid):
+    elif use_ax and alive(pid):
         r.check('Quit ends the app within 10 s', False, 'the Quit button wasn\'t found')
     if alive(pid):
+        # A scripted dismissal: macOS's quit signal, as a logout or `kill` sends it, ends the waiting app.
         note('ending pid %d (SIGTERM)' % pid)
         os.kill(pid, signal.SIGTERM)
-        time.sleep(3)
+        term_t = time.monotonic()
+        while alive(pid) and time.monotonic() - term_t < 10:
+            time.sleep(0.1)
+        term_ms = int((time.monotonic() - term_t) * 1000)
+        if not pressed:
+            r.check('a scripted dismissal (SIGTERM) ends the waiting app within 10 s', not alive(pid),
+                    'still running %d ms after SIGTERM' % term_ms,
+                    metrics=[{'name': 'engine_guard.term_exit_ms', 'unit': 'ms', 'value': term_ms}])
         if alive(pid):
             os.kill(pid, signal.SIGKILL)
+            time.sleep(1)
 
     main_pids, helpers = app_processes(args.app, paths)
     r.check('nothing of the app is left running', not main_pids and not helpers,
