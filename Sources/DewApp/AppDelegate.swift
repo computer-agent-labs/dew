@@ -58,13 +58,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillFinishLaunching(_ notification: Notification) {
+    LaunchMarks.mark("app.willFinishLaunching")
     NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleGetURL(_:withReply:)),
                                                  forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    LaunchMarks.mark("app.didFinishLaunching")
+    LaunchMarks.stepTotals("atDidFinish")
     PowerOffQuit.install()   // after AppKit's own quit handler, which it wraps
+    LaunchMarks.mark("app.powerOffInstalled")
     _ = DewFont.registerBundledFonts()
+    LaunchMarks.mark("app.fontsRegistered")
     do {
       try openAccountData(firstLaunch: true)
     } catch {
@@ -78,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     Task.detached(priority: .utility) { SessionBackup.removeSnapshotSyncBackups(root: root) }
     // The private side's files in the Mac's data root (agents' chats with no project, its logs).
     AppExtras.core?.dataRootReady(options.resolvedUserDataDirectory)
+    LaunchMarks.mark("app.didFinishLaunchingEnd")
   }
 
   /// Everything the open account's data is shown with: its database and library, the windows, commands, extensions,
@@ -91,15 +97,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if options.isDevOrTestLaunch { defaults.register(defaults: [Preferences.Keys.allowCommandLineControl: true]) }
       // The engine as this account's data sees it: closed with the data (`closeAccountData`), so work it started can't
       // reach the next account's profiles.
+      LaunchMarks.mark("account.defaultsReady")
       let services = try AppServices(engine: accountData == nil ? engine : AccountScopedEngine(engine), userDataDirectory: options.dataDirectory, defaults: defaults,
                                      machineDefaults: machineDefaults, accountData: accountData)
       self.services = services
+      LaunchMarks.mark("services.made")
       // The first window's state, active from the start: the systems below and the first side effects act on it.
       let app = AppState(services: services, workspace: services.library.currentWorkspace)
+      LaunchMarks.mark("appState.made")
       firstApp = app
       services.windows.add(app)
       services.windows.configureWindow = { [weak self] app, controller in self?.configure(app, controller) }
       let commands = installCommandSystem(app: app)
+      LaunchMarks.mark("commands.made")
       // Before the backend: history's link to Hindsight's store is set before live sync can bring a clear.
       services.hindsight = HindsightService(services: services, defaults: defaults, dataDirectory: options.dataDirectory,
                                             keyStore: HindsightService.keyStore(options: options, dataDirectory: options.dataDirectory))
@@ -112,9 +122,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // with `DEW_AFTER_SHOW_SAME_TURN=1`). The PRs have the tables of what moved and why the rest stays.
       let later = LaunchAfterShow(deferred: firstLaunch)
       afterShow = later
+      LaunchMarks.mark("hindsight.made")
       installBackend(app: app, commands: commands, later: later)
+      LaunchMarks.mark("backend.installed")
       services.start(later: later.service)
+      LaunchMarks.mark("services.started")
       app.start()
+      LaunchMarks.mark("appState.started")
       if firstLaunch {
         later.service("services.crashLook") { [weak self, weak app] in
           if let self, let app { lookForPreviousRunCrashes(app: app, defaults: machineDefaults) }
@@ -122,9 +136,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       // In place: a note not acted on yet is the card under the pages, in the first picture; a page crashing from now on counts.
       noteRunCrashes(app: app, defaults: machineDefaults)
+      LaunchMarks.mark("crashes.looked")
       // The Mac's pick of Dew's icon: the in-app logo now (it can be in the first picture: the sign-in and setup cards), the
       // Dock's after the first frame.
       if firstLaunch { AppIconController.shared.start(defaults: machineDefaults) { later.service("services.dockIcon", $0) } }
+      LaunchMarks.mark("appIcon.started")
       // First launch: the glass intro plays where the setup card is about to open, once: it counts once it has played to
       // the end (a relaunch later in setup, such as the import's Quit & Reopen, doesn't play it again; one cut short, by a
       // Space change say, plays then). Decided before the window's content is built. Signed out, the sign-in card's intro
@@ -134,9 +150,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                       background: AppActivation.suppressedAtLaunch,
                                                       arguments: ProcessInfo.processInfo.arguments)
       let playsGlassIntro = firstLaunch && !introHeldBack && app.onboarding != nil && !app.requiresSignIn && !introStore.hasPlayed && GlassIntro.canPlay
+      if firstLaunch { LaunchMarks.stepTotals("atControllerStart") }   // not again at an account switch
+      LaunchMarks.mark("window.controllerStart")
       let controller = MainWindowController(app: app)
+      LaunchMarks.mark("window.controllerMade")
       commands.install()
+      LaunchMarks.mark("commands.installed")
       services.windows.attach(controller, to: app)
+      LaunchMarks.mark("window.attached")
       if firstLaunch, QuickSearchHotKey.isEnabled {
         // Kept for the app's lifetime (Carbon holds it unretained); its keys are the open data's command system's.
         quickSearchHotKey = QuickSearchHotKey(store: { [weak self] in self?.commandSystem?.env.shortcuts }) { [weak self] in
@@ -157,7 +178,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       (NSApp as? DewApplication)?.keyDownDispatched = { [weak commands] event in commands?.monitor.keyDownDispatched(event) }
       (NSApp as? DewApplication)?.dropsKeyEvent = { [weak commands] event in commands?.monitor.dropsChromiumRedispatch(event) ?? false }
       // The other windows open at the last quit, behind this one (signed out or setting up: once that's done).
+      LaunchMarks.mark("windows.restoreStart")
       services.windows.restoreSavedWindows()
+      LaunchMarks.mark("windows.restored")
       // The glass shows the window as it ends; after a Space switch or a quit, where the person is, without taking the focus
       // (`IntroStage.mayActivate`). Its full screen waits for the desk to be back: entering it is a Space change, which
       // would end the desk's return.
@@ -208,24 +231,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         signInIntro = SignInIntro.start(app: app, window: controller.window, userDataDirectory: options.dataDirectory,
                                         heldBack: introHeldBack || !firstLaunch)
         signInIntro?.onFinished = { [weak self] in self?.signInIntro = nil }
+        LaunchMarks.mark("signInIntro.decided")
         controller.showAndRestoreFullScreen()
+        LaunchMarks.mark("window.fullScreenRestored")
       }
       // The window's own later steps (`later`, made above; not with `DEW_AFTER_SHOW_SAME_TURN=1`).
       if firstLaunch {
-        later.add("updates") { [weak self, weak app] in if let app { self?.startUpdates(app: app) } }
+        later.add("updates") { [weak self, weak app] in
+          if let app { self?.startUpdates(app: app) }
+          LaunchMarks.mark("after.updatesStarted")
+        }
       } else {
         attachUpdater(to: app)
       }
       // The `dew` tool's socket answers for the open data's services (stopped with them at a switch). `dew` waits for it
       // (45 s after starting Dew, `DewTarget`).
-      later.add("commandLine") { [weak self, weak services] in if let services { self?.startCommandLineControl(services: services) } }
+      later.add("commandLine") { [weak self, weak services] in
+        if let services { self?.startCommandLineControl(services: services) }
+        LaunchMarks.mark("after.commandLineStarted")
+      }
       // After the passwords' and Dew Agent' load hooks, which it chains. A page that started or finished loading before it
       // runs gets its tweaks when it does (`PageTweakRuntime.install` catches up the pages with a browser).
-      later.add("pageTweaks") { [weak services] in services?.pageTweaks.install() }
+      later.add("pageTweaks") { [weak services] in
+        services?.pageTweaks.install()
+        LaunchMarks.mark("after.pageTweaksInstalled")
+      }
       // In the turn: the person's own commands' shortcuts (command tweaks), for a first key that is one; the shortcut
       // pipeline's monitor sees a key before anything could run these.
       later.inTurn("userCommands") { [weak services, weak commands] in
         if let services, let commands { UserCommands.follow(services.library, env: commands.env) }
+        LaunchMarks.mark("after.userCommandsFollowed")
       }
       guard firstLaunch else {
         later.schedule()
@@ -237,7 +272,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
       // In the turn (`inTurn`; with the kill switch, in the old order with the rest): the window is in front and key for
       // the first typed key.
-      later.inTurn("activate") { if !AppActivation.startedInBackground { AppActivation.activate() } }
+      later.inTurn("activate") {
+        if !AppActivation.startedInBackground { AppActivation.activate() }
+        LaunchMarks.mark("after.activated")
+      }
       // Scripted runs (test and dev switches only).
       later.add("scenarios") { [weak self, weak app, weak controller] in
         guard let self, let app else { return }
@@ -255,7 +293,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if app.onboarding == nil { importer?.resumePendingImport() }
         importer?.resumeExtensionInstalls()
       }
-      later.add("permissionGuide") { [weak app] in PermissionGuide.shared.noteAfterRelaunch { [weak app] in app?.showToast($0) } }
+      later.add("permissionGuide") { [weak app] in
+        PermissionGuide.shared.noteAfterRelaunch { [weak app] in app?.showToast($0) }
+        LaunchMarks.mark("account.opened")
+      }
       later.schedule()
     }
   }
@@ -722,6 +763,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// ⌘Q's hold / double-tap is the keyboard pipeline's (`KeyEventPipeline.handleQuit`, with "Hold or double tap ⌘Q to
   /// quit" from `CommandSettings`): a quit that reaches here is confirmed.
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    QuitMarks.mark("app.shouldTerminate")
     let reply = shutDownThenTerminate()
     // A held log out / restart / shutdown quit whose request ends here without starting Dew's quit ("Quitting Dew?"):
     // answered at once, cancelled, as AppKit did, instead of never (`PowerOffQuit`). Checked here, not after the
@@ -738,20 +780,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// A log out, restart or shutdown's quit is held meanwhile and answered just before Dew terminates (`PowerOffQuit`):
   /// cancelling it would show "“Dew” interrupted logout" until Dew is gone.
   private func shutDownThenTerminate() -> NSApplication.TerminateReply {
-    if engineShutDown { return .terminateNow }
+    if engineShutDown { QuitMarks.mark("app.terminateNow"); return .terminateNow }
     guard !isTerminating else { return .terminateCancel }
     isTerminating = true
+    QuitMarks.watchQuit()
     // A first-launch intro playing: from now on it takes no focus, and the windows it slid aside come back (below).
     IntroStage.quitting = true
     Self.quitLog.notice("quit: flushing session, shutting the engine down")
     // The windows open now come back at the next launch.
     services?.windows.prepareForQuit()
+    QuitMarks.mark("quit.windowsSaved")
     appState?.shutdown()
+    QuitMarks.mark("quit.sessionFlushed")
     services?.stopFlightRecorder(quitting: true)
+    QuitMarks.mark("quit.recorderFlushed")
     let forcedExitMarker = options.e2eOutput?.appendingPathComponent("shutdown-forced")
     Thread.detachNewThread {
       Thread.sleep(forTimeInterval: Self.quitDeadline)
       if let forcedExitMarker { try? "quit watchdog\n".write(to: forcedExitMarker, atomically: true, encoding: .utf8) }
+      QuitMarks.mark("quit.watchdogExit")
       _exit(70)
     }
     // An engine shutdown that overruns: macOS's held quit is still answered (no error) before the watchdog exits.
@@ -770,7 +817,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let hiddenMarker = options.e2eOutput?.appendingPathComponent("quit-hidden.json")
     Task { @MainActor in
       await restored.value
+      QuitMarks.mark("quit.introRestored")
       Self.leaveScreenForQuit()
+      QuitMarks.mark("quit.windowsOffScreen")
+      if QuitMarks.isOn {
+        // The hide completes after `hide` returns.
+        if NSApp.isHidden { QuitMarks.mark("quit.appHidden") } else {
+          Self.quitMarksHideObserver = NotificationCenter.default.addObserver(forName: NSApplication.didHideNotification, object: nil,
+                                                                              queue: .main) { _ in QuitMarks.mark("quit.appHidden") }
+        }
+      }
       Self.quitLog.notice("quit: Dew's windows are off the screen")
       guard let hiddenMarker else { return }
       // E2E: what's on screen now, written again once the hide has taken effect (it completes after `hide` returns).
@@ -787,10 +843,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       }
     }
     Task { @MainActor [weak self] in
+      QuitMarks.mark("engine.awaitStart")
       await engine.shutdown()
+      QuitMarks.mark("engine.awaitDone")
       Self.quitLog.notice("quit: engine shut down")
       await restored.value
       self?.engineShutDown = true
+      QuitMarks.mark("app.terminateAgain")
       NSApp.terminate(nil)
     }
     return .terminateCancel
@@ -811,6 +870,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   /// E2E runs: rewrites `quit-hidden.json` once the quit's hide has taken effect.
   private static var quitHideObserver: (any NSObjectProtocol)?
+  /// Quit marks on (`DEW_QUIT_MARKS=1`): `quit.appHidden` once the quit's hide has taken effect.
+  private static var quitMarksHideObserver: (any NSObjectProtocol)?
   /// E2E runs: the active window and current workspace as the quit began, compared as the app terminates (the session's
   /// last flush saves the current workspace then) in `quit-kept.json`.
   private struct QuitKept {
@@ -880,11 +941,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    QuitMarks.mark("app.willTerminate")
     Self.quitLog.notice("quit: will terminate")
     PowerOffQuit.answerHeld()
     services?.commandLine?.stop()
+    QuitMarks.mark("quit.commandLineStopped")
     AppExtras.core?.terminating(services)
+    QuitMarks.mark("quit.cropsDeleted")
     appState?.shutdown()
+    QuitMarks.mark("quit.sessionFlushedAgain")
+    defer { QuitMarks.mark("app.willTerminateEnd") }
     if let kept = quitKept, let windows = services?.windows {
       let workspaceKept = appState?.library.currentWorkspace?.id == kept.workspace
       let activeKept = windows.active === kept.active
@@ -893,7 +959,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !isSwitchingAccountData }
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+    QuitMarks.mark("app.lastWindowClosed")
+    return !isSwitchingAccountData
+  }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     // Asked to open while quitting: macOS's own "Quit & Reopen" (as a privacy switch goes on) quits the app and opens it
