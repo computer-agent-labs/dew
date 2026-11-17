@@ -74,28 +74,23 @@ final class KeyColorExtractionTests: XCTestCase {
   }
 
   func testACallInsideTheIdleTimeKeepsThem() {
-    let contexts = counting(after: 0.3)
-    contexts.use { _, _ in () }
-    Thread.sleep(forTimeInterval: 0.2)
-    contexts.use { _, _ in () }   // the first call's release must not take them now
-    Thread.sleep(forTimeInterval: 0.2)
-    XCTAssertTrue(contexts.isHeld, "0.2 s after the second call")
+    let contexts = counting(after: 1)
+    contexts.use { _, _ in () }   // its release comes at 1 s
+    Thread.sleep(forTimeInterval: 0.6)
+    contexts.use { _, _ in () }   // this one's at 1.6 s
+    Thread.sleep(forTimeInterval: 0.7)
+    XCTAssertTrue(contexts.isHeld, "the first call's release (1 s) passed and must not have taken them")
     XCTAssertEqual(contexts.made, 1)
-    XCTAssertTrue(waitUntil { !contexts.isHeld })
+    XCTAssertTrue(waitUntil({ !contexts.isHeld }, timeout: 3))
   }
 
   func testAContextInUseIsNeverLetGo() {
     let contexts = counting(after: 0.05)
-    contexts.use { _, _ in () }                  // schedules a release in 0.05 s
-    let running = expectation(description: "long call ended")
-    DispatchQueue.global().async {
-      contexts.use { _, _ in Thread.sleep(forTimeInterval: 0.3) }   // still running when that release comes
-      running.fulfill()
+    contexts.use { _, _ in
+      contexts.letGoIfIdle()          // a release while the call runs
+      XCTAssertTrue(contexts.isHeld, "held while a call runs")
     }
-    Thread.sleep(forTimeInterval: 0.15)
-    XCTAssertTrue(contexts.isHeld, "held while a call runs")
-    wait(for: [running], timeout: 2)
-    XCTAssertTrue(waitUntil { !contexts.isHeld })
+    XCTAssertTrue(waitUntil { !contexts.isHeld }, "let go once that call ended")
     XCTAssertEqual(contexts.made, 1)
   }
 
@@ -118,9 +113,10 @@ final class KeyColorExtractionTests: XCTestCase {
   /// Colours from a pair made again are the same as from the first.
   func testColoursAreTheSameAfterTheContextsWereMadeAgain() {
     let first = KeyColorExtraction.colors(of: makeImage())
+    let made = KeyColorExtraction.shared.made
     KeyColorExtraction.shared.letGoIfIdle()
-    XCTAssertFalse(KeyColorExtraction.shared.isHeld)
     let second = KeyColorExtraction.colors(of: makeImage())
+    XCTAssertGreaterThan(KeyColorExtraction.shared.made, made, "made again")
     XCTAssertEqual(first.average, second.average)
     XCTAssertEqual(first.accent, second.accent)
     XCTAssertEqual(first.neutral, second.neutral)

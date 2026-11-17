@@ -35,8 +35,9 @@ public enum KeyColorExtraction {
     private var contexts: (CIContext, CIContext?)?
     private var inUse = 0
     private var generation = 0
+    private var madeCount = 0
     /// How many times the contexts were made (tests).
-    private(set) var made = 0
+    var made: Int { lock.withLock { madeCount } }
 
     /// `releaseAfter` nil: never let go.
     init(releaseAfter: TimeInterval?, make: @escaping () -> (CIContext, CIContext?)) {
@@ -55,7 +56,7 @@ public enum KeyColorExtraction {
         if let pair = contexts { return pair }
         let pair = make()
         contexts = pair
-        made += 1
+        madeCount += 1
         return pair
       }
       defer { finished() }
