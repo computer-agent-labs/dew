@@ -4,7 +4,7 @@ import DewCore
 /// The workspace column's drop targets (tiles, "+", its visible part) follow layout
 /// and scroll only during a drag that can use them, and once as it starts (`SidebarUIState.dropFramesLive`), so
 /// scrolling the column runs none of their closures, and a page dragged right after a scroll still lights the tile it's
-/// over. `DEW_DROP_FRAMES_ALWAYS=1` (or `DEW_RESIZE_WRITE_EVERY_EVENT=1` and the switches below it, the ladder) follows
+/// over. `DEW_DROP_FRAMES_ALWAYS=1` (or `DEW_ROOT_ANIMATIONS_WHOLE=1` and the switches below it, the ladder) follows
 /// every layout and scroll as before: run both arms. Counters are a provisional diagnostic, never a score.
 extension UISuites {
   func addSidebarDropFramesTests(_ s: E2ESuite) {

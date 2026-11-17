@@ -195,7 +195,14 @@ final class DragController {
       trackTabDrag(session, at: point, outside: outside, otherTargets: !session.movesGroup)
     } else if let session = app.sidebar.workspaceDrag {
       if session.isOutsideWindow != outside { session.isOutsideWindow = outside }
-      if let (id, frame) = app.sidebar.dropFrames.workspace(at: point), let ws = app.library.workspace(withID: id) {
+      // Outside a drag the frames aren't followed: a tile that appeared after a scroll has a fresh frame among stale
+      // ones, and they can overlap. The tile picked up wins where it's under the pointer, so the drag's first event
+      // (tracked before the frames are written again) never moves it under another tile's stale frame
+      // (`realignScrolling`).
+      let frames = app.sidebar.dropFrames, own = session.draggingWorkspace.id
+      let ownHit = frames.visibleWorkspaceFrame(own).flatMap { $0.contains(point) ? frames.workspaces[own] : nil }
+      if let (id, frame) = ownHit.map({ (id: own, frame: $0) }) ?? frames.workspace(at: point),
+         let ws = app.library.workspace(withID: id) {
         // In the row the tiles are side by side: before / after is left / right of the middle.
         let fraction = row != nil ? (point.x - frame.minX) / max(1, frame.width) : (point.y - frame.minY) / max(1, frame.height)
         if session.updateVertical(over: ws, fractionY: fraction) { performHaptic() }
