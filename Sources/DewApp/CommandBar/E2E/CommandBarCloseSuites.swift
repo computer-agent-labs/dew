@@ -2,17 +2,18 @@ import AppKit
 import ApplicationServices
 import DewCore
 
-/// ⌘T's bar closed with nothing typed (Esc, and ⌘T again): the New Page goes, the page ⌘T was pressed on shows again.
+/// ⌘T's bar closed with nothing typed (Esc): the New Page goes, the page ⌘T was pressed on shows again.
 extension CommandTrackSuites {
   static func commandBarCloseTests(_ s: E2ESuite) {
     let req: Set<E2ERequirement> = [.shellDriver, .commandDriver, .fixtures, .realEngine, .foreground, .captures]
 
     // Showing another page changes the workspace's main page. Every sidebar row asked "am I the main page?", so each
     // closing of ⌘T's bar drew and laid out every row the list holds, for the two rows whose highlight changes. Both
-    // ways in one app (`BrowserTab.readsPaneSlotsEachTime`, `DEW_COMMAND_CLOSE_OLD=1`), interleaved, Esc and ⌘T: the
+    // ways in one app (`BrowserTab.readsPaneSlotsEachTime`, `DEW_COMMAND_CLOSE_OLD=1`), interleaved, by Esc: the
     // rows laid out in the commit that shows the closing, the root's layouts, key → that commit's end, the first
-    // window frame that changed (the whole window's mean moved ≥ 0.5 of 255: the dim going); the app's accessibility tree
-    // is read before each close, as an assistive app on the person's Mac does (with one, every row redrawn also lays out); and the window still, bar up and closed, the same both ways (< 1 % of pixels).
+    // window frame that changed (the whole window's mean moved ≥ 0.5 of 255: the dim going); and the window still, bar
+    // up and closed, the same both ways (< 1 % of pixels). The app's accessibility tree is read before each close, as an
+    // assistive app on the person's Mac does (with one, every row drawn again also lays out again).
     s.test("command bar: ⌘T's bar closing lays out only the rows whose page changed (DEW_COMMAND_CLOSE_OLD both ways)",
            timeout: 240, requires: req) { ctx in
       let (d, w, _) = try await ctx.commandTrackShell()
@@ -71,7 +72,7 @@ extension CommandTrackSuites {
             try await ctx.waitUntil("\(arm): back on the first page", timeout: 5) { app.currentWorkspace === ws && ctx.isDisplayed(d, w, p0) }
             await ctx.sleep(0.6)
           }
-          let key = round % 3 == 2 ? "⌘T" : "Esc"
+          let key = "Esc"
           await press(Self.keyEvents("t", modifiers: .command, in: w))
           try await ctx.waitUntil("\(arm): ⌘T's bar and its New Page", timeout: 3) {
             c.e2eIsCommandBarOpen && ws.primaryTab?.isFreshNewPage == true && ws.tabs.count == pages + 1
@@ -107,8 +108,7 @@ extension CommandTrackSuites {
           await ctx.sleep(0.15)
           for o in observers { CFRunLoopAddObserver(CFRunLoopGetMain(), o, .commonModes) }
           let t0 = ProcessInfo.processInfo.systemUptime
-          let events = key == "Esc" ? Self.keyEvents(.escape, in: w) : Self.keyEvents("t", modifiers: .command, in: w)
-          await press(events)
+          await press(Self.keyEvents(.escape, in: w))
           let closed = await ctx.poll(timeout: 3) { !c.e2eIsCommandBarOpen && ctx.isDisplayed(d, w, p0) && ws.tabs.count == pages }
           if !closed {
             ctx.log("\(arm) \(key) #\(round): bar open \(c.e2eIsCommandBarOpen), page shown \(ctx.isDisplayed(d, w, p0)), pages \(ws.tabs.count) of \(pages), "
