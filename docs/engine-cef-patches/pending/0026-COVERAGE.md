@@ -131,6 +131,7 @@ are not part of the watch and stay as they are.
 | `testALateSignInRightAfterAChangeIsFoundAtOnce` | late login < 50 ms after drawing | `kAdd` (form); the wake is the next task |
 | `testASignInShownAndHiddenWithin100msStillLightsTheKeyButton` | login present for 30 ms, never focused | `kAdd` → wake runs before the 30 ms timer (assumes no long task in between). Accepted limit: the wake is a task, not B's microtask, so a sign-in drawn and taken away before it runs (a task queued ahead of it) is missed where B saw it |
 | `testASelfFilledFormTakenAwayWithin100msStillAsksToSave` | page fills and removes within 30 ms | `kAdd` → wake → `watch()` makes the script eager → observer attached before the removal; the `kRemove` wake is a second chance if it was attached after it (the watched fields keep their values) |
+| `testASelfFilledSignInTakenAwayInAMicrotaskIsSavedByDesignBButIsTheNativePathsAcceptedMiss` | page fills a sign-in and takes it away in a microtask of the same task | **not covered: an accepted miss**. B saves it (its observer's microtask runs before the removal); the wake is a posted task and runs after it. Pinned as design B saves, native doesn't. Closed only by an engine change (the wake as a microtask), which flips the test |
 
 ### `AutofillPageScriptDOMTests.swift`
 

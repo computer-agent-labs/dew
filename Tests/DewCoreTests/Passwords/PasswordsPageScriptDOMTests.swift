@@ -637,6 +637,34 @@ final class PasswordsPageScriptDOMTests: XCTestCase {
     return try XCTUnwrap(stats as? [String: Any])
   }
 
+  /// A sign-in the page draws, fills in itself and takes away in a microtask of the same task (never focused).
+  private func saveOfASelfFilledSignInTakenAwayInAMicrotask(native: Bool) async throws -> Bool {
+    try await load("<div id='app'></div><div id='noise'></div>", native: native)
+    try await js("""
+      setTimeout(function () {
+        var a = document.getElementById('app'); a.innerHTML = \(Self.literal(Self.loginForm));
+        document.getElementById('u').value = 'pre'; document.getElementById('p').value = 'filled';
+        queueMicrotask(function () { a.textContent = ''; });
+      }, 10); 0
+      """)
+    do { try await until(timeout: 1.5) { self.recorder.last("submit") != nil } } catch { return false }
+    return recorder.last("submit")?["password"] as? String == "filled"
+  }
+
+  /// ACCEPTED MISS (docs/engine-cef-patches/pending/0026-COVERAGE.md).
+  /// A sign-in the page fills in itself and takes away in a microtask of the task that drew it: design B saves it (its
+  /// observer's microtask runs first); patch 0026's native path does not, because the engine's wake is a posted task
+  /// that runs after the form is gone. No change in the page scripts can close it without the page-wide observer the
+  /// native path exists to remove. Only an engine change (0026 delivering its wake as a microtask) closes it; that
+  /// change flips the native half to saved, and this test must then change with it.
+  /// Not a new bug: do not "fix" this test by loosening the native half.
+  func testASelfFilledSignInTakenAwayInAMicrotaskIsSavedByDesignBButIsTheNativePathsAcceptedMiss() async throws {
+    let designB = try await saveOfASelfFilledSignInTakenAwayInAMicrotask(native: false)
+    XCTAssertTrue(designB, "design B saves it")
+    let native = try await saveOfASelfFilledSignInTakenAwayInAMicrotask(native: true)
+    XCTAssertFalse(native, "the native path's accepted miss; an engine wake as a microtask would save it")
+  }
+
   /// Without the engine's flag (every WKWebView, and a CEF engine without 0026): design B as it was. `engineWake()` is a
   /// no-op and the watch keeps its page-wide observer.
   func testWithoutTheEnginesFlagEngineWakeDoesNothing() async throws {
