@@ -99,9 +99,10 @@ final class ButtonEditing {
     if present { hiddenSectionProbe = WeakView(view) } else if hiddenSectionProbe?.view === view || hiddenSectionProbe?.view == nil { hiddenSectionProbe = nil }
   }
 
-  /// A bar's button is being dragged over the panel's Hidden section: let go, it's hidden.
+  /// A bar's built-in is being dragged over the panel's Hidden section: let go, it's hidden. Not a command or a space: let
+  /// go there, it's removed (only built-ins wait in Hidden), so the section doesn't offer to keep it.
   var isOverHiddenSection: Bool {
-    guard let drag, drag.source != nil, !drag.fromPanel, let frame = Self.frame(hiddenSectionProbe) else { return false }
+    guard let drag, drag.source != nil, !drag.fromPanel, case .builtIn = drag.item, let frame = Self.frame(hiddenSectionProbe) else { return false }
     return frame.insetBy(dx: -4, dy: -4).contains(drag.location)
   }
 
@@ -875,7 +876,8 @@ private struct SpaceChip: View {
 
 /// The built-ins taken out of every place, as Shown when needed's cards: each one dragged into a bar or the row shows it
 /// there, a click puts it back where it was by default. With none, it says what it's for. A bar's button let go over it
-/// is hidden (any drop on the panel is: `ButtonEditing.target`); it lights up while one is held over it.
+/// is hidden (any drop on the panel is: `ButtonEditing.target`); it lights up while a built-in is held over it (a command
+/// or a space let go there is removed, not kept here, so it doesn't light for those).
 private struct HiddenSection: View {
   @Environment(AppState.self) private var app
   @Environment(Palette.self) private var palette
@@ -946,11 +948,14 @@ private struct HiddenCard: View {
     .opacity(dragged ? 0.3 : 1)
     // Dragged into a bar: the window's mouse watch (`ButtonEditing.panelItemFrames`).
     .background(ButtonEditingProbe { app.buttonEditing.setPanelItemProbe($0, present: $1, for: item) })
-    .dewToolTip("Click to put it back where it was")
+    .dewToolTip("Click to put it back where it goes by default")
     .accessibilityLabel("Put back \(builtIn.title)")
     .accessibilityActions {
-      ForEach(ButtonLayout.Place.allCases, id: \.self) { place in
-        Button("Add to the \(place.title.lowercased())") { add(to: place) }
+      // Back and forward only ever goes back to the title bar's start (it can't be placed elsewhere): Put back alone.
+      if builtIn.movable {
+        ForEach(ButtonLayout.Place.allCases, id: \.self) { place in
+          Button("Add to the \(place.title.lowercased())") { add(to: place) }
+        }
       }
     }
     .accessibilityIdentifier("buttonEditor.hidden.\(builtIn.rawValue)")

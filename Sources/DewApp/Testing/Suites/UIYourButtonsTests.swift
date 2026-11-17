@@ -2,12 +2,13 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// "Your buttons": the top bar's and the title bar's buttons follow `Preferences.buttonLayout`,
-/// edited in the bars themselves (Safari-style, `ButtonEditing`). Today's buttons by default; "Customize Buttons…" (the
-/// command bar, Settings › General) puts both bars in edit mode with a panel under the top bar: a built-in dragged into
-/// the other bar, a command added by search, one hidden with its −, Done; ⌘-drag outside it takes a button off; Esc
-/// ends it; Reset brings Dew's buttons back. A narrow window with every place full keeps the title readable and folds the
-/// rest into a "…". Spaces from the panel group buttons.
+/// "Your buttons": the top bar's, the title bar's and the sidebar row's buttons follow
+/// `Preferences.buttonLayout`, edited in place (`ButtonEditing`). Dew's own buttons by default;
+/// "Customize Buttons…" (the command bar, Settings › General, a right-click) makes the three places editable with a
+/// panel under the top bar: a built-in dragged into another place, a command added by search, a built-in hidden with
+/// its − or dropped on Hidden (and put back from its card), a command dragged off and removed, Undo and ⌘Z; Esc or Done
+/// ends it; Reset brings Dew's buttons back. A narrow window with every place full keeps the title readable and folds
+/// the rest into a "…". Spaces from the panel group buttons.
 extension UISuites {
   func addYourButtonsTests(_ s: E2ESuite) {
     // In front (`.foreground`): Settings' list is scrolled to its Customize Buttons… with the wheel, which a window in the
@@ -225,13 +226,21 @@ extension UISuites {
       try await ctx.waitUntil("unlocked", timeout: 3) { !tab.locked }
       ctx.capture(w, "buttons-custom")
 
-      // Customizing again: Rename page dragged off the bar onto the (dimmed) page is removed, and didn't run.
+      // Customizing again: Rename page dragged off the bar onto the (dimmed) page is removed, and didn't run. On the way,
+      // held over Hidden, the section doesn't light: a command let go there is removed, not kept.
       env.run(.editButtons)
       try await ctx.waitUntil("customizing again", timeout: 3) { app.buttonEditing.isEditing && shown("buttonEditor.panel") }
       await ctx.sleep(0.5)
       let renameAt = try await center("topbar.button.own.\(rename.rawValue)", "the rename page button")
       let page = pageView.convert(pageView.bounds, to: nil)
-      await E2EInput.drag(from: renameAt, to: NSPoint(x: page.midX, y: page.minY + 60), in: w)
+      let hiddenSection = try await ctx.visibleControl("buttonEditor.hidden", in: w, "the Hidden section")
+      let offGesture = await E2EDragGesture.begin(at: renameAt, in: w)
+      await offGesture.move(to: NSPoint(x: hiddenSection.midX, y: hiddenSection.midY), duration: 0.4)
+      await offGesture.hover(0.25)
+      ctx.expect(app.buttonEditing.drag != nil && !app.buttonEditing.isOverHiddenSection, "a command held over Hidden doesn't light it")
+      await offGesture.move(to: NSPoint(x: page.midX, y: page.minY + 60), duration: 0.4)
+      await offGesture.hover(0.15)
+      await offGesture.release()
       try await ctx.waitUntil("dragged off: removed", timeout: 3) { !layout().titleBar.contains(.command(rename)) }
       // A command isn't hidden (only built-ins are): it's gone, and the toast says so.
       ctx.expect(app.toasts.visibleToasts.contains { $0.title == "Removed Rename page" && $0.action?.title == "Undo" },
