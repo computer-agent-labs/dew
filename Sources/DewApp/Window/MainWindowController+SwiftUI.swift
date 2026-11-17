@@ -56,7 +56,8 @@ final class RootHostingView<Content: View>: NSHostingView<Content> {
   #endif
 
   override func layout() {
-    LaunchMarks.mark("root.firstLayoutStart")
+    let launchFirst = LaunchMarks.isOn && !LaunchMarks.rootDone
+    if launchFirst { LaunchMarks.mark("root.firstLayoutStart") }
     let t0 = CACurrentMediaTime()
     super.layout()
     let ms = (CACurrentMediaTime() - t0) * 1000
@@ -66,7 +67,7 @@ final class RootHostingView<Content: View>: NSHostingView<Content> {
     #if DEW_MAX_GLASS
     MaxGlassCloseTrace.layout(ms: ms)
     #endif
-    LaunchMarks.rootLaidOut()
+    if launchFirst { LaunchMarks.rootLaidOut() }
     if ShellPerfCounters.enabled { ShellPerfCounters.touch() }
     let main = window as? MainWindow
     main?.noteRootLayoutToFirstFrame(size: bounds.size, ms: ms)

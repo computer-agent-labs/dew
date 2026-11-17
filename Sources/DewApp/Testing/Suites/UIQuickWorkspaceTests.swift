@@ -68,6 +68,109 @@ extension UISuites {
       ctx.expect(!commands.e2eIsCommandBarOpen, "Lazy Search closed")
     }
 
+    // Picking Quick's tile is Q: it opens Lazy Search as the shortcut does. Esc: Quick empty, it closes back where the
+    // window was; Quick with pages, the window stays there on the page it showed last. Runs what the tile and Esc run
+    // (`pickWorkspace`, Lazy Search's click-out), not the pointer and keys, so it needs no key window.
+    s.test("Quick: its tile opens Lazy Search as Q does; Esc closes an empty Quick and stays in one with pages",
+           requires: [.shellDriver, .commandDriver, .fixtures]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      let home = try await ctx.workspace(d, "Quick's tile", tree: [("home", [])])
+      await d.e2eSelectTab(id: home["home"])
+      let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick")
+      try ctx.require(quick.tabs.isEmpty, "Quick starts empty", "\(quick.tabs.count) pages")
+
+      app.pickWorkspace(quick)   // the tile
+      try await ctx.waitUntil("the tile goes to Quick and opens Lazy Search", timeout: 3) {
+        app.currentWorkspace === quick && quick.primaryTab?.isFreshNewPage == true && commands.e2eIsCommandBarOpen
+      }
+      env.modals.clickOut(keyboardShortcut: true)   // Esc
+      try await ctx.waitUntil("Esc in an empty Quick goes back where the window was", timeout: 4) {
+        d.e2eCurrentWorkspaceID() == home.ws && !commands.e2eIsCommandBarOpen
+      }
+      ctx.expect(quick.tabs.isEmpty && quick.isGrayedOut, "Quick is empty and grayed again")
+
+      let kept = try ctx.unwrap(app.actions.createTab(in: quick, url: try ctx.fixture("/tab", ["n": "kept"])), "a page in Quick")
+      ctx.onCleanup { app.actions.removingTab(kept, userInitiated: false, canUndo: false) }
+      app.actions.goToTab(kept)
+      try await ctx.waitUntil("Quick shows its page", timeout: 3) { app.currentWorkspace === quick && quick.primaryTab === kept }
+      await d.e2eSelectTab(id: home["home"])
+      try await ctx.waitUntil("back home", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
+
+      env.run(.goToQuick, keyboardShortcut: true)   // Q
+      try await ctx.waitUntil("Q goes to Quick", timeout: 3) { app.currentWorkspace === quick && commands.e2eIsCommandBarOpen }
+      env.modals.clickOut(keyboardShortcut: true)
+      try await ctx.waitUntil("Esc stays in Quick, on its page", timeout: 4) {
+        app.currentWorkspace === quick && quick.primaryTab === kept && !commands.e2eIsCommandBarOpen
+      }
+      ctx.expect(!quick.tabs.contains(where: \.isFreshNewPage), "the unused New Page goes")
+
+      app.pickWorkspace(quick)   // the tile, in Quick: as Q there
+      try await ctx.waitUntil("the tile in Quick opens a New Page there", timeout: 3) {
+        quick.primaryTab?.isFreshNewPage == true && commands.e2eIsCommandBarOpen
+      }
+      env.modals.clickOut(keyboardShortcut: true)
+      try await ctx.waitUntil("Esc stays in Quick on the page it showed", timeout: 4) {
+        app.currentWorkspace === quick && quick.primaryTab === kept && !commands.e2eIsCommandBarOpen
+      }
+    }
+
+    // An empty Quick counts as closed for ⌘↓ / ⌘↑ and the row's swipes (2026-11-17): they pass over it, its tile
+    // and ⌘ number stay; with pages they land on it like any workspace, without Lazy Search. Runs the commands and the
+    // swipe's own callback path, not the keys and fingers, so it needs no key window.
+    s.test("Quick: ⌘↓ / ⌘↑ and swipes pass over it while it's empty and land on it with pages, without Lazy Search",
+           requires: [.shellDriver, .commandDriver, .fixtures]) { ctx in
+      let (d, _) = try await ctx.shell()
+      let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
+      let commands = try ctx.unwrap(E2EDrivers.commands, "command driver")
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      try workspaceRowOn(ctx, app)
+      let row = try ctx.unwrap(app.workspaceRow, "row controller")
+      let home = try await ctx.workspace(d, "Steps past Quick", tree: [("home", [])])
+      await d.e2eSelectTab(id: home["home"])
+      let quick = try ctx.unwrap(app.library.workspaces.first(where: \.isQuick), "Quick")
+      try ctx.require(quick.tabs.isEmpty, "Quick starts empty", "\(quick.tabs.count) pages")
+      let steps = 2 * app.library.workspaces.count
+
+      var landed = 0
+      for command in [CommandID.nextWorkspace, .previousWorkspace] {
+        for _ in 0..<steps {
+          env.run(command)
+          if app.currentWorkspace === quick { landed += 1 }
+        }
+      }
+      ctx.expectEqual(landed, 0, "⌘↓ / ⌘↑ never land on an empty Quick")
+      ctx.expect(app.library.visibleWorkspacesInThisWindow.contains(quick), "its tile stays")
+
+      @MainActor func swipeNeighbours() throws -> [Workspace?] {
+        let token = try ctx.unwrap(row.debugBeginSwipe(), "swipe")
+        let both = [row.swipe.previous, row.swipe.next]
+        row.debugSwipe(token, amount: 0, complete: true)   // let go where it began
+        return both
+      }
+      var offered = 0
+      for workspace in app.library.visibleWorkspacesInThisWindow where workspace !== quick {
+        app.actions.goToWorkspace(workspace)
+        if try swipeNeighbours().contains(where: { $0 === quick }) { offered += 1 }
+        try await ctx.waitUntil("the swipe lets go", timeout: 3) { !row.swipe.isActive }
+      }
+      ctx.expectEqual(offered, 0, "no swipe has an empty Quick beside it")
+
+      app.actions.goToWorkspace(quick)
+      env.run(.nextWorkspace)
+      ctx.expect(app.currentWorkspace !== quick, "a window on an empty Quick still steps away")
+
+      let kept = try ctx.unwrap(app.actions.createTab(in: quick, url: try ctx.fixture("/tab", ["n": "stepped"])), "a page in Quick")
+      ctx.onCleanup { app.actions.removingTab(kept, userInitiated: false, canUndo: false) }
+      await d.e2eSelectTab(id: home["home"])
+      try await ctx.waitUntil("back home", timeout: 3) { d.e2eCurrentWorkspaceID() == home.ws }
+      for _ in 0..<steps where app.currentWorkspace !== quick { env.run(.nextWorkspace) }
+      ctx.expect(app.currentWorkspace === quick, "⌘↓ lands on Quick with pages")
+      ctx.expect(quick.primaryTab === kept && !commands.e2eIsCommandBarOpen, "on its page, with no Lazy Search")
+    }
+
     s.test("browser host: queued creation cannot replace a newer page or a dismantled pane", requires: [.shellDriver]) { ctx in
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let library = BrowserLibrary()
@@ -117,7 +220,7 @@ extension UISuites {
       host.dismantle()
     }
 
-    s.test("Quick: marking its last page done leaves Quick empty, and the previous page comes back whole", timeout: 90,
+    s.test("Quick: marking its last page done closes Quick back to where you were, and the previous page comes back whole", timeout: 90,
            requires: [.shellDriver, .commandDriver, .foreground, .fixtures, .realEngine]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
@@ -141,14 +244,13 @@ extension UISuites {
         ctx.expect(d.e2eNewWorkspaceButtonFrame() != nil, "the create button is there")
         try await ctx.env.ensureForeground(w)
         await E2EInput.press("d", in: w)
-        try await ctx.waitUntil("its last page closes and Quick stays, empty", timeout: 5) {
-          page.workspace == nil && quick.tabs.isEmpty && app.currentWorkspace === quick
+        try await ctx.waitUntil("its last page closes and the window goes back where Q was pressed", timeout: 5) {
+          page.workspace == nil && quick.tabs.isEmpty && app.currentWorkspace === shared
         }
         ctx.expect(app.library.workspaces.contains(quick), "Quick isn't deleted when emptied")
         await ctx.sleep(0.3)
         ctx.expect(app.runtime.browser(for: page) == nil, "closed page stays unloaded")
         ctx.expect(browser.view.window == nil, "closed browser stays detached")
-        app.actions.goToWorkspace(shared)
         try await ctx.waitUntil("the previous page is displayed again", timeout: 5) {
           app.displayedPrimaryTab === home && ctx.isDisplayed(d, w, homeID)
         }
@@ -160,4 +262,14 @@ extension UISuites {
       ctx.checkTree(d, "after emptying Quick")
     }
   }
+}
+
+/// A pane's page host driven by hand ("browser host: queued creation…"): `update(tab)` is a host's update for `tab` into
+/// the one container (`view`), as a pane's host is reused for another page; `dismantle()` the container going. Today's is
+/// `BrowserHostView` (UIQuickWorkspaceTests+SwiftUI.swift), the twin's its page hosts' `TwinPageAttach`
+/// (Sources/DewTwin/Testing/UIQuickWorkspaceTests+Twin.swift).
+struct E2EPageHostRace {
+  let view: BrowserContainerView
+  let update: @MainActor (BrowserTab) -> Void
+  let dismantle: @MainActor () -> Void
 }

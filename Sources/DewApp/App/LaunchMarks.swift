@@ -61,15 +61,15 @@ enum LaunchMarks {
     mark(name)
   }
 
+  /// Set at the first root layout (main thread, as every layout): later layouts skip both root marks without a lock.
+  nonisolated(unsafe) static var rootDone = false
+
   /// The first root layout of any window (one restored before the first window shows can take it), and the next
   /// main-queue turn after it (not a commit point: the main queue can be served before the turn's Core Animation commit;
   /// `window.firstCommitDone` is the commit).
   static func rootLaidOut() {
-    guard isOn else { return }
-    lock.lock()
-    let done = taken.contains("root.firstLayout")
-    lock.unlock()
-    guard !done else { return }
+    guard isOn, !rootDone else { return }
+    rootDone = true
     // The twin printed its launch tally just before; today's app only stops it (`TwinLaunchTally`, main thread only).
     TwinLaunchTally.stop()
     mark("root.firstLayout")
@@ -98,14 +98,23 @@ enum LaunchMarks {
   nonisolated(unsafe) private static var occlusionObserver: NSObjectProtocol?
   nonisolated(unsafe) private static var vsync: FirstVsync?
 
-  /// The first window's first show: totals before it, then when its first Core Animation commit completes
+  /// The first window's first show: totals before it, then when the show turn's Core Animation commit is done
   /// (`window.firstCommitDone`), the first display refresh after it (`window.firstVsync`) and when macOS first calls it
-  /// visible (`window.occlusionVisible`). Off: nothing.
+  /// visible (`window.occlusionVisible`). Off: nothing. Taken from `showAndRestoreFullScreen`, so with the first launch's
+  /// glass intro they come at its reveal, and a window the intro shows with `orderFront` (`IntroStage.mayActivate` false)
+  /// has none of them; timing runs aren't first launches.
   @MainActor static func beforeFirstShow(_ window: NSWindow) {
     guard isOn, !showWatched else { return }
     showWatched = true
     stepTotals("beforeShow")
-    CATransaction.setCompletionBlock { LaunchMarks.mark("window.firstCommitDone") }
+    // Once, at this turn's end (the run loop about to wait, or a run of it ending), right after Core Animation's commit
+    // observer (order 2000000, on the same two activities) has committed the show. (A transaction's completion block would
+    // wait for the animations added in it too.)
+    let ends = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue
+    let committed = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, ends, false, 2_000_001) { _, _ in
+      LaunchMarks.mark("window.firstCommitDone")
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), committed, .commonModes)
     occlusionObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
                                                                object: window, queue: .main) { [weak window] _ in
       MainActor.assumeIsolated {

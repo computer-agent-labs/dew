@@ -164,6 +164,11 @@ run_app() {
         || print -r -- "$(( int(EPOCHREALTIME * 1000) ))" > "$out/quit-tree-gone-epoch-ms"
     fi
   fi
+  # A real profile's run keeps only the marks' lines: the rest of the app's stderr is the engine's private log.
+  if (( ${#app_out} )) && [[ -n "$DEW_E2E_REAL_PROFILE" && -f "$out/app-stderr.txt" ]]; then
+    grep -E '^dew (launch|quit)' "$out/app-stderr.txt" > "$out/app-stderr.marks"
+    mv -f "$out/app-stderr.marks" "$out/app-stderr.txt"
+  fi
   # Helpers exit with the browser process; ReportCrash writes .ips files a few seconds after a crash.
   local crash_wait=10; [[ -s "$out/quit-requested" ]] && crash_wait=12   # ReportCrash can take several seconds
   mkdir -p "$out/crash-external"

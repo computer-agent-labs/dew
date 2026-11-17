@@ -62,7 +62,6 @@ final class TwinWorkspaceActions: NSView {
     // The broom's own frame and id (`.e2eFrame("sidebar.tidy")`, `.accessibilityIdentifier("sidebar.tidy")`).
     E2EViewFramesTwin.tag(broom, "sidebar.tidy")
     broom.setAccessibilityIdentifier("sidebar.tidy")
-    broom.setAccessibilityHelp("Puts this workspace's related pages together, and a big group in a folder. You can undo it.")
     E2EViewFramesTwin.tag(self, "sidebar.workspaceActions")
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
@@ -73,7 +72,10 @@ final class TwinWorkspaceActions: NSView {
     toolTips = [
       TwinToolTip(on: broom, app: app, side: .trailing) { [weak self] in
         guard let self, !self.app.workspaceRow.coversActionsRow else { return [] }
-        let busy = (self.workspace ?? self.app.currentWorkspace).map { AppExtras.sidebar?.isTidying($0, app: self.app) == true } ?? false
+        let ws = self.workspace ?? self.app.currentWorkspace
+        let busy = ws.map { AppExtras.sidebar?.isTidying($0, app: self.app) == true } ?? false
+        // Quick's broom is Organize (2026-11-16).
+        if ws?.isQuick == true { return [DewToolTip(busy ? "Organizing…" : "Organize: find these pages a home")] }
         return [DewToolTip(busy ? "Tidying…" : "Tidy: put related pages together")]
       },
       TwinToolTip(on: clear, app: app, side: .trailing) { [weak app] in
@@ -125,6 +127,8 @@ final class TwinWorkspaceActions: NSView {
     var showsBroom = false
     var tidying = false
     var canTidy = false
+    /// Quick: the broom is Organize (its words to accessibility).
+    var organizes = false
     /// Pages above the line: it starts with the lock.
     var pagesAbove = false
     var accent = NSColor.clear
@@ -140,15 +144,18 @@ final class TwinWorkspaceActions: NSView {
     shown.endsHover = app.sidebar.isDragging || app.workspaceRow.coversActionsRow || !app.layout.sidebarVisible
     guard let ws = workspace ?? app.currentWorkspace else { return shown }
     shown.workspace = ws.id
-    if let drag = app.sidebar.tabDrag, shown.lockedSection, !SidebarRowsBuilder.startsAboveHairline(drag) {
+    // (Not in Quick: nothing is locked there.)
+    if let drag = app.sidebar.tabDrag, shown.lockedSection, !ws.isQuick, !SidebarRowsBuilder.startsAboveHairline(drag) {
       shown.dropHint = true
       shown.dropHintTargeted = drag.hoveredTarget == .lockedSection
     }
     // Clear closes the unlocked pages under the line, the split screen's too (`LockedSection.clearTargets`).
     shown.clearEnabled = ws.tabs.contains(where: LockedSection.isClearTarget)
+    // Quick's broom is Organize (2026-11-16); Shared with me has none.
     if let tidy = AppExtras.sidebar?.tidy(ws, app: app) {
       shown.showsBroom = true
       shown.tidying = tidy.tidying
+      shown.organizes = ws.isQuick
       shown.canTidy = tidy.canTidy
     }
     shown.pagesAbove = shown.lockedSection && LockedSection.isShown(in: ws)
@@ -160,7 +167,10 @@ final class TwinWorkspaceActions: NSView {
     setAccessibilityLabel(shown.lockedSectionSetting ? "Locked pages are above this line" : "")
     clear.setAccessibilityHelp(shown.lockedSectionSetting ? "Closes this workspace's unlocked pages. Locked pages, above the line, stay."
                                                           : "Closes this workspace's unlocked pages.")
-    broom.setAccessibilityLabel(shown.tidying ? "Tidying" : "Tidy")
+    broom.setAccessibilityLabel(shown.organizes ? (shown.tidying ? "Organizing" : "Organize") : (shown.tidying ? "Tidying" : "Tidy"))
+    broom.setAccessibilityHelp(shown.organizes
+      ? "Proposes which pages are done, which go in a folder or another workspace, and which start a new one. You pick, and can undo it."
+      : "Puts this workspace's related pages together, and a big group in a folder. You can undo it.")
   }
 
   @available(*, unavailable)

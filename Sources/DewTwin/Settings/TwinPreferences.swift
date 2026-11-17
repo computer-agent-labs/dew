@@ -420,6 +420,9 @@ enum TwinGeneralPreferences {
           TwinSettings.Row(title: "Page previews", subtitle: "Rest the pointer on a page in the sidebar to see it.",
                            control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.pagePreviews) },
                                             set: { ctx.setBoolPreference(.pagePreviews, $0) })),
+          TwinSettings.Row(title: "Suggestions", subtitle: "Dew suggests a change when you repeat something.",
+                           control: .toggle(id: nil, disabled: false, disabledValue: false, get: { ctx.boolPreference(.suggestions) },
+                                            set: { ctx.setBoolPreference(.suggestions, $0) })),
         ]),
         TwinSettings.Group(title: "Search", footer: nil, rows: [
           TwinSettings.Row(title: "Search engine", subtitle: "Where Lazy Search sends a search.", control: .picker(id: nil, titles: engines.map(\.displayTitle),
@@ -505,9 +508,10 @@ enum TwinGeneralPreferences {
       let status = ctx.defaultBrowserStatus
       let routes = status.routesLinksToDew
       let modes = LinkPreviewMode.allCases
-      let workspaces = ctx.workspaces.filter { !$0.isSpecial && !$0.isPrivate }
+      // Quick too (pages without a home yet), as a workspace like the person's.
+      let workspaces = ctx.workspaces.filter { (!$0.isSpecial || $0.isQuick) && !$0.isPrivate }
       var places: [(String, PagePreference.OpenInWorkspace)] = workspaces.map { (IconText.titleWithIcon($0), .workspace(workspaceId: $0.id.uuidString)) }
-      if let shared = ctx.workspaces.first(where: \.isSpecial) { places.append((IconText.titleWithIcon(shared), .sharedWithMe)) }
+      if let shared = ctx.workspaces.first(where: { $0.isSpecial && !$0.isQuick }) { places.append((IconText.titleWithIcon(shared), .sharedWithMe)) }
       var links: [TwinSettings.Row] = []
       if !status.isDew {
         links.append(TwinSettings.Row(title: "Dew isn't your default browser",

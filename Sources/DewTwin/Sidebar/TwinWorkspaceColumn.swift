@@ -15,7 +15,7 @@ import DewCore
 ///
 /// A tile dragged 10 pt is picked up (its place an empty tile, the others making room over 0.1 s).
 ///
-/// The corner badges (the bolt, the hat and glasses), the unread glow and dot, a workspace open in another window sunk.
+/// The corner badge (the hat and glasses), the unread glow and dot, a workspace open in another window sunk.
 ///
 /// The regular tiles and the "+" scroll in the column above the special ones (no scroller), its frames clipped to the
 /// visible part for drops; a tile's name (and its ⌘ number's keys) in a tooltip on its right.
@@ -62,7 +62,7 @@ final class TwinWorkspaceColumn: NSView {
     init() {}
 
     @MainActor init(_ app: AppState) {
-      // The workspaces this window's sidebar draws (`app.drawnWorkspaces`: all but a "+" placeholder another window shows).
+      // The workspaces this window's sidebar draws (`app.drawnWorkspaces`: the visible ones, the person's then Dew's own).
       let visible = app.drawnWorkspaces
       let unprojected = visible.filter { !$0.isSpecial }
       self.unprojected = unprojected.map(\.id)
@@ -376,7 +376,7 @@ final class TwinWorkspaceColumn: NSView {
     /// Made since the column last laid out (it fades in at its place).
     var isNew = false
     private var mouseDownPoint: CGPoint?
-    /// The top-right corner's badge (an incognito workspace's hat and glasses, a quick workspace's bolt), its glow, the
+    /// The top-right corner's badge (an incognito workspace's hat and glasses), its glow, the
     /// unread dot, and the icon's box (scaled with the badge's hover).
     private let iconBox = TwinStillLayer()
     private let corner = TwinStillLayer()
@@ -391,7 +391,7 @@ final class TwinWorkspaceColumn: NSView {
 
     private struct IconKey: Equatable {
       var icon: WorkspaceIcon
-      var placeholder: Bool
+      var grayed: Bool
       var accent: NSColor?
       var appearance: NSAppearance.Name
       var scale: CGFloat
@@ -400,7 +400,7 @@ final class TwinWorkspaceColumn: NSView {
       var image: NSImage?
 
       static func == (a: IconKey, b: IconKey) -> Bool {
-        a.icon == b.icon && a.placeholder == b.placeholder && a.accent == b.accent && a.appearance == b.appearance
+        a.icon == b.icon && a.grayed == b.grayed && a.accent == b.accent && a.appearance == b.appearance
           && a.scale == b.scale && a.image === b.image
       }
     }
@@ -417,13 +417,13 @@ final class TwinWorkspaceColumn: NSView {
       var showBadge = false
       var isPrivate = false
       var incognitoIcon = false
-      var onlyFresh = false
-      var placeholder = false
+      /// `Workspace.isGrayedOut`: Quick while it's empty (its icon without colour, at 45 %, 70 % shown or hovered).
+      var grayedOut = false
       var workspaceIcon: WorkspaceIcon?
       /// The loaded image or site icon, once it has loaded.
       var loaded: NSImage?
       var elsewhere = false
-      /// The selected (and dragged-over, and placeholder) tile's colour.
+      /// The selected (and dragged-over) tile's colour.
       var tile = NSColor.clear
       var frameHighlight = NSColor.clear
       var accent = NSColor.clear
@@ -439,8 +439,8 @@ final class TwinWorkspaceColumn: NSView {
         showBadge = workspace.showBadge
         isPrivate = workspace.isPrivate
         incognitoIcon = workspace.icon == Workspace.incognitoIcon
-        onlyFresh = workspace.onlyContainsFreshNewPage
-        let icon: WorkspaceIcon = placeholder ? .symbolOrEmoji("plus") : workspace.workspaceIcon
+        grayedOut = workspace.isGrayedOut
+        let icon: WorkspaceIcon = workspace.workspaceIcon
         workspaceIcon = icon
         loaded = TwinWorkspaceIcon.loadedImage(icon)
         elsewhere = app.isShownInAnotherWindow(workspace)
@@ -464,12 +464,14 @@ final class TwinWorkspaceColumn: NSView {
       // `.dewToolTip([tooltip], side: .trailing)`.
       tip = TwinToolTip(on: self, app: app, side: .trailing) { [weak self] in
         guard let self else { return [] }
+        // Quick's is Q's (`WorkspaceTileButton.tooltip`).
+        if self.workspace.isQuick { return [DewToolTip(self.workspace.displayTitle, shortcut: self.app.keycaps(.goToQuick))] }
         return [DewToolTip(self.workspace.displayTitle, shortcut: self.number.map { self.app.keycaps(.goToWorkspace($0 - 1)) } ?? [])]
       }
       fill.actions = ["path": NSNull(), "fillColor": NSNull(), "opacity": NSNull()]
       layer?.addSublayer(fill)
       layer?.insertSublayer(glass, above: fill)
-      icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+      icon.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "opacity": NSNull()]
       iconBox.actions = ["bounds": NSNull(), "position": NSNull()]
       layer?.addSublayer(iconBox)
       iconBox.addSublayer(icon)
@@ -491,9 +493,7 @@ final class TwinWorkspaceColumn: NSView {
       // the ⌘ switcher's copy has none (`isSidebarTile`).
       setAccessibilityIdentifier("workspaceTile.\(workspace.id.uuidString)")
       // Its name to accessibility follows a rename.
-      labelWatch = TwinObservation(value: { [weak self] in
-        self.map { $0.workspace.displayTitle } ?? ""
-      }, changed: { [weak self] _ in
+      labelWatch = TwinObservation(value: { [weak self] in self?.workspace.displayTitle ?? "" }, changed: { [weak self] _ in
         guard let self else { return }
         self.setAccessibilityLabel(self.workspace.displayTitle)
       })
@@ -542,22 +542,23 @@ final class TwinWorkspaceColumn: NSView {
       dot.frame = CGRect(x: bounds.maxX - 8 + 2, y: -2, width: 8, height: 8)
       dot.backgroundColor = shown.accent.cgColor(in: appearance)
       dot.shadowColor = NSColor.secondaryLabelColor.opacity(0.5).cgColor(in: appearance)
-      // The icon (SidebarIconView: 18 pt medium, semibold accent "+" for a placeholder, in a 24 pt box, glyphs at their
+      // The icon (SidebarIconView: 18 pt medium, in a 24 pt box, glyphs at their
       // own size, wider than 38 pt fitted, images r5), centred on the tile.
-      let placeholder = shown.placeholder
+      let grayed = shown.grayedOut
       let iconShown: WorkspaceIcon = shown.workspaceIcon ?? .symbolOrEmoji("plus")
       let loaded = shown.loaded
       let scale = window?.backingScaleFactor ?? 2
-      let accent = placeholder ? shown.accent : nil
-      let key = IconKey(icon: iconShown, placeholder: placeholder, accent: accent, appearance: appearance.name, scale: scale,
+      let key = IconKey(icon: iconShown, grayed: grayed, accent: nil, appearance: appearance.name, scale: scale,
                         image: loaded)
       let drawn: TwinWorkspaceIcon.Drawn?
       if let last = drawnIcon, last.key == key {
         drawn = last.drawn
       } else {
         // A failed draw isn't kept: the next layout tries again, as every layout did.
-        drawn = TwinWorkspaceIcon.draw(iconShown, loaded: loaded, color: accent, fontSize: 18, weight: placeholder ? .semibold : .medium,
+        // Always there and empty (Quick): grayed out (`.saturation(0)`, baked into the picture).
+        drawn = TwinWorkspaceIcon.draw(iconShown, loaded: loaded, color: nil, fontSize: 18, weight: .medium,
                                        box: 24, imageCornerRadius: 5, maxGlyphWidth: 38, appearance: appearance, scale: scale)
+          .map { grayed ? TwinWorkspaceIcon.grayed($0) : $0 }
         if let drawn {
           drawnIcon = (key, drawn)
           icon.contents = drawn.image
@@ -570,13 +571,12 @@ final class TwinWorkspaceColumn: NSView {
       if let number { badge.show(number, inCornerOf: bounds) }
     }
 
-    private enum CornerBadge { case bolt, incognito }
+    private enum CornerBadge { case incognito }
 
-    /// `WorkspaceTileView.cornerBadge`: the hat and glasses on an incognito workspace (none when its icon is them), else
-    /// the bolt on a quick workspace once it has a page.
+    /// `WorkspaceTileView.cornerBadge`: the hat and glasses on an incognito workspace (none when its icon is them). (Quick
+    /// workspaces' bolt went with them: Quick is one inbox, its icon the bolt.)
     private var cornerBadge: CornerBadge? {
-      if shown.isPrivate { return shown.incognitoIcon ? nil : .incognito }
-      return nil
+      shown.isPrivate && !shown.incognitoIcon ? .incognito : nil
     }
 
     /// The badge 2 pt in from the icon box's top-right corner (12 pt box; the bolt 8 pt, the hat 9), primary at 50 % (all
@@ -595,6 +595,8 @@ final class TwinWorkspaceColumn: NSView {
       let lit = hovered || selected
       let motion = wasLit == nil || wasLit == lit ? nil : AnimationPolicy.app(.slowSmooth)
       wasLit = lit
+      // Grayed out (Quick, empty): 45 %, a little less (70 %) while shown or hovered, on the same slowSmooth.
+      TwinLayerMotion.set(icon, "opacity", to: CGFloat(shown.grayedOut ? (lit ? 0.7 : 0.45) : 1), animation: motion)
       // The icon: shrunk toward its bottom-left while the badge grows, sunk while another window shows the workspace.
       let iconScale: CGFloat = (badge != nil && hovered ? 0.8 : 1) * (elsewhere ? 0.92 : 1)
       let pivot = CGPoint(x: badge != nil && hovered ? 0 : bounds.midX, y: badge != nil && hovered ? bounds.height : bounds.midY)
@@ -607,10 +609,6 @@ final class TwinWorkspaceColumn: NSView {
       let image: CGImage?
       let size: CGSize
       switch badge {
-      case .bolt:
-        let drawn = TwinSymbols.image("bolt.fill", pointSize: 8, color: ink, appearance: appearance, scale: scale)
-        image = drawn?.image
-        size = drawn?.size ?? .zero
       case .incognito:
         let drawn = DewImage.nsImage(named: DewSymbol.incognito.rawValue).flatMap { Self.tint($0, ink, pointSize: 9, appearance: appearance, scale: scale) }
         image = drawn?.0
@@ -627,7 +625,7 @@ final class TwinWorkspaceColumn: NSView {
       corner.shadowOpacity = 1
       corner.shadowRadius = 1
       corner.shadowOffset = .zero
-      let glows = badge == .bolt
+      let glows = false   // only the bolt glowed
       for (l, radius, amount) in [(cornerGlow, CGFloat(2), glows ? (selected ? 0.8 : hovered ? 0.4 : 0) : 0),
                                   (cornerHalo, CGFloat(5), glows && lit ? 0.3 : 0)] {
         l.shadowColor = shown.accent.cgColor(in: appearance)
@@ -740,11 +738,12 @@ final class TwinWorkspaceColumn: NSView {
       press.up(self)
       mouseDownPoint = nil
       guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-      app.actions.goToWorkspace(workspace)
+      // Quick's is Q (`AppState.pickWorkspace`; 2026-11-17).
+      app.pickWorkspace(workspace)
     }
     /// A SwiftUI `Button` (the sidebar's and the switcher's): VoiceOver's press, or a client's, goes to the workspace.
     override func accessibilityPerformPress() -> Bool {
-      app.actions.goToWorkspace(workspace)
+      app.pickWorkspace(workspace)
       return true
     }
     /// VoiceOver's "show menu": the sidebar tile's workspace menu (today's `.contextMenu`); the switcher's has none.

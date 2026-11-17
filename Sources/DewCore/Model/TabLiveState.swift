@@ -159,6 +159,8 @@ public final class TabLiveState {
   /// A link from another app shown in a mini-window, until its first page finishes loading: a redirect
   /// to another host in that time re-applies the final host's "open in" rule.
   public var openingFromExternalLink = false
+  /// It opened as a link from another app, and stays so (suggestions count where the person moves such pages, c2).
+  public var cameFromOtherApp = false
   /// The URL changed while `openingFromExternalLink`; acted on at the load's next progress.
   public var externalLinkRedirected = false
   /// The address a click on the page in a mini-window went to: once the page gets there, that address's rule can move the

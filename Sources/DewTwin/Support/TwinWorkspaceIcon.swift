@@ -14,6 +14,26 @@ enum TwinWorkspaceIcon {
     let frame: CGRect
   }
 
+  /// Today's `.saturation(0)` on an always-there workspace's icon while it's empty (Quick, `Workspace.isGrayedOut`), baked
+  /// once into the picture: its colours' saturation blended to none, its shape (alpha) kept. No filter on the layer;
+  /// the caller's layer opacity does the rest.
+  static func grayed(_ drawn: Drawn) -> Drawn {
+    let image = drawn.image
+    let rect = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let ctx = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return drawn }
+    ctx.draw(image, in: rect)
+    ctx.setBlendMode(.saturation)
+    ctx.setFillColor(CGColor(gray: 0.5, alpha: 1))
+    ctx.fill(rect)
+    // Back to the icon's own shape: the grey fill covered its transparent parts too.
+    ctx.setBlendMode(.destinationIn)
+    ctx.draw(image, in: rect)
+    guard let out = ctx.makeImage() else { return drawn }
+    return Drawn(image: out, frame: drawn.frame)
+  }
+
   /// The image the icon shows, if loaded (`SidebarIconView.imageURL`); reading it follows the loader.
   static func loadedImage(_ icon: WorkspaceIcon) -> NSImage? {
     let url: URL? = switch icon {

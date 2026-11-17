@@ -874,7 +874,8 @@ enum TwinListModals {
   }
 
   /// `WorkspaceMoveModalView`: the workspaces the pages can move to (private pages only to private workspaces), then
-  /// "Create new workspace" (named after what's typed, its icon its first letter's circle or a favourite emoji).
+  /// "Create new workspace" (named after what's typed, its icon its first letter's circle or a favourite emoji; with
+  /// nothing typed, named for its pages).
   private static func workspaceMove(_ target: ModalTarget, env: CommandEnvironment,
                                     list: (String?, String, String?, Bool, Bool, CGFloat, String?, TwinModalSearchList.Style, [TwinModalOption],
                                            ((String) -> [TwinModalOption])?, TwinModalSearchList.Hint?) -> TwinModalSearchList) -> NSView {

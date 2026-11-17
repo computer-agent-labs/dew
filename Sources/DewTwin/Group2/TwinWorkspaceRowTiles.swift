@@ -364,12 +364,12 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     var focused = false
     /// Open in another window (and not the current one): pressed into the glass, the icon at 0.92.
     var elsewhere = false
-    var placeholder = false
     var icon: WorkspaceIcon?
     var loaded: NSImage?
+    /// `Workspace.isGrayedOut`: Quick while it's empty.
+    var grayedOut = false
     var isPrivate = false
     var incognitoIcon = false
-    var onlyFresh = false
     var showBadge = false
     var title = ""
     var settledIdle = false
@@ -390,12 +390,12 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       hovered = tile.inBottomBar ? tile.bottomBarHovered : controller.hoveredTile == ws.id
       focused = !tile.inBottomBar && controller.keyboardFocus == ws.id
       elsewhere = !selected && app.isShownInAnotherWindow(ws)
-      let shown: WorkspaceIcon = placeholder ? .symbolOrEmoji("plus") : ws.workspaceIcon
+      let shown: WorkspaceIcon = ws.workspaceIcon
       icon = shown
       loaded = TwinWorkspaceIcon.loadedImage(shown)
+      grayedOut = ws.isGrayedOut
       isPrivate = ws.isPrivate
       incognitoIcon = ws.icon == Workspace.incognitoIcon
-      onlyFresh = ws.onlyContainsFreshNewPage
       showBadge = ws.showBadge
       title = ws.displayTitle
       settledIdle = controller.isSettledIdle
@@ -414,7 +414,7 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
   private struct IconKey: Equatable {
     var icon: WorkspaceIcon
     var loaded: NSImage?
-    var accent: NSColor?
+    var grayed: Bool
     var appearance: NSAppearance.Name
     var scale: CGFloat
   }
@@ -508,14 +508,14 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
     }
     // Every icon in the same box (an emoji, a symbol and a picture take the same room): 15 pt (it was 18), in a frame
     // 20 pt at that scale.
-    let placeholder = shown.placeholder
     let iconShown: WorkspaceIcon = shown.icon ?? .symbolOrEmoji("plus")
-    let key = IconKey(icon: iconShown, loaded: shown.loaded, accent: placeholder ? shown.accent : nil, appearance: appearance.name,
-                      scale: scale)
+    let key = IconKey(icon: iconShown, loaded: shown.loaded, grayed: shown.grayedOut, appearance: appearance.name, scale: scale)
+    // Always there and empty (Quick): grayed out (`.saturation(0)`, baked into the picture).
     if drawnIcon?.key != key,
-       let drawn = TwinWorkspaceIcon.draw(iconShown, loaded: key.loaded, color: key.accent, fontSize: 15 * Self.iconScale, weight: .medium,
+       let drawn = TwinWorkspaceIcon.draw(iconShown, loaded: key.loaded, color: nil, fontSize: 15 * Self.iconScale, weight: .medium,
                                           box: WorkspaceRowSlots.iconSize, imageCornerRadius: 4 * Self.iconScale,
-                                          maxGlyphWidth: 20 * Self.iconScale, appearance: appearance, scale: scale) {
+                                          maxGlyphWidth: 20 * Self.iconScale, appearance: appearance, scale: scale)
+        .map({ key.grayed ? TwinWorkspaceIcon.grayed($0) : $0 }) {
       drawnIcon = (key, drawn, Self.emojiOverflow(iconShown, loaded: shown.loaded))
       icon.contents = drawn.image
       icon.contentsScale = scale
@@ -529,12 +529,12 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       iconFrame = drawn.frame.offsetBy(dx: cell.midX - half + overflow, dy: cell.midY - half)
       resnap()
     }
-    icon.opacity = 1
+    // Grayed out (Quick, empty): 45 %, a little less (70 %) while it's the one shown or under the pointer.
+    icon.opacity = shown.grayedOut ? (isSelected || shown.hovered ? 0.7 : 0.45) : 1
     // `.scaleEffect(0.92)` about its centre, as today's: off the pixel grid again, as SwiftUI's is.
     let s: CGFloat = shownElsewhere ? 0.92 : 1
     icon.setAffineTransform(CGAffineTransform(scaleX: s, y: s))
-    // Its corner: a dot when it has something new, else the hat and glasses (incognito with an icon of its own), else the
-    // bolt (a quick workspace with a page).
+    // Its corner: a dot when it has something new, else the hat and glasses (incognito with an icon of its own).
     layoutCorner(cell: cell, appearance: appearance, scale: scale)
     content.opacity = isDragPlaceholder ? 0.4 : 1
     layoutRing(appearance: appearance)
@@ -569,10 +569,6 @@ final class TwinWorkspaceRowTile: TwinWorkspaceRowTileBase {
       image = DewImage.nsImage(named: DewSymbol.incognito.rawValue).flatMap { Self.tint($0, NSColor.labelColor.opacity(0.6), pointSize: 7,
                                                                                          appearance: appearance, scale: scale) }
       offset = CGSize(width: 2, height: -2)
-    } else if false {
-      image = TwinSymbols.image("bolt.fill", pointSize: 6, color: NSColor.labelColor.opacity(0.5), appearance: appearance, scale: scale)
-        .map { ($0.image, $0.size) }
-      offset = CGSize(width: 1, height: -1)
     } else {
       return
     }

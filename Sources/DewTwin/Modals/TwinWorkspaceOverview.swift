@@ -12,9 +12,8 @@ import DewCore
 /// 28 pt in, 6 pt from its top and 24 from its bottom; "No pages match “…”" in its middle when a search finds nothing.
 ///
 /// A card (r = the cards' radius by the window's): its name (15 pt semibold, kerned 0.1, primary 90 %, 100 % while the
-/// pointer is on the card; a
-/// quick one's italic and the line at 70 %; the hat first on an incognito one; its icon 5 pt after) over how many pages
-/// (caption medium, secondary 80 %) and its chips (Quick, the profile, In another window: 16 pt capsules, 8 pt glyph,
+/// pointer is on the card; the hat first on an incognito one; its icon 5 pt after) over how many pages
+/// (caption medium, secondary 80 %) and its chips (the profile, In another window: 16 pt capsules, 8 pt glyph,
 /// 10.5 pt medium), 15 pt in, 12 above and 10 below; then its pages 8 pt in, 2 apart, 10 under the last: 32 pt page rows
 /// (the favicon 15 pt r3.2, 8 pt, the title 13 pt at primary 82 %; a subpage 16 pt further in, a page in a folder 14;
 /// the mini-window's mark and the lock at the end; no fill of their own, hovered or shown: no page shows as picked),
@@ -1775,7 +1774,6 @@ extension TwinWorkspaceOverview {
     private var chipKeys: [String] = []
     private var model: WorkspaceOverview.Card?
     /// The workspace as `show` last read it (the port rule: layout draws these, never the workspace).
-    private var quick = false
     private var isPrivate = false
     private var displayTitle = ""
     private var workspaceIcon: WorkspaceIcon?
@@ -1816,7 +1814,6 @@ extension TwinWorkspaceOverview {
 
     func show(_ model: WorkspaceOverview.Card, elsewhere: Bool, profile: String?) {
       self.model = model
-      quick = false
       isPrivate = workspace.isPrivate
       displayTitle = workspace.displayTitle
       workspaceIcon = workspace.isPrivate && workspace.icon == Workspace.incognitoIcon ? nil : workspace.workspaceIcon
@@ -1839,7 +1836,8 @@ extension TwinWorkspaceOverview {
       super.layout()
       let appearance = effectiveAppearance
       let scale = window?.backingScaleFactor ?? 2
-      let lineAlpha: CGFloat = quick ? 0.7 : 1
+      // (Quick workspaces' line at 70 % and italic name went with them.)
+      let lineAlpha: CGFloat = 1
       let box = Metrics.workspaceTitleIconSize
       let midY = 12 + box / 2
       var x: CGFloat = 15
@@ -1853,10 +1851,9 @@ extension TwinWorkspaceOverview {
         hat.opacity = Float(lineAlpha)
         x += drawn.size.width + 5
       }
-      // The name (15 pt semibold, kerned 0.1, primary 90 %, 100 % while its card is pointed at; a quick one's italic).
-      let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+      // The name (15 pt semibold, kerned 0.1, primary 90 %, 100 % while its card is pointed at).
       name.attributedStringValue = NSAttributedString(string: displayTitle, attributes: [
-        .font: quick ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font,
+        .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
         .kern: 0.1,
         .foregroundColor: NSColor.labelColor.opacity(pointed ? 1 : 0.9),
       ])

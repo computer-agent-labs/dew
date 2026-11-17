@@ -177,6 +177,11 @@ public final class CommandEnvironment {
   public var lazySearchStopAgent: (@MainActor (String, Bool) -> Void)?
   /// An agent's scope: answers its open question, Done (with the reply, when it takes one) or Can't.
   public var lazySearchAnswerAgent: (@MainActor (_ id: String, _ done: Bool, _ reply: String?) -> Void)?
+  /// Suggestions (`Suggestions`): the one the bar offers on its empty list; nil: none.
+  public var suggestions: Suggestions?
+  /// Records something the person did on a page (`tabID`) for suggestions (c2); the app leaves out an agent's and
+  /// incognito's.
+  public var recordSuggestionSignal: (@MainActor (SuggestionSignal, _ tabID: UUID?) -> Void)?
   /// Paste and Go: the clipboard copy last seen (its change count), when it was first seen, and whether its row was used
   /// or the copy came from Dew itself (Copy link): then it isn't offered again.
   public var copySeen: (count: Int, at: Date, done: Bool)?
@@ -332,6 +337,15 @@ public final class CommandEnvironment {
 
   // MARK: Lazy Search
 
+  /// `command` opens the command bar, so keys typed right after its shortcut are meant for its field: the commands that
+  /// always do (`CommandID.opensCommandBar`), and the ⌘ number that is Quick's (it is Q, `goToWorkspace(_:)`).
+  public func opensCommandBar(_ command: CommandID) -> Bool {
+    if CommandID.opensCommandBar.contains(command) { return true }
+    let numbered = context.numberedWorkspaceIDs.prefix(9)
+    guard let index = numbered.firstIndex(of: Workspace.quickWorkspaceId) else { return false }
+    return command == .goToWorkspace(index)
+  }
+
   public func presentLazySearch(inSide: Bool = false, createLastTab: Bool = false, keyboardShortcut: Bool = false) {
     modals.present(.lazySearch(LazySearchRequest(modifiers: inSide ? .side : nil, createLastTab: createLastTab)), keyboardShortcut: keyboardShortcut)
   }
@@ -433,6 +447,10 @@ extension CommandEnvironment: ModalCenterDelegate {
     }
     if let workspace = context.currentWorkspace, workspace.closesWhenEmpty, context.tabs(inWorkspace: workspace.id).isEmpty {
       context.goToLastAccessedWorkspace()
+    } else if let workspace = context.currentWorkspace, workspace.isQuick, context.tabs(inWorkspace: workspace.id).isEmpty {
+      // Lazy Search cancelled over an empty Quick with no New Page of its own (⌘L there): Quick closes as with its last
+      // page.
+      context.leaveEmptyQuick()
     }
   }
 

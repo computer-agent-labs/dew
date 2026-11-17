@@ -105,7 +105,8 @@ final class TwinSidebarBottomWorkspaceButton: NSView {
     if inside { activate() }
   }
 
-  private func activate() { app.actions.goToWorkspace(workspace) }
+  // Quick's is Q (`AppState.pickWorkspace`; 2026-11-17).
+  private func activate() { app.pickWorkspace(workspace) }
 
   override func accessibilityPerformPress() -> Bool {
     activate()

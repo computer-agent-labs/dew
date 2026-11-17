@@ -219,7 +219,7 @@ final class TwinWorkspaceRowTitle: NSView {
     var scale: CGFloat
   }
   /// The name's words and look as last set.
-  private var shownName: (title: String, italic: Bool)?
+  private var shownName: String?
 
   override func layout() {
     super.layout()
@@ -338,18 +338,16 @@ final class TwinWorkspaceRowTitle: NSView {
       hat.frame = CGRect(x: x, y: (bounds.height - tinted.size.height) / 2, width: tinted.size.width, height: tinted.size.height)
       x += tinted.size.width - 3 + Self.nameGap
     }
-    // The name: 15 pt semibold, kerned 0.1, primary at 90 % (a quick workspace's italic at 70 %).
-    let italic = false
-    if shownName?.title != shown.title || shownName?.italic != italic {
-      shownName = (shown.title, italic)
-      let font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+    // The name: 15 pt semibold, kerned 0.1, primary at 90 % (quick workspaces' italic at 70 % went with them; Quick is one
+    // inbox).
+    if shownName != shown.title {
+      shownName = shown.title
       name.attributedStringValue = NSAttributedString(string: shown.title, attributes: [
-        .font: italic ? NSFontManager.shared.convert(font, toHaveTrait: .italicFontMask) : font,
+        .font: NSFont.systemFont(ofSize: 15, weight: .semibold),
         .kern: 0.1,
         .foregroundColor: NSColor.labelColor.opacity(0.9),
       ])
     }
-    name.alphaValue = italic ? 0.7 : 1
     let size = name.intrinsicContentSize
     // All the room to the button's end (left-aligned, cut with … only past it): a width measured to the glyph cut the last letter.
     name.frame = CGRect(x: x - 2, y: (bounds.height - ceil(size.height)) / 2, width: max(0, switcherFrame.maxX - x + 2),
