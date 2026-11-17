@@ -91,9 +91,14 @@ struct DewToolTipAnchor: NSViewRepresentable {
       // pointer left (a list row's New Page or Tidy, a control that moved or was hidden under a still pointer), or see it
       // through what covers the control (a mini-window, a panel laid over the list). One bubble at a time: another up
       // whose control the pointer is on keeps it, and this one doesn't show.
-      if window == nil, !pointerIsOnControl(slack: 2, hitTest: false) || !DewToolTipCenter.shared.mayPresent(session) {
-        Task { @MainActor in DewToolTipCenter.shared.dismiss(session) }
-        return
+      // The pointer already past the control (moving fast along a row of buttons) is a leave: the next control's tooltip
+      // still shows at once.
+      if window == nil {
+        let found = pointerFound(slack: 2, hitTest: false)
+        if found != .onControl || !DewToolTipCenter.shared.mayPresent(session) {
+          Task { @MainActor in DewToolTipCenter.shared.pointerChecked(found == .left ? .left : .lost, session) }
+          return
+        }
       }
       shown = (rows, layout, scheme == .dark)
       place = { [weak self, weak anchor, weak session] in
@@ -164,9 +169,21 @@ struct DewToolTipAnchor: NSViewRepresentable {
       DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.checkPointer(slack: 2) } }
     }
 
+    /// The pointer gone off the control before its hover's exit came (a quick move along a row of buttons) is a leave:
+    /// the next button's tooltip still shows at once (`DewToolTipTiming.warmWindow`). Covered, hidden or gone, the next
+    /// one waits.
     private func checkPointer(slack: CGFloat) {
       guard window != nil, let session else { return }
-      if !pointerIsOnControl(slack: slack, hitTest: true) { DewToolTipCenter.shared.dismiss(session) }
+      DewToolTipCenter.shared.pointerChecked(pointerFound(slack: slack, hitTest: true), session)
+    }
+
+    private func pointerFound(slack: CGFloat, hitTest: Bool) -> DewToolTipPointer {
+      let onControl = pointerIsOnControl(slack: slack, hitTest: hitTest)
+      guard !onControl, let anchor, let window = anchor.window, window.isVisible, !anchor.isHiddenOrHasHiddenAncestor else {
+        return DewToolTipPointer.found(onControl: onControl, control: nil, pointer: .zero, slack: slack)
+      }
+      return DewToolTipPointer.found(onControl: false, control: anchor.convert(anchor.bounds, to: nil),
+                                     pointer: window.mouseLocationOutsideOfEventStream, slack: slack)
     }
 
     /// The pointer is on the control, within `slack` points, and nothing is over the control there: no other window
