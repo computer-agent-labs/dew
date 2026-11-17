@@ -20,6 +20,7 @@ final class SiteSuggestionToaster {
 
   init(app: AppState) {
     self.app = app
+    // Pointer action: none — notes the person is busy, so the toast waits for a calm moment
     monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
       self?.lastKey = Date()
       return event
