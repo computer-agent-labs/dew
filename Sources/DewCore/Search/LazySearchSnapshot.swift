@@ -410,7 +410,8 @@ public struct LazySearchSnapshot: Sendable {
     return snapshot
   }
 
-  /// Takes Shelves in, and finds which of their pages are open now.
+  /// Takes Shelves in, and finds which of their pages are open now. An open page on Shelves keeps the small lift a
+  /// tagged one had (`SearchCandidate.isSaved`).
   mutating func setShelves(_ index: ShelfIndex, later: Bool = false) {
     shelf = index
     let (tabs, pending) = (tabs, pendingTabIDs)
@@ -422,6 +423,17 @@ public struct LazySearchSnapshot: Sendable {
         if openTabs[key] == nil { openTabs[key] = tab.id }
       }
       return openTabs
+    }
+    // The open pages on Shelves (main's loop over `tabCandidates`), worked out with the pages' indexes: on first use, or
+    // here when they're made now.
+    guard !index.pathByKey.isEmpty else { return }
+    let (indexes, saved) = (tabIndexes, index.pathByKey)
+    tabIndexes = Later(now: !later) {
+      var out = indexes.value
+      for i in out.candidates.indices {
+        if let url = out.candidates[i].url { out.candidates[i].isSaved = saved[ShelfItem.addressKey(url)] != nil }
+      }
+      return out
     }
   }
 

@@ -79,11 +79,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     LaunchMarks.mark("root.viewStart")
     let rootView = MainWindowController.makeRootView(app: app)
-    LaunchMarks.mark("root.viewMade")
     // The window takes its frame first and its content after, so the root's first layout is at the frame it opens at
     // (launch split 2026-11-15: set first, the content was laid out at 1440×900 and again at the saved frame).
     let contentFirst = MainWindowController.launchFrameOld
-    if contentFirst { window.contentView = rootView }
+    if contentFirst {
+      window.contentView = rootView
+      LaunchMarks.mark("root.viewMade")
+    }
     super.init(window: window)
     LaunchMarks.mark("controller.superInit")
     window.delegate = self
@@ -92,9 +94,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let saved = frame ?? app.defaults.string(forKey: Self.frameKey).map(NSRectFromString)
     restoreFrame(saved)
     launchFrame = (saved, window.frame)
-    if !contentFirst { window.contentView = rootView }
-    // Once the root is in the window (the layers go beside it, in the frame view), outside any SwiftUI update.
     LaunchMarks.mark("controller.frameRestored")
+    if !contentFirst {
+      window.contentView = rootView
+      LaunchMarks.mark("root.viewMade")
+    }
+    // Once the root is in the window (the layers go beside it, in the frame view), outside any SwiftUI update.
     toastLayer = Self.makeToastLayer(above: rootView, app: app)
     // Right above the root, so under the toasts' layer (it went in right above the root first).
     commandLayer = Self.makeCommandLayer(above: rootView, app: app)
@@ -244,12 +249,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     app.layout.windowCornerRadius = WindowCorners.radius(of: window)
   }
 
-  /// Every NSHostingView in the window hears of this flag (KVO) and writes it into its graph. A nested one going away (a
-  /// sidebar row, on sign-out) loses its graph when SwiftUI's update drops the branch it's in, but stays in the window,
-  /// and hears, until the root's next layout takes it out; the write then crashes (EXC_BAD_ACCESS in
-  /// `AG::Graph::value_set_internal`). So that layout first. Setting the flag earlier doesn't help: the update may have
-  /// run before `followSignInGate`'s task. The layers beside the root too: the command modals' backdrop has a hosting view
-  /// of its own (`ModalBackdropNSView`), dropped on sign-out with them, and the modal layer's modals go then too.
+  /// The root and the layers beside it (the command layer with the modals' backdrop, `ModalBackdropNSView`, and the
+  /// modal layer, whose modals go on sign-out) are laid out first, so the views dropped on sign-out are out of the
+  /// window before the flag changes: a hosting view that heard of the flag after losing its graph crashed
+  /// (EXC_BAD_ACCESS in `AG::Graph::value_set_internal`). Setting the flag earlier doesn't help: the update may have
+  /// run before `followSignInGate`'s task.
   private func setMovableByBackground(_ movable: Bool) {
     guard let window else { return }
     window.contentView?.layoutSubtreeIfNeeded()

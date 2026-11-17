@@ -141,7 +141,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                             keyStore: HindsightService.keyStore(options: options, dataDirectory: options.dataDirectory))
       services.hindsight?.postToast = { [weak app] toast in _ = app?.activeApp.toasts.post(toast) }
       services.hindsight?.dismissToast = { [weak app] id in app?.activeApp.toasts.dismiss(id: id) }
-      LaunchMarks.mark("hindsight.made")
       // What the first picture and the first key don't need waits until the window's first frame is committed
       // (`LaunchAfterShow`; at a launch only). Background services (`later.service`: sync's and the backend's start,
       // Hindsight's watch, the services' timers, the crash look, the Dock icon) are queued first, here, in their old
@@ -149,6 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // with `DEW_AFTER_SHOW_SAME_TURN=1`). The PRs have the tables of what moved and why the rest stays.
       let later = LaunchAfterShow(deferred: firstLaunch)
       afterShow = later
+      LaunchMarks.mark("hindsight.made")
       installBackend(app: app, commands: commands, later: later)
       LaunchMarks.mark("backend.installed")
       services.start(later: later.service)
@@ -319,9 +319,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if app.onboarding == nil { importer?.resumePendingImport() }
         importer?.resumeExtensionInstalls()
       }
-      later.add("permissionGuide") { [weak app] in PermissionGuide.shared.noteAfterRelaunch { [weak app] in app?.showToast($0) } }
+      later.add("permissionGuide") { [weak app] in
+        PermissionGuide.shared.noteAfterRelaunch { [weak app] in app?.showToast($0) }
+        LaunchMarks.mark("account.opened")
+      }
       later.schedule()
-      LaunchMarks.mark("account.opened")
     }
   }
 

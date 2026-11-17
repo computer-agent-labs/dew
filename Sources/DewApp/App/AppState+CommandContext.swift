@@ -648,6 +648,14 @@ extension AppState: CommandContext {
     }, cleanup: nil)
     effects.present(toast: ActionToast(title: toastTitle, subtitle: subtitle, icon: "books.vertical", showsUndo: true))
   }
+  func moveOnShelves(_ pages: [ShelfPickerRequest.Page], to folderID: String, placeName: String, madeShelf: Bool) {
+    let move = library.movePages(pages.map { ($0.url, $0.title) }, to: folderID, madeShelf: madeShelf)
+    guard move.removedCopies > 0 else { return }
+    let title = "Moved to \(placeName)"
+    effects.registerUndo(title: title, stack: false, undo: { [weak self] in self?.library.undoMove(move) }, cleanup: nil)
+    effects.present(toast: ActionToast(title: title, subtitle: pages.count == 1 ? pages[0].title : "\(pages.count) pages",
+                                       icon: "books.vertical", showsUndo: true))
+  }
   func startHidePick(_ tabID: UUID) {
     guard let tab = findTab(tabID) else { return }
     AppExtras.appChat?.startPick(tab, hiding: true, in: self)

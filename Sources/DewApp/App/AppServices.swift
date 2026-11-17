@@ -122,8 +122,8 @@ final class AppServices {
     let dbURL = Self.databaseURL(in: userDataDirectory)
     // At a launch the database was opened and the library's rows read on another thread while the engine started
     // (`LaunchPrefetch`); here, if that read failed or didn't run.
-    let early = LaunchPrefetch.takeLibrary(for: dbURL)
     LaunchMarks.mark("db.openStart")
+    let early = LaunchPrefetch.takeLibrary(for: dbURL)
     database = try early?.database ?? AppDatabase.open(at: dbURL)
     LaunchMarks.mark("db.opened")
     // Before the library loads: its tidy-up puts the Locked section's pages first only with the section on.
@@ -202,6 +202,16 @@ final class AppServices {
     }
   }
 
+  /// Tags become shelves (`TagShelves.settle`), once on this Mac: read off the main actor, added in one change, saved,
+  /// then marked done only once saved; a quit or a failed write runs it again next time, adding nothing twice.
+  func settleTagShelves() {
+    guard session.readAppState(AppStateKey.didShelveTags) == nil else { return }
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      await TagShelves.settle(history: self.history, library: self.library, session: self.session)
+    }
+  }
+
   /// Classic sidebar flipped: the Locked section comes in (its one-time update of older data the first time, locked pages
   /// above the line) or goes (nothing moves: the pages stay in the order they have). Every window's list keeps the rows
   /// both sidebars have, and only the rest come or go (`TabListController.keepRowsAcrossSwitch`).
@@ -237,6 +247,7 @@ final class AppServices {
     LockedSection.isEnabled = preferences.lockedSectionEnabled
     preferences.onClassicSidebarChange = { [weak self] in self?.lockedSectionSwitched() }
     settleLockedSection()
+    settleTagShelves()
     if ws.tabs.isEmpty && library.workspaces.count == 1 && session.readAppState(AppStateKey.didSeedDefaultWorkspace) == nil {
       session.writeAppState(AppStateKey.didSeedDefaultWorkspace, "1")
     }
