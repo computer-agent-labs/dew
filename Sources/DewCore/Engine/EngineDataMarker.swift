@@ -14,7 +14,7 @@ public struct EngineDataMarker: Codable, Equatable, Sendable {
 
   /// Chromium's major version (156). The only field `decide` reads.
   public var chromiumMajor: Int
-  /// The whole Chromium version ("156.0.7680.12"), for people reading the file.
+  /// The whole Chromium version ("156.0.8078.80"), for people reading the file.
   public var chromiumVersion: String?
   /// The app's build (`CFBundleVersion`), nil for a local build.
   public var appBuild: Int?
@@ -29,6 +29,12 @@ public struct EngineDataMarker: Codable, Equatable, Sendable {
     case start
     /// The data was last opened by Chromium `dataMajor`, newer than this build's `engineMajor`.
     case refuse(dataMajor: Int, engineMajor: Int)
+  }
+
+  /// Whether a launch checks and writes the marker: someone's own Dew only. A dev copy or test run (`devOrTest`, another
+  /// bundle id) or an unattended run (`automated`) skips it, unless `forced` (`--engine-data-guard`, to try it by hand).
+  public static func guardApplies(devOrTest: Bool, automated: Bool, forced: Bool) -> Bool {
+    forced || (!devOrTest && !automated)
   }
 
   /// Whether an engine of Chromium `engineMajor` may open the data root whose marker file holds `data` (nil: no file).
