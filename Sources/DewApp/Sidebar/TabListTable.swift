@@ -71,6 +71,9 @@ struct TabListTable: NSViewRepresentable {
     SwitchCost.measure("sidebar.update") {
       context.coordinator.palette = palette
       context.coordinator.setWorkspace(workspace)
+      // Read here, so the list is updated when the window's current workspace changes, its own staying (a page clicked
+      // in a workspace listed on hover becomes current; a swipe's hand-over).
+      context.coordinator.rowsTakeCurrentWorkspace(app.currentWorkspace)
     }
   }
 
@@ -585,10 +588,15 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     if container?.window != nil {
       scrollToActive()
     }
+    var released = false
     for table in held {
       table.holdsContent = false
       table.prepareContent(in: table.visibleRect)
+      released = true
     }
+    // A hover sample taken while the tables were held saw nothing in view (`visibleRect` is empty then): sampled again
+    // now that the rows are in view, for a pointer resting on the list when no scroll follows.
+    if released { scheduleHoverReconcile() }
   }
 
   /// Stops a scroll still sliding to the previous workspace's active page (`scrollRowToVisible(animated:)`, 0.2 s): it
@@ -1063,6 +1071,13 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     if case .actions? = row?.kind { return true } else { return false }
   }
 
+  /// Main's New Page button and a New Page's row, one in place of the other.
+  private static func isButtonPageSwap(_ a: SidebarRow, _ b: SidebarRow) -> Bool {
+    func isButton(_ row: SidebarRow) -> Bool { if case .createPage(.main) = row.kind { return true } else { return false } }
+    func isNewPage(_ row: SidebarRow) -> Bool { if case .tab(let t, .main) = row.kind { return t.isNewPage } else { return false } }
+    return (isButton(a) && isNewPage(b)) || (isNewPage(a) && isButton(b))
+  }
+
   /// Rows of `rows` that were in `old` with other card ends (`SidebarRow.card`, not part of a row's identity) are given
   /// their row again.
   private func refreshCards(from old: [SidebarRow]) {
@@ -1146,6 +1161,11 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
       guard case .createPage = newRows[i].kind else { return false }
       return swappedButtons.contains(newRows[i].id) || insertions.contains(i)
     })
+    // An empty workspace's button turning into its New Page, or back (`SidebarRowsBuilder.loneFreshNewPage`): one row
+    // for the other in the same place. The one going leaves at once and the other fades in there; nothing slides.
+    if removals.count == 1, removals == insertions, let i = removals.first, Self.isButtonPageSwap(old[i], newRows[i]) {
+      return .layout(table, removals: removals, insertions: insertions, fadeIn: [], origins: [:], rows: newRows)
+    }
     if animate, visibleRowGoesAway, !swapsBack { return .fade(table, removals: removals, insertions: insertions) }
     // The table's own animation moved the row views frame by frame on the main thread, and every frame laid each moving
     // row out again and recomputed the window's drag margins and cursor.
@@ -1845,6 +1865,7 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     // A scroll step that crosses no edge where the pinned row or a stuck label would change keeps them as they are.
     if SidebarDragFixes.stuckLabelsEveryStep || !stickyHolds() { updatePinnedRow() } else { SidebarCellCounters.stickySkips += 1 }
     scheduleHoverReconcile()
+    app.dragController.listScrolledUnderDrag()
   }
 
   /// Bumped whenever `rows` changes (`StickyInputs`).
@@ -2229,11 +2250,43 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     cell.rowID = row.id
     // A page's row reads its title, address, favicon and load as the feed last took them: now, as it's given the cell.
     let shown = rowFeed?.cell(cell, shows: Self.page(of: row))
+    // Its page rows read the window's current workspace from the cell (`RowCellCurrentWorkspace`), as it is now: a
+    // new one when it differs, so the row the cell showed until now isn't drawn again for it before it's replaced.
+    let current = SidebarDragFixes.rowsAfterSwitchOld ? nil : cell.current(for: app.currentWorkspace)
     cell.set(AnyView(content(for: row, atTop: atTop)
       .id(switchKey)
       .transaction(value: RowKey(id: row.id, switchKey: switchKey)) { $0.disablesAnimations = true }
       .environment(\.sidebarRowShown, shown)
+      .environment(current)
       .environment(app).environment(palette).environment(app.library).sidebarAnimationPolicy(app)))
+  }
+
+  /// The window's current workspace changed (`TabListTable.updateNSView`, after the list took its workspace): the cells
+  /// in the tables take it, before the frame; a cell waiting for reuse, which shows nothing, gets a new one when it's
+  /// given a row again and it differs (`HostingCellView.current(for:)`). A switch's new rows have it already, so on a switch this writes nothing (with
+  /// `SidebarSwitchFixes.reusesCells`, the default).
+  func rowsTakeCurrentWorkspace(_ current: Workspace?) {
+    guard !SidebarDragFixes.rowsAfterSwitchOld else { return }
+    for table in tables {
+      table.enumerateAvailableRowViews { rowView, _ in
+        guard rowView.numberOfColumns > 0, let cell = rowView.view(atColumn: 0) as? HostingCellView else { return }
+        cell.current.take(current)
+      }
+    }
+  }
+
+  /// The rows in view whose cell holds another current workspace than the window's (tests: none).
+  func rowsCurrentWorkspaceMismatch() -> [String] {
+    guard !SidebarDragFixes.rowsAfterSwitchOld else { return [] }
+    var out: [String] = []
+    for table in tables {
+      table.enumerateAvailableRowViews { rowView, i in
+        guard rowView.numberOfColumns > 0, let cell = rowView.view(atColumn: 0) as? HostingCellView,
+              cell.current.id != app.currentWorkspace?.id else { return }
+        out.append("\(table === sideTable ? "side" : "main") row \(i)")
+      }
+    }
+    return out
   }
 
   /// The page of a page's row.
@@ -2409,10 +2462,36 @@ enum SidebarDragFixes {
   /// `DEW_ROW_LAYOUT_OLD=1` (or an earlier one): a page row's pill is a `ButtonStyle` button, with SwiftUI's press
   /// tracking the row never shows, as before, instead of a button that triggers on a tap (`TabRowView.pillButton`).
   static let rowLayoutOld = rowUpdatesEach || on("DEW_ROW_LAYOUT_OLD")
+  /// `DEW_CLOSE_UNLOAD_NOW=1` (or an earlier one): a closed page's browser closes in the close itself, as before, not
+  /// after the window's commit that shows the next page (`TabRuntime.unload(_:afterCommit:)`).
+  static let closeUnloadsNow = closeRowFirst || on("DEW_CLOSE_UNLOAD_NOW")
+  /// `DEW_ROWS_AFTER_SWITCH_OLD=1` (or an earlier one): a page row reads the window's current workspace itself, as
+  /// before, so every row the list holds draws again on a switch, the cells waiting for reuse too (after the switch's
+  /// frame, as they're hidden), instead of reading it from its cell (`RowCellCurrentWorkspace`).
+  static let rowsAfterSwitchOld = rowUpdatesEach || on("DEW_ROWS_AFTER_SWITCH_OLD")
   /// `DEW_SWITCH_ROWS_REATTACH=1` (or an earlier one): a workspace switch removes every row of the list and inserts the
   /// new ones, each cell going out of the window and back in through the reuse queue, as before; not given its new row
   /// in place (`TabListController.giveRowsInPlace`).
   static let switchRowsReattach = rowLayoutOld || on("DEW_SWITCH_ROWS_REATTACH")
+}
+
+/// The window's current workspace as a list cell's page rows read it (`TabRowView`'s pill: its page's workspace current
+/// or not). Read from the window, every page row the list holds drew again on each switch: the ones in view, which are
+/// given the new workspace's rows anyway, and the cells waiting for reuse, which show nothing and still held the
+/// workspaces shown before (measured: 11 to 13 such rows after each ⌘↓, drawn again after the switch's first
+/// frame, 4.6 ms of the main thread in Debug before the next one). A cell given a row gets a new one when it differs
+/// (`HostingCellView.current(for:)`) and, while in a table, takes it when it changes (`rowsTakeCurrentWorkspace`).
+@MainActor @Observable
+final class RowCellCurrentWorkspace {
+  /// The current workspace's id (nil: none).
+  private(set) var id: UUID?
+
+  init(_ workspace: Workspace? = nil) { id = workspace?.id }
+
+  /// Writes only a change: an equal write would draw the cell's rows again.
+  func take(_ workspace: Workspace?) {
+    if id != workspace?.id { id = workspace?.id }
+  }
 }
 
 /// One table's rows across Classic sidebar's flip (`TabListController.keepRowsAcrossSwitch`): its pages, folders,
@@ -2906,6 +2985,16 @@ final class HostingCellView: NSTableCellView {
   private let hosting = RowHostingView(rootView: AnyView(EmptyView()))
   /// The row it was last given (tests: `rowsMismatchFreshReading`).
   var rowID: SidebarRow.RowID?
+  /// The window's current workspace as its page rows read it (`RowCellCurrentWorkspace`).
+  private(set) var current = RowCellCurrentWorkspace()
+
+  /// Its current workspace for a row it's given: the one it has if it's `workspace`, else a new one. Written, the one
+  /// it has would draw the row it showed until now again (seen once per switch: the write came inside the list's layout
+  /// pass, where SwiftUI updated the old row before the new one replaced it).
+  func current(for workspace: Workspace?) -> RowCellCurrentWorkspace {
+    if current.id != workspace?.id { current = RowCellCurrentWorkspace(workspace) }
+    return current
+  }
 
   init(identifier: NSUserInterfaceItemIdentifier) {
     super.init(frame: .zero)

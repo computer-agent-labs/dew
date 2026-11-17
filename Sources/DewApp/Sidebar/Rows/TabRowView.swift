@@ -24,6 +24,10 @@ struct TabRowView: View {
   /// The page's title, address, favicon and load as its row shows them, once a frame at most (`RowShownFields`); nil
   /// with `DEW_ROW_UPDATES_EACH=1` and outside the list: the row reads the page itself.
   @Environment(\.sidebarRowShown) private var feedShown
+  /// The window's current workspace as the list's cell last gave it (`RowCellCurrentWorkspace`): a cell waiting for reuse
+  /// keeps the one it was shown with, so a switch doesn't draw its row again. Nil outside the list's cells and with
+  /// `DEW_ROWS_AFTER_SWITCH_OLD=1`: the row reads the window's.
+  @Environment(RowCellCurrentWorkspace.self) private var cellCurrent: RowCellCurrentWorkspace?
 
   /// The row has been hovered for 0.3 s: ⋯ and the lock show.
   @State private var isLongHovered = false
@@ -61,12 +65,16 @@ struct TabRowView: View {
   private var isHighlighted: Bool { (tab.isPrimary && !appletOpen) || (tab.isSecondary && sideShown) }
   /// An applet is open over this (current) workspace's main page: that page shows no selection (the applet's tile does),
   /// and clicking it goes back to it.
-  private var appletOpen: Bool { !preview && app.activeApplet != nil && workspace === app.currentWorkspace }
+  private var appletOpen: Bool { !preview && app.activeApplet != nil && inCurrentWorkspace }
 
   /// A swipe's preview shows its workspace as it will look once current (no applet open, its side page shown if it
   /// has one) without reading the window's switch state: otherwise every switch redrew all the neighbours' rows
   /// (a trace, 2026-11-08: about a third of the main thread's work after a switch).
-  private var shownCurrentWorkspace: Workspace? { preview ? workspace : app.currentWorkspace }
+  private var inCurrentWorkspace: Bool {
+    if preview { return true }
+    if let cellCurrent { return workspace?.id == cellCurrent.id }
+    return workspace === app.currentWorkspace
+  }
   private var sideShown: Bool { preview ? workspace?.secondaryTab != nil : app.splitScreenShowsSideTab }
   /// The page is the active one in this window's list (its own open applet: more windows).
   private var isActiveRow: Bool { tab.isActiveInTabList(appletOpen: appletOpen) }
@@ -110,7 +118,7 @@ struct TabRowView: View {
 
   /// The pill's fill and emboss (`TabRowPill`): the selected page is embossed like an applet tile (2026-10-02).
   private var pill: TabRowPill {
-    TabRowPill(tab: tab, currentWorkspace: shownCurrentWorkspace, appletOpen: !preview && app.activeApplet != nil,
+    TabRowPill(tab: tab, inCurrentWorkspace: inCurrentWorkspace, appletOpen: !preview && app.activeApplet != nil,
                sideShown: sideShown, hovered: hovered, isDragPlaceholder: isDragPlaceholder)
   }
 
@@ -998,12 +1006,15 @@ extension EnvironmentValues {
   /// The most renders one row's part had in one display frame (frames counted at the display's rate from
   /// `CACurrentMediaTime`, so a frame here may straddle two of the display's by its phase), by part.
   private(set) static var mostInOneFrame: [Part: Int] = [:]
+  /// Row bodies since `start`, by page.
+  private(set) static var rowsByPage: [UUID: Int] = [:]
 
   static func start(frameRate: Double) {
     rate = max(1, frameRate)
     last = [:]
     renders = [:]
     mostInOneFrame = [:]
+    rowsByPage = [:]
   }
 
   static func stop() { rate = nil }
@@ -1011,6 +1022,7 @@ extension EnvironmentValues {
   static func note(_ part: Part, _ id: UUID) {
     guard let rate else { return }
     renders[part, default: 0] += 1
+    if part == .row { rowsByPage[id, default: 0] += 1 }
     let frame = Int(CACurrentMediaTime() * rate)
     let key = Key(id: id, part: part)
     let count = last[key].map { $0.frame == frame ? $0.count + 1 : 1 } ?? 1
