@@ -33,38 +33,9 @@ private struct GuideMarkView: View {
         .shadow(color: colour.opacity(0.35), radius: 4)
         .frame(width: box.width, height: box.height)
         .position(x: box.midX, y: box.midY)
-      if let card = model.card, !card.intersects(box) {
-        GuideArrow(from: card, to: box)
-          .stroke(colour, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-          .shadow(color: .black.opacity(0.15), radius: 2, y: 1)
-      }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .allowsHitTesting(false)
-  }
-}
-
-/// A soft curve from the card's nearest edge to the box's, with an open head on the box.
-private struct GuideArrow: Shape {
-  let from: CGRect
-  let to: CGRect
-
-  func path(in rect: CGRect) -> Path {
-    let start = CGPoint(x: min(max(to.midX, from.minX + 12), from.maxX - 12),
-                        y: to.midY < from.minY ? from.minY : (to.midY > from.maxY ? from.maxY : from.midY))
-    let end = CGPoint(x: min(max(start.x, to.minX + 6), to.maxX - 6), y: start.y < to.minY ? to.minY - 3 : to.maxY + 3)
-    var path = Path()
-    path.move(to: start)
-    let control = CGPoint(x: (start.x + end.x) / 2 + (end.y - start.y) * 0.25, y: (start.y + end.y) / 2)
-    path.addQuadCurve(to: end, control: control)
-    // The head, along the curve's last direction.
-    let angle = atan2(end.y - control.y, end.x - control.x)
-    for side in [-1.0, 1.0] {
-      let a = angle + .pi - side * 0.45
-      path.move(to: end)
-      path.addLine(to: CGPoint(x: end.x + cos(a) * 10, y: end.y + sin(a) * 10))
-    }
-    return path
   }
 }
 
@@ -106,8 +77,66 @@ private struct GuideCardView: View {
     }
     .padding(12)
     .frame(width: 300, alignment: .leading)
-    .background(AgentPointGlass(colour: colour))
-    .padding(6)
+    // The glass laid out with room for the notch: drawn outside its frame, the glass and tint were clipped off it.
+    .background(GuideCardGlass(colour: colour, notch: model.notch).padding(-GuideCardShape.depth))
+    .padding(GuideCardPanel.inset)
     .e2eFrame("guide.card")
+  }
+}
+
+/// The card's outline as a SwiftUI shape (`GuideCardShape`, GuidePlayer.swift).
+extension GuideCardShape: Shape {
+  /// `rect` has `depth` of room all round: the card is inside it, the notch in that room.
+  func path(in rect: CGRect) -> Path {
+    let r = rect.insetBy(dx: Self.depth, dy: Self.depth)
+    let body = RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: r)
+    guard let notch else { return body }
+    let (d, w, o) = (Self.depth, Self.halfBase, notch.offset)
+    // The base a point inside the edge, so the union has no hairline where they meet.
+    let (a, tip, b): (CGPoint, CGPoint, CGPoint)
+    switch notch.edge {
+    case .top: (a, tip, b) = (CGPoint(x: r.minX + o - w, y: r.minY + 1), CGPoint(x: r.minX + o, y: r.minY - d), CGPoint(x: r.minX + o + w, y: r.minY + 1))
+    case .bottom: (a, tip, b) = (CGPoint(x: r.minX + o + w, y: r.maxY - 1), CGPoint(x: r.minX + o, y: r.maxY + d), CGPoint(x: r.minX + o - w, y: r.maxY - 1))
+    case .leading: (a, tip, b) = (CGPoint(x: r.minX + 1, y: r.minY + o + w), CGPoint(x: r.minX - d, y: r.minY + o), CGPoint(x: r.minX + 1, y: r.minY + o - w))
+    case .trailing: (a, tip, b) = (CGPoint(x: r.maxX - 1, y: r.minY + o - w), CGPoint(x: r.maxX + d, y: r.minY + o), CGPoint(x: r.maxX - 1, y: r.minY + o + w))
+    }
+    var triangle = Path()
+    triangle.move(to: a)
+    triangle.addArc(tangent1End: tip, tangent2End: b, radius: 2.5)
+    triangle.addLine(to: b)
+    triangle.closeSubpath()
+    return body.union(triangle)
+  }
+}
+
+/// `AgentPointGlass` in the card's notched shape: the glass, the window's fill over it, Dew Agent's tint, a hairline in
+/// Dew Agent's colour so the notch reads as the card's, and a soft shadow outside the shape only.
+private struct GuideCardGlass: View {
+  let colour: Color
+  let notch: (edge: GuideCardPlacement.Edge, offset: CGFloat)?
+  @Environment(Palette.self) private var palette
+  @Environment(\.agentPointStill) private var still
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let shape = GuideCardShape(notch: notch)
+    let dark = colorScheme == .dark
+    ZStack {
+      if LiquidGlass.isAvailable && !still {
+        shape.fill(Color.clear).liquidGlass(in: shape)
+        shape.fill(palette.background.opacity(Palette.glassFillOpacity(dark: dark)))
+      } else {
+        shape.fill(palette.background)
+      }
+      shape.fill(colour.opacity(AgentPointGlass.tint))
+      shape.stroke(colour.opacity(dark ? 0.5 : 0.35), lineWidth: 0.75)
+    }
+    .background {
+      shape.fill(Color.black.opacity(dark ? 0.45 : 0.14))
+        .blur(radius: 3)
+        .offset(y: 1.5)
+        .maskedOutside(reach: 4) { shape.fill(Color.black) }
+        .allowsHitTesting(false)
+    }
   }
 }

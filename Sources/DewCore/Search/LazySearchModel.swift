@@ -563,6 +563,7 @@ public final class LazySearchModel {
     // A removed History row still on its way out opens nothing.
     guard !option.disabled, !isHistoryLeaving(option) else { return }
     let secondary = useSecondaryAction ? option.secondaryAction : nil
+    env.lazySearchChoices += 1
     perform(option, sectionTitle: flatSectionTitles[index], secondaryAction: secondary)
   }
 

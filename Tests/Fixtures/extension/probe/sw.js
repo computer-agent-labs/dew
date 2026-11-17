@@ -185,8 +185,22 @@ chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     return true;
   }
   if (msg.type === 'open-tab' && typeof msg.url === 'string') {
-    // chrome.tabs.create from the extension: Chrome creates the tab itself (keyboard E2E: Chrome-created tabs).
-    chrome.tabs.create({url: msg.url}).then(function (t) { sendResponse({tabId: t.id}); }, function (e) { sendResponse({error: e.message}); });
+    // chrome.tabs.create from the extension: Chrome creates the tab itself (keyboard E2E: Chrome-created tabs). An empty
+    // url is Chrome's own blank tab (tabs.create({})).
+    (msg.url === '' ? chrome.tabs.create({}) : chrome.tabs.create({url: msg.url}))
+      .then(function (t) { sendResponse({tabId: t.id}); }, function (e) { sendResponse({error: e.message}); });
+    return true;
+  }
+  if (msg.type === 'update-tab' && typeof msg.tabId === 'number' && typeof msg.url === 'string') {
+    // chrome.tabs.update of one of its tabs to an address (dew pages E2E: DevTools' front end, which Chromium refuses).
+    chrome.tabs.update(msg.tabId, {url: msg.url}).then(function (t) { sendResponse({tabId: t.id}); },
+                                                      function (e) { sendResponse({error: e.message}); });
+    return true;
+  }
+  if (msg.type === 'tab-url' && typeof msg.tabId === 'number') {
+    // The address Chrome has for one of its tabs (dew pages E2E: the tab an extension made keeps its id).
+    chrome.tabs.get(msg.tabId).then(function (t) { sendResponse({tabId: t.id, url: t.url, pendingUrl: t.pendingUrl || null}); },
+                                    function (e) { sendResponse({error: e.message}); });
     return true;
   }
   if (msg.type === 'menu-open') {
