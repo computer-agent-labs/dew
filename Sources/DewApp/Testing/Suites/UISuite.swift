@@ -663,6 +663,7 @@ final class UISuites: E2ESuiteProvider {
       // to that Space for the exit animation and back.
       s.test("html fullscreen: Exit full screen clicked in the browser window closes the video window where it is, without a Space change",
              timeout: 60, requires: shell.union([.foreground])) { ctx in
+        try ctx.requireSpaceSwitching()
         let (d, w) = try await ctx.shell()
         let t = try await ctx.workspace(d, "Fullscreen placeholder", tree: [("A", [])])
         let id = t.order[0]
@@ -747,6 +748,7 @@ final class UISuites: E2ESuiteProvider {
 
       s.test("html fullscreen: a second window's video asked for as that window comes forward from the first video's Space goes full screen too",
              timeout: 90, requires: [.shellDriver, .foreground, .fixtures]) { ctx in
+        try ctx.requireSpaceSwitching()
         let (d, w) = try await ctx.shell()
         let delegate = try ctx.unwrap(NSApp.delegate as? AppDelegate, "app delegate")
         let first = try ctx.unwrap(delegate.appState, "app state")
@@ -1472,6 +1474,16 @@ extension E2EContext {
     try await waitUntil("video window finished entering full screen", timeout: 5) { entered }
     await sleep(0.3)
     return fw
+  }
+
+  /// For a test that brings a window forward from a full-screen Space and needs macOS to go to that window's Space:
+  /// with Desktop & Dock's "When switching to an application, switch to a Space with open windows for the application"
+  /// off (`com.apple.dock workspaces-auto-swoosh`), macOS makes the window key and stays where it is (a test Mac had it
+  /// off from 2026-11-13 to 11-16, and both html fullscreen Space tests timed out there).
+  func requireSpaceSwitching() throws {
+    if CFPreferencesCopyAppValue("workspaces-auto-swoosh" as CFString, "com.apple.dock" as CFString) as? Bool == false {
+      try envBlocked("Desktop & Dock: \"switch to a Space with open windows for the application\" is off (com.apple.dock workspaces-auto-swoosh): macOS doesn't go to a window brought forward from a full-screen Space")
+    }
   }
 
   func isDisplayed(_ d: any E2EShellDriving, _ w: NSWindow, _ id: String) -> Bool {

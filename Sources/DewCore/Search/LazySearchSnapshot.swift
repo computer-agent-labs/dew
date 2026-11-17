@@ -57,6 +57,8 @@ public struct LazySearchSnapshot: Sendable {
   public var commands: [CommandRowSnapshot]
   public var extensions: [ExtensionSummary]
   public var searchEngine: SearchEngine
+  /// The day's currency rates kept on the Mac (`CurrencyRatesStore`), for conversions among the answers.
+  public var currencyRates: CurrencyRates?
   /// Settings › AI has Ask Dew on (and "AI"): Lazy Search may list its Ask Dew row.
   public var askDewOn = true
   /// The person's reports (Help › Your reports), from `ReportsStore`'s copy on the Mac: the bar finds them by title or
@@ -315,6 +317,7 @@ public struct LazySearchSnapshot: Sendable {
     cache.tabTokens = snapshot.tabTokens
     let shownIDs = Set(snapshot.workspaces.map(\.id))
     snapshot.folders = ctx.folders.filter { shownIDs.contains($0.workspaceID) }
+    snapshot.currencyRates = env.backend?.currencyRates.rates
     snapshot.askDewOn = env.backend?.ai.isOn(.chat) ?? true
     snapshot.reports = ReportSummary.of(env.backend?.reports.reports ?? [])
     snapshot.applets = ctx.appletIDs.compactMap { ctx.tab($0) }

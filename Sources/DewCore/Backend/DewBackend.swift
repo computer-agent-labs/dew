@@ -14,6 +14,8 @@ public final class DewBackend {
   public var ai: AIControls { dewAgentSettings.ai }
   /// The person's reports from Help (problems and ideas), and their notices.
   public let reports: ReportsStore
+  /// The day's currency rates for Lazy Search's conversions, kept on the Mac (fetched signed out too).
+  public let currencyRates: CurrencyRatesStore
   /// Cloud session sync (session dumps), attached by the app (it owns the session it syncs).
   public var sync: SyncService?
   /// The open account's own settings.
@@ -54,6 +56,7 @@ public final class DewBackend {
     reports = ReportsStore(api: api, token: { [weak account] in account?.isSignedIn == true ? account?.token : nil },
                            accountID: { [weak account] in account?.profile.map { $0.userID ?? $0.email.lowercased() } },
                            defaults: self.accountDefaults)
+    currencyRates = CurrencyRatesStore(api: api, defaults: defaults)
   }
 
   public func start() {
@@ -65,6 +68,7 @@ public final class DewBackend {
       self?.reports.clear()
     }
     reports.start()
+    currencyRates.start()
     DewExtras.core?.backendStarted(self)
   }
 
@@ -73,6 +77,7 @@ public final class DewBackend {
   public func stop() {
     account.stop()
     reports.stop()
+    currencyRates.stop()
     sync?.stop()
     sync = nil
     openURL = nil

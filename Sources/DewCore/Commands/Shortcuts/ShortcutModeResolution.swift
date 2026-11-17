@@ -53,8 +53,14 @@ public struct ShortcutModeInputs: Sendable {
 }
 
 public extension ShortcutMode.Preference {
-  /// Old `Shortcut.Mode.Preference.getMode(overrideMode:focusMode:ignoreTextField:includePanelOverride:)`.
+  /// The override key, held, gives Dew the keys everywhere. Intentionally not a swap to the other side, which would
+  /// send the key to the website where Dew had it already (a page not being typed in, outside Focus mode).
   static func mode(_ inputs: ShortcutModeInputs) -> ShortcutMode {
+    inputs.overrideMode ? .preferDew : withoutOverride(inputs)
+  }
+
+  /// Which side has the keys with the override key up.
+  static func withoutOverride(_ inputs: ShortcutModeInputs) -> ShortcutMode {
     var preference = inputs.preference
     if !inputs.ignoreTextField {
       if inputs.firstResponderIsWebContent {
@@ -64,13 +70,13 @@ public extension ShortcutMode.Preference {
       }
     }
     switch preference {
-    case .preferDew: return ShortcutMode.preferDew.invert(if: inputs.overrideMode)
+    case .preferDew: return .preferDew
     // The page first; the second pass runs what it passes on (`KeyEventPipeline.secondPassMatch`).
-    case .preferWebsite: return ShortcutMode.preferWebsite.invert(if: inputs.overrideMode)
+    case .preferWebsite: return .preferWebsite
     case .preferWebsiteInFocusMode:
-      guard inputs.mappingState == .app else { return ShortcutMode.preferDew.invert(if: inputs.overrideMode) }
+      guard inputs.mappingState == .app else { return .preferDew }
       if inputs.includePanelOverride, inputs.focusMode, inputs.chromePeeking { return .preferDew }
-      return (inputs.focusMode ? ShortcutMode.preferWebsite : .preferDew).invert(if: inputs.overrideMode)
+      return inputs.focusMode ? .preferWebsite : .preferDew
     }
   }
 }
@@ -81,7 +87,7 @@ public enum ShortcutMappingMode: String, Codable, CaseIterable, Sendable {
   public var title: String { rawValue.capitalizingFirstLetter() }
 }
 
-/// Hold-to-invert override modifier.
+/// The override modifier: held, Dew has the keys (`ShortcutModePreference.mode`).
 public enum OverrideModifier: String, Codable, CaseIterable, Sendable {
   case function, control
   public var flag: ShortcutModifiers { self == .function ? .function : .control }

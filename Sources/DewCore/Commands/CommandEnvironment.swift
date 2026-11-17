@@ -143,6 +143,20 @@ public final class CommandEnvironment {
     }
   }
 
+  /// Runs `id` on a named page or workspace (`CommandInvocationTarget`), in `window`'s context when that isn't the active
+  /// one (the window that shows the target), then acts on the active window again. The same `perform` the command bar
+  /// runs. False when the command doesn't exist or browser commands are held.
+  @discardableResult
+  public func run(_ id: CommandID, target: CommandInvocationTarget, in window: (any CommandContext)? = nil) -> Bool {
+    guard allowsBrowserCommands(), let definition = definition(id) else { return false }
+    lastExecutedCommandID = id
+    let active = context
+    if let window, window !== active { context = window }
+    defer { if context !== active { context = active } }
+    definition.perform(CommandInvocation(env: self, keyboardShortcut: false, target: target))
+    return true
+  }
+
   /// `global` commands run even when Dew shortcuts are blocked. Focus mode is global iff "Enter and Leave Focus
   /// mode with the same shortcut" is on and the preference isn't Prefer Website.
   public func isGlobal(_ id: CommandID) -> Bool {
@@ -208,13 +222,14 @@ public final class CommandEnvironment {
     return .app
   }
 
-  /// Old `Preference.getMode(overrideMode:focusMode:ignoreTextField:includePanelOverride:)`.
-  public func shortcutMode(ignoreTextField: Bool = false, includePanelOverride: Bool = false, snapshot: KeyboardFocusSnapshot? = nil) -> ShortcutMode {
+  /// `ignoringOverride`: as if the override key were up.
+  public func shortcutMode(ignoreTextField: Bool = false, includePanelOverride: Bool = false, snapshot: KeyboardFocusSnapshot? = nil,
+                           ignoringOverride: Bool = false) -> ShortcutMode {
     let snapshot = snapshot ?? focusSnapshot
     let chrome = context.chrome
     return ShortcutModePreference.mode(ShortcutModeInputs(
       preference: settings.settings.shortcutPreference,
-      overrideMode: keyboard.overrideMode,
+      overrideMode: keyboard.overrideMode && !ignoringOverride,
       focusMode: chrome.focusMode,
       ignoreTextField: ignoreTextField,
       includePanelOverride: includePanelOverride,
@@ -231,8 +246,15 @@ public final class CommandEnvironment {
 
   // MARK: Override key
 
-  /// Override key held: inverts the shortcut preference. The app mirrors it into its focus state (sidebar peek after
-  /// 0.08 s when Dew shortcuts become preferred, restored on release).
+  /// The override key is held where the website has the keys without it (a page's field being typed in, Focus mode,
+  /// "Always the website"): holding it is what gives them to Dew, so the sidebar peeks and the page dims. Where Dew has
+  /// them anyway it changes nothing, and nothing shows.
+  public var overrideGivesDewTheKeys: Bool {
+    keyboard.overrideMode && shortcutMode(ignoringOverride: true) == .preferWebsite
+  }
+
+  /// Override key held: Dew has the keys everywhere (`ShortcutModePreference.mode`). The app mirrors it into its focus
+  /// state (sidebar peek after 0.08 s where that gives Dew the keys, restored on release).
   public func setOverrideMode(_ on: Bool) {
     guard keyboard.overrideMode != on else { return }
     keyboard.overrideMode = on
@@ -357,7 +379,7 @@ extension CommandEnvironment: ModalCenterDelegate {
     // empty incognito workspace that closes or an empty Shared with me.
     for tabID in [context.primaryTabID, context.secondaryTabID].compactMap({ $0 }) {
       guard let tab = context.tab(tabID), tab.isFreshNewPage else { continue }
-      context.closeTab(tabID, source: .app, stackUndo: false, userInitiated: false, canUndo: false)
+      context.discardNewPage(tabID)
     }
     if let workspace = context.currentWorkspace, workspace.closesWhenEmpty, context.tabs(inWorkspace: workspace.id).isEmpty {
       context.goToLastAccessedWorkspace()

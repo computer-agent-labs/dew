@@ -272,6 +272,9 @@ final class AppState {
     frames.newWorkspaceButton = sidebar.dropFrames.newWorkspaceButton
     frames.newWorkspaceButtonPinned = sidebar.dropFrames.newWorkspaceButtonPinned
     frames.newWorkspaceButtonOwner = sidebar.dropFrames.newWorkspaceButtonOwner
+    // So does Shared with me in the bottom bar (`SidebarBottomWorkspaceButton`), for the same reason; it clears its own
+    // when it goes.
+    frames.bottomBarWorkspaces = sidebar.dropFrames.bottomBarWorkspaces
     sidebar.dropFrames = frames
   }
 
@@ -683,10 +686,24 @@ final class AppState {
 
   // MARK: Undo (⌘Z / z)
 
+  var undoChangeCount: Int { undoStack.changeCount }
+
   func undo() {
     if let title = undoStack.undo() {
       // Its toast may show in another window (it was made there).
       for app in allWindows { app.toasts.dismiss(id: "undo.\(title)") }
+    }
+  }
+
+  func reopenClosedPage() {
+    // A step whose page is back already (picked from Recent Pages) undoes nothing: it's passed over, and the closed
+    // page before it comes back.
+    // (Only such a step: one that brought something back, or refused to, an incognito workspace in between, ends it.)
+    while true {
+      let passedOver = actions.closeUndosPassedOver, run = actions.closeUndosRun
+      guard let title = undoStack.undoLast(where: { BrowserActions.closedPageTitles.contains($0.title) }) else { return }
+      for app in allWindows { app.toasts.dismiss(id: "undo.\(title)") }
+      if actions.closeUndosPassedOver == passedOver || actions.closeUndosRun != run { return }
     }
   }
 
@@ -761,6 +778,9 @@ struct SidebarDropFrames {
   var workspaces: [UUID: CGRect] = [:]
   /// Tiles in the scrolling column (the others are pinned below it).
   var scrollingWorkspaceIDs: Set<UUID> = []
+  /// The special workspaces' buttons in the sidebar's bottom bar with the workspace row on (Shared with me,
+  /// `SidebarBottomWorkspaceButton`): their own, as the row resets `workspaces` whenever its tiles move or it closes.
+  var bottomBarWorkspaces: [UUID: CGRect] = [:]
   /// Visible part of the scrolling workspace column.
   var workspaceListViewport: CGRect?
   var newWorkspaceButton: CGRect?
@@ -774,7 +794,7 @@ struct SidebarDropFrames {
 
   /// The part of a tile that is on screen (nil when scrolled out of the column).
   func visibleWorkspaceFrame(_ id: UUID) -> CGRect? {
-    guard let frame = workspaces[id] else { return nil }
+    guard let frame = workspaces[id] else { return bottomBarWorkspaces[id] }
     guard scrollingWorkspaceIDs.contains(id), let viewport = workspaceListViewport else { return frame }
     let visible = frame.intersection(viewport)
     return visible.isNull || visible.isEmpty ? nil : visible
@@ -795,6 +815,7 @@ struct SidebarDropFrames {
     for id in workspaces.keys {
       if let f = visibleWorkspaceFrame(id), f.contains(point), let full = workspaces[id] { return (id, full) }
     }
+    for (id, frame) in bottomBarWorkspaces where workspaces[id] == nil && frame.contains(point) { return (id, frame) }
     return nil
   }
 }
