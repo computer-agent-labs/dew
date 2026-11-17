@@ -447,6 +447,8 @@ final class WorkspaceRowView: NSView {
   private var displayLink: CADisplayLink?
   /// UI scenarios: the drip's clock runs this much slower (the clip captures).
   var dripTimeScale: Double = 1
+  /// E2E (`glass legibility:`): the drip held at this time (s), so a capture sees the moving shape over the rows.
+  var dripHeldAt: Double?
   /// Closing runs the opening backwards (an exact inverse), a little quicker, as a dismissal is.
   private static let closingSpeed = 1.4
   /// The material never covers the title's glyph: a hole the size of the icon's bubble (which is the same colour) where
@@ -473,6 +475,7 @@ final class WorkspaceRowView: NSView {
   /// Where the drip's timeline is now (a reversal continues from there).
   private func currentT() -> Double? {
     guard let drip else { return nil }
+    if let held = dripHeldAt { return held }
     let elapsed = (CACurrentMediaTime() - drip.start) / max(0.01, dripTimeScale)
     return drip.reverse ? drip.t0 - elapsed * Self.closingSpeed : drip.t0 + elapsed
   }
