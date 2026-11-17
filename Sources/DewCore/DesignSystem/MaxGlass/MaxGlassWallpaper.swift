@@ -1702,7 +1702,12 @@ public final class MaxGlassWallpaperView: NSView {
   /// The theme's frame fill (`Palette.background`, the Custom theme's gradient), from SwiftUI
   /// (`MaxGlassWallpaperBackground`). A stand-in showing takes the new one at once.
   var frameFill: MaxGlassWallpaper.FrameFill? {
-    didSet { if frameFill != oldValue, picture.contents == nil, picture.backgroundColor != nil { refresh() } }
+    didSet {
+      // The stand-in is the frame's fill: redrawn where one shows, on the main picture or on another display's part.
+      guard frameFill != oldValue else { return }
+      let standIn = { (l: CALayer) in l.contents == nil && l.backgroundColor != nil }
+      if standIn(picture) || spans.contains(where: { standIn($0.layer) }) { refresh() }
+    }
   }
   /// The window's theme follows the Mac's look (`Palette.preferredColorScheme` nil): its glass look flips with the
   /// Mac's (`MaxGlassWallpaper.lookAfterFlip`). nil until SwiftUI says. A change glazes ahead again for the desktop last
