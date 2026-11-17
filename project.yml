@@ -265,7 +265,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.coretests
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) $(DEW_GLASS_CONDITION)
 
-  # The engine's parts that need neither CEF nor the app (Sources/DewEngine/Internal headers).
+  # The engine's parts that need neither CEF nor the app (CEF-free headers in Sources/DewEngine and its Internal).
   DewEngineTests:
     type: bundle.unit-test
     platform: macOS
@@ -275,7 +275,8 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.dewbrowser.macos.enginetests
-        HEADER_SEARCH_PATHS: $(SRCROOT)/Sources/DewEngine/Internal
+        # Internal: the CEF-free implementation headers; DewEngine: the CEF-free public ones (DewBlockedPages.h).
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Sources/DewEngine/Internal", "$(SRCROOT)/Sources/DewEngine"]
         CLANG_ENABLE_OBJC_ARC: YES
 
 aggregateTargets:

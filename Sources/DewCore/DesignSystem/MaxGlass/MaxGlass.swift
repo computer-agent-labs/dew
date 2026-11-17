@@ -181,7 +181,7 @@ public final class MaxGlassBackdrop {
   public static let shared = MaxGlassBackdrop()
   public static let didChange = Notification.Name("MaxGlassBackdropDidChange")
 
-  public private(set) var backdrop: MaxGlass.Backdrop = MaxGlass.initialBackdrop
+  public internal(set) var backdrop: MaxGlass.Backdrop = MaxGlass.initialBackdrop   // set by tests too (+Tests)
 
   /// What ⌃⌥⌘G steps through: Apple's glass, then ours (the plain frame is a fallback, by launch argument only).
   public static let cycle: [MaxGlass.Backdrop] = [.apple, .wallpaper, .live]

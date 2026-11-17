@@ -48,6 +48,8 @@ struct E2ETestCase: Sendable {
   var tags: [String]
   var timeout: TimeInterval
   var requirements: Set<E2ERequirement>
+  /// The test fails on purpose (to check what the runner does after a failure): failing is its pass.
+  var expectsFailure = false
   var body: E2EBody
 }
 
@@ -69,8 +71,9 @@ final class E2ESuite {
     build(self)
   }
 
-  func test(_ name: String, tags: [String] = [], timeout: TimeInterval = 60, requires: Set<E2ERequirement> = [], _ body: @escaping E2EBody) {
-    tests.append(E2ETestCase(name: name, tags: tags, timeout: timeout, requirements: requires, body: body))
+  func test(_ name: String, tags: [String] = [], timeout: TimeInterval = 60, requires: Set<E2ERequirement> = [],
+            expectsFailure: Bool = false, _ body: @escaping E2EBody) {
+    tests.append(E2ETestCase(name: name, tags: tags, timeout: timeout, requirements: requires, expectsFailure: expectsFailure, body: body))
   }
 }
 
