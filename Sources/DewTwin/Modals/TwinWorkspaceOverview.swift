@@ -1452,12 +1452,16 @@ extension TwinWorkspaceOverview {
 
   /// The strip's cards. They take no hover or click while the strip moves under a still pointer
   /// (`WorkspaceOverviewPointerHold`: `.allowsHitTesting(!state.pointerHeld)`); read when asked, as the state gives the
-  /// cards the pointer back before the move, click or new scroll that ends the hold goes on.
+  /// cards the pointer back before the move, click or new scroll that ends the hold goes on. A scroll's own events still
+  /// reach the view it began on (`CommandModalHostingView.hitTest`'s scroll target: today's later events of a scroll go
+  /// where its first went, past the hold); held, they went to the strip's clip view instead, which took no gesture it
+  /// hadn't begun, and the strip stopped after the first event.
   final class StripContent: Base {
     weak var state: WorkspaceOverviewState?
 
     override func hitTest(_ point: NSPoint) -> NSView? {
-      state?.pointerHeld == true ? nil : super.hitTest(point)
+      guard state?.pointerHeld == true, NSApp.currentEvent?.type != .scrollWheel else { return super.hitTest(point) }
+      return nil
     }
   }
 
