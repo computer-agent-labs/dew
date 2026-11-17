@@ -2446,7 +2446,8 @@ public final class TabRuntime {
     let wasVisible = visibleTabIDs.contains(source.id)
     unload(source)
     attach(browser, to: source)
-    signedInPages[id] = before
+    // Under the id it's registered by now (`attach`: its current one): a Peek made after its card showed had another.
+    signedInPages[registeredID(of: browser)] = before
     if wasVisible {
       browser.setVisible(true)
       visibleTabIDs.insert(source.id)
