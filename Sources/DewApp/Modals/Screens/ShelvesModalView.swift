@@ -4,7 +4,8 @@ import SwiftUI
 /// Shelves: the Archived Workspaces modal's panel and card strip, with Unsorted's card first,
 /// then a card per shelf and a "New shelf" card. A card lists its loose pages, then each folder's under a divider (a
 /// deeper folder named by its path). Unsorted's pages fade as they age (`ShelfAging`). Open puts a shelf's pages in this
-/// workspace as a folder and leaves the shelf as it is; ⋯ renames, changes the icon or deletes (Undo puts it back).
+/// workspace as a folder and leaves the shelf as it is; ⋯ renames, changes the icon or deletes (Undo puts it back), and
+/// exports every shelf as a bookmarks file (`ShelfExport`).
 struct ShelvesModalView: View {
   @Environment(Palette.self) private var palette: Palette?
   private var theme: CommandTheme { CommandTheme(palette) }
@@ -340,6 +341,9 @@ private struct ShelfCardView: View {
             env.context.removeFromShelves([shelfID], toastTitle: "Deleted shelf", subtitle: title)
           }
         }
+        Divider()
+        // Every shelf, not just this one: the file other browsers import (`ShelfExport`).
+        Button("Export all bookmarks…") { env.run(.exportShelves) }
       } label: {
         Image(systemName: "ellipsis")
           .font(.system(size: 16, weight: .semibold, design: .rounded))

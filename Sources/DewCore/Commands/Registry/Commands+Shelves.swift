@@ -1,7 +1,7 @@
 import Foundation
 
 /// Shelves: Save page (⌘S, page first; `b` as a single key), Save side page, Show shelves,
-/// Search bookmarks.
+/// Search bookmarks, Export bookmarks.
 extension Commands {
   static var shelves: [CommandDefinition] {
     [
@@ -27,6 +27,12 @@ extension Commands {
         CommandRow(title: "Search bookmarks", icon: .symbol("star.fill"), category: .shelves,
                    keywords: "shelves find star unsorted read later", priority: .medium)
       }) { inv in inv.modals.present(.lazySearch(LazySearchRequest(filter: .bookmarks(scopeID: nil, path: nil))), keyboardShortcut: inv.keyboardShortcut) },
+
+      // The Netscape bookmarks file other browsers import (`ShelfExport`); also in each Shelves card's ⋯.
+      CommandDefinition(.exportShelves, row: { _ in
+        CommandRow(title: "Export bookmarks", icon: .symbol("square.and.arrow.up"), category: .shelves,
+                   keywords: "shelves save file html netscape chrome safari firefox backup download", priority: .low)
+      }) { inv in exportShelves(inv.context) },
     ]
   }
 
@@ -65,6 +71,18 @@ extension Commands {
   @MainActor
   static func takesSelection(_ context: any CommandContext, _ target: CommandTarget) -> Bool {
     target != .secondaryTab && context.isSelectMode && !(target.includesMiniWindow && context.miniWindowTabID != nil)
+  }
+
+  /// Export bookmarks: the save panel, then the file and a toast (`CommandContext.exportShelves`). With no page on
+  /// Shelves there's nothing to write: a toast says so and no panel opens.
+  @MainActor
+  static func exportShelves(_ context: any CommandContext) {
+    guard let library = context.shelfLibrary else { return }
+    guard library.hasShelvedPages else {
+      context.showToast(ShelfExport.nothingToast)
+      return
+    }
+    context.exportShelves()
   }
 
   /// The first press keeps the pages at the top of Unsorted (the first selected on top); when every one is on Shelves

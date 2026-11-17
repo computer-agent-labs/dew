@@ -278,6 +278,8 @@ public protocol CommandContext: AnyObject {
   /// Shelves' Open: the shelf's pages as a folder in the current workspace (`BrowserActions.openShelf`). False when
   /// there's nothing to open.
   @discardableResult func openShelf(_ shelfID: String) -> Bool
+  /// Export bookmarks (`ShelfExport`): a save panel, then the file written off the main actor and a toast with its count.
+  func exportShelves()
   /// "Hide something on this page": hiding mode over the tab's page.
   func startHidePick(_ tabID: UUID)
   /// An AI command (`CommandTweakStep.ask`): its prompt sent to Dew Agent with the page (`tabID`'s), placeholders filled.
@@ -427,6 +429,7 @@ public extension CommandContext {
     shelfLibrary?.movePages(pages.map { ($0.url, $0.title) }, to: folderID, madeShelf: madeShelf)
   }
   @discardableResult func openShelf(_ shelfID: String) -> Bool { false }
+  func exportShelves() {}
   func startHidePick(_ tabID: UUID) {}
   func runAICommand(_ prompt: String, tabID: UUID?) {}
   func askDewFromSearch(_ text: String, tabID: UUID?, byAgent: Bool) -> Bool { false }

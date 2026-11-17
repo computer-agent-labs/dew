@@ -245,7 +245,7 @@ enum UIScenarios {
       promptnotescreen, promptnotecammic, promptnotemiconly, promptnotescreendark, promptnotecammicdark, promptnotemiconlydark,
       extneedsyoutoast, extneedsyou, extneedsyouprompt, extasksformore, extasksremoval,
       wsoverview, wsoverviewdark, wsoverviewsearch, wsoverviewdrag, wsoverviewend, wsoverviewlong, wsoverviewlongkeys,
-      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead
+      shelvesempty, shelves, shelvesdark, shelfpicker, shelfopenconfirm, shelfopenedfolder, shelvesstarlead, shelvesstarlist, shelvesstarchip, shelvestophit, shelvesimported, tagshelves, shelfpickeralso, shelveshashlead, shelvesexportcommand, shelvesexported
 
     @MainActor
     func perform(app: AppState, window: NSWindow) async {
@@ -873,7 +873,7 @@ enum UIScenarios {
         try? await Task.sleep(for: .milliseconds(900))
       case .listmodal:
         app.commandSystem?.env.modals.present(.changePreferredColorScheme)
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported:
         // Shelves: empty; filled, Unsorted's pages at all three ages; the picker on a saved page;
         // Open on a shelf of 64 pages asking first.
         guard let env = app.commandSystem?.env else { return }
@@ -905,6 +905,16 @@ enum UIScenarios {
           if let baking = app.library.shelfPlaces.first(where: { $0.path == "Recipes › Baking" }) {
             env.modals.present(.lazySearch(LazySearchRequest(filter: .bookmarks(scopeID: baking.id, path: baking.path))))
           }
+        case .shelvesexportcommand:
+          // ⌘K with "export book" typed: Export bookmarks.
+          env.modals.present(.lazySearch(LazySearchRequest(text: "export book")))
+        case .shelvesexported:
+          // Shelves, and the toast Export bookmarks leaves once the file is written (the save panel is the system's).
+          env.modals.present(.shelves)
+          let file = await app.library.exportShelves()
+          var toast = ShelfExport.doneToast(pages: file.pages, fileName: ShelfExport.defaultFileName()) {}
+          toast.sticky = true
+          app.toasts.post(toast)
         case .shelvestophit:
           // A shelved page in Top Hits with its ★ chip.
           env.modals.present(.lazySearch(LazySearchRequest(text: "sourdough")))
@@ -1675,9 +1685,10 @@ enum UIScenarios {
         app.updatePalette()
       case .listmodal:
         app.commandSystem?.env.modals.dismiss()
-      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead:
+      case .shelvesempty, .shelves, .shelvesdark, .shelfpicker, .shelfopenconfirm, .shelfopenedfolder, .shelvesstarlead, .shelvesstarlist, .shelvesstarchip, .shelvestophit, .shelvesimported, .tagshelves, .shelfpickeralso, .shelveshashlead, .shelvesexportcommand, .shelvesexported:
         if self == .shelfpickeralso { DemoContent.postOption(false, in: app) }
         while app.modals.current != nil { app.modals.dismiss() }
+        if self == .shelvesexported { app.toasts.dismiss(id: ShelfExport.toastID) }
         if self == .shelfopenedfolder, let ws = app.currentWorkspace, let folder = ws.folders.first(where: { $0.name == "Recipes" }) {
           for page in FolderLayout.pages(in: folder) { ws.removeFromTabs(page) }
           ws.removeFolder(folder)
@@ -2194,15 +2205,4 @@ protocol UIScenarioExtras: AnyObject {
   var names: [String] { get }
   func perform(_ name: String, app: AppState, window: NSWindow) async
   func reset(_ name: String, app: AppState) async
-}
-
-extension UIScenarios {
-  /// The first view of `type` in `view`'s tree, `view` included, depth first.
-  @MainActor
-  static func firstView<T: NSView>(_ type: T.Type, in view: NSView?) -> T? {
-    guard let view else { return nil }
-    if let match = view as? T { return match }
-    for sub in view.subviews { if let found = firstView(type, in: sub) { return found } }
-    return nil
-  }
 }

@@ -1,6 +1,7 @@
 import AppKit
 import DewCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// `CommandContext` conformance (the command system's protocol): value snapshots of the live model, actions routed to
 /// `BrowserActions` / `TabRuntime` / shell state. History comes from the in-memory `HistoryIndex` (O(1) reads).
@@ -647,6 +648,33 @@ extension AppState: CommandContext {
   @discardableResult func openShelf(_ shelfID: String) -> Bool {
     guard let source = library.shelfOpenSource(shelfID) else { return false }
     return actions.openShelf(source) != nil
+  }
+
+  /// Export bookmarks: the save panel ("Dew Bookmarks 2026-11-16.html"), then the file built and written off the main
+  /// actor, and a toast with its count and Show in Finder.
+  func exportShelves() {
+    Task { @MainActor [weak self] in
+      let panel = NSSavePanel()
+      panel.title = "Export bookmarks"
+      panel.message = "A bookmarks file other browsers can import."
+      panel.prompt = "Export"
+      panel.nameFieldStringValue = ShelfExport.defaultFileName()
+      panel.allowedContentTypes = [.html]
+      panel.canCreateDirectories = true
+      guard await panel.beginAsync() == .OK, let url = panel.url, let library = self?.library else { return }
+      let file = await library.exportShelves()
+      let result = await Task.detached(priority: .userInitiated) { () -> Result<Void, Error> in
+        Result { try Data(file.html.utf8).write(to: url, options: .atomic) }
+      }.value
+      switch result {
+      case .success:
+        self?.toasts.post(ShelfExport.doneToast(pages: file.pages, fileName: url.lastPathComponent) {
+          NSWorkspace.shared.activateFileViewerSelecting([url])
+        })
+      case .failure(let error):
+        self?.toasts.post(ShelfExport.failedToast(error))
+      }
+    }
   }
 
   func removeFromShelves(_ ids: [String], toastTitle: String, subtitle: String?) {

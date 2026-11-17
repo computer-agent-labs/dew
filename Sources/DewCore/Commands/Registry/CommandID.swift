@@ -177,6 +177,7 @@ public extension CommandID {
   static let saveSidePage: CommandID = "saveSidePage"
   static let showShelves: CommandID = "showShelves"
   static let searchShelves: CommandID = "searchShelves"
+  static let exportShelves: CommandID = "exportShelves"
 
   // MARK: Advanced
   static let showInspectorMain: CommandID = "showInspectorMain"
