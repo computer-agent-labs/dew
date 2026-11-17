@@ -11,10 +11,10 @@ import Sparkle
 /// builds only) or Quit, and Dew quits without starting the engine. After a clean engine start the marker is written with
 /// this build's Chromium.
 ///
-/// Only someone's own Dew (`EngineDataMarker.guardApplies`): dev copies and test runs (another bundle id, an E2E suite,
-/// the engine harness, an `--e2e-output` or speed run) neither check nor write. Their data folders are their own, an
-/// alert must never hold an unattended run, and an agent may open one folder with builds on different engines.
-/// `--engine-data-guard` turns it on in a dev copy, to try it by hand.
+/// Only someone's own Dew (`EngineDataMarker.guardApplies`): unattended runs and copies with another bundle id (dev
+/// copies, the update gate's) neither check nor write. Their data folders are their own, an alert must never hold an
+/// unattended run, and an agent may open one folder with builds on different engines. `--engine-data-guard` turns it on
+/// in a dev copy, to try it by hand.
 @MainActor
 enum NewerEngineGuard {
   /// The launch flag that turns the guard on in a dev copy or test run.
@@ -22,9 +22,10 @@ enum NewerEngineGuard {
 
   /// Whether this launch checks and writes the marker.
   static func applies(_ options: LaunchOptions) -> Bool {
-    EngineDataMarker.guardApplies(devOrTest: options.isDevOrTestLaunch,
-                                  automated: options.e2eSuite != nil || options.engineHarness || options.e2eOutput != nil,
-                                  forced: options.passthroughSwitches[forceSwitch] != nil)
+    EngineDataMarker.guardApplies(
+      productionIdentity: LaunchOptions.isProductionIdentity,
+      automated: options.e2eSuite != nil || options.engineHarness || options.e2eOutput != nil || AppDelegate.isAutomatedRun,
+      forced: options.passthroughSwitches[forceSwitch] != nil)
   }
 
   /// Before the engine starts: returns when it may start, otherwise tells the person and quits (never returns).
@@ -55,20 +56,71 @@ enum NewerEngineGuard {
     }
   }
 
+  /// How the alert offers the newer Dew.
+  private enum Offer {
+    /// Sparkle's update window replaces this copy.
+    case update
+    /// Sparkle can't replace this copy where it is (`EngineDataMarker.canUpdateInPlace`): the disk image, in a browser.
+    case download(URL)
+    /// A local build: no feed.
+    case none
+  }
+
+  private static func offer() -> Offer {
+    guard AppUpdater.disabledReason() == nil else { return .none }
+    let app = Bundle.main.bundleURL
+    let readOnly = (try? app.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly) ?? false
+    if EngineDataMarker.canUpdateInPlace(appPath: app.path, onReadOnlyVolume: readOnly) { return .update }
+    guard let feed = AppVersion.value("SUFeedURL", in: Bundle.main.infoDictionary).flatMap(URL.init(string:)),
+          let dmg = EngineDataMarker.downloadURL(feedURL: feed) else { return .none }
+    return .download(dmg)
+  }
+
   private static func refuse() -> Never {
     NSApp.setActivationPolicy(.regular)
     AppActivation.activate(ignoringOtherApps: true)
-    let canUpdate = AppUpdater.disabledReason() == nil
+    let offer = offer()
     let alert = NSAlert()
     alert.alertStyle = .critical
     alert.messageText = "Your data was last opened by a newer version of Dew"
-    alert.informativeText = canUpdate
-      ? "This version can't open it safely. Update to the latest Dew to carry on."
-      : "This version can't open it safely. Install the latest Dew to carry on."
-    if canUpdate { alert.addButton(withTitle: "Update Dew") }
+    switch offer {
+    case .update:
+      alert.informativeText = "This version can't open it safely. Update to the latest Dew to carry on."
+      alert.addButton(withTitle: "Update Dew")
+    case .download:
+      alert.informativeText = "This version can't open it safely. Download the latest Dew to carry on."
+      alert.addButton(withTitle: "Download Dew")
+    case .none:
+      alert.informativeText = "This version can't open it safely. Install the latest Dew to carry on."
+    }
     alert.addButton(withTitle: "Quit")
     let answer = alert.runModal()
-    if canUpdate, answer == .alertFirstButtonReturn { LatestDewUpdate.run() }
+    if answer == .alertFirstButtonReturn {
+      switch offer {
+      case .update: LatestDewUpdate.run()
+      case .download(let url): openOutsideDew(url)
+      case .none: break
+      }
+    }
+    exit(0)
+  }
+
+  /// Opens `url` in the person's browser, or Safari when that's Dew (this Dew quits without starting its engine, so it
+  /// couldn't), then quits.
+  private static func openOutsideDew(_ url: URL) -> Never {
+    let workspace = NSWorkspace.shared
+    var chosen = workspace.urlForApplication(toOpen: url)
+    if let found = chosen, let id = Bundle(url: found)?.bundleIdentifier,
+       id == Bundle.main.bundleIdentifier || id == LaunchOptions.productionBundleIdentifier {
+      chosen = nil
+    }
+    guard let browser = chosen ?? workspace.urlForApplication(withBundleIdentifier: "com.apple.Safari") else { exit(0) }
+    workspace.open([url], withApplicationAt: browser, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+      if let error { NSLog("Dew: couldn't open the download: %@", String(describing: error)) }
+      DispatchQueue.main.async { exit(0) }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { exit(0) }
+    NSApp.run()
     exit(0)
   }
 }

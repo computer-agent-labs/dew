@@ -30,13 +30,37 @@ final class EngineDataMarkerTests: XCTestCase {
     XCTAssertEqual(EngineDataMarker.decide(markerData: data(#"{"chromiumMajor": 158}"#), engineMajor: 0), .start)
   }
 
-  /// Someone's own Dew checks; dev copies and test runs don't, unless asked to (`--engine-data-guard`).
+  /// Someone's own Dew checks unless the run is unattended; other bundle ids don't, unless asked to (`--engine-data-guard`).
   func testOnlyOwnDewChecksUnlessForced() {
-    XCTAssertTrue(EngineDataMarker.guardApplies(devOrTest: false, automated: false, forced: false))
-    XCTAssertFalse(EngineDataMarker.guardApplies(devOrTest: true, automated: false, forced: false))
-    XCTAssertFalse(EngineDataMarker.guardApplies(devOrTest: false, automated: true, forced: false))
-    XCTAssertFalse(EngineDataMarker.guardApplies(devOrTest: true, automated: true, forced: false))
-    XCTAssertTrue(EngineDataMarker.guardApplies(devOrTest: true, automated: false, forced: true))
+    XCTAssertTrue(EngineDataMarker.guardApplies(productionIdentity: true, automated: false, forced: false))
+    XCTAssertFalse(EngineDataMarker.guardApplies(productionIdentity: true, automated: true, forced: false))
+    XCTAssertFalse(EngineDataMarker.guardApplies(productionIdentity: false, automated: false, forced: false))
+    XCTAssertFalse(EngineDataMarker.guardApplies(productionIdentity: false, automated: true, forced: false))
+    XCTAssertTrue(EngineDataMarker.guardApplies(productionIdentity: false, automated: false, forced: true))
+  }
+
+  /// Sparkle replaces a copy in place except a translocated one or one on the disk image.
+  func testWhereSparkleCanUpdate() {
+    XCTAssertTrue(EngineDataMarker.canUpdateInPlace(appPath: "/Applications/Dew.app", onReadOnlyVolume: false))
+    XCTAssertFalse(EngineDataMarker.canUpdateInPlace(appPath: "/Volumes/Dew/Dew.app", onReadOnlyVolume: true))
+    XCTAssertFalse(EngineDataMarker.canUpdateInPlace(
+      appPath: "/private/var/folders/xy/abc/T/AppTranslocation/1234-5678/d/Dew.app", onReadOnlyVolume: true))
+    XCTAssertFalse(EngineDataMarker.canUpdateInPlace(
+      appPath: "/private/var/folders/xy/abc/T/AppTranslocation/1234-5678/d/Dew.app", onReadOnlyVolume: false))
+  }
+
+  /// The disk image is where the publisher puts it (`download/Dew.dmg`), beside the root feed: a channel's feed looks
+  /// one folder up.
+  func testDownloadIsBesideTheFeed() {
+    XCTAssertEqual(EngineDataMarker.downloadURL(feedURL: URL(string: "https://updates.example.com/appcast.xml")!),
+                   URL(string: "https://updates.example.com/download/Dew.dmg"))
+    XCTAssertEqual(EngineDataMarker.downloadURL(feedURL: URL(string: "https://example.com/dew/appcast.xml")!),
+                   URL(string: "https://example.com/dew/download/Dew.dmg"))
+    for channel in ["stable", "beta"] {
+      XCTAssertEqual(EngineDataMarker.downloadURL(feedURL: URL(string: "https://updates.example.com/\(channel)/appcast.xml")!),
+                     URL(string: "https://updates.example.com/download/Dew.dmg"), channel)
+    }
+    XCTAssertNil(EngineDataMarker.downloadURL(feedURL: URL(fileURLWithPath: "/tmp/appcast.xml")))
   }
 
   /// A higher major refuses whatever the rest of the version says; a marker from a later 156 doesn't.
