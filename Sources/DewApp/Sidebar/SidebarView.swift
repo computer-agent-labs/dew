@@ -363,7 +363,7 @@ struct SidebarBottomWorkspaceButton: View {
 
   var body: some View {
     Button {
-      app.actions.goToWorkspace(workspace)
+      app.pickWorkspace(workspace)
     } label: {
       // The row's own tile, at the row's size (it matches the workspaces' icons), centred in the
       // corner buttons' cell so the bar keeps one line.
@@ -453,7 +453,7 @@ struct WorkspaceTileButton: View {
     let drag = app.sidebar.workspaceDrag
     let isDropTarget = workspace.liveState.isTabDropTarget
     Button {
-      app.actions.goToWorkspace(workspace)
+      app.pickWorkspace(workspace)
     } label: {
       WorkspaceTileView(workspace: workspace,
                         isSelected: workspace === app.currentWorkspace,

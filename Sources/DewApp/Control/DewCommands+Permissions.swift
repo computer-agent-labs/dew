@@ -66,7 +66,8 @@ extension DewCommands {
     // lost its task-locals) isn't let through on that account.
     guard let caller = Self.caller else { throw Failure("Dew doesn't know who is asking, so it can't let this \(kind == .tools ? "use tools from" : "read or control") \(site)") }
     let notice = Self.notice ?? { _ in }
-    switch await permissions.access(for: caller, site: site, kind: kind, notice: { notice($0) }) {
+    // Waiting for the person's answer: their clicks meanwhile are theirs (`AgentInput.outside`).
+    switch await AgentInput.outside({ await permissions.access(for: caller, site: site, kind: kind, notice: { notice($0) }) }) {
     case .allowed: return
     case .denied:
       throw Failure("""
