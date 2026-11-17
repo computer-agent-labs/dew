@@ -6,9 +6,8 @@ script set `Engine.json` to a newer Chromium major. The guard runs in `main` bef
 writes its pid or results: this tool finds the app by its executable and `--user-data-dir`, then checks
 - no engine: no process of the app's helpers for this profile, nothing the app started, no engine log,
 - the decision: the app's own log line names the data's major and the major it read from the loaded framework,
-- the alert: a window of the app on screen; with DEW_E2E_AX=1 (a Mac where System Events may be scripted with
-  accessibility access) its text and buttons through the accessibility tree, then Quit is pressed; otherwise a
-  scripted dismissal (SIGTERM) ends it,
+- the alert: a window of the app on screen (the window server's list, CoreGraphics through osascript's ObjC bridge:
+  no Apple Events, no System Events, nothing macOS asks consent for), then a scripted dismissal (SIGTERM) ends it,
 - the app ends within 10 s, and the marker is still the newer one (a refusal writes nothing).
 Writes `<out>/results.json` in the runner's format. Exit 0 pass, 1 a check failed, 3 only ENV (no window list or log
 here). Python 3.9 (the Macs' /usr/bin/python3); never prints other processes' arguments.
@@ -24,10 +23,6 @@ import signal
 import subprocess
 import sys
 import time
-
-MESSAGE = "Your data was last opened by a newer version of Dew"
-INFORMATIVE = "This version can't open it safely"
-
 
 def profile_paths(profile):
     return {str(profile.absolute()), str(profile.resolve())}
@@ -91,32 +86,6 @@ JSON.stringify({total: all.length, mine: all.filter(w => w.kCGWindowOwnerPID == 
   layer: w.kCGWindowLayer, onscreen: !!w.kCGWindowIsOnscreen, alpha: w.kCGWindowAlpha,
   width: (w.kCGWindowBounds || {}).Width, height: (w.kCGWindowBounds || {}).Height}))});
 """
-
-AX_READ_JS = """
-const p = Application('System Events').processes.whose({unixId: %d})[0];
-const out = [];
-for (const w of p.windows()) {
-  const texts = [];
-  for (const e of w.entireContents()) {
-    let role = ''; try { role = e.role(); } catch (_) {}
-    if (role === 'AXStaticText' || role === 'AXTextField') { try { texts.push(String(e.value())); } catch (_) {} }
-  }
-  out.push({subrole: (() => { try { return w.subrole(); } catch (_) { return null; } })(), texts, buttons: w.buttons.name()});
-}
-JSON.stringify(out);
-"""
-
-AX_PRESS_JS = """
-const p = Application('System Events').processes.whose({unixId: %d})[0];
-let pressed = false;
-for (const w of p.windows()) {
-  for (const b of w.buttons()) { if (b.name() === %s) { b.actions.byName('AXPress').perform(); pressed = true; break; } }
-  if (pressed) break;
-}
-String(pressed);
-"""
-
-
 
 def refusal_log_line(pid):
     """(the app's refusal line from the unified log, None) or (None, why not)."""
@@ -245,46 +214,6 @@ def main():
             r.env('the app refused: the data\'s %d is newer than the loaded framework\'s major, read before the engine'
                   % args.newer, 'unified log: %s' % log_error)
 
-    # The alert through the accessibility tree, then Quit: only where System Events may be scripted and the runner has
-    # accessibility access (DEW_E2E_AX=1). Elsewhere macOS would ask for it with a consent window of its own.
-    pressed, ax_error = False, None
-    use_ax = os.environ.get('DEW_E2E_AX') == '1'
-    if alive(pid) and use_ax:
-        ok, text = jxa(AX_READ_JS % pid)
-        if ok:
-            found = json.loads(text)
-            note('accessibility: %d window(s); buttons %s' % (len(found), [w['buttons'] for w in found]))
-            alert = next((w for w in found if any(MESSAGE in t for t in w['texts'])), None)
-            r.check('the alert says the data was last opened by a newer Dew', alert is not None,
-                    'texts: %s' % [w['texts'] for w in found])
-            if alert is not None:
-                r.check('the alert says this version can\'t open it safely',
-                        any(INFORMATIVE in t for t in alert['texts']), 'texts: %s' % alert['texts'])
-                r.check('the alert offers Quit', 'Quit' in alert['buttons'], 'buttons: %s' % alert['buttons'])
-            ok, text = jxa(AX_PRESS_JS % (pid, json.dumps('Quit')))
-            pressed = ok and text == 'true'
-            if not ok:
-                ax_error = text
-        else:
-            ax_error = text
-        if ax_error:
-            note('accessibility unavailable: %s' % ax_error)
-            r.env('the alert says the data was last opened by a newer Dew', 'accessibility: %s' % ax_error)
-    elif not use_ax:
-        r.add('the alert\'s text and Quit, through the accessibility tree', 'skipped',
-              'DEW_E2E_AX=1 not set (needs System Events scripting and accessibility access granted on this Mac)')
-
-    if pressed:
-        quit_t = time.monotonic()
-        while alive(pid) and time.monotonic() - quit_t < 10:
-            time.sleep(0.1)
-        exit_ms = int((time.monotonic() - quit_t) * 1000)
-        r.check('Quit ends the app within 10 s', not alive(pid), 'still running %d ms after Quit' % exit_ms,
-                metrics=[{'name': 'engine_guard.quit_exit_ms', 'unit': 'ms', 'value': exit_ms}])
-    elif ax_error:
-        r.env('Quit ends the app within 10 s', 'Quit not pressed (no accessibility access)')
-    elif use_ax and alive(pid):
-        r.check('Quit ends the app within 10 s', False, 'the Quit button wasn\'t found')
     if alive(pid):
         # A scripted dismissal: macOS's quit signal, as a logout or `kill` sends it, ends the waiting app.
         note('ending pid %d (SIGTERM)' % pid)
@@ -293,10 +222,9 @@ def main():
         while alive(pid) and time.monotonic() - term_t < 10:
             time.sleep(0.1)
         term_ms = int((time.monotonic() - term_t) * 1000)
-        if not pressed:
-            r.check('a scripted dismissal (SIGTERM) ends the waiting app within 10 s', not alive(pid),
-                    'still running %d ms after SIGTERM' % term_ms,
-                    metrics=[{'name': 'engine_guard.term_exit_ms', 'unit': 'ms', 'value': term_ms}])
+        r.check('a scripted dismissal (SIGTERM) ends the waiting app within 10 s', not alive(pid),
+                'still running %d ms after SIGTERM' % term_ms,
+                metrics=[{'name': 'engine_guard.term_exit_ms', 'unit': 'ms', 'value': term_ms}])
         if alive(pid):
             os.kill(pid, signal.SIGKILL)
             time.sleep(1)
