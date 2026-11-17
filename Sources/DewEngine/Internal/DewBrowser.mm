@@ -1232,6 +1232,9 @@ std::string TopLevelSessionID(const char* message, size_t size) {
   BOOL _discarded;
   BOOL _chromeMadeFirstPage;  // a tab Chrome made, before its first page is decided (`isChromeMadeFirstPage`)
   BOOL _openedForChromeNewTabPage;  // a tab Chrome made on a New Tab page, about:blank since and going nowhere else
+  // Freed because its renderer was evicted for memory (CEF 158's TS_EVICTED_FOR_MEMORY) while hidden: shown again, it
+  // reloads its entry (the contents' renderer is gone, so a load-if-needed alone wouldn't).
+  BOOL _evictedForMemory;
   int _popupsInPageHold;  // patch 0011's hold while popups are drawn in the page, 0 when none
   // Freed in place and no document committed since (its reload commits at the next main-frame load start, or fails):
   // what's on screen is the empty document content left there, so nothing is measured or taken from it.
@@ -3546,6 +3549,7 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     // ended), then it's loading.
     [self clearError];  // an error the page had before it was freed isn't this load's
     _discarded = NO;
+    _evictedForMemory = NO;
     f |= DewStateFieldDiscard;
   }
   if (_isLoading != loading) {
@@ -3797,8 +3801,26 @@ static const void* kFirstResponderContext = &kFirstResponderContext;
     Log("browser %ld: renderer gone while freed in place (status %d): not a crash", (long)_handleIdentifier, status);
     return;
   }
-  static NSString* const names[] = {@"abnormal", @"killed", @"crashed", @"oom", @"launch-failed", @"integrity-failure"};
-  NSString* reason = (status >= 0 && status < 6) ? names[status] : [NSString stringWithFormat:@"status-%d", status];
+  // 6 is CEF 158's TS_EVICTED_FOR_MEMORY (named by number so CEF 156's headers, which lack it, still build).
+  static const int kEvictedForMemory = 6;
+  if (status == kEvictedForMemory && !_active && !_isCrashed) {
+    // Ended for memory while hidden: freed, as Chrome discards such a tab instead of showing a sad tab; it loads again
+    // when shown.
+    Log("browser %ld: renderer evicted for memory while hidden: freed, reloads when shown", (long)_handleIdentifier);
+    _pingID = 0;
+    _inputSincePing = NO;
+    ++_pingDeadline;
+    _awaitingHangAnswer = _toldUnresponsive = NO;
+    _mainRendererPID = 0;
+    _mainRendererFrame.clear();
+    _cefHangCallback = nullptr;
+    _evictedForMemory = YES;
+    [self markDiscarded];
+    return;
+  }
+  static NSString* const names[] = {@"abnormal",      @"killed",           @"crashed",           @"oom",
+                                    @"launch-failed", @"integrity-failure", @"evicted-for-memory"};
+  NSString* reason = (status >= 0 && status < 7) ? names[status] : [NSString stringWithFormat:@"status-%d", status];
   const int rendererPID = [self currentMainRendererPID];
   // Its renderer is one Dew ended; or, not knowing its pid, killed moments after Dew ended one (a page sharing it
   // whose answer hadn't come yet).
@@ -3976,6 +3998,12 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
 
 - (void)reloadIfDiscarded {
   const dew::PageDiscardExports& e = dew::PageDiscard();
+  if (_discarded && _evictedForMemory && _cefBrowser && !_closed) {
+    _evictedForMemory = NO;
+    [self clearError];  // an error the page had before it was freed isn't this load's
+    _cefBrowser->Reload();
+    return;
+  }
   if (_discarded && _cefBrowser && !_closed && e.loadIfNecessary) {
     [self clearError];  // an error the page had before it was freed isn't this load's
     e.loadIfNecessary(_cefBrowser->GetIdentifier());
@@ -3984,6 +4012,7 @@ void PageContentDone(void* context, const char* data, size_t size, double ms, co
 
 // A navigation or a load started: the page has (or is getting) a document again.
 - (void)endDiscard {
+  _evictedForMemory = NO;
   if (_discarded) {
     _discarded = NO;
     [self notify:DewStateFieldDiscard];
