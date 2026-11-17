@@ -1015,6 +1015,10 @@ extension TwinWorkspaceOverview {
     // and making every card's header, list and drop look as the sheet opened was most of its first frame's work.
     private var built = false
     private var listBuilt = false
+    /// The placeholder (an incognito card's, an empty one's) and the drop look (the outline and "Drop pages here"): made the
+    /// first time they show.
+    private var placeholderBuilt = false
+    private var dropLookBuilt = false
     private lazy var clip = Surface()
     private lazy var lift = TwinStillLayer()
     private lazy var emboss = TwinEmboss()
@@ -1121,14 +1125,28 @@ extension TwinWorkspaceOverview {
       clip.addSubview(header)
       // A click on the card's room (under and between the rows, the placeholder, the edges): its workspace.
       clip.onClick = { [weak state, weak workspace] in if let workspace { state?.open(workspace) } }
-      placeholder.isHidden = true
-      clip.addSubview(placeholder)
-      // Over the pages: the edge or the drop outline, and "Drop pages here".
+      // Over the pages: the edge or the drop outline, and "Drop pages here" (`buildDropLook`).
       overlay.wantsLayer = true
       stroke.fillColor = nil
       stroke.lineWidth = 0.5
       stroke.actions = ["path": NSNull(), "strokeColor": NSNull(), "bounds": NSNull(), "position": NSNull()]
       overlay.layer?.addSublayer(stroke)
+      clip.addSubview(overlay)
+    }
+
+    /// Its placeholder, under the edge: made as the card first has one to show.
+    private func buildPlaceholder() {
+      guard !placeholderBuilt else { return }
+      buildBody()
+      placeholderBuilt = true
+      placeholder.isHidden = true
+      clip.addSubview(placeholder, positioned: .below, relativeTo: overlay)
+    }
+
+    /// The drop outline and "Drop pages here", clear: made as a page dragged first may go to the card (each then eases in).
+    private func buildDropLook() {
+      guard !dropLookBuilt else { return }
+      dropLookBuilt = true
       dropOutline.layer.opacity = 0
       overlay.layer?.addSublayer(dropOutline.layer)
       footer.wantsLayer = true
@@ -1142,7 +1160,6 @@ extension TwinWorkspaceOverview {
       footerLabel.isSelectable = false
       footer.addSubview(footerLabel)
       overlay.addSubview(footer)
-      clip.addSubview(overlay)
     }
 
     /// Its page list (a scroll view), under the placeholder and the edge: made as the card first draws its pages.
@@ -1161,7 +1178,7 @@ extension TwinWorkspaceOverview {
       list.onScroll = { [weak self] in self?.materialize() }
       listContent.onClick = { [weak state, weak workspace] in if let workspace { state?.open(workspace) } }
       list.isHidden = true
-      clip.addSubview(list, positioned: .below, relativeTo: placeholder)
+      clip.addSubview(list, positioned: .below, relativeTo: placeholderBuilt ? placeholder : overlay)
     }
 
     private func applyRaise() {
@@ -1283,6 +1300,7 @@ extension TwinWorkspaceOverview {
       buildBody()
       header.show(model, elsewhere: read.elsewhere, profile: read.profile)
       rows = model.hidesPages ? [] : model.rows
+      if model.hidesPages || model.rows.isEmpty { buildPlaceholder() }
       if model.hidesPages {
         placeholder.show(title: "\(model.pageCount) incognito \("page".pluralize(count: model.pageCount))", text: "Open this workspace to see its pages",
                          symbol: .incognito)
@@ -1308,14 +1326,16 @@ extension TwinWorkspaceOverview {
       }
       clip.isHidden = look == .frame
       guard let model, look != .frame else {
-        placeholder.isHidden = true
+        if placeholderBuilt { placeholder.isHidden = true }
         if listBuilt { list.isHidden = true }
         needsLayout = true
         return
       }
       let draws = drawsRows
-      placeholder.isHidden = !draws || !(model.hidesPages || model.rows.isEmpty)
-      let showsList = draws && placeholder.isHidden
+      let showsPlaceholder = draws && (model.hidesPages || model.rows.isEmpty)
+      if showsPlaceholder { buildPlaceholder() }
+      if placeholderBuilt { placeholder.isHidden = !showsPlaceholder }
+      let showsList = draws && !showsPlaceholder
       if showsList { buildList() }
       if listBuilt { list.isHidden = !showsList }
       // `.onChange(of: drawsRows, initial: true)`: its pages (or its placeholder) are drawn this showing.
@@ -1343,13 +1363,8 @@ extension TwinWorkspaceOverview {
       let motion: Animation? = verdictMotion || raiseMotion ? .easeOut(duration: 0.15) : nil
       verdictMotion = false
       raiseMotion = false
-      guard built else {
-        // Its frame alone, never more yet: nothing drawn, only its opacity kept as a drawn card's.
-        let opacity: CGFloat = fanned ? 0 : refuses ? 0.45 : 1
-        if let l = layer { TwinLayerMotion.set(l, "opacity", to: opacity, animation: fanned ? nil : motion) }
-        alphaValue = opacity
-        return
-      }
+      // Its frame alone, never more yet: nothing drawn, only its opacity kept as a drawn card's.
+      guard built else { return finishLayout(refuses: refuses, motion: motion) }
       // The fill: whole for the raised card (a shade up in the dark), the others a step back.
       clip.frame = bounds
       clip.layer?.cornerRadius = radius
@@ -1381,7 +1396,7 @@ extension TwinWorkspaceOverview {
         list.frame = rest
         list.tile()
       }
-      placeholder.frame = rest
+      if placeholderBuilt { placeholder.frame = rest }
       layoutRows()
       // The edge (not on the raised card), or where a dragged page may go; "Drop pages here" at the bottom.
       overlay.frame = clip.bounds
@@ -1389,6 +1404,8 @@ extension TwinWorkspaceOverview {
       stroke.path = TwinShapes.continuous(overlay.bounds.insetBy(dx: 0.25, dy: 0.25), radius: max(0, radius - 0.25))
       stroke.strokeColor = NSColor.secondaryLabelColor.opacity(0.14).cgColor(in: appearance)
       TwinLayerMotion.set(stroke, "opacity", to: !allowed && !raised ? 1 : 0, animation: motion)
+      if allowed { buildDropLook() }
+      guard dropLookBuilt else { return finishLayout(refuses: refuses, motion: motion) }
       dropOutline.update(overlay.bounds, in: overlay.bounds, color: colors.accent, lit: isTarget, cornerRadius: radius, appearance: appearance)
       TwinLayerMotion.set(dropOutline.layer, "opacity", to: allowed ? 1 : 0, animation: motion)
       footer.frame = CGRect(x: 10, y: bounds.height - 10 - 36, width: max(0, bounds.width - 20), height: 36)
@@ -1404,7 +1421,12 @@ extension TwinWorkspaceOverview {
       footerLabel.frame = CGRect(x: (footer.bounds.width - fs.width) / 2, y: (36 - fs.height) / 2, width: fs.width, height: fs.height)
       if let l = footer.layer { TwinLayerMotion.set(l, "opacity", to: allowed ? 1 : 0, animation: motion) }
       footer.alphaValue = allowed ? 1 : 0
-      // Under the opening fan's shape it's clear (still there for the click, key or scroll that ends the fan).
+      finishLayout(refuses: refuses, motion: motion)
+    }
+
+    /// Under the opening fan's shape it's clear (still there for the click, key or scroll that ends the fan); a card that
+    /// can't take the page dragged steps back.
+    private func finishLayout(refuses: Bool, motion: Animation?) {
       let opacity: CGFloat = fanned ? 0 : refuses ? 0.45 : 1
       if let l = layer { TwinLayerMotion.set(l, "opacity", to: opacity, animation: fanned ? nil : motion) }
       alphaValue = opacity
