@@ -150,8 +150,12 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
   /// command and condition exists, every note fits and has no link. Dew checks a guide before it plays (the bundled ones
   /// in a unit test, so a rename breaks the build, not a guide).
   /// `writtenByDewAgent`: a guide Dew Agent wrote, whose `open`s must only show something (`showingCommands`).
+  /// `commandTitle` and `workspaceName` name the row a step points at in Settings › Shortcuts or All workspaces, given
+  /// the command's or workspace's id (`UIAnchors.names`).
   @MainActor
-  public func problems(commands: Set<String>, settings: Set<String> = Set(DewSettings.all.map(\.key)), writtenByDewAgent: Bool = false) -> [String] {
+  public func problems(commands: Set<String>, settings: Set<String> = Set(DewSettings.all.map(\.key)), writtenByDewAgent: Bool = false,
+                       commandTitle: (String) -> String? = { _ in nil },
+                       workspaceName: (String) -> String? = { _ in nil }) -> [String] {
     var problems: [String] = []
     if steps.isEmpty { problems.append("\(id) has no steps") }
     if writtenByDewAgent {
@@ -159,10 +163,12 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
       if title.count > 60 { problems.append("\(id)'s title is \(title.count) characters (60 at most)") }
       // The card shows the title on every step: one that's a step's control's name reads as pointing at that control
       // while a later step's box is on another. Any control a step points at, and its name with a
-      // word like "the" or "button" more or less ("The Lazy Search field").
+      // word like "the" or "button" more or less ("The Lazy Search field"), or another name it goes by: "Lock" for a
+      // page's lock, a command's title for its row in Settings › Shortcuts.
       for (i, step) in steps.enumerated() {
         let anchor = Self.anchor(step.point, front: "00000000-0000-0000-0000-000000000000") ?? step.point
-        guard let name = UIAnchors.name(anchor), Self.namesControl(title, name) else { continue }
+        let names = UIAnchors.names(anchor, commandTitle: commandTitle, workspaceName: workspaceName)
+        guard let name = names.first(where: { Self.namesControl(title, $0) }) else { continue }
         problems.append("\(id)'s title is the name of the control step \(i + 1) points at (\(name)): the card shows the title on every step, so name what the guide shows them")
       }
       for (what, text) in [("title", title), ("done", done)].compactMap({ pair in pair.1.map { (pair.0, $0) } }) {
