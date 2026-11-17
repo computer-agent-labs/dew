@@ -92,9 +92,9 @@ final class WorkspaceRowController {
   @ObservationIgnored weak var sidebarAnchor: NSView?
   @ObservationIgnored private var deferredTitle: (CGRect, CGRect, CGRect, CGRect)?
 
-  /// One line of tiles: a page row's pill (the row is sized and spaced as a page row). More rows
-  /// make it taller (`rowFrame`).
-  static let rowHeight: CGFloat = WorkspaceGridPlan.slotHeight
+  /// One line of tiles, 12 pt above and below them as at their sides. More rows make it taller
+  /// (`rowFrame`).
+  static let rowHeight: CGFloat = WorkspaceGridPlan.lineHeight
   /// E2E posts its own events (the hardware's modifier state knows nothing of them).
   static let postedInput = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--e2e") }
   static let gap: CGFloat = 4
@@ -364,7 +364,7 @@ final class WorkspaceRowController {
     startPendingOpen()
   }
 
-  /// Under the title's pill, as tall as its tiles' rows (`WorkspaceGridPlan`: one line is a page row's pill).
+  /// Under the title's pill, as tall as its tiles' rows (`WorkspaceGridPlan`).
   private func refreshRowFrame() {
     let title = titleFrame
     let height = WorkspaceRowSlots.plan(app, width: title.width).height
@@ -640,13 +640,8 @@ final class WorkspaceRowController {
   /// The icon was pressed from the keyboard (Full Keyboard Access, VoiceOver): ← → Return work on the row.
   @ObservationIgnored private var keyboardMode = false
 
-  /// The ring's order, as the tiles read: the workspaces, then the block (the special ones).
-  private var keyboardOrder: [UUID] {
-    WorkspaceRowSlots.plan(app, width: rowFrame.width).order.compactMap { item in
-      guard case .workspace(let id) = item else { return nil }
-      return id
-    }
-  }
+  /// The ring's order, as the tiles read.
+  private var keyboardOrder: [UUID] { WorkspaceRowSlots.plan(app, width: rowFrame.width).order }
 
   private func moveKeyboardFocus(_ step: Int) {
     let order = keyboardOrder
@@ -678,7 +673,7 @@ final class WorkspaceRowController {
 
   /// A workspace picked in the row. With ⌘ held the row stays out, for ⌘2, ⌘3… or another click.
   func picked(_ workspace: Workspace) {
-    app.actions.goToWorkspace(workspace)
+    app.pickWorkspace(workspace)
     state.dismiss(keepCommand: true)
     endFeedback()
     keyboardFocus = nil
@@ -902,7 +897,7 @@ final class WorkspaceRowController {
   /// The fluid swipe: AppKit tracks the rest of the gesture (`trackSwipeEvent`), with its resistance past the ends and its
   /// own spring when the fingers lift; the column follows its amount. Only a finished swipe switches, once.
   private func trackSwipe(from event: NSEvent) {
-    let list = app.library.visibleWorkspacesInThisWindow
+    let list = app.library.steppableWorkspacesInThisWindow
     guard let current = app.currentWorkspace, let index = list.firstIndex(of: current) else { return }
     let previous = index > 0 ? list[index - 1] : nil
     let next = index + 1 < list.count ? list[index + 1] : nil
@@ -976,7 +971,7 @@ final class WorkspaceRowController {
 
   /// Test the exact callback path without pretending posted Quartz scrolls are a real trackpad stream.
   func debugBeginSwipe() -> UUID? {
-    let list = app.library.visibleWorkspacesInThisWindow
+    let list = app.library.steppableWorkspacesInThisWindow
     if swipe.isActive { supersedeSwipe() }
     guard let current = app.currentWorkspace, let index = list.firstIndex(of: current) else { return nil }
     cancelDwells()
@@ -1153,7 +1148,7 @@ final class WorkspaceRowController {
   }
 
   private func swipeSwitch(_ step: Int) {
-    let list = app.library.visibleWorkspacesInThisWindow
+    let list = app.library.steppableWorkspacesInThisWindow
     guard let current = app.currentWorkspace, let index = list.firstIndex(of: current) else { return }
     // No wrapping round: the row has two ends.
     let target = index + step

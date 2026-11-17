@@ -3,8 +3,8 @@ import Foundation
 /// Chromium's own pages that Dew shows as its own: `dew://extensions` is Chromium's
 /// `chrome://extensions` (its subpages and `?id=…` too). The app stores, shows and syncs the `dew://` address; the
 /// engine loads and reports the `chrome://` one (`CEFBrowserHandle` maps both ways). Only extension management is
-/// Dew's: other `chrome://` pages (settings, flags, version, gpu…) keep their own address, and an unknown `dew://`
-/// page is still never loaded (`TabRuntime`).
+/// Dew's: other `chrome://` pages (settings, flags, version, gpu…) keep their own address and fail with Dew's card
+/// (`DewBlockedPages.h`), and an unknown `dew://` page is still never loaded (`TabRuntime`).
 public enum EnginePages {
   /// The `chrome://` hosts Dew shows under `dew://`.
   public nonisolated static let hosts: Set<String> = ["extensions"]
