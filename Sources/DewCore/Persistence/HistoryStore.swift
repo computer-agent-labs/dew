@@ -201,6 +201,26 @@ public actor HistoryStore {
     return removed
   }
 
+  /// Of these sites (exact hosts, as `SuggestionSignal.host(of:)` gives them), the ones no page with a visit in history is
+  /// at anymore: what suggestions saw of them goes (`Suggestions.pagesLeftHistory`). A tagged page with no visit left
+  /// doesn't count, as Clear history keeps it and still clears suggestions.
+  public func sitesWithoutHistory(_ sites: Set<String>) async throws -> Set<String> {
+    try await database.writer.read { db in
+      try sites.filter { site in
+        // A rough cut by text, then each address's own host decides (docs.google.com isn't google.com).
+        let escaped = site.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%")
+          .replacingOccurrences(of: "_", with: "\\_")
+        let urls = try String.fetchCursor(db, sql: """
+          SELECT url FROM historyItem WHERE url LIKE ? ESCAPE '\\' AND id IN (SELECT itemId FROM historyVisit)
+          """, arguments: ["%\(escaped)%"])
+        while let url = try urls.next() {
+          if SuggestionSignal.host(of: URL(string: url)) == site { return false }
+        }
+        return true
+      }
+    }
+  }
+
   /// Undo of `remove(urls:)`: puts the items and visits back with their ids. A page visited again meanwhile has a new
   /// item: its old visits join that one.
   public func restore(_ removed: Removed) async throws {

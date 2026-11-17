@@ -1102,7 +1102,8 @@ final class TabListController: NSObject, NSTableViewDataSource, NSTableViewDeleg
     case .tab, .createPage, .folder, .folderDropArea: return Metrics.tabRowPitch
     case .divider: return FolderMetrics.dividerRowHeight
     case .emptyDropArea(let section):
-      let natural = EmptyTabsDropAreaView.height(for: section, width: table.bounds.width)
+      let natural = EmptyTabsDropAreaView.height(for: section, width: table.bounds.width,
+                                                  quick: workspace?.isQuick == true && workspace?.tabs.isEmpty == true)
       return section == .side ? max(natural, sideDropAreaHeight ?? 0) : natural
     }
   }
@@ -2215,12 +2216,17 @@ struct EmptyAreaCell: View {
   let section: TabListSection
   @Environment(AppState.self) private var app
   var body: some View {
-    EmptyTabsDropAreaView(section: section, isTargeted: app.sidebar.tabDrag?.hoveredTarget == .emptyArea(section))
+    EmptyTabsDropAreaView(section: section, isTargeted: app.sidebar.tabDrag?.hoveredTarget == .emptyArea(section),
+                          quick: app.sidebar.tabDrag == nil && app.currentWorkspace?.isQuick == true && app.currentWorkspace?.tabs.isEmpty == true)
   }
 }
 
 enum EmptyAreaCopy {
-  static func text(for section: TabListSection) -> String {
+  /// Empty Quick's line.
+  static let quick = "Pages that don't have a home yet. Press Q, or drop one here."
+
+  static func text(for section: TabListSection, quick: Bool = false) -> String {
+    if quick && section == .main { return Self.quick }
     switch section {
     case .main: return "Drop a page here to show it in the main area"
     case .side: return "Drop a page here to open it as a side page"
