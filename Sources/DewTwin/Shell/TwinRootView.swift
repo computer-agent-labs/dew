@@ -808,15 +808,17 @@ final class TwinRootView: NSView {
     }
   }
 
-  /// A focus-mode toggle's first hold: its motion's own end. Today's is slowSmooth's end in SwiftUI (0.6 s,
-  /// `MainWindow.focusMotionHold`); the twin's slowSmooth is a `CASpringAnimation` that runs for its own settling time
-  /// (`Animation.caAnimation`), so the hold is the later of the two: never shorter than today's. The twin's root lays out
-  /// once per change (Core Animation draws the frames), so it's this end, not the layouts, that ends the motion here,
-  /// counted from the commit that starts the motion (`focusHoldTurn`), not from the change. `DEW_FOCUS_SETTLE_OLD=1`: today's
-  /// old 1.4 s guess, exactly, from the change.
+  /// A focus-mode toggle's hold, today's rule: at least 0.6 s (`MainWindow.focusMotionHold`), and until
+  /// `focusMotionTail` (0.1 s) after the motion's last frame. Today's root lays out on every frame of its SwiftUI spring,
+  /// and each layout keeps the shell moving 0.1 s more (`MainWindow.noteShellLayout`), so its hold ends 0.1 s after the
+  /// spring's last frame (~640 ms + 0.1 on a test Mac). The twin's root lays out once per change and Core Animation draws
+  /// the frames (a `CASpringAnimation` for its settling time, `Animation.caAnimation`), so no layout marks the last frame:
+  /// the spring's end does, and the same tail follows it (without it the twin stopped at the last frame, ~0.1 s
+  /// before today's rule would). Counted from the commit that starts the motion (`focusHoldTurn`), not from the change.
+  /// `DEW_FOCUS_SETTLE_OLD=1`: today's old 1.4 s guess, exactly, from the change.
   static func focusMotionHold(_ motion: Animation?) -> TimeInterval {
     guard !MainWindow.focusSettlesOld, let motion else { return MainWindow.focusMotionHold }
-    return max(MainWindow.focusMotionHold, motion.duration)
+    return max(MainWindow.focusMotionHold, motion.duration + MainWindow.focusMotionTail)
   }
 
   /// RootView's transaction for the shell: a changed value's implicit animation takes over the change's own (`fastSnap`
