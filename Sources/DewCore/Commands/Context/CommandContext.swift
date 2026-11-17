@@ -133,6 +133,9 @@ public protocol CommandContext: AnyObject {
   /// Q: Quick (the one inbox) with a New Page that remembers where Q was pressed (`BrowserActions.openQuick`); the
   /// caller opens the command bar. The New Page's id.
   @discardableResult func openQuick() -> UUID?
+  /// The window shows Quick and it's empty: Quick closes back where the window came from, as with its last page
+  /// (`BrowserActions.leaveEmptiedQuick`).
+  func leaveEmptyQuick()
   /// New incognito workspace (private, closing when emptied) with a random name/icon no workspace has, switched to.
   @discardableResult func createPrivateWorkspace() -> UUID?
   func startEditingWorkspace(_ workspaceID: UUID, attribute: WorkspaceEditAttribute)

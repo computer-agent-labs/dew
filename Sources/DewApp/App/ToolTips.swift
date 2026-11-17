@@ -81,10 +81,15 @@ enum ToolTipGate {
     if let before = last[id], before != inputs {
       // A folder's peek closing covers nothing new: the tooltip of the control the pointer went to meanwhile stays,
       // and shows now if its wait ended under the peek.
-      var peekClosed = before
+      var peekClosed = before, peekOpened = before
       peekClosed.peek = false
+      peekOpened.peek = true
       if before.peek, peekClosed == inputs {
         DewToolTipCenter.shared.retryGated()
+      } else if !before.peek, peekOpened == inputs {
+        // A folder's peek opening: the shown tooltips go, a waiting one waits on for the peek to close. This runs a
+        // turn after the peek opened, and the pointer may have gone onto a control meanwhile.
+        DewToolTipCenter.shared.dismissShown()
       } else {
         DewToolTipCenter.shared.dismissAll()
       }
