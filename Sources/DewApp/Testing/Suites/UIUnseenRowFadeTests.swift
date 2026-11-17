@@ -1,12 +1,12 @@
 import AppKit
 import DewCore
 
-/// A freed page's row greys its icon over half a second (`TabRowIcon`), about 60 frames of SwiftUI work, and only while
-/// a Dew window is on screen (`UnseenRowFade`): pages freed while Dew is hidden take their new look at once. The
-/// suspension pass decides the same pages either way. Counts and times only.
+/// A freed page's row greys its icon over half a second (`TabRowIcon`), about 60 frames of SwiftUI work, only while Dew
+/// is in front or a Dew window is on screen (`UnseenRowFade`): pages freed while Dew is hidden take their new look at
+/// once. The suspension pass decides the same pages either way. Counts and times only.
 extension UISuites {
   func addUnseenRowFadeTests(_ s: E2ESuite) {
-    s.test("sidebar: pages freed while no Dew window is on screen grey their icons at once, without the half-second fade's frames; on screen the fade plays as before; the suspension pass frees the same pages (DEW_UNSEEN_ROW_FADE_OLD=1 arm too)",
+    s.test("sidebar: pages freed while Dew is unseen and not in front grey their icons at once, without the half-second fade's frames; on screen the fade plays as before; the suspension pass frees the same pages (DEW_UNSEEN_ROW_FADE_OLD=1 arm too)",
            timeout: 300, requires: [.shellDriver, .foreground, .fixtures, .realEngine]) { ctx in
       try await UnseenRowFadeE2E.run(ctx)
     }
@@ -65,6 +65,11 @@ enum UnseenRowFadeE2E {
     let (d, w) = try await ctx.shell()
     let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     let runtime = app.runtime
+    // One window: the row counts are this window's list, this workspace's rows in view.
+    let windows = try ctx.unwrap(app.services.windows, "windows")
+    for other in windows.open where other !== app { other.window?.close() }
+    await ctx.sleep(0.5)
+    try ctx.require(windows.open.count == 1, "one Dew window")
     try ctx.require(runtime.keepsHistoryWhenFreeing, "the engine frees pages in place")
     try ctx.require(app.preferences.onlyColorLoadedTabIcons, "only loaded pages' icons in colour (the default)")
     try ctx.require(app.preferences.enableAnimations, "animations on (the default)")

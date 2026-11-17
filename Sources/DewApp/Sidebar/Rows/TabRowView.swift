@@ -719,7 +719,8 @@ enum UnseenRowFade {
   /// Whether a row's fade plays now. It's left out only when Dew isn't the active app and no part of its windows is on
   /// screen (`NSApplication.occlusionState`: Dew hidden, every window minimised or covered, the display asleep).
   /// Active counts as seen: the occlusion answer comes a little after a ⌘-Tab, an unhide or an un-minimise, and the
-  /// fade must not be lost then. E2E background mode (windows on another desktop, only `NSWindow`'s occlusion faked)
+  /// fade must not be lost then (so Dew left in front while the display sleeps still plays it: no saving, no change).
+  /// E2E background mode (windows on another desktop, only `NSWindow`'s occlusion faked)
   /// plays it too, so its numbers stay those of a Dew on screen. Read in a body, not observed: no update of its own.
   static var plays: Bool {
     old || E2EBackground.enabled || NSApplication.shared.isActive || NSApplication.shared.occlusionState.contains(.visible)
