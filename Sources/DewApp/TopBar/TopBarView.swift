@@ -79,7 +79,7 @@ struct TopBarView: View {
           .padding(.trailing, sideWidth == nil ? Self.buttonsSpacing : Self.cardInset)
           .padding(.top, rowTop)
           .padding(.bottom, Metrics.topBarHeight - rowTop - Metrics.topBarRowHeight)
-          .background(chrome)
+          .background(chrome("topbar.dragStrip"))
           // A main card narrower than the row (a small window with a wide sidebar and split screen) cuts the row off rather
           // than pushing the whole bar past the window's edges, stoplights and right-hand buttons with it.
           .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -115,7 +115,7 @@ struct TopBarView: View {
         .padding(.top, rowTop)
         .padding(.bottom, Metrics.topBarHeight - rowTop - Metrics.topBarRowHeight)
         .frame(width: sideWidth)
-        .background(chrome)
+        .background(chrome("topbar.dragStrip.right"))
         .opacity(peek ? 0 : 1)
         .allowsHitTesting(!peek)
         .transition(TopBarWipe.transition(fullScreen: app.isFullScreen, edgeToEdge: geometry.input.edgeToEdge))
@@ -161,12 +161,13 @@ struct TopBarView: View {
     return max(0, geometry.input.windowSize.width - geometry.mainCard.maxX)
   }
 
-  private var chrome: some View {
+  /// The URL row's (`topbar.dragStrip`) and the right-hand buttons' (`topbar.dragStrip.right`) window chrome.
+  private func chrome(_ identifier: String) -> some View {
     TopBarWindowChrome(onHover: { _ in }, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar,
                        setAlwaysShowTopBar: { on in
                          app.preferences.enableAutoHideTopBar = !on
                          app.layout.autoHideTopBar = !on
-                       })
+                       }, identifier: identifier)
   }
 }
 
@@ -236,7 +237,7 @@ struct TopBarLeftSegment: View {
     }, alwaysShowTopBar: !app.preferences.enableAutoHideTopBar, setAlwaysShowTopBar: { on in
       app.preferences.enableAutoHideTopBar = !on
       app.layout.autoHideTopBar = !on
-    }))
+    }, identifier: "topbar.dragStrip.left"))
   }
 
   /// The buttons after the stoplights: the sidebar toggle, then Lazy Search at the segment's end, over a sidebar only.
