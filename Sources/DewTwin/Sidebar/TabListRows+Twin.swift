@@ -39,6 +39,9 @@ struct RowContent {
   /// A row with the same identity in every workspace (a section's title, the line, New Page, a drop area) starts afresh
   /// in another workspace's list (TabListTable+SwiftUI.swift's `.id(switchKey)`): a different key, no view reused.
   var switchKey = 0
+  /// A swipe preview's page row (`TwinTabRow.drawOnly`): drawn only, observing only while its preview is on screen;
+  /// false for the list's rows and with `DEW_PREVIEW_ROWS_FULL=1`.
+  var drawOnly = false
 
   /// Applies itself to `current` when it's the right kind, else makes a view.
   @MainActor func view(reusing current: NSView?) -> NSView {
@@ -53,7 +56,7 @@ struct RowContent {
           return carded
         }
         let row = TwinTabRow(app: app, tab: tab, section: section, isSubTab: isSubTab, feed: shown, cellCurrent: cellCurrent,
-                             inputs: inputs)
+                             inputs: inputs, drawOnly: drawOnly)
         return TwinCardedTabRow(app: app, row: row, edges: card)
       }
       if let row = current as? TwinTabRow {
@@ -61,7 +64,7 @@ struct RowContent {
         return row
       }
       return TwinTabRow(app: app, tab: tab, section: section, isSubTab: isSubTab, feed: shown, cellCurrent: cellCurrent,
-                        inputs: inputs)
+                        inputs: inputs, drawOnly: drawOnly)
     case let .folder(folder, card):
       if let card {
         if let carded = current as? TwinCardedFolderRow {

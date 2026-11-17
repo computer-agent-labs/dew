@@ -65,8 +65,8 @@ final class TwinLockToggle: TwinTabActionButton {
   private var shown: (on: Bool, hovered: Bool)?
   private var shownAngle: Double?
 
-  init() {
-    super.init(symbol: "lock.fill")
+  init(drawOnly: Bool = false) {
+    super.init(symbol: "lock.fill", drawOnly: drawOnly)
     glyphLayer.isHidden = true
     for l in [filled, outline] { flip.addSublayer(l) }
     pressLayer.addSublayer(flip)

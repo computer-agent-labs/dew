@@ -187,6 +187,8 @@ final class TwinWorkspaceSwipeView: NSView {
     preview.frame = bounds.offsetBy(dx: CGFloat(k) * (bounds.width + 8), dy: 0)
     preview.isHidden = k == 0 && cover?.id != workspace.id
     strip.addSubview(preview)
+    // Built while a swipe is under way (the fingers head its way): on screen, so its rows observe.
+    if displayLink != nil { preview.rowsLive = true }
     preview.layoutSubtreeIfNeeded()
     CATransaction.commit()
     previews[workspace.id] = preview
@@ -217,6 +219,10 @@ final class TwinWorkspaceSwipeView: NSView {
     let wasHidden = parked.isHidden
     parked.isHidden = false
     defer { parked.isHidden = wasHidden }
+    // Its rows as a swipe would show them (draw-only rows read again as their preview comes on screen).
+    let wasLive = parked.rowsLive
+    parked.rowsLive = true
+    defer { parked.rowsLive = wasLive }
     let rect = CGRect(x: 0, y: 0, width: bounds.width, height: min(height, bounds.height))
     func render(_ view: NSView) -> CGImage? {
       view.layoutSubtreeIfNeeded()
@@ -251,6 +257,11 @@ final class TwinWorkspaceSwipeView: NSView {
   var nextPreviewHasInk: Bool {
     guard let id = offsets.first(where: { $0.value == 1 })?.key, let previewHost = previews[id],
           let rep = previewHost.bitmapImageRepForCachingDisplay(in: previewHost.bounds) else { return false }
+    // Its rows as a swipe would show them (draw-only rows read again as their preview comes on screen).
+    let wasLive = previewHost.rowsLive
+    previewHost.rowsLive = true
+    defer { previewHost.rowsLive = wasLive }
+    previewHost.layoutSubtreeIfNeeded()
     previewHost.cacheDisplay(in: previewHost.bounds, to: rep)
     guard let image = rep.cgImage else { return false }
     var pixels = [UInt8](repeating: 0, count: 32 * 32 * 4)
@@ -267,6 +278,13 @@ final class TwinWorkspaceSwipeView: NSView {
     warmup?.cancel()
     layoutSubtreeIfNeeded()
     placePreviews()
+    // The previews the swipe can bring on screen (every neighbour, and a landed one standing in) read what they show now
+    // and observe while it runs (their draw-only rows wait off screen without observing), laid out before the
+    // first frame moves.
+    for (id, preview) in previews where offsets[id] != 0 || cover?.id == id {
+      preview.rowsLive = true
+      preview.layoutSubtreeIfNeeded()
+    }
     // A neighbour not built yet (a swipe right after a switch) is built once the fingers head its way, once (never per
     // packet), so a swipe the other way never pays for it.
     pending = [-1: previous, 1: next].compactMapValues { workspace in
@@ -336,6 +354,8 @@ final class TwinWorkspaceSwipeView: NSView {
   func coverLive(with workspace: Workspace) {
     guard let preview = previews[workspace.id] ?? build(workspace, at: 0) else { return }
     cover = (workspace.id, preview)
+    // On screen in the column's place: its rows observe until it's taken away.
+    preview.rowsLive = true
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     preview.isHidden = false
@@ -348,6 +368,8 @@ final class TwinWorkspaceSwipeView: NSView {
   func uncover(_ id: UUID) {
     guard let cover, cover.id == id else { return }
     self.cover = nil
+    // Off screen again, unless a swipe under way shows it (its end takes it off then).
+    if displayLink == nil { cover.host.rowsLive = false }
     let k = neighbours.first(where: { $0.value.id == id })?.key
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -386,6 +408,8 @@ final class TwinWorkspaceSwipeView: NSView {
     handingOff = false
     pending = [:]
     placePreviews()
+    // Off screen again: their rows keep what they drew and stop observing, but a landed one standing in.
+    for (id, preview) in previews where cover?.id != id { preview.rowsLive = false }
     // The missing one (the far one ahead) is built once things are quiet: not during the hand-over, and a quick next swipe
     // finds its neighbours already waiting.
     if offsets.contains(where: { previews[$0.key] == nil }) { scheduleWarmup(after: 0.25) }
@@ -448,6 +472,20 @@ final class TwinWorkspaceColumnPreview: NSView {
   private let actions = ActionsPreview()
   private var rows: [NSView] = []
   private var observation: TwinObservation?
+
+  /// On screen (a swipe under way, or standing in for the column): its draw-only page rows observe their pages; off screen
+  /// they keep what they drew (`TwinTabRow.setPreviewLive`). Rows built while it's on screen observe at once.
+  var rowsLive = false {
+    didSet {
+      guard rowsLive != oldValue else { return }
+      for row in pageRows { row.setPreviewLive(rowsLive) }
+    }
+  }
+
+  /// Its page rows (plain, or in a folder's card).
+  private var pageRows: [TwinTabRow] { rows.compactMap { Self.pageRow($0) } }
+
+  private static func pageRow(_ view: NSView) -> TwinTabRow? { (view as? TwinTabRow) ?? (view as? TwinCardedTabRow)?.row }
 
   init(app: AppState, workspace: Workspace, size: CGSize) {
     let launchTally = TwinLaunchTally.begin()
@@ -559,6 +597,7 @@ final class TwinWorkspaceColumnPreview: NSView {
       }
       view.setAccessibilityElement(false)
       addSubview(view)
+      if rowsLive { Self.pageRow(view)?.setPreviewLive(true) }
       rows.append(view)
     }
     rowsBuilt = Array(built)
@@ -579,6 +618,9 @@ final class TwinWorkspaceColumnPreview: NSView {
       // its pane parts (`isPreview`). Nil with `DEW_ROW_INPUTS_EACH=1`: it reads the window's, as before.
       var content = RowContent(app: app, kind: .page(tab, section, isSubTab: tab.isSubTab, card: row.card))
       content.inputs = TwinRowInputs.of(app)
+      // Draw-only: no pointer, tooltips, hover areas, or observations while off screen. `DEW_PREVIEW_ROWS_FULL=1`:
+      // full rows, as before.
+      content.drawOnly = !TwinTabRow.previewRowsFull
       return content
     case .header(let section): return RowContent(app: app, kind: .sectionLabel(section, atTop: atTop))
     case .createPage(let section): return RowContent(app: app, kind: .createPage(section))
@@ -631,11 +673,14 @@ final class TwinWorkspaceColumnPreview: NSView {
       view.frame = CGRect(x: 0, y: y, width: width, height: h)
       y += h
     }
-    // Read-only: no hover areas (they would answer the pointer while it waits beside the column).
+    // Read-only: no hover areas (they would answer the pointer while it waits beside the column). A draw-only page row has
+    // none to take: the walk passes it by, and covers the other rows (folders, dividers, New Page) only.
+    // `DEW_PREVIEW_ROWS_FULL=1`: every row walked, as before.
     Self.stripTracking(self)
   }
 
   private static func stripTracking(_ view: NSView) {
+    if let row = view as? TwinTabRow, !row.ownsTrackingAreas { return }
     for area in view.trackingAreas where area.owner !== nil { view.removeTrackingArea(area) }
     for sub in view.subviews { stripTracking(sub) }
   }

@@ -87,11 +87,14 @@ final class TwinTabRow: NSView {
   /// that isn't active.
   private let lock = TwinStillLayer()
   // MARK: The hover's actions (`TabRowView.actions`): ⋯, the lock, ✓, the speaker, the way back from a mini-window.
-  private let moreButton = TwinTabActionButton(symbol: "ellipsis", rotation: -.pi / 2)
-  private let lockButton = TwinLockToggle()
-  private let doneButton = TwinTabActionButton(symbol: "checkmark")
-  private let audioButton = TwinTabActionButton(symbol: "speaker.wave.2.fill")
-  private let miniButton = TwinTabActionButton(symbol: "pip")
+  // Each is made the first time it shows, with its tooltip, as today's `if showsLock { … }` makes its control only
+  // while it shows, and kept from then on (hidden once gone), so hovering in and out makes
+  // nothing again. `DEW_ROW_CONTROLS_EAGER=1`: all made with the row, as before.
+  private var moreButton: TwinTabActionButton?
+  private var lockButton: TwinLockToggle?
+  private var doneButton: TwinTabActionButton?
+  private var audioButton: TwinTabActionButton?
+  private var miniButton: TwinTabActionButton?
   private var actionTips: [TwinToolTip] = []
   private var titleTip: TwinToolTip?
   /// `isLongHovered`: 0.3 s into the hover (⋯ and the lock come).
@@ -107,25 +110,25 @@ final class TwinTabRow: NSView {
   private var lastFillShows: Bool?
   /// The fill took a loading step on its spring since the last layout (`moveLoadFill`).
   private var fillMovedSinceLayout = false
-  // MARK: The icon slot's other faces and the collapsed count
-  private let caretButton = TwinTabActionButton(symbol: "arrowtriangle.right.fill", managesTransform: false)
-  private let backButton = TwinTabActionButton(symbol: "arrow.left")
-  private let selectButton = TwinTabActionButton(symbol: "square")
+  // MARK: The icon slot's other faces and the collapsed count (each made the first time it shows)
+  private var caretButton: TwinTabActionButton?
+  private var backButton: TwinTabActionButton?
+  private var selectButton: TwinTabActionButton?
   private let slotGlyph = TwinStillLayer()
-  private let count = TwinLabel(labelWithString: "")
+  private var count: TwinLabel?
   private var slotTips: [TwinToolTip] = []
   private var caretOpen: Bool?
   /// The face the slot shows, and the one turning away from it (`flipSlot`).
   private var shownFace: SlotFace?
   private var leavingFace: SlotFace?
   private var leavingWork: DispatchWorkItem?
-  /// The grip's place (`e2eFrame("tabRow.grip.<id>")`): its dots are a layer.
-  private let gripProbe = TwinClickThroughView()
+  /// The grip's place (`e2eFrame("tabRow.grip.<id>")`): its dots are a layer. Made the first time the grip shows.
+  private var gripProbe: TwinClickThroughView?
   /// Gone actions hide once faded (they're out of E2E's frames and the accessibility tree then).
   private var actionHides: [ObjectIdentifier: DispatchWorkItem] = [:]
-  // MARK: Rename's Save / Cancel and the nudge
-  private let save = TwinRenameButton()
-  private let nudge = TwinLabel(labelWithString: "double-click to rename")
+  // MARK: Rename's Save / Cancel and the nudge (each made the first time it shows)
+  private var save: TwinRenameButton?
+  private var nudge: TwinLabel?
   private let nudgeShimmer = CAGradientLayer()
   private var nudgeShown = false
   private var titleBrightness: CGFloat?
@@ -142,8 +145,25 @@ final class TwinTabRow: NSView {
   /// Takes the title's hover filter off once it has eased back to zero.
   private var titleFilterOff: DispatchWorkItem?
 
+  /// `DEW_ROW_CONTROLS_EAGER=1`: a row makes every control it may show (the hover's five, the slot's three, the grip's
+  /// place, "(N pages)", Save and the rename nudge) with their pointers and tooltips as it's made, hidden until they show,
+  /// as before. Off (the default): each is made the first time it shows, and kept.
+  static let controlsEager = ProcessInfo.processInfo.environment["DEW_ROW_CONTROLS_EAGER"] == "1"
+
+  /// `DEW_PREVIEW_ROWS_FULL=1`: a swipe preview's page rows are full rows (pointers, tooltips, their own observations),
+  /// their tracking areas stripped on every preview layout, as before. Off (the default): they're draw-only rows
+  /// (`drawOnly`).
+  static let previewRowsFull = ProcessInfo.processInfo.environment["DEW_PREVIEW_ROWS_FULL"] == "1"
+
+  /// A swipe preview's copy, drawn only (today's preview row is `.allowsHitTesting(false)`): no pointer, open hand,
+  /// tooltips or hover areas, and controls made draw-only. It reads what it shows as it's made, and observes its page only
+  /// while its preview is on screen (`setPreviewLive`): a swipe under way, or standing in for the column.
+  let drawOnly: Bool
+  /// Its preview is on screen (`setPreviewLive`); always false for a list row.
+  private var previewLive = false
+
   init(app: AppState, tab: BrowserTab, section: TabListSection, isSubTab: Bool, feed: RowShownFields? = nil,
-       cellCurrent: RowCellCurrentWorkspace? = nil, inputs: TwinRowInputs? = nil) {
+       cellCurrent: RowCellCurrentWorkspace? = nil, inputs: TwinRowInputs? = nil, drawOnly: Bool = false) {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("tabRow.init", launchTally) }
     self.app = app
@@ -153,11 +173,14 @@ final class TwinTabRow: NSView {
     self.feed = feed
     self.cellCurrent = cellCurrent
     self.inputs = inputs
+    self.drawOnly = drawOnly
     favicon = TwinFavicon(app: app)
     super.init(frame: .zero)
-    TwinToolTipLane.mark(self)  // `TabRowView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
-    pointer = TwinPointer(on: self)
-    slotHand = SlotHand(on: self)
+    if !drawOnly {
+      TwinToolTipLane.mark(self)  // `TabRowView`'s `.dewToolTipLane()`: its controls' tooltips keep clear of the whole row.
+      pointer = TwinPointer(on: self)
+      slotHand = SlotHand(on: self)
+    }
     wantsLayer = true
     layerUsesCoreImageFilters = true
     fill.actions = ["backgroundColor": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
@@ -182,6 +205,8 @@ final class TwinTabRow: NSView {
     layer?.addSublayer(lock)
     favicon.wantsLayer = true
     favicon.countsRenders = true
+    // A draw-only row's favicon reads its page as it's given it, and observes only while the row does.
+    if drawOnly { favicon.observes = false }
     favicon.show(tab, feed: feed)
     setAccessibilityIdentifier("tabRow.\(tab.id.uuidString)")
     setUpActions()
@@ -190,104 +215,27 @@ final class TwinTabRow: NSView {
   }
 
   private func setUpActions() {
-    for button in [moreButton, lockButton, doneButton, audioButton, miniButton] {
-      button.layer?.opacity = 0
-      button.isHidden = true
-      addSubview(button)
-    }
+    // `DEW_ROW_CONTROLS_EAGER=1`: every control made now, in the order (and between the same layers) the row made them in
+    // before. A draw-only row never makes them up front.
+    let eager = Self.controlsEager && !drawOnly
+    if eager { for kind in Action.allCases { _ = makeAction(kind, gone: false) } }
     layer?.addSublayer(strike.bar)
-    for button in [caretButton, backButton, selectButton] {
-      button.isHidden = true
-      addSubview(button)
+    if eager {
+      _ = makeCaret()
+      _ = makeBack()
+      _ = makeSelect()
     }
     slotGlyph.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
     slotGlyph.isHidden = true
     layer?.addSublayer(slotGlyph)
-    gripProbe.isHidden = true
-    addSubview(gripProbe)
-    count.font = .systemFont(ofSize: 12)
-    count.textColor = .secondaryLabelColor
-    count.isHidden = true
-    addSubview(count)
-    save.isHidden = true
-    save.action = { [weak self] in self?.commitRenameFromButton() }
-    addSubview(save)
-    nudge.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .caption1).pointSize)
-    nudge.isHidden = true
-    nudge.wantsLayer = true
-    addSubview(nudge)
-    caretButton.action = { [weak self] in if let self { self.app.actions.toggleCollapse(self.tab) } }
-    backButton.action = { [weak self] in
-      guard let self else { return }
-      if let url = self.app.actions.resetToLockedURL(self.tab) { self.app.runtime.navigate(self.tab, to: url) }
+    if eager {
+      _ = makeGripProbe()
+      _ = makeCount()
+      _ = makeSave()
+      _ = makeNudge()
     }
-    backButton.setAccessibilityLabel("Go back to locked page")
-    selectButton.action = { [weak self] in if let self { self.app.actions.toggleSelection(self.tab) } }
-    slotTips = [TwinToolTip(on: backButton, app: app, side: .trailing) { [weak self] in
-      guard let self else { return [] }
-      return [DewToolTip("Go back to locked page",
-                         shortcut: self.tab.displayInSideView ? self.app.keycaps(.goBackToSideLockedUrl) : self.app.keycaps(.goBackToMainLockedUrl))]
-    }]
-    // `dewToolTipRowHovered(hovered)`: only while the list has the row under the pointer.
-    for tip in slotTips { tip.rowHovered = { [weak self] in self?.hovered } }
-    moreButton.setAccessibilityLabel("Page options")
-    moreButton.setAccessibilityIdentifier("tabRow.options")
-    // A pop-up button: its whole box opens the menu on the press and on a right-click.
-    moreButton.opensMenuOnMouseDown = true
-    moreButton.action = { [weak self] in
-      guard let self else { return }
-      TwinMenus.menu(TwinTabRowMenu.items(for: self.tab, app: self.app))
-        .popUp(positioning: nil, at: CGPoint(x: 0, y: self.moreButton.bounds.maxY + 2), in: self.moreButton)
-    }
-    // `.opensMenu`: with Dew in the background `dew ui click` lists the menu and `dew ui pick` runs an item.
-    moreButton.opensMenu { [weak self] in self.map { TwinTabRowMenu.items(for: $0.tab, app: $0.app) } ?? [] }
-    lockButton.setAccessibilityIdentifier("tabRow.lock")
-    lockButton.action = { [weak self] in
-      guard let self else { return }
-      // `hovered = false`: the lock shows its rest until the pointer leaves it and comes back.
-      self.lockButton.resetHover()
-      self.lockHovered = false
-      self.app.actions.toggleLock(self.tab)
-    }
-    lockButton.onHover = { [weak self] on in self?.lockHovered = on; self?.needsLayout = true }
-    doneButton.setAccessibilityLabel("Mark as done")
-    doneButton.setAccessibilityIdentifier("tabRow.done")
-    doneButton.action = { [weak self] in
-      guard let self else { return }
-      self.setHoveringDone(false)
-      self.app.actions.removeTab(self.tab)
-    }
-    doneButton.onHover = { [weak self] on in self?.setHoveringDone(on) }
-    audioButton.action = { [weak self] in
-      guard let self else { return }
-      self.app.runtime.browser(for: self.tab)?.setAudioMuted(!self.tab.liveState.isMuted)
-    }
-    miniButton.mirrored = true
-    miniButton.setAccessibilityLabel("Back to the main window")
-    miniButton.action = { [weak self] in if let self { self.app.effects.returnFromMiniWindow(self.tab) } }
-    miniButton.onHover = { [weak self] on in self?.miniHovered = on; self?.needsLayout = true }
-    // `pageRowButtonHover`: the pointer on one of the row's buttons keeps the page's preview card away (the button's
-    // tooltip has that place).
-    for button in [moreButton, lockButton, doneButton, audioButton, miniButton, caretButton, backButton] {
-      let own = button.onHover
-      button.onHover = { [weak self] on in
-        own?(on)
-        self?.pageButtonHovered(on)
-      }
-    }
-    actionTips = [
-      TwinToolTip(on: lockButton, app: app, side: .trailing) { [weak self] in [DewToolTip(self?.tab.locked == true ? "Unlock page" : "Lock page")] },
-      TwinToolTip(on: doneButton, app: app, side: .trailing) { [weak self] in
-        guard let self else { return [] }
-        return [DewToolTip("Mark as done", shortcut: self.tab.displayInSideView ? self.app.keycaps(.doneSidePage) : self.app.keycaps(.doneMainPage))]
-      },
-      TwinToolTip(on: miniButton, app: app, side: .trailing) { [weak self] in
-        guard let self else { return [] }
-        return [DewToolTip("Back to the main window",
-                           shortcut: self.tab.displayInSideView ? self.app.keycaps(.toggleSidePagePopOut) : self.app.keycaps(.toggleMainPagePopOut))]
-      },
-    ]
-    for tip in actionTips { tip.rowHovered = { [weak self] in self?.hovered } }
+    // No tooltips on a draw-only row: nothing of it takes the pointer.
+    guard !drawOnly else { return }
     // `TabRowTitle`'s `dewToolTipReveal(revealsTitle ? tab.title ?? tab.urlString : "", shown: report title ?? titleForTabRow,
     // side: .trailing)`: the page's title while the row cuts it off or shows another name; not beside the rename nudge,
     // nor for a page off screen while page previews are on (its card shows the whole title).
@@ -298,6 +246,291 @@ final class TwinTabRow: NSView {
     }, shown: { [weak self] in self.map { $0.tab.liveState.pageReport?.title ?? $0.titleFed?.title ?? $0.tab.titleForTabRow } ?? "" },
        font: { [weak self] in self?.title.font }, side: .trailing)
     titleTip?.rowHovered = { [weak self] in self?.hovered }
+  }
+
+  // MARK: Controls made on first need
+
+  /// The hover's actions, in the order they sit at the pill's end.
+  private enum Action: CaseIterable { case more, lock, done, audio, mini }
+
+  private func action(_ kind: Action) -> TwinTabActionButton? {
+    switch kind {
+    case .more: return moreButton
+    case .lock: return lockButton
+    case .done: return doneButton
+    case .audio: return audioButton
+    case .mini: return miniButton
+    }
+  }
+
+  /// The made ones of the hover's actions.
+  private var madeActions: [TwinTabActionButton] { Action.allCases.compactMap { action($0) } }
+
+  /// `pageRowButtonHover`: the pointer on one of the row's buttons keeps the page's preview card away (the button's
+  /// tooltip has that place).
+  private func wrapPageButtonHover(_ button: TwinTabActionButton) {
+    let own = button.onHover
+    button.onHover = { [weak self] on in
+      own?(on)
+      self?.pageButtonHovered(on)
+    }
+  }
+
+  /// The hover's action `kind`, made now if it isn't yet, set up as the row set it up before, hidden at zero opacity.
+  /// `gone`: the row was laid out for this page already, so it starts as that layout left an action that didn't show
+  /// (faded and 10 pt along, or scaled to nothing) and its first showing moves as it did then.
+  private func makeAction(_ kind: Action, gone: Bool) -> TwinTabActionButton {
+    if let made = action(kind) { return made }
+    let button: TwinTabActionButton
+    var tip: (@MainActor () -> TwinToolTip)?
+    switch kind {
+    case .more:
+      button = TwinTabActionButton(symbol: "ellipsis", rotation: -.pi / 2, drawOnly: drawOnly)
+      moreButton = button
+      button.setAccessibilityLabel("Page options")
+      button.setAccessibilityIdentifier("tabRow.options")
+      // A pop-up button: its whole box opens the menu on the press and on a right-click.
+      button.opensMenuOnMouseDown = true
+      button.action = { [weak self] in
+        guard let self, let more = self.moreButton else { return }
+        TwinMenus.menu(TwinTabRowMenu.items(for: self.tab, app: self.app))
+          .popUp(positioning: nil, at: CGPoint(x: 0, y: more.bounds.maxY + 2), in: more)
+      }
+      // `.opensMenu`: with Dew in the background `dew ui click` lists the menu and `dew ui pick` runs an item.
+      button.opensMenu { [weak self] in self.map { TwinTabRowMenu.items(for: $0.tab, app: $0.app) } ?? [] }
+    case .lock:
+      let lock = TwinLockToggle(drawOnly: drawOnly)
+      button = lock
+      lockButton = lock
+      lock.setAccessibilityIdentifier("tabRow.lock")
+      lock.action = { [weak self] in
+        guard let self else { return }
+        // `hovered = false`: the lock shows its rest until the pointer leaves it and comes back.
+        self.lockButton?.resetHover()
+        self.lockHovered = false
+        self.app.actions.toggleLock(self.tab)
+      }
+      lock.onHover = { [weak self] on in self?.lockHovered = on; self?.needsLayout = true }
+      tip = { [unowned lock, unowned self] in
+        TwinToolTip(on: lock, app: self.app, side: .trailing) { [weak self] in [DewToolTip(self?.tab.locked == true ? "Unlock page" : "Lock page")] }
+      }
+    case .done:
+      button = TwinTabActionButton(symbol: "checkmark", drawOnly: drawOnly)
+      doneButton = button
+      button.setAccessibilityLabel("Mark as done")
+      button.setAccessibilityIdentifier("tabRow.done")
+      button.action = { [weak self] in
+        guard let self else { return }
+        self.setHoveringDone(false)
+        self.app.actions.removeTab(self.tab)
+      }
+      button.onHover = { [weak self] on in self?.setHoveringDone(on) }
+      tip = { [unowned button, unowned self] in
+        TwinToolTip(on: button, app: self.app, side: .trailing) { [weak self] in
+          guard let self else { return [] }
+          return [DewToolTip("Mark as done", shortcut: self.tab.displayInSideView ? self.app.keycaps(.doneSidePage) : self.app.keycaps(.doneMainPage))]
+        }
+      }
+    case .audio:
+      button = TwinTabActionButton(symbol: "speaker.wave.2.fill", drawOnly: drawOnly)
+      audioButton = button
+      button.action = { [weak self] in
+        guard let self else { return }
+        self.app.runtime.browser(for: self.tab)?.setAudioMuted(!self.tab.liveState.isMuted)
+      }
+    case .mini:
+      button = TwinTabActionButton(symbol: "pip", drawOnly: drawOnly)
+      miniButton = button
+      button.mirrored = true
+      button.setAccessibilityLabel("Back to the main window")
+      button.action = { [weak self] in if let self { self.app.effects.returnFromMiniWindow(self.tab) } }
+      button.onHover = { [weak self] on in self?.miniHovered = on; self?.needsLayout = true }
+      tip = { [unowned button, unowned self] in
+        TwinToolTip(on: button, app: self.app, side: .trailing) { [weak self] in
+          guard let self else { return [] }
+          return [DewToolTip("Back to the main window",
+                             shortcut: self.tab.displayInSideView ? self.app.keycaps(.toggleSidePagePopOut) : self.app.keycaps(.toggleMainPagePopOut))]
+        }
+      }
+    }
+    button.layer?.opacity = 0
+    button.isHidden = true
+    insertControl(button)
+    wrapPageButtonHover(button)
+    if let tip { addTip(slot: false, tip) }
+    if gone, let layer = button.layer {
+      shownActions[ObjectIdentifier(button)] = false
+      if kind == .audio || kind == .mini {
+        scale(button, in: false, animation: nil)
+      } else {
+        TwinLayerMotion.set(layer, "opacity", to: 0, animation: nil)
+        TwinLayerMotion.replace(layer, "transform.translation.x", to: 10, animation: nil)
+      }
+    }
+    // Made on the row in front or under the pointer: its anchor too (`anchorActions`).
+    if actionsAnchored {
+      switch kind {
+      case .more: anchorAction(button, "options", shows: true)
+      case .lock: anchorAction(button, "lock", shows: true)
+      case .done: anchorAction(button, "done", shows: true)
+      case .audio, .mini: break
+      }
+    }
+    return button
+  }
+
+  /// The slot's caret (a page with sub-pages), made the first time it shows.
+  private func makeCaret() -> TwinTabActionButton {
+    if let caretButton { return caretButton }
+    let button = TwinTabActionButton(symbol: "arrowtriangle.right.fill", managesTransform: false, drawOnly: drawOnly)
+    caretButton = button
+    button.isHidden = true
+    button.action = { [weak self] in if let self { self.app.actions.toggleCollapse(self.tab) } }
+    insertControl(button)
+    wrapPageButtonHover(button)
+    return button
+  }
+
+  /// The slot's way back to the locked page (hovered on a locked page that moved), made the first time it shows.
+  private func makeBack() -> TwinTabActionButton {
+    if let backButton { return backButton }
+    let button = TwinTabActionButton(symbol: "arrow.left", drawOnly: drawOnly)
+    backButton = button
+    button.isHidden = true
+    button.action = { [weak self] in
+      guard let self else { return }
+      if let url = self.app.actions.resetToLockedURL(self.tab) { self.app.runtime.navigate(self.tab, to: url) }
+    }
+    button.setAccessibilityLabel("Go back to locked page")
+    insertControl(button)
+    wrapPageButtonHover(button)
+    addTip(slot: true) { [unowned button, unowned self] in
+      TwinToolTip(on: button, app: self.app, side: .trailing) { [weak self] in
+        guard let self else { return [] }
+        return [DewToolTip("Go back to locked page",
+                           shortcut: self.tab.displayInSideView ? self.app.keycaps(.goBackToSideLockedUrl) : self.app.keycaps(.goBackToMainLockedUrl))]
+      }
+    }
+    return button
+  }
+
+  /// Tooltips of controls made in the row's layout, waiting to be made (`addTip`).
+  private var pendingTips: [(slot: Bool, make: @MainActor () -> TwinToolTip)] = []
+  private let tipsLater = TwinObserveLater()
+  /// The row is in its `layout()`.
+  private var layingOut = false
+
+  /// A control's tooltip (none on a draw-only row). Made at once outside the row's layout (in `init`, with
+  /// `DEW_ROW_CONTROLS_EAGER=1`); a control made as it first shows is made inside the row's layout, where a tooltip's
+  /// observation would start inside AppKit's layout tracking (the row would then be laid out again on the tooltip's
+  /// changes; `TwinObserveLater`'s note), so its tooltip is made at the twin's next update flush, out of that layout,
+  /// before the pointer's rest on it could show one.
+  private func addTip(slot: Bool, _ make: @escaping @MainActor () -> TwinToolTip) {
+    guard !drawOnly else { return }
+    pendingTips.append((slot, make))
+    if layingOut {
+      tipsLater.startSoon { [weak self] in self?.makePendingTips() }
+    } else {
+      makePendingTips()
+    }
+  }
+
+  private func makePendingTips() {
+    let waiting = pendingTips
+    pendingTips = []
+    for (slot, make) in waiting {
+      let tip = make()
+      // `dewToolTipRowHovered(hovered)`: only while the list has the row under the pointer.
+      tip.rowHovered = { [weak self] in self?.hovered }
+      if slot { slotTips.append(tip) } else { actionTips.append(tip) }
+    }
+  }
+
+  /// Select mode's box in the slot, made the first time it shows.
+  private func makeSelect() -> TwinTabActionButton {
+    if let selectButton { return selectButton }
+    let button = TwinTabActionButton(symbol: "square", drawOnly: drawOnly)
+    selectButton = button
+    button.isHidden = true
+    button.action = { [weak self] in if let self { self.app.actions.toggleSelection(self.tab) } }
+    insertControl(button)
+    return button
+  }
+
+  /// The grip's place, made (and tagged) the first time the grip shows.
+  private func makeGripProbe() -> TwinClickThroughView {
+    if let gripProbe { return gripProbe }
+    let probe = TwinClickThroughView()
+    gripProbe = probe
+    probe.isHidden = true
+    insertControl(probe)
+    tagGrip()
+    return probe
+  }
+
+  /// "(N pages)", made the first time it shows.
+  private func makeCount() -> TwinLabel {
+    if let count { return count }
+    let label = TwinLabel(labelWithString: "")
+    count = label
+    label.font = .systemFont(ofSize: 12)
+    label.textColor = .secondaryLabelColor
+    label.isHidden = true
+    insertControl(label)
+    return label
+  }
+
+  /// Rename's Save / Cancel, made the first time a rename starts.
+  private func makeSave() -> TwinRenameButton {
+    if let save { return save }
+    let button = TwinRenameButton()
+    save = button
+    button.isHidden = true
+    button.action = { [weak self] in self?.commitRenameFromButton() }
+    insertControl(button)
+    return button
+  }
+
+  /// "double-click to rename", made the first time it shows.
+  private func makeNudge() -> TwinLabel {
+    if let nudge { return nudge }
+    let label = TwinLabel(labelWithString: "double-click to rename")
+    nudge = label
+    label.font = .systemFont(ofSize: NSFont.preferredFont(forTextStyle: .caption1).pointSize)
+    label.isHidden = true
+    label.wantsLayer = true
+    insertControl(label)
+    return label
+  }
+
+  /// A control made after the row goes where the row used to make it among its subviews: above the ones before it in
+  /// that order, below the ones after it (and below the rename field and the slot's ←, made after them all), so drawing,
+  /// hit testing and the accessibility order are as they were.
+  private func insertControl(_ view: NSView) {
+    let order: [NSView?] = [favicon, title, moreButton, lockButton, doneButton, audioButton, miniButton, caretButton, backButton,
+                            selectButton, gripProbe, count, save, nudge]
+    guard let index = order.firstIndex(where: { $0 === view }) else { addSubview(view); return }
+    let after = order[(index + 1)...].compactMap { $0 }.first { $0.superview === self }
+    let later = after ?? subviews.first { $0 === renameField || $0 === backAfter }
+    if let later { addSubview(view, positioned: .below, relativeTo: later) } else { addSubview(view) }
+  }
+
+  /// Tests: the row's controls that are made (`tabRow.options`, `.lock`, `.done` by their ids; the others by kind),
+  /// and the tooltips and tracking areas on them.
+  struct ControlsForTesting {
+    var made: [String]
+    var subviews: Int
+    var tooltips: Int
+    var trackingAreas: Int
+  }
+  var controlsForTesting: ControlsForTesting {
+    let named: [(String, NSView?)] = [("more", moreButton), ("lock", lockButton), ("done", doneButton), ("audio", audioButton),
+                                      ("mini", miniButton), ("caret", caretButton), ("back", backButton), ("select", selectButton),
+                                      ("grip", gripProbe), ("count", count), ("save", save), ("nudge", nudge)]
+    let made = named.filter { $0.1 != nil }
+    func areas(_ view: NSView) -> Int { view.trackingAreas.count + view.subviews.reduce(0) { $0 + areas($1) } }
+    return ControlsForTesting(made: made.map(\.0), subviews: subviews.count,
+                              tooltips: actionTips.count + slotTips.count, trackingAreas: areas(self))
   }
 
   /// `previewsDone` (✓ hovered while it shows): the title struck through, and the sub-pages' too (`setDonePreview`).
@@ -346,19 +579,14 @@ final class TwinTabRow: NSView {
     let shown = self.shown
     let renaming = shown.renaming
     let long = isLongHovered && hovered
-    lockButton.isOn = shown.locked
-    audioButton.shownSymbol = shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"
-    audioButton.setAccessibilityLabel(shown.muted ? "Unmute page" : "Mute page")
-    miniButton.shownSymbol = miniHovered ? "pip.exit" : "pip"
-    lockButton.setAccessibilityLabel(shown.locked ? "Unlock page" : "Lock page")
-    let items: [(TwinTabActionButton, Bool)] = [
-      (moreButton, long && !renaming),
-      (lockButton, showsLock && !renaming),
-      (doneButton, showsDone),
-      (audioButton, (shown.audible || shown.muted) && !renaming),
-      (miniButton, shown.inMiniWindow && !renaming),
+    let wanted: [(Action, Bool)] = [
+      (.more, long && !renaming),
+      (.lock, showsLock && !renaming),
+      (.done, showsDone),
+      (.audio, (shown.audible || shown.muted) && !renaming),
+      (.mini, shown.inMiniWindow && !renaming),
     ]
-    let width = CGFloat(items.filter(\.1).count) * Metrics.leftIconWidth
+    let width = CGFloat(wanted.filter(\.1).count) * Metrics.leftIconWidth
     var x = pillRect.maxX - Metrics.tabPadding - width
     let motion = AnimationPolicy.app(.interactiveSpring())
     // The actions' `.animationWrapper(.interactiveSpring(), value: showsLock)`: an action's transition runs only when it
@@ -366,8 +594,20 @@ final class TwinTabRow: NSView {
     // the page starting or stopping sound, popping out or back) it's at once, as nothing else animates
     // them today.
     let lockShows = showsLock
-    let lockChanged = laidOutShowsLock != nil && laidOutShowsLock != lockShows
+    // The row's first layout for this page: an action made now starts from nothing, as every action did then.
+    let firstLayout = laidOutShowsLock == nil
+    let lockChanged = !firstLayout && laidOutShowsLock != lockShows
     laidOutShowsLock = lockShows
+    // An action that shows is made now if it isn't yet; one never shown isn't made, and has nothing to lay out.
+    let items: [(TwinTabActionButton, Bool)] = wanted.compactMap { kind, shows in
+      if shows { return (makeAction(kind, gone: !firstLayout), true) }
+      return action(kind).map { ($0, false) }
+    }
+    lockButton?.isOn = shown.locked
+    audioButton?.shownSymbol = shown.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"
+    audioButton?.setAccessibilityLabel(shown.muted ? "Unmute page" : "Mute page")
+    miniButton?.shownSymbol = miniHovered ? "pip.exit" : "pip"
+    lockButton?.setAccessibilityLabel(shown.locked ? "Unlock page" : "Lock page")
     for (button, shown) in items {
       let id = ObjectIdentifier(button)
       let was = shownActions[id]
@@ -402,7 +642,7 @@ final class TwinTabRow: NSView {
     }
     // The lock at half on a row that isn't active (`LockToggle`'s opacity), easing 0.1 s.
     let lockOpacity: CGFloat = shown.activeInList || hovered ? 1 : 0.5
-    if shownActions[ObjectIdentifier(lockButton)] == true {
+    if let lockButton, shownActions[ObjectIdentifier(lockButton)] == true {
       TwinLayerMotion.set(lockButton.layer!, "opacity", to: lockOpacity, animation: AnimationPolicy.app(.easeInOut(duration: 0.1)))
     }
     return width
@@ -554,10 +794,16 @@ final class TwinTabRow: NSView {
 
   /// Today's E2E frame for the grip (`e2eFrame("tabRow.grip.<id>")`) and anchors for the hover's actions.
   private func tagActions() {
-    for view in [moreButton, lockButton, doneButton, gripProbe] as [NSView] { E2EViewFramesTwin.untag(view) }
+    for view in [moreButton, lockButton, doneButton, gripProbe] as [NSView?] { if let view { E2EViewFramesTwin.untag(view) } }
     actionsAnchored = false
-    E2EViewFramesTwin.tag(gripProbe, "tabRow.grip.\(tab.id.uuidString)")
+    tagGrip()
     anchorActions()
+  }
+
+  /// The grip's E2E frame, once its place is made (`makeGripProbe`): one place tags it, for this page.
+  private func tagGrip() {
+    guard let gripProbe else { return }
+    E2EViewFramesTwin.tag(gripProbe, "tabRow.grip.\(tab.id.uuidString)")
   }
 
   /// The hover's actions carry their anchors (`anchorActions`): set when it placed them, cleared when it took them off
@@ -570,11 +816,17 @@ final class TwinTabRow: NSView {
   private func anchorActions() {
     let shows = shown.activeInList || shown.hovered
     guard shows || actionsAnchored else { return }
-    let id = tab.id.uuidString
-    for (view, name) in [(moreButton, "options"), (lockButton, "lock"), (doneButton, "done")] as [(NSView, String)] {
-      E2EViewFramesTwin.anchor(view, "tabRow.\(name).\(id)", when: shows)
+    // Only the ones made: one not made yet isn't drawn, as a hidden one carries no frame; it's anchored as it's
+    // made on this row (`makeAction`).
+    for (view, name) in [(moreButton, "options"), (lockButton, "lock"), (doneButton, "done")] as [(NSView?, String)] {
+      if let view { anchorAction(view, name, shows: shows) }
     }
     actionsAnchored = shows && UIAnchors.enabled
+  }
+
+  /// One action's anchor (`.uiAnchor("tabRow.<name>.<id>", when:)`), placed or taken off from this one place.
+  private func anchorAction(_ view: NSView, _ name: String, shows: Bool) {
+    E2EViewFramesTwin.anchor(view, "tabRow.\(name).\(tab.id.uuidString)", when: shows)
   }
 
   private func observe() {
@@ -594,6 +846,14 @@ final class TwinTabRow: NSView {
     }
     takeLoadFill(loadFill)
     syncRename()
+    needsLayout = true
+    // A draw-only row whose preview isn't on screen: drawn from this reading, no observation; it reads again and
+    // observes once its preview shows (`setPreviewLive`).
+    if drawOnly, !previewLive {
+      observeLater.cancel()
+      observingPaused = true
+      return
+    }
     // Just read: a row given its page out of the window (a cell from the reuse queue) doesn't read it again as it joins
     // (`resumeObserving`); its observations start on the next turn, or once it's back if it isn't by then.
     observingPaused = false
@@ -606,8 +866,9 @@ final class TwinTabRow: NSView {
   private let observeLater = TwinObserveLater()
 
   private func startObserving() {
-    // Left the window before its turn came: it observes once back (`resumeObserving`).
-    if window == nil, !Self.observesOutOfWindow {
+    // Left the window before its turn came: it observes once back (`resumeObserving`). A draw-only row whose preview left
+    // the screen before then: once it shows again.
+    if (window == nil && !Self.observesOutOfWindow) || (drawOnly && !previewLive) {
       observingPaused = true
       return
     }
@@ -1034,7 +1295,39 @@ final class TwinTabRow: NSView {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("tabRow.moveToWindow", launchTally) }
     super.viewDidMoveToWindow()
-    if window == nil { pauseObserving() } else if observingPaused { resumeObserving() }
+    if window == nil { pauseObserving() } else if observingPaused, !drawOnly || previewLive { resumeObserving() }
+  }
+
+  // MARK: A swipe preview's draw-only row
+
+  /// Its preview came on screen (a swipe began, or it stands in for the column after one) or left it. On screen it reads
+  /// what it shows now, at once (drawn as it is in the frame that shows it), and observes its page and its favicon from the
+  /// next update flush, as a list row does; off screen it stops observing and keeps what it drew. A list row: nothing.
+  func setPreviewLive(_ live: Bool) {
+    guard drawOnly, live != previewLive else { return }
+    previewLive = live
+    favicon.observes = live
+    if live {
+      if window != nil { resumeObserving() }
+    } else {
+      observingPaused = true
+      observeLater.cancel()
+      observation?.cancel()
+      observation = nil
+      progressObservation?.cancel()
+      progressObservation = nil
+    }
+  }
+
+  /// It may carry tracking areas (a swipe preview strips them): a list or full preview row; a draw-only one only once a
+  /// rename on its page made Save and the field there (Save's pointer and hover, the field's own).
+  var ownsTrackingAreas: Bool { !drawOnly || save != nil || renameField != nil }
+
+  /// Tests: settled for a count, a list row or a full preview row observing with nothing waiting; a draw-only
+  /// row off screen by design not observing, with nothing waiting either.
+  var settledForTesting: Bool {
+    if drawOnly, !previewLive { return observation == nil && progressObservation == nil && !updatePendingForTesting }
+    return observesForTesting && !updatePendingForTesting
   }
 
   // MARK: Out of the window
@@ -1106,6 +1399,8 @@ final class TwinTabRow: NSView {
   override func layout() {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("tabRow.layout", launchTally) }
+    layingOut = true
+    defer { layingOut = false }
     super.layout()
     noteLaidOut()
     TabRowCounters.noteBackground(tab.id)
@@ -1178,9 +1473,16 @@ final class TwinTabRow: NSView {
     layoutFaviconLook()
     layoutRenameIcon(slot: slot, appearance: appearance)
     var face: SlotFace?
-    if !dragged { face = layoutSlot(slot, appearance: appearance) } else { [caretButton, backButton, selectButton].forEach { $0.isHidden = true }; slotGlyph.isHidden = true }
-    gripProbe.isHidden = face != .grip
-    gripProbe.frame = CGRect(x: slot.midX - 7.5, y: slot.minY, width: 15, height: slot.height)
+    if !dragged {
+      face = layoutSlot(slot, appearance: appearance)
+    } else {
+      [caretButton, backButton, selectButton].forEach { $0?.isHidden = true }
+      slotGlyph.isHidden = true
+    }
+    // The grip's place, made the first time the grip shows.
+    let gripPlace = face == .grip ? makeGripProbe() : gripProbe
+    gripPlace?.isHidden = face != .grip
+    gripPlace?.frame = CGRect(x: slot.midX - 7.5, y: slot.minY, width: 15, height: slot.height)
     let handWas = openHandRect
     switch face {
     case .grip?: openHandRect = CGRect(x: slot.midX - 7.5, y: slot.minY + Metrics.tabPadding, width: 15, height: slot.height - 2 * Metrics.tabPadding)
@@ -1203,13 +1505,13 @@ final class TwinTabRow: NSView {
     // In the same layout as a depth slide, the depth slide moves the title already (not twice).
     let backMotion = backChanged && depthMotion == nil ? AnimationPolicy.app(.interactiveSpring()) : nil
     let beforeBack = backMotion == nil ? nil
-      : partsSnapshot(([title.layer, count.layer, nudge.layer, renameField?.layer, strike.bar] as [CALayer?]).compactMap { $0 })
+      : partsSnapshot(([title.layer, count?.layer, nudge?.layer, renameField?.layer, strike.bar] as [CALayer?]).compactMap { $0 })
     defer { if let beforeBack, let backMotion { slideParts(from: beforeBack, motion: backMotion, key: "twin.back.position") } }
     layoutSubTabDots(appearance: appearance, motion: depthMotion)
     lock.isHidden = true  // the lock is the hover's button now (`LockToggle`)
     trackLongHover()
     let lockWidth = dragged ? 0 : layoutActions(pillRect: pillRect)
-    for button in [moreButton, lockButton, doneButton, audioButton, miniButton] where dragged { button.isHidden = true }
+    for button in madeActions where dragged { button.isHidden = true }
     // The title: 13 pt, 5 pt after the slot; dimmed to 70 % once loaded unless it's the shown page; italic for a page
     // that closes by itself or a new page.
     let textTally = TwinLaunchTally.begin()
@@ -1224,8 +1526,10 @@ final class TwinTabRow: NSView {
     // Renaming: Save / Cancel at the end (`SaveFromTextFieldButton`), the field up to it.
     var renameWidth = max(0, pillRect.maxX - Metrics.tabPadding - textX)
     let renaming = shown.renaming
-    save.isHidden = !renaming
-    if renaming {
+    // Save / Cancel, made the first time a rename starts.
+    if renaming { _ = makeSave() }
+    save?.isHidden = !renaming
+    if renaming, let save {
       let trimmed = renameText.trimmingCharacters(in: .whitespaces)
       save.show(cancel: (shown.overriddenTitle?.isEmpty != false && trimmed.isEmpty) || trimmed == shown.overriddenTitle,
                 accent: shown.accent, appearance: appearance)
@@ -1238,9 +1542,12 @@ final class TwinTabRow: NSView {
     layoutNudge(textX: textX, pillRect: pillRect, appearance: appearance)
     // A page whose sub-pages are hidden: "(N pages)" after its title (12 pt, grey, 3 pt closer), as dim as the title.
     let children = shown.visibleChildren
-    count.isHidden = !shown.collapsed || renaming || dragged
+    // Made the first time it shows.
+    let countShows = shown.collapsed && !renaming && !dragged
+    let countLabel = countShows ? makeCount() : count
+    countLabel?.isHidden = !countShows
     var countWidth: CGFloat = 0
-    if !count.isHidden {
+    if let count = countLabel, countShows {
       let words = "(\(children) page\(children == 1 ? "" : "s"))"
       if count.stringValue != words { count.stringValue = words }
       count.alphaValue = dim
@@ -1252,7 +1559,7 @@ final class TwinTabRow: NSView {
     titleRoom = title.frame.width
     title.frame.size.width = min(title.frame.width, title.intrinsicContentSize.width)
     TwinLaunchTally.end("tabRow.textFit", fitTally)
-    if !count.isHidden {
+    if let count = countLabel, countShows {
       let cs = count.intrinsicContentSize
       count.frame = CGRect(x: title.frame.maxX - 2 + 8 - 3 - 2, y: pillRect.midY - cs.height / 2, width: cs.width, height: cs.height)
     }
@@ -1303,7 +1610,7 @@ final class TwinTabRow: NSView {
     guard ceil(title.intrinsicContentSize.height) == height else { return false }
     noteLaidOut()
     title.frame.size.width = min(room, title.intrinsicContentSize.width)
-    if !count.isHidden { count.frame.origin.x = title.frame.maxX - 2 + 8 - 3 - 2 }
+    if let count, !count.isHidden { count.frame.origin.x = title.frame.maxX - 2 + 8 - 3 - 2 }
     updateStrike(appearance: effectiveAppearance)
     titleShimmer?.frame = title.bounds
     return true
@@ -1564,15 +1871,21 @@ final class TwinTabRow: NSView {
     let showsBack = !renaming && !selectMode && !showsCaret && hovered && shown.backToLocked
     let grip = !renaming && !selectMode && !showsCaret && !showsBack && shown.gripHovered
     let emoji = !renaming && !selectMode && !showsCaret && !showsBack && !grip ? shown.emoji : nil
-    selectButton.isHidden = !selectMode || renaming
-    caretButton.isHidden = selectMode || !showsCaret || renaming
-    backButton.isHidden = !showsBack
-    for button in [selectButton, caretButton, backButton] where !button.isHidden { button.frame = box }
-    if selectMode, !renaming {
+    // Each made the first time it shows.
+    let selectShows = selectMode && !renaming
+    let caretShows = !selectMode && showsCaret && !renaming
+    if selectShows { _ = makeSelect() }
+    if caretShows { _ = makeCaret() }
+    if showsBack { _ = makeBack() }
+    selectButton?.isHidden = !selectShows
+    caretButton?.isHidden = !caretShows
+    backButton?.isHidden = !showsBack
+    for button in [selectButton, caretButton, backButton].compactMap({ $0 }) where !button.isHidden { button.frame = box }
+    if selectShows, let selectButton {
       selectButton.shownSymbol = shown.selected ? "xmark.square.fill" : "square"
       selectButton.alphaValue = shown.parentSelected ? 0.4 / 0.7 : 1
     }
-    if !caretButton.isHidden {
+    if caretShows, let caretButton {
       // `arrowtriangle.right.fill` at half its width, turned down while the sub-pages show (interactive spring).
       let open = !shown.collapsed
       let t = CATransform3DConcat(CATransform3DMakeScale(0.5, 1, 1), CATransform3DMakeRotation(open ? .pi / 2 : 0, 0, 0, 1))
@@ -1609,7 +1922,7 @@ final class TwinTabRow: NSView {
       slotGlyph.contentsScale = scale
       slotGlyph.frame = drawn.frame.offsetBy(dx: slot.midX - 7.5, dy: slot.midY - 7.5)
     }
-    let faceShown = !selectButton.isHidden || !caretButton.isHidden || showsBack || grip || emoji != nil
+    let faceShown = selectShows || caretShows || showsBack || grip || emoji != nil
     if !renaming { favicon.isHidden = faceShown }
     if renaming { return .rename }
     if selectMode { return .select }
@@ -1626,10 +1939,10 @@ final class TwinTabRow: NSView {
 
   private func faceLayer(_ face: SlotFace) -> CALayer? {
     switch face {
-    case .select: return selectButton.layer
+    case .select: return selectButton?.layer
     case .caret: return nil
     case .rename: return renameIcon
-    case .back: return backButton.layer
+    case .back: return backButton?.layer
     case .grip, .emoji: return slotGlyph
     case .favicon: return favicon.layer
     }
@@ -1664,8 +1977,8 @@ final class TwinTabRow: NSView {
   /// The face turning away stays drawn until it's edge-on.
   private func showLeavingFace() {
     switch leavingFace {
-    case .select?: selectButton.isHidden = false
-    case .back?: backButton.isHidden = false
+    case .select?: selectButton?.isHidden = false
+    case .back?: backButton?.isHidden = false
     case .rename?: renameIcon.isHidden = false
     case .grip?, .emoji?: slotGlyph.isHidden = false
     case .favicon?: favicon.isHidden = false
@@ -1686,6 +1999,12 @@ final class TwinTabRow: NSView {
     let shown = self.shown
     let shows = hovered && isLongHovered && shown.activeInList && !shown.locked && !shown.renaming
       && shown.overriddenTitle == nil && !shown.dragged
+    // Made the first time it shows. Never shown: the title sits in the pill's middle, as beside a hidden one.
+    guard shows || self.nudge != nil else {
+      title.frame.origin.y = pillRect.midY - title.frame.height / 2
+      return
+    }
+    let nudge = self.nudge ?? makeNudge()
     let color = (shown.sideView ? shown.accentAlt : shown.accent).opacity(0.8)
     if nudge.textColor != color { nudge.textColor = color }
     let ns = nudge.intrinsicContentSize
@@ -1759,7 +2078,7 @@ final class TwinTabRow: NSView {
     nudgeShimmer.colors = [NSColor.black.withAlphaComponent(0.3).cgColor, NSColor.black.cgColor, NSColor.black.withAlphaComponent(0.3).cgColor]
     nudgeShimmer.startPoint = CGPoint(x: 1, y: 1)
     nudgeShimmer.endPoint = CGPoint(x: 1.3, y: 1.3)
-    nudge.layer?.mask = nudgeShimmer
+    nudge?.layer?.mask = nudgeShimmer
     guard AnimationPolicy.app.enabled else { return }
     for (key, from, to) in [("startPoint", CGPoint(x: -0.3, y: -0.3), CGPoint(x: 1, y: 1)), ("endPoint", CGPoint(x: 0, y: 0), CGPoint(x: 1.3, y: 1.3))] {
       let sweep = CABasicAnimation(keyPath: key)
@@ -1888,11 +2207,11 @@ final class TwinTabRow: NSView {
   override func isAccessibilityElement() -> Bool { !title.isHidden }
   override func accessibilityRole() -> NSAccessibility.Role? { .button }
   override func accessibilityLabel() -> String? {
-    [title.stringValue, count.isHidden ? "" : count.stringValue, nudge.isHidden ? "" : nudge.stringValue]
+    [title.stringValue, count.map { $0.isHidden ? "" : $0.stringValue } ?? "", nudge.map { $0.isHidden ? "" : $0.stringValue } ?? ""]
       .filter { !$0.isEmpty }.joined(separator: ", ")
   }
   override func accessibilityChildren() -> [Any]? {
-    let label: [NSView] = [title, count, nudge, favicon]
+    let label: [NSView] = ([title, count, nudge, favicon] as [NSView?]).compactMap { $0 }
     return (super.accessibilityChildren() ?? []).filter { child in !label.contains { TwinAccessibility.stands(child, for: $0) } }
   }
   override func accessibilityPerformPress() -> Bool {

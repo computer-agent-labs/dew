@@ -985,21 +985,25 @@ class TwinTabActionButton: NSView {
   /// Lit (hovered or forced) as last laid out: only a change of it eases, as today's `value: hovering`.
   private var shownLit: Bool?
   private var tracking: NSTrackingArea?
+  /// A swipe preview's copy (`TwinTabRow.drawOnly`): drawn only, with no pointer and no hover area (the preview never
+  /// takes the pointer; today's is `.allowsHitTesting(false)`).
+  let drawOnly: Bool
 
   /// The glyph's size (`.font(.system(size:, weight: .bold))` on the label; 13 pt by the style).
   var pointSize: CGFloat = 13 { didSet { if pointSize != oldValue { needsLayout = true } } }
   /// The symbol shown (a play button's play / pause).
   var shownSymbol: String { didSet { if shownSymbol != oldValue { needsLayout = true } } }
 
-  init(symbol: String, rotation: CGFloat = 0, managesTransform: Bool = true) {
+  init(symbol: String, rotation: CGFloat = 0, managesTransform: Bool = true, drawOnly: Bool = false) {
     let launchTally = TwinLaunchTally.begin()
     defer { TwinLaunchTally.end("actionButton.init", launchTally) }
     shownSymbol = symbol
     self.symbol = symbol
     self.rotation = rotation
     self.managesTransform = managesTransform
+    self.drawOnly = drawOnly
     super.init(frame: .zero)
-    TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false }
+    if !drawOnly { TwinPointer.button(self) { [weak self] in self?.isEnabled ?? false } }
     wantsLayer = true
     layer?.cornerRadius = Metrics.tabActionCornerRadius
     layer?.cornerCurve = .continuous
@@ -1080,6 +1084,8 @@ class TwinTabActionButton: NSView {
     defer { TwinLaunchTally.end("actionButton.trackingAreas", launchTally) }
     super.updateTrackingAreas()
     if let tracking { removeTrackingArea(tracking) }
+    tracking = nil
+    guard !drawOnly else { return }
     // Pointer action: none — the hover look
     let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
     addTrackingArea(area)
