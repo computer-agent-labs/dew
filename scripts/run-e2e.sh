@@ -14,7 +14,8 @@
 #                   engine-guard = two launches on one profile, both with --engine-data-guard: engine-guard-write
 #                   (a fresh root starts and Engine.json holds this build's Chromium), then engine-guard-refuse (the
 #                   script sets Engine.json to a newer major; judged from outside by Tests/E2E/tools/engine-guard-refusal.py:
-#                   no engine, the alert on screen, Quit ends the app)
+#                   no engine, the alert on screen (and in front, run in front with --no-activate), a SIGTERM ends the
+#                   app; pressing Quit is a hand check)
 # Options:
 #   --no-build      use the existing build
 #   --app APP       test this exact packaged app (implies --no-build)
@@ -123,8 +124,12 @@ run_app() {
     # One above what launch 1 wrote (the engine this build runs), so the test holds on any engine version.
     local newer=$(( $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["chromiumMajor"])' "$launch1" 2>/dev/null || echo 999) + 1 ))
     print -r -- "{\"chromiumMajor\": $newer}" > "$PROFILE/Engine.json"
+    # Run in front, the app is started with --no-activate and its alert must still be the front app.
+    local -a front=()
+    (( ${#BG_ARGS} )) || front=(--expect-front)
+    (( ${#front} )) && args+=(--no-activate)
     open -n "${app_env[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
-    python3 "$ROOT/Tests/E2E/tools/engine-guard-refusal.py" "$APP" "$PROFILE" "$out" --newer "$newer" --launch-1 "$launch1"
+    python3 "$ROOT/Tests/E2E/tools/engine-guard-refusal.py" "$APP" "$PROFILE" "$out" --newer "$newer" --launch-1 "$launch1" "${front[@]}"
     return $?
   fi
   open -n "${app_env[@]}" "${app_out[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }

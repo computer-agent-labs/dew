@@ -8,7 +8,8 @@ writes its pid or results: this tool finds the app by its executable and `--user
 - the decision and the alert: the app writes them to `<out>/engine-guard-refused.json` just before the alert (the
   data's major, the major it read from the loaded framework, the alert's text and buttons),
 - the alert: a window of the app on screen (the window server's list, CoreGraphics through osascript's ObjC bridge:
-  no Apple Events, no System Events, nothing macOS asks consent for), then a scripted dismissal (SIGTERM) ends it,
+  no Apple Events, no System Events, nothing macOS asks consent for); run in front (`--expect-front`, the app started
+  with --no-activate) it is the front app (lsappinfo); then a scripted dismissal (SIGTERM) ends it,
 - the app ends within 10 s, and the marker is still the newer one (a refusal writes nothing).
 Writes `<out>/results.json` in the runner's format. Exit 0 pass, 1 a check failed, 3 only ENV (no window list here).
 Python 3.9 (the Macs' /usr/bin/python3); never prints other processes' arguments.
@@ -111,6 +112,17 @@ class Results:
         self.add(name, 'env-blocked', why)
 
 
+def front_app_pid():
+    """The pid of the front app, from Launch Services (lsappinfo: no Apple Events), or None."""
+    try:
+        asn = subprocess.check_output(['lsappinfo', 'front'], text=True, timeout=10).strip()
+        out = subprocess.check_output(['lsappinfo', 'info', '-only', 'pid', asn], text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r'pid"?\s*=\s*(\d+)', out)
+    return int(m.group(1)) if m else None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('app', type=Path)
@@ -118,6 +130,8 @@ def main():
     ap.add_argument('out', type=Path)
     ap.add_argument('--newer', type=int, required=True, help='the major the script wrote into Engine.json')
     ap.add_argument('--launch-1', type=Path, help="launch 1's Engine.json, as it was before the script changed it")
+    ap.add_argument('--expect-front', action='store_true',
+                    help='run in front with --no-activate: the alert must make the app the front app')
     args = ap.parse_args()
     paths = profile_paths(args.profile)
     log = open(args.out / 'engine-guard-refusal.log', 'a')
@@ -183,6 +197,16 @@ def main():
         r.env('a window of the app is on screen (the alert)', 'window list: %s' % window_error)
     else:
         r.check('a window of the app is on screen (the alert)', False, 'no on-screen window for pid %d in 60 s' % pid)
+    if args.expect_front:
+        # The alert is the whole launch: it comes forward even though the app was started with --no-activate. Read with
+        # lsappinfo (Launch Services, no Apple Events).
+        front_pid = front_app_pid()
+        note('front app pid: %r (app %d)' % (front_pid, pid))
+        if front_pid is None:
+            r.env('the alert is the front app (started with --no-activate)', 'lsappinfo gave no front app')
+        else:
+            r.check('the alert is the front app (started with --no-activate)', front_pid == pid,
+                    'front app pid %d, not the app\'s %d' % (front_pid, pid))
     r.check('no engine: no helper process for this profile while the alert is up', helper_max == 0,
             '%d helper(s) seen' % helper_max, metrics=[{'name': 'engine_guard.helpers', 'unit': 'count', 'value': helper_max},
                                                        {'name': 'engine_guard.samples', 'unit': 'count', 'value': samples}])
