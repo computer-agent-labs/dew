@@ -145,8 +145,11 @@ extension UISuites {
       ctx.expectEqual(chained?["scrollY"] as? Int, pageAtEnd + 100, "and it says where the page ended")
       ctx.expectEqual((await dew("scroll", "50", "--selector", "#frame", "--tab", behindID)).json.flatMap { ($0 as? [String: Any])?["scroller"] as? String }, "frame", "over a frame it says so, with no made-up number")
       ctx.expectEqual(await dew("scroll", "top", "--selector", "#frame", "--tab", behindID).status, 1, "dew scroll top refuses a frame")
+      // Chromium 156 draws a page with no window for a screenshot (154 gave no frame, and the command said to dew go to it).
       let behindShot = await dew("screenshot", "behind.png", "--tab", behindID)
-      ctx.expect(behindShot.status == 1 && behindShot.stderr.contains("dew go"), "with no window it has no picture, and says what to do", behindShot.stderr)
+      let behindPicture = behindShot.json as? [String: Any]
+      ctx.expect(behindShot.status == 0 && (behindPicture?["width"] as? Int ?? 0) > 0 && (behindPicture?["height"] as? Int ?? 0) > 0,
+                 "with no window it still has a picture", "\(behindShot.status) \(behindShot.stderr)")
       ctx.expect(app.primaryTabID?.uuidString == id, "none of that switched the page in front")
 
       // A limit shorter than the 3 s a navigation gets to begin: nothing began, so it isn't a page still loading.
@@ -428,7 +431,7 @@ extension UISuites {
       let opened = await dew("open", try ctx.fixture("/dew/secrets.html").absoluteString, "--wait", "--timeout", "15")
       let id = try ctx.unwrap((opened.json as? [String: Any])?["id"] as? String, "the page's id")
       let secrets = ["pw-fixture-1", "pin-fixture-2", "note-fixture-3", "otp-fixture-4", "cc-fixture-5", "box-fixture-6", "acct-fixture-7",
-                     "btn-fixture-8", "acct-fixture-9", "fixture-10"]
+                     "btn-fixture-8", "acct-fixture-9", "fixture-10", "4242 4242 4242 4242", "4111111111111111"]
       // Shown uppercase too (text-transform): checked both ways.
       func leaks(_ text: String) -> [String] { secrets.filter { text.contains($0) || text.contains($0.uppercased()) } }
 
@@ -440,6 +443,9 @@ extension UISuites {
       for name in ["Password", "PIN", "Note", "Code", "Card", "Box"] { ctx.expectEqual(value(name), "••••", "\(name) shows as set, not what it holds") }
       ctx.expectEqual(value("Empty PIN"), "", "an empty masked field shows as empty")
       ctx.expectEqual(value("Username"), "ada-visible", "an ordinary field's value is still there")
+      ctx.expectEqual(value("Card number"), "••••", "a card number field without autocomplete, by its name")
+      ctx.expectEqual(value("Payment"), "••••", "a card number in a field named nothing like one, by its value (Luhn)")
+      ctx.expectEqual(value("Order number"), "ORD-2026-1110", "an order number isn't a card number")
       ctx.expect(items.contains { $0["name"] as? String == "Sign in" && $0["role"] as? String == "button" }, "a submit button keeps its value as its name")
       ctx.expect(items.contains { $0["kind"] as? String == "text" && $0["name"] as? String == "Account •••• •••• ends in 42" },
                  "text drawn masked outside a field shows as dots", "\(items.filter { $0["kind"] as? String == "text" })")

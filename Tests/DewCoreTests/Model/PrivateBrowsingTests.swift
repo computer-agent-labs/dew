@@ -286,6 +286,18 @@ final class PrivateBrowsingTests: XCTestCase {
     actions.removeTab(back)
     fx.performUndo()
     XCTAssertTrue(back.workspace === work)
+
+    // A closed page picked from Recent Pages doesn't come back across it either, and nothing says so (Lazy Search
+    // opens its address instead).
+    let desk = Fixture.workspace("Desk", in: library)
+    let onceNormal = Fixture.tab("https://once-normal.example", in: desk)
+    Fixture.tab("https://kept.example", in: desk)
+    actions.removeTab(onceNormal)
+    actions.editWorkspace(desk, isPrivate: true)
+    let said = fx.toasts.count
+    XCTAssertFalse(actions.restoreClosedPage(onceNormal))
+    XCTAssertTrue(onceNormal.liveState.pendingDeletion)
+    XCTAssertEqual(fx.toasts.count, said, "no \"Can't undo\": nothing was undone by the person")
   }
 
   func testUndoRefusesAWholeSubtreeIfOnePageWouldCrossTheBoundary() {
@@ -747,6 +759,21 @@ final class PrivateLazySearchTests: XCTestCase {
     XCTAssertEqual(context.tabs.last?.url?.host(), "bank.example")
     XCTAssertEqual(context.tabs.last?.workspaceID, other.id)
     XCTAssertEqual(context.currentWorkspaceID, other.id)
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("reopenClosedTab(") }, "not back where it was: that is another workspace")
+  }
+
+  /// In an incognito workspace only a page closed in that workspace comes back where it was: any other opens here.
+  func testInAnIncognitoWorkspaceOnlyItsOwnClosedPageComesBackWhereItWas() {
+    context.currentWorkspaceID = secretWorkspace.id
+    let closedNormal = TabSummary(title: "Closed news", url: URL(string: "https://news.example"), isPendingDeletion: true, timeDeleted: Date())
+    context.recentlyClosedTabs.append(closedNormal)
+    makeModel().perform(LazySearchOption(id: "x", action: .tab(id: closedNormal.id, pendingDeletion: true), title: "Closed news", icon: .symbol("globe")))
+    XCTAssertFalse(context.log.contains { $0.hasPrefix("reopenClosedTab(") }, "it would jump out, to the workspace it was closed in")
+    XCTAssertEqual(context.tabs.last?.url?.host(), "news.example")
+    XCTAssertEqual(context.tabs.last?.workspaceID, secretWorkspace.id)
+
+    makeModel().perform(LazySearchOption(id: "y", action: .tab(id: closedSecret.id, pendingDeletion: true), title: "Secret bank", icon: .symbol("globe")))
+    XCTAssertTrue(context.log.contains("reopenClosedTab(\(closedSecret.id))"), "closed in this workspace: it comes back")
   }
 
   // MARK: Lazy Search inside an incognito workspace (history, read only)

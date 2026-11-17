@@ -37,6 +37,12 @@ public final class UndoStack {
 
   /// Oldest first; `last` is undone next.
   public private(set) var actions: [Action] = []
+  /// Goes up with every push and every undo, and never down (it keeps counting when the oldest actions fall off). A
+  /// batch stacks a step only when the count moved since the batch began: its first step that registers anything starts
+  /// it, whichever page of the batch that is. By position ("not the first page") a batch whose first page did nothing (a
+  /// locked page spared, a subpage that moves with its parent) stacked onto the action before it, and one Undo undid
+  /// that too. An undo counts as well, so "nothing happened since my last step" (Lazy Search's ✕) isn't true after one.
+  @ObservationIgnored public private(set) var changeCount = 0
 
   public init() {}
 
@@ -54,6 +60,7 @@ public final class UndoStack {
   ) {
     let action = Action(id: UUID(), title: title, properties: properties, stackUndo: stackUndo, undo: undo, cleanup: cleanup)
     actions.append(action)
+    changeCount += 1
 
     // `undoStack.dropLast(UNDO_STACK_PURE_MAX_LENGTH).last?.cleanup()`: the action that just left the
     // live window gets its cleanup.
@@ -70,11 +77,30 @@ public final class UndoStack {
   @discardableResult
   public func undo() -> String? {
     guard var action = actions.popLast() else { return nil }
+    changeCount += 1
     let title = action.title
     action.undo()
     while action.stackUndo, let next = actions.popLast() {
       next.undo()
       action = next
+    }
+    return title
+  }
+
+  /// Undoes the most recent action `matches` picks, wherever it is in the stack, and the steps stacked under it (its
+  /// batch: a selection marked as done comes back whole). The actions pushed since stay, to be undone as before.
+  /// Returns its title, `nil` when none matches.
+  @discardableResult
+  public func undoLast(where matches: (Action) -> Bool) -> String? {
+    guard var index = actions.lastIndex(where: matches) else { return nil }
+    changeCount += 1
+    var action = actions.remove(at: index)
+    let title = action.title
+    action.undo()
+    while action.stackUndo, index > 0 {
+      index -= 1
+      action = actions.remove(at: index)
+      action.undo()
     }
     return title
   }

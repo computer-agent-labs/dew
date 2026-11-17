@@ -7,7 +7,7 @@ import SwiftUI
 /// leaves full screen. One per `AppState`; more of them share the session (`BrowserWindows`).
 @MainActor
 final class MainWindowController: NSWindowController, NSWindowDelegate {
-  private let app: AppState
+  let app: AppState
   /// The active window's frame and full screen: where the next launch's first window opens (the other windows are in
   /// `BrowserWindows.savedWindowsKey`).
   static let frameKey = "mainWindowFrame"
@@ -352,7 +352,7 @@ final class MainWindow: NSWindow {
 
   /// What holds the window's cursor rects (AppKit's switch is one bit: one owner keeps it, so a motion's hold ending can't
   /// turn them back on in the middle of a page drag).
-  enum CursorRectsHold: Hashable { case motion, drag }
+  enum CursorRectsHold: Hashable { case motion, drag, strip }
 
   /// Turns `reason`'s hold on or off: cursor rects go off with the first hold (if they were on) and come back, rebuilt once,
   /// with the last.
@@ -501,7 +501,16 @@ final class MainWindow: NSWindow {
   private(set) static var dragRegionRebuilds = 0
   private(set) static var dragRegionRebuildsAtOnce = 0
   private var dragRegionHoldReleased = false
-  private var holdsDragRegions: Bool { isShellMoving && !dragRegionHoldReleased }
+  private var holdsDragRegions: Bool { (isShellMoving && !dragRegionHoldReleased) || sheetHoldsDragRegions }
+
+  /// The Workspaces sheet is up over the window: its drag regions are rebuilt when it goes, not on each frame its strip
+  /// scrolls. Each rebuild asks the root hosting view whether it takes the keyboard, and SwiftUI answers by walking the
+  /// focus order of every row the sheet has drawn: about a quarter of the main thread while the strip scrolled on 21
+  /// workspaces and 1,714 pages (wso-speed profile, 2026-11-16). A mouse-down still rebuilds them first, so a click or a
+  /// window drag meets the current shape. When it goes they're rebuilt after that turn's commit, not in its frame.
+  var sheetHoldsDragRegions = false {
+    didSet { if oldValue, !sheetHoldsDragRegions, dragRegionsStale { scheduleDragRegionFlush() } }
+  }
   private var dragRegionFlush: CFRunLoopObserver?
 
   /// One AppKit rebuild, timed as a switch part (`drag.regions`).
@@ -609,6 +618,7 @@ final class MainWindow: NSWindow {
   /// returns the event to deliver, nil = consumed.
   var keyEventFallback: (@MainActor (NSEvent) -> NSEvent?)?
 
+  // Pointer action: none — a right-click makes its window key first, for its menu
   override func sendEvent(_ event: NSEvent) {
     ExitKeyKeeper.noteInput(event, in: self)
     // More windows: a right-click here (a page's or a row's menu) while another browser window is key (or a mini-window,

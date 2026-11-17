@@ -392,6 +392,14 @@ extension Commands {
         CommandRow(title: "Undo last action", icon: .symbol("arrow.uturn.backward"), category: .navigation, priority: .high)
       }) { inv in inv.context.undo() },
 
+      // ⇧⌘T (Traditional) was Undo: after a page was marked as done and another moved, it took the move back
+      // and the page stayed closed. It reopens the page closed last (2026-11-16);
+      // Undo (⌘Z / z) still takes back the last action of any kind.
+      CommandDefinition(.reopenClosedPage, row: { _ in
+        CommandRow(title: "Reopen closed page", icon: .symbol("arrow.uturn.backward.square"), category: .navigation,
+                   keywords: "reopen last closed tab restore", priority: .medium)
+      }) { inv in inv.context.reopenClosedPage() },
+
       CommandDefinition(.selectMainPage, row: { env in
         CommandRow(title: "Multi-select pages", icon: .symbol("checklist"), disabled: env.context.primaryTabID == nil, category: .navigation,
                    keywords: "select tabs batch", priority: .medium)
@@ -572,9 +580,12 @@ public extension CommandEnvironment {
   }
 
   /// ⌘T / "New page": close Lazy Search if open; else reuse the workspace's fresh new page or create one, then open
-  /// Lazy Search with `createLastTab`.
+  /// Lazy Search with `createLastTab`. Closing it gives the unused New Page up as Esc does (else ⌘T a second time
+  /// closes the bar and leaves the blank New Page shown): back on the page ⌘T was pressed on. Not from
+  /// ⌥⌘N's bar or a mini-window's address bar, which leave the main window alone, as their Esc does.
   func newPageCommand(inSide: Bool) {
-    if !inSide, modals.modal?.isLazySearch == true {
+    if !inSide, case .lazySearch(let request)? = modals.modal {
+      if !request.opensInMiniWindow, !modals.showingInMiniWindow { modalCenterLazySearchClickOut(keyboardShortcut: true) }
       modals.dismiss()
       return
     }

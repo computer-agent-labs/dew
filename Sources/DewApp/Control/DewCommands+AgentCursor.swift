@@ -40,8 +40,11 @@ extension DewCommands {
     if heldFocus { AppActivation.dewCommandsRunning -= 1 }
     defer { if heldFocus { AppActivation.dewCommandsRunning += 1 } }
     let started = Date()
-    let end = await presence.waitWhilePaused(page.id, key: caller?.key ?? .anonymous, label: caller?.label ?? "dew",
-                                             colour: caller?.colour, limit: Self.pausedWaitLimit)
+    // The person's clicks while they have the page are theirs, on Dew's own controls too (`AgentInput.outside`).
+    let end = await AgentInput.outside {
+      await presence.waitWhilePaused(page.id, key: caller?.key ?? .anonymous, label: caller?.label ?? "dew",
+                                     colour: caller?.colour, limit: Self.pausedWaitLimit)
+    }
     try Task.checkCancellation()
     switch end {
     case .handedBack: return Date().timeIntervalSince(started)
