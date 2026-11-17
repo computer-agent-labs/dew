@@ -226,9 +226,9 @@ enum MotionLengthChecks {
     let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
     MotionMeasure.takeMotion(ctx)
     let animations = app.preferences.enableAnimations
-    app.preferences.enableAnimations = true
+    app.setBoolPreference(.enableAnimations, true)
     ctx.onCleanup {
-      app.preferences.enableAnimations = animations
+      app.setBoolPreference(.enableAnimations, animations)
       ToastSlideProbe.log.armed = false
       ToastSlideProbe.log.samples = []
     }
@@ -290,12 +290,12 @@ enum MotionLengthChecks {
     let reduced = await run(moves, rig: rig, track: track, pairs: 2, ctx)
     Motion.reduceMotionOverride = false
     // "Allow Animations" off, at × 0.75 and at × 1: nothing moves through in-between frames, either way.
-    rig.app.preferences.enableAnimations = false
+    rig.app.setBoolPreference(.enableAnimations, false)
     try await ctx.waitUntil("animations off", timeout: 2) { !AnimationPolicy.app.enabled }
     let off = await run(moves, rig: rig, track: track, pairs: 1, ctx)
     Motion.factor = 1
     let offToday = await run(moves, rig: rig, track: track, pairs: 1, ctx)
-    rig.app.preferences.enableAnimations = true
+    rig.app.setBoolPreference(.enableAnimations, true)
     for move in moves {
       if let t = MotionMeasure.median(today[move.name]?.fits ?? []), let r = MotionMeasure.median(reduced[move.name]?.fits ?? []) {
         ctx.metric("motion.\(move.name).reduce_motion_ratio", r / t, unit: "ratio")
