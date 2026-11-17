@@ -18,17 +18,19 @@ final class TwinSideViews: NSView {
   }
   /// The cheat sheet was put back in as a new showing during this fade (`prepare`): once per fade.
   private var reshownWhileLeaving = false
-  override func hitTest(_ point: NSPoint) -> NSView? { leaving ? nil : super.hitTest(point) }
+  /// The kept cheat sheet closed in place (`parkAfterCommit`): at opacity 0 from the close's first frame, under the
+  /// hidden panel glass; it takes no clicks (its slot keeps it out of VoiceOver's reach and hides it a moment later).
+  private(set) var parked = false
+  override func hitTest(_ point: NSPoint) -> NSView? { leaving || parked ? nil : super.hitTest(point) }
   override func accessibilityChildren() -> [Any]? { leaving ? [] : super.accessibilityChildren() }
   override func accessibilityHitTest(_ point: NSPoint) -> Any? { leaving ? nil : super.accessibilityHitTest(point) }
 
   private let app: AppState
   private var current: (type: String, view: NSView)?
-  /// The window's kept cheat sheet while it's `current` (`KeptCheatSheet`): put back as a new one starts when it
-  /// leaves (`releaseCurrent`).
-  private var heldSheet: KeptCheatSheet?
   /// A release asked for in the root's layout pass, run right after its commit (`releaseAfterCommit`).
   private var pendingRelease: ScheduledWork?
+  /// A park asked for in the root's layout pass, run right after its commit (`parkAfterCommit`).
+  private var pendingPark: ScheduledWork?
   private static let cheatSheetType = String(describing: SideViewType.cheatSheet)
   /// The band's hairline over the view (`ToolbarBandDivider`): primary at 5 %, one pixel, at the band's edge (and the
   /// card's outline inset) as it opens or closes, never fading.
@@ -67,7 +69,16 @@ final class TwinSideViews: NSView {
       releaseCurrent()
     }
     let type = String(describing: app.rightPanel.sideViewType)
-    guard current?.type != type else { return }
+    // The kept cheat sheet held while `DEW_RIGHT_PANEL_OPEN_OLD` was flipped on (a test, between presses), or a new one
+    // held while it's flipped off: made again the way the switch says now, as today's card is.
+    if type == Self.cheatSheetType, let held = current, (held.view is KeptCheatSheetSlotView) == RightPanelOpen.old {
+      releaseCurrent()
+    }
+    // The same side view again: the kept cheat sheet closed in place shows again.
+    guard current?.type != type else {
+      unpark()
+      return
+    }
     releaseCurrent()
     let view: NSView
     if app.rightPanel.sideViewType == .cheatSheet, let commands = app.commandSystem {
@@ -80,9 +91,8 @@ final class TwinSideViews: NSView {
         // Today's slot takes a sheet of its own when the kept one is still in another card (a reopen during the
         // close's fade); here only this view holds it and lets go of it first, so this keeps today's rule only.
         let sheet = kept.host.superview == nil ? kept : KeptCheatSheet(commands: commands, palette: app.palette)
-        heldSheet = sheet
-        sheet.host.shown()
-        view = sheet.host
+        // In its slot, which keeps it in the window while the panel is closed and counts this showing.
+        view = KeptCheatSheetSlotView(sheet: sheet)
       }
     } else if app.rightPanel.sideViewType == .downloadManager {
       view = TwinDownloadsSide(app: app)
@@ -109,6 +119,8 @@ final class TwinSideViews: NSView {
   func release() {
     pendingRelease?.cancel()
     pendingRelease = nil
+    pendingPark?.cancel()
+    pendingPark = nil
     guard current?.type == Self.cheatSheetType else { return }
     releaseCurrent()
   }
@@ -128,15 +140,50 @@ final class TwinSideViews: NSView {
     CFRunLoopWakeUp(CFRunLoopGetMain())
   }
 
-  /// Takes the current view out; a held kept sheet is put back as a new one starts (`CheatSheetModel.reset()`).
+  /// Takes the current view out; a held kept sheet is put back as a new one starts (`KeptCheatSheetSlotView.release`).
   private func releaseCurrent() {
+    pendingPark?.cancel()
+    pendingPark = nil
+    parked = false
     guard let current else { return }
     self.current = nil
     current.view.removeFromSuperview()
-    if let sheet = heldSheet {
-      heldSheet = nil
-      if sheet.host === current.view { sheet.model.reset() }
+    (current.view as? KeptCheatSheetSlotView)?.release()
+  }
+
+  /// The panel holds the kept cheat sheet in its slot: a close keeps it in the window (`parkAfterCommit`). Stored
+  /// state only (the root's layout pass reads it).
+  var holdsKeptSheet: Bool { current?.view is KeptCheatSheetSlotView }
+
+  /// The panel closed on the kept cheat sheet (today's `SidePaneCard.parked`), from the root's layout pass: it
+  /// stays in the window where it is, at opacity 0 at once (today's card goes in one frame, no fade) and taking no
+  /// clicks; right after this commit its slot lets go of the keyboard and leaves VoiceOver's reach, and hides the sheet a
+  /// moment later (`KeptCheatSheetSlotView.park`). Shown again by the next `prepare`. Each layout while it stays closed
+  /// costs nothing.
+  func parkAfterCommit() {
+    guard !parked, let slot = current?.view as? KeptCheatSheetSlotView else { return }
+    parked = true
+    pendingRelease?.cancel()
+    pendingRelease = nil
+    layer.map { TwinLayerMotion.set($0, "opacity", to: 0, animation: nil) }
+    pendingPark = ScheduledWork.afterCommit { [weak self, weak slot] in
+      guard let self else { return }
+      self.pendingPark = nil
+      guard self.parked, let slot, self.current?.view === slot else { return }
+      slot.park(true)
     }
+    // As `releaseAfterCommit`: wake the run loop, or the park waits for the next event.
+    CFRunLoopWakeUp(CFRunLoopGetMain())
+  }
+
+  /// Opening again on the kept cheat sheet (in `prepare`, outside layout): the same sheet shows (its opacity comes back
+  /// with the panel's fade in, `TwinRootView.fadeIn`).
+  private func unpark() {
+    pendingPark?.cancel()
+    pendingPark = nil
+    guard parked else { return }
+    parked = false
+    (current?.view as? KeptCheatSheetSlotView)?.park(false)
   }
 
   @available(*, unavailable)

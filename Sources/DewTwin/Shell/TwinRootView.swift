@@ -608,7 +608,17 @@ final class TwinRootView: NSView {
       }
     } else {
       hideSideCard(motion: motion)
-      if geo.sideCard == nil, !sidePanel.isHidden, !sidePanelLeaving, let motion {
+      if state.keepsSideClosed, sideViews.holdsKeptSheet {
+        // Closed (or hover mode, a page dragged with it closed) on the kept cheat sheet: it stays in the window,
+        // where it was, gone at once with no fade (today's `SidePaneCard.parked`: opacity 0 in the close's first frame),
+        // the glass hidden at once under it; shown again at the next opening (`TwinSideViews.prepare`).
+        if sidePanelLeaving {
+          sidePanelLeaving = false
+          sidePanel.layer.map { TwinLayerMotion.set($0, "opacity", to: 1, animation: nil) }
+        }
+        sidePanel.isHidden = true
+        sideViews.parkAfterCommit()
+      } else if geo.sideCard == nil, !sidePanel.isHidden, !sidePanelLeaving, let motion {
         fadeOutSidePanel(motion: motion)
       } else if !sidePanelLeaving || geo.sideCard != nil {
         sidePanelLeaving = false
@@ -741,6 +751,8 @@ final class TwinRootView: NSView {
     /// Another side view in the same place (Home to Downloads): the same geometry, other content to place.
     var sideViewType: SideViewType
     var showHover: Bool
+    /// A closed cheat sheet stays in the window (`SidePaneCard.keepsClosed`): the close parks it at once.
+    var keepsSideClosed: Bool
     var focusMode: Bool
     var colorScheme: ColorSchemeSetting
     var incognito: Bool
@@ -760,6 +772,7 @@ final class TwinRootView: NSView {
       sideShowsPage = PaneToolbarTint.sideShowsPage(app)
       sideViewType = app.rightPanel.sideViewType
       showHover = app.rightPanel.showHover
+      keepsSideClosed = SidePaneCard.keepsClosed(app)
       focusMode = app.focus.focusMode
       colorScheme = app.preferences.colorScheme
       incognito = app.palette.incognito

@@ -79,3 +79,120 @@ final class KeptCheatSheet {
     return kept
   }
 }
+
+/// Today's `SidePaneCard` switches for a closed side view (PaneCards.swift; the twin's side card is `TwinSideViews`
+/// in `TwinRootView`), word for word.
+@MainActor
+enum SidePaneCard {
+  /// `DEW_PANEL_VIEWS_REATTACH=1`: a closed cheat sheet leaves the window, as before (its kept sheet taken out of the
+  /// window after the close's fade, put back at the next opening).
+  static let reattaches = ProcessInfo.processInfo.environment["DEW_PANEL_VIEWS_REATTACH"] == "1"
+
+  /// The side view stays in the window while closed: the kept cheat sheet (`KeptCheatSheet`; not with
+  /// `DEW_RIGHT_PANEL_OPEN_OLD=1`, which makes a new one each time). Not the other side views (today's take them out of
+  /// the window; the twin's stay in it, hidden, as they always have).
+  static func keepsClosed(_ app: AppState) -> Bool {
+    !reattaches && !RightPanelOpen.old && app.rightPanel.sideViewType == .cheatSheet && app.commandSystem != nil
+  }
+}
+
+/// The side panel's cheat sheet (today's `KeptCheatSheetSlotView`, in AppKit): holds the window's kept sheet while the
+/// panel shows it, and keeps it while the panel is closed, so closing and opening the panel takes none of its views
+/// out of the window and puts none back (with an assistive app running, each view joining the window costs accessibility
+/// work, and the engine's window hooks for any it holds).
+/// - Closed (`park(true)`, right after the close's first commit: `TwinSideViews.parkAfterCommit`, whose panel went at once,
+///   opacity 0): its field lets go of the keyboard, the sheet is out of VoiceOver's reach, and the slot takes no clicks;
+///   after `hideDelay` its sheet is hidden (no drawing, cursor rects or layout) and put back to how a new one starts.
+/// - Opened again (`park(false)`): the same sheet shows, put back as a new one starts if the close was too short to do it,
+///   its rows worked out again for the showing.
+/// - Let go (`release`): another side view or a side page takes the panel, or `DEW_PANEL_VIEWS_REATTACH=1`: the sheet goes
+///   back to the window's keeping, put back as a new one starts.
+@MainActor
+final class KeptCheatSheetSlotView: NSView {
+  private(set) var sheet: KeptCheatSheet?
+  private(set) var parked = false
+  /// Out of VoiceOver's reach (from the close's first commit until the next opening).
+  private var axHidden = false
+  private var startsOver = false
+  private var parkGeneration = 0
+  /// How long a closed sheet waits, not drawn (its panel at opacity 0), before it's hidden and put back to how a new one
+  /// starts: past the close's frames, so that work never lands on them (today's, the same).
+  static let hideDelay: Duration = .milliseconds(600)
+
+  init(sheet: KeptCheatSheet) {
+    self.sheet = sheet
+    super.init(frame: .zero)
+    // Placed by hand (`setFrameSize`), not resized with the slot while hidden.
+    autoresizesSubviews = false
+    sheet.host.frame = bounds
+    addSubview(sheet.host)
+    sheet.host.shown()
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError() }
+
+  override var isFlipped: Bool { true }
+
+  /// Kept closed, it takes no clicks or scrolls over the page under its place.
+  override func hitTest(_ point: NSPoint) -> NSView? { parked ? nil : super.hitTest(point) }
+  override func accessibilityChildren() -> [Any]? { axHidden ? [] : super.accessibilityChildren() }
+  override func accessibilityHitTest(_ point: NSPoint) -> Any? { axHidden ? nil : super.accessibilityHitTest(point) }
+
+  override func setFrameSize(_ newSize: NSSize) {
+    super.setFrameSize(newSize)
+    // Hidden while kept closed: not laid out at every step of a window resize (placed again as it opens).
+    guard let host = sheet?.host, !host.isHidden else { return }
+    host.frame = bounds
+  }
+
+  /// The panel closed (`true`, the sheet kept here) or opened again (`false`).
+  func park(_ now: Bool) {
+    guard now != parked, let sheet else { return }
+    parked = now
+    parkGeneration &+= 1
+    if now {
+      // A hidden field keeps no keyboard (its field editor is inside the sheet while it edits).
+      if let window, let responder = window.firstResponder as? NSView, responder.isDescendant(of: sheet.host) {
+        window.makeFirstResponder(nil)
+      }
+      axHidden = true
+      sheet.host.setAccessibilityHidden(true)
+      startsOver = true
+      let generation = parkGeneration
+      Task { @MainActor [weak self] in
+        try? await Task.sleep(for: Self.hideDelay)
+        guard let self, self.parkGeneration == generation, self.parked, let sheet = self.sheet else { return }
+        sheet.host.isHidden = true
+        // As a new sheet starts, unseen.
+        self.startsOver = false
+        sheet.model.reset()
+      }
+    } else {
+      sheet.host.frame = bounds
+      sheet.host.isHidden = false
+      axHidden = false
+      sheet.host.setAccessibilityHidden(false)
+      if startsOver {
+        startsOver = false
+        sheet.model.reset()
+      }
+      sheet.host.shown()
+    }
+  }
+
+  /// The sheet goes back to the window's keeping, put back to how a new one starts.
+  func release() {
+    guard let sheet else { return }
+    self.sheet = nil
+    parked = false
+    axHidden = false
+    startsOver = false
+    parkGeneration &+= 1
+    guard sheet.host.superview === self else { return }
+    sheet.host.removeFromSuperview()
+    sheet.host.isHidden = false
+    sheet.host.setAccessibilityHidden(false)
+    sheet.model.reset()
+  }
+}
