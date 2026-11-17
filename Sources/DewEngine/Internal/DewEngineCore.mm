@@ -1711,6 +1711,7 @@ static void DewRunAfterCommit(void (^block)(void)) {
       });
   CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
   CFRelease(observer);
+  CFRunLoopWakeUp(CFRunLoopGetMain());  // asked from inside a before-waiting observer: still another turn
 }
 
 // MARK: Browsers
