@@ -3,7 +3,7 @@ import DewCore
 import DewEngine
 
 /// The newer-engine data guard's real path (`NewerEngineGuard`, `EngineDataMarker`): `scripts/run-e2e.sh engine-guard`,
-/// two launches on one data root, both with `--engine-data-guard` (E2E runs skip the guard otherwise).
+/// three launches on one data root, all with `--engine-data-guard` (E2E runs skip the guard otherwise).
 ///
 /// Launch 1, `engine-guard-write` (this suite, in the app): a fresh root with no marker starts the engine as usual, the
 /// framework was loaded early to read its version (`cef_version_info` before `CefInitialize`), and `Engine.json` holds
@@ -37,7 +37,7 @@ final class EngineGuardE2ESuites: E2ESuiteProvider {
         ctx.expectEqual(SiteUserAgent.chromeMajorVersion(in: ctx.engine.versionDescription), major,
                         "the framework's major is the one Dew was compiled against")
 
-        // The marker: in the data root, written once the engine started.
+        // The marker: in the data root, written just before the engine started.
         let root = options.resolvedUserDataDirectory
         let data = try ctx.unwrap(EngineDataMarker.read(in: root), "Engine.json is in the data root (\(EngineDataMarker.fileName))")
         let text = String(decoding: data, as: UTF8.self)
@@ -49,31 +49,29 @@ final class EngineGuardE2ESuites: E2ESuiteProvider {
         ctx.expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("Left over/\(EngineDataMarker.fileName)").path),
                    "the marker wasn't put aside")
 
-        // The order (`NewerEngineGuard.markBeforeStart`): on this fresh root the marker was written before Chromium made
-        // its first file in the engine root. Equal or newer majors are never rewritten, so its time is that first write.
+        // The order (`NewerEngineGuard.markBeforeStart`): on this fresh root the marker was written before CefInitialize
+        // made chromium.log (Chromium deletes the old one and opens a new one as it starts its logging). Equal or newer
+        // majors are never rewritten, so the marker's modification time is that first write. Local State is logged only:
+        // Chromium writes it anew at each save, so its creation time is its last save, not its first.
         let fm = FileManager.default
         let markerWritten = try ctx.unwrap(
           try? EngineDataMarker.url(in: root).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
           "Engine.json's modification time")
         let engineRoot = EngineWiring.engineRoot(options)
-        var made: [(String, Date)] = []
-        for _ in 0..<50 {  // Local State is saved a moment after the start; chromium.log only once Chromium logs
-          made = ["Local State", "chromium.log"].compactMap { name in
-            let url = engineRoot.appendingPathComponent(name)
-            guard fm.fileExists(atPath: url.path),
-                  let born = try? url.resourceValues(forKeys: [.creationDateKey]).creationDate else { return nil }
-            return (name, born)
-          }
-          if !made.isEmpty { break }
-          await ctx.sleep(0.2)
+        func born(_ name: String) -> Date? {
+          let url = engineRoot.appendingPathComponent(name)
+          guard fm.fileExists(atPath: url.path) else { return nil }
+          return try? url.resourceValues(forKeys: [.creationDateKey]).creationDate
         }
-        try ctx.require(!made.isEmpty, "Chromium made Local State or chromium.log in the engine root", engineRoot.lastPathComponent)
-        for (name, born) in made {
-          let ms = born.timeIntervalSince(markerWritten) * 1000
-          ctx.log("\(name) made \(String(format: "%.1f", ms)) ms after Engine.json was written")
-          ctx.expect(markerWritten <= born, "Engine.json was written before Chromium made \(name) (its modification time isn't after the file's creation)",
-                     String(format: "%.1f ms", ms))
+        if let localState = born("Local State") {
+          ctx.log("Local State (last saved) made \(String(format: "%.1f", localState.timeIntervalSince(markerWritten) * 1000)) ms after Engine.json was written")
         }
+        let chromiumLog = try ctx.unwrap(born("chromium.log"), "Chromium made chromium.log in the engine root (\(engineRoot.lastPathComponent))")
+        let ms = chromiumLog.timeIntervalSince(markerWritten) * 1000
+        ctx.log("chromium.log made \(String(format: "%.1f", ms)) ms after Engine.json was written")
+        ctx.metric("engine_guard.marker_before_chromium_log_ms", ms, unit: "ms")
+        ctx.expect(markerWritten <= chromiumLog, "Engine.json was written before CefInitialize made chromium.log (its modification time isn't after the log's creation)",
+                   String(format: "%.1f ms", ms))
       }
     },
     E2ESuite("engine-guard-kill", explicitOnly: true) { s in

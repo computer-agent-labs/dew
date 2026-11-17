@@ -121,12 +121,16 @@ run_app() {
   fi
   # The newer-engine marker, written just before the engine starts: this launch (--reset-state, a fresh root) is
   # SIGKILLed the moment Engine.json appears, and judged from outside. Launch 1's file is moved out first, so the one
-  # that appears is this launch's.
+  # that appears is this launch's, and the watcher is armed (it says so in kill-armed) before the app is opened.
   if [[ "$spec" == engine-guard-kill ]]; then
     local launch1="$out/engine-json-launch-1.json"
     [[ -f "$PROFILE/Engine.json" ]] && mv "$PROFILE/Engine.json" "$launch1"
-    open -n "${app_env[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; return 4; }
-    python3 "$ROOT/Tests/E2E/tools/engine-guard-kill.py" "$APP" "$PROFILE" "$out" --launch-1 "$launch1"
+    python3 "$ROOT/Tests/E2E/tools/engine-guard-kill.py" "$APP" "$PROFILE" "$out" --launch-1 "$launch1" &
+    local watcher=$!
+    for i in {1..200}; do [[ -f "$out/kill-armed" ]] && break; kill -0 $watcher 2>/dev/null || break; sleep 0.05; done
+    [[ -f "$out/kill-armed" ]] || { log "the kill watcher didn't start"; kill $watcher 2>/dev/null; wait $watcher; return 4; }
+    open -n "${app_env[@]}" "${BG_OPEN[@]}" "$APP" --args "${args[@]}" "${BG_ARGS[@]}" || { log "open failed"; kill $watcher; return 4; }
+    wait $watcher
     return $?
   fi
   # The newer-engine refusal stops the app in main, before its E2E runner: this launch is judged from outside.

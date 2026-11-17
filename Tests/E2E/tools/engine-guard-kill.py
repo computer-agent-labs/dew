@@ -3,8 +3,9 @@
 
 The app was opened with `--engine-data-guard --reset-state` on launch 1's data root, after the script moved launch 1's
 `Engine.json` into the output (`--launch-1`): the app empties the root and writes the marker just before its engine
-starts (`NewerEngineGuard.markBeforeStart`). This tool SIGKILLs the app the moment `Engine.json` appears, as a start
-that crashes or hangs inside CefInitialize would end, then checks
+starts (`NewerEngineGuard.markBeforeStart`). The script starts this tool first and opens the app only once it has
+written `<out>/kill-armed` (the root holds no marker then, and it is watching). It SIGKILLs the app the moment
+`Engine.json` appears, as a start that crashes or hangs inside CefInitialize would end, then checks
 - the app was killed (it was still running when the file appeared),
 - `Engine.json` is whole and holds this build's Chromium: the same major and whole version launch 1 wrote,
 - nothing of the app is left running for this profile (helpers still up 10 s later are killed and counted).
@@ -99,35 +100,41 @@ def main():
         before = json.loads(args.launch_1.read_text())
     except (OSError, ValueError):
         before = None
+    absent = not marker.exists()
     r.check("launch 1's Engine.json was moved out before this launch (the root holds none until the app writes it)",
             isinstance(before, dict) and isinstance(before.get('chromiumMajor'), int) and before['chromiumMajor'] > 0
-            and not marker.exists(), 'launch 1 marker: %r, in the root: %r' % (before, marker.exists()))
+            and absent, 'launch 1 marker: %r, in the root before the launch: %r' % (before, not absent))
+    if not absent:
+        return finish(r, args, note)
+    (args.out / 'kill-armed').write_text('armed\n')   # the script opens the app now
 
-    # The app's process (found long before its engine starts: it loads the framework for the guard first).
+    # The marker is watched from before the app opens: once the app's process is known (found long before its engine
+    # starts, it loads the framework for the guard first) every millisecond, before that between `ps` calls. The moment
+    # it appears (renamed into place whole) the app is SIGKILLed: no clean exit, no CefShutdown.
     t0 = time.monotonic()
-    pid = None
-    while time.monotonic() - t0 < 60 and pid is None:
-        main_pids, _ = app_processes(args.app, paths)
-        pid = main_pids[0] if main_pids else None
+    pid, appeared = None, None
+    while time.monotonic() - t0 < 60 and (pid is None or alive(pid)):
+        if marker.exists():
+            appeared = time.monotonic()
+            if pid is None:
+                main_pids, _ = app_processes(args.app, paths)
+                pid = main_pids[0] if main_pids else None
+            if pid is not None:
+                kill([pid])
+            break
         if pid is None:
-            time.sleep(0.05)
+            main_pids, _ = app_processes(args.app, paths)
+            pid = main_pids[0] if main_pids else None
+            if pid is not None:
+                note('app pid %d' % pid)
+        time.sleep(0.001 if pid is not None else 0.02)
     if pid is None:
         r.check('the app starts (its process for this profile)', False, 'no process after 60 s')
         return finish(r, args, note)
-    note('app pid %d' % pid)
-
-    # The moment the marker appears (renamed into place whole), the app is killed: no clean exit, no CefShutdown.
-    appeared = None
-    while time.monotonic() - t0 < 60 and alive(pid):
-        if marker.exists():
-            appeared = time.monotonic()
-            kill([pid])
-            break
-        time.sleep(0.001)
     killed_ms = int(((appeared or time.monotonic()) - t0) * 1000)
     engine_root = [d for d in (args.profile / 'Chromium', args.profile / 'Accounts' / 'Chromium') if d.is_dir()]
     made = sorted(n for d in engine_root for n in ('Local State', 'chromium.log') if (d / n).exists())
-    note('Engine.json appeared %d ms after the app was found; killed; Chromium had made: %s' % (killed_ms, made or 'nothing'))
+    note('Engine.json appeared %d ms after the watcher was armed; killed; Chromium had made: %s' % (killed_ms, made or 'nothing'))
     r.check('the app was still starting when Engine.json appeared, and was SIGKILLed then', appeared is not None,
             'the app ended (or 60 s passed) with no Engine.json', metrics=[
                 {'name': 'engine_guard.kill_after_launch_ms', 'unit': 'ms', 'value': killed_ms},
