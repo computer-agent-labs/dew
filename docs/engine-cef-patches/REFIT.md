@@ -5,12 +5,15 @@ engine since the move from CEF 156.0.15 (branch 8078, Chromium 156.0.8078.80). C
 never made a 157 branch. The 156 set is in `8078/`.
 
 Same file names as the 156 set, applied the same way (name order, `git apply -p1` from `chromium/src`, CEF's files
-under `cef/`). The set is the 17 patches of the 156 release engine, plus 0022 (pending on 156) and 0026 (native
-form signal). `pending/0006` (system passkeys) is the 156 copy
+under `cef/`). The set is the 17 patches of the 156 release engine, plus 0022 (pending on 156), 0026 (native
+form signal) and 0027 (main frames at 60 Hz switched live, for High refresh
+rate's "When plugged in"; written for 158). `pending/0006` (system passkeys) is the 156 copy
 unchanged, because it applies cleanly on top. It was not reviewed or compiled beyond that.
 
 The refit of the first 18 was done as a dry run and compiled in the 158 official dry-run engines (0012 needed one fix
-there, below); 0026's refit came after, on the engine `CEF158-0026` (one hunk, below).
+there, below); 0026's refit came after, on the engine `CEF158-0026` (one hunk, below), and 0027 on `CEF158-0027` (UUID
+`4C4C4482-…`: the 18, 0026 and 0027, the last two applied there as one combined file, so its Info.plist names them as
+one entry; a release build names them apart).
 
 ## How it was checked
 
@@ -33,7 +36,7 @@ there, below); 0026's refit came after, on the engine `CEF158-0026` (one hunk, b
 
 ## Per patch
 
-Counts (the first 18): 13 apply cleanly, 5 refitted, 0 no longer needed, 0 blocked. 0026 refitted.
+Counts (the first 18): 13 apply cleanly, 5 refitted, 0 no longer needed, 0 blocked. 0026 refitted; 0027 written for 158.
 
 | Patch | On 158 | What changed and why |
 |---|---|---|
@@ -56,6 +59,7 @@ Counts (the first 18): 13 apply cleanly, 5 refitted, 0 no longer needed, 0 block
 | 0021 cef-framework-lto-optimize | applied clean | `//build/config/compiler:thinlto_optimize_default` and `:thinlto_optimize_max` still exist, and `//chrome` uses the same swap. |
 | 0022 external-message-pump-returns-when-idle | **refitted** | CEF 8127 fixed idle-work starvation in its own pump (`7dd6b9061`, #4332): "Run idle work whenever no immediate work remains, even if a future delayed task is pending. This allows next-idle callbacks to run and unblocks autofill suggestion acceptance." 0022 replaces `DirectRunWork` and had the same starvation: with only delayed work left it scheduled the next call without running the idle work. The refit runs `DoIdleWork()` once whenever no immediate work is left, then (with delayed work) asks the client for a call when the first delayed task is due, then returns. The rest is as before: immediate work back to back for up to the time slice, `Quit()` ends a run, and nothing is scheduled when the slice ends with immediate work left. Also in 8127: `CefDoMessageLoopWork()` now goes through `CefMainRunner::DoMessageLoopWork()`, still one `RunLoop::RunUntilIdle()`, but its first call takes an app keep-alive (#4353). So the "RunUntilIdle quits from the idle work" reasoning still holds. |
 | 0026 native-form-signal | **refitted** (built) | Hunks 1–4 (two includes, the signal code and its export `dew_native_form_signal_v1`, the DOMContentLoaded wake) apply unchanged. Chromium 158 changed Blink's call into autofill to `DidChangeFormRelatedElementDynamically(WebFormRelatedChangeType, std::optional<FormControlType> form_control_type, base::FunctionRef<WebElement()> get_element)`, instead of `(const WebElement&, WebFormRelatedChangeType)`: Blink passes `FormControlTypeForAutofill()` for a form control and nullopt otherwise, and makes the element only on request. The refit keeps the same rule (a form, any `<input>`, a `<select>`; not `kHide`; only while the signal is on), told from the cheap argument: `IsDewFormSignalControlType(type)` (`kInputButton`…`kInputWeek`, `kSelectOne`, `kSelectMultiple`) replaces `IsDewFormSignalElement`, and only a non-control calls `get_element()` to check for a `WebFormElement`. Still ahead of Chrome's own filters. No header changes. Built into `CEF158-0026` (UUID `4C4C44C8-…`): one object recompiled, 0 warnings; `nm` shows the one new export. |
+| 0027 main-frame-60hz-live-switch | **new** (built) | One file, `cc/scheduler/scheduler_state_machine.cc`, no header: a process-wide `std::atomic<bool>` and the export `dew_main_frame_full_rate_v1(int)`. While set, `SchedulerStateMachine::MainFrameThrottledInterval()` returns zero (as it does for a page asking for a high frame rate), so `ThrottleMainFrameTo60Hz` stops holding that renderer's main frames to 60 Hz; the feature stays on, because its interval is only worked out when vsync changes. Unset: Chrome's behaviour. 158 also reads the feature in `cc/trees/proxy_main.cc` (urgent commits), left as is. Built into `CEF158-0027`: `nm` shows the export. |
 
 ## Riskiest refit
 

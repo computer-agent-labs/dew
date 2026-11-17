@@ -21,6 +21,7 @@ What the move from 156 changed, patch by patch: `REFIT.md` has the full story. I
 | 0019 chrome-windows-without-top-ui | refitted | The app-menu anchor comes from the toolbar button provider; `TYPE_PICTURE_IN_PICTURE` became `TYPE_FLOATING`. |
 | 0022 external-message-pump-returns-when-idle | new here, refitted | Was pending on 156. On 158 it runs the idle work on every turn left with only delayed work, as CEF 8127's own pump does. |
 | 0026 native-form-signal | new here, refitted | Was a measurement-engine patch on 156. 158 changed Blink's `DidChangeFormRelatedElementDynamically` to pass the control type and make the element only on request; the same rule is told from the type. |
+| 0027 main-frame-60hz-live-switch | new here | Lets Dew lift `ThrottleMainFrameTo60Hz` per renderer while it runs (export `dew_main_frame_full_rate_v1`), so High refresh rate can follow the power source without a restart. One `.cc` file; unset, Chrome's behaviour is unchanged. Dew's side is a separate PR. |
 
 0003 and 0005 stay dropped (Chromium and CEF have their fixes since 156). `pending/` keeps 0006 (system passkeys),
 which applies to 158 unchanged.

@@ -8,8 +8,9 @@ Waiting now: `0006-webauthn-embedder-window.patch` (system passkeys): the passke
 the page. It is here for the 158 copy: the 156 copy applies to CEF 158 unchanged (`git apply` on the refit's
 mirror tree; not compiled on 158). The 156 copy, ported and compiled with the switch to 156, is in `../8078/pending/`.
 
-0022 (external message pump) and 0026 (native form signal) went
-straight to the top level with the move to CEF 158, fitted to 158 (see `../REFIT.md`).
+0022 (external message pump), 0026 (native form signal) and 0027
+(main frames at 60 Hz switched live, for High refresh rate) went straight to the top level with the move to CEF 158,
+fitted to 158 (see `../REFIT.md`).
 
 Before that: 0011, 0012, 0013, 0014, 0016, 0017, 0018, 0019, 0020 and 0021 waited here (from 2026-11-04 on) and moved
 to the top level together on 2026-11-11, with the official 156 engine that holds them (see `../8078/README.md`). 0015
