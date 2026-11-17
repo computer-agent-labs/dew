@@ -1366,6 +1366,12 @@ public final class MaxGlassWallpaperView: NSView {
   static func of(_ window: NSWindow) -> MaxGlassWallpaperView? { byWindow.object(forKey: window) }
   /// The layers it lays under the window (the picture, and a straddled display's): what an underlay mirrors.
   var pictureLayers: [CALayer] { layer?.sublayers ?? [] }
+  /// Whether the frame's glass is clear over this view now: the window lies over it (`backed`, the very answer the
+  /// frame's clear glass takes through `onBacked`), not the window's opacity (`liesOpaque`).
+  var frameIsClear: Bool { backed == true }
+  /// Whether the frame shows these layers now: clear, and this view on screen. A welcome card that hides it
+  /// leaves the frame the window's plain colour, and an underlay mirroring the pictures then showed the desktop beside it.
+  var frameShowsPictures: Bool { frameIsClear && !isHiddenOrHasHiddenAncestor && alphaValue > 0 }
 
   private func tellPictures() {
     guard let window else { return }
@@ -1524,8 +1530,10 @@ public struct MaxGlassWallpaperBackground: NSViewRepresentable {
 /// backdrop the plain frame. The surface's clear glass (`maxGlassOverDesktop`) and its frame fill go over it, so it looks
 /// exactly like the frame next to it and nothing under it reads through: glass on glass has a design of its own.
 ///
-/// Shown only while `active` and the window lies opaque over its picture (`MaxGlassWallpaperView.liesOpaque`); in a
-/// see-through window (live glass, Apple's) it hides itself (`isShowing` false) and the surface keeps its own live glass.
+/// Shown only while `active` and the frame's glass is clear (`MaxGlassWallpaperView.frameIsClear`: the same `backed` the
+/// frame's clear glass follows); the pictures only while the frame shows them (`frameShowsPictures`), else the window's
+/// colour alone, as the frame then shows. In a window with live glass (Apple's, or ours as a fallback) it hides itself
+/// (`isShowing` false) and the surface keeps its own live glass.
 /// Cut by its owner: `shape` (the surface's outline, top-left coordinates like the owner's) and `hole` (a part left
 /// uncovered, as the row's drip leaves the title icon's circle).
 public final class MaxGlassFrameUnderlay: NSView {
@@ -1609,7 +1617,9 @@ public final class MaxGlassFrameUnderlay: NSView {
 
   /// The window's pictures, mirrored at their place under this view (same contents: no copy, no second glaze).
   public func sync() {
-    guard active, let window, MaxGlassWallpaperView.liesOpaque(window), let wall = MaxGlassWallpaperView.of(window),
+    // What the frame shows, from the frame's own source (not `liesOpaque`, the window's opacity: SwiftUI's
+    // `wallpaperBacked` and this could disagree).
+    guard active, let window, let wall = MaxGlassWallpaperView.of(window), wall.frameIsClear,
           let wallLayer = wall.layer else {
       setShowing(false)
       return
@@ -1621,7 +1631,7 @@ public final class MaxGlassFrameUnderlay: NSView {
     var base: CGColor?
     effectiveAppearance.performAsCurrentDrawingAppearance { base = (window.backgroundColor ?? .windowBackgroundColor).cgColor }
     inner.backgroundColor = base
-    let sources = wall.pictureLayers
+    let sources = wall.frameShowsPictures ? wall.pictureLayers : []
     while mirrors.count < sources.count {
       let m = CALayer()
       m.contentsGravity = .resize

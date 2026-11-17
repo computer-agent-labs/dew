@@ -19,13 +19,17 @@ final class WorkspaceRowView: NSView {
   weak var controller: WorkspaceRowController?
   /// The row's material while it moves: its fill and its emboss shadow, from the one path.
   private let material = CAShapeLayer()
+  /// The material's own view (layer-hosting), so it lies where its view does among the row's subviews. A layer added by
+  /// hand to the row's layer went under every subview's (AppKit orders those first): under the frame underlay, whose
+  /// bare picture then covered the tint for the whole pour (a bright blue block mid-pour).
+  private let materialHost = WorkspaceRowLayerHost()
   /// The tiles' mask: the same path, set only once they show.
   private let maskLayer = CAShapeLayer()
   /// The row at rest: the page rows' SwiftUI emboss on the row's colour (8 pt bleed for its shadow), shown only when
   /// still.
   private let restBackground = NSHostingView(rootView: AnyView(EmptyView()))
-  /// Shadow offsets are in the layers' own geometry: down is +y when AppKit flipped it.
-  private var isFlippedLayerGeometry: Bool { layer?.isGeometryFlipped ?? false }
+  /// Shadow offsets are in the layers' own geometry: down is +y when flipped (the material's host is).
+  private var isFlippedLayerGeometry: Bool { materialHost.layer?.isGeometryFlipped ?? false }
   #if DEW_MAX_GLASS
   /// Under the material and the still background: the frame's own picture, cut to the row's shape as it moves and at
   /// rest (`MaxGlassFrameUnderlay`). The row lies over the page rows, and our clear glass over them let their titles
@@ -71,9 +75,12 @@ final class WorkspaceRowView: NSView {
     addSubview(frameUnderlay)
     frameUnderlay.onShowingChange = { [weak self] _ in self?.applyColors() }
     #endif
+    // Over the underlay, under the still background, as the hand-added layer was over a plain sidebar (the still
+    // background's light then comes in over the moving one).
+    addSubview(materialHost)
     addSubview(restBackground)
     material.opacity = 0
-    layer?.addSublayer(material)
+    materialHost.layer?.addSublayer(material)
     shelf.wantsLayer = true
     shelf.layer?.mask = maskLayer
     shelf.layer?.opacity = 0
@@ -216,6 +223,7 @@ final class WorkspaceRowView: NSView {
     let width = max(1, b.width)
     scroll.frame = CGRect(x: 0, y: 0, width: width, height: min(b.height, plan.height))
     regularHost?.frame = CGRect(x: 0, y: 0, width: width, height: max(plan.contentHeight, scroll.frame.height))
+    materialHost.frame = b
     material.frame = b
     maskLayer.frame = b
     #if DEW_MAX_GLASS
@@ -757,6 +765,25 @@ private final class DisplayLinkProxy: NSObject {
   weak var view: WorkspaceRowView?
   init(_ view: WorkspaceRowView) { self.view = view }
   @objc func tick(_ link: CADisplayLink) { view?.drawDrip() }
+}
+
+/// A view that only hosts its layers (AppKit never draws into it or reorders them), flipped like the row, hit-testing
+/// nothing.
+final class WorkspaceRowLayerHost: NSView {
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    let root = CALayer()
+    root.isGeometryFlipped = true   // top-left, like the row's paths
+    root.masksToBounds = false
+    layer = root
+    wantsLayer = true
+    clipsToBounds = false   // the material's shadow
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// A plain flipped container.
