@@ -124,6 +124,39 @@ final class HindsightRulesTests: XCTestCase {
     XCTAssertEqual(reading.tick(at: start.addingTimeInterval(12)).count, 1)
   }
 
+  func testTheTickRunsOnlyWhileDewIsActiveUnlessSwitchedOn() {
+    XCTAssertTrue(HindsightTicking.runs(appActive: true, always: false))
+    XCTAssertFalse(HindsightTicking.runs(appActive: false, always: false))
+    XCTAssertTrue(HindsightTicking.runs(appActive: false, always: true), "DEW_HINDSIGHT_TICK_ALWAYS=1")
+    XCTAssertLessThanOrEqual(HindsightTicking.pruneCheckInterval, 3600, "the daily prune is looked at at least hourly in the background")
+  }
+
+  /// The tick off while Dew is in the background loses nothing: with Dew inactive no page is in front (each tick then
+  /// was `setFront(nil)`), and coming forward checks at once. The keeps are the same, at the same times.
+  func testNoTickWhileDewIsInTheBackgroundKeepsTheSame() {
+    func run(ticksInBackground: Bool) -> [TimeInterval] {
+      var reading = HindsightReading()
+      var kept: [TimeInterval] = []
+      func note(_ due: [HindsightReading.Due], _ t: TimeInterval) { kept += due.map { _ in t } }
+      // In front from 0 s, the tick every 2 s.
+      note(reading.setFront(tab, url: url, at: start), 0)
+      for t in stride(from: 2.0, through: 70, by: 2) { note(reading.tick(at: start.addingTimeInterval(t)), t) }
+      // Dew goes to the background at 75 s (its notification checks: nothing in front).
+      note(reading.setFront(nil, url: nil, at: start.addingTimeInterval(75)), 75)
+      if ticksInBackground {
+        for t in stride(from: 77.0, through: 299, by: 2) { note(reading.setFront(nil, url: nil, at: start.addingTimeInterval(t)), t) }
+      }
+      // Forward again at 300 s: the check at once, then the tick.
+      note(reading.setFront(tab, url: url, at: start.addingTimeInterval(300)), 300)
+      for t in stride(from: 302.0, through: 400, by: 2) { note(reading.tick(at: start.addingTimeInterval(t)), t) }
+      note(reading.setFront(nil, url: nil, at: start.addingTimeInterval(401)), 401)
+      return kept
+    }
+    let before = run(ticksInBackground: true)
+    XCTAssertEqual(run(ticksInBackground: false), before)
+    XCTAssertEqual(before, [10, 70, 356, 401], "kept at the read mark, a minute on, a minute on again after coming back, and on leaving")
+  }
+
   // MARK: Words
 
   func testWordsAndQueries() {
