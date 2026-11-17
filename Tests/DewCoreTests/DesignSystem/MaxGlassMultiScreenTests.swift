@@ -191,45 +191,97 @@ final class MaxGlassMultiScreenTests: XCTestCase {
     }
   }
 
-  /// Two windows in different looks on two displays (A light, B dark), each with its 12, and each display's
-  /// showing desktop glazed ahead in both looks: A dark and B light are new pairs, A light and B dark are the windows'
-  /// own. All 28 fit `cap(screens: 2, looks: 2)`; the one-look cap (24) would evict 4 and glaze them again.
+  /// Windows in two looks, with each display's showing desktop glazed ahead in both looks, modelled with
+  /// the real keys (desktop image and glass look; ' is the other key look). A window's "look" picture
+  /// (`prewarmSpaces`) is its desktop's Mac-flipped image in the look it will have then: with a one-image desktop and a
+  /// window that follows the Mac, that is its display's showing desktop in the other look, the same pair glazed ahead
+  /// there; with a fixed theme it is its own showing pair. Those fit the one-look cap (24). A light/dark desktop's
+  /// flipped image is another picture, so two fixed-theme windows in different looks need all 28 of
+  /// `cap(screens: 2, looks: 2)`, sharing a display or one each; the one-look cap would evict 4 and glaze them again.
   func testGlazingOtherScreensAheadInTwoLooksFitsTheCap() {
-    let cap = MaxGlassWallpaper.cap(screens: 2, looks: 2)
-    XCTAssertEqual(cap, 28)
+    XCTAssertEqual(MaxGlassWallpaper.cap(screens: 2, looks: 2), 28)
     XCTAssertEqual(MaxGlassWallpaper.cap(screens: 2, looks: 1), 24)
     XCTAssertEqual(MaxGlassWallpaper.cap(screens: 1, looks: 2), 16, "one display: nothing glazed ahead, the floor")
-    var b = MaxGlassPictureBook<String, Int>(cap: cap, sibling: { $0.hasSuffix("'") ? String($0.dropLast()) : $0 + "'" },
-                                             family: { AnyHashable($0.replacingOccurrences(of: "'", with: "")) })
-    func glaze(_ key: String, by viewer: AnyHashable, ahead: Bool) {
-      b.want(key, by: viewer, ahead: ahead)
-      for look in [key, key + "'"] where b.begin(look) { XCTAssertTrue(b.land(look, 0), look) }
-    }
-    func window(on screen: String, dark: Bool) {
-      let look = dark ? "dark" : "light"
-      glaze("\(screen) showing \(look)", by: "window \(screen)", ahead: false)
-      for other in ["space 1", "space 2", "space 3", "look", "next"] {
-        glaze("\(screen) \(other) \(look)", by: "window \(screen) \(other)", ahead: true)
+    struct Window { let screen: String; let dark: Bool; let followsMac: Bool }
+    /// Every key the windows and the screens glazed ahead want, in a book of `cap`. `lightDark`: each display's desktop
+    /// is a light/dark picture (the Mac is light: "showing" is the light image, "other" the dark one).
+    func glazeAll(_ windows: [Window], lightDark: Bool, cap: Int) -> (book: MaxGlassPictureBook<String, Int>, keys: Set<String>) {
+      var b = MaxGlassPictureBook<String, Int>(cap: cap, sibling: { $0.hasSuffix("'") ? String($0.dropLast()) : $0 + "'" },
+                                               family: { AnyHashable($0.replacingOccurrences(of: "'", with: "")) })
+      var keys: Set<String> = []
+      func glaze(_ key: String, by viewer: AnyHashable, ahead: Bool) {
+        keys.formUnion([key, key + "'"])
+        b.want(key, by: viewer, ahead: ahead)
+        for look in [key, key + "'"] where b.begin(look) { XCTAssertTrue(b.land(look, 0), look) }
       }
-    }
-    window(on: "A", dark: false)
-    window(on: "B", dark: true)
-    let plan = MaxGlassWallpaper.screenPlan(attached: [1, 2], looks: [false, true], held: [])
-    for want in plan.want {
-      glaze("\(want.screen == 1 ? "A" : "B") showing \(want.dark ? "dark" : "light")", by: want.viewer, ahead: true)
-    }
-    XCTAssertEqual(b.count, cap, "12 a window and 2 new pairs glazed ahead")
-    for screen in ["A", "B"] {
-      for look in ["light", "dark"] {
-        XCTAssertTrue(b.contains("\(screen) showing \(look)") && b.contains("\(screen) showing \(look)'"),
-                      "\(screen) \(look) glazed ahead and kept")
+      func name(_ dark: Bool) -> String { dark ? "dark" : "light" }
+      for (n, w) in windows.enumerated() {
+        glaze("\(w.screen) showing \(name(w.dark))", by: "window \(n)", ahead: false)
+        for space in ["space 1", "space 2", "space 3"] {
+          glaze("\(w.screen) \(space) \(name(w.dark))", by: "window \(n) \(space)", ahead: true)
+        }
+        let after = MaxGlassWallpaper.lookAfterFlip(dark: w.dark, macDark: false, followsMac: w.followsMac)
+        glaze("\(w.screen) \(lightDark ? "other" : "showing") \(name(after))", by: "window \(n) look", ahead: true)
+        glaze("\(w.screen) next \(name(w.dark))", by: "window \(n) next", ahead: true)
       }
-    }
-    for (screen, look) in [("A", "light"), ("B", "dark")] {
-      for picture in ["space 1", "space 2", "space 3", "look", "next"] {
-        XCTAssertTrue(b.contains("\(screen) \(picture) \(look)"), "\(screen) \(picture) kept")
+      let plan = MaxGlassWallpaper.screenPlan(attached: [1, 2], looks: Set(windows.map(\.dark)), held: [])
+      for want in plan.want {
+        glaze("\(want.screen == 1 ? "A" : "B") showing \(name(want.dark))", by: want.viewer, ahead: true)
       }
+      return (b, keys)
     }
+    let followsLight = Window(screen: "A", dark: false, followsMac: true)
+    for (windows, what) in [([followsLight, Window(screen: "B", dark: true, followsMac: false)], "one each"),
+                            ([followsLight, Window(screen: "A", dark: true, followsMac: false)], "both on A"),
+                            ([Window(screen: "A", dark: false, followsMac: false), Window(screen: "B", dark: true, followsMac: false)],
+                             "fixed themes, one each")] {
+      let (b, keys) = glazeAll(windows, lightDark: false, cap: 24)
+      XCTAssertEqual(keys.count, 24, "\(what), one-image desktops: the other-look pairs are ones a window holds")
+      XCTAssertTrue(keys.allSatisfy { b.contains($0) }, "\(what): all fit the one-look cap")
+    }
+    for windows in [[Window(screen: "A", dark: false, followsMac: false), Window(screen: "A", dark: true, followsMac: false)],
+                    [Window(screen: "A", dark: false, followsMac: false), Window(screen: "B", dark: true, followsMac: false)]] {
+      let (b, keys) = glazeAll(windows, lightDark: true, cap: 28)
+      XCTAssertEqual(keys.count, 28, "light/dark desktops: each window's flipped image and the other-look screens are new")
+      XCTAssertTrue(keys.allSatisfy { b.contains($0) }, "all 28 kept at cap(screens: 2, looks: 2)")
+      let (small, _) = glazeAll(windows, lightDark: true, cap: 24)
+      XCTAssertEqual(keys.filter { !small.contains($0) }.count, 4, "the one-look cap evicts 4 of them")
+    }
+  }
+
+  /// One window on display A of two goes Light → Dark → Light (Dew's theme, a Magic page colour, the
+  /// Mac's look), nothing else changing. Dark lets the light viewers go and drops the light signature with them, so back
+  /// in Light every display, B too, is glazed again in Light (a kept signature would match, and nothing would be).
+  /// Drives `prewarmScreens`' steps (`screenPlan`, `signatures(_:keeping:)`, `staleLooks`) on fixture displays.
+  func testALookUsedAgainGlazesTheOtherDisplaysAgain() {
+    var held: Set<AnyHashable> = []
+    var signatures: [Bool: String] = [:]
+    let common = "the same screens and desktops"
+    /// One pass with the window's look: the viewers glazed.
+    func pass(dark: Bool) -> [AnyHashable] {
+      let looks: Set<Bool> = [dark]
+      let plan = MaxGlassWallpaper.screenPlan(attached: [1, 2], looks: looks, held: held)
+      for viewer in plan.release { held.remove(viewer) }
+      signatures = MaxGlassWallpaper.signatures(signatures, keeping: looks)
+      let stale = MaxGlassWallpaper.staleLooks(plan.want.map(\.dark), signatures: signatures, common: common)
+      for look in stale { signatures[look] = MaxGlassWallpaper.screenSignature(look, common: common) }
+      let glazed = plan.want.filter { stale.contains($0.dark) }.map(\.viewer)
+      held.formUnion(glazed)
+      return glazed
+    }
+    let light = [MaxGlassWallpaper.screenViewer(1, dark: false), MaxGlassWallpaper.screenViewer(2, dark: false)]
+    let dark = [MaxGlassWallpaper.screenViewer(1, dark: true), MaxGlassWallpaper.screenViewer(2, dark: true)]
+    XCTAssertEqual(pass(dark: false), light)
+    XCTAssertEqual(pass(dark: false), [], "nothing changed: nothing read or glazed")
+    XCTAssertEqual(pass(dark: true), dark)
+    XCTAssertEqual(held, Set(dark), "the light viewers went")
+    XCTAssertEqual(Array(signatures.keys), [true], "and the light signature with them")
+    XCTAssertEqual(pass(dark: false), light, "back in Light: display B is glazed again in Light")
+    XCTAssertTrue(held.contains(MaxGlassWallpaper.screenViewer(2, dark: false)))
+
+    let both = [false: "a", true: "b"]
+    XCTAssertEqual(MaxGlassWallpaper.signatures(both, keeping: [false, true]), both, "a look still in use keeps its own")
+    XCTAssertEqual(MaxGlassWallpaper.signatures(both, keeping: []), [:], "the last window left")
   }
 
   // MARK: A window across two displays

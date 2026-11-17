@@ -284,13 +284,16 @@ public enum MaxGlassWallpaper {
     guard screenLooks.removeValue(forKey: window) != nil else { return }
     let plan = screenPlan(attached: NSScreen.screens.map(\.displayID), looks: Set(screenLooks.values), held: screenViewers)
     for viewer in plan.release { book.unwant(viewer); screenViewers.remove(viewer) }
-    for look in screenSignatures.keys where !screenLooks.values.contains(look) { screenSignatures[look] = nil }
+    screenSignatures = signatures(screenSignatures, keeping: Set(screenLooks.values))
   }
 
   private static func prewarmScreens() {
     let screens = NSScreen.screens
     let plan = screenPlan(attached: screens.map(\.displayID), looks: Set(screenLooks.values), held: screenViewers)
     for viewer in plan.release { book.unwant(viewer); screenViewers.remove(viewer) }
+    // The last window of a look switched to the other: that look's viewers just went, so its signature goes too, and
+    // a window back in it reads and glazes every screen again.
+    screenSignatures = signatures(screenSignatures, keeping: Set(screenLooks.values))
     guard !plan.want.isEmpty else { screenSignatures = [:]; scheduleScreenChange(nil); return }
     // A time-of-day desktop's next image is due (its timer, or a wake past it): every screen is read again.
     if let due = screenChangeDue, Date() >= due { screenSignatures = [:] }
@@ -305,12 +308,12 @@ public enum MaxGlassWallpaper {
         return "\(screen.displayID):\(located.place.current ?? "-"):\(screen.frame.size):\(screen.backingScaleFactor):"
           + spaceID(screen.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!)
       }.joined(separator: ",")
-    let stale = Set(plan.want.map(\.dark)).filter { screenSignatures[$0] != "\($0) " + common }
+    let stale = staleLooks(plan.want.map(\.dark), signatures: screenSignatures, common: common)
     guard !stale.isEmpty else { return }
     var readings: [UInt32: MaxGlassDesktop.Reading] = [:]
     for (id, located) in places { readings[id] = MaxGlassDesktop.read(located.screen, at: located.place) }
     scheduleScreenChange(earliestChange(Array(readings.values.map(\.source))))
-    for look in stale { screenSignatures[look] = "\(look) " + common }
+    for look in stale { screenSignatures[look] = screenSignature(look, common: common) }
     for want in plan.want where stale.contains(want.dark) {
       guard let located = places[want.screen], let reading = readings[want.screen] else { continue }
       screenViewers.insert(want.viewer)
@@ -357,6 +360,22 @@ public enum MaxGlassWallpaper {
     let keep = Set(want.map { $0.viewer })
     return (want, held.filter { !keep.contains($0) }.sorted { "\($0)" < "\($1)" })
   }
+
+  /// The screen signatures of the looks in `looks` (pure, for tests): a look no window has any more has had its viewers
+  /// let go (`screenPlan`), so its signature goes with them; else a window back in that look would find it current and
+  /// glaze nothing.
+  nonisolated static func signatures(_ signatures: [Bool: String], keeping looks: Set<Bool>) -> [Bool: String] {
+    signatures.filter { looks.contains($0.key) }
+  }
+
+  /// The wanted looks whose screens must be read and glazed again (pure, for tests): those whose signature isn't
+  /// `common` (what the screens show now) for that look.
+  nonisolated static func staleLooks(_ wanted: [Bool], signatures: [Bool: String], common: String) -> Set<Bool> {
+    Set(wanted).filter { signatures[$0] != screenSignature($0, common: common) }
+  }
+
+  /// A look's screen signature: the look and what every screen shows (`prewarmScreens`).
+  nonisolated static func screenSignature(_ dark: Bool, common: String) -> String { "\(dark) " + common }
 
   /// The one viewer that glazes screen `id`'s showing desktop ahead in look `dark`.
   nonisolated static func screenViewer(_ id: UInt32, dark: Bool) -> AnyHashable {
@@ -602,8 +621,13 @@ public enum MaxGlassWallpaper {
   /// screen's window can want 12 at once: its own pair, up to 3 other Spaces' desktops ×2 key looks, and its desktop's
   /// other look and next image ×2 (`prewarmSpaces`). A flat 16 fitted one screen only: on two, each one's pictures
   /// glazed ahead pushed out the other's, and were glazed again on the next refresh. Each look windows have beyond the
-  /// first adds a pair a screen (`looks`): every screen's showing desktop glazed ahead in that look too
-  /// (`prewarmScreens`), so two windows in different looks on two displays keep all they glazed.
+  /// first adds a pair a screen (`looks`): every screen's showing desktop is glazed ahead in that look too
+  /// (`prewarmScreens`). With one-image desktops that pair is mostly one a window holds already: a
+  /// window that follows the Mac glazes its own desktop ahead in the other look (`prewarmSpaces`' "look"), the same pair
+  /// as its display's glazed ahead in that look, and a window whose theme doesn't flip glazes its own showing pair
+  /// there, one fewer; one window of each look, on one display or two, fits 12 a screen. A light/dark desktop's "look"
+  /// is its other image, a different picture: then each window keeps 12 and the other-look showing desktops are new
+  /// pairs, 28 on two displays (a Light and a Dark window, on one display or one each), which only the extra room keeps.
   nonisolated static func cap(screens: Int, looks: Int = 1) -> Int { max(16, 12 * screens + 2 * screens * max(0, looks - 1)) }
 
   /// What a glaze is made from, read on the main thread (the screen, the desktop's placement), used off it.
