@@ -5,15 +5,15 @@ import SwiftUI
 /// "Your buttons", edited in the bars themselves:
 /// "Customize Buttons…" (a right-click on either bar, the command bar, Settings › General) turns the top bar, the title
 /// bar and the sidebar's row editable. Every button wears a − and can be dragged along its place, into another, or off
-/// them (taken away); a panel under the top bar holds a space (to drag between two buttons), the built-ins taken away and
+/// them (a built-in is hidden, anything else removed); a panel under the top bar holds the hidden built-ins, a space (to drag between two buttons) and
 /// a search for any command, to drag in or click in; Done (⏎ / Esc) or Reset to default (Esc never resets). Outside it, a right-click on a button offers Remove Button. While editing, every place
 /// keeps the layout it has at rest: the −s and outlines are drawn inside the buttons' own frames, the
-/// glyphs a little smaller (`glyphScale`), what folds is in the place's "…", to drag out or take away there, and the ones
-/// their rule hides now are listed in the panel (Shown when needed, `HiddenButton`). The top
+/// glyphs a little smaller (`glyphScale`), what folds is in the place's "…", to drag out or remove there, and the ones
+/// their rule hides now are listed in the panel (Shown when needed, `WhenNeededButton`). The top
 /// bar stays shown, the keyboard leaves the page, and the pages (dimmed) don't take clicks.
 ///
 /// The drag is the window's own (AppKit's mouse events on a surface over each button, not drag and drop): a drop off the
-/// bars is always seen, so it takes the button away. Where it lands comes from the bars' and buttons' frames, which they register here as laid out.
+/// bars is always seen, so it removes the button. Where it lands comes from the bars' and buttons' frames, which they register here as laid out.
 @MainActor
 @Observable
 final class ButtonEditing {
@@ -36,9 +36,9 @@ final class ButtonEditing {
   enum Target: Equatable {
     /// In a bar, before that button (nil: at its end).
     case bar(ButtonLayout.Place, before: ButtonLayout.Item?)
-    /// Off the bars: a bar's button is taken away.
+    /// Off the bars: a bar's button is removed (a built-in hidden).
     case remove
-    /// Over the panel: a panel button's click (it's added); a bar's button is taken away.
+    /// Over the panel: a panel button's click (it's added); a bar's button is removed (a built-in hidden).
     case panel
     /// Nowhere (a panel button let go off the bars and the panel).
     case nothing
@@ -60,8 +60,10 @@ final class ButtonEditing {
   @ObservationIgnored private var mouseMonitor: Any?
   @ObservationIgnored private var panelPress: (item: ButtonLayout.Item, source: ButtonLayout.Place?, start: CGPoint)?
   /// The panel's Shown when needed chips: where each is, and its place.
-  @ObservationIgnored private var hiddenProbes: [ButtonLayout.Item: WeakView] = [:]
-  @ObservationIgnored private var hiddenPlaces: [ButtonLayout.Item: ButtonLayout.Place] = [:]
+  @ObservationIgnored private var whenNeededProbes: [ButtonLayout.Item: WeakView] = [:]
+  @ObservationIgnored private var whenNeededPlaces: [ButtonLayout.Item: ButtonLayout.Place] = [:]
+  /// The panel's Hidden section: a bar's button held over it lights it up (a drop anywhere on the panel hides it).
+  @ObservationIgnored private var hiddenSectionProbe: WeakView?
 
   final class WeakView {
     weak var view: NSView?
@@ -88,9 +90,19 @@ final class ButtonEditing {
     Self.update(&panelItemProbes, item, view, present: present)
   }
 
-  func setHiddenProbe(_ view: NSView, present: Bool, for item: ButtonLayout.Item, in place: ButtonLayout.Place) {
-    Self.update(&hiddenProbes, item, view, present: present)
-    if present { hiddenPlaces[item] = place }
+  func setWhenNeededProbe(_ view: NSView, present: Bool, for item: ButtonLayout.Item, in place: ButtonLayout.Place) {
+    Self.update(&whenNeededProbes, item, view, present: present)
+    if present { whenNeededPlaces[item] = place }
+  }
+
+  func setHiddenSectionProbe(_ view: NSView, present: Bool) {
+    if present { hiddenSectionProbe = WeakView(view) } else if hiddenSectionProbe?.view === view || hiddenSectionProbe?.view == nil { hiddenSectionProbe = nil }
+  }
+
+  /// A bar's button is being dragged over the panel's Hidden section: let go, it's hidden.
+  var isOverHiddenSection: Bool {
+    guard let drag, drag.source != nil, !drag.fromPanel, let frame = Self.frame(hiddenSectionProbe) else { return false }
+    return frame.insetBy(dx: -4, dy: -4).contains(drag.location)
   }
 
   /// A probe's frame now, in the window content's points from its top left (the mouse's); nil when it's not on screen.
@@ -104,9 +116,9 @@ final class ButtonEditing {
   var barFrames: [ButtonLayout.Place: CGRect] { barProbes.compactMapValues(Self.frame) }
   func itemFrames(_ place: ButtonLayout.Place) -> [ButtonLayout.Item: CGRect] { (itemProbes[place] ?? [:]).compactMapValues(Self.frame) }
   var panelFrame: CGRect? { Self.frame(panelProbe) }
-  /// Where the panel's buttons are (the built-ins taken away, the search's results): a press on one that moves past 3 pt
-  /// drags it. Watched from the window's mouse events, as neither a SwiftUI gesture nor a view of AppKit's over them gets
-  /// the mouse there (over the page); the buttons themselves still take their clicks.
+  /// Where the panel's buttons are (the hidden built-ins, the Space, the search's results): a press on one that moves
+  /// past 3 pt drags it. Watched from the window's mouse events, as no view over them gets the mouse there (over the
+  /// page); the buttons themselves still take their clicks.
   var panelItemFrames: [ButtonLayout.Item: CGRect] { panelItemProbes.compactMapValues(Self.frame) }
 
   /// Where a button let go at `point` lands: the bar under it (a little beyond its edges too), before the first button
@@ -202,8 +214,8 @@ final class ButtonEditing {
     if let refusal = app.preferences.buttonLayout.place(item, in: place, counting: BarButtons.counting(app)) { Self.say(refusal, app: app) }
   }
 
-  /// Takes a button away from its place (its −, Remove, dragged off), with a toast whose Undo (⌘Z too) puts it back where
-  /// it was: the − disc covers much of a title-bar button, so a click meant for the button can take it away.
+  /// Removes a button from its place (its −, Remove, dragged off; a built-in is hidden), with a toast whose Undo (⌘Z too) puts it back where
+  /// it was: the − disc covers much of a title-bar button, so a click meant for the button can remove it.
   static func remove(_ item: ButtonLayout.Item, from place: ButtonLayout.Place, app: AppState) {
     let list = app.preferences.buttonLayout.items(place)
     guard let index = list.firstIndex(of: item) else { return }
@@ -301,6 +313,7 @@ final class ButtonEditing {
         }
       }
       if mouseMonitor == nil {
+        // Pointer action: buttons-customize-drag
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
           self?.watchPanel(event)
           return event
@@ -329,7 +342,7 @@ final class ButtonEditing {
     switch event.type {
     case .leftMouseDown:
       // A Shown when needed chip moves from its place; the others come in from outside the bars.
-      let hidden = hiddenProbes.compactMapValues(Self.frame).first { $0.value.contains(p) }.map { ($0.key, hiddenPlaces[$0.key], p) }
+      let hidden = whenNeededProbes.compactMapValues(Self.frame).first { $0.value.contains(p) }.map { ($0.key, whenNeededPlaces[$0.key], p) }
       panelPress = hidden ?? panelItemFrames.first { $0.value.contains(p) }.map { ($0.key, nil, p) }
     case .leftMouseDragged:
       guard let press = panelPress else { return }
@@ -430,6 +443,7 @@ private struct EditableButton: ViewModifier {
       .background {
         if isEditing { ButtonEditingProbe { editing.setItemProbe($0, present: $1, for: item, in: place) } }
       }
+      // Pointer action: button-right-click
       .contextMenu {
         Button(item.isSpace ? "Remove Space" : "Remove Button") { remove() }
         Divider()
@@ -464,7 +478,7 @@ private struct EditableButton: ViewModifier {
 }
 
 /// A space between two buttons ("Your buttons"): a gap about a button wide (the buttons' glyphs sit centred in theirs,
-/// so the gap reads as one more button's); while customizing, a dashed slot, dragged and taken away like a button.
+/// so the gap reads as one more button's); while customizing, a dashed slot, dragged and removed like a button.
 struct ButtonSpaceSlot: View {
   @Environment(AppState.self) private var app
   let width: CGFloat
@@ -539,11 +553,13 @@ private struct ButtonDragSurface: NSViewRepresentable {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    // Pointer action: buttons-customize-drag
     override func mouseDown(with event: NSEvent) {
       start = event.locationInWindow
       dragging = false
     }
 
+    // Pointer action: buttons-customize-drag
     override func mouseDragged(with event: NSEvent) {
       guard let start else { return }
       let p = event.locationInWindow
@@ -552,6 +568,7 @@ private struct ButtonDragSurface: NSViewRepresentable {
       onDrag?(global(p))
     }
 
+    // Pointer action: buttons-customize-drag
     override func mouseUp(with event: NSEvent) {
       defer { start = nil; dragging = false }
       guard dragging else { return }
@@ -641,7 +658,7 @@ struct ButtonEditingShield: View {
 
 // MARK: - The panel under the top bar
 
-/// "Customize Buttons…"'s panel: what to drag in (the built-ins taken away, a search for any command, the command bar's
+/// "Customize Buttons…"'s panel: what to drag in (Shown when needed, Hidden, a search for any command and the command bar's
 /// own list and filter), Reset to default and Done.
 struct ButtonEditorPanel: View {
   @Environment(AppState.self) private var app
@@ -673,47 +690,38 @@ struct ButtonEditorPanel: View {
           .accessibilityIdentifier("buttonEditor.done")
           .e2eFrame("buttonEditor.done")
       }
-      HStack(spacing: 6) {
-        // As many as wanted, between two buttons: dragged in, or a click puts one in the top bar's last free gap.
-        PanelChip(item: .newSpace, title: "Space", icon: .symbol("square.dashed"), id: "buttonEditor.space") {
-          app.buttonEditing.addSpace(app: app)
-        }
-        if !layout.removedBuiltIns.isEmpty {
-          Divider().frame(height: 30).padding(.horizontal, 4)
-          Text("Taken away").font(.system(size: 11)).foregroundStyle(.secondary).padding(.trailing, 4)
-          ForEach(layout.removedBuiltIns, id: \.self) { builtIn in
-            PanelChip(item: .builtIn(builtIn), title: builtIn.title, icon: builtIn.icon, id: "buttonEditor.removed.\(builtIn.rawValue)") {
-              app.preferences.buttonLayout.restore(builtIn)
-            }
-          }
-        }
-      }
-      let hidden = HiddenButton.all(app)
-      if !hidden.isEmpty {
+      let whenNeeded = WhenNeededButton.all(app)
+      if !whenNeeded.isEmpty {
         // In their places, but their rule hides them now: listed here rather than shown in the bars, so customizing
         // never moves or folds what's there.
         VStack(alignment: .leading, spacing: 6) {
           Text("Shown when needed").font(.system(size: 11)).foregroundStyle(.secondary)
-          LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 8, alignment: .leading)], alignment: .leading, spacing: 8) {
-            ForEach(hidden) { HiddenChip(button: $0) }
+          LazyVGrid(columns: Self.cardColumns, alignment: .leading, spacing: 8) {
+            ForEach(whenNeeded) { WhenNeededChip(button: $0) }
           }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Shown when needed")
       }
+      HiddenSection(hidden: layout.hiddenBuiltIns)
       VStack(alignment: .leading, spacing: 4) {
         let results = commands
         // ⏎ adds the top result to the top bar (Done and Esc end customizing).
-        TextField("Add a command", text: $search)
-          .textFieldStyle(.roundedBorder)
-          .focused($searchFocused)
-          .onChange(of: searchFocused) { _, focused in app.buttonEditing.searchHasKeyboard = focused }
-          // Only for something typed: with nothing typed the list is suggestions, not a match.
-          .onSubmit {
-            if !search.trimmingCharacters(in: .whitespaces).isEmpty, let first = results.first { app.buttonEditing.add(first.commandID, app: app) }
-          }
-          .accessibilityIdentifier("buttonEditor.search")
-          .e2eFrame("buttonEditor.search")
+        HStack(spacing: 8) {
+          TextField("Add a command", text: $search)
+            .textFieldStyle(.roundedBorder)
+            .focused($searchFocused)
+            .onChange(of: searchFocused) { _, focused in app.buttonEditing.searchHasKeyboard = focused }
+            // Only for something typed: with nothing typed the list is suggestions, not a match.
+            .onSubmit {
+              if !search.trimmingCharacters(in: .whitespaces).isEmpty, let first = results.first { app.buttonEditing.add(first.commandID, app: app) }
+            }
+            .accessibilityIdentifier("buttonEditor.search")
+            .e2eFrame("buttonEditor.search")
+          // As many as wanted, between two buttons: dragged in, or a click puts one in the top bar's last free gap. Beside
+          // the search, the other thing to add (the review: not in a row with what's hidden).
+          SpaceChip { app.buttonEditing.addSpace(app: app) }
+        }
         if !results.isEmpty {
           ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
@@ -736,6 +744,9 @@ struct ButtonEditorPanel: View {
     .accessibilityIdentifier("buttonEditor.panel")
     .e2eFrame("buttonEditor.panel")
   }
+
+  /// Shown when needed's and Hidden's cards, two to a row in a wide panel.
+  static let cardColumns = [GridItem(.adaptive(minimum: 250), spacing: 8, alignment: .leading)]
 
   /// A few of Dew's commands that make good buttons, offered with the person's own while nothing is typed.
   static let suggested: [CommandID] = [.newPage, .findText, .duplicateMainPage, .newFolder]
@@ -809,9 +820,11 @@ private struct PanelRow: View {
       .background(Color.primary.opacity(hovering ? 0.07 : 0), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
     .buttonStyle(.plain)
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
     // Dragged into a bar: the window's mouse watch (`ButtonEditing.panelItemFrames`).
     .background(ButtonEditingProbe { app.buttonEditing.setPanelItemProbe($0, present: $1, for: item) })
+    // Pointer action: button-right-click
     .contextMenu {
       Button("Add to the Top Bar") { app.buttonEditing.add(option.commandID, to: .topBar, app: app) }
       Button("Add to the Title Bar") { app.buttonEditing.add(option.commandID, to: .titleBar, app: app) }
@@ -825,31 +838,126 @@ private struct PanelRow: View {
   }
 }
 
-/// A built-in taken away: drag it into a bar, or click to put it back in its place.
-private struct PanelChip: View {
+/// The panel's Space: drag it between two buttons, or click to put one in the top bar's last free gap.
+private struct SpaceChip: View {
   @Environment(AppState.self) private var app
-  let item: ButtonLayout.Item
-  let title: String
-  let icon: IconSpec
-  let id: String
   let click: () -> Void
+  @State private var hovering = false
 
   var body: some View {
     Button(action: click) {
-      VStack(spacing: 3) {
-        CommandRowIcon(icon: icon, color: .primary.opacity(0.8))
-        Text(title).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+      HStack(spacing: 5) {
+        Image(systemName: "square.dashed").font(.system(size: 12))
+        Text("Space").font(.system(size: 12))
       }
-      .padding(.horizontal, 8)
-      .padding(.vertical, 6)
-      .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+      .foregroundStyle(.primary.opacity(0.8))
+      .padding(.horizontal, 9)
+      .frame(height: 22)
+      .background(Color.primary.opacity(hovering ? 0.09 : 0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
+    // Pointer action: none — the hover look
+    .onHover { hovering = $0 }
+    .fixedSize()
+    .background(ButtonEditingProbe { app.buttonEditing.setPanelItemProbe($0, present: $1, for: .newSpace) })
+    .dewToolTip("Drag between two buttons to group them")
+    .accessibilityLabel("Add a space")
+    .accessibilityIdentifier("buttonEditor.space")
+    .e2eFrame("buttonEditor.space")
+  }
+}
+
+// MARK: - Hidden
+
+/// The built-ins taken out of every place, as Shown when needed's cards: each one dragged into a bar or the row shows it
+/// there, a click puts it back where it was by default. With none, it says what it's for. A bar's button let go over it
+/// is hidden (any drop on the panel is: `ButtonEditing.target`); it lights up while one is held over it.
+private struct HiddenSection: View {
+  @Environment(AppState.self) private var app
+  @Environment(Palette.self) private var palette
+  let hidden: [ButtonLayout.BuiltIn]
+
+  var body: some View {
+    let over = app.buttonEditing.isOverHiddenSection
+    VStack(alignment: .leading, spacing: 6) {
+      Text("Hidden").font(.system(size: 11)).foregroundStyle(.secondary)
+      if hidden.isEmpty {
+        Text("Drag a button here to hide it")
+          .font(.system(size: 11))
+          .foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity)
+          .frame(height: 44)
+          .background {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+              .strokeBorder(over ? palette.accent : Color.primary.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+          }
+          .accessibilityIdentifier("buttonEditor.hidden.empty")
+          .e2eFrame("buttonEditor.hidden.empty")
+      } else {
+        LazyVGrid(columns: ButtonEditorPanel.cardColumns, alignment: .leading, spacing: 8) {
+          ForEach(hidden, id: \.self) { HiddenCard(builtIn: $0) }
+        }
+        .padding(over ? 3 : 0)
+        .background {
+          if over { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.accent, lineWidth: 1) }
+        }
+      }
+    }
+    .background(ButtonEditingProbe { app.buttonEditing.setHiddenSectionProbe($0, present: $1) })
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel("Hidden")
+    .accessibilityIdentifier("buttonEditor.hidden")
+    .e2eFrame("buttonEditor.hidden")
+  }
+}
+
+/// A hidden built-in, as a Shown when needed card: drag it into a bar or the row, or click to put it back in its default
+/// place. VoiceOver: Put back, or Add to each place.
+private struct HiddenCard: View {
+  @Environment(AppState.self) private var app
+  let builtIn: ButtonLayout.BuiltIn
+  @State private var hovering = false
+
+  var body: some View {
+    let item = ButtonLayout.Item.builtIn(builtIn)
+    let dragged = app.buttonEditing.drag?.item == item && app.buttonEditing.drag?.source == nil
+    Button { app.preferences.buttonLayout.restore(builtIn) } label: {
+      HStack(alignment: .top, spacing: 8) {
+        CommandRowIcon(icon: builtIn.icon, color: .primary.opacity(0.8))
+        VStack(alignment: .leading, spacing: 1) {
+          Text(builtIn.title).font(.system(size: 12, weight: .medium)).lineLimit(1)
+          Text("Drag into a bar to show it").font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+        }
+        Spacer(minLength: 0)
+      }
+      .padding(.horizontal, 10)
+      .padding(.vertical, 6)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(Color.primary.opacity(hovering ? 0.08 : 0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    // Pointer action: none — the hover look
+    .onHover { hovering = $0 }
+    .opacity(dragged ? 0.3 : 1)
+    // Dragged into a bar: the window's mouse watch (`ButtonEditing.panelItemFrames`).
     .background(ButtonEditingProbe { app.buttonEditing.setPanelItemProbe($0, present: $1, for: item) })
-    .accessibilityLabel(item.isSpace ? "Add a space" : "Put back \(title)")
-    .accessibilityIdentifier(id)
-    .e2eFrame(id)
+    .dewToolTip("Click to put it back where it was")
+    .accessibilityLabel("Put back \(builtIn.title)")
+    .accessibilityActions {
+      ForEach(ButtonLayout.Place.allCases, id: \.self) { place in
+        Button("Add to the \(place.title.lowercased())") { add(to: place) }
+      }
+    }
+    .accessibilityIdentifier("buttonEditor.hidden.\(builtIn.rawValue)")
+    .e2eFrame("buttonEditor.hidden.\(builtIn.rawValue)")
+  }
+
+  private func add(to place: ButtonLayout.Place) {
+    if let refusal = app.preferences.buttonLayout.place(.builtIn(builtIn), in: place, from: nil, counting: BarButtons.counting(app)) {
+      ButtonEditing.say(refusal, app: app)
+    }
   }
 }
 
@@ -858,7 +966,7 @@ private struct PanelChip: View {
 /// A button in its place that its rule hides now (`BarButtons.applies`, the title bar's reload and back / forward, one of
 /// the person's own commands that can't run here): while customizing the bars show what they show at rest, and the panel
 /// lists these with when they show and where they are.
-struct HiddenButton: Identifiable, Hashable {
+struct WhenNeededButton: Identifiable, Hashable {
   let item: ButtonLayout.Item
   let place: ButtonLayout.Place
   /// When it shows ("while there are downloads").
@@ -868,14 +976,14 @@ struct HiddenButton: Identifiable, Hashable {
   var id: String { "\(place.rawValue).\(item.token)" }
 
   /// This window's, in the places' order and each place's.
-  @MainActor static func all(_ app: AppState) -> [HiddenButton] {
+  @MainActor static func all(_ app: AppState) -> [WhenNeededButton] {
     let layout = app.preferences.buttonLayout
     let env = app.commandSystem?.env
-    var out: [HiddenButton] = []
+    var out: [WhenNeededButton] = []
     for place in ButtonLayout.Place.allCases {
       for item in layout.items(place) {
         guard let note = note(item, in: place, app: app) else { continue }
-        out.append(HiddenButton(item: item, place: place, note: note,
+        out.append(WhenNeededButton(item: item, place: place, note: note,
                                 position: position(of: item, in: layout.items(place), place: place, env: env, library: app.library)))
       }
     }
@@ -923,12 +1031,12 @@ struct HiddenButton: Identifiable, Hashable {
   }
 }
 
-/// A Shown when needed chip: its glyph, name, when it shows and where it is, with a − (taken away, with Undo). Dragged
+/// A Shown when needed chip: its glyph, name, when it shows and where it is, with a − (removed, with Undo). Dragged
 /// into a bar or the row, it moves there (the window's mouse watch, `ButtonEditing.watchPanel`); let go elsewhere,
 /// nothing changes. VoiceOver: Move to the other places, and Remove.
-private struct HiddenChip: View {
+private struct WhenNeededChip: View {
   @Environment(AppState.self) private var app
-  let button: HiddenButton
+  let button: WhenNeededButton
 
   var body: some View {
     let info = ButtonOverflowList.describe(button.item, env: app.commandSystem?.env, library: app.library)
@@ -954,10 +1062,10 @@ private struct HiddenChip: View {
         .buttonStyle(.plain)
         .offset(x: -4, y: -4)
         .accessibilityLabel("Remove \(info.title)")
-        .accessibilityIdentifier("buttonEditor.hidden.remove.\(button.item.token)")
-        .e2eFrame("buttonEditor.hidden.remove.\(button.item.token)")
+        .accessibilityIdentifier("buttonEditor.whenNeeded.remove.\(button.item.token)")
+        .e2eFrame("buttonEditor.whenNeeded.remove.\(button.item.token)")
     }
-    .background(ButtonEditingProbe { app.buttonEditing.setHiddenProbe($0, present: $1, for: button.item, in: button.place) })
+    .background(ButtonEditingProbe { app.buttonEditing.setWhenNeededProbe($0, present: $1, for: button.item, in: button.place) })
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("\(info.title), shown \(button.note). \(button.position)")
     .accessibilityActions {
@@ -968,8 +1076,8 @@ private struct HiddenChip: View {
       }
       Button("Remove") { remove() }
     }
-    .accessibilityIdentifier("buttonEditor.hidden.\(button.item.token)")
-    .e2eFrame("buttonEditor.hidden.\(button.item.token)")
+    .accessibilityIdentifier("buttonEditor.whenNeeded.\(button.item.token)")
+    .e2eFrame("buttonEditor.whenNeeded.\(button.item.token)")
     .dewToolTip("\(info.title) shows \(button.note). \(button.position).")
   }
 

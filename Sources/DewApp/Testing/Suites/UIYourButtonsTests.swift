@@ -5,13 +5,15 @@ import SwiftUI
 /// "Your buttons": the top bar's and the title bar's buttons follow `Preferences.buttonLayout`,
 /// edited in the bars themselves (Safari-style, `ButtonEditing`). Today's buttons by default; "Customize Buttons…" (the
 /// command bar, Settings › General) puts both bars in edit mode with a panel under the top bar: a built-in dragged into
-/// the other bar, a command added by search, one taken away with its −, Done; ⌘-drag outside it takes a button off; Esc
+/// the other bar, a command added by search, one hidden with its −, Done; ⌘-drag outside it takes a button off; Esc
 /// ends it; Reset brings Dew's buttons back. A narrow window with every place full keeps the title readable and folds the
 /// rest into a "…". Spaces from the panel group buttons.
 extension UISuites {
   func addYourButtonsTests(_ s: E2ESuite) {
+    // In front (`.foreground`): Settings' list is scrolled to its Customize Buttons… with the wheel, which a window in the
+    // background doesn't get (the host's background runs: "Customize… in sight — nil").
     s.test("your buttons: customize in the bars (drag between them, add by search, −, drag off, Esc, Settings, Reset), a narrow window",
-           requires: [.shellDriver, .fixtures]) { ctx in
+           requires: [.shellDriver, .fixtures, .foreground]) { ctx in
       let (d, w) = try await ctx.shell()
       let app = try ctx.unwrap((NSApp.delegate as? AppDelegate)?.appState, "app state")
       let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
@@ -57,8 +59,8 @@ extension UISuites {
       }
       await ctx.sleep(0.4)
       YourButtonsLayout.expectSame(rest, in: w, ctx, "the bars")
-      ctx.expect(shown("buttonEditor.hidden.downloads") && shown("buttonEditor.hidden.reload"), "downloads and reload under Shown when needed",
-                 "\(E2EViewFrames.ids(prefix: "buttonEditor.hidden.", in: w))")
+      ctx.expect(shown("buttonEditor.whenNeeded.downloads") && shown("buttonEditor.whenNeeded.reload"), "downloads and reload under Shown when needed",
+                 "\(E2EViewFrames.ids(prefix: "buttonEditor.whenNeeded.", in: w))")
       ctx.expect(!shown("topbar.downloads") && !shown("buttonEditor.remove.topBar.downloads"), "downloads isn't in the top bar")
       do {
         let savedScheme = app.preferences.colorScheme
@@ -69,6 +71,34 @@ extension UISuites {
           await ctx.sleep(0.5)
           ctx.capture(w, "buttons-customize-\(scheme.rawValue)")
         }
+      }
+      await ctx.sleep(0.3)
+
+      // Hidden (the review: its own section, not "Taken away" in the Space's row): with nothing hidden it says
+      // what it's for, and a bar's button let go over it is hidden, the section lit while it's held there. Its card shows
+      // what to do with it; a click puts it back where it was.
+      ctx.expect(shown("buttonEditor.hidden.empty"), "with nothing hidden, Hidden says to drag a button there")
+      ctx.expect(shown("buttonEditor.space") && shown("buttonEditor.search"), "the Space beside the search")
+      if let space = E2EViewFrames.frame("buttonEditor.space", in: w), let search = E2EViewFrames.frame("buttonEditor.search", in: w) {
+        ctx.expect(abs(space.midY - search.midY) < 4 && space.minX >= search.maxX, "the Space is on the search's row, after it",
+                   "space \(space), search \(search)")
+      }
+      let topAtRest = layout().topBar
+      let dewAgentAt = try await center("topbar.dewAgent", "Ask Dew")
+      let empty = try await ctx.visibleControl("buttonEditor.hidden.empty", in: w, "Hidden's empty drop area")
+      let hideGesture = await E2EDragGesture.begin(at: dewAgentAt, in: w)
+      await hideGesture.move(to: NSPoint(x: empty.midX, y: empty.midY), duration: 0.4)
+      await hideGesture.hover(0.25)
+      ctx.expect(app.buttonEditing.isOverHiddenSection, "held over Hidden, the section lights up")
+      ctx.capture(w, "buttons-hidden-drop-over")
+      await hideGesture.release()
+      try await ctx.waitUntil("Ask Dew dropped on Hidden: hidden, its card there", timeout: 3) {
+        !layout().contains(.dewAgent) && shown("buttonEditor.hidden.dewAgent") && !shown("buttonEditor.hidden.empty") && !shown("topbar.dewAgent")
+      }
+      ctx.expect(!app.buttonEditing.isOverHiddenSection, "let go, the section isn't lit")
+      try await click("buttonEditor.hidden.dewAgent", "Ask Dew's card")
+      try await ctx.waitUntil("a click on its card put Ask Dew back where it was", timeout: 3) {
+        layout().topBar == topAtRest && shown("topbar.dewAgent") && shown("buttonEditor.hidden.empty")
       }
       await ctx.sleep(0.3)
 
@@ -121,11 +151,11 @@ extension UISuites {
         return r < l && !layout().topBar.contains(.command(rename))
       }
 
-      // The − takes split screen away, with Undo (the toast's, and ⌘Z) putting it back where it was; the panel offers it back.
+      // The − hides split screen, with Undo (the toast's, and ⌘Z) putting it back where it was; the panel's Hidden lists it.
       let topBefore = layout().topBar
       try await click("buttonEditor.remove.topBar.splitScreen", "split screen's −")
-      try await ctx.waitUntil("split screen taken away, offered back", timeout: 3) {
-        !layout().contains(.splitScreen) && shown("buttonEditor.removed.splitScreen")
+      try await ctx.waitUntil("split screen hidden, in Hidden", timeout: 3) {
+        !layout().contains(.splitScreen) && shown("buttonEditor.hidden.splitScreen") && !shown("buttonEditor.hidden.empty")
       }
       ctx.expect(app.toasts.visibleToasts.contains { $0.title.hasPrefix("Removed ") && $0.action?.title == "Undo" },
                  "a toast says it was removed, with Undo", app.toasts.visibleToasts.map(\.title).joined(separator: ", "))
@@ -143,13 +173,13 @@ extension UISuites {
       try await ctx.waitUntil("⌘Z put split screen back where it was", timeout: 3) { layout().topBar == topBefore }
       ctx.expect(app.buttonEditing.isEditing, "⌘Z didn't end customizing")
       try await click("buttonEditor.remove.topBar.splitScreen", "split screen's −")
-      try await ctx.waitUntil("split screen taken away again", timeout: 3) {
-        !layout().contains(.splitScreen) && shown("buttonEditor.removed.splitScreen")
+      try await ctx.waitUntil("split screen hidden again", timeout: 3) {
+        !layout().contains(.splitScreen) && shown("buttonEditor.hidden.splitScreen")
       }
 
       // Downloads (none, so hidden: its chip under Shown when needed) dragged from its chip into the title bar, before copy
-      // link: it moves there, still hidden, and shows there once a download starts. Its chip's − takes it away.
-      let chip = try await ctx.visibleControl("buttonEditor.hidden.downloads", in: w, "Downloads' chip")
+      // link: it moves there, still hidden, and shows there once a download starts. Its chip's − hides it.
+      let chip = try await ctx.visibleControl("buttonEditor.whenNeeded.downloads", in: w, "Downloads' chip")
       let linkThen = try await ctx.visibleControl("topbar.button.link", in: w, "copy link")
       await E2EInput.drag(from: NSPoint(x: chip.midX + 20, y: chip.midY), to: NSPoint(x: linkThen.minX + 3, y: linkThen.midY), in: w)
       try await ctx.waitUntil("Downloads moved into the title bar, before copy link", timeout: 3) {
@@ -157,7 +187,7 @@ extension UISuites {
         guard let dl = title.firstIndex(of: .builtIn(.downloads)), let l = title.firstIndex(of: .builtIn(.copyLink)) else { return false }
         return dl < l && !layout().topBar.contains(.builtIn(.downloads))
       }
-      ctx.expect(shown("buttonEditor.hidden.downloads") && !shown("topbar.button.downloads"), "still hidden there, its chip listed")
+      ctx.expect(shown("buttonEditor.whenNeeded.downloads") && !shown("topbar.button.downloads"), "still hidden there, its chip listed")
       let download = app.downloads.start(AccountDataSuites.RunningDownload())
       do {
         defer {
@@ -166,15 +196,15 @@ extension UISuites {
         }
         try await ctx.waitUntil("a download: Downloads shows where it was put, its chip gone", timeout: 3) {
           guard let dl = E2EViewFrames.frame("topbar.button.downloads", in: w), let l = E2EViewFrames.frame("topbar.button.link", in: w) else { return false }
-          return dl.maxX <= l.minX + 1 && !shown("buttonEditor.hidden.downloads")
+          return dl.maxX <= l.minX + 1 && !shown("buttonEditor.whenNeeded.downloads")
         }
       }
       try await ctx.waitUntil("no downloads: hidden again, its chip back", timeout: 3) {
-        shown("buttonEditor.hidden.downloads") && !shown("topbar.button.downloads")
+        shown("buttonEditor.whenNeeded.downloads") && !shown("topbar.button.downloads")
       }
-      try await click("buttonEditor.hidden.remove.downloads", "Downloads' chip's −")
-      try await ctx.waitUntil("Downloads taken away, offered back", timeout: 3) {
-        !layout().contains(.downloads) && shown("buttonEditor.removed.downloads") && !shown("buttonEditor.hidden.downloads")
+      try await click("buttonEditor.whenNeeded.remove.downloads", "Downloads' chip's −")
+      try await ctx.waitUntil("Downloads hidden, in Hidden", timeout: 3) {
+        !layout().contains(.downloads) && shown("buttonEditor.hidden.downloads") && !shown("buttonEditor.whenNeeded.downloads")
       }
 
       // Done: the bars work again, and nothing about the commands changed.
@@ -195,14 +225,14 @@ extension UISuites {
       try await ctx.waitUntil("unlocked", timeout: 3) { !tab.locked }
       ctx.capture(w, "buttons-custom")
 
-      // Customizing again: Rename page dragged off the bar onto the (dimmed) page is taken away, and didn't run.
+      // Customizing again: Rename page dragged off the bar onto the (dimmed) page is removed, and didn't run.
       env.run(.editButtons)
       try await ctx.waitUntil("customizing again", timeout: 3) { app.buttonEditing.isEditing && shown("buttonEditor.panel") }
       await ctx.sleep(0.5)
       let renameAt = try await center("topbar.button.own.\(rename.rawValue)", "the rename page button")
       let page = pageView.convert(pageView.bounds, to: nil)
       await E2EInput.drag(from: renameAt, to: NSPoint(x: page.midX, y: page.minY + 60), in: w)
-      try await ctx.waitUntil("dragged off: taken away", timeout: 3) { !layout().titleBar.contains(.command(rename)) }
+      try await ctx.waitUntil("dragged off: removed", timeout: 3) { !layout().titleBar.contains(.command(rename)) }
       ctx.expect(env.modals.modal == nil, "the drag didn't run it")
 
       // Esc ends customizing (and never resets); Settings' entry starts it.
@@ -316,7 +346,7 @@ extension UISuites {
         app.updatePalette()
       }
 
-      // An empty top bar (every built-in taken away, none added): the title bar's own still fold before
+      // An empty top bar (every built-in hidden, none added): the title bar's own still fold before
       // the title goes under its least width. At the window's least width (700 pt) four of them fit beside it, so the
       // main row is narrowed with split screen, its side panel widened step by step.
       app.preferences.buttonLayout = .standard
@@ -400,9 +430,9 @@ extension UISuites {
       // Turned off: hidden, named in its chip, and it doesn't take one of the four places.
       library.setTweak(tweak.id, on: false)
       try await ctx.waitUntil("hidden, its chip shown", timeout: 3) {
-        !shown("topbar.own.\(id.rawValue)") && shown("buttonEditor.hidden.command:\(id.rawValue)")
+        !shown("topbar.own.\(id.rawValue)") && shown("buttonEditor.whenNeeded.command:\(id.rawValue)")
       }
-      let chip = HiddenButton.all(app).first { $0.item == .command(id) }
+      let chip = WhenNeededButton.all(app).first { $0.item == .command(id) }
       ctx.expectEqual(chip?.note, "while it's on", "its chip says when it shows")
       ctx.expectEqual(BarButtons.title(.command(id), app: app), "Zoom back", "named from the library, not its id")
       for own in [CommandID.lockMainPage, .renameMainPage, .copyLinkMainPage] { app.buttonEditing.add(own, app: app) }
@@ -427,13 +457,13 @@ extension UISuites {
       var scoped = tweak.recipe
       scoped.scope = TweakWhere(workspaceID: elsewhere.id)
       _ = library.changeTweak(tweak.id, to: scoped)
-      try await ctx.waitUntil("hidden here", timeout: 3) { env.row(id) == nil && shown("buttonEditor.hidden.command:\(id.rawValue)") }
-      ctx.expectEqual(HiddenButton.all(app).first { $0.item == .command(id) }?.note, "only in \(elsewhere.title ?? "")",
+      try await ctx.waitUntil("hidden here", timeout: 3) { env.row(id) == nil && shown("buttonEditor.whenNeeded.command:\(id.rawValue)") }
+      ctx.expectEqual(WhenNeededButton.all(app).first { $0.item == .command(id) }?.note, "only in \(elsewhere.title ?? "")",
                       "its chip names the workspace")
 
       // Deleted: its button goes with it.
       library.removeTweak(id: tweak.id)
-      try await ctx.waitUntil("its button gone", timeout: 3) { !layout().topBar.contains(.command(id)) && !shown("buttonEditor.hidden.command:\(id.rawValue)") }
+      try await ctx.waitUntil("its button gone", timeout: 3) { !layout().topBar.contains(.command(id)) && !shown("buttonEditor.whenNeeded.command:\(id.rawValue)") }
       ctx.expect(layout().topBar.filter(\.isOwn).count == 3, "the others stay")
     }
 

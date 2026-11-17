@@ -6,7 +6,7 @@ import SwiftUI
 /// bottom. A popover, not a menu: a native menu takes the keyboard from the app in front even while Dew is behind it.
 /// On the window's own surface, in its light or dark (`inWindowAppearance`).
 /// While customizing (a place folds there as at rest), its rows are that place's buttons to edit: each wears a −, drags
-/// out into a bar (or off them, taken away; let go over the list, nothing changes), and offers VoiceOver's Move to and
+/// out into a bar (or off them, removed; let go over the list, nothing changes), and offers VoiceOver's Move to and
 /// Remove; a click runs nothing.
 struct ButtonOverflowList: View {
   let app: AppState
@@ -115,6 +115,7 @@ private struct OverflowRow: View {
     .buttonStyle(.plain)
     .disabled(disabled)
     .opacity(disabled ? 0.45 : 1)
+    // Pointer action: none — the hover look
     .onHover { hovering = $0 }
   }
 }
@@ -237,11 +238,13 @@ private struct OverflowDragSurface: NSViewRepresentable {
       return self
     }
 
+    // Pointer action: button-overflow-drag
     override func mouseDown(with event: NSEvent) {
       start = event.locationInWindow
       dragging = false
     }
 
+    // Pointer action: button-overflow-drag
     override func mouseDragged(with event: NSEvent) {
       guard let start, let p = ownerPoint(event) else { return }
       if !dragging, hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) < 3 { return }
@@ -249,6 +252,7 @@ private struct OverflowDragSurface: NSViewRepresentable {
       onDrag?(p)
     }
 
+    // Pointer action: button-overflow-drag
     override func mouseUp(with event: NSEvent) {
       defer { start = nil; dragging = false }
       guard dragging, let p = ownerPoint(event), let window else { return }

@@ -454,6 +454,7 @@ struct TopBarRightButtons: View {
       if editing { ButtonEditingProbe { app.buttonEditing.setBarProbe($0, present: $1, for: .topBar) } }
     }
     .e2eFrame("topbar.buttons")
+    // Pointer action: button-right-click
     .contextMenu { Button("Customize Buttons…") { app.customizeButtons() } }
   }
 
@@ -792,7 +793,7 @@ struct TitleBarPill: View {
   /// least, the buttons that never fold, and the "…" its own fold into. From what it shows, never measured.
   static func minimumWidth(tab: BrowserTab, side: Bool, app: AppState) -> CGFloat {
     let iconWidth: CGFloat = 24
-    // Back and forward taken away ("Your buttons") take no room.
+    // Back and forward hidden ("Your buttons") take no room.
     let navigation = !app.preferences.buttonLayout.contains(.backForward) ? 0
       : CGFloat((app.runtime.canGoBack(tab) ? 1 : 0) + (tab.liveState.canGoForward ? 1 : 0)) * Metrics.topBarButtonMaxWidth
     let left = CGFloat(1 + (showsFocusIndicator(tab: tab, side: side, miniWindow: false, app: app) ? 1 : 0)) * iconWidth
@@ -962,7 +963,7 @@ struct TitleBarPill: View {
       .frame(height: 30)
       HStack(alignment: .top, spacing: 0) {
         if app.preferences.buttonLayout.contains(.backForward) {
-          // While customizing, as it is, to take away (it stays at the left). A page with nowhere to go back or forward to
+          // While customizing, as it is, to hide (it stays at the left). A page with nowhere to go back or forward to
           // draws none: its chip is in the editor's Shown when needed.
           BackForwardButtons(tab: tab, side: side, miniWindow: miniWindow)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { navigationWidth = $0 }
@@ -1001,7 +1002,7 @@ struct TitleBarPill: View {
   private var leftControlsWidth: CGFloat {
     CGFloat(1 + (showFocusIndicator ? 1 : 0)) * iconWidth
       + (showsIncognitoTag ? IncognitoTag.width + IncognitoTag.leading : 0)
-      // Taken away ("Your buttons"), back and forward leave no gap.
+      // Hidden ("Your buttons"), back and forward leave no gap.
       + (showsNavigation && app.preferences.buttonLayout.contains(.backForward) ? navigationWidth : 0)
   }
 

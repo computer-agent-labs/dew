@@ -65,7 +65,7 @@ final class ButtonLayoutTests: XCTestCase {
     prefs.buttonLayout.remove(.builtIn(.focusMode), from: .topBar)
     XCTAssertNil(prefs.buttonLayout.place(.command(copyLink), in: .topBar, before: .builtIn(.dewAgent)))
     XCTAssertEqual(prefs.buttonLayout.topBar, [.command(copyLink), .builtIn(.dewAgent), .builtIn(.downloads), .builtIn(.splitScreen)])
-    XCTAssertEqual(prefs.buttonLayout.removedBuiltIns, [.focusMode])
+    XCTAssertEqual(prefs.buttonLayout.hiddenBuiltIns, [.focusMode])
 
     let again = Preferences(defaults: defaults)
     XCTAssertEqual(again.buttonLayout, prefs.buttonLayout, "stored")
@@ -118,7 +118,7 @@ final class ButtonLayoutTests: XCTestCase {
                                         "titleBar": ["backForward", "reload", "copyLink"], "dock": ["dewAgent"]])!
     XCTAssertFalse(layout.contains(.dewAgent))
     XCTAssertEqual(layout.storage["dock"], ["dewAgent"])
-    XCTAssertTrue(layout.removedBuiltIns.isEmpty, "not taken away either")
+    XCTAssertTrue(layout.hiddenBuiltIns.isEmpty, "not hidden either")
   }
 
   // MARK: The sidebar's row
@@ -148,10 +148,10 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertFalse(stored.storage.values.joined().contains("commandLine"))
     XCTAssertFalse(stored.storage.values.joined().contains { $0.contains("Todo") }, "no Reminders button")
     XCTAssertEqual(stored.titleBar.filter(\.isOwn), [])
-    XCTAssertEqual(stored.removedBuiltIns, [.dewAgent])
+    XCTAssertEqual(stored.hiddenBuiltIns, [.dewAgent])
   }
 
-  func testTheSidebarButtonStaysFirstAndCantBeTakenAway() {
+  func testTheSidebarButtonStaysFirstAndCantBeHidden() {
     var layout = ButtonLayout.standard
     XCTAssertEqual(layout.place(.builtIn(.sidebarToggle), in: .topBar, from: .sidebar), .fixed(.sidebarToggle))
     layout.remove(.builtIn(.sidebarToggle), from: .sidebar)
@@ -215,7 +215,7 @@ final class ButtonLayoutTests: XCTestCase {
     layout.removeCommand(id)
     XCTAssertFalse(layout.topBar.contains(.command(id)))
     XCTAssertFalse(layout.topBar.last?.isSpace ?? false, "no space left at the end")
-    XCTAssertTrue(layout.removed.isEmpty, "not listed as taken away: a command isn't a built-in")
+    XCTAssertTrue(layout.removed.isEmpty, "not listed as hidden: a command isn't a built-in")
   }
 
   func testBuiltInsGoInEitherBarOnceAndBackForwardStaysFirst() {
@@ -241,7 +241,7 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertEqual(layout.titleBar, [.builtIn(.backForward), .builtIn(.reload), .builtIn(.focusMode), .builtIn(.copyLink)])
     // Stored and read back where it was put, not in its default place.
     XCTAssertEqual(ButtonLayout(storage: layout.storage), layout)
-    // Taken away there, then put back: in its default place.
+    // Hidden there, then put back: in its default place.
     layout.remove(.builtIn(.focusMode), from: .titleBar)
     layout.restore(.focusMode)
     XCTAssertEqual(layout.place(of: .focusMode), .topBar)
@@ -252,7 +252,7 @@ final class ButtonLayoutTests: XCTestCase {
     layout.remove(.builtIn(.splitScreen), from: .topBar)
     XCTAssertNil(layout.place(.builtIn(.splitScreen), in: .titleBar))
     XCTAssertEqual(layout.titleBar.last, .builtIn(.splitScreen))
-    XCTAssertTrue(layout.removedBuiltIns.isEmpty)
+    XCTAssertTrue(layout.hiddenBuiltIns.isEmpty)
   }
 
   func testACommandMovesAlongAndBetweenBarsWithinTheirFour() {
@@ -297,7 +297,7 @@ final class ButtonLayoutTests: XCTestCase {
     XCTAssertEqual(ButtonLayout(storage: layout.storage), layout)
     XCTAssertFalse(layout.isStandard)
 
-    // Moved along, into another place, taken away.
+    // Moved along, into another place, removed.
     layout.remove(.space(2), from: .titleBar)
     XCTAssertNil(layout.place(.space(1), in: .titleBar, before: .builtIn(.copyLink), from: .topBar))
     XCTAssertEqual(layout.titleBar, [.builtIn(.backForward), .builtIn(.reload), .space(1), .builtIn(.copyLink)])
@@ -305,7 +305,7 @@ final class ButtonLayoutTests: XCTestCase {
     layout.remove(.space(0), from: .topBar)
     layout.remove(.space(0), from: .titleBar)
     XCTAssertEqual(layout, .standard)
-    XCTAssertTrue(layout.removed.isEmpty, "a space taken away isn't listed")
+    XCTAssertTrue(layout.removed.isEmpty, "a space removed isn't listed")
   }
 
   func testASpaceNeverEndsUpFirstLastOrNextToAnother() {

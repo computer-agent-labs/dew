@@ -3,7 +3,7 @@ import Foundation
 /// "Your buttons": which buttons the top bar's right-hand cluster, the title bar (the
 /// page's title pill) and the sidebar's top row (after the window's buttons)
 /// show, in what order. The person adds a button for any command-bar command (up to `maxOwnButtons(in:)` in each place),
-/// takes built-in ones away, moves any of them along or between the places, and puts a space between two buttons to group
+/// hides built-in ones, moves any of them along or between the places, and puts a space between two buttons to group
 /// them, by hand (Safari-style, in the bars themselves: "Customize Buttons…") or, later, through a tweak, which sets this
 /// same value. Back and forward stay at the title bar's left, the sidebar button at the sidebar row's left: the sidebar
 /// can always be brought back.
@@ -39,7 +39,7 @@ public struct ButtonLayout: Hashable, Sendable {
     /// Shown while the pointer is over the title bar (in the top bar, always).
     case reload
     case copyLink
-    /// Shows and hides the sidebar, at the sidebar row's left (never moved or taken away: the sidebar could be lost).
+    /// Shows and hides the sidebar, at the sidebar row's left (never moved or hidden: the sidebar could be lost).
     case sidebarToggle
     case lazySearch
 
@@ -57,7 +57,7 @@ public struct ButtonLayout: Hashable, Sendable {
     /// anywhere in any place.
     public var movable: Bool { self != .backForward && self != .sidebarToggle }
 
-    /// The sidebar button can't be taken away (nothing else shows a hidden docked sidebar with the mouse).
+    /// The sidebar button can't be hidden (nothing else shows a hidden docked sidebar with the mouse).
     public var removable: Bool { self != .sidebarToggle }
 
     public var title: String {
@@ -237,7 +237,7 @@ public struct ButtonLayout: Hashable, Sendable {
   /// Whether a built-in is out, in any place.
   public func contains(_ builtIn: BuiltIn) -> Bool { place(of: builtIn) != nil }
 
-  /// The place a built-in is in; nil, taken away.
+  /// The place a built-in is in; nil, hidden.
   public func place(of builtIn: BuiltIn) -> Place? { Place.allCases.first { items($0).contains(.builtIn(builtIn)) } }
 
   /// The person's own buttons in `place` that take a place (`counting`).
@@ -249,8 +249,8 @@ public struct ButtonLayout: Hashable, Sendable {
     ownCount(place, counting: counting) < Self.maxOwnButtons(in: place)
   }
 
-  /// The built-ins the person took away, to put back.
-  public var removedBuiltIns: [BuiltIn] { BuiltIn.allCases.filter { removed.contains($0.rawValue) } }
+  /// The built-ins the person hid (the panel's Hidden), to put back.
+  public var hiddenBuiltIns: [BuiltIn] { BuiltIn.allCases.filter { removed.contains($0.rawValue) } }
 
   public var isStandard: Bool { self == Self.standard }
 
@@ -285,7 +285,7 @@ public struct ButtonLayout: Hashable, Sendable {
   }
 
   /// Moves `item` into `place`, just before `before` (nil: at the end), from wherever it was (another place, the same
-  /// one, or taken away; a space from the panel is `Item.newSpace`). A command dropped where it already is just moves;
+  /// one, or hidden; a space from the panel is `Item.newSpace`). A command dropped where it already is just moves;
   /// one moved from another place leaves it. Nil when done; else why it can't go there, and nothing changes.
   @discardableResult
   public mutating func place(_ item: Item, in place: Place, before: Item? = nil, from source: Place? = nil,
