@@ -97,6 +97,8 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored private var visitsPending = true
   /// Visits or cleared ranges taken in since the last apply (the app refreshes history views).
   @ObservationIgnored private var historyTaken = false
+  /// This sync took in every row the server had (its pushes and pulls all went through): Shelves can meet the account's.
+  @ObservationIgnored private var caughtUp = false
 
   public init(backend: DewBackend, sources: LiveSyncSources, session: SessionStore?, history: HistoryStore?) {
     account = backend.account
@@ -392,6 +394,7 @@ public final class LiveSyncService: LiveSyncTap {
       self?.isActive == true && self?.accountID == accountID && self?.account.token == token && self?.ledger === ledger
         && self?.account.ownsOpenData == true
     }
+    caughtUp = false
     do {
       do {
         try await exchange(token: token, same: same)
@@ -429,7 +432,28 @@ public final class LiveSyncService: LiveSyncTap {
       sync?.noteFailure(lastError)
     }
     if same() { await applyUnapplied() }
+    if same(), caughtUp { meetShelves() }
     writeState()
+  }
+
+  /// This Mac's Shelves meet the account's, once (`LiveSyncState.shelvesJoined`), after a sync that took in every row and
+  /// applied them: the rows the account has the like of give way (`BrowserLibrary.meetAccountShelves`), and the rest are
+  /// compared with the server's, to go up with the next push. A new Mac (nothing of its own) only starts comparing.
+  private func meetShelves() {
+    guard let ledger, !ledger.state.shelvesJoined, !ledger.state.joining, ledger.state.afterReset == nil else { return }
+    let prefix = LiveSyncRecords.bookmark + "/"
+    let own = Set(library.shelfItems.keys.filter { ledger.state.base[prefix + $0] == nil })
+    let meeting = library.meetAccountShelves(own: own)
+    if meeting != .init() {
+      Logger(subsystem: "com.dewbrowser.macos", category: "live-sync")
+        .notice("shelves met the account's: \(meeting.dropped, privacy: .public) gave way, \(meeting.moved, privacy: .public) moved")
+    }
+    let records = LiveSyncRecords.bookmarkRecords(library)
+    ledger.mutate { state -> Set<String> in
+      state.shelvesJoined = true
+      return LiveSyncEngine.diffAll(records, collections: [LiveSyncRecords.bookmark], state: &state, now: nowMS)
+    }
+    if ledger.state.hasPending { schedulePush(urgent: true) }
   }
 
   private func exchange(token: String, same: () -> Bool) async throws {
@@ -494,6 +518,7 @@ public final class LiveSyncService: LiveSyncTap {
       let pulled = try await pullPages(after: ledger.state.cursor, token: token, same: same)
       ringable(pulled.doorbell, token: token)
     }
+    caughtUp = same()
   }
 
   nonisolated static let pushBytes = 3_000_000
@@ -952,6 +977,7 @@ public final class LiveSyncService: LiveSyncTap {
     if let willRemoveTabs { applier.willRemoveTabs = willRemoveTabs }
     if let willRemoveWorkspaces { applier.willRemoveWorkspaces = willRemoveWorkspaces }
     if let isLoaded { applier.isLoaded = isLoaded }
+    applier.isDeletedOnServer = { [weak ledger] key in ledger?.state.base[key.string]?.isDeleted == true }
     let (result, applied) = applier.apply(plan)
     let touched = Set(result.declined.keys).union(result.failed)
     var local: [LiveRecordKey: LiveFields] = [:]

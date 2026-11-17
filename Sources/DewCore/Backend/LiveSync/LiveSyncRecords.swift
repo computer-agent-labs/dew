@@ -49,12 +49,16 @@ public enum LiveSyncRecords {
   /// A range of history cleared on a Mac (`LiveHistory`).
   public nonisolated static let historyClear = "historyclear"
   public nonisolated static let cookies = "cookies"
+  /// A row of Shelves (`ShelfItem`): a shelf, a folder or a page, by its id.
+  public nonisolated static let bookmark = "bookmark"
 
-  /// In the order they're applied: what a record points at comes first.
-  public nonisolated static let collections = [profile, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
+  /// In the order they're pushed (and their pending changes sorted): what a record points at comes first. Shelves go
+  /// before the workspaces: after "Reset account", the other Macs wait for the account's workspaces before they join, so
+  /// by then every bookmark row is there to meet theirs (`LiveSyncService.meetShelves`).
+  public nonisolated static let collections = [profile, bookmark, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
                                                settings, commandSettings, remap, tips, visit, historyClear, cookies]
   /// The collections made from the library and the settings (a whole library's records cover these).
-  public nonisolated static let structure: Set<String> = [profile, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
+  public nonisolated static let structure: Set<String> = [profile, bookmark, workspace, folder, divider, page, applet, site, rule, tweak, tweakSettings,
                                                           settings, commandSettings, remap]
 
   /// The default site row's id, and the settings records'.
@@ -129,6 +133,7 @@ public enum LiveSyncRecords {
     }
     if drained.settings.contains(dewAgentSetting), let a = sources.dewAgent { out[LiveRecordKey(settings, dewAgentID)] = .some(dewAgentRecord(a)) }
     if drained.settings.contains(tipsSetting), let t = sources.tips { out[LiveRecordKey(tips, tipsID)] = .some(tipsRecord(t)) }
+    for id in drained.bookmarks { out[LiveRecordKey(bookmark, id)] = .some(library.shelfItem(id).flatMap(bookmarkRecord)) }
     return out
   }
 
@@ -156,6 +161,15 @@ public enum LiveSyncRecords {
     if let a = sources.dewAgent { out[LiveRecordKey(settings, dewAgentID)] = dewAgentRecord(a) }
     out.merge(commandRecords(sources)) { $1 }
     if let t = sources.tips { out[LiveRecordKey(tips, tipsID)] = tipsRecord(t) }
+    out.merge(bookmarkRecords(library)) { $1 }
+    return out
+  }
+
+  /// Every row of Shelves as a record.
+  public static func bookmarkRecords(_ library: BrowserLibrary) -> [LiveRecordKey: LiveFields] {
+    var out: [LiveRecordKey: LiveFields] = [:]
+    out.reserveCapacity(library.shelfItems.count)
+    for item in library.shelfItems.values { if let fields = bookmarkRecord(item) { out[LiveRecordKey(bookmark, item.id)] = fields } }
     return out
   }
 
@@ -188,6 +202,7 @@ public enum LiveSyncRecords {
       default: return nil
       }
     case commandSettings, remap: return commandRecord(for: key, in: sources)
+    case bookmark: return library.shelfItem(key.id).flatMap(bookmarkRecord)
     default: return nil
     }
   }
@@ -356,6 +371,30 @@ public enum LiveSyncRecords {
   }
 
   static func tweaksRecord(_ library: BrowserLibrary) -> LiveFields { ["off": .bool(library.tweaksOff)] }
+
+  /// A row of Shelves: where it is (`parent`, nil for a shelf; `order`, its sort key), what it is, and when it was
+  /// added. `source` and `sourceId` (the browser it was imported from, and its id there) go too: a re-import on any Mac
+  /// then finds a page another Mac imported and moved, or a shelf it renamed, and adds nothing twice (Chrome and Firefox
+  /// keep a bookmark's id across the devices their own sync reaches). A page whose address another Mac can't open, or
+  /// that's too long for a record, has none (it stays on this Mac).
+  static func bookmarkRecord(_ item: ShelfItem) -> LiveFields? {
+    var url = LiveValue.null
+    if item.kind == .page {
+      guard let string = urlString(item.url) else { return nil }
+      url = .string(string)
+    }
+    return [
+      "parent": LiveValue(item.parentID),
+      "order": .number(item.sortKey),
+      "kind": .string(item.kind.rawValue),
+      "title": .string(item.title),
+      "url": url,
+      "icon": LiveValue(item.icon),
+      "added": LiveValue(seconds(item.addedAt)),
+      "source": LiveValue(item.source),
+      "sourceId": LiveValue(item.sourceID),
+    ]
+  }
 
   /// The library settings `library`'s record holds (`tweaksOff` has a collection of its own, `tweakSettings`).
   nonisolated static let librarySettings = Set(SettingKey.all).subtracting([SettingKey.tweaksOff])

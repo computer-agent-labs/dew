@@ -151,7 +151,7 @@ extension BrowserLibrary {
   /// Many changes in one: the rows change in one assignment (one observation, one version), and the indexes, when
   /// built, are updated once per folder and address touched rather than row by row (deleting a 5,000-page shelf one
   /// row at a time would cost O(n²)). Logs nothing: callers do.
-  private func storeShelfItems(removing removed: Set<String>, setting added: [ShelfItem]) {
+  func storeShelfItems(removing removed: Set<String>, setting added: [ShelfItem]) {
     var all = shelfItems
     var olds: [ShelfItem] = []
     for id in removed { if let old = all.removeValue(forKey: id) { olds.append(old) } }

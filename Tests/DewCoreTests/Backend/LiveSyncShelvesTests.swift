@@ -1,0 +1,402 @@
+import GRDB
+import XCTest
+@testable import DewCore
+
+/// Shelves sync between Macs: the `bookmark` collection, its first meeting with the account's, and its merge cases.
+@MainActor
+final class LiveSyncShelvesTests: XCTestCase {
+  private var server: FakeLiveServer!
+
+  override func setUp() async throws {
+    server = FakeLiveServer()
+  }
+
+  private let day: TimeInterval = 86_400
+
+  /// What import makes of a Chrome-like tree (`ShelfImportPlan`), with the browser's ids: a Bar shelf (no id), a Work
+  /// shelf (Docs folder inside) and Reading.
+  @discardableResult
+  private func importChrome(into library: BrowserLibrary, now: Date, extra: [ImportedBookmarkNode] = []) -> ShelfImportPlan {
+    var plan = ShelfImportPlan(library: library, source: "chrome", now: now)
+    plan.shelf(named: "Bar", icon: "⭐️", children: [.bookmark(title: "Swift", url: "https://swift.org", added: now - 30 * day, id: "g-swift")])
+    plan.shelf(named: "Work", icon: nil, children: [
+      .bookmark(title: "Tracker", url: "https://tracker.example/board", added: now - 20 * day, id: "g-tracker"),
+      .folder(title: "Docs", children: [
+        .bookmark(title: "API", url: "https://docs.example/api", added: now - 10 * day, id: "g-api"),
+        .bookmark(title: "Guide", url: "https://docs.example/guide", added: now - 9 * day, id: "g-guide"),
+      ], id: "g-docs"),
+    ] + extra, sourceID: "g-work")
+    plan.shelf(named: "Reading", icon: nil, children: [.bookmark(title: "Essay", url: "https://essay.example", added: now - 5 * day, id: "g-essay")],
+               sourceID: "g-reading")
+    library.addShelfItems(plan.items)
+    return plan
+  }
+
+  private func titles(_ library: BrowserLibrary, in parent: String?) -> [String] { library.shelfChildren(of: parent).map(\.title) }
+
+  private func page(_ library: BrowserLibrary, _ title: String) -> ShelfItem? { library.shelfItems.values.first { $0.isPage && $0.title == title } }
+
+  private func shelf(_ library: BrowserLibrary, _ title: String) -> ShelfItem? { library.shelfChildren(of: nil).first { $0.title == title } }
+
+  private func date(_ mac: LiveMac) -> Date { Date(timeIntervalSince1970: mac.clock) }
+
+  // MARK: Records
+
+  func testANewMacGetsTheShelvesWithTheirTreeOrderAndDates() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    importChrome(into: a.library, now: date(a))
+    a.library.saveToUnsorted(url: URL(string: "https://kept.example/old")!, title: "Old", at: date(a) - 40 * day)
+    a.library.saveToUnsorted(url: URL(string: "https://kept.example/new")!, title: "New", at: date(a))
+    a.library.setShelfIcon(try XCTUnwrap(shelf(a.library, "Work")).id, to: "💼")
+    try await a.start()
+    try await a.round()
+    XCTAssertEqual(server.rows(LiveSyncRecords.bookmark).count, a.library.shelfItems.count, "every row went up")
+
+    let b = await LiveMac("mac-b", server: server)
+    try await b.start()
+    XCTAssertEqual(b.library.shelfItems, a.library.shelfItems, "the same rows: tree, order, titles, icons, dates, source and ids")
+    XCTAssertEqual(titles(b.library, in: nil), titles(a.library, in: nil))
+    XCTAssertEqual(b.library.shelves.map(\.title), ["Bar", "Work", "Reading"])
+    XCTAssertEqual(b.library.unsortedPages.map(\.title), ["New", "Old"], "Unsorted newest first")
+    XCTAssertEqual(ShelfAging(addedAt: try XCTUnwrap(page(b.library, "Old")).addedAt, now: date(b)), .faded, "an old one stays faded")
+    try await b.round()
+    XCTAssertTrue(server.rows(LiveSyncRecords.bookmark).allSatisfy { $0.device == "mac-a" }, "nothing of B's went back up")
+  }
+
+  func testMovesRenamesAndSavesFollowBothWays() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    let b = await LiveMac("mac-b", server: server)
+    importChrome(into: a.library, now: date(a))
+    try await a.start()
+    try await a.round()
+    try await b.start()
+    try await b.round()
+
+    // A moves a page to Reading and renames Work; B saves a page and puts it in Docs.
+    let reading = try XCTUnwrap(shelf(a.library, "Reading"))
+    a.library.placePage(url: URL(string: "https://tracker.example/board")!, title: "Tracker", in: reading.id, at: date(a))
+    a.library.renameShelfItem(try XCTUnwrap(shelf(a.library, "Work")).id, to: "Job")
+    let docs = try XCTUnwrap(b.library.shelfItems.values.first { $0.title == "Docs" })
+    b.library.placePage(url: URL(string: "https://docs.example/faq")!, title: "FAQ", in: docs.id, at: date(b))
+    try await a.round()
+    try await b.round()
+    try await a.round()
+
+    for mac in [a, b] {
+      let library = mac.library
+      XCTAssertEqual(titles(library, in: try XCTUnwrap(shelf(library, "Reading")).id), ["Essay", "Tracker"], "the move, at the end")
+      XCTAssertNotNil(shelf(library, "Job"))
+      XCTAssertEqual(titles(library, in: docs.id), ["API", "Guide", "FAQ"])
+    }
+    XCTAssertEqual(a.library.shelfItems, b.library.shelfItems)
+  }
+
+  /// Deleting a shelf of thousands sends a delete per row (11 pushes for 5,001), and its Undo brings them back.
+  func testDeletingAShelfOfThousandsAndItsUndo() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    let b = await LiveMac("mac-b", server: server)
+    let big = a.library.addShelf(title: "Big", at: date(a))
+    a.library.addShelfItems((0..<5000).map {
+      ShelfItem(parentID: big.id, sortKey: Double($0), kind: .page, title: "Page \($0)", url: URL(string: "https://big.example/\($0)")!, addedAt: date(a))
+    })
+    try await a.start()
+    try await a.round()
+    try await b.start()
+    XCTAssertEqual(b.library.shelfPageCount(big.id), 5000)
+
+    let pushes = server.pushes
+    var clock = ContinuousClock.now
+    let removed = a.library.removeShelfItems([big.id])
+    try await a.round()
+    let deleteTime = ContinuousClock.now - clock
+    XCTAssertEqual(server.pushes - pushes, 11, "5,001 deletes, 500 a push")
+    clock = ContinuousClock.now
+    try await b.round()
+    let applyTime = ContinuousClock.now - clock
+    XCTAssertNil(b.library.shelfItem(big.id))
+    XCTAssertEqual(b.library.shelfItems.count, a.library.shelfItems.count)
+
+    a.library.restoreRemovedShelfItems(removed)
+    clock = ContinuousClock.now
+    try await a.round()
+    try await b.round()
+    let undoTime = ContinuousClock.now - clock
+    XCTAssertEqual(b.library.shelfPageCount(big.id), 5000, "Undo brings them back on the other Mac")
+    XCTAssertEqual(b.library.shelfItems, a.library.shelfItems)
+    print("Shelves sync 5k: delete pushed \(deleteTime), applied on B \(applyTime), Undo there and back \(undoTime)")
+  }
+
+  /// Undo before the push sends nothing: the rows are as the server has them.
+  func testADeleteUndoneBeforeThePushSendsNothing() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    importChrome(into: a.library, now: date(a))
+    try await a.start()
+    try await a.round()
+    let pushes = server.pushes
+    let removed = a.library.removeShelfItems([try XCTUnwrap(shelf(a.library, "Work")).id])
+    a.library.session(flush: a)
+    a.library.restoreRemovedShelfItems(removed)
+    try await a.round()
+    XCTAssertEqual(server.pushes, pushes, "nothing to send")
+    XCTAssertTrue(server.rows(LiveSyncRecords.bookmark).allSatisfy { $0.deletedAt == nil })
+  }
+
+  /// A page saved into a shelf another Mac deleted meanwhile is kept, in Unsorted, on both.
+  func testAPageSavedIntoAShelfDeletedOnTheOtherMacLandsInUnsorted() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    let b = await LiveMac("mac-b", server: server)
+    importChrome(into: a.library, now: date(a))
+    try await a.start()
+    try await a.round()
+    try await b.start()
+    try await b.round()
+    let reading = try XCTUnwrap(shelf(a.library, "Reading"))
+    a.library.removeShelfItems([reading.id])
+    b.library.placePage(url: URL(string: "https://late.example")!, title: "Late", in: reading.id, at: date(b))
+    try await a.round()
+    try await b.round()
+    try await a.round()
+    try await b.round()
+    for mac in [a, b] {
+      XCTAssertNil(mac.library.shelfItem(reading.id))
+      XCTAssertEqual(page(mac.library, "Late")?.parentID, ShelfItem.unsortedID)
+      XCTAssertNil(page(mac.library, "Essay"))
+    }
+    XCTAssertEqual(server.row(LiveSyncRecords.bookmark, try XCTUnwrap(page(a.library, "Late")).id)?.fields["parent"] as? String, ShelfItem.unsortedID)
+  }
+
+  /// A page whose folder hasn't come waits (unapplied), and lands once the folder does.
+  func testAPageWhoseFolderHasNotComeWaits() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    try await a.start()
+    let t = a.clock * 1000
+    server.inject(LiveSyncRecords.bookmark, "P1", device: "mac-old", create: true,
+                  fields: ["parent": "F1", "order": 0, "kind": "page", "title": "Waiting", "url": "https://wait.example", "icon": NSNull(),
+                           "added": a.clock, "source": NSNull(), "sourceId": NSNull()], at: t)
+    try await a.round()
+    XCTAssertNil(a.library.shelfItem("P1"))
+    server.inject(LiveSyncRecords.bookmark, "F1", device: "mac-old", create: true,
+                  fields: ["parent": NSNull(), "order": 0, "kind": "folder", "title": "Later", "url": NSNull(), "icon": "📚",
+                           "added": a.clock, "source": NSNull(), "sourceId": NSNull()], at: t)
+    try await a.round()
+    XCTAssertEqual(a.library.shelfItem("P1")?.parentID, "F1")
+    XCTAssertEqual(server.row(LiveSyncRecords.bookmark, "P1")?.device, "mac-old", "nothing sent back")
+  }
+
+  // MARK: The first meeting
+
+  /// Both Macs imported the same Chrome bookmarks and saved the same page before Shelves synced: one of each, and B's
+  /// own extras go up. A renamed its Work shelf meanwhile: B's Work meets it by its browser id.
+  func testTwoMacsThatImportedTheSameBookmarksEndWithOneOfEach() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    let b = await LiveMac("mac-b", server: server)
+    importChrome(into: a.library, now: date(a))
+    a.library.renameShelfItem(try XCTUnwrap(shelf(a.library, "Work")).id, to: "Job")
+    a.library.saveToUnsorted(url: URL(string: "https://kept.example")!, title: "Kept", at: date(a))
+    importChrome(into: b.library, now: date(b) - 3600, extra: [.bookmark(title: "Only B", url: "https://only-b.example", added: date(b), id: "g-only-b")])
+    b.library.saveToUnsorted(url: URL(string: "https://kept.example/")!, title: "Kept", at: date(b))
+    b.library.saveToUnsorted(url: URL(string: "https://mine.example")!, title: "Mine", at: date(b))
+    let side = b.library.addShelf(title: "Side", at: date(b))
+    b.library.placePage(url: URL(string: "https://side.example")!, title: "Side page", in: side.id, at: date(b))
+    try await a.start()
+    try await a.round()
+    try await b.start()
+    try await b.round()
+    try await a.round()
+
+    for mac in [a, b] {
+      let library = mac.library
+      XCTAssertEqual(library.shelves.map(\.title), ["Bar", "Job", "Reading", "Side"], mac.deviceID)
+      let job = try XCTUnwrap(shelf(library, "Job"))
+      XCTAssertEqual(titles(library, in: job.id), ["Tracker", "Docs", "Only B"], "B's own page after A's")
+      let docs = try XCTUnwrap(library.shelfChildren(of: job.id).first { $0.title == "Docs" })
+      XCTAssertEqual(titles(library, in: docs.id), ["API", "Guide"])
+      XCTAssertEqual(Set(library.unsortedPages.map(\.title)), ["Kept", "Mine"])
+      XCTAssertEqual(library.shelfItems.values.filter(\.isPage).count, 9)
+    }
+    XCTAssertEqual(a.library.shelfItems, b.library.shelfItems)
+    let bRows = server.rows(LiveSyncRecords.bookmark).filter { $0.device == "mac-b" }
+    XCTAssertEqual(Set(bRows.compactMap { $0.fields["title"] as? String }), ["Only B", "Mine", "Side", "Side page"], "only B's own went up")
+    XCTAssertTrue(server.rows(LiveSyncRecords.bookmark).allSatisfy { $0.deletedAt == nil }, "nothing deleted")
+  }
+
+  /// After Shelves synced, importing again on the other Mac adds nothing twice: the browser ids came with the rows, so a
+  /// page A moved stays where it is.
+  func testReimportOnTheOtherMacAddsNothingTwice() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    let b = await LiveMac("mac-b", server: server)
+    importChrome(into: a.library, now: date(a))
+    let reading = try XCTUnwrap(shelf(a.library, "Reading"))
+    a.library.placePage(url: URL(string: "https://docs.example/api")!, title: "API", in: reading.id, at: date(a))
+    try await a.start()
+    try await a.round()
+    try await b.start()
+    let count = b.library.shelfItems.count
+    let plan = importChrome(into: b.library, now: date(b))
+    XCTAssertEqual(plan.pages, 0)
+    XCTAssertEqual(plan.shelves, 0)
+    XCTAssertEqual(b.library.shelfItems.count, count)
+  }
+
+  /// A Mac on a build from before Shelves synced took the rows in and left them. Updated (`v15-bookmark-sync`), it
+  /// applies them, rather than taking them for rows deleted here and deleting them everywhere.
+  func testAMacThatUpdatesTakesTheRowsItsOlderBuildTookIn() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    let b = await LiveMac("mac-b", server: server)
+    importChrome(into: a.library, now: date(a))
+    try await a.start()
+    try await a.round()
+    try await b.start()
+    try await b.round()
+    // What the older build kept: the rows, taken as applied; no Shelves; no meeting.
+    try await b.database.writer.write { db in
+      try db.execute(sql: "DELETE FROM bookmark")
+      try db.execute(sql: "UPDATE liveRecord SET unapplied = 0, shown = NULL, pending = NULL WHERE \(AppDatabase.bookmarkRecordKeys)")
+      try db.execute(sql: "DELETE FROM liveMeta WHERE key = ?", arguments: [LiveMetaRecord.shelvesJoined])
+      try AppDatabase.applyLearnedRecords(db, keys: AppDatabase.bookmarkRecordKeys)
+    }
+    try await b.relaunch()
+    try await b.round()
+    try await b.round()
+    XCTAssertEqual(b.library.shelfItems, a.library.shelfItems)
+    XCTAssertTrue(server.rows(LiveSyncRecords.bookmark).allSatisfy { $0.deletedAt == nil && $0.device == "mac-a" })
+  }
+
+  // MARK: Pushes
+
+  func testAPushSendsFoldersBeforeTheirPagesAndDeletesDeepestFirst() {
+    var state = LiveSyncState()
+    state.shelvesJoined = true
+    let records: [LiveRecordKey: LiveFields?] = [
+      LiveRecordKey(LiveSyncRecords.bookmark, "A-page"): ["parent": .string("Z-folder"), "kind": .string("page")],
+      LiveRecordKey(LiveSyncRecords.bookmark, "Z-folder"): ["parent": .string("M-shelf"), "kind": .string("folder")],
+      LiveRecordKey(LiveSyncRecords.bookmark, "M-shelf"): ["parent": .null, "kind": .string("folder")],
+    ]
+    LiveSyncEngine.diff(records, state: &state, now: 10)
+    XCTAssertEqual(LiveSyncEngine.changes(state).map(\.id), ["M-shelf", "Z-folder", "A-page"])
+    // Confirmed, then all deleted, and a page moved out of the folder before: the move first, then the page, the folder, the shelf.
+    let rows = LiveSyncEngine.changes(state).enumerated().map { i, c in
+      LiveRow(collection: c.collection, id: c.id, seq: i + 1, device: "mac-a", fields: c.set!.mapValues { $0[0] }, times: c.set!.mapValues { _ in 10 })
+    }
+    _ = LiveSyncEngine.receive(rows, state: &state)
+    state.unapplied = []
+    LiveSyncEngine.diff([LiveRecordKey(LiveSyncRecords.bookmark, "A-page"): nil, LiveRecordKey(LiveSyncRecords.bookmark, "Z-folder"): nil,
+                         LiveRecordKey(LiveSyncRecords.bookmark, "M-shelf"): nil,
+                         LiveRecordKey(LiveSyncRecords.bookmark, "B-moved"): ["parent": .string("unsorted"), "kind": .string("page")]],
+                        state: &state, now: 20)
+    XCTAssertEqual(LiveSyncEngine.changes(state).map(\.id), ["B-moved", "A-page", "Z-folder", "M-shelf"])
+  }
+
+  /// Nothing of this Mac's Shelves is compared or sent before they met the account's.
+  func testShelvesWaitForTheirFirstMeeting() {
+    var state = LiveSyncState()
+    let key = LiveRecordKey(LiveSyncRecords.bookmark, "S")
+    LiveSyncEngine.diff([key: ["parent": .null, "kind": .string("folder")]], state: &state, now: 10)
+    XCTAssertFalse(state.hasPending)
+    state.shelvesJoined = true
+    LiveSyncEngine.diff([key: ["parent": .null, "kind": .string("folder")]], state: &state, now: 10)
+    XCTAssertEqual(state.pending[key.string]?.create, true)
+  }
+
+  // MARK: Cost
+
+  /// 20,000 imported pages: the first upload, a new Mac's download, and then one moved page (one change, one push).
+  func testTwentyThousandPages() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    let now = date(a)
+    var nodes: [ImportedBookmarkNode] = []
+    for s in 0..<20 {
+      nodes.append(.folder(title: "Shelf \(s)", children: (0..<10).map { f in
+        .folder(title: "Folder \(f)", children: (0..<100).map { p in
+          .bookmark(title: "Page \(s)-\(f)-\(p)", url: "https://site\(s).example/\(f)/\(p)", added: now - Double(p) * 3600, id: "g-\(s)-\(f)-\(p)")
+        }, id: "g-\(s)-\(f)")
+      }, id: "g-\(s)"))
+    }
+    var plan = ShelfImportPlan(library: a.library, source: "chrome", now: now)
+    for case let .folder(title, children, id) in nodes { plan.shelf(named: title, icon: nil, children: children, sourceID: id) }
+    a.library.addShelfItems(plan.items)
+    XCTAssertEqual(plan.pages, 20_000)
+
+    // Live sync turned on: the first sync meets the (empty) account's Shelves and goes again with the rows; 20,220 rows
+    // are 41 pushes, over the 40 a sync sends, so the next sync sends the rest.
+    var clock = ContinuousClock.now
+    let uploadWatch = MainThreadWatch()
+    try await a.start()
+    try await a.round()
+    let upload = ContinuousClock.now - clock
+    let uploadStall = uploadWatch.stop()
+    let uploadPushes = server.pushes
+    XCTAssertEqual(server.rows(LiveSyncRecords.bookmark).count, a.library.shelfItems.count)
+    let bytes = server.rows(LiveSyncRecords.bookmark).reduce(0) { sum, row in
+      sum + ((try? JSONSerialization.data(withJSONObject: ["fields": row.fields, "times": row.times]).count) ?? 0)
+    }
+
+    let b = await LiveMac("mac-b", server: server)
+    clock = ContinuousClock.now
+    let downloadWatch = MainThreadWatch()
+    try await b.start()
+    let download = ContinuousClock.now - clock
+    let downloadStall = downloadWatch.stop()
+    XCTAssertEqual(b.library.shelfItems.count, a.library.shelfItems.count)
+
+    // One page moved on A: one change, in one push; B applies it.
+    let target = try XCTUnwrap(shelf(a.library, "Shelf 3"))
+    a.library.placePage(url: URL(string: "https://site0.example/0/0")!, title: "Page 0-0-0", in: target.id, at: date(a))
+    let before = server.pushes
+    clock = ContinuousClock.now
+    try await a.round()
+    let movePush = ContinuousClock.now - clock
+    XCTAssertEqual(server.pushes - before, 1)
+    clock = ContinuousClock.now
+    try await b.round()
+    let moveApply = ContinuousClock.now - clock
+    XCTAssertEqual(page(b.library, "Page 0-0-0")?.parentID, target.id)
+
+    // A whole library compared with the server's (live sync turned on, a join).
+    clock = ContinuousClock.now
+    let all = LiveSyncRecords.bookmarkRecords(a.library)
+    let records = ContinuousClock.now - clock
+    XCTAssertEqual(all.count, a.library.shelfItems.count)
+    print("""
+      Shelves sync 20k: first upload \(upload) in \(uploadPushes) pushes (main thread late at most \(uploadStall.late) ms, \
+      +\(uploadStall.megabytes) MB), \(bytes / 1024) KB of rows on the server; new Mac's download and apply \(download) (main \
+      thread late at most \(downloadStall.late) ms, +\(downloadStall.megabytes) MB); one move pushed \(movePush), applied \
+      on B \(moveApply); every bookmark record built \(records)
+      """)
+  }
+}
+
+/// How late the main thread's 10 ms beat gets during a phase, and how much the footprint grew.
+@MainActor
+private final class MainThreadWatch {
+  private var timer: Timer?
+  private var last = ContinuousClock.now
+  private var maxLate = 0.0
+  private let base = LiveSyncScaleTests.footprint()
+  private var peak = 0.0
+
+  init() {
+    peak = base
+    let beat = Timer(timeInterval: 0.01, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        let now = ContinuousClock.now
+        self.maxLate = max(self.maxLate, (now - self.last - .milliseconds(10)) / .milliseconds(1))
+        self.last = now
+        self.peak = max(self.peak, LiveSyncScaleTests.footprint())
+      }
+    }
+    RunLoop.main.add(beat, forMode: .common)
+    timer = beat
+  }
+
+  func stop() -> (late: Int, megabytes: Int) {
+    timer?.invalidate()
+    return (Int(maxLate), Int((max(peak, LiveSyncScaleTests.footprint()) - base) / 1_048_576))
+  }
+}
+
+private extension BrowserLibrary {
+  /// The session store's write-behind, now (as the app's would be, a moment after the change).
+  func session(flush mac: LiveMac) { mac.session.flush() }
+}

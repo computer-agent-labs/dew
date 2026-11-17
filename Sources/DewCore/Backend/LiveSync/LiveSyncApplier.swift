@@ -33,6 +33,9 @@ public struct LiveSyncApplier {
   public var willRemoveWorkspaces: ([Workspace]) -> Void = { _ in }
   /// A page with a document here keeps its own URL, title and icon.
   public var isLoaded: (BrowserTab) -> Bool = { $0.isLoaded }
+  /// The server has this record deleted (a tombstone this Mac took in): a bookmark row whose folder is gone for good
+  /// moves instead of waiting for it.
+  public var isDeletedOnServer: (LiveRecordKey) -> Bool = { _ in false }
 
   public init(sources: LiveSyncSources) {
     self.sources = sources
@@ -50,6 +53,7 @@ public struct LiveSyncApplier {
     run.sites()
     run.rules()
     run.tweaks()
+    run.bookmarks()
     run.settings()
     run.tips()
     return (run.result, run.summary)
@@ -536,6 +540,113 @@ public struct LiveSyncApplier {
         library.tweaksOff = off
         summary.changed += 1
       }
+    }
+
+    // MARK: Shelves
+
+    /// Shelves' rows (`LiveSyncRecords.bookmarkRecord`), taken in at once (`BrowserLibrary.takeSyncedShelfItems`). Each
+    /// lands where its record says when it can sit there. Otherwise:
+    /// - its folder isn't here yet: it waits (unapplied, tried again after each sync), as a page of a workspace this Mac
+    ///   doesn't have does; a push sends folders before what's in them, so this is rare;
+    /// - its folder was deleted (here, in this plan, or on the server), or it's a page with no folder, under a page, past
+    ///   `ShelfItem.maxDepth` or in a loop: it moves as launch moves it (`restoreShelves`): a page to Unsorted, a folder
+    ///   to the top as a shelf, keeping its place in the order. The move goes up (both Macs make the same one), so a
+    ///   page saved into a shelf another Mac deleted meanwhile is kept, in Unsorted, on both.
+    /// A row of this Mac's left in a folder this plan deletes moves the same way. A delete of Unsorted is let go while
+    /// pages are in it (it goes up again). A row of a kind this build doesn't know waits.
+    mutating func bookmarks() {
+      let gone = deletes(LiveSyncRecords.bookmark)
+      let incoming = upserts(LiveSyncRecords.bookmark)
+      guard !gone.isEmpty || !incoming.isEmpty else { return }
+      var items = library.shelfItems
+      var removed = Set<String>()
+      for key in gone where key.id != ShelfItem.unsortedID {
+        if items.removeValue(forKey: key.id) != nil { removed.insert(key.id); summary.deleted += 1 }
+      }
+      var touched = Set<String>()
+      var made = Set<String>()
+      for (key, f) in incoming {
+        let id = key.id
+        var item: ShelfItem
+        if let existing = items[id] {
+          item = existing
+        } else {
+          guard let kind = f["kind"]?.string.flatMap(ShelfItem.Kind.init(rawValue:)) else { fail(key); continue }
+          item = ShelfItem(id: id, parentID: nil, sortKey: 0, kind: kind, title: "", addedAt: Date())
+          made.insert(id)
+        }
+        if let v = f["parent"] { item.parentID = v.string }
+        if let v = f["order"]?.number { item.sortKey = v }
+        if let v = f["title"] { item.title = v.string ?? "" }
+        if let v = f["url"], item.isPage { item.url = v.url }
+        if let v = f["icon"] { item.icon = v.string }
+        if let v = f["added"]?.date { item.addedAt = v }
+        if let v = f["source"] { item.source = v.string }
+        if let v = f["sourceId"] { item.sourceID = v.string }
+        if item.isPage && item.url == nil { fail(key); made.remove(id); continue }
+        if item.isUnsorted { item.parentID = nil; item.kind = .folder; item.url = nil }
+        items[id] = item
+        touched.insert(id)
+      }
+      // A delete of Unsorted while pages are in it: let go (this Mac's goes up again).
+      if gone.contains(where: { $0.id == ShelfItem.unsortedID }), items[ShelfItem.unsortedID] != nil,
+         !items.values.contains(where: { $0.parentID == ShelfItem.unsortedID }) {
+        items[ShelfItem.unsortedID] = nil
+        removed.insert(ShelfItem.unsortedID)
+        summary.deleted += 1
+      }
+      // Where each row can sit: the rows that came, and this Mac's left in a folder that went.
+      var check = touched
+      if !removed.isEmpty { for item in items.values where item.parentID.map(removed.contains) == true { check.insert(item.id) } }
+      func folderGone(_ id: String) -> Bool { removed.contains(id) || applier.isDeletedOnServer(LiveRecordKey(LiveSyncRecords.bookmark, id)) }
+      enum Place { case fine, waits, misplaced }
+      func place(_ item: ShelfItem) -> Place {
+        var depth = 0
+        var seen: Set<String> = [item.id]
+        var current = item
+        while let parentID = current.parentID {
+          guard let parent = items[parentID] else { return folderGone(parentID) ? .misplaced : .waits }
+          depth += 1
+          if parent.kind != .folder || !seen.insert(parentID).inserted || depth > ShelfItem.maxDepth
+            || (current.kind == .folder && parent.isUnsorted) { return .misplaced }
+          current = parent
+        }
+        if item.isPage { return item.parentID == nil ? .misplaced : .fine }
+        return depth > ShelfItem.maxFolderDepth ? .misplaced : .fine
+      }
+      // First what waits for a folder that hasn't come (and what's in it, until nothing more does): it keeps what it was
+      // here, or isn't made yet.
+      var waiting = true
+      while waiting {
+        waiting = false
+        for id in check.sorted() where touched.contains(id) {
+          guard let item = items[id], place(item) == .waits else { continue }
+          fail(LiveRecordKey(LiveSyncRecords.bookmark, id))
+          items[id] = library.shelfItem(id)
+          touched.remove(id)
+          made.remove(id)
+          waiting = true
+        }
+      }
+      for id in check.sorted() {
+        guard var item = items[id], place(item) == .misplaced else { continue }
+        if item.isPage {
+          item.parentID = ShelfItem.unsortedID
+          if items[ShelfItem.unsortedID] == nil {
+            items[ShelfItem.unsortedID] = ShelfItem(id: ShelfItem.unsortedID, parentID: nil, sortKey: 0, kind: .folder,
+                                                    title: ShelfItem.unsortedTitle, icon: ShelfItem.unsortedIcon, addedAt: item.addedAt)
+            removed.remove(ShelfItem.unsortedID)
+            touched.insert(ShelfItem.unsortedID)
+          }
+        } else {
+          item.parentID = nil
+        }
+        items[id] = item
+        touched.insert(id)
+      }
+      summary.created += made.count
+      summary.changed += touched.subtracting(made).count
+      library.takeSyncedShelfItems(removing: removed, setting: touched.compactMap { items[$0] })
     }
 
     /// The tips seen (`Tips.applySynced`: every time takes the larger). A delete of the record (Reset account) is let go:

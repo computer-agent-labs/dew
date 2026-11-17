@@ -239,7 +239,7 @@ public struct AppDatabase: Sendable {
         try db.execute(sql: "UPDATE \(table) SET dewAgentReport = NULL WHERE dewAgentReport IS NOT NULL")
       }
     }
-    // Shelves (`ShelfItem`): bookmarks and their folders, one tree. Not synced yet.
+    // Shelves (`ShelfItem`): bookmarks and their folders, one tree (synced since `v15-bookmark-sync`).
     m.registerMigration("v12-shelves", foreignKeyChecks: .immediate) { db in
       // (`ifNotExists`: a dev copy that ran this branch before it was renumbered has the table already.)
       try db.create(table: "bookmark", options: [.ifNotExists]) { t in
@@ -267,6 +267,11 @@ public struct AppDatabase: Sendable {
     m.registerMigration("v15-tab-title-address", foreignKeyChecks: .immediate) { db in
       try db.alter(table: "tab") { t in t.add(column: "overriddenTitleAddress", .text) }
     }
+    // Shelves sync (`LiveSyncRecords.bookmark`): rows an earlier build took in from a Mac
+    // that synced them are applied with the next sync, not taken for rows deleted here (and deleted everywhere).
+    m.registerMigration("v16-bookmark-sync", foreignKeyChecks: .immediate) { db in
+      try applyLearnedRecords(db, keys: bookmarkRecordKeys)
+    }
     return m
   }
 
@@ -282,6 +287,9 @@ public struct AppDatabase: Sendable {
   static let tweakRecordKeys = "key LIKE 'tweak/%' OR key = 'tweaksettings/all'"
   /// The live-sync records `v9-command-settings` learned: the command settings, and the remapped commands.
   static let commandRecordKeys = "key = 'commandsettings/all' OR key LIKE 'remap/%'"
+  /// The live-sync records `v15-bookmark-sync` learned: Shelves' rows (a range of the key's index, as
+  /// `lockedSectionRecordsSQL`).
+  static let bookmarkRecordKeys = "key >= 'bookmark/' AND key < 'bookmark0'"
 
   static func applyLearnedRecords(_ db: Database, keys: String) throws {
     try db.execute(sql: "UPDATE liveRecord SET unapplied = 1, shown = NULL WHERE (\(keys)) AND base IS NOT NULL")
