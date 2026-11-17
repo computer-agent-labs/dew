@@ -14,9 +14,14 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
   public var done: String?
   /// It can't finish in an incognito workspace (its profile can't change there): Dew Agent answers in words instead.
   public var notInIncognito: Bool?
-  /// What Dew Agent would do if the person chose Do it for me ("Lock the page in front"), with its own tools and cards; nil
+  /// What Dew Agent would do if the person chose Do it for me ("Lock this page"), with its own tools and cards; nil
   /// when a guide is for finding something, not doing it. The card offers Do it for me only with it.
   public var doItForMe: String?
+  /// The one Dew command Do it for me runs itself, straight away, with no turn of Dew Agent's in between ("lockMainPage"):
+  /// through Dew Agent's own `run`, so the chat's refusal, `DewAgentAppTiers` and `DewAgentPolicy` check it, and the step gets
+  /// its line with Undo in the chat. Only bundled guides have one, of tier 1 or Show (`problems`). Nil: Do it for me
+  /// hands the guide back to Dew Agent, which does it with its tools (a workspace needs a name, a side page a page).
+  public var run: String?
 
   public struct Step: Codable, Sendable, Equatable {
     /// The anchor it points at: an id from `UIAnchors.catalogue`, where `{front}` is the page in front's id
@@ -39,13 +44,15 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
     }
   }
 
-  public init(id: String, title: String, keywords: String = "", steps: [Step], done: String? = nil, doItForMe: String? = nil) {
+  public init(id: String, title: String, keywords: String = "", steps: [Step], done: String? = nil, doItForMe: String? = nil,
+              run: String? = nil) {
     self.id = id; self.title = title; self.keywords = keywords; self.steps = steps; self.done = done; self.doItForMe = doItForMe
+    self.run = run
   }
 
   /// A guide Dew Agent wrote: its JSON, decoded with Dew's own names checked. The id is Dew's.
-  /// It never carries `doItForMe` (whatever Dew Agent sent): Do it for me is only on reviewed, bundled guides, so Dew Agent's own
-  /// words never come back to it as the person's request.
+  /// It never carries `doItForMe` or `run` (whatever Dew Agent sent): Do it for me is only on reviewed, bundled guides, so
+  /// Dew Agent's own words never come back to it as the person's request, nor run as their press.
   public static func written(_ json: Data, id: String) throws -> Guide {
     struct Written: Decodable {
       var title: String
@@ -178,6 +185,17 @@ public struct Guide: Codable, Sendable, Equatable, Identifiable {
       }
     }
     if steps.count > 6 { problems.append("\(id) has \(steps.count) steps: a guide is 1–6") }
+    if let run {
+      // The press runs it with no card of its own: only a command Dew Agent runs without one (tier 1, or Show), that isn't
+      // the person's, on a reviewed guide whose button says what it does.
+      let tier = DewAgentAppTiers.command(CommandID(run))?.tier
+      if writtenByDewAgent { problems.append("\(id) runs \(run): only Dew's own guides run a command") }
+      if !commands.contains(run) { problems.append("\(id) runs \(run), which isn't a command") }
+      if DewAgentPolicy.isPersonOnly(CommandID(run)) || !(tier == .one || tier == .show) {
+        problems.append("\(id) runs \(run): Do it for me runs only a command Dew Agent runs without a card (tier 1 or Show)")
+      }
+      if doItForMe == nil { problems.append("\(id) runs \(run) with no doItForMe: the button says what it does") }
+    }
     for (i, step) in steps.enumerated() {
       let n = "\(id) step \(i + 1)"
       let anchor = Self.anchor(step.point, front: "00000000-0000-0000-0000-000000000000") ?? step.point
