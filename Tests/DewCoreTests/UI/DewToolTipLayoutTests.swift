@@ -351,6 +351,37 @@ final class DewToolTipLayoutTests: XCTestCase {
     XCTAssertNil(center.timing.lastHidAt)
   }
 
+  @MainActor
+  func testAPeekOpeningTakesTheShownTooltipAwayButNotOneStillWaiting() {
+    // The app sees the peek open a turn late: the pointer may already be on the next control, its wait begun. The gate
+    // holds that one while the peek is up, and it shows as the peek closes.
+    let center = DewToolTipCenter.shared
+    let saved = center.timing
+    defer { center.timing = saved }
+    center.timing = DewToolTipTiming()
+    let shown = DewToolTipSession(), waiting = DewToolTipSession()
+    defer {
+      shown.end()
+      waiting.end()
+    }
+    // Delays over at once (a hint just went), so both are ready; one is up, the other held by the gate.
+    center.timing.hid(at: ProcessInfo.processInfo.systemUptime)
+    shown.hover(true)
+    waiting.hover(true)
+    XCTAssertTrue(shown.ready && waiting.ready)
+    shown.presented = true
+    center.dismissShown()
+    shown.presented = false
+    XCTAssertFalse(shown.ready, "the shown one goes")
+    XCTAssertTrue(waiting.ready, "the waiting one is still due")
+    center.retryGated()
+    XCTAssertEqual(waiting.retries, 1, "it shows as the peek closes")
+    XCTAssertEqual(shown.retries, 0)
+    // Anything else the gate reads (a modal, a drag) takes them all away.
+    center.dismissAll()
+    XCTAssertFalse(waiting.ready)
+  }
+
   // MARK: Text
 
   @MainActor
