@@ -14,10 +14,11 @@ final class E2EScreenSampler: @unchecked Sendable {
     var cells: [UInt8] = []
     func distance(to other: Sample) -> Double { max(abs(r - other.r), abs(g - other.g), abs(b - other.b)) }
     /// The largest change of one cell's channel from `other` (0–255; 0 without cells).
-    func cellDistance(to other: Sample) -> Int {
+    /// `skipping`: cells left out (index row × grid + column, row 0 at the top), e.g. a part with its own motion.
+    func cellDistance(to other: Sample, skipping: Set<Int> = []) -> Int {
       guard cells.count == other.cells.count else { return 0 }
       var worst = 0
-      for i in cells.indices { worst = max(worst, abs(Int(cells[i]) - Int(other.cells[i]))) }
+      for i in cells.indices where !skipping.contains(i / 3) { worst = max(worst, abs(Int(cells[i]) - Int(other.cells[i]))) }
       return worst
     }
     var description: String { String(format: "rgb(%.0f, %.0f, %.0f)", r, g, b) }
@@ -94,7 +95,19 @@ final class E2EScreenSampler: @unchecked Sendable {
     return mean(of: cropped, at: time)
   }
 
-  /// The image drawn down to `side` × `side`, RGB per cell.
+  /// The cells (as `Sample.cellDistance(to:skipping:)` numbers them) of a `grid` × `grid` capture of `rect` that `part`
+  /// touches; both in window coordinates.
+  static func cells(touching part: NSRect, of rect: NSRect, grid: Int) -> Set<Int> {
+    let hit = part.intersection(rect)
+    guard grid > 0, !hit.isNull, hit.width > 0, hit.height > 0 else { return [] }
+    let w = rect.width / CGFloat(grid), h = rect.height / CGFloat(grid)
+    let clampCell = { (v: CGFloat) in min(grid - 1, max(0, Int(v))) }
+    let columns = clampCell((hit.minX - rect.minX) / w)...clampCell((hit.maxX - rect.minX).nextDown / w)
+    let rows = clampCell((rect.maxY - hit.maxY) / h)...clampCell((rect.maxY - hit.minY).nextDown / h)
+    return Set(rows.flatMap { row in columns.map { row * grid + $0 } })
+  }
+
+  /// The image drawn down to `side` × `side`, RGB per cell (row 0 at the top: a bitmap context's first row).
   private static func cells(of image: CGImage, side: Int) -> [UInt8] {
     var buffer = [UInt8](repeating: 0, count: side * side * 4)
     guard let space = CGColorSpace(name: CGColorSpace.sRGB),
