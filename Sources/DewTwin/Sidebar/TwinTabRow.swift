@@ -807,9 +807,7 @@ final class TwinTabRow: NSView {
     @MainActor init(_ row: TwinTabRow) {
       if TwinCounts.isOn { TwinCounts.fires["TwinTabRow.shown", default: 0] += 1 }
       // A reading in an observation (a write woke the row, or its observation started), by row view, while a test counts.
-      if TwinTabRow.shownWakes != nil, TwinObservation.trackingDepth > 0 {
-        TwinTabRow.shownWakes![ObjectIdentifier(row), default: Wake(row: row, page: row.tab.id, preview: row.isPreview)].readings += 1
-      }
+      if TwinTabRow.shownWakes != nil, TwinObservation.trackingDepth > 0 { Wake.count(row) }
       // Read outside a tracking: the window's inputs as they are now (inside one, as last read; their change tells it).
       row.inputs?.refreshIfStale()
       let tab = row.tab, app = row.app
@@ -955,13 +953,30 @@ final class TwinTabRow: NSView {
   /// same page are two entries.
   static var shownWakes: [ObjectIdentifier: Wake]?
 
-  /// One row view's readings while a test counts (`shownWakes`): the view (gone if freed since), the page it showed
-  /// then, and whether it's a preview copy.
+  /// One row view's readings while a test counts (`shownWakes`): the view (gone if freed since) and its readings by
+  /// where it was as it read (taken then, so a view that wakes and then leaves its window, or is given another
+  /// page, is still counted where it woke).
   struct Wake {
     weak var row: TwinTabRow?
-    var page: UUID
-    var preview: Bool
-    var readings = 0
+    var readings: [Scope: Int] = [:]
+
+    /// Where a row view was as it read: the page it showed, whether it's a preview copy, its window and its page's
+    /// workspace (`tab.workspace`, which `Shown` reads there anyway).
+    struct Scope: Hashable {
+      var page: UUID
+      var preview: Bool
+      var window: ObjectIdentifier?
+      var workspace: UUID?
+    }
+
+    var total: Int { readings.values.reduce(0, +) }
+
+    /// Counted from `Shown(_:)` only while a test counts (`shownWakes != nil`), never otherwise.
+    @MainActor static func count(_ row: TwinTabRow) {
+      let scope = Scope(page: row.tab.id, preview: row.isPreview, window: row.window.map { ObjectIdentifier($0) },
+                        workspace: row.tab.workspace?.id)
+      TwinTabRow.shownWakes![ObjectIdentifier(row), default: Wake(row: row)].readings[scope, default: 0] += 1
+    }
   }
 
   private var shown = Shown() {
@@ -1069,8 +1084,13 @@ final class TwinTabRow: NSView {
     observeLater.startSoon { [weak self] in self?.startObserving() }
   }
 
-  /// Tests (`UIRowWakeTests+Twin.swift`): the row observes its page now (not paused, its observation made).
-  var observesForTesting: Bool { observation != nil && !observingPaused }
+  /// Tests (`UIRowWakeTests+Twin.swift`): the row observes its page now (not paused, its observation made and not
+  /// cancelled: a page handed over cancels the old one until its own starts).
+  var observesForTesting: Bool { observation?.liveForTesting == true && !observingPaused }
+  /// Tests: a change reached its observations and waits for the update flush.
+  var updatePendingForTesting: Bool {
+    observation?.pendingForTesting == true || progressObservation?.pendingForTesting == true
+  }
 
   /// Tests: what the row draws as last laid out, and whether that's what it would read now (read outside a tracking).
   struct TestState {

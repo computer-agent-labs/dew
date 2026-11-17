@@ -197,6 +197,18 @@ final class TwinWorkspaceSwipeView: NSView {
 
   // MARK: Test hooks (WorkspaceSwipe.swift's, for UIWorkspaceRowTests)
 
+  /// Test only (`UIRowWakeTests+Twin.swift`; never read by the app): the previews this column should have are all
+  /// built, none is left to go, and none waits to be built again or for its observation, nor does the column's own: the
+  /// warm-up (the nearest after 0.25 s, the rest 0.05 s apart, the parked current one after the nearest) and the
+  /// refreshes it leaves have run. Read from what's built, so nothing is kept for it on the build path.
+  var previewsSettledForTesting: Bool {
+    guard observation?.pendingForTesting != true else { return false }
+    var ids = Set(neighbours.values.map(\.id))
+    if let cover { ids.insert(cover.id) }
+    return Set(previews.keys) == ids && previews.values.allSatisfy { $0.settledForTesting }
+  }
+
+
   /// Test only (renders both): how far the current workspace's parked preview differs from the real column, as the
   /// share of compared pixels that differ visibly (any channel off by more than 40 of 255), over the column's top
   /// `height` points; nil without a parked preview. Both images are written next to the E2E's temp files for a look.
@@ -467,6 +479,9 @@ final class TwinWorkspaceColumnPreview: NSView {
   override func isAccessibilityElement() -> Bool { false }
   /// `.accessibilityHidden(true)`: nothing of it (the live rows' elements and ids) in the tree.
   override func accessibilityChildren() -> [Any]? { [] }
+
+  /// Test only: no rebuild queued and its observation not waiting to fire.
+  var settledForTesting: Bool { !refreshQueued && observation?.pendingForTesting != true }
 
   private func refreshSoon() {
     guard !refreshQueued else { return }

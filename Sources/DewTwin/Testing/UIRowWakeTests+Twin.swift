@@ -6,11 +6,13 @@ import DewCore
 // - a `TwinLabel` measures its text once for what it's measured from, and again after its font, words or width change,
 //   to the size a new label with the same settings has;
 // - showing another page wakes the two rows whose look changes (the page shown before and the page shown now), and only
-//   them, not every row of the list (`TwinRowSpace`, `TwinTabRow.activeInList`), counted by row view in the test's own
-//   window and workspace once its pages are loaded and its rows settled;
+//   them, not every row of the list (`TwinRowSpace`, `TwinTabRow.activeInList`): exactly two list row views, one per page,
+//   by where each view was as it read, in the test's own window and workspace (previews too), once its pages are loaded
+//   and this window's rows and swipe previews have settled;
 // - a row put back in its window draws a change made in that same turn in its first frame.
-// `DEW_LABEL_MEASURE_EACH=1` / `DEW_ROW_FACTS_EACH=1` (the old paths): the counts are logged, not checked (the two rows
-// waking and what the rows show are checked either way); the sizes are checked either way.
+// `DEW_LABEL_MEASURE_EACH=1` / `DEW_ROW_FACTS_EACH=1` (the old paths): the counts are logged, not checked, and the row
+// counts go under their own metric names (`….facts_each`); the two rows waking and what the rows show are checked either
+// way, and so are the sizes.
 extension UISuites {
   func addRowWakeTests(_ s: E2ESuite) {
     s.test("sidebar: a twin label keeps its measured size, and measures again after its font, words or width change",
@@ -107,56 +109,104 @@ extension UISuites {
         await E2EInput.hover(to: NSPoint(x: content.bounds.maxX - 40, y: content.bounds.midY), in: w)
       }
       try await ctx.waitUntil("no row hovered", timeout: 2) { space.liveState.hoveringTab == nil }
-      // The rows of this window's list showing the test's pages, as they are in the view tree now (a row the table
-      // replaced is no longer one of them).
-      @MainActor func listRows() -> [TwinTabRow] {
-        var rows: [TwinTabRow] = []
+      // The row views of the test's pages in this window as they are in the view tree now (a row the table replaced is no
+      // longer one of them): the list's, and the swipe's preview copies; and the swipe column, with the workspace row on.
+      struct Here {
+        var list: [TwinTabRow] = []
+        var previews: [TwinTabRow] = []
+        var swipes: [TwinWorkspaceSwipeView] = []
+      }
+      @MainActor func here() -> Here {
+        var out = Here()
         @MainActor func walk(_ view: NSView) {
-          if let row = view as? TwinTabRow, !row.isPreview, row.window === w, tabs.contains(where: { $0 === row.tab }) { rows.append(row) }
+          if let swipe = view as? TwinWorkspaceSwipeView { out.swipes.append(swipe) }
+          if let row = view as? TwinTabRow, row.window === w, tabs.contains(where: { $0 === row.tab }) {
+            if row.isPreview { out.previews.append(row) } else { out.list.append(row) }
+          }
           for sub in view.subviews { walk(sub) }
         }
         if let content = w.contentView { walk(content) }
-        return rows
+        return out
       }
-      // Nothing left over before counting: the pages still, the list's feed showing their last title, address, favicon
-      // and load, no twin update waiting, and every row of the test's pages laid out from what it would read now.
-      @MainActor func settle(_ when: String) async throws {
-        try await ctx.waitUntil("the rows settled (\(when))", timeout: 5) {
-          tabs.allSatisfy { !$0.liveState.loadState.isLoading } && list.rowFieldsMismatchFreshReading().isEmpty
-            && TwinUpdateCycle.shared.pendingCount == 0
-            && listRows().count >= tabs.count && listRows().allSatisfy { $0.testState.current && $0.testState.laidOut }
+      @MainActor func listRows() -> [TwinTabRow] { here().list }
+      // Nothing of this window's left over before counting (scoped, not the process-wide update queue, which other
+      // windows' work keeps busy; that's logged):
+      // - the pages still, and the list's feed showing their last title, address, favicon and load;
+      // - the swipe column's previews built, none left to go, and none waiting to be built again or for its observation
+      //   (`previewsSettledForTesting`): its warm-up builds the nearest after 0.25 s and the rest 0.05 s apart, the
+      //   parked current one after the nearest, and each preview's rows start observing as they're made;
+      // - every row view of the test's pages here (list rows and preview copies) observing, with no change waiting for
+      //   the update flush; every list row as it would read now, laid out.
+      // Held on two polls in a row, a turn apart: a stale input the first poll's reading refreshes marks its rows pending
+      // for the second.
+      @MainActor func ready() -> Bool {
+        guard tabs.allSatisfy({ !$0.liveState.loadState.isLoading }), list.rowFieldsMismatchFreshReading().isEmpty else { return false }
+        let now = here()
+        return now.swipes.allSatisfy { $0.previewsSettledForTesting }
+          && now.list.count >= tabs.count
+          && (now.list + now.previews).allSatisfy { $0.observesForTesting && !$0.updatePendingForTesting }
+          && now.list.allSatisfy { $0.testState.current && $0.testState.laidOut }
+      }
+      @MainActor func settle(_ when: String, timeout: TimeInterval = 5) async throws {
+        var held = 0
+        try await ctx.waitUntil("this window's rows and previews settled (\(when))", timeout: timeout) {
+          held = ready() ? held + 1 : 0
+          return held >= 2
         }
+        let now = here()
+        ctx.log("settled (\(when)): \(now.list.count) list rows, \(now.previews.count) preview copies, "
+                + "\(now.swipes.isEmpty ? "no swipe column (workspace row off)" : "swipe column's previews built"); "
+                + "process-wide update queue \(TwinUpdateCycle.shared.pendingCount) (not waited for)")
       }
-      try await settle("before the first move")
-      // Sorted out by where each row view is: this window's list rows of the test's pages (the ones counted), preview
-      // copies of the test's pages (another view each; logged and checked to be the same two pages), and anything else
-      // (another window, workspace or page: logged, not counted).
+      try await settle("before the first move", timeout: 10)
+      // Sorted by where each row view was as it read (`TwinTabRow.Wake.Scope`, taken at the reading): this window's list
+      // rows of the test's workspace (counted), this window's preview copies of the test's pages (another view each;
+      // checked to be the same two pages), and everything else (another window, its previews of the test's pages too,
+      // another workspace or page: logged, not checked).
+      struct Counted {
+        var view: ObjectIdentifier
+        var page: UUID
+        var readings: Int
+        var place: String
+      }
       struct Woken {
-        var list: [TwinTabRow.Wake] = []
-        var previews: [TwinTabRow.Wake] = []
-        var unrelated: [TwinTabRow.Wake] = []
+        var list: [Counted] = []
+        var previews: [Counted] = []
+        var elsewhere: [Counted] = []
       }
+      let windowID = ObjectIdentifier(w), spaceID = space.id
       @MainActor func sorted(_ wakes: [ObjectIdentifier: TwinTabRow.Wake]) -> Woken {
         var out = Woken()
-        for wake in wakes.values {
-          let ours = tabs.contains { $0.id == wake.page }
-          if ours, wake.preview { out.previews.append(wake) } else if ours, wake.row?.window === w, wake.row?.tab.workspace === space {
-            out.list.append(wake)
-          } else {
-            out.unrelated.append(wake)
+        for (view, wake) in wakes {
+          for (scope, readings) in wake.readings {
+            let ours = tabs.contains { $0.id == scope.page }
+            let inWindow = scope.window == windowID, inSpace = scope.workspace == spaceID
+            if ours, inWindow, inSpace {
+              let counted = Counted(view: view, page: scope.page, readings: readings, place: scope.preview ? "preview" : "list")
+              if scope.preview { out.previews.append(counted) } else { out.list.append(counted) }
+            } else {
+              let place = !inWindow ? (scope.window == nil ? "out of a window" : "another window")
+                : !inSpace ? "another workspace" : "another page"
+              out.elsewhere.append(Counted(view: view, page: scope.page, readings: readings,
+                                           place: "\(scope.preview ? "preview, " : "")\(place)"))
+            }
           }
         }
         return out
       }
-      @MainActor func describe(_ wakes: [TwinTabRow.Wake]) -> String {
-        wakes.map { "\(name($0.page))×\($0.readings)" }.sorted().joined(separator: " ")
+      @MainActor func describe(_ wakes: [Counted], places: Bool = false) -> String {
+        wakes.map { "\(name($0.page))×\($0.readings)\(places ? " (\($0.place))" : "")" }.sorted().joined(separator: " ")
       }
       // At rest, for the log: what wakes in the process with nothing done (another window's page, a timer).
       TwinTabRow.shownWakes = [:]
       await ctx.sleep(0.3)
       let rest = sorted(TwinTabRow.shownWakes ?? [:])
       ctx.log("at rest 0.3 s: list [\(describe(rest.list))], previews [\(describe(rest.previews))], "
-              + "unrelated \(rest.unrelated.count) row views")
+              + "elsewhere \(rest.elsewhere.count) [\(describe(rest.elsewhere, places: true))]")
+      // `DEW_ROW_FACTS_EACH=1` (A/B, the old reads): every row wakes; its counts go under their own metric names and are
+      // logged, not checked.
+      let ab = TwinRowSpace.off
+      let metricSuffix = ab ? ".facts_each" : ""
       var shownBefore = tabs[0]
       for index in [1, 3, 0, 5] {
         let page = tabs[index], before = shownBefore
@@ -174,20 +224,28 @@ extension UISuites {
         await ctx.sleep(0.1)
         let woke = sorted(TwinTabRow.shownWakes ?? [:])
         TwinTabRow.shownWakes = nil
+        let views = Set(woke.list.map(\.view))
         let pages = Set(woke.list.map(\.page))
-        ctx.log("\(name(before.id)) → \(names[index]): list row views woken [\(describe(woke.list))], "
-                + "preview copies [\(describe(woke.previews))], unrelated \(woke.unrelated.count) row views "
-                + "[\(describe(woke.unrelated))]\(TwinRowSpace.off ? ", DEW_ROW_FACTS_EACH=1" : "")")
-        ctx.metric("ui.sidebar.page_shown.row_views_woken", Double(woke.list.count), unit: "views")
-        ctx.metric("ui.sidebar.page_shown.pages_woken", Double(pages.count), unit: "pages")
-        // Both rows whose look changes woke (an observation that missed the move fails here, with nothing woken).
+        ctx.log("\(name(before.id)) → \(names[index]): list row views woken \(views.count) [\(describe(woke.list))], "
+                + "preview copies [\(describe(woke.previews))], elsewhere \(woke.elsewhere.count) "
+                + "[\(describe(woke.elsewhere, places: true))]\(ab ? ", DEW_ROW_FACTS_EACH=1 (A/B)" : "")")
+        ctx.metric("ui.sidebar.page_shown.row_views_woken\(metricSuffix)", Double(views.count), unit: "views")
+        ctx.metric("ui.sidebar.page_shown.pages_woken\(metricSuffix)", Double(pages.count), unit: "pages")
+        // Both rows whose look changes woke, on every path (an observation that missed the move fails here).
         ctx.expect(pages.contains(before.id), "the row of the page shown before woke", describe(woke.list))
         ctx.expect(pages.contains(page.id), "the row of the page shown now woke", describe(woke.list))
-        if !TwinRowSpace.off {
+        if !ab {
+          // Exactly two list row views: one showing the page before, one showing the page now (two views of one page,
+          // or one view read for both, fail here; the page count alone didn't tell).
+          let oldViews = Set(woke.list.filter { $0.page == before.id }.map(\.view))
+          let newViews = Set(woke.list.filter { $0.page == page.id }.map(\.view))
+          ctx.expect(views.count == 2 && woke.list.count == 2 && oldViews.count == 1 && newViews.count == 1
+                       && oldViews.isDisjoint(with: newViews),
+                     "exactly two list row views woke, one for the page shown before and one for the page shown now",
+                     "\(views.count) views: \(describe(woke.list))")
           let allowed: Set<UUID> = [before.id, page.id]
-          ctx.expect(pages.isSubset(of: allowed), "no other row of the list woke", describe(woke.list))
-          ctx.expect(Set(woke.previews.map(\.page)).isSubset(of: allowed), "no other preview copy of the list's pages woke",
-                     describe(woke.previews))
+          ctx.expect(Set(woke.previews.map(\.page)).isSubset(of: allowed),
+                     "no other preview copy of the list's pages in this window woke", describe(woke.previews))
         }
         // What they show: the page shown now in front, no other; every row as it would read now, laid out.
         let rows = listRows()
