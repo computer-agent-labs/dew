@@ -413,8 +413,10 @@ final class TwinRootView: NSView {
   override func layout() {
     layingOut = true
     defer { layingOut = false }
-    // RootHostingView.layout's (only with DEW_LAUNCH_MARKS=1; the first call prints).
-    LaunchMarks.mark("root.firstLayoutStart")
+    // RootHostingView.layout's (only with DEW_LAUNCH_MARKS=1; the first call prints; later layouts skip both root
+    // marks on one Bool, no lock).
+    let launchFirst = LaunchMarks.isOn && !LaunchMarks.rootDone
+    if launchFirst { LaunchMarks.mark("root.firstLayoutStart") }
     let t0 = CACurrentMediaTime()
     if !timedFirstLayout, LaunchMarks.printing {
       timedFirstLayout = true
@@ -445,7 +447,7 @@ final class TwinRootView: NSView {
     #if DEW_MAX_GLASS
     MaxGlassCloseTrace.layout(ms: ms)
     #endif
-    LaunchMarks.rootLaidOut()
+    if launchFirst { LaunchMarks.rootLaidOut() }
     // RootHostingView.layout's: each pass up to the window's first frame, with its size (UILaunchFrameTests).
     (window as? MainWindow)?.noteRootLayoutToFirstFrame(size: bounds.size, ms: ms)
   }
