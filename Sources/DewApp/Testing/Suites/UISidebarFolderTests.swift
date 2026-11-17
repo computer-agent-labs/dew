@@ -28,7 +28,12 @@ extension UISuites {
       let folder = try ctx.unwrap(workspace.folders.first, "a folder")
       ctx.expectEqual(app.sidebar.renamingFolderItemID, folder.id, "its name ready to type")
       try await ctx.waitUntil("the folder's row", timeout: 3) { E2EViewFrames.frame("folderRow.\(folder.id.uuidString)", in: w) != nil }
-      await E2EInput.type("Reading\n", in: w)
+      // Typed as soon as its row shows: every letter is the name's, none a Dew shortcut. The twin's field once took the
+      // keys a turn after its row showed: a letter ran its shortcut and Return went to what that opened.
+      let env = try ctx.unwrap(app.commandSystem?.env, "command environment")
+      await E2EInput.type("Reading", in: w)
+      ctx.expect(env.modals.modal == nil, "no shortcut ran while the name was typed", "\(env.modals.modal.map(\.screenName) ?? "")")
+      await E2EInput.press(.returnKey, in: w)
       try await ctx.waitUntil("renamed", timeout: 2) { folder.name == "Reading" }
       ctx.expect(FolderLayout.pages(in: folder).isEmpty, "empty at first")
 
