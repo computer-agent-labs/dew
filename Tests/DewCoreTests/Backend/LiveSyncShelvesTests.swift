@@ -351,7 +351,9 @@ final class LiveSyncShelvesTests: XCTestCase {
     let backups = FileManager.default.temporaryDirectory.appendingPathComponent("LiveSyncShelvesTests-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: backups) }
     b.live.backupDirectory = backups
-    try await b.round()
+    try await b.round(after: 60)
+    XCTAssertFalse(b.live.state.shelvesJoined, "a failed backup is tried again an hour later, not with every sync")
+    try await b.round(after: 3600)
     try await b.round()
     XCTAssertTrue(b.live.state.shelvesJoined)
     XCTAssertEqual(pages(b), 1200)
@@ -377,6 +379,29 @@ final class LiveSyncShelvesTests: XCTestCase {
     try await b.round()
     XCTAssertEqual(pages(b), 1200)
     XCTAssertEqual(serverPages, 1200)
+  }
+
+  /// Live sync turned off during the wait, and on again after more than its 10 minutes, waits again in full for an upload
+  /// still cut off; "Sync now" pressed before doesn't carry over.
+  func testTheWaitStartsOverWhenLiveSyncStops() async throws {
+    let a = await LiveMac("mac-a", server: server)
+    let b = await LiveMac("mac-b", server: server)
+    importTree(a)
+    importTree(b)
+    _ = cutOffAfter500()
+    try await a.start()
+    try await a.round()
+    try await b.start()
+    XCTAssertTrue(b.live.waitsForShelves)
+    b.live.askWhileWaiting()
+    b.sync.setAutoSync([], showNotification: false)
+    b.clock += 660
+    b.sync.setAutoSync([.session, .cookies], showNotification: false)
+    try await b.settle()
+    try await b.round()
+    XCTAssertFalse(b.live.state.shelvesJoined, "it waits again, from now")
+    XCTAssertTrue(b.live.waitsForShelves)
+    XCTAssertEqual(pages(b), 1200)
   }
 
   /// After "Reset account", Shelves meet again, and a Mac waits for the resetting Mac's new upload to finish.

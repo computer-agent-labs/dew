@@ -22,14 +22,6 @@ extension BrowserLibrary {
     public var isEmpty: Bool { removed.isEmpty && changed.isEmpty }
   }
 
-  /// `shelvesMeeting`, done.
-  @discardableResult
-  public func meetAccountShelves(own: Set<String>) -> ShelvesMeeting {
-    let meeting = shelvesMeeting(own: own)
-    take(meeting)
-    return meeting
-  }
-
   /// Makes a meeting's changes in one, each logged.
   public func take(_ meeting: ShelvesMeeting) {
     guard !meeting.isEmpty else { return }

@@ -106,6 +106,9 @@ public final class LiveSyncService: LiveSyncTap {
   @ObservationIgnored private var meetShelvesNow = false
   /// A sync when that wait ends (an idle Mac has no other sync to notice it).
   @ObservationIgnored private var shelvesWaitTask: Task<Void, Never>?
+  /// When the backup before meeting last failed: tried again an hour later, not with every sync (each copies the whole
+  /// database).
+  @ObservationIgnored private var shelvesBackupFailed: Double?
 
   public init(backend: DewBackend, sources: LiveSyncSources, session: SessionStore?, history: HistoryStore?) {
     account = backend.account
@@ -173,8 +176,7 @@ public final class LiveSyncService: LiveSyncTap {
 
   private func deactivate() {
     pushTask?.cancel()
-    shelvesWaitTask?.cancel()
-    shelvesWaitTask = nil
+    resetShelvesWait()
     pollTask?.cancel()
     cookieTask?.cancel()
     pushTask = nil
@@ -421,6 +423,7 @@ public final class LiveSyncService: LiveSyncTap {
         // then asks. Its own reset: it goes up again at once.
         if !ledger.state.resetHere { fresh.afterReset = nowMS }
         ledger.replace(with: fresh)
+        resetShelvesWait()
         try? await history?.markAllUnsynced()
         guard same() else { return }
         try await exchange(token: token, same: same)
@@ -485,10 +488,13 @@ public final class LiveSyncService: LiveSyncTap {
     // Mac's, unmet): when this Mac has rows of its own and the account has rows they may give way to.
     let accountHasRows = ledger.state.base.contains { $0.key.hasPrefix(prefix) && !$0.value.isDeleted }
     if hasOwn && accountHasRows {
+      if let failed = shelvesBackupFailed, nowMS - failed < Self.backupRetry * 1000 { return }
       do {
         try await backUp()
+        shelvesBackupFailed = nil
       } catch {
-        // Nothing changed: tried again with the next sync.
+        // Nothing changed: tried again in an hour.
+        shelvesBackupFailed = nowMS
         Logger(subsystem: "com.dewbrowser.macos", category: "live-sync").error("shelves: backup before meeting failed")
         return
       }
@@ -503,10 +509,7 @@ public final class LiveSyncService: LiveSyncTap {
       Logger(subsystem: "com.dewbrowser.macos", category: "live-sync")
         .notice("shelves met the account's: \(plan.dropped, privacy: .public) gave way, \(plan.moved, privacy: .public) moved")
     }
-    shelvesWaitSince = nil
-    shelvesWaitTask?.cancel()
-    shelvesWaitTask = nil
-    meetShelvesNow = false
+    resetShelvesWait()
     let records = LiveSyncRecords.bookmarkRecords(library)
     ledger.mutate { state -> Set<String> in
       state.shelvesJoined = true
@@ -514,6 +517,18 @@ public final class LiveSyncService: LiveSyncTap {
     }
     if ledger.state.hasPending { schedulePush(urgent: true) }
     if !summary.isEmpty { didApply?(summary) }
+  }
+
+  /// How long a failed backup before meeting waits before it's tried again (seconds).
+  nonisolated static let backupRetry: TimeInterval = 3600
+
+  /// The meeting's wait starts over: live sync stopped (on again later, it waits its full time for an upload still cut
+  /// off), another account's or epoch's state, or the meeting done. "Sync now" pressed during it doesn't carry over.
+  private func resetShelvesWait() {
+    shelvesWaitSince = nil
+    meetShelvesNow = false
+    shelvesWaitTask?.cancel()
+    shelvesWaitTask = nil
   }
 
   /// The devices whose bookmark rows are on the server but whose Shelves aren't all up yet (no `shelvesmet` record),
@@ -554,6 +569,7 @@ public final class LiveSyncService: LiveSyncTap {
       state.commandsJoined = ledger.state.commandsJoined
       guard same() else { return }
       ledger.replace(with: state)
+      resetShelvesWait()
       writeState()
     }
     if ledger.state.joining {

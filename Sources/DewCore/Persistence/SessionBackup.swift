@@ -41,17 +41,26 @@ public enum SessionBackup {
     let url = directory.appendingPathComponent("\(prefix)\(formatter.string(from: now)).sqlite", isDirectory: false)
     try await Task.detached(priority: .userInitiated) {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-      let destination = try DatabaseQueue(path: url.path)
-      try database.writer.backup(to: destination)
-      try destination.inDatabase { db in
-        try db.execute(sql: "PRAGMA secure_delete = ON")
-        try db.execute(sql: "DELETE FROM tab WHERE workspaceId IN (SELECT id FROM workspace WHERE isPrivate)")
-        try db.execute(sql: "DELETE FROM workspace WHERE isPrivate")
-        // One file: out of WAL, everything is in it and no -wal or -shm is left beside it.
-        try db.execute(sql: "PRAGMA journal_mode = DELETE")
+      var destination: DatabaseQueue?
+      do {
+        let queue = try DatabaseQueue(path: url.path)
+        destination = queue
+        try database.writer.backup(to: queue)
+        try queue.inDatabase { db in
+          try db.execute(sql: "PRAGMA secure_delete = ON")
+          try db.execute(sql: "DELETE FROM tab WHERE workspaceId IN (SELECT id FROM workspace WHERE isPrivate)")
+          try db.execute(sql: "DELETE FROM workspace WHERE isPrivate")
+          // One file: out of WAL, everything is in it and no -wal or -shm is left beside it.
+          try db.execute(sql: "PRAGMA journal_mode = DELETE")
+        }
+        try queue.close()
+        for suffix in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+      } catch {
+        // A copy that failed half-way (a full disk) isn't left behind for every retry to add another.
+        try? destination?.close()
+        for suffix in ["", "-wal", "-shm", "-journal"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+        throw error
       }
-      try destination.close()
-      for suffix in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
     }.value
     return url
   }
