@@ -806,8 +806,10 @@ final class TwinTabRow: NSView {
 
     @MainActor init(_ row: TwinTabRow) {
       if TwinCounts.isOn { TwinCounts.fires["TwinTabRow.shown", default: 0] += 1 }
-      // A reading in an observation (a write woke the row), by page, while a test counts.
-      if TwinTabRow.shownWakes != nil, TwinObservation.trackingDepth > 0 { TwinTabRow.shownWakes![row.tab.id, default: 0] += 1 }
+      // A reading in an observation (a write woke the row, or its observation started), by row view, while a test counts.
+      if TwinTabRow.shownWakes != nil, TwinObservation.trackingDepth > 0 {
+        TwinTabRow.shownWakes![ObjectIdentifier(row), default: Wake(row: row, page: row.tab.id, preview: row.isPreview)].readings += 1
+      }
       // Read outside a tracking: the window's inputs as they are now (inside one, as last read; their change tells it).
       row.inputs?.refreshIfStale()
       let tab = row.tab, app = row.app
@@ -948,9 +950,19 @@ final class TwinTabRow: NSView {
     return !appletOpen && isPrimary
   }
 
-  /// Readings of what a row shows made in an observation (a write woke it), by page, while a test counts (nil: not
-  /// counting; `UIRowWakeTests+Twin.swift`).
-  static var shownWakes: [UUID: Int]?
+  /// Readings of what a row shows made in an observation (a write woke it, or its observation started), by row view,
+  /// while a test counts (nil: not counting; `UIRowWakeTests+Twin.swift`). A list row and a swipe's preview copy of the
+  /// same page are two entries.
+  static var shownWakes: [ObjectIdentifier: Wake]?
+
+  /// One row view's readings while a test counts (`shownWakes`): the view (gone if freed since), the page it showed
+  /// then, and whether it's a preview copy.
+  struct Wake {
+    weak var row: TwinTabRow?
+    var page: UUID
+    var preview: Bool
+    var readings = 0
+  }
 
   private var shown = Shown() {
     // Its tooltips' `rowHovered` reads `shown.hovered`, which their own observations can't follow: told here as it
@@ -1034,8 +1046,12 @@ final class TwinTabRow: NSView {
   }
 
   /// Back in a window: what it shows read once now (as a page handed over is, so the row is drawn as it is in this
-  /// pass, not a turn late), then observed again on the next turn (`startObserving`, which compares once more). A row
-  /// kept in the list across a switch that left the window and came back is the same row, its state as it was.
+  /// pass, not a turn late), then observed again from the twin's next update flush (`startSoon`; `startObserving`
+  /// compares once more there). A row kept in the list across a switch that left the window and came back is the
+  /// same row, its state as it was: a write between this reading and this turn's flush (its title, hover, selection,
+  /// focus, the palette) is taken at that flush, before AppKit lays out and draws, as its old observation took it
+  /// (it waited for the next turn, so the returning frame could draw what it read here). The flush runs outside
+  /// AppKit's layout tracking, so a row coming back inside the table's layout doesn't make the table observe it.
   private func resumeObserving() {
     observingPaused = false
     if TwinCounts.isOn { TwinCounts.fires["TwinTabRow.resumed", default: 0] += 1 }
@@ -1050,7 +1066,21 @@ final class TwinTabRow: NSView {
       takeLoadFill(fill)
       moveLoadFill()
     }
-    observeLater.start { [weak self] in self?.startObserving() }
+    observeLater.startSoon { [weak self] in self?.startObserving() }
+  }
+
+  /// Tests (`UIRowWakeTests+Twin.swift`): the row observes its page now (not paused, its observation made).
+  var observesForTesting: Bool { observation != nil && !observingPaused }
+
+  /// Tests: what the row draws as last laid out, and whether that's what it would read now (read outside a tracking).
+  struct TestState {
+    var activeInList: Bool
+    var current: Bool
+    var laidOut: Bool
+    var title: String
+  }
+  var testState: TestState {
+    TestState(activeInList: shown.activeInList, current: Shown(self) == shown, laidOut: !needsLayout, title: title.stringValue)
   }
 
   override func layout() {

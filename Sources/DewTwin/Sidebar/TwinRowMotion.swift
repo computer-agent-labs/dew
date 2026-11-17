@@ -314,5 +314,23 @@ final class TwinObserveLater {
     }
   }
 
+  /// Runs `start` at the twin's next update flush (`TwinUpdateCycle`: this turn's, if it hasn't run yet), or on the next
+  /// turn of the main queue if that comes first, once, unless asked again or cancelled first. Both run outside AppKit's
+  /// layout and display (the flush is ordered ahead of them), so the observations made there track only the row. For a
+  /// row back in its window (`TwinTabRow.resumeObserving`): a write made after it read what it shows and before
+  /// this turn's flush is compared at that flush, as its observation would have taken it, not a turn late.
+  func startSoon(_ start: @escaping @MainActor () -> Void) {
+    token &+= 1
+    let mine = token
+    TwinUpdateCycle.shared.enqueue { [weak self] in self?.run(mine, start) }
+    DispatchQueue.main.async { [weak self] in self?.run(mine, start) }
+  }
+
+  private func run(_ mine: Int, _ start: @MainActor () -> Void) {
+    guard token == mine else { return }
+    token &+= 1
+    start()
+  }
+
   func cancel() { token &+= 1 }
 }
