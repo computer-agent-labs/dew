@@ -37,6 +37,15 @@ final class WorkspaceRowView: NSView {
   /// has no picture (live glass), the moving material is the frame colour, opaque, and the still background live glass.
   private let frameUnderlay = MaxGlassFrameUnderlay()
   #endif
+  /// The underlay's layer (nil without our glass): with Reduce Motion it fades with the tint, so neither shows the
+  /// bare picture before the other (opening) or after it (closing).
+  private var underlayLayer: CALayer? {
+    #if DEW_MAX_GLASS
+    return frameUnderlay.layer
+    #else
+    return nil
+    #endif
+  }
   /// The tiles (masked to the row's shape).
   private let shelf = FlippedView()
   /// The tiles (faded in after the material).
@@ -460,7 +469,14 @@ final class WorkspaceRowView: NSView {
 
   // MARK: Animations
 
-  private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+  private var reduceMotion: Bool { reduceMotionForTests || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+  /// E2E: Reduce Motion's fades without the Mac's setting.
+  var reduceMotionForTests = false
+  /// E2E: what's on screen now (presentation) of the underlay's and the still tint's opacity; nil without our glass.
+  var fadeOpacitiesForTests: (underlay: Float, tint: Float)? {
+    guard let u = underlayLayer, let t = restBackground.layer else { return nil }
+    return ((u.presentation() ?? u).opacity, (t.presentation() ?? t).opacity)
+  }
   private var animated: Bool { AnimationPolicy.app.enabled }
   /// The drip being drawn (`WorkspaceDripGeometry`), forward (opening) or backward (closing), frame by frame.
   private struct Drip {
@@ -536,7 +552,9 @@ final class WorkspaceRowView: NSView {
       material.opacity = 0
       setShape(restingPath, mask: true)
       restBackground.layer?.opacity = 0
-      for l in [restBackground.layer, shelf.layer, content.layer].compactMap({ $0 }) { animate(l, "opacity", to: 1, duration: 0.12) }
+      underlayLayer?.removeAllAnimations()
+      underlayLayer?.opacity = 0
+      for l in [underlayLayer, restBackground.layer, shelf.layer, content.layer].compactMap({ $0 }) { animate(l, "opacity", to: 1, duration: 0.12) }
       CATransaction.commit()
       return
     }
@@ -563,7 +581,7 @@ final class WorkspaceRowView: NSView {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       CATransaction.setCompletionBlock(done)
-      for l in [restBackground.layer, shelf.layer, content.layer, material].compactMap({ $0 }) { animate(l, "opacity", to: 0, duration: 0.12) }
+      for l in [underlayLayer, restBackground.layer, shelf.layer, content.layer, material].compactMap({ $0 }) { animate(l, "opacity", to: 0, duration: 0.12) }
       CATransaction.commit()
       return
     }
@@ -586,6 +604,8 @@ final class WorkspaceRowView: NSView {
     material.removeAllAnimations()
     shelf.layer?.removeAllAnimations()
     shelf.layer?.opacity = 1
+    underlayLayer?.removeAllAnimations()
+    underlayLayer?.opacity = 1
     CATransaction.commit()
     drip = d
     drawDrip()
@@ -660,6 +680,8 @@ final class WorkspaceRowView: NSView {
     CATransaction.setDisableActions(true)
     setShape(restingPath, mask: true)
     material.opacity = 0
+    underlayLayer?.removeAllAnimations()
+    underlayLayer?.opacity = 1
     restBackground.layer?.opacity = 1
     shelf.layer?.opacity = 1
     content.layer?.opacity = 1
@@ -675,7 +697,7 @@ final class WorkspaceRowView: NSView {
   private func hideAll() {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    for l in [restBackground.layer, shelf.layer, content.layer, material].compactMap({ $0 }) {
+    for l in [underlayLayer, restBackground.layer, shelf.layer, content.layer, material].compactMap({ $0 }) {
       l.removeAllAnimations()
       l.opacity = 0
     }
