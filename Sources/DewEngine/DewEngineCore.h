@@ -82,7 +82,9 @@ NS_SWIFT_UI_ACTOR
 @property(nonatomic) BOOL chromeToolbar;
 /// Called on the main thread right after the CEF framework is loaded, before CefInitialize (not when the load fails).
 /// The load makes PartitionAlloc's malloc zone the process's default zone (the framework's static initializer): work on
-/// other threads that allocates with `malloc` must not straddle that switch (`LaunchPrefetch`), so it starts here.
+/// other threads that allocates with `malloc` must not straddle that switch (`LaunchPrefetch`), so it starts here. Any
+/// SQLite work (SQLCipher or the system's libsqlite3) on another thread before this point can spin forever: SQLite asks
+/// the default zone for a block's size, and PartitionAlloc's zone answers 0 for a block the system's zone made.
 @property(nonatomic, copy, nullable) void (^frameworkLoaded)(void);
 @end
 
