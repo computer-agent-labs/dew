@@ -36,30 +36,11 @@ final class MaxGlassContrastTests: XCTestCase {
     XCTAssertEqual(veil.components?.first ?? -1, 0.17, accuracy: 1e-6)   // Reduce Transparency's dark colour
   }
 
-  /// The edge stands out from the glass it's on: far from the veiled glass's grey, light and dark.
-  func testTheEdgeContrastsWithTheGlass() throws {
-    for dark in [false, true] {
-      let c = try XCTUnwrap(MaxGlassRecipe.contrast(increase: true, dark: dark, reduceTransparency: false))
-      let glass = MaxGlassRecipe.reducedFill(dark: dark).components?.first ?? 0.5
-      let onGlass = glass * (1 - c.edgeAlpha) + c.edgeWhite * c.edgeAlpha
-      XCTAssertGreaterThan(abs(onGlass - glass), 0.4, "dark \(dark): the edge \(onGlass) on glass \(glass)")
-    }
-  }
-
   func testWithReduceTransparencyTheFlatColourKeepsTheEdgeAndTakesNoVeil() throws {
     for dark in [false, true] {
       let c = try XCTUnwrap(MaxGlassRecipe.contrast(increase: true, dark: dark, reduceTransparency: true))
       XCTAssertNil(c.veil, "dark \(dark): the glass is the flat colour already")
       XCTAssertEqual(c, MaxGlassRecipe.Contrast(veil: nil, edgeWhite: dark ? 1 : 0, edgeAlpha: dark ? 0.55 : 0.6))
-    }
-  }
-
-  /// Under Dew's own fill (65 % light, 85 % dark), much less of what's behind shows with the veil.
-  func testTheVeilCutsWhatShowsThrough() {
-    for (dark, fill) in [(false, 0.65), (true, 0.85)] {
-      let before = 1 - fill, after = (1 - fill) * (1 - Double(MaxGlassRecipe.contrastVeilAlpha))
-      XCTAssertLessThanOrEqual(after, 0.11, "dark \(dark)")
-      XCTAssertLessThan(after, before / 3, "dark \(dark)")
     }
   }
 

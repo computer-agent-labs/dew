@@ -56,7 +56,8 @@ public enum MaxGlassMaterial: Sendable, Equatable {
 
 /// An AppKit view drawing a `MaxGlassMaterial`. `behindWindow` samples what's behind the window (WindowServer), else
 /// only Dew's own layers under it; fixed when it's made. With `--dew-glass=offall` it draws the fill and tone without a
-/// backdrop. With Increase Contrast its fill is denser (`MaxGlassRecipe.contrastFill`), as the system's materials go.
+/// backdrop. With Increase Contrast its fill is denser (`MaxGlassRecipe.contrastFill`), as the system's materials go;
+/// `blurOnly` has no fill and stays as it is (Dew's blur covers behind a modal, with no text on them).
 ///
 /// Unlike `MaxGlassView`, a `behindWindow` material doesn't follow its window turning opaque over the desktop picture
 /// (`MaxGlassView.matchWindowOpacity`): it keeps sampling behind the window. Dormant: the ones made
