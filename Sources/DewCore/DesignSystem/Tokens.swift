@@ -152,6 +152,7 @@ public enum Motion {
   }
 
   /// `scaled(_:)` for an optional animation (nil stays nil: no animation).
+  @_disfavoredOverload
   public static func scaled(_ animation: Animation?) -> Animation? { animation.map { scaled($0) } }
 
   /// `fastSnap` / `slowSmooth` rebuilt at the app's length (response × `factor`, still critically damped), for AppKit's
