@@ -1141,6 +1141,9 @@ final class UISuites: E2ESuiteProvider {
       // MARK: ⌘→ shows the side page on the next turn, not after the 100 ms debounce (UISidePageNextTurnTests.swift)
       addSidePageNextTurnTests(s)
 
+      // MARK: ⌘→ puts the side page in the side card in the open's own pass (UISplitOpenStepTests.swift)
+      addSplitOpenStepTests(s)
+
       // MARK: The workspace row: workspaces under the title (UIWorkspaceRowTests.swift)
       addWorkspaceRowTests(s)
 
