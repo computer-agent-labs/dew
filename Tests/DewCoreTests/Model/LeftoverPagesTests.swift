@@ -523,6 +523,26 @@ final class LeftoverPagesTests: XCTestCase {
     XCTAssertEqual(effects.toasts.last?.title, "Signed in")
   }
 
+  /// A sign-in Peek whose browser's id changed after it was registered (made after its card showed): its page,
+  /// given to the page it was opened from, still stays when the sign-in page's late `window.close()` comes.
+  func testASignInPeekWhoseBrowserIDChangedKeepsItsSignedInPageOnALateClose() async throws {
+    let source = await lockedTab("https://fin.test/")
+    mock(source).simulateWindowOpen(url: URL(string: "https://app.finapp.test/login")!, disposition: .newForegroundTab)
+    await settle()
+    let popup = try XCTUnwrap(host.popups.last?.0 as? MockBrowserHandle)
+    XCTAssertTrue(runtime.isPeek(popup))
+    popup.simulateIdentifierDetached()
+    popup.simulateAddressChange(to: URL(string: "https://app.finapp.test/dashboard")!)
+    await settle(0.2)
+    XCTAssertTrue(runtime.browser(for: source) === popup, "the page it was opened from is the Peek's page, signed in")
+    popup.simulateWindowClose()
+    await settle(0.2)
+    XCTAssertTrue(ws.tabs.contains { $0 === source }, "the signed-in page stays")
+    let reloaded = try XCTUnwrap(runtime.browser(for: source), "loaded again, signed in")
+    XCTAssertFalse(reloaded === popup)
+    XCTAssertEqual(source.url, URL(string: "https://app.finapp.test/dashboard")!)
+  }
+
   func testASignInPeekSentBackToItsSitesAppGoesThere() async throws {
     let source = await lockedTab("https://www.product.test/pricing")
     mock(source).simulateWindowOpen(url: URL(string: "https://login.idp.test/login")!, disposition: .newForegroundTab)

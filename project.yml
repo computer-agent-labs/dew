@@ -289,6 +289,15 @@ aggregateTargets:
   Dew Package:
     targets: [Dew]
     buildScripts:
+      # Dew's Acknowledgements page (dew://acknowledgements): the licences of what ships, read at every build from the
+      # CEF it links, the resolved Swift packages and Licenses (scripts/generate-acknowledgements.py). Before
+      # the embed, which signs the app. A missing notice fails the build.
+      - name: Acknowledgements
+        basedOnDependencyAnalysis: false
+        script: |
+          python3 "$SRCROOT/scripts/generate-acknowledgements.py" \
+            --packages "${DEW_SOURCE_PACKAGES:-${BUILD_DIR%/Build/Products}/SourcePackages}" \
+            --out "$BUILT_PRODUCTS_DIR/${DEW_APP_NAME:-Dew}.app/Contents/Resources/Acknowledgements.deflate"
       - name: Embed CEF framework and helpers
         basedOnDependencyAnalysis: false
         script: |

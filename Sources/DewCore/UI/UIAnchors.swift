@@ -135,16 +135,32 @@ private final class UIAnchorProbeView: NSView {
 
 private struct UIAnchorProbe: NSViewRepresentable {
   let id: String
+  @Environment(\.e2eFramesHidden) private var hidden
   func makeNSView(context: Context) -> UIAnchorProbeView {
     let view = UIAnchorProbeView()
     view.id = id
+    view.isHidden = hidden
     return view
   }
   func updateNSView(_ view: UIAnchorProbeView, context: Context) {
+    if view.isHidden != hidden { view.isHidden = hidden }
     guard view.id != id else { return }
     UIAnchors.unregister(view, id: view.id)
     view.id = id
     if view.window != nil { UIAnchors.register(view, id: id) }
+  }
+}
+
+private struct E2EFramesHiddenKey: EnvironmentKey {
+  static let defaultValue = false
+}
+
+extension EnvironmentValues {
+  /// The views under it are kept but not shown (the closed command bar's card, `CommandModalLayer`): their anchors
+  /// read as hidden (`UIAnchors.frame` finds none), as if they weren't there.
+  public var e2eFramesHidden: Bool {
+    get { self[E2EFramesHiddenKey.self] }
+    set { self[E2EFramesHiddenKey.self] = newValue }
   }
 }
 
