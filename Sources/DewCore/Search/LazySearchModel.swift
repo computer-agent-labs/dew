@@ -601,6 +601,8 @@ public final class LazySearchModel {
     let side = openInSide
     let here = openHere
     let duplicate = secondaryAction == .duplicate
+    // The kind of row picked, never the text (docs/analytics.md).
+    Analytics.capture(.lazySearchUsed(result: option.action.analyticsKind))
 
     func finish() {
       disabled = true
@@ -727,7 +729,7 @@ public final class LazySearchModel {
       // Quick as Q: this search goes first, then Q's New Page and its own Lazy Search. Going there
       // first, this one's dismissal would close the new one.
       finish()
-      env.run(.goToQuick)
+      env.run(.goToQuick, source: .lazySearch)
 
     case .workspace(let id):
       ctx.goToWorkspace(id)
@@ -753,7 +755,7 @@ public final class LazySearchModel {
     case .command(let id):
       // Dismiss first: commands often present their own modal.
       finish()
-      env.run(id)
+      env.run(id, source: .lazySearch)
 
     case .ask(let query):
       if isPrivate { finish(); return ctx.showToast(.dewAgentOffInIncognito) }

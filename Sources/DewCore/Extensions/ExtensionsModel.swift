@@ -268,6 +268,7 @@ public final class ExtensionsModel {
     }
     apply(.disabled, to: id)
     settings.knownIDs.removeAll { $0 == id }
+    Analytics.capture(.extensionRemoved)
     if ExtensionDefaults.normalizedPasswordManager(settings.defaultPasswordManager) == id { settings.defaultPasswordManager = ExtensionDefaults.builtIn }
     if settings.defaultAdBlocker == id { settings.defaultAdBlocker = ExtensionDefaults.builtIn }
     pendingScopes[id] = nil

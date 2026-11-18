@@ -100,6 +100,7 @@ public enum DewSettings {
     .bool("tips", section: "General", title: "Tips", .enableNudges),
     .bool("page-previews", section: "General", title: "Page previews", .pagePreviews),
     .bool("suggestions", section: "General", title: "Suggestions", .suggestions),
+    .bool("usage-stats", section: "General", title: "Share usage stats", .shareUsageStats, keywords: "analytics telemetry tracking privacy posthog"),
     .bool("glass-background", section: "General", title: "Glass window background", .glassBackground),
     .bool("locked-pages-first", section: "General", title: "Keep locked pages first (with Classic sidebar on)", .orderedLockedTabList),
     DewSetting("downloads-folder", section: "General", title: "Save downloads to (a folder, or \"ask\")", kind: .text,

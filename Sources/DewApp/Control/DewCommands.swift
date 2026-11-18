@@ -96,6 +96,8 @@ final class DewCommands {
       await Self.$stream.withValue(stream) {
         await Self.$notice.withValue(notice) {
           if let refused = await admitWhileOff(request, caller: caller, notice: notice) { return refused }
+          // Which agent used Dew today (docs/analytics.md): its name from Dew's own list, or "app" / "unknown". Not Dew Agent.
+          if caller.key != AgentIdentity.dewAgentKey { Analytics.capture(.agentActiveDay(agent: caller.analyticsName)) }
           return await handle(request)
         }
       }
@@ -1176,7 +1178,7 @@ extension DewCommands {
     let before = try overlayDescriptions(app)
     // Titles change with the state ("Open side page" / "Close side page"): the one that was picked.
     let title = env.row(id)?.title ?? id.rawValue
-    if let target { env.run(id, target: target, in: window(showing: targetWorkspace)) } else { env.run(id) }
+    if let target { env.run(id, target: target, in: window(showing: targetWorkspace)) } else { env.run(id, source: .agent) }
     // A command that opens something (the command bar, Rename, Settings) shows it a beat later.
     try? await Task.sleep(for: .milliseconds(120))
     let opened = try overlayDescriptions(app).filter { !before.contains($0) }
@@ -1200,7 +1202,7 @@ extension DewCommands {
       try refuseIfAIOff(match.id)
       let before = try overlayDescriptions(app)
       let title = env.row(match.id)?.title ?? match.id.rawValue
-      env.run(match.id, keyboardShortcut: true, eventCharacters: String(shortcut.key.character))
+      env.run(match.id, keyboardShortcut: true, eventCharacters: String(shortcut.key.character), source: .agent)
       try? await Task.sleep(for: .milliseconds(120))
       let opened = try overlayDescriptions(app).filter { !before.contains($0) }
       return Self.noting(waited: waited, Output("\(shortcut.glyphDescription): \(title)" + (opened.isEmpty ? "" : "; now open: \(opened.joined(separator: ", "))"),

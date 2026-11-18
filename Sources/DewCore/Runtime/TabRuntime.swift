@@ -855,6 +855,7 @@ public final class TabRuntime {
     peekFinds[child.id] = PeekFindState()
     child.delegate = delegateProxy
     source.liveState.popupBrowserID = child.id
+    if source.workspace?.isPrivate != true { Analytics.capture(.peekOpened) }
     host?.presentPopup(child, for: source)
   }
 

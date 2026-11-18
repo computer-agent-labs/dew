@@ -855,9 +855,13 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
 
   func downloadStarted(_ item: any DownloadItem) {
     let entry = app.downloads.start(item)
+    let source = item.originatingBrowser.flatMap(app.runtime.downloadSource)
+    // Counted when the page it came from is known and isn't private (the page, its browser or its popup: the same
+    // answer that keeps it from Dew Agent), whichever workspace is in front by now.
+    if let source, !source.dewAgentIsOff { Analytics.capture(.downloadStarted) }
     // Tidy Downloads names the file from its page as it is now (the page may move on before the file is complete). A
     // download no page is known for counts as private: nothing of it goes to Dew Agent.
-    if let (tab, off) = item.originatingBrowser.flatMap(app.runtime.downloadSource) {
+    if let (tab, off) = source {
       entry.dewAgentIsOff = off
       // A page that is the download itself (a new page that turned into it) says nothing more than the file's name.
       if tab.url != item.url {
@@ -984,8 +988,6 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       NSWorkspace.shared.activateFileViewerSelecting([destination])
     }
   }
-
-  // MARK: Tidy Downloads
 
   // MARK: Tidy Downloads (`DownloadExtras`)
 
