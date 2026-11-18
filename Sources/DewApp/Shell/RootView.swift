@@ -23,7 +23,7 @@ struct RootView: View {
         #if DEW_MAX_GLASS
         // The max glass twin's wallpaper glass: the desktop picture under everything (MaxGlassWallpaper).
         if MaxGlass.mode == .own {
-          MaxGlassWallpaperBackground { wallpaperBacked = $0 }.frame(width: proxy.size.width, height: proxy.size.height)
+          MaxGlassWallpaperBackground { wallpaperBacked = $0; app.maxGlassHost.wallpaperWindow = $0 }.frame(width: proxy.size.width, height: proxy.size.height)
             .allowsHitTesting(false).accessibilityHidden(true)
         }
         #endif
