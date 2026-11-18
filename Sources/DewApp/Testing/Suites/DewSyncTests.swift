@@ -635,7 +635,13 @@ final class DewSyncSuites: E2ESuiteProvider {
     }])
     ctx.expectEqual(marked["rejected"].array?.count, 0, "another Mac's clear on purpose is taken")
     started = Date()
-    try await ctx.waitUntil("the cleared cookies are gone here", timeout: 20) { await sites.total() == 0 }
+    // Gone from the engine, and live sync done applying them: cookies written while its apply reads them back are kept
+    // as this Mac's own (held), not sent.
+    try await ctx.waitUntil("the cleared cookies are gone here", timeout: 20) {
+      // The count first: the apply state is read after it, with no suspension between.
+      let total = await sites.total()
+      return total == 0 && sites.keys.allSatisfy { !live.state.unapplied.contains($0.string) && live.state.held[$0.string] == nil }
+    }
     ctx.metric("wipe.b_clear_all_ms", Date().timeIntervalSince(started) * 1000)
 
     // This Mac's own Clear data (all websites), after its cookies are back: its 5 empty sets go in, for the other Macs.
