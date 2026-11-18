@@ -577,7 +577,8 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
   }
 
   /// The close light (and the native close button in full screen): the window closes quietly and the
-  /// page stays in its workspace, the main window left as it is; questions the page was asking follow it there. With no
+  /// page stays in its workspace, the main window left as it is; questions the page was asking follow it there, but its
+  /// pop-up stays with the page, unseen, until the page is shown again (`unseenPopup(of:)`). With no
   /// browser window open the page comes back the usual way (`returnFromMiniWindow`): the last mini-window closing would
   /// otherwise quit the app.
   func closeMiniWindow(_ tab: BrowserTab) {
@@ -587,7 +588,18 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
     let windows = app.services.windows!
     guard windows.active?.isClosed == false else { return returnFromMiniWindow(tab) }
     let target = tab.workspace.flatMap(windows.window(showing:)) ?? app.activeApp
-    miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals)
+    miniWindows.close(tabID: tab.id, handingPromptsTo: target.modals, showingPage: false)
+  }
+
+  /// `tab`'s pop-up, open but shown nowhere: its mini-window closed with the close light while it showed
+  /// (`closeMiniWindow`), or a browser window's own questions were cleared at the account gate (`RootView`: dismissing a
+  /// pop-up there doesn't close it; mini-windows close then, with their pop-ups). It shows again over its page once the
+  /// page is: in a browser window (`AppState.refreshDisplayedTabs`), in its mini-window popped out again, or with a
+  /// click on its row (`TabRowView`).
+  func unseenPopup(of tab: BrowserTab) -> (any BrowserHandle)? {
+    guard tab.liveState.popupBrowserID != nil, let popup = app.runtime.popupHandle(for: tab) else { return nil }
+    let presenters = app.allWindows.map(\.modals) + miniWindowTabs.compactMap { miniWindows.modals(for: $0.id) }
+    return presenters.contains { $0.holds(popup) } ? nil : popup
   }
 
   /// "Open in" › a workspace: with "Remember for <site>" on, a rule
@@ -705,7 +717,7 @@ final class AppEffects: ActionEffects, TabRuntimeHost {
       let windows = self.app.services.windows!
       if windows.active?.isClosed != false { windows.showActiveWindow() }
       let target = source?.workspace.flatMap(windows.window(showing:)) ?? self.app.activeApp
-      self.miniWindows.close(tabID: tabID, handingPromptsTo: target.modals)
+      self.miniWindows.close(tabID: tabID, handingPromptsTo: target.modals, showingPage: false)
       decide(true)
       windows.showActiveWindow()
     }

@@ -446,6 +446,12 @@ final class AppState {
       if self.displayedSecondaryTab !== secondary { self.displayedSecondaryTab = secondary }
       // A question a page asked (a site permission) doesn't stay over the page or workspace gone to from the sidebar.
       if !left.isEmpty { self.modals.dismissQuestions(of: left) }
+      // A page shown again brings back its pop-up left unseen (its mini-window closed with the close light).
+      if !self.requiresSignIn {
+        for tab in [primary, secondary].compactMap({ $0 }) where tab.liveState.miniWindowID == nil {
+          if let popup = self.effects.unseenPopup(of: tab) { self.modals.present(.popup(popup, sourceTabID: tab.id), for: tab.id) }
+        }
+      }
       if engineAfterCommit, Self.defersEngineUntilCommitted {
         self.syncEngineVisibilityAfterCommit()
       } else {
