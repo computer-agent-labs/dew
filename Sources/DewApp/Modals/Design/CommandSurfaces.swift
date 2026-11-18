@@ -2,8 +2,10 @@ import AppKit
 import DewCore
 import SwiftUI
 
-/// `NSVisualEffectView` with a blur-radius tweak: keeps only the backdrop's gaussian blur
-/// (radius configurable) and, when `toned`, re-tints the tone layer to grey 0.5 @ 0.3 with a lighten blend.
+#if DEW_MAX_GLASS_LAB   // APPLE-ARM
+/// The lab's Apple's arm: `NSVisualEffectView` with a blur-radius tweak: keeps only the
+/// backdrop's gaussian blur (radius configurable) and, when `toned`, re-tints the tone layer to grey 0.5 @ 0.3 with a
+/// lighten blend.
 private final class GlassEffectNSView: NSVisualEffectView {
   var toned = true
   var blurRadius: CGFloat = 30
@@ -35,26 +37,24 @@ private final class GlassEffectNSView: NSVisualEffectView {
     }
   }
 }
+#endif
 
 struct GlassEffect: NSViewRepresentable {
   var blendingMode: NSVisualEffectView.BlendingMode = .withinWindow
   var toned = true
   var blurRadius: CGFloat = 30
 
-  #if DEW_MAX_GLASS
-  // The max glass twin (MaxGlass.swift): our backdrop with the same blur and tone, unless the arm keeps Apple's.
+  // Our backdrop (MaxGlass.swift) with the same blur and tone; the lab's Apple's arm keeps the system's.
   func makeNSView(context: Context) -> NSView {
+    #if DEW_MAX_GLASS_LAB   // APPLE-ARM
     guard MaxGlass.drawsOwnMaterials else { return makeSystemView() }
+    #endif
     return MaxGlassMaterialView(material: .blurOnly(radius: blurRadius, toned: toned), behindWindow: blendingMode == .behindWindow)
   }
 
   func updateNSView(_ nsView: NSView, context: Context) {}
-  #else
-  func makeNSView(context: Context) -> NSVisualEffectView { makeSystemView() }
 
-  func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
-  #endif
-
+  #if DEW_MAX_GLASS_LAB   // APPLE-ARM
   private func makeSystemView() -> NSVisualEffectView {
     let view = GlassEffectNSView()
     view.toned = toned
@@ -65,6 +65,7 @@ struct GlassEffect: NSViewRepresentable {
     view.isEmphasized = false
     return view
   }
+  #endif
 }
 
 /// Old `GlassPanel`: glass blur + 3 % noise + background tint (luminosity for near-white/black backgrounds, else

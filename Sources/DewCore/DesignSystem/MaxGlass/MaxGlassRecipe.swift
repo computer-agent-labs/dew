@@ -1,4 +1,3 @@
-#if DEW_MAX_GLASS
 import AppKit
 import QuartzCore
 
@@ -10,13 +9,24 @@ import QuartzCore
 /// glass, white 1.125 / black 0.08 / saturation 1.3 and a luma cap of 0.35 in dark glass. They are hints for our own
 /// chain, not its parameters: the fit against system glass (step edge, colour patches) sets the numbers below.
 enum MaxGlassRecipe {
-  /// Whether this macOS has the private classes; without them the twin draws Apple's glass (`MaxGlass.mode`).
+  /// Whether this macOS has the private classes; without them every glass draws our flat colour (`drawsFlat`), never
+  /// Apple's glass. The lab's `unsupported` test switch forces it off, for the fallback's proof (the product reads no
+  /// switch: `MaxGlass.tests` is empty there).
   static let isSupported: Bool = {
-    let ok = NSClassFromString("CABackdropLayer") != nil && filterClass != nil
+    let found = NSClassFromString("CABackdropLayer") != nil && filterClass != nil
       && (NSClassFromString("CABackdropLayer") as? NSObject.Type)?.instancesRespond(to: NSSelectorFromString("setWindowServerAware:")) == true
-    if !ok { MaxGlass.log("CABackdropLayer/CAFilter missing; this run draws Apple's glass (unsupported)") }
+    let ok = found && !MaxGlass.tests.contains("unsupported")
+    if !ok {
+      MaxGlass.log(found ? "unsupported forced (test switch); this run draws our flat colour"
+                   : "CABackdropLayer/CAFilter missing; this run draws our flat colour (unsupported)")
+    }
     return ok
   }()
+
+  /// Our flat colour (`reducedFill`) in place of every glass: with Reduce Transparency on, or on a macOS without the
+  /// private classes (`isSupported`). Never Apple's glass, never an empty window.
+  static var drawsFlat: Bool { drawsFlat(reduceTransparency: MaxGlass.reducesTransparency, supported: isSupported) }
+  static func drawsFlat(reduceTransparency: Bool, supported: Bool) -> Bool { reduceTransparency || !supported }
 
   // MARK: The fitted values
 
@@ -123,7 +133,7 @@ enum MaxGlassRecipe {
                                        [0.09017, 0.17044, 0.7419, 1]])
     static let nonKeyDarkSaturationLive = 1.055
   }
-  /// With Reduce Transparency: no backdrop, this solid colour in its place.
+  /// With Reduce Transparency, or where our glass can't draw (`drawsFlat`): no backdrop, this solid colour in its place.
   static func reducedFill(dark: Bool) -> CGColor { dark ? CGColor(gray: 0.17, alpha: 1) : CGColor(gray: 0.93, alpha: 1) }
 
   /// With Increase Contrast (System Settings › Accessibility › Display), what our glass adds, as Apple's glass does by
@@ -206,7 +216,7 @@ enum MaxGlassRecipe {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    let spatial = isSupported && !reduceTransparency && MaxGlass.filter != .apple ? MaxGlassSpatial.live(dark: dark, key: key) : nil
+    let spatial = isSupported && !reduceTransparency && MaxGlass.filter == .own ? MaxGlassSpatial.live(dark: dark, key: key) : nil
     if let tail {
       tail.isHidden = spatial == nil
       if let spatial {
@@ -229,6 +239,7 @@ enum MaxGlassRecipe {
       return
     }
     let face = Self.face(dark: dark, key: key)
+    #if DEW_MAX_GLASS_LAB   // APPLE-ARM
     if MaxGlass.filter == .apple, let glass = filter("glassBackground") {
       // Calibration arm: Apple's own filter on our layer, its inputs as SwiftUI sets them (scored only if it
       // matches the system's key for key and passes the picture gate).
@@ -241,6 +252,7 @@ enum MaxGlassRecipe {
       tone.backgroundColor = nil
       return
     }
+    #endif
     // The light lift (key) or the dark non-key saturation, after the curve.
     backdrop.filters = chain(blurRadius: face.blurRadius, matrix: face.matrix, curves: face.curves,
                              after: afterCurves(dark: dark, key: key))
@@ -364,7 +376,13 @@ enum MaxGlassRim {
   /// The line's colour: black in light glass, white in dark.
   static func colour(dark: Bool) -> (white: CGFloat, alpha: CGFloat) { dark ? (1, darkAlpha) : (0, lightAlpha) }
 
-  /// Drawn on our own glass only: Apple's (`system`, or ⌃⌥⌘G's `apple`) has its own, and the off arms have no glass.
-  static func drawn(mode: MaxGlass.Mode, backdrop: MaxGlass.Backdrop) -> Bool { mode == .own && backdrop != .apple }
+  /// Drawn on our own glass: always in the product. In the lab, not on Apple's (`system`, or ⌃⌥⌘G's `apple`), which
+  /// has its own, nor in the off arms, which have no glass (APPLE-ARM).
+  static func drawn(mode: MaxGlass.Mode, backdrop: MaxGlass.Backdrop) -> Bool {
+    #if DEW_MAX_GLASS_LAB
+    mode == .own && backdrop != .apple
+    #else
+    true
+    #endif
+  }
 }
-#endif

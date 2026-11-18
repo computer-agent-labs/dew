@@ -1,9 +1,8 @@
-#if DEW_MAX_GLASS
 import XCTest
 import DewCore
 
 /// Max glass's `--dew-glass-fill=` (`MaxGlass.Fill.parse`): one value for both appearances or `dark,light`,
-/// clamped to 0…1, anything else ignored. Runs with `make test GLASS=max`.
+/// clamped to 0…1, anything else ignored. Runs with `make test` (and the lab's `make test GLASS=lab`).
 final class MaxGlassFillTests: XCTestCase {
   func testOneValueFillsBothAppearances() {
     XCTAssertEqual(MaxGlass.Fill.parse("0.6"), MaxGlass.Fill(dark: 0.6, light: 0.6))
@@ -25,4 +24,3 @@ final class MaxGlassFillTests: XCTestCase {
     }
   }
 }
-#endif

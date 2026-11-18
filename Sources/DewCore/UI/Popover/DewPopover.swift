@@ -2,10 +2,10 @@ import AppKit
 import SwiftUI
 
 // Dew's own popovers. From macOS 26 AppKit draws a
-// popover's frame and arrow as Apple's Liquid Glass, whatever its content draws. With our glass (`DEW_MAX_GLASS`) Dew's
-// popovers show in a panel of our own instead: our glass in a bubble with a tip (`PopoverBubbleShape`, the folder
-// peek's), the floating panels' faint shadow and the small glass's thin edge line, beside what it points at. Today's
-// app keeps AppKit's (`DewPopover` is `NSPopover` there, `dewPopover` is `popover`).
+// popover's frame and arrow as Apple's Liquid Glass, whatever its content draws. Dew's popovers show in a panel of our
+// own instead (our glass is Dew's only glass): our glass in a bubble with a tip (`PopoverBubbleShape`, the folder
+// peek's), the floating panels' faint shadow and the small glass's thin edge line, beside what it points at. One stays
+// AppKit's for now: the mini-window's ⌄ list.
 //
 // It floats over Dew's moving content, so its glass is live glass, never the clear "over the desktop" glass
 // (`maxGlassOverDesktop`, reset inside); the content's own popover fill (`popoverFill`, the frame's frost) lies on it
@@ -97,7 +97,6 @@ public extension EnvironmentValues {
   }
 }
 
-#if DEW_MAX_GLASS
 
 /// Dew's own popover: what `NSPopover` does for Dew, in our glass (above). The same calls as `NSPopover` (behaviour,
 /// animation, delegate, content, show, close), so a caller only changes the type; its delegate hears
@@ -750,24 +749,6 @@ final class DewPopoverAnchorView: NSView {
     changed?()
   }
 }
-#else
-/// Today's app: AppKit's own popover.
-public typealias DewPopover = NSPopover
-
-/// SwiftUI's `popover` behind a private type. Its `popover` is `@export(implementation)` with an opaque result (SDK 27),
-/// so the result's type descriptor lives only in the module that calls it. Called straight from public `dewPopover`,
-/// a Release build of DewApp looks through `dewPopover`'s `some View` to it and needs that descriptor, which DewCore
-/// doesn't export: the app didn't link (main ddda2443f). A private type keeps DewApp from looking through.
-private struct DewSwiftUIPopover<PopoverContent: View>: ViewModifier {
-  let isPresented: Binding<Bool>
-  let arrowEdge: Edge
-  let popoverContent: () -> PopoverContent
-
-  func body(content: Content) -> some View {
-    content.popover(isPresented: isPresented, arrowEdge: arrowEdge, content: popoverContent)
-  }
-}
-#endif
 
 public extension View {
   /// A popover, in Dew's own glass with our glass (`DewPopover`), AppKit's otherwise: `popover(isPresented:arrowEdge:)`
@@ -775,23 +756,15 @@ public extension View {
   @ViewBuilder
   func dewPopover<Content: View>(isPresented: Binding<Bool>, arrowEdge: Edge,
                                  @ViewBuilder content: @escaping () -> Content) -> some View {
-    #if DEW_MAX_GLASS
     background {
       if isPresented.wrappedValue { DewPopoverPresenter(isPresented: isPresented, arrowEdge: arrowEdge, content: content) }
     }
-    #else
-    modifier(DewSwiftUIPopover(isPresented: isPresented, arrowEdge: arrowEdge, popoverContent: content))
-    #endif
   }
 
   /// For a popover's content shown by AppKit code (`DewPopover`'s own content controller): the frame's frost behind it
   /// unless it has a `popoverFill`, as `dewPopover` gives its content. Nothing in today's app.
   @ViewBuilder
   func dewPopoverFallbackFill() -> some View {
-    #if DEW_MAX_GLASS
     modifier(DewPopoverFallbackFill())
-    #else
-    self
-    #endif
   }
 }

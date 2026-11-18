@@ -1,4 +1,3 @@
-#if DEW_MAX_GLASS
 import AppKit
 import ImageIO
 import SwiftUI
@@ -9,7 +8,7 @@ import XCTest
 /// The max glass twin's checks: each window answers its own opacity, a Centre picture is
 /// laid out at its own screen's scale, a photo's orientation is applied, a glaze landing wakes only the windows that
 /// asked for it and a picture file's facts are read once per version, and glass hosted in a view of its own follows its
-/// window's wallpaper state. Runs with `make test GLASS=max`.
+/// window's wallpaper state. Runs with `make test` (and the lab's `make test GLASS=lab`).
 @MainActor
 final class MaxGlassWholePRTests: XCTestCase {
   private let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -246,4 +245,3 @@ final class MaxGlassWholePRTests: XCTestCase {
     XCTAssertEqual(settled(at: 1), 1, "the window fell back to live glass: live again")
   }
 }
-#endif

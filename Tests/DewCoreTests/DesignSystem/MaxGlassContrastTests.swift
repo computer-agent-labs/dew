@@ -1,4 +1,3 @@
-#if DEW_MAX_GLASS
 import AppKit
 import XCTest
 @testable import DewCore
@@ -88,4 +87,3 @@ final class MaxGlassContrastTests: XCTestCase {
     XCTAssertEqual(MaxGlassDisplay.shared.reduceTransparency, NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency)
   }
 }
-#endif

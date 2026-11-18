@@ -110,7 +110,6 @@ struct AgentEdgeGlows: View {
         .position(x: card.midX, y: card.midY)
         .transition(.opacity)
     }
-    #if DEW_MAX_GLASS
     // The max glass twin's measurement switch (MaxGlass.glowAlways): the glow with no agent, for the glass under it.
     // Drawn as the real glow is (above), so a run measures the glass under the glow the app draws.
     if MaxGlass.glowAlways, let tab, presence.marks[tab.id] == nil {
@@ -124,7 +123,6 @@ struct AgentEdgeGlows: View {
         .frame(width: card.width, height: card.height)
         .position(x: card.midX, y: card.midY)
     }
-    #endif
   }
 }
 
