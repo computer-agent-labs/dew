@@ -12,6 +12,9 @@ final class UISuites: E2ESuiteProvider {
     [ui(), E2ESuite("covered-windows", explicitOnly: true) { s in
       s.summary = "Pages of a hidden app, in a launch without the flags that keep them running (scripts/run-e2e.sh)."
       addDewCoveredWindowTests(s)
+    }, E2ESuite("mission-control", explicitOnly: true) { s in
+      s.summary = "Real Mission Control with grouping off: \"Dew is here\" on Dew's windows, screen captures (takes the whole screen: run it exclusive, on the Mac host)."
+      addMissionControlTests(s)
     }, persistWrite(), persistVerify()]
   }
 
@@ -1258,6 +1261,8 @@ final class UISuites: E2ESuiteProvider {
       addLaunchServicesTests(s)
       // MARK: A Dock click keeps the window that was in front (UIDockReopenTests.swift)
       addDockReopenTests(s)
+      // MARK: "Dew is here" in Mission Control, forced on (UIMissionControlOverlayTests.swift)
+      addMissionControlOverlayTests(s)
       // MARK: A closed window's pages are freed, with their processes (UIClosedWindowMemoryTests.swift)
       addClosedWindowMemoryTests(s)
       // MARK: Memory pressure frees hidden pages, iframe-heavy ones first (UIMemoryPressureTests.swift)
@@ -1592,7 +1597,19 @@ extension E2EContext {
     // Fresh workspaces may carry a seed page; only our tabs matter for order assertions.
     let ours = Set(ids)
     for extra in order(d, ws) where !ours.contains(extra) { await d.e2eCloseTab(id: extra) }
-    try await waitUntil("rows laid out", timeout: 3) { ids.count > 12 || ids.allSatisfy { d.e2eSidebarRowFrame(tabID: $0) != nil } }
+    // The rows on screen laid out: every row has a frame, or (a shorter window, a 1280x800 screen: rows below the sidebar's
+    // fold get none) the rows from the top have frames down to the first without one, and that stays so for two looks
+    // in a row (the list has finished laying out what's on screen).
+    var lastLaidOut = -1
+    try await waitUntil("rows laid out", timeout: 3, poll: 0.1) {
+      if ids.count > 12 { return true }
+      let framed = ids.map { d.e2eSidebarRowFrame(tabID: $0) != nil }
+      if framed.allSatisfy({ $0 }) { return true }
+      let top = framed.prefix(while: { $0 }).count
+      let stable = top > 0 && top == framed.filter({ $0 }).count && top == lastLaidOut
+      lastLaidOut = top
+      return stable
+    }
     let tree = E2ETree(ws: ws, byName: Dictionary(uniqueKeysWithValues: zip(names, ids)), order: order(d, ws))
     log("workspace \(title): \(describe(d, ws))")
     return tree

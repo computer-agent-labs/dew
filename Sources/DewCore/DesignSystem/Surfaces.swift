@@ -47,6 +47,19 @@ public extension View {
   }
 }
 
+public extension View {
+  /// The max glass twin's Increase Contrast edge drawn `inset` in from the glass's shape inside (`maxGlassEdgeInset`):
+  /// for a panel whose clip cuts its outer `inset` away. Nothing in today's app.
+  @ViewBuilder
+  func maxGlassEdgeInset(_ inset: CGFloat) -> some View {
+    #if DEW_MAX_GLASS
+    environment(\.maxGlassEdgeInset, inset)
+    #else
+    self
+    #endif
+  }
+}
+
 public extension NSWindow {
   /// `addChildWindow`, then, in the max glass twin, tells the child's glass at once that it has an owner
   /// (`MaxGlassKeyLook.ownerDidChange`), so its first frame already has its owner's key look. Today's app: just

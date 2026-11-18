@@ -145,6 +145,9 @@ final class AppState {
   /// Picture in Picture asked from a page's full screen, waiting for the page to leave it (`togglePictureInPicture(of:)`).
   @ObservationIgnored var pictureInPictureAfterFullscreen: (tabID: UUID, request: UUID, task: Task<Void, Never>)?
   var isKeyWindow = true
+  /// Mission Control is open and this window shows its overlay: the window's content is lightly blurred under the card
+  /// (`MissionControlOverlays`, `MissionControlBlurLayer`).
+  var missionControlBlur = false
   /// The sign-in card's first-launch intro, while it plays (`SignInIntro`): nil, the card shows as it is.
   var signInIntro: SignInIntroModel?
   /// Snapshots and tests: a fixed picture under the Liquid Glass frame instead of the real desktop (`StandInDesktopView`).

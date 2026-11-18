@@ -358,6 +358,8 @@ NS_SWIFT_UI_ACTOR
                                  exempt:(BOOL)exempt;
 /// Tests: a switch on the browser process's Chromium command line; nil if absent, "" if it has no value.
 + (nullable NSString*)chromiumSwitchValue:(NSString*)name;
+/// Tests: CEF's own --disable-features before Dew merged its list in ("" if CEF set none).
++ (NSString*)cefOwnDisabledFeatures;
 /// Message pump statistics (cumulative): turn durations, what woke each turn, the wait after a turn that used its whole
 /// slice, main-thread time between Core Animation commit points. Read by the perf suites; the first read installs the
 /// commit-point observer. Each histogram's `recentMaxMs` covers the time since the previous read (every read resets it),

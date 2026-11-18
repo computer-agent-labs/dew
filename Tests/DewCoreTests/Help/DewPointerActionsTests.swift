@@ -1,9 +1,10 @@
 import XCTest
 @testable import DewCore
 
-/// Help's mouse and trackpad actions are the code's (`DewPointerActions`: "the general fix", not a page
-/// for Peek alone): every click, drag, drop, swipe or menu handler in Sources says which action it is, so a new one
-/// without a mark fails here, and so does a mark naming nothing or an action marked nowhere.
+/// Help's mouse and trackpad actions are the code's (`DewPointerActions`, for every action, not a page for Peek
+/// alone): every click, drag, drop, swipe or menu handler in Sources says which action it is. A new one without
+/// a mark fails `make lint` (scripts/lint.py, which ports `scan()` below); a mark naming nothing or an action marked
+/// nowhere fails here.
 @MainActor
 final class DewPointerActionsTests: XCTestCase {
   static var checkout: URL {
@@ -77,12 +78,9 @@ final class DewPointerActionsTests: XCTestCase {
   }
 
   func testEveryPointerHandlerSaysWhichActionItIs() throws {
-    let (marks, unmarked) = try Self.scan()
+    let marks = try Self.scan().marks
     XCTAssertGreaterThan(marks.count, 50, "Sources at \(Self.sources.path)")
-    XCTAssertEqual(unmarked, [], """
-      Mark each with `\(Self.mark)<id>` (an action in DewPointerActions.all, added there if it's new, so Help lists it) \
-      or `\(Self.mark)none — why` when the person doesn't do anything with it (a press look, plumbing).
-      """)
+    // A handler without a mark is `make lint`'s (scripts/lint.py), not this test's.
     let ids = Set(DewPointerActions.all.map(\.id))
     XCTAssertEqual(ids.count, DewPointerActions.all.count, "ids are unique")
     for site in marks {

@@ -126,6 +126,33 @@ enum MaxGlassRecipe {
   /// With Reduce Transparency: no backdrop, this solid colour in its place.
   static func reducedFill(dark: Bool) -> CGColor { dark ? CGColor(gray: 0.17, alpha: 1) : CGColor(gray: 0.93, alpha: 1) }
 
+  /// With Increase Contrast (System Settings › Accessibility › Display), what our glass adds, as Apple's glass does by
+  /// itself: a veil of Reduce Transparency's colour over the glass, under the surface's own fill, so little of what's
+  /// behind shows and text on the glass keeps its contrast; and a 1 pt edge in a contrasting colour round it, over the
+  /// fill (dark grey in light glass, light grey in dark). With Reduce Transparency too the glass is already that flat
+  /// colour: the edge alone. None without Increase Contrast. Applied by `MaxGlassModifier`, live (`MaxGlassDisplay`).
+  struct Contrast: Equatable {
+    /// Over the glass, under the fill; nil when the glass is flat already (Reduce Transparency).
+    var veil: CGColor?
+    var edgeWhite: CGFloat
+    var edgeAlpha: CGFloat
+    var edgeWidth: CGFloat = 1
+  }
+  /// How much of the veil's colour covers the glass: under Dew's 65 % light / 85 % dark fill, 10 % / 4.5 % of the backdrop
+  /// is left showing (35 % / 15 % without it).
+  static let contrastVeilAlpha: CGFloat = 0.7
+
+  static func contrast(increase: Bool, dark: Bool, reduceTransparency: Bool) -> Contrast? {
+    guard increase else { return nil }
+    return Contrast(veil: reduceTransparency ? nil : reducedFill(dark: dark).copy(alpha: contrastVeilAlpha),
+                    edgeWhite: dark ? 1 : 0, edgeAlpha: dark ? 0.55 : 0.6)
+  }
+
+  /// A material's fill (`MaxGlassMaterial`) with Increase Contrast: the veil's share of what it let through filled too.
+  static func contrastFill(_ fill: CGColor?) -> CGColor? {
+    fill.map { $0.copy(alpha: $0.alpha + (1 - $0.alpha) * contrastVeilAlpha) ?? $0 }
+  }
+
   // MARK: Layers
 
   /// A backdrop layer: WindowServer-aware (it sees what's behind the window) unless `windowServerAware` is false, when
