@@ -401,79 +401,14 @@ final class LiveSyncStateTests: XCTestCase {
     XCTAssertNil(a.cookieStore.value("csrf"), "A's other cookie of that site went with the set")
     XCTAssertEqual(a.cookieStore.value("pref"), "dark", "another site's set is its own")
 
-    // B clears all of the shop's cookies: an empty set never replaces a site's cookies, so A keeps
-    // them and B takes them back.
+    // B signs out of the shop: an empty set, and the site's cookies go on A.
     b.clock += 20
     b.cookieStore.cookies[.shared] = b.cookieStore.cookies[.shared]?.filter { !$0.value.domain.hasSuffix("shop.example") }
     await b.live.checkCookies()
     try await b.round()
     try await a.round()
-    XCTAssertEqual(a.cookieStore.value("session"), "b-account")
-    XCTAssertEqual(b.cookieStore.value("session"), "b-account", "B takes the server's set back")
+    XCTAssertNil(a.cookieStore.value("session"))
     XCTAssertEqual(a.cookieStore.value("pref"), "dark")
-  }
-
-  /// Engine 158 drops every saved cookie when it loads (a non-default data folder's old Keychain key).
-  /// At the next launch the first sync, then the first cookie check, finds none of the sites the server has: each goes up
-  /// as an empty set based on the server's, so a server that takes it (`acceptsEmptyCookieSets`, as deployed) replaces
-  /// every set, and the account's other Macs delete those cookies.
-  func testCookiesGoneAtLaunchGoUpAsEmptySetsAndDeleteThemOnTheOtherMac() async throws {
-    server.acceptsEmptyCookieSets = true
-    try await seedThreeSites()
-    let seeded = server.rows(LiveSyncRecords.cookies).map { $0.times["cookies"] ?? 0 }.max() ?? 0
-    try await wipeAndRelaunch(a)
-    XCTAssertTrue(a.live.state.hasPending, "the first cookie check at launch found every site gone")
-    try await a.round()
-    let rows = server.rows(LiveSyncRecords.cookies)
-    XCTAssertEqual(rows.count, 2)
-    XCTAssertEqual(rows.filter { ($0.fields["cookies"] as? [Any])?.isEmpty == true }.count, 2, "every set on the server is empty")
-    XCTAssertTrue(rows.allSatisfy { ($0.times["cookies"] ?? 0) > seeded && $0.device == "mac-a" }, "A's, and newer")
-    try await b.round()
-    XCTAssertNil(b.cookieStore.value("sid"), "B's cookies go")
-    XCTAssertNil(b.cookieStore.value("csrf"))
-    XCTAssertNil(b.cookieStore.value("pref"))
-  }
-
-  /// The same launch against the server that refuses an empty set over a site's cookies: nothing on the server changes,
-  /// A takes the server's sets back (its cookies come back), and B keeps its own.
-  func testCookiesGoneAtLaunchAreRefusedAndTheMacTakesTheServersSetsBack() async throws {
-    try await seedThreeSites()
-    let seeded = server.rows(LiveSyncRecords.cookies).map { "\($0.id) \($0.seq)" }.sorted()
-    try await wipeAndRelaunch(a)
-    XCTAssertTrue(a.live.state.hasPending, "the first cookie check at launch found every site gone")
-    try await a.round()
-    XCTAssertEqual(server.rows(LiveSyncRecords.cookies).map { "\($0.id) \($0.seq)" }.sorted(), seeded, "the server's sets are untouched")
-    XCTAssertEqual([a.cookieStore.value("sid"), a.cookieStore.value("csrf"), a.cookieStore.value("pref")], ["t-1", "t-2", "t-3"],
-                   "A's cookies come back")
-    XCTAssertFalse(a.live.state.hasPending)
-    await a.live.checkCookies()
-    XCTAssertFalse(a.live.state.hasPending, "and its next check has nothing to send")
-    try await b.round()
-    XCTAssertEqual([b.cookieStore.value("sid"), b.cookieStore.value("csrf"), b.cookieStore.value("pref")], ["t-1", "t-2", "t-3"], "B keeps its own")
-  }
-
-  /// Three test cookies of two sites on A, up and down to B.
-  private func seedThreeSites() async throws {
-    try await a.start()
-    try await b.start()
-    a.cookieStore.set("sid", "t-1", domain: ".alpha.example")
-    a.cookieStore.set("csrf", "t-2", domain: "www.alpha.example")
-    a.cookieStore.set("pref", "t-3", domain: ".beta.example")
-    await a.live.checkCookies()
-    try await a.round()
-    try await b.round()
-    XCTAssertEqual(server.rows(LiveSyncRecords.cookies).count, 2, "one set per site")
-    XCTAssertEqual([b.cookieStore.value("sid"), b.cookieStore.value("csrf"), b.cookieStore.value("pref")], ["t-1", "t-2", "t-3"])
-  }
-
-  /// A quits, its cookies go (158's load), and it launches: the first sync, then the first cookie check.
-  private func wipeAndRelaunch(_ mac: LiveMac) async throws {
-    mac.clock += 60
-    mac.sync.setAutoSync([], showNotification: false)
-    mac.cookieStore.cookies = [:]
-    try await mac.relaunch()
-    for _ in 0..<400 where !mac.live.state.hasPending { try await Task.sleep(for: .milliseconds(5)) }
-    try await mac.settle()
   }
 
   /// A new Mac's first download, cut off half-way, picks up where it stopped after a relaunch, and nothing of this Mac's

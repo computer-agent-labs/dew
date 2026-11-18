@@ -40,13 +40,14 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     set { lock.withLock { _refusesRecords = newValue } }
   }
   private var _refusesRecords = false
-  /// Takes a site's empty cookie set over a non-empty one, as the server did before the refusal;
-  /// off, as `live.ts` now: refused as stale.
-  var acceptsEmptyCookieSets: Bool {
-    get { lock.withLock { _acceptsEmptyCookieSets } }
-    set { lock.withLock { _acceptsEmptyCookieSets = newValue } }
+  /// Refuses a cookie wipe as `live.ts` does (`cookieWipe`): a push emptying 5 or more sites that have cookies, and that
+  /// device's empty sets for 15 minutes after. Off: the server from before the refusal.
+  var refusesCookieWipes: Bool {
+    get { lock.withLock { _refusesCookieWipes } }
+    set { lock.withLock { _refusesCookieWipes = newValue } }
   }
-  private var _acceptsEmptyCookieSets = false
+  private var _refusesCookieWipes = true
+  private var cookieWipe: (device: String, until: Date)?
 
   func row(_ collection: String, _ id: String) -> Row? { lock.withLock { rows["\(collection)/\(id)"] } }
 
@@ -144,8 +145,11 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
         _pushes += 1
         let device = body["deviceId"] as? String ?? ""
         var rejected: [[String: Any]] = []
-        for change in body["changes"] as? [[String: Any]] ?? [] {
-          if let reason = merge(change, device: device) { rejected.append(["collection": change["collection"] ?? NSNull(), "id": change["id"] ?? NSNull(), "reason": reason]) }
+        let changes = body["changes"] as? [[String: Any]] ?? []
+        let wiped = _refusesCookieWipes ? wipe(changes, device: device) : []
+        for (i, change) in changes.enumerated() {
+          let reason = wiped.contains(i) ? "stale" : merge(change, device: device)
+          if let reason { rejected.append(["collection": change["collection"] ?? NSNull(), "id": change["id"] ?? NSNull(), "reason": reason]) }
         }
         var answer = page(after: body["after"] as? Int ?? 0, limit: 500, pusher: device)
         answer["rejected"] = rejected
@@ -175,8 +179,23 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
     }]
   }
 
-  /// Merges one change as `live.ts` does; the reason when it's refused (too large; a stale cookie set, or an empty one
-  /// over a site's cookies).
+  /// The changes of a cookie wipe, as `live.ts`'s `cookieWipe` finds them: empty sets over sites that have cookies, 5 or
+  /// more in the push (or any while the device's last wipe is held); a set marked `cleared` never counts.
+  private func wipe(_ changes: [[String: Any]], device: String) -> Set<Int> {
+    let emptied = changes.indices.filter { i in
+      let c = changes[i]
+      guard c["collection"] as? String == "cookies", c["cleared"] as? Bool != true, c["delete"] == nil,
+            ((c["set"] as? [String: [Any]])?["cookies"]?.first as? [Any])?.isEmpty == true,
+            let row = rows["cookies/\(c["id"] as? String ?? "")"], row.deletedAt == nil else { return false }
+      return (row.fields["cookies"] as? [Any])?.isEmpty == false
+    }
+    let held = cookieWipe.map { $0.device == device && $0.until > Date() } ?? false
+    guard !emptied.isEmpty, emptied.count >= 5 || held else { return [] }
+    cookieWipe = (device, Date().addingTimeInterval(15 * 60))
+    return Set(emptied)
+  }
+
+  /// Merges one change as `live.ts` does; the reason when it's refused (too large; a stale cookie set).
   private func merge(_ change: [String: Any], device: String) -> String? {
     let collection = change["collection"] as! String
     let id = change["id"] as! String
@@ -186,10 +205,6 @@ final class FakeLiveServer: DewHTTPTransport, @unchecked Sendable {
       return "too_large"
     }
     if let base = (change["base"] as? NSNumber)?.doubleValue, let row, row.deletedAt == nil, (row.times["cookies"] ?? 0) > base {
-      return "stale"
-    }
-    if !_acceptsEmptyCookieSets, collection == "cookies", let row, row.deletedAt == nil,
-       ((change["set"] as? [String: [Any]])?["cookies"]?.first as? [Any])?.isEmpty == true, (row.fields["cookies"] as? [Any])?.isEmpty == false {
       return "stale"
     }
     func write(_ fields: [String: Any], _ times: [String: Double], _ deletedAt: Double?) {
@@ -279,7 +294,8 @@ final class LiveMac {
   /// The account's settings on this Mac (preferences, tips).
   let defaults: UserDefaults
   private(set) var tips: Tips
-  let cookieStore = FakeCookieStore()
+  /// The engine's cookies (`cookieStore:` in `init`: another Mac's store, to share one).
+  let cookieStore: FakeCookieStore
   private(set) var live: LiveSyncService
   let server: FakeLiveServer
   var clock: Double
@@ -289,8 +305,9 @@ final class LiveMac {
 
   /// `newHere`: the account hasn't been used on this Mac before (its tips note when it arrived: `Tips`).
   init(_ deviceID: String, server: FakeLiveServer, clock: Double = 1_793_000_000, library: BrowserLibrary = BrowserLibrary(),
-       newHere: Bool = false) async {
+       newHere: Bool = false, cookieStore: FakeCookieStore = FakeCookieStore()) async {
     self.deviceID = deviceID
+    self.cookieStore = cookieStore
     self.server = server
     self.library = library
     self.clock = clock
